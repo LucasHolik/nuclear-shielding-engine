@@ -1,0 +1,246 @@
+# NSDB binary data format, version 1
+
+This document is the contract between the offline data pipeline
+(`tools/data_pipeline/`) and the C++ engine's `DataLibrary` (Phase 2+). The
+engine is written against **this document only** — it never sees the pipeline,
+Python, or any evaluated nuclear-data format. Conversely, the pipeline's
+writer (`binfmt.py`) and its Python reader implement exactly what is written
+here. If the format changes, `format_version` changes and this document is
+updated first.
+
+Design intent: the payload is laid out so the engine's log-log lookup loop can
+memory-map the file and use the arrays in place — flat little-endian `float64`
+arrays, 8-byte aligned, with `ln(E)` / `ln(sigma)` precomputed. No parsing, no
+transformation, no allocation at load time beyond the mmap itself.
+
+## 1. Container layout
+
+A file is: **header**, **table of contents (TOC)**, **payload**. All integers
+are little-endian and unsigned. All offsets are byte offsets.
+
+### 1.1 Header (80 bytes, at offset 0)
+
+| offset | size | field            | value / meaning                                  |
+|-------:|-----:|------------------|--------------------------------------------------|
+|      0 |    4 | magic            | ASCII `"NSDB"` (`4E 53 44 42`)                   |
+|      4 |    4 | `format_version` | `u32`, this document describes version `1`       |
+|      8 |    4 | `endian_marker`  | `u32` `0x01020304`; reads back as `0x01020304` only on a little-endian machine |
+|     12 |    4 | `header_size`    | `u32`, `80`                                      |
+|     16 |    8 | `toc_offset`     | `u64`, byte offset of the TOC (= `80`)           |
+|     24 |    8 | `toc_count`      | `u64`, number of TOC entries                     |
+|     32 |    8 | `payload_offset` | `u64`, byte offset of the payload; 8-byte aligned |
+|     40 |    8 | `payload_length` | `u64`, payload size in bytes                     |
+|     48 |   32 | `payload_sha256` | SHA-256 of the payload bytes exactly as stored   |
+
+A loader MUST reject the file if the magic, `format_version`,
+`endian_marker`, or `header_size` is unexpected; if the TOC or payload extends
+past the end of the file; or if the payload hash does not match
+`payload_sha256`. (Hash verification may be skipped in release builds for
+startup speed, but debug builds verify.)
+
+### 1.2 TOC (at `toc_offset`, `toc_count` × 32 bytes)
+
+Each entry is 32 bytes:
+
+| offset | size | field          | meaning                                          |
+|-------:|-----:|----------------|--------------------------------------------------|
+|      0 |    2 | `z`            | `u16` atomic number, 1–100 (0 reserved for file-level tables) |
+|      2 |    2 | `table_id`     | `u16`, see section 3 (per-library table ids)     |
+|      4 |    2 | `component_id` | `u16`, see section 2 (array role within a table) |
+|      6 |    2 | `dtype`        | `u16`: `1` = IEEE-754 binary64 (`float64`), `2` = `u64` |
+|      8 |    8 | `count`        | `u64`, number of elements in the array           |
+|     16 |    8 | `offset`       | `u64`, byte offset of the array **relative to `payload_offset`**; 8-byte aligned |
+|     24 |    8 | `reserved`     | `u64`, `0` in version 1; readers ignore          |
+
+Entries are sorted by `(z, table_id, component_id)` ascending and offsets are
+non-decreasing in that order. A *table* is the set of entries sharing
+`(z, table_id)`; its component arrays that represent point pairs (e.g. `E` and
+`sigma`) always have equal `count`.
+
+### 1.3 Payload
+
+Raw array data, nothing else. Since both dtypes are 8 bytes wide and offsets
+are 8-byte aligned, arrays are contiguous with no padding in practice.
+
+## 2. Component conventions
+
+### 2.1 Cross-section tables (kind `xs`)
+
+Four arrays, all `float64`, all the same `count`:
+
+| `component_id` | contents                       |
+|---------------:|--------------------------------|
+| 1              | `E` — energy grid, **MeV**, ascending |
+| 2              | `sigma` — cross section, **barns/atom** |
+| 3              | `ln(E)` — natural log of component 1, element-wise |
+| 4              | `ln(sigma)` — natural log of component 2, element-wise |
+
+Invariants (the writer enforces them; a loader may assume them):
+
+- `E` is strictly increasing **except** that *duplicate edge pairs* are
+  permitted: exactly two consecutive equal energies, carrying the value just
+  below and just above an absorption edge, in that order. Three or more equal
+  consecutive energies never occur.
+- Every value in every array is finite. In particular `sigma > 0` everywhere —
+  threshold processes (e.g. pair production) simply **omit** points at and
+  below threshold rather than storing zeros; absence of coverage below the
+  first grid point *is* the representation of "zero here".
+- Window coverage: for non-threshold processes the grid spans at least the
+  transport window `[1e-4, 100]` MeV (usually with exactly one point outside
+  each end, see section 4). For threshold processes the grid starts at the
+  first energy with a non-zero cross section and extends past the upper
+  window edge.
+- Interpolation rule: log-log (linear in `ln E` → `ln sigma`) between grid
+  points. Lookup outside `[E[0], E[last]]` is a **hard error** — never
+  extrapolate.
+
+### 2.2 Momentum-transfer tables (kind `factor`)
+
+Form factors / scattering functions. Two `float64` arrays of equal `count`:
+
+| `component_id` | contents                                        |
+|---------------:|--------------------------------------------------|
+| 1              | `x` — momentum transfer, **inverse ångströms** (as evaluated in ENDF MF=27), strictly increasing from 0 |
+| 2              | value — dimensionless `F(x,Z)` or `S(x,Z)`      |
+
+No log arrays (the value is legitimately 0 at `x = 0`). Values are finite and
+non-negative. Interpolation: linear-linear.
+
+### 2.3 Energy-loss tables (kind `eloss`)
+
+Mean energy transfer as a function of incident energy. Two `float64` arrays:
+
+| `component_id` | contents                                 |
+|---------------:|-------------------------------------------|
+| 1              | `E` — incident energy grid, MeV, same monotonicity rule as `xs` |
+| 2              | mean energy loss at `E`, MeV              |
+
+Interpolation: linear-linear. Same window/no-extrapolation rules as `xs`.
+
+### 2.4 Spectrum tables (kind `spectrum`)
+
+Ragged family of secondary-energy distributions, one distribution per
+incident-energy grid point (EEDL bremsstrahlung photon spectra):
+
+| `component_id` | dtype | contents                                        |
+|---------------:|-------|--------------------------------------------------|
+| 1              | f64   | `E_inc` — incident energy grid, MeV, strictly increasing, `n` points |
+| 5              | u64   | `offsets` — `n + 1` indices into components 6/7; distribution `i` occupies `[offsets[i], offsets[i+1])` |
+| 6              | f64   | `E_out` — concatenated outgoing-energy grids, MeV, strictly increasing within each distribution |
+| 7              | f64   | `pdf` — concatenated probability densities, **per MeV**, normalised as evaluated |
+
+Within one distribution, interpolate `pdf` linearly in `E_out` (EEDL is
+evaluated with `LEP = 2`, linear-linear). `offsets[0] = 0` and
+`offsets[n] = count(component 6) = count(component 7)`.
+
+### 2.5 Vector tables (kind `vector`)
+
+A single bare array (relaxation data). The array is stored under
+`component_id = 2` with the dtype given in its TOC entry. Element order is
+significant and defined per table in section 3.
+
+## 3. Libraries and table ids
+
+One file per library. `table_id` meanings are **per-library**. Subshells are
+identified by their EADL subshell *designator*: 1 = K, 2 = L1, 3 = L2,
+4 = L3, 5 = M1, …, 37 = Q1, 38 = Q2, 39 = Q3 (the standard EADL ordering).
+Table id `100 + d` addresses the per-subshell table for designator `d`.
+
+### 3.1 `photon.bin` — photoatomic data (EPDL2017)
+
+Source: EPICS2017 EPDL sublibrary, ENDF-6 translation. All elements Z = 1–100.
+
+| `table_id` | kind     | contents (ENDF origin)                              |
+|-----------:|----------|-----------------------------------------------------|
+| 1          | `xs`     | photoelectric absorption, total (MF=23, MT=522)     |
+| 2          | `xs`     | incoherent (Compton) scattering (MF=23, MT=504)     |
+| 3          | `xs`     | coherent (Rayleigh) scattering (MF=23, MT=502)      |
+| 4          | `xs`     | pair production, nuclear field (MF=23, MT=517); threshold 2·mₑc² ≈ 1.022 MeV |
+| 5          | `xs`     | pair production, electron field / triplet (MF=23, MT=515); threshold 4·mₑc² ≈ 2.044 MeV |
+| 6          | `factor` | incoherent scattering function S(x,Z) (MF=27, MT=504) |
+| 7          | `factor` | coherent form factor F(x,Z) (MF=27, MT=502)         |
+| 100 + d    | `xs`     | photoelectric absorption of subshell d (MF=23, MT=533+d); present only for subshells the element has |
+
+### 3.2 `electron.bin` — electroatomic data (EEDL2017)
+
+Source: EPICS2017 EEDL sublibrary, ENDF-6 translation. All elements Z = 1–100.
+
+| `table_id` | kind       | contents (ENDF origin)                            |
+|-----------:|------------|---------------------------------------------------|
+| 1          | `xs`       | elastic scattering, total (MF=23, MT=526)         |
+| 2          | `xs`       | elastic scattering, large-angle (MF=23, MT=525)   |
+| 3          | `xs`       | bremsstrahlung (MF=23, MT=527)                    |
+| 4          | `xs`       | excitation (MF=23, MT=528)                        |
+| 5          | `xs`       | ionisation, total (MF=23, MT=522)                 |
+| 6          | `eloss`    | excitation mean energy loss (MF=26, MT=528, LAW=8) |
+| 7          | `eloss`    | bremsstrahlung mean energy transfer (MF=26, MT=527, LAW=8) |
+| 8          | `spectrum` | bremsstrahlung outgoing-photon spectra (MF=26, MT=527, LAW=1, LANG=1, LEP=2) |
+| 100 + d    | `xs`       | ionisation of subshell d (MF=23, MT=533+d)        |
+
+Not extracted in Phase 0 (added when Phase 7 defines its needs): elastic
+angular distributions (MF=26, MT=525) and per-subshell ionisation recoil
+spectra (MF=26, MT=534+).
+
+### 3.3 `relaxation.bin` — atomic relaxation (EADL2017)
+
+Source: EPICS2017 EADL sublibrary, ENDF-6 translation. All elements Z = 1–100.
+Relaxation data is **not** window-clipped: binding and transition energies
+below 100 eV are kept verbatim; the engine applies its own cutoffs.
+
+| `table_id` | kind     | contents                                            |
+|-----------:|----------|-----------------------------------------------------|
+| 1          | `vector` | subshell designators of this element, `u64`, ascending — length `n_ss` |
+| 2          | `vector` | binding energy per subshell, `f64`, MeV — same order as table 1 |
+| 3          | `vector` | electron occupancy per subshell, `f64` — same order as table 1 |
+| 100 + d    | table    | transitions that fill a vacancy in subshell d, four equal-length arrays: |
+
+Transition table components (one row per transition):
+
+| `component_id` | dtype | contents                                            |
+|---------------:|-------|------------------------------------------------------|
+| 1              | u64   | designator of the subshell the filling electron comes from |
+| 2              | u64   | designator of the subshell the emitted (Auger) electron comes from; `0` for radiative (fluorescence) transitions |
+| 3              | f64   | transition energy, MeV                               |
+| 4              | f64   | probability (per vacancy in subshell d, as evaluated) |
+
+Subshells with no evaluated transitions (outermost shells) have no
+`100 + d` table.
+
+## 4. Transport window
+
+All energy-gridded photon/electron tables are clipped to the transport window
+**100 eV – 100 MeV** (`1e-4` – `1e2` MeV) with margin: where the source grid
+extends beyond the window, exactly one grid point is kept outside each end so
+that interpolation anywhere *inside* the window never touches a boundary
+segment. The engine's own transport window (~1 keV – 20 MeV) sits strictly
+inside. Out-of-range lookup is a hard error; the data intentionally does not
+support extrapolation.
+
+## 5. Units
+
+| quantity          | unit                |
+|-------------------|---------------------|
+| energy            | MeV                 |
+| cross section     | barns/atom (1 b = 1e-24 cm²) |
+| momentum transfer | inverse ångströms   |
+| probability / factors | dimensionless   |
+
+Conversion to macroscopic quantities (cm⁻¹, cm²/g) is the engine's job via
+material composition and `N_A / A`.
+
+## 6. Manifests
+
+Every `<library>.bin` ships with `<library>.json` alongside — provenance
+metadata: source library name and version, source file URLs and SHA-256
+hashes, pipeline package version and git commit, generation date, transport
+window, units, element list, and the binary's `payload_sha256` (hex). The
+manifest's `payload_sha256` ties it to its binary; a loader may cross-check.
+Manifests are JSON with UTF-8 encoding; the engine does not need them to
+load data.
+
+## 7. Regeneration
+
+The binaries are a regenerable cache. `tools/data_pipeline/README.md`
+documents the three commands (`fetch`, `build`, `validate`) that rebuild and
+re-validate them from the pinned upstream sources. Rebuilding from identical
+inputs yields an identical `payload_sha256`.

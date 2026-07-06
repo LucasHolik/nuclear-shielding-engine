@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nse-data-pipeline"
+version = "0.1.0"
+description = "Offline evaluated-data preprocessor for the nuclear shielding engine (Phase 0)"
+requires-python = ">=3.10"
+# openmc is not on PyPI; it is installed from the GitHub source tree at a
+# pinned tag. openmc 0.13.x installs as pure Python (the compiled transport
+# binary is separate and NOT needed — we only use openmc.data). The
+# numpy/scipy/pandas pins are the newest versions compatible with that tag
+# (scipy >= 1.12 removed `simps`, numpy >= 2 changed the ABI).
+dependencies = [
+    "numpy==1.26.4",
+    "scipy==1.11.4",
+    "pandas==2.2.3",
+    "openmc @ git+https://github.com/openmc-dev/openmc@v0.13.3",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools]
+packages = ["data_pipeline"]
