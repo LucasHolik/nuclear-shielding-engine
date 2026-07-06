@@ -76,6 +76,12 @@ Authoritative references (read these before large changes):
 - RNG: per-history deterministic substreams (counter-based generator), so
   results are identical regardless of thread count.
 - Debug builds run the per-history energy-conservation assertion.
+- Data pipeline (Phase 0, project gate): offline Python in
+  `tools/data_pipeline/` using `openmc.data` is the *only* place raw
+  evaluated formats (ENDF-6/ACE/HDF5) are read — never hand-write ENDF
+  parsing, and never run resonance reconstruction/Doppler broadening
+  ourselves (consume pre-processed neutron libraries). The engine reads
+  only our own binary format; committed binaries are a regenerable cache.
 - Docs: rebuild with `typst compile docs/physics_and_simulation.typ`
   (Typst ≥ 0.14; in Claude Code remote sessions use the Python `typst`
   package — the network policy blocks the GitHub release binary).
