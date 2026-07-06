@@ -63,6 +63,13 @@ Authoritative references (read these before large changes):
 - `cpp/`, `main.cpp` — legacy prototype code. May be referenced but the
   engine is a full rewrite; do not extend the legacy code.
 
+## Git workflow
+
+- **Commit everything to `main`** unless Lucas says otherwise for a
+  specific piece of work. No PR flow for now; direct commits/fast-forward
+  pushes to `main` are the norm (standing instruction from the repo owner,
+  2026-07-06).
+
 ## Standing conventions
 
 - Internal units: **MeV** (energy), **cm** (length) — nuclear-code convention.
