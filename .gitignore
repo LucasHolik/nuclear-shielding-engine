@@ -3,3 +3,16 @@
 
 # vscode
 .vscode/
+
+# Raw evaluated-data download cache — never committed (regenerate via
+# `python -m data_pipeline fetch`)
+data/raw/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+build/
+dist/
