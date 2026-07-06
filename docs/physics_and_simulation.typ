@@ -1137,22 +1137,24 @@ milestone ladder in `rough_plan.txt`:
   inset: 7pt,
   stroke: 0.5pt + luma(180),
   table.header([*Phase*], [*Deliverable*], [*Chapters exercised*]),
-  [0], [Cross-platform skeleton: CMake, GLFW/ImGui/ImPlot, spinning 3D scene], [—],
-  [1], [Data pipeline + Material; XCOM regression], [@sec:data],
-  [2], [Analytic attenuation baseline, live-plotted], [@sec:validation],
-  [3], [Photon MC in a 1D slab + implicit capture/roulette; HVL and buildup validation], [@sec:mc, @sec:transport, @sec:photons, @sec:tallies, @sec:vr],
-  [4], [CSG geometry + navigator; photon MC in 3D; cell importances], [@sec:geometry, @sec:vr],
-  [5], [Full photon cascade: relaxation, annihilation photons, kerma-approximation dose], [@sec:photons, @sec:coupling],
-  [6], [Electron/positron transport, stages E1--E4], [@sec:electrons],
-  [7], [Neutron transport; capture gammas feed the photon field], [@sec:neutrons, @sec:coupling],
-  [8], [GUI/visualisation polish: live tracks, heatmaps, spectra], [—],
+  [0], [Data pipeline (project gate): Python preprocessor via `openmc.data`, binary format + manifests, XCOM acceptance test], [@sec:data],
+  [1], [Cross-platform skeleton: CMake, GLFW/ImGui/ImPlot, spinning 3D scene], [—],
+  [2], [C++ data loading + Material; XCOM regression in CI], [@sec:data],
+  [3], [Analytic attenuation baseline, live-plotted], [@sec:validation],
+  [4], [Photon MC in a 1D slab + implicit capture/roulette; HVL and buildup validation], [@sec:mc, @sec:transport, @sec:photons, @sec:tallies, @sec:vr],
+  [5], [CSG geometry + navigator; photon MC in 3D; cell importances], [@sec:geometry, @sec:vr],
+  [6], [Full photon cascade: relaxation, annihilation photons, kerma-approximation dose], [@sec:photons, @sec:coupling],
+  [7], [Electron/positron transport, stages E1--E4], [@sec:electrons],
+  [8], [Neutron transport; capture gammas feed the photon field], [@sec:neutrons, @sec:coupling],
+  [9], [GUI/visualisation polish: live tracks, heatmaps, spectra], [—],
 )
 
-The two amendments this document bakes into the plan, relative to
-`rough_plan.txt`: variance reduction is an explicit workstream starting in
-Phase 3 (not an afterthought), and Phase 6 is decomposed into the four
-independently validated stages of @sec:kerma, with the kerma approximation
-as the correct interim treatment from Phase 3 onward.
+Two emphases this document and the plan agree on: the data pipeline is
+Phase 0 — a go/no-go gate, since every later phase consumes its output —
+and variance reduction is an explicit workstream from the first Monte
+Carlo phase onward. Full electron transport (Phase 7) is decomposed into
+the four independently validated stages of @sec:kerma, with the kerma
+approximation as the correct interim treatment from Phase 4 onward.
 
 // ============================================================
 = Further reading
