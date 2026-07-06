@@ -1,0 +1,81 @@
+# CLAUDE.md
+
+Guidance for Claude Code (and human contributors) working in this repository.
+
+## Design philosophy: modified SOLID
+
+This project follows a **modified version of the SOLID principles**. SOLID
+governs the architectural seams; the numerical hot path is exempt and follows
+data-oriented design instead. Concretely:
+
+**Where SOLID applies — the seams:** the `Process` interface, tallies,
+geometry/navigator, the data layer, and the engine/GUI boundary.
+
+- **Single Responsibility**: one class, one reason to change.
+  `CrossSectionTable` only interpolates; `Navigator` only answers geometry
+  queries; `Tally` only accumulates scores.
+- **Open/Closed**: adding a new physics process (e.g. neutron capture) means
+  writing a new `Process` subclass and registering it with a
+  `ProcessManager` — it must **never** require editing `TransportLoop`. If a
+  change to the transport loop is needed to add physics, the design is broken.
+- **Liskov Substitution**: every `Process::sample()` honours the same
+  contract — returns deposited energy plus secondaries, conserves energy,
+  never leaves the particle in an invalid state. The per-history
+  energy-conservation audit (source = deposited + escaped) enforces this.
+- **Interface Segregation**: the GUI depends only on a narrow
+  run-simulation / read-tallies / report-progress interface, never on engine
+  internals. Transport sees only `distance_to_boundary` / `find_cell`, not
+  the CSG tree.
+- **Dependency Inversion**: the engine is a pure C++ library with **no GUI
+  dependencies**. Physics code depends on abstract data interfaces, never on
+  raw file formats (EPICS/ENDF parsing lives in the offline preprocessor).
+
+**Where SOLID is deliberately relaxed — the hot path:** the transport inner
+loop, cross-section lookup, and RNG run billions of times per run. There,
+prefer flat arrays, cache locality, and plain functions over abstraction
+layers. Virtual dispatch once per *collision* (`Process::sample`) is fine;
+virtual calls or deep indirection per *lookup* or per *flight step* are not.
+When purity and performance conflict inside the hot path, performance wins —
+but keep the hot path small and behind a clean seam.
+
+## Project overview
+
+A Monte Carlo nuclear shielding simulator with an interactive GUI: a
+universal multi-particle transport harness (photons first, then
+electrons/positrons, then neutrons) with CSG geometry, tallies with
+statistical uncertainties, and variance reduction.
+
+Authoritative references (read these before large changes):
+
+- `rough_plan.txt` — locked decisions, interaction tables, milestone ladder.
+- `docs/physics_and_simulation.typ` / `.pdf` — full physics and algorithms
+  write-up; section 7.7 defines the staged electron-transport plan (E1–E4),
+  chapter 12 the variance-reduction workstream, chapter 13 the validation
+  ladder.
+
+## Repository layout
+
+- `rough_plan.txt` — the plan (see above).
+- `docs/` — the physics write-up (Typst source + compiled PDF).
+- `data/photon/` — NIST XCOM photon data. **Kept as a validation/regression
+  reference only**, not the runtime data source (runtime uses preprocessed
+  EPICS2017/ENDF data).
+- `cpp/`, `main.cpp` — legacy prototype code. May be referenced but the
+  engine is a full rewrite; do not extend the legacy code.
+
+## Standing conventions
+
+- Internal units: **MeV** (energy), **cm** (length) — nuclear-code convention.
+- Build: CMake; deps via FetchContent (GLFW, Dear ImGui, ImPlot — MIT/zlib).
+  Engine library and GUI app are separate targets; the engine must build and
+  test headless.
+- Every tally carries first and second moments — results always ship with
+  error bars.
+- Particle statistical `weight` is first-class from day one; every tally
+  scores through it.
+- RNG: per-history deterministic substreams (counter-based generator), so
+  results are identical regardless of thread count.
+- Debug builds run the per-history energy-conservation assertion.
+- Docs: rebuild with `typst compile docs/physics_and_simulation.typ`
+  (Typst ≥ 0.14; in Claude Code remote sessions use the Python `typst`
+  package — the network policy blocks the GitHub release binary).
