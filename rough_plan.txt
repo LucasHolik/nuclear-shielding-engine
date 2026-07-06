@@ -47,6 +47,42 @@ Conclusion: sample interactions from evaluated data tables; use analytic
 formulas only for kinematics/angles where physics gives them cleanly.
 
 
+DATA PIPELINE (FIRST MILESTONE - PROJECT GATE)
+----------------------------------------------
+If we cannot turn evaluated libraries into clean tables, the rest of the
+project fails - so this is Phase 0, done before any engine code, as a
+go/no-go gate.
+
+- Offline Python preprocessor in tools/data_pipeline/. Developer-only
+  dependency; the C++ engine and its users never touch Python.
+- Use openmc.data (MIT-licensed) as the single reader for all evaluated
+  formats. We write NO ENDF-6/ACE/HDF5 parsing ourselves.
+- Photons/electrons: read EPICS2017 (EPDL/EEDL/EADL) directly - smooth
+  pointwise tables, no resonance processing involved. Coverage is
+  1 eV - 100 GeV for all Z = 1-100; our transport window (~1 keV - 20 MeV)
+  sits comfortably inside it.
+- Neutrons (later phase): consume PRE-PROCESSED libraries (OpenMC's
+  official ENDF/B-VIII HDF5 release, or LANL Lib80x ACE). Resonance
+  reconstruction / Doppler broadening is NJOY's job and is already done
+  in those releases - we never reimplement it.
+- Raw evaluated files are NOT committed. A fetch script pins exact URLs +
+  SHA-256 hashes so inputs are reproducible forever.
+- Output: our own flat, little-endian, memory-mappable binary format:
+  header (magic, format version, endianness marker, payload hash) +
+  table of contents + 8-byte-aligned float64 arrays. Precompute
+  log(E)/log(sigma) alongside linear values for the log-log hot path.
+  Each binary ships with a JSON manifest (source library versions, input
+  hashes, script version, date) for provenance.
+- Tables are clipped to a transport window with margin (~100 eV - 100 MeV);
+  the loader hard-errors on out-of-range lookups. Never extrapolate.
+- Storage: processed photon/electron tables are a few MB -> plain git.
+  The neutron nuclide subset (~20-40 nuclides, tens-hundreds of MB) ->
+  git LFS, falling back to release assets if LFS quota becomes a problem.
+  Binaries are a regenerable cache; the scripts are the source of truth.
+- Acceptance test (the gate): pipeline output compared Python-side against
+  the committed XCOM files across elements and energies, agreeing to ~1%.
+
+
 INTERACTIONS TO MODEL (v1 / later / advanced)
 ---------------------------------------------
 Photons:
@@ -89,9 +125,9 @@ Foundations
 
 Data layer
   CrossSectionTable - energy-indexed, log-log interpolation + edge handling
-  DataLibrary       - loads evaluated data. Recommendation: OFFLINE preprocessor
-                      converts raw EPICS/ENDF into a simple binary/tabular format;
-                      do not parse ENDF at runtime.
+  DataLibrary       - memory-maps our preprocessed binary tables (see DATA
+                      PIPELINE section). Never parses ENDF/raw formats at
+                      runtime; the offline Python preprocessor owns that.
   Material          - compound: elements + fractions + density; builds
                       macroscopic cross sections via mixture rule
 
@@ -125,39 +161,54 @@ MILESTONE LADDER
 ----------------
 Each phase is independently runnable and validatable.
 
-Phase 0 - Skeleton
+Phase 0 - Data pipeline (GATE - see DATA PIPELINE section)
+  Pure Python, no engine code: fetch EPICS2017 (pinned hashes), convert via
+  openmc.data to our binary format + manifests, validate output against the
+  committed XCOM files to ~1%. If this phase fails, rethink the project
+  before writing any C++. Deliverable: committed photon/electron binaries
+  + regeneration scripts.
+
+Phase 1 - Skeleton
   CMake project, core-lib/app split, deps wired (GLFW/ImGui/ImPlot via CMake
   FetchContent), an ImGui window that opens on all 3 OSes with a spinning
   "hello triangle" 3D scene. Proves the cross-platform build before any physics.
 
-Phase 1 - Data + materials
-  Preprocess + load photon cross sections; Material class; validate
-  interpolation against the XCOM files (they become the regression test).
+Phase 2 - Data loading + materials
+  C++ DataLibrary memory-maps the Phase 0 binaries; CrossSectionTable
+  (log-log interpolation + edge handling); Material class (mixture rule);
+  XCOM regression test now runs in C++ in CI.
 
-Phase 2 - Analytic baseline
+Phase 3 - Analytic baseline
   Exponential attenuation through a slab, plotted live with ImPlot. Ground
   truth for validating the MC.
 
-Phase 3 - Photon MC, 1D slab
+Phase 4 - Photon MC, 1D slab
   Free-path sampling, process selection, Klein-Nishina angles, transmission
-  tally. Validate vs Phase 2 + XCOM half-value layers. First real Monte Carlo.
+  tally; implicit capture + Russian roulette (weights from day one).
+  Validate vs Phase 3 + XCOM half-value layers + ANSI/ANS-6.4.3 buildup
+  factors. First real Monte Carlo.
 
-Phase 4 - CSG geometry + navigator
-  Build the container, ray-trace through multi-material volumes. Photon MC in 3D.
+Phase 5 - CSG geometry + navigator
+  Build the container, ray-trace through multi-material volumes; cell
+  importances + splitting. Photon MC in 3D.
 
-Phase 5 - Full photon cascade
+Phase 6 - Full photon cascade
   Fluorescence, annihilation photons - complete photon-side secondaries via
-  the particle stack.
+  the particle stack. Charged secondaries deposit locally (kerma
+  approximation) until Phase 7.
 
-Phase 6 - Full electron/positron transport
-  The big one: condensed-history ionization, bremsstrahlung (couples back to
-  photons), multiple scattering, annihilation. Done properly.
+Phase 7 - Full electron/positron transport
+  The big one, built as four validated stages (see docs/, section 7.7):
+  E1 CSDA slowing-down -> E2 Class II hard events (delta rays, brems,
+  couples back to photons) -> E3 multiple scattering -> E4 boundary
+  crossing + straggling. Done properly, one stage at a time.
 
-Phase 7 - Neutron transport
-  ENDF/B data; elastic, inelastic, capture; capture gammas feed back into
-  photon transport.
+Phase 8 - Neutron transport
+  Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,
+  git LFS); elastic, inelastic, capture; capture gammas feed back into
+  photon transport. S(alpha,beta) thermal scattering for moderators.
 
-Phase 8 - GUI / visualization polish
+Phase 9 - GUI / visualization polish
   Interactive source & geometry editing, live 3D particle tracks, dose
   heatmaps, spectra, threaded runs with progress.
 
