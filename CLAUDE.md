@@ -73,6 +73,13 @@ Authoritative references (read these before large changes):
 ## Standing conventions
 
 - Internal units: **MeV** (energy), **cm** (length) — nuclear-code convention.
+- Tests accompany every phase, and past phases must stay green: each
+  phase ships automated tests alongside its code, and its acceptance /
+  validation criteria (e.g. Phase 0's ~1% XCOM comparison, Phase 4's
+  analytic-slab and buildup-factor checks) graduate into permanent
+  regression tests that all later phases keep passing. Never mark a phase
+  done without them; run the full suite before committing. Unit tests must
+  run offline and headless (no network, no GUI).
 - Build: CMake; deps via FetchContent (GLFW, Dear ImGui, ImPlot — MIT/zlib).
   Engine library and GUI app are separate targets; the engine must build and
   test headless.
