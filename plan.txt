@@ -1,0 +1,300 @@
+PHASE 1 IMPLEMENTATION PLAN — SKELETON (CROSS-PLATFORM BUILD PROOF)
+===================================================================
+
+Scope: exactly the Phase 1 line of rough_plan.txt and nothing else —
+"CMake project, core-lib/app split, deps wired (GLFW/ImGui/ImPlot via CMake
+FetchContent), an ImGui window that opens on all 3 OSes with a spinning
+'hello triangle' 3D scene. Proves the cross-platform build before any
+physics." No physics, no data loading (Phase 2), no geometry. The phase
+exists to de-risk the toolchain: if the build/window/render stack does not
+work on Mac + Linux + Windows now, we find out before any engine code
+depends on it.
+
+Deliverables (committed to the repo):
+  1. Top-level CMake project with two separate targets: engine library
+     (nse_engine, pure C++, zero GUI dependencies) and GUI app (nse_app).
+  2. GLFW + Dear ImGui + ImPlot wired via FetchContent, pinned to exact
+     tags/commits (all MIT/zlib, per locked stack decision).
+  3. nse_app: opens a GLFW/OpenGL3 window with ImGui panels and our own
+     3D scene renderer drawing a spinning triangle.
+  4. Test harness (Catch2 via FetchContent) + CTest wiring; engine tests
+     run offline and headless.
+  5. GitHub Actions CI: build + test matrix on ubuntu / macos / windows.
+  6. README build instructions (configure/build/test/run, all 3 OSes).
+
+Explicitly OUT of scope (deferred to the phase that consumes them, same
+YAGNI rule the Phase 0 plan applied): Vector3D, RNG, units/constants,
+CrossSectionTable, any engine content beyond a version stub. Phase 2 pulls
+in the data layer; foundations land when first needed, with their tests.
+
+
+DESIGN PHILOSOPHY APPLIED
+-------------------------
+Phase 1 has no hot path — everything here sits on the SOLID side of the
+modified-SOLID split, and this phase's whole job is to build the
+load-bearing seam: the engine/GUI boundary.
+
+- Dependency Inversion (the load-bearing one this phase): the engine is a
+  pure C++ library with NO GUI dependencies. Enforced structurally, not by
+  convention: a CMake option NSE_BUILD_APP (default ON) gates *all* GUI
+  FetchContent declarations and the app target. With NSE_BUILD_APP=OFF,
+  GLFW/ImGui/ImPlot are never even downloaded, and the engine + tests must
+  still configure, build, and pass. CI runs that configuration as its own
+  job — if anyone ever #includes imgui.h from engine code, the headless
+  job fails to compile. This is the permanent guarantee that the engine
+  stays testable and reusable.
+- Interface Segregation: the app links engine headers under a single
+  public include root (engine/include/nse/...); engine internals live in
+  engine/src/ and are not on the app's include path. The narrow
+  run-simulation/read-tallies interface of later phases will live in that
+  same public root — the shape is set now.
+- Single Responsibility in the app shell: window/context plumbing (GLFW +
+  GL lifetime), UI panels (ImGui/ImPlot), and 3D scene rendering (shaders,
+  FBO, triangle) are three separate modules with one reason to change
+  each. The scene renderer is OURS (locked decision: libraries for
+  plumbing/widgets, own 3D rendering) — the spinning triangle is the seed
+  of the Phase 5/9 container view, not a throwaway.
+- Open/Closed at the dependency seam: each third-party dep gets one
+  self-contained cmake/*.cmake module. Adding a dep later (or swapping a
+  pin) touches one file, never the target definitions.
+- Hot-path exemption: not exercised this phase. No speculative
+  abstraction is added "for performance later"; the renderer is plain
+  direct code.
+
+
+STEP 1 — PROJECT SKELETON: TARGETS AND LAYOUT
+---------------------------------------------
+Layout (new top-level dirs; cpp/ + main.cpp remain untouched legacy per
+CLAUDE.md — referenced, never extended):
+
+  CMakeLists.txt            project(nse), C++20, options, subdirs
+  cmake/
+    glfw.cmake              FetchContent: GLFW (Step 2)
+    imgui.cmake             FetchContent + wrapper target (Step 2)
+    implot.cmake            FetchContent + wrapper target (Step 2)
+    catch2.cmake            FetchContent: Catch2 (Step 5)
+  engine/
+    CMakeLists.txt          nse_engine static lib, alias nse::engine
+    include/nse/version.hpp version string + build info (the seed API)
+    src/version.cpp
+  app/
+    CMakeLists.txt          nse_app executable (only if NSE_BUILD_APP)
+    src/main.cpp            arg parsing (--frames N), top-level loop
+    src/platform/           window.hpp/.cpp — GLFW init, GL context, RAII
+    src/ui/                 ui.hpp/.cpp — ImGui/ImPlot init + panels
+    src/render/             shader.hpp/.cpp, scene_view.hpp/.cpp
+    third_party/glad/       vendored GL 3.3 core loader (see Step 4)
+  tests/
+    CMakeLists.txt          Catch2 + CTest registration
+    engine/test_version.cpp
+  .github/workflows/ci.yml  (Step 6)
+  .gitignore                build/, data/raw/ (already), stray a.out
+
+Top-level CMake decisions, made once here:
+  - C++20, extensions off, warnings high (-Wall -Wextra / /W4); a
+    NSE_WERROR option (ON in CI, OFF by default so odd local toolchains
+    don't block Lucas).
+  - Options: NSE_BUILD_APP (ON), NSE_BUILD_TESTS (ON).
+  - Engine is a STATIC lib. nse::engine alias used everywhere so a later
+    split/rename never touches consumers.
+  - Delete the committed a.out build artifact; add .gitignore rules.
+
+Done when: `cmake -B build && cmake --build build` produces nse_engine and
+a stub nse_app on a clean checkout; `cmake -B build -DNSE_BUILD_APP=OFF`
+configures and builds WITHOUT network access to GLFW/ImGui/ImPlot.
+
+
+STEP 2 — DEPENDENCIES VIA FETCHCONTENT, PINNED (cmake/*.cmake)
+--------------------------------------------------------------
+All GUI deps fetched only when NSE_BUILD_APP=ON. Pins are exact release
+tags PLUS the corresponding commit hash recorded in a comment (tags can
+move; hashes cannot). Candidate pins, to be verified as a compiling pair
+during this step and then frozen:
+  - GLFW 3.4 (zlib). Build with GLFW_BUILD_DOCS/TESTS/EXAMPLES=OFF.
+  - Dear ImGui, latest stable release tag, docking branch variant
+    (e.g. v1.9x.y-docking) — a multi-panel simulator GUI wants dockable
+    panels, and the docking tags are release-quality. ImGui ships no
+    CMakeLists: imgui.cmake defines a small static wrapper target from
+    the core sources + the two backends we use (imgui_impl_glfw,
+    imgui_impl_opengl3).
+  - ImPlot, the release/commit tested against that exact ImGui tag (ImGui
+    and ImPlot MUST be pinned as a pair; ImPlot lags ImGui API changes).
+    Same wrapper-target treatment.
+  - IMPORTANT compatibility check done here, not discovered later: build
+    the pair and run the ImGui + ImPlot demo windows before freezing pins.
+
+Notes:
+  - FetchContent downloads at configure time; CI caches the _deps tree
+    keyed on the pin set (Step 6) so builds stay fast and hash-stable.
+  - Remote-session caveat: if the sandbox network policy blocks a GitHub
+    download, FETCHCONTENT_SOURCE_DIR_<DEP> overrides allow a local
+    mirror — same escape hatch pattern as Phase 0's fetch.py.
+
+Done when: full configure+build succeeds on the dev machine with all deps
+fetched; demo windows render; pins frozen with hashes.
+
+
+STEP 3 — APP SHELL: WINDOW, CONTEXT, UI PANELS (app/src/platform, app/src/ui)
+-----------------------------------------------------------------------------
+- platform/window: RAII wrapper owning glfwInit/terminate, window +
+  OpenGL context creation, vsync. Context: OpenGL 3.3 CORE profile,
+  forward-compatible flag set (required on macOS; harmless elsewhere),
+  GL_SILENCE_DEPRECATION on Mac (OpenGL is deprecated-but-working there;
+  known and accepted — see RISKS).
+- ui/ui: ImGui + ImPlot context init/shutdown, backend init
+  (imgui_impl_glfw + imgui_impl_opengl3), per-frame begin/end. Panels for
+  this phase:
+    * "Viewport" — shows the 3D scene texture (Step 4).
+    * "Stats" — frame-time readout + an ImPlot rolling frame-time graph.
+      This is not decoration: it proves ImPlot end-to-end and every later
+      phase wants that graph while debugging performance.
+    * ImGui demo window behind a debug menu toggle (standard practice;
+      free widget reference during GUI phases).
+- main.cpp: construct window -> ui -> scene; loop {poll, update, render,
+  present}; clean shutdown on window close. A --frames N flag renders
+  exactly N frames then exits 0 — this is the headless-CI smoke hook
+  (Step 6) and costs five lines now versus a retrofit later.
+
+Done when: window opens with docked panels, frame-time plot live, clean
+exit (no GL/ImGui shutdown errors, verified with a debug-context run).
+
+
+STEP 4 — OUR OWN 3D SCENE: THE SPINNING TRIANGLE (app/src/render)
+-----------------------------------------------------------------
+The locked stack decision says we write our own 3D scene rendering. The
+triangle is deliberately rendered the way the Phase 5/9 container view
+will be, so this module grows instead of being replaced:
+
+- GL function loading: vendored pre-generated GLAD loader (GL 3.3 core,
+  MIT) under app/third_party/glad/. Vendoring (vs FetchContent) because
+  glad2's CMake generation needs Python at configure time — a dev-only
+  dependency the C++ build must not acquire. Two generated files,
+  regeneration URL recorded in a README stub alongside. (ImGui's backend
+  uses its own embedded loader; ours is for OUR renderer only — the two
+  never mix.)
+- render/shader: compile/link a minimal VS/FS pair from in-source string
+  literals (no asset files yet), with compile-log error reporting.
+- render/scene_view: owns an FBO + color/depth attachments sized to the
+  Viewport panel; renders the triangle with a time-based model rotation
+  and a fixed perspective camera (MVP composed with plain float math or a
+  tiny local mat4 helper — NOT a math library dependency; the engine's
+  own Vector3D arrives in a later phase on the engine side, and the
+  renderer must not create a second math ecosystem prematurely).
+  The FBO texture is handed to the Viewport panel via ImGui::Image.
+  Rendering into an ImGui-hosted viewport (rather than the raw
+  framebuffer) is the pattern the interactive container editor needs.
+- Depth test on, resize handling (FBO re-allocation on panel resize).
+
+Done when: triangle spins smoothly in the Viewport panel, panel resize
+works, no GL errors with a debug context.
+
+
+STEP 5 — TEST HARNESS, HEADLESS (tests/, cmake/catch2.cmake)
+------------------------------------------------------------
+Standing convention: tests accompany every phase and must run offline and
+headless. Phase 1's engine surface is tiny, so the tests are correspondingly
+small — the point is the *harness*, which every later phase piles onto.
+
+- Catch2 v3 via FetchContent (BSL-1.0), engine tests only; nothing in
+  tests/ may create a window or GL context.
+- test_version.cpp: version string non-empty, matches the CMake project
+  version (compiled-in vs configured value cross-check — catches the
+  classic drift bug and makes the test non-vacuous).
+- CTest wired: `ctest --test-dir build` runs everything.
+- The XCOM ~1% regression in C++ is Phase 2's deliverable (needs
+  DataLibrary); Phase 0's Python gate remains the regression guard until
+  then — nothing to re-run here.
+
+Done when: ctest passes from a clean checkout with NSE_BUILD_APP=OFF and
+no network beyond the Catch2 fetch (mirror override documented, as in
+Step 2).
+
+
+STEP 6 — CI: THE ACTUAL PHASE GATE (.github/workflows/ci.yml)
+-------------------------------------------------------------
+Phase 1's acceptance criterion is "builds and opens a window on all 3
+OSes". CI proves the build everywhere; the window is proven by a Linux
+headless smoke run + manual verification on real machines (CI runners
+have no display on mac/windows).
+
+Jobs:
+  1. build-test matrix: {ubuntu-latest, macos-latest, windows-latest} x
+     Release. Steps: checkout -> install Linux GLFW build deps (xorg-dev,
+     libwayland-dev, libxkbcommon-dev) -> configure -> build -> ctest.
+     FetchContent _deps cached, keyed on the cmake/*.cmake pin files.
+  2. engine-headless (ubuntu): configure with NSE_BUILD_APP=OFF, build,
+     ctest. This is the structural no-GUI-deps-in-engine enforcement from
+     the design-philosophy section — it must stay in CI forever.
+  3. app-smoke (ubuntu): xvfb-run ./nse_app --frames 60 must exit 0.
+     Proves GLFW init, GL 3.3 context, ImGui/ImPlot init, our FBO render
+     path, and clean shutdown actually execute — not just compile.
+     (Software GL on the runner supports 3.3 core via llvmpipe.)
+  4. Debug-config build on ubuntu only (assertions on; keeps the matrix
+     cheap while catching debug-only breakage — the per-history
+     energy-conservation assertion convention will live in Debug builds
+     from Phase 4 on).
+
+Done when: all jobs green on the phase branch; badge in README.
+
+
+STEP 7 — DOCUMENT AND CLOSE OUT
+-------------------------------
+- README.md: prerequisites per OS (compiler, CMake >= 3.24, Linux X11/
+  Wayland dev packages), the four commands (configure/build/test/run),
+  NSE_BUILD_APP=OFF headless mode, and the note that GUI deps are
+  FetchContent-pinned (no system installs needed beyond Linux X11 dev).
+- Update rough_plan.txt milestone ladder: Phase 1 done, with the pinned
+  dep versions and the 3-OS CI proof recorded, mirroring the Phase 0
+  entry's style.
+- Manual verification before marking done: Lucas confirms the window +
+  spinning triangle on his actual machines (at minimum the primary OS;
+  ideally all three). CI green is necessary but a human seeing the
+  triangle spin is the phase's headline deliverable.
+- Delete plan.txt (the Phase 0 precedent: the plan is scaffolding, the
+  milestone-ladder update is the record).
+
+
+RISKS AND FALLBACKS
+-------------------
+- ImGui/ImPlot pin incompatibility (ImPlot trails ImGui releases, and
+  ImGui's newer font/backend reworks have broken ImPlot before) -> Step 2
+  verifies the pair compiles + demos render BEFORE freezing; if the
+  newest ImGui tag fails, step the pair back together until green. Pins
+  are a matched set in one place.
+- macOS OpenGL deprecation -> accepted for now: GL 4.1-and-below works on
+  macOS today, and the locked stack decision says OpenGL3. The renderer
+  is isolated behind scene_view, so a Metal/ANGLE move later is contained.
+  Requires 3.3 core + forward-compat flag; done in Step 3.
+- Linux CI GLFW configure failures (missing X11/Wayland headers) ->
+  explicit apt package list in ci.yml, documented in README for local
+  Linux builds too.
+- FetchContent blocked by network policy in remote/sandboxed sessions ->
+  FETCHCONTENT_SOURCE_DIR overrides + the NSE_BUILD_APP=OFF path keeps
+  engine work possible with only the (cacheable) Catch2 fetch.
+- xvfb software-GL cannot create a 3.3 core context on the runner ->
+  smoke job falls back to marking app-smoke advisory (non-required) and
+  the window proof rests on manual verification; do NOT weaken the GL
+  version requirement for real platforms to appease a CI runner.
+- Windows-specific breakage (MSVC warnings, /W4 noise in deps) -> warning
+  flags apply to OUR targets only, never to FetchContent'd code
+  (SYSTEM includes); NSE_WERROR stays scoped to our sources.
+
+
+DEFINITION OF DONE (checklist)
+------------------------------
+[ ] CMake project: nse::engine (static, pure C++) + nse_app targets;
+    C++20; clean checkout builds on all 3 OSes
+[ ] NSE_BUILD_APP=OFF builds engine + tests with zero GUI deps fetched
+    (structural Dependency Inversion enforcement, permanent CI job)
+[ ] GLFW/ImGui/ImPlot via FetchContent, tag+hash pinned as a verified
+    compatible set, wrapper targets in cmake/ one file per dep
+[ ] Window opens with docked ImGui panels; ImPlot frame-time graph live
+[ ] Our own renderer: spinning triangle in an FBO-backed Viewport panel,
+    GL 3.3 core, no GL errors under a debug context
+[ ] Catch2 + CTest wired; engine tests pass offline/headless
+[ ] CI green: 3-OS build+test matrix, engine-headless job, xvfb app
+    smoke run (--frames N exits 0), Debug-config build
+[ ] README build/run instructions for all 3 OSes; a.out removed;
+    .gitignore covers build trees
+[ ] rough_plan.txt milestone ladder updated (Phase 1 done, pins recorded);
+    Lucas has seen the triangle spin on real hardware
