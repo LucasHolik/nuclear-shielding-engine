@@ -19,11 +19,16 @@ import shutil
 import urllib.request
 from pathlib import Path
 
+from . import __version__
 from .sources import SOURCES, Source
 
 MIRROR_ENV = "NSE_EPICS_MIRROR"
 
 _CHUNK = 1 << 20
+# The IAEA server answers 403 to urllib's default "Python-urllib/x.y"
+# User-Agent; identify ourselves honestly instead.
+_USER_AGENT = f"nse-data-pipeline/{__version__}"
+_TIMEOUT_S = 120.0  # per socket operation, not whole download
 
 
 def sha256_of(path: Path) -> str:
@@ -58,8 +63,10 @@ def fetch_one(source: Source, raw_dir: Path, *, log=print) -> Path:
     url = resolve_url(source)
     log(f"  {source.filename}: downloading {url}")
     tmp = dest.with_suffix(dest.suffix + ".part")
+    request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
-        with urllib.request.urlopen(url) as resp, open(tmp, "wb") as out:
+        with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as resp, \
+                open(tmp, "wb") as out:
             shutil.copyfileobj(resp, out, _CHUNK)
         got = sha256_of(tmp)
         if got != source.sha256:
