@@ -1,0 +1,174 @@
+NUCLEAR SHIELDING ENGINE — ROUGH PLAN
+=====================================
+
+A Monte Carlo nuclear shielding simulator with an interactive GUI. Goal: as
+good physics as reasonably possible, built as a universal multi-particle
+transport harness starting with photons.
+
+
+LOCKED DECISIONS
+----------------
+- Method:        Monte Carlo particle transport (with an analytic exponential-
+                 attenuation baseline kept for validation).
+- Particles:     Universal harness. Order: photons -> electrons/positrons ->
+                 neutrons. Protons/heavy charged deferred.
+- Data:          Use measured/evaluated pre-computed data (NOT computed from
+                 first principles - not possible for nuclear, impractical for
+                 bound-atomic effects). Single coherent ecosystem:
+                   * EPICS2017 (EPDL photons, EEDL electrons, EADL relaxation)
+                   * ENDF/B-VIII for neutrons (later)
+                 Existing NIST XCOM photon data is KEPT as a validation
+                 reference (regression test), not the runtime source.
+- No permanent simplifications: full electron transport (condensed history)
+  will be implemented properly. It is sequenced as a later phase, not skipped.
+- Geometry:      CSG primitives (box, sphere, cylinder + booleans) -> build a
+                 "nuclear storage container" in the GUI.
+- Output:        Everything eventually - transmission, flux, dose, spectra,
+                 spatial dose heatmaps. Exact headline metric decided later.
+- Stack:         Cross-platform (Mac/Linux/Windows) via CMake + GLFW +
+                 OpenGL3 + Dear ImGui + ImPlot (all MIT/zlib licensed).
+                 Use libraries for window/input plumbing + GUI widgets; write
+                 our own 3D scene rendering and all physics.
+- Codebase:      Full rewrite. Keep the XCOM data files. Existing C++ (Vector3D,
+                 DataProcessor, Constants) may be referenced but not required.
+
+
+WHY NOT COMPUTE CROSS-SECTIONS FROM THE STANDARD MODEL
+------------------------------------------------------
+- Photons (QED): Compton off a free electron (Klein-Nishina) and scattering
+  ANGLES are computable analytically. But photoelectric + Rayleigh totals
+  depend on bound-electron wavefunctions (edges, shells) - no closed form,
+  computed numerically then tabulated. XCOM is exactly that output.
+- Neutrons (nuclear force): NOT computable. QCD is not solvable here.
+  Resonances/capture/etc. are measured experimentally and evaluated (ENDF).
+- Electrons: mix of QED formulas (Moller, bremsstrahlung) + semi-empirical
+  stopping power (Bethe-Bloch) + tabulated data (EEDL/ESTAR).
+Conclusion: sample interactions from evaluated data tables; use analytic
+formulas only for kinematics/angles where physics gives them cleanly.
+
+
+INTERACTIONS TO MODEL (v1 / later / advanced)
+---------------------------------------------
+Photons:
+  [v1]  Photoelectric absorption   -> photoelectron + fluorescence/Auger
+  [v1]  Compton (incoherent)       -> recoil electron
+  [v1]  Rayleigh (coherent)        -> none (direction change only)
+  [v1]  Pair production            -> e- + e+ (-> annihilation later)
+  [adv] Photonuclear (GDR, >~8MeV) -> neutrons, gammas
+
+Electrons / positrons:
+  [v1]   Ionization / collision loss     -> delta-ray electrons
+  [v1]   Bremsstrahlung                  -> photons (couples back)
+  [later]Elastic multiple Coulomb scat.  -> direction change
+  [v1]   Positron annihilation           -> two 511 keV photons
+
+Neutrons:
+  [v1]   Elastic scattering       -> recoil nucleus
+  [v1]   Inelastic scattering     -> de-excitation gammas
+  [v1]   Radiative capture (n,g)  -> capture gammas (major for shielding)
+  [later](n,p),(n,a),(n,2n)       -> charged particles / extra neutrons + gammas
+  [later]Thermal scattering S(a,b)-> critical for moderators (water, poly)
+  [adv]  Fission (n,f)            -> neutrons, fragments, gammas
+
+Protons / heavy charged: DEFERRED (ionization Bethe-Bloch, nuclear reactions).
+
+KEY CONSEQUENCE: many interactions spawn a DIFFERENT particle type (n -> capture
+gamma -> Compton electron -> bremsstrahlung gamma ...). This coupled cascade is
+why a universal harness with a shared particle stack is the right design.
+
+
+CORE ARCHITECTURE
+-----------------
+Engine is a pure C++ library with NO GUI dependencies (testable/reusable).
+The GUI is a thin app on top.
+
+Foundations
+  Units/Constants   - MeV, cm, element data
+  Vector3D          - 3D math
+  RNG               - per-thread streams (design for parallelism now)
+
+Data layer
+  CrossSectionTable - energy-indexed, log-log interpolation + edge handling
+  DataLibrary       - loads evaluated data. Recommendation: OFFLINE preprocessor
+                      converts raw EPICS/ENDF into a simple binary/tabular format;
+                      do not parse ENDF at runtime.
+  Material          - compound: elements + fractions + density; builds
+                      macroscopic cross sections via mixture rule
+
+Physics
+  Process (interface) - crossSection(E); sample(particle) -> {E deposited, secondaries[]}
+  Concrete processes  - per the interaction tables above
+  ProcessManager      - per particle type; selects which process fires
+
+Transport
+  Particle       - type, energy, position, direction, weight
+  ParticleStack  - shared bank; KEYSTONE for coupled multi-particle transport
+  Navigator      - ray/geometry intersection, distance-to-boundary
+  TransportLoop  - sample free path, move, cross boundaries, invoke process,
+                   push secondaries, repeat until absorbed/escaped
+
+Geometry
+  CSG primitives (box/sphere/cylinder) + booleans -> volume tree, each leaf
+  assigned a Material. This is the "nuclear storage container".
+
+Scoring
+  Tally - flux, energy deposition, dose (flux-to-dose factors), spectra,
+          spatial mesh for heatmaps
+
+Driver + App
+  Simulation - sample source, run histories, thread them, reduce tallies
+  App        - GLFW/OpenGL window, ImGui/ImPlot panels, own OpenGL 3D scene
+               (container + live particle tracks)
+
+
+MILESTONE LADDER
+----------------
+Each phase is independently runnable and validatable.
+
+Phase 0 - Skeleton
+  CMake project, core-lib/app split, deps wired (GLFW/ImGui/ImPlot via CMake
+  FetchContent), an ImGui window that opens on all 3 OSes with a spinning
+  "hello triangle" 3D scene. Proves the cross-platform build before any physics.
+
+Phase 1 - Data + materials
+  Preprocess + load photon cross sections; Material class; validate
+  interpolation against the XCOM files (they become the regression test).
+
+Phase 2 - Analytic baseline
+  Exponential attenuation through a slab, plotted live with ImPlot. Ground
+  truth for validating the MC.
+
+Phase 3 - Photon MC, 1D slab
+  Free-path sampling, process selection, Klein-Nishina angles, transmission
+  tally. Validate vs Phase 2 + XCOM half-value layers. First real Monte Carlo.
+
+Phase 4 - CSG geometry + navigator
+  Build the container, ray-trace through multi-material volumes. Photon MC in 3D.
+
+Phase 5 - Full photon cascade
+  Fluorescence, annihilation photons - complete photon-side secondaries via
+  the particle stack.
+
+Phase 6 - Full electron/positron transport
+  The big one: condensed-history ionization, bremsstrahlung (couples back to
+  photons), multiple scattering, annihilation. Done properly.
+
+Phase 7 - Neutron transport
+  ENDF/B data; elastic, inelastic, capture; capture gammas feed back into
+  photon transport.
+
+Phase 8 - GUI / visualization polish
+  Interactive source & geometry editing, live 3D particle tracks, dose
+  heatmaps, spectra, threaded runs with progress.
+
+Validation threads throughout: XCOM for photon totals, half-value-layer checks,
+spot-checks against published benchmarks or Geant4.
+
+
+DATA SOURCES (reference)
+------------------------
+- NIST XCOM (existing photon data, validation) - photon mass attenuation coefs
+- EPICS2017 / EPDL / EEDL / EADL - photons + electrons + atomic relaxation
+  (same library family Geant4 "Livermore" models use)
+- ENDF/B-VIII (IAEA / NNDC) - neutrons
+- JANIS - convenient tabular exports for prototyping neutron data
