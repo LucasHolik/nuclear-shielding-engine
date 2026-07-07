@@ -89,6 +89,8 @@ void AttenuationPanel::draw(const PresetMaterials& materials) {
                        "%.3g", ImGuiSliderFlags_Logarithmic);
     ImGui::Checkbox("log x", &log_x_);
     ImGui::SameLine();
+    ImGui::Checkbox("log y", &log_y_);
+    ImGui::SameLine();
     ImGui::Checkbox("without coherent", &show_without_coherent_);
     ImGui::SameLine();
     ImGui::Checkbox("with coherent", &show_with_coherent_);
@@ -129,10 +131,14 @@ void AttenuationPanel::draw(const PresetMaterials& materials) {
         ImGui::Text("TVL      = %s", thickness_str(phys::tenth_value_layer(mu)).c_str());
         ImGui::Text("T(%.4g cm) = %.5g", max_x, t_at_max);
 
-        // --- transmission plot (log-y; T spans decades) ----------------
+        // --- transmission plot (log-y by default: T spans decades and an
+        // exponential decay reads as a straight line; toggle to linear to see
+        // the familiar curve) -----------------------------------------------
         if (ImPlot::BeginPlot("Transmission T(x)", ImVec2(-1.0f, 260.0f))) {
             ImPlot::SetupAxes("thickness (cm)", "T = I/I0");
-            ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
+            if (log_y_) {
+                ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
+            }
             if (log_x_) {
                 ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Log10);
             }

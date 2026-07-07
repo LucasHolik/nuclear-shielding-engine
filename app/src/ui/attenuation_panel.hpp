@@ -26,6 +26,7 @@ private:
     float energy_MeV_ = 1.0f;
     float max_thickness_cm_ = 10.0f;
     bool log_x_ = false;
+    bool log_y_ = true;
     bool show_without_coherent_ = true;
     bool show_with_coherent_ = false;
     int samples_ = 256;
