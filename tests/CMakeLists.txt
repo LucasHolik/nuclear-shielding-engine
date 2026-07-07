@@ -2,8 +2,18 @@
 # window or GL context.
 add_executable(nse_tests
   engine/test_version.cpp
+  engine/data/test_sha256.cpp
+  engine/data/test_mapped_file.cpp
+  engine/data/test_data_library.cpp
+  engine/data/test_cross_section_table.cpp
+  engine/data/test_atomic_weight.cpp
+  engine/data/test_material.cpp
+  engine/data/test_xcom_regression.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
+
+# The synthetic NSDB builder (nsdb_builder.hpp) lives beside the data tests.
+target_include_directories(nse_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/data)
 
 # The configured project version, compiled into the test only, so the test
 # can cross-check it against the value compiled into the engine.
@@ -12,6 +22,9 @@ target_compile_definitions(nse_tests PRIVATE
   NSE_CMAKE_PROJECT_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
   NSE_CMAKE_PROJECT_VERSION_MINOR=${PROJECT_VERSION_MINOR}
   NSE_CMAKE_PROJECT_VERSION_PATCH=${PROJECT_VERSION_PATCH}
+  # Committed-data tests read the repo's data/ directory (the binaries are
+  # committed); absence is a broken checkout, so those tests FAIL not skip.
+  NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
 )
 
 include(Catch)

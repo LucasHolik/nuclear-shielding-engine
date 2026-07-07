@@ -203,10 +203,48 @@ Phase 1 - Skeleton  [DONE 2026-07-06; Lucas's real-hardware window check pending
   triangle screenshot-confirmed; the remaining human check is the window
   opening on Lucas's real machines.
 
-Phase 2 - Data loading + materials
+Phase 2 - Data loading + materials  [DONE 2026-07-07]
   C++ DataLibrary memory-maps the Phase 0 binaries; CrossSectionTable
   (log-log interpolation + edge handling); Material class (mixture rule);
   XCOM regression test now runs in C++ in CI.
+  DONE: the "data layer" SOLID seam + the hottest read path, written against
+  docs/data_format.md ONLY (the format doc is the contract; the Python
+  pipeline is its other implementation, never consulted at runtime).
+  - nse::data::MappedFile (engine/{include,src}/nse/data): cross-platform
+    read-only mmap (POSIX mmap / Windows file mapping), RAII move-only, with
+    a buffer-backed plain-read fallback so mapping quirks never block
+    correctness; IoError on OS failure.
+  - nse::data::DataLibrary: validates + memory-maps an NSDB file, addresses
+    arrays by (z, table_id, component_id) as typed spans (f64/u64), generic
+    over table kinds (knows no physics). Self-contained SHA-256 (FIPS 180-4
+    vectors + the three committed payload hashes) for the payload check;
+    VerifyHash flag (spec allows skipping for release startup). One
+    FormatError-throwing corruption test per validation rule.
+  - nse::data::CrossSectionTable: duplicate-edge-aware log-log interpolation
+    over one xs table; upper-bound edge convention (EdgeSide::below overload
+    for the pre-edge branch) written into data_format.md 2.1 first; hard
+    RangeError outside coverage, never extrapolate. Hot-path plain struct:
+    spans into the mmap, one binary search, an fma in log space, no virtuals.
+  - Atomic weights: new pipeline subcommand `emit-header` writes the
+    generated engine/include/nse/data/atomic_weights.hpp from photon.json
+    (same A_i the Phase 0 gate used) with the payload hash embedded; the C++
+    committed-binary test asserts that hash equals photon.bin's, so
+    regenerating a binary without the header fails the C++ suite (CI runs no
+    Python). A pipeline pytest checks full header<->manifest agreement.
+  - nse::data::Material: (element, fraction) list + density, atom/weight
+    fraction constructors (inter-converted via A_i), mixture rule to
+    macroscopic Sigma (1/cm) and mass attenuation mu/rho (cm^2/g), five
+    named PhotonProcess tables, totals with and without coherent. Owns the
+    threshold policy (pair terms are 0 below their first grid point; every
+    other out-of-window lookup is a hard error).
+  - Acceptance: the Phase 0 XCOM gate ported to a Catch2 test, run through
+    the full DataLibrary -> CrossSectionTable -> single-element Material
+    stack with the tolerance policy transcribed 1:1 from validate_xcom.Config
+    and tied down by reproducing the committed report's counters exactly
+    (compared 19607, failed 0, out_of_window 2400, near_edge 1272,
+    non_dominant 8941, and the five widened-tolerance counts). Full suite
+    (34 tests) green in Debug + Release, app ON + OFF; no new CI jobs — the
+    new sources/tests join the existing five.
 
 Phase 3 - Analytic baseline
   Exponential attenuation through a slab, plotted live with ImPlot. Ground

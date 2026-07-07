@@ -13,8 +13,8 @@ import os
 import sys
 from pathlib import Path
 
-from . import (binfmt, extract_electron, extract_photon, extract_relaxation,
-               fetch, manifest, readers, validate_xcom)
+from . import (binfmt, emit_header, extract_electron, extract_photon,
+               extract_relaxation, fetch, manifest, readers, validate_xcom)
 from .sources import by_name
 
 ROOT_ENV = "NSE_ROOT"
@@ -90,6 +90,11 @@ def cmd_build(root: Path) -> None:
         [by_name("eedl2017")])
 
 
+def cmd_emit_header(root: Path) -> None:
+    out = emit_header.emit(root)
+    print(f"wrote {out.relative_to(root)}")
+
+
 def cmd_validate(root: Path) -> bool:
     paths = _paths(root)
     photon_bin = paths["processed"] / "photon.bin"
@@ -124,7 +129,9 @@ def main(argv: list[str] | None = None) -> int:
         description="Phase 0 evaluated-data pipeline: fetch EPICS2017, "
                     "build NSDB binaries, validate against XCOM.")
     parser.add_argument("--root", help="repository root (default: auto-detect)")
-    parser.add_argument("command", choices=["fetch", "build", "validate", "all"])
+    parser.add_argument(
+        "command",
+        choices=["fetch", "build", "emit-header", "validate", "all"])
     args = parser.parse_args(argv)
     root = find_repo_root(args.root)
 
@@ -132,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_fetch(root)
     if args.command in ("build", "all"):
         cmd_build(root)
+    if args.command in ("emit-header", "all"):
+        cmd_emit_header(root)
     if args.command in ("validate", "all"):
         if not cmd_validate(root):
             return 1
