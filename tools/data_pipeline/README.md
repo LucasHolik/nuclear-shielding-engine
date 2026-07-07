@@ -27,11 +27,19 @@ the newest versions compatible with that tag.
 ## The three commands
 
 ```sh
-python -m data_pipeline fetch      # download + SHA-256-verify EPICS2017 into data/raw/
-python -m data_pipeline build      # convert to data/processed/{photon,electron,relaxation}.bin + manifests
-python -m data_pipeline validate   # the acceptance gate: compare photon.bin against data/photon/ (XCOM)
-python -m data_pipeline all        # all three
+python -m data_pipeline fetch        # download + SHA-256-verify EPICS2017 into data/raw/
+python -m data_pipeline build        # convert to data/processed/{photon,electron,relaxation}.bin + manifests
+python -m data_pipeline emit-header  # write engine/include/nse/data/atomic_weights.hpp from photon.json
+python -m data_pipeline validate     # the acceptance gate: compare photon.bin against data/photon/ (XCOM)
+python -m data_pipeline all          # all four
 ```
+
+`emit-header` regenerates the committed C++ header of standard atomic weights
+(Z = 1–100, verbatim from `photon.json`) plus `photon.bin`'s payload hash, so
+the engine uses the exact A_i the Phase 0 gate used without parsing JSON at
+runtime. It is a generated cache like the binaries: rerun it whenever the
+binaries are rebuilt (`tests/test_emit_header.py` checks header↔manifest
+agreement; the C++ suite checks the embedded hash against `photon.bin`).
 
 `fetch` is idempotent (verified files are not re-downloaded) and hard-errors
 on any hash mismatch. If the IAEA host is unreachable, point
