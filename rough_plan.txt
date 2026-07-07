@@ -183,10 +183,25 @@ Phase 0 - Data pipeline (GATE - see DATA PIPELINE section)  [DONE 2026-07-06]
   (EADL) extraction landed in the same pass; elastic angular distributions
   and per-subshell recoil spectra deferred to Phase 7 by design.
 
-Phase 1 - Skeleton
+Phase 1 - Skeleton  [DONE 2026-07-06; Lucas's real-hardware window check pending]
   CMake project, core-lib/app split, deps wired (GLFW/ImGui/ImPlot via CMake
   FetchContent), an ImGui window that opens on all 3 OSes with a spinning
   "hello triangle" 3D scene. Proves the cross-platform build before any physics.
+  DONE: nse::engine static lib (pure C++, zero GUI deps — enforced
+  structurally by a permanent NSE_BUILD_APP=OFF CI job that never fetches
+  GLFW/ImGui/ImPlot) + nse_app (GLFW/OpenGL 3.3 core profile, docked ImGui
+  panels, live ImPlot frame-time graph, our own FBO-backed spinning-triangle
+  renderer in app/src/render — the seed of the Phase 5/9 container view).
+  Pins frozen after verifying the set compiles and the ImGui + ImPlot demo
+  windows render together: GLFW 3.4 (7b6aead9), Dear ImGui v1.92.8-docking
+  (b61e5634), ImPlot v1.0 (524f9fcd), Catch2 v3.9.1 (644821ce) — commit
+  hashes recorded in cmake/*.cmake, one module per dep. Tests: Catch2 +
+  CTest, version drift cross-check, offline/headless. CI (3-OS proof):
+  build+test matrix ubuntu/macos/windows, engine-headless job, xvfb app
+  smoke run (--frames 60, exits non-zero on any KHR_debug GL error), Debug
+  build. Verified headless on Linux (llvmpipe): docked layout + spinning
+  triangle screenshot-confirmed; the remaining human check is the window
+  opening on Lucas's real machines.
 
 Phase 2 - Data loading + materials
   C++ DataLibrary memory-maps the Phase 0 binaries; CrossSectionTable

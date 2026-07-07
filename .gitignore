@@ -14,5 +14,13 @@ __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
-build/
 dist/
+
+# C++ build trees (build/, build-headless/, build-debug/, ...)
+build*/
+
+# Stray compiler output
+a.out
+
+# Dear ImGui runtime layout file (written next to the app's cwd)
+imgui.ini

@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  # Phase 1 acceptance: the project builds and tests on all 3 OSes.
+  build-test:
+    name: build-test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GLFW build deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-release-${{ hashFiles('cmake/*.cmake') }}
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  # Structural Dependency Inversion enforcement: the engine + tests must
+  # configure, build, and pass with the GUI dependencies never fetched.
+  # This job stays in CI forever — if engine code ever picks up a GUI
+  # dependency, it fails here.
+  engine-headless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-headless-${{ hashFiles('cmake/*.cmake') }}
+      - name: Configure (no GUI)
+        run: cmake -B build -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  # Proves GLFW init, a GL 3.3 core context, ImGui/ImPlot init, our FBO
+  # render path, and clean shutdown actually execute (llvmpipe provides
+  # 3.3 core on the runner). The app exits non-zero on any KHR_debug
+  # GL error.
+  app-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GLFW build deps + xvfb + software GL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-smoke-${{ hashFiles('cmake/*.cmake') }}
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Smoke run (60 frames, headless X)
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 60
+
+  # Debug configuration (assertions on; the per-history energy-conservation
+  # assertion lives in Debug builds from Phase 4 on). Ubuntu only to keep
+  # the matrix cheap.
+  debug-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux GLFW build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-debug-${{ hashFiles('cmake/*.cmake') }}
+      - name: Configure (Debug)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
