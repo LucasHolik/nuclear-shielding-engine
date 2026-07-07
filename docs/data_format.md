@@ -93,6 +93,16 @@ Invariants (the writer enforces them; a loader may assume them):
 - Interpolation rule: log-log (linear in `ln E` → `ln sigma`) between grid
   points. Lookup outside `[E[0], E[last]]` is a **hard error** — never
   extrapolate.
+- Edge-side convention: the zero-width segment of a duplicate edge pair is
+  never used for interpolation — segments on either side stop at the edge, so
+  the discontinuity is never smeared. A lookup exactly **at** a duplicated
+  energy returns the **above-edge** (second) tabulated value — upper-bound
+  semantics: a photon at exactly the edge energy can ionise the shell.
+  Readers additionally expose an explicit below-side lookup that returns the
+  pre-edge (first) value at that energy, for consumers that need the
+  pre-edge branch (e.g. validation against references with duplicated edge
+  rows); transport never uses it. At a non-duplicated grid point both sides
+  return the same tabulated value.
 
 ### 2.2 Momentum-transfer tables (kind `factor`)
 

@@ -60,6 +60,25 @@ GitHub downloads entirely, point FetchContent at local mirrors with
 Useful CMake options: `NSE_BUILD_APP` (default ON), `NSE_BUILD_TESTS`
 (default ON), `NSE_WERROR` (warnings-as-errors, ON in CI, default OFF).
 
+## Data
+
+At runtime the engine memory-maps the preprocessed nuclear-data binaries in
+`data/processed/` (`photon.bin`, `electron.bin`, `relaxation.bin`) and reads
+their log-log cross-section grids in place — no parsing or transformation at
+load time. The one and only contract for that binary format is
+[`docs/data_format.md`](docs/data_format.md); the C++ loader (`nse::data::DataLibrary`,
+`CrossSectionTable`, `Material`) is written against that document alone and
+never sees an evaluated nuclear-data format.
+
+The binaries are a **regenerable cache**, committed for convenience and
+validated on every open (payload SHA-256). They — and the generated
+`engine/include/nse/data/atomic_weights.hpp` — are produced by the offline
+Python pipeline; regenerate with the commands in
+[`tools/data_pipeline/README.md`](tools/data_pipeline/README.md) (`fetch` →
+`build` → `emit-header` → `validate`). The C++ suite re-runs the Phase 0 XCOM
+acceptance gate against these bytes through the full loader/interpolation/mixture
+stack, so a stale or mismatched binary fails `ctest`.
+
 ## Repository layout
 
 - `engine/` — the `nse::engine` library (public headers under

@@ -2,6 +2,10 @@
 # enforced structurally by the NSE_BUILD_APP=OFF CI job.
 add_library(nse_engine STATIC
   src/version.cpp
+  src/data/mapped_file.cpp
+  src/data/sha256.cpp
+  src/data/data_library.cpp
+  src/data/material.cpp
 )
 add_library(nse::engine ALIAS nse_engine)
 
