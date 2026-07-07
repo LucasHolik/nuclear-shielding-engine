@@ -1,0 +1,150 @@
+PHASE 1 IMPLEMENTATION — CHANGES
+================================
+
+Branch: claude/plan-implementation-fjbv8r
+Commit: 7d9e90b — "Phase 1 skeleton: CMake engine/app split, GLFW/ImGui/
+        ImPlot, spinning triangle, tests, CI"
+Summary: 30 files changed, 4685 insertions(+), 309 deletions(-)
+
+Implements exactly the Phase 1 line of rough_plan.txt: cross-platform build
+proof (CMake, engine/app split, GLFW/ImGui/ImPlot via FetchContent, an
+ImGui window with a spinning "hello triangle" 3D scene). No physics, no data
+loading, no geometry — those are later phases.
+
+
+NEW FILES
+---------
+
+Top-level build:
+  CMakeLists.txt
+    - project(nse) C++20, extensions off.
+    - Options: NSE_BUILD_APP (ON), NSE_BUILD_TESTS (ON), NSE_WERROR (OFF;
+      ON in CI).
+    - nse_warnings INTERFACE target: -Wall -Wextra / /W4 applied to OUR
+      targets only (never to FetchContent'd third-party code).
+    - GUI FetchContent modules are included ONLY inside the NSE_BUILD_APP
+      branch — with the option OFF, GLFW/ImGui/ImPlot are never downloaded
+      (structural Dependency Inversion enforcement).
+
+Dependency modules (one self-contained file per dep, pinned by commit
+hash with the tag in a comment; offline mirror via
+FETCHCONTENT_SOURCE_DIR_<DEP>):
+  cmake/glfw.cmake     — GLFW 3.4 (7b6aead9), docs/tests/examples OFF.
+  cmake/imgui.cmake    — Dear ImGui v1.92.8-docking (b61e5634); defines the
+                         nse::imgui static wrapper target (ImGui ships no
+                         CMakeLists) from core sources + the glfw/opengl3
+                         backends.
+  cmake/implot.cmake   — ImPlot v1.0 (524f9fcd); nse::implot wrapper target;
+                         pinned as a matched pair with the ImGui tag.
+  cmake/catch2.cmake   — Catch2 v3.9.1 (644821ce); adds extras/ to the
+                         module path for catch_discover_tests().
+
+Engine (pure C++, zero GUI dependencies):
+  engine/CMakeLists.txt          — nse_engine STATIC lib, alias nse::engine,
+                                    public include root engine/include.
+  engine/include/nse/version.hpp — version()/version_major/minor/patch API.
+  engine/src/version.cpp         — hand-maintained version "0.1.0".
+
+App (GUI; built only when NSE_BUILD_APP=ON):
+  app/CMakeLists.txt          — nse_app executable + nse_glad static lib
+                                (vendored loader); links nse::engine,
+                                nse::implot, nse_glad; GL_SILENCE_DEPRECATION
+                                on macOS.
+  app/src/main.cpp            — arg parsing (--frames N), top-level loop
+                                (poll/update/render/present), clean shutdown;
+                                exits non-zero if any GL error was reported.
+  app/src/platform/window.hpp
+  app/src/platform/window.cpp — RAII owner of glfwInit/terminate, window +
+                                OpenGL 3.3 CORE context (forward-compat flag,
+                                debug context in Debug builds), GLAD load,
+                                KHR_debug error-callback counting.
+  app/src/ui/ui.hpp
+  app/src/ui/ui.cpp           — ImGui + ImPlot lifetime; default dock layout
+                                (Viewport center, Stats right, built once);
+                                panels: Viewport (scene FBO texture), Stats
+                                (frame-time readout + rolling ImPlot graph),
+                                ImGui/ImPlot demo windows behind a Debug menu.
+  app/src/render/shader.hpp
+  app/src/render/shader.cpp   — compile/link a VS/FS pair from in-source
+                                strings, with compile/link log reporting.
+  app/src/render/scene_view.hpp
+  app/src/render/scene_view.cpp — our own renderer: FBO + colour/depth
+                                attachments sized to the Viewport panel
+                                (re-allocated on resize), spinning triangle
+                                with a time-based model rotation and fixed
+                                perspective camera; tiny file-local mat4
+                                helpers (deliberately NOT a math library).
+
+Vendored GL loader (pre-generated; dev-only Python kept out of the C++
+build):
+  app/third_party/glad/README.md                 — regeneration instructions.
+  app/third_party/glad/include/glad/gl.h         — GL 3.3 core + KHR_debug.
+  app/third_party/glad/include/KHR/khrplatform.h
+  app/third_party/glad/src/gl.c
+
+Tests (offline, headless — no window/GL context):
+  tests/CMakeLists.txt          — nse_tests exe, links nse::engine +
+                                  Catch2WithMain; compiles in the CMake
+                                  project version for the drift check;
+                                  catch_discover_tests.
+  tests/engine/test_version.cpp — version string non-empty; components
+                                  compose the string; compiled-in version
+                                  matches the CMake project() version
+                                  (catches the classic drift bug).
+
+CI:
+  .github/workflows/ci.yml — four jobs:
+    1. build-test matrix {ubuntu, macos, windows} Release, -Werror; Linux
+       installs GLFW deps (xorg-dev, libwayland-dev, libxkbcommon-dev,
+       wayland-protocols); FetchContent _deps cached on the cmake/*.cmake
+       pin files.
+    2. engine-headless (ubuntu): NSE_BUILD_APP=OFF build+test — permanent
+       no-GUI-deps enforcement.
+    3. app-smoke (ubuntu): xvfb-run ./nse_app --frames 60 (llvmpipe
+       software GL); exits non-zero on any KHR_debug GL error.
+    4. debug-build (ubuntu): Debug config build+test (assertions on).
+
+
+MODIFIED FILES
+--------------
+  README.md      — rewritten: per-OS prerequisites, configure/build/test/run
+                   commands, NSE_BUILD_APP=OFF headless mode, FetchContent
+                   mirror note, repository layout, CI badge.
+  .gitignore     — ignore build*/ trees, stray a.out, imgui.ini; drop the
+                   now-broad build/ line (superseded by build*/).
+  rough_plan.txt — Phase 1 milestone-ladder entry marked DONE with the
+                   frozen pins and the CI proof recorded (real-hardware
+                   window check still pending), mirroring the Phase 0 entry.
+
+
+DELETED FILES
+-------------
+  a.out    — committed legacy build artifact removed (now gitignored).
+  plan.txt — the Phase 1 plan; deleted on close-out per the Phase 0
+             precedent (the plan is scaffolding; the milestone-ladder update
+             is the record).
+
+
+NOTABLE IMPLEMENTATION NOTES
+----------------------------
+  - ImPlot v1.0 (newer than the plan anticipated) moved PlotLine's data
+    offset/flags into an ImPlotSpec struct; ui.cpp uses spec.Offset for the
+    rolling frame-time buffer accordingly.
+  - Pins were frozen only after the full set compiled under -Werror AND the
+    ImGui + ImPlot demo windows rendered in a live run.
+
+
+VERIFICATION (local, this session)
+----------------------------------
+  - Release build, -Werror: clean.
+  - Debug build, -Werror: clean.
+  - ctest (full and NSE_BUILD_APP=OFF): 3/3 pass.
+  - Engine-headless configure/build/test: pass with only the Catch2 fetch.
+  - xvfb-run ./nse_app --frames N: exit 0, zero GL errors; docked layout +
+    spinning triangle confirmed via screenshot (llvmpipe software GL).
+
+STILL OPEN
+----------
+  - GitHub Actions CI run in progress on the branch (all four jobs launched).
+  - Human check per the plan's definition of done: Lucas confirms the window
+    + spinning triangle on real hardware.
