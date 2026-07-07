@@ -28,8 +28,9 @@ namespace nse::physics {
 
 // Uncollided transmission T = exp(-mu * x) through thickness x_cm of a
 // medium with linear attenuation coefficient mu (1/cm). Requires x >= 0,
-// mu >= 0; T is in (0, 1] and monotonically decreasing in x. x == 0 gives
-// exactly 1; mu == 0 gives 1 for all x.
+// mu >= 0; T is monotonically decreasing in x, in (0, 1] until it underflows
+// to exactly 0 for large mu * x. x == 0 gives exactly 1; mu == 0 gives 1 for
+// all x.
 double uncollided_transmission(double mu_per_cm, double x_cm);
 
 // Engineering thicknesses derived from a linear attenuation coefficient
