@@ -21,8 +21,8 @@ double material_mu(const data::Material& mat, double energy_MeV, Coherent c,
 }  // namespace
 
 double uncollided_transmission(double mu_per_cm, double x_cm) {
-    // exp(-mu x): mu == 0 or x == 0 both give exactly 1 without touching
-    // std::exp, so the degenerate cases are bit-exact.
+    // exp(-mu x): with mu == 0 or x == 0 the exponent is +-0.0, and IEEE
+    // std::exp(+-0.0) is exactly 1.0, so the degenerate cases are bit-exact.
     return std::exp(-mu_per_cm * x_cm);
 }
 
