@@ -55,6 +55,14 @@ Authoritative references (read these before large changes):
 
 ## Repository layout
 
+The authoritative repo **map** — module responsibilities and how they map onto
+the SOLID seams above — lives in **`ARCHITECTURE.md`**. Keep it current: when
+you add, move, or retire a *seam* (a new `Process`, a tally, geometry/navigator,
+a new top-level directory or CMake target), update `ARCHITECTURE.md` in the same
+change. It is a seam-level map, not a file inventory — do not update it per file,
+and do not let it drift from the code.
+
+- `ARCHITECTURE.md` — the repo map / module responsibilities (see above).
 - `rough_plan.txt` — the plan (see above).
 - `docs/` — the physics write-up (Typst source + compiled PDF).
 - `data/photon/` — NIST XCOM photon data. **Kept as a validation/regression
