@@ -246,9 +246,23 @@ Phase 2 - Data loading + materials  [DONE 2026-07-07]
     (34 tests) green in Debug + Release, app ON + OFF; no new CI jobs — the
     new sources/tests join the existing five.
 
-Phase 3 - Analytic baseline
+Phase 3 - Analytic baseline  [DONE 2026-07-07]
   Exponential attenuation through a slab, plotted live with ImPlot. Ground
   truth for validating the MC.
+  - Engine: nse::physics::attenuation (new nse/physics/ seam) — pure
+    Beer-Lambert math (T=exp(-mu x), MFP/HVL/TVL) with no data dependency,
+    plus a thin Material adapter (linear_attenuation, transmission_vs_
+    thickness, attenuation_vs_energy) that pulls mu(E) from a bound Material.
+    Without-coherent total is the canonical baseline; with-coherent exposed
+    for overlay. The engine's first physics consumer of Material.
+  - App: startup DataLibrary load (--data-dir / NSE_DATA_DIR / compile-time
+    default; non-fatal on missing data) building preset Materials (Water,
+    Aluminium, Iron, Lead, Concrete); a dockable Attenuation panel recomputes
+    and replots T(x) and mu(E) live from the engine adapter every frame.
+  - Acceptance: Beer-Lambert identities exact/tight; data-backed adapter mu
+    matches Material's totals bit-for-bit; full suite (47 tests) green in
+    Debug + Release, app ON + OFF; headless nse_app --frames smoke run green
+    with data present and absent; no new CI jobs.
 
 Phase 4 - Photon MC, 1D slab
   Free-path sampling, process selection, Klein-Nishina angles, transmission
