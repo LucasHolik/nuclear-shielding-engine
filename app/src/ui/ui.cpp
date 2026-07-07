@@ -37,7 +37,8 @@ void Ui::begin_frame() {
     ImGui::NewFrame();
 }
 
-void Ui::draw(unsigned int scene_texture, float frame_time_seconds) {
+void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
+              const PresetMaterials& materials) {
     const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
     if (!dock_layout_checked_) {
@@ -53,9 +54,11 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds) {
                 dockspace_id, ImGui::GetMainViewport()->WorkSize);
             ImGuiID center = dockspace_id;
             const ImGuiID right = ImGui::DockBuilderSplitNode(
-                center, ImGuiDir_Right, 0.30f, nullptr, &center);
+                center, ImGuiDir_Right, 0.32f, nullptr, &center);
             ImGui::DockBuilderDockWindow("Viewport", center);
+            // Stats and Attenuation share the right column as tabs.
             ImGui::DockBuilderDockWindow("Stats", right);
+            ImGui::DockBuilderDockWindow("Attenuation", right);
             ImGui::DockBuilderFinish(dockspace_id);
         }
     }
@@ -109,6 +112,8 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds) {
         }
     }
     ImGui::End();
+
+    attenuation_panel_.draw(materials);
 
     if (show_imgui_demo_) {
         ImGui::ShowDemoWindow(&show_imgui_demo_);
