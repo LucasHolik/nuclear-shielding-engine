@@ -1,14 +1,18 @@
 #pragma once
 
+#include "ui/attenuation_panel.hpp"
+
 #include <array>
 
 struct GLFWwindow;
 
 namespace nse::app {
 
+class PresetMaterials;
+
 // ImGui + ImPlot lifetime and the application's panels: the Viewport
 // (3D scene texture), Stats (frame-time readout + rolling ImPlot graph),
-// and the demo windows behind a Debug menu.
+// the Attenuation baseline panel, and the demo windows behind a Debug menu.
 class Ui {
 public:
     explicit Ui(GLFWwindow* window);
@@ -20,8 +24,9 @@ public:
     void begin_frame();
 
     // Builds all panels. `scene_texture` is the scene FBO's colour texture,
-    // shown in the Viewport panel.
-    void draw(unsigned int scene_texture, float frame_time_seconds);
+    // shown in the Viewport panel; `materials` feeds the Attenuation panel.
+    void draw(unsigned int scene_texture, float frame_time_seconds,
+              const PresetMaterials& materials);
 
     // Renders the accumulated draw data to the current framebuffer.
     void end_frame();
@@ -37,6 +42,8 @@ private:
     bool show_imgui_demo_ = false;
     bool show_implot_demo_ = false;
     bool dock_layout_checked_ = false;
+
+    AttenuationPanel attenuation_panel_;
 
     // Rolling frame-time history (milliseconds).
     std::array<float, 512> frame_times_ms_{};
