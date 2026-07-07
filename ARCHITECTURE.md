@@ -17,17 +17,18 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 *intent*; do not paste signatures.
 
-Current milestone: **Phase 0 (data pipeline + data layer) essentially
-complete**; the transport engine is the next build-out. Modules that do not
-yet exist are marked *(planned)* and describe the intended seam, not code on
-disk.
+Current milestone: **Phase 3 (analytic attenuation baseline) complete** —
+the data layer feeds a first physics seam (`nse/physics/`) and a live GUI
+plot. The Monte Carlo transport engine is the next build-out. Modules that do
+not yet exist are marked *(planned)* and describe the intended seam, not code
+on disk.
 
 ## Top-level layout
 
 | Path | Owns | Seam |
 | --- | --- | --- |
 | `engine/` | The `nse::engine` static library (`nse::engine` alias, public headers under `engine/include/nse/`). Pure C++20, **no GUI dependencies**. | The whole physics core; the engine/GUI boundary (Dependency Inversion). |
-| `app/` | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`), and our own 3D scene renderer (`render/`). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
+| `app/` | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation baseline panel), our own 3D scene renderer (`render/`), and startup nuclear-data loading into preset Materials (`model/`, non-fatal on missing data). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
 | `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`. | Keeps raw-format parsing out of the engine entirely (Dependency Inversion). |
 | `data/processed/` | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open. | The data the engine actually memory-maps. |
 | `data/photon/` | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.** | Feeds the Phase 0 XCOM acceptance gate. |
@@ -62,6 +63,19 @@ one job:
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
 - `errors` — the data layer's exception types.
+
+### Physics — `nse/physics/` (built)
+
+The first physics seam consuming the data layer. Full SOLID applies (this is
+not the hot path).
+
+- `attenuation` — the closed-form Beer-Lambert uncollided-beam baseline
+  (`T = exp(-mu x)`, mean-free-path / half- and tenth-value layers). Split by
+  SRP into pure math (no data dependency, reusable by Phase 4's MC
+  validation) and a thin **Material adapter** (`linear_attenuation`,
+  `transmission_vs_thickness`, `attenuation_vs_energy`) — the narrow analytic
+  interface the GUI consumes, handing back plain `Curve` arrays. It is the
+  ground truth Phase 4's scatter-disabled Monte Carlo must reproduce.
 
 ### Transport core *(planned)*
 

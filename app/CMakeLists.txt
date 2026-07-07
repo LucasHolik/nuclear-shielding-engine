@@ -9,7 +9,9 @@ target_include_directories(nse_glad SYSTEM PUBLIC third_party/glad/include)
 add_executable(nse_app
   src/main.cpp
   src/platform/window.cpp
+  src/model/preset_materials.cpp
   src/ui/ui.cpp
+  src/ui/attenuation_panel.cpp
   src/render/shader.cpp
   src/render/scene_view.cpp
 )
@@ -19,6 +21,13 @@ target_link_libraries(nse_app PRIVATE
   nse_glad
   nse::implot # pulls in nse::imgui and glfw
   nse_warnings
+)
+
+# Default nuclear-data directory, resolved at startup unless --data-dir or
+# NSE_DATA_DIR overrides it. Mirrors how the tests get NSE_TEST_DATA_DIR;
+# points at the repo's committed data/ so a dev build "just runs".
+target_compile_definitions(nse_app PRIVATE
+  NSE_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
 )
 
 if(APPLE)
