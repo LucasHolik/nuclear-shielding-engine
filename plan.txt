@@ -1,0 +1,440 @@
+PHASE 4 — PHOTON MONTE CARLO IN A 1D SLAB
+=========================================
+
+The first real Monte Carlo. Turn the static data + analytic baseline of
+Phases 0-3 into a transport engine: sample free paths, cross boundaries,
+select and sample photon interactions (Klein-Nishina angles, S(q,Z)/F(q,Z)
+binding), score transmission/flux/deposition tallies with honest error bars,
+and carry statistical weight through implicit capture + Russian roulette.
+
+Deliverable (rough_plan.txt lines 267-272; docs roadmap row 4, chapters
+@sec:mc, @sec:transport, @sec:photons, @sec:tallies, @sec:vr): a headless,
+deterministic photon transport engine over a 1D multi-slab geometry, validated
+against (a) the Phase 3 Beer-Lambert baseline with scattering off, (b) XCOM
+half-value layers, and (c) ANSI/ANS-6.4.3 buildup factors with scattering on.
+
+
+0. HOW THIS RESPECTS THE DESIGN PHILOSOPHY (READ FIRST)
+-------------------------------------------------------
+Phase 4 is where the "modified SOLID" split earns its keep. Two register:
+
+SEAMS (full SOLID) — stable interfaces, each with one reason to change:
+  - Process (interface) + ProcessManager   [Open/Closed, Liskov]
+  - Navigator/Geometry (1D slab impl)      [Interface Segregation]
+  - Tally family                           [Single Responsibility]
+  - Source (interface) + point/beam impls
+  - Simulation driver                      [engine/GUI boundary]
+Adding a new photon process = new Process subclass + registration. It must
+NEVER require editing TransportLoop. If it does, the design is broken — stop
+and fix the seam, not the loop. Every Process::sample() honours one contract
+(conserves energy, returns {E_deposited, secondaries}, leaves a valid state),
+policed by the per-history energy-conservation audit (Liskov made executable).
+
+HOT PATH (SOLID relaxed, performance wins) — runs billions of times:
+  - RNG (counter-based, per-history substream)
+  - free-path sampling, boundary distance, process selection inner loop
+  - CrossSectionTable lookups (already flat, from Phase 2)
+Here: flat arrays, plain structs, no per-lookup/per-flight virtual calls.
+Virtual dispatch ONCE per collision (Process::sample) is allowed and is the
+only indirection the inner loop pays. Particle/Vec3 are trivially-copyable
+value types; the ParticleStack is a flat vector; tallies accumulate into plain
+doubles and are reduced at the end. Keep the loop small and behind the clean
+Process/Navigator/Tally seams above.
+
+House conventions carried in from CLAUDE.md, non-negotiable:
+  - Units: MeV, cm. (m_e c^2 = 0.51099895 MeV, r_e, etc. as constants.)
+  - weight is a first-class Particle field from day one; EVERY tally scores
+    w * contribution.
+  - Every tally carries first AND second moments per HISTORY (not per event);
+    every result ships with a relative error and an FOM.
+  - RNG: per-history deterministic counter-based substreams => results
+    identical regardless of thread count. Designed in now even if Phase 4
+    runs single-threaded.
+  - Debug builds run the per-history energy-conservation assertion
+    (E_source = E_deposited + E_escaped).
+  - Engine stays pure C++, no GUI deps; all tests offline + headless.
+  - Tests accompany the phase; Phases 0-3 stay green; run the FULL suite
+    (Debug + Release, app ON + OFF) before committing.
+
+
+1. SCOPE — IN / OUT
+-------------------
+IN (Phase 4):
+  - 1D geometry only: a stack of parallel slabs (finite in x, infinite in
+    y/z), each a Material, behind a narrow Navigator interface.
+  - Photon processes: Compton (incoherent, Klein-Nishina + S(q,Z)),
+    Rayleigh (coherent, F(q,Z)), photoelectric (absorption), pair production.
+  - Charged secondaries + fluorescence/annihilation: KERMA APPROXIMATION —
+    deposit their energy locally at the collision site (docs @sec:kerma).
+    Energy is conserved exactly; the spatial error is bounded by the (mm)
+    electron range. No electrons, no photon-cascade secondaries yet.
+  - Variance reduction: implicit capture (survival biasing) + Russian
+    roulette. Weights first-class.
+  - Sources: monodirectional monoenergetic pencil beam (HVL/analytic checks)
+    and point-isotropic monoenergetic (buildup checks).
+  - Tallies: surface-crossing (transmission), track-length flux (optionally
+    energy-binned), energy deposition. All with first/second moments + FOM.
+  - Driver that runs N histories with per-history RNG substreams and reduces.
+
+OUT (later phases, explicitly deferred, referenced so nobody re-scopes them):
+  - Full CSG geometry + 3D navigator + cell importances -> Phase 5.
+  - Fluorescence cascade, annihilation-photon transport, real charged-particle
+    transport -> Phase 6/7 (kerma stands in until then).
+  - Weight windows, geometry splitting, exponential transform -> Phase 5+.
+  - Threaded reduction / progress UI -> Phase 9 (but RNG is built thread-ready
+    now; a determinism test proves it).
+  - Doppler broadening of Compton (documented approximation, docs @sec:compton).
+  - Any GUI wiring of the MC (a minimal app panel is optional polish, see 11).
+
+
+2. NEW MODULE MAP (seams to add; update ARCHITECTURE.md in the same change)
+--------------------------------------------------------------------------
+engine/include/nse/ , engine/src/ :
+
+  core/            FOUNDATIONS (new top-level engine dir)
+    vec3           Vec3: double3 value type — add, scale, dot, cross, norm,
+                   normalise. Trivially copyable. Engine's own math (legacy
+                   cpp/Vector3D is NOT extended). Header-only if it stays
+                   inline-thin.
+    constants      Physical constants for kinematics: m_e c^2 (MeV), classical
+                   electron radius, hc for the momentum-transfer conversion,
+                   Avogadro (move/alias the one already in material.hpp — keep
+                   one definition). Units documented.
+
+  random/          RNG (hot path; SOLID relaxed)
+    philox         Counter-based generator (Philox-2x64 or 4x32). Pure
+                   function: (key, counter) -> uniform bits. No global state.
+    rng            Thin per-history stream over philox: seed = (run_seed,
+                   history_index); next_double() in [0,1), plus helpers
+                   (isotropic_direction, exponential free path). Skip-ahead is
+                   free (counter add). This is the keystone of thread-count-
+                   independent results.
+
+  physics/         PROCESSES (seam; full SOLID) — extends the existing dir
+    process        Process interface: xs(E) [macroscopic, from Material] and
+                   sample(Particle&, Rng&) -> SampleResult{E_deposited,
+                   secondaries[], survived}. Plus a compile-time/queryable
+                   flag: is_scattering vs is_absorbing (for implicit capture).
+                   Documents the Liskov contract.
+    kinematics     Pure, data-free sampling math, unit-testable in isolation:
+                   Klein-Nishina angle sampler (Kahn low-E + Koblinger high-E,
+                   both exact), Compton energy from @eq:compton-kin, momentum-
+                   transfer x(theta,E) in inverse-angstrom, isotropic dir, etc.
+    compton        Incoherent process: KN angle * S(q,Z) rejection, scattered
+                   photon continues, recoil-electron energy deposited (kerma).
+    rayleigh       Coherent process: F(q,Z)^2 * Thomson rejection, direction
+                   change only, no deposit.
+    photoelectric  Absorption: deposit E locally (photoelectron + relaxation,
+                   kerma). Kills the photon (analog) / contributes to Sigma_a
+                   (implicit capture).
+    pair           Pair/triplet above threshold: deposit E locally (kerma;
+                   annihilation photons deferred to Phase 6, documented).
+    process_manager  Per-particle-type registry. Owns partial-xs selection at
+                   a collision and the Sigma_total / Sigma_absorption /
+                   Sigma_scatter split that implicit capture reads. Adding a
+                   process = register() here; TransportLoop is untouched.
+
+  geometry/        NAVIGATOR (seam; Interface Segregation)
+    navigator      Narrow interface transport depends on: distance_to_boundary
+                   (pos,dir) and find_cell(pos) -> cell index -> Material*.
+                   NOTHING else is exposed (no slab internals, no future CSG).
+    slab_geometry  The Phase 4 implementation: an ordered stack of slab
+                   boundaries along +x, each interval a Material. Phase 5's CSG
+                   navigator will implement the SAME interface and drop in.
+
+  transport/       THE LOOP (hot path; SOLID relaxed) + its value types
+    particle       Particle: type, E (MeV), pos (Vec3), dir (Vec3, unit),
+                   weight, alive flag, history id. Trivially copyable.
+    particle_stack Shared LIFO bank of secondaries (flat vector). The keystone
+                   for coupled multi-particle transport (only photons push
+                   today, but the shape is universal).
+    source         Source interface + PencilBeam and PointIsotropic impls;
+                   emit(Rng&) -> Particle. Monoenergetic v1; spectra later.
+    transport_loop Free-path sample -> min(coll, boundary) -> move (score
+                   track-length) -> cross boundary & resample, OR collide
+                   (implicit capture weight cut, select scattering process,
+                   sample, push secondaries) -> roulette on low weight ->
+                   repeat until escaped / E<E_cut / rouletted. Applies the VR
+                   policy generically (see 5); contains NO per-process code.
+
+  tally/           SCORING (seam; SRP)
+    moment_accumulator  first + second moment, count; mean, variance,
+                   std-error, relative error. Scores through weight. The one
+                   place statistics live (docs @eq:stats).
+    surface_tally  Weighted crossings of a surface -> transmission fraction.
+    track_length_tally  sum(w*l)/(N*V) flux, optionally energy-binned (spectra).
+    energy_deposition_tally  sum of E_dep per region -> dose route (a).
+    Each tally accumulates PER HISTORY (buffer within a history, commit one
+    score at history end) so correlated events don't fake down the error.
+
+  sim/             DRIVER (engine/GUI boundary)
+    simulation     Owns geometry + materials + ProcessManager + tallies +
+                   source + run_seed + E_cut + VR params. run(N): for each
+                   history, seed a substream, emit source particle(s), drive
+                   the loop, commit per-history tally scores. Reduce -> results
+                   with error bars + FOM + a largest-score diagnostic
+                   (docs @sec:tallies "Statistics done honestly"). This is the
+                   narrow run/read/report interface the GUI will consume — no
+                   engine internals leak.
+
+Material change (small, backward-compatible): also bind table ids 6 (S(x,Z))
+and 7 (F(x,Z)) — already present in photon.bin per data_format.md 3.1 — and
+expose linear-linear lookups (data_format.md 2.2; value legitimately 0 at
+x=0, so NO log arrays). Keep the existing 1-5 xs API untouched so Phases 2/3
+stay bit-for-bit.
+
+
+3. BUILD ORDER (each step ships tests; suite green before the next)
+------------------------------------------------------------------
+Ordered so every step is independently testable and never breaks a prior one.
+
+Step 1 — Foundations: Vec3 + constants + RNG.
+  Tests: Vec3 algebra identities; RNG uniformity (mean/variance, chi-square
+  bucket), reproducibility (same seed -> same stream), substream independence,
+  and skip-ahead == sequential. This is the bedrock of determinism.
+
+Step 2 — Particle, ParticleStack, Source.
+  Tests: pencil beam is mono/collimated; point-isotropic direction histogram
+  is uniform on the sphere (cos-theta flat); weight defaults to 1; stack
+  push/pop LIFO; trivially-copyable static_asserts.
+
+Step 3 — Navigator interface + SlabGeometry.
+  Tests: distance_to_boundary for forward/backward/oblique rays and grazing
+  cases; find_cell at interiors and exactly on boundaries; single slab and
+  multi-slab stacks; a ray exiting the geometry.
+
+Step 4 — Process seam + kinematics + ProcessManager, physics UNIT tests only
+  (no transport yet).
+  Tests (docs @sec:validation "Unit-level physics"): Compton kinematics
+  @eq:compton-kin exact; sampled KN angle histogram matches @eq:kn (chi-square
+  vs the analytic dsigma/dOmega) across energies spanning Kahn/Koblinger
+  regimes; free-path samples histogram to Sigma*exp(-Sigma s); Rayleigh angle
+  histogram matches F(q,Z)^2*(1+cos^2); S(q,Z) suppression present at low E in
+  lead. ProcessManager partial-xs selection frequencies match Sigma_i/Sigma_t.
+
+Step 5 — TransportLoop (ANALOG first: absorption kills, no VR).
+  Wire source -> loop -> surface tally. Cross-check against Beer-Lambert with
+  scattering processes DISABLED (only photoelectric present, or a monoenergetic
+  no-scatter material): transmission must equal exp(-mu x) within statistics
+  (docs @sec:validation "Analytic transport limits"). Turn on the per-history
+  energy-conservation assertion here and keep it on in Debug forever.
+
+Step 6 — Tallies with moments.
+  Tests: moment_accumulator mean/variance/rel-error vs closed forms; a known
+  weighted sample reproduces exact mean and error; per-history commit (two
+  correlated events in one history give the right — larger — error than if
+  treated independently); track-length flux in a void matches analytic;
+  transmission tally == analytic within error bars; FOM computed and stable
+  as N grows.
+
+Step 7 — Variance reduction: implicit capture + Russian roulette.
+  Implemented as a generic policy the loop applies (see 5), driven by
+  Sigma_a/Sigma_t from ProcessManager — NO per-process edits, NO loop edits
+  when a process is added.
+  Tests: with VR on vs off, the transmission ESTIMATE agrees within combined
+  error bars (unbiasedness — the whole point of @eq:weight), while the FOM
+  for a thick slab RISES (efficiency). Roulette preserves expectation
+  (histogram of surviving weights). Energy audit still holds with weights.
+
+Step 8 — Simulation driver + full acceptance suite.
+  Assemble the driver; run the two headline validations (below) as permanent
+  regressions. Wire FOM + largest-score diagnostic into results.
+
+Step 9 — Docs + architecture.
+  Update ARCHITECTURE.md (new seams: Process/ProcessManager, Navigator/slab,
+  Tally family, RNG, transport, sim); flip its "Current milestone" to Phase 4.
+  If any algorithm choice deviates from the write-up, reconcile
+  docs/physics_and_simulation.typ (rebuild the PDF with the Python `typst`
+  package per CLAUDE.md). Add CMake sources to engine/CMakeLists.txt and tests
+  to tests/CMakeLists.txt (no new CI jobs needed — join the existing set).
+
+Step 10 (optional polish) — a headless-safe app panel, see 11.
+
+
+4. PHYSICS DETAIL (what each Process does)
+------------------------------------------
+Momentum transfer: the S/F tables are indexed by x in inverse angstroms
+(data_format.md 2.2). Convert from scattering angle via
+x = (E_photon / (h c)) * sin(theta/2) with E in the tables' convention; the
+exact constant lives in core/constants and is unit-tested against a known
+(E, theta) -> x pair. Linear-linear interpolation; x starts at 0.
+
+Compton (incoherent, table 2 + S table 6):
+  1. Sample theta from Klein-Nishina @eq:kn — Kahn's rejection below ~1.5 MeV,
+     Koblinger's direct method above. Both exact; pick by energy.
+  2. Accept with probability S(x(theta,E),Z)/S_max (binding suppression).
+     For a compound, use a per-element or Sigma-weighted S; document the choice.
+  3. E' from @eq:compton-kin; recoil electron E-E' deposited locally (kerma).
+  4. Scattered photon continues with E', new direction; it is the SAME
+     particle (survives) — this is what builds the buildup factor.
+
+Rayleigh (coherent, table 3 + F table 7):
+  Sample theta from (1+cos^2 theta) * F(x,Z)^2 by rejection. No energy change,
+  no deposit; only dir changes. Small-angle dominated.
+
+Photoelectric (table 1): absorbs the photon. Deposit E locally (kerma covers
+  photoelectron + fluorescence/Auger; the real cascade is Phase 6). In analog
+  mode this terminates the history; under implicit capture it is part of
+  Sigma_a and never explicitly "fires".
+
+Pair (tables 4 + 5, above threshold): absorbs the photon; deposit E locally
+  (kerma). Annihilation-photon pair deferred to Phase 6 (documented). Minor
+  below a few MeV — not central to HVL/buildup validation but present and
+  correct in the total.
+
+E_cut: below the cutoff a photon deposits its remaining energy locally and
+dies (default ~1 keV, at/above the data window's lower edge — never below
+coverage; hard-error policy from Phase 2 is preserved).
+
+
+5. VARIANCE REDUCTION (generic, Open/Closed-preserving)
+-------------------------------------------------------
+Implicit capture (survival biasing, docs @eq:implicit):
+  At every collision, DO NOT sample absorption as a terminal event. Instead:
+    deposit E * w * (Sigma_a/Sigma_t) locally (the absorbed weight's energy),
+    reduce weight:  w <- w * (1 - Sigma_a/Sigma_t),
+    then select among SCATTERING processes only (renormalised by Sigma_s).
+  Sigma_a, Sigma_s come from ProcessManager summing over processes tagged
+  absorbing/scattering — so this is fully data-driven and needs no edit when a
+  new process is registered. Energy accounting stays exact (audit enforces).
+
+Russian roulette (docs): when w < w_min, kill with probability 1-p, else
+  restore w <- w/p. Expectation preserved (@eq:weight). Reclaims the CPU that
+  implicit capture's shrinking-weight swarm would otherwise waste.
+
+Both are a WeightControl policy object the TransportLoop consults; analog mode
+= policy disabled (used by Step 5 and by the buildup runs if we want an analog
+cross-check). Log the FOM (@eq:fom) for VR-on vs VR-off so the win is
+measured, not assumed (docs @sec:vr impl note).
+
+
+6. TALLIES + STATISTICS (honest error bars)
+-------------------------------------------
+  - moment_accumulator: sum_k x_k, sum_k x_k^2, N -> mean, s^2 (@eq:stats),
+    relative error R, and the largest single-history score (diagnostic for
+    "no history dominates", docs @sec:tallies).
+  - PER-HISTORY scoring: a tally buffers contributions within one history and
+    commits ONE x_k at history end. Events inside a history are correlated;
+    scoring per-event underestimates the error. This is the subtle rule most
+    worth a dedicated test.
+  - Surface-crossing tally -> transmission (headline slab number).
+  - Track-length tally sum(w*l)/(N*V) -> flux, energy-binnable for the
+    Compton-softened spectrum with depth.
+  - Energy-deposition tally -> dose route (a) (kerma deposits at collision
+    site). Route (b) flux-to-dose folding is available once a flux spectrum
+    tally exists; can be a stretch item.
+  - Everything scores w * contribution. A result with R below ~5-10%, falling
+    as 1/sqrt(N), no dominant history, is "trustworthy" — encode those as soft
+    checks in the acceptance tests.
+
+
+7. RNG + DETERMINISM (thread-ready from day one)
+------------------------------------------------
+Counter-based (Philox). History k draws from substream seeded by (run_seed,
+k); within a history the counter increments per draw. Consequences tested:
+  - Same run_seed + same N -> bit-identical tallies, every run.
+  - A single-thread run and a (future) multi-thread run over the same k-range
+    produce identical physics — proven now by running histories in a shuffled
+    order (or two std::threads splitting the range) and asserting identical
+    reduced tallies. Phase 4 may reduce single-threaded; the guarantee is
+    structural, not incidental.
+  - Any history is replayable in isolation (seed by its k) — the debugging
+    superpower the write-up calls for (docs @sec:mc RNG).
+
+
+8. VALIDATION / ACCEPTANCE (graduate into permanent regressions)
+----------------------------------------------------------------
+Per CLAUDE.md, these become regression tests all later phases keep green:
+
+  V1 Unit-level physics (Step 4): KN angles vs @eq:kn, free path vs
+     Sigma*exp(-Sigma s), Compton kinematics exact, Rayleigh vs F^2 term,
+     S(q,Z) suppression. Chi-square with fixed seeds so CI is deterministic.
+
+  V2 Analytic transport limit (Step 5): scattering OFF, MC transmission ==
+     exp(-mu x) within statistics, for several materials/energies/thicknesses.
+     Half-value layer: solve for x with T=0.5, compare to ln2/mu(E) from the
+     Phase 3 adapter (which itself matches Material bit-for-bit). Ties Phase 4
+     back to Phase 3 exactly.
+
+  V3 Buildup factors (Step 8): scattering ON, compare slab dose/flux buildup
+     B = (total)/(uncollided) to ANSI/ANS-6.4.3 references, within a
+     documented tolerance (buildup factors are engineering data; expect
+     ~5-10% MC-vs-tabulated agreement — set the exact tolerance when the first
+     numbers land, mirroring the Phase 0 gate's documented-tolerance style).
+     This is the first test that exercises data+sampling+transport+tallies+
+     statistics at once (docs @sec:validation).
+
+  V4 Energy-conservation audit (always, Debug): per history
+     E_source = E_deposited + E_escaped to fp tolerance. On continuously.
+
+  V5 RNG determinism + thread-independence (Step 1/7): see 7.
+
+Reference data for V3: commit a small fixture of ANSI/ANS-6.4.3 buildup
+factors (a few materials x energies x mfp depths) with provenance in a sidecar,
+mirroring how data/photon XCOM files serve as an independent reference. Treat
+it as a committed regression reference, never a runtime input.
+
+
+9. OPEN DECISIONS (recommended default in brackets — confirm before Step 8)
+---------------------------------------------------------------------------
+D1 Buildup geometry/source. ANS-6.4.3 tabulates point-isotropic-in-INFINITE-
+   -medium buildup. A finite slab with a broad/point beam is a different
+   configuration.  [Default: implement point-isotropic source in a thick
+   single-material slab and score at depth in mfp, matching the ANS-6.4.3
+   configuration as closely as 1D allows; document the geometry mismatch and
+   its expected effect, exactly like the Phase 0 tolerance notes.] Alternative:
+   validate against published broad-beam slab buildup if we prefer a cleaner
+   1D match. RECOMMEND the default; revisit if agreement is poor.
+
+D2 Klein-Nishina sampler. [Default: Kahn (E < ~1.5 MeV) + Koblinger (above),
+   the standard EGS/Geant4 pairing, both exact.] Simpler single-method options
+   exist but cost efficiency; not worth it.
+
+D3 S(q,Z) for compounds. [Default: apply S per-element on the element actually
+   struck (sample which element by its Sigma_incoherent share), which is the
+   physically correct independent-atom picture.] A Sigma-weighted average S is
+   a cheaper approximation; document whichever ships.
+
+D4 Threading in Phase 4. [Default: single-threaded run loop, but RNG + tally
+   reduction structured for the Phase 9 threading, with the determinism test
+   proving thread-count independence now.] Full std::thread runs can slip to
+   Phase 9 without any redesign.
+
+D5 Pair-production products under kerma. [Default: deposit all pair energy
+   locally in Phase 4; annihilation photons + charged transport arrive in
+   Phase 6/7.] Consistent with the write-up's staged plan.
+
+
+10. FILES TOUCHED (summary)
+---------------------------
+  NEW engine dirs: nse/core, nse/random, nse/geometry, nse/transport, nse/tally,
+      nse/sim; NEW files under nse/physics (process, kinematics, compton,
+      rayleigh, photoelectric, pair, process_manager).
+  EDIT: engine/CMakeLists.txt (add sources), tests/CMakeLists.txt (add tests),
+      material.{hpp,cpp} (bind + expose S/F factor tables), ARCHITECTURE.md
+      (new seams + milestone), possibly docs/physics_and_simulation.typ
+      (reconcile any algorithm deviation) + rebuilt PDF.
+  NEW tests mirror engine layout under tests/engine/{core,random,physics,
+      geometry,transport,tally,sim}; V1-V5 acceptance tests included.
+  NEW committed reference: ANS-6.4.3 buildup fixture + provenance sidecar.
+
+
+11. OPTIONAL GUI POLISH (only if time; must stay headless-safe)
+---------------------------------------------------------------
+A dockable "Monte Carlo" panel: pick material/energy/thickness/N, run the slab
+sim on a worker, overlay MC transmission (with error bars) on the Phase 3
+analytic curve, show FOM + relative error. Consumes ONLY the sim/ narrow
+interface (Interface Segregation) — no engine internals. The engine build/test
+path and CI (NSE_BUILD_APP=OFF, headless smoke run) are unchanged and must stay
+green with and without this panel.
+
+
+ACCEPTANCE FOR "PHASE 4 DONE"
+----------------------------
+  [ ] V1-V5 all green and committed as regressions.
+  [ ] Full suite green: Debug + Release, NSE_BUILD_APP ON + OFF, headless.
+  [ ] Phases 0-3 regressions still bit-for-bit (XCOM gate, Beer-Lambert
+      identities) — Phase 4 added seams, changed no prior numbers.
+  [ ] Energy-conservation assertion on in Debug and passing.
+  [ ] No edit to TransportLoop was needed to add any process (Open/Closed).
+  [ ] ARCHITECTURE.md updated; docs reconciled; FOM logged per run.
