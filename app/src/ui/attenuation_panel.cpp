@@ -54,6 +54,13 @@ void AttenuationPanel::draw(const PresetMaterials& materials) {
     }
 
     const auto& entries = materials.materials();
+    if (entries.empty()) {
+        // ok() with no presets shouldn't happen, but guard the clamp/index
+        // below (std::clamp with hi < lo is UB) rather than trust it.
+        ImGui::TextWrapped("No preset materials available.");
+        ImGui::End();
+        return;
+    }
     material_index_ =
         std::clamp(material_index_, 0, static_cast<int>(entries.size()) - 1);
     const nse::data::Material& mat = entries[material_index_].material;
