@@ -10,8 +10,10 @@ and carry statistical weight through implicit capture + Russian roulette.
 Deliverable (rough_plan.txt lines 267-272; docs roadmap row 4, chapters
 @sec:mc, @sec:transport, @sec:photons, @sec:tallies, @sec:vr): a headless,
 deterministic photon transport engine over a 1D multi-slab geometry, validated
-against (a) the Phase 3 Beer-Lambert baseline with scattering off, (b) XCOM
-half-value layers, and (c) ANSI/ANS-6.4.3 buildup factors with scattering on.
+against (a) the Phase 3 Beer-Lambert baseline with collisions made terminal,
+(b) XCOM half-value layers, and (c) two-tier buildup / scattered-field
+references (G-P buildup factors via Shultis & Faw + a Geant4/MCNP code-to-code
+slab benchmark; see D1) with scattering on.
 
 
 0. HOW THIS RESPECTS THE DESIGN PHILOSOPHY (READ FIRST)
@@ -163,6 +165,9 @@ engine/include/nse/ , engine/src/ :
                    place statistics live (docs @eq:stats).
     surface_tally  Weighted crossings of a surface -> transmission fraction.
     track_length_tally  sum(w*l)/(N*V) flux, optionally energy-binned (spectra).
+                   The slab is infinite in y/z, so V is a BOUNDED per-bin
+                   volume (unit cross-sectional area x bin thickness) — score
+                   per unit area, never a literally infinite slab volume.
     energy_deposition_tally  sum of E_dep per region -> dose route (a).
     Each tally accumulates PER HISTORY (buffer within a history, commit one
     score at history end) so correlated events don't fake down the error.
@@ -212,12 +217,18 @@ Step 4 — Process seam + kinematics + ProcessManager, physics UNIT tests only
   histogram matches F(q,Z)^2*(1+cos^2); S(q,Z) suppression present at low E in
   lead. ProcessManager partial-xs selection frequencies match Sigma_i/Sigma_t.
 
-Step 5 — TransportLoop (ANALOG first: absorption kills, no VR).
-  Wire source -> loop -> surface tally. Cross-check against Beer-Lambert with
-  scattering processes DISABLED (only photoelectric present, or a monoenergetic
-  no-scatter material): transmission must equal exp(-mu x) within statistics
-  (docs @sec:validation "Analytic transport limits"). Turn on the per-history
-  energy-conservation assertion here and keep it on in Debug forever.
+Step 5 — TransportLoop (ANALOG first: collisions kill, no VR).
+  Wire source -> loop -> surface tally. Beer-Lambert cross-check for the
+  UNCOLLIDED beam: keep the FULL Sigma_t but make EVERY collision terminal
+  (photon killed at first interaction, no scattered photon follows) and exclude
+  coherent, so Sigma_t == Material's total-without-coherent. Then the
+  transmitted (never-interacted) fraction must equal exp(-mu_woco * x) within
+  statistics. NOT Sigma_photoelectric alone: a Compton or pair collision also
+  removes a photon from the uncollided beam, so "only photoelectric present"
+  would under-attenuate and disagree with the Phase 3 baseline (docs
+  @sec:validation "Analytic transport limits"). Turn on the per-history
+  energy-conservation assertion here (exact in analog / implicit-capture; see
+  V4) and keep it in Debug.
 
 Step 6 — Tallies with moments.
   Tests: moment_accumulator mean/variance/rel-error vs closed forms; a known
@@ -234,7 +245,11 @@ Step 7 — Variance reduction: implicit capture + Russian roulette.
   Tests: with VR on vs off, the transmission ESTIMATE agrees within combined
   error bars (unbiasedness — the whole point of @eq:weight), while the FOM
   for a thick slab RISES (efficiency). Roulette preserves expectation
-  (histogram of surviving weights). Energy audit still holds with weights.
+  (histogram of surviving weights). Energy audit: the strict per-history
+  balance still holds under implicit capture (a deterministic weight cut) but
+  NOT under roulette — roulette conserves energy only in EXPECTATION — so run
+  the strict per-history assertion with roulette OFF and an ensemble balance
+  with it ON (see V4).
 
 Step 8 — Simulation driver + full acceptance suite.
   Assemble the driver; run the two headline validations (below) as permanent
@@ -255,9 +270,11 @@ Step 10 (optional polish) — a headless-safe app panel, see 11.
 ------------------------------------------
 Momentum transfer: the S/F tables are indexed by x in inverse angstroms
 (data_format.md 2.2). Convert from scattering angle via
-x = (E_photon / (h c)) * sin(theta/2) with E in the tables' convention; the
-exact constant lives in core/constants and is unit-tested against a known
-(E, theta) -> x pair. Linear-linear interpolation; x starts at 0.
+x = sin(theta/2)/lambda = (E_photon / (h c)) * sin(theta/2), x in inverse
+angstrom (data convention). Pin the exact form when implementing — watch the
+factor-of-2 / 4-pi conventions that differ between references; the constant
+(hc ~ 12.398 keV*angstrom) lives in core/constants and is unit-tested against a
+known (E, theta) -> x pair. Linear-linear interpolation; x starts at 0.
 
 Compton (incoherent, table 2 + S table 6):
   0. Pick the struck element (D3): draw u, walk cumulative per-element
@@ -372,8 +389,12 @@ Per CLAUDE.md, these become regression tests all later phases keep green:
      This is the first test that exercises data+sampling+transport+tallies+
      statistics at once (docs @sec:validation).
 
-  V4 Energy-conservation audit (always, Debug): per history
-     E_source = E_deposited + E_escaped to fp tolerance. On continuously.
+  V4 Energy-conservation audit (Debug): the strict per-history weighted balance
+     E_source = E_deposited + E_escaped holds EXACTLY in analog and implicit-
+     capture modes (deterministic) — asserted continuously there. Russian
+     roulette (and Phase 5 splitting) conserve energy only in EXPECTATION, so
+     with roulette ON the strict per-history assertion is replaced by an
+     ensemble balance (mean over histories) agreeing within statistics.
 
   V5 RNG determinism + thread-independence (Step 1/7): see 7.
 
