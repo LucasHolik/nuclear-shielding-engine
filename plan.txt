@@ -260,10 +260,14 @@ exact constant lives in core/constants and is unit-tested against a known
 (E, theta) -> x pair. Linear-linear interpolation; x starts at 0.
 
 Compton (incoherent, table 2 + S table 6):
-  1. Sample theta from Klein-Nishina @eq:kn — Kahn's rejection below ~1.5 MeV,
-     Koblinger's direct method above. Both exact; pick by energy.
-  2. Accept with probability S(x(theta,E),Z)/S_max (binding suppression).
-     For a compound, use a per-element or Sigma-weighted S; document the choice.
+  0. Pick the struck element (D3): draw u, walk cumulative per-element
+     macroscopic incoherent shares N_i*sigma_incoh,i(E). That element's Z sets
+     S(x,Z) below.
+  1. Sample theta from Klein-Nishina @eq:kn — Kahn's rejection below
+     3 m_e c^2 ~= 1.533 MeV, Koblinger's direct method above (D2). Both exact;
+     the crossover's rejection efficiency is measured in the Step 4 test.
+  2. Accept with probability S(x(theta,E),Z)/S_max (binding suppression) for
+     that element's Z.
   3. E' from @eq:compton-kin; recoil electron E-E' deposited locally (kerma).
   4. Scattered photon continues with E', new direction; it is the SAME
      particle (survives) — this is what builds the buildup factor.
@@ -356,11 +360,15 @@ Per CLAUDE.md, these become regression tests all later phases keep green:
      Phase 3 adapter (which itself matches Material bit-for-bit). Ties Phase 4
      back to Phase 3 exactly.
 
-  V3 Buildup factors (Step 8): scattering ON, compare slab dose/flux buildup
-     B = (total)/(uncollided) to ANSI/ANS-6.4.3 references, within a
-     documented tolerance (buildup factors are engineering data; expect
-     ~5-10% MC-vs-tabulated agreement — set the exact tolerance when the first
-     numbers land, mirroring the Phase 0 gate's documented-tolerance style).
+  V3 Buildup / scattered field (Step 8), two tiers per D1: scattering ON,
+     buildup B = (total)/(uncollided).
+       Tier 1: vs the G-P buildup factors (Harima; cited via Shultis & Faw),
+       point-isotropic source in a thick slab scored at depth in mfp. Expect
+       ~5-10% MC-vs-tabulated agreement (engineering data + documented 1D-vs-
+       infinite-medium geometry mismatch); fix the exact tolerance when the
+       first numbers land, Phase-0-gate style.
+       Tier 2: code-to-code vs Geant4 (or published MCNP) for our exact 1D
+       slab; acceptance = overlapping error bars.
      This is the first test that exercises data+sampling+transport+tallies+
      statistics at once (docs @sec:validation).
 
@@ -369,40 +377,54 @@ Per CLAUDE.md, these become regression tests all later phases keep green:
 
   V5 RNG determinism + thread-independence (Step 1/7): see 7.
 
-Reference data for V3: commit a small fixture of ANSI/ANS-6.4.3 buildup
-factors (a few materials x energies x mfp depths) with provenance in a sidecar,
-mirroring how data/photon XCOM files serve as an independent reference. Treat
-it as a committed regression reference, never a runtime input.
+Reference data for V3: commit a small fixture of G-P buildup factors (a few
+materials x energies x mfp depths, provenance = Shultis & Faw / Harima in a
+sidecar) plus the Tier-2 Geant4/MCNP slab benchmark inputs + reference results.
+Both are committed regression references, never runtime inputs — mirroring how
+data/photon XCOM files serve as an independent reference.
 
 
-9. OPEN DECISIONS (recommended default in brackets — confirm before Step 8)
----------------------------------------------------------------------------
-D1 Buildup geometry/source. ANS-6.4.3 tabulates point-isotropic-in-INFINITE-
-   -medium buildup. A finite slab with a broad/point beam is a different
-   configuration.  [Default: implement point-isotropic source in a thick
-   single-material slab and score at depth in mfp, matching the ANS-6.4.3
-   configuration as closely as 1D allows; document the geometry mismatch and
-   its expected effect, exactly like the Phase 0 tolerance notes.] Alternative:
-   validate against published broad-beam slab buildup if we prefer a cleaner
-   1D match. RECOMMEND the default; revisit if agreement is poor.
+9. DECISIONS (RESOLVED 2026-07-08)
+----------------------------------
+D1 Buildup validation reference. RESOLVED: two-tier scattered-field check.
+   ANSI/ANS-6.4.3-1991 was administratively WITHDRAWN in 2001 (failed ANS's
+   10-year update rule; a revision ANS-6.4.3-202x is in progress at ORNL), so
+   we do NOT cite the standard by name. The withdrawal is administrative, not
+   a repudiation of the data.
+     * Tier 1 (tabulated anchor): the geometric-progression (G-P) buildup
+       factors of Harima et al., cited via Shultis & Faw, "Radiation
+       Shielding" (republished independently of the withdrawn standard).
+       Point-isotropic-in-infinite-medium => run a point-isotropic source in a
+       thick single-material slab, score at depth in mfp; document the
+       geometry mismatch and its expected effect, Phase-0-tolerance-note style.
+     * Tier 2 (exact-geometry acid test): code-to-code against Geant4 (or
+       published MCNP slab results) for OUR precise 1D slab problem. Acceptance
+       = overlapping error bars. This is the modern, geometry-matched anchor
+       the docs already name (@sec:validation) and the direction the standard's
+       own revision is taking.
 
-D2 Klein-Nishina sampler. [Default: Kahn (E < ~1.5 MeV) + Koblinger (above),
-   the standard EGS/Geant4 pairing, both exact.] Simpler single-method options
-   exist but cost efficiency; not worth it.
+D2 Klein-Nishina sampler. RESOLVED: combined, with a VERIFIED crossover.
+   Kahn's rejection method below 3 m_e c^2 ~= 1.533 MeV, Koblinger's direct
+   method above (Kahn's efficiency is high at low E and degrades with energy;
+   Koblinger overtakes it near that point). The crossover is not a magic
+   number: the Step 4 unit test measures each method's rejection efficiency
+   across it, and the KN-angle chi-square (vs @eq:kn) runs on BOTH sides.
 
-D3 S(q,Z) for compounds. [Default: apply S per-element on the element actually
-   struck (sample which element by its Sigma_incoherent share), which is the
-   physically correct independent-atom picture.] A Sigma-weighted average S is
-   a cheaper approximation; document whichever ships.
+D3 S(q,Z) for compounds. RESOLVED: per-element, correctly weighted. At a
+   Compton collision, choose the struck element by drawing u in [0,1) and
+   walking the cumulative per-element MACROSCOPIC incoherent contributions
+   N_i * sigma_incoh,i(E) (number density x microscopic xs at E) — NOT raw
+   atom fractions — then apply that element's S(q,Z). The independent-atom
+   picture. (User's NaOH intuition, made precise: weight by Sigma-share.)
 
-D4 Threading in Phase 4. [Default: single-threaded run loop, but RNG + tally
-   reduction structured for the Phase 9 threading, with the determinism test
-   proving thread-count independence now.] Full std::thread runs can slip to
-   Phase 9 without any redesign.
+D4 Threading in Phase 4. RESOLVED: thread-READY, single-threaded run.
+   RNG + tally reduction structured for Phase 9 threading; the V5 determinism
+   test proves thread-count independence now. No std::thread run loop yet;
+   adding it later needs no redesign.
 
-D5 Pair-production products under kerma. [Default: deposit all pair energy
+D5 Pair-production products under kerma. RESOLVED: deposit all pair energy
    locally in Phase 4; annihilation photons + charged transport arrive in
-   Phase 6/7.] Consistent with the write-up's staged plan.
+   Phase 6/7. Consistent with the write-up's staged plan.
 
 
 10. FILES TOUCHED (summary)
@@ -416,7 +438,8 @@ D5 Pair-production products under kerma. [Default: deposit all pair energy
       (reconcile any algorithm deviation) + rebuilt PDF.
   NEW tests mirror engine layout under tests/engine/{core,random,physics,
       geometry,transport,tally,sim}; V1-V5 acceptance tests included.
-  NEW committed reference: ANS-6.4.3 buildup fixture + provenance sidecar.
+  NEW committed reference: G-P buildup fixture (Shultis & Faw / Harima) +
+      Geant4/MCNP Tier-2 slab benchmark inputs & results + provenance sidecars.
 
 
 11. OPTIONAL GUI POLISH (only if time; must stay headless-safe)
