@@ -408,6 +408,10 @@ data/photon XCOM files serve as an independent reference.
 9. DECISIONS (RESOLVED 2026-07-08)
 ----------------------------------
 D1 Buildup validation reference. RESOLVED: two-tier scattered-field check.
+   (The durable strategy — ANS-6.4.3 retired, use G-P/Shultis & Faw + a
+   Geant4/MCNP code-to-code slab check — now also lives in rough_plan.txt and
+   docs @sec:validation, since it is cross-phase; the Phase-4 mechanics below
+   stay here.)
    ANSI/ANS-6.4.3-1991 was administratively WITHDRAWN in 2001 (failed ANS's
    10-year update rule; a revision ANS-6.4.3-202x is in progress at ORNL), so
    we do NOT cite the standard by name. The withdrawal is administrative, not
