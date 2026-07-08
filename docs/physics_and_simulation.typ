@@ -1109,9 +1109,12 @@ builds on it.
   (the thickness halving transmission, $"HVL" = ln 2 \/ mu$) are checked
   for standard materials and energies.
 + *Buildup factors.* With full scattering on, slab transmission is
-  compared to the published ANSI/ANS-6.4.3 buildup factors — the classic
-  test that the *scattered* field, not just attenuation, is right. This is
-  the first validation point that exercises everything at once: data,
+  compared to tabulated gamma-ray buildup factors — the geometric-progression
+  (G-P) coefficients compiled in Shultis & Faw (the ANSI/ANS-6.4.3 standard
+  that first published them was administratively withdrawn in 2001) — the
+  classic test that the *scattered* field, not just attenuation, is right,
+  backed by a Geant4/MCNP code-to-code slab check at the exact geometry. This
+  is the first validation point that exercises everything at once: data,
   sampling, transport, tallies, statistics.
 + *Energy-conservation audit.* Per-history assertion that source energy
   equals deposited plus escaped energy (@sec:transport) — run continuously
@@ -1179,5 +1182,6 @@ right places to go deeper:
   description of a production Class II electron/photon code.
 - *MCNP User's Manual* (LANL) — pragmatic wisdom on tallies, statistics
   checks and variance reduction.
-- Data: EPICS2017 (IAEA), ENDF/B-VIII (NNDC/IAEA), NIST XCOM & ESTAR,
-  ANSI/ANS-6.4.3 buildup factors.
+- Data: EPICS2017 (IAEA), ENDF/B-VIII (NNDC/IAEA), NIST XCOM & ESTAR;
+  gamma-ray buildup factors via the G-P coefficients in Shultis & Faw (the
+  ANSI/ANS-6.4.3 standard was withdrawn in 2001).

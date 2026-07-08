@@ -267,8 +267,10 @@ Phase 3 - Analytic baseline  [DONE 2026-07-07]
 Phase 4 - Photon MC, 1D slab
   Free-path sampling, process selection, Klein-Nishina angles, transmission
   tally; implicit capture + Russian roulette (weights from day one).
-  Validate vs Phase 3 + XCOM half-value layers + ANSI/ANS-6.4.3 buildup
-  factors. First real Monte Carlo.
+  Validate vs Phase 3 + XCOM half-value layers + gamma-ray buildup factors
+  (G-P coefficients per Shultis & Faw; the ANSI/ANS-6.4.3 standard that first
+  published them was administratively withdrawn in 2001) plus a Geant4/MCNP
+  code-to-code slab check. First real Monte Carlo.
 
 Phase 5 - CSG geometry + navigator
   Build the container, ray-trace through multi-material volumes; cell
