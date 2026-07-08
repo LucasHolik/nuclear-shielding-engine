@@ -19,9 +19,15 @@ ProcessManager::Sigmas ProcessManager::sigmas(const data::Material& mat,
 const Process* ProcessManager::select_collision(const data::Material& mat,
                                                 double energy,
                                                 random::Rng& rng) const {
-    const double total = sigmas(mat, energy).total;
-    if (!(total > 0.0)) return nullptr;
-    double u = rng.next_double() * total;
+    return select_collision(mat, energy, sigmas(mat, energy).total, rng);
+}
+
+const Process* ProcessManager::select_collision(const data::Material& mat,
+                                                double energy,
+                                                double sigma_total,
+                                                random::Rng& rng) const {
+    if (!(sigma_total > 0.0)) return nullptr;
+    double u = rng.next_double() * sigma_total;
     for (const auto& proc : processes_) {
         u -= proc->macro_xs(mat, energy);
         if (u <= 0.0) return proc.get();
@@ -32,9 +38,15 @@ const Process* ProcessManager::select_collision(const data::Material& mat,
 const Process* ProcessManager::select_scatter(const data::Material& mat,
                                               double energy,
                                               random::Rng& rng) const {
-    const double scatter = sigmas(mat, energy).scatter;
-    if (!(scatter > 0.0)) return nullptr;
-    double u = rng.next_double() * scatter;
+    return select_scatter(mat, energy, sigmas(mat, energy).scatter, rng);
+}
+
+const Process* ProcessManager::select_scatter(const data::Material& mat,
+                                              double energy,
+                                              double sigma_scatter,
+                                              random::Rng& rng) const {
+    if (!(sigma_scatter > 0.0)) return nullptr;
+    double u = rng.next_double() * sigma_scatter;
     const Process* last = nullptr;
     for (const auto& proc : processes_) {
         if (!proc->is_scattering()) continue;
