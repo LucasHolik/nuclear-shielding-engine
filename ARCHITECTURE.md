@@ -17,11 +17,12 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 *intent*; do not paste signatures.
 
-Current milestone: **Phase 3 (analytic attenuation baseline) complete** —
-the data layer feeds a first physics seam (`nse/physics/`) and a live GUI
-plot. The Monte Carlo transport engine is the next build-out. Modules that do
-not yet exist are marked *(planned)* and describe the intended seam, not code
-on disk.
+Current milestone: **Phase 4 (photon Monte Carlo in a 1D slab) complete** —
+a headless, deterministic photon transport engine over a multi-slab geometry,
+validated against the Phase 3 Beer-Lambert baseline (V2), half-value layers,
+buildup factors (V3), a per-history energy-conservation audit (V4), and RNG
+thread-count independence (V5). The seams below are all built; later-phase
+work (CSG geometry, electron transport, weight windows) is marked *(planned)*.
 
 ## Top-level layout
 
@@ -34,7 +35,7 @@ on disk.
 | `data/photon/` | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.** | Feeds the Phase 0 XCOM acceptance gate. |
 | `docs/` | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`) and the binary-format contract (`data_format.md`). | The design authority the engine data layer is written against. |
 | `cmake/` | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2). | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`. |
-| `tests/` | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout. | Enforces the acceptance criteria that graduate into permanent regressions. |
+| `tests/` | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs. | Enforces the acceptance criteria that graduate into permanent regressions. |
 | `rough_plan.txt` | Locked decisions, interaction tables, milestone ladder. | Project-level source of truth. |
 | `cpp/`, `main.cpp` | **Legacy prototype** (natural units, mass attenuation in cm²/g). May be referenced, **never extended.** | None — pre-rewrite code. |
 
@@ -77,25 +78,69 @@ not the hot path).
   interface the GUI consumes, handing back plain `Curve` arrays. It is the
   ground truth Phase 4's scatter-disabled Monte Carlo must reproduce.
 
-### Transport core *(planned)*
+### Foundations — `nse/core/` (built)
 
-The hot path and its seams, per `rough_plan.txt` and the physics write-up. When
-these land, add them here:
+Header-only value types and constants shared everywhere. `Vec3` is the
+engine's own trivially-copyable double-3 (the legacy `cpp/Vector3D` is not
+extended); `constants` is the single home of the physics constants and the
+Avogadro/barn factors the data layer aliases (one definition).
 
-- `Process` interface + `ProcessManager` — one subclass per physics process
-  (photoelectric, Compton, Rayleigh, pair). Adding physics = new subclass +
+### RNG — `nse/random/` (built, hot path; SOLID relaxed)
+
+The determinism keystone. `philox` is the pure counter-based bijection
+(Philox-4x32-10); `Rng` is a thin per-history stream seeded by
+`(run_seed, history_index)` with O(1) skip-ahead. Any draw depends only on
+`(seed, history, draw#)`, never on processing order — so results are
+identical regardless of thread count (proven by V5).
+
+### Physics processes — `nse/physics/` (built; full SOLID)
+
+The interaction seam that consumes the data layer.
+
+- `Process` interface + `ProcessManager` — one subclass per process
+  (`ComptonProcess`, `RayleighProcess`, `PhotoelectricProcess`,
+  `PairProductionProcess`). Adding physics = new subclass + `add()`
   registration, **never** editing the transport loop (Open/Closed). Every
-  `sample()` conserves energy and returns deposited energy + secondaries
-  (Liskov, enforced by the per-history energy-conservation audit).
-- `TransportLoop` — the history/flight-step inner loop. Data-oriented, flat
-  arrays; SOLID relaxed here for cache locality (see CLAUDE.md).
-- Geometry / `Navigator` — CSG primitives + booleans; transport sees only
-  `distance_to_boundary` / `find_cell`, not the CSG tree (Interface
-  Segregation).
-- `Tally` — accumulates scores; every score carries first and second moments
-  (error bars) and goes through the particle statistical `weight`.
-- RNG — per-history deterministic counter-based substreams (thread-count-
-  independent results).
+  `sample()` conserves energy and reports deposited energy + survival (Liskov,
+  enforced by the V4 audit). `ProcessManager` owns the
+  Sigma_total / Sigma_absorption / Sigma_scatter split and partial-xs
+  selection that implicit capture reads.
+- `kinematics` — pure, data-free sampling math (Compton energy, momentum
+  transfer, exact Klein-Nishina via Kahn below / Koblinger-style direct
+  inversion above the crossover, direction rotation); unit-tested in isolation.
+- `attenuation` — the Phase 3 analytic baseline (unchanged).
+
+### Geometry / Navigator — `nse/geometry/` (built; Interface Segregation)
+
+`Navigator` is the narrow interface transport sees — `find_cell` /
+`distance_to_boundary` / `material`, nothing else. `SlabGeometry` is the
+Phase 4 implementation (a 1D stack of slabs along +x). Phase 5's CSG
+navigator implements the *same* interface and drops in. *(CSG: planned.)*
+
+### Transport — `nse/transport/` (built, hot path; SOLID relaxed)
+
+The value types and the inner loop. `Particle` (trivially copyable, `weight`
+first-class) and `ParticleStack` (flat LIFO secondary bank); `Source`
+interface + `PencilBeam` / `PointIsotropic`; `TransportLoop` — free-path
+sample, min(collision, boundary), move + score, cross or collide, apply the
+`WeightControl` VR policy generically, roulette, E_cut. Contains no
+per-process code.
+
+### Tallies — `nse/tally/` (built; SRP)
+
+`MomentAccumulator` is the one home of the statistics (mean, variance, std
+error, relative error, FOM, largest-score diagnostic). `SurfaceTally`,
+`TrackLengthTally` (energy-binnable), and `EnergyDepositionTally` each score
+through `weight` and commit once per history so correlated events don't fake
+the error down.
+
+### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
+
+`Simulation` owns geometry + processes + source + config + RNG seed, runs N
+histories with per-history substreams, commits tallies, reduces to a
+`RunResult`, and runs the strict per-history energy audit in Debug. This is
+the narrow run/read/report interface the GUI consumes — no engine internals
+leak. *(Weight windows / geometry splitting: planned, Phase 5.)*
 
 ## Build & target topology
 
@@ -122,10 +167,11 @@ tools/data_pipeline/  ──►  data/processed/*.bin  +  atomic_weights.hpp
         │                          │
         │ (regenerable cache, SHA-256 stamped)
         ▼                          ▼
-nse::data::DataLibrary  ──►  CrossSectionTable / Material  ──►  transport (planned)
+nse::data::DataLibrary  ──►  CrossSectionTable / Material  ──►  ProcessManager
                                                                    │
-                                                                   ▼
-                                                        tallies ──► app/ GUI
+                                    RNG ──► Source ──► TransportLoop (Navigator)
+                                                                   │
+                                                        tallies ──► sim::Simulation ──► app/ GUI
 ```
 
 Raw evaluated formats are read **only** in the Python pipeline; the C++ engine
