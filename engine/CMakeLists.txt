@@ -7,6 +7,11 @@ add_library(nse_engine STATIC
   src/data/data_library.cpp
   src/data/material.cpp
   src/physics/attenuation.cpp
+  src/physics/kinematics.cpp
+  src/physics/process.cpp
+  src/physics/process_manager.cpp
+  src/transport/source.cpp
+  src/geometry/slab_geometry.cpp
 )
 add_library(nse::engine ALIAS nse_engine)
 
