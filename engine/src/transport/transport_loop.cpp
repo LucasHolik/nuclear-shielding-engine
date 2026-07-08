@@ -83,7 +83,7 @@ StepAudit TransportLoop::transport(Particle& p, random::Rng& rng,
                                            p.weight * f_abs, e_in);
             p.weight *= (1.0 - f_abs);
 
-            const Process* proc = pm_.select_scatter(mat, e_in, rng);
+            const Process* proc = pm_.select_scatter(mat, e_in, sig.scatter, rng);
             const physics::SampleResult r = proc->sample(p, mat, rng, secondaries);
             collided = true;
             const double dep = p.weight * r.energy_deposited;
@@ -94,7 +94,7 @@ StepAudit TransportLoop::transport(Particle& p, random::Rng& rng,
         } else {
             // Analog collision (also the fallback when a pure absorber has no
             // scattering channel): select any process proportional to Sigma.
-            const Process* proc = pm_.select_collision(mat, e_in, rng);
+            const Process* proc = pm_.select_collision(mat, e_in, sig.total, rng);
             const physics::SampleResult r = proc->sample(p, mat, rng, secondaries);
             if (r.survived) collided = true;  // a surviving collision is a scatter
             const double dep = p.weight * r.energy_deposited;

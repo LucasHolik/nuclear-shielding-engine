@@ -42,15 +42,22 @@ public:
     Sigmas sigmas(const data::Material& mat, double energy) const;
 
     // Select a collision process proportional to its macroscopic xs among ALL
-    // processes (analog). Returns nullptr only if the total is zero.
+    // processes (analog). Returns nullptr only if the total is zero. The
+    // `sigma_total` overload avoids a redundant Sigma pass when the caller
+    // (the hot loop) already has the total from sigmas().
     const Process* select_collision(const data::Material& mat, double energy,
                                     random::Rng& rng) const;
+    const Process* select_collision(const data::Material& mat, double energy,
+                                    double sigma_total, random::Rng& rng) const;
 
     // Select among SCATTERING processes proportional to their macroscopic xs
     // (implicit capture, after absorption weight is removed). Returns nullptr
-    // if no scattering is possible (Sigma_scatter == 0).
+    // if no scattering is possible (Sigma_scatter == 0). The `sigma_scatter`
+    // overload reuses a total the caller already computed.
     const Process* select_scatter(const data::Material& mat, double energy,
                                   random::Rng& rng) const;
+    const Process* select_scatter(const data::Material& mat, double energy,
+                                  double sigma_scatter, random::Rng& rng) const;
 
 private:
     std::vector<std::unique_ptr<Process>> processes_;
