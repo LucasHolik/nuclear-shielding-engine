@@ -92,11 +92,17 @@ Material Material::from_weight_fractions(std::string name,
 }
 
 void Material::bind(const DataLibrary& lib) {
+    // Momentum-transfer factor table ids (data_format.md 3.1): 6 = S(x,Z)
+    // incoherent scattering function, 7 = F(x,Z) coherent form factor.
+    constexpr int kIncoherentSfId = 6;
+    constexpr int kCoherentFfId = 7;
     for (Element& el : components_) {
         el.tables.clear();
         el.tables.reserve(all_photon_processes.size());
         for (PhotonProcess p : all_photon_processes)
             el.tables.emplace_back(lib, el.z, photon_table_id(p));
+        el.incoherent_sf.emplace(lib, el.z, kIncoherentSfId);
+        el.coherent_ff.emplace(lib, el.z, kCoherentFfId);
     }
     bound_ = &lib;
 }
@@ -167,6 +173,30 @@ double Material::sigma_macro_total_without_coherent(double energy,
 
 double Material::sigma_macro_total(double energy, EdgeSide side) const {
     return density_g_cm3_ * mu_rho_total(energy, side);
+}
+
+double Material::element_sigma_macro(PhotonProcess p, int z, double energy,
+                                     EdgeSide side) const {
+    if (bound_ == nullptr)
+        throw std::logic_error("Material '" + name_ +
+                               "': element_sigma_macro called before bind()");
+    // Sigma_i = rho * (mu/rho)_i = N_i * sigma_i(E), the per-element
+    // macroscopic contribution (consistent with sigma_macro's one path).
+    return density_g_cm3_ * element_mu_rho(element(z), p, energy, side);
+}
+
+double Material::scattering_function(int z, double x) const {
+    if (bound_ == nullptr)
+        throw std::logic_error("Material '" + name_ +
+                               "': scattering_function called before bind()");
+    return element(z).incoherent_sf->at(x);
+}
+
+double Material::form_factor(int z, double x) const {
+    if (bound_ == nullptr)
+        throw std::logic_error("Material '" + name_ +
+                               "': form_factor called before bind()");
+    return element(z).coherent_ff->at(x);
 }
 
 }  // namespace nse::data

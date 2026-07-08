@@ -12,8 +12,10 @@
 // CrossSectionTable views it holds); the library must outlive it — the same
 // documented rule as CrossSectionTable.
 
+#include "nse/core/constants.hpp"
 #include "nse/data/cross_section_table.hpp"
 #include "nse/data/data_library.hpp"
+#include "nse/data/factor_table.hpp"
 #include "nse/data/photon_tables.hpp"
 
 #include <optional>
@@ -24,11 +26,11 @@
 namespace nse::data {
 
 // Physical constants used only for the barns/atom -> macroscopic
-// conversion (SI-exact Avogadro; 1 barn = 1e-24 cm^2). Kept bit-identical
-// to the Phase 0 gate (validate_xcom.py) so the C++ XCOM regression
-// reproduces its numbers exactly.
-inline constexpr double kAvogadro = 6.02214076e23;  // 1/mol
-inline constexpr double kBarnCm2 = 1.0e-24;         // cm^2/barn
+// conversion. Aliased from nse::core (CLAUDE.md: one definition) — the
+// values are unchanged from the Phase 0 gate (validate_xcom.py), so the C++
+// XCOM regression still reproduces its numbers bit-for-bit.
+inline constexpr double kAvogadro = core::kAvogadro;  // 1/mol
+inline constexpr double kBarnCm2 = core::kBarnCm2;    // cm^2/barn
 
 class Material {
 public:
@@ -48,7 +50,11 @@ public:
                                           double density_g_cm3);
 
     // Bind per-element CrossSectionTable views for all five photon
-    // processes (table ids 1-5). The library must outlive this Material.
+    // processes (table ids 1-5) plus the incoherent scattering function
+    // S(x,Z) (id 6) and coherent form factor F(x,Z) (id 7). The library must
+    // outlive this Material. The 1-5 xs API is unchanged (Phases 2/3 stay
+    // bit-for-bit); binding 6/7 only adds the momentum-transfer lookups
+    // Phase 4's Compton and Rayleigh need.
     void bind(const DataLibrary& lib);
     bool is_bound() const { return bound_ != nullptr; }
 
@@ -85,6 +91,21 @@ public:
     double sigma_macro_total_without_coherent(
         double energy, EdgeSide side = EdgeSide::above) const;
 
+    // --- per-element quantities (require bind) --------------------------
+    // Macroscopic cross section contributed by element z alone for process p
+    // (1/cm): Sigma_i = N_i * sigma_i(E). The Compton process walks the
+    // cumulative incoherent shares over elements to pick the struck atom (D3);
+    // Z is not present -> RangeError.
+    double element_sigma_macro(PhotonProcess p, int z, double energy,
+                               EdgeSide side = EdgeSide::above) const;
+
+    // --- momentum-transfer factors (require bind) -----------------------
+    // Incoherent scattering function S(x,Z) and coherent form factor
+    // F(x,Z), x in inverse angstroms (Compton binding suppression / Rayleigh
+    // angular shape). Z must be present in the composition.
+    double scattering_function(int z, double x) const;
+    double form_factor(int z, double x) const;
+
 private:
     struct Element {
         int z;
@@ -94,6 +115,10 @@ private:
         // Cross-section tables for processes 1..5, in enum order; filled by
         // bind(). Views into `bound_`.
         std::vector<CrossSectionTable> tables;
+        // Momentum-transfer factor tables (ids 6 and 7), also filled by
+        // bind(); std::optional because Element is default-constructed first.
+        std::optional<FactorTable> incoherent_sf;  // S(x,Z), id 6
+        std::optional<FactorTable> coherent_ff;    // F(x,Z), id 7
     };
 
     Material() = default;
