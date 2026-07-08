@@ -10,6 +10,12 @@ add_executable(nse_tests
   engine/data/test_material.cpp
   engine/data/test_xcom_regression.cpp
   engine/physics/test_attenuation.cpp
+  engine/core/test_vec3.cpp
+  engine/random/test_rng.cpp
+  engine/transport/test_particle_source.cpp
+  engine/geometry/test_slab_geometry.cpp
+  engine/physics/test_kinematics.cpp
+  engine/physics/test_processes.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 
