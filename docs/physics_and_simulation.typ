@@ -395,6 +395,16 @@ variance-reduction technique is worthwhile exactly when it raises the FOM.
   uncertainty is not a result, and validation against XCOM or Geant4 is
   meaningless without it. Tallies are per-thread and reduced at the end of
   a run.
+
+  *Phase 4 measurement (logged, not assumed).* For the 1-D slab transmission
+  and deposition tallies, implicit capture + roulette is unbiased and lowers
+  the variance *per history* (~15%), but it lengthens each history several-fold
+  (survival biasing never lets an absorption terminate the walk), so the
+  wall-clock FOM does *not* rise for these well-sampled estimators. The
+  decisive FOM win the @eq:fom framing promises is a deep-penetration effect —
+  a small detector behind a thick shield, where the analog estimator is
+  starved — and needs weight windows to realise; that is the Phase 5
+  variance-reduction workstream.
 ]
 
 // ============================================================
@@ -533,9 +543,14 @@ result:
 $ (dif sigma)/(dif Omega) = (r_e^2)/2 ((E')/E)^2
   ((E')/E + E/(E') - sin^2 theta). $ <eq:kn>
 
-We sample $theta$ from @eq:kn by rejection (Kahn's method at low energy, a
-composition method at high energy — both standard and exact), then get $E'$
-from @eq:compton-kin.
+We sample $theta$ from @eq:kn with two exact methods split at
+$3 m_e c^2 approx 1.533$ MeV: Kahn's rejection method below (highly efficient
+at low energy, degrading above), and above it a direct, rejection-free
+inversion of the exact Klein--Nishina cumulative (Koblinger's direct method;
+our implementation inverts the closed-form antiderivative by bisection). We
+then get $E'$ from @eq:compton-kin. The crossover is verified in the Phase 4
+unit tests, which measure each method's efficiency and run the angular
+chi-square on both sides.
 
 *Binding corrections.* Real electrons are bound and moving. Two
 consequences:
