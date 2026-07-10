@@ -264,7 +264,7 @@ Phase 3 - Analytic baseline  [DONE 2026-07-07]
     Debug + Release, app ON + OFF; headless nse_app --frames smoke run green
     with data present and absent; no new CI jobs.
 
-Phase 4 - Photon MC, 1D slab
+Phase 4 - Photon MC, 1D slab. [DONE 2026-07-10]
   Free-path sampling, process selection, Klein-Nishina angles, transmission
   tally; implicit capture + Russian roulette (weights from day one).
   Validate vs Phase 3 + XCOM half-value layers + gamma-ray buildup factors
