@@ -25,6 +25,28 @@ StepAudit TransportLoop::transport(Particle& p, random::Rng& rng,
                                   ? rng.exponential_free_path(sig.total)
                                   : geometry::Navigator::infinity();
         const double d_bound = nav_.distance_to_boundary(p.position, p.direction);
+
+        // A particle sitting on the outermost boundary and heading outward gets
+        // d_bound == +inf (Navigator contract: "already leaving through the
+        // outermost surface"). By distance alone that is indistinguishable from
+        // parallel-in-a-cell motion (also +inf), so probe one bump ahead: if it
+        // lands outside, the photon is leaving now — escape it rather than
+        // forcing a spurious in-medium collision at a point already outside the
+        // geometry. The probe costs one find_cell, but only on the rare
+        // infinite-d_bound branch, so the common flight step stays untouched.
+        if (!std::isfinite(d_bound) &&
+            nav_.find_cell(p.position + p.direction * kBoundaryBump) ==
+                geometry::Navigator::kOutside) {
+            audit.escaped += p.weight * p.energy;
+            if (p.direction.x > 0.0) {
+                if (tallies_.transmission) tallies_.transmission->score(p.weight);
+                if (tallies_.uncollided && !collided)
+                    tallies_.uncollided->score(p.weight);
+            }
+            p.kill();
+            break;
+        }
+
         const double d = std::min(d_coll, d_bound);
 
         if (!std::isfinite(d)) {
