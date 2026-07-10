@@ -35,6 +35,30 @@ on macOS).
 
 Exit status is nonzero if any step (configure/build/test) fails.
 
+## `format.sh` — format all source in place (the repo's "prettier")
+
+Runs both formatters from their committed configs, so a plain
+`./scripts/format.sh` normalises the whole tree the same way on every machine:
+
+- **C++** → `clang-format` using `.clang-format` (LLVM base, **2-space** indent,
+  custom bracing). Applied under `engine/`, `app/`, and `tests/`; the legacy
+  prototype (`cpp/`, root `main.cpp`) is left untouched.
+- **Python** → `ruff format` using `tools/data_pipeline/pyproject.toml`
+  (`[tool.ruff]`, PEP-8 **4-space** indent). Applied under `tools/data_pipeline/`.
+
+```sh
+./scripts/format.sh            # format everything in place
+./scripts/format.sh --check    # don't write; nonzero exit if anything differs
+./scripts/format.sh --cpp      # C++ only    (--py for Python only)
+./scripts/format.sh --help
+```
+
+`--check` is the CI/pre-push gate — it reports unformatted files without editing.
+The formatters aren't fetched by the build; install them once.
+`clang-format`: `brew install clang-format` (or `apt-get install clang-format`).
+`ruff`: `pipx install ruff` (global, reusable), or get it with the pipeline's
+dev extra — `pip install -e 'tools/data_pipeline[dev]'`.
+
 ## `ci-local.sh` — run the GitHub Linux CI jobs locally, in Docker
 
 Reproduces every `ubuntu-latest` CI job (`build-test`, `engine-headless`,
