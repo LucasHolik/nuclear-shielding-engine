@@ -29,6 +29,17 @@ All platforms: **CMake ≥ 3.24** and a C++20 compiler.
 
 ## Build, test, run
 
+The quickest path is the helper script, which runs the whole
+configure → build → test flow in parallel across all cores:
+
+```sh
+./scripts/build.sh          # Release: build engine + app + tests, then ctest
+./scripts/build.sh --run    # ...and launch the GUI afterwards
+```
+
+See [`scripts/README.md`](scripts/README.md) for all options (`--debug`,
+`--no-app`, `--clean`, `--werror`, `--jobs N`, …). The equivalent raw commands:
+
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release   # configure (fetches pinned deps)
 cmake --build build --config Release        # build engine + app + tests
@@ -44,6 +55,8 @@ smoke hook; also handy for quick sanity checks).
 ## Headless / engine-only mode
 
 ```sh
+./scripts/build.sh --no-app   # or, the raw commands:
+
 cmake -B build -DNSE_BUILD_APP=OFF
 cmake --build build
 ctest --test-dir build
