@@ -10,16 +10,18 @@
 
 #include <string>
 
-namespace nse::data {
+namespace nse::data
+{
 
 // Standard atomic weight of element Z (amu); RangeError outside 1..100.
-inline double atomic_weight_amu(int z) {
-    if (z < atomic_weight_min_z || z > atomic_weight_max_z) {
-        throw RangeError("atomic_weight_amu: Z=" + std::to_string(z) +
-                         " outside 1.." +
-                         std::to_string(atomic_weight_max_z));
-    }
-    return atomic_weight_amu_table[static_cast<std::size_t>(z - 1)];
+inline double atomic_weight_amu(int z)
+{
+  if(z < atomic_weight_min_z || z > atomic_weight_max_z)
+  {
+    throw RangeError("atomic_weight_amu: Z=" + std::to_string(z) +
+                     " outside 1.." + std::to_string(atomic_weight_max_z));
+  }
+  return atomic_weight_amu_table[static_cast<std::size_t>(z - 1)];
 }
 
-}  // namespace nse::data
+} // namespace nse::data

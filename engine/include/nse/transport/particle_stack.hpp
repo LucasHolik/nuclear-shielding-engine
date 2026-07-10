@@ -14,29 +14,32 @@
 #include <utility>
 #include <vector>
 
-namespace nse::transport {
+namespace nse::transport
+{
 
-class ParticleStack {
+class ParticleStack
+{
 public:
-    void push(const Particle& p) { stack_.push_back(p); }
-    void push(Particle&& p) { stack_.push_back(std::move(p)); }
+  void push(const Particle &p) { stack_.push_back(p); }
+  void push(Particle &&p) { stack_.push_back(std::move(p)); }
 
-    // Precondition: !empty(). Returns and removes the top particle.
-    Particle pop() {
-        Particle p = stack_.back();
-        stack_.pop_back();
-        return p;
-    }
+  // Precondition: !empty(). Returns and removes the top particle.
+  Particle pop()
+  {
+    Particle p = stack_.back();
+    stack_.pop_back();
+    return p;
+  }
 
-    bool empty() const { return stack_.empty(); }
-    std::size_t size() const { return stack_.size(); }
+  bool empty() const { return stack_.empty(); }
+  std::size_t size() const { return stack_.size(); }
 
-    // Drop everything without releasing capacity — reused each history so the
-    // allocation amortises to zero (hot path).
-    void clear() { stack_.clear(); }
+  // Drop everything without releasing capacity — reused each history so the
+  // allocation amortises to zero (hot path).
+  void clear() { stack_.clear(); }
 
 private:
-    std::vector<Particle> stack_;
+  std::vector<Particle> stack_;
 };
 
-}  // namespace nse::transport
+} // namespace nse::transport

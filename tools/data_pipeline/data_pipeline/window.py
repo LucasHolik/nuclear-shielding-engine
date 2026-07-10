@@ -29,8 +29,12 @@ WINDOW_HI = 100.0
 EV_TO_MEV = 1.0e-6
 
 
-def clip(energy: np.ndarray, *values: np.ndarray,
-         lo: float = WINDOW_LO, hi: float = WINDOW_HI):
+def clip(
+    energy: np.ndarray,
+    *values: np.ndarray,
+    lo: float = WINDOW_LO,
+    hi: float = WINDOW_HI,
+):
     """Clip parallel arrays to the window, keeping one point outside each end.
 
     `energy` must be non-decreasing (duplicate edge pairs allowed). Returns

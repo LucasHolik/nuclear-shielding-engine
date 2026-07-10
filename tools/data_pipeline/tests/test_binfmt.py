@@ -18,7 +18,8 @@ def _random_entries(rng: np.random.Generator) -> list[binfmt.Entry]:
         x = np.unique(x)
         entries += binfmt.factor_table(int(z), 7, x, rng.uniform(0, 90, x.size))
         entries += binfmt.vector_table(
-            int(z), 3, rng.integers(1, 40, 7).astype(np.uint64))
+            int(z), 3, rng.integers(1, 40, 7).astype(np.uint64)
+        )
     return entries
 
 
@@ -87,7 +88,7 @@ def test_flipped_payload_byte_rejected(valid_file):
 
 def test_truncated_file_rejected(valid_file):
     blob = valid_file.read_bytes()
-    valid_file.write_bytes(blob[:len(blob) - 16])
+    valid_file.write_bytes(blob[: len(blob) - 16])
     with pytest.raises(binfmt.FormatError):
         binfmt.BinFile(valid_file)
 
@@ -99,6 +100,7 @@ def test_truncated_header_rejected(valid_file):
 
 
 # ---- table constructor invariants ----------------------------------------
+
 
 def test_xs_table_accepts_edge_pair():
     e = np.array([1.0, 2.0, 2.0, 3.0])
@@ -136,8 +138,10 @@ def test_xs_table_rejects_nonfinite():
 
 def test_spectrum_table_offsets():
     e_inc = np.array([1.0, 2.0])
-    dists = [(np.array([0.1, 0.5, 1.0]), np.array([1.0, 2.0, 0.5])),
-             (np.array([0.1, 2.0]), np.array([0.7, 0.1]))]
+    dists = [
+        (np.array([0.1, 0.5, 1.0]), np.array([1.0, 2.0, 0.5])),
+        (np.array([0.1, 2.0]), np.array([0.7, 0.1])),
+    ]
     entries = binfmt.spectrum_table(5, 8, e_inc, dists)
     comp = {c.component_id: c.data for c in entries}
     assert comp[binfmt.COMP_OFFSETS].tolist() == [0, 3, 5]

@@ -7,9 +7,11 @@
 #include <bit>
 #include <cstring>
 
-namespace nse::data {
+namespace nse::data
+{
 
-namespace {
+namespace
+{
 
 constexpr std::array<std::uint32_t, 64> k = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
@@ -24,92 +26,107 @@ constexpr std::array<std::uint32_t, 64> k = {
     0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
     0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 
-void compress(std::array<std::uint32_t, 8>& h,
-              const std::uint8_t block[64]) {
-    std::uint32_t w[64];
-    for (int t = 0; t < 16; ++t) {
-        w[t] = (std::uint32_t{block[4 * t]} << 24) |
-               (std::uint32_t{block[4 * t + 1]} << 16) |
-               (std::uint32_t{block[4 * t + 2]} << 8) |
-               std::uint32_t{block[4 * t + 3]};
-    }
-    for (int t = 16; t < 64; ++t) {
-        const std::uint32_t s0 = std::rotr(w[t - 15], 7) ^
-                                 std::rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
-        const std::uint32_t s1 = std::rotr(w[t - 2], 17) ^
-                                 std::rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
-        w[t] = w[t - 16] + s0 + w[t - 7] + s1;
-    }
+void compress(std::array<std::uint32_t, 8> &h, const std::uint8_t block[64])
+{
+  std::uint32_t w[64];
+  for(int t = 0; t < 16; ++t)
+  {
+    w[t] = (std::uint32_t{block[4 * t]} << 24) |
+           (std::uint32_t{block[4 * t + 1]} << 16) |
+           (std::uint32_t{block[4 * t + 2]} << 8) |
+           std::uint32_t{block[4 * t + 3]};
+  }
+  for(int t = 16; t < 64; ++t)
+  {
+    const std::uint32_t s0 =
+        std::rotr(w[t - 15], 7) ^ std::rotr(w[t - 15], 18) ^ (w[t - 15] >> 3);
+    const std::uint32_t s1 =
+        std::rotr(w[t - 2], 17) ^ std::rotr(w[t - 2], 19) ^ (w[t - 2] >> 10);
+    w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+  }
 
-    std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
-    std::uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
-    for (int t = 0; t < 64; ++t) {
-        const std::uint32_t sigma1 =
-            std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
-        const std::uint32_t ch = (e & f) ^ (~e & g);
-        const std::uint32_t t1 = hh + sigma1 + ch + k[t] + w[t];
-        const std::uint32_t sigma0 =
-            std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
-        const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-        const std::uint32_t t2 = sigma0 + maj;
-        hh = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2;
-    }
-    h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-    h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+  std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+  std::uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+  for(int t = 0; t < 64; ++t)
+  {
+    const std::uint32_t sigma1 =
+        std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
+    const std::uint32_t ch = (e & f) ^ (~e & g);
+    const std::uint32_t t1 = hh + sigma1 + ch + k[t] + w[t];
+    const std::uint32_t sigma0 =
+        std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
+    const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+    const std::uint32_t t2 = sigma0 + maj;
+    hh = g;
+    g = f;
+    f = e;
+    e = d + t1;
+    d = c;
+    c = b;
+    b = a;
+    a = t1 + t2;
+  }
+  h[0] += a;
+  h[1] += b;
+  h[2] += c;
+  h[3] += d;
+  h[4] += e;
+  h[5] += f;
+  h[6] += g;
+  h[7] += hh;
 }
 
-}  // namespace
+} // namespace
 
-Sha256Digest sha256(std::span<const std::byte> data) {
-    std::array<std::uint32_t, 8> h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372,
-                                      0xa54ff53a, 0x510e527f, 0x9b05688c,
-                                      0x1f83d9ab, 0x5be0cd19};
+Sha256Digest sha256(std::span<const std::byte> data)
+{
+  std::array<std::uint32_t, 8> h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372,
+                                    0xa54ff53a, 0x510e527f, 0x9b05688c,
+                                    0x1f83d9ab, 0x5be0cd19};
 
-    const auto* p = reinterpret_cast<const std::uint8_t*>(data.data());
-    std::size_t remaining = data.size();
-    while (remaining >= 64) {
-        compress(h, p);
-        p += 64;
-        remaining -= 64;
-    }
+  const auto *p = reinterpret_cast<const std::uint8_t *>(data.data());
+  std::size_t remaining = data.size();
+  while(remaining >= 64)
+  {
+    compress(h, p);
+    p += 64;
+    remaining -= 64;
+  }
 
-    // Final block(s): message tail, 0x80, zero padding, 64-bit bit length.
-    std::uint8_t tail[128] = {};
-    std::memcpy(tail, p, remaining);
-    tail[remaining] = 0x80;
-    const std::size_t tail_len = (remaining < 56) ? 64 : 128;
-    const std::uint64_t bit_len = std::uint64_t{data.size()} * 8;
-    for (int i = 0; i < 8; ++i)
-        tail[tail_len - 1 - i] = static_cast<std::uint8_t>(bit_len >> (8 * i));
-    compress(h, tail);
-    if (tail_len == 128) compress(h, tail + 64);
+  // Final block(s): message tail, 0x80, zero padding, 64-bit bit length.
+  std::uint8_t tail[128] = {};
+  std::memcpy(tail, p, remaining);
+  tail[remaining] = 0x80;
+  const std::size_t tail_len = (remaining < 56) ? 64 : 128;
+  const std::uint64_t bit_len = std::uint64_t{data.size()} * 8;
+  for(int i = 0; i < 8; ++i)
+    tail[tail_len - 1 - i] = static_cast<std::uint8_t>(bit_len >> (8 * i));
+  compress(h, tail);
+  if(tail_len == 128)
+    compress(h, tail + 64);
 
-    Sha256Digest digest;
-    for (int i = 0; i < 8; ++i) {
-        digest[4 * i] = static_cast<std::uint8_t>(h[i] >> 24);
-        digest[4 * i + 1] = static_cast<std::uint8_t>(h[i] >> 16);
-        digest[4 * i + 2] = static_cast<std::uint8_t>(h[i] >> 8);
-        digest[4 * i + 3] = static_cast<std::uint8_t>(h[i]);
-    }
-    return digest;
+  Sha256Digest digest;
+  for(int i = 0; i < 8; ++i)
+  {
+    digest[4 * i] = static_cast<std::uint8_t>(h[i] >> 24);
+    digest[4 * i + 1] = static_cast<std::uint8_t>(h[i] >> 16);
+    digest[4 * i + 2] = static_cast<std::uint8_t>(h[i] >> 8);
+    digest[4 * i + 3] = static_cast<std::uint8_t>(h[i]);
+  }
+  return digest;
 }
 
-std::string to_hex(const Sha256Digest& digest) {
-    static constexpr char hex[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(64);
-    for (const std::uint8_t byte : digest) {
-        out.push_back(hex[byte >> 4]);
-        out.push_back(hex[byte & 0xf]);
-    }
-    return out;
+std::string to_hex(const Sha256Digest &digest)
+{
+  static constexpr char hex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(64);
+  for(const std::uint8_t byte : digest)
+  {
+    out.push_back(hex[byte >> 4]);
+    out.push_back(hex[byte & 0xf]);
+  }
+  return out;
 }
 
-}  // namespace nse::data
+} // namespace nse::data

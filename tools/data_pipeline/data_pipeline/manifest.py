@@ -22,16 +22,28 @@ from .sources import Source
 def git_commit(repo_root: Path) -> str:
     try:
         out = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo_root, check=True,
-            capture_output=True, text=True, timeout=10)
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo_root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
         return out.stdout.strip()
     except Exception:
         return "unknown"
 
 
-def write_manifest(path: Path, *, library: str, sources: list[Source],
-                   elements: list[int], payload_sha256: str,
-                   repo_root: Path, extra: dict | None = None) -> None:
+def write_manifest(
+    path: Path,
+    *,
+    library: str,
+    sources: list[Source],
+    elements: list[int],
+    payload_sha256: str,
+    repo_root: Path,
+    extra: dict | None = None,
+) -> None:
     doc = {
         "library": library,
         "format": "NSDB",

@@ -34,13 +34,15 @@ def test_photon_all_elements_all_v1_tables(photon):
     assert photon.elements() == list(range(1, 101))
     for z in photon.elements():
         tables = photon.tables(z)
-        for tid in (extract_photon.TABLE_PHOTOELECTRIC,
-                    extract_photon.TABLE_INCOHERENT,
-                    extract_photon.TABLE_COHERENT,
-                    extract_photon.TABLE_PAIR_NUCLEAR,
-                    extract_photon.TABLE_PAIR_ELECTRON,
-                    extract_photon.TABLE_INCOHERENT_SF,
-                    extract_photon.TABLE_COHERENT_FF):
+        for tid in (
+            extract_photon.TABLE_PHOTOELECTRIC,
+            extract_photon.TABLE_INCOHERENT,
+            extract_photon.TABLE_COHERENT,
+            extract_photon.TABLE_PAIR_NUCLEAR,
+            extract_photon.TABLE_PAIR_ELECTRON,
+            extract_photon.TABLE_INCOHERENT_SF,
+            extract_photon.TABLE_COHERENT_FF,
+        ):
             assert tid in tables, f"Z={z} missing table {tid}"
         assert any(t > extract_photon.SUBSHELL_BASE for t in tables)
 
@@ -64,17 +66,19 @@ def test_pair_production_thresholds(photon):
     for z in (1, 13, 82):
         e_nuc = photon.get(z, extract_photon.TABLE_PAIR_NUCLEAR, binfmt.COMP_E)
         e_tri = photon.get(z, extract_photon.TABLE_PAIR_ELECTRON, binfmt.COMP_E)
-        assert e_nuc[0] > 1.02   # no stored zeros below 2 m_e c^2
-        assert e_tri[0] > 2.04   # triplet threshold 4 m_e c^2
+        assert e_nuc[0] > 1.02  # no stored zeros below 2 m_e c^2
+        assert e_tri[0] > 2.04  # triplet threshold 4 m_e c^2
         sig = photon.get(z, extract_photon.TABLE_PAIR_NUCLEAR, binfmt.COMP_VALUE)
         assert np.all(sig > 0)
 
 
 def test_window_coverage_and_margin(photon):
     for z in (1, 26, 82, 100):
-        for tid in (extract_photon.TABLE_INCOHERENT,
-                    extract_photon.TABLE_COHERENT,
-                    extract_photon.TABLE_PHOTOELECTRIC):
+        for tid in (
+            extract_photon.TABLE_INCOHERENT,
+            extract_photon.TABLE_COHERENT,
+            extract_photon.TABLE_PHOTOELECTRIC,
+        ):
             e = photon.get(z, tid, binfmt.COMP_E)
             assert e[0] <= window.WINDOW_LO
             assert e[-1] >= window.WINDOW_HI
@@ -92,8 +96,10 @@ def test_all_photon_xs_grids_valid(photon):
     """Every committed xs grid: finite, positive, monotone with at most
     duplicate pairs — the loader-facing invariants of the spec."""
     for (z, tid, comp), arr in photon.arrays.items():
-        if comp != binfmt.COMP_E or tid in (extract_photon.TABLE_INCOHERENT_SF,
-                                            extract_photon.TABLE_COHERENT_FF):
+        if comp != binfmt.COMP_E or tid in (
+            extract_photon.TABLE_INCOHERENT_SF,
+            extract_photon.TABLE_COHERENT_FF,
+        ):
             continue
         diff = np.diff(arr)
         assert np.all(diff >= 0), (z, tid)
@@ -104,14 +110,13 @@ def test_all_photon_xs_grids_valid(photon):
 
 
 def test_relaxation_pb(relaxation):
-    d = relaxation.get(82, extract_relaxation.TABLE_DESIGNATORS,
-                       binfmt.COMP_VALUE)
+    d = relaxation.get(82, extract_relaxation.TABLE_DESIGNATORS, binfmt.COMP_VALUE)
     assert d.size == 24 and d[0] == 1  # 24 subshells, K first
-    binding = relaxation.get(82, extract_relaxation.TABLE_BINDING_ENERGY,
-                             binfmt.COMP_VALUE)
+    binding = relaxation.get(
+        82, extract_relaxation.TABLE_BINDING_ENERGY, binfmt.COMP_VALUE
+    )
     assert binding[0] == pytest.approx(PB_K_EDGE_MEV, rel=1e-9)
-    occ = relaxation.get(82, extract_relaxation.TABLE_NUM_ELECTRONS,
-                         binfmt.COMP_VALUE)
+    occ = relaxation.get(82, extract_relaxation.TABLE_NUM_ELECTRONS, binfmt.COMP_VALUE)
     assert occ[0] == 2.0 and occ.sum() == pytest.approx(82.0, abs=0.5)
     # K vacancy transitions: probabilities positive, sum to ~1 per vacancy
     tid = extract_relaxation.TRANSITIONS_BASE + 1
@@ -125,13 +130,15 @@ def test_relaxation_pb(relaxation):
 
 def test_electron_pb_tables(electron):
     tables = electron.tables(82)
-    for tid in (extract_electron.TABLE_ELASTIC,
-                extract_electron.TABLE_BREMSSTRAHLUNG,
-                extract_electron.TABLE_EXCITATION,
-                extract_electron.TABLE_IONISATION,
-                extract_electron.TABLE_EXCITATION_ELOSS,
-                extract_electron.TABLE_BREMS_ELOSS,
-                extract_electron.TABLE_BREMS_SPECTRUM):
+    for tid in (
+        extract_electron.TABLE_ELASTIC,
+        extract_electron.TABLE_BREMSSTRAHLUNG,
+        extract_electron.TABLE_EXCITATION,
+        extract_electron.TABLE_IONISATION,
+        extract_electron.TABLE_EXCITATION_ELOSS,
+        extract_electron.TABLE_BREMS_ELOSS,
+        extract_electron.TABLE_BREMS_SPECTRUM,
+    ):
         assert tid in tables, f"missing electron table {tid}"
     assert any(t > extract_electron.SUBSHELL_BASE for t in tables)
 
@@ -146,7 +153,7 @@ def test_electron_brems_spectrum_consistent(electron):
     assert offsets[0] == 0 and offsets[-1] == eout.size == pdf.size
     # each distribution's outgoing grid is increasing and bounded by E_inc
     for i in range(e_inc.size):
-        seg = eout[int(offsets[i]):int(offsets[i + 1])]
+        seg = eout[int(offsets[i]) : int(offsets[i + 1])]
         assert np.all(np.diff(seg) > 0)
         assert seg[-1] <= e_inc[i] * 1.0 + 1e-9
 
@@ -157,8 +164,7 @@ def test_manifests_match_binaries(processed_dir):
         man = json.loads((processed_dir / f"{name}.json").read_text())
         assert man["payload_sha256"] == bf.payload_sha256
         assert man["elements"] == list(range(1, 101))
-        assert man["transport_window_mev"] == [window.WINDOW_LO,
-                                               window.WINDOW_HI]
+        assert man["transport_window_mev"] == [window.WINDOW_LO, window.WINDOW_HI]
         assert man["sources"][0]["library"] == "EPICS2017"
 
 

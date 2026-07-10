@@ -16,8 +16,9 @@ def repo_root() -> Path:
 @pytest.fixture(scope="session")
 def processed_dir() -> Path:
     if not (PROCESSED / "photon.bin").exists():
-        pytest.skip("committed binaries not present (run "
-                    "`python -m data_pipeline build`)")
+        pytest.skip(
+            "committed binaries not present (run `python -m data_pipeline build`)"
+        )
     return PROCESSED
 
 
@@ -29,6 +30,8 @@ def xcom_dir() -> Path:
 @pytest.fixture(scope="session")
 def raw_dir() -> Path:
     if not (RAW_DIR / "EPDL2017.ALL").exists():
-        pytest.skip("raw EPICS2017 files not fetched (run "
-                    "`python -m data_pipeline fetch`); this test needs them")
+        pytest.skip(
+            "raw EPICS2017 files not fetched (run "
+            "`python -m data_pipeline fetch`); this test needs them"
+        )
     return RAW_DIR

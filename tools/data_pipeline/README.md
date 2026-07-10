@@ -50,7 +50,7 @@ committed.
 `validate` writes `data/processed/xcom_validation_report.json` and exits
 non-zero on gate failure. The same gate runs in the test suite
 (`tests/test_xcom_validation.py`), which needs no network and no raw files —
-it compares the *committed* binaries against the *committed* XCOM reference.
+it compares the _committed_ binaries against the _committed_ XCOM reference.
 
 Visual spot-check (plan step 4): `python -m data_pipeline.plot_spotcheck out.png`
 overlays pipeline curves and XCOM points for Pb and Al.
@@ -86,14 +86,14 @@ if `data/processed/` is absent.
 `19,607` comparisons across all Z = 1–100 at every in-window XCOM grid
 point: **0 failures** (see the committed report for full detail).
 
-| region | criterion | worst observed |
-|---|---|---|
-| total-without-coherent, E ≥ 10 keV | 1% strict | **0.98%** (median 0.10%) |
-| pair production (nuclear & triplet), above near-threshold region | 1% strict | 0.07% |
-| photoelectric & totals, 5–10 keV | 2% (documented) | 1.25% |
-| photoelectric & totals, < 5 keV off-edge | 20% (documented) | 17.0% |
-| incoherent, everywhere dominant | 1.5% (documented) | 1.25% |
-| coherent | excluded from gate, 100% envelope | −73.6% |
+| region                                                           | criterion                         | worst observed           |
+| ---------------------------------------------------------------- | --------------------------------- | ------------------------ |
+| total-without-coherent, E ≥ 10 keV                               | 1% strict                         | **0.98%** (median 0.10%) |
+| pair production (nuclear & triplet), above near-threshold region | 1% strict                         | 0.07%                    |
+| photoelectric & totals, 5–10 keV                                 | 2% (documented)                   | 1.25%                    |
+| photoelectric & totals, < 5 keV off-edge                         | 20% (documented)                  | 17.0%                    |
+| incoherent, everywhere dominant                                  | 1.5% (documented)                 | 1.25%                    |
+| coherent                                                         | excluded from gate, 100% envelope | −73.6%                   |
 
 Documented, physics-explained deviations from the flat 1% rule (all encoded
 as explicit tolerances in `validate_xcom.Config`, all counted in the

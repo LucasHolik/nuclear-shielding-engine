@@ -16,7 +16,7 @@ def test_clip_keeps_one_point_outside_each_end():
 
 def test_clip_inside_only_grid_unchanged():
     e = np.array([1e-3, 1.0, 10.0])
-    ce, = window.clip(e)
+    (ce,) = window.clip(e)
     assert np.array_equal(ce, e)
 
 
@@ -41,8 +41,7 @@ def test_strip_zeros_leading_threshold():
 
 def test_strip_zeros_interior_zero_raises():
     with pytest.raises(ValueError, match="interior"):
-        window.strip_zeros(np.array([1.0, 2.0, 3.0]),
-                           np.array([1.0, 0.0, 2.0]))
+        window.strip_zeros(np.array([1.0, 2.0, 3.0]), np.array([1.0, 0.0, 2.0]))
 
 
 def test_strip_zeros_all_zero_returns_empty():

@@ -20,47 +20,52 @@
 #include <memory>
 #include <vector>
 
-namespace nse::physics {
+namespace nse::physics
+{
 
-class ProcessManager {
+class ProcessManager
+{
 public:
-    struct Sigmas {
-        double total = 0.0;       // sum over all processes [1/cm]
-        double absorption = 0.0;  // sum over absorbing processes
-        double scatter = 0.0;     // sum over scattering processes
-    };
+  struct Sigmas
+  {
+    double total = 0.0;      // sum over all processes [1/cm]
+    double absorption = 0.0; // sum over absorbing processes
+    double scatter = 0.0;    // sum over scattering processes
+  };
 
-    void add(std::unique_ptr<Process> process) {
-        processes_.push_back(std::move(process));
-    }
-    std::size_t size() const { return processes_.size(); }
-    const std::vector<std::unique_ptr<Process>>& processes() const {
-        return processes_;
-    }
+  void add(std::unique_ptr<Process> process)
+  {
+    processes_.push_back(std::move(process));
+  }
+  std::size_t size() const { return processes_.size(); }
+  const std::vector<std::unique_ptr<Process>> &processes() const
+  {
+    return processes_;
+  }
 
-    // Macroscopic cross sections in `mat` at energy E, split by kind.
-    Sigmas sigmas(const data::Material& mat, double energy) const;
+  // Macroscopic cross sections in `mat` at energy E, split by kind.
+  Sigmas sigmas(const data::Material &mat, double energy) const;
 
-    // Select a collision process proportional to its macroscopic xs among ALL
-    // processes (analog). Returns nullptr only if the total is zero. The
-    // `sigma_total` overload avoids a redundant Sigma pass when the caller
-    // (the hot loop) already has the total from sigmas().
-    const Process* select_collision(const data::Material& mat, double energy,
-                                    random::Rng& rng) const;
-    const Process* select_collision(const data::Material& mat, double energy,
-                                    double sigma_total, random::Rng& rng) const;
+  // Select a collision process proportional to its macroscopic xs among ALL
+  // processes (analog). Returns nullptr only if the total is zero. The
+  // `sigma_total` overload avoids a redundant Sigma pass when the caller
+  // (the hot loop) already has the total from sigmas().
+  const Process *select_collision(const data::Material &mat, double energy,
+                                  random::Rng &rng) const;
+  const Process *select_collision(const data::Material &mat, double energy,
+                                  double sigma_total, random::Rng &rng) const;
 
-    // Select among SCATTERING processes proportional to their macroscopic xs
-    // (implicit capture, after absorption weight is removed). Returns nullptr
-    // if no scattering is possible (Sigma_scatter == 0). The `sigma_scatter`
-    // overload reuses a total the caller already computed.
-    const Process* select_scatter(const data::Material& mat, double energy,
-                                  random::Rng& rng) const;
-    const Process* select_scatter(const data::Material& mat, double energy,
-                                  double sigma_scatter, random::Rng& rng) const;
+  // Select among SCATTERING processes proportional to their macroscopic xs
+  // (implicit capture, after absorption weight is removed). Returns nullptr
+  // if no scattering is possible (Sigma_scatter == 0). The `sigma_scatter`
+  // overload reuses a total the caller already computed.
+  const Process *select_scatter(const data::Material &mat, double energy,
+                                random::Rng &rng) const;
+  const Process *select_scatter(const data::Material &mat, double energy,
+                                double sigma_scatter, random::Rng &rng) const;
 
 private:
-    std::vector<std::unique_ptr<Process>> processes_;
+  std::vector<std::unique_ptr<Process>> processes_;
 };
 
 // Factory for the standard Phase 4 photon process set: Compton, Rayleigh,
@@ -72,4 +77,4 @@ ProcessManager make_photon_processes();
 // Material's total-without-coherent; plan Step 5 / V2).
 ProcessManager make_photon_processes_without_coherent();
 
-}  // namespace nse::physics
+} // namespace nse::physics

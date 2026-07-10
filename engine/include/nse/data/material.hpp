@@ -23,120 +23,123 @@
 #include <utility>
 #include <vector>
 
-namespace nse::data {
+namespace nse::data
+{
 
 // Physical constants used only for the barns/atom -> macroscopic
 // conversion. Aliased from nse::core (CLAUDE.md: one definition) — the
 // values are unchanged from the Phase 0 gate (validate_xcom.py), so the C++
 // XCOM regression still reproduces its numbers bit-for-bit.
-inline constexpr double kAvogadro = core::kAvogadro;  // 1/mol
-inline constexpr double kBarnCm2 = core::kBarnCm2;    // cm^2/barn
+inline constexpr double kAvogadro = core::kAvogadro; // 1/mol
+inline constexpr double kBarnCm2 = core::kBarnCm2;   // cm^2/barn
 
-class Material {
+class Material
+{
 public:
-    // (Z, fraction) pairs; fractions need not be pre-normalised.
-    using Composition = std::vector<std::pair<int, double>>;
+  // (Z, fraction) pairs; fractions need not be pre-normalised.
+  using Composition = std::vector<std::pair<int, double>>;
 
-    // Build from atom (number) fractions or from weight (mass) fractions;
-    // the other representation is derived via A_i. Fractions are
-    // normalised. Throws RangeError/std::invalid_argument on: empty
-    // composition, Z outside 1..100, non-positive fraction, non-positive
-    // density.
-    static Material from_atom_fractions(std::string name,
-                                        const Composition& atom_fractions,
+  // Build from atom (number) fractions or from weight (mass) fractions;
+  // the other representation is derived via A_i. Fractions are
+  // normalised. Throws RangeError/std::invalid_argument on: empty
+  // composition, Z outside 1..100, non-positive fraction, non-positive
+  // density.
+  static Material from_atom_fractions(std::string name,
+                                      const Composition &atom_fractions,
+                                      double density_g_cm3);
+  static Material from_weight_fractions(std::string name,
+                                        const Composition &weight_fractions,
                                         double density_g_cm3);
-    static Material from_weight_fractions(std::string name,
-                                          const Composition& weight_fractions,
-                                          double density_g_cm3);
 
-    // Bind per-element CrossSectionTable views for all five photon
-    // processes (table ids 1-5) plus the incoherent scattering function
-    // S(x,Z) (id 6) and coherent form factor F(x,Z) (id 7). The library must
-    // outlive this Material. The 1-5 xs API is unchanged (Phases 2/3 stay
-    // bit-for-bit); binding 6/7 only adds the momentum-transfer lookups
-    // Phase 4's Compton and Rayleigh need.
-    void bind(const DataLibrary& lib);
-    bool is_bound() const { return bound_ != nullptr; }
+  // Bind per-element CrossSectionTable views for all five photon
+  // processes (table ids 1-5) plus the incoherent scattering function
+  // S(x,Z) (id 6) and coherent form factor F(x,Z) (id 7). The library must
+  // outlive this Material. The 1-5 xs API is unchanged (Phases 2/3 stay
+  // bit-for-bit); binding 6/7 only adds the momentum-transfer lookups
+  // Phase 4's Compton and Rayleigh need.
+  void bind(const DataLibrary &lib);
+  bool is_bound() const { return bound_ != nullptr; }
 
-    // --- composition ----------------------------------------------------
-    const std::string& name() const { return name_; }
-    double density() const { return density_g_cm3_; }
-    const std::vector<int>& elements() const { return z_; }
-    double mass_fraction(int z) const;
-    // Number density in atoms/(barn*cm), so Sigma = sum N_i * sigma_i
-    // (barns) needs no further unit juggling.
-    double number_density(int z) const;
+  // --- composition ----------------------------------------------------
+  const std::string &name() const { return name_; }
+  double density() const { return density_g_cm3_; }
+  const std::vector<int> &elements() const { return z_; }
+  double mass_fraction(int z) const;
+  // Number density in atoms/(barn*cm), so Sigma = sum N_i * sigma_i
+  // (barns) needs no further unit juggling.
+  double number_density(int z) const;
 
-    // --- photon cross sections (require bind) ---------------------------
-    // mass attenuation (cm^2/g) and macroscopic cross section (1/cm) of one
-    // process at energy E (MeV). `side` selects the branch at a duplicated
-    // edge energy (CrossSectionTable::at). Threshold processes contribute
-    // exactly 0 below their first grid point; every other out-of-window
-    // lookup propagates RangeError.
-    double mu_rho(PhotonProcess p, double energy,
-                  EdgeSide side = EdgeSide::above) const;
-    double sigma_macro(PhotonProcess p, double energy,
-                       EdgeSide side = EdgeSide::above) const;
+  // --- photon cross sections (require bind) ---------------------------
+  // mass attenuation (cm^2/g) and macroscopic cross section (1/cm) of one
+  // process at energy E (MeV). `side` selects the branch at a duplicated
+  // edge energy (CrossSectionTable::at). Threshold processes contribute
+  // exactly 0 below their first grid point; every other out-of-window
+  // lookup propagates RangeError.
+  double mu_rho(PhotonProcess p, double energy,
+                EdgeSide side = EdgeSide::above) const;
+  double sigma_macro(PhotonProcess p, double energy,
+                     EdgeSide side = EdgeSide::above) const;
 
-    // Totals over all five processes; the without-coherent variant is
-    // XCOM's "total attenuation without coherent" and Phase 3's attenuation
-    // baseline. Summation order is photoelectric, incoherent, pair_nuclear,
-    // pair_electron (+ coherent for the with-coherent totals) — matching
-    // the Phase 0 gate so the regression reproduces bit-for-bit.
-    double mu_rho_total(double energy, EdgeSide side = EdgeSide::above) const;
-    double mu_rho_total_without_coherent(
-        double energy, EdgeSide side = EdgeSide::above) const;
-    double sigma_macro_total(double energy,
+  // Totals over all five processes; the without-coherent variant is
+  // XCOM's "total attenuation without coherent" and Phase 3's attenuation
+  // baseline. Summation order is photoelectric, incoherent, pair_nuclear,
+  // pair_electron (+ coherent for the with-coherent totals) — matching
+  // the Phase 0 gate so the regression reproduces bit-for-bit.
+  double mu_rho_total(double energy, EdgeSide side = EdgeSide::above) const;
+  double mu_rho_total_without_coherent(double energy,
+                                       EdgeSide side = EdgeSide::above) const;
+  double sigma_macro_total(double energy,
+                           EdgeSide side = EdgeSide::above) const;
+  double
+  sigma_macro_total_without_coherent(double energy,
+                                     EdgeSide side = EdgeSide::above) const;
+
+  // --- per-element quantities (require bind) --------------------------
+  // Macroscopic cross section contributed by element z alone for process p
+  // (1/cm): Sigma_i = N_i * sigma_i(E). The Compton process walks the
+  // cumulative incoherent shares over elements to pick the struck atom (D3);
+  // Z is not present -> RangeError.
+  double element_sigma_macro(PhotonProcess p, int z, double energy,
                              EdgeSide side = EdgeSide::above) const;
-    double sigma_macro_total_without_coherent(
-        double energy, EdgeSide side = EdgeSide::above) const;
 
-    // --- per-element quantities (require bind) --------------------------
-    // Macroscopic cross section contributed by element z alone for process p
-    // (1/cm): Sigma_i = N_i * sigma_i(E). The Compton process walks the
-    // cumulative incoherent shares over elements to pick the struck atom (D3);
-    // Z is not present -> RangeError.
-    double element_sigma_macro(PhotonProcess p, int z, double energy,
-                               EdgeSide side = EdgeSide::above) const;
-
-    // --- momentum-transfer factors (require bind) -----------------------
-    // Incoherent scattering function S(x,Z) and coherent form factor
-    // F(x,Z), x in inverse angstroms (Compton binding suppression / Rayleigh
-    // angular shape). Z must be present in the composition.
-    double scattering_function(int z, double x) const;
-    double form_factor(int z, double x) const;
+  // --- momentum-transfer factors (require bind) -----------------------
+  // Incoherent scattering function S(x,Z) and coherent form factor
+  // F(x,Z), x in inverse angstroms (Compton binding suppression / Rayleigh
+  // angular shape). Z must be present in the composition.
+  double scattering_function(int z, double x) const;
+  double form_factor(int z, double x) const;
 
 private:
-    struct Element {
-        int z;
-        double atom_fraction;   // normalised
-        double mass_fraction;   // normalised
-        double number_density;  // atoms/(barn*cm)
-        // Cross-section tables for processes 1..5, in enum order; filled by
-        // bind(). Views into `bound_`.
-        std::vector<CrossSectionTable> tables;
-        // Momentum-transfer factor tables (ids 6 and 7), also filled by
-        // bind(); std::optional because Element is default-constructed first.
-        std::optional<FactorTable> incoherent_sf;  // S(x,Z), id 6
-        std::optional<FactorTable> coherent_ff;    // F(x,Z), id 7
-    };
+  struct Element
+  {
+    int z;
+    double atom_fraction;  // normalised
+    double mass_fraction;  // normalised
+    double number_density; // atoms/(barn*cm)
+    // Cross-section tables for processes 1..5, in enum order; filled by
+    // bind(). Views into `bound_`.
+    std::vector<CrossSectionTable> tables;
+    // Momentum-transfer factor tables (ids 6 and 7), also filled by
+    // bind(); std::optional because Element is default-constructed first.
+    std::optional<FactorTable> incoherent_sf; // S(x,Z), id 6
+    std::optional<FactorTable> coherent_ff;   // F(x,Z), id 7
+  };
 
-    Material() = default;
-    const Element& element(int z) const;
-    // Per-element mass-attenuation contribution of one process (cm^2/g),
-    // 0 below a threshold process's coverage.
-    double element_mu_rho(const Element& el, PhotonProcess p, double energy,
-                          EdgeSide side) const;
+  Material() = default;
+  const Element &element(int z) const;
+  // Per-element mass-attenuation contribution of one process (cm^2/g),
+  // 0 below a threshold process's coverage.
+  double element_mu_rho(const Element &el, PhotonProcess p, double energy,
+                        EdgeSide side) const;
 
-    std::string name_;
-    double density_g_cm3_ = 0.0;
-    std::vector<Element> components_;
-    std::vector<int> z_;  // element list, same order as components_
-    const DataLibrary* bound_ = nullptr;
+  std::string name_;
+  double density_g_cm3_ = 0.0;
+  std::vector<Element> components_;
+  std::vector<int> z_; // element list, same order as components_
+  const DataLibrary *bound_ = nullptr;
 
-    static Material finalize(std::string name,
-                             std::vector<Element> components,
-                             double density_g_cm3);
+  static Material finalize(std::string name, std::vector<Element> components,
+                           double density_g_cm3);
 };
 
-}  // namespace nse::data
+} // namespace nse::data

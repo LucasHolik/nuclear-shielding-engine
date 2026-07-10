@@ -12,26 +12,29 @@
 
 #include "nse/tally/moment_accumulator.hpp"
 
-namespace nse::tally {
+namespace nse::tally
+{
 
-class SurfaceTally {
+class SurfaceTally
+{
 public:
-    // Record a crossing carrying statistical weight `weight`.
-    void score(double weight) { history_ += weight; }
+  // Record a crossing carrying statistical weight `weight`.
+  void score(double weight) { history_ += weight; }
 
-    // Close the current history: commit the buffered weight and reset.
-    void commit() {
-        acc_.add(history_);
-        history_ = 0.0;
-    }
+  // Close the current history: commit the buffered weight and reset.
+  void commit()
+  {
+    acc_.add(history_);
+    history_ = 0.0;
+  }
 
-    const MomentAccumulator& results() const { return acc_; }
-    double transmission() const { return acc_.mean(); }
-    double relative_error() const { return acc_.relative_error(); }
+  const MomentAccumulator &results() const { return acc_; }
+  double transmission() const { return acc_.mean(); }
+  double relative_error() const { return acc_.relative_error(); }
 
 private:
-    MomentAccumulator acc_;
-    double history_ = 0.0;
+  MomentAccumulator acc_;
+  double history_ = 0.0;
 };
 
-}  // namespace nse::tally
+} // namespace nse::tally

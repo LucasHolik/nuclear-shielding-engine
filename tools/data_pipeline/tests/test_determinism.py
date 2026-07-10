@@ -22,4 +22,5 @@ def test_photon_build_is_deterministic(raw_dir, processed_dir, tmp_path):
     committed = json.loads((processed_dir / "photon.json").read_text())
     assert sha_a == committed["payload_sha256"], (
         "rebuild does not reproduce the committed photon.bin — regenerate "
-        "and recommit the binaries (python -m data_pipeline all)")
+        "and recommit the binaries (python -m data_pipeline all)"
+    )

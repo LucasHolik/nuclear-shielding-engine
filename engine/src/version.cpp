@@ -1,6 +1,7 @@
 #include "nse/version.hpp"
 
-namespace nse {
+namespace nse
+{
 
 // Bump together with the VERSION in the top-level CMakeLists.txt —
 // tests/engine/test_version.cpp fails if the two disagree.
