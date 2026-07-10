@@ -35,6 +35,21 @@ on macOS).
 
 Exit status is nonzero if any step (configure/build/test) fails.
 
+## `ci-local.sh` — run the GitHub Linux CI jobs locally, in Docker
+
+Reproduces every `ubuntu-latest` CI job (`build-test`, `engine-headless`,
+`app-smoke`, `debug-build`) inside one Ubuntu container, so you can gate a push
+locally instead of spending GitHub minutes. See **`../docker/README.md`** for
+usage, the job table, and caveats (the short version: Linux is fully covered
+here, macOS is covered natively by `build.sh --werror`, and Windows is the one
+leg that still needs the GitHub runner).
+
+```sh
+./scripts/ci-local.sh            # all four Linux jobs
+./scripts/ci-local.sh smoke      # just one (aliases accepted)
+./scripts/ci-local.sh --help
+```
+
 ### Caveats
 
 - **First configure needs network.** FetchContent downloads the pinned
