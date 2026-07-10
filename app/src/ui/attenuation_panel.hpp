@@ -11,25 +11,27 @@
 // pixels (Interface Segregation / Dependency Inversion). Split out of Ui so
 // Ui does not grow a second reason to change (SRP).
 
-namespace nse::app {
+namespace nse::app
+{
 
 class PresetMaterials;
 
-class AttenuationPanel {
+class AttenuationPanel
+{
 public:
-    // Draw the "Attenuation" window for this frame against `materials`. If
-    // the data failed to load, shows the error string instead of plots.
-    void draw(const PresetMaterials& materials);
+  // Draw the "Attenuation" window for this frame against `materials`. If
+  // the data failed to load, shows the error string instead of plots.
+  void draw(const PresetMaterials &materials);
 
 private:
-    int material_index_ = 0;
-    float energy_MeV_ = 1.0f;
-    float max_thickness_cm_ = 10.0f;
-    bool log_x_ = false;
-    bool log_y_ = true;
-    bool show_without_coherent_ = true;
-    bool show_with_coherent_ = false;
-    int samples_ = 256;
+  int material_index_ = 0;
+  float energy_MeV_ = 1.0f;
+  float max_thickness_cm_ = 10.0f;
+  bool log_x_ = false;
+  bool log_y_ = true;
+  bool show_without_coherent_ = true;
+  bool show_with_coherent_ = false;
+  int samples_ = 256;
 };
 
-}  // namespace nse::app
+} // namespace nse::app

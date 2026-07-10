@@ -33,8 +33,8 @@ geometry/navigator, the data layer, and the engine/GUI boundary.
 **Where SOLID is deliberately relaxed — the hot path:** the transport inner
 loop, cross-section lookup, and RNG run billions of times per run. There,
 prefer flat arrays, cache locality, and plain functions over abstraction
-layers. Virtual dispatch once per *collision* (`Process::sample`) is fine;
-virtual calls or deep indirection per *lookup* or per *flight step* are not.
+layers. Virtual dispatch once per _collision_ (`Process::sample`) is fine;
+virtual calls or deep indirection per _lookup_ or per _flight step_ are not.
 When purity and performance conflict inside the hot path, performance wins —
 but keep the hot path small and behind a clean seam.
 
@@ -57,7 +57,7 @@ Authoritative references (read these before large changes):
 
 The authoritative repo **map** — module responsibilities and how they map onto
 the SOLID seams above — lives in **`ARCHITECTURE.md`**. Keep it current: when
-you add, move, or retire a *seam* (a new `Process`, a tally, geometry/navigator,
+you add, move, or retire a _seam_ (a new `Process`, a tally, geometry/navigator,
 a new top-level directory or CMake target), update `ARCHITECTURE.md` in the same
 change. It is a seam-level map, not a file inventory — do not update it per file,
 and do not let it drift from the code.
@@ -99,7 +99,7 @@ and do not let it drift from the code.
   results are identical regardless of thread count.
 - Debug builds run the per-history energy-conservation assertion.
 - Data pipeline (Phase 0, project gate): offline Python in
-  `tools/data_pipeline/` using `openmc.data` is the *only* place raw
+  `tools/data_pipeline/` using `openmc.data` is the _only_ place raw
   evaluated formats (ENDF-6/ACE/HDF5) are read — never hand-write ENDF
   parsing, and never run resonance reconstruction/Doppler broadening
   ourselves (consume pre-processed neutron libraries). The engine reads

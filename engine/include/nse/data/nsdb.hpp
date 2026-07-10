@@ -9,7 +9,8 @@
 #include <bit>
 #include <cstdint>
 
-namespace nse::data::nsdb {
+namespace nse::data::nsdb
+{
 
 // The engine targets little-endian hosts: the file-level endian marker
 // (section 1.1) guards the file, this guards the platform.
@@ -30,12 +31,12 @@ inline constexpr std::uint16_t dtype_f64 = 1;
 inline constexpr std::uint16_t dtype_u64 = 2;
 
 // Section 2 — component ids (array role within a table).
-inline constexpr std::uint16_t comp_e = 1;          // energy / x grid
-inline constexpr std::uint16_t comp_value = 2;      // sigma / factor / vector
-inline constexpr std::uint16_t comp_log_e = 3;      // ln of component 1
-inline constexpr std::uint16_t comp_log_value = 4;  // ln of component 2
-inline constexpr std::uint16_t comp_offsets = 5;    // spectrum: ragged offsets
-inline constexpr std::uint16_t comp_eout = 6;       // spectrum: outgoing grids
-inline constexpr std::uint16_t comp_pdf = 7;        // spectrum: densities
+inline constexpr std::uint16_t comp_e = 1;         // energy / x grid
+inline constexpr std::uint16_t comp_value = 2;     // sigma / factor / vector
+inline constexpr std::uint16_t comp_log_e = 3;     // ln of component 1
+inline constexpr std::uint16_t comp_log_value = 4; // ln of component 2
+inline constexpr std::uint16_t comp_offsets = 5;   // spectrum: ragged offsets
+inline constexpr std::uint16_t comp_eout = 6;      // spectrum: outgoing grids
+inline constexpr std::uint16_t comp_pdf = 7;       // spectrum: densities
 
-}  // namespace nse::data::nsdb
+} // namespace nse::data::nsdb

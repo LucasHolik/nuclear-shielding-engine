@@ -18,46 +18,46 @@
 
 #include <cstdint>
 
-namespace nse::sim {
+namespace nse::sim
+{
 
-struct RunResult {
-    std::uint64_t histories = 0;
-    double seconds = 0.0;
-    // Ensemble energy audit (per-history means): in analog / implicit-capture
-    // mode these balance exactly; with roulette they balance within
-    // statistics (V4).
-    double mean_source_energy = 0.0;
-    double mean_deposited_energy = 0.0;
-    double mean_escaped_energy = 0.0;
+struct RunResult
+{
+  std::uint64_t histories = 0;
+  double seconds = 0.0;
+  // Ensemble energy audit (per-history means): in analog / implicit-capture
+  // mode these balance exactly; with roulette they balance within
+  // statistics (V4).
+  double mean_source_energy = 0.0;
+  double mean_deposited_energy = 0.0;
+  double mean_escaped_energy = 0.0;
 
-    double energy_balance_residual() const {
-        return mean_source_energy - mean_deposited_energy - mean_escaped_energy;
-    }
+  double energy_balance_residual() const
+  {
+    return mean_source_energy - mean_deposited_energy - mean_escaped_energy;
+  }
 };
 
-class Simulation {
+class Simulation
+{
 public:
-    Simulation(const geometry::Navigator& nav,
-               const physics::ProcessManager& pm,
-               const transport::Source& source, transport::LoopConfig cfg,
-               transport::Tallies tallies, std::uint64_t run_seed)
-        : nav_(nav),
-          pm_(pm),
-          source_(source),
-          cfg_(cfg),
-          tallies_(tallies),
-          run_seed_(run_seed) {}
+  Simulation(const geometry::Navigator &nav, const physics::ProcessManager &pm,
+             const transport::Source &source, transport::LoopConfig cfg,
+             transport::Tallies tallies, std::uint64_t run_seed)
+      : nav_(nav), pm_(pm), source_(source), cfg_(cfg), tallies_(tallies),
+        run_seed_(run_seed)
+  {}
 
-    // Run `n_histories`, committing tallies per history and reducing.
-    RunResult run(std::uint64_t n_histories) const;
+  // Run `n_histories`, committing tallies per history and reducing.
+  RunResult run(std::uint64_t n_histories) const;
 
 private:
-    const geometry::Navigator& nav_;
-    const physics::ProcessManager& pm_;
-    const transport::Source& source_;
-    transport::LoopConfig cfg_;
-    transport::Tallies tallies_;
-    std::uint64_t run_seed_;
+  const geometry::Navigator &nav_;
+  const physics::ProcessManager &pm_;
+  const transport::Source &source_;
+  transport::LoopConfig cfg_;
+  transport::Tallies tallies_;
+  std::uint64_t run_seed_;
 };
 
-}  // namespace nse::sim
+} // namespace nse::sim

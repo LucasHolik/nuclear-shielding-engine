@@ -34,8 +34,10 @@ def test_interp_edge_sides(tmp_path):
     assert interp.at(2.0, "above") == pytest.approx(20.0)
     # off-edge queries are side-independent (log-log interpolation on the
     # above-edge segment 20 -> 40 over [2, 4])
-    expected = np.exp(np.log(20) + (np.log(3) - np.log(2))
-                      / (np.log(4) - np.log(2)) * (np.log(40) - np.log(20)))
+    expected = np.exp(
+        np.log(20)
+        + (np.log(3) - np.log(2)) / (np.log(4) - np.log(2)) * (np.log(40) - np.log(20))
+    )
     assert interp.at(3.0, "below") == pytest.approx(expected)
     assert interp.at(3.0, "above") == pytest.approx(expected)
     # grid ends evaluate exactly; outside coverage is None, never extrapolated

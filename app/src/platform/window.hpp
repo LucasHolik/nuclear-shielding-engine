@@ -2,35 +2,37 @@
 
 struct GLFWwindow;
 
-namespace nse::app {
+namespace nse::app
+{
 
 // RAII owner of the GLFW library, the application window, and the OpenGL
 // context (3.3 core), including GL function loading for our renderer.
-class Window {
+class Window
+{
 public:
-    Window(int width, int height, const char* title);
-    ~Window();
+  Window(int width, int height, const char *title);
+  ~Window();
 
-    Window(const Window&) = delete;
-    Window& operator=(const Window&) = delete;
+  Window(const Window &) = delete;
+  Window &operator=(const Window &) = delete;
 
-    bool should_close() const;
-    void poll_events();
-    void swap_buffers();
-    void framebuffer_size(int& width, int& height) const;
+  bool should_close() const;
+  void poll_events();
+  void swap_buffers();
+  void framebuffer_size(int &width, int &height) const;
 
-    // Seconds since GLFW init.
-    double time() const;
+  // Seconds since GLFW init.
+  double time() const;
 
-    GLFWwindow* handle() const { return window_; }
+  GLFWwindow *handle() const { return window_; }
 
-    // Number of GL_DEBUG_TYPE_ERROR messages seen via KHR_debug so far
-    // (0 if the extension is unavailable). The --frames smoke run turns a
-    // non-zero count into a non-zero exit code.
-    static int gl_error_count();
+  // Number of GL_DEBUG_TYPE_ERROR messages seen via KHR_debug so far
+  // (0 if the extension is unavailable). The --frames smoke run turns a
+  // non-zero count into a non-zero exit code.
+  static int gl_error_count();
 
 private:
-    GLFWwindow* window_ = nullptr;
+  GLFWwindow *window_ = nullptr;
 };
 
 } // namespace nse::app

@@ -50,7 +50,7 @@ import numpy as np
 
 from . import binfmt, extract_photon, window
 
-N_AVOGADRO = 6.02214076e23   # 1/mol (SI exact)
+N_AVOGADRO = 6.02214076e23  # 1/mol (SI exact)
 BARN_CM2 = 1.0e-24
 
 # Pair-production thresholds, MeV (2 and 4 electron rest masses).
@@ -63,24 +63,32 @@ class Config:
     """Tolerance policy. Every deviation from the flat 1% criterion is a
     documented library difference (see module docstring); each has its own
     counter in the report."""
-    base_tol: float = 0.01          # the ~1% gate
-    dominance_frac: float = 0.01    # compare a process only above this share
-    edge_window_rel: float = 0.02   # exclusion window around either library's edges
-    pair_widen_tol: float = 0.10    # widened tolerance near pair thresholds
-    pair_widen_span: float = 2.0    # widening applies for E < span * threshold
-    low_e_bound_mev: float = 5e-3   # few-keV photoelectric region ...
-    low_e_tol: float = 0.20         # ... and its tolerance
-    mid_e_bound_mev: float = 1e-2   # 5-10 keV photoelectric region ...
-    mid_e_tol: float = 0.02         # ... and its tolerance
-    incoherent_tol: float = 0.015   # radiative corrections / binding treatment
+
+    base_tol: float = 0.01  # the ~1% gate
+    dominance_frac: float = 0.01  # compare a process only above this share
+    edge_window_rel: float = 0.02  # exclusion window around either library's edges
+    pair_widen_tol: float = 0.10  # widened tolerance near pair thresholds
+    pair_widen_span: float = 2.0  # widening applies for E < span * threshold
+    low_e_bound_mev: float = 5e-3  # few-keV photoelectric region ...
+    low_e_tol: float = 0.20  # ... and its tolerance
+    mid_e_bound_mev: float = 1e-2  # 5-10 keV photoelectric region ...
+    mid_e_tol: float = 0.02  # ... and its tolerance
+    incoherent_tol: float = 0.015  # radiative corrections / binding treatment
     coherent_envelope: float = 1.0  # sanity bound only; outside the 1% gate
 
 
 # XCOM column layout (data/photon/element_ZZZ_S.txt): energy MeV, then
 # mass attenuation coefficients in cm^2/g.
-_XCOM_COLUMNS = ("energy", "coherent", "incoherent", "photoelectric",
-                 "pair_nuclear", "pair_electron", "total_w_coherent",
-                 "total_wo_coherent")
+_XCOM_COLUMNS = (
+    "energy",
+    "coherent",
+    "incoherent",
+    "photoelectric",
+    "pair_nuclear",
+    "pair_electron",
+    "total_w_coherent",
+    "total_wo_coherent",
+)
 
 
 def parse_xcom_file(path: Path) -> np.ndarray:
@@ -134,12 +142,14 @@ class _XsInterp:
         if grid[hi] == grid[lo]:
             return float(self.sigma[hi if side == "above" else lo])
         t = (np.log(energy) - self.ln_e[lo]) / (self.ln_e[hi] - self.ln_e[lo])
-        return float(np.exp(self.ln_sigma[lo]
-                            + t * (self.ln_sigma[hi] - self.ln_sigma[lo])))
+        return float(
+            np.exp(self.ln_sigma[lo] + t * (self.ln_sigma[hi] - self.ln_sigma[lo]))
+        )
 
 
-def _element_edges(binfile: binfmt.BinFile, z: int,
-                   xcom_rows: np.ndarray) -> np.ndarray:
+def _element_edges(
+    binfile: binfmt.BinFile, z: int, xcom_rows: np.ndarray
+) -> np.ndarray:
     """Edge energies (MeV) of BOTH datasets: EPDL subshell table starts and
     duplicated energies in the EPDL photoelectric grid, plus XCOM's own
     duplicated rows. The two libraries place edges at slightly different
@@ -155,9 +165,12 @@ def _element_edges(binfile: binfmt.BinFile, z: int,
     return np.array(sorted(edges))
 
 
-def validate(photon_bin: Path, xcom_dir: Path,
-             atomic_weights: dict[int, float],
-             config: Config = Config()) -> dict:
+def validate(
+    photon_bin: Path,
+    xcom_dir: Path,
+    atomic_weights: dict[int, float],
+    config: Config = Config(),
+) -> dict:
     """Run the gate; returns the machine-readable report (report["pass"]
     is the go/no-go)."""
     binfile = binfmt.BinFile(photon_bin)
@@ -167,19 +180,26 @@ def validate(photon_bin: Path, xcom_dir: Path,
         ("photoelectric", extract_photon.TABLE_PHOTOELECTRIC, None),
         ("incoherent", extract_photon.TABLE_INCOHERENT, None),
         ("coherent", extract_photon.TABLE_COHERENT, None),
-        ("pair_nuclear", extract_photon.TABLE_PAIR_NUCLEAR,
-         PAIR_NUCLEAR_THRESHOLD),
-        ("pair_electron", extract_photon.TABLE_PAIR_ELECTRON,
-         PAIR_ELECTRON_THRESHOLD),
+        ("pair_nuclear", extract_photon.TABLE_PAIR_NUCLEAR, PAIR_NUCLEAR_THRESHOLD),
+        ("pair_electron", extract_photon.TABLE_PAIR_ELECTRON, PAIR_ELECTRON_THRESHOLD),
     )
-    summed_into_total = ("photoelectric", "incoherent", "pair_nuclear",
-                         "pair_electron")
+    summed_into_total = ("photoelectric", "incoherent", "pair_nuclear", "pair_electron")
 
-    counts = {"compared": 0, "failed": 0, "out_of_window": 0,
-              "near_edge": 0, "non_dominant": 0, "no_coverage_zero": 0}
-    widened_counts = {"pair_threshold": 0, "low_energy_photoelectric": 0,
-                      "mid_energy_photoelectric": 0, "incoherent": 0,
-                      "coherent_envelope": 0}
+    counts = {
+        "compared": 0,
+        "failed": 0,
+        "out_of_window": 0,
+        "near_edge": 0,
+        "non_dominant": 0,
+        "no_coverage_zero": 0,
+    }
+    widened_counts = {
+        "pair_threshold": 0,
+        "low_energy_photoelectric": 0,
+        "mid_energy_photoelectric": 0,
+        "incoherent": 0,
+        "coherent_envelope": 0,
+    }
     worst: dict[str, dict] = {}
     elements_report = {}
     all_failures = []
@@ -196,8 +216,7 @@ def validate(photon_bin: Path, xcom_dir: Path,
             if energy < config.mid_e_bound_mev:
                 return config.mid_e_tol, "mid_energy_photoelectric"
             return config.base_tol, None
-        if threshold is not None and \
-                energy < config.pair_widen_span * threshold:
+        if threshold is not None and energy < config.pair_widen_span * threshold:
             return config.pair_widen_tol, "pair_threshold"
         return config.base_tol, None
 
@@ -206,8 +225,14 @@ def validate(photon_bin: Path, xcom_dir: Path,
         counts["compared"] += 1
         if category is not None:
             widened_counts[category] += 1
-        record = {"z": z, "energy_mev": energy, "xcom": xcom_val,
-                  "pipeline": pipe_val, "rel_diff": rel, "tol": tol}
+        record = {
+            "z": z,
+            "energy_mev": energy,
+            "xcom": xcom_val,
+            "pipeline": pipe_val,
+            "rel_diff": rel,
+            "tol": tol,
+        }
         w = worst.get(name)
         if w is None or abs(rel) > abs(w["rel_diff"]):
             worst[name] = record
@@ -222,8 +247,7 @@ def validate(photon_bin: Path, xcom_dir: Path,
             raise KeyError(f"no atomic weight for Z={z} in the manifest")
         to_cm2g = N_AVOGADRO * BARN_CM2 / atomic_weights[z]
         rows = parse_xcom_file(path)
-        interp = {name: _XsInterp(binfile, z, tid)
-                  for name, tid, _ in processes}
+        interp = {name: _XsInterp(binfile, z, tid) for name, tid, _ in processes}
         edges = _element_edges(binfile, z, rows)
         seen: dict[float, int] = {}
         el_pass = True
@@ -237,8 +261,10 @@ def validate(photon_bin: Path, xcom_dir: Path,
             if not (window.WINDOW_LO <= energy <= window.WINDOW_HI):
                 counts["out_of_window"] += 1
                 continue
-            if edges.size and np.min(np.abs(energy / edges - 1.0)) \
-                    <= config.edge_window_rel:
+            if (
+                edges.size
+                and np.min(np.abs(energy / edges - 1.0)) <= config.edge_window_rel
+            ):
                 counts["near_edge"] += 1
                 el_near_edge.append(energy)
                 continue
@@ -259,20 +285,26 @@ def validate(photon_bin: Path, xcom_dir: Path,
                     # dominant but no table coverage: only legitimate right
                     # at a threshold, where the tolerance region applies
                     counts["no_coverage_zero"] += 1
-                    ok, _ = consider(z, name, energy, xcom_val, 0.0,
-                                     config.base_tol, None)
+                    ok, _ = consider(
+                        z, name, energy, xcom_val, 0.0, config.base_tol, None
+                    )
                     el_pass &= ok
                     continue
                 tol, category = tolerance(name, energy, threshold)
-                ok, _ = consider(z, name, energy, xcom_val, pipe[name],
-                                 tol, category)
+                ok, _ = consider(z, name, energy, xcom_val, pipe[name], tol, category)
                 el_pass &= ok
 
             total_pipe = sum(pipe[n] for n in summed_into_total)
             tol, category = tolerance("total_wo_coherent", energy, None)
-            ok, rel = consider(z, "total_wo_coherent", energy,
-                               xcom["total_wo_coherent"], total_pipe,
-                               tol, category)
+            ok, rel = consider(
+                z,
+                "total_wo_coherent",
+                energy,
+                xcom["total_wo_coherent"],
+                total_pipe,
+                tol,
+                category,
+            )
             el_pass &= ok
             if el_worst_total is None or abs(rel) > abs(el_worst_total[1]):
                 el_worst_total = (energy, rel)
@@ -282,9 +314,10 @@ def validate(photon_bin: Path, xcom_dir: Path,
             "n_rows": int(rows.shape[0]),
             "near_edge_excluded_mev": el_near_edge,
             "worst_total_rel_diff": (
-                None if el_worst_total is None
-                else {"energy_mev": el_worst_total[0],
-                      "rel_diff": el_worst_total[1]}),
+                None
+                if el_worst_total is None
+                else {"energy_mev": el_worst_total[0], "rel_diff": el_worst_total[1]}
+            ),
         }
 
     report = {

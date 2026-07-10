@@ -16,11 +16,11 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Source:
-    name: str          # short identifier, also used in manifests
-    filename: str      # name under the raw-data cache directory
+    name: str  # short identifier, also used in manifests
+    filename: str  # name under the raw-data cache directory
     url: str
-    sha256: str        # hex digest of the file as downloaded
-    library: str       # human-readable library identification
+    sha256: str  # hex digest of the file as downloaded
+    library: str  # human-readable library identification
     sublibrary: str
 
 

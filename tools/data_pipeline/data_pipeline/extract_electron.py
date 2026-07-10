@@ -12,15 +12,15 @@ import numpy as np
 
 from . import binfmt, window
 
-TABLE_ELASTIC = 1            # MT=526, total elastic
-TABLE_ELASTIC_LARGE = 2      # MT=525, large-angle elastic
-TABLE_BREMSSTRAHLUNG = 3     # MT=527
-TABLE_EXCITATION = 4         # MT=528
-TABLE_IONISATION = 5         # MT=522, total ionisation
-TABLE_EXCITATION_ELOSS = 6   # MF=26 MT=528 LAW=8
-TABLE_BREMS_ELOSS = 7        # MF=26 MT=527 LAW=8
-TABLE_BREMS_SPECTRUM = 8     # MF=26 MT=527 LAW=1
-SUBSHELL_BASE = 100          # + EADL designator d, from MT=533+d
+TABLE_ELASTIC = 1  # MT=526, total elastic
+TABLE_ELASTIC_LARGE = 2  # MT=525, large-angle elastic
+TABLE_BREMSSTRAHLUNG = 3  # MT=527
+TABLE_EXCITATION = 4  # MT=528
+TABLE_IONISATION = 5  # MT=522, total ionisation
+TABLE_EXCITATION_ELOSS = 6  # MF=26 MT=528 LAW=8
+TABLE_BREMS_ELOSS = 7  # MF=26 MT=527 LAW=8
+TABLE_BREMS_SPECTRUM = 8  # MF=26 MT=527 LAW=1
+SUBSHELL_BASE = 100  # + EADL designator d, from MT=533+d
 
 _XS_TABLE_FOR_MT = {
     526: TABLE_ELASTIC,
@@ -62,8 +62,9 @@ def extract(per_z: dict[int, dict]) -> list[binfmt.Entry]:
             table_id = _ELOSS_TABLE_FOR_MT.get(mt)
             if table_id is None:
                 continue
-            energy, loss = window.clip(energy_ev * window.EV_TO_MEV,
-                                       et_ev * window.EV_TO_MEV)
+            energy, loss = window.clip(
+                energy_ev * window.EV_TO_MEV, et_ev * window.EV_TO_MEV
+            )
             if energy.size < 2:
                 continue
             entries += binfmt.eloss_table(z, table_id, energy, loss)
@@ -80,5 +81,6 @@ def extract(per_z: dict[int, dict]) -> list[binfmt.Entry]:
                 for eout_ev, pdf_per_ev in (dists[int(i)] for i in idx)
             ]
             entries += binfmt.spectrum_table(
-                z, TABLE_BREMS_SPECTRUM, e_inc_clipped, kept)
+                z, TABLE_BREMS_SPECTRUM, e_inc_clipped, kept
+            )
     return entries

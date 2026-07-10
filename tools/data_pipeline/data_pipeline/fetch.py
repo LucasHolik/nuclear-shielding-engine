@@ -65,8 +65,10 @@ def fetch_one(source: Source, raw_dir: Path, *, log=print) -> Path:
     tmp = dest.with_suffix(dest.suffix + ".part")
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as resp, \
-                open(tmp, "wb") as out:
+        with (
+            urllib.request.urlopen(request, timeout=_TIMEOUT_S) as resp,
+            open(tmp, "wb") as out,
+        ):
             shutil.copyfileobj(resp, out, _CHUNK)
         got = sha256_of(tmp)
         if got != source.sha256:

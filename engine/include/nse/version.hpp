@@ -2,7 +2,8 @@
 
 #include <string_view>
 
-namespace nse {
+namespace nse
+{
 
 // Engine version, maintained by hand in version.cpp. The unit tests
 // cross-check it against the CMake project() version so the two cannot

@@ -13,8 +13,17 @@ import os
 import sys
 from pathlib import Path
 
-from . import (binfmt, emit_header, extract_electron, extract_photon,
-               extract_relaxation, fetch, manifest, readers, validate_xcom)
+from . import (
+    binfmt,
+    emit_header,
+    extract_electron,
+    extract_photon,
+    extract_relaxation,
+    fetch,
+    manifest,
+    readers,
+    validate_xcom,
+)
 from .sources import by_name
 
 ROOT_ENV = "NSE_ROOT"
@@ -27,12 +36,12 @@ def find_repo_root(explicit: str | None = None) -> Path:
         return Path(os.environ[ROOT_ENV]).resolve()
     here = Path.cwd().resolve()
     for candidate in (here, *here.parents):
-        if (candidate / "rough_plan.txt").exists() and \
-                (candidate / "data").is_dir():
+        if (candidate / "rough_plan.txt").exists() and (candidate / "data").is_dir():
             return candidate
     raise SystemExit(
         "cannot locate the repository root (looked for rough_plan.txt); "
-        f"run from inside the repo, pass --root, or set {ROOT_ENV}")
+        f"run from inside the repo, pass --root, or set {ROOT_ENV}"
+    )
 
 
 def _paths(root: Path) -> dict[str, Path]:
@@ -48,17 +57,25 @@ def cmd_fetch(root: Path) -> None:
     fetch.fetch_all(_paths(root)["raw"])
 
 
-def _build_library(name: str, out_dir: Path, root: Path, entries,
-                   sources, extra=None) -> None:
+def _build_library(
+    name: str, out_dir: Path, root: Path, entries, sources, extra=None
+) -> None:
     bin_path = out_dir / f"{name}.bin"
     sha = binfmt.write(bin_path, entries)
     manifest.write_manifest(
-        out_dir / f"{name}.json", library=name, sources=sources,
-        elements=sorted({e.z for e in entries}), payload_sha256=sha,
-        repo_root=root, extra=extra)
+        out_dir / f"{name}.json",
+        library=name,
+        sources=sources,
+        elements=sorted({e.z for e in entries}),
+        payload_sha256=sha,
+        repo_root=root,
+        extra=extra,
+    )
     size_mb = bin_path.stat().st_size / 1e6
-    print(f"  {bin_path.name}: {len(entries)} arrays, {size_mb:.1f} MB, "
-          f"payload sha256 {sha[:12]}…")
+    print(
+        f"  {bin_path.name}: {len(entries)} arrays, {size_mb:.1f} MB, "
+        f"payload sha256 {sha[:12]}…"
+    )
 
 
 def cmd_build(root: Path) -> None:
@@ -70,24 +87,34 @@ def cmd_build(root: Path) -> None:
     photon_raw = readers.read_photoatomic(epdl)
     weights = {z: photon_raw[z]["atomic_weight_amu"] for z in sorted(photon_raw)}
     _build_library(
-        "photon", out, root, extract_photon.extract(photon_raw),
+        "photon",
+        out,
+        root,
+        extract_photon.extract(photon_raw),
         [by_name("epdl2017")],
-        extra={"atomic_weight_amu": weights})
+        extra={"atomic_weight_amu": weights},
+    )
     del photon_raw
 
     print("building relaxation.bin (EADL2017)…")
     eadl = fetch.verified_path("eadl2017", raw)
     _build_library(
-        "relaxation", out, root,
+        "relaxation",
+        out,
+        root,
         extract_relaxation.extract(readers.read_relaxation(eadl)),
-        [by_name("eadl2017")])
+        [by_name("eadl2017")],
+    )
 
     print("building electron.bin (EEDL2017)…")
     eedl = fetch.verified_path("eedl2017", raw)
     _build_library(
-        "electron", out, root,
+        "electron",
+        out,
+        root,
         extract_electron.extract(readers.read_electroatomic(eedl)),
-        [by_name("eedl2017")])
+        [by_name("eedl2017")],
+    )
 
 
 def cmd_emit_header(root: Path) -> None:
@@ -99,24 +126,28 @@ def cmd_validate(root: Path) -> bool:
     paths = _paths(root)
     photon_bin = paths["processed"] / "photon.bin"
     photon_manifest = manifest.read_manifest(paths["processed"] / "photon.json")
-    weights = {int(z): a
-               for z, a in photon_manifest["atomic_weight_amu"].items()}
+    weights = {int(z): a for z, a in photon_manifest["atomic_weight_amu"].items()}
 
     report = validate_xcom.validate(photon_bin, paths["xcom"], weights)
     report_path = paths["processed"] / "xcom_validation_report.json"
     validate_xcom.write_report(report, report_path)
 
     c = report["counts"]
-    print(f"XCOM validation: {c['compared']} comparisons across "
-          f"{len(report['elements'])} elements")
-    print(f"  excluded: {c['out_of_window']} out-of-window points, "
-          f"{c['near_edge']} near-edge points, "
-          f"{c['non_dominant']} non-dominant process values")
-    print(f"  widened-tolerance comparisons: "
-          f"{report['widened_tolerance_counts']}")
+    print(
+        f"XCOM validation: {c['compared']} comparisons across "
+        f"{len(report['elements'])} elements"
+    )
+    print(
+        f"  excluded: {c['out_of_window']} out-of-window points, "
+        f"{c['near_edge']} near-edge points, "
+        f"{c['non_dominant']} non-dominant process values"
+    )
+    print(f"  widened-tolerance comparisons: {report['widened_tolerance_counts']}")
     for name, w in sorted(report["worst_per_process"].items()):
-        print(f"  worst {name}: {w['rel_diff']:+.3%} at "
-              f"Z={w['z']}, {w['energy_mev']:.6g} MeV")
+        print(
+            f"  worst {name}: {w['rel_diff']:+.3%} at "
+            f"Z={w['z']}, {w['energy_mev']:.6g} MeV"
+        )
     print(f"  failures: {c['failed']}")
     print(f"  report: {report_path}")
     print(f"  GATE {'PASS' if report['pass'] else 'FAIL'}")
@@ -127,11 +158,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="data_pipeline",
         description="Phase 0 evaluated-data pipeline: fetch EPICS2017, "
-                    "build NSDB binaries, validate against XCOM.")
+        "build NSDB binaries, validate against XCOM.",
+    )
     parser.add_argument("--root", help="repository root (default: auto-detect)")
     parser.add_argument(
-        "command",
-        choices=["fetch", "build", "emit-header", "validate", "all"])
+        "command", choices=["fetch", "build", "emit-header", "validate", "all"]
+    )
     args = parser.parse_args(argv)
     root = find_repo_root(args.root)
 
