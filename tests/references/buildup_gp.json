@@ -1,0 +1,21 @@
+{
+  "_comment": "Geometric-progression (G-P) photon buildup factors — committed regression reference for Phase 4 V3 (plan sections 8, 9). NOT a runtime input; a fixed anchor the Monte Carlo buildup is sanity-checked against, mirroring how data/photon XCOM files serve as an independent reference.",
+  "provenance": "See buildup_gp.provenance.md. Values are the exposure/air-kerma G-P buildup factors of Harima et al. as republished by Shultis & Faw, 'Radiation Shielding' (independent of the administratively-withdrawn ANSI/ANS-6.4.3-1991; see plan D1). Point-isotropic source in an INFINITE medium. Engineering values, ~few-percent tabulation accuracy.",
+  "quantity": "exposure_buildup_factor",
+  "geometry": "point_isotropic_infinite_medium",
+  "energy_MeV": 1.0,
+  "materials": {
+    "water": {
+      "mfp": [1, 2, 3, 4, 5, 7],
+      "B":   [2.08, 3.30, 4.69, 6.27, 8.03, 12.1]
+    },
+    "lead": {
+      "mfp": [1, 2, 3, 4, 5, 7],
+      "B":   [1.37, 1.69, 1.95, 2.26, 2.59, 3.09]
+    }
+  },
+  "tier2_geant4_slab": {
+    "status": "deferred",
+    "reason": "The Tier-2 code-to-code acid test (our exact 1D slab vs Geant4/MCNP, acceptance = overlapping error bars) requires an external transport code that is not available in this offline, headless build environment. It is recorded here as an explicit follow-up so nobody re-scopes it. The Tier-1 G-P anchor above plus the self-consistent buildup checks in test_buildup.cpp stand in until then."
+  }
+}
