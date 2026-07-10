@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
@@ -46,11 +47,11 @@ def main(argv: list[str]) -> int:
         for name, tid, xcom_col, color in PROCESSES:
             energy = bf.get(z, tid, binfmt.COMP_E)
             sigma = bf.get(z, tid, binfmt.COMP_VALUE) * to_cm2g
-            ax.plot(energy, sigma, color=color, lw=1.2,
-                    label=f"{name} (EPDL2017)")
+            ax.plot(energy, sigma, color=color, lw=1.2, label=f"{name} (EPDL2017)")
             mask = rows[:, xcom_col] > 0
-            ax.plot(rows[mask, 0], rows[mask, xcom_col], ".", color=color,
-                    ms=3.5, alpha=0.6)
+            ax.plot(
+                rows[mask, 0], rows[mask, xcom_col], ".", color=color, ms=3.5, alpha=0.6
+            )
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_xlim(1e-3, 1e2)

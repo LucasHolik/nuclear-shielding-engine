@@ -19,30 +19,33 @@
 #include <string>
 #include <vector>
 
-namespace nse::app {
+namespace nse::app
+{
 
-class PresetMaterials {
+class PresetMaterials
+{
 public:
-    struct Entry {
-        std::string name;
-        nse::data::Material material;
-    };
+  struct Entry
+  {
+    std::string name;
+    nse::data::Material material;
+  };
 
-    // Resolve data_dir/processed/photon.bin, open it, and build the preset
-    // Materials. Never throws: on any failure the object is left empty with
-    // error() set.
-    explicit PresetMaterials(const std::filesystem::path& data_dir);
+  // Resolve data_dir/processed/photon.bin, open it, and build the preset
+  // Materials. Never throws: on any failure the object is left empty with
+  // error() set.
+  explicit PresetMaterials(const std::filesystem::path &data_dir);
 
-    bool ok() const { return error_.empty(); }
-    const std::string& error() const { return error_; }
-    const std::vector<Entry>& materials() const { return entries_; }
+  bool ok() const { return error_.empty(); }
+  const std::string &error() const { return error_; }
+  const std::vector<Entry> &materials() const { return entries_; }
 
 private:
-    // Heap-owned so the Materials' non-owning views stay valid across the
-    // move that returns this object into main's stack frame.
-    std::unique_ptr<nse::data::DataLibrary> library_;
-    std::vector<Entry> entries_;
-    std::string error_;
+  // Heap-owned so the Materials' non-owning views stay valid across the
+  // move that returns this object into main's stack frame.
+  std::unique_ptr<nse::data::DataLibrary> library_;
+  std::vector<Entry> entries_;
+  std::string error_;
 };
 
-}  // namespace nse::app
+} // namespace nse::app

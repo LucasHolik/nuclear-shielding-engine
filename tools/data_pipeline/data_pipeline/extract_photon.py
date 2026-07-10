@@ -10,14 +10,14 @@ from __future__ import annotations
 
 from . import binfmt, window
 
-TABLE_PHOTOELECTRIC = 1   # MT=522, photoionisation total
-TABLE_INCOHERENT = 2      # MT=504
-TABLE_COHERENT = 3        # MT=502
-TABLE_PAIR_NUCLEAR = 4    # MT=517
-TABLE_PAIR_ELECTRON = 5   # MT=515 (triplet)
-TABLE_INCOHERENT_SF = 6   # MF=27 MT=504, S(x,Z)
-TABLE_COHERENT_FF = 7     # MF=27 MT=502, F(x,Z)
-SUBSHELL_BASE = 100       # + EADL designator d, from MT=533+d
+TABLE_PHOTOELECTRIC = 1  # MT=522, photoionisation total
+TABLE_INCOHERENT = 2  # MT=504
+TABLE_COHERENT = 3  # MT=502
+TABLE_PAIR_NUCLEAR = 4  # MT=517
+TABLE_PAIR_ELECTRON = 5  # MT=515 (triplet)
+TABLE_INCOHERENT_SF = 6  # MF=27 MT=504, S(x,Z)
+TABLE_COHERENT_FF = 7  # MF=27 MT=502, F(x,Z)
+SUBSHELL_BASE = 100  # + EADL designator d, from MT=533+d
 
 _XS_TABLE_FOR_MT = {
     522: TABLE_PHOTOELECTRIC,

@@ -32,8 +32,7 @@ HEADER_REL_PATH = Path("engine/include/nse/data/atomic_weights.hpp")
 
 def render(atomic_weight_amu: dict[int, float], payload_sha256: str) -> str:
     """Return the full text of atomic_weights.hpp."""
-    missing = [z for z in range(MIN_Z, MAX_Z + 1)
-               if z not in atomic_weight_amu]
+    missing = [z for z in range(MIN_Z, MAX_Z + 1) if z not in atomic_weight_amu]
     if missing:
         raise ValueError(f"manifest missing atomic weights for Z={missing}")
 
@@ -58,8 +57,7 @@ def render(atomic_weight_amu: dict[int, float], payload_sha256: str) -> str:
         f"inline constexpr int atomic_weight_max_z = {MAX_Z};",
         "",
         "// Indexed by Z - 1.",
-        f"inline constexpr std::array<double, {MAX_Z}> "
-        "atomic_weight_amu_table = {{",
+        f"inline constexpr std::array<double, {MAX_Z}> atomic_weight_amu_table = {{{{",
     ]
     for z in range(MIN_Z, MAX_Z + 1):
         lines.append(f"    {atomic_weight_amu[z]!r},  // Z = {z}")
@@ -80,8 +78,7 @@ def emit(repo_root: Path) -> Path:
     """Read photon.json, write the header; return the header path."""
     photon_json = repo_root / "data" / "processed" / "photon.json"
     doc = manifest.read_manifest(photon_json)
-    weights = {int(z): float(a)
-               for z, a in doc["atomic_weight_amu"].items()}
+    weights = {int(z): float(a) for z, a in doc["atomic_weight_amu"].items()}
     out_path = repo_root / HEADER_REL_PATH
     text = render(weights, doc["payload_sha256"])
     out_path.parent.mkdir(parents=True, exist_ok=True)

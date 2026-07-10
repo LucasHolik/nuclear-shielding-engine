@@ -9,7 +9,8 @@
 // House units (CLAUDE.md): energy MeV, length cm. Constants below carry the
 // unit they are expressed in explicitly in the name or comment.
 
-namespace nse::core {
+namespace nse::core
+{
 
 // Electron rest energy m_e c^2, MeV. CODATA 2018 (0.51099895000 MeV);
 // truncated to the digits the kinematics needs. Used by Compton energy
@@ -47,4 +48,4 @@ inline constexpr double kBarnCm2 = 1.0e-24;
 inline constexpr double kPairThresholdNuclearMeV = 2.0 * kElectronMassMeV;
 inline constexpr double kPairThresholdElectronMeV = 4.0 * kElectronMassMeV;
 
-}  // namespace nse::core
+} // namespace nse::core

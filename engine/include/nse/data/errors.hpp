@@ -10,21 +10,25 @@
 #include <stdexcept>
 #include <string>
 
-namespace nse::data {
+namespace nse::data
+{
 
-class IoError : public std::runtime_error {
+class IoError : public std::runtime_error
+{
 public:
-    explicit IoError(const std::string& what) : std::runtime_error(what) {}
+  explicit IoError(const std::string &what) : std::runtime_error(what) {}
 };
 
-class FormatError : public std::runtime_error {
+class FormatError : public std::runtime_error
+{
 public:
-    explicit FormatError(const std::string& what) : std::runtime_error(what) {}
+  explicit FormatError(const std::string &what) : std::runtime_error(what) {}
 };
 
-class RangeError : public std::runtime_error {
+class RangeError : public std::runtime_error
+{
 public:
-    explicit RangeError(const std::string& what) : std::runtime_error(what) {}
+  explicit RangeError(const std::string &what) : std::runtime_error(what) {}
 };
 
-}  // namespace nse::data
+} // namespace nse::data

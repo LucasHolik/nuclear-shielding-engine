@@ -14,26 +14,29 @@
 
 #include <cstdint>
 
-namespace nse::transport {
+namespace nse::transport
+{
 
-enum class ParticleType : std::uint8_t {
-    photon = 0,
-    electron = 1,
-    positron = 2,
-    neutron = 3,
+enum class ParticleType : std::uint8_t
+{
+  photon = 0,
+  electron = 1,
+  positron = 2,
+  neutron = 3,
 };
 
-struct Particle {
-    ParticleType type = ParticleType::photon;
-    bool alive = true;
-    double energy = 0.0;             // MeV
-    core::Vec3 position{};           // cm
-    core::Vec3 direction{0, 0, 1};   // unit vector
-    double weight = 1.0;             // statistical weight (dimensionless)
-    std::uint64_t history = 0;       // owning history index (RNG substream)
+struct Particle
+{
+  ParticleType type = ParticleType::photon;
+  bool alive = true;
+  double energy = 0.0;           // MeV
+  core::Vec3 position{};         // cm
+  core::Vec3 direction{0, 0, 1}; // unit vector
+  double weight = 1.0;           // statistical weight (dimensionless)
+  std::uint64_t history = 0;     // owning history index (RNG substream)
 
-    // Kill the particle in place; the loop drops it after the current step.
-    void kill() { alive = false; }
+  // Kill the particle in place; the loop drops it after the current step.
+  void kill() { alive = false; }
 };
 
-}  // namespace nse::transport
+} // namespace nse::transport

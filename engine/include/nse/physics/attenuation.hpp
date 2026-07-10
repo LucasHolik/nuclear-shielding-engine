@@ -17,12 +17,13 @@
 // Units follow the house convention: energy MeV, length cm, mu in 1/cm,
 // transmission dimensionless.
 
-#include "nse/data/cross_section_table.hpp"  // EdgeSide
+#include "nse/data/cross_section_table.hpp" // EdgeSide
 #include "nse/data/material.hpp"
 
 #include <vector>
 
-namespace nse::physics {
+namespace nse::physics
+{
 
 // --- pure math: no data dependency --------------------------------------
 
@@ -47,26 +48,31 @@ double tenth_value_layer(double mu_per_cm); // ln10/mu
 // Phase 4's scatter-disabled MC reproduces (Rayleigh, deliberately outside
 // the 1% XCOM gate, is excluded). include exposes the with-coherent total
 // so the GUI can overlay both curves.
-enum class Coherent { include, exclude };
+enum class Coherent
+{
+  include,
+  exclude
+};
 
 // mu(E) for a bound Material at energy E (MeV): Sigma_t in 1/cm. Propagates
 // RangeError from Material for out-of-window energies — never extrapolates.
 // The Material must be bound (see Material::bind).
-double linear_attenuation(const data::Material& mat, double energy_MeV,
+double linear_attenuation(const data::Material &mat, double energy_MeV,
                           Coherent c = Coherent::exclude,
                           data::EdgeSide side = data::EdgeSide::above);
 
 // Sampled curves for live plotting: the app fills ImPlot arrays from these
 // x/y pairs; the engine owns the physics, the app owns the pixels.
-struct Curve {
-    std::vector<double> x, y;
+struct Curve
+{
+  std::vector<double> x, y;
 };
 
 // Transmission T(x) versus thickness at fixed energy, `samples` points from
 // x_min_cm to x_max_cm inclusive (linear spacing; T itself spans decades,
 // so the app plots it on a log-y axis). Requires samples >= 2,
 // 0 <= x_min <= x_max.
-Curve transmission_vs_thickness(const data::Material& mat, double energy_MeV,
+Curve transmission_vs_thickness(const data::Material &mat, double energy_MeV,
                                 double x_min_cm, double x_max_cm, int samples,
                                 Coherent c = Coherent::exclude);
 
@@ -76,8 +82,8 @@ Curve transmission_vs_thickness(const data::Material& mat, double energy_MeV,
 // 0 < e_min <= e_max, both inside the data window (else RangeError). Points
 // sit on the EdgeSide::above branch at a duplicated edge energy, per the
 // Phase 2 convention.
-Curve attenuation_vs_energy(const data::Material& mat, double e_min_MeV,
+Curve attenuation_vs_energy(const data::Material &mat, double e_min_MeV,
                             double e_max_MeV, int samples,
                             Coherent c = Coherent::exclude);
 
-}  // namespace nse::physics
+} // namespace nse::physics

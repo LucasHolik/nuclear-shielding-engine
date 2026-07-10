@@ -11,7 +11,8 @@
 #include "nse/core/vec3.hpp"
 #include "nse/random/rng.hpp"
 
-namespace nse::physics {
+namespace nse::physics
+{
 
 // --- momentum transfer ---------------------------------------------------
 
@@ -36,21 +37,22 @@ double compton_scattered_energy(double energy_MeV, double cos_theta);
 // inversion has no rejection at all, so it wins above.
 inline constexpr double kKahnKoblingerCrossoverMeV = 3.0 * 0.51099895;
 
-struct ScatterSample {
-    double cos_theta;  // sampled polar cosine
-    int trials;        // sampling attempts (1 for a rejection-free draw)
+struct ScatterSample
+{
+  double cos_theta; // sampled polar cosine
+  int trials;       // sampling attempts (1 for a rejection-free draw)
 };
 
 // Kahn's rejection method: exact at any energy, efficient at low E.
-ScatterSample sample_kn_kahn(double energy_MeV, random::Rng& rng);
+ScatterSample sample_kn_kahn(double energy_MeV, random::Rng &rng);
 
 // Koblinger's direct method: samples E'/E by inverting the exact KN
 // cumulative (closed-form antiderivative, monotone -> bisection). No
 // rejection, so trials == 1 always; efficiency-independent of energy.
-ScatterSample sample_kn_koblinger(double energy_MeV, random::Rng& rng);
+ScatterSample sample_kn_koblinger(double energy_MeV, random::Rng &rng);
 
 // Dispatch to Kahn below the crossover, Koblinger above. Returns cos theta.
-double sample_klein_nishina(double energy_MeV, random::Rng& rng);
+double sample_klein_nishina(double energy_MeV, random::Rng &rng);
 
 // Unnormalised Klein-Nishina angular density in cos theta,
 //   dsigma/d(cos theta) proportional to eps^2 (eps + 1/eps - sin^2 theta),
@@ -62,7 +64,7 @@ double klein_nishina_dsigma_dcos(double energy_MeV, double cos_theta);
 // Rotate the unit direction `dir` by polar scattering angle (cos theta) and
 // azimuth phi (radians) about itself, returning the new unit direction. The
 // standard rotation with a pole-safe branch near dir.z = +/-1.
-core::Vec3 rotate_direction(const core::Vec3& dir, double cos_theta,
+core::Vec3 rotate_direction(const core::Vec3 &dir, double cos_theta,
                             double phi);
 
-}  // namespace nse::physics
+} // namespace nse::physics

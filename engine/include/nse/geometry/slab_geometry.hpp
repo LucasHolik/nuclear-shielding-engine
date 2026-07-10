@@ -17,43 +17,44 @@
 #include <utility>
 #include <vector>
 
-namespace nse::geometry {
+namespace nse::geometry
+{
 
-class SlabGeometry final : public Navigator {
+class SlabGeometry final : public Navigator
+{
 public:
-    // A slab: a Material and its thickness in cm (> 0).
-    struct Slab {
-        const data::Material* material;
-        double thickness_cm;
-    };
+  // A slab: a Material and its thickness in cm (> 0).
+  struct Slab
+  {
+    const data::Material *material;
+    double thickness_cm;
+  };
 
-    // Build from an ordered list of slabs stacked along +x starting at
-    // x_start (default 0). Throws std::invalid_argument on an empty stack, a
-    // null material, or a non-positive thickness.
-    static SlabGeometry stack(const std::vector<Slab>& slabs,
-                              double x_start_cm = 0.0);
+  // Build from an ordered list of slabs stacked along +x starting at
+  // x_start (default 0). Throws std::invalid_argument on an empty stack, a
+  // null material, or a non-positive thickness.
+  static SlabGeometry stack(const std::vector<Slab> &slabs,
+                            double x_start_cm = 0.0);
 
-    // Direct construction from n+1 ascending boundary planes and n materials.
-    // Throws std::invalid_argument on mismatched sizes (< 1 slab) or
-    // non-ascending boundaries.
-    SlabGeometry(std::vector<double> boundaries_cm,
-                 std::vector<const data::Material*> materials);
+  // Direct construction from n+1 ascending boundary planes and n materials.
+  // Throws std::invalid_argument on mismatched sizes (< 1 slab) or
+  // non-ascending boundaries.
+  SlabGeometry(std::vector<double> boundaries_cm,
+               std::vector<const data::Material *> materials);
 
-    int find_cell(const core::Vec3& pos) const override;
-    double distance_to_boundary(const core::Vec3& pos,
-                                const core::Vec3& dir) const override;
-    const data::Material* material(int cell) const override;
-    int num_cells() const override {
-        return static_cast<int>(materials_.size());
-    }
+  int find_cell(const core::Vec3 &pos) const override;
+  double distance_to_boundary(const core::Vec3 &pos,
+                              const core::Vec3 &dir) const override;
+  const data::Material *material(int cell) const override;
+  int num_cells() const override { return static_cast<int>(materials_.size()); }
 
-    // Geometry extent along x (front and back boundary planes).
-    double x_min() const { return boundaries_.front(); }
-    double x_max() const { return boundaries_.back(); }
+  // Geometry extent along x (front and back boundary planes).
+  double x_min() const { return boundaries_.front(); }
+  double x_max() const { return boundaries_.back(); }
 
 private:
-    std::vector<double> boundaries_;                 // size n+1, ascending
-    std::vector<const data::Material*> materials_;   // size n
+  std::vector<double> boundaries_;                // size n+1, ascending
+  std::vector<const data::Material *> materials_; // size n
 };
 
-}  // namespace nse::geometry
+} // namespace nse::geometry

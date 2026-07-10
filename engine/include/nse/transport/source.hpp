@@ -15,49 +15,53 @@
 #include "nse/random/rng.hpp"
 #include "nse/transport/particle.hpp"
 
-namespace nse::transport {
+namespace nse::transport
+{
 
-class Source {
+class Source
+{
 public:
-    virtual ~Source();
+  virtual ~Source();
 
-    // Emit one primary particle for history `history`, drawing any needed
-    // randomness from `rng` (its substream is already seeded on `history`).
-    // Weight is 1 and the particle is alive; energy/position/direction are
-    // the source's to set.
-    virtual Particle emit(random::Rng& rng, std::uint64_t history) const = 0;
+  // Emit one primary particle for history `history`, drawing any needed
+  // randomness from `rng` (its substream is already seeded on `history`).
+  // Weight is 1 and the particle is alive; energy/position/direction are
+  // the source's to set.
+  virtual Particle emit(random::Rng &rng, std::uint64_t history) const = 0;
 };
 
 // Monodirectional, monoenergetic pencil beam: every primary starts at the
 // same point with the same direction and energy. The collimated limit used
 // by the Beer-Lambert / half-value-layer validation.
-class PencilBeam final : public Source {
+class PencilBeam final : public Source
+{
 public:
-    PencilBeam(double energy_MeV, core::Vec3 origin, core::Vec3 direction)
-        : energy_(energy_MeV),
-          origin_(origin),
-          direction_(direction.normalised()) {}
+  PencilBeam(double energy_MeV, core::Vec3 origin, core::Vec3 direction)
+      : energy_(energy_MeV), origin_(origin), direction_(direction.normalised())
+  {}
 
-    Particle emit(random::Rng& rng, std::uint64_t history) const override;
+  Particle emit(random::Rng &rng, std::uint64_t history) const override;
 
 private:
-    double energy_;
-    core::Vec3 origin_;
-    core::Vec3 direction_;
+  double energy_;
+  core::Vec3 origin_;
+  core::Vec3 direction_;
 };
 
 // Point-isotropic, monoenergetic source: primaries start at one point with a
 // direction uniform on the sphere. Drives the buildup-factor runs.
-class PointIsotropic final : public Source {
+class PointIsotropic final : public Source
+{
 public:
-    PointIsotropic(double energy_MeV, core::Vec3 origin)
-        : energy_(energy_MeV), origin_(origin) {}
+  PointIsotropic(double energy_MeV, core::Vec3 origin)
+      : energy_(energy_MeV), origin_(origin)
+  {}
 
-    Particle emit(random::Rng& rng, std::uint64_t history) const override;
+  Particle emit(random::Rng &rng, std::uint64_t history) const override;
 
 private:
-    double energy_;
-    core::Vec3 origin_;
+  double energy_;
+  core::Vec3 origin_;
 };
 
-}  // namespace nse::transport
+} // namespace nse::transport

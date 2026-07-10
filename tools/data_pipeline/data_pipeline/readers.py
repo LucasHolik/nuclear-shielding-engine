@@ -28,11 +28,46 @@ from openmc.data.endf import (
 # EADL subshell designators, index == designator (1 = K, 2 = L1, ...).
 # This is evaluated-library nomenclature (data), not format parsing.
 SUBSHELL_LABELS = (
-    None, "K", "L1", "L2", "L3", "M1", "M2", "M3", "M4", "M5",
-    "N1", "N2", "N3", "N4", "N5", "N6", "N7",
-    "O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9",
-    "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P10", "P11",
-    "Q1", "Q2", "Q3",
+    None,
+    "K",
+    "L1",
+    "L2",
+    "L3",
+    "M1",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "N1",
+    "N2",
+    "N3",
+    "N4",
+    "N5",
+    "N6",
+    "N7",
+    "O1",
+    "O2",
+    "O3",
+    "O4",
+    "O5",
+    "O6",
+    "O7",
+    "O8",
+    "O9",
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "P7",
+    "P8",
+    "P9",
+    "P10",
+    "P11",
+    "Q1",
+    "Q2",
+    "Q3",
 )
 DESIGNATOR = {label: d for d, label in enumerate(SUBSHELL_LABELS) if label}
 
@@ -45,21 +80,21 @@ DESIGNATOR = {label: d for d, label in enumerate(SUBSHELL_LABELS) if label}
 # for Tc (98 vs 99), Pu (239 vs 244) and Es (252 vs 254), which would show up
 # as a constant per-element pseudo-error of up to 2%.
 _CONVENTIONAL_WEIGHT_AMU = {
-    43: 97.9072,    # Tc-98
-    61: 144.9127,   # Pm-145
-    84: 208.9824,   # Po-209
-    85: 209.9871,   # At-210
-    86: 222.0176,   # Rn-222
-    87: 223.0197,   # Fr-223
-    88: 226.0254,   # Ra-226
-    89: 227.0278,   # Ac-227
-    93: 237.0482,   # Np-237
-    94: 239.0522,   # Pu-239
-    95: 243.0614,   # Am-243
-    96: 247.0703,   # Cm-247
-    97: 247.0703,   # Bk-247
-    98: 251.0796,   # Cf-251
-    99: 252.0829,   # Es-252
+    43: 97.9072,  # Tc-98
+    61: 144.9127,  # Pm-145
+    84: 208.9824,  # Po-209
+    85: 209.9871,  # At-210
+    86: 222.0176,  # Rn-222
+    87: 223.0197,  # Fr-223
+    88: 226.0254,  # Ra-226
+    89: 227.0278,  # Ac-227
+    93: 237.0482,  # Np-237
+    94: 239.0522,  # Pu-239
+    95: 243.0614,  # Am-243
+    96: 247.0703,  # Cm-247
+    97: 247.0703,  # Bk-247
+    98: 251.0796,  # Cf-251
+    99: 252.0829,  # Es-252
     100: 257.0951,  # Fm-257
 }
 
@@ -76,8 +111,7 @@ def _evaluations_by_z(path) -> dict[int, object]:
 
 
 def _tab1_arrays(tab1) -> tuple[np.ndarray, np.ndarray]:
-    return (np.asarray(tab1.x, dtype=np.float64),
-            np.asarray(tab1.y, dtype=np.float64))
+    return (np.asarray(tab1.x, dtype=np.float64), np.asarray(tab1.y, dtype=np.float64))
 
 
 def read_photoatomic(epdl_path) -> dict[int, dict]:
@@ -128,19 +162,23 @@ def read_relaxation(eadl_path) -> dict[int, dict]:
     for z, ev in _evaluations_by_z(eadl_path).items():
         relax = AtomicRelaxation.from_endf(ev)
         subshells = sorted(DESIGNATOR[label] for label in relax.binding_energy)
-        binding = {DESIGNATOR[label]: float(e)
-                   for label, e in relax.binding_energy.items()}
-        num_e = {DESIGNATOR[label]: float(n)
-                 for label, n in relax.num_electrons.items()}
+        binding = {
+            DESIGNATOR[label]: float(e) for label, e in relax.binding_energy.items()
+        }
+        num_e = {
+            DESIGNATOR[label]: float(n) for label, n in relax.num_electrons.items()
+        }
         transitions = {}
         for label, df in relax.transitions.items():
             if len(df) == 0:
                 continue
             secondary = np.array(
-                [DESIGNATOR[s] for s in df["secondary"]], dtype=np.uint64)
+                [DESIGNATOR[s] for s in df["secondary"]], dtype=np.uint64
+            )
             tertiary = np.array(
                 [0 if t is None else DESIGNATOR[t] for t in df["tertiary"]],
-                dtype=np.uint64)
+                dtype=np.uint64,
+            )
             energy = np.asarray(df["energy (eV)"], dtype=np.float64)
             prob = np.asarray(df["probability"], dtype=np.float64)
             transitions[DESIGNATOR[label]] = (secondary, tertiary, energy, prob)
@@ -165,7 +203,7 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
     out = {}
     for z, ev in _evaluations_by_z(eedl_path).items():
         xs = {}
-        for (mf, mt) in ev.section:
+        for mf, mt in ev.section:
             if mf != 23:
                 continue
             file_obj = io.StringIO(ev.section[(23, mt)])
@@ -175,7 +213,7 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
 
         energy_transfer = {}
         spectrum = {}
-        for (mf, mt) in ev.section:
+        for mf, mt in ev.section:
             if mf != 26:
                 continue
             file_obj = io.StringIO(ev.section[(26, mt)])
@@ -190,7 +228,8 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
                     if lang != 1 or lep != 2:
                         raise NotImplementedError(
                             f"EEDL Z={z} MT={mt}: unexpected LAW=1 flags "
-                            f"LANG={lang} LEP={lep}")
+                            f"LANG={lang} LEP={lep}"
+                        )
                     e_inc = np.empty(n_e, dtype=np.float64)
                     dists = []
                     for i in range(n_e):
@@ -200,7 +239,8 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
                         if n_d != 0 or n_a != 0:
                             raise NotImplementedError(
                                 f"EEDL Z={z} MT={mt}: discrete/angular terms "
-                                f"in LAW=1 record (ND={n_d}, NA={n_a})")
+                                f"in LAW=1 record (ND={n_d}, NA={n_a})"
+                            )
                         pairs = np.asarray(values, dtype=np.float64)
                         pairs = pairs.reshape(n_ep, 2)
                         dists.append((pairs[:, 0].copy(), pairs[:, 1].copy()))
@@ -217,7 +257,8 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
                     energy_transfer[mt] = _tab1_arrays(tab1)
                 else:
                     raise NotImplementedError(
-                        f"EEDL Z={z} MT={mt}: unhandled LAW={law}")
+                        f"EEDL Z={z} MT={mt}: unhandled LAW={law}"
+                    )
         out[z] = {
             "xs": xs,
             "energy_transfer": energy_transfer,

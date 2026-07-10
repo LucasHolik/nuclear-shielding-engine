@@ -17,117 +17,137 @@
 #include <tuple>
 #include <vector>
 
-namespace nse::test {
+namespace nse::test
+{
 
-struct BuilderEntry {
-    std::uint16_t z, table_id, component_id, dtype;
-    std::vector<std::byte> raw;  // already little-endian, 8-byte-multiple
-    std::uint64_t count;
+struct BuilderEntry
+{
+  std::uint16_t z, table_id, component_id, dtype;
+  std::vector<std::byte> raw; // already little-endian, 8-byte-multiple
+  std::uint64_t count;
 };
 
-class NsdbBuilder {
+class NsdbBuilder
+{
 public:
-    NsdbBuilder& f64(std::uint16_t z, std::uint16_t table_id,
-                     std::uint16_t comp, std::span<const double> values) {
-        BuilderEntry e{z, table_id, comp, nse::data::nsdb::dtype_f64, {},
-                       values.size()};
-        e.raw.resize(values.size() * sizeof(double));
-        std::memcpy(e.raw.data(), values.data(), e.raw.size());
-        entries_.push_back(std::move(e));
-        return *this;
+  NsdbBuilder &f64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+                   std::span<const double> values)
+  {
+    BuilderEntry e{z,  table_id,     comp, nse::data::nsdb::dtype_f64,
+                   {}, values.size()};
+    e.raw.resize(values.size() * sizeof(double));
+    std::memcpy(e.raw.data(), values.data(), e.raw.size());
+    entries_.push_back(std::move(e));
+    return *this;
+  }
+
+  NsdbBuilder &u64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+                   std::span<const std::uint64_t> values)
+  {
+    BuilderEntry e{z,  table_id,     comp, nse::data::nsdb::dtype_u64,
+                   {}, values.size()};
+    e.raw.resize(values.size() * sizeof(std::uint64_t));
+    std::memcpy(e.raw.data(), values.data(), e.raw.size());
+    entries_.push_back(std::move(e));
+    return *this;
+  }
+
+  // A full xs table (components 1-4): E, sigma, ln E, ln sigma.
+  NsdbBuilder &xs_table(std::uint16_t z, std::uint16_t table_id,
+                        std::span<const double> e_grid,
+                        std::span<const double> sigma)
+  {
+    std::vector<double> ln_e(e_grid.size()), ln_sigma(sigma.size());
+    for(std::size_t i = 0; i < e_grid.size(); ++i)
+      ln_e[i] = std::log(e_grid[i]);
+    for(std::size_t i = 0; i < sigma.size(); ++i)
+      ln_sigma[i] = std::log(sigma[i]);
+    f64(z, table_id, nse::data::nsdb::comp_e, e_grid);
+    f64(z, table_id, nse::data::nsdb::comp_value, sigma);
+    f64(z, table_id, nse::data::nsdb::comp_log_e, ln_e);
+    f64(z, table_id, nse::data::nsdb::comp_log_value, ln_sigma);
+    return *this;
+  }
+
+  // Serialise to a valid NSDB byte buffer. Entries are sorted by
+  // (z, table_id, component_id) as the format requires.
+  std::vector<std::byte> build() const
+  {
+    namespace nsdb = nse::data::nsdb;
+    auto sorted = entries_;
+    std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) {
+      return std::tie(a.z, a.table_id, a.component_id) <
+             std::tie(b.z, b.table_id, b.component_id);
+    });
+
+    std::vector<std::byte> toc, payload;
+    std::uint64_t offset = 0;
+    for(const auto &e : sorted)
+    {
+      append_toc(toc, e, offset);
+      payload.insert(payload.end(), e.raw.begin(), e.raw.end());
+      offset += e.raw.size();
     }
 
-    NsdbBuilder& u64(std::uint16_t z, std::uint16_t table_id,
-                     std::uint16_t comp, std::span<const std::uint64_t> values) {
-        BuilderEntry e{z, table_id, comp, nse::data::nsdb::dtype_u64, {},
-                       values.size()};
-        e.raw.resize(values.size() * sizeof(std::uint64_t));
-        std::memcpy(e.raw.data(), values.data(), e.raw.size());
-        entries_.push_back(std::move(e));
-        return *this;
-    }
-
-    // A full xs table (components 1-4): E, sigma, ln E, ln sigma.
-    NsdbBuilder& xs_table(std::uint16_t z, std::uint16_t table_id,
-                          std::span<const double> e_grid,
-                          std::span<const double> sigma) {
-        std::vector<double> ln_e(e_grid.size()), ln_sigma(sigma.size());
-        for (std::size_t i = 0; i < e_grid.size(); ++i) ln_e[i] = std::log(e_grid[i]);
-        for (std::size_t i = 0; i < sigma.size(); ++i) ln_sigma[i] = std::log(sigma[i]);
-        f64(z, table_id, nse::data::nsdb::comp_e, e_grid);
-        f64(z, table_id, nse::data::nsdb::comp_value, sigma);
-        f64(z, table_id, nse::data::nsdb::comp_log_e, ln_e);
-        f64(z, table_id, nse::data::nsdb::comp_log_value, ln_sigma);
-        return *this;
-    }
-
-    // Serialise to a valid NSDB byte buffer. Entries are sorted by
-    // (z, table_id, component_id) as the format requires.
-    std::vector<std::byte> build() const {
-        namespace nsdb = nse::data::nsdb;
-        auto sorted = entries_;
-        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
-            return std::tie(a.z, a.table_id, a.component_id) <
-                   std::tie(b.z, b.table_id, b.component_id);
-        });
-
-        std::vector<std::byte> toc, payload;
-        std::uint64_t offset = 0;
-        for (const auto& e : sorted) {
-            append_toc(toc, e, offset);
-            payload.insert(payload.end(), e.raw.begin(), e.raw.end());
-            offset += e.raw.size();
-        }
-
-        const std::uint64_t toc_offset = nsdb::header_size;
-        const std::uint64_t payload_offset = toc_offset + toc.size();
-        std::vector<std::byte> out;
-        append_header(out, sorted.size(), payload_offset, payload);
-        out.insert(out.end(), toc.begin(), toc.end());
-        out.insert(out.end(), payload.begin(), payload.end());
-        return out;
-    }
+    const std::uint64_t toc_offset = nsdb::header_size;
+    const std::uint64_t payload_offset = toc_offset + toc.size();
+    std::vector<std::byte> out;
+    append_header(out, sorted.size(), payload_offset, payload);
+    out.insert(out.end(), toc.begin(), toc.end());
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+  }
 
 private:
-    static void put_u16(std::vector<std::byte>& b, std::uint16_t v) {
-        b.push_back(std::byte(v & 0xff));
-        b.push_back(std::byte((v >> 8) & 0xff));
-    }
-    static void put_u32(std::vector<std::byte>& b, std::uint32_t v) {
-        for (int i = 0; i < 4; ++i) b.push_back(std::byte((v >> (8 * i)) & 0xff));
-    }
-    static void put_u64(std::vector<std::byte>& b, std::uint64_t v) {
-        for (int i = 0; i < 8; ++i) b.push_back(std::byte((v >> (8 * i)) & 0xff));
-    }
+  static void put_u16(std::vector<std::byte> &b, std::uint16_t v)
+  {
+    b.push_back(std::byte(v & 0xff));
+    b.push_back(std::byte((v >> 8) & 0xff));
+  }
+  static void put_u32(std::vector<std::byte> &b, std::uint32_t v)
+  {
+    for(int i = 0; i < 4; ++i)
+      b.push_back(std::byte((v >> (8 * i)) & 0xff));
+  }
+  static void put_u64(std::vector<std::byte> &b, std::uint64_t v)
+  {
+    for(int i = 0; i < 8; ++i)
+      b.push_back(std::byte((v >> (8 * i)) & 0xff));
+  }
 
-    static void append_toc(std::vector<std::byte>& toc, const BuilderEntry& e,
-                           std::uint64_t offset) {
-        put_u16(toc, e.z);
-        put_u16(toc, e.table_id);
-        put_u16(toc, e.component_id);
-        put_u16(toc, e.dtype);
-        put_u64(toc, e.count);
-        put_u64(toc, offset);
-        put_u64(toc, 0);  // reserved
-    }
+  static void append_toc(std::vector<std::byte> &toc, const BuilderEntry &e,
+                         std::uint64_t offset)
+  {
+    put_u16(toc, e.z);
+    put_u16(toc, e.table_id);
+    put_u16(toc, e.component_id);
+    put_u16(toc, e.dtype);
+    put_u64(toc, e.count);
+    put_u64(toc, offset);
+    put_u64(toc, 0); // reserved
+  }
 
-    static void append_header(std::vector<std::byte>& out, std::uint64_t toc_count,
-                              std::uint64_t payload_offset,
-                              std::span<const std::byte> payload) {
-        namespace nsdb = nse::data::nsdb;
-        for (char c : nsdb::magic) out.push_back(std::byte(c));
-        put_u32(out, nsdb::format_version);
-        put_u32(out, nsdb::endian_marker);
-        put_u32(out, nsdb::header_size);
-        put_u64(out, nsdb::header_size);   // toc_offset
-        put_u64(out, toc_count);
-        put_u64(out, payload_offset);
-        put_u64(out, payload.size());
-        const auto digest = nse::data::sha256(payload);
-        for (std::uint8_t byte : digest) out.push_back(std::byte(byte));
-    }
+  static void append_header(std::vector<std::byte> &out,
+                            std::uint64_t toc_count,
+                            std::uint64_t payload_offset,
+                            std::span<const std::byte> payload)
+  {
+    namespace nsdb = nse::data::nsdb;
+    for(char c : nsdb::magic)
+      out.push_back(std::byte(c));
+    put_u32(out, nsdb::format_version);
+    put_u32(out, nsdb::endian_marker);
+    put_u32(out, nsdb::header_size);
+    put_u64(out, nsdb::header_size); // toc_offset
+    put_u64(out, toc_count);
+    put_u64(out, payload_offset);
+    put_u64(out, payload.size());
+    const auto digest = nse::data::sha256(payload);
+    for(std::uint8_t byte : digest)
+      out.push_back(std::byte(byte));
+  }
 
-    std::vector<BuilderEntry> entries_;
+  std::vector<BuilderEntry> entries_;
 };
 
-}  // namespace nse::test
+} // namespace nse::test

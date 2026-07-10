@@ -1,8 +1,8 @@
 # ARCHITECTURE.md
 
 The repository **map**: what each module is, the one responsibility it owns,
-and which architectural seam it implements. CLAUDE.md holds the *policy*
-(conventions, philosophy, workflow); this file holds the *layout*. Read the
+and which architectural seam it implements. CLAUDE.md holds the _policy_
+(conventions, philosophy, workflow); this file holds the _layout_. Read the
 "Design philosophy: modified SOLID" section of CLAUDE.md first — the seams
 named there are the ones mapped below.
 
@@ -15,29 +15,29 @@ rare and already significant enough to document; a per-file inventory would
 rot immediately (use `git ls-files` / `tree` for that). If a change to the
 transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
-*intent*; do not paste signatures.
+_intent_; do not paste signatures.
 
 Current milestone: **Phase 4 (photon Monte Carlo in a 1D slab) complete** —
 a headless, deterministic photon transport engine over a multi-slab geometry,
 validated against the Phase 3 Beer-Lambert baseline (V2), half-value layers,
 buildup factors (V3), a per-history energy-conservation audit (V4), and RNG
 thread-count independence (V5). The seams below are all built; later-phase
-work (CSG geometry, electron transport, weight windows) is marked *(planned)*.
+work (CSG geometry, electron transport, weight windows) is marked _(planned)_.
 
 ## Top-level layout
 
-| Path | Owns | Seam |
-| --- | --- | --- |
-| `engine/` | The `nse::engine` static library (`nse::engine` alias, public headers under `engine/include/nse/`). Pure C++20, **no GUI dependencies**. | The whole physics core; the engine/GUI boundary (Dependency Inversion). |
-| `app/` | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation baseline panel), our own 3D scene renderer (`render/`), and startup nuclear-data loading into preset Materials (`model/`, non-fatal on missing data). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
-| `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`. | Keeps raw-format parsing out of the engine entirely (Dependency Inversion). |
-| `data/processed/` | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open. | The data the engine actually memory-maps. |
-| `data/photon/` | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.** | Feeds the Phase 0 XCOM acceptance gate. |
-| `docs/` | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`) and the binary-format contract (`data_format.md`). | The design authority the engine data layer is written against. |
-| `cmake/` | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2). | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`. |
-| `tests/` | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs. | Enforces the acceptance criteria that graduate into permanent regressions. |
-| `rough_plan.txt` | Locked decisions, interaction tables, milestone ladder. | Project-level source of truth. |
-| `cpp/`, `main.cpp` | **Legacy prototype** (natural units, mass attenuation in cm²/g). May be referenced, **never extended.** | None — pre-rewrite code. |
+| Path                   | Owns                                                                                                                                                                                                                                                           | Seam                                                                                         |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `engine/`              | The `nse::engine` static library (`nse::engine` alias, public headers under `engine/include/nse/`). Pure C++20, **no GUI dependencies**.                                                                                                                       | The whole physics core; the engine/GUI boundary (Dependency Inversion).                      |
+| `app/`                 | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation baseline panel), our own 3D scene renderer (`render/`), and startup nuclear-data loading into preset Materials (`model/`, non-fatal on missing data). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
+| `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`.                                                                    | Keeps raw-format parsing out of the engine entirely (Dependency Inversion).                  |
+| `data/processed/`      | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open.                                                                                 | The data the engine actually memory-maps.                                                    |
+| `data/photon/`         | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.**                                                                                                                                                          | Feeds the Phase 0 XCOM acceptance gate.                                                      |
+| `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`) and the binary-format contract (`data_format.md`).                                                                                                                                         | The design authority the engine data layer is written against.                               |
+| `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
+| `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs.                                                                      | Enforces the acceptance criteria that graduate into permanent regressions.                   |
+| `rough_plan.txt`       | Locked decisions, interaction tables, milestone ladder.                                                                                                                                                                                                        | Project-level source of truth.                                                               |
+| `cpp/`, `main.cpp`     | **Legacy prototype** (natural units, mass attenuation in cm²/g). May be referenced, **never extended.**                                                                                                                                                        | None — pre-rewrite code.                                                                     |
 
 ## Engine internals (`engine/include/nse/`, `engine/src/`)
 
@@ -115,7 +115,7 @@ The interaction seam that consumes the data layer.
 `Navigator` is the narrow interface transport sees — `find_cell` /
 `distance_to_boundary` / `material`, nothing else. `SlabGeometry` is the
 Phase 4 implementation (a 1D stack of slabs along +x). Phase 5's CSG
-navigator implements the *same* interface and drops in. *(CSG: planned.)*
+navigator implements the _same_ interface and drops in. _(CSG: planned.)_
 
 ### Transport — `nse/transport/` (built, hot path; SOLID relaxed)
 
@@ -140,7 +140,7 @@ the error down.
 histories with per-history substreams, commits tallies, reduces to a
 `RunResult`, and runs the strict per-history energy audit in Debug. This is
 the narrow run/read/report interface the GUI consumes — no engine internals
-leak. *(Weight windows / geometry splitting: planned, Phase 5.)*
+leak. _(Weight windows / geometry splitting: planned, Phase 5.)_
 
 ## Build & target topology
 

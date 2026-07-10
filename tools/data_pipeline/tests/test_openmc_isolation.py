@@ -14,11 +14,11 @@ PACKAGE = Path(__file__).resolve().parents[1] / "data_pipeline"
 def test_openmc_only_in_readers():
     pattern = re.compile(r"^\s*(import openmc|from openmc)", re.MULTILINE)
     offenders = [
-        p.name for p in sorted(PACKAGE.glob("*.py"))
+        p.name
+        for p in sorted(PACKAGE.glob("*.py"))
         if p.name != "readers.py" and pattern.search(p.read_text())
     ]
-    assert offenders == [], (
-        f"openmc imported outside readers.py: {offenders}")
+    assert offenders == [], f"openmc imported outside readers.py: {offenders}"
 
 
 def test_readers_does_import_openmc():

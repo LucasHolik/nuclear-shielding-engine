@@ -34,18 +34,19 @@ DTYPE_U64 = 2
 _DTYPES = {DTYPE_F64: np.dtype("<f8"), DTYPE_U64: np.dtype("<u8")}
 
 # Component ids (docs/data_format.md section 2)
-COMP_E = 1          # energy / momentum-transfer grid
-COMP_VALUE = 2      # cross section / factor / vector payload
+COMP_E = 1  # energy / momentum-transfer grid
+COMP_VALUE = 2  # cross section / factor / vector payload
 COMP_LOG_E = 3
 COMP_LOG_VALUE = 4
-COMP_OFFSETS = 5    # spectrum tables: ragged offsets (u64)
-COMP_EOUT = 6       # spectrum tables: concatenated outgoing-energy grids
-COMP_PDF = 7        # spectrum tables: concatenated densities
+COMP_OFFSETS = 5  # spectrum tables: ragged offsets (u64)
+COMP_EOUT = 6  # spectrum tables: concatenated outgoing-energy grids
+COMP_PDF = 7  # spectrum tables: concatenated densities
 
 
 @dataclass(frozen=True)
 class Entry:
     """One payload array. `data` must already be float64 or uint64."""
+
     z: int
     table_id: int
     component_id: int
@@ -68,6 +69,7 @@ class FormatError(RuntimeError):
 # Table constructors: encode the per-kind component conventions of the spec.
 # --------------------------------------------------------------------------
 
+
 def _check_energy_grid(energy: np.ndarray, what: str) -> None:
     if energy.size < 2:
         raise ValueError(f"{what}: grid has {energy.size} points")
@@ -82,8 +84,9 @@ def _check_energy_grid(energy: np.ndarray, what: str) -> None:
         raise ValueError(f"{what}: three or more equal consecutive energies")
 
 
-def xs_table(z: int, table_id: int, energy_mev: np.ndarray,
-             sigma_barns: np.ndarray) -> list[Entry]:
+def xs_table(
+    z: int, table_id: int, energy_mev: np.ndarray, sigma_barns: np.ndarray
+) -> list[Entry]:
     """Cross-section table: E, sigma, ln E, ln sigma (spec section 2.1)."""
     energy_mev = np.ascontiguousarray(energy_mev, dtype=np.float64)
     sigma_barns = np.ascontiguousarray(sigma_barns, dtype=np.float64)
@@ -94,7 +97,8 @@ def xs_table(z: int, table_id: int, energy_mev: np.ndarray,
     if not np.all(np.isfinite(sigma_barns)) or np.any(sigma_barns <= 0.0):
         raise ValueError(
             f"{what}: cross sections must be finite and > 0 (threshold "
-            f"processes omit zero points; see spec section 2.1)")
+            f"processes omit zero points; see spec section 2.1)"
+        )
     return [
         Entry(z, table_id, COMP_E, energy_mev),
         Entry(z, table_id, COMP_VALUE, sigma_barns),
@@ -103,8 +107,9 @@ def xs_table(z: int, table_id: int, energy_mev: np.ndarray,
     ]
 
 
-def factor_table(z: int, table_id: int, x: np.ndarray,
-                 value: np.ndarray) -> list[Entry]:
+def factor_table(
+    z: int, table_id: int, x: np.ndarray, value: np.ndarray
+) -> list[Entry]:
     """Momentum-transfer table: x, value; no logs (spec section 2.2)."""
     x = np.ascontiguousarray(x, dtype=np.float64)
     value = np.ascontiguousarray(value, dtype=np.float64)
@@ -118,8 +123,9 @@ def factor_table(z: int, table_id: int, x: np.ndarray,
     return [Entry(z, table_id, COMP_E, x), Entry(z, table_id, COMP_VALUE, value)]
 
 
-def eloss_table(z: int, table_id: int, energy_mev: np.ndarray,
-                loss_mev: np.ndarray) -> list[Entry]:
+def eloss_table(
+    z: int, table_id: int, energy_mev: np.ndarray, loss_mev: np.ndarray
+) -> list[Entry]:
     """Energy-loss table: E, mean loss; lin-lin (spec section 2.3)."""
     energy_mev = np.ascontiguousarray(energy_mev, dtype=np.float64)
     loss_mev = np.ascontiguousarray(loss_mev, dtype=np.float64)
@@ -129,19 +135,26 @@ def eloss_table(z: int, table_id: int, energy_mev: np.ndarray,
     _check_energy_grid(energy_mev, what)
     if not np.all(np.isfinite(loss_mev)) or np.any(loss_mev < 0):
         raise ValueError(f"{what}: energy losses must be finite, >= 0")
-    return [Entry(z, table_id, COMP_E, energy_mev),
-            Entry(z, table_id, COMP_VALUE, loss_mev)]
+    return [
+        Entry(z, table_id, COMP_E, energy_mev),
+        Entry(z, table_id, COMP_VALUE, loss_mev),
+    ]
 
 
-def spectrum_table(z: int, table_id: int, e_inc_mev: np.ndarray,
-                   distributions: list[tuple[np.ndarray, np.ndarray]]
-                   ) -> list[Entry]:
+def spectrum_table(
+    z: int,
+    table_id: int,
+    e_inc_mev: np.ndarray,
+    distributions: list[tuple[np.ndarray, np.ndarray]],
+) -> list[Entry]:
     """Ragged spectrum family (spec section 2.4)."""
     e_inc_mev = np.ascontiguousarray(e_inc_mev, dtype=np.float64)
     what = f"Z={z} table={table_id}"
     if len(distributions) != e_inc_mev.size:
-        raise ValueError(f"{what}: {len(distributions)} distributions for "
-                         f"{e_inc_mev.size} incident energies")
+        raise ValueError(
+            f"{what}: {len(distributions)} distributions for "
+            f"{e_inc_mev.size} incident energies"
+        )
     if e_inc_mev.size < 1 or np.any(np.diff(e_inc_mev) <= 0):
         raise ValueError(f"{what}: incident grid must be strictly increasing")
     offsets = np.zeros(e_inc_mev.size + 1, dtype=np.uint64)
@@ -180,6 +193,7 @@ def vector_table(z: int, table_id: int, values: np.ndarray) -> list[Entry]:
 # Writer
 # --------------------------------------------------------------------------
 
+
 def write(path: Path, entries: list[Entry]) -> str:
     """Write an NSDB file; returns the payload SHA-256 hex digest.
 
@@ -202,8 +216,9 @@ def write(path: Path, entries: list[Entry]) -> str:
             raise ValueError("entries must be 1-D arrays")
         raw = data.astype(data.dtype.newbyteorder("<"), copy=False).tobytes()
         assert offset % 8 == 0 and len(raw) % 8 == 0
-        toc += _TOC_STRUCT.pack(e.z, e.table_id, e.component_id,
-                                e.dtype_code, data.size, offset, 0)
+        toc += _TOC_STRUCT.pack(
+            e.z, e.table_id, e.component_id, e.dtype_code, data.size, offset, 0
+        )
         payload_parts.append(raw)
         offset += len(raw)
 
@@ -211,8 +226,16 @@ def write(path: Path, entries: list[Entry]) -> str:
     digest = hashlib.sha256(payload).digest()
     payload_offset = HEADER_SIZE + len(toc)
     header = _HEADER_STRUCT.pack(
-        MAGIC, FORMAT_VERSION, ENDIAN_MARKER, HEADER_SIZE,
-        HEADER_SIZE, len(entries), payload_offset, len(payload), digest)
+        MAGIC,
+        FORMAT_VERSION,
+        ENDIAN_MARKER,
+        HEADER_SIZE,
+        HEADER_SIZE,
+        len(entries),
+        payload_offset,
+        len(payload),
+        digest,
+    )
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -229,6 +252,7 @@ def write(path: Path, entries: list[Entry]) -> str:
 # Reader
 # --------------------------------------------------------------------------
 
+
 class BinFile:
     """Read-only view of an NSDB file, fully validated on open."""
 
@@ -237,13 +261,23 @@ class BinFile:
         blob = self.path.read_bytes()
         if len(blob) < HEADER_SIZE:
             raise FormatError(f"{path}: shorter than the header")
-        (magic, version, endian, header_size, toc_offset, toc_count,
-         payload_offset, payload_length, digest) = _HEADER_STRUCT.unpack_from(blob)
+        (
+            magic,
+            version,
+            endian,
+            header_size,
+            toc_offset,
+            toc_count,
+            payload_offset,
+            payload_length,
+            digest,
+        ) = _HEADER_STRUCT.unpack_from(blob)
         if magic != MAGIC:
             raise FormatError(f"{path}: bad magic {magic!r}")
         if version != FORMAT_VERSION:
-            raise FormatError(f"{path}: format version {version}, "
-                              f"expected {FORMAT_VERSION}")
+            raise FormatError(
+                f"{path}: format version {version}, expected {FORMAT_VERSION}"
+            )
         if endian != ENDIAN_MARKER:
             raise FormatError(f"{path}: bad endianness marker {endian:#x}")
         if header_size != HEADER_SIZE or toc_offset != HEADER_SIZE:
@@ -263,8 +297,9 @@ class BinFile:
         self.arrays: dict[tuple[int, int, int], np.ndarray] = {}
         prev_key = None
         for i in range(toc_count):
-            (z, table_id, component_id, dtype, count, offset, reserved
-             ) = _TOC_STRUCT.unpack_from(blob, toc_offset + i * TOC_ENTRY_SIZE)
+            (z, table_id, component_id, dtype, count, offset, reserved) = (
+                _TOC_STRUCT.unpack_from(blob, toc_offset + i * TOC_ENTRY_SIZE)
+            )
             key = (z, table_id, component_id)
             if prev_key is not None and key <= prev_key:
                 raise FormatError(f"{path}: TOC not sorted at entry {i}")
@@ -277,7 +312,8 @@ class BinFile:
             if end > payload_length:
                 raise FormatError(f"{path}: entry {i} extends past payload")
             self.arrays[key] = np.frombuffer(
-                payload, dtype=_DTYPES[dtype], count=count, offset=offset)
+                payload, dtype=_DTYPES[dtype], count=count, offset=offset
+            )
 
     # -- convenience accessors -------------------------------------------
 
@@ -295,7 +331,9 @@ class BinFile:
 
     def xs(self, z: int, table_id: int):
         """(E, sigma, ln E, ln sigma) of a cross-section table."""
-        return (self.get(z, table_id, COMP_E),
-                self.get(z, table_id, COMP_VALUE),
-                self.get(z, table_id, COMP_LOG_E),
-                self.get(z, table_id, COMP_LOG_VALUE))
+        return (
+            self.get(z, table_id, COMP_E),
+            self.get(z, table_id, COMP_VALUE),
+            self.get(z, table_id, COMP_LOG_E),
+            self.get(z, table_id, COMP_LOG_VALUE),
+        )
