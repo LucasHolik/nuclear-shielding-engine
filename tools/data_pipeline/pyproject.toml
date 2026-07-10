@@ -21,6 +21,20 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+# Formatter/linter for scripts/format.sh. Separate from `test` so CI test runs
+# don't drag in ruff, and so `pip install -e '.[dev]'` sets up a dev box.
+dev = ["ruff>=0.6"]
 
 [tool.setuptools]
 packages = ["data_pipeline"]
+
+[tool.ruff]
+# Formatter config for scripts/format.sh (the repo's Python "prettier").
+# C++ uses 2-space indent (.clang-format); Python keeps its PEP-8 4-space norm.
+target-version = "py310"
+line-length = 88
+indent-width = 4
+
+[tool.ruff.format]
+indent-style = "space"
+quote-style = "double"
