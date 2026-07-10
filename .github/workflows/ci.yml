@@ -1,8 +1,16 @@
 name: CI
 
+# Every Linux CI job below is reproduced locally by `scripts/ci-local.sh`
+# (Docker) and the macOS leg by `scripts/build.sh --werror` on a Mac, so we no
+# longer burn GitHub minutes on every push. This workflow now runs only:
+#   - manually (workflow_dispatch), when you want the cross-platform backstop
+#     — chiefly the Windows leg, the one thing that can't be built locally; and
+#   - on version tags, so releases still get a full 3-OS sign-off.
 on:
-  push:
   workflow_dispatch:
+  push:
+    tags:
+      - "v*"
 
 jobs:
   # Phase 1 acceptance: the project builds and tests on all 3 OSes.
