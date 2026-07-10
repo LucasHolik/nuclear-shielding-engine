@@ -27,12 +27,12 @@ scripts/ci-local.sh --help
 Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 `-DNSE_WERROR=ON`, same headless-X smoke run):
 
-| Job               | What it proves                                                        |
-| ----------------- | -------------------------------------------------------------------- |
-| `build-test`      | Release + warnings-as-errors, engine + app + tests all green.        |
+| Job               | What it proves                                                                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `build-test`      | Release + warnings-as-errors, engine + app + tests all green.                                                                            |
 | `engine-headless` | `NSE_BUILD_APP=OFF` — GUI deps never fetched. **Dependency-Inversion enforcement**: fails if engine code ever picks up a GUI dependency. |
-| `app-smoke`       | GLFW/GL 3.3/ImGui/FBO path runs and shuts down clean under software GL. |
-| `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live. |
+| `app-smoke`       | GLFW/GL 3.3/ImGui/FBO path runs and shuts down clean under software GL.                                                                  |
+| `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live.                                                                |
 
 Container build dirs are `build-ci`, `build-ci-headless`, `build-ci-debug`
 (gitignored via `build*/`) — deliberately separate from your native macOS
@@ -47,7 +47,7 @@ between runs, so only the first run fetches deps and does a full compile.
   manually (`workflow_dispatch`) or by tagging a release before you rely on
   Windows. This is the single reason to keep any CI at all.
 - **macOS is covered natively, not here.** Build it on your Mac with
-  `scripts/build.sh --werror` (that *is* the macOS CI leg's flags). Higher
+  `scripts/build.sh --werror` (that _is_ the macOS CI leg's flags). Higher
   fidelity than the runner, since it's your actual dev environment.
 - **arm64 vs x86_64.** On Apple Silicon the container is arm64 by default; the
   CI runner is x86_64. Warnings/tests are almost always identical, but for a
