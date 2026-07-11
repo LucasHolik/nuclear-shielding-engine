@@ -17,23 +17,25 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 4 (photon Monte Carlo in a 1D slab) complete** —
-a headless, deterministic photon transport engine over a multi-slab geometry,
-validated against the Phase 3 Beer-Lambert baseline (V2), half-value layers,
-buildup factors (V3), a per-history energy-conservation audit (V4), and RNG
-thread-count independence (V5). The seams below are all built; later-phase
-work (CSG geometry, electron transport, weight windows) is marked _(planned)_.
+Current milestone: **Phase 5 (CSG geometry + navigator, photon MC in 3D)
+complete** — the transport engine now runs over CSG geometries (boxes,
+spheres, cylinders + booleans) through the unchanged `Navigator` seam,
+validated by slab equivalence against the Phase 4 results, closed-form 3D
+sphere anchors, a point-in-cell fuzzer, and the storage-cask end-to-end run;
+cell importances with geometry splitting/roulette joined the generic VR
+policy. The seams below are all built; later-phase work (electron transport,
+weight windows) is marked _(planned)_.
 
 ## Top-level layout
 
 | Path                   | Owns                                                                                                                                                                                                                                                           | Seam                                                                                         |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `engine/`              | The `nse::engine` static library (`nse::engine` alias, public headers under `engine/include/nse/`). Pure C++20, **no GUI dependencies**.                                                                                                                       | The whole physics core; the engine/GUI boundary (Dependency Inversion).                      |
-| `app/`                 | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation baseline panel), our own 3D scene renderer (`render/`), and startup nuclear-data loading into preset Materials (`model/`, non-fatal on missing data). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
+| `app/`                 | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation panel and the read-only Geometry panel), our own 3D scene renderer (`render/`, drawing the cask cells as wireframe cylinders), and the startup model (`model/`: nuclear-data loading into preset Materials plus the storage-cask preset, both non-fatal on missing data). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
 | `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`.                                                                    | Keeps raw-format parsing out of the engine entirely (Dependency Inversion).                  |
 | `data/processed/`      | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open.                                                                                 | The data the engine actually memory-maps.                                                    |
 | `data/photon/`         | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.**                                                                                                                                                          | Feeds the Phase 0 XCOM acceptance gate.                                                      |
-| `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`) and the binary-format contract (`data_format.md`).                                                                                                                                         | The design authority the engine data layer is written against.                               |
+| `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
 | `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
 | `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs.                                                                      | Enforces the acceptance criteria that graduate into permanent regressions.                   |
 | `rough_plan.txt`       | Locked decisions, interaction tables, milestone ladder.                                                                                                                                                                                                        | Project-level source of truth.                                                               |
@@ -113,9 +115,34 @@ The interaction seam that consumes the data layer.
 ### Geometry / Navigator — `nse/geometry/` (built; Interface Segregation)
 
 `Navigator` is the narrow interface transport sees — `find_cell` /
-`distance_to_boundary` / `material`, nothing else. `SlabGeometry` is the
-Phase 4 implementation (a 1D stack of slabs along +x). Phase 5's CSG
-navigator implements the _same_ interface and drops in. _(CSG: planned.)_
+`distance_to_boundary` / `material`, nothing else (the boundary query also
+takes the caller's current cell as an optional pure-performance hint, so a
+searching implementation can skip rediscovering on every flight step the
+cell transport already tracks). Unclaimed space (`kOutside`) is **vacuum**:
+transport flies straight across interior voids and gaps between cells and
+re-enters on the far side; a particle escapes only when no geometry lies
+ahead. Two implementations:
+`SlabGeometry` (the Phase 4 1D stack along +x, kept as the regression
+baseline) and the Phase 5 CSG stack, itself split along the modified-SOLID
+line:
+
+- `csg` **builder layer** (cold, full SOLID): `Shape` — validated
+  Box/Sphere/Cylinder primitives and Union/Intersection/Difference nodes —
+  and `CsgGeometryBuilder`, which pairs shapes with Materials and
+  `compile()`s them to the flat runtime form (deduplicated surface array +
+  per-cell postfix sense expressions + AABBs). What tests, presets, and the
+  GUI construct.
+- `surface` **kernel layer** (hot path, SOLID relaxed): flat `Surface`
+  records of exactly three species (axis-aligned plane, sphere, axis-aligned
+  infinite cylinder — boxes and finite cylinders lower to these) with plain
+  free functions (`sense`, `distance_to_surface`) switching on a type enum;
+  no virtual dispatch per flight step.
+- `CsgNavigator`: `Navigator` over the compiled form. Boundary robustness
+  lives here — crossings iterate until the cell expression actually flips
+  (pseudo-crossings never reach transport), sub-tolerance distances are
+  excluded, on-surface senses resolve by direction of motion. v1: cells must
+  be non-overlapping (Debug + fuzzer enforced); no acceleration structures
+  (cask-scale geometries don't need them — measured before adding).
 
 ### Transport — `nse/transport/` (built, hot path; SOLID relaxed)
 
@@ -124,23 +151,34 @@ first-class) and `ParticleStack` (flat LIFO secondary bank); `Source`
 interface + `PencilBeam` / `PointIsotropic`; `TransportLoop` — free-path
 sample, min(collision, boundary), move + score, cross or collide, apply the
 `WeightControl` VR policy generically, roulette, E_cut. Contains no
-per-process code.
+per-process code. `WeightControl` carries the optional per-cell importance
+map (Phase 5): the loop splits/roulettes generically at its one
+cell-change branch, pushing split copies onto the stack — a transport/VR
+concern, so the Navigator stays purely geometric. Every stochastic weight
+game books its energy delta into `StepAudit::vr_delta`, which is what keeps
+the driver's per-history audit live under VR.
 
 ### Tallies — `nse/tally/` (built; SRP)
 
 `MomentAccumulator` is the one home of the statistics (mean, variance, std
-error, relative error, FOM, largest-score diagnostic). `SurfaceTally`,
-`TrackLengthTally` (energy-binnable), and `EnergyDepositionTally` each score
-through `weight` and commit once per history so correlated events don't fake
-the error down.
+error, relative error, FOM, largest-score diagnostic), and
+`BinnedHistoryAccumulator` the one home of the per-history buffer/commit
+machinery every binned tally composes. `SurfaceTally`, `TrackLengthTally`
+(energy-binnable, and since Phase 5 optionally binned per cell — "flux in
+the detector shell" — with the whole-geometry mode's semantics unchanged),
+and `EnergyDepositionTally` each score through `weight` and commit once per
+history so correlated events don't fake the error down.
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 
 `Simulation` owns geometry + processes + source + config + RNG seed, runs N
 histories with per-history substreams, commits tallies, reduces to a
-`RunResult`, and runs the strict per-history energy audit in Debug. This is
-the narrow run/read/report interface the GUI consumes — no engine internals
-leak. _(Weight windows / geometry splitting: planned, Phase 5.)_
+`RunResult`, and runs the strict per-history energy audit in Debug in
+**every** mode: the loop books each stochastic weight game (roulette
+kills/boosts, non-integer split residuals) into `StepAudit::vr_delta`, so
+`source + vr_delta = deposited + escaped` closes exactly per history even
+with VR on. This is the narrow run/read/report interface the GUI consumes —
+no engine internals leak. _(Weight windows: planned.)_
 
 ## Build & target topology
 

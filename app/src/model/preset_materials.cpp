@@ -40,6 +40,18 @@ std::vector<PresetMaterials::Entry> build_presets()
                                                               {20, 0.042951},
                                                               {26, 0.006435}},
                                                              2.3)});
+  // Phase 5 storage-cask materials. Steel is a plain carbon steel (1% C);
+  // air is the NIST dry-air mix; the resin is 5 wt% borated polyethylene —
+  // a common cask neutron-shield stand-in (photon-only until Phase 8).
+  out.push_back({"Steel", Material::from_weight_fractions(
+                              "Steel", {{6, 0.01}, {26, 0.99}}, 7.85)});
+  out.push_back(
+      {"Air", Material::from_weight_fractions(
+                  "Air", {{7, 0.755}, {8, 0.232}, {18, 0.013}}, 1.205e-3)});
+  out.push_back(
+      {"Borated resin",
+       Material::from_weight_fractions(
+           "Borated resin", {{1, 0.1365}, {5, 0.05}, {6, 0.8135}}, 0.95)});
   return out;
 }
 

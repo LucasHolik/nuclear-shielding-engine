@@ -42,6 +42,20 @@ public:
   virtual double distance_to_boundary(const core::Vec3 &pos,
                                       const core::Vec3 &dir) const = 0;
 
+  // The same query with the caller's current cell as a HINT: transport
+  // already tracks which cell it is flying through, and implementations
+  // whose containing-cell lookup is a search (CSG) use the hint to skip it
+  // on the hot path. `current_cell` carries no new semantics — kOutside or
+  // any invalid handle means "unknown", and the result must equal the
+  // two-argument form's for every input. The default simply forwards.
+  virtual double distance_to_boundary(const core::Vec3 &pos,
+                                      const core::Vec3 &dir,
+                                      int current_cell) const
+  {
+    (void)current_cell;
+    return distance_to_boundary(pos, dir);
+  }
+
   // The Material of `cell`, or nullptr for kOutside (vacuum). The returned
   // Material must outlive the Navigator.
   virtual const data::Material *material(int cell) const = 0;

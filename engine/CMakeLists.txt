@@ -13,6 +13,9 @@ add_library(nse_engine STATIC
   src/transport/source.cpp
   src/transport/transport_loop.cpp
   src/geometry/slab_geometry.cpp
+  src/geometry/surface.cpp
+  src/geometry/csg.cpp
+  src/geometry/csg_navigator.cpp
   src/sim/simulation.cpp
 )
 add_library(nse::engine ALIAS nse_engine)
