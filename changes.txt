@@ -274,3 +274,47 @@ DEVIATIONS FROM THE PLAN TEXT (all recorded in code comments too)
    moving off it gets the crossing to the next surface — this is what
    keeps the Navigator contract's on-boundary clause literally true for
    curved and boolean cells, matching SlabGeometry's plane behaviour.
+
+
+POST-REVIEW FIXES (branch claude/changes-txt-bug-review-062az3, 2026-07-11)
+---------------------------------------------------------------------------
+
+A bug review of the changes above produced nine findings; all fixed:
+
+1. CORRECTNESS — unclaimed space is now VACUUM, not escape. The loop's
+   crossing branch (and the born-outside path) goes through a new
+   traverse_void(): a particle crossing into unclaimed space (interior
+   void, gap between cells, concave outer boundary) flies straight
+   across and re-enters; it escapes only when no geometry lies ahead.
+   Regression: "unclaimed space is vacuum" Beer-Lambert anchors in
+   test_transport_3d.cpp (gap, cavity, born-in-vacuum).
+2. HOT PATH — Navigator::distance_to_boundary gained an optional
+   current-cell hint (defaulted virtual; SlabGeometry forwards).
+   CsgNavigator verifies the hint with one membership check instead of
+   rediscovering the current cell with an O(cells) scan every flight
+   step; its three near-duplicate scan loops collapsed into cell_ahead()
+   / nearest_crossing_any(). (The per-crossing find_cell stays: naming
+   the entered cell needs neighbour lists, deferred with the other
+   acceleration structures.)
+3. AUDIT — the strict per-history energy audit no longer has an
+   off-switch (supersedes deviation #1 above). Every stochastic weight
+   game — roulette kills/boosts (both kinds) and non-integer split
+   residuals — books its energy delta into StepAudit::vr_delta, and the
+   driver asserts source + vr_delta = deposited + escaped in Debug for
+   EVERY mode. WeightControl::importances_active() removed (unused).
+4. TALLY DUPLICATION — new BinnedHistoryAccumulator owns the per-history
+   buffer/commit machinery once; EnergyDepositionTally and
+   TrackLengthTally compose it (public APIs unchanged; the two-ctor
+   mode split stays because "ignore region" vs "drop out-of-range" are
+   genuinely different semantics).
+5. REUSE — component()/with_component() live in surface.hpp next to
+   Axis; the duplicate switches in surface.cpp/csg.cpp are gone.
+6. TOLERANCES — kSurfaceTolerance / kOnSurfaceDistance / kAabbSlack are
+   all declared in surface.hpp with their required ordering documented;
+   the transport ctor static_asserts the bump clears the tolerance.
+7. compile() resets depth AND max_depth per cell, so the nesting check
+   is unambiguously per-cell.
+8. GUI SEAM — CompiledGeometry::num_surfaces() added; the Geometry
+   panel no longer reads the raw surfaces vector.
+9. scene_view.cpp has one kPi; kTwoPi, the upright rotation, and the
+   FOV conversion derive from it.

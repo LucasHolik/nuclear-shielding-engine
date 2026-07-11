@@ -107,6 +107,9 @@ void main() {
 }
 )glsl";
 
+constexpr float kPi = 3.14159265f;
+constexpr float kTwoPi = 2.0f * kPi;
+
 // The scene is drawn in engine coordinates: z is the cylinder axis. The
 // view tips the cask toward the camera so the nesting reads at a glance.
 constexpr float kTiltRadians = 0.45f;
@@ -129,7 +132,6 @@ void push_vertex(std::vector<float> &out, float x, float y, float z,
 void append_cylinder(std::vector<float> &out,
                      const SceneView::CylinderSpec &spec)
 {
-  constexpr float kTwoPi = 6.2831853f;
   for(int rim = 0; rim < 2; ++rim)
   {
     const float z = rim == 0 ? -spec.half_height : spec.half_height;
@@ -256,12 +258,12 @@ void SceneView::render(int width, int height, double time_seconds)
   const float distance = bounding_radius_ * 3.2f;
   // Stand the z-up cask upright in the y-up view, spin it about its own
   // axis, then tip it toward the camera.
-  const Mat4 upright = mat4_rotate_x(-1.5707963f);
+  const Mat4 upright = mat4_rotate_x(-0.5f * kPi);
   const Mat4 spin = mat4_rotate_y(static_cast<float>(time_seconds) * 0.5f);
   const Mat4 model =
       mat4_multiply(mat4_rotate_x(kTiltRadians), mat4_multiply(spin, upright));
   const Mat4 view = mat4_translate_z(-distance);
-  const Mat4 proj = mat4_perspective(45.0f * 3.14159265f / 180.0f, aspect,
+  const Mat4 proj = mat4_perspective(45.0f * kPi / 180.0f, aspect,
                                      0.1f * distance, 10.0f * distance);
   const Mat4 mvp = mat4_multiply(proj, mat4_multiply(view, model));
 

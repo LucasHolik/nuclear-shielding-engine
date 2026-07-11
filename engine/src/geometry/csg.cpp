@@ -100,14 +100,9 @@ namespace
 // exceed it, so the hot-path evaluator never range-checks per token.
 constexpr int kMaxEvalDepth = 64;
 
-// "Is f within rounding noise of the surface?" — the band inside which the
-// position-only sign of f is unreliable and the direction of motion decides
-// instead (cell_contains_along). Linearized in *distance*: for quadrics
-// f = d^2 - r^2 ~ 2r * (d - r), so the band on f scales with the radius.
-// 1e-10 cm is orders above double rounding at cm scale and orders below any
-// physical feature size.
-constexpr double kOnSurfaceDistance = 1e-10; // cm
-
+// The kOnSurfaceDistance band (surface.hpp) linearized in *distance*: for
+// quadrics f = d^2 - r^2 ~ 2r * (d - r), so the band on f scales with the
+// radius.
 double on_surface_band(const Surface &s)
 {
   if(s.kind == Surface::Kind::plane)
@@ -227,36 +222,6 @@ Aabb aabb_intersection(const Aabb &a, const Aabb &b)
            std::min(a.max.z, b.max.z)}};
 }
 
-double axis_of(const core::Vec3 &v, Axis a)
-{
-  switch(a)
-  {
-  case Axis::x:
-    return v.x;
-  case Axis::y:
-    return v.y;
-  default:
-    return v.z;
-  }
-}
-
-core::Vec3 with_axis(core::Vec3 v, Axis a, double value)
-{
-  switch(a)
-  {
-  case Axis::x:
-    v.x = value;
-    break;
-  case Axis::y:
-    v.y = value;
-    break;
-  default:
-    v.z = value;
-    break;
-  }
-  return v;
-}
-
 // One compile() invocation's working state.
 struct Lowering
 {
@@ -313,10 +278,10 @@ struct Lowering
       {
         // Inside: at/above the low face, strictly below the high face
         // (the half-open convention that keeps shared faces unambiguous).
-        leaf(plane(a, axis_of(lo, a)), CsgToken::Op::surface_pos);
+        leaf(plane(a, component(lo, a)), CsgToken::Op::surface_pos);
         if(!first)
           push(CsgToken::Op::op_and);
-        leaf(plane(a, axis_of(hi, a)), CsgToken::Op::surface_neg);
+        leaf(plane(a, component(hi, a)), CsgToken::Op::surface_neg);
         push(CsgToken::Op::op_and);
         first = false;
       }
@@ -338,7 +303,7 @@ struct Lowering
       s.center = shape.center();
       s.radius = shape.radius();
       leaf(s, CsgToken::Op::surface_neg);
-      const double c = axis_of(shape.center(), shape.axis());
+      const double c = component(shape.center(), shape.axis());
       leaf(plane(shape.axis(), c - shape.half_height()),
            CsgToken::Op::surface_pos);
       push(CsgToken::Op::op_and);
@@ -346,8 +311,8 @@ struct Lowering
            CsgToken::Op::surface_neg);
       push(CsgToken::Op::op_and);
       const core::Vec3 r =
-          with_axis({shape.radius(), shape.radius(), shape.radius()},
-                    shape.axis(), shape.half_height());
+          with_component({shape.radius(), shape.radius(), shape.radius()},
+                         shape.axis(), shape.half_height());
       return {shape.center() - r, shape.center() + r};
     }
     case Shape::Kind::union_op: {
@@ -399,7 +364,11 @@ CompiledGeometry CsgGeometryBuilder::compile() const
     CompiledCell out;
     out.token_begin = static_cast<std::uint32_t>(g.tokens.size());
     lowering.cell_refs.clear();
+    // Depth tracking is PER CELL: each cell gets its own evaluation stack,
+    // so the nesting check is against this cell's peak, not a running
+    // maximum across cells.
     lowering.depth = 0;
+    lowering.max_depth = 0;
     const Aabb box = lowering.lower(*cell.shape);
     if(lowering.max_depth > kMaxEvalDepth)
       throw std::invalid_argument(

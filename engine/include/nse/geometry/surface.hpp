@@ -31,6 +31,40 @@ enum class Axis : std::uint8_t
   z = 2,
 };
 
+// The `a` component of `v` — the Axis enum used as a Vec3 accessor. Shared
+// by the surface kernels and the CSG lowering (one switch, not per-file
+// copies).
+inline double component(const core::Vec3 &v, Axis a)
+{
+  switch(a)
+  {
+  case Axis::x:
+    return v.x;
+  case Axis::y:
+    return v.y;
+  default:
+    return v.z;
+  }
+}
+
+// `v` with its `a` component replaced by `value` (the setter half).
+inline core::Vec3 with_component(core::Vec3 v, Axis a, double value)
+{
+  switch(a)
+  {
+  case Axis::x:
+    v.x = value;
+    break;
+  case Axis::y:
+    v.y = value;
+    break;
+  default:
+    v.z = value;
+    break;
+  }
+  return v;
+}
+
 struct Surface
 {
   enum class Kind : std::uint8_t
@@ -47,11 +81,35 @@ struct Surface
   double offset = 0.0; // plane coordinate along `axis` (ignored otherwise)
 };
 
+// ---------------------------------------------------------------------
+// Boundary tolerances. All of the geometry layer's near-boundary bands
+// live HERE so their relative ordering — which the boundary robustness
+// guarantees depend on — is visible in one place:
+//
+//   kSurfaceTolerance  <<  kOnSurfaceDistance  <=  kAabbSlack
+//
+// and transport's boundary bump (transport_loop.hpp, 1e-9 cm) sits at the
+// kAabbSlack scale: a bumped point must clear kSurfaceTolerance by orders
+// of magnitude (so the just-crossed surface is never re-reported at a
+// sub-tolerance distance) and must not be rejected by an AABB early-out.
+// All values are in cm and sized for cm-scale geometries.
+// ---------------------------------------------------------------------
+
 // Ray-crossing tolerance (D5): candidate distances at or below this are
 // treated as "on the surface, moving off it" and excluded, so a particle
-// sitting on a boundary never gets a zero step. In cm; fine for cm-scale
-// geometries.
+// sitting on a boundary never gets a zero step.
 inline constexpr double kSurfaceTolerance = 1e-12;
+
+// "Is f within rounding noise of the surface?" — the half-width IN DISTANCE
+// of the band inside which the position-only sign of f is unreliable and
+// the direction of motion decides instead (cell_contains_along). Orders
+// above double rounding at cm scale, orders below any physical feature.
+inline constexpr double kOnSurfaceDistance = 1e-10;
+
+// AABB early-out slack: crossing iterations evaluate membership at points
+// computed to lie exactly ON a face, which rounding can land a hair outside
+// the exact box. Far below any feature size, far above rounding.
+inline constexpr double kAabbSlack = 1e-9;
 
 // The signed surface function f(pos) (see the sign convention above).
 double sense(const Surface &s, const core::Vec3 &pos);

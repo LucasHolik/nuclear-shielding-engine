@@ -307,9 +307,13 @@ Phase 5 - CSG geometry + navigator  [DONE 2026-07-10]
     array on WeightControl (transport concern, navigator stays purely
     geometric); split/roulette applied generically at the loop's existing
     cell-change branch; integer ratios split deterministically (exact
-    books), non-integer floor+Bernoulli, downward crossings roulette
-    (ensemble books; driver strict-audit predicate off when a map is
-    active). Copies ride the existing ParticleStack and the history's RNG
+    books), non-integer floor+Bernoulli, downward crossings roulette.
+    Post-review hardening 2026-07-11: every stochastic weight game books
+    its energy delta into StepAudit::vr_delta, so the driver's strict
+    per-history audit stays live under ALL VR modes (no off-switch), and
+    unclaimed space is vacuum — transport crosses interior voids/gaps and
+    re-enters, escaping only when nothing lies ahead.
+    Copies ride the existing ParticleStack and the history's RNG
     substream (thread-count determinism untouched). On a 10-mfp lead
     problem the factor-2-per-cell map is unbiased vs baseline VR and
     lifts the FOM ~27x, largest-score diagnostic clean.

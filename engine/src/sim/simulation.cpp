@@ -30,10 +30,6 @@ RunResult Simulation::run(std::uint64_t n_histories) const
   transport::ParticleStack stack;
 
   tally::MomentAccumulator source_acc, deposited_acc, escaped_acc;
-  // Roulette breaks the strict per-history balance, and so does an active
-  // importance map (downward crossings roulette; non-integer ratios split
-  // stochastically) — those balance in ensemble only.
-  const bool strict = !cfg_.vr.roulette && !cfg_.vr.importances_active();
 
   const auto t0 = std::chrono::steady_clock::now();
   for(std::uint64_t k = 0; k < n_histories; ++k)
@@ -51,6 +47,7 @@ RunResult Simulation::run(std::uint64_t n_histories) const
       const transport::StepAudit a = loop.transport(p, rng, stack);
       hist.deposited += a.deposited;
       hist.escaped += a.escaped;
+      hist.vr_delta += a.vr_delta;
     }
 
     commit_tallies(tallies_);
@@ -58,15 +55,16 @@ RunResult Simulation::run(std::uint64_t n_histories) const
     deposited_acc.add(hist.deposited);
     escaped_acc.add(hist.escaped);
 
-    // V4: strict per-history balance holds exactly in analog / implicit
-    // capture (deterministic weight cuts). Assert it in Debug builds.
-    if(strict)
-    {
-      const double residual = source_energy - hist.deposited - hist.escaped;
-      assert(std::abs(residual) <= 1e-9 * (source_energy + 1e-30) &&
-             "per-history energy conservation violated");
-      (void)residual;
-    }
+    // V4: the loop books every VR weight game (roulette kills/boosts,
+    // stochastic split residuals) into vr_delta, so the per-history
+    // balance source + vr_delta = deposited + escaped closes exactly in
+    // EVERY mode — vr_delta is identically zero in analog / implicit
+    // capture / integer-ratio splits. Assert it in Debug builds.
+    const double residual =
+        source_energy + hist.vr_delta - hist.deposited - hist.escaped;
+    assert(std::abs(residual) <= 1e-9 * (source_energy + 1e-30) &&
+           "per-history energy conservation violated");
+    (void)residual;
   }
   const auto t1 = std::chrono::steady_clock::now();
 

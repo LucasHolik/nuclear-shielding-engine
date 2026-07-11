@@ -11,19 +11,6 @@ namespace
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
-double component(const core::Vec3 &v, Axis a)
-{
-  switch(a)
-  {
-  case Axis::x:
-    return v.x;
-  case Axis::y:
-    return v.y;
-  default:
-    return v.z;
-  }
-}
-
 // The two perpendicular components of v relative to axis `a`, as a 2-vector
 // packed into (x, y) of the result.
 struct Perp
