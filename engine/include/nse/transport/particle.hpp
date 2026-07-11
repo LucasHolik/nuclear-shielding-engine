@@ -29,6 +29,10 @@ struct Particle
 {
   ParticleType type = ParticleType::photon;
   bool alive = true;
+  // Has this particle ever scattered? Carried ON the particle (not loop-
+  // local) so that stack round-trips — geometry-split copies, later real
+  // secondaries — keep the uncollided tally honest.
+  bool collided = false;
   double energy = 0.0;           // MeV
   core::Vec3 position{};         // cm
   core::Vec3 direction{0, 0, 1}; // unit vector

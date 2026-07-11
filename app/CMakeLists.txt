@@ -10,8 +10,10 @@ add_executable(nse_app
   src/main.cpp
   src/platform/window.cpp
   src/model/preset_materials.cpp
+  src/model/storage_cask.cpp
   src/ui/ui.cpp
   src/ui/attenuation_panel.cpp
+  src/ui/geometry_panel.cpp
   src/render/shader.cpp
   src/render/scene_view.cpp
 )

@@ -272,9 +272,62 @@ Phase 4 - Photon MC, 1D slab. [DONE 2026-07-10]
   published them was administratively withdrawn in 2001) plus a Geant4/MCNP
   code-to-code slab check. First real Monte Carlo.
 
-Phase 5 - CSG geometry + navigator
+Phase 5 - CSG geometry + navigator  [DONE 2026-07-10]
   Build the container, ray-trace through multi-material volumes; cell
   importances + splitting. Photon MC in 3D.
+  DONE: two-layer geometry per the modified-SOLID split. Cold builder
+  (nse::geometry::Shape — Box/Sphere/Cylinder + Union/Intersection/
+  Difference, validating factories; CsgGeometryBuilder pairs shapes with
+  Materials) compiles to the classic flat surface/cell runtime: a
+  deduplicated Surface array (three species only — axis-aligned plane,
+  sphere, axis-aligned infinite cylinder; boxes lower to 6 planes, finite
+  cylinders to quadric + 2 caps) plus per-cell postfix sense expressions
+  and AABBs. Ray kernels are plain functions on a type enum (stable
+  quadratic roots; >1e-12 cm crossing tolerance so on-boundary starts
+  never take a zero step). v1 restrictions: axis-aligned/translated
+  primitives, NON-overlapping cells; no acceleration structures (measured
+  unnecessary at cask scale).
+  - CsgNavigator implements the same Navigator contract as SlabGeometry —
+    TransportLoop needed zero geometry edits. distance_to_boundary
+    iterates the current cell's crossings until the expression actually
+    flips (pseudo-crossings skipped inside the navigator); on-surface
+    senses resolve by direction of motion, position-only find_cell by the
+    documented f >= 0 convention. Robustness pinned by the named cases
+    (grazing, shared faces, corners, on-boundary starts) and a seeded
+    point_in_cell fuzzer (uniqueness, no zero steps, crossing lands in a
+    different cell) run as ordinary CI tests.
+  - Validation: slab equivalence (Phase 4 stack as CSG boxes reproduces
+    Beer-Lambert and the SlabGeometry full-physics run within error
+    bars); 3D analytic anchors (point source in homogeneous and two-shell
+    spheres hits e^(-mu R) closed forms); per-cell track-length flux (D8:
+    TrackLengthTally grew a region axis, Phase 4 whole-geometry semantics
+    untouched) matches the analytic uncollided shell integral; V4 audit
+    strict in analog, V5 same-seed determinism over CSG.
+  - Cell importances + geometry splitting/roulette: per-cell importance
+    array on WeightControl (transport concern, navigator stays purely
+    geometric); split/roulette applied generically at the loop's existing
+    cell-change branch; integer ratios split deterministically (exact
+    books), non-integer floor+Bernoulli, downward crossings roulette.
+    Post-review hardening 2026-07-11: every stochastic weight game books
+    its energy delta into StepAudit::vr_delta, so the driver's strict
+    per-history audit stays live under ALL VR modes (no off-switch), and
+    unclaimed space is vacuum — transport crosses interior voids/gaps and
+    re-enters, escaping only when nothing lies ahead.
+    Copies ride the existing ParticleStack and the history's RNG
+    substream (thread-count determinism untouched). On a 10-mfp lead
+    problem the factor-2-per-cell map is unbiased vs baseline VR and
+    lifts the FOM ~27x, largest-score diagnostic clean.
+  - Storage-cask preset (app/src/model/storage_cask): nested cylinders —
+    air cavity, steel liner, lead gamma shield, borated resin (photon-only
+    until Phase 8), steel outer shell, air detector shell — rendered as
+    the scene view's wireframe (the Phase 1 triangle retired on schedule)
+    with a read-only Geometry panel; compiled to the engine geometry at
+    startup when data is present. The cask smoke test (engine-side twin
+    with the lead subdivided for VR) transports 1 MeV photons end to end:
+    detector-shell flux with R ~ 7% at 40k histories.
+  - Acceptance: full suite (130 tests) green in Debug + Release, app ON +
+    OFF; xvfb smoke run renders the cask with and without data. New
+    Materials: Steel, Air, Borated resin presets.
 
 Phase 6 - Full photon cascade
   Fluorescence, annihilation photons - complete photon-side secondaries via

@@ -1,0 +1,170 @@
+EDGE CASES — RUNNING LIST
+=========================
+
+Known edge cases and deliberate edge-case *behaviours* of the engine, kept
+as raw material for the final write-up. Each entry says what happens, why
+it is acceptable (or what guards it), and where it is pinned (code /
+test). Add entries as they are discovered; date the section if it lands
+with a phase. Nothing here is a known bug — bugs get fixed, not listed.
+
+Seeded 2026-07-11 from the Phase 5 implementation + post-review fixes.
+
+
+SURFACE KERNELS (engine/src/geometry/surface.cpp)
+-------------------------------------------------
+
+* Exact tangent = miss. A ray exactly tangent to a sphere/cylinder
+  (discriminant <= 0) reports no crossing: grazing rays pass through
+  rather than producing a length-zero chord. Pinned by the "grazing ray
+  tangent to the cavity" navigator test.
+
+* Sub-tolerance crossings are excluded. Candidate distances at or below
+  kSurfaceTolerance (1e-12 cm) are treated as "on the surface, moving off
+  it", so an on-boundary particle never takes a zero step. CAVEAT: the
+  tolerance family is ABSOLUTE (cm) and sized for cm-scale geometries;
+  coordinates in the 1e4 cm range would approach double rounding
+  (eps * 1e4 cm ~ 2e-12 cm) and the family would need retuning. All four
+  constants and their required ordering live in surface.hpp; the
+  TransportLoop constructor static_asserts the bump clears the tolerance.
+
+* Rays parallel to a plane (or along a cylinder axis) never cross it
+  (+inf), even when arbitrarily close to the surface.
+
+* The quadratic solver uses the stable q-form, so from-on-the-surface and
+  near-grazing starts do not lose the small root to cancellation. Pinned
+  by the near-tangent robustness cases in test_surface.cpp.
+
+
+CSG MEMBERSHIP AND COMPILATION (engine/src/geometry/csg.cpp)
+------------------------------------------------------------
+
+* On-surface membership is half-open and deterministic. Position-only
+  find_cell resolves exactly-on-surface points by the f >= 0 convention:
+  a shared box face belongs to the cell above it; a sphere/cylinder
+  surface belongs to the side where f >= 0 (the outside/shell side).
+  During crossings the direction-resolved cell_contains_along is used
+  instead, so the entered side wins. Pinned by the shared-face tests and
+  the point_in_cell fuzzer (exactly one cell claims every point).
+
+* The on-surface band scales with quadric radius (2 * r *
+  kOnSurfaceDistance). For radii >= 5 cm the band exceeds the 1e-9 cm
+  transport bump, i.e. a just-bumped point can still sit "on" a large
+  cylinder/sphere for membership-along purposes. Harmless by design:
+  direction resolution picks the side the ray is heading toward, which is
+  the side the bump moved it to.
+
+* Exactly tangential graze within the band (directional derivative == 0)
+  falls back to the position-only sign of f, so rounding noise picks the
+  side. Measure-zero configuration; fuzzer-pinned.
+
+* Surface deduplication is EXACT-VALUE only. Two planes at analytically
+  equal but floating-point-different coordinates (0.1 + 0.2 vs 0.3) get
+  distinct records, so cells meant to share a face can be separated by a
+  sub-rounding sliver of unclaimed space. Build adjacent cells from
+  identical literals/expressions (the presets do). Note that since the
+  post-review fixes such a sliver is traversed as vacuum rather than
+  killing the particle, so the failure mode is a ~1e-17 cm untracked gap,
+  not a lost history.
+
+* An empty intersection produces an inverted AABB (min > max). Deliberate:
+  the AABB early-out then rejects every point, exactly as the expression
+  itself would.
+
+* Cell expressions deeper than 64 evaluation-stack slots are rejected at
+  compile() time (per cell), so the hot-path evaluator never range-checks.
+
+* D4 (non-overlapping cells) is NOT validated at build time — only by the
+  Debug assert in find_cell and the fuzzer. Overlapping cells in a
+  Release build silently resolve to the lowest cell index. The builder
+  cannot check overlap cheaply and does not try (documented in csg.hpp).
+
+
+NAVIGATION AND TRANSPORT (engine/src/geometry/csg_navigator.cpp,
+engine/src/transport/transport_loop.cpp)
+----------------------------------------------------------------
+
+* Unclaimed space is VACUUM (post-review decision, 2026-07-11). A
+  particle crossing into space no cell claims — interior void, gap
+  between cells, concave outer boundary — flies straight across and
+  re-enters; it escapes only when no geometry lies ahead. A particle BORN
+  in unclaimed space likewise flies in (or escapes, counted, keeping the
+  energy books whole). Consequence to remember: an ACCIDENTAL hole in a
+  geometry silently streams particles — there is no lost-particle
+  diagnostic (MCNP-style "lost particle = error" was considered and
+  rejected). Model voids where you want scoring as explicit air/vacuum
+  cells, as the cask preset does. Pinned by the "unclaimed space is
+  vacuum" Beer-Lambert anchors (gap, cavity, born-in-vacuum).
+
+* Corner-graze sliver skip during a void hop. When a ray re-enters the
+  geometry exactly at a cell corner (within the on-surface band,
+  ~1e-10 cm), the position-only probe and the direction-resolved entry
+  scan can disagree and the traversal may skip the corner cell entirely.
+  The skipped path length is bounded by the band (~sub-nanometre), so no
+  measurable score or collision probability is lost. Same rounding class
+  the fuzzer pins.
+
+* Void hops are bounded (kMaxVoidHops = 64 consecutive unclaimed
+  stretches per flight leg). Exhaustion degrades to escape rather than
+  hanging. No physical geometry approaches the bound; it guards
+  pathological/degenerate inputs only.
+
+* The boundary-crossing iteration is bounded at 4 * (cell's surfaces) + 8.
+  Each surface contributes at most two real crossings, so the bound is
+  unreachable for well-formed cells; Debug asserts on exhaustion, Release
+  returns the last candidate distance.
+
+* The distance_to_boundary current-cell HINT is pure performance. A
+  verified hint must equal what the scan would find (D4 uniqueness); any
+  unverified/invalid hint falls back to the scan. Same-trajectory
+  behaviour is pinned by the CSG-vs-SlabGeometry same-seed equivalence
+  test.
+
+* Transmission tally convention in 3D: any FINAL escape with
+  direction.x > 0 scores as "transmission" — a slab-era convention that,
+  for closed 3D geometries, means "forward-hemisphere escapes". The 3D
+  analytic tests therefore use escaped ENERGY, not the transmission
+  tally, for spherical anchors.
+
+* Split copies start one boundary bump (1e-9 cm) inside the new cell;
+  the continuing original starts exactly on the boundary. Copies
+  therefore fly 1e-9 cm less than the original — immeasurable, but it is
+  an asymmetry to remember if bit-exact copy/original comparisons are
+  ever wanted.
+
+* Integer-ratio split exactness is exact only to an ulp for odd ratios
+  (3 * (w/3) rounds back to w only by round-to-even ties). The audit
+  tolerance (1e-9 relative) absorbs it; the unit test asserts at 1e-12.
+
+* Ratios within 1e-9 (relative) of an integer split deterministically and
+  consume NO random number; anything else uses floor + Bernoulli and
+  consumes exactly one uniform. Relevant when reasoning about RNG-stream
+  alignment between runs whose importance maps differ slightly.
+
+* The per-history energy audit holds in EVERY mode: each stochastic
+  weight game (roulette kill/boost of both kinds, non-integer split
+  residual) books its energy delta into StepAudit::vr_delta and the
+  driver asserts source + vr_delta = deposited + escaped within 1e-9
+  (relative) in Debug. The tolerance absorbs accumulated FP rounding over
+  thousands of events per history; it is not a physics allowance.
+
+* The deterministic weight floor (weight_cutoff) fires before the
+  roulette check and deposits the remainder locally — energy-conserving,
+  unlike roulette; it never fires in analog mode (weight stays 1).
+
+
+TALLIES (engine/include/nse/tally/)
+-----------------------------------
+
+* TrackLengthTally has two region semantics fixed at construction:
+  whole-geometry mode IGNORES the region argument (everything scores in
+  the single row); per-cell mode DROPS segments in regions beyond the
+  volume list. They are deliberately different — do not merge the modes
+  without preserving both meanings.
+
+* Energy-binned tallies silently drop segments outside the bin edges
+  (out of the tallied spectrum). A segment exactly ON the bottom edge
+  scores in the first bin; exactly on the top edge scores in the last
+  bin.
+
+* EnergyDepositionTally ignores out-of-range regions by design (energy
+  escaping to vacuum is not deposited anywhere).
