@@ -64,7 +64,12 @@ and do not let it drift from the code.
 
 - `ARCHITECTURE.md` — the repo map / module responsibilities (see above).
 - `rough_plan.txt` — the plan (see above).
-- `docs/` — the physics write-up (Typst source + compiled PDF).
+- `docs/` — the physics write-up (Typst source + compiled PDF), plus
+  `edge_cases.txt`: the running list of known edge-case behaviours (raw
+  material for the final write-up). When you discover or deliberately
+  introduce an edge-case behaviour, append an entry there in the same
+  change — what happens, why it is acceptable, where it is pinned. Bugs
+  get fixed, not listed.
 - `data/photon/` — NIST XCOM photon data. **Kept as a validation/regression
   reference only**, not the runtime data source (runtime uses preprocessed
   EPICS2017/ENDF data).
