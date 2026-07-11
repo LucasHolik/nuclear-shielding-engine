@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/attenuation_panel.hpp"
+#include "ui/geometry_panel.hpp"
 
 #include <array>
 
@@ -10,10 +11,12 @@ namespace nse::app
 {
 
 class PresetMaterials;
+struct StorageCask;
 
 // ImGui + ImPlot lifetime and the application's panels: the Viewport
 // (3D scene texture), Stats (frame-time readout + rolling ImPlot graph),
-// the Attenuation baseline panel, and the demo windows behind a Debug menu.
+// the Attenuation baseline panel, the read-only Geometry (cask) panel, and
+// the demo windows behind a Debug menu.
 class Ui
 {
 public:
@@ -26,9 +29,10 @@ public:
   void begin_frame();
 
   // Builds all panels. `scene_texture` is the scene FBO's colour texture,
-  // shown in the Viewport panel; `materials` feeds the Attenuation panel.
+  // shown in the Viewport panel; `materials` feeds the Attenuation panel;
+  // `cask` feeds the Geometry panel.
   void draw(unsigned int scene_texture, float frame_time_seconds,
-            const PresetMaterials &materials);
+            const PresetMaterials &materials, const StorageCask &cask);
 
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();
@@ -46,6 +50,7 @@ private:
   bool dock_layout_checked_ = false;
 
   AttenuationPanel attenuation_panel_;
+  GeometryPanel geometry_panel_;
 
   // Rolling frame-time history (milliseconds).
   std::array<float, 512> frame_times_ms_{};

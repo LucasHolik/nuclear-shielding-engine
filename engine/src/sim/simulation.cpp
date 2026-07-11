@@ -30,7 +30,10 @@ RunResult Simulation::run(std::uint64_t n_histories) const
   transport::ParticleStack stack;
 
   tally::MomentAccumulator source_acc, deposited_acc, escaped_acc;
-  const bool strict = !cfg_.vr.roulette; // roulette breaks strict balance
+  // Roulette breaks the strict per-history balance, and so does an active
+  // importance map (downward crossings roulette; non-integer ratios split
+  // stochastically) — those balance in ensemble only.
+  const bool strict = !cfg_.vr.roulette && !cfg_.vr.importances_active();
 
   const auto t0 = std::chrono::steady_clock::now();
   for(std::uint64_t k = 0; k < n_histories; ++k)
