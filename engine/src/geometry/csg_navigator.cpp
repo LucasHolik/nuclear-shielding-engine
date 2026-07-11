@@ -10,11 +10,6 @@ namespace nse::geometry
 namespace
 {
 
-// AABB early-out slack: the crossing iteration evaluates membership at
-// points computed to lie exactly ON a face, which rounding can land a hair
-// outside the exact box. Far below any feature size, far above rounding.
-constexpr double kAabbSlack = 1e-9; // cm
-
 bool aabb_contains(const CompiledCell &c, const core::Vec3 &p)
 {
   return p.x >= c.aabb_min.x - kAabbSlack && p.x <= c.aabb_max.x + kAabbSlack &&
@@ -52,6 +47,18 @@ int CsgNavigator::find_cell(const core::Vec3 &pos) const
   return kOutside;
 }
 
+int CsgNavigator::cell_ahead(const core::Vec3 &pos, const core::Vec3 &dir) const
+{
+  const int n = g_.num_cells();
+  for(int i = 0; i < n; ++i)
+  {
+    if(aabb_contains(g_.cells[static_cast<std::size_t>(i)], pos) &&
+       cell_contains_along(g_, i, pos, dir))
+      return i;
+  }
+  return kOutside;
+}
+
 double CsgNavigator::nearest_crossing(const CompiledCell &cell,
                                       const core::Vec3 &pos,
                                       const core::Vec3 &dir) const
@@ -67,24 +74,37 @@ double CsgNavigator::nearest_crossing(const CompiledCell &cell,
   return best;
 }
 
-double CsgNavigator::distance_to_boundary(const core::Vec3 &pos,
+double CsgNavigator::nearest_crossing_any(const core::Vec3 &pos,
                                           const core::Vec3 &dir) const
+{
+  double best = infinity();
+  for(const Surface &s : g_.surfaces)
+  {
+    const double d = distance_to_surface(s, pos, dir);
+    if(d < best)
+      best = d;
+  }
+  return best;
+}
+
+double CsgNavigator::distance_to_boundary(const core::Vec3 &pos,
+                                          const core::Vec3 &dir,
+                                          int current_cell) const
 {
   // The cell the ray travels through JUST AHEAD of pos — for a point
   // strictly inside a cell this is find_cell(pos); for a point exactly on a
   // boundary it is the cell being entered, which keeps the documented
   // convention "on a boundary moving off it -> the crossing to the *next*
-  // surface" (exactly SlabGeometry's behaviour on its planes).
-  int cell = kOutside;
-  for(int i = 0; i < g_.num_cells(); ++i)
-  {
-    if(aabb_contains(g_.cells[static_cast<std::size_t>(i)], pos) &&
-       cell_contains_along(g_, i, pos, dir))
-    {
-      cell = i;
-      break;
-    }
-  }
+  // surface" (exactly SlabGeometry's behaviour on its planes). When the
+  // caller's hint verifies, the O(cells) scan is skipped entirely — the
+  // common flight step pays one membership check (D4 non-overlap makes the
+  // verified hint and the scan agree by construction).
+  int cell;
+  if(current_cell >= 0 && current_cell < g_.num_cells() &&
+     cell_contains_along(g_, current_cell, pos, dir))
+    cell = current_cell;
+  else
+    cell = cell_ahead(pos, dir);
 
   if(cell != kOutside)
   {
@@ -113,29 +133,16 @@ double CsgNavigator::distance_to_boundary(const core::Vec3 &pos,
   // Outside: distance to ENTRY into any cell (mirrors SlabGeometry, which
   // reports the front face for a point ahead of the stack). Walk crossings
   // over every surface until some cell claims the point just past one.
-  const int n_surf = static_cast<int>(g_.surfaces.size());
-  const int max_iter = 4 * n_surf + 8;
+  const int max_iter = 4 * static_cast<int>(g_.surfaces.size()) + 8;
   double t = 0.0;
   for(int iter = 0; iter < max_iter; ++iter)
   {
-    double d = infinity();
-    const core::Vec3 p = pos + dir * t;
-    for(const Surface &s : g_.surfaces)
-    {
-      const double ds = distance_to_surface(s, p, dir);
-      if(ds < d)
-        d = ds;
-    }
+    const double d = nearest_crossing_any(pos + dir * t, dir);
     if(!std::isfinite(d))
       return infinity(); // never meets the geometry
     t += d;
-    const core::Vec3 hit = pos + dir * t;
-    for(int i = 0; i < g_.num_cells(); ++i)
-    {
-      if(aabb_contains(g_.cells[static_cast<std::size_t>(i)], hit) &&
-         cell_contains_along(g_, i, hit, dir))
-        return t; // enters cell i here
-    }
+    if(cell_ahead(pos + dir * t, dir) != kOutside)
+      return t; // enters a cell here
   }
   return infinity();
 }

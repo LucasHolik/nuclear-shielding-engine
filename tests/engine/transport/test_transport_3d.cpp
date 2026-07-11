@@ -385,4 +385,97 @@ TEST_CASE("V4/V5 over CSG: strict energy audit and same-seed determinism",
   REQUIRE(r1.mean_escaped_energy == r2.mean_escaped_energy);
 }
 
+TEST_CASE("unclaimed space is vacuum: transport crosses voids and gaps",
+          "[transport][geometry][3d][voids][committed]")
+{
+  // Unclaimed regions map to kOutside, but they are VACUUM, not escape: a
+  // particle crossing into one must fly straight through and re-enter the
+  // geometry on the far side, escaping only when nothing lies ahead. Each
+  // section is a Beer-Lambert anchor whose analytic answer counts material
+  // on BOTH sides of an unclaimed region — a loop that killed the particle
+  // at the void (the pre-fix behaviour) sees only the near side and fails
+  // decisively.
+  const DataLibrary lib = photon_lib();
+  Material pb = lead();
+  pb.bind(lib);
+
+  const double E = 1.0;
+  const double mu = pb.sigma_macro_total_without_coherent(E);
+  physics::ProcessManager pm =
+      physics::make_photon_processes_without_coherent();
+  transport::LoopConfig cfg;
+  cfg.terminal_collisions = true; // Beer-Lambert: only uncollided photons exit
+
+  auto transmission_through = [&](const geometry::Navigator &nav,
+                                  const Vec3 &origin, std::uint64_t n) {
+    transport::PencilBeam beam(E, origin, {1, 0, 0});
+    tally::SurfaceTally t;
+    transport::Tallies tallies;
+    tallies.transmission = &t;
+    sim::Simulation simn(nav, pm, beam, cfg, tallies, kSeed);
+    const sim::RunResult r = simn.run(n);
+    return std::pair{t.transmission(), r};
+  };
+
+  const double kWide = 1000.0;
+
+  SECTION("gap between cells: Beer-Lambert sees both slabs")
+  {
+    // Two 1 cm lead slabs separated by a 3 cm unclaimed gap.
+    const double t1 = 1.0, t2 = 1.0, gap = 3.0;
+    CsgGeometryBuilder b;
+    b.add_cell(Shape::box({0, -kWide, -kWide}, {t1, kWide, kWide}), &pb);
+    b.add_cell(
+        Shape::box({t1 + gap, -kWide, -kWide}, {t1 + gap + t2, kWide, kWide}),
+        &pb);
+    const CsgNavigator nav(b.compile());
+
+    const std::uint64_t N = 100000;
+    const double expected = std::exp(-mu * (t1 + t2));
+    const double se =
+        std::sqrt(expected * (1.0 - expected) / static_cast<double>(N));
+    const auto [T, r] = transmission_through(nav, {0, 0, 0}, N);
+    REQUIRE_THAT(T, WithinAbs(expected, 4.0 * se));
+    // The gap neither absorbs nor scores: escaped energy = transmitted.
+    REQUIRE_THAT(r.mean_escaped_energy, WithinAbs(expected * E, 4.0 * se * E));
+  }
+
+  SECTION("interior cavity via Difference: the void does not absorb")
+  {
+    // A 4 cm lead box with an unclaimed spherical cavity (radius 1) on the
+    // beam axis: material path = 4 - 2 cm.
+    CsgGeometryBuilder b;
+    b.add_cell(Shape::difference_of(
+                   Shape::box({0, -kWide, -kWide}, {4.0, kWide, kWide}),
+                   Shape::sphere({2.0, 0, 0}, 1.0)),
+               &pb);
+    const CsgNavigator nav(b.compile());
+
+    const std::uint64_t N = 100000;
+    const double expected = std::exp(-mu * 2.0);
+    const double se =
+        std::sqrt(expected * (1.0 - expected) / static_cast<double>(N));
+    const auto [T, r] = transmission_through(nav, {0, 0, 0}, N);
+    REQUIRE_THAT(T, WithinAbs(expected, 4.0 * se));
+    REQUIRE_THAT(r.mean_escaped_energy, WithinAbs(expected * E, 4.0 * se * E));
+  }
+
+  SECTION("born in vacuum ahead of the geometry: flies in, books balance")
+  {
+    // Source 5 cm before a single 1 cm slab. Born-outside used to discard
+    // the history (breaking the energy books); it must transport normally.
+    CsgGeometryBuilder b;
+    b.add_cell(Shape::box({0, -kWide, -kWide}, {1.0, kWide, kWide}), &pb);
+    const CsgNavigator nav(b.compile());
+
+    const std::uint64_t N = 100000;
+    const double expected = std::exp(-mu * 1.0);
+    const double se =
+        std::sqrt(expected * (1.0 - expected) / static_cast<double>(N));
+    const auto [T, r] = transmission_through(nav, {-5.0, 0, 0}, N);
+    REQUIRE_THAT(T, WithinAbs(expected, 4.0 * se));
+    REQUIRE_THAT(r.energy_balance_residual(), WithinAbs(0.0, 1e-12));
+  }
+}
+
 #endif // NSE_TEST_DATA_DIR

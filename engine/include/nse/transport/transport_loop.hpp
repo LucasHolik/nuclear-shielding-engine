@@ -11,9 +11,10 @@
 //
 // The loop transports ONE particle to termination, scoring into whatever
 // tallies are wired in and pushing any secondaries onto the shared stack for
-// the driver to drain. It returns the weighted energy it deposited and the
-// weighted energy that escaped, so the driver can run the per-history
-// energy-conservation audit (V4).
+// the driver to drain. It returns the weighted energy it deposited, the
+// weighted energy that escaped, and the net energy its VR weight games
+// created or destroyed, so the driver can run the per-history
+// energy-conservation audit (V4) with every VR mode active.
 
 #include "nse/geometry/navigator.hpp"
 #include "nse/physics/process_manager.hpp"
@@ -56,19 +57,6 @@ struct WeightControl
   // starting heuristic is a factor-of-2 ratio per mean free path toward
   // the tally.
   std::vector<double> importances;
-
-  // Does the importance map actually do anything? (Non-empty and not all
-  // equal.) When it does, downward crossings roulette, so the strict
-  // per-history energy audit no longer holds — the driver checks this.
-  bool importances_active() const
-  {
-    if(importances.empty())
-      return false;
-    for(double v : importances)
-      if(v != importances.front())
-        return true;
-    return false;
-  }
 };
 
 struct LoopConfig
@@ -97,6 +85,15 @@ struct StepAudit
 {
   double deposited = 0.0; // sum of weight * energy deposited locally
   double escaped = 0.0;   // sum of weight * energy that left the geometry
+  // Net weighted energy CREATED (+) / DESTROYED (-) by the variance-
+  // reduction weight games: roulette kills and survival boosts (both the
+  // low-weight roulette and the importance map's downward crossings) and
+  // the residual of stochastic non-integer splits. Deterministic
+  // integer-ratio splits contribute exactly zero. Zero in expectation
+  // always, so ensemble results are unbiased; per history it makes the
+  // books close exactly: source + vr_delta = deposited + escaped — which
+  // keeps the driver's strict energy audit live under EVERY VR mode.
+  double vr_delta = 0.0;
 };
 
 class TransportLoop
@@ -116,8 +113,21 @@ public:
 
 private:
   // Nudge (cm) used only to disambiguate which cell lies across a boundary;
-  // far smaller than any slab, so it never skips a region.
+  // far smaller than any slab, so it never skips a region. Sits at the top
+  // of the geometry tolerance family documented in surface.hpp.
   static constexpr double kBoundaryBump = 1e-9;
+
+  // Bound on consecutive unclaimed (vacuum) stretches crossed in one
+  // flight leg; each hop spans a whole void region, so real geometries
+  // need one or two — the bound only guards pathological inputs.
+  static constexpr int kMaxVoidHops = 64;
+
+  // The cell just ahead of `p`, flying it straight through any unclaimed
+  // space (vacuum) on the way: returns the entered cell with p.position
+  // advanced to its entry boundary, or kOutside when no geometry lies
+  // ahead (a true escape). For a particle on an ordinary two-cell
+  // boundary this is a single find_cell probe.
+  int traverse_void(Particle &p) const;
 
   const geometry::Navigator &nav_;
   const physics::ProcessManager &pm_;

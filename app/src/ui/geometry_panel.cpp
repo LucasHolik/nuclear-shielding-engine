@@ -22,7 +22,7 @@ void GeometryPanel::draw(const StorageCask &cask)
   if(cask.complete())
   {
     ImGui::Text("Engine geometry: %d cells, %zu surfaces.",
-                cask.compiled->num_cells(), cask.compiled->surfaces.size());
+                cask.compiled->num_cells(), cask.compiled->num_surfaces());
   }
   else
   {

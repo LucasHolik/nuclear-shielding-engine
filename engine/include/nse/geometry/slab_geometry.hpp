@@ -43,6 +43,9 @@ public:
                std::vector<const data::Material *> materials);
 
   int find_cell(const core::Vec3 &pos) const override;
+  // The plane search is O(log n) already; the hinted overload (inherited
+  // default) just forwards here.
+  using Navigator::distance_to_boundary;
   double distance_to_boundary(const core::Vec3 &pos,
                               const core::Vec3 &dir) const override;
   const data::Material *material(int cell) const override;
