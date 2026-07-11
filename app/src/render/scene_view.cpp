@@ -1,5 +1,6 @@
 #include "render/scene_view.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -50,6 +51,20 @@ Mat4 mat4_rotate_y(float radians)
   return r;
 }
 
+Mat4 mat4_rotate_x(float radians)
+{
+  const float c = std::cos(radians);
+  const float s = std::sin(radians);
+  Mat4 r{};
+  r.m[0] = 1.0f;
+  r.m[5] = c;
+  r.m[6] = s;
+  r.m[9] = -s;
+  r.m[10] = c;
+  r.m[15] = 1.0f;
+  return r;
+}
+
 Mat4 mat4_translate_z(float z)
 {
   Mat4 r{};
@@ -92,14 +107,53 @@ void main() {
 }
 )glsl";
 
-// Interleaved position (xyz) + colour (rgb).
-constexpr float kTriangle[] = {
-    // clang-format off
-     0.0f,  0.6f, 0.0f,  1.0f, 0.2f, 0.2f,
-    -0.6f, -0.5f, 0.0f,  0.2f, 1.0f, 0.2f,
-     0.6f, -0.5f, 0.0f,  0.2f, 0.4f, 1.0f,
-    // clang-format on
-};
+constexpr float kPi = 3.14159265f;
+constexpr float kTwoPi = 2.0f * kPi;
+
+// The scene is drawn in engine coordinates: z is the cylinder axis. The
+// view tips the cask toward the camera so the nesting reads at a glance.
+constexpr float kTiltRadians = 0.45f;
+constexpr int kCircleSegments = 64;
+constexpr int kVerticalLines = 8;
+
+void push_vertex(std::vector<float> &out, float x, float y, float z,
+                 const std::array<float, 3> &color)
+{
+  out.push_back(x);
+  out.push_back(y);
+  out.push_back(z);
+  out.push_back(color[0]);
+  out.push_back(color[1]);
+  out.push_back(color[2]);
+}
+
+// Wireframe for one upright cylinder: two rim circles plus a cage of
+// vertical lines, all as GL_LINES segments.
+void append_cylinder(std::vector<float> &out,
+                     const SceneView::CylinderSpec &spec)
+{
+  for(int rim = 0; rim < 2; ++rim)
+  {
+    const float z = rim == 0 ? -spec.half_height : spec.half_height;
+    for(int i = 0; i < kCircleSegments; ++i)
+    {
+      const float a0 = kTwoPi * static_cast<float>(i) / kCircleSegments;
+      const float a1 = kTwoPi * static_cast<float>(i + 1) / kCircleSegments;
+      push_vertex(out, spec.radius * std::cos(a0), spec.radius * std::sin(a0),
+                  z, spec.color);
+      push_vertex(out, spec.radius * std::cos(a1), spec.radius * std::sin(a1),
+                  z, spec.color);
+    }
+  }
+  for(int i = 0; i < kVerticalLines; ++i)
+  {
+    const float a = kTwoPi * static_cast<float>(i) / kVerticalLines;
+    const float x = spec.radius * std::cos(a);
+    const float y = spec.radius * std::sin(a);
+    push_vertex(out, x, y, -spec.half_height, spec.color);
+    push_vertex(out, x, y, spec.half_height, spec.color);
+  }
+}
 
 } // namespace
 
@@ -109,7 +163,8 @@ SceneView::SceneView() : shader_(kVertexSrc, kFragmentSrc)
   glGenBuffers(1, &vbo_);
   glBindVertexArray(vao_);
   glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-  glBufferData(GL_ARRAY_BUFFER, sizeof(kTriangle), kTriangle, GL_STATIC_DRAW);
+  // Interleaved position (xyz) + colour (rgb); data arrives via
+  // set_cylinders.
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
                         reinterpret_cast<void *>(0));
   glEnableVertexAttribArray(0);
@@ -131,6 +186,24 @@ SceneView::~SceneView()
   glDeleteFramebuffers(1, &fbo_);
   glDeleteBuffers(1, &vbo_);
   glDeleteVertexArrays(1, &vao_);
+}
+
+void SceneView::set_cylinders(const std::vector<CylinderSpec> &specs)
+{
+  std::vector<float> vertices;
+  float bound = 1.0f;
+  for(const CylinderSpec &spec : specs)
+  {
+    append_cylinder(vertices, spec);
+    bound = std::max({bound, spec.radius, spec.half_height});
+  }
+  bounding_radius_ = bound;
+  line_vertex_count_ = static_cast<GLsizei>(vertices.size() / 6);
+  glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+  glBufferData(GL_ARRAY_BUFFER,
+               static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
+               vertices.data(), GL_STATIC_DRAW);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
 void SceneView::resize(int width, int height)
@@ -178,22 +251,30 @@ void SceneView::render(int width, int height, double time_seconds)
   glClearColor(0.10f, 0.11f, 0.13f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   glEnable(GL_DEPTH_TEST);
-  // No face culling: the triangle should stay visible from both sides
-  // while it spins.
-  glDisable(GL_CULL_FACE);
 
   const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
-  const Mat4 model = mat4_rotate_y(static_cast<float>(time_seconds) * 1.5f);
-  const Mat4 view = mat4_translate_z(-2.0f);
-  const Mat4 proj =
-      mat4_perspective(45.0f * 3.14159265f / 180.0f, aspect, 0.1f, 100.0f);
+  // Spin slowly about the cask axis, tip toward the camera, and back off
+  // far enough that the whole bounding radius fits the 45-degree frustum.
+  const float distance = bounding_radius_ * 3.2f;
+  // Stand the z-up cask upright in the y-up view, spin it about its own
+  // axis, then tip it toward the camera.
+  const Mat4 upright = mat4_rotate_x(-0.5f * kPi);
+  const Mat4 spin = mat4_rotate_y(static_cast<float>(time_seconds) * 0.5f);
+  const Mat4 model =
+      mat4_multiply(mat4_rotate_x(kTiltRadians), mat4_multiply(spin, upright));
+  const Mat4 view = mat4_translate_z(-distance);
+  const Mat4 proj = mat4_perspective(45.0f * kPi / 180.0f, aspect,
+                                     0.1f * distance, 10.0f * distance);
   const Mat4 mvp = mat4_multiply(proj, mat4_multiply(view, model));
 
-  shader_.use();
-  shader_.set_mat4("u_mvp", mvp.m);
-  glBindVertexArray(vao_);
-  glDrawArrays(GL_TRIANGLES, 0, 3);
-  glBindVertexArray(0);
+  if(line_vertex_count_ > 0)
+  {
+    shader_.use();
+    shader_.set_mat4("u_mvp", mvp.m);
+    glBindVertexArray(vao_);
+    glDrawArrays(GL_LINES, 0, line_vertex_count_);
+    glBindVertexArray(0);
+  }
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
