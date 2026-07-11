@@ -37,17 +37,32 @@ public:
 
   int find_cell(const core::Vec3 &pos) const override;
   double distance_to_boundary(const core::Vec3 &pos,
-                              const core::Vec3 &dir) const override;
+                              const core::Vec3 &dir) const override
+  {
+    return distance_to_boundary(pos, dir, kOutside);
+  }
+  // Hinted form (the hot path): a verified `current_cell` skips the
+  // containing-cell scan; an unverified or invalid hint falls back to it,
+  // so the result is identical to the two-argument form for every input.
+  double distance_to_boundary(const core::Vec3 &pos, const core::Vec3 &dir,
+                              int current_cell) const override;
   const data::Material *material(int cell) const override;
   int num_cells() const override { return g_.num_cells(); }
 
   const CompiledGeometry &geometry() const { return g_; }
 
 private:
+  // First cell whose expression claims the point just ahead of `pos` along
+  // `dir` (kOutside when none does) — the direction-resolved counterpart of
+  // find_cell, shared by the boundary query's inside and entry scans.
+  int cell_ahead(const core::Vec3 &pos, const core::Vec3 &dir) const;
+
   // Smallest crossing distance from `pos` along `dir` over one cell's
-  // surface list (+inf when nothing ahead).
+  // surface list / over every surface (+inf when nothing ahead).
   double nearest_crossing(const CompiledCell &cell, const core::Vec3 &pos,
                           const core::Vec3 &dir) const;
+  double nearest_crossing_any(const core::Vec3 &pos,
+                              const core::Vec3 &dir) const;
 
   CompiledGeometry g_;
 };

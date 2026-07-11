@@ -14,11 +14,12 @@
 //   * per-cell: one volume per region (cell); a segment scores in its
 //     cell's row, and segments in cells beyond the list are ignored.
 //
-// Each (region, energy) bin accumulates PER HISTORY (buffer during the
-// history, commit one score at history end). With no energy edges the
-// spectrum axis is a single total-flux bin.
+// Each (region, energy) bin accumulates PER HISTORY via the shared
+// BinnedHistoryAccumulator (buffer during the history, commit one score at
+// history end — the same machinery EnergyDepositionTally composes). With
+// no energy edges the spectrum axis is a single total-flux bin.
 
-#include "nse/tally/moment_accumulator.hpp"
+#include "nse/tally/binned_history_accumulator.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -38,25 +39,23 @@ public:
   explicit TrackLengthTally(double volume_cm3,
                             std::vector<double> energy_edges = {})
       : per_region_(false), volumes_{volume_cm3},
-        edges_(std::move(energy_edges))
+        edges_(std::move(energy_edges)), scores_(bins())
   {
     if(!(volume_cm3 > 0.0))
       throw std::invalid_argument("TrackLengthTally: volume must be > 0");
-    allocate();
   }
 
   // Per-cell mode (D8): `region_volumes[r]` is cell r's volume in cm^3.
   explicit TrackLengthTally(std::vector<double> region_volumes,
                             std::vector<double> energy_edges = {})
       : per_region_(true), volumes_(std::move(region_volumes)),
-        edges_(std::move(energy_edges))
+        edges_(std::move(energy_edges)), scores_(volumes_.size() * bins())
   {
     if(volumes_.empty())
       throw std::invalid_argument("TrackLengthTally: no regions");
     for(double v : volumes_)
       if(!(v > 0.0))
         throw std::invalid_argument("TrackLengthTally: volume must be > 0");
-    allocate();
   }
 
   std::size_t regions() const { return volumes_.size(); }
@@ -77,7 +76,7 @@ public:
     const std::size_t b = bin_of(energy_MeV);
     if(b == kNoBin)
       return;
-    history_[region * bins() + b] += weight * length_cm;
+    scores_.score(region * bins() + b, weight * length_cm);
   }
 
   // Whole-geometry convenience (the pre-Phase-5 signature).
@@ -87,14 +86,7 @@ public:
   }
 
   // Close the current history for every (region, energy) bin.
-  void commit()
-  {
-    for(std::size_t i = 0; i < history_.size(); ++i)
-    {
-      acc_[i].add(history_[i]);
-      history_[i] = 0.0;
-    }
-  }
+  void commit() { scores_.commit(); }
 
   // Flux in energy bin b of region 0 (the whole geometry in
   // whole-geometry mode) — the pre-Phase-5 accessors, semantics unchanged.
@@ -120,20 +112,13 @@ public:
   const MomentAccumulator &region_results(std::size_t region,
                                           std::size_t b = 0) const
   {
-    return acc_[region * bins() + b];
+    return scores_.results(region * bins() + b);
   }
 
   double volume(std::size_t region = 0) const { return volumes_[region]; }
 
 private:
   static constexpr std::size_t kNoBin = static_cast<std::size_t>(-1);
-
-  void allocate()
-  {
-    const std::size_t n = volumes_.size() * bins();
-    acc_.resize(n);
-    history_.assign(n, 0.0);
-  }
 
   std::size_t bin_of(double energy) const
   {
@@ -153,8 +138,8 @@ private:
   bool per_region_;
   std::vector<double> volumes_; // size 1 in whole-geometry mode
   std::vector<double> edges_;
-  std::vector<MomentAccumulator> acc_; // regions x bins, row-major
-  std::vector<double> history_;
+  // regions x bins, row-major. Declared last: sized from the members above.
+  BinnedHistoryAccumulator scores_;
 };
 
 } // namespace nse::tally

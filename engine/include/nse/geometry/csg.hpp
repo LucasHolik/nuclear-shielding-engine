@@ -136,6 +136,9 @@ struct CompiledGeometry
   std::vector<CompiledCell> cells;
 
   int num_cells() const { return static_cast<int>(cells.size()); }
+  // Summary counts for display / diagnostics, so readers outside the
+  // engine (e.g. the GUI) never touch the flat runtime arrays directly.
+  std::size_t num_surfaces() const { return surfaces.size(); }
 };
 
 // Position-only membership: evaluate `cell`'s expression at `pos` with the

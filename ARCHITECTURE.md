@@ -115,7 +115,13 @@ The interaction seam that consumes the data layer.
 ### Geometry / Navigator — `nse/geometry/` (built; Interface Segregation)
 
 `Navigator` is the narrow interface transport sees — `find_cell` /
-`distance_to_boundary` / `material`, nothing else. Two implementations:
+`distance_to_boundary` / `material`, nothing else (the boundary query also
+takes the caller's current cell as an optional pure-performance hint, so a
+searching implementation can skip rediscovering on every flight step the
+cell transport already tracks). Unclaimed space (`kOutside`) is **vacuum**:
+transport flies straight across interior voids and gaps between cells and
+re-enters on the far side; a particle escapes only when no geometry lies
+ahead. Two implementations:
 `SlabGeometry` (the Phase 4 1D stack along +x, kept as the regression
 baseline) and the Phase 5 CSG stack, itself split along the modified-SOLID
 line:
@@ -148,27 +154,31 @@ sample, min(collision, boundary), move + score, cross or collide, apply the
 per-process code. `WeightControl` carries the optional per-cell importance
 map (Phase 5): the loop splits/roulettes generically at its one
 cell-change branch, pushing split copies onto the stack — a transport/VR
-concern, so the Navigator stays purely geometric.
+concern, so the Navigator stays purely geometric. Every stochastic weight
+game books its energy delta into `StepAudit::vr_delta`, which is what keeps
+the driver's per-history audit live under VR.
 
 ### Tallies — `nse/tally/` (built; SRP)
 
 `MomentAccumulator` is the one home of the statistics (mean, variance, std
-error, relative error, FOM, largest-score diagnostic). `SurfaceTally`,
-`TrackLengthTally` (energy-binnable, and since Phase 5 optionally binned
-per cell — "flux in the detector shell" — with the whole-geometry mode's
-semantics unchanged), and `EnergyDepositionTally` each score through
-`weight` and commit once per history so correlated events don't fake the
-error down.
+error, relative error, FOM, largest-score diagnostic), and
+`BinnedHistoryAccumulator` the one home of the per-history buffer/commit
+machinery every binned tally composes. `SurfaceTally`, `TrackLengthTally`
+(energy-binnable, and since Phase 5 optionally binned per cell — "flux in
+the detector shell" — with the whole-geometry mode's semantics unchanged),
+and `EnergyDepositionTally` each score through `weight` and commit once per
+history so correlated events don't fake the error down.
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 
 `Simulation` owns geometry + processes + source + config + RNG seed, runs N
 histories with per-history substreams, commits tallies, reduces to a
-`RunResult`, and runs the strict per-history energy audit in Debug (strict
-only while no stochastic weight game — weight roulette or an active
-importance map — is switched on; then the books balance in ensemble). This
-is the narrow run/read/report interface the GUI consumes — no engine
-internals leak. _(Weight windows: planned.)_
+`RunResult`, and runs the strict per-history energy audit in Debug in
+**every** mode: the loop books each stochastic weight game (roulette
+kills/boosts, non-integer split residuals) into `StepAudit::vr_delta`, so
+`source + vr_delta = deposited + escaped` closes exactly per history even
+with VR on. This is the narrow run/read/report interface the GUI consumes —
+no engine internals leak. _(Weight windows: planned.)_
 
 ## Build & target topology
 

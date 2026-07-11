@@ -94,6 +94,8 @@ TEST_CASE("splitting arithmetic at a crossing (unit level)",
     auto [audit, stack] = cross_once({1.0, 3.0}, 0);
     // The continuing particle escaped carrying w = 1/3.
     REQUIRE_THAT(audit.escaped, WithinRel(1.0 / 3.0, 1e-12));
+    // Integer split: no VR residual to book — the audit term is zero.
+    REQUIRE_THAT(audit.vr_delta, WithinAbs(0.0, 1e-12));
     REQUIRE(stack.size() == 2);
     double total = audit.escaped;
     random::Rng rng(kSeed, 1);
@@ -125,6 +127,11 @@ TEST_CASE("splitting arithmetic at a crossing (unit level)",
       REQUIRE((stack.size() == 1 || stack.size() == 2)); // n in {2, 3}
       copies += static_cast<long>(stack.size());
       REQUIRE_THAT(audit.escaped, WithinRel(1.0 / 2.5, 1e-12));
+      // The stochastic residual is booked into vr_delta, so the history's
+      // books close exactly: source = (escaped later by the n particles)
+      // - vr_delta = n * w/2.5 - (n * w/2.5 - w) = w.
+      const double n_total = static_cast<double>(stack.size()) + 1.0;
+      REQUIRE_THAT(audit.vr_delta, WithinAbs(n_total / 2.5 - 1.0, 1e-12));
       while(!stack.empty())
         REQUIRE_THAT(stack.pop().weight, WithinRel(1.0 / 2.5, 1e-12));
     }
@@ -133,6 +140,18 @@ TEST_CASE("splitting arithmetic at a crossing (unit level)",
     const double mean = static_cast<double>(copies) / kHistories;
     const double se = std::sqrt(0.25 / kHistories);
     REQUIRE_THAT(mean, WithinAbs(1.5, 4.0 * se));
+  }
+
+  SECTION("downward roulette books its delta: source = escaped - vr_delta")
+  {
+    for(std::uint64_t h = 0; h < 32; ++h)
+    {
+      auto [audit, stack] = cross_once({4.0, 1.0}, h);
+      REQUIRE(stack.size() == 0);
+      // Kill: escaped 0, vr_delta -1. Survive: escaped 4 (w = 1/0.25),
+      // vr_delta +3. Either way the audit identity closes exactly.
+      REQUIRE_THAT(audit.escaped - audit.vr_delta, WithinAbs(1.0, 1e-12));
+    }
   }
 
   SECTION("importance validation: wrong size / non-positive values throw")
