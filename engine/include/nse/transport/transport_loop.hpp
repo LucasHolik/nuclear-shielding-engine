@@ -24,6 +24,8 @@
 #include "nse/transport/particle.hpp"
 #include "nse/transport/particle_stack.hpp"
 
+#include <vector>
+
 namespace nse::transport
 {
 
@@ -45,6 +47,28 @@ struct WeightControl
   // collapses in a few collisions). Never fires in analog mode (weight
   // stays 1).
   double weight_cutoff = 1e-12;
+
+  // Cell importances for geometry splitting / roulette (Phase 5, D6/D7).
+  // A transport/VR concern, NOT a geometry one: indexed by the same cell
+  // handles the Navigator hands out, one entry per cell, every value > 0.
+  // Empty = feature off. On crossing from importance I1 to I2 the loop
+  // splits (I2 > I1) or roulettes (I2 < I1) the particle; the classic
+  // starting heuristic is a factor-of-2 ratio per mean free path toward
+  // the tally.
+  std::vector<double> importances;
+
+  // Does the importance map actually do anything? (Non-empty and not all
+  // equal.) When it does, downward crossings roulette, so the strict
+  // per-history energy audit no longer holds — the driver checks this.
+  bool importances_active() const
+  {
+    if(importances.empty())
+      return false;
+    for(double v : importances)
+      if(v != importances.front())
+        return true;
+    return false;
+  }
 };
 
 struct LoopConfig
@@ -57,7 +81,9 @@ struct LoopConfig
 // The tallies the loop scores into (any may be null). `transmission` counts
 // weighted forward escapes; `uncollided` counts only forward escapes that
 // never scattered (for the buildup ratio B = total/uncollided); `flux` is a
-// whole-geometry track-length estimator; `deposition` is per-cell kerma.
+// track-length estimator (whole-geometry or per-cell — the loop always
+// hands it the cell, the tally's mode decides); `deposition` is per-cell
+// kerma.
 struct Tallies
 {
   tally::SurfaceTally *transmission = nullptr;
@@ -76,11 +102,11 @@ struct StepAudit
 class TransportLoop
 {
 public:
+  // Throws std::invalid_argument when cfg.vr.importances is non-empty but
+  // does not carry one positive value per Navigator cell.
   TransportLoop(const geometry::Navigator &nav,
                 const physics::ProcessManager &pm, LoopConfig cfg,
-                Tallies tallies)
-      : nav_(nav), pm_(pm), cfg_(cfg), tallies_(tallies)
-  {}
+                Tallies tallies);
 
   // Transport `p` to termination. Scores into the wired tallies (but does
   // NOT commit them — the driver commits once per history), pushes any

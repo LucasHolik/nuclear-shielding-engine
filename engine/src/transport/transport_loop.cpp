@@ -1,12 +1,31 @@
 #include "nse/transport/transport_loop.hpp"
 
 #include <cmath>
+#include <stdexcept>
+#include <utility>
 
 namespace nse::transport
 {
 
 using physics::Process;
 using physics::ProcessManager;
+
+TransportLoop::TransportLoop(const geometry::Navigator &nav,
+                             const physics::ProcessManager &pm, LoopConfig cfg,
+                             Tallies tallies)
+    : nav_(nav), pm_(pm), cfg_(std::move(cfg)), tallies_(tallies)
+{
+  const auto &imp = cfg_.vr.importances;
+  if(!imp.empty())
+  {
+    if(imp.size() != static_cast<std::size_t>(nav_.num_cells()))
+      throw std::invalid_argument(
+          "TransportLoop: importances must have one entry per cell");
+    for(double v : imp)
+      if(!(v > 0.0))
+        throw std::invalid_argument("TransportLoop: importances must be > 0");
+  }
+}
 
 StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
                                    ParticleStack &secondaries) const
@@ -15,9 +34,6 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
   int cell = nav_.find_cell(p.position);
   if(cell == geometry::Navigator::kOutside)
     return audit; // born outside
-
-  // Track whether the photon has ever scattered (for the uncollided tally).
-  bool collided = false;
 
   while(p.alive)
   {
@@ -46,7 +62,7 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
       {
         if(tallies_.transmission)
           tallies_.transmission->score(p.weight);
-        if(tallies_.uncollided && !collided)
+        if(tallies_.uncollided && !p.collided)
           tallies_.uncollided->score(p.weight);
       }
       p.kill();
@@ -67,7 +83,8 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
     // Move, scoring track length in this cell.
     p.position += p.direction * d;
     if(tallies_.flux)
-      tallies_.flux->score(p.weight, d, p.energy);
+      tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, d,
+                           p.energy);
 
     if(d_bound <= d_coll)
     {
@@ -81,12 +98,65 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
         {
           if(tallies_.transmission)
             tallies_.transmission->score(p.weight);
-          if(tallies_.uncollided && !collided)
+          if(tallies_.uncollided && !p.collided)
             tallies_.uncollided->score(p.weight);
         }
         p.kill();
         break;
       }
+
+      // Geometry splitting / roulette (D7): applied generically at the one
+      // place the loop detects a cell change, exactly like the rest of the
+      // WeightControl policy — no per-process code.
+      if(!cfg_.vr.importances.empty())
+      {
+        const double ratio =
+            cfg_.vr.importances[static_cast<std::size_t>(next)] /
+            cfg_.vr.importances[static_cast<std::size_t>(cell)];
+        if(ratio > 1.0)
+        {
+          // Split into n copies of weight w/ratio. Integer ratios split
+          // deterministically (conserves weight * energy EXACTLY);
+          // otherwise n = floor + Bernoulli(frac) (unbiased, conserves in
+          // expectation — the driver's strict audit is off then).
+          const double rounded = std::round(ratio);
+          int n;
+          if(std::abs(ratio - rounded) <= 1e-9 * rounded)
+          {
+            n = static_cast<int>(rounded);
+          }
+          else
+          {
+            const double lower = std::floor(ratio);
+            n = static_cast<int>(lower) +
+                (rng.next_double() < (ratio - lower) ? 1 : 0);
+          }
+          p.weight /= ratio;
+          // Copies continue from just inside the new cell (the bump keeps
+          // their position-only find_cell off the boundary they sit on).
+          Particle copy = p;
+          copy.position += p.direction * kBoundaryBump;
+          for(int i = 1; i < n; ++i)
+            secondaries.push(copy);
+          // n == 0 cannot happen (ratio > 1), so p itself always survives.
+        }
+        else if(ratio < 1.0)
+        {
+          // Downward crossing: roulette with survival probability = ratio,
+          // weight / ratio on survival (expectation preserved; the energy
+          // books balance in ensemble, not per history).
+          if(rng.next_double() < ratio)
+          {
+            p.weight /= ratio;
+          }
+          else
+          {
+            p.kill();
+            break;
+          }
+        }
+      }
+
       cell = next;
       continue; // resample free path in the new material
     }
@@ -121,7 +191,7 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
 
       const Process *proc = pm_.select_scatter(mat, e_in, sig.scatter, rng);
       const physics::SampleResult r = proc->sample(p, mat, rng, secondaries);
-      collided = true;
+      p.collided = true;
       const double dep = p.weight * r.energy_deposited;
       audit.deposited += dep;
       if(tallies_.deposition && r.energy_deposited > 0.0)
@@ -135,7 +205,7 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
       const Process *proc = pm_.select_collision(mat, e_in, sig.total, rng);
       const physics::SampleResult r = proc->sample(p, mat, rng, secondaries);
       if(r.survived)
-        collided = true; // a surviving collision is a scatter
+        p.collided = true; // a surviving collision is a scatter
       const double dep = p.weight * r.energy_deposited;
       audit.deposited += dep;
       if(tallies_.deposition && r.energy_deposited > 0.0)

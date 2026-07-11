@@ -42,7 +42,7 @@ void Ui::begin_frame()
 }
 
 void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
-              const PresetMaterials &materials)
+              const PresetMaterials &materials, const StorageCask &cask)
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
@@ -62,9 +62,10 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
       const ImGuiID right = ImGui::DockBuilderSplitNode(
           center, ImGuiDir_Right, 0.32f, nullptr, &center);
       ImGui::DockBuilderDockWindow("Viewport", center);
-      // Stats and Attenuation share the right column as tabs.
+      // Stats, Attenuation and Geometry share the right column as tabs.
       ImGui::DockBuilderDockWindow("Stats", right);
       ImGui::DockBuilderDockWindow("Attenuation", right);
+      ImGui::DockBuilderDockWindow("Geometry", right);
       ImGui::DockBuilderFinish(dockspace_id);
     }
   }
@@ -123,6 +124,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   ImGui::End();
 
   attenuation_panel_.draw(materials);
+  geometry_panel_.draw(cask);
 
   if(show_imgui_demo_)
   {
