@@ -1,6 +1,7 @@
 #include <glad/gl.h>
 
 #include "model/preset_materials.hpp"
+#include "model/storage_cask.hpp"
 #include "nse/version.hpp"
 #include "platform/window.hpp"
 #include "render/scene_view.hpp"
@@ -12,6 +13,7 @@
 #include <exception>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -35,9 +37,9 @@ std::filesystem::path resolve_data_dir(const char *cli_data_dir)
 {
   if(cli_data_dir != nullptr)
     return cli_data_dir;
-  // std::getenv is the portable read-only lookup; MSVC deprecates it in
-  // favour of _dupenv_s and (under /WX) errors on C4996. Silence it just
-  // here rather than defining _CRT_SECURE_NO_WARNINGS across the build.
+    // std::getenv is the portable read-only lookup; MSVC deprecates it in
+    // favour of _dupenv_s and (under /WX) errors on C4996. Silence it just
+    // here rather than defining _CRT_SECURE_NO_WARNINGS across the build.
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)
@@ -89,6 +91,11 @@ int main(int argc, char **argv)
   // keeps the headless smoke run green with or without data present.
   const nse::app::PresetMaterials materials(resolve_data_dir(data_dir_arg));
 
+  // The Phase 5 storage-cask preset: rendered by the scene view, listed by
+  // the Geometry panel, and compiled to the engine geometry when the data
+  // loaded (its dimensions never need data, so this too is non-fatal).
+  const nse::app::StorageCask cask = nse::app::make_storage_cask(materials);
+
   try
   {
     const std::string title =
@@ -96,6 +103,15 @@ int main(int argc, char **argv)
     nse::app::Window window(1280, 720, title.c_str());
     nse::app::Ui ui(window.handle());
     nse::app::SceneView scene;
+
+    std::vector<nse::app::SceneView::CylinderSpec> cylinders;
+    cylinders.reserve(cask.cells.size());
+    for(const nse::app::StorageCask::Cell &c : cask.cells)
+    {
+      cylinders.push_back({static_cast<float>(c.outer_radius_cm),
+                           static_cast<float>(c.half_height_cm), c.color});
+    }
+    scene.set_cylinders(cylinders);
 
     long rendered = 0;
     double last_time = window.time();
@@ -112,7 +128,7 @@ int main(int argc, char **argv)
       scene.render(ui.viewport_width(), ui.viewport_height(), now);
 
       ui.begin_frame();
-      ui.draw(scene.texture(), frame_time, materials);
+      ui.draw(scene.texture(), frame_time, materials, cask);
 
       int fb_width = 0;
       int fb_height = 0;
