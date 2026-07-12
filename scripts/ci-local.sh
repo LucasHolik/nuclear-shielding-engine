@@ -2,6 +2,13 @@
 #
 # ci-local.sh — run the GitHub Actions Linux CI jobs locally, in Docker.
 #
+# Named for the *mechanism*, not the OS: this is the one script in the trio
+# (ci-local.sh / ci-mac.sh / ci-windows.bat) that runs in a container instead
+# of natively, so it's the only one that works on any host machine — Mac,
+# Windows, or Linux — Docker abstracts the host away. It happens to reproduce
+# the Linux CI jobs specifically (Ubuntu image), but the point of the name is
+# "runs locally regardless of what you're sitting on," not "runs Linux jobs."
+#
 # The CI workflow (.github/workflows/ci.yml) has four Linux jobs:
 #     build-test       Release + -Werror, engine + app + tests   (ubuntu leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
