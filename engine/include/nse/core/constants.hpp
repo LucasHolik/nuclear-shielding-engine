@@ -48,4 +48,9 @@ inline constexpr double kBarnCm2 = 1.0e-24;
 inline constexpr double kPairThresholdNuclearMeV = 2.0 * kElectronMassMeV;
 inline constexpr double kPairThresholdElectronMeV = 4.0 * kElectronMassMeV;
 
+// 1 MeV in joules: the SI-exact elementary charge (1.602176634e-19 C,
+// 2019 redefinition) times 1e6. Converts tallied MeV to gray in the dose
+// helpers (Phase 6 D6).
+inline constexpr double kMeVToJoule = 1.602176634e-13;
+
 } // namespace nse::core
