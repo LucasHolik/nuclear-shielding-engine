@@ -166,7 +166,10 @@ TEST_CASE("splitting arithmetic at a crossing (unit level)",
   }
 }
 
-TEST_CASE("integer-ratio splits keep the energy books exact; roulette "
+// NOTE: no semicolons in test names — Catch2's catch_discover_tests parses
+// the JSON test listing through an unquoted CMake variable expansion, and
+// newer CMakes list-split it at any ';', breaking test discovery.
+TEST_CASE("integer-ratio splits keep the energy books exact and roulette "
           "balances in ensemble",
           "[transport][vr][importance][committed]")
 {
