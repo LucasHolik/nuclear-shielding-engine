@@ -114,6 +114,18 @@ void Material::bind(const DataLibrary &lib)
       el.tables.emplace_back(lib, el.z, photon_table_id(p));
     el.incoherent_sf.emplace(lib, el.z, kIncoherentSfId);
     el.coherent_ff.emplace(lib, el.z, kCoherentFfId);
+    // Per-subshell photoelectric tables (ids 100+d, Phase 6): bind
+    // whichever the library carries for this element. tables(z) is
+    // ascending, so the designator list comes out ascending too.
+    el.subshell_designators.clear();
+    el.subshell_tables.clear();
+    for(const int tid : lib.tables(el.z))
+    {
+      if(tid <= 100)
+        continue;
+      el.subshell_designators.push_back(tid - 100);
+      el.subshell_tables.emplace_back(lib, el.z, tid);
+    }
   }
   bound_ = &lib;
 }
@@ -206,6 +218,41 @@ double Material::element_sigma_macro(PhotonProcess p, int z, double energy,
   // Sigma_i = rho * (mu/rho)_i = N_i * sigma_i(E), the per-element
   // macroscopic contribution (consistent with sigma_macro's one path).
   return density_g_cm3_ * element_mu_rho(element(z), p, energy, side);
+}
+
+const std::vector<int> &Material::subshell_designators(int z) const
+{
+  if(bound_ == nullptr)
+    throw std::logic_error("Material '" + name_ +
+                           "': subshell_designators called before bind()");
+  return element(z).subshell_designators;
+}
+
+double Material::element_subshell_sigma_macro(int z, int d,
+                                              double energy) const
+{
+  if(bound_ == nullptr)
+    throw std::logic_error(
+        "Material '" + name_ +
+        "': element_subshell_sigma_macro called before bind()");
+  const Element &el = element(z);
+  for(std::size_t i = 0; i < el.subshell_designators.size(); ++i)
+  {
+    if(el.subshell_designators[i] != d)
+      continue;
+    const CrossSectionTable &table = el.subshell_tables[i];
+    // Below the subshell's edge the channel is closed: no coverage == 0,
+    // the threshold-process policy (docs/data_format.md 2.1).
+    if(energy < table.e_min())
+      return 0.0;
+    // Sigma_d = N_i * sigma_d(barns) * (cm^2/barn), via the same grouped
+    // conversion as element_mu_rho for consistency.
+    return density_g_cm3_ * el.mass_fraction * table.at(energy) *
+           (kAvogadro * kBarnCm2 / atomic_weight_amu(el.z));
+  }
+  throw RangeError("Material '" + name_ + "': element Z=" + std::to_string(z) +
+                   " has no subshell table for designator " +
+                   std::to_string(d));
 }
 
 double Material::scattering_function(int z, double x) const

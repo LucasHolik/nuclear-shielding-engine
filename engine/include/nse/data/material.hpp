@@ -53,10 +53,12 @@ public:
 
   // Bind per-element CrossSectionTable views for all five photon
   // processes (table ids 1-5) plus the incoherent scattering function
-  // S(x,Z) (id 6) and coherent form factor F(x,Z) (id 7). The library must
-  // outlive this Material. The 1-5 xs API is unchanged (Phases 2/3 stay
-  // bit-for-bit); binding 6/7 only adds the momentum-transfer lookups
-  // Phase 4's Compton and Rayleigh need.
+  // S(x,Z) (id 6) and coherent form factor F(x,Z) (id 7), plus — Phase 6 —
+  // whatever per-subshell photoelectric tables (ids 100+d) the library
+  // carries for each element. The library must outlive this Material. The
+  // 1-7 binding and all pre-Phase-6 APIs are untouched (Phases 2-5 stay
+  // bit-for-bit); the subshell binding only adds the narrow queries the
+  // photoelectric cascade needs.
   void bind(const DataLibrary &lib);
   bool is_bound() const { return bound_ != nullptr; }
 
@@ -102,6 +104,17 @@ public:
   double element_sigma_macro(PhotonProcess p, int z, double energy,
                              EdgeSide side = EdgeSide::above) const;
 
+  // --- per-subshell photoelectric xs (require bind; Phase 6 D1) --------
+  // EADL designators of the subshells element z has per-subshell
+  // photoelectric tables for (ascending; empty when the library carries
+  // none for z). Z not present -> RangeError.
+  const std::vector<int> &subshell_designators(int z) const;
+  // Macroscopic photoelectric cross section of subshell d of element z
+  // (1/cm). Below the subshell's edge the channel is closed: absence of
+  // coverage is 0, exactly like a threshold process. Unknown designator ->
+  // RangeError.
+  double element_subshell_sigma_macro(int z, int d, double energy) const;
+
   // --- momentum-transfer factors (require bind) -----------------------
   // Incoherent scattering function S(x,Z) and coherent form factor
   // F(x,Z), x in inverse angstroms (Compton binding suppression / Rayleigh
@@ -123,6 +136,11 @@ private:
     // bind(); std::optional because Element is default-constructed first.
     std::optional<FactorTable> incoherent_sf; // S(x,Z), id 6
     std::optional<FactorTable> coherent_ff;   // F(x,Z), id 7
+    // Per-subshell photoelectric tables (ids 100+d) present in the
+    // library for this element (Phase 6 D1): designators ascending, and
+    // the tables parallel to them.
+    std::vector<int> subshell_designators;
+    std::vector<CrossSectionTable> subshell_tables;
   };
 
   Material() = default;
