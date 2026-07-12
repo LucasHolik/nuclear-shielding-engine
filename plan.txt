@@ -1,0 +1,331 @@
+PHASE 7 — FULL ELECTRON/POSITRON TRANSPORT: IMPLEMENTATION PLAN
+===============================================================
+
+Scope (rough_plan.txt Phase 7 + docs section 7.7): condensed-history
+electron/positron transport, built as four validated stages — E1 CSDA
+slowing-down, E2 Class II hard events (delta rays + bremsstrahlung, coupling
+back to photons), E3 multiple scattering, E4 boundary crossing + straggling.
+After E4 the kerma approximation becomes an optional mode instead of the only
+mode, and the harness is fully coupled photon <-> electron/positron.
+
+
+HOW THIS PHASE IS RUN (the staging decision)
+--------------------------------------------
+Phase 7 is planned and implemented ONE STAGE AT A TIME, four sub-phases in
+total. Each stage is treated like a mini-phase in its own right:
+
+  1. a detailed work-package plan for THAT stage is written into this file
+     (replacing/extending the stage's outline section below),
+  2. the stage is implemented, validated against its published-data targets,
+     and merged with the full suite green,
+  3. its validation criteria graduate into permanent regression tests
+     (standing convention), and only then does the next stage's detailed
+     plan get written — informed by what the previous stage actually taught.
+
+This file therefore contains, at any moment: the umbrella decisions that hold
+across all four stages (so E1 cannot paint E2–E4 into a corner), a DETAILED
+plan for the stage in flight, and OUTLINES for the stages not yet started.
+Right now: E1 is detailed, E2–E4 are outlines. The docs (section 7.7) stay
+the authoritative physics description; this file is the engineering plan.
+
+Rationale: the stages are independently runnable and validatable by design
+(each has its own published-data acceptance targets), the failure modes of
+condensed-history transport are subtle and cumulative, and each stage's
+design choices (step-size control, restricted stopping powers, angular
+grids) are best fixed once the previous stage's real behaviour is measured.
+A single monolithic plan for all four would be speculation past E1.
+
+
+UMBRELLA DECISIONS (hold across E1–E4)
+--------------------------------------
+These are the cross-stage commitments; every stage plan must respect them.
+
+U1. The photon hot loop is never edited for electron physics. Electrons get
+    their OWN stepping loop (condensed-history mechanics are structurally
+    different from free-flight-and-collide), selected by Particle::type at
+    the driver's stack-drain point. Photon transport stays bit-for-bit
+    identical while electron stages land — the Phase 4/5/6 suites are the
+    proof, unmodified.
+
+U2. Coupling direction and timing:
+      photon -> electron: photon processes keep depositing charged-particle
+        energy locally (kerma) until E2. The flip is a constructor switch on
+        the existing processes (the Phase 6 pattern: nullptr/flag = old
+        behaviour EXACTLY), giving a permanent kerma-vs-transported A/B mode
+        for validation and for cheap cask-scale photon runs (docs 7.7 keeps
+        kerma as "a correct fallback at every point").
+      electron -> photon: bremsstrahlung photons (E2), fluorescence from
+        electron-impact ionisation vacancies (E2, via the Phase 6 cascade
+        sampler), annihilation photons (E1 for transported positron
+        primaries, E4 for in-flight annihilation) ride the existing shared
+        ParticleStack. No new stack machinery is needed — this is what it
+        was built for.
+
+U3. Energy bookkeeping stays strict. The V4 per-history audit (source +
+    vr_delta = deposited + escaped, exact in Debug) extends to electron
+    steps: continuous energy loss is booked per step, terminal/sub-cutoff
+    residuals deposit locally, and the audit convention for rest-mass energy
+    is: a positron carries an annihilation budget of 2*m_e*c^2 on top of its
+    kinetic energy, booked at emission time (source or pair event), spent
+    when the two 511 keV photons are pushed. No stage may ship with the
+    audit loosened.
+
+U4. Hot-path discipline (modified SOLID). Electron stepping runs orders of
+    magnitude more steps per history than photon flight: per-step work is
+    flat-table lookups (stopping power, range, inverse range) with no
+    virtual dispatch. Virtual dispatch remains per DISCRETE event only
+    (hard ionisation / hard brems in E2 are ordinary Process objects).
+    Material-level tables (stopping power via mixture rule, CSDA range
+    integration) are precomputed COLD at bind time into flat arrays.
+
+U5. Data pipeline extensions follow the Phase 0 rules: openmc.data is the
+    only reader of raw formats, new arrays land in electron.bin via
+    docs/data_format.md FIRST (the format doc is the contract), binaries are
+    regenerated + all pinned hashes updated, and NIST ESTAR values are
+    committed as a VALIDATION REFERENCE ONLY (like XCOM) — never the runtime
+    source. Known Phase-0 deferrals now come due on the stage that needs
+    them: per-subshell ionisation recoil spectra (E1: stopping powers; E2:
+    delta-ray sampling) and elastic angular distributions (E3).
+
+U6. Each stage keeps the previous stage's behaviour reachable behind a
+    config switch (straight-line vs MS, total vs restricted stopping power)
+    long enough to run its A/B validation, mirroring Phase 6's
+    cascade-off switch. Switches that stop earning their keep after
+    validation may be retired by a later stage plan, not silently.
+
+U7. Positron data interim: EEDL2017 is an electron library; evaluated
+    positron stopping powers are not in our ecosystem. Until a stage plan
+    decides otherwise, positrons use ELECTRON stopping/cross-section tables
+    (a few-per-cent error, standard first approximation), documented in
+    docs/edge_cases.txt at E1, revisited at E2 when Bhabha-vs-Moller
+    sampling makes the distinction physical.
+
+
+STAGE LADDER (acceptance targets from docs 7.7 + validation ladder ch. 13)
+--------------------------------------------------------------------------
+  E1  CSDA slowing-down, straight lines          <- DETAILED PLAN BELOW
+      Accept: CSDA ranges vs NIST ESTAR; depth-dose in water (shape
+      imperfect, expected); V4 exact; photon suite untouched.
+  E2  Class II split: restricted stopping power + hard delta rays + hard
+      bremsstrahlung as Process objects; photon->electron coupling flips on.
+      Accept: radiative yield vs NIST/ICRU tables; delta spectra vs Moller;
+      cask photon answers move by a physically-explained amount.
+  E3  Multiple scattering (Goudsmit-Saunderson preferred, Highland/Moliere
+      as stepping stone) + step-size control + path-length correction.
+      Accept: backscatter coefficients vs published benchmarks (THE acid
+      test); transverse spread.
+  E4  Boundary-aware stepping (no MS step straddles materials), Landau/
+      Vavilov straggling, positron in-flight annihilation.
+      Accept: thin-slab + layered-media energy deposition vs EGS/PENELOPE/
+      Geant4 references. Phase 7 exit: docs 7.7 "done properly" criteria.
+
+
+================================================================
+STAGE E1 — CSDA SLOWING-DOWN, STRAIGHT LINES: DETAILED PLAN
+================================================================
+
+E1 scope: electron and positron PRIMARIES transported with continuous
+energy loss along straight lines using tabulated total stopping power. No
+discrete electron events, no angular deflection, no straggling. Photon
+processes are NOT touched (kerma stays; U2). Deliverables: the per-type
+transport dispatch (the one structural change of the whole phase), the
+electron data layer, the CSDA stepper, positron end-of-range annihilation,
+and the ESTAR validation gate.
+
+What E1 deliberately gets wrong (documented, fixed by later stages):
+straight lines overshoot true penetration depth (no detours -> E3), every
+history of a given energy has the same path length (no straggling -> E4),
+and radiative loss is smeared continuously instead of emitting photons
+(-> E2). Depth-dose SHAPE is therefore only qualitatively right; energy
+TOTALS are exact. This is the docs-sanctioned staging error, not a bug.
+
+W1. Data pipeline — stopping powers into electron.bin
+  - Extract the Phase-0-deferred per-subshell ionisation recoil spectra
+    (MF=26, MT=534+d) via openmc.data. Committed both for W1's own use and
+    ahead for E2's delta-ray sampling (U5).
+  - Compute per-element stopping cross sections on the union grid
+    (MeV*barn; engine converts to MeV/cm via number density, mixture rule):
+      * collision: S_col = sigma_exc(E)*<W_exc(E)> (tables 4 x 6)
+        + sum_d sigma_ion,d(E) * (E_bind(d) + <E_recoil,d(E)>), the recoil
+        mean integrated from the new spectra. EEDL convention: the recoil
+        spectrum tabulates the slower outgoing electron — verify and pin
+        this in a pipeline test (energy conservation of each spectrum).
+      * radiative: S_rad = sigma_brems(E) * <k(E)> (tables 3 x 7).
+  - New electron.bin tables, written into docs/data_format.md 3.2 FIRST
+    (proposed: id 9 = collision stopping xs, id 10 = radiative stopping xs,
+    kind `eloss`; id 200+d = per-subshell recoil spectra, kind `spectrum`,
+    same encoding as the brems spectra id 8). Log-log companions per the
+    existing format convention.
+  - Regenerate electron.bin + manifest; update every pinned hash (pipeline
+    pytest committed-binary checks; the C++ suite pins photon.bin's hash
+    via atomic_weights.hpp, which is untouched — confirm no C++ pin exists
+    for electron.bin or update it too).
+  - Python-side acceptance gate (the Phase 0 pattern): committed NIST ESTAR
+    reference values (S_col, S_rad, CSDA range for a spread of elements +
+    energies 10 keV – 20 MeV, provenance-noted like the XCOM files) compared
+    against pipeline output. EEDL-derived vs ICRU-37-based ESTAR will NOT
+    agree to XCOM-level precision; calibrate honest, physics-explained
+    tolerances during W1 (expected: a few per cent mid-range, wider below
+    ~10 keV) and encode them in the validator config exactly like
+    validate_xcom.Config. Numbers get written into this plan once measured.
+
+W2. Engine data layer — nse::data electron tables
+  - electron_tables.hpp: table-id taxonomy mirroring data_format.md 3.2
+    (sibling of photon_tables.hpp / relaxation_tables.hpp).
+  - Material grows an electron binding (bind_electron(), same lifetime rule
+    as the photon binding) exposing the E1 hot-path queries, all flat and
+    non-virtual (U4):
+      * stopping_power(E) -> MeV/cm (col + rad, mixture rule over elements);
+      * csda_range(E) -> cm and energy_at_range(R) -> MeV: computed ONCE at
+        bind time by integrating 1/S over the material union grid (cold
+        path), stored as a flat monotone table + its inverse. The stepper
+        never integrates at runtime — it walks the range table (standard
+        condensed-history practice, exact for the tabulated S).
+    Existing photon APIs and bindings untouched (regressions bit-for-bit).
+  - Tests: synthetic NSDB fixture with a constant-S toy element (analytic
+    range = E/S exactly); committed-binary spot checks (water CSDA range at
+    1 MeV ~ 4.4 mm, lead ~ 0.7 mm — docs section 7.7 orders of magnitude,
+    exact values from the W1 ESTAR reference); range/inverse round-trip;
+    FormatError per malformed-table rule via the existing nsdb_builder.
+
+W3. Transport — per-type dispatch + the CSDA stepper
+  - The ONE structural change of Phase 7 (U1): the driver's stack-drain
+    loop (Simulation::run) routes each popped particle by type — photons to
+    the existing TransportLoop (zero edits), electrons/positrons to the new
+    ElectronLoop, unknown types = hard error. Proposed shape: a thin
+    non-virtual dispatch in the driver over the two concrete loops (a
+    Transporter interface is not needed while there are two; revisit at
+    Phase 8 when neutrons arrive).
+  - nse::transport::ElectronLoop (new; hot path, SOLID-relaxed like
+    TransportLoop): while alive —
+      * step length ds = min(f_max fractional-energy-loss step from the
+        range table [config knob, default ~5%, pure accuracy/perf trade in
+        E1 since nothing depends on step size yet — it earns its keep at
+        E3], distance_to_boundary, residual range);
+      * move in a straight line, scoring track length if an electron flux
+        tally is wired (per-cell TrackLengthTally works as-is);
+      * energy update by range inversion: E_new = energy_at_range(R(E)-ds);
+        deposit (E_old - E_new)*weight in the current cell;
+      * below energy_cutoff or range exhausted: deposit the remainder
+        locally, terminate (positrons: see W4); escaping the geometry books
+        the remaining kinetic energy as escaped (U3); vacuum gaps are
+        crossed in free flight with zero loss via the same traverse_void
+        semantics as photons.
+  - Returns the same StepAudit; V4 closes exactly by construction (every
+    MeV is either a per-step deposit, a terminal deposit, or escaped).
+  - VR: E1 electrons run analog. Cell-importance splitting/roulette at
+    boundary crossings reuses the generic WeightControl mechanics ONLY if
+    it drops out for free; otherwise deferred and noted — electron ranges
+    are millimetres, deep-penetration VR has nothing to buy here.
+  - Sources: PencilBeam / PointIsotropic grow a ParticleType parameter
+    (default photon; existing call sites unchanged).
+  - LoopConfig: electron cutoff shares energy_cutoff (1 keV) unless W5
+    measurements argue for a separate knob; f_max lives beside it.
+
+W4. Positrons — end-of-range annihilation
+  - Positron primaries transport identically to electrons (U7's
+    same-tables interim, edge_cases.txt entry). At termination (cutoff /
+    range end — NOT escape), push two back-to-back 511 keV photons from the
+    stopping point, isotropic axis, weight/history inherited, collided =
+    true. This moves annihilation from "creation point" (the Phase 6
+    interim inside PairProductionProcess, which stays as-is until E2 flips
+    the coupling) to "end of transported path" for positron PRIMARIES —
+    the first half of the docs' E4 promise, free at E1.
+  - Audit convention per U3: a positron primary's source energy books as
+    E_kinetic + 2*m_e*c^2; the budget is spent by the two pushed photons.
+    An ESCAPING positron carries its unspent annihilation budget out with
+    it (books as escaped) — document in edge_cases.txt; in-flight
+    annihilation is E4's business.
+  - Tests: every stopped positron history emits exactly two 0.511 MeV
+    photons; V4 exact with positron primaries in Debug; a lead-slab run
+    shows the 511 keV line from a positron beam.
+
+W5. Validation & acceptance (E1 gate — graduates into regression)
+  - Constant-S synthetic element: stepper range and per-cell depth-dose
+    match closed forms exactly (mechanics test, no data tolerance).
+  - CSDA ranges through the full C++ stack (DataLibrary -> Material ->
+    range table) vs the committed ESTAR references for Water, Aluminium,
+    Lead across ~50 keV – 20 MeV, within the W1-calibrated tolerances.
+  - Depth-dose of a 1 MeV pencil beam into a thin-slab-stack water phantom:
+    total deposited == source energy exactly (V4); curve committed as a
+    reference artefact for the E3/E4 A/B comparisons (shape is EXPECTED to
+    be wrong vs published data at E1 — assert only the totals and the
+    monotone-tail sanity, record the shape).
+  - V5 same-seed determinism re-proven with electron/positron histories in
+    the mix; thread-count invariance holds (per-history substreams, no new
+    RNG structure).
+  - Photon regression proof: entire existing suite green with ZERO photon-
+    path source edits (dispatch is driver-level); cask smoke unchanged
+    bit-for-bit (no electron sources in it yet).
+  - Full suite green Debug + Release, app ON + OFF; headless as always.
+
+W6. Bookkeeping (same-change rule)
+  - ARCHITECTURE.md: new seams — per-type transport dispatch, ElectronLoop,
+    electron data tables in Material.
+  - docs/edge_cases.txt: positron-tables-are-electron-tables interim (U7),
+    escaping-positron annihilation budget (W4), sub-cutoff residual
+    deposit, straight-line/no-straggling staging errors (pointer to 7.7).
+  - docs/data_format.md updated in W1 (contract-first); rough_plan.txt
+    Phase 7 entry gains a "E1 DONE <date>" note at merge, docs 7.7 only if
+    behaviour deviates from what it already promises (none expected).
+  - This plan: E1 section marked done, measured numbers filled in (ESTAR
+    tolerances, perf note), E2 outline promoted to a detailed plan as the
+    next piece of work.
+
+E1 open questions (to resolve DURING E1, not before):
+  - Exact ESTAR agreement achievable from EEDL-derived stopping powers
+    (drives the W1 tolerance config; only honesty is at stake, not design).
+  - Whether Material owns the electron binding or a sibling ElectronData
+    view does (decide at W2 implementation against real code shape; either
+    respects the seams).
+  - f_max default (5%?) — pick from the W5 depth-dose convergence study.
+
+
+================================================================
+STAGE OUTLINES (detailed plans written when their turn comes)
+================================================================
+
+E2 — Class II hard events (the physics heart of the phase)
+  Restricted stopping powers below (W_cut, k_cut) thresholds — computed in
+  the pipeline from the E1-committed spectra or restricted at bind time
+  (open question); HardIonisationProcess (Moller sampling above W_cut,
+  delta rays pushed as electrons) and HardBremsProcess (EEDL spectra id 8,
+  photons pushed) as ordinary Process objects on an electron
+  ProcessManager — the ElectronLoop grows the standard condensed-history
+  "continuous loss between discrete events" structure. Photon->electron
+  coupling flips ON (U2): photoelectrons, Compton recoils, pair charged
+  secondaries become real particles behind the Phase-6-style ctor switch;
+  electron-impact ionisation vacancies feed the existing relaxation
+  cascade sampler. Open questions for its plan: threshold defaults,
+  restricted-table strategy, Bhabha for positrons (U7 revisit),
+  photoelectron/recoil angular distributions (Sauter-Gavrila vs
+  kerma-grade isotropic), perf on the cask with coupling on.
+  Accept (7.7): radiative yields vs NIST/ICRU; delta spectra vs Moller;
+  A/B kerma-vs-coupled cask comparison, physically explained.
+
+E3 — Multiple scattering
+  Per-step net angular deflection: Goudsmit-Saunderson from the EEDL
+  elastic data (requires the Phase-0-deferred elastic angular
+  distributions, MF=26 MT=525 — pipeline extraction lands here per U5),
+  possibly via Highland/Moliere first as the docs' stepping stone; real
+  step-size control (energy-loss cap per step now has physics teeth);
+  curved-true-path vs straight-displacement correction. Open questions:
+  GS implementation strategy (precomputed angular quadrature tables at
+  bind time vs runtime sampling), step algorithm details, whether the
+  Highland stepping stone ships or stays a dev-only A/B.
+  Accept (7.7): backscatter coefficients vs published high-Z benchmarks;
+  transverse spread; depth-dose shape now expected to approach published
+  curves.
+
+E4 — Boundary crossing + straggling (the finishing stage)
+  Boundary-aware step shortening (no MS step straddles two materials —
+  the classic condensed-history correctness trap); Landau/Vavilov
+  energy-loss fluctuations consistent with the Class II split (fluctuate
+  only the sub-threshold restricted loss); positron in-flight annihilation
+  (completing W4). Open questions: boundary algorithm choice (shorten vs
+  hinge methods), straggling sampler, whether kerma mode is retired or
+  kept as a supported fast path (U6 decision point).
+  Accept (7.7): thin-slab + layered-media energy deposition vs
+  EGS/PENELOPE/Geant4 references; Phase 7 exit criteria — full suite,
+  cask run with full coupling, docs + edge_cases reconciled, rough_plan
+  Phase 7 marked DONE.
