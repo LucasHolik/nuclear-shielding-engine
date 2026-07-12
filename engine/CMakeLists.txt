@@ -11,6 +11,7 @@ add_library(nse_engine STATIC
   src/physics/kinematics.cpp
   src/physics/process.cpp
   src/physics/process_manager.cpp
+  src/physics/relaxation.cpp
   src/transport/source.cpp
   src/transport/transport_loop.cpp
   src/geometry/slab_geometry.cpp
