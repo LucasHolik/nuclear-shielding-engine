@@ -600,9 +600,12 @@ The positron is the interesting product: after slowing down it
 *annihilates* with an electron, emitting two back-to-back 511 keV photons.
 Thick high-energy shields glow at 511 keV for exactly this reason, and the
 annihilation photons must be transported. Until full positron transport
-exists, we deposit the positron's kinetic energy locally and emit the two
-511 keV photons isotropically from the (approximate) end of its path — the
-standard interim treatment (@sec:kerma).
+exists, we deposit the pair's kinetic energy locally and emit the two
+back-to-back 511 keV photons from the *creation point* (first direction
+isotropic, second opposite) — the positron is assumed to annihilate at
+rest where it was born, since its range is small against shield
+dimensions. Stage E4 moves the annihilation to the end of the transported
+positron path and adds in-flight annihilation (@sec:kerma).
 
 == Photonuclear (deferred)
 
@@ -1061,6 +1064,22 @@ $ w' = w (1 - Sigma_a/Sigma_t). $ <eq:implicit>
 No particle is ever lost to absorption; each one carries its exponentially
 shrinking weight deeper into the shield. Nearly free to implement and the
 single biggest win for photon shielding.
+
+One subtlety becomes load-bearing the moment absorption produces
+secondaries (fluorescence after photoelectric absorption, annihilation
+photons after pair production): the absorbed weight fraction must not be
+silently converted to local deposit, or every absorption-born photon is
+deleted in the default VR mode — a real bias, invisible while absorbers
+produced nothing. The engine therefore treats the absorbed fraction by
+*expected-value secondary generation*: at each implicit-capture collision
+an absorbing process is selected proportional to its share of $Sigma_a$
+and sampled on a phantom copy of the particle carrying weight
+$w Sigma_a\/Sigma_t$; its local deposit scores with that weight and its
+secondaries ride the stack with it, while the survivor scatters with
+weight $w(1 - Sigma_a\/Sigma_t)$ exactly as in @eq:implicit. Per
+collision the books close identically —
+$w_"abs" (E_"dep" + sum E_"sec") + w_"surv" E = w E$ — so the strict
+per-history energy audit stays exact with the cascade on.
 
 *Russian roulette.* Implicit capture creates a new problem: swarms of
 particles with tiny weights, each costing full CPU time while contributing

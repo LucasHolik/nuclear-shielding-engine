@@ -168,3 +168,72 @@ TALLIES (engine/include/nse/tally/)
 
 * EnergyDepositionTally ignores out-of-range regions by design (energy
   escaping to vacuum is not deposited anywhere).
+
+
+PHOTON CASCADE (Phase 6, 2026-07-12; engine/src/physics/relaxation.cpp,
+engine/src/physics/process.cpp, engine/src/transport/transport_loop.cpp)
+------------------------------------------------------------------------
+
+* EADL transition energies do NOT close exactly against the binding
+  energies (they are independently evaluated). The cascade sampler never
+  trusts them to add up: the local deposit is the CLOSING RESIDUAL
+  binding(d0) - sum(emitted photons), and a sampled radiative photon that
+  would overdraw the remaining budget is deposited locally instead of
+  emitted. The residual is provably >= 0 and the V4 audit stays exact.
+  Pinned by the closure property test and the overdraw toy in
+  test_relaxation_cascade.cpp.
+
+* EADL carries ~117 transitions with tabulated energy exactly 0 (mostly
+  Coster-Kronig between near-degenerate subshells, e.g. Mg-Si L2<-L3;
+  3 radiative). Harmless: a 0-energy photon is always below the
+  production cutoff and joins the local deposit; a 0-energy Auger row
+  still propagates both vacancies. The committed-data spot check asserts
+  energy >= 0 (not > 0) for exactly this reason.
+
+* Subshell selection normalises over the per-subshell photoelectric
+  tables, NOT against the total photoelectric table: the subshell sum
+  tracks the total only to interpolation noise (~0.1% for Pb at 200 keV),
+  but only RELATIVE shares matter for picking the ionised subshell. A
+  closed channel has no coverage below its edge, so it can never be
+  picked (the same absence-is-zero convention as pair thresholds).
+
+* Elements whose relaxation data has no evaluated transitions (H, He, ...)
+  or whose photon library carries no subshell tables deposit the whole
+  photon energy locally — exactly the pre-Phase-6 behaviour. Likewise any
+  subshell the two libraries disagree on (unknown designator, binding
+  above the incident energy) falls back to a local deposit rather than a
+  hard error: transport must not die on a data mismatch.
+
+* The cascade's vacancy stack is a fixed array of 128 (LIFO). Overflow —
+  unreachable for physical EADL data, where every transition moves
+  vacancies strictly outward — silently drops the pushed vacancy; its
+  energy joins the local deposit via the closure rule, so even a
+  malformed library cannot break the energy books.
+
+* Compton (incoherent) shell vacancies are deliberately NOT relaxed in
+  v1: EPDL carries no per-shell incoherent split, and for shielding
+  totals the recoil-atom fluorescence is small against the
+  photoelectric-driven fluorescence. Known approximation, documented in
+  the physics write-up; revisit if a validation anchor demands it.
+
+* Pair production below 2 m_e c^2 is physically impossible and the data
+  grids start at threshold, but the interpolation-shielded corner (an
+  energy exactly at a grid edge) deposits everything locally instead of
+  emitting unphysical photons. The annihilation pair is emitted from the
+  CREATION point, back-to-back with isotropic first direction — the
+  documented interim until Phase 7 E4 (end-of-path + in-flight
+  annihilation).
+
+* Implicit capture uses expected-value secondary generation (D5): the
+  absorbed weight fraction runs a real absorber sample() on a phantom
+  copy, so fluorescence/annihilation photons ride the stack with weight
+  w * Sigma_a/Sigma_t instead of being deleted. Consequence for RNG
+  alignment: implicit-capture mode consumes MORE draws per collision than
+  Phase 4/5 did (select_absorber + the absorber's own draws), so same-seed
+  bitwise comparisons across engine versions are meaningless in VR mode
+  (within one build, V5 determinism is untouched). Analog mode draws are
+  unchanged when the cascade is off.
+
+* Fluorescence photons are emitted isotropically and carry
+  collided = true, so they can never inflate the uncollided
+  (never-scattered) transmission tally; same for annihilation photons.
