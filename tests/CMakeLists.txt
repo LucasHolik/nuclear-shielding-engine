@@ -28,6 +28,7 @@ add_executable(nse_tests
   engine/transport/test_buildup.cpp
   engine/transport/test_transport_3d.cpp
   engine/transport/test_importance_splitting.cpp
+  engine/transport/test_cascade.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 

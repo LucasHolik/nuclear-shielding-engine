@@ -17,6 +17,7 @@
 
 #include "nse/data/material.hpp"
 #include "nse/data/photon_tables.hpp"
+#include "nse/data/relaxation_data.hpp"
 #include "nse/random/rng.hpp"
 #include "nse/transport/particle.hpp"
 #include "nse/transport/particle_stack.hpp"
@@ -102,12 +103,30 @@ public:
                       transport::ParticleStack &secondaries) const override;
 };
 
-// Photoelectric absorption: the photon is absorbed and its energy deposited
-// locally (kerma covers the photoelectron + fluorescence/Auger cascade,
-// which is Phase 6). Absorbing.
+// Photoelectric absorption. The photon is absorbed; the photoelectron's
+// kinetic energy (E - binding) deposits locally (kerma until Phase 7).
+// With relaxation data (Phase 6), the ionised subshell is sampled
+// proportional to the per-subshell photoelectric shares and its
+// fluorescence/Auger cascade is relaxed: fluorescence photons above the
+// production cutoff ride the secondaries stack (isotropic, from the
+// collision site), Auger/Coster-Kronig electrons deposit locally. With a
+// null RelaxationData* the whole energy deposits locally — bit-for-bit
+// the Phase 4/5 pure-kerma behaviour, and the A/B switch the cascade
+// validation runs on. Absorbing.
 class PhotoelectricProcess final : public Process
 {
 public:
+  // Pure kerma (the Phase 4/5 set).
+  PhotoelectricProcess() = default;
+  // Cascade-enabled: `relaxation` must outlive this process (it views the
+  // relaxation DataLibrary); nullptr reproduces pure kerma exactly.
+  // `production_cutoff` (MeV) bounds the cascade — fluorescence below it
+  // deposits locally (defaults mirror LoopConfig::energy_cutoff).
+  explicit PhotoelectricProcess(const data::RelaxationData *relaxation,
+                                double production_cutoff = 1e-3)
+      : relaxation_(relaxation), production_cutoff_(production_cutoff)
+  {}
+
   data::PhotonProcess kind() const override
   {
     return data::PhotonProcess::photoelectric;
@@ -116,17 +135,27 @@ public:
   SampleResult sample(transport::Particle &p, const data::Material &mat,
                       random::Rng &rng,
                       transport::ParticleStack &secondaries) const override;
+
+private:
+  const data::RelaxationData *relaxation_ = nullptr;
+  double production_cutoff_ = 1e-3; // MeV
 };
 
-// Pair / triplet production above threshold: the photon is absorbed and all
-// its energy deposited locally (kerma; the annihilation-photon pair is
-// deferred to Phase 6, D5). One instance per channel (nuclear id 4, electron
-// / triplet id 5). Absorbing.
+// Pair / triplet production above threshold: the photon is absorbed and the
+// pair's kinetic energy E - 2 m_e c^2 deposited locally (kerma until Phase
+// 7). With annihilation enabled (Phase 6), two photons of exactly
+// m_e c^2 = 511 keV are pushed back-to-back from the collision point — the
+// positron is assumed to annihilate at rest at its creation site (the
+// documented interim until Phase 7 E4 moves it to the end of the positron
+// path and adds in-flight annihilation). Disabled, everything deposits
+// locally — bit-for-bit the Phase 4/5 behaviour. One instance per channel
+// (nuclear id 4, electron / triplet id 5). Absorbing.
 class PairProductionProcess final : public Process
 {
 public:
-  explicit PairProductionProcess(data::PhotonProcess channel)
-      : channel_(channel)
+  explicit PairProductionProcess(data::PhotonProcess channel,
+                                 bool emit_annihilation = false)
+      : channel_(channel), emit_annihilation_(emit_annihilation)
   {}
   data::PhotonProcess kind() const override { return channel_; }
   bool is_scattering() const override { return false; }
@@ -136,6 +165,7 @@ public:
 
 private:
   data::PhotonProcess channel_;
+  bool emit_annihilation_ = false;
 };
 
 } // namespace nse::physics
