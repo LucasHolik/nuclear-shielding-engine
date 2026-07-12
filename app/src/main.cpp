@@ -37,9 +37,9 @@ std::filesystem::path resolve_data_dir(const char *cli_data_dir)
 {
   if(cli_data_dir != nullptr)
     return cli_data_dir;
-    // std::getenv is the portable read-only lookup; MSVC deprecates it in
-    // favour of _dupenv_s and (under /WX) errors on C4996. Silence it just
-    // here rather than defining _CRT_SECURE_NO_WARNINGS across the build.
+  // std::getenv is the portable read-only lookup; MSVC deprecates it in
+  // favour of _dupenv_s and (under /WX) errors on C4996. Silence it just
+  // here rather than defining _CRT_SECURE_NO_WARNINGS across the build.
 #if defined(_MSC_VER)
 #pragma warning(push)
 #pragma warning(disable : 4996)

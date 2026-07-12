@@ -162,8 +162,7 @@ MappedFile MappedFile::map(const std::filesystem::path &path)
   if(fd < 0)
     throw_io(path, "open", errno);
 
-  struct stat st
-  {};
+  struct stat st{};
   if(fstat(fd, &st) != 0)
   {
     const int err = errno;
