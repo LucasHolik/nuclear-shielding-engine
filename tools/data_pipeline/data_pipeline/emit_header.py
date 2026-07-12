@@ -16,6 +16,10 @@ Float formatting: Python's `repr(float)` is the shortest decimal string
 that round-trips to the same IEEE-754 double; C++ parses that same string
 to the same bits (both round-to-nearest), so A_i is bit-identical across
 the two stacks.
+
+The rendered text is clang-format-clean under the repo's .clang-format
+(Allman braces, trailing comments aligned per block), so scripts/format.sh
+is a no-op on the committed header and regeneration stays byte-identical.
 """
 
 from __future__ import annotations
@@ -51,7 +55,8 @@ def render(atomic_weight_amu: dict[int, float], payload_sha256: str) -> str:
         "#include <array>",
         "#include <string_view>",
         "",
-        "namespace nse::data {",
+        "namespace nse::data",
+        "{",
         "",
         f"inline constexpr int atomic_weight_min_z = {MIN_Z};",
         f"inline constexpr int atomic_weight_max_z = {MAX_Z};",
@@ -59,8 +64,12 @@ def render(atomic_weight_amu: dict[int, float], payload_sha256: str) -> str:
         "// Indexed by Z - 1.",
         f"inline constexpr std::array<double, {MAX_Z}> atomic_weight_amu_table = {{{{",
     ]
+    # Trailing comments aligned across the block (clang-format style):
+    # every value padded to the widest "<repr>," in the table.
+    width = max(len(repr(atomic_weight_amu[z])) + 1 for z in range(MIN_Z, MAX_Z + 1))
     for z in range(MIN_Z, MAX_Z + 1):
-        lines.append(f"    {atomic_weight_amu[z]!r},  // Z = {z}")
+        value = f"{atomic_weight_amu[z]!r},"
+        lines.append(f"    {value:<{width}} // Z = {z}")
     lines += [
         "}};",
         "",
@@ -68,7 +77,7 @@ def render(atomic_weight_amu: dict[int, float], payload_sha256: str) -> str:
         "inline constexpr std::string_view photon_payload_sha256 =",
         f'    "{payload_sha256}";',
         "",
-        "}  // namespace nse::data",
+        "} // namespace nse::data",
         "",
     ]
     return "\n".join(lines)
