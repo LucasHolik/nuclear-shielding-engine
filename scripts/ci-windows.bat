@@ -28,6 +28,16 @@ rem Options:  --clean     delete the ci build dirs first (fresh configure + re-f
 rem           --help      show this help
 rem
 rem Exit status is the first failing job's status (fail-fast), matching a red CI.
+rem
+rem Portability notes (hard-won; change with care):
+rem   * every tool runs via `call`, so a cmake/ctest that resolves to a
+rem     .bat/.cmd shim (scoop, choco, conda) returns instead of chaining;
+rem   * errors are checked with `if errorlevel 1`, not `||` (misfires after
+rem     `call` on some cmd implementations);
+rem   * the job loop is a plain goto loop - breaking out of a parenthesized
+rem     for-body is quirky across cmd implementations;
+rem   * the file is CRLF (enforced by .gitattributes) - cmd misparses goto
+rem     labels in LF-only batch files.
 
 setlocal
 cd /d "%~dp0.."
@@ -41,16 +51,16 @@ set "CLEAN=0"
 
 :parse_args
 if "%~1"=="" goto :args_done
-if /i "%~1"=="--clean"          set "CLEAN=1" & goto :next_arg
-if /i "%~1"=="-c"               set "CLEAN=1" & goto :next_arg
+if /i "%~1"=="--clean"          (set "CLEAN=1" & goto :next_arg)
+if /i "%~1"=="-c"               (set "CLEAN=1" & goto :next_arg)
 if /i "%~1"=="--help"           goto :show_help
 if /i "%~1"=="-h"               goto :show_help
-if /i "%~1"=="build-test"       set "JOBS=%JOBS% build-test" & goto :next_arg
-if /i "%~1"=="test"             set "JOBS=%JOBS% build-test" & goto :next_arg
-if /i "%~1"=="engine-headless"  set "JOBS=%JOBS% engine-headless" & goto :next_arg
-if /i "%~1"=="headless"         set "JOBS=%JOBS% engine-headless" & goto :next_arg
-if /i "%~1"=="debug-build"      set "JOBS=%JOBS% debug-build" & goto :next_arg
-if /i "%~1"=="debug"            set "JOBS=%JOBS% debug-build" & goto :next_arg
+if /i "%~1"=="build-test"       (set "JOBS=%JOBS% build-test" & goto :next_arg)
+if /i "%~1"=="test"             (set "JOBS=%JOBS% build-test" & goto :next_arg)
+if /i "%~1"=="engine-headless"  (set "JOBS=%JOBS% engine-headless" & goto :next_arg)
+if /i "%~1"=="headless"         (set "JOBS=%JOBS% engine-headless" & goto :next_arg)
+if /i "%~1"=="debug-build"      (set "JOBS=%JOBS% debug-build" & goto :next_arg)
+if /i "%~1"=="debug"            (set "JOBS=%JOBS% debug-build" & goto :next_arg)
 echo ci-windows.bat: unknown option/job '%~1' (try --help) 1>&2
 exit /b 2
 :next_arg
@@ -66,10 +76,17 @@ if "%CLEAN%"=="1" (
   if exist "%DIR_HEADLESS%" rd /s /q "%DIR_HEADLESS%"
 )
 
-for %%J in (%JOBS%) do (
-  call :run_job %%J
-  if errorlevel 1 exit /b 1
+:next_job
+if "%JOBS%"=="" goto :all_passed
+for /f "tokens=1,* delims= " %%A in ("%JOBS%") do (
+  set "CURRENT=%%A"
+  set "JOBS=%%B"
 )
+call :run_job %CURRENT%
+if errorlevel 1 exit /b 1
+goto :next_job
+
+:all_passed
 echo ==^> all selected jobs passed.
 exit /b 0
 
@@ -82,27 +99,51 @@ exit /b 2
 
 :job_build_test
 echo ::: build-test (Release, /WX, engine+app+tests - the Windows CI leg) :::
-cmake -B "%DIR_MAIN%" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON || exit /b 1
-cmake --build "%DIR_MAIN%" --config Release --parallel %N% || exit /b 1
-ctest --test-dir "%DIR_MAIN%" -C Release --output-on-failure --parallel %N% || exit /b 1
+call cmake -B "%DIR_MAIN%" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+if errorlevel 1 exit /b 1
+call cmake --build "%DIR_MAIN%" --config Release --parallel %N%
+if errorlevel 1 exit /b 1
+call ctest --test-dir "%DIR_MAIN%" -C Release --output-on-failure --parallel %N%
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :job_engine_headless
 echo ::: engine-headless (NSE_BUILD_APP=OFF - GUI deps never fetched) :::
-cmake -B "%DIR_HEADLESS%" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON || exit /b 1
-cmake --build "%DIR_HEADLESS%" --config Release --parallel %N% || exit /b 1
-ctest --test-dir "%DIR_HEADLESS%" -C Release --output-on-failure --parallel %N% || exit /b 1
+call cmake -B "%DIR_HEADLESS%" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+if errorlevel 1 exit /b 1
+call cmake --build "%DIR_HEADLESS%" --config Release --parallel %N%
+if errorlevel 1 exit /b 1
+call ctest --test-dir "%DIR_HEADLESS%" -C Release --output-on-failure --parallel %N%
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :job_debug_build
 echo ::: debug-build (Debug, /WX - energy-conservation assertion) :::
 rem Multi-config generator: Debug shares the build-test tree, no reconfigure.
-cmake -B "%DIR_MAIN%" -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON || exit /b 1
-cmake --build "%DIR_MAIN%" --config Debug --parallel %N% || exit /b 1
-ctest --test-dir "%DIR_MAIN%" -C Debug --output-on-failure --parallel %N% || exit /b 1
+call cmake -B "%DIR_MAIN%" -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
+if errorlevel 1 exit /b 1
+call cmake --build "%DIR_MAIN%" --config Debug --parallel %N%
+if errorlevel 1 exit /b 1
+call ctest --test-dir "%DIR_MAIN%" -C Debug --output-on-failure --parallel %N%
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :show_help
-rem Print the header comment block (lines starting with 'rem ').
-for /f "usebackq delims=" %%L in (`findstr /b /c:"rem" "%~f0"`) do echo %%L
+rem Self-contained echo block: extracting the header with findstr/for-f is
+rem flaky across cmd implementations.
+echo ci-windows.bat - run the CI jobs natively on Windows (MSVC).
+echo.
+echo Runs the windows-latest CI leg (build-test: Release + /WX) plus the
+echo Debug and engine-headless jobs, via the Visual Studio multi-config
+echo generator. Requires MSVC ("Desktop development with C++") and CMake on
+echo PATH. Windows containers need a Windows host, so no Docker here.
+echo.
+echo Usage:    scripts\ci-windows.bat [options] [job ...]
+echo Jobs:     build-test  engine-headless  debug-build   (default: all three)
+echo Aliases:  test        headless         debug
+echo Options:  --clean     delete the ci build dirs first (fresh configure)
+echo           --help      show this help
+echo.
+echo Build dirs: build-ci-win, build-ci-win-headless. App smoke by hand:
+echo     build-ci-win\app\Release\nse_app.exe --frames 60
 exit /b 0

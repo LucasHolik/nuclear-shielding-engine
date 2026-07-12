@@ -45,25 +45,28 @@ DIR_HEADLESS="build-ci-mac-headless"
 DIR_DEBUG="build-ci-mac-debug"
 
 CLEAN=0
-SELECTED=()
+# A space-separated string, not an array: Apple's stock /bin/bash is 3.2,
+# where empty arrays and `set -u` interact badly. Job names contain no
+# spaces, so plain word splitting is exact.
+SELECTED=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -c|--clean)  CLEAN=1 ;;
     -h|--help)   sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     # Job selectors (with friendly aliases, matching ci-local.sh).
-    build-test|test)          SELECTED+=(build-test) ;;
-    engine-headless|headless) SELECTED+=(engine-headless) ;;
-    app-smoke|smoke)          SELECTED+=(app-smoke) ;;
-    debug-build|debug)        SELECTED+=(debug-build) ;;
+    build-test|test)          SELECTED="$SELECTED build-test" ;;
+    engine-headless|headless) SELECTED="$SELECTED engine-headless" ;;
+    app-smoke|smoke)          SELECTED="$SELECTED app-smoke" ;;
+    debug-build|debug)        SELECTED="$SELECTED debug-build" ;;
     *) echo "ci-mac.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
 done
 
 # Default: run every job, in CI order.
-if [[ ${#SELECTED[@]} -eq 0 ]]; then
-  SELECTED=(build-test engine-headless app-smoke debug-build)
+if [[ -z "$SELECTED" ]]; then
+  SELECTED="build-test engine-headless app-smoke debug-build"
 fi
 
 # After --help so the usage is readable anywhere; the jobs are macOS-only.
@@ -108,7 +111,8 @@ run_debug_build() {
   ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
 }
 
-for job in "${SELECTED[@]}"; do
+# shellcheck disable=SC2086  # deliberate word splitting of the job list
+for job in $SELECTED; do
   case "$job" in
     build-test)      run_build_test ;;
     engine-headless) run_engine_headless ;;
