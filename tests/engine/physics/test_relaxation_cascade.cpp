@@ -231,16 +231,25 @@ TEST_CASE("cascade: K transition frequencies match the EADL probabilities",
       ++counts[photons.front()];
   }
 
-  double chi2 = 0.0;
-  int dof = 0;
+  // A photon is identified only by its energy, and EADL tabulates distinct
+  // radiative rows sharing one energy (Pb K has two at 88.00358 keV), so
+  // the expectation must be aggregated per ENERGY, matching the
+  // observation key — comparing a merged count against each row alone
+  // inflates the statistic.
+  std::map<double, double> expected_by_energy;
   for(std::size_t i = 0; i < tr.size(); ++i)
   {
     if(tr.ejected[i] != nse::data::kRadiativeTransition)
       continue;
-    const double expected = kN * tr.probability[i] / p_total;
+    expected_by_energy[tr.energy[i]] += kN * tr.probability[i] / p_total;
+  }
+  double chi2 = 0.0;
+  int dof = 0;
+  for(const auto &[energy, expected] : expected_by_energy)
+  {
     if(expected < 5.0)
       continue;
-    const double obs = counts[tr.energy[i]];
+    const double obs = counts[energy];
     chi2 += (obs - expected) * (obs - expected) / expected;
     ++dof;
   }
