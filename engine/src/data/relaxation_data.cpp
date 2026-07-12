@@ -97,6 +97,20 @@ RelaxationData::RelaxationData(const DataLibrary &lib)
                           std::to_string(tid) +
                           " components 1-4 must be non-empty and of equal "
                           "length");
+      // Every transition must move the vacancy strictly OUTWARD (filling
+      // and ejected electrons come from less-bound, higher-designator
+      // subshells) — true of all evaluated EADL data, and the invariant
+      // the cascade sampler's termination rests on. A cyclic table would
+      // otherwise hang transport instead of failing the load.
+      const std::uint64_t d = el.designators_[i];
+      for(std::size_t row = 0; row < tv.filling.size(); ++row)
+      {
+        if(tv.filling[row] <= d ||
+           (tv.ejected[row] != kRadiativeTransition && tv.ejected[row] <= d))
+          throw FormatError(element_identity(z) + ": transition table " +
+                            std::to_string(tid) +
+                            " must fill from strictly outer subshells");
+      }
       el.transitions_[i] = tv;
     }
 

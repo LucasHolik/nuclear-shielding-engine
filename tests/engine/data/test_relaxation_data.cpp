@@ -156,6 +156,38 @@ TEST_CASE("RelaxationData: structural validation -> FormatError",
     const DataLibrary lib = from_builder(b);
     REQUIRE_THROWS_AS(RelaxationData(lib), FormatError);
   }
+
+  SECTION("inward or self-referential transitions are rejected")
+  {
+    // A transition filling a K vacancy from the K shell itself (or any
+    // inner shell) could cycle the cascade sampler forever; the loader
+    // must fail loud instead. All evaluated EADL data moves vacancies
+    // strictly outward.
+    NsdbBuilder b;
+    b.u64(9, 1, 2, designators);
+    b.f64(9, 2, 2, binding);
+    b.f64(9, 3, 2, occupancy);
+    b.u64(9, 101, 1, std::vector<std::uint64_t>{1}); // fills K from K
+    b.u64(9, 101, 2, std::vector<std::uint64_t>{0});
+    b.f64(9, 101, 3, std::vector<double>{0.008});
+    b.f64(9, 101, 4, std::vector<double>{1.0});
+    const DataLibrary lib = from_builder(b);
+    REQUIRE_THROWS_AS(RelaxationData(lib), FormatError);
+  }
+
+  SECTION("inward Auger ejection is rejected")
+  {
+    NsdbBuilder b;
+    b.u64(9, 1, 2, std::vector<std::uint64_t>{1, 2, 3});
+    b.f64(9, 2, 2, std::vector<double>{0.010, 0.002, 0.0004});
+    b.f64(9, 3, 2, std::vector<double>{2.0, 8.0, 18.0});
+    b.u64(9, 102, 1, std::vector<std::uint64_t>{3});
+    b.u64(9, 102, 2, std::vector<std::uint64_t>{1}); // ejects from K: inward
+    b.f64(9, 102, 3, std::vector<double>{0.001});
+    b.f64(9, 102, 4, std::vector<double>{1.0});
+    const DataLibrary lib = from_builder(b);
+    REQUIRE_THROWS_AS(RelaxationData(lib), FormatError);
+  }
 }
 
 TEST_CASE("subshell name convention", "[data][relaxation]")

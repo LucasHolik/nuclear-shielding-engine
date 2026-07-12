@@ -210,6 +210,15 @@ engine/src/physics/process.cpp, engine/src/transport/transport_loop.cpp)
   energy joins the local deposit via the closure rule, so even a
   malformed library cannot break the energy books.
 
+* The sampler's TERMINATION also rests on the strictly-outward invariant
+  (a cyclic transition graph, e.g. K filled from K, would loop forever
+  emitting nothing once the budget is spent). RelaxationData therefore
+  validates filling > d and (ejected == 0 or ejected > d) for every
+  transition row at load -> FormatError, turning a would-be hang on
+  malformed data into a loud failure. Verified to hold for every row of
+  the committed EADL2017 binary. Pinned by the "inward or
+  self-referential transitions are rejected" tests.
+
 * Compton (incoherent) shell vacancies are deliberately NOT relaxed in
   v1: EPDL carries no per-shell incoherent split, and for shielding
   totals the recoil-atom fluorescence is small against the
