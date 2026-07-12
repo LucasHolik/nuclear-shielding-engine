@@ -8,11 +8,13 @@
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
+#include "nse/data/relaxation_data.hpp"
 #include "nse/geometry/csg.hpp"
 #include "nse/geometry/csg_navigator.hpp"
 #include "nse/geometry/slab_geometry.hpp"
 #include "nse/physics/process_manager.hpp"
 #include "nse/sim/simulation.hpp"
+#include "nse/tally/dose.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
 #include "nse/tally/surface_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
@@ -257,11 +259,16 @@ TEST_CASE("storage cask end to end: error-barred flux in the detector shell",
 {
   // The cask smoke test (A5): the same nested-cylinder layout as the app
   // preset, built here from engine pieces (engine tests do not depend on
-  // product presets). A 1 MeV point source in the cavity, full physics,
+  // product presets). A 1 MeV point source in the cavity, full physics —
+  // since Phase 6 the FULL photon cascade (fluorescence + annihilation) —
   // implicit capture + roulette + the outward importance map; the headline
   // is the track-length flux in the outermost air (detector) shell with a
-  // usable error bar.
+  // usable error bar, now also reported as an absorbed dose (D6a).
   const DataLibrary lib = photon_lib();
+  const DataLibrary relax_lib =
+      DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) /
+                        "processed" / "relaxation.bin");
+  const nse::data::RelaxationData relax(relax_lib);
   Material gas = air();
   Material steel =
       Material::from_weight_fractions("steel", {{6, 0.01}, {26, 0.99}}, 7.85);
@@ -326,7 +333,7 @@ TEST_CASE("storage cask end to end: error-barred flux in the detector shell",
   transport::Tallies tallies;
   tallies.flux = &flux;
   tallies.deposition = &dose;
-  physics::ProcessManager pm = physics::make_photon_processes();
+  physics::ProcessManager pm = physics::make_photon_processes(&relax);
   sim::Simulation simn(nav, pm, src, cfg, tallies, kSeed);
   const sim::RunResult r = simn.run(40000);
 
@@ -338,9 +345,16 @@ TEST_CASE("storage cask end to end: error-barred flux in the detector shell",
   // usable: a real error bar well under the 10% trustworthiness rule.
   REQUIRE(flux.region_flux(det) > 0.0);
   REQUIRE(flux.region_relative_error(det) < 0.10);
-  // Energy-deposition route (the dose headline) also carries an error bar.
+  // Energy-deposition route (the dose headline) also carries an error bar,
+  // and converts to an absorbed dose via the analytic shell mass (D6a).
   REQUIRE(dose.deposited(det) > 0.0);
   REQUIRE(std::isfinite(dose.relative_error(det)));
+  const double mass_kg = volumes[det] * 1.205e-3 * 1e-3; // rho_air, g -> kg
+  const double gray = tally::dose_gray_per_source_particle(
+      dose.deposited(det), mass_kg);
+  INFO("detector dose=" << gray << " Gy/source photon");
+  REQUIRE(gray > 0.0);
+  REQUIRE(std::isfinite(gray));
   // VR on: the books balance in ensemble, not per history.
   REQUIRE_THAT(r.energy_balance_residual(), WithinAbs(0.0, 5e-3));
 }

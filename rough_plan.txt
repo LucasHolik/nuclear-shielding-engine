@@ -329,10 +329,56 @@ Phase 5 - CSG geometry + navigator  [DONE 2026-07-10]
     OFF; xvfb smoke run renders the cask with and without data. New
     Materials: Steel, Air, Borated resin presets.
 
-Phase 6 - Full photon cascade
+Phase 6 - Full photon cascade  [DONE 2026-07-12]
   Fluorescence, annihilation photons - complete photon-side secondaries via
   the particle stack. Charged secondaries deposit locally (kerma
   approximation) until Phase 7.
+  DONE: photon-side secondaries complete, behind the existing Process seam
+  (no per-process loop code; plan.txt has the work-package detail).
+  - Relaxation data layer: relaxation_tables/RelaxationData views over the
+    committed relaxation.bin (EADL2017); Material additionally binds the
+    per-subshell photoelectric tables (photon.bin ids 100+d) and exposes
+    the subshell-share queries. No data-pipeline changes were needed.
+  - Vacancy cascade sampler (nse::physics): LIFO vacancy stack, production
+    cutoff (default = the 1 keV transport cutoff), and the residual-closure
+    rule — deposit = binding(d0) - sum(emitted), never trusting EADL
+    energies to close; an overdrawing photon deposits locally. Validated:
+    exact closure property over the committed data, chi-square of K
+    transitions vs EADL probabilities, K fluorescence yields Pb ~0.96 /
+    Cu ~0.44 (Krause), mean Pb K-alpha ~74 keV.
+  - PhotoelectricProcess (cascade ctor; nullptr = pure kerma A/B switch)
+    samples struck element -> ionised subshell (per-subshell macroscopic
+    shares; closed channels unpickable by coverage) -> cascade; photons
+    ride the stack isotropically, collided=true. PairProductionProcess
+    (both channels) deposits E - 2 m_e c^2 and emits the back-to-back
+    511 keV pair at the creation point (interim until Phase 7 E4).
+  - Implicit capture fixed for secondaries (the one loop change, inside
+    the generic WeightControl policy): expected-value absorption via
+    ProcessManager::select_absorber + a phantom-copy sample() carrying
+    w*Sigma_a/Sigma_t, so absorption-born photons are not deleted. Books
+    close exactly per collision; V4 stays strict in every VR mode.
+  - Kerma dose reporting (nse::tally::dose): deposition -> Gy per source
+    particle (caller-supplied mass), and flux-spectrum folding with a
+    committed conversion-coefficient table (ICRU 95 Table A.5.1a
+    kerma-approximation ambient dose; tests/references provenance note).
+  - Acceptance: V4 per-history audit EXACT (Debug assert) in analog and
+    implicit-capture modes with cascades on; ensemble balance under
+    roulette + splitting on the cask; V5 same-seed determinism re-proven;
+    511 keV line dominates its spectral neighbours behind lead (exactly
+    two 0.511 MeV photons per analog pair event); Pb K X-ray cluster
+    (72-88 keV) decisively above the cascade-off continuum; cascade-off
+    A/B bit-exact for the pure-kerma set and thin-water A/B within
+    statistics; G-P buildup re-check with cascades holds the Phase 4
+    tolerances; cask smoke (now full cascade) detector-shell flux R < 10%
+    plus an absorbed-dose readout. Performance spot check (Release, 40k
+    histories, cask): cascade set 2.2x the kerma set's wall clock, with
+    the detector flux up ~3% (annihilation + fluorescence are real
+    signal) at slightly better R — accepted as measured; the production
+    cutoff is the knob if it ever shows up hot, no speculative
+    acceleration (Phase 5 policy). Full suite green in Debug + Release,
+    app ON + OFF. App startup additionally opens relaxation.bin
+    (non-fatal) and exposes it for the cascade-enabled process set;
+    richer GUI dose surfacing deliberately waits for Phase 9.
 
 Phase 7 - Full electron/positron transport
   The big one, built as four validated stages (see docs/, section 7.7):
