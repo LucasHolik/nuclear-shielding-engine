@@ -8,6 +8,7 @@ add_executable(nse_tests
   engine/data/test_cross_section_table.cpp
   engine/data/test_atomic_weight.cpp
   engine/data/test_material.cpp
+  engine/data/test_relaxation_data.cpp
   engine/data/test_xcom_regression.cpp
   engine/physics/test_attenuation.cpp
   engine/core/test_vec3.cpp

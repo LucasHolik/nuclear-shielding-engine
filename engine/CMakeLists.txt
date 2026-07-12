@@ -6,6 +6,7 @@ add_library(nse_engine STATIC
   src/data/sha256.cpp
   src/data/data_library.cpp
   src/data/material.cpp
+  src/data/relaxation_data.cpp
   src/physics/attenuation.cpp
   src/physics/kinematics.cpp
   src/physics/process.cpp
