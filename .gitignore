@@ -1,6 +1,9 @@
 # clang-format
 .clang-format
 
+# ruff
+.ruff_cache/
+
 # vscode
 .vscode/
 
