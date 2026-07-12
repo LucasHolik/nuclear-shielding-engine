@@ -225,15 +225,32 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
 
     if(cfg_.vr.implicit_capture && sig.scatter > 0.0)
     {
-      // Survival biasing: deposit the absorbed weight's energy, shrink
-      // the weight, then scatter (renormalised by Sigma_scatter). Energy
-      // stays exactly balanced.
+      // Survival biasing with expected-value secondaries (Phase 6 D5).
+      // Depositing the absorbed fraction's FULL energy was exact only
+      // while absorbers pushed no secondaries; with the photon cascade it
+      // would silently delete every fluorescence and annihilation photon
+      // under implicit capture — a real bias. Instead the absorbed weight
+      // fraction runs a real absorber sample() on a phantom copy: its
+      // energy_deposited scores as the absorbed deposit and its pushed
+      // secondaries ride the stack with the absorbed weight (the standard
+      // expected-value treatment). Books per collision:
+      // w_abs*(dep + sum(secondary E)) + w_surv*E == w*E — the strict V4
+      // audit closes with no vr_delta involvement. Still a generic
+      // WeightControl concern: no per-process code in the loop.
       const double f_abs = sig.absorption / sig.total;
-      const double absorbed = p.weight * e_in * f_abs;
-      audit.deposited += absorbed;
-      if(tallies_.deposition)
-        tallies_.deposition->score(static_cast<std::size_t>(cell),
-                                   p.weight * f_abs, e_in);
+      if(f_abs > 0.0)
+      {
+        const Process *absorber =
+            pm_.select_absorber(mat, e_in, sig.absorption, rng);
+        Particle phantom = p;
+        phantom.weight = p.weight * f_abs;
+        const physics::SampleResult ra =
+            absorber->sample(phantom, mat, rng, secondaries);
+        audit.deposited += phantom.weight * ra.energy_deposited;
+        if(tallies_.deposition && ra.energy_deposited > 0.0)
+          tallies_.deposition->score(static_cast<std::size_t>(cell),
+                                     phantom.weight, ra.energy_deposited);
+      }
       p.weight *= (1.0 - f_abs);
 
       const Process *proc = pm_.select_scatter(mat, e_in, sig.scatter, rng);

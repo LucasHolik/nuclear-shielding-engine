@@ -41,4 +41,14 @@ inline constexpr bool is_threshold_process(PhotonProcess p)
   return p == PhotonProcess::pair_nuclear || p == PhotonProcess::pair_electron;
 }
 
+// Per-subshell photoelectric cross sections (section 3.1): table 100 + d
+// holds the photoionisation of the subshell with EADL designator d
+// (1 = K, 2 = L1, ...), present only for subshells the element has. The
+// grid starts at the subshell's edge — a closed channel below its edge is
+// represented by absence of coverage, exactly like a threshold process.
+inline constexpr int photon_subshell_table_id(int designator)
+{
+  return 100 + designator;
+}
+
 } // namespace nse::data

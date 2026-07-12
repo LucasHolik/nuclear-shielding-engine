@@ -71,28 +71,76 @@ const Process *ProcessManager::select_scatter(const data::Material &mat,
   return last; // rounding guard
 }
 
+const Process *ProcessManager::select_absorber(const data::Material &mat,
+                                               double energy,
+                                               random::Rng &rng) const
+{
+  return select_absorber(mat, energy, sigmas(mat, energy).absorption, rng);
+}
+
+const Process *ProcessManager::select_absorber(const data::Material &mat,
+                                               double energy,
+                                               double sigma_absorption,
+                                               random::Rng &rng) const
+{
+  if(!(sigma_absorption > 0.0))
+    return nullptr;
+  double u = rng.next_double() * sigma_absorption;
+  const Process *last = nullptr;
+  for(const auto &proc : processes_)
+  {
+    if(!proc->is_absorbing())
+      continue;
+    last = proc.get();
+    u -= proc->macro_xs(mat, energy);
+    if(u <= 0.0)
+      return proc.get();
+  }
+  return last; // rounding guard
+}
+
 ProcessManager make_photon_processes()
 {
-  ProcessManager pm;
-  pm.add(std::make_unique<ComptonProcess>());
-  pm.add(std::make_unique<RayleighProcess>());
-  pm.add(std::make_unique<PhotoelectricProcess>());
-  pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_nuclear));
-  pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_electron));
-  return pm;
+  return make_photon_processes(nullptr);
 }
 
 ProcessManager make_photon_processes_without_coherent()
 {
+  return make_photon_processes_without_coherent(nullptr);
+}
+
+ProcessManager make_photon_processes(const data::RelaxationData *relaxation,
+                                     double production_cutoff)
+{
+  // With `relaxation` null this builds the Phase 4/5 pure-kerma set
+  // exactly (cascade-off is the A/B baseline); with it, the photoelectric
+  // cascade and the annihilation pair complete the photon-side
+  // secondaries (Phase 6).
+  const bool cascade = relaxation != nullptr;
   ProcessManager pm;
   pm.add(std::make_unique<ComptonProcess>());
-  pm.add(std::make_unique<PhotoelectricProcess>());
+  pm.add(std::make_unique<RayleighProcess>());
+  pm.add(std::make_unique<PhotoelectricProcess>(relaxation,
+                                                production_cutoff));
   pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_nuclear));
+      data::PhotonProcess::pair_nuclear, cascade));
   pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_electron));
+      data::PhotonProcess::pair_electron, cascade));
+  return pm;
+}
+
+ProcessManager make_photon_processes_without_coherent(
+    const data::RelaxationData *relaxation, double production_cutoff)
+{
+  const bool cascade = relaxation != nullptr;
+  ProcessManager pm;
+  pm.add(std::make_unique<ComptonProcess>());
+  pm.add(std::make_unique<PhotoelectricProcess>(relaxation,
+                                                production_cutoff));
+  pm.add(std::make_unique<PairProductionProcess>(
+      data::PhotonProcess::pair_nuclear, cascade));
+  pm.add(std::make_unique<PairProductionProcess>(
+      data::PhotonProcess::pair_electron, cascade));
   return pm;
 }
 
