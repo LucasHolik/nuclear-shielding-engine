@@ -64,14 +64,54 @@ dev extra — `pip install -e 'tools/data_pipeline[dev]'`.
 Reproduces every `ubuntu-latest` CI job (`build-test`, `engine-headless`,
 `app-smoke`, `debug-build`) inside one Ubuntu container, so you can gate a push
 locally instead of spending GitHub minutes. See **`../docker/README.md`** for
-usage, the job table, and caveats (the short version: Linux is fully covered
-here, macOS is covered natively by `build.sh --werror`, and Windows is the one
-leg that still needs the GitHub runner).
+usage, the job table, and caveats.
+
+Cross-platform coverage in one line: **Linux** here (Docker), **macOS** with
+`ci-mac.sh` natively on a Mac, **Windows** with `ci-windows.bat` natively on a
+Windows machine — the two native scripts exist because neither OS can run in
+Docker from a Mac (macOS containers don't exist; Windows containers need a
+Windows host). With no Windows machine at hand, the GitHub `workflow_dispatch`
+run remains the Windows backstop.
 
 ```sh
 ./scripts/ci-local.sh            # all four Linux jobs
 ./scripts/ci-local.sh smoke      # just one (aliases accepted)
 ./scripts/ci-local.sh --help
+```
+
+## `ci-mac.sh` — run the CI jobs natively on macOS
+
+No Docker involved — and deliberately so: there are no macOS containers, and
+native is higher fidelity anyway (Apple clang + libc++ + real GL is exactly the
+combination that has caught bugs the Linux jobs are structurally blind to:
+libc++-only link errors, newer-CMake test discovery). Runs the macOS CI leg
+plus the three ubuntu-only jobs, all natively: `build-test` (Release +
+`-Werror`), `engine-headless`, `app-smoke` (a real window opens for 60 frames —
+needs a logged-in GUI session), and `debug-build`. Build dirs are
+`build-ci-mac*`, separate from your dev trees.
+
+```sh
+./scripts/ci-mac.sh              # all four jobs, natively
+./scripts/ci-mac.sh test debug   # a subset (same aliases as ci-local.sh)
+./scripts/ci-mac.sh --clean      # hermetic: fresh configure + re-fetch
+./scripts/ci-mac.sh --help
+```
+
+## `ci-windows.bat` — run the CI jobs natively on Windows (MSVC)
+
+Run **on a Windows machine** with Visual Studio ("Desktop development with
+C++") and CMake on `PATH` — Windows containers require a Windows host, so this
+cannot run in Docker from a Mac. Reproduces the `windows-latest` CI leg
+(`build-test`: Release + `/WX`) plus `debug-build` (sharing one
+multi-config build tree) and `engine-headless`. Build dirs are
+`build-ci-win*`. There is no app-smoke job (CI doesn't run one on Windows
+either); smoke by hand with `build-ci-win\app\Release\nse_app.exe --frames 60`.
+
+```bat
+scripts\ci-windows.bat            :: build-test + engine-headless + debug-build
+scripts\ci-windows.bat test       :: a subset (test / headless / debug)
+scripts\ci-windows.bat --clean
+scripts\ci-windows.bat --help
 ```
 
 ### Caveats

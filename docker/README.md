@@ -41,14 +41,18 @@ between runs, so only the first run fetches deps and does a full compile.
 
 ## Caveats
 
-- **Windows is the one real gap.** Docker on macOS runs Linux containers only,
-  so the MSVC leg (`/W4 /WX`, MSVC C++20 quirks, Windows-only warnings) cannot
-  be built locally. Mitigation: the GitHub workflow still has it — trigger it
-  manually (`workflow_dispatch`) or by tagging a release before you rely on
-  Windows. This is the single reason to keep any CI at all.
-- **macOS is covered natively, not here.** Build it on your Mac with
-  `scripts/build.sh --werror` (that _is_ the macOS CI leg's flags). Higher
-  fidelity than the runner, since it's your actual dev environment.
+- **Windows cannot run in Docker from a Mac.** Docker on macOS runs Linux
+  containers only (Windows containers require a Windows host), so the MSVC leg
+  (`/W4 /WX`, MSVC C++20 quirks, Windows-only warnings) cannot be built here.
+  On an actual Windows machine, run `scripts\ci-windows.bat` natively —
+  otherwise the GitHub workflow remains the backstop: trigger it manually
+  (`workflow_dispatch`) or by tagging a release before you rely on Windows.
+- **macOS is covered natively by `scripts/ci-mac.sh`, not here.** There are no
+  macOS containers (and Docker on a Mac is a Linux VM), so the script runs all
+  four jobs directly on the host — deliberately higher fidelity than any
+  runner: Apple clang + libc++ + real GL is exactly the combination that has
+  caught bugs the Linux jobs are blind to (libc++-only link errors,
+  newer-CMake test discovery).
 - **arm64 vs x86_64.** On Apple Silicon the container is arm64 by default; the
   CI runner is x86_64. Warnings/tests are almost always identical, but for a
   faithful pre-tag check use `--amd64` (slower — it runs under emulation).
