@@ -64,6 +64,17 @@ public:
   const Process *select_scatter(const data::Material &mat, double energy,
                                 double sigma_scatter, random::Rng &rng) const;
 
+  // Select among ABSORBING processes proportional to their macroscopic xs
+  // (Phase 6 D5: implicit capture's expected-value absorption runs the
+  // selected absorber on a phantom copy so absorption-born secondaries are
+  // not swallowed). Symmetric to select_scatter; nullptr if no absorption
+  // is possible (Sigma_absorption == 0).
+  const Process *select_absorber(const data::Material &mat, double energy,
+                                 random::Rng &rng) const;
+  const Process *select_absorber(const data::Material &mat, double energy,
+                                 double sigma_absorption,
+                                 random::Rng &rng) const;
+
 private:
   std::vector<std::unique_ptr<Process>> processes_;
 };
@@ -76,5 +87,16 @@ ProcessManager make_photon_processes();
 // Beer-Lambert uncollided-beam validation runs in (Sigma_total ==
 // Material's total-without-coherent; plan Step 5 / V2).
 ProcessManager make_photon_processes_without_coherent();
+
+// The Phase 6 full-cascade set: the same five processes with the
+// photoelectric relaxation cascade (via `relaxation`, which must outlive
+// the manager) and the annihilation-photon pair enabled.
+// `production_cutoff` (MeV) bounds the cascade. Passing nullptr rebuilds
+// the pure-kerma set EXACTLY — the A/B switch the cascade validation and
+// the existing Phase 4/5 regressions rely on.
+ProcessManager make_photon_processes(const data::RelaxationData *relaxation,
+                                     double production_cutoff = 1e-3);
+ProcessManager make_photon_processes_without_coherent(
+    const data::RelaxationData *relaxation, double production_cutoff = 1e-3);
 
 } // namespace nse::physics

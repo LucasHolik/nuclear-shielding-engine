@@ -17,14 +17,18 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 5 (CSG geometry + navigator, photon MC in 3D)
-complete** — the transport engine now runs over CSG geometries (boxes,
-spheres, cylinders + booleans) through the unchanged `Navigator` seam,
-validated by slab equivalence against the Phase 4 results, closed-form 3D
-sphere anchors, a point-in-cell fuzzer, and the storage-cask end-to-end run;
-cell importances with geometry splitting/roulette joined the generic VR
-policy. The seams below are all built; later-phase work (electron transport,
-weight windows) is marked _(planned)_.
+Current milestone: **Phase 6 (full photon cascade) complete** — the
+photon-side secondaries are physical: photoelectric absorption samples the
+ionised subshell and its EADL relaxation cascade (fluorescence photons ride
+the particle stack; Auger electrons deposit locally per the kerma
+approximation), pair production emits the two back-to-back 511 keV
+annihilation photons, implicit capture generates absorption-born secondaries
+by expected value (the one loop change, inside the generic `WeightControl`
+policy), and kerma-approximation dose reporting landed (deposition → Gy;
+flux spectrum folded with committed conversion coefficients). Validated by
+the exact per-history energy audit in every VR mode, the 511 keV line and
+Pb K X-ray anchors, and cascade-on/off A/B checks. Later-phase work
+(electron transport, weight windows) is marked _(planned)_.
 
 ## Top-level layout
 
@@ -59,9 +63,18 @@ one job:
   (with edge-side handling). **Only** interpolates; no material or transport
   knowledge.
 - `photon_tables` — the photon process taxonomy (photoelectric, incoherent,
-  coherent, pair-nuclear, pair-electron) and their table IDs / thresholds.
+  coherent, pair-nuclear, pair-electron) and their table IDs / thresholds,
+  plus the per-subshell photoelectric table addressing (ids 100+d).
+- `relaxation_tables` — the relaxation.bin taxonomy: the EADL subshell
+  designator convention and the transition-table component ids. Sibling of
+  `photon_tables`; the loader stays physics-free.
+- `relaxation_data` — binds a relaxation.bin `DataLibrary` and hands out
+  per-element views (designators, binding energies, occupancies, transition
+  tables as parallel spans). Views only — the cascade *sampling* lives in
+  `nse/physics/` (SRP), and the library must outlive it.
 - `material` — composition → macroscopic cross-sections, combining per-element
-  tables with atomic weights and number densities.
+  tables with atomic weights and number densities; since Phase 6 also the
+  per-subshell photoelectric queries the cascade selection consumes.
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
@@ -104,9 +117,17 @@ The interaction seam that consumes the data layer.
   `PairProductionProcess`). Adding physics = new subclass + `add()`
   registration, **never** editing the transport loop (Open/Closed). Every
   `sample()` conserves energy and reports deposited energy + survival (Liskov,
-  enforced by the V4 audit). `ProcessManager` owns the
-  Sigma_total / Sigma_absorption / Sigma_scatter split and partial-xs
-  selection that implicit capture reads.
+  enforced by the V4 audit) — since Phase 6 the identity includes pushed
+  secondaries: photoelectric (given `RelaxationData`; null = pure kerma, the
+  A/B switch) samples the ionised subshell and its relaxation cascade, pair
+  production emits the annihilation pair. `ProcessManager` owns the
+  Sigma_total / Sigma_absorption / Sigma_scatter split and the partial-xs
+  selections (collision / scatter / absorber) that the loop and implicit
+  capture read.
+- `relaxation` — the vacancy-cascade sampler over `RelaxationData` views:
+  LIFO vacancy stack, one transition per vacancy, production cutoff, and the
+  residual-closure rule (deposit = binding − emitted, never trusting EADL
+  energies to add up) that keeps the V4 audit exact.
 - `kinematics` — pure, data-free sampling math (Compton energy, momentum
   transfer, exact Klein-Nishina via Kahn below / Koblinger-style direct
   inversion above the crossover, direction rotation); unit-tested in isolation.
@@ -147,11 +168,15 @@ line:
 ### Transport — `nse/transport/` (built, hot path; SOLID relaxed)
 
 The value types and the inner loop. `Particle` (trivially copyable, `weight`
-first-class) and `ParticleStack` (flat LIFO secondary bank); `Source`
+first-class) and `ParticleStack` (flat LIFO secondary bank — since Phase 6
+carrying real physics secondaries, not just split copies); `Source`
 interface + `PencilBeam` / `PointIsotropic`; `TransportLoop` — free-path
 sample, min(collision, boundary), move + score, cross or collide, apply the
 `WeightControl` VR policy generically, roulette, E_cut. Contains no
-per-process code. `WeightControl` carries the optional per-cell importance
+per-process code: the Phase 6 implicit-capture fix (expected-value
+secondaries — the absorbed weight fraction runs a `select_absorber`-chosen
+process on a phantom copy so absorption-born photons ride the stack) stays
+inside the generic VR policy. `WeightControl` carries the optional per-cell importance
 map (Phase 5): the loop splits/roulettes generically at its one
 cell-change branch, pushing split copies onto the stack — a transport/VR
 concern, so the Navigator stays purely geometric. Every stochastic weight
@@ -167,7 +192,12 @@ machinery every binned tally composes. `SurfaceTally`, `TrackLengthTally`
 (energy-binnable, and since Phase 5 optionally binned per cell — "flux in
 the detector shell" — with the whole-geometry mode's semantics unchanged),
 and `EnergyDepositionTally` each score through `weight` and commit once per
-history so correlated events don't fake the error down.
+history so correlated events don't fake the error down. `dose` (Phase 6 D6)
+is the pure post-processing seam from tally results to dose figures:
+deposition → Gy per source particle (caller supplies the mass), and an
+energy-binned flux spectrum folded with a caller-supplied
+`FluxToDoseTable` (the committed reference coefficient set lives in
+`tests/references/flux_to_dose_ambient.*`, never as a runtime input).
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 

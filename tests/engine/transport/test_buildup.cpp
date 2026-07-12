@@ -11,6 +11,7 @@
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
+#include "nse/data/relaxation_data.hpp"
 #include "nse/geometry/slab_geometry.hpp"
 #include "nse/physics/process_manager.hpp"
 #include "nse/sim/simulation.hpp"
@@ -50,14 +51,16 @@ struct BuildupPoint
 
 // Run a pencil beam through `mfp` mean-free-paths (measured on the
 // without-coherent total, the Phase-3 convention) of `mat`, with full
-// scattering physics, and report the buildup point.
+// scattering physics — optionally the Phase 6 cascade set — and report
+// the buildup point.
 BuildupPoint buildup(const Material &mat, double energy, double mfp,
-                     std::uint64_t n)
+                     std::uint64_t n,
+                     const nse::data::RelaxationData *relax = nullptr)
 {
   const double sigma_woco = mat.sigma_macro_total_without_coherent(energy);
   const double x = mfp / sigma_woco;
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&mat, x}});
-  physics::ProcessManager pm = physics::make_photon_processes();
+  physics::ProcessManager pm = physics::make_photon_processes(relax);
   transport::PencilBeam beam(energy, {0, 0, 0}, {1, 0, 0});
   tally::SurfaceTally total, unc;
   transport::LoopConfig cfg; // analog scattering, no VR
@@ -103,6 +106,35 @@ TEST_CASE("V3: buildup exceeds 1, grows with depth, uncollided is Beer-Lambert",
   // Loose sanity vs the committed G-P reference (lead, 1 MeV, point-iso
   // infinite medium): B(1mfp)=1.37, B(3mfp)=1.95. A wide +/-40% band
   // absorbs the geometry mismatch documented in buildup_gp.provenance.md.
+  REQUIRE_THAT(b1.B, WithinAbs(1.37, 0.40 * 1.37));
+  REQUIRE_THAT(b3.B, WithinAbs(1.95, 0.40 * 1.95));
+}
+
+TEST_CASE("V3 cascade re-check: buildup with the full photon cascade",
+          "[transport][buildup][cascade][validation][committed]")
+{
+  // Phase 6 D8: rerun the G-P comparison with the cascade set. Published
+  // buildup includes secondary photons, so agreement should hold or
+  // improve; the kerma-mode test above stays as the Phase 4 regression.
+  // At 1 MeV in lead the only cascade channel is K fluorescence (88 keV
+  // X-rays, heavily self-absorbed over mfp-scale lead), so the shift is
+  // expected to be small; the tolerances match the kerma-mode test's
+  // documented geometry-mismatch band.
+  const DataLibrary lib = photon_lib();
+  const DataLibrary relax_lib =
+      DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) /
+                        "processed" / "relaxation.bin");
+  const nse::data::RelaxationData relax(relax_lib);
+  Material pb = Material::from_atom_fractions("Pb", {{82, 1.0}}, 11.35);
+  pb.bind(lib);
+  const double E = 1.0;
+  const std::uint64_t N = 30000;
+
+  const BuildupPoint b1 = buildup(pb, E, 1.0, N, &relax);
+  const BuildupPoint b3 = buildup(pb, E, 3.0, N, &relax);
+  INFO("cascade lead B(1mfp)=" << b1.B << " B(3mfp)=" << b3.B);
+  REQUIRE(b1.B > 1.0);
+  REQUIRE(b3.B > b1.B);
   REQUIRE_THAT(b1.B, WithinAbs(1.37, 0.40 * 1.37));
   REQUIRE_THAT(b3.B, WithinAbs(1.95, 0.40 * 1.95));
 }

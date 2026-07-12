@@ -78,6 +78,25 @@ PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
     entries_.clear();
     error_ = ex.what();
   }
+
+  try
+  {
+    // Atomic relaxation (Phase 6): independent of the photon load and
+    // equally non-fatal — without it the process set falls back to pure
+    // kerma (relaxation() stays null).
+    const std::filesystem::path bin =
+        data_dir / "processed" / "relaxation.bin";
+    relaxation_library_ = std::make_unique<nse::data::DataLibrary>(
+        nse::data::DataLibrary::open(bin));
+    relaxation_ =
+        std::make_unique<nse::data::RelaxationData>(*relaxation_library_);
+  }
+  catch(const std::exception &ex)
+  {
+    relaxation_library_.reset();
+    relaxation_.reset();
+    relaxation_error_ = ex.what();
+  }
 }
 
 } // namespace nse::app

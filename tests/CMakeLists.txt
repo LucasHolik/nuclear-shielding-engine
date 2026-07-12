@@ -8,6 +8,7 @@ add_executable(nse_tests
   engine/data/test_cross_section_table.cpp
   engine/data/test_atomic_weight.cpp
   engine/data/test_material.cpp
+  engine/data/test_relaxation_data.cpp
   engine/data/test_xcom_regression.cpp
   engine/physics/test_attenuation.cpp
   engine/core/test_vec3.cpp
@@ -19,13 +20,16 @@ add_executable(nse_tests
   engine/geometry/test_csg_navigator.cpp
   engine/physics/test_kinematics.cpp
   engine/physics/test_processes.cpp
+  engine/physics/test_relaxation_cascade.cpp
   engine/tally/test_tallies.cpp
+  engine/tally/test_dose.cpp
   engine/transport/test_transport.cpp
   engine/transport/test_variance_reduction.cpp
   engine/transport/test_determinism.cpp
   engine/transport/test_buildup.cpp
   engine/transport/test_transport_3d.cpp
   engine/transport/test_importance_splitting.cpp
+  engine/transport/test_cascade.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 
