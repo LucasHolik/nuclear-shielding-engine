@@ -11,8 +11,11 @@
 # every push locally instead of burning GitHub minutes.
 #
 # What it does NOT cover (see docker/README.md "Caveats"):
-#   - the macOS build-test leg  -> run natively:  scripts/build.sh --werror
-#   - the Windows build-test leg -> the one true gap; keep the GH job (manual).
+#   - the macOS jobs   -> run natively on a Mac:         scripts/ci-mac.sh
+#   - the Windows jobs -> run natively on a Windows box: scripts\ci-windows.bat
+#     (Neither can run in Docker from here: macOS containers don't exist, and
+#     Windows containers need a Windows host. With no Windows machine handy,
+#     the GitHub workflow_dispatch job remains the Windows backstop.)
 #
 # Usage:
 #     scripts/ci-local.sh [options] [job ...]
