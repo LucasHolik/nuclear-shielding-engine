@@ -143,7 +143,27 @@ Within one distribution, interpolate `pdf` linearly in `E_out` (EEDL is
 evaluated with `LEP = 2`, linear-linear). `offsets[0] = 0` and
 `offsets[n] = count(component 6) = count(component 7)`.
 
-### 2.5 Vector tables (kind `vector`)
+### 2.5 Stopping-power tables (kind `stopping`)
+
+Derived stopping cross sections (Phase 7 E1). Encoded exactly like `xs`
+tables — four `float64` arrays (components 1–4: `E`, value, `ln E`,
+`ln value`), same grid invariants, log-log interpolation, same
+window/no-extrapolation rules — but the value column is a **stopping cross
+section in MeV·barns/atom**, not an evaluated cross section:
+
+- collision: `S_col(E) = sigma_exc(E)·W_exc(E) + Σ_d sigma_ion,d(E)·(E_bind(d)
+  + E_recoil,d(E))`, the mean recoil energy per subshell integrated from the
+  recoil spectra (section 2.4 encoding) and interpolated log-log between the
+  spectra's incident grid points; subshell binding energies are the EADL
+  values (the same ones stored in `relaxation.bin`).
+- radiative: `S_rad(E) = sigma_brems(E)·k(E)` from the bremsstrahlung cross
+  section and mean photon energy.
+
+Values are strictly positive; grid points below the lowest open channel are
+omitted (absence of coverage = zero, as for threshold `xs` processes). The
+engine converts to MeV/cm via number densities and the mixture rule.
+
+### 2.6 Vector tables (kind `vector`)
 
 A single bare array (relaxation data). The array is stored under
 `component_id = 2` with the dtype given in its TOC entry. Element order is
@@ -185,11 +205,19 @@ Source: EPICS2017 EEDL sublibrary, ENDF-6 translation. All elements Z = 1–100.
 |          6 | `eloss`    | excitation mean energy loss (MF=26, MT=528, LAW=8)                           |
 |          7 | `eloss`    | bremsstrahlung mean energy transfer (MF=26, MT=527, LAW=8)                   |
 |          8 | `spectrum` | bremsstrahlung outgoing-photon spectra (MF=26, MT=527, LAW=1, LANG=1, LEP=2) |
+|          9 | `stopping` | collision stopping cross section, MeV·barn (derived; section 2.5)            |
+|         10 | `stopping` | radiative stopping cross section, MeV·barn (derived; section 2.5)            |
 |    100 + d | `xs`       | ionisation of subshell d (MF=23, MT=533+d)                                   |
+|    200 + d | `spectrum` | ionisation recoil spectra of subshell d (MF=26, MT=533+d, LAW=1, LANG=1, LEP=2) |
 
-Not extracted in Phase 0 (added when Phase 7 defines its needs): elastic
-angular distributions (MF=26, MT=525) and per-subshell ionisation recoil
-spectra (MF=26, MT=534+).
+The recoil spectra tabulate the **slower** of the two outgoing electrons
+(EEDL convention): each distribution's support ends at `(E_inc −
+E_bind(d))/2`. This is pinned by a pipeline test. Tables 9/10/200+d were
+added by Phase 7 stage E1; adding table ids is not a container format
+change (`format_version` stays 1).
+
+Not extracted yet (added when Phase 7 stage E3 defines its needs): elastic
+angular distributions (MF=26, MT=525).
 
 ### 3.3 `relaxation.bin` — atomic relaxation (EADL2017)
 
