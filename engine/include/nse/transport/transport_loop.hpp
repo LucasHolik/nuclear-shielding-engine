@@ -63,6 +63,12 @@ struct LoopConfig
 {
   double energy_cutoff = 1e-3;      // MeV; below this, deposit & die
   bool terminal_collisions = false; // V2 Beer-Lambert: any collision kills
+  // Electron/positron CSDA stepping (Phase 7 E1, ElectronLoop): maximum
+  // fractional energy loss per step, taken from the range table. Shared
+  // energy_cutoff applies to electrons too (plan W3; a separate knob only
+  // if W5 measurements argue for one). Pure accuracy/perf trade in E1 —
+  // it earns physics teeth at E3.
+  double electron_f_max = 0.05;
   WeightControl vr;
 };
 
