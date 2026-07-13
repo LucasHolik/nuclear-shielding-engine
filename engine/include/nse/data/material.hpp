@@ -122,6 +122,36 @@ public:
   double scattering_function(int z, double x) const;
   double form_factor(int z, double x) const;
 
+  // --- electron transport data (require bind_electron; Phase 7 E1) ----
+  // Bind the derived stopping-power tables of electron.bin (ids 9/10,
+  // docs/data_format.md 2.5) and precompute, cold, the material-level
+  // tables the CSDA stepper walks per step (U4: flat arrays, non-virtual):
+  //   * total stopping power S(E) [MeV/cm] on the union of the element
+  //     grids, mixture rule Sigma_i N_i (S_col,i + S_rad,i);
+  //   * CSDA range R(E) [cm] = integral dE'/S(E') from the grid floor,
+  //     exact per segment for the log-log-tabulated S (each segment is a
+  //     power law with a closed-form integral), plus its inverse.
+  // The stepper never integrates at runtime — it walks R and its inverse;
+  // the two round-trip to floating-point precision. Same lifetime rule as
+  // bind(): the library must outlive this Material. Independent of the
+  // photon binding — photon-only setups never call this, and every
+  // photon API is untouched (Phases 2-6 stay bit-for-bit).
+  void bind_electron(const DataLibrary &lib);
+  bool is_electron_bound() const { return electron_bound_ != nullptr; }
+
+  // Hot-path queries (Phase 7 E1 stepper). Lookup outside the bound grid
+  // is a RangeError (never extrapolate); calls before bind_electron()
+  // throw std::logic_error.
+  double electron_stopping_power(double energy) const; // MeV/cm
+  double electron_csda_range(double energy) const;     // cm
+  // Inverse of electron_csda_range: range must be in [0, R(e_max)];
+  // energy_at_range(0) is the grid floor (the ~100 eV table edge, below
+  // every transport cutoff).
+  double electron_energy_at_range(double range) const; // MeV
+  // Coverage of the bound electron tables (the stepper's floor/ceiling).
+  double electron_e_min() const;
+  double electron_e_max() const;
+
 private:
   struct Element
   {
@@ -150,11 +180,25 @@ private:
   double element_mu_rho(const Element &el, PhotonProcess p, double energy,
                         EdgeSide side) const;
 
+  // Material-level electron tables, precomputed by bind_electron() (E1).
+  // Parallel flat arrays over the union grid; `range` is strictly
+  // increasing because S > 0 everywhere, which makes the inverse lookup a
+  // plain binary search.
+  struct ElectronTables
+  {
+    std::vector<double> e, ln_e; // union grid, MeV
+    std::vector<double> s, ln_s; // total stopping power, MeV/cm
+    std::vector<double> range;   // CSDA range from e.front(), cm
+  };
+  const ElectronTables &electron_tables() const; // throws before bind
+
   std::string name_;
   double density_g_cm3_ = 0.0;
   std::vector<Element> components_;
   std::vector<int> z_; // element list, same order as components_
   const DataLibrary *bound_ = nullptr;
+  ElectronTables electron_;
+  const DataLibrary *electron_bound_ = nullptr;
 
   static Material finalize(std::string name, std::vector<Element> components,
                            double density_g_cm3);

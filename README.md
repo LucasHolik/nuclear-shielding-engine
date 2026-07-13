@@ -102,5 +102,6 @@ stack, so a stale or mismatched binary fails `ctest`.
 - `tests/` — Catch2 unit tests (offline, headless).
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).
 - `data/photon/` — NIST XCOM reference data (validation reference only).
+- `data/electron/` — NIST ESTAR reference data (validation reference only).
 - `cpp/`, `main.cpp` — legacy prototype (natural units, c=1; mass
   attenuation in cm²/g). Referenced, never extended.

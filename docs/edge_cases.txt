@@ -246,3 +246,71 @@ engine/src/physics/process.cpp, engine/src/transport/transport_loop.cpp)
 * Fluorescence photons are emitted isotropically and carry
   collided = true, so they can never inflate the uncollided
   (never-scattered) transmission tally; same for annihilation photons.
+
+
+ELECTRON/POSITRON CSDA TRANSPORT (Phase 7 E1, 2026-07-13;
+engine/src/transport/electron_loop.cpp, engine/src/data/material.cpp)
+---------------------------------------------------------------------
+
+* Straight lines, no straggling, smeared radiative loss — the E1 staging
+  errors, deliberate and docs-sanctioned (docs section 7.7; plan.txt E1).
+  Electron/positron primaries follow straight lines while losing energy
+  continuously via the TOTAL (collision + radiative) stopping power, so:
+  penetration depth overshoots truth (no detours until E3's multiple
+  scattering), every same-energy history has the same path length (no
+  straggling until E4), and bremsstrahlung energy deposits along the
+  track instead of leaving as photons (until E2). Depth-dose SHAPE is
+  therefore only qualitatively right; energy TOTALS are exact (V4).
+  The E1 water depth-dose curve is recorded as
+  tests/references/e1_depth_dose_water.txt for the E3/E4 A/B comparisons.
+
+* Positrons transport on ELECTRON stopping-power tables (U7 interim).
+  EEDL2017 is an electron library; evaluated positron stopping powers are
+  not in our ecosystem. The difference is a few per cent (positron
+  collision stopping differs via the Bhabha-vs-Moller exchange term and
+  the radiative term differs near the nucleus) — the standard first
+  approximation. Revisit at E2 when Bhabha-vs-Moller sampling makes the
+  distinction physical.
+
+* Positron audit convention (U3): a positron primary books source energy
+  E_kinetic + 2 m_e c^2 (the annihilation budget) at emission. A STOPPED
+  positron spends the budget as two back-to-back 511 keV photons from the
+  stopping point (isotropic axis, collided = true, end-of-transported-path
+  — the first half of the docs' E4 promise; in-flight annihilation is
+  E4's). An ESCAPING positron carries the unspent budget out with it,
+  booked as escaped energy — physically the annihilation happens outside
+  the geometry. Pinned by the W4 positron accounting tests.
+
+* Sub-cutoff / range-exhausted residual deposits locally: the terminal
+  E <= energy_cutoff remainder (and, at the range-table floor, the ~100 eV
+  residual the tables cannot resolve) joins the local deposit, keeping V4
+  exact by construction. The residual-range step is terminal by
+  construction in the stepper — termination is decided from the STEP
+  (ds == residual range), not from the post-step energy, where a rounding
+  ulp above the cutoff would produce a zero-length next step.
+
+* Track-length flux scores at the PRE-step energy for the whole step,
+  like the photon loop's per-flight convention; with continuous loss this
+  systematically attributes the segment to its highest energy. Correct in
+  the fine-step limit (f_max controls it); an energy-binned electron
+  spectrum sees bin edges shifted by at most one f_max fraction.
+
+* Electron transport does NOT consult WeightControl (analog always in E1):
+  importance splitting/roulette/implicit capture are collision-physics
+  policies; electron ranges are millimetres, so deep-penetration VR has
+  nothing to buy. An importance map on the geometry affects photons only
+  (including annihilation photons pushed by stopped positrons). Revisit
+  when a stage has a physical need. Surface (transmission/uncollided)
+  tallies are likewise photon-beam diagnostics and are not scored by the
+  electron loop.
+
+* Materials must be bind_electron()-ed before an electron/positron enters
+  them — a hard std::logic_error, not a silent kerma fallback (unlike the
+  photon cascade's data-mismatch fallbacks: a missing stopping table
+  cannot be approximated). Photon-only setups never call bind_electron
+  and are untouched.
+
+* The E1 stopping tables are the TOTAL stopping power (ids 9/10 summed):
+  restricted stopping powers arrive with E2's Class II split, which will
+  keep total-S mode reachable behind a config switch for its A/B
+  validation (U6).

@@ -30,7 +30,8 @@ the newest versions compatible with that tag.
 python -m data_pipeline fetch        # download + SHA-256-verify EPICS2017 into data/raw/
 python -m data_pipeline build        # convert to data/processed/{photon,electron,relaxation}.bin + manifests
 python -m data_pipeline emit-header  # write engine/include/nse/data/atomic_weights.hpp from photon.json
-python -m data_pipeline validate     # the acceptance gate: compare photon.bin against data/photon/ (XCOM)
+python -m data_pipeline validate     # the acceptance gates: photon.bin vs data/photon/ (XCOM)
+                                     # and electron.bin vs data/electron/ (NIST ESTAR)
 python -m data_pipeline all          # all four
 ```
 
@@ -47,10 +48,12 @@ on any hash mismatch. If the IAEA host is unreachable, point
 are enforced regardless of origin. Raw files are gitignored and never
 committed.
 
-`validate` writes `data/processed/xcom_validation_report.json` and exits
-non-zero on gate failure. The same gate runs in the test suite
-(`tests/test_xcom_validation.py`), which needs no network and no raw files —
-it compares the _committed_ binaries against the _committed_ XCOM reference.
+`validate` writes `data/processed/xcom_validation_report.json` and
+`data/processed/estar_validation_report.json` and exits non-zero on gate
+failure. The same gates run in the test suite
+(`tests/test_xcom_validation.py`, `tests/test_estar_validation.py`), which
+need no network and no raw files — they compare the _committed_ binaries
+against the _committed_ XCOM / ESTAR references.
 
 Visual spot-check (plan step 4): `python -m data_pipeline.plot_spotcheck out.png`
 overlays pipeline curves and XCOM points for Pb and Al.
@@ -122,9 +125,36 @@ reference-isotope atomic weights for elements with no standard atomic weight
 Pu and Es, which would otherwise masquerade as a constant per-element error
 of up to 2.1%. The weights used are recorded in `photon.json`.
 
+## Validation result (Phase 7 stage E1 gate, recorded 2026-07-13)
+
+`1,749` comparisons (collision + radiative mass stopping power and CSDA
+range at every ESTAR grid point in 10 keV – 20 MeV) across 11 reference
+materials (H, Be, Al, Si, Fe, Cu, Ag, W, Pb, U, liquid water):
+**0 failures** (see the committed report for full detail).
+
+Unlike the XCOM gate this is not a ~1% comparison — EEDL2017 and ESTAR
+(ICRU 37) genuinely differ in methodology. The observed worst cases behind
+each tolerance, all physics-explained in `validate_estar.py`'s docstring:
+
+| region / quantity                             | tolerance | worst observed              |
+| --------------------------------------------- | --------- | --------------------------- |
+| S_col, 10–100 keV (shell-model differences)   | 8%        | −5.3% (Fe, 12.5 keV)        |
+| S_col, 0.1–20 MeV (density-effect / I-values) | 8%        | +7.4% (Cu, 3.5 MeV)         |
+| S_col, Al & Pb, 0.1–20 MeV (tightness canary) | 2.5%      | −2.0% (Al, 0.125 MeV)       |
+| S_rad, everywhere (both Seltzer–Berger)       | 5%        | +3.5% (H, 20 MeV)           |
+| CSDA range, 10–100 keV                        | 10%       | −9.1% (U, 10 keV)           |
+| CSDA range, 0.1–20 MeV                        | 7%        | −5.4% (Cu, 5.5 MeV)         |
+| H (gas): S_col / CSDA envelope                | 16% / 11% | −14.1% / +9.2% (20 MeV)     |
+
+The hydrogen envelope is the module docstring's gas-phase story: ESTAR's H2
+gas reference keeps the relativistic rise that the density effect suppresses
+in every condensed reference, and the per-atom EEDL soft-collision term does
+not carry it.
+
 ## Committed binary sizes (investigated per plan step 8)
 
-`photon.bin` 50.5 MB, `electron.bin` 4.1 MB, `relaxation.bin` 3.3 MB. The
+`photon.bin` 50.5 MB, `electron.bin` 13.4 MB (4.1 MB before stage E1 added
+the recoil spectra and stopping tables), `relaxation.bin` 3.3 MB. The
 plan predicted "a few MB" total; the excess is real data, not waste:
 EPDL2017 (unlike EPDL97-era libraries) tabulates photoionisation on very
 dense grids — the Z=1–100 median is ~6,700 points for the total and each
