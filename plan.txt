@@ -26,10 +26,10 @@ This file therefore contains, at any moment: the umbrella decisions that hold
 across all four stages (so E1 cannot paint E2–E4 into a corner), a DETAILED
 plan for the stage in flight, and OUTLINES for the stages not yet started.
 Right now: E1 is DONE (2026-07-13; measured numbers and resolved open
-questions recorded in its section below), E2–E4 are outlines — promoting E2
-to a detailed plan is the next piece of Phase 7 work. The docs (section 7.7)
-stay the authoritative physics description; this file is the engineering
-plan.
+questions recorded in its section below), E2 is a DETAILED PLAN in flight
+(its section below, written 2026-07-13), E3–E4 remain outlines. The docs
+(section 7.7) stay the authoritative physics description; this file is the
+engineering plan.
 
 Rationale: the stages are independently runnable and validatable by design
 (each has its own published-data acceptance targets), the failure modes of
@@ -322,26 +322,361 @@ where step size gains physics teeth).
 
 
 ================================================================
-STAGE OUTLINES (detailed plans written when their turn comes)
+STAGE E2 — CLASS II HARD EVENTS: DETAILED PLAN (in flight, 2026-07-13)
 ================================================================
 
-E2 — Class II hard events (the physics heart of the phase)
-  Restricted stopping powers below (W_cut, k_cut) thresholds — computed in
-  the pipeline from the E1-committed spectra or restricted at bind time
-  (open question); HardIonisationProcess (Moller sampling above W_cut,
-  delta rays pushed as electrons) and HardBremsProcess (EEDL spectra id 8,
-  photons pushed) as ordinary Process objects on an electron
-  ProcessManager — the ElectronLoop grows the standard condensed-history
-  "continuous loss between discrete events" structure. Photon->electron
-  coupling flips ON (U2): photoelectrons, Compton recoils, pair charged
-  secondaries become real particles behind the Phase-6-style ctor switch;
-  electron-impact ionisation vacancies feed the existing relaxation
-  cascade sampler. Open questions for its plan: threshold defaults,
-  restricted-table strategy, Bhabha for positrons (U7 revisit),
-  photoelectron/recoil angular distributions (Sauter-Gavrila vs
-  kerma-grade isotropic), perf on the cask with coupling on.
-  Accept (7.7): radiative yields vs NIST/ICRU; delta spectra vs Moller;
-  A/B kerma-vs-coupled cask comparison, physically explained.
+E2 is the physics heart of Phase 7: the point where the electron model
+stops being a smooth energy sink and starts emitting the energetic
+secondaries that couple the cascade back together. Two things happen at
+once, and the plan keeps them separable so each can be validated on its
+own:
+
+  (a) the ELECTRON side splits its continuous slowing-down into a Class II
+      "restricted continuous loss between discrete hard events" structure
+      (docs 7.7): energy transfers above W_cut (delta rays) and
+      bremsstrahlung photons above k_cut become explicit Process events;
+      everything below the two thresholds stays a *restricted* continuous
+      stopping power along the step;
+  (b) the PHOTON side flips its charged-secondary coupling ON (U2):
+      Compton recoils, photoelectrons and pair e-/e+ stop depositing as
+      kerma and become real particles handed to the ElectronLoop, and
+      electron-impact ionisation vacancies feed the Phase 6 relaxation
+      cascade — closing the photon <-> electron <-> photon loop for the
+      first time.
+
+The kerma path is NOT deleted: (b) is the Phase-6-style constructor switch
+(U2/U6), so "coupling off" reproduces the E1 / Phase 4-6 behaviour
+bit-for-bit, and the A/B pair (kerma vs fully coupled) is both a permanent
+validation mode and the cheap cask-scale photon mode.
+
+What E2 still gets wrong (documented, fixed later): electrons and their
+delta/brems secondaries still travel in STRAIGHT lines (no multiple
+scattering -> E3) with no path-length straggling (-> E4), and brems
+photons are emitted along the undeflected electron direction. Radiative
+YIELDS and delta SPECTRA are validated to published data at E2; depth-dose
+SHAPE stays qualitatively-right-only until E3 gives the tracks angle.
+
+
+E2 DESIGN DECISIONS (the ones that shape every work package)
+------------------------------------------------------------
+D-E2-1. Restricted stopping powers are computed COLD AT BIND TIME from the
+  E1-committed spectra, NOT precomputed in the pipeline. Rationale: the
+  thresholds (W_cut, k_cut) are runtime config knobs; baking them into
+  electron.bin would pin them and multiply the committed tables. The
+  recoil spectra (id 200+d), per-subshell ionisation xs (id 100+d) and
+  brems spectra (id 8) were ALL committed at E1 and already carry the
+  differential information. The restricted stopping power is then, per the
+  Class II identity, the total (id 9/10) minus the mean energy the hard
+  channel removes above threshold:
+      S_col^res(E; W_cut) = S_col(E)   - sum_d N_d * int_{W>W_cut} W * (dsig_ion,d/dW) dW
+      S_rad^res(E; k_cut) = S_rad(E)   - N * int_{k>k_cut} k * (dsig_brems/dk) dk
+  Computing the discrete cross section, the delta/photon SPECTRUM sampled,
+  and the subtracted mean from THE SAME committed differential data makes
+  the split energy-consistent BY CONSTRUCTION (V4 closes without a fudge).
+  Consequence: E2 needs NO electron.bin regeneration (verify in W1; if a
+  gap is found, only then does W1 grow a pipeline step). This is the
+  recommended path over the pipeline-restricted-tables alternative, which
+  is heavier and less flexible.
+
+D-E2-2. The delta-ray and brems SECONDARIES are sampled from the committed
+  EEDL spectra (id 200+d, id 8), restricted to > threshold and
+  renormalised, NOT from analytic Moller/Bethe-Heitler formulas. Rationale:
+  (i) our data ecosystem is evaluated-library-first (docs "Why we use
+  evaluated libraries"); (ii) sampling and the S^res subtraction must come
+  from the SAME differential source or energy leaks between the continuous
+  and discrete channels (D-E2-1). Moller / Bethe-Heitler are therefore the
+  VALIDATION REFERENCE (analytic, committed like ESTAR/XCOM), exactly the
+  role NIST XCOM plays for photons — not the runtime sampler. This is the
+  single most important E2 decision; it is recorded here so W3/W4 cannot
+  drift back to a formula-based sampler that silently unbalances V4.
+
+D-E2-3. A minimal PARALLEL electron-process seam, not a generalised
+  Process. The existing physics::Process is photon-shaped (kind() ->
+  PhotonProcess, macro_xs via mat.sigma_macro(PhotonProcess)). The two
+  hard electron events read threshold-dependent bind-time cross sections
+  and produce charged/photon secondaries — a different data contract.
+  Rather than contort the photon Process (churn across the photon hot
+  path's seam, against U1's spirit) or over-abstract before a third
+  particle exists, E2 adds a small sibling seam ElectronProcess /
+  ElectronProcessManager (SRP; mirrors ProcessManager's shape:
+  macro_xs(mat,E) as a flat bind-time lookup + sample() producing
+  secondaries and the continuing primary). The unification of the two
+  process families is deferred to Phase 8, when neutrons force a genuine
+  third case — the same "don't build the interface until the third
+  implementation" judgment the driver already applied to not adding a
+  Transporter interface for two transport loops. Open question left for
+  the implementer: whether ElectronProcessManager needs the full
+  scatter/absorb split (probably not — hard events are neither "scatter"
+  nor "absorb" in the implicit-capture sense; electrons run analog at E2,
+  W3).
+
+D-E2-4. Positron deltas keep the U7 electron-tables interim for E2. EEDL
+  is an electron library; there are no evaluated positron recoil spectra,
+  and the Moller/Bhabha distinction is exactly what D-E2-2 pushes to the
+  validation layer. Positrons therefore sample HARD deltas from the same
+  electron recoil spectra as electrons (a few-per-cent shape error on the
+  hard tail, now physical rather than hidden). Documented in
+  edge_cases.txt as a sharpened U7 entry; analytic Bhabha sampling is
+  named as the eventual fix and deferred. Annihilation is unchanged from
+  E1 (end-of-path for transported positron primaries; in-flight stays E4).
+
+D-E2-5. Secondary ANGLES are kerma-grade at E2 and refined at E3. Without
+  electron multiple scattering (E3) the fine emission angles wash out of
+  every downstream dose distribution, so E2 does not invest in
+  Sauter-Gavrila photoelectron angles or brems tip-angle sampling:
+  photoelectrons and pair leptons are emitted isotropically, Compton
+  recoils along the exact Compton-kinematic recoil direction (already
+  known from the scatter), delta rays along the Moller recoil direction
+  from two-body kinematics (cheap, and the one angle that is locally
+  meaningful), brems photons along the (undeflected) electron direction.
+  Energy totals — what E2 validates — are unaffected. Recorded as an
+  edge_cases.txt staging entry pointing at E3.
+
+
+UMBRELLA-DECISION COMPLIANCE (spot check before implementing)
+-------------------------------------------------------------
+  U1  photon TransportLoop source is NOT edited; the coupling flip is a
+      constructor switch on the photon Processes (D-E2-2 pattern from
+      Phase 6), and the hard-event machinery lives in the ElectronLoop.
+  U2  coupling direction/timing exactly as U2 specifies; enabling pair
+      coupling MOVES annihilation from creation-point (Phase 6 interim) to
+      the transported positron's end-of-path (E1 W4) — the two are
+      mutually exclusive, so the pair ctor flag flips both together (W5).
+  U3  strict V4 audit extends to the split: restricted continuous loss
+      booked per step, hard-event energy split between deposited (binding
+      -> cascade) and pushed secondaries, positron budget unchanged. No
+      loosening.
+  U4  restricted range table + inverse and the two hard macroscopic-xs
+      tables are flat arrays precomputed cold at bind time; per-step work
+      stays table lookups; virtual dispatch is per HARD EVENT only (rare),
+      exactly like a photon collision.
+  U5  no raw-format reads (D-E2-1: reuse committed spectra); IF a binary
+      regen proves necessary, data_format.md changes FIRST, hashes update,
+      Moller/yield references committed as validation-only.
+  U6  coupling-off and threshold=+inf both reachable as A/B modes through
+      E2's validation; retired only by a later plan if they stop earning
+      their keep.
+  U7  positron delta interim per D-E2-4.
+
+
+W1. Data check + validation references (pipeline; expected: no regen)
+  - VERIFY the E1-committed electron.bin already suffices for bind-time
+    restricted computation and hard-xs/spectrum sampling: id 100+d
+    (per-subshell ionisation xs), id 200+d (recoil spectra), id 8 (brems
+    spectra), id 9/10 (total stopping) present and window-covering for the
+    element set. (Confirmed present from the E1 build; W1 turns it into an
+    explicit pytest assertion so a future data change can't quietly break
+    E2.)
+  - PIPELINE CONSISTENCY GATE (the Class II soundness check): the mean
+    energy moments integrated from the committed spectra must reproduce the
+    committed TOTAL stopping tables in the threshold -> 0 limit, i.e.
+    sum_d N_d <W_ion,d> + <W_exc> == S_col (id 9) and N<k> == S_rad (id 10)
+    to tabulation precision. This pins that restricting these same spectra
+    at a finite threshold yields a self-consistent S^res (D-E2-1). Committed
+    as a pipeline test alongside the E1 stopping tests.
+  - VALIDATION REFERENCES committed under data/electron/ (validation-only,
+    same policy as ESTAR/XCOM), provenance-noted:
+      * NIST/ICRU radiative-yield Y(E,Z) (fraction of initial electron
+        energy radiated over full slowing-down) for a spread of Z and
+        10 keV-20 MeV — the E2 brems acceptance target;
+      * analytic Moller dsig/dW reference points for the delta-spectrum
+        gate (generated by a committed script, since Moller is a closed
+        form — no external retrieval needed).
+  - IF (and only if) W1 finds a coverage gap, THEN the E1 pipeline pattern
+    applies in full: data_format.md updated FIRST, electron.bin +
+    manifest regenerated, every pinned hash bumped, before any C++.
+    Recorded here so the contract-first rule is not skipped under schedule
+    pressure. Default expectation: no regen.
+
+W2. Engine data layer — restricted stopping + hard cross sections + a
+    spectrum sampler
+  - nse::data spectrum sampler (NEW): a flat, cold-built sampler over the
+    ragged `spectrum` tables (nsdb components comp_offsets/comp_eout/
+    comp_pdf already exist in the format; no C++ consumer yet). At bind
+    time it builds, per incident-energy grid point, a cumulative
+    distribution over the outgoing grid; at runtime, given (E_inc, cutoff),
+    it inverts the CDF restricted to outgoing > cutoff (renormalised),
+    interpolating between the two bracketing incident-energy CDFs. Binary
+    search per sample is fine — sampling is per HARD EVENT (rare), not per
+    step (U4). This is a genuinely new, reusable data-layer component (E3's
+    elastic angular sampling will want the same shape); give it its own
+    unit tests against closed-form toy spectra (triangular/uniform pdfs,
+    exact inverse-CDF).
+  - Material grows, behind bind_electron() (thresholds arrive via a small
+    struct so the binding stays a single call; default thresholds =
+    +inf reproduce E1 total stopping EXACTLY):
+      * electron_restricted_range(E) / electron_energy_at_restricted_range(R)
+        and its inverse — same closed-form-per-segment integration the E1
+        range tables use, now over S^res = S_col^res + S_rad^res computed
+        per D-E2-1 from the committed spectra + total tables. The E1 total
+        range table STAYS (threshold=+inf A/B mode; U6).
+      * sigma_hard_ionisation(E) and sigma_hard_brems(E) [1/cm]: material
+        macroscopic hard cross sections, the mixture-rule sum over elements
+        of the above-threshold spectrum integrals, precomputed flat.
+      * accessors for the per-element recoil / brems spectrum samplers the
+        hard Processes call.
+    All flat, non-virtual (U4). Every photon API, the photon binding, and
+    the E1 total-stopping API are untouched (bit-for-bit regressions).
+  - Tests: constant/analytic toy element where S^res, hard xs and the
+    subtracted mean have closed forms (threshold sweep: at +inf, S^res ==
+    S_total and hard xs == 0, recovering E1 exactly; at 0, hard xs
+    integrates the whole spectrum and S^res -> pure soft part);
+    restricted-range round-trip to float precision; committed-binary spot
+    checks of hard xs vs a hand integral.
+
+W3. Transport — ElectronLoop grows the Class II hard-event structure
+  - ElectronProcess / ElectronProcessManager (NEW seam, D-E2-3): the
+    narrow electron-side sibling of Process/ProcessManager. macro_xs(mat,E)
+    is a flat Material lookup (sigma_hard_ionisation / sigma_hard_brems);
+    sample(p, mat, rng, secondaries) samples the secondary from the bound
+    spectrum sampler, pushes it, mutates the primary (energy, direction per
+    D-E2-5), and reports the locally-deposited part. A factory
+    make_electron_processes(thresholds, relaxation) mirrors
+    make_photon_processes.
+  - HardIonisationProcess: total macroscopic hard-ionisation xs selects the
+    struck element+subshell (proportional to the above-W_cut per-subshell
+    integrals — reuse the sample_struck_element share-walk idea);
+    samples the delta energy W from that subshell's recoil spectrum
+    restricted to > W_cut; pushes a delta ELECTRON of energy W (Moller
+    recoil direction, D-E2-5); the primary loses W + B_subshell; the
+    binding B feeds the EXISTING Phase 6 relaxation cascade (fluorescence
+    photons pushed, Auger/sub-cutoff local) — the same RelaxationData the
+    PhotoelectricProcess uses (U2). Energy identity per event: W (delta) +
+    B (cascade: emitted photons + local) == primary loss, so V4 closes.
+  - HardBremsProcess: total macroscopic hard-brems xs; samples photon k
+    from the brems spectrum restricted to > k_cut; pushes a PHOTON of
+    energy k along the electron direction (D-E2-5); the primary loses k;
+    nothing deposits locally (radiative loss is carried away). U2's
+    electron -> photon coupling.
+  - The stepper (electron_loop.cpp) grows the standard "continuous loss
+    between discrete hard events" shape:
+      * sample a hard-collision free path d_hard = -ln(xi)/Sigma_hard at
+        the step-START energy (Sigma_hard = sigma_hard_ionisation +
+        sigma_hard_brems); the f_max cap already bounds the per-step
+        cross-section drift, so start-energy sampling is adequate at E2
+        (note the optical-depth-accumulation refinement as the fix if the
+        radiative-yield gate shows step-size bias — measure, then decide,
+        E1-style);
+      * ds = min(f_max step, distance_to_boundary, residual restricted
+        range, d_hard) — the E1 min() grows one more competitor;
+      * CONTINUOUS loss over ds uses the RESTRICTED range table (soft part
+        only); deposit as in E1;
+      * if d_hard won, fire the selected ElectronProcess at the step end
+        (virtual dispatch once per hard event, U4), then continue; the
+        pushed delta/brems/cascade secondaries ride the shared stack for
+        the driver to drain (no new stack machinery, U2).
+    Boundary crossing, void traversal, termination, and positron
+    end-of-path annihilation are E1's, unchanged.
+  - Electrons still run ANALOG at E2 (no WeightControl; electron ranges are
+    millimetres — deep-penetration VR has nothing to buy, W3/E1 reasoning
+    holds). ElectronProcessManager therefore needs no scatter/absorb split
+    (D-E2-3 open question resolved in the analog direction unless a
+    validation need appears).
+  - LoopConfig gains w_cut and k_cut (MeV; validated > energy_cutoff).
+    Defaults chosen during implementation and RECORDED HERE once measured
+    (the E1 pattern: pick a physically-sane start ~ a few x the cutoff,
+    sweep against the radiative-yield and delta-spectrum gates + cask perf,
+    write the number back). Threshold = +inf is the E1 A/B mode.
+
+W4. Photon-side coupling flip (constructor switches; U1/U2/U6)
+  - Each photon Process gains a coupling mode via the Phase-6 ctor-switch
+    idiom (a flag / dependency; the DEFAULT reproduces current kerma
+    EXACTLY, byte-for-byte — the non-negotiable A/B and regression floor):
+      * ComptonProcess: instead of depositing E-E' locally, push a recoil
+        ELECTRON of energy E-E' along the Compton recoil direction (already
+        determined by the sampled scatter kinematics — no new physics).
+      * PhotoelectricProcess: push the photoelectron (KE = E - B) as an
+        electron (isotropic, D-E2-5); the vacancy cascade is ALREADY wired
+        (Phase 6) — coupling just stops the photoelectron KE depositing
+        locally and emits it as a particle instead.
+      * PairProductionProcess: push an electron and a positron sharing
+        E - 2 m_e c^2, and STOP emitting the two 511 keV photons at the
+        creation point — the transported positron now annihilates at its
+        end-of-path (E1 W4). Enabling pair coupling flips creation-point
+        annihilation OFF in the same switch (U2; they are mutually
+        exclusive or 1.022 MeV double-counts). Pair energy sharing: equal
+        split at E2 (kerma-grade, D-E2-5; the broad sharing distribution is
+        an E3+ refinement — noted).
+  - make_photon_processes(...) grows the coupling flag alongside the
+    existing relaxation argument; the existing overloads (kerma, cascade)
+    keep their exact current behaviour. The GUI/driver selects coupled vs
+    kerma through this factory — no loop edits (Open/Closed).
+
+W5. Validation & acceptance (E2 gate — graduates into regression)
+  - RADIATIVE YIELD (the brems acceptance target, docs 7.7): a
+    monoenergetic electron slowed to rest in an infinite medium radiates a
+    fraction Y(E,Z) into brems photons; tally the pushed-photon energy
+    fraction and compare to the committed NIST/ICRU Y table across Z and
+    10 keV-20 MeV, within honest, physics-explained tolerances calibrated
+    on the first build (the ESTAR-gate pattern; numbers written back here).
+    Because S_rad^res + <hard brems> == S_rad by construction (D-E2-1),
+    this is simultaneously a V4 self-consistency check and a
+    published-data check.
+  - DELTA-RAY SPECTRUM vs Moller: histogram sampled hard-delta energies
+    from a monoenergetic electron in a chosen material; compare the shape
+    to the analytic Moller dsig/dW reference (leading 1/W^2), tolerances
+    calibrated + documented (EEDL-vs-Moller, like ESTAR's EEDL-vs-ICRU37).
+  - A/B KERMA vs COUPLED on the CASK (the headline coupled-transport
+    check): run the Phase 4-6 cask geometry with coupling OFF (kerma) and
+    ON (full E2 coupling); the dose answer moves by a PHYSICALLY EXPLAINED
+    amount — small everywhere at cask scale except near material boundaries
+    (within ~one electron range) and in high-Z above several MeV (brems
+    regeneration), exactly docs 7.7's stated kerma-failure regime. Record
+    the shift and its explanation; commit the coupled curve as the E3/E4
+    A/B reference.
+  - V4 EXACT in Debug with the FULL coupled cascade live (photon -> e-/e+
+    -> delta/brems/cascade -> photon -> ...): the restricted-loss +
+    hard-event split must book every MeV, including delta binding into the
+    cascade and transported-positron annihilation. This is the strict proof
+    that the Class II split conserves energy.
+  - PHOTON REGRESSION: coupling OFF reproduces the ENTIRE pre-E2 suite
+    bit-for-bit (photon.bin/relaxation.bin hashes unchanged; no photon-loop
+    source edits beyond the ctor switch, which is inert when off). Cask
+    smoke unchanged in kerma mode.
+  - DETERMINISM V5 + thread-count invariance re-proven with the richer
+    secondary cascade in the mix (per-history substreams; no new RNG
+    structure — secondaries draw from the primary's substream as today).
+  - DEPTH-DOSE: the water depth-dose from E1 shifts now that deltas + brems
+    are explicit; still shape-imperfect (no MS until E3). Assert totals
+    exact (V4) + monotone-tail sanity; RECORD the shape as the E3 A/B
+    reference (the E1 curve did the same for E2).
+  - Full suite green Debug + Release, app ON + OFF, headless.
+
+W6. Bookkeeping (same-change rule)
+  - ARCHITECTURE.md: new seams — ElectronProcess / ElectronProcessManager,
+    the hard Processes, the spectrum sampler and restricted/hard-xs tables
+    in Material, the coupling switch on the photon Process set.
+  - docs/edge_cases.txt: restricted-stopping / Class II split staging
+    entry; sharpened U7 positron-delta interim (D-E2-4); kerma-grade
+    secondary angles (D-E2-5); creation-point -> end-of-path annihilation
+    move when pair coupling is on (U2).
+  - docs/data_format.md: only if W1 forces a regen (default: no change).
+  - docs 7.7: only if E2 behaviour deviates from what it already promises
+    (none expected — 7.7 already describes the Class II split).
+  - rough_plan.txt Phase 7 entry gains an "E2 DONE <date>" note at merge.
+  - This plan: E2 section marked done, measured numbers filled in
+    (thresholds, yield/delta tolerances, cask A/B shift, perf), E3 outline
+    promoted to a detailed plan as the next piece of work.
+
+E2 OPEN QUESTIONS (resolved during implementation; answers written back
+here at merge, E1-style)
+  - w_cut / k_cut default values (W3): pick sane starts, sweep against the
+    yield + delta gates and cask perf, record.
+  - Hard free-path sampling bias (W3): start-energy per-step sampling vs
+    optical-depth accumulation — ship the simple form, escalate only if the
+    radiative-yield gate shows step-size dependence.
+  - Perf on the cask with coupling ON (W5): electron secondaries multiply
+    the particle count; measure the FOM hit and confirm kerma mode stays
+    the cheap path (U6). Record.
+  - Pair energy-sharing model (W4): equal split at E2; note whether the
+    depth-dose/yield gates justify a sampled split before E3.
+  - ElectronProcessManager scatter/absorb split (D-E2-3): resolved analog
+    for E2 unless a validation need surfaces.
+
+
+================================================================
+STAGE OUTLINES (detailed plans written when their turn comes)
+================================================================
 
 E3 — Multiple scattering
   Per-step net angular deflection: Goudsmit-Saunderson from the EEDL
