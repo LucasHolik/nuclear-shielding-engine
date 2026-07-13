@@ -380,11 +380,18 @@ Phase 6 - Full photon cascade  [DONE 2026-07-12]
     (non-fatal) and exposes it for the cascade-enabled process set;
     richer GUI dose surfacing deliberately waits for Phase 9.
 
-Phase 7 - Full electron/positron transport
+Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13]
   The big one, built as four validated stages (see docs/, section 7.7):
   E1 CSDA slowing-down -> E2 Class II hard events (delta rays, brems,
   couples back to photons) -> E3 multiple scattering -> E4 boundary
   crossing + straggling. Done properly, one stage at a time.
+  E1 DONE: EEDL-derived stopping powers + recoil spectra in electron.bin
+  with the committed NIST ESTAR acceptance gate (calibrated tolerances in
+  validate_estar.py); Material electron binding (stopping power / CSDA
+  range / inverse, exact per log-log segment); per-type transport dispatch
+  in the driver (photon loop untouched, bit-for-bit); straight-line CSDA
+  ElectronLoop; positron end-of-range annihilation with the 2 m_e c^2
+  budget convention. plan.txt has the stage detail and measured numbers.
 
 Phase 8 - Neutron transport
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,

@@ -9,7 +9,7 @@ Source::~Source() = default;
 Particle PencilBeam::emit(random::Rng & /*rng*/, std::uint64_t history) const
 {
   Particle p;
-  p.type = ParticleType::photon;
+  p.type = type_;
   p.alive = true;
   p.energy = energy_;
   p.position = origin_;
@@ -22,7 +22,7 @@ Particle PencilBeam::emit(random::Rng & /*rng*/, std::uint64_t history) const
 Particle PointIsotropic::emit(random::Rng &rng, std::uint64_t history) const
 {
   Particle p;
-  p.type = ParticleType::photon;
+  p.type = type_;
   p.alive = true;
   p.energy = energy_;
   p.position = origin_;

@@ -1,10 +1,13 @@
 #include "nse/sim/simulation.hpp"
 
+#include "nse/core/constants.hpp"
 #include "nse/tally/moment_accumulator.hpp"
+#include "nse/transport/electron_loop.hpp"
 
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <stdexcept>
 
 namespace nse::sim
 {
@@ -22,11 +25,24 @@ void commit_tallies(const transport::Tallies &t)
   if(t.deposition)
     t.deposition->commit();
 }
+
+// Energy a particle carries into the books (U3): kinetic energy, plus a
+// positron's 2 m_e c^2 annihilation budget — booked at emission, spent by
+// the two 511 keV photons its termination pushes (or carried out with it
+// if it escapes).
+double booked_energy(const transport::Particle &p)
+{
+  const double budget = p.type == transport::ParticleType::positron
+                            ? 2.0 * core::kElectronMassMeV
+                            : 0.0;
+  return p.weight * (p.energy + budget);
+}
 } // namespace
 
 RunResult Simulation::run(std::uint64_t n_histories) const
 {
   transport::TransportLoop loop(nav_, pm_, cfg_, tallies_);
+  transport::ElectronLoop electron_loop(nav_, cfg_, tallies_);
   transport::ParticleStack stack;
 
   tally::MomentAccumulator source_acc, deposited_acc, escaped_acc;
@@ -36,7 +52,7 @@ RunResult Simulation::run(std::uint64_t n_histories) const
   {
     random::Rng rng(run_seed_, k);
     transport::Particle primary = source_.emit(rng, k);
-    const double source_energy = primary.weight * primary.energy;
+    const double source_energy = booked_energy(primary);
 
     transport::StepAudit hist;
     stack.clear();
@@ -44,7 +60,26 @@ RunResult Simulation::run(std::uint64_t n_histories) const
     while(!stack.empty())
     {
       transport::Particle p = stack.pop();
-      const transport::StepAudit a = loop.transport(p, rng, stack);
+      // Per-type dispatch (Phase 7 E1, U1) — the one structural change of
+      // the phase: photons take the existing TransportLoop untouched;
+      // electrons and positrons take the CSDA ElectronLoop. A thin
+      // non-virtual switch is deliberate while there are two loops
+      // (a Transporter interface is not warranted yet; revisit at
+      // Phase 8 when neutrons arrive).
+      transport::StepAudit a;
+      switch(p.type)
+      {
+      case transport::ParticleType::photon:
+        a = loop.transport(p, rng, stack);
+        break;
+      case transport::ParticleType::electron:
+      case transport::ParticleType::positron:
+        a = electron_loop.transport(p, rng, stack);
+        break;
+      default:
+        throw std::logic_error(
+            "Simulation: no transport loop for this particle type");
+      }
       hist.deposited += a.deposited;
       hist.escaped += a.escaped;
       hist.vr_delta += a.vr_delta;
