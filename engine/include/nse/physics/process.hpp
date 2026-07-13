@@ -78,6 +78,11 @@ protected:
 class ComptonProcess final : public Process
 {
 public:
+  // `couple` (Phase 7 E2, U2): when true the recoil electron of energy E-E'
+  // is pushed as a real electron along the Compton recoil direction instead
+  // of depositing locally (kerma). Default false reproduces the Phase 4-6
+  // kerma behaviour bit-for-bit — no electron pushed, no extra RNG drawn.
+  explicit ComptonProcess(bool couple = false) : couple_(couple) {}
   data::PhotonProcess kind() const override
   {
     return data::PhotonProcess::incoherent;
@@ -86,6 +91,9 @@ public:
   SampleResult sample(transport::Particle &p, const data::Material &mat,
                       random::Rng &rng,
                       transport::ParticleStack &secondaries) const override;
+
+private:
+  bool couple_ = false;
 };
 
 // Coherent (Rayleigh) scattering: F(x,Z)^2 * (1 + cos^2) angular shape. The
@@ -121,10 +129,16 @@ public:
   // Cascade-enabled: `relaxation` must outlive this process (it views the
   // relaxation DataLibrary); nullptr reproduces pure kerma exactly.
   // `production_cutoff` (MeV) bounds the cascade — fluorescence below it
-  // deposits locally (defaults mirror LoopConfig::energy_cutoff).
+  // deposits locally (defaults mirror LoopConfig::energy_cutoff). `couple`
+  // (Phase 7 E2, U2): when true the photoelectron (KE = E - binding) is
+  // pushed as a real electron (isotropic, D-E2-5) instead of depositing
+  // locally; the vacancy cascade is unchanged. Default false is the Phase 6
+  // kerma-of-the-photoelectron behaviour, bit-for-bit.
   explicit PhotoelectricProcess(const data::RelaxationData *relaxation,
-                                double production_cutoff = 1e-3)
-      : relaxation_(relaxation), production_cutoff_(production_cutoff)
+                                double production_cutoff = 1e-3,
+                                bool couple = false)
+      : relaxation_(relaxation), production_cutoff_(production_cutoff),
+        couple_(couple)
   {}
 
   data::PhotonProcess kind() const override
@@ -139,6 +153,7 @@ public:
 private:
   const data::RelaxationData *relaxation_ = nullptr;
   double production_cutoff_ = 1e-3; // MeV
+  bool couple_ = false;
 };
 
 // Pair / triplet production above threshold: the photon is absorbed and the
@@ -153,9 +168,19 @@ private:
 class PairProductionProcess final : public Process
 {
 public:
+  // `emit_annihilation` (Phase 6): push the two 511 keV photons at the
+  // creation point (the positron is assumed to annihilate at rest there).
+  // `couple` (Phase 7 E2, U2): push a real electron and positron sharing
+  // E - 2 m_e c^2 (equal split, D-E2-5) and DO NOT emit the creation-point
+  // annihilation photons — the transported positron now annihilates at its
+  // end-of-path (E1 W4). Coupling and creation-point annihilation are
+  // mutually exclusive (or 1.022 MeV double-counts): `couple` supersedes
+  // `emit_annihilation`. Both false is Phase 4/5 kerma, bit-for-bit.
   explicit PairProductionProcess(data::PhotonProcess channel,
-                                 bool emit_annihilation = false)
-      : channel_(channel), emit_annihilation_(emit_annihilation)
+                                 bool emit_annihilation = false,
+                                 bool couple = false)
+      : channel_(channel), emit_annihilation_(emit_annihilation),
+        couple_(couple)
   {}
   data::PhotonProcess kind() const override { return channel_; }
   bool is_scattering() const override { return false; }
@@ -166,6 +191,7 @@ public:
 private:
   data::PhotonProcess channel_;
   bool emit_annihilation_ = false;
+  bool couple_ = false;
 };
 
 } // namespace nse::physics

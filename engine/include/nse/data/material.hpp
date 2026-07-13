@@ -17,7 +17,10 @@
 #include "nse/data/data_library.hpp"
 #include "nse/data/factor_table.hpp"
 #include "nse/data/photon_tables.hpp"
+#include "nse/data/relaxation_data.hpp"
+#include "nse/data/spectrum_sampler.hpp"
 
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -32,6 +35,21 @@ namespace nse::data
 // XCOM regression still reproduces its numbers bit-for-bit.
 inline constexpr double kAvogadro = core::kAvogadro; // 1/mol
 inline constexpr double kBarnCm2 = core::kBarnCm2;   // cm^2/barn
+
+// Class II production thresholds (Phase 7 E2): energy transfers above these
+// become explicit discrete secondaries (delta rays / bremsstrahlung photons),
+// everything below stays a *restricted* continuous energy loss along the
+// step. The defaults (+inf) reproduce E1 TOTAL stopping EXACTLY — no hard
+// channel is open — which is the permanent kerma-grade A/B mode (U6).
+struct ElectronThresholds
+{
+  double w_cut = std::numeric_limits<double>::infinity(); // delta ray, MeV
+  double k_cut = std::numeric_limits<double>::infinity(); // brems photon, MeV
+  bool restricted() const
+  {
+    return std::isfinite(w_cut) || std::isfinite(k_cut);
+  }
+};
 
 class Material
 {
@@ -136,14 +154,27 @@ public:
   // bind(): the library must outlive this Material. Independent of the
   // photon binding — photon-only setups never call this, and every
   // photon API is untouched (Phases 2-6 stay bit-for-bit).
+  // E1 signature (thresholds = +inf, no relaxation): TOTAL stopping only,
+  // the restricted tables collapse to the total ones and no hard channel
+  // opens — byte-for-byte the E1 behaviour.
   void bind_electron(const DataLibrary &lib);
+  // E2 signature: additionally builds the Class II restricted stopping /
+  // range tables and the macroscopic hard ionisation / bremsstrahlung cross
+  // sections + per-channel spectrum samplers (all cold, flat, U4). When
+  // `thresholds` is restricted, `relaxation` MUST be non-null (it supplies
+  // the per-subshell binding energies the restricted collision loss removes
+  // and the vacancy cascade the hard-ionisation Process feeds) and must
+  // outlive this Material, like the library. Thresholds = +inf ignores
+  // `relaxation` and reproduces the E1 tables exactly.
+  void bind_electron(const DataLibrary &lib, ElectronThresholds thresholds,
+                     const RelaxationData *relaxation = nullptr);
   bool is_electron_bound() const { return electron_bound_ != nullptr; }
 
   // Hot-path queries (Phase 7 E1 stepper). Lookup outside the bound grid
   // is a RangeError (never extrapolate); calls before bind_electron()
   // throw std::logic_error.
-  double electron_stopping_power(double energy) const; // MeV/cm
-  double electron_csda_range(double energy) const;     // cm
+  double electron_stopping_power(double energy) const; // MeV/cm, TOTAL
+  double electron_csda_range(double energy) const;     // cm, TOTAL
   // Inverse of electron_csda_range: range must be in [0, R(e_max)];
   // energy_at_range(0) is the grid floor (the ~100 eV table edge, below
   // every transport cutoff).
@@ -151,6 +182,39 @@ public:
   // Coverage of the bound electron tables (the stepper's floor/ceiling).
   double electron_e_min() const;
   double electron_e_max() const;
+
+  // --- Class II restricted transport (Phase 7 E2; require bind_electron) --
+  // The RESTRICTED stopping power / range: soft (sub-threshold) continuous
+  // loss only. Equal to the TOTAL tables when the binding thresholds were
+  // +inf (the E1 A/B mode), so the ElectronLoop always walks these. Same
+  // exact-per-segment integration and RangeError policy as the total tables.
+  double electron_restricted_range(double energy) const;          // cm
+  double electron_energy_at_restricted_range(double range) const; // MeV
+
+  // Macroscopic HARD cross sections at E [1/cm] for the per-step free-path
+  // competition (0 everywhere in the E1 A/B mode). Flat-table lookups (U4).
+  double electron_sigma_hard_ionisation(double energy) const;
+  double electron_sigma_hard_bremsstrahlung(double energy) const;
+
+  // Per-channel event data the hard Processes walk (rare, per hard event).
+  // Ionisation channels are (element, subshell) pairs with both an
+  // ionisation cross section and a recoil spectrum; brems channels are per
+  // element. Indices are stable for the Material's lifetime.
+  std::size_t hard_ion_channel_count() const;
+  int hard_ion_channel_z(std::size_t i) const;
+  int hard_ion_channel_designator(std::size_t i) const;
+  double hard_ion_channel_binding(std::size_t i) const; // MeV
+  // Macroscopic hard xs of channel i at E [1/cm] (share for selection).
+  double hard_ion_channel_xs(std::size_t i, double energy) const;
+  // Sample the delta-ray energy (> w_cut) from channel i's recoil spectrum.
+  double sample_hard_ion_delta(std::size_t i, double energy,
+                               random::Rng &rng) const;
+
+  std::size_t hard_brems_channel_count() const;
+  int hard_brems_channel_z(std::size_t i) const;
+  double hard_brems_channel_xs(std::size_t i, double energy) const;
+  double sample_hard_brems_photon(std::size_t i, double energy,
+                                  random::Rng &rng) const;
 
 private:
   struct Element
@@ -180,24 +244,64 @@ private:
   double element_mu_rho(const Element &el, PhotonProcess p, double energy,
                         EdgeSide side) const;
 
-  // Material-level electron tables, precomputed by bind_electron() (E1).
-  // Parallel flat arrays over the union grid; `range` is strictly
-  // increasing because S > 0 everywhere, which makes the inverse lookup a
-  // plain binary search.
+  // Material-level electron tables, precomputed by bind_electron(). Parallel
+  // flat arrays over the union grid; `range` is strictly increasing because
+  // S > 0 everywhere, which makes the inverse lookup a plain binary search.
+  // Both the TOTAL (E1) and RESTRICTED (E2 soft-only) stopping powers use
+  // this shape, over the SAME grid.
   struct ElectronTables
   {
     std::vector<double> e, ln_e; // union grid, MeV
-    std::vector<double> s, ln_s; // total stopping power, MeV/cm
+    std::vector<double> s, ln_s; // stopping power, MeV/cm
     std::vector<double> range;   // CSDA range from e.front(), cm
   };
   const ElectronTables &electron_tables() const; // throws before bind
+
+  // Log-log interpolation of a stopping power table and its exact-per-segment
+  // range / inverse-range (shared by the total and restricted tables).
+  static double stopping_at(const ElectronTables &t, double energy,
+                            const std::string &who);
+  static double range_at(const ElectronTables &t, double energy,
+                         const std::string &who);
+  static double energy_at_range(const ElectronTables &t, double range,
+                                const std::string &who);
+  // Cold: build the per-channel hard-event data (E2). Called by
+  // bind_electron when the thresholds are restricted.
+  void build_hard_channels(const DataLibrary &lib,
+                           const RelaxationData *relaxation);
+
+  // One hard-ionisation channel: an (element, subshell) pair carrying an
+  // ionisation cross section and a recoil spectrum, with the subshell
+  // binding energy from relaxation data (E2).
+  struct IonChannel
+  {
+    int z, designator;
+    double binding;         // MeV
+    double number_density;  // atoms/(barn*cm) of the element
+    CrossSectionTable xs;   // id 100+d, barns
+    SpectrumSampler recoil; // id 200+d
+  };
+  struct BremsChannel
+  {
+    int z;
+    double number_density;
+    CrossSectionTable xs;     // id 3, barns
+    SpectrumSampler spectrum; // id 8
+  };
 
   std::string name_;
   double density_g_cm3_ = 0.0;
   std::vector<Element> components_;
   std::vector<int> z_; // element list, same order as components_
   const DataLibrary *bound_ = nullptr;
-  ElectronTables electron_;
+  ElectronTables electron_;            // TOTAL stopping (E1)
+  ElectronTables electron_restricted_; // RESTRICTED stopping (E2)
+  ElectronThresholds thresholds_;
+  // Macroscopic hard cross sections over electron_.e (E2). Empty / zero in
+  // the E1 A/B mode. Linear-in-E interpolation (they cross zero at low E).
+  std::vector<double> sigma_hard_ion_, sigma_hard_brems_; // 1/cm
+  std::vector<IonChannel> ion_channels_;
+  std::vector<BremsChannel> brems_channels_;
   const DataLibrary *electron_bound_ = nullptr;
 
   static Material finalize(std::string name, std::vector<Element> components,
