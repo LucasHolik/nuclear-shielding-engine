@@ -17,21 +17,26 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 7 stage E1 (CSDA electron/positron transport)
-complete** — electron and positron primaries transport with continuous
-slowing down along straight lines: EEDL2017-derived stopping-power tables
-(validated against committed NIST ESTAR references), a Material electron
-binding exposing stopping power / CSDA range / inverse range as bind-time
-flat tables, per-particle-type dispatch in the driver (the photon loop is
-untouched, bit-for-bit), and positron end-of-range annihilation under the
-2 m_e c² budget convention. The E1 staging errors (straight lines, no
-straggling, smeared radiative loss) are deliberate and documented; stages
-E2–E4 add hard events + photon coupling, multiple scattering, and
-boundary-aware stepping + straggling. Phase 6's full photon cascade
-(relaxation, annihilation pairs, expected-value implicit capture, kerma
-dose reporting) remains the photon baseline; photon→electron coupling
-stays kerma until E2 flips it. Later-phase work (weight windows, neutron
-transport) is marked _(planned)_.
+Current milestone: **Phase 7 stage E2 (Class II hard events + photon
+coupling) complete** — the electron model now emits the energetic
+secondaries that couple the cascade back together. The continuous slowing
+down splits into a *restricted* (soft) continuous loss plus discrete hard
+events above configurable thresholds: hard delta rays (with the struck-shell
+relaxation cascade) and hard bremsstrahlung photons, both ordinary
+`ElectronProcess` objects sampled from the E1-committed EEDL spectra
+(no electron.bin regeneration — the restricted stopping powers and hard
+cross sections are derived cold at bind time). The photon→electron coupling
+flips ON through a constructor switch on the photon Process set: Compton
+recoils, photoelectrons and pair leptons become real particles for the
+`ElectronLoop`, and the transported positron annihilates at its end of path.
+Coupling OFF (thresholds +inf) reproduces the E1 / Phase 4-6 kerma behaviour
+bit-for-bit — the permanent A/B mode and the cheap cask-scale photon path.
+Validated: the strict V4 audit closes with the full coupled cascade live,
+the radiative yield matches the committed stopping tables, and the delta
+spectra follow analytic Møller. The remaining E2 staging errors (straight
+tracks, no straggling) are deliberate; stages E3–E4 add multiple scattering
+and boundary-aware stepping + straggling. Later-phase work (weight windows,
+neutron transport) is marked _(planned)_.
 
 ## Top-level layout
 
@@ -71,8 +76,16 @@ one job:
   plus the per-subshell photoelectric table addressing (ids 100+d).
 - `electron_tables` — the electron.bin taxonomy (elastic, bremsstrahlung,
   excitation, ionisation, the derived stopping tables 9/10, subshell
-  addressing 100+d / 200+d). Sibling of `photon_tables`; E1 consumes only
-  the stopping tables, the rest go live at E2/E3.
+  addressing 100+d / 200+d). Sibling of `photon_tables`; E1 consumes the
+  stopping tables, E2 the bremsstrahlung/ionisation cross sections and the
+  spectrum tables (8, 200+d), elastic stays for E3.
+- `spectrum_sampler` — the reusable cold-built sampler over one element's
+  ragged `spectrum` table (E2): probability above / mean above a threshold
+  and inverse-CDF sampling of a secondary energy, with statistical
+  incident-energy bracket interpolation kept consistent so `sigma_hard =
+  sigma·prob_above` and the restricted-stopping subtraction stay
+  self-consistent. Consumed at bind time (building Material's flat hard-xs
+  tables) and per hard event; **only** samples, no physics selection.
 - `relaxation_tables` — the relaxation.bin taxonomy: the EADL subshell
   designator convention and the transition-table component ids. Sibling of
   `photon_tables`; the loader stays physics-free.
@@ -87,6 +100,12 @@ one job:
   (`bind_electron`): total stopping power, CSDA range and inverse range as
   material-level flat tables precomputed at bind time (the range integral is
   exact per log-log segment) — the per-step queries the CSDA stepper walks.
+  Since E2 the same binding, given Class II thresholds + relaxation data, also
+  precomputes the **restricted** (soft-only) stopping/range tables and the
+  macroscopic hard ionisation / bremsstrahlung cross sections, and holds the
+  per-channel `SpectrumSampler`s the hard Processes draw from — all cold and
+  flat (U4). Thresholds = +inf collapse the restricted tables onto the total
+  ones and open no hard channel (the E1 A/B mode).
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
@@ -135,7 +154,21 @@ The interaction seam that consumes the data layer.
   production emits the annihilation pair. `ProcessManager` owns the
   Sigma_total / Sigma_absorption / Sigma_scatter split and the partial-xs
   selections (collision / scatter / absorber) that the loop and implicit
-  capture read.
+  capture read. Since Phase 7 E2 each `Process` carries a **coupling switch**
+  (a constructor flag, the Phase 6 idiom): on, Compton recoils /
+  photoelectrons / pair leptons are pushed as real electrons/positrons and
+  pair production defers annihilation to the transported positron's end of
+  path; off (the default) is the kerma / Phase 6 behaviour bit-for-bit. The
+  `make_photon_processes` factory grows the flag alongside the relaxation
+  argument.
+- `ElectronProcess` / `ElectronProcessManager` (Phase 7 E2) — the minimal
+  parallel electron-side seam (D-E2-3), sibling of `Process` /
+  `ProcessManager`. `HardIonisationProcess` (delta ray + the struck-shell
+  relaxation cascade) and `HardBremsProcess` (photon) read the Material's
+  bind-time hard cross sections and sample secondaries from its bound
+  `SpectrumSampler`s; the manager is a flat proportional selection over
+  `macro_xs` (electrons run analog at E2, so no scatter/absorb split).
+  Unifying the two process families waits for Phase 8's neutrons.
 - `relaxation` — the vacancy-cascade sampler over `RelaxationData` views:
   LIFO vacancy stack, one transition per vacancy, production cutoff, and the
   residual-closure rule (deposit = binding − emitted, never trusting EADL
@@ -203,7 +236,14 @@ energy update by range inversion; terminal/sub-cutoff residuals deposit
 locally; stopped positrons push the two 511 keV annihilation photons —
 end-of-range annihilation, W4). Structurally separate from `TransportLoop`
 (U1): the photon loop is never edited for electron physics. E1 electrons
-run analog (no `WeightControl`) and score flux + deposition only.
+run analog (no `WeightControl`) and score flux + deposition only. Since E2
+the stepper walks the **restricted** range table and grows one more
+competitor in its `min()` step: a hard-event free path sampled from the
+Material's macroscopic hard cross section. When it wins, the loop fires the
+selected `ElectronProcess` at the step end, which pushes the delta / brems /
+cascade secondaries onto the shared stack. An optional
+`ElectronProcessManager*` (nullptr = pure E1 CSDA) selects the hard set;
+`LoopConfig` carries the `w_cut` / `k_cut` thresholds.
 
 ### Tallies — `nse/tally/` (built; SRP)
 
@@ -233,7 +273,10 @@ with VR on. Since Phase 7 E1 the stack-drain point routes each popped
 particle **by type** — photons to `TransportLoop`, electrons/positrons to
 `ElectronLoop`, anything else a hard error (a thin non-virtual dispatch;
 a Transporter interface waits for Phase 8's neutrons) — and books positron
-source energy as kinetic + 2 m_e c² (the annihilation budget). This is the
+source energy as kinetic + 2 m_e c² (the annihilation budget). Since Phase 7
+E2 it optionally holds an `ElectronProcessManager*` it hands the
+`ElectronLoop` (the Class II hard-event set); the caller wires it together
+with the coupled photon Process set and matching-threshold Materials. This is the
 narrow run/read/report interface the GUI consumes — no engine internals
 leak. _(Weight windows: planned.)_
 

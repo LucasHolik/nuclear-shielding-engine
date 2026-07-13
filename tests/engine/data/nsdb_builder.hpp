@@ -69,6 +69,22 @@ public:
     return *this;
   }
 
+  // A ragged spectrum table (components 1, 5, 6, 7): incident grid, offsets,
+  // concatenated outgoing grids, concatenated pdfs (docs/data_format.md 2.4).
+  NsdbBuilder &spectrum_table(std::uint16_t z, std::uint16_t table_id,
+                              std::span<const double> e_inc,
+                              std::span<const std::uint64_t> offsets,
+                              std::span<const double> eout,
+                              std::span<const double> pdf)
+  {
+    namespace nsdb = nse::data::nsdb;
+    f64(z, table_id, nsdb::comp_e, e_inc);
+    u64(z, table_id, nsdb::comp_offsets, offsets);
+    f64(z, table_id, nsdb::comp_eout, eout);
+    f64(z, table_id, nsdb::comp_pdf, pdf);
+    return *this;
+  }
+
   // Serialise to a valid NSDB byte buffer. Entries are sorted by
   // (z, table_id, component_id) as the format requires.
   std::vector<std::byte> build() const

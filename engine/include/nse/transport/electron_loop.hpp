@@ -34,6 +34,7 @@
 // not scored; the loop scores the track-length flux and deposition tallies.
 
 #include "nse/geometry/navigator.hpp"
+#include "nse/physics/electron_process_manager.hpp"
 #include "nse/random/rng.hpp"
 #include "nse/transport/particle.hpp"
 #include "nse/transport/particle_stack.hpp"
@@ -45,7 +46,13 @@ namespace nse::transport
 class ElectronLoop
 {
 public:
-  ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg, Tallies tallies);
+  // `epm` is the Class II hard-event set (Phase 7 E2); nullptr (the default)
+  // runs pure E1 CSDA — no delta rays, no bremsstrahlung photons — over the
+  // restricted range table (which equals the total range when the Material
+  // was bound with +inf thresholds). When present it MUST be paired with a
+  // Material bound at the SAME thresholds (LoopConfig::electron_w_cut/k_cut).
+  ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg, Tallies tallies,
+               const physics::ElectronProcessManager *epm = nullptr);
 
   // Transport one electron or positron primary to termination. Scores into
   // the wired tallies (but does NOT commit them — the driver commits once
@@ -75,6 +82,7 @@ private:
   const geometry::Navigator &nav_;
   LoopConfig cfg_;
   Tallies tallies_;
+  const physics::ElectronProcessManager *epm_;
 };
 
 } // namespace nse::transport
