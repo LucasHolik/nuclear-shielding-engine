@@ -25,6 +25,7 @@
 #include "nse/transport/particle.hpp"
 #include "nse/transport/particle_stack.hpp"
 
+#include <limits>
 #include <vector>
 
 namespace nse::transport
@@ -69,6 +70,17 @@ struct LoopConfig
   // if W5 measurements argue for one). Pure accuracy/perf trade in E1 —
   // it earns physics teeth at E3.
   double electron_f_max = 0.05;
+  // Class II production thresholds (Phase 7 E2): energy transfers above these
+  // become discrete delta rays (w_cut) / bremsstrahlung photons (k_cut);
+  // below stays a restricted continuous loss. +inf reproduces the E1
+  // TOTAL-stopping behaviour exactly (the kerma-grade A/B mode, U6). The
+  // caller must pass the SAME thresholds to Material::bind_electron — the
+  // Material owns the tables these describe; LoopConfig carries them as the
+  // single validated run knob (ElectronLoop checks w_cut, k_cut >
+  // energy_cutoff when finite). A physically-sane coupled start is a few keV
+  // above the cutoff (the E2 coupled runs use 0.01 MeV).
+  double electron_w_cut = std::numeric_limits<double>::infinity();
+  double electron_k_cut = std::numeric_limits<double>::infinity();
   WeightControl vr;
 };
 

@@ -35,7 +35,7 @@ int Process::sample_struck_element(const data::Material &mat, double energy,
 
 SampleResult ComptonProcess::sample(transport::Particle &p,
                                     const data::Material &mat, random::Rng &rng,
-                                    transport::ParticleStack &) const
+                                    transport::ParticleStack &secondaries) const
 {
   const double energy = p.energy;
   const int z = sample_struck_element(mat, energy, rng);
@@ -58,10 +58,27 @@ SampleResult ComptonProcess::sample(transport::Particle &p,
 
   const double e_prime = compton_scattered_energy(energy, cos_theta);
   const double phi = 2.0 * std::numbers::pi * rng.next_double();
+  const core::Vec3 incident = p.direction;
   p.direction = rotate_direction(p.direction, cos_theta, phi);
   p.energy = e_prime;
-  // Recoil-electron energy deposited locally (kerma).
-  return {energy - e_prime, /*survived=*/true};
+
+  if(!couple_)
+    return {energy - e_prime, /*survived=*/true}; // recoil kerma (Phase 4-6)
+
+  // E2 coupling: push the recoil electron of energy E-E' along the recoil
+  // direction fixed by momentum conservation, p_e = E d_in - E' d_out (photon
+  // momentum magnitude = energy in these units). Zero-momentum corner (no
+  // energy transferred) is degenerate; fall back to the incident axis.
+  const core::Vec3 p_e = incident * energy - p.direction * e_prime;
+  transport::Particle electron = p;
+  electron.type = transport::ParticleType::electron;
+  electron.alive = true;
+  electron.collided = true;
+  electron.energy = energy - e_prime;
+  const double pmag = p_e.norm();
+  electron.direction = pmag > 0.0 ? p_e * (1.0 / pmag) : incident;
+  secondaries.push(electron);
+  return {0.0, /*survived=*/true};
 }
 
 SampleResult RayleighProcess::sample(transport::Particle &p,
@@ -95,21 +112,41 @@ SampleResult RayleighProcess::sample(transport::Particle &p,
   return {0.0, /*survived=*/true};
 }
 
-SampleResult PhotoelectricProcess::sample(
-    transport::Particle &p, const data::Material &mat, random::Rng &rng,
-    transport::ParticleStack &secondaries) const
+SampleResult
+PhotoelectricProcess::sample(transport::Particle &p, const data::Material &mat,
+                             random::Rng &rng,
+                             transport::ParticleStack &secondaries) const
 {
   const double energy = p.energy;
   p.energy = 0.0; // absorbed either way
 
-  // Pure kerma (no relaxation data): deposit everything locally — the
-  // exact Phase 4/5 behaviour, no RNG consumed.
+  // Either deposit `e` locally (kerma) or, under E2 coupling, push it as a
+  // real photoelectron of kinetic energy `e` (isotropic, D-E2-5). Used for
+  // both the main path and every data-mismatch fallback so the coupling
+  // switch is total.
+  auto deposit_or_couple = [&](double e) -> SampleResult {
+    if(couple_ && e > 0.0)
+    {
+      transport::Particle electron = p;
+      electron.type = transport::ParticleType::electron;
+      electron.alive = true;
+      electron.collided = true;
+      electron.energy = e;
+      electron.direction = rng.isotropic_direction();
+      secondaries.push(electron);
+      return {0.0, /*survived=*/false};
+    }
+    return {e, /*survived=*/false};
+  };
+
+  // Pure kerma (no relaxation data): deposit (or, coupled, emit) the whole
+  // energy — the exact Phase 4/5 behaviour when not coupled, no RNG consumed.
   if(relaxation_ == nullptr)
-    return {energy, /*survived=*/false};
+    return deposit_or_couple(energy);
 
   const int z = sample_struck_element(mat, energy, rng);
   if(!relaxation_->has_element(z))
-    return {energy, /*survived=*/false};
+    return deposit_or_couple(energy);
 
   // Pick the ionised subshell proportional to the per-subshell
   // macroscopic shares at E. A closed channel has no table coverage below
@@ -122,7 +159,7 @@ SampleResult PhotoelectricProcess::sample(
   for(const int d : designators)
     total += mat.element_subshell_sigma_macro(z, d, energy);
   if(!(total > 0.0))
-    return {energy, /*survived=*/false};
+    return deposit_or_couple(energy);
   double u = rng.next_double() * total;
   // designators is ascending, so back() is the outermost subshell — the
   // smallest edge, always an open channel when total > 0 (rounding guard).
@@ -143,11 +180,11 @@ SampleResult PhotoelectricProcess::sample(
   // subshell or a binding above the incident energy (the subshell table's
   // own edge normally forbids both) falls back to a local deposit.
   if(!el.has_subshell(d0) || el.binding_energy(d0) > energy)
-    return {energy, /*survived=*/false};
+    return deposit_or_couple(energy);
 
-  // The photoelectron's kinetic energy E - binding deposits locally
-  // (kerma until Phase 7); the vacancy relaxes via the D2 cascade.
-  // Reused across collisions so the hot path stays allocation-free.
+  // The vacancy relaxes via the D2 cascade (fluorescence photons pushed,
+  // Auger / sub-cutoff local). Reused across collisions so the hot path
+  // stays allocation-free.
   static thread_local std::vector<double> photons;
   photons.clear();
   sample_vacancy_cascade(el, d0, production_cutoff_, rng, photons);
@@ -165,21 +202,38 @@ SampleResult PhotoelectricProcess::sample(
     emitted += e_photon;
   }
 
-  // Closure: deposited + sum(pushed photons) == E exactly (the cascade
-  // guarantees emitted <= binding <= E) — the Liskov energy identity the
-  // V4 audit polices.
+  const double binding = el.binding_energy(d0);
+  if(couple_)
+  {
+    // E2 coupling: the photoelectron (KE = E - binding) leaves as a real
+    // electron; only the cascade's Auger / sub-cutoff residual (binding -
+    // emitted) deposits locally. Closure: (E-binding) + emitted + (binding-
+    // emitted) == E.
+    transport::Particle electron = p;
+    electron.type = transport::ParticleType::electron;
+    electron.alive = true;
+    electron.collided = true;
+    electron.energy = energy - binding;
+    electron.direction = rng.isotropic_direction(); // D-E2-5
+    secondaries.push(electron);
+    return {binding - emitted, /*survived=*/false};
+  }
+
+  // Kerma of the photoelectron (Phase 6): deposited + sum(pushed photons) ==
+  // E exactly (emitted <= binding <= E) — the Liskov identity V4 polices.
   return {energy - emitted, /*survived=*/false};
 }
 
-SampleResult PairProductionProcess::sample(
-    transport::Particle &p, const data::Material &, random::Rng &rng,
-    transport::ParticleStack &secondaries) const
+SampleResult
+PairProductionProcess::sample(transport::Particle &p, const data::Material &,
+                              random::Rng &rng,
+                              transport::ParticleStack &secondaries) const
 {
   const double energy = p.energy;
   p.energy = 0.0; // absorbed either way
 
   // Kerma mode (Phase 4/5 exact): deposit everything locally.
-  if(!emit_annihilation_)
+  if(!emit_annihilation_ && !couple_)
     return {energy, /*survived=*/false};
 
   // Physically impossible below 2 m_e c^2 (the data grids start at the
@@ -189,9 +243,31 @@ SampleResult PairProductionProcess::sample(
   if(energy < kPairRestMass)
     return {energy, /*survived=*/false};
 
-  // The pair's kinetic energy deposits locally (kerma until Phase 7); the
-  // positron annihilates at rest at its creation point (the documented
-  // interim until Phase 7 E4): two back-to-back 511 keV photons.
+  if(couple_)
+  {
+    // E2 coupling: push a real electron and positron sharing E - 2 m_e c^2
+    // (equal split at E2, D-E2-5; a sampled split is an E3+ refinement).
+    // No creation-point annihilation photons — the transported positron
+    // annihilates at its end-of-path (E1 W4), and its 2 m_e c^2 budget is
+    // the rest mass drawn from the photon's own energy, so the history books
+    // still close (the 2 m_e c^2 reappears as the end-of-path 511 keV pair).
+    const double ke_each = 0.5 * (energy - kPairRestMass);
+    transport::Particle lepton = p;
+    lepton.alive = true;
+    lepton.collided = true;
+    lepton.energy = ke_each;
+    lepton.type = transport::ParticleType::electron;
+    lepton.direction = rng.isotropic_direction();
+    secondaries.push(lepton);
+    lepton.type = transport::ParticleType::positron;
+    lepton.direction = rng.isotropic_direction();
+    secondaries.push(lepton);
+    return {0.0, /*survived=*/false};
+  }
+
+  // Annihilation-at-creation (Phase 6 interim): the pair's kinetic energy
+  // deposits locally; the positron annihilates at rest at its creation point
+  // — two back-to-back 511 keV photons.
   transport::Particle photon = p;
   photon.type = transport::ParticleType::photon;
   photon.alive = true;

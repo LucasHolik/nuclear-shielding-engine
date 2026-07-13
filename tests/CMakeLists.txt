@@ -11,6 +11,8 @@ add_executable(nse_tests
   engine/data/test_relaxation_data.cpp
   engine/data/test_xcom_regression.cpp
   engine/data/test_electron_data.cpp
+  engine/data/test_electron_restricted.cpp
+  engine/data/test_spectrum_sampler.cpp
   engine/data/test_estar_regression.cpp
   engine/physics/test_attenuation.cpp
   engine/core/test_vec3.cpp
@@ -33,6 +35,7 @@ add_executable(nse_tests
   engine/transport/test_importance_splitting.cpp
   engine/transport/test_cascade.cpp
   engine/transport/test_electron_transport.cpp
+  engine/transport/test_electron_coupling.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 

@@ -2,6 +2,7 @@
 
 #include "nse/core/constants.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -25,6 +26,16 @@ double compton_scattered_energy(double energy_MeV, double cos_theta)
 {
   const double alpha = energy_MeV / kElectronMassMeV;
   return energy_MeV / (1.0 + alpha * (1.0 - cos_theta));
+}
+
+double moller_recoil_cos(double kinetic_T_MeV, double delta_W_MeV)
+{
+  constexpr double two_m = 2.0 * kElectronMassMeV;
+  if(!(kinetic_T_MeV > 0.0) || !(delta_W_MeV > 0.0))
+    return 0.0;
+  const double c2 = (delta_W_MeV / kinetic_T_MeV) * (kinetic_T_MeV + two_m) /
+                    (delta_W_MeV + two_m);
+  return std::sqrt(std::clamp(c2, 0.0, 1.0));
 }
 
 double klein_nishina_dsigma_dcos(double energy_MeV, double cos_theta)

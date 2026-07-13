@@ -12,13 +12,25 @@ namespace nse::transport
 {
 
 ElectronLoop::ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg,
-                           Tallies tallies)
-    : nav_(nav), cfg_(std::move(cfg)), tallies_(tallies)
+                           Tallies tallies,
+                           const physics::ElectronProcessManager *epm)
+    : nav_(nav), cfg_(std::move(cfg)), tallies_(tallies), epm_(epm)
 {
   static_assert(kBoundaryBump > 100.0 * geometry::kSurfaceTolerance);
   if(!(cfg_.electron_f_max > 0.0 && cfg_.electron_f_max < 1.0))
     throw std::invalid_argument(
         "ElectronLoop: electron_f_max must be in (0, 1)");
+  // Class II thresholds must sit above the transport cutoff (a delta ray or
+  // brems photon at the cutoff is indistinguishable from the continuous
+  // floor); +inf (the E1 A/B mode) is always valid.
+  if(std::isfinite(cfg_.electron_w_cut) &&
+     !(cfg_.electron_w_cut > cfg_.energy_cutoff))
+    throw std::invalid_argument("ElectronLoop: electron_w_cut must exceed "
+                                "energy_cutoff");
+  if(std::isfinite(cfg_.electron_k_cut) &&
+     !(cfg_.electron_k_cut > cfg_.energy_cutoff))
+    throw std::invalid_argument("ElectronLoop: electron_k_cut must exceed "
+                                "energy_cutoff");
 }
 
 int ElectronLoop::traverse_void(Particle &p) const
@@ -116,20 +128,35 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       throw std::logic_error("ElectronLoop: material '" + mat.name() +
                              "' was not bind_electron()-ed");
 
-    // Residual range down to the cutoff, and the f_max fractional-energy
-    // step from the range table (pure accuracy/perf knob in E1: nothing
-    // depends on step size until E3's multiple scattering).
-    const double r_here = mat.electron_csda_range(p.energy);
-    const double r_res = r_here - mat.electron_csda_range(cfg_.energy_cutoff);
+    // Continuous stepping uses the RESTRICTED range table (soft loss only);
+    // it equals the total range when the Material was bound at +inf
+    // thresholds, so E1 runs are bit-for-bit unchanged. Residual range down
+    // to the cutoff, and the f_max fractional-energy step (pure accuracy/perf
+    // knob until E3's multiple scattering).
+    const double r_here = mat.electron_restricted_range(p.energy);
+    const double r_res =
+        r_here - mat.electron_restricted_range(cfg_.energy_cutoff);
     const double e_frac = p.energy * (1.0 - cfg_.electron_f_max);
     const double ds_frac = e_frac <= cfg_.energy_cutoff
                                ? r_res
-                               : r_here - mat.electron_csda_range(e_frac);
+                               : r_here - mat.electron_restricted_range(e_frac);
     // Taking the full residual range is terminal by construction — don't
     // re-derive that from the post-step energy, where a rounding ulp above
     // the cutoff would leave a zero-length next step.
-    const bool to_cutoff = r_res <= ds_frac;
-    double ds = to_cutoff ? r_res : ds_frac;
+    enum class Stop
+    {
+      cont,
+      cutoff,
+      boundary,
+      hard
+    };
+    double ds = ds_frac;
+    Stop stop = Stop::cont;
+    if(r_res <= ds_frac)
+    {
+      ds = r_res;
+      stop = Stop::cutoff;
+    }
 
     const double d_bound =
         nav_.distance_to_boundary(p.position, p.direction, cell);
@@ -146,9 +173,27 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       break;
     }
 
-    const bool to_boundary = d_bound <= ds;
-    if(to_boundary)
+    if(d_bound <= ds)
+    {
       ds = d_bound;
+      stop = Stop::boundary;
+    }
+
+    // Class II hard-event free path (E2), sampled at the STEP-START energy
+    // (the f_max cap bounds the per-step cross-section drift; W3). Only when
+    // a hard-event set is wired AND the material has open hard channels here
+    // — otherwise no RNG is drawn, so E1 runs keep their exact stream.
+    const double sigma_hard =
+        epm_ != nullptr ? epm_->sigma_hard_total(mat, p.energy) : 0.0;
+    if(sigma_hard > 0.0)
+    {
+      const double d_hard = rng.exponential_free_path(sigma_hard);
+      if(d_hard < ds)
+      {
+        ds = d_hard;
+        stop = Stop::hard;
+      }
+    }
 
     // Move in a straight line, scoring track length at the pre-step
     // energy (the photon loop's convention).
@@ -157,10 +202,10 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, ds,
                            p.energy);
 
-    // Continuous energy loss by range inversion; the difference deposits
-    // in this cell. ds <= r_res keeps the argument at or above the
+    // Continuous (restricted) energy loss by range inversion; the difference
+    // deposits in this cell. ds <= r_res keeps the argument at or above the
     // cutoff's range, so E_new lands in [E_cut, E) by construction.
-    const double e_new = mat.electron_energy_at_range(r_here - ds);
+    const double e_new = mat.electron_energy_at_restricted_range(r_here - ds);
     const double dep = p.weight * (p.energy - e_new);
     audit.deposited += dep;
     if(tallies_.deposition && dep > 0.0)
@@ -168,7 +213,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
                                  p.energy - e_new);
     p.energy = e_new;
 
-    if(to_boundary)
+    if(stop == Stop::boundary)
     {
       // Cross into whatever lies ahead — the next cell directly, or across
       // unclaimed vacuum in free flight. Nothing ahead = escape, kinetic
@@ -184,7 +229,29 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       continue;
     }
 
-    if(to_cutoff || p.energy <= cfg_.energy_cutoff)
+    if(stop == Stop::hard)
+    {
+      // Fire the selected hard event at the step-end energy: it pushes the
+      // delta / brems / cascade secondaries onto the shared stack and books
+      // its local deposit (the primary's energy loss is split exactly, V4).
+      // A null selection (hard xs vanished over the step) simply fizzles —
+      // the electron continues, like a delta-tracking null collision.
+      if(const physics::ElectronProcess *proc =
+             epm_->select(mat, p.energy, rng))
+      {
+        const double local = proc->sample(p, mat, rng, secondaries);
+        if(local > 0.0)
+        {
+          audit.deposited += p.weight * local;
+          if(tallies_.deposition)
+            tallies_.deposition->score(static_cast<std::size_t>(cell), p.weight,
+                                       local);
+        }
+      }
+      continue;
+    }
+
+    if(stop == Stop::cutoff || p.energy <= cfg_.energy_cutoff)
     {
       terminate(p, cell, rng, secondaries, audit);
       break;
