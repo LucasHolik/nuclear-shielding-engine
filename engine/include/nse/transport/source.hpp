@@ -32,12 +32,16 @@ public:
 
 // Monodirectional, monoenergetic pencil beam: every primary starts at the
 // same point with the same direction and energy. The collimated limit used
-// by the Beer-Lambert / half-value-layer validation.
+// by the Beer-Lambert / half-value-layer validation. Since Phase 7 E1 the
+// species is a constructor parameter (default photon: existing call sites
+// unchanged) — an electron/positron beam drives the CSDA validation runs.
 class PencilBeam final : public Source
 {
 public:
-  PencilBeam(double energy_MeV, core::Vec3 origin, core::Vec3 direction)
-      : energy_(energy_MeV), origin_(origin), direction_(direction.normalised())
+  PencilBeam(double energy_MeV, core::Vec3 origin, core::Vec3 direction,
+             ParticleType type = ParticleType::photon)
+      : energy_(energy_MeV), origin_(origin),
+        direction_(direction.normalised()), type_(type)
   {}
 
   Particle emit(random::Rng &rng, std::uint64_t history) const override;
@@ -46,6 +50,7 @@ private:
   double energy_;
   core::Vec3 origin_;
   core::Vec3 direction_;
+  ParticleType type_;
 };
 
 // Point-isotropic, monoenergetic source: primaries start at one point with a
@@ -53,8 +58,9 @@ private:
 class PointIsotropic final : public Source
 {
 public:
-  PointIsotropic(double energy_MeV, core::Vec3 origin)
-      : energy_(energy_MeV), origin_(origin)
+  PointIsotropic(double energy_MeV, core::Vec3 origin,
+                 ParticleType type = ParticleType::photon)
+      : energy_(energy_MeV), origin_(origin), type_(type)
   {}
 
   Particle emit(random::Rng &rng, std::uint64_t history) const override;
@@ -62,6 +68,7 @@ public:
 private:
   double energy_;
   core::Vec3 origin_;
+  ParticleType type_;
 };
 
 } // namespace nse::transport

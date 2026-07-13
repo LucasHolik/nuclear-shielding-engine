@@ -17,18 +17,21 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 6 (full photon cascade) complete** — the
-photon-side secondaries are physical: photoelectric absorption samples the
-ionised subshell and its EADL relaxation cascade (fluorescence photons ride
-the particle stack; Auger electrons deposit locally per the kerma
-approximation), pair production emits the two back-to-back 511 keV
-annihilation photons, implicit capture generates absorption-born secondaries
-by expected value (the one loop change, inside the generic `WeightControl`
-policy), and kerma-approximation dose reporting landed (deposition → Gy;
-flux spectrum folded with committed conversion coefficients). Validated by
-the exact per-history energy audit in every VR mode, the 511 keV line and
-Pb K X-ray anchors, and cascade-on/off A/B checks. Later-phase work
-(electron transport, weight windows) is marked _(planned)_.
+Current milestone: **Phase 7 stage E1 (CSDA electron/positron transport)
+complete** — electron and positron primaries transport with continuous
+slowing down along straight lines: EEDL2017-derived stopping-power tables
+(validated against committed NIST ESTAR references), a Material electron
+binding exposing stopping power / CSDA range / inverse range as bind-time
+flat tables, per-particle-type dispatch in the driver (the photon loop is
+untouched, bit-for-bit), and positron end-of-range annihilation under the
+2 m_e c² budget convention. The E1 staging errors (straight lines, no
+straggling, smeared radiative loss) are deliberate and documented; stages
+E2–E4 add hard events + photon coupling, multiple scattering, and
+boundary-aware stepping + straggling. Phase 6's full photon cascade
+(relaxation, annihilation pairs, expected-value implicit capture, kerma
+dose reporting) remains the photon baseline; photon→electron coupling
+stays kerma until E2 flips it. Later-phase work (weight windows, neutron
+transport) is marked _(planned)_.
 
 ## Top-level layout
 
@@ -39,6 +42,7 @@ Pb K X-ray anchors, and cascade-on/off A/B checks. Later-phase work
 | `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`.                                                                    | Keeps raw-format parsing out of the engine entirely (Dependency Inversion).                  |
 | `data/processed/`      | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open.                                                                                 | The data the engine actually memory-maps.                                                    |
 | `data/photon/`         | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.**                                                                                                                                                          | Feeds the Phase 0 XCOM acceptance gate.                                                      |
+| `data/electron/`       | NIST ESTAR stopping-power/range tables (elements + water). **Validation/regression reference only — never the runtime source.**                                                                                                                               | Feeds the Phase 7 E1 ESTAR acceptance gate.                                                  |
 | `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
 | `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
 | `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs.                                                                      | Enforces the acceptance criteria that graduate into permanent regressions.                   |
@@ -65,6 +69,10 @@ one job:
 - `photon_tables` — the photon process taxonomy (photoelectric, incoherent,
   coherent, pair-nuclear, pair-electron) and their table IDs / thresholds,
   plus the per-subshell photoelectric table addressing (ids 100+d).
+- `electron_tables` — the electron.bin taxonomy (elastic, bremsstrahlung,
+  excitation, ionisation, the derived stopping tables 9/10, subshell
+  addressing 100+d / 200+d). Sibling of `photon_tables`; E1 consumes only
+  the stopping tables, the rest go live at E2/E3.
 - `relaxation_tables` — the relaxation.bin taxonomy: the EADL subshell
   designator convention and the transition-table component ids. Sibling of
   `photon_tables`; the loader stays physics-free.
@@ -74,7 +82,11 @@ one job:
   `nse/physics/` (SRP), and the library must outlive it.
 - `material` — composition → macroscopic cross-sections, combining per-element
   tables with atomic weights and number densities; since Phase 6 also the
-  per-subshell photoelectric queries the cascade selection consumes.
+  per-subshell photoelectric queries the cascade selection consumes. Since
+  Phase 7 E1 it optionally carries a second, independent **electron binding**
+  (`bind_electron`): total stopping power, CSDA range and inverse range as
+  material-level flat tables precomputed at bind time (the range integral is
+  exact per log-log segment) — the per-step queries the CSDA stepper walks.
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
@@ -167,10 +179,11 @@ line:
 
 ### Transport — `nse/transport/` (built, hot path; SOLID relaxed)
 
-The value types and the inner loop. `Particle` (trivially copyable, `weight`
+The value types and the inner loops. `Particle` (trivially copyable, `weight`
 first-class) and `ParticleStack` (flat LIFO secondary bank — since Phase 6
 carrying real physics secondaries, not just split copies); `Source`
-interface + `PencilBeam` / `PointIsotropic`; `TransportLoop` — free-path
+interface + `PencilBeam` / `PointIsotropic` (species a constructor
+parameter since E1, default photon); `TransportLoop` — free-path
 sample, min(collision, boundary), move + score, cross or collide, apply the
 `WeightControl` VR policy generically, roulette, E_cut. Contains no
 per-process code: the Phase 6 implicit-capture fix (expected-value
@@ -182,6 +195,15 @@ cell-change branch, pushing split copies onto the stack — a transport/VR
 concern, so the Navigator stays purely geometric. Every stochastic weight
 game books its energy delta into `StepAudit::vr_delta`, which is what keeps
 the driver's per-history audit live under VR.
+
+`ElectronLoop` (Phase 7 E1) — the condensed-history sibling: straight-line
+CSDA stepping for electron/positron primaries over the Material electron
+binding (step = min(f_max energy-loss step, boundary, residual range);
+energy update by range inversion; terminal/sub-cutoff residuals deposit
+locally; stopped positrons push the two 511 keV annihilation photons —
+end-of-range annihilation, W4). Structurally separate from `TransportLoop`
+(U1): the photon loop is never edited for electron physics. E1 electrons
+run analog (no `WeightControl`) and score flux + deposition only.
 
 ### Tallies — `nse/tally/` (built; SRP)
 
@@ -207,8 +229,13 @@ histories with per-history substreams, commits tallies, reduces to a
 **every** mode: the loop books each stochastic weight game (roulette
 kills/boosts, non-integer split residuals) into `StepAudit::vr_delta`, so
 `source + vr_delta = deposited + escaped` closes exactly per history even
-with VR on. This is the narrow run/read/report interface the GUI consumes —
-no engine internals leak. _(Weight windows: planned.)_
+with VR on. Since Phase 7 E1 the stack-drain point routes each popped
+particle **by type** — photons to `TransportLoop`, electrons/positrons to
+`ElectronLoop`, anything else a hard error (a thin non-virtual dispatch;
+a Transporter interface waits for Phase 8's neutrons) — and books positron
+source energy as kinetic + 2 m_e c² (the annihilation budget). This is the
+narrow run/read/report interface the GUI consumes — no engine internals
+leak. _(Weight windows: planned.)_
 
 ## Build & target topology
 

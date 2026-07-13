@@ -9,7 +9,6 @@ header still matches the manifest, and that a fresh render is byte-stable
 
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
