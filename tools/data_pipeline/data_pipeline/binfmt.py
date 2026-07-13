@@ -107,6 +107,14 @@ def xs_table(
     ]
 
 
+def stopping_table(
+    z: int, table_id: int, energy_mev: np.ndarray, s_mev_barns: np.ndarray
+) -> list[Entry]:
+    """Stopping-power table (spec section 2.5): xs encoding, value column a
+    stopping cross section in MeV·barns/atom. Same invariants as `xs`."""
+    return xs_table(z, table_id, energy_mev, s_mev_barns)
+
+
 def factor_table(
     z: int, table_id: int, x: np.ndarray, value: np.ndarray
 ) -> list[Entry]:
@@ -180,7 +188,7 @@ def spectrum_table(
 
 
 def vector_table(z: int, table_id: int, values: np.ndarray) -> list[Entry]:
-    """Single bare array under component 2 (spec section 2.5)."""
+    """Single bare array under component 2 (spec section 2.6)."""
     values = np.ascontiguousarray(values)
     if values.dtype not in (np.dtype(np.float64), np.dtype(np.uint64)):
         raise TypeError(f"vector table dtype {values.dtype} unsupported")
