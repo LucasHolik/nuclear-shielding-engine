@@ -1,8 +1,12 @@
 #include "nse/data/material.hpp"
 
 #include "nse/data/atomic_weight.hpp"
+#include "nse/data/electron_tables.hpp"
 #include "nse/data/errors.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -228,8 +232,7 @@ const std::vector<int> &Material::subshell_designators(int z) const
   return element(z).subshell_designators;
 }
 
-double Material::element_subshell_sigma_macro(int z, int d,
-                                              double energy) const
+double Material::element_subshell_sigma_macro(int z, int d, double energy) const
 {
   if(bound_ == nullptr)
     throw std::logic_error(
@@ -253,6 +256,181 @@ double Material::element_subshell_sigma_macro(int z, int d,
   throw RangeError("Material '" + name_ + "': element Z=" + std::to_string(z) +
                    " has no subshell table for designator " +
                    std::to_string(d));
+}
+
+namespace
+{
+
+// The log-log-tabulated stopping power is a power law S(E) = S0 (E/E0)^p
+// within each grid segment, so the range integral dE/S has a closed form
+// per segment; near p == 1 the general expression degenerates to the
+// logarithmic case. The threshold trades truncation against cancellation
+// error; both branches agree to ~1e-9 relative there.
+constexpr double kLogCaseEps = 1e-9;
+
+double segment_exponent(double ln_s0, double ln_s1, double ln_e0, double ln_e1)
+{
+  return (ln_s1 - ln_s0) / (ln_e1 - ln_e0);
+}
+
+// Integral of dE'/S over [e0, e] within a segment anchored at (e0, s0).
+double segment_range(double e, double e0, double s0, double p)
+{
+  if(std::abs(1.0 - p) < kLogCaseEps)
+    return e0 / s0 * std::log(e / e0);
+  return (e * std::pow(e / e0, -p) - e0) / (s0 * (1.0 - p));
+}
+
+// Inverse of segment_range: the energy whose in-segment range is r.
+double segment_energy(double r, double e0, double s0, double p)
+{
+  if(std::abs(1.0 - p) < kLogCaseEps)
+    return e0 * std::exp(r * s0 / e0);
+  return e0 * std::pow(1.0 + r * s0 * (1.0 - p) / e0, 1.0 / (1.0 - p));
+}
+
+} // namespace
+
+void Material::bind_electron(const DataLibrary &lib)
+{
+  const int col_id = electron_table_id(ElectronTable::collision_stopping);
+  const int rad_id = electron_table_id(ElectronTable::radiative_stopping);
+
+  // Per-element table views (validated by the CrossSectionTable ctor:
+  // missing/malformed tables throw FormatError) and the union grid,
+  // clipped to the energy band every table covers.
+  std::vector<CrossSectionTable> tables; // col, rad per element, in order
+  std::vector<double> grid;
+  double lo = 0.0, hi = std::numeric_limits<double>::infinity();
+  tables.reserve(components_.size() * 2);
+  for(const Element &el : components_)
+  {
+    for(const int table_id : {col_id, rad_id})
+    {
+      const CrossSectionTable &t = tables.emplace_back(lib, el.z, table_id);
+      lo = std::max(lo, t.e_min());
+      hi = std::min(hi, t.e_max());
+      const auto e = lib.f64(el.z, table_id, nsdb::comp_e);
+      grid.insert(grid.end(), e.begin(), e.end());
+    }
+  }
+  if(!(lo < hi))
+    throw FormatError("Material '" + name_ +
+                      "': electron stopping tables have no common "
+                      "energy coverage");
+  std::sort(grid.begin(), grid.end());
+  grid.erase(std::unique(grid.begin(), grid.end()), grid.end());
+  std::erase_if(grid, [&](double e) { return e < lo || e > hi; });
+  if(grid.size() < 2)
+    throw FormatError("Material '" + name_ +
+                      "': electron stopping union grid has < 2 points");
+
+  // Mixture rule at every union grid point: S [MeV/cm] = Sigma_i N_i *
+  // (S_col,i + S_rad,i) [MeV*barn], N_i in atoms/(barn*cm).
+  ElectronTables et;
+  et.e = std::move(grid);
+  et.ln_e.reserve(et.e.size());
+  et.s.reserve(et.e.size());
+  et.ln_s.reserve(et.e.size());
+  for(const double e : et.e)
+  {
+    double s = 0.0;
+    for(std::size_t i = 0; i < components_.size(); ++i)
+    {
+      s += components_[i].number_density *
+           (tables[2 * i].at(e) + tables[2 * i + 1].at(e));
+    }
+    et.ln_e.push_back(std::log(e));
+    et.s.push_back(s);
+    et.ln_s.push_back(std::log(s));
+  }
+
+  // CSDA range from the grid floor: exact per power-law segment.
+  et.range.resize(et.e.size());
+  et.range[0] = 0.0;
+  for(std::size_t i = 0; i + 1 < et.e.size(); ++i)
+  {
+    const double p = segment_exponent(et.ln_s[i], et.ln_s[i + 1], et.ln_e[i],
+                                      et.ln_e[i + 1]);
+    et.range[i + 1] =
+        et.range[i] + segment_range(et.e[i + 1], et.e[i], et.s[i], p);
+  }
+
+  electron_ = std::move(et);
+  electron_bound_ = &lib;
+}
+
+const Material::ElectronTables &Material::electron_tables() const
+{
+  if(electron_bound_ == nullptr)
+    throw std::logic_error("Material '" + name_ +
+                           "': electron query before bind_electron()");
+  return electron_;
+}
+
+double Material::electron_e_min() const { return electron_tables().e.front(); }
+double Material::electron_e_max() const { return electron_tables().e.back(); }
+
+double Material::electron_stopping_power(double energy) const
+{
+  const ElectronTables &et = electron_tables();
+  if(!(energy >= et.e.front() && energy <= et.e.back()))
+    throw RangeError("Material '" + name_ + "': electron energy " +
+                     std::to_string(energy) +
+                     " MeV outside stopping-table coverage");
+  const auto it = std::upper_bound(et.e.begin(), et.e.end(), energy);
+  const std::size_t hi =
+      std::min(static_cast<std::size_t>(it - et.e.begin()), et.e.size() - 1);
+  const std::size_t lo = hi - 1;
+  if(energy == et.e[lo])
+    return et.s[lo];
+  if(energy == et.e[hi])
+    return et.s[hi];
+  const double t =
+      (std::log(energy) - et.ln_e[lo]) / (et.ln_e[hi] - et.ln_e[lo]);
+  return std::exp(std::fma(t, et.ln_s[hi] - et.ln_s[lo], et.ln_s[lo]));
+}
+
+double Material::electron_csda_range(double energy) const
+{
+  const ElectronTables &et = electron_tables();
+  if(!(energy >= et.e.front() && energy <= et.e.back()))
+    throw RangeError("Material '" + name_ + "': electron energy " +
+                     std::to_string(energy) +
+                     " MeV outside stopping-table coverage");
+  const auto it = std::upper_bound(et.e.begin(), et.e.end(), energy);
+  const std::size_t hi =
+      std::min(static_cast<std::size_t>(it - et.e.begin()), et.e.size() - 1);
+  const std::size_t lo = hi - 1;
+  if(energy == et.e[lo])
+    return et.range[lo];
+  if(energy == et.e[hi])
+    return et.range[hi];
+  const double p =
+      segment_exponent(et.ln_s[lo], et.ln_s[hi], et.ln_e[lo], et.ln_e[hi]);
+  return et.range[lo] + segment_range(energy, et.e[lo], et.s[lo], p);
+}
+
+double Material::electron_energy_at_range(double range) const
+{
+  const ElectronTables &et = electron_tables();
+  if(range <= 0.0)
+    return et.e.front();
+  if(!(range <= et.range.back()))
+    throw RangeError("Material '" + name_ + "': electron range " +
+                     std::to_string(range) +
+                     " cm beyond the bound range table");
+  const auto it = std::upper_bound(et.range.begin(), et.range.end(), range);
+  const std::size_t hi = std::min(
+      static_cast<std::size_t>(it - et.range.begin()), et.range.size() - 1);
+  const std::size_t lo = hi - 1;
+  if(range == et.range[lo])
+    return et.e[lo];
+  if(range == et.range[hi])
+    return et.e[hi];
+  const double p =
+      segment_exponent(et.ln_s[lo], et.ln_s[hi], et.ln_e[lo], et.ln_e[hi]);
+  return segment_energy(range - et.range[lo], et.e[lo], et.s[lo], p);
 }
 
 double Material::scattering_function(int z, double x) const

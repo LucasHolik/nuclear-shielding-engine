@@ -1,0 +1,80 @@
+#pragma once
+
+// ElectronLoop (hot path; SOLID relaxed like TransportLoop) — the Phase 7
+// E1 condensed-history stepper for electron/positron primaries: continuous
+// slowing down (CSDA) along straight lines, no discrete events, no angular
+// deflection, no straggling (the documented staging errors; docs 7.7 and
+// plan.txt E1). Structurally separate from the photon TransportLoop (U1):
+// stepping mechanics are different in kind from free-flight-and-collide,
+// and the photon loop stays bit-for-bit untouched while electron stages
+// land.
+//
+// Per step (plan W3): ds = min(f_max fractional-energy-loss step from the
+// range table, distance to boundary, residual range to the energy cutoff);
+// move in a straight line scoring track length; update the energy by range
+// inversion E_new = energy_at_range(R(E) - ds), depositing the difference
+// in the current cell. Per-step work is flat-table lookups on the Material
+// tables bound cold at bind_electron() time (U4) — no virtual dispatch, no
+// integration at runtime.
+//
+// Termination: below the energy cutoff or at range exhaustion the remainder
+// deposits locally; positrons then annihilate at the stopping point (W4:
+// two back-to-back 511 keV photons, isotropic axis, pushed for the driver
+// to drain — end-of-transported-path annihilation for primaries, the first
+// half of the docs' E4 promise). Escaping the geometry books the remaining
+// kinetic energy — plus, for a positron, its unspent 2 m_e c^2 annihilation
+// budget (U3) — as escaped. Vacuum gaps are crossed in free flight with
+// zero loss, the same traverse_void semantics as photons.
+//
+// E1 electrons run analog: WeightControl (importances, roulette, implicit
+// capture) is a collision-physics policy and is deliberately not consulted
+// here — electron ranges are millimetres, deep-penetration VR has nothing
+// to buy (plan W3; revisit when a stage needs it). Surface tallies
+// (transmission/uncollided) are photon-beam diagnostics and are likewise
+// not scored; the loop scores the track-length flux and deposition tallies.
+
+#include "nse/geometry/navigator.hpp"
+#include "nse/random/rng.hpp"
+#include "nse/transport/particle.hpp"
+#include "nse/transport/particle_stack.hpp"
+#include "nse/transport/transport_loop.hpp"
+
+namespace nse::transport
+{
+
+class ElectronLoop
+{
+public:
+  ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg, Tallies tallies);
+
+  // Transport one electron or positron primary to termination. Scores into
+  // the wired tallies (but does NOT commit them — the driver commits once
+  // per history), pushes annihilation photons onto `secondaries`, and
+  // returns the energy audit. Positron accounting convention (U3): the
+  // audit covers kinetic energy plus the 2 m_e c^2 annihilation budget the
+  // driver booked at emission — the budget is spent by the two pushed
+  // photons at termination, or carried out as escaped energy if the
+  // positron leaves the geometry (docs/edge_cases.txt).
+  // Throws std::logic_error if a traversed material was never
+  // bind_electron()-ed.
+  StepAudit transport(Particle &p, random::Rng &rng,
+                      ParticleStack &secondaries) const;
+
+private:
+  // Same tolerance-family constants as TransportLoop (documented there).
+  static constexpr double kBoundaryBump = 1e-9;
+  static constexpr int kMaxVoidHops = 64;
+
+  // Deposit the particle's remaining energy in `cell` and, for a positron,
+  // push the two annihilation photons from the stopping point.
+  void terminate(Particle &p, int cell, random::Rng &rng,
+                 ParticleStack &secondaries, StepAudit &audit) const;
+
+  int traverse_void(Particle &p) const;
+
+  const geometry::Navigator &nav_;
+  LoopConfig cfg_;
+  Tallies tallies_;
+};
+
+} // namespace nse::transport
