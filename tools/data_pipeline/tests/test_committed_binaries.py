@@ -138,9 +138,99 @@ def test_electron_pb_tables(electron):
         extract_electron.TABLE_EXCITATION_ELOSS,
         extract_electron.TABLE_BREMS_ELOSS,
         extract_electron.TABLE_BREMS_SPECTRUM,
+        extract_electron.TABLE_COLLISION_STOPPING,
+        extract_electron.TABLE_RADIATIVE_STOPPING,
     ):
         assert tid in tables, f"missing electron table {tid}"
-    assert any(t > extract_electron.SUBSHELL_BASE for t in tables)
+    assert any(
+        extract_electron.SUBSHELL_BASE < t < extract_electron.RECOIL_SPECTRUM_BASE
+        for t in tables
+    )
+    assert any(t > extract_electron.RECOIL_SPECTRUM_BASE for t in tables)
+
+
+def test_electron_stopping_tables_all_elements(electron):
+    """Stage E1: derived stopping tables present and window-covering for
+    every element, positive everywhere, exact log companions."""
+    for z in electron.elements():
+        for tid in (
+            extract_electron.TABLE_COLLISION_STOPPING,
+            extract_electron.TABLE_RADIATIVE_STOPPING,
+        ):
+            e, s, ln_e, ln_s = electron.xs(z, tid)
+            assert e[0] <= window.WINDOW_LO and e[-1] >= window.WINDOW_HI, (z, tid)
+            assert np.all(np.diff(e) > 0), (z, tid)
+            assert np.all(np.isfinite(s)) and np.all(s > 0), (z, tid)
+            assert np.array_equal(ln_e, np.log(e)) and np.array_equal(
+                ln_s, np.log(s)
+            ), (z, tid)
+
+
+def test_electron_recoil_spectra_match_subshell_tables(electron):
+    """Every per-subshell ionisation xs table has its recoil spectrum
+    (and vice versa), for a spread of elements."""
+    for z in (1, 13, 29, 82, 100):
+        tables = electron.tables(z)
+        xs_d = {
+            t - extract_electron.SUBSHELL_BASE
+            for t in tables
+            if extract_electron.SUBSHELL_BASE
+            < t
+            < extract_electron.RECOIL_SPECTRUM_BASE
+        }
+        sp_d = {
+            t - extract_electron.RECOIL_SPECTRUM_BASE
+            for t in tables
+            if t > extract_electron.RECOIL_SPECTRUM_BASE
+        }
+        assert xs_d == sp_d, z
+
+
+def test_recoil_spectra_tabulate_the_slower_electron(electron, relaxation):
+    """The EEDL convention the stopping-power derivation rests on (plan W1):
+    each recoil distribution's support ends at (E_inc - E_bind)/2 — the
+    slower of the two indistinguishable outgoing electrons. Verified
+    against the EADL binding energies in relaxation.bin."""
+    for z in (1, 13, 29, 82):
+        designators = relaxation.get(
+            z, extract_relaxation.TABLE_DESIGNATORS, binfmt.COMP_VALUE
+        )
+        binding = relaxation.get(
+            z, extract_relaxation.TABLE_BINDING_ENERGY, binfmt.COMP_VALUE
+        )
+        b_by_d = dict(zip(designators.tolist(), binding.tolist()))
+        for tid in electron.tables(z):
+            d = tid - extract_electron.RECOIL_SPECTRUM_BASE
+            if d <= 0:
+                continue
+            e_inc = electron.get(z, tid, binfmt.COMP_E)
+            offsets = electron.get(z, tid, binfmt.COMP_OFFSETS)
+            eout = electron.get(z, tid, binfmt.COMP_EOUT)
+            for i in range(e_inc.size):
+                if e_inc[i] < max(2.0 * b_by_d[d], 1e-3):
+                    continue  # near threshold (or far below the engine's
+                    # 1 keV transport floor) the evaluated support blurs
+                top = float(eout[int(offsets[i + 1]) - 1])
+                half_above_binding = 0.5 * (e_inc[i] - b_by_d[d])
+                assert top == pytest.approx(half_above_binding, rel=2e-2), (
+                    z,
+                    d,
+                    float(e_inc[i]),
+                )
+
+
+def test_electron_stopping_spot_values(electron):
+    """Order-of-magnitude anchors through the committed bytes (exact
+    agreement is the ESTAR gate's job): Al collision stopping at 1 MeV
+    ~ 1.47 MeV cm2/g, radiative ~ 1.4% of it."""
+    e, s, ln_e, ln_s = electron.xs(13, extract_electron.TABLE_COLLISION_STOPPING)
+    a_al = 26.981538408
+    to_mass = 6.02214076e23 * 1e-24 / a_al
+    s_col = np.exp(np.interp(np.log(1.0), ln_e, ln_s)) * to_mass
+    assert s_col == pytest.approx(1.465, rel=0.03)  # ESTAR: 1.465
+    e, s, ln_e, ln_s = electron.xs(13, extract_electron.TABLE_RADIATIVE_STOPPING)
+    s_rad = np.exp(np.interp(np.log(1.0), ln_e, ln_s)) * to_mass
+    assert s_rad == pytest.approx(2.119e-2, rel=0.05)  # ESTAR: 2.119e-2
 
 
 def test_electron_brems_spectrum_consistent(electron):

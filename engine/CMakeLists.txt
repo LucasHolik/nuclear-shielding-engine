@@ -15,6 +15,7 @@ add_library(nse_engine STATIC
   src/tally/dose.cpp
   src/transport/source.cpp
   src/transport/transport_loop.cpp
+  src/transport/electron_loop.cpp
   src/geometry/slab_geometry.cpp
   src/geometry/surface.cpp
   src/geometry/csg.cpp

@@ -1,0 +1,163 @@
+{
+ "config": {
+  "e_lo_mev": 0.01,
+  "e_hi_mev": 20.0,
+  "low_e_bound_mev": 0.1,
+  "s_col_low_tol": 0.08,
+  "s_col_tol": 0.08,
+  "s_rad_tol": 0.05,
+  "csda_low_tol": 0.1,
+  "csda_tol": 0.07,
+  "gas_matnos": [
+   "001"
+  ],
+  "gas_s_col_tol": 0.16,
+  "gas_csda_tol": 0.11
+ },
+ "pass": true,
+ "counts": {
+  "compared": 1749,
+  "failed": 0,
+  "out_of_window": 308
+ },
+ "worst_per_quantity": {
+  "s_col": {
+   "material": "001",
+   "energy_mev": 20.0,
+   "estar": 4.698,
+   "pipeline": 4.033868721481177,
+   "rel_diff": -0.14136468252848522,
+   "tol": 0.16
+  },
+  "s_rad": {
+   "material": "001",
+   "energy_mev": 20.0,
+   "estar": 0.2046,
+   "pipeline": 0.21166222466735932,
+   "rel_diff": 0.03451722711319305,
+   "tol": 0.05
+  },
+  "csda_range": {
+   "material": "001",
+   "energy_mev": 20.0,
+   "estar": 4.51,
+   "pipeline": 4.923006958578957,
+   "rel_diff": 0.09157582230132078,
+   "tol": 0.11
+  }
+ },
+ "failures": [],
+ "n_failures_total": 0,
+ "materials": {
+  "001": {
+   "file": "estar_001_H.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 20.0,
+    "rel_diff": -0.14136468252848522
+   }
+  },
+  "004": {
+   "file": "estar_004_Be.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 0.7,
+    "rel_diff": 0.04197060475170278
+   }
+  },
+  "013": {
+   "file": "estar_013_Al.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 0.01,
+    "rel_diff": -0.029148254605260382
+   }
+  },
+  "014": {
+   "file": "estar_014_Si.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 0.0125,
+    "rel_diff": -0.026825266297791694
+   }
+  },
+  "026": {
+   "file": "estar_026_Fe.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 0.0125,
+    "rel_diff": -0.05304330645909461
+   }
+  },
+  "029": {
+   "file": "estar_029_Cu.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 3.5,
+    "rel_diff": 0.0743690551559788
+   }
+  },
+  "047": {
+   "file": "estar_047_Ag.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 0.025,
+    "rel_diff": -0.04516665205994541
+   }
+  },
+  "074": {
+   "file": "estar_074_W.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "csda_range",
+    "energy_mev": 0.01,
+    "rel_diff": -0.05223852372390314
+   }
+  },
+  "082": {
+   "file": "estar_082_Pb.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "csda_range",
+    "energy_mev": 0.01,
+    "rel_diff": -0.05397220066633357
+   }
+  },
+  "092": {
+   "file": "estar_092_U.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "csda_range",
+    "energy_mev": 0.01,
+    "rel_diff": -0.09126526544900848
+   }
+  },
+  "276": {
+   "file": "estar_276_Water.txt",
+   "pass": true,
+   "n_rows": 81,
+   "worst": {
+    "quantity": "s_col",
+    "energy_mev": 1.75,
+    "rel_diff": 0.05548047743343232
+   }
+  }
+ }
+}
