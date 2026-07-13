@@ -3,11 +3,11 @@
   "format": "NSDB",
   "format_version": 1,
   "spec": "docs/data_format.md",
-  "generated": "2026-07-06T10:56:10+00:00",
+  "generated": "2026-07-13T04:46:22+00:00",
   "pipeline": {
     "package": "nse-data-pipeline",
     "version": "0.1.0",
-    "git_commit": "428c79bd8d945bb1b156ed05510a315c70ac16f8"
+    "git_commit": "58b7a0be361a33680ad2d957986b368c8ff5cc83"
   },
   "sources": [
     {
@@ -17,6 +17,14 @@
       "filename": "EEDL2017.ALL",
       "url": "https://www-nds.iaea.org/epics2017/ENDF2017/EEDL2017.ALL",
       "sha256": "f2e8eabee8f92ca8d719dcbf77f8a70b9417724f76db66737ee9fd7477d0fd73"
+    },
+    {
+      "name": "eadl2017",
+      "library": "EPICS2017",
+      "sublibrary": "EADL (atomic relaxation)",
+      "filename": "EADL2017.ALL",
+      "url": "https://www-nds.iaea.org/epics2017/ENDF2017/EADL2017.ALL",
+      "sha256": "3e95100afbbacb3cab7df47cfeb8bcd15fe4a63f60b0a12b13a281e0b19189f0"
     }
   ],
   "transport_window_mev": [
@@ -130,5 +138,5 @@
     99,
     100
   ],
-  "payload_sha256": "e06f17a92b658971c5856b117338ceeec71b1aebe0315de4f0348dcc57d76b4b"
+  "payload_sha256": "45e6ee50f70495d68303586d38fff54e32d9cd9ceafff65b2a627f9fadc1dba3"
 }
