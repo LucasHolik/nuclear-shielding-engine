@@ -2,6 +2,8 @@ PHASE 7 STAGE E2 — CLASS II HARD EVENTS + PHOTON COUPLING: CHANGE SUMMARY
 ========================================================================
 
 Branch: claude/part-e2-implementation-pvtfte, 2026-07-13.
+Commit de08767 "Phase 7 E2: Class II hard events + photon<->electron coupling"
+(32 files changed, +2691/-120); this change summary completed in a follow-up.
 Executes the detailed E2 plan in plan.txt (work packages W1-W6); the plan's
 E2 section now carries the measured numbers and resolved open questions.
 
@@ -103,9 +105,25 @@ Pipeline (10 new, tools/data_pipeline/):
   == S_col in the threshold->0 limit; and the EEDL recoil spectra follow the
   analytic Moller 1/W^2 shape. NO electron.bin regeneration.
 
-Suite status: full C++ suite green Debug (191/191); pipeline committed-byte
-suite green (64). Photon path: coupling-off reproduces the entire pre-E2
-suite unchanged; photon.bin/electron.bin/relaxation.bin byte-identical.
+Suite status: full C++ suite green in Debug (191/191, asserts + the strict
+per-history V4 audit live) and Release with -Werror, engine-only
+(NSE_BUILD_APP=OFF) (191/191); the pipeline committed-byte suite is green
+(64 tests, incl. the 10 new E2 gates). Photon path: coupling-off reproduces
+the entire pre-E2 suite unchanged; photon.bin/electron.bin/relaxation.bin
+byte-identical (no pinned hash bumped). Measured E2 numbers: thresholds
+w_cut = k_cut = 0.01 MeV; radiative consistency N<k> vs S_rad <=7% across
+10 keV-20 MeV; collision moment vs S_col <=5%; simulated radiative yield vs
+the stopping-table CSDA yield within 20% (Al, 10 MeV); EEDL vs analytic
+Moller ratio flat to <20% in the hard-delta band. Full detail + rationale in
+plan.txt's E2 RESULTS block.
+
+Environment notes (not repository changes): the pipeline gates read committed
+BYTES only, so they run offline without openmc (numpy < 2 for np.trapz). The
+GUI app (NSE_BUILD_APP=ON) could not be configured in this environment — GLFW
+needs the wayland-scanner system tool, which is absent — but that is a
+pre-existing environment limitation, unrelated to E2: the engine builds and
+links cleanly and the app's only engine touchpoint (make_photon_processes)
+stays API-compatible through the new defaulted parameters.
 
 6. BOOKKEEPING (W6)
 -------------------
@@ -121,3 +139,33 @@ suite unchanged; photon.bin/electron.bin/relaxation.bin byte-identical.
 - docs/data_format.md: unchanged (no regen). docs 7.7: unchanged (E2 behaves
   as the Class II split it already describes). Next Phase 7 work: promote the
   E3 (multiple scattering) outline to a detailed plan.
+
+7. FILE INVENTORY (commit de08767; 32 files, +2691/-120)
+--------------------------------------------------------
+NEW (12):
+  engine/include/nse/data/spectrum_sampler.hpp
+  engine/src/data/spectrum_sampler.cpp
+  engine/include/nse/physics/electron_process.hpp
+  engine/src/physics/electron_process.cpp
+  engine/include/nse/physics/electron_process_manager.hpp
+  engine/src/physics/electron_process_manager.cpp
+  tests/engine/data/test_spectrum_sampler.cpp
+  tests/engine/data/test_electron_restricted.cpp
+  tests/engine/transport/test_electron_coupling.cpp
+  tools/data_pipeline/data_pipeline/moller.py
+  tools/data_pipeline/tests/test_e2_consistency.py
+  changes_E2.txt
+MODIFIED (20):
+  engine/CMakeLists.txt (+ spectrum_sampler / electron_process[_manager] .cpp)
+  engine/include/nse/data/material.hpp, engine/src/data/material.cpp
+  engine/include/nse/physics/process.hpp, engine/src/physics/process.cpp
+  engine/include/nse/physics/process_manager.hpp,
+    engine/src/physics/process_manager.cpp
+  engine/include/nse/physics/kinematics.hpp, engine/src/physics/kinematics.cpp
+  engine/include/nse/transport/transport_loop.hpp (LoopConfig w_cut/k_cut)
+  engine/include/nse/transport/electron_loop.hpp,
+    engine/src/transport/electron_loop.cpp
+  engine/include/nse/sim/simulation.hpp, engine/src/sim/simulation.cpp
+  tests/CMakeLists.txt (+ the three new C++ test files)
+  tests/engine/data/nsdb_builder.hpp (+ spectrum_table helper)
+  ARCHITECTURE.md, docs/edge_cases.txt, plan.txt, rough_plan.txt
