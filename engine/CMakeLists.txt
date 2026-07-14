@@ -7,10 +7,13 @@ add_library(nse_engine STATIC
   src/data/data_library.cpp
   src/data/material.cpp
   src/data/relaxation_data.cpp
+  src/data/spectrum_sampler.cpp
   src/physics/attenuation.cpp
   src/physics/kinematics.cpp
   src/physics/process.cpp
   src/physics/process_manager.cpp
+  src/physics/electron_process.cpp
+  src/physics/electron_process_manager.cpp
   src/physics/relaxation.cpp
   src/tally/dose.cpp
   src/transport/source.cpp

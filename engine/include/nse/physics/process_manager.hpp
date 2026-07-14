@@ -94,9 +94,21 @@ ProcessManager make_photon_processes_without_coherent();
 // `production_cutoff` (MeV) bounds the cascade. Passing nullptr rebuilds
 // the pure-kerma set EXACTLY — the A/B switch the cascade validation and
 // the existing Phase 4/5 regressions rely on.
+//
+// `couple_charged` (Phase 7 E2, U2): flip the photon -> electron coupling ON
+// — Compton recoils, photoelectrons and pair leptons stop depositing as
+// kerma and become real particles for the ElectronLoop, and pair production
+// stops emitting the creation-point annihilation photons (the transported
+// positron annihilates at its end of path). Default false reproduces the
+// kerma / Phase 6 behaviour bit-for-bit (the non-negotiable A/B and
+// regression floor). Coupled runs pair this with a matching
+// ElectronProcessManager and Materials bound at the run's thresholds.
 ProcessManager make_photon_processes(const data::RelaxationData *relaxation,
-                                     double production_cutoff = 1e-3);
-ProcessManager make_photon_processes_without_coherent(
-    const data::RelaxationData *relaxation, double production_cutoff = 1e-3);
+                                     double production_cutoff = 1e-3,
+                                     bool couple_charged = false);
+ProcessManager
+make_photon_processes_without_coherent(const data::RelaxationData *relaxation,
+                                       double production_cutoff = 1e-3,
+                                       bool couple_charged = false);
 
 } // namespace nse::physics

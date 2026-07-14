@@ -42,7 +42,7 @@ double booked_energy(const transport::Particle &p)
 RunResult Simulation::run(std::uint64_t n_histories) const
 {
   transport::TransportLoop loop(nav_, pm_, cfg_, tallies_);
-  transport::ElectronLoop electron_loop(nav_, cfg_, tallies_);
+  transport::ElectronLoop electron_loop(nav_, cfg_, tallies_, epm_);
   transport::ParticleStack stack;
 
   tally::MomentAccumulator source_acc, deposited_acc, escaped_acc;
