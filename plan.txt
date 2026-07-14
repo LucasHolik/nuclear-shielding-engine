@@ -322,8 +322,68 @@ where step size gains physics teeth).
 
 
 ================================================================
-STAGE E2 — CLASS II HARD EVENTS: DETAILED PLAN (in flight, 2026-07-13)
+STAGE E2 — CLASS II HARD EVENTS: DONE 2026-07-13
 ================================================================
+
+E2 RESULTS (recorded at merge; the detailed plan below was executed with the
+decisions/deviations noted here):
+
+  - Thresholds: w_cut = k_cut = 0.01 MeV (10 keV) as the coupled-run start
+    (LoopConfig::electron_w_cut/k_cut; validated > energy_cutoff = 1 keV).
+    +inf (the default) is the E1 A/B mode: restricted range == total range,
+    no hard channel, no hard-event RNG drawn -> electron transport
+    bit-for-bit E1, and the photon coupling flip defaults OFF -> Phase 4-6
+    kerma/cascade bit-for-bit (the entire pre-E2 suite passes unchanged,
+    191/191).
+  - NO electron.bin regeneration (D-E2-1 confirmed): the restricted stopping
+    powers and hard cross sections are derived COLD at bind time from the
+    E1-committed spectra (id 8, 200+d) and cross sections (id 3, 100+d,
+    9/10). W1 turned "the committed data suffices, self-consistently" into a
+    permanent pipeline gate (test_e2_consistency.py): coverage + the
+    threshold->0 moment identities N<k> == S_rad (<=7% across 10 keV-20 MeV;
+    id 7 LAW=8 mean vs id 8 spectrum mean) and sum_d sigma_ion,d(B+<W>) +
+    sigma_exc<W_exc> == S_col (<=5%). photon.bin/electron.bin/relaxation.bin
+    byte-identical (no pins bumped).
+  - Restricted-stopping subtraction includes the HARD binding (B + W per hard
+    ionisation), not the plan's D-E2-1 shorthand (W only): ejecting a bound
+    electron costs B, and B must leave the continuous channel to feed the
+    cascade without creating energy. Binding read from relaxation.bin at bind
+    time (cold). Restricted S floored at 1e-4 of total to absorb the few-%
+    id9/10-vs-spectrum inconsistency (never binds in-window). Documented in
+    edge_cases.txt.
+  - SpectrumSampler (nse::data, NEW, reusable for E3 elastic): per-distribution
+    exact closed-form restricted integrals + inverse-CDF sampling, with
+    statistical incident-bracket selection kept consistent so
+    sigma_hard = sigma*prob_above and the subtraction sigma*energy_above
+    match the sampled tail (unit-tested vs uniform/triangular closed forms).
+  - Secondary-positron annihilation books with vr_delta = 0 (open question
+    resolved): the rest mass came from the parent photon's energy (already
+    the source term) and reappears as the end-of-path 511 keV pair, so the
+    history closes without an annihilation-budget booking (unlike a SOURCE
+    positron). The coupled pair event deposits nothing and pushes e-/e+
+    sharing E - 2 m_e c^2 (equal split; sampled split deferred to E3+).
+  - Hard free-path sampled at step-START energy, event fired at step-END
+    energy; a hard xs that vanished over the step FIZZLES (null selection,
+    the electron continues) — unbiased at f_max = 5%. Optical-depth
+    accumulation deferred (no step-size bias seen in the yield gate).
+  - ElectronProcessManager needs no scatter/absorb split (D-E2-3 resolved
+    analog): electrons run analog at E2.
+  - VALIDATION (graduated to regression, 16 new C++ + 10 new pipeline tests):
+    per-event Liskov identity of all coupled photon + hard electron
+    processes (exact); the STRICT V4 audit closes with the full coupled
+    cascade live (photon -> e-/e+ -> delta/brems/relaxation -> photon ...,
+    incl. transported-positron annihilation); radiative yield of the coupled
+    transport matches the committed stopping-table CSDA yield within 20%
+    (Al, 10 MeV; combined with the E1 ESTAR gate this IS the NIST
+    comparison, factored); delta spectra follow analytic Moller (committed
+    moller.py reference; EEDL/Moller ratio flat to <20% in the hard band for
+    H/C); A/B kerma vs coupled both conserve, coupling raises escaped /
+    lowers deposited (docs 7.7 kerma-failure regime); V5 determinism with
+    the coupled cascade; full suite green Debug 191/191.
+  - Perf: coupled cask-scale perf not separately profiled here (no electron
+    source in the cask smoke; the A/B slab runs are seconds in Debug). Kerma
+    mode stays the cheap path (coupling OFF = zero extra secondaries). Left
+    as an E3 measurement when a cask electron budget matters.
 
 E2 is the physics heart of Phase 7: the point where the electron model
 stops being a smooth energy sink and starts emitting the energetic

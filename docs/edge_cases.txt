@@ -314,3 +314,70 @@ engine/src/transport/electron_loop.cpp, engine/src/data/material.cpp)
   restricted stopping powers arrive with E2's Class II split, which will
   keep total-S mode reachable behind a config switch for its A/B
   validation (U6).
+
+
+ELECTRON/POSITRON CLASS II HARD EVENTS + PHOTON COUPLING (E2, 2026-07-13)
+-------------------------------------------------------------------------
+
+* Restricted stopping is the TOTAL minus the spectrum-integrated hard mean
+  (D-E2-1), computed cold at bind time from the SAME committed spectra the
+  hard events sample (id 8, 200+d) and the total tables (id 9/10). Because
+  id 9/10 were built from the LAW=8 mean transfers (id 6/7) while the hard
+  subtraction integrates the differential spectra (id 8, 200+d), the two
+  estimates of the mean can disagree by a few per cent (<=7% for radiative
+  across 10 keV-20 MeV; pinned by the pipeline consistency gate
+  test_e2_consistency.py). The restricted stopping is therefore floored at
+  1e-4 of the total so the range table stays monotone and finite even where
+  the subtraction would (from that inconsistency) overshoot; the floor never
+  binds in the transport window with sane thresholds. V4 stays EXACT
+  regardless — it is bookkeeping, not mean-matching: every hard event books
+  primary loss == local deposit + pushed secondary energies exactly.
+
+* Hard-ionisation binding is removed from the primary and fed to the Phase 6
+  relaxation cascade (the plan's D-E2-1 shorthand subtracts only the delta
+  kinetic W; the implemented and physically-correct split subtracts B + W
+  for hard events, since ejecting a bound electron costs B, and B must be
+  removed from the continuous channel to feed the cascade without creating
+  energy). The subshell binding is read from relaxation.bin at bind time
+  (a cold read; the hot path stays flat) — Material::bind_electron requires
+  a RelaxationData when the thresholds are finite.
+
+* Class II thresholds are +inf by default: the restricted range table equals
+  the total (E1) range table, no hard channel opens, no hard-event RNG is
+  drawn, and electron transport is bit-for-bit E1. This is the permanent
+  kerma-grade A/B mode (U6). The photon coupling flip is likewise off by
+  default: Compton/photoelectric/pair reproduce the Phase 4-6 kerma /
+  cascade behaviour bit-for-bit (the entire pre-E2 suite passes unchanged).
+
+* Hard-event free path is sampled at the STEP-START energy but the event
+  fires at the STEP-END energy (after the restricted continuous loss). Over
+  a step the cross section can drift (bounded by f_max); if the hard xs has
+  fallen to zero by the step end the event FIZZLES (the process selection
+  returns null) and the electron simply continues — a delta-tracking-style
+  null collision, unbiased and rare at f_max = 5%. The optical-depth
+  accumulation refinement is noted for E3 if a step-size bias appears.
+
+* Secondary-positron annihilation books with vr_delta = 0. A positron made
+  by coupled pair production carries kinetic energy only; its 2 m_e c^2 rest
+  mass came from the parent photon's energy (already the source term), and
+  reappears as the two 511 keV photons at its end-of-path — so the whole
+  history closes WITHOUT booking an annihilation budget (unlike a SOURCE
+  positron, whose rest mass the driver books as +2 m_e c^2). The coupled
+  pair event deposits nothing and pushes e-/e+ sharing E - 2 m_e c^2; the
+  "missing" 2 m_e c^2 is stored as rest mass and released at annihilation.
+  Pinned by the V4-with-full-coupling audit.
+
+* Secondary angles are kerma-grade at E2 (D-E2-5): photoelectrons and pair
+  leptons isotropic, Compton recoils along the exact recoil direction from
+  momentum conservation, delta rays along the Moller two-body recoil angle,
+  brems photons along the UNDEFLECTED electron direction. The primary
+  electron is not deflected by a hard event (multiple scattering is E3).
+  Fine emission angles wash out of every dose distribution until E3 gives
+  the tracks angle, so energy totals — what E2 validates — are unaffected.
+
+* Positron hard deltas keep the U7 electron-tables interim (D-E2-4): EEDL
+  has no evaluated positron recoil spectra, so positrons sample hard deltas
+  from the electron recoil spectra (a few-per-cent shape error on the hard
+  tail, now physical rather than hidden). Analytic Bhabha sampling is the
+  eventual fix, deferred. Pair energy sharing is an equal split at E2; a
+  sampled split is an E3+ refinement.

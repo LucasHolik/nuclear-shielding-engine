@@ -380,7 +380,7 @@ Phase 6 - Full photon cascade  [DONE 2026-07-12]
     (non-fatal) and exposes it for the cascade-enabled process set;
     richer GUI dose surfacing deliberately waits for Phase 9.
 
-Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13]
+Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07-13]
   The big one, built as four validated stages (see docs/, section 7.7):
   E1 CSDA slowing-down -> E2 Class II hard events (delta rays, brems,
   couples back to photons) -> E3 multiple scattering -> E4 boundary
@@ -392,6 +392,15 @@ Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13]
   in the driver (photon loop untouched, bit-for-bit); straight-line CSDA
   ElectronLoop; positron end-of-range annihilation with the 2 m_e c^2
   budget convention. plan.txt has the stage detail and measured numbers.
+  E2 DONE: Class II split — restricted (soft) continuous loss + hard delta
+  rays (with the struck-shell relaxation cascade) and hard bremsstrahlung as
+  ElectronProcess objects, derived cold from the E1-committed spectra (no
+  regen); photon->electron coupling flipped on via a constructor switch on
+  the photon Process set (Compton/photoelectron/pair leptons transported,
+  positron annihilates end-of-path), coupling-off reproduces Phase 4-6 kerma
+  bit-for-bit. Validated: strict V4 with the full coupled cascade, radiative
+  yield vs the stopping tables, delta spectra vs analytic Moller. plan.txt
+  has the measured thresholds/tolerances.
 
 Phase 8 - Neutron transport
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,
