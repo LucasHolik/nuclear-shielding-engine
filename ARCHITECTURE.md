@@ -17,8 +17,24 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 7 stage E2 (Class II hard events + photon
-coupling) complete** — the electron model now emits the energetic
+Current milestone: **Phase 7 stage E3 (elastic multiple scattering)
+complete** — the electron/positron tracks now have ANGLE. A reusable
+`MultipleScatteringSampler` (nse::data) reconstructs the Goudsmit-Saunderson
+net-deflection distribution cold at bind time (Legendre-moment
+exponentiation, the Poisson no-collision delta peeled off for a ring-free
+truncated series) from the id 11 elastic angular data; `Material` combines
+the per-element single-scatter moments by the mixture rule and exposes the
+elastic transport mean free path. The `ElectronLoop` grows a random-hinge
+deflection per step, an `s_max` step-size cap, and MS-off / GS-vs-Highland
+switches on `LoopConfig`. Multiple scattering changes DIRECTION only, so the
+strict V4 audit closes exactly with MS live; MS-off is the E1/E2 straight
+line bit-for-bit. The data-format contract and pipeline for the id 11
+elastic angular tables (MF=26 MT=525, kind `angular`) are in place; the
+electron.bin regeneration and the published-data backscatter gate run in the
+openmc-equipped pipeline environment (wired + auto-skipping until then). The
+remaining E3 staging errors (no straggling, hinge boundary straddle) are
+E4's. Prior milestone — **Phase 7 stage E2 (Class II hard events + photon
+coupling)** — the electron model emits the energetic
 secondaries that couple the cascade back together. The continuous slowing
 down splits into a *restricted* (soft) continuous loss plus discrete hard
 events above configurable thresholds: hard delta rays (with the struck-shell
@@ -47,7 +63,7 @@ neutron transport) is marked _(planned)_.
 | `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`.                                                                    | Keeps raw-format parsing out of the engine entirely (Dependency Inversion).                  |
 | `data/processed/`      | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open.                                                                                 | The data the engine actually memory-maps.                                                    |
 | `data/photon/`         | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.**                                                                                                                                                          | Feeds the Phase 0 XCOM acceptance gate.                                                      |
-| `data/electron/`       | NIST ESTAR stopping-power/range tables (elements + water). **Validation/regression reference only — never the runtime source.**                                                                                                                               | Feeds the Phase 7 E1 ESTAR acceptance gate.                                                  |
+| `data/electron/`       | NIST ESTAR stopping-power/range tables (elements + water) and published electron backscatter coefficients (`backscatter_eta.txt`). **Validation/regression reference only — never the runtime source.**                                                        | Feeds the Phase 7 E1 ESTAR gate and the E3 backscatter gate.                                 |
 | `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
 | `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
 | `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs.                                                                      | Enforces the acceptance criteria that graduate into permanent regressions.                   |
@@ -78,7 +94,8 @@ one job:
   excitation, ionisation, the derived stopping tables 9/10, subshell
   addressing 100+d / 200+d). Sibling of `photon_tables`; E1 consumes the
   stopping tables, E2 the bremsstrahlung/ionisation cross sections and the
-  spectrum tables (8, 200+d), elastic stays for E3.
+  spectrum tables (8, 200+d), E3 the total elastic xs (1) and the elastic
+  angular tables (11).
 - `spectrum_sampler` — the reusable cold-built sampler over one element's
   ragged `spectrum` table (E2): probability above / mean above a threshold
   and inverse-CDF sampling of a secondary energy, with statistical
@@ -86,6 +103,15 @@ one job:
   sigma·prob_above` and the restricted-stopping subtraction stay
   self-consistent. Consumed at bind time (building Material's flat hard-xs
   tables) and per hard event; **only** samples, no physics selection.
+- `multiple_scattering_sampler` — the reusable cold-built Goudsmit-Saunderson
+  net-deflection sampler (E3), the angular sibling of `spectrum_sampler`.
+  Built once per material from the combined single-scatter Legendre moments +
+  the macroscopic elastic xs; reconstructs the compound-Poisson deflection
+  distribution (coefficients `exp(-s(1-G_l))`, the no-collision delta peeled
+  off) into a (energy × path-in-elastic-mfp × mu) CDF table cold, and answers
+  `sample_deflection_cos(energy, path, rng)` with a flat lookup + one
+  inverse-CDF draw (U4). SRP-separate from `spectrum_sampler`: two classes,
+  two reasons to change; they share only the on-disk ragged encoding.
 - `relaxation_tables` — the relaxation.bin taxonomy: the EADL subshell
   designator convention and the transition-table component ids. Sibling of
   `photon_tables`; the loader stays physics-free.
@@ -105,7 +131,14 @@ one job:
   macroscopic hard ionisation / bremsstrahlung cross sections, and holds the
   per-channel `SpectrumSampler`s the hard Processes draw from — all cold and
   flat (U4). Thresholds = +inf collapse the restricted tables onto the total
-  ones and open no hard channel (the E1 A/B mode).
+  ones and open no hard channel (the E1 A/B mode). Since E3, given an
+  `MsConfig`, the binding also builds the elastic **multiple-scattering**
+  layer: the per-element single-scatter moments (from id 11) mixture-combined
+  into a bound `MultipleScatteringSampler`, the macroscopic elastic transport
+  cross section / mean free path, and the material radiation length for the
+  Highland A/B model. Absent an `MsConfig` (the default) scattering stays
+  unbound — the E1/E2 straight-line behaviour, so photon-only and MS-off runs
+  pay nothing.
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
@@ -243,7 +276,17 @@ Material's macroscopic hard cross section. When it wins, the loop fires the
 selected `ElectronProcess` at the step end, which pushes the delta / brems /
 cascade secondaries onto the shared stack. An optional
 `ElectronProcessManager*` (nullptr = pure E1 CSDA) selects the hard set;
-`LoopConfig` carries the `w_cut` / `k_cut` thresholds.
+`LoopConfig` carries the `w_cut` / `k_cut` thresholds. Since E3, with
+`LoopConfig::electron_ms` on, the step grows a final `s_max` transport-mfp
+cap and applies the net elastic deflection via the **random hinge** (interior
+steps rotate the direction between two straight sub-moves; a boundary-limited
+step keeps the crossing point exact and rotates the outgoing direction).
+Multiple scattering is continuous stepping mechanics, not a Process — it is
+NOT added to `ElectronProcessManager`; the deflection comes from the bound
+`MultipleScatteringSampler` (GS) or the Highland model, selected by
+`LoopConfig::electron_ms_model`. MS changes direction only, so `StepAudit`
+and the V4 audit are untouched. MS off (the default) draws no MS RNG — the
+E1/E2 straight line bit-for-bit.
 
 ### Tallies — `nse/tally/` (built; SRP)
 

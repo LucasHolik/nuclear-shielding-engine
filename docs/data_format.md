@@ -169,6 +169,37 @@ A single bare array (relaxation data). The array is stored under
 `component_id = 2` with the dtype given in its TOC entry. Element order is
 significant and defined per table in section 3.
 
+### 2.7 Angular tables (kind `angular`)
+
+Ragged family of scattering-angle distributions, one distribution per
+incident-energy grid point (Phase 7 E3; EEDL elastic angular distributions).
+**Encoded exactly like the `spectrum` kind (section 2.4)** — the same four
+component arrays with the same ragged-offset layout — but the outgoing axis is
+the scattering-angle cosine `mu = cos(theta)` in `[-1, 1]`, dimensionless,
+rather than an outgoing energy in MeV:
+
+| `component_id` | dtype | contents                                                                                                |
+| -------------: | ----- | ------------------------------------------------------------------------------------------------------- |
+|              1 | f64   | `E_inc` — incident energy grid, MeV, strictly increasing, `n` points                                    |
+|              5 | u64   | `offsets` — `n + 1` indices into components 6/7; distribution `i` occupies `[offsets[i], offsets[i+1])` |
+|              6 | f64   | `mu` — concatenated `cos(theta)` grids, **dimensionless in `[-1, 1]`**, strictly increasing within each distribution |
+|              7 | f64   | `pdf` — concatenated angular densities, **per unit `mu`**, normalised so `∫ f(mu) dmu = 1` over `[-1, 1]` |
+
+Within one distribution, interpolate `pdf` linearly in `mu` (EEDL evaluates
+the elastic angular law with `LEP`-style linear-linear interpolation).
+`offsets[0] = 0` and `offsets[n] = count(component 6) = count(component 7)`.
+
+Minting a distinct `angular` kind (rather than overloading `spectrum`) keeps
+the component-6/7 units honest — a reader must not be told component 6 is
+"outgoing energy, MeV" for one `table_id` and "cos(theta), dimensionless" for
+another. This is the same same-layout/different-meaning idiom the `stopping`
+kind (2.5) applies to the `xs` layout. Adding a kind does not change the
+container (`format_version` stays 1); it shares the ragged writer/validator in
+`binfmt.py`. The raw evaluated pdf is committed as-is — no Legendre
+coefficients or transport moments are baked in (those are derived cold at bind
+time by the engine, so no runtime-policy quantity is pinned into the
+regenerable cache).
+
 ## 3. Libraries and table ids
 
 One file per library. `table_id` meanings are **per-library**. Subshells are
@@ -207,6 +238,7 @@ Source: EPICS2017 EEDL sublibrary, ENDF-6 translation. All elements Z = 1–100.
 |          8 | `spectrum` | bremsstrahlung outgoing-photon spectra (MF=26, MT=527, LAW=1, LANG=1, LEP=2) |
 |          9 | `stopping` | collision stopping cross section, MeV·barn (derived; section 2.5)            |
 |         10 | `stopping` | radiative stopping cross section, MeV·barn (derived; section 2.5)            |
+|         11 | `angular`  | elastic scattering angular distributions, `f(mu\|E)` (MF=26, MT=525, LAW=2; section 2.7) |
 |    100 + d | `xs`       | ionisation of subshell d (MF=23, MT=533+d)                                   |
 |    200 + d | `spectrum` | ionisation recoil spectra of subshell d (MF=26, MT=533+d, LAW=1, LANG=1, LEP=2) |
 
@@ -216,8 +248,14 @@ E_bind(d))/2`. This is pinned by a pipeline test. Tables 9/10/200+d were
 added by Phase 7 stage E1; adding table ids is not a container format
 change (`format_version` stays 1).
 
-Not extracted yet (added when Phase 7 stage E3 defines its needs): elastic
-angular distributions (MF=26, MT=525).
+Table 11 (elastic angular distributions, kind `angular`, section 2.7) was
+added by Phase 7 stage E3 for multiple scattering. **EEDL convention pinned by
+a pipeline test:** the full elastic angular distribution `f(mu|E)` is filed
+under MT=525 (despite the generic ENDF "large-angle" meaning of that MT), and
+the magnitude it pairs with is the MT=526 **total** elastic cross section
+(table id 1), not the MT=525 large-angle cross section (table id 2). The pdf
+normalises to 1 over `mu ∈ [-1, 1]`; the engine derives the elastic transport
+cross section `σ_tr(E) = σ_el(E) · ∫ (1 − mu) f(mu|E) dmu` cold at bind time.
 
 ### 3.3 `relaxation.bin` — atomic relaxation (EADL2017)
 

@@ -1,0 +1,183 @@
+PHASE 7 STAGE E3 — ELASTIC MULTIPLE SCATTERING: CHANGE SUMMARY
+==============================================================
+
+Branch: claude/phase-7-e3-implementation-y9uz63, 2026-07-14.
+Executes the detailed E3 plan in plan.txt (work packages W1-W5); the plan's
+E3 section now carries the measured numbers, resolved open questions, and the
+data-regeneration caveat below.
+
+E3 gives the electron/positron tracks ANGLE. Through E2 every lepton
+travelled in a straight line while it slowed down; energy totals and
+radiative yields were exact, but WHERE the energy (and the brems photons born
+along the track) ended up was only qualitatively right. E3 samples the net
+angular deflection each condensed-history step accumulates from the thousands
+of tiny elastic Coulomb scatters within it, so the track curves, dose spreads
+laterally, and — the headline — electrons can turn far enough to leave the
+target they entered (backscatter).
+
+
+0. DATA-REGENERATION CAVEAT (read first — the honest scope note)
+----------------------------------------------------------------
+The real backscatter acceptance gate needs the EEDL elastic angular data
+(MF=26 MT=525) in electron.bin. That extraction runs through openmc.data,
+which — like the raw EEDL/EPICS files — is NOT available in this merge
+environment (the same split the repo already draws between the engine and the
+openmc-equipped pipeline). So this change delivers, in full:
+
+  * the FORMAT CONTRACT for the id 11 elastic angular tables (data_format.md
+    2.7, kind `angular`);
+  * the PIPELINE code to extract + write + validate them (readers LAW=2 parse,
+    extract_electron, binfmt.angular_table, the E3 consistency gate);
+  * the COMPLETE ENGINE: the MultipleScatteringSampler, the Material elastic
+    transport layer, the ElectronLoop random-hinge / step-control / MS-off /
+    GS-vs-Highland machinery, all VALIDATED against synthetic closed-form
+    angular data;
+
+and WIRES (auto-skipping until electron.bin carries id 11) the published-data
+gates that need the real data: the backscatter eta(Z,E) acid test, transverse
+spread, the GS-vs-Highland RMS cross-check, and the depth-dose shape
+assertion. Regenerating electron.bin in an openmc environment
+(`python -m data_pipeline build`) graduates those gates automatically; their
+honest EEDL-vs-benchmark tolerances are calibrated on that first real build
+and written back into plan.txt E3 RESULTS and test_electron_backscatter.cpp
+(the ESTAR-gate pattern). The MS PHYSICS and MECHANICS are fully validated
+here; only the absolute-accuracy-vs-published half awaits the regen.
+
+
+1. DATA-FORMAT CONTRACT (docs/data_format.md — updated FIRST, per U5)
+--------------------------------------------------------------------
+- New section 2.7, kind `angular`: ragged scattering-angle distributions,
+  encoded EXACTLY like `spectrum` (2.4) but the outgoing axis is
+  mu = cos(theta) in [-1, 1], dimensionless, pdf per unit mu normalised to 1
+  over the sphere. Minting a distinct kind (over overloading `spectrum`)
+  keeps the component-6/7 units honest — the same-layout/different-meaning
+  idiom `stopping` (2.5) uses over `xs`. format_version stays 1.
+- Section 3.2 (electron.bin) gains id 11 `angular` (MF=26 MT=525 LAW=2), with
+  the EEDL convention PINNED: the full elastic angular pdf is filed under
+  MT=525 but pairs with the MT=526 TOTAL elastic xs (id 1), not the MT=525
+  large-angle xs (id 2); the engine derives sigma_tr cold at bind.
+
+
+2. DATA PIPELINE (tools/data_pipeline/)
+---------------------------------------
+- readers.read_electroatomic: the MF=26 LAW=2 elastic angular record is now
+  PARSED (it was consumed-and-skipped) — TAB2 over incident energies, one
+  LIST record each, LANG in {12, 14} giving NL (mu, f(mu)) pairs; returned
+  under a new "angular" key. LANG=0 (Legendre) is rejected rather than
+  guessed.
+- extract_electron: emits id 11 via _angular_entries (mu + pdf both
+  dimensionless; only the incident grid converts to MeV), window-clipped like
+  everything else. New TABLE_ELASTIC_ANGULAR = 11.
+- binfmt.angular_table: the `angular` writer — a mu-domain check then delegates
+  to the shared ragged spectrum writer/validator.
+- NEW tests/test_e3_consistency.py — the E3 pipeline gate (the analog of E2's
+  moment identities): id 11 present iff id 1, each pdf normalised over mu,
+  sigma_tr = sigma_el * <1-mu> finite/positive/bounded, MT525-vs-MT526 pairing
+  pinned. SKIPS until electron.bin is regenerated with id 11.
+- tests/test_binfmt.py: angular_table round-trip + mu-domain rejection
+  (runnable without openmc).
+- NO electron.bin regeneration performed here (section 0). When it is:
+  data_format.md is already updated (contract-first), the manifest + the
+  pipeline-side hash pin (test_committed_binaries.py) bump, photon.bin /
+  relaxation.bin stay byte-identical. There is NO C++-side pin on electron.bin
+  (only photon.bin, via atomic_weights.hpp — untouched).
+
+
+3. REFERENCE DATA (data/electron/ — NEW, validation reference only)
+-------------------------------------------------------------------
+- backscatter_eta.txt: published normal-incidence electron backscatter
+  coefficients eta(Z, E) for a low-to-high-Z spread (C, Al, Cu, Ag, Au, Pb),
+  provenance-noted, the E3 headline acceptance reference (policy identical to
+  the ESTAR / XCOM files: never a runtime source).
+
+
+4. ENGINE DATA LAYER (W2)
+-------------------------
+- NEW multiple_scattering_sampler.{hpp,cpp} — the reusable cold-built
+  Goudsmit-Saunderson net-deflection sampler (the angular sibling of E2's
+  SpectrumSampler; SRP-separate, shared only by the on-disk encoding).
+  Legendre-moment exponentiation A_l(s) = exp(-s(1-G_l)) with the Poisson
+  no-collision delta (exp(-s) at mu=1) PEELED OFF so the truncated series
+  reconstructs ring-free; a (energy x path-in-elastic-mfp x mu) CDF table is
+  built cold, runtime is a bilinear CDF blend + one inverse draw (U4). Public
+  static single_scatter_moments() (the reusable Legendre-moment op) + a
+  moments constructor let Material combine per-element moments by the mixture
+  rule (linear, exact). Query fixed by D-E3-2:
+  sample_deflection_cos(energy, path, rng). electron_tables gains id 11
+  (ElectronTable::elastic_angular).
+- Material grows, behind bind_electron(lib, thresholds, relax, MsConfig* ms):
+  the bound MS sampler, the macroscopic elastic transport xs / mean free path
+  (electron_sigma_transport / electron_transport_mfp), and — for the Highland
+  A/B model — the Tsai radiation length + sample_highland_deflection_cos.
+  build_scattering() reads id 1 + id 11 per element, computes per-element
+  moments, interpolates them onto the elastic-angular union grid, xs-weight-
+  combines, and constructs the sampler. ms = nullptr (the default) leaves
+  scattering unbound — E1/E2 straight-line behaviour, so photon-only and
+  MS-off runs pay nothing. Requesting MS without id 11 is a FormatError; a
+  scattering query before binding is std::logic_error.
+
+
+5. TRANSPORT (W3)
+-----------------
+- ElectronLoop grows multiple scattering (LoopConfig::electron_ms, default
+  OFF; electron_ms_model = goudsmit_saunderson | highland; electron_s_max =
+  0.3 transport mfp per step). The step min() gains the s_max cap. With MS on
+  the net deflection is applied by the RANDOM HINGE: an interior step splits
+  the path at a uniform hinge and rotates the direction between two straight
+  sub-moves; a BOUNDARY-limited step moves straight to the boundary (exact
+  crossing point) and rotates the OUTGOING direction. Interior steps
+  re-resolve the cell from the landed position (find_cell) so a hinge straddle
+  stays a bounded, valid-state E3 imperfection (E4's rigorous fix). MS off
+  draws NO MS RNG — the E1/E2 loop bit-for-bit. Enabling MS on a material not
+  bound with an MsConfig is a hard std::logic_error. MS changes DIRECTION only
+  — StepAudit and the strict V4 audit are untouched (U3).
+- LoopConfig: electron_ms, electron_ms_model (new MsModel enum), electron_s_max.
+
+
+6. VALIDATION (W4) — measured results
+-------------------------------------
+Runnable NOW (synthetic closed-form data), graduated to regression:
+- test_multiple_scattering_sampler.cpp: transport moment exact vs the analytic
+  law (isotropic G_1=0, forward-peaked G_1=1/3), path->0 gives cos=1, many-mfp
+  relaxes to isotropic, and the STATISTICAL check that the sampled
+  distribution reproduces the analytic <1-cos> the reconstruction was built
+  from (within 0.01 over a path sweep).
+- test_material_scattering.cpp: transport xs / mfp from the combined law,
+  sampled deflection vs analytic, Highland availability + bounds, FormatError
+  without id 11, logic_error before binding.
+- test_electron_multiple_scattering.cpp: V4 EXACT in Debug with MS live (GS +
+  Highland); MS-off books escape=0 / deposit=source (straight line) while MS
+  ON turns a real fraction of a normal beam back out the entry face
+  (BACKSCATTER emergence, > 2% escaped energy) with the books still balancing;
+  determinism (V5) with MS in the mix; enabling MS unbound is a hard error.
+
+Deferred to the id-11 regen (WIRED, auto-skipping):
+- test_electron_backscatter.cpp: the eta(Z, E) acid test — a normal beam on a
+  range-thick slab, number-eta measured by driving ElectronLoop directly and
+  counting histories that escape (all escape is backward), compared to
+  data/electron/backscatter_eta.txt. SKIPS until electron.bin has id 11.
+
+Suite status: full C++ suite green in Debug with MS off preserving every
+pre-E3 anchor bit-for-bit (photon path untouched, U1); the new MS tests pass
+unconditionally; the backscatter gate SKIPS pending the regen. Pipeline:
+binfmt angular tests pass; the E3 consistency gate skips pending the regen.
+
+
+7. BOOKKEEPING (W5)
+-------------------
+- docs/data_format.md: section 2.7 (`angular`) + id 11 (contract-first, W1).
+- ARCHITECTURE.md: milestone advanced to "Phase 7 stage E3 complete"; new
+  seams — MultipleScatteringSampler, the Material elastic-MS layer, the
+  ElectronLoop MS/hinge/step-control, the LoopConfig switches, the
+  data/electron backscatter reference.
+- docs/edge_cases.txt: new "ELECTRON/POSITRON MULTIPLE SCATTERING" section
+  (V4 unchanged, MS-off bit-for-bit, the hinge/boundary straddle E4 defers,
+  the U7 positron-elastic interim, the no-collision-delta peel, the
+  skip-until-regen gates); the E1 straight-line and D-E2-5 secondary-angle
+  entries gain their E3 resolution pointers.
+- rough_plan.txt: Phase 7 entry gains "E3 DONE 2026-07-14" + the stage note.
+- plan.txt: E3 section marked DONE with the RESULTS block (GS scheme, s_max /
+  defaults, hinge decision, Highland kept, resolved open questions, the
+  data-regen caveat).
+- docs/physics_and_simulation.typ: untouched — E3 behaves as section 7.7
+  already promises (GS/Highland + the path-length correction).
