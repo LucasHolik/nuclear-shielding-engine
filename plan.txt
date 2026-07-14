@@ -828,7 +828,14 @@ D-E3-2. The MS angular distribution is PRECOMPUTED COLD AT BIND TIME into a
   tables over a (energy x path-in-transport-mfp) grid) is a genuine open
   question to be measured (build cost vs backscatter accuracy) and written
   back — but the SEAM above is fixed now, exactly as E2 fixed the sampler
-  seam before choosing its internals.
+  seam before choosing its internals. Note the reuse here is a SIBLING, not
+  a widening: the MS sampler reads the elastic angular data with its OWN
+  operations (Legendre moments, net-angle convolution), NOT SpectrumSampler's
+  threshold-restriction API (prob_above / energy_above / sample_above) which
+  is meaningless for an angular pdf. Two classes, two reasons to change
+  (SRP) — the same one-class-one-job discipline that keeps CrossSectionTable
+  and SpectrumSampler separate. What they share is the on-disk ENCODING, not
+  the class (W1).
 
 D-E3-3. STEP-SIZE CONTROL gains a second cap, and f_max gains teeth. MS
   theory is only accurate when the step is short enough that the angular
@@ -931,17 +938,24 @@ W1. Data pipeline — elastic angular distributions into electron.bin
     The elastic total (id 1) and large-angle (id 2) CROSS SECTIONS already
     ship from E1; what is new is the DIFFERENTIAL angular data — the pdf over
     mu = cos(theta) at each incident energy.
-  - data_format.md 3.2 updated FIRST (contract-first): propose table id 11,
-    the elastic angular distributions. Encoding decision to make and record
-    in the doc: the angular pdf is the SAME ragged (incident-energy ->
-    outgoing-variable pdf) shape the `spectrum` kind already carries (section
-    2.4, comp_offsets/comp_eout/comp_pdf), with the outgoing axis
-    reinterpreted as mu in [-1, 1] instead of an energy >= 0. Reusing the
-    `spectrum` container avoids a format change (format_version stays 1) and
-    lets the MS sampler reuse the SpectrumSampler's proven CDF machinery; if
-    mu's sign/interpolation forces a dedicated `angular` kind, that is a
-    format addition and lands in the doc first either way. Recommend reuse;
-    decide during W1 and write the choice into the doc before any C++.
+  - data_format.md updated FIRST (contract-first): a NEW `angular` kind
+    (proposed section 2.7) plus table id 11 for the elastic angular
+    distributions. The encoding BORROWS the ragged `spectrum` byte layout
+    (section 2.4: comp 1 incident grid, comp 5 offsets, comp 6/7 outgoing
+    grids/pdf) exactly as the `stopping` kind (2.5) borrows the `xs` layout —
+    "encoded like the spectrum kind, but the outgoing axis is mu = cos(theta)
+    in [-1, 1], dimensionless, normalised over the sphere." This is the
+    project's established idiom for same-layout / different-meaning tables,
+    and it is chosen over OVERLOADING the `spectrum` kind: overloading would
+    force comp 6/7's documented "outgoing-energy, MeV" / "per MeV" semantics
+    to become a table_id-dependent lie and make every reader special-case
+    id 11. Minting `angular` keeps the contract honest, still shares the
+    ragged writer/validator in binfmt.py, and is not a container change
+    (format_version stays 1 — adding a kind is like adding a table id). The
+    raw evaluated pdf is committed AS-IS; no Legendre coefficients or moments
+    are baked into the binary (they are derived cold at bind, W2 — the
+    D-E2-1 grain: never pin a runtime-policy quantity into the regenerable
+    cache).
   - Regenerate electron.bin + manifest; bump EVERY pinned hash (the pipeline
     committed-binary pytest; re-confirm the C++ side pins photon.bin only via
     atomic_weights.hpp and add/na an electron.bin pin as the E1 note left
@@ -1073,9 +1087,9 @@ W4. Validation & acceptance (E3 gate — graduates into regression)
   - Full suite green Debug + Release, app ON + OFF, headless.
 
 W5. Bookkeeping (same-change rule)
-  - docs/data_format.md: updated in W1 (contract-first) — the new elastic
-    angular table id 11 and its encoding. The FIRST Phase-7 format-doc change
-    (E1 added tables, E2 none).
+  - docs/data_format.md: updated in W1 (contract-first) — the new `angular`
+    kind (section 2.7) and elastic angular table id 11. The FIRST Phase-7
+    format-doc change (E1 added tables under existing kinds, E2 none).
   - ARCHITECTURE.md: new seams — the MultipleScatteringSampler (nse::data),
     the elastic transport tables + MS sampler in Material, the MS/hinge
     mechanics and step-control in ElectronLoop, the MS-off/GS-vs-Highland
