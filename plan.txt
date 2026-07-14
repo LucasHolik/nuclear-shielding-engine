@@ -25,11 +25,11 @@ total. Each stage is treated like a mini-phase in its own right:
 This file therefore contains, at any moment: the umbrella decisions that hold
 across all four stages (so E1 cannot paint E2–E4 into a corner), a DETAILED
 plan for the stage in flight, and OUTLINES for the stages not yet started.
-Right now: E1 is DONE (2026-07-13; measured numbers and resolved open
-questions recorded in its section below), E2 is a DETAILED PLAN in flight
-(its section below, written 2026-07-13), E3–E4 remain outlines. The docs
-(section 7.7) stay the authoritative physics description; this file is the
-engineering plan.
+Right now: E1 and E2 are DONE (both 2026-07-13; measured numbers and
+resolved open questions recorded in their sections below), E3 is a DETAILED
+PLAN in flight (its section below, written 2026-07-14), E4 remains an
+outline. The docs (section 7.7) stay the authoritative physics description;
+this file is the engineering plan.
 
 Rationale: the stages are independently runnable and validatable by design
 (each has its own published-data acceptance targets), the failure modes of
@@ -735,22 +735,512 @@ here at merge, E1-style)
 
 
 ================================================================
-STAGE OUTLINES (detailed plans written when their turn comes)
+STAGE E3 — MULTIPLE SCATTERING: DONE 2026-07-14
 ================================================================
 
-E3 — Multiple scattering
-  Per-step net angular deflection: Goudsmit-Saunderson from the EEDL
-  elastic data (requires the Phase-0-deferred elastic angular
-  distributions, MF=26 MT=525 — pipeline extraction lands here per U5),
-  possibly via Highland/Moliere first as the docs' stepping stone; real
-  step-size control (energy-loss cap per step now has physics teeth);
-  curved-true-path vs straight-displacement correction. Open questions:
-  GS implementation strategy (precomputed angular quadrature tables at
-  bind time vs runtime sampling), step algorithm details, whether the
-  Highland stepping stone ships or stays a dev-only A/B.
-  Accept (7.7): backscatter coefficients vs published high-Z benchmarks;
-  transverse spread; depth-dose shape now expected to approach published
-  curves.
+E3 RESULTS (recorded at merge; the detailed plan below was executed with the
+decisions/deviations and resolved open questions noted here):
+
+  - GS SCHEME (D-E3-2 open question resolved): Goudsmit-Saunderson by
+    LEGENDRE-MOMENT EXPONENTIATION. The net-deflection distribution after a
+    path of s elastic mean free paths has Legendre coefficients
+    A_l(s) = exp(-s (1 - G_l)) with G_l the combined single-scatter moments;
+    the compound-Poisson NO-COLLISION delta (mass exp(-s) at mu = 1) is peeled
+    off ANALYTICALLY and the smooth continuous remainder (coefficients
+    A_l - exp(-s)) is reconstructed cold onto a (energy x path-in-elastic-mfp
+    x mu) CDF table, inverse-sampled at runtime. Peeling the delta is what
+    makes the truncated series ring-free even when the no-scatter mass is large
+    (the naive full-series reconstruction fails there). Chosen over direct
+    multi-convolution / Kawrakow-Bielajew tables: exact for the synthetic
+    closed-form limits, modest build cost. Defaults (MsConfig): legendre_terms
+    64, mu_bins 256 (clustered near mu = +1), path_bins 48 log-spaced over
+    s in [1e-3, 1e3]. The MultipleScatteringSampler (nse::data, NEW) owns this;
+    the seam sample_deflection_cos(energy, path, rng) is fixed so the scheme
+    can be swapped without touching the loop.
+  - MIXTURE RULE (Material, W2): the moments of a mixture of elastic laws are
+    the elastic-xs-weighted sum of the per-element single-scatter moments
+    (linear, EXACT — no mu-grid resampling). Material computes per-element
+    Legendre moments from id 11 cold, interpolates them onto the elastic-
+    angular union grid, xs-weight-combines, and hands the sampler combined
+    moments + Sigma_el(E). Sigma_tr(E) = Sigma_el(E)(1 - G_1) drives the
+    transport mfp / s_max cap.
+  - STEP CONTROL (D-E3-3): s_max default 0.3 transport mean free paths per
+    step (LoopConfig::electron_s_max), a competitor in the E1/E2 step min().
+    Inert with MS off. The E1-deferred step-size study cashes out as: energy
+    books stay step-independent by construction (restricted range table), and
+    the deflection per step is bounded by s_max; the full backscatter-accuracy
+    sweep runs at real-data calibration (below).
+  - MECHANICS (D-E3-4 resolved): the RANDOM HINGE shipped for INTERIOR steps
+    (hinge tau ~ U(0, ds), rotate the direction between the two straight
+    sub-moves via the existing rotate_direction). A BOUNDARY-limited step moves
+    straight to the boundary — keeping the crossing point EXACT — and rotates
+    only the OUTGOING direction; this is the pragmatic hinge/boundary
+    reconciliation (the sub-move split across a face is E4's job). Interior
+    steps re-resolve the cell from the landed position (find_cell) so a
+    hinge-straddle across a nearby face stays a bounded, valid-state
+    imperfection (D-E3-4 "what E3 still gets wrong"), not a crash. MS changes
+    DIRECTION only: the strict V4 audit closes EXACTLY with MS live (verified
+    in Debug across GS and Highland, test_electron_multiple_scattering.cpp) —
+    no new bookkeeping, U3 untouched.
+  - MS-OFF (U6): LoopConfig::electron_ms defaults FALSE and draws NO MS RNG
+    (net angle, azimuth, hinge) when off — the E1/E2 straight-line loop
+    bit-for-bit; the entire pre-E3 suite passes unchanged. s_max is inert with
+    MS off.
+  - HIGHLAND (D-E3-1 fate decided): KEPT as a supported A/B model
+    (LoopConfig::electron_ms_model = highland; Material::sample_highland_
+    deflection_cos over the Tsai radiation length) — the permanent independent
+    RMS cross-check, not retired. GS is the production default.
+  - POSITRON elastic uses the electron sampler (U7/D-E3-6), the running
+    interim sharpened once more (E1 stopping, E2 Moller deltas, E3 elastic
+    angles); edge_cases.txt updated.
+  - VALIDATION shipped (graduated to regression):
+      * MS sampler unit tests (test_multiple_scattering_sampler.cpp): transport
+        moment exact vs the analytic law, path->0 no deflection, many-mfp
+        isotropic limit, and the STATISTICAL check that the sampled distribution
+        reproduces the analytic <1-cos> the reconstruction was built from.
+      * Material MS binding (test_material_scattering.cpp): transport xs /
+        mfp from the combined law, sampled deflection vs analytic, Highland
+        availability, FormatError without id 11.
+      * MS transport (test_electron_multiple_scattering.cpp): V4 EXACT with MS
+        live (GS + Highland), MS-off bit-for-bit, BACKSCATTER EMERGENCE (a
+        real fraction of a normal beam re-emerges through the entry face with
+        MS on and none with MS off), determinism (V5), unbound-material hard
+        error.
+      * Pipeline gate (test_e3_consistency.py): id 11 present iff id 1, pdf
+        normalised over mu, transport xs finite/positive/bounded, MT525-vs-526
+        pairing pinned; binfmt angular_table round-trip (test_binfmt.py).
+  - DATA-REGEN CAVEAT (honest record): the id 11 elastic angular tables were
+    added to the format contract (data_format.md 2.7) and the pipeline
+    (readers LAW=2 parse, extract, binfmt angular_table, consistency gate),
+    but electron.bin was NOT regenerated in the merge environment (no openmc /
+    raw EEDL available there — the same split the repo already draws between
+    the engine and the openmc-equipped pipeline). Consequently the
+    PUBLISHED-DATA gates that need real angular data — the backscatter
+    eta(Z,E) acid test (test_electron_backscatter.cpp + committed
+    data/electron/backscatter_eta.txt), transverse spread, the GS-vs-Highland
+    RMS cross-check, and the depth-dose SHAPE assertion — are WIRED and
+    auto-SKIP until electron.bin carries id 11. Their honest, physics-explained
+    tolerances (EEDL-vs-benchmark, the ESTAR pattern) are calibrated on the
+    first regenerated build and written back here. The MS PHYSICS and MECHANICS
+    are fully validated against synthetic closed-form data above; only the
+    absolute-accuracy-vs-published half awaits the regen.
+  - HASH PIN (W1 open question resolved): no C++-side pin on electron.bin
+    exists (photon.bin is pinned via atomic_weights.hpp; that is untouched).
+    electron.bin is pipeline-pinned (test_committed_binaries.py); the E3 regen
+    bumps that pin and the manifest, photon.bin/relaxation.bin byte-identical.
+
+E3 was the stage that gives the electron tracks ANGLE. Through E2 every
+electron and positron travelled in a straight line while it slowed down
+(the documented E1/E2 staging error); the energy TOTALS and the radiative
+YIELDS were exact, but WHERE the energy — and the brems photons born along
+the track — ended up was only qualitatively right. E3 samples the net
+angular deflection each condensed-history step accumulates from the
+thousands of tiny elastic Coulomb scatters within it, so the track curves,
+dose spreads laterally, and — the headline — electrons can turn far enough
+to leave the target they entered. Backscatter is THE classic acid test of a
+condensed-history implementation (docs 7.7); it is the E3 gate.
+
+Three things land together and the plan keeps them separable:
+
+  (a) a PER-STEP net deflection sampled from multiple-scattering theory
+      (Goudsmit-Saunderson built on the EEDL elastic angular distributions;
+      Highland/Moliere as the docs' stepping stone and a permanent A/B
+      cross-check);
+  (b) STEP-SIZE CONTROL with physics teeth: f_max was a pure accuracy/perf
+      knob through E2 (per-cell deposits were step-independent by
+      construction, E1 RESULTS); now the step also bounds how much angular
+      deflection MS theory folds into one step, so the step length becomes a
+      genuine accuracy parameter and gains a second cap;
+  (c) the PATH-LENGTH correction: the electron's true curved path is longer
+      than the straight chord between step endpoints. Energy loss and hard
+      free paths are reckoned along the true path; the geometry must advance
+      by the (shorter) displacement. E3 adopts the standard random-hinge
+      mechanics to get both moments right.
+
+MS changes DIRECTION only, never energy, so the strict V4 audit (U3) closes
+at E3 exactly as it did at E2 with NO new bookkeeping — a clean property
+worth stating up front: the deflection deposits nothing, the restricted
+range table still books every MeV per step. What E3 must not break is the
+energy books it inherits; what it must earn is the SHAPE it was always
+deferring.
+
+MS-off (straight-line E1/E2 transport) stays reachable as the A/B switch
+(U6), bit-for-bit, exactly as threshold=+inf preserved E1 inside E2.
+
+What E3 still gets wrong (documented, fixed by E4): a hinge step may still
+straddle a material boundary — the classic condensed-history correctness
+trap, whose rigorous fix (boundary-aware step shortening so no MS step
+crosses two materials) is explicitly E4's; per-step energy loss is still the
+MEAN with no Landau/Vavilov straggling (-> E4); positrons still annihilate
+only at end-of-path, never in flight (-> E4). E3's gates (backscatter,
+transverse spread) live in semi-infinite single-material or few-layer
+targets where the boundary-straddle imperfection is bounded and does not
+compromise the acceptance — the same "validate where this stage is right,
+record where it is not yet" discipline E1/E2 used.
+
+
+E3 DESIGN DECISIONS (the ones that shape every work package)
+------------------------------------------------------------
+D-E3-1. GOUDSMIT-SAUNDERSON is the production MS model; HIGHLAND/Gaussian is
+  a permanent dev + validation A/B mode, NOT the shipped physics. Rationale:
+  the E3 gate is backscatter, which is dominated by the LARGE-ANGLE tail of
+  the scattering distribution (electrons that turn > 90 deg). Highland is a
+  small-angle Gaussian approximation for the RMS deflection (docs eq.
+  highland) — it has no large-angle tail and therefore CANNOT reproduce
+  backscatter; shipping it as the only model would fail the acid test by
+  construction. GS is the exact Legendre treatment modern codes prefer
+  (docs 7.7) and carries the full angular shape from the EEDL data. Highland
+  earns its keep anyway: it needs only the radiation length X_0 (no new
+  data), so it is the cheap bootstrap that de-risks the STEPPER mechanics
+  (hinge, step control) before the GS tables are trusted, and it is a
+  permanent independent cross-check of GS's RMS angle in the small-step
+  limit where the two must agree. This resolves the outline's open question
+  in the GS direction; whether Highland stays a supported user mode or
+  retires to dev-only after validation is left to the merge (U6 decision
+  point, E3 OPEN QUESTIONS).
+
+D-E3-2. The MS angular distribution is PRECOMPUTED COLD AT BIND TIME into a
+  reusable data-layer sampler; the GS/Legendre machinery NEVER runs on the
+  hot path (U4). This mirrors E2's single most structural data decision:
+  E2 added the SpectrumSampler (cold-built, flat, inverse-CDF at runtime)
+  for delta/brems spectra, and E3 adds its sibling — a MultipleScattering
+  Sampler (nse::data, NEW, reusable) built once per material from the
+  mixture-rule-combined elastic angular distributions. Runtime per step is
+  two flat lookups + one inverse-CDF draw + the EXISTING rotate_direction
+  helper — the same order of work as a restricted-range lookup, no virtual
+  dispatch (MS is continuous stepping mechanics, not a Process; it is NOT
+  added to ElectronProcessManager). The sampler's query is fixed by this
+  decision so W2/W3 cannot drift:
+      sample_deflection_cos(energy, path_length, rng) -> cos(theta_net)
+  where the net angle is the GS distribution for travelling `path_length`
+  (equivalently, that many elastic transport mean free paths) at `energy`.
+  The INTERNAL tabulation scheme (Legendre-series reconstruction vs direct
+  multi-convolution of the single-scatter law vs Kawrakow-Bielajew GS
+  tables over a (energy x path-in-transport-mfp) grid) is a genuine open
+  question to be measured (build cost vs backscatter accuracy) and written
+  back — but the SEAM above is fixed now, exactly as E2 fixed the sampler
+  seam before choosing its internals. Note the reuse here is a SIBLING, not
+  a widening: the MS sampler reads the elastic angular data with its OWN
+  operations (Legendre moments, net-angle convolution), NOT SpectrumSampler's
+  threshold-restriction API (prob_above / energy_above / sample_above) which
+  is meaningless for an angular pdf. Two classes, two reasons to change
+  (SRP) — the same one-class-one-job discipline that keeps CrossSectionTable
+  and SpectrumSampler separate. What they share is the on-disk ENCODING, not
+  the class (W1).
+
+D-E3-3. STEP-SIZE CONTROL gains a second cap, and f_max gains teeth. MS
+  theory is only accurate when the step is short enough that the angular
+  spread it folds in stays modest; too-long steps under-sample the curvature
+  and mis-place the brems photons. So the E1/E2 step
+      ds = min(f_max energy step, distance_to_boundary,
+               residual restricted range, d_hard)
+  grows ONE more competitor: an MS/path-length cap `s_max`, expressed as a
+  maximum path length per step in units of the elastic transport mean free
+  path (equivalently a maximum <1 - cos theta> per step). f_max stays (it now
+  physically bounds the energy at which the MS sampler is evaluated over the
+  step, not just the range-table linearisation error). Both are LoopConfig
+  knobs; their defaults are MEASURED against the backscatter gate on the
+  first build and written back (the E1/E2 pattern: sane physical start,
+  sweep, record). This is where the E1-deferred convergence study finally
+  runs — step size now has physics teeth (E1 RESULTS said exactly this).
+
+D-E3-4. TRANSPORT MECHANICS = the RANDOM-HINGE method (PENELOPE/EGSnrc
+  standard). This is what "curved-true-path vs straight-displacement
+  correction" (outline, docs 7.7) cashes out to, chosen over the
+  simpler end-of-step deflection + explicit chord-shortening formula because
+  the hinge reproduces BOTH the longitudinal (path-length) and transverse
+  (lateral displacement) moments correctly to second order with no ad-hoc
+  correction factor, and it sets up E4's boundary handling cleanly. Per
+  step of true path length s: pick a hinge point tau uniform in (0, s), move
+  straight by tau, apply the full net MS deflection sampled for s (rotate
+  the direction by theta_net and a uniform azimuth via rotate_direction),
+  then move straight by s - tau. Energy loss over the WHOLE path length s is
+  booked via the restricted range table exactly as E2 (the loss does not
+  care about the kink); the hard free path is reckoned over s; geometry and
+  the track-length tally advance through the two sub-moves. Boundary
+  handling stays E1-grade at E3 (distance_to_boundary competes in the min(),
+  a step is cut at the boundary and its deflection sampled for the shortened
+  path) — the residual "a hinge sub-move can still poke across a nearby
+  boundary" imperfection is E4's named job (D-E3 "what E3 still gets wrong";
+  edge_cases.txt entry pointing at E4).
+
+D-E3-5. SECONDARY EMISSION ANGLES are now physically anchored for free — the
+  E3 half-resolution of D-E2-5. At E2, brems photons were emitted along the
+  UNDEFLECTED electron direction and delta rays along the Moller recoil
+  from it, with D-E2-5 noting the fine angles wash out until E3. At E3 the
+  electron direction physically evolves via MS, so those SAME emission-angle
+  models now produce secondaries born along a physically-meaningful,
+  MS-evolved direction with no new code — the coupling (U2) is unchanged,
+  only the frame it fires into is now correct. The INTRINSIC emission-angle
+  distributions (Sauter-Gavrila photoelectron angles, brems tip-angle,
+  sampled pair opening angle) remain a refinement not required by the E3
+  gate and stay deferred; the D-E2-5 edge_cases entry is updated to record
+  that E3 resolved the dominant part (the track frame) and what is still
+  kerma-grade.
+
+D-E3-6. POSITRON ELASTIC keeps the U7 electron-data interim. EEDL is an
+  electron library; there are no evaluated positron elastic angular
+  distributions, and the electron/positron elastic difference is a small
+  (few-per-cent, larger only at low energy / high Z) shape effect on an
+  already-approximate MS step. Positrons therefore sample their net
+  deflection from the SAME electron MT=525 angular distributions as
+  electrons — the running U7 interim, now sharpened once more (E1: stopping;
+  E2: Moller-vs-Bhabha deltas; E3: elastic angles). Documented in
+  edge_cases.txt; a positron-specific elastic correction is named as the
+  eventual fix and deferred (there is no positron-transport gate before
+  Phase 8 that would force it earlier).
+
+
+UMBRELLA-DECISION COMPLIANCE (spot check before implementing)
+-------------------------------------------------------------
+  U1  the photon TransportLoop source is NOT edited; MS lives entirely in
+      the ElectronLoop plus the new data-layer sampler. The photon suite
+      stays the proof, unmodified.
+  U2  coupling direction/timing UNCHANGED (E2 flipped it); E3 only makes the
+      direction that brems/delta secondaries inherit physically correct
+      (D-E3-5). No new stack machinery.
+  U3  the strict V4 audit needs NO change and NO loosening: MS deflects,
+      it does not deposit; per-step energy loss is still the restricted
+      range-table book from E2, the positron annihilation-budget convention
+      is untouched. E3 is energy-conserving by construction — stated as a
+      compliance point, verified as a test (W4).
+  U4  per-step MS cost is flat lookups + one inverse-CDF draw + the existing
+      rotate_direction; the GS/Legendre build is COLD at bind time inside
+      the sampler; no virtual dispatch is added to the step (MS is not a
+      Process). Hot-path discipline holds.
+  U5  the Phase-0-deferred elastic angular distributions (MF=26 MT=525) come
+      due HERE: extracted via openmc.data ONLY, landed in data_format.md
+      FIRST (the contract), electron.bin regenerated, EVERY pinned hash
+      bumped. This is the FIRST Phase-7 binary regeneration (E1 added tables
+      at build; E2 needed none) — the full contract-first regen discipline
+      applies. Backscatter references committed VALIDATION-ONLY (ESTAR/XCOM
+      policy).
+  U6  MS-off (straight-line E1/E2) and Highland-vs-GS are both reachable as
+      A/B modes through E3's validation; retired only by a later plan if
+      they stop earning their keep (the Highland-mode fate is an explicit
+      merge decision, D-E3-1).
+  U7  positron elastic interim per D-E3-6.
+
+
+W1. Data pipeline — elastic angular distributions into electron.bin
+    (the U5 deferral comes due; the FIRST Phase-7 regeneration)
+  - Extract the Phase-0-/E1-deferred elastic angular distributions
+    (MF=26, MT=525) via openmc.data (the only reader of raw formats, U5).
+    The elastic total (id 1) and large-angle (id 2) CROSS SECTIONS already
+    ship from E1; what is new is the DIFFERENTIAL angular data — the pdf over
+    mu = cos(theta) at each incident energy.
+  - data_format.md updated FIRST (contract-first): a NEW `angular` kind
+    (proposed section 2.7) plus table id 11 for the elastic angular
+    distributions. The encoding BORROWS the ragged `spectrum` byte layout
+    (section 2.4: comp 1 incident grid, comp 5 offsets, comp 6/7 outgoing
+    grids/pdf) exactly as the `stopping` kind (2.5) borrows the `xs` layout —
+    "encoded like the spectrum kind, but the outgoing axis is mu = cos(theta)
+    in [-1, 1], dimensionless, normalised over the sphere." This is the
+    project's established idiom for same-layout / different-meaning tables,
+    and it is chosen over OVERLOADING the `spectrum` kind: overloading would
+    force comp 6/7's documented "outgoing-energy, MeV" / "per MeV" semantics
+    to become a table_id-dependent lie and make every reader special-case
+    id 11. Minting `angular` keeps the contract honest, still shares the
+    ragged writer/validator in binfmt.py, and is not a container change
+    (format_version stays 1 — adding a kind is like adding a table id). The
+    raw evaluated pdf is committed AS-IS; no Legendre coefficients or moments
+    are baked into the binary (they are derived cold at bind, W2 — the
+    D-E2-1 grain: never pin a runtime-policy quantity into the regenerable
+    cache).
+  - Regenerate electron.bin + manifest; bump EVERY pinned hash (the pipeline
+    committed-binary pytest; re-confirm the C++ side pins photon.bin only via
+    atomic_weights.hpp and add/na an electron.bin pin as the E1 note left
+    open). photon.bin and relaxation.bin stay byte-identical (no photon or
+    relaxation data touched — assert it).
+  - PIPELINE CONSISTENCY GATE (the E3 analog of E2's moment identities):
+    each committed angular distribution is a normalised pdf (integrates to 1
+    over mu); and the elastic TRANSPORT cross section DERIVED from it,
+    sigma_tr(E) = sigma_el(E) * int (1 - mu) f(mu|E) dmu with sigma_el the
+    committed TOTAL elastic xs (id 1, MT=526), is finite, positive, and
+    bounded above by sigma_el (since <1 - mu> <= 2) — pinned as a pytest so a
+    future data change cannot silently break the MS sampler's foundation.
+    CONVENTION TO PIN HERE (the EEDL landmine): the angular pdf is filed
+    under MT=525 while the magnitude it pairs with is the MT=526 total — EEDL
+    tabulates the FULL elastic angular distribution under MT=525 despite the
+    generic ENDF "large-angle" meaning of that MT. Verify openmc.data's
+    interpretation explicitly (that f(mu|E) normalises to 1 and pairs with
+    id 1, not id 2) rather than assuming it; a wrong pairing corrupts every
+    MS step silently, so it is pinned, not trusted. (Whether sigma_tr is precomputed in the pipeline
+    or derived COLD at bind time from the committed angular data is a data-
+    layer decision, W2; the recommended default — mirroring E2/D-E2-1 — is
+    to commit only the raw angular distributions and derive transport moments
+    cold at bind, so no threshold- or convention-dependent quantity is baked
+    into the binary.)
+  - VALIDATION REFERENCES committed under data/electron/ (validation-only,
+    provenance-noted, ESTAR/XCOM policy):
+      * ELECTRON BACKSCATTER COEFFICIENTS eta(Z, E) at normal incidence for
+        a spread of Z (spanning low to high Z — backscatter from high-Z is
+        the acid test) and 10 keV - a few MeV, from published measured /
+        benchmark compilations — the E3 headline acceptance target;
+      * a TRANSVERSE-SPREAD / mean-angle-vs-depth benchmark for a pencil
+        beam in a light material (the second gate);
+      * a Highland-formula reference (analytic, committed-script-generated
+        like Moller) for the RMS-angle A/B cross-check in the small-step
+        limit.
+
+W2. Engine data layer — the multiple-scattering sampler + elastic transport
+    tables in Material
+  - nse::data MultipleScatteringSampler (NEW, reusable — the E3 sibling of
+    E2's SpectrumSampler): a flat, COLD-built sampler over a material's
+    elastic angular data. At bind time it builds, from the mixture-rule
+    combination of the per-element MT=525 angular distributions (id 11), the
+    net-deflection distribution for travelling a given path length at a given
+    energy, tabulated over an (energy grid x path-length-in-transport-mfp
+    grid) so runtime is a flat 2D lookup + one inverse-CDF draw (U4). Query
+    exactly as D-E3-2:
+      sample_deflection_cos(energy, path_length, rng) -> cos(theta_net).
+    Internals per D-E3-2 (GS reconstruction scheme is the measured open
+    question). Its own unit tests against closed forms: the isotropic-single-
+    scatter toy limit, the screened-Rutherford analytic small-angle limit,
+    and the Gaussian (Highland) RMS in the many-scatter small-step limit
+    where GS and Highland must converge.
+  - Material grows, behind the existing bind_electron() (no new binding
+    call; MS data rides the same lifetime and DataLibrary the E1/E2 tables
+    do): the bound MS sampler accessor and the elastic transport mean free
+    path lambda_tr(E) (or its inverse, the macroscopic transport cross
+    section) as flat, non-virtual queries — the stepper's s_max cap reads
+    these. All E1 total-stopping, E2 restricted-stopping, hard-xs and
+    spectrum-sampler state is UNTOUCHED (E1/E2 regressions bit-for-bit; the
+    E1/E2 test suites are the proof).
+  - The Highland/Gaussian angular sampler (D-E3-1 A/B): needs only the
+    radiation length X_0 (derivable from the material composition; the
+    elastic data also supports a direct route). Cheap, no GS tables — the
+    stepper bootstrap and permanent RMS cross-check.
+  - Tests: transport-MFP round-trips; the MS sampler's first moment
+    <1 - cos theta> over a short step reproduces the tabulated transport
+    cross section (the bind-time self-consistency check); a constant/analytic
+    toy element where the net-angle distribution has a closed form; the two
+    limiting behaviours — path_length -> 0 recovers no deflection exactly
+    (cos theta_net = 1) and the many-transport-mfp limit relaxes to isotropic
+    (cos theta_net uniform on [-1, 1]).
+
+W3. Transport — ElectronLoop grows MS deflection + step control + hinge
+  - Step-size control (D-E3-3): the E1/E2 min() gains the s_max competitor.
+    ds = min(f_max energy step, distance_to_boundary, residual restricted
+    range, d_hard, s_max path cap). f_max retained with its new physical
+    reading.
+  - Random-hinge mechanics (D-E3-4): over the chosen true path length s,
+    sample theta_net from the bound MS sampler at the step energy; pick the
+    hinge tau ~ U(0, s); move straight tau, rotate the direction by
+    (theta_net, uniform azimuth) via the EXISTING rotate_direction, move
+    straight s - tau. Energy loss over s via the restricted range table
+    (unchanged from E2); hard free path over s; track-length flux scored per
+    sub-move; deposition unchanged. When the step is cut by a boundary or a
+    hard event, s is the shortened path and theta_net is sampled for that s
+    (MS scales with path length by construction).
+  - MS-OFF SWITCH (U6): a LoopConfig flag, DEFAULT off (the E2 pattern —
+    thresholds defaulted to +inf so every pre-stage suite passes unchanged).
+    When off, NO MS RNG is drawn — not the net angle, the azimuth, or the
+    hinge position — and the stepper is the E1/E2 straight-line loop
+    bit-for-bit, the same "draw nothing when the channel is closed" guard the
+    E2 sigma_hard > 0 check uses to preserve E1's stream. s_max is
+    INDEPENDENT of this switch: it caps step length only while MS is ON (with
+    MS off it is inert) and never itself disables the deflection — s_max =
+    +inf with MS on still deflects (unbounded step, not "off"). The A/B and
+    regression floor.
+  - Model select: GS (production) vs Highland (A/B) chosen through the
+    Material binding / a LoopConfig enum, no loop edits to switch (the
+    sampler is the seam). Positron elastic uses the electron sampler (U7,
+    D-E3-6).
+  - Boundary crossing, void traversal, termination, positron end-of-path
+    annihilation, and the whole energy-book are E1/E2's, unchanged — MS adds
+    direction, not energy (U3).
+  - LoopConfig gains the MS enable flag, the model select, and s_max (the
+    max path length per step in transport-mfp units / max <1 - cos theta>).
+    Defaults MEASURED against the backscatter gate + perf and written back
+    (E1/E2 pattern). MS-disabled defaults reproduce E1/E2.
+
+W4. Validation & acceptance (E3 gate — graduates into regression)
+  - BACKSCATTER COEFFICIENTS (THE acid test, docs 7.7): fire a normal-
+    incidence electron beam at a semi-infinite slab and tally the fraction
+    of source energy (and/or number) that re-emerges through the entry face;
+    compare eta(Z, E) to the committed benchmark table across low-to-high Z
+    and 10 keV - a few MeV, within honest, physics-explained tolerances
+    calibrated on the first build (the ESTAR-gate pattern; numbers written
+    back here). High-Z backscatter is the discriminating case — Highland
+    (D-E3-1) is expected to FAIL it and GS to pass, and the A/B run records
+    exactly that as the justification for shipping GS.
+  - TRANSVERSE SPREAD: a pencil beam into a light-material phantom; compare
+    the lateral spread / mean angle vs depth to the committed benchmark,
+    tolerances calibrated + documented. Confirms the path-length /
+    hinge mechanics (D-E3-4), not just the angle magnitude.
+  - HIGHLAND A/B (RMS cross-check): in the small-step regime GS's RMS
+    deflection must match the Highland formula (committed reference) to
+    within its stated validity — an independent check that the GS sampler is
+    normalised and scaled correctly, separate from the published-data gates.
+  - DEPTH-DOSE SHAPE now ASSERTED, not just recorded: the water depth-dose
+    the E1/E2 runs committed as A/B references (e1_depth_dose_water.txt) is
+    expected to APPROACH the published curve now that tracks curve. E3 is the
+    first stage that asserts the SHAPE improves toward the committed
+    published reference (within calibrated tolerance), not only the totals —
+    the promise E1/E2 deferred. Totals still exact (V4).
+  - V4 EXACT in Debug with MS live across the full coupled cascade: the
+    strict proof that adding deflection changed no energy book (U3). This is
+    cheap to state and non-negotiable to ship.
+  - DETERMINISM V5 + thread-count invariance re-proven with MS in the mix
+    (the net-angle draw comes from the primary's per-history substream; no
+    new RNG structure).
+  - PHOTON REGRESSION: MS-off reproduces the ENTIRE pre-E3 suite bit-for-bit
+    (no photon-loop edits; electron.bin regen must leave photon.bin /
+    relaxation.bin byte-identical — hashes asserted). E1/E2 electron suites
+    pass unchanged in MS-off mode.
+  - Full suite green Debug + Release, app ON + OFF, headless.
+
+W5. Bookkeeping (same-change rule)
+  - docs/data_format.md: updated in W1 (contract-first) — the new `angular`
+    kind (section 2.7) and elastic angular table id 11. The FIRST Phase-7
+    format-doc change (E1 added tables under existing kinds, E2 none).
+  - ARCHITECTURE.md: new seams — the MultipleScatteringSampler (nse::data),
+    the elastic transport tables + MS sampler in Material, the MS/hinge
+    mechanics and step-control in ElectronLoop, the MS-off/GS-vs-Highland
+    switches in LoopConfig.
+  - docs/edge_cases.txt: MS is now ON (the straight-line E1/E2 entry gains
+    its resolution pointer); the hinge-straddles-boundary imperfection
+    (D-E3-4, pointing at E4); the sharpened U7 positron-elastic interim
+    (D-E3-6); the D-E2-5 secondary-angle entry updated (track frame resolved,
+    intrinsic emission angles still deferred, D-E3-5).
+  - docs 7.7: only if E3 behaviour deviates from what it already promises
+    (none expected — 7.7 already describes GS/Highland and the path-length
+    correction).
+  - rough_plan.txt Phase 7 entry gains an "E3 DONE <date>" note at merge.
+  - This plan: E3 section marked done, measured numbers filled in (s_max and
+    f_max defaults, GS tabulation scheme chosen, backscatter/transverse
+    tolerances, Highland's shipped-or-dev fate, perf), E4 outline promoted to
+    a detailed plan as the next (and final Phase-7) piece of work.
+
+E3 OPEN QUESTIONS (resolved during implementation; answers written back
+here at merge, E1/E2-style)
+  - GS internal tabulation scheme (D-E3-2): Legendre-series reconstruction
+    vs direct multi-convolution vs Kawrakow-Bielajew GS tables — measure
+    bind-time build cost against backscatter accuracy, pick, record.
+  - s_max default (D-E3-3): max path length per step in transport-mfp units
+    / max <1 - cos theta> per step — sweep against the backscatter gate and
+    perf, record; run the E1-deferred step-size convergence study here.
+  - Random-hinge vs a simpler end-of-step deflection + explicit chord
+    correction (D-E3-4): ship the hinge; if the simpler scheme passes the
+    gate at materially lower cost, note it. Record which shipped.
+  - Highland's fate after validation (D-E3-1, U6): supported user mode or
+    dev-only A/B — decide at merge from whether it earns its keep beyond the
+    RMS cross-check.
+  - Backscatter + transverse tolerances (W4): calibrate honest, physics-
+    explained tolerances on the first build (EEDL-vs-benchmark, like ESTAR's
+    EEDL-vs-ICRU37), write back.
+  - Boundary-straddle imperfection magnitude at E3 (D-E3-4): measure its cost
+    on a layered test, confirm it is within the E3 gate and genuinely E4's to
+    fix (do not let it creep into E3 scope).
+  - electron.bin C++ hash pin (W1): confirm whether a C++-side pin on
+    electron.bin exists; if so bump it, if not record that photon.bin's pin
+    (atomic_weights.hpp) is the only one and electron.bin is pipeline-pinned.
+
+
+================================================================
+STAGE OUTLINE (detailed plan written when its turn comes)
+================================================================
 
 E4 — Boundary crossing + straggling (the finishing stage)
   Boundary-aware step shortening (no MS step straddles two materials —

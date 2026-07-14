@@ -8,6 +8,7 @@ add_library(nse_engine STATIC
   src/data/material.cpp
   src/data/relaxation_data.cpp
   src/data/spectrum_sampler.cpp
+  src/data/multiple_scattering_sampler.cpp
   src/physics/attenuation.cpp
   src/physics/kinematics.cpp
   src/physics/process.cpp
