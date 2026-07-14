@@ -3,6 +3,7 @@
 #include "nse/data/atomic_weight.hpp"
 #include "nse/data/electron_tables.hpp"
 #include "nse/data/errors.hpp"
+#include "nse/data/nsdb.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -289,9 +290,53 @@ double segment_energy(double r, double e0, double s0, double p)
   return e0 * std::pow(1.0 + r * s0 * (1.0 - p) / e0, 1.0 / (1.0 - p));
 }
 
+// CSDA range from the grid floor: exact per power-law segment of S(E).
+std::vector<double> build_range(const std::vector<double> &e,
+                                const std::vector<double> &ln_e,
+                                const std::vector<double> &s,
+                                const std::vector<double> &ln_s)
+{
+  std::vector<double> range(e.size());
+  range[0] = 0.0;
+  for(std::size_t i = 0; i + 1 < e.size(); ++i)
+  {
+    const double p =
+        segment_exponent(ln_s[i], ln_s[i + 1], ln_e[i], ln_e[i + 1]);
+    range[i + 1] = range[i] + segment_range(e[i + 1], e[i], s[i], p);
+  }
+  return range;
+}
+
+// Linear-in-E interpolation of a flat table that may cross zero (the hard
+// cross sections), clamped to the grid endpoints.
+double lin_lookup(const std::vector<double> &e, const std::vector<double> &v,
+                  double energy)
+{
+  if(energy <= e.front())
+    return v.front();
+  if(energy >= e.back())
+    return v.back();
+  const auto it = std::upper_bound(e.begin(), e.end(), energy);
+  const std::size_t hi = static_cast<std::size_t>(it - e.begin());
+  const std::size_t lo = hi - 1;
+  const double t = (energy - e[lo]) / (e[hi] - e[lo]);
+  return std::fma(t, v[hi] - v[lo], v[lo]);
+}
+
+bool in_coverage(const CrossSectionTable &t, double energy)
+{
+  return energy >= t.e_min() && energy <= t.e_max();
+}
+
 } // namespace
 
 void Material::bind_electron(const DataLibrary &lib)
+{
+  bind_electron(lib, ElectronThresholds{}, nullptr);
+}
+
+void Material::bind_electron(const DataLibrary &lib, ElectronThresholds thr,
+                             const RelaxationData *relax)
 {
   const int col_id = electron_table_id(ElectronTable::collision_stopping);
   const int rad_id = electron_table_id(ElectronTable::radiative_stopping);
@@ -345,19 +390,117 @@ void Material::bind_electron(const DataLibrary &lib)
     et.ln_s.push_back(std::log(s));
   }
 
-  // CSDA range from the grid floor: exact per power-law segment.
-  et.range.resize(et.e.size());
-  et.range[0] = 0.0;
-  for(std::size_t i = 0; i + 1 < et.e.size(); ++i)
-  {
-    const double p = segment_exponent(et.ln_s[i], et.ln_s[i + 1], et.ln_e[i],
-                                      et.ln_e[i + 1]);
-    et.range[i + 1] =
-        et.range[i] + segment_range(et.e[i + 1], et.e[i], et.s[i], p);
-  }
+  // TOTAL CSDA range from the grid floor: exact per power-law segment.
+  et.range = build_range(et.e, et.ln_e, et.s, et.ln_s);
 
   electron_ = std::move(et);
+  thresholds_ = thr;
+  ion_channels_.clear();
+  brems_channels_.clear();
+  sigma_hard_ion_.assign(electron_.e.size(), 0.0);
+  sigma_hard_brems_.assign(electron_.e.size(), 0.0);
+
+  // E1 A/B mode: no hard channel opens; the restricted tables collapse onto
+  // the total ones so the ElectronLoop can always walk the restricted table.
+  if(!thr.restricted())
+  {
+    electron_restricted_ = electron_;
+    electron_bound_ = &lib;
+    return;
+  }
+  if(relax == nullptr)
+    throw std::invalid_argument(
+        "Material '" + name_ +
+        "': restricted electron thresholds require relaxation data");
+
+  build_hard_channels(lib, relax);
+
+  // Restricted (soft-only) stopping = total minus the mean energy the hard
+  // channels remove above threshold, per D-E2-1, computed from the same
+  // committed spectra the samplers use (so the split is self-consistent).
+  ElectronTables res;
+  res.e = electron_.e;
+  res.ln_e = electron_.ln_e;
+  res.s.resize(res.e.size());
+  res.ln_s.resize(res.e.size());
+  for(std::size_t i = 0; i < res.e.size(); ++i)
+  {
+    const double e = res.e[i];
+    double s_hard_col = 0.0, s_hard_rad = 0.0, sig_ion = 0.0, sig_brems = 0.0;
+    for(const IonChannel &ch : ion_channels_)
+    {
+      if(!in_coverage(ch.xs, e))
+        continue;
+      const double sigma = ch.xs.at(e); // barns
+      const double prob = ch.recoil.prob_above(e, thr.w_cut);
+      const double emean = ch.recoil.energy_above(e, thr.w_cut);
+      // The primary loses binding + delta kinetic per hard ionisation; both
+      // leave the continuous channel (binding -> cascade, delta -> pushed).
+      s_hard_col += ch.number_density * sigma * (ch.binding * prob + emean);
+      sig_ion += ch.number_density * sigma * prob;
+    }
+    for(const BremsChannel &ch : brems_channels_)
+    {
+      if(!in_coverage(ch.xs, e))
+        continue;
+      const double sigma = ch.xs.at(e);
+      s_hard_rad +=
+          ch.number_density * sigma * ch.spectrum.energy_above(e, thr.k_cut);
+      sig_brems +=
+          ch.number_density * sigma * ch.spectrum.prob_above(e, thr.k_cut);
+    }
+    sigma_hard_ion_[i] = sig_ion;
+    sigma_hard_brems_[i] = sig_brems;
+    // Guard the inevitable few-per-cent inconsistency between the id 9/10
+    // stopping tables and the spectrum-integrated hard mean (bounded by the
+    // W1 pipeline gate): the restricted stopping never drops below a tiny
+    // fraction of the total, keeping the range table monotone and finite.
+    const double s_soft = electron_.s[i] - s_hard_col - s_hard_rad;
+    res.s[i] = std::max(s_soft, 1e-4 * electron_.s[i]);
+    res.ln_s[i] = std::log(res.s[i]);
+  }
+  res.range = build_range(res.e, res.ln_e, res.s, res.ln_s);
+  electron_restricted_ = std::move(res);
   electron_bound_ = &lib;
+}
+
+void Material::build_hard_channels(const DataLibrary &lib,
+                                   const RelaxationData *relax)
+{
+  const int brems_id = electron_table_id(ElectronTable::bremsstrahlung);
+  const int brems_spec_id = electron_table_id(ElectronTable::brems_spectrum);
+  for(const Element &el : components_)
+  {
+    // Bremsstrahlung channel (id 3 xs + id 8 spectrum), if k_cut is open.
+    if(std::isfinite(thresholds_.k_cut) &&
+       lib.has(el.z, brems_id, nsdb::comp_e) &&
+       lib.has(el.z, brems_spec_id, nsdb::comp_e))
+    {
+      brems_channels_.push_back(BremsChannel{
+          el.z, el.number_density, CrossSectionTable(lib, el.z, brems_id),
+          SpectrumSampler(lib, el.z, brems_spec_id)});
+    }
+    // Ionisation channels: subshells with both id 100+d xs and id 200+d
+    // recoil spectrum, and a known EADL binding energy (else the subshell
+    // is left fully continuous — its deltas never become discrete).
+    if(!std::isfinite(thresholds_.w_cut) || !relax->has_element(el.z))
+      continue;
+    const RelaxationData::Element &rel = relax->element(el.z);
+    for(const int tid : lib.tables(el.z))
+    {
+      if(tid <= 100 || tid >= 200)
+        continue;
+      const int d = tid - 100;
+      const int spec_id = electron_recoil_spectrum_table_id(d);
+      if(!lib.has(el.z, spec_id, nsdb::comp_e) ||
+         !rel.has_subshell(static_cast<std::uint64_t>(d)))
+        continue;
+      ion_channels_.push_back(
+          IonChannel{el.z, d, rel.binding_energy(static_cast<std::uint64_t>(d)),
+                     el.number_density, CrossSectionTable(lib, el.z, tid),
+                     SpectrumSampler(lib, el.z, spec_id)});
+    }
+  }
 }
 
 const Material::ElectronTables &Material::electron_tables() const
@@ -371,12 +514,11 @@ const Material::ElectronTables &Material::electron_tables() const
 double Material::electron_e_min() const { return electron_tables().e.front(); }
 double Material::electron_e_max() const { return electron_tables().e.back(); }
 
-double Material::electron_stopping_power(double energy) const
+double Material::stopping_at(const ElectronTables &et, double energy,
+                             const std::string &who)
 {
-  const ElectronTables &et = electron_tables();
   if(!(energy >= et.e.front() && energy <= et.e.back()))
-    throw RangeError("Material '" + name_ + "': electron energy " +
-                     std::to_string(energy) +
+    throw RangeError(who + ": electron energy " + std::to_string(energy) +
                      " MeV outside stopping-table coverage");
   const auto it = std::upper_bound(et.e.begin(), et.e.end(), energy);
   const std::size_t hi =
@@ -391,12 +533,11 @@ double Material::electron_stopping_power(double energy) const
   return std::exp(std::fma(t, et.ln_s[hi] - et.ln_s[lo], et.ln_s[lo]));
 }
 
-double Material::electron_csda_range(double energy) const
+double Material::range_at(const ElectronTables &et, double energy,
+                          const std::string &who)
 {
-  const ElectronTables &et = electron_tables();
   if(!(energy >= et.e.front() && energy <= et.e.back()))
-    throw RangeError("Material '" + name_ + "': electron energy " +
-                     std::to_string(energy) +
+    throw RangeError(who + ": electron energy " + std::to_string(energy) +
                      " MeV outside stopping-table coverage");
   const auto it = std::upper_bound(et.e.begin(), et.e.end(), energy);
   const std::size_t hi =
@@ -411,14 +552,13 @@ double Material::electron_csda_range(double energy) const
   return et.range[lo] + segment_range(energy, et.e[lo], et.s[lo], p);
 }
 
-double Material::electron_energy_at_range(double range) const
+double Material::energy_at_range(const ElectronTables &et, double range,
+                                 const std::string &who)
 {
-  const ElectronTables &et = electron_tables();
   if(range <= 0.0)
     return et.e.front();
   if(!(range <= et.range.back()))
-    throw RangeError("Material '" + name_ + "': electron range " +
-                     std::to_string(range) +
+    throw RangeError(who + ": electron range " + std::to_string(range) +
                      " cm beyond the bound range table");
   const auto it = std::upper_bound(et.range.begin(), et.range.end(), range);
   const std::size_t hi = std::min(
@@ -431,6 +571,96 @@ double Material::electron_energy_at_range(double range) const
   const double p =
       segment_exponent(et.ln_s[lo], et.ln_s[hi], et.ln_e[lo], et.ln_e[hi]);
   return segment_energy(range - et.range[lo], et.e[lo], et.s[lo], p);
+}
+
+double Material::electron_stopping_power(double energy) const
+{
+  return stopping_at(electron_tables(), energy, "Material '" + name_ + "'");
+}
+double Material::electron_csda_range(double energy) const
+{
+  return range_at(electron_tables(), energy, "Material '" + name_ + "'");
+}
+double Material::electron_energy_at_range(double range) const
+{
+  return energy_at_range(electron_tables(), range, "Material '" + name_ + "'");
+}
+
+double Material::electron_restricted_range(double energy) const
+{
+  electron_tables(); // bind check
+  return range_at(electron_restricted_, energy, "Material '" + name_ + "'");
+}
+double Material::electron_energy_at_restricted_range(double range) const
+{
+  electron_tables();
+  return energy_at_range(electron_restricted_, range,
+                         "Material '" + name_ + "'");
+}
+
+double Material::electron_sigma_hard_ionisation(double energy) const
+{
+  electron_tables();
+  return lin_lookup(electron_.e, sigma_hard_ion_, energy);
+}
+double Material::electron_sigma_hard_bremsstrahlung(double energy) const
+{
+  electron_tables();
+  return lin_lookup(electron_.e, sigma_hard_brems_, energy);
+}
+
+std::size_t Material::hard_ion_channel_count() const
+{
+  return ion_channels_.size();
+}
+int Material::hard_ion_channel_z(std::size_t i) const
+{
+  return ion_channels_.at(i).z;
+}
+int Material::hard_ion_channel_designator(std::size_t i) const
+{
+  return ion_channels_.at(i).designator;
+}
+double Material::hard_ion_channel_binding(std::size_t i) const
+{
+  return ion_channels_.at(i).binding;
+}
+double Material::hard_ion_channel_xs(std::size_t i, double energy) const
+{
+  const IonChannel &ch = ion_channels_.at(i);
+  if(!in_coverage(ch.xs, energy))
+    return 0.0;
+  return ch.number_density * ch.xs.at(energy) *
+         ch.recoil.prob_above(energy, thresholds_.w_cut);
+}
+double Material::sample_hard_ion_delta(std::size_t i, double energy,
+                                       random::Rng &rng) const
+{
+  const IonChannel &ch = ion_channels_.at(i);
+  return ch.recoil.sample_above(energy, thresholds_.w_cut, rng);
+}
+
+std::size_t Material::hard_brems_channel_count() const
+{
+  return brems_channels_.size();
+}
+int Material::hard_brems_channel_z(std::size_t i) const
+{
+  return brems_channels_.at(i).z;
+}
+double Material::hard_brems_channel_xs(std::size_t i, double energy) const
+{
+  const BremsChannel &ch = brems_channels_.at(i);
+  if(!in_coverage(ch.xs, energy))
+    return 0.0;
+  return ch.number_density * ch.xs.at(energy) *
+         ch.spectrum.prob_above(energy, thresholds_.k_cut);
+}
+double Material::sample_hard_brems_photon(std::size_t i, double energy,
+                                          random::Rng &rng) const
+{
+  const BremsChannel &ch = brems_channels_.at(i);
+  return ch.spectrum.sample_above(energy, thresholds_.k_cut, rng);
 }
 
 double Material::scattering_function(int z, double x) const

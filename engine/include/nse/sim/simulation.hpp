@@ -12,6 +12,7 @@
 // no engine internals, only RunResult and the caller-owned tallies.
 
 #include "nse/geometry/navigator.hpp"
+#include "nse/physics/electron_process_manager.hpp"
 #include "nse/physics/process_manager.hpp"
 #include "nse/transport/source.hpp"
 #include "nse/transport/transport_loop.hpp"
@@ -41,11 +42,19 @@ struct RunResult
 class Simulation
 {
 public:
+  // `epm` (optional, Phase 7 E2) is the Class II electron hard-event set the
+  // driver hands the ElectronLoop; nullptr keeps electrons on pure E1 CSDA.
+  // When present it must be paired with Materials bound at the matching
+  // thresholds (LoopConfig::electron_w_cut/k_cut). Photon coupling (Compton /
+  // photoelectric / pair pushing real electrons) is selected independently
+  // through the ProcessManager factory, so the two halves of the E2 coupling
+  // are wired together by the caller.
   Simulation(const geometry::Navigator &nav, const physics::ProcessManager &pm,
              const transport::Source &source, transport::LoopConfig cfg,
-             transport::Tallies tallies, std::uint64_t run_seed)
+             transport::Tallies tallies, std::uint64_t run_seed,
+             const physics::ElectronProcessManager *epm = nullptr)
       : nav_(nav), pm_(pm), source_(source), cfg_(cfg), tallies_(tallies),
-        run_seed_(run_seed)
+        run_seed_(run_seed), epm_(epm)
   {}
 
   // Run `n_histories`, committing tallies per history and reducing.
@@ -58,6 +67,7 @@ private:
   transport::LoopConfig cfg_;
   transport::Tallies tallies_;
   std::uint64_t run_seed_;
+  const physics::ElectronProcessManager *epm_ = nullptr;
 };
 
 } // namespace nse::sim

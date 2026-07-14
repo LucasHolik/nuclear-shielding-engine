@@ -59,6 +59,17 @@ double sample_klein_nishina(double energy_MeV, random::Rng &rng);
 // eps = E'/E. The shape the V1 chi-square test integrates per bin.
 double klein_nishina_dsigma_dcos(double energy_MeV, double cos_theta);
 
+// --- Moller (delta-ray) two-body recoil angle (Phase 7 E2) --------------
+
+// Polar cosine of the delta-ray emission direction relative to the incident
+// electron, from free-electron two-body kinematics: a primary of kinetic
+// energy T ejecting a secondary of kinetic energy W recoils at
+//   cos^2 theta = (W / T) * (T + 2 m_e c^2) / (W + 2 m_e c^2).
+// The one locally meaningful electron angle at E2 (D-E2-5); the primary is
+// left undeflected until multiple scattering (E3). Clamped to [0, 1] against
+// the rounding corner W -> T. Returns cos theta in [0, 1] (forward recoil).
+double moller_recoil_cos(double kinetic_T_MeV, double delta_W_MeV);
+
 // --- direction rotation --------------------------------------------------
 
 // Rotate the unit direction `dir` by polar scattering angle (cos theta) and

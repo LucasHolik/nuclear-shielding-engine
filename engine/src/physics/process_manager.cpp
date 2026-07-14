@@ -110,37 +110,45 @@ ProcessManager make_photon_processes_without_coherent()
 }
 
 ProcessManager make_photon_processes(const data::RelaxationData *relaxation,
-                                     double production_cutoff)
+                                     double production_cutoff,
+                                     bool couple_charged)
 {
   // With `relaxation` null this builds the Phase 4/5 pure-kerma set
   // exactly (cascade-off is the A/B baseline); with it, the photoelectric
   // cascade and the annihilation pair complete the photon-side
-  // secondaries (Phase 6).
+  // secondaries (Phase 6). `couple_charged` flips the E2 photon -> electron
+  // coupling: charged secondaries become real particles, and pair production
+  // defers annihilation to the transported positron's end of path (so
+  // creation-point annihilation switches OFF in the same flag, U2).
   const bool cascade = relaxation != nullptr;
+  const bool annih = cascade && !couple_charged;
   ProcessManager pm;
-  pm.add(std::make_unique<ComptonProcess>());
+  pm.add(std::make_unique<ComptonProcess>(couple_charged));
   pm.add(std::make_unique<RayleighProcess>());
-  pm.add(std::make_unique<PhotoelectricProcess>(relaxation,
-                                                production_cutoff));
+  pm.add(std::make_unique<PhotoelectricProcess>(relaxation, production_cutoff,
+                                                couple_charged));
   pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_nuclear, cascade));
+      data::PhotonProcess::pair_nuclear, annih, couple_charged));
   pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_electron, cascade));
+      data::PhotonProcess::pair_electron, annih, couple_charged));
   return pm;
 }
 
-ProcessManager make_photon_processes_without_coherent(
-    const data::RelaxationData *relaxation, double production_cutoff)
+ProcessManager
+make_photon_processes_without_coherent(const data::RelaxationData *relaxation,
+                                       double production_cutoff,
+                                       bool couple_charged)
 {
   const bool cascade = relaxation != nullptr;
+  const bool annih = cascade && !couple_charged;
   ProcessManager pm;
-  pm.add(std::make_unique<ComptonProcess>());
-  pm.add(std::make_unique<PhotoelectricProcess>(relaxation,
-                                                production_cutoff));
+  pm.add(std::make_unique<ComptonProcess>(couple_charged));
+  pm.add(std::make_unique<PhotoelectricProcess>(relaxation, production_cutoff,
+                                                couple_charged));
   pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_nuclear, cascade));
+      data::PhotonProcess::pair_nuclear, annih, couple_charged));
   pm.add(std::make_unique<PairProductionProcess>(
-      data::PhotonProcess::pair_electron, cascade));
+      data::PhotonProcess::pair_electron, annih, couple_charged));
   return pm;
 }
 
