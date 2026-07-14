@@ -962,12 +962,19 @@ W1. Data pipeline — elastic angular distributions into electron.bin
     open). photon.bin and relaxation.bin stay byte-identical (no photon or
     relaxation data touched — assert it).
   - PIPELINE CONSISTENCY GATE (the E3 analog of E2's moment identities):
-    each committed angular distribution integrates to 1 over mu; and the
-    elastic TRANSPORT cross section derived from it,
-    sigma_tr(E) = sigma_el(E) * int (1 - mu) f(mu|E) dmu, is finite,
-    positive, and consistent with the committed total elastic xs (id 1) —
-    pinned as a pytest so a future data change cannot silently break the MS
-    sampler's foundation. (Whether sigma_tr is precomputed in the pipeline
+    each committed angular distribution is a normalised pdf (integrates to 1
+    over mu); and the elastic TRANSPORT cross section DERIVED from it,
+    sigma_tr(E) = sigma_el(E) * int (1 - mu) f(mu|E) dmu with sigma_el the
+    committed TOTAL elastic xs (id 1, MT=526), is finite, positive, and
+    bounded above by sigma_el (since <1 - mu> <= 2) — pinned as a pytest so a
+    future data change cannot silently break the MS sampler's foundation.
+    CONVENTION TO PIN HERE (the EEDL landmine): the angular pdf is filed
+    under MT=525 while the magnitude it pairs with is the MT=526 total — EEDL
+    tabulates the FULL elastic angular distribution under MT=525 despite the
+    generic ENDF "large-angle" meaning of that MT. Verify openmc.data's
+    interpretation explicitly (that f(mu|E) normalises to 1 and pairs with
+    id 1, not id 2) rather than assuming it; a wrong pairing corrupts every
+    MS step silently, so it is pinned, not trusted. (Whether sigma_tr is precomputed in the pipeline
     or derived COLD at bind time from the committed angular data is a data-
     layer decision, W2; the recommended default — mirroring E2/D-E2-1 — is
     to commit only the raw angular distributions and derive transport moments
@@ -1016,8 +1023,10 @@ W2. Engine data layer — the multiple-scattering sampler + elastic transport
   - Tests: transport-MFP round-trips; the MS sampler's first moment
     <1 - cos theta> over a short step reproduces the tabulated transport
     cross section (the bind-time self-consistency check); a constant/analytic
-    toy element where the net-angle distribution has a closed form; MS-off /
-    +inf s_max path recovers no deflection exactly.
+    toy element where the net-angle distribution has a closed form; the two
+    limiting behaviours — path_length -> 0 recovers no deflection exactly
+    (cos theta_net = 1) and the many-transport-mfp limit relaxes to isotropic
+    (cos theta_net uniform on [-1, 1]).
 
 W3. Transport — ElectronLoop grows MS deflection + step control + hinge
   - Step-size control (D-E3-3): the E1/E2 min() gains the s_max competitor.
@@ -1033,11 +1042,16 @@ W3. Transport — ElectronLoop grows MS deflection + step control + hinge
     sub-move; deposition unchanged. When the step is cut by a boundary or a
     hard event, s is the shortened path and theta_net is sampled for that s
     (MS scales with path length by construction).
-  - MS-OFF SWITCH (U6): a LoopConfig flag; when off (or s_max = +inf and MS
-    disabled) NO MS RNG is drawn and the stepper is the E1/E2 straight-line
-    loop bit-for-bit — the same "draw nothing when the channel is closed"
-    guard the E2 sigma_hard > 0 check uses to preserve E1's stream. The A/B
-    and regression floor.
+  - MS-OFF SWITCH (U6): a LoopConfig flag, DEFAULT off (the E2 pattern —
+    thresholds defaulted to +inf so every pre-stage suite passes unchanged).
+    When off, NO MS RNG is drawn — not the net angle, the azimuth, or the
+    hinge position — and the stepper is the E1/E2 straight-line loop
+    bit-for-bit, the same "draw nothing when the channel is closed" guard the
+    E2 sigma_hard > 0 check uses to preserve E1's stream. s_max is
+    INDEPENDENT of this switch: it caps step length only while MS is ON (with
+    MS off it is inert) and never itself disables the deflection — s_max =
+    +inf with MS on still deflects (unbounded step, not "off"). The A/B and
+    regression floor.
   - Model select: GS (production) vs Highland (A/B) chosen through the
     Material binding / a LoopConfig enum, no loop edits to switch (the
     sampler is the seam). Positron elastic uses the electron sampler (U7,
