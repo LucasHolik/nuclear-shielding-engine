@@ -380,7 +380,7 @@ Phase 6 - Full photon cascade  [DONE 2026-07-12]
     (non-fatal) and exposes it for the cascade-enabled process set;
     richer GUI dose surfacing deliberately waits for Phase 9.
 
-Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07-13]
+Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07-13, E3 DONE 2026-07-14]
   The big one, built as four validated stages (see docs/, section 7.7):
   E1 CSDA slowing-down -> E2 Class II hard events (delta rays, brems,
   couples back to photons) -> E3 multiple scattering -> E4 boundary
@@ -401,6 +401,17 @@ Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07
   bit-for-bit. Validated: strict V4 with the full coupled cascade, radiative
   yield vs the stopping tables, delta spectra vs analytic Moller. plan.txt
   has the measured thresholds/tolerances.
+  E3 DONE: elastic multiple scattering — Goudsmit-Saunderson by Legendre-
+  moment exponentiation (the no-collision delta peeled off for a ring-free
+  reconstruction), cold-built into a reusable MultipleScatteringSampler and
+  the elastic transport tables in Material; the ElectronLoop grows the
+  random-hinge deflection, the s_max step cap, and the MS-off/GS/Highland
+  switches; MS changes direction only, so V4 closes exactly. MS-off is the
+  E1/E2 straight line bit-for-bit. Data-format contract + pipeline for the
+  id 11 elastic angular tables (MF=26 MT=525) are in place; the electron.bin
+  regen and the published-data backscatter gate run in the openmc-equipped
+  pipeline environment (wired + auto-skipping until then). plan.txt has the
+  full stage detail, the resolved open questions, and the regen caveat.
 
 Phase 8 - Neutron transport
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,

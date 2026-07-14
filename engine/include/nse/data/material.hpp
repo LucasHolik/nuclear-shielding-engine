@@ -16,6 +16,7 @@
 #include "nse/data/cross_section_table.hpp"
 #include "nse/data/data_library.hpp"
 #include "nse/data/factor_table.hpp"
+#include "nse/data/multiple_scattering_sampler.hpp"
 #include "nse/data/photon_tables.hpp"
 #include "nse/data/relaxation_data.hpp"
 #include "nse/data/spectrum_sampler.hpp"
@@ -166,9 +167,19 @@ public:
   // and the vacancy cascade the hard-ionisation Process feeds) and must
   // outlive this Material, like the library. Thresholds = +inf ignores
   // `relaxation` and reproduces the E1 tables exactly.
+  // E3 optional argument: when `ms` is non-null the elastic multiple-
+  // scattering sampler (Goudsmit-Saunderson over the id 11 angular data) and
+  // the elastic transport tables are built cold from the SAME DataLibrary,
+  // riding its lifetime like the E1/E2 tables. nullptr (the default) leaves
+  // scattering unbound — the E1/E2 straight-line behaviour, bit-for-bit — so
+  // photon-only and MS-off runs pay nothing. When requested, every element
+  // MUST carry the elastic angular table (id 11) and the total elastic xs
+  // (id 1), else FormatError.
   void bind_electron(const DataLibrary &lib, ElectronThresholds thresholds,
-                     const RelaxationData *relaxation = nullptr);
+                     const RelaxationData *relaxation = nullptr,
+                     const MsConfig *ms = nullptr);
   bool is_electron_bound() const { return electron_bound_ != nullptr; }
+  bool is_scattering_bound() const { return ms_.has_value(); }
 
   // Hot-path queries (Phase 7 E1 stepper). Lookup outside the bound grid
   // is a RangeError (never extrapolate); calls before bind_electron()
@@ -215,6 +226,26 @@ public:
   double hard_brems_channel_xs(std::size_t i, double energy) const;
   double sample_hard_brems_photon(std::size_t i, double energy,
                                   random::Rng &rng) const;
+
+  // --- elastic multiple scattering (Phase 7 E3; require bind_electron+ms) --
+  // Macroscopic elastic transport cross section Sigma_tr(E) [1/cm] and its
+  // reciprocal, the transport mean free path [cm] — the stepper's s_max cap
+  // reads the mfp. Sigma_tr = Sigma_el (1 - <mu>_single), derived cold from
+  // the combined elastic angular law. Throw std::logic_error if scattering
+  // was not bound.
+  double electron_sigma_transport(double energy) const;   // 1/cm
+  double electron_transport_mfp(double energy) const;     // cm
+  // Sample cos(theta_net) for the net Goudsmit-Saunderson deflection over a
+  // step of geometric length `path_cm` at `energy` (the production MS model,
+  // D-E3-1). path_cm <= 0 -> 1.0 (no deflection). One uniform drawn.
+  double sample_ms_deflection_cos(double energy, double path_cm,
+                                  random::Rng &rng) const;
+  // Highland/Gaussian A/B model (D-E3-1): cos(theta_net) from the small-angle
+  // RMS formula over the material radiation length. Needs no angular data
+  // beyond the radiation length; the permanent independent RMS cross-check.
+  double radiation_length() const; // cm
+  double sample_highland_deflection_cos(double energy, double path_cm,
+                                        random::Rng &rng) const;
 
 private:
   struct Element
@@ -270,6 +301,12 @@ private:
   void build_hard_channels(const DataLibrary &lib,
                            const RelaxationData *relaxation);
 
+  // Cold: build the elastic multiple-scattering sampler (E3) from the id 11
+  // angular data + id 1 elastic xs, mixture-rule combining per-element
+  // single-scatter Legendre moments. Called by bind_electron when `ms` is
+  // supplied. Also computes the material radiation length (Highland).
+  void build_scattering(const DataLibrary &lib, const MsConfig &cfg);
+
   // One hard-ionisation channel: an (element, subshell) pair carrying an
   // ionisation cross section and a recoil spectrum, with the subshell
   // binding energy from relaxation data (E2).
@@ -303,6 +340,10 @@ private:
   std::vector<IonChannel> ion_channels_;
   std::vector<BremsChannel> brems_channels_;
   const DataLibrary *electron_bound_ = nullptr;
+  // Elastic multiple scattering (E3). Empty unless bind_electron was passed an
+  // MsConfig. radiation_length_cm_ is the Highland A/B model's only datum.
+  std::optional<MultipleScatteringSampler> ms_;
+  double radiation_length_cm_ = 0.0;
 
   static Material finalize(std::string name, std::vector<Element> components,
                            double density_g_cm3);

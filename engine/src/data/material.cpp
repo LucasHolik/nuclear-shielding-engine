@@ -336,7 +336,7 @@ void Material::bind_electron(const DataLibrary &lib)
 }
 
 void Material::bind_electron(const DataLibrary &lib, ElectronThresholds thr,
-                             const RelaxationData *relax)
+                             const RelaxationData *relax, const MsConfig *ms)
 {
   const int col_id = electron_table_id(ElectronTable::collision_stopping);
   const int rad_id = electron_table_id(ElectronTable::radiative_stopping);
@@ -406,6 +406,8 @@ void Material::bind_electron(const DataLibrary &lib, ElectronThresholds thr,
   {
     electron_restricted_ = electron_;
     electron_bound_ = &lib;
+    if(ms != nullptr)
+      build_scattering(lib, *ms);
     return;
   }
   if(relax == nullptr)
@@ -462,6 +464,8 @@ void Material::bind_electron(const DataLibrary &lib, ElectronThresholds thr,
   res.range = build_range(res.e, res.ln_e, res.s, res.ln_s);
   electron_restricted_ = std::move(res);
   electron_bound_ = &lib;
+  if(ms != nullptr)
+    build_scattering(lib, *ms);
 }
 
 void Material::build_hard_channels(const DataLibrary &lib,
@@ -501,6 +505,197 @@ void Material::build_hard_channels(const DataLibrary &lib,
                      SpectrumSampler(lib, el.z, spec_id)});
     }
   }
+}
+
+void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
+{
+  const int elastic_id = electron_table_id(ElectronTable::elastic);        // 1
+  const int ang_id = electron_table_id(ElectronTable::elastic_angular);    // 11
+  const int L = cfg.legendre_terms;
+
+  // One element's elastic magnitude (id 1 xs), its angular incident grid, and
+  // the normalised single-scatter Legendre moments at each of those energies.
+  struct ElAng
+  {
+    CrossSectionTable xs;
+    std::vector<double> e_ang;             // MeV, ascending
+    std::vector<std::vector<double>> mom;  // per e_ang, size L+1, G_0 = 1
+    double number_density;
+  };
+  std::vector<ElAng> per;
+  per.reserve(components_.size());
+  double lo = 0.0, hi = std::numeric_limits<double>::infinity();
+
+  for(const Element &el : components_)
+  {
+    if(!lib.has(el.z, ang_id, nsdb::comp_e) ||
+       !lib.has(el.z, elastic_id, nsdb::comp_e))
+      throw FormatError("Material '" + name_ + "': element Z=" +
+                        std::to_string(el.z) +
+                        " lacks elastic angular (id 11) / elastic xs (id 1) "
+                        "data required for multiple scattering");
+    CrossSectionTable xs(lib, el.z, elastic_id);
+    const auto e_inc = lib.f64(el.z, ang_id, nsdb::comp_e);
+    const auto offs = lib.u64(el.z, ang_id, nsdb::comp_offsets);
+    const auto mu_all = lib.f64(el.z, ang_id, nsdb::comp_eout);
+    const auto pdf_all = lib.f64(el.z, ang_id, nsdb::comp_pdf);
+    if(e_inc.empty() || offs.size() != e_inc.size() + 1 || offs.front() != 0 ||
+       offs.back() != mu_all.size() || pdf_all.size() != mu_all.size())
+      throw FormatError("Material '" + name_ + "': malformed elastic angular "
+                        "table for Z=" + std::to_string(el.z));
+
+    ElAng ea{xs, {}, {}, el.number_density};
+    ea.e_ang.assign(e_inc.begin(), e_inc.end());
+    ea.mom.reserve(e_inc.size());
+    for(std::size_t k = 0; k < e_inc.size(); ++k)
+    {
+      const std::vector<double> mu(mu_all.begin() + offs[k],
+                                   mu_all.begin() + offs[k + 1]);
+      const std::vector<double> pdf(pdf_all.begin() + offs[k],
+                                    pdf_all.begin() + offs[k + 1]);
+      std::vector<double> g =
+          MultipleScatteringSampler::single_scatter_moments(mu, pdf, L);
+      if(!(g[0] > 0.0))
+        throw FormatError("Material '" + name_ + "': elastic angular pdf of "
+                          "Z=" + std::to_string(el.z) + " has non-positive "
+                          "mass");
+      for(int l = 0; l <= L; ++l)
+        g[l] /= g[0];
+      ea.mom.push_back(std::move(g));
+    }
+    // Common coverage is the intersection of the angular grids, kept inside
+    // the elastic-xs grid so Sigma_el(E) is always in range.
+    lo = std::max({lo, ea.e_ang.front(), xs.e_min()});
+    hi = std::min({hi, ea.e_ang.back(), xs.e_max()});
+    per.push_back(std::move(ea));
+  }
+  if(!(lo < hi))
+    throw FormatError("Material '" + name_ + "': elastic angular tables have "
+                      "no common energy coverage");
+
+  // Union of the per-element angular incident grids, clipped to [lo, hi].
+  std::vector<double> ms_e;
+  for(const ElAng &ea : per)
+    ms_e.insert(ms_e.end(), ea.e_ang.begin(), ea.e_ang.end());
+  std::sort(ms_e.begin(), ms_e.end());
+  ms_e.erase(std::unique(ms_e.begin(), ms_e.end()), ms_e.end());
+  std::erase_if(ms_e, [&](double e) { return e < lo || e > hi; });
+  if(ms_e.size() < 2)
+    throw FormatError("Material '" + name_ +
+                      "': elastic angular union grid has < 2 points");
+
+  // Per-energy mixture-rule combination: the moments of a mixture of elastic
+  // laws are the elastic-xs-weighted sum of the per-element moments (linear,
+  // exact). Sigma_el(E) = Sigma_i N_i sigma_el,i(E).
+  auto interp_moments = [L](const ElAng &ea, double e) {
+    const auto &eg = ea.e_ang;
+    if(e <= eg.front())
+      return ea.mom.front();
+    if(e >= eg.back())
+      return ea.mom.back();
+    const auto it = std::upper_bound(eg.begin(), eg.end(), e);
+    const std::size_t hi2 = static_cast<std::size_t>(it - eg.begin());
+    const std::size_t lo2 = hi2 - 1;
+    const double f =
+        (std::log(e) - std::log(eg[lo2])) / (std::log(eg[hi2]) - std::log(eg[lo2]));
+    std::vector<double> g(L + 1);
+    for(int l = 0; l <= L; ++l)
+      g[l] = ea.mom[lo2][l] + f * (ea.mom[hi2][l] - ea.mom[lo2][l]);
+    return g;
+  };
+
+  std::vector<std::vector<double>> combined;
+  std::vector<double> sigma_el;
+  combined.reserve(ms_e.size());
+  sigma_el.reserve(ms_e.size());
+  for(const double e : ms_e)
+  {
+    double sig_el = 0.0;
+    for(const ElAng &ea : per)
+      sig_el += ea.number_density * ea.xs.at(e);
+    if(!(sig_el > 0.0))
+      throw FormatError("Material '" + name_ + "': non-positive macroscopic "
+                        "elastic cross section building MS tables");
+    std::vector<double> gc(L + 1, 0.0);
+    for(const ElAng &ea : per)
+    {
+      const double w = ea.number_density * ea.xs.at(e) / sig_el;
+      const std::vector<double> gi = interp_moments(ea, e);
+      for(int l = 0; l <= L; ++l)
+        gc[l] += w * gi[l];
+    }
+    combined.push_back(std::move(gc));
+    sigma_el.push_back(sig_el);
+  }
+  ms_.emplace(std::move(ms_e), std::move(combined), std::move(sigma_el), cfg);
+
+  // Radiation length for the Highland A/B model (Tsai approximation, mass-
+  // weighted mixture rule): 1/X0 [cm^2/g] = Sigma_i w_i / X0_i.
+  double inv_x0_mass = 0.0;
+  for(const Element &el : components_)
+  {
+    const double a = atomic_weight_amu(el.z);
+    const double z = el.z;
+    const double x0i =
+        716.4 * a / (z * (z + 1.0) * std::log(287.0 / std::sqrt(z))); // g/cm^2
+    inv_x0_mass += el.mass_fraction / x0i;
+  }
+  radiation_length_cm_ = 1.0 / (inv_x0_mass * density_g_cm3_);
+}
+
+double Material::electron_sigma_transport(double energy) const
+{
+  if(!ms_)
+    throw std::logic_error("Material '" + name_ +
+                           "': electron_sigma_transport before "
+                           "bind_electron(..., ms)");
+  return ms_->sigma_transport(energy);
+}
+double Material::electron_transport_mfp(double energy) const
+{
+  const double st = electron_sigma_transport(energy);
+  return st > 0.0 ? 1.0 / st : std::numeric_limits<double>::infinity();
+}
+double Material::sample_ms_deflection_cos(double energy, double path_cm,
+                                          random::Rng &rng) const
+{
+  if(!ms_)
+    throw std::logic_error("Material '" + name_ +
+                           "': sample_ms_deflection_cos before "
+                           "bind_electron(..., ms)");
+  return ms_->sample_deflection_cos(energy, path_cm, rng);
+}
+double Material::radiation_length() const
+{
+  if(!ms_)
+    throw std::logic_error("Material '" + name_ +
+                           "': radiation_length before bind_electron(..., ms)");
+  return radiation_length_cm_;
+}
+double Material::sample_highland_deflection_cos(double energy, double path_cm,
+                                                random::Rng &rng) const
+{
+  if(!ms_)
+    throw std::logic_error("Material '" + name_ +
+                           "': sample_highland_deflection_cos before "
+                           "bind_electron(..., ms)");
+  if(!(path_cm > 0.0))
+    return 1.0;
+  const double m = core::kElectronMassMeV;
+  const double pc = std::sqrt(energy * (energy + 2.0 * m)); // MeV
+  const double beta = pc / (energy + m);
+  const double x_over_x0 = path_cm / radiation_length_cm_;
+  if(!(x_over_x0 > 0.0) || !(beta > 0.0))
+    return 1.0;
+  // PDG Highland: the RMS projected-plane angle; the space polar angle is
+  // Rayleigh with this scale (theta0 clamped >= 0 for the very-thin corner
+  // where the logarithmic correction turns negative).
+  const double theta0 =
+      std::max(0.0, 13.6 / (beta * pc) * std::sqrt(x_over_x0) *
+                        (1.0 + 0.038 * std::log(x_over_x0 / (beta * beta))));
+  const double u = 1.0 - rng.next_double(); // (0, 1]
+  const double theta = theta0 * std::sqrt(-2.0 * std::log(u));
+  return std::clamp(std::cos(theta), -1.0, 1.0);
 }
 
 const Material::ElectronTables &Material::electron_tables() const
