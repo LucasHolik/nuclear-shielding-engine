@@ -11,9 +11,8 @@ For a primary electron of kinetic energy T ejecting a delta ray of kinetic
 energy W (the *slower* of the two outgoing electrons, so 0 < W <= T/2, the
 EEDL convention), the Moller singly-differential cross section is
 
-    dsigma/dW = C(T) * [ 1/W^2 + 1/(T-W)^2 - 1/(W (T-W))
-                         + (gamma-1)^2 / (gamma^2 T^2)
-                         + (1/(gamma^2)) * (1/W + 1/(T-W)) / T ]         (*)
+    dsigma/dW = C(T) * [ 1/W^2 + 1/(T-W)^2 - (2 gamma - 1)/gamma^2 / (W (T-W))
+                         + (gamma-1)^2 / (gamma^2 T^2) ]                  (*)
 
 with gamma = 1 + T/(m_e c^2) and C(T) an overall normalisation that drops out
 of any shape comparison. The leading 1/W^2 term dominates the hard-delta
@@ -44,8 +43,7 @@ def dsigma_dW(T: float, W: np.ndarray) -> np.ndarray:
     out[ok] = (
         1.0 / w**2
         + 1.0 / tw**2
-        - 1.0 / (w * tw)
+        - (2.0 * gamma - 1.0) / gamma**2 / (w * tw)
         + (gamma - 1.0) ** 2 / (gamma**2 * T**2)
-        + (1.0 / gamma**2) * (1.0 / w + 1.0 / tw) / T
     )
     return out
