@@ -169,3 +169,19 @@ MODIFIED (20):
   tests/CMakeLists.txt (+ the three new C++ test files)
   tests/engine/data/nsdb_builder.hpp (+ spectrum_table helper)
   ARCHITECTURE.md, docs/edge_cases.txt, plan.txt, rough_plan.txt
+
+8. FOLLOW-UP FIX (post-review, 2026-07-14)
+------------------------------------------
+- data_pipeline/moller.py: corrected the Moller dsigma/dW cross term. It
+  carried an effective coefficient of -(gamma^2-1)/gamma^2 on 1/(W(T-W))
+  instead of the canonical Moller -(2 gamma - 1)/gamma^2; the other three
+  terms (1/W^2, 1/(T-W)^2, the (gamma-1)^2/(gamma^2 T^2) constant) were
+  already correct. The error was LATENT: moller.py is validation-only (never
+  a runtime sampler, D-E2-2), and its sole consumer,
+  test_e2_consistency.py::test_recoil_spectrum_follows_moller, restricts its
+  comparison to W < 0.1*T where the 1/W^2 term dominates and the cross-term
+  error stays under the gate's 20% tolerance — so no committed result or gate
+  changed. Outside that band the reference had been off by up to ~40% near
+  W -> T/2 at high T. Now matches the canonical form exactly; the E2
+  consistency gate stays green (10/10). No engine code, no committed bytes,
+  and no other test touched.
