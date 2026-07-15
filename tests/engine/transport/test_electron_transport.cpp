@@ -399,7 +399,7 @@ std::filesystem::path reference_path()
 
 } // namespace
 
-TEST_CASE("W5: 1 MeV depth dose in water — totals exact, tail sane, shape "
+TEST_CASE("W5: 1 MeV depth dose in water - totals exact, tail sane, shape "
           "recorded",
           "[electron][transport][committed]")
 {
