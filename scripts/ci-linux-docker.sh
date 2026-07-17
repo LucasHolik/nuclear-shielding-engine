@@ -45,11 +45,12 @@ set -euo pipefail
 IMAGE="nse-ci-linux-docker"
 
 # The container build dirs are deliberately NOT the host's build/ tree: Linux
-# object files must never clobber your native macOS build. They match build*/ so
-# .gitignore already ignores them.
-DIR_MAIN="build-ci"          # build-test AND app-smoke share this (same config)
-DIR_HEADLESS="build-ci-headless"
-DIR_DEBUG="build-ci-debug"
+# object files must never clobber your native macOS build. They nest under
+# build-ci/, which matches build*/ so .gitignore already ignores them and the
+# repo root stays uncluttered.
+DIR_MAIN="build-ci/linux-docker"          # build-test AND app-smoke share this (same config)
+DIR_HEADLESS="build-ci/linux-docker-headless"
+DIR_DEBUG="build-ci/linux-docker-debug"
 
 # ---------------------------------------------------------------------------
 # Container-side: actually run the jobs. Re-entered via the self-exec below.
@@ -150,7 +151,7 @@ if [[ "$REBUILD" -eq 1 ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; th
 fi
 
 echo "==> running jobs in container: ${SELECTED[*]}"
-# Bind-mount the repo read-write so the container build dirs (build-ci*)
+# Bind-mount the repo read-write so the container build dirs (build-ci/*)
 # persist on the host between runs -> incremental, deps fetched only once.
 docker run --rm ${PLATFORM_ARGS[@]+"${PLATFORM_ARGS[@]}"} \
   -v "${REPO_ROOT}:/work" \
