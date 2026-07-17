@@ -11,6 +11,15 @@ namespace nse::data
 namespace
 {
 
+// A reconstruction cell is trusted while the clamped-away negative area is at
+// most this fraction of the continuous mass (1 - p0). Above it the truncated
+// series is ringing and the shape/backward-tail are unusable, so the sampler
+// switches to the small-angle fallback. Calibrated against a direct
+// compound-Poisson reference for screened-Rutherford laws: the transition from
+// a faithful reconstruction to a spurious backward tail is sharp, so the exact
+// threshold in [0.02, 0.2] is not sensitive.
+constexpr double kReliableClampFrac = 0.05;
+
 // Legendre polynomials P_0..P_n at x, filled into `p` (size n+1), by the
 // Bonnet recurrence. Stable on [-1, 1].
 void legendre_all(double x, int n, std::vector<double> &p)
@@ -168,6 +177,7 @@ void MultipleScatteringSampler::build_from_moments(
   stride_s_ = nmu;
   stride_e_ = ns * nmu;
   cdf_.assign(n * stride_e_, 0.0);
+  reliable_.assign(n * ns, 1);
   g1_.resize(n);
 
   // Precompute P_l(mu_k) once (shared across energies and s).
@@ -208,6 +218,20 @@ void MultipleScatteringSampler::build_from_moments(
         prev_mu = mu_grid_[k];
         prev_f = f;
       }
+      // Convergence gate: the raw truncated series integrates to a_0 = 1 - p0
+      // exactly (higher-l terms integrate to 0), so `acc` (the integral of the
+      // CLAMPED series) exceeds 1 - p0 by exactly the negative area the max(.,0)
+      // clamp removed. A large excess means the L-term series was truncated
+      // mid-tail and rings: the reconstructed shape (and its backward tail) is
+      // untrustworthy. Flag the cell so the sampler uses the small-angle
+      // fallback there. 1 - p0 -> 0 as s -> 0 (pure no-collision delta); guard
+      // it, and treat a vanishing continuous mass as reliable (nothing to draw
+      // but mu = 1).
+      const double cont_mass = 1.0 - p0;
+      const double clamp_excess =
+          cont_mass > 0.0 ? (acc - cont_mass) / cont_mass : 0.0;
+      reliable_[i * ns + j] = (clamp_excess <= kReliableClampFrac) ? 1 : 0;
+
       // Scale the continuous CDF to its mass (1 - p0) and add the no-collision
       // delta as a jump to 1.0 at the top grid point (mu = 1).
       if(acc > 0.0)
@@ -258,6 +282,19 @@ void MultipleScatteringSampler::accumulate_cdf(std::size_t i, double s,
     out[k] += weight * ((1.0 - fs) * clo[k] + fs * chi[k]);
 }
 
+bool MultipleScatteringSampler::reliable_at(std::size_t i, double s) const
+{
+  const std::size_t ns = ln_s_.size();
+  const double ln_s = std::log(std::clamp(s, std::exp(ln_s_.front()),
+                                          std::exp(ln_s_.back())));
+  std::size_t hj = 1;
+  while(hj + 1 < ns && ln_s_[hj] < ln_s)
+    ++hj;
+  const std::size_t lj = hj - 1;
+  // Conservative: trust the draw only if BOTH bracketing cells converged.
+  return reliable_[i * ns + lj] && reliable_[i * ns + hj];
+}
+
 double MultipleScatteringSampler::sample_deflection_cos(double energy,
                                                         double path_length,
                                                         random::Rng &rng) const
@@ -265,6 +302,25 @@ double MultipleScatteringSampler::sample_deflection_cos(double energy,
   if(!(path_length > 0.0))
     return 1.0;
   const Bracket be = bracket_energy(energy);
+
+  // Small-s / very-forward-peaked corner: the truncated-Legendre reconstruction
+  // rings there (see reliable_). The true net deflection is a narrow forward
+  // peak whose <1 - cos> we know exactly from the moments and whose backscatter
+  // is negligible, so draw a Rayleigh small-angle deflection with that exact
+  // mean instead of the untrustworthy CDF. Exactly one uniform is drawn, as on
+  // the CDF path, so the RNG stream is unchanged.
+  const bool ok =
+      reliable_at(be.lo, path_length * sigma_el_[be.lo]) &&
+      (be.hi == be.lo || reliable_at(be.hi, path_length * sigma_el_[be.hi]));
+  if(!ok)
+  {
+    const double omc = mean_one_minus_cos(energy, path_length); // exact <1-cos>
+    const double theta0 = std::sqrt(std::max(omc, 0.0));        // <1-cos> = θ0²
+    const double u = 1.0 - rng.next_double();                  // (0, 1]
+    const double theta = theta0 * std::sqrt(-2.0 * std::log(u));
+    return std::clamp(std::cos(theta), -1.0, 1.0);
+  }
+
   static thread_local std::vector<double> cdf;
   cdf.assign(mu_grid_.size(), 0.0);
   accumulate_cdf(be.lo, path_length * sigma_el_[be.lo], 1.0 - be.f, cdf);

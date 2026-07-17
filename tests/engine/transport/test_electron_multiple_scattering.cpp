@@ -143,12 +143,17 @@ TEST_CASE("MS transport: deflection produces backscatter, straight lines do not"
   mat.bind_electron(lib, {}, nullptr, &cfg);
 
   const double s = mat.electron_stopping_power(1.0);
-  const double range = (1.0 - 1e-3) / s;
+  // Nudge the slab just past the CSDA range so the straight-line electron
+  // stops strictly INSIDE it: at exactly `range` the residual range equals
+  // distance-to-boundary at every step (an exact tie in real arithmetic), and
+  // whether the last step terminates or crosses would ride on a floating-point
+  // ulp. The E1 range-thick tests use the same 1.0001 margin.
+  const double range = 1.0001 * (1.0 - 1e-3) / s;
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&mat, range}});
   physics::ProcessManager pm;
   Beam beam(transport::ParticleType::electron, 1.0, {0, 0, 0}, {1, 0, 0});
 
-  // MS OFF: straight line, penetration = range < thickness, nothing escapes.
+  // MS OFF: straight line, penetration < thickness, nothing escapes.
   {
     transport::LoopConfig lc; // electron_ms defaults false
     sim::Simulation simn(geo, pm, beam, lc, {}, kSeed);

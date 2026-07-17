@@ -351,7 +351,7 @@ Phase 6 - Full photon cascade  [DONE 2026-07-12]
     shares; closed channels unpickable by coverage) -> cascade; photons
     ride the stack isotropically, collided=true. PairProductionProcess
     (both channels) deposits E - 2 m_e c^2 and emits the back-to-back
-    511 keV pair at the creation point (interim until Phase 7 E4).
+    511 keV pair at the creation point (interim until Phase 7 E5).
   - Implicit capture fixed for secondaries (the one loop change, inside
     the generic WeightControl policy): expected-value absorption via
     ProcessManager::select_absorber + a phantom-copy sample() carrying
@@ -381,10 +381,11 @@ Phase 6 - Full photon cascade  [DONE 2026-07-12]
     richer GUI dose surfacing deliberately waits for Phase 9.
 
 Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07-13, E3 DONE 2026-07-14]
-  The big one, built as four validated stages (see docs/, section 7.7):
+  The big one, built as five validated stages (see docs/, section 7.7):
   E1 CSDA slowing-down -> E2 Class II hard events (delta rays, brems,
-  couples back to photons) -> E3 multiple scattering -> E4 boundary
-  crossing + straggling. Done properly, one stage at a time.
+  couples back to photons) -> E3 multiple scattering -> E4 mixed / class-II
+  elastic (low-Z backscatter) -> E5 boundary crossing + straggling. Done
+  properly, one stage at a time.
   E1 DONE: EEDL-derived stopping powers + recoil spectra in electron.bin
   with the committed NIST ESTAR acceptance gate (calibrated tolerances in
   validate_estar.py); Material electron binding (stopping power / CSDA

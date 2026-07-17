@@ -559,8 +559,17 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
         throw FormatError("Material '" + name_ + "': elastic angular pdf of "
                           "Z=" + std::to_string(el.z) + " has non-positive "
                           "mass");
+      // Renormalise so G_0 = 1. Cache the mass FIRST: the loop overwrites
+      // g[0] on its own iteration, so dividing by g[0] in place would leave
+      // g[1..L] scaled by the raw pdf mass (a real bug when the tabulated pdf
+      // does not already integrate to 1 — it drives Sigma_tr negative).
+      // Renormalise so G_0 = 1. Cache the mass FIRST: the loop overwrites
+      // g[0] on its own iteration, so dividing by g[0] in place would leave
+      // g[1..L] scaled by the raw pdf mass (a real bug when the tabulated pdf
+      // does not already integrate to 1 — it drives Sigma_tr negative).
+      const double g0 = g[0];
       for(int l = 0; l <= L; ++l)
-        g[l] /= g[0];
+        g[l] /= g0;
       ea.mom.push_back(std::move(g));
     }
     // Common coverage is the intersection of the angular grids, kept inside
