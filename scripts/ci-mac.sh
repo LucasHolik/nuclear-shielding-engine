@@ -18,8 +18,9 @@
 #                      session — it opens a real window briefly)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #
-# Build dirs are separate from your dev trees (build-ci-mac*), matching the
-# gitignored build*/ pattern, so this never clobbers build/ or build-debug/.
+# Build dirs are nested under build-ci/ (build-ci/mac*), matching the
+# gitignored build*/ pattern, so this never clobbers build/ or build-debug/
+# and keeps the repo root uncluttered.
 #
 # Usage:
 #     scripts/ci-mac.sh [options] [job ...]
@@ -40,9 +41,9 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd)"
 cd "${REPO_ROOT}"
 
-DIR_MAIN="build-ci-mac"          # build-test AND app-smoke share this (same config)
-DIR_HEADLESS="build-ci-mac-headless"
-DIR_DEBUG="build-ci-mac-debug"
+DIR_MAIN="build-ci/mac"          # build-test AND app-smoke share this (same config)
+DIR_HEADLESS="build-ci/mac-headless"
+DIR_DEBUG="build-ci/mac-debug"
 
 CLEAN=0
 # A space-separated string, not an array: Apple's stock /bin/bash is 3.2,

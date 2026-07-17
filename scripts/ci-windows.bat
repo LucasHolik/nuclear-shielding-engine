@@ -16,9 +16,9 @@ rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement)
 rem     debug-build      Debug + /WX (per-history energy-conservation audit)
 rem There is no app-smoke job here (CI does not run one on Windows either);
 rem on a desktop you can smoke it by hand:
-rem     build-ci-win\app\Release\nse_app.exe --frames 60
+rem     build-ci\win\app\Release\nse_app.exe --frames 60
 rem
-rem Build dirs (build-ci-win*) match the gitignored build*/ pattern and are
+rem Build dirs (build-ci\win*) match the gitignored build*/ pattern and are
 rem separate from any dev tree.
 rem
 rem Usage:
@@ -42,8 +42,8 @@ rem     labels in LF-only batch files.
 setlocal
 cd /d "%~dp0.."
 
-set "DIR_MAIN=build-ci-win"
-set "DIR_HEADLESS=build-ci-win-headless"
+set "DIR_MAIN=build-ci\win"
+set "DIR_HEADLESS=build-ci\win-headless"
 set "N=%NUMBER_OF_PROCESSORS%"
 
 set "JOBS="
@@ -144,6 +144,6 @@ echo Aliases:  test        headless         debug
 echo Options:  --clean     delete the ci build dirs first (fresh configure)
 echo           --help      show this help
 echo.
-echo Build dirs: build-ci-win, build-ci-win-headless. App smoke by hand:
-echo     build-ci-win\app\Release\nse_app.exe --frames 60
+echo Build dirs: build-ci\win, build-ci\win-headless. App smoke by hand:
+echo     build-ci\win\app\Release\nse_app.exe --frames 60
 exit /b 0
