@@ -32,6 +32,18 @@
 // to buy (plan W3; revisit when a stage needs it). Surface tallies
 // (transmission/uncollided) are photon-beam diagnostics and are likewise
 // not scored; the loop scores the track-length flux and deposition tallies.
+//
+// Phase 7 E3 — elastic multiple scattering (LoopConfig::electron_ms, default
+// OFF = the E1/E2 straight line bit-for-bit, no MS RNG drawn). When on, the
+// step gains an s_max transport-mfp cap and the net elastic deflection is
+// applied by the random hinge: an interior step rotates the direction between
+// two straight sub-moves (correct longitudinal + transverse moments); a
+// boundary-limited step moves straight to the boundary (exact crossing point)
+// and rotates the outgoing direction. The deflection comes from the Material's
+// bound MultipleScatteringSampler (Goudsmit-Saunderson) or the Highland A/B
+// model (electron_ms_model). MS changes DIRECTION only — no energy, so the V4
+// audit is untouched. Enabling MS on a material not bound with an MsConfig is
+// a hard error.
 
 #include "nse/geometry/navigator.hpp"
 #include "nse/physics/electron_process_manager.hpp"

@@ -46,6 +46,33 @@ def test_write_is_deterministic(tmp_path):
     assert a.read_bytes() == b.read_bytes()
 
 
+def test_angular_table_round_trip(tmp_path):
+    # Two isotropic-ish angular distributions over mu in [-1, 1] (Phase 7 E3,
+    # kind `angular`, spec 2.7): same ragged layout as spectrum, mu domain.
+    e_inc = np.array([0.01, 1.0])
+    dists = [
+        (np.array([-1.0, 0.0, 1.0]), np.array([0.4, 0.5, 0.6])),
+        (np.array([-1.0, 1.0]), np.array([0.5, 0.5])),
+    ]
+    entries = binfmt.angular_table(1, 11, e_inc, dists)
+    path = tmp_path / "ang.bin"
+    binfmt.write(path, entries)
+    bf = binfmt.BinFile(path)
+    # Components 1/5/6/7 present with the ragged offsets, mu preserved bitwise.
+    assert bf.has(1, 11, binfmt.COMP_E)
+    off = bf.get(1, 11, binfmt.COMP_OFFSETS)
+    assert list(off) == [0, 3, 5]
+    mu = bf.get(1, 11, binfmt.COMP_EOUT)
+    assert mu.tobytes() == np.concatenate([d[0] for d in dists]).tobytes()
+
+
+def test_angular_table_rejects_mu_outside_domain():
+    e_inc = np.array([1.0])
+    dists = [(np.array([-1.0, 1.5]), np.array([0.5, 0.5]))]  # mu > 1
+    with pytest.raises(ValueError, match="mu outside"):
+        binfmt.angular_table(1, 11, e_inc, dists)
+
+
 def test_duplicate_keys_rejected(tmp_path):
     e = np.array([1.0, 2.0])
     s = np.array([3.0, 4.0])

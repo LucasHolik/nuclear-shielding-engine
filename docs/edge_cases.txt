@@ -263,6 +263,10 @@ engine/src/transport/electron_loop.cpp, engine/src/data/material.cpp)
   therefore only qualitatively right; energy TOTALS are exact (V4).
   The E1 water depth-dose curve is recorded as
   tests/references/e1_depth_dose_water.txt for the E3/E4 A/B comparisons.
+  RESOLVED at E3 for the DIRECTION half: multiple scattering (below) gives
+  the tracks angle, so penetration depth and lateral spread are now
+  physical and backscatter emerges; the no-straggling / same-path-length
+  half remains E4's.
 
 * Positrons transport on ELECTRON stopping-power tables (U7 interim).
   EEDL2017 is an electron library; evaluated positron stopping powers are
@@ -374,6 +378,13 @@ ELECTRON/POSITRON CLASS II HARD EVENTS + PHOTON COUPLING (E2, 2026-07-13)
   electron is not deflected by a hard event (multiple scattering is E3).
   Fine emission angles wash out of every dose distribution until E3 gives
   the tracks angle, so energy totals — what E2 validates — are unaffected.
+  RESOLVED at E3 for the dominant part: the electron direction now evolves
+  via multiple scattering (below), so brems photons and delta rays are born
+  along a physically-meaningful MS-evolved direction with no new code — only
+  the frame the SAME emission models fire into is now correct (D-E3-5). The
+  INTRINSIC emission-angle distributions (Sauter-Gavrila photoelectron
+  angles, brems tip-angle, sampled pair opening angle) stay kerma-grade —
+  not required by the E3 gate, deferred.
 
 * Positron hard deltas keep the U7 electron-tables interim (D-E2-4): EEDL
   has no evaluated positron recoil spectra, so positrons sample hard deltas
@@ -381,3 +392,61 @@ ELECTRON/POSITRON CLASS II HARD EVENTS + PHOTON COUPLING (E2, 2026-07-13)
   tail, now physical rather than hidden). Analytic Bhabha sampling is the
   eventual fix, deferred. Pair energy sharing is an equal split at E2; a
   sampled split is an E3+ refinement.
+
+
+ELECTRON/POSITRON MULTIPLE SCATTERING (Phase 7 E3, 2026-07-14;
+engine/src/data/multiple_scattering_sampler.cpp, material.cpp,
+engine/src/transport/electron_loop.cpp)
+---------------------------------------------------------------------
+
+* MS changes DIRECTION only, never energy — so the strict V4 audit closes
+  EXACTLY with multiple scattering live, with NO new bookkeeping (U3): the
+  per-step energy loss is still the restricted range-table book from E2, and
+  the deflection deposits nothing. Verified in Debug across the Goudsmit-
+  Saunderson and Highland models (test_electron_multiple_scattering.cpp).
+
+* MS is OFF by default (LoopConfig::electron_ms = false): the loop draws NO
+  MS random numbers (net angle, azimuth, hinge) and is the E1/E2 straight-
+  line stepper bit-for-bit — the same "draw nothing when the channel is
+  closed" guard the E2 thresholds use. The s_max step cap is inert with MS
+  off. Enabling MS on a material NOT bound with an MsConfig
+  (bind_electron(..., ms)) is a hard std::logic_error.
+
+* The random-hinge / boundary interaction is the named E3 imperfection E4
+  fixes. Interior steps use the full random hinge (a uniform hinge point,
+  the direction rotated between two straight sub-moves). A BOUNDARY-limited
+  step instead moves straight to the boundary — keeping the crossing point
+  EXACT — and rotates only the OUTGOING direction, deferring the sub-move
+  split across the face. An interior hinge can still nudge the particle
+  across a nearby face; the loop re-resolves the cell from the landed
+  position (find_cell) so the geometry state stays valid, but the deposit
+  for that step was booked in the pre-move cell — a bounded straddle error,
+  E4's boundary-aware stepping is its rigorous fix. MS-off transport never
+  hits any of this.
+
+* Positrons scatter on ELECTRON elastic angular data (U7 interim, sharpened
+  once more: E1 stopping, E2 Moller deltas, E3 elastic angles). EEDL has no
+  evaluated positron elastic distributions; the electron/positron elastic
+  difference is a small (few-per-cent, larger only at low E / high Z) shape
+  effect on an already-approximate MS step. A positron-specific correction
+  is the eventual fix, deferred (no positron-transport gate before Phase 8
+  forces it).
+
+* GS reconstruction peels off the Poisson no-collision delta. The net-angle
+  distribution is exp(-s) * delta(mu-1) (zero elastic collisions over the
+  step) plus a smooth continuous part; the sampler represents the delta as
+  an explicit CDF jump at mu = 1 and reconstructs only the continuous part
+  from the truncated Legendre series. Without this split the truncated
+  series rings badly near mu = 1 when the no-scatter mass is large. A step
+  with path_length <= 0 (or below the tabulated s floor) returns cos = 1
+  (no deflection) exactly.
+
+* The published-data MS gates are wired but SKIP until electron.bin carries
+  the id 11 elastic angular tables (the E3 binary regen, an openmc-equipped
+  pipeline step not run in the merge environment): the backscatter eta(Z,E)
+  acid test (test_electron_backscatter.cpp vs data/electron/
+  backscatter_eta.txt), transverse spread, the GS-vs-Highland RMS cross-
+  check, and the depth-dose SHAPE assertion. The MS physics/mechanics are
+  fully validated against synthetic closed-form data unconditionally; only
+  the absolute-accuracy-vs-published half awaits the regen. See plan.txt E3
+  RESULTS (the data-regen caveat).

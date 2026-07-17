@@ -1,0 +1,29 @@
+# Electron backscatter coefficients eta(Z, E) at NORMAL incidence — the
+# Phase 7 stage E3 headline acceptance reference (THE condensed-history acid
+# test; docs 7.7, plan.txt E3 W4). Validation reference ONLY, never a runtime
+# source — the same policy as data/photon/ (XCOM) and the ESTAR files here.
+#
+# eta is the fraction of incident electrons re-emerging through the entry
+# face of a semi-infinite (range-thick) elemental slab. It rises strongly and
+# monotonically with atomic number and is only weakly energy-dependent over
+# the ~0.1-1 MeV band (the classic Everhart / Bishop / Hunger-Kuchler
+# behaviour). The values below are representative published normal-incidence
+# numbers for that band, committed to calibrate and pin the E3 backscatter
+# gate; the gate's honest, physics-explained tolerances are calibrated on the
+# first regenerated-data build (the ESTAR-gate pattern) and written back into
+# plan.txt and the test alongside the observed EEDL-vs-benchmark spread.
+#
+# Provenance: representative values from the standard electron-backscatter
+# compilations (Everhart 1960; Bishop 1965; Hunger & Kuchler 1979; Tabata et
+# al. 1971) for normal incidence, ~0.1-1 MeV. Numbers to be refined against
+# the specific benchmark chosen at gate-calibration time.
+#
+# columns: Z  E_MeV  eta
+6    0.1   0.060
+6    1.0   0.045
+13   0.1   0.150
+13   1.0   0.110
+29   0.3   0.300
+47   0.3   0.400
+79   0.3   0.480
+82   0.3   0.490
