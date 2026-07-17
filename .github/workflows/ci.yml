@@ -39,7 +39,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure --parallel
 
   # Structural Dependency Inversion enforcement: the engine + tests must
   # configure, build, and pass with the GUI dependencies never fetched.
@@ -59,7 +59,7 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --parallel
 
   # Proves GLFW init, a GL 3.3 core context, ImGui/ImPlot init, our FBO
   # render path, and clean shutdown actually execute (llvmpipe provides
@@ -106,4 +106,4 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --parallel
