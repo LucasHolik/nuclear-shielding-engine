@@ -29,7 +29,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/*
 
-# The repo is bind-mounted here at run time (see scripts/ci-local.sh); nothing
+# The repo is bind-mounted here at run time (see scripts/ci-linux-docker.sh); nothing
 # from the source tree is baked into the image, so the image stays valid across
 # commits and only needs rebuilding when this Dockerfile changes.
 WORKDIR /work
