@@ -65,14 +65,14 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     echo "::: build-test (Release, -Werror, engine+app+tests) :::"
     cmake -B "$DIR_MAIN" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_MAIN" --config Release --parallel "$N"
-    ctest --test-dir "$DIR_MAIN" -C Release --output-on-failure
+    ctest --test-dir "$DIR_MAIN" -C Release --output-on-failure --parallel "$N"
   }
 
   run_engine_headless() {
     echo "::: engine-headless (NSE_BUILD_APP=OFF — GUI deps never fetched) :::"
     cmake -B "$DIR_HEADLESS" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_HEADLESS" --parallel "$N"
-    ctest --test-dir "$DIR_HEADLESS" --output-on-failure
+    ctest --test-dir "$DIR_HEADLESS" --output-on-failure --parallel "$N"
   }
 
   run_app_smoke() {
@@ -93,7 +93,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     echo "::: debug-build (Debug, -Werror — energy-conservation assertion) :::"
     cmake -B "$DIR_DEBUG" -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
     cmake --build "$DIR_DEBUG" --parallel "$N"
-    ctest --test-dir "$DIR_DEBUG" --output-on-failure
+    ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
   }
 
   for job in $JOBS; do
