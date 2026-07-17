@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+#
+# ci-linux.sh — run the Linux CI jobs natively (no Docker) on a Linux host.
+#
+# The native sibling of ci-linux-docker.sh: the same four ubuntu-latest CI
+# jobs, but run directly on the host toolchain instead of inside an Ubuntu
+# image. Use this when you are already on Linux and want the fastest gate —
+# no image build, no container, no bind-mount. Reach for ci-linux-docker.sh
+# instead when you want the exact pinned ubuntu:24.04 environment CI uses, or
+# when you are not on Linux at all.
+#
+# Jobs (default: all four — the ubuntu CI leg, run natively):
+#     build-test       Release + -Werror, engine + app + tests
+#     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
+#     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
+#     debug-build      Debug + -Werror (per-history energy-conservation audit)
+#
+# Build dirs are separate from your dev trees (build-ci-linux*), matching the
+# gitignored build*/ pattern, so this never clobbers build/ or build-debug/.
+#
+# Prerequisites (native, not fetched by the build):
+#   - a C++20 toolchain + CMake (build-essential or clang; cmake; ninja optional)
+#   - the GLFW build deps for the app (xorg-dev libwayland-dev libxkbcommon-dev
+#     wayland-protocols) — needed only for build-test / app-smoke, not headless
+#   - for app-smoke: xvfb + a software GL driver (libgl1-mesa-dri)
+#   On Debian/Ubuntu:
+#     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
+#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri
+#
+# Usage:
+#     scripts/ci-linux.sh [options] [job ...]
+#
+# Jobs (default: all four):  build-test  engine-headless  app-smoke  debug-build
+# ('smoke' / 'headless' / 'debug' / 'test' are accepted as short aliases.)
+#
+# Options:
+#     -c, --clean       Delete the ci build dirs first (fresh configure
+#                       + re-fetch of the pinned deps). Slower but hermetic.
+#     -h, --help        Show this help.
+#
+# Exit status is the first failing job's status (fail-fast), matching a red CI.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." >/dev/null 2>&1 && pwd)"
+cd "${REPO_ROOT}"
+
+DIR_MAIN="build-ci-linux"          # build-test AND app-smoke share this (same config)
+DIR_HEADLESS="build-ci-linux-headless"
+DIR_DEBUG="build-ci-linux-debug"
+
+CLEAN=0
+SELECTED=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -c|--clean)  CLEAN=1 ;;
+    -h|--help)   sed -n '2,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # Job selectors (with friendly aliases, matching the other ci-* scripts).
+    build-test|test)          SELECTED+=(build-test) ;;
+    engine-headless|headless) SELECTED+=(engine-headless) ;;
+    app-smoke|smoke)          SELECTED+=(app-smoke) ;;
+    debug-build|debug)        SELECTED+=(debug-build) ;;
+    *) echo "ci-linux.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# Default: run every job, in CI order.
+if [[ ${#SELECTED[@]} -eq 0 ]]; then
+  SELECTED=(build-test engine-headless app-smoke debug-build)
+fi
+
+# After --help so the usage is readable anywhere; the jobs are Linux-native.
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "ci-linux.sh: this script runs the NATIVE Linux jobs — run it on Linux." >&2
+  echo "           (macOS: scripts/ci-mac.sh; Windows: scripts\\ci-windows.bat;" >&2
+  echo "            any host, in a container: scripts/ci-linux-docker.sh)" >&2
+  exit 2
+fi
+
+N="$(nproc)"
+
+[[ "$CLEAN" -eq 1 ]] && { echo "==> cleaning ci build dirs"; rm -rf "$DIR_MAIN" "$DIR_HEADLESS" "$DIR_DEBUG"; }
+
+run_build_test() {
+  echo "::: build-test (Release, -Werror, engine+app+tests — the ubuntu CI leg) :::"
+  cmake -B "$DIR_MAIN" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+  cmake --build "$DIR_MAIN" --config Release --parallel "$N"
+  ctest --test-dir "$DIR_MAIN" -C Release --output-on-failure --parallel "$N"
+}
+
+run_engine_headless() {
+  echo "::: engine-headless (NSE_BUILD_APP=OFF — GUI deps never fetched) :::"
+  cmake -B "$DIR_HEADLESS" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+  cmake --build "$DIR_HEADLESS" --parallel "$N"
+  ctest --test-dir "$DIR_HEADLESS" --output-on-failure --parallel "$N"
+}
+
+run_app_smoke() {
+  echo "::: app-smoke (60 frames, headless X, software GL) :::"
+  # The smoke run is headless by design (matches the CI job): xvfb provides a
+  # display and llvmpipe provides GL 3.3 core, so it works over SSH / in a TTY.
+  command -v xvfb-run >/dev/null 2>&1 || {
+    echo "ci-linux.sh: app-smoke needs xvfb + software GL" >&2
+    echo "           (sudo apt-get install -y xvfb libgl1-mesa-dri)" >&2
+    exit 1
+  }
+  # Reuse the build-test tree if present; otherwise build it (same config).
+  if [[ ! -x "$DIR_MAIN/app/nse_app" ]]; then
+    cmake -B "$DIR_MAIN" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+    cmake --build "$DIR_MAIN" --config Release --parallel "$N"
+  fi
+  # Give libwayland a valid runtime dir so its probe stays quiet; GLFW still
+  # uses X11 via the DISPLAY xvfb-run sets (no compositor -> no Wayland).
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-runtime-nse}"
+  mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+  LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" --frames 60
+}
+
+run_debug_build() {
+  echo "::: debug-build (Debug, -Werror — energy-conservation assertion) :::"
+  cmake -B "$DIR_DEBUG" -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
+  cmake --build "$DIR_DEBUG" --parallel "$N"
+  ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
+}
+
+for job in "${SELECTED[@]}"; do
+  case "$job" in
+    build-test)      run_build_test ;;
+    engine-headless) run_engine_headless ;;
+    app-smoke)       run_app_smoke ;;
+    debug-build)     run_debug_build ;;
+  esac
+done
+echo "==> all selected jobs passed."

@@ -59,25 +59,44 @@ The formatters aren't fetched by the build; install them once.
 `ruff`: `pipx install ruff` (global, reusable), or get it with the pipeline's
 dev extra — `pip install -e 'tools/data_pipeline[dev]'`.
 
-## `ci-local.sh` — run the GitHub Linux CI jobs locally, in Docker
+## `ci-linux.sh` — run the Linux CI jobs natively on Linux
 
-Reproduces every `ubuntu-latest` CI job (`build-test`, `engine-headless`,
-`app-smoke`, `debug-build`) inside one Ubuntu container, so you can gate a push
-locally instead of spending GitHub minutes. See **`../docker/README.md`** for
-usage, the job table, and caveats.
-
-Cross-platform coverage in one line: **Linux** here (Docker), **macOS** with
-`ci-mac.sh` natively on a Mac, **Windows** with `ci-windows.bat` natively on a
-Windows machine — the two native scripts exist because neither OS can run in
-Docker from a Mac (macOS containers don't exist; Windows containers need a
-Windows host). With no Windows machine at hand, the GitHub `workflow_dispatch`
-run remains the Windows backstop.
+Runs the four `ubuntu-latest` CI jobs (`build-test`, `engine-headless`,
+`app-smoke`, `debug-build`) **directly on a Linux host** — no Docker, no image
+build, no bind-mount — so it's the fastest way to gate a push when you're
+already on Linux. Build dirs are `build-ci-linux*`, separate from your dev
+trees. The `app-smoke` job is headless (xvfb + software GL), so it works over
+SSH or in a TTY; it needs `xvfb` and `libgl1-mesa-dri` installed (the script's
+`--help` prints the full apt line).
 
 ```sh
-./scripts/ci-local.sh            # all four Linux jobs
-./scripts/ci-local.sh smoke      # just one (aliases accepted)
-./scripts/ci-local.sh --help
+./scripts/ci-linux.sh             # all four Linux jobs, natively
+./scripts/ci-linux.sh test debug  # a subset (aliases accepted)
+./scripts/ci-linux.sh --clean     # hermetic: fresh configure + re-fetch
+./scripts/ci-linux.sh --help
 ```
+
+## `ci-linux-docker.sh` — run the Linux CI jobs in a Docker container
+
+Reproduces the same four jobs inside one Ubuntu container, so you can gate a
+push from **any** host — Mac, Windows, or Linux — in CI's exact pinned
+`ubuntu:24.04` environment. Slower to start than `ci-linux.sh` (it builds an
+image the first time) but host-independent. See **`../docker/README.md`** for
+usage, the job table, and caveats.
+
+```sh
+./scripts/ci-linux-docker.sh          # all four Linux jobs
+./scripts/ci-linux-docker.sh smoke    # just one (aliases accepted)
+./scripts/ci-linux-docker.sh --help
+```
+
+Cross-platform coverage: **Linux** natively (`ci-linux.sh`) or in a container
+(`ci-linux-docker.sh`), **macOS** with `ci-mac.sh` natively on a Mac, and
+**Windows** with `ci-windows.bat` natively on a Windows machine — the native
+mac/windows scripts exist because neither OS can run in Docker from a Mac
+(macOS containers don't exist; Windows containers need a Windows host). With no
+Windows machine at hand, the GitHub `workflow_dispatch` run remains the Windows
+backstop.
 
 ## `ci-mac.sh` — run the CI jobs natively on macOS
 
@@ -92,7 +111,7 @@ needs a logged-in GUI session), and `debug-build`. Build dirs are
 
 ```sh
 ./scripts/ci-mac.sh              # all four jobs, natively
-./scripts/ci-mac.sh test debug   # a subset (same aliases as ci-local.sh)
+./scripts/ci-mac.sh test debug   # a subset (same aliases as the other ci-* scripts)
 ./scripts/ci-mac.sh --clean      # hermetic: fresh configure + re-fetch
 ./scripts/ci-mac.sh --help
 ```

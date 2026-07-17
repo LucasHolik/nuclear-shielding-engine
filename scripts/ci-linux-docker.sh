@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# ci-local.sh — run the GitHub Actions Linux CI jobs locally, in Docker.
+# ci-linux-docker.sh — run the GitHub Actions Linux CI jobs in a Docker container.
 #
-# Named for the *mechanism*, not the OS: this is the one script in the trio
-# (ci-local.sh / ci-mac.sh / ci-windows.bat) that runs in a container instead
-# of natively, so it's the only one that works on any host machine — Mac,
-# Windows, or Linux — Docker abstracts the host away. It happens to reproduce
-# the Linux CI jobs specifically (Ubuntu image), but the point of the name is
-# "runs locally regardless of what you're sitting on," not "runs Linux jobs."
+# This is the *containerised* Linux runner: it reproduces the Linux CI jobs
+# inside an Ubuntu image, so it works on any host machine — Mac, Windows, or
+# Linux — because Docker abstracts the host away. If you are already on Linux
+# and just want the jobs run natively (no container, faster, no image build),
+# use scripts/ci-linux.sh instead; reach for this one when you want the exact
+# ubuntu:24.04 environment CI uses, or when you are not on Linux at all.
 #
 # The CI workflow (.github/workflows/ci.yml) has four Linux jobs:
 #     build-test       Release + -Werror, engine + app + tests   (ubuntu leg)
@@ -25,7 +25,7 @@
 #     the GitHub workflow_dispatch job remains the Windows backstop.)
 #
 # Usage:
-#     scripts/ci-local.sh [options] [job ...]
+#     scripts/ci-linux-docker.sh [options] [job ...]
 #
 # Jobs (default: all four):  build-test  engine-headless  app-smoke  debug-build
 # ('smoke' / 'headless' / 'debug' / 'test' are accepted as short aliases.)
@@ -42,7 +42,7 @@
 
 set -euo pipefail
 
-IMAGE="nse-ci-local"
+IMAGE="nse-ci-linux-docker"
 
 # The container build dirs are deliberately NOT the host's build/ tree: Linux
 # object files must never clobber your native macOS build. They match build*/ so
@@ -65,14 +65,14 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     echo "::: build-test (Release, -Werror, engine+app+tests) :::"
     cmake -B "$DIR_MAIN" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_MAIN" --config Release --parallel "$N"
-    ctest --test-dir "$DIR_MAIN" -C Release --output-on-failure
+    ctest --test-dir "$DIR_MAIN" -C Release --output-on-failure --parallel "$N"
   }
 
   run_engine_headless() {
     echo "::: engine-headless (NSE_BUILD_APP=OFF — GUI deps never fetched) :::"
     cmake -B "$DIR_HEADLESS" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_HEADLESS" --parallel "$N"
-    ctest --test-dir "$DIR_HEADLESS" --output-on-failure
+    ctest --test-dir "$DIR_HEADLESS" --output-on-failure --parallel "$N"
   }
 
   run_app_smoke() {
@@ -93,7 +93,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     echo "::: debug-build (Debug, -Werror — energy-conservation assertion) :::"
     cmake -B "$DIR_DEBUG" -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
     cmake --build "$DIR_DEBUG" --parallel "$N"
-    ctest --test-dir "$DIR_DEBUG" --output-on-failure
+    ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
   }
 
   for job in $JOBS; do
@@ -102,7 +102,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
       engine-headless) run_engine_headless ;;
       app-smoke)       run_app_smoke ;;
       debug-build)     run_debug_build ;;
-      *) echo "ci-local.sh: unknown job '$job'" >&2; exit 2 ;;
+      *) echo "ci-linux-docker.sh: unknown job '$job'" >&2; exit 2 ;;
     esac
   done
   echo "==> all selected jobs passed."
@@ -131,7 +131,7 @@ while [[ $# -gt 0 ]]; do
     engine-headless|headless) SELECTED+=(engine-headless) ;;
     app-smoke|smoke)          SELECTED+=(app-smoke) ;;
     debug-build|debug)        SELECTED+=(debug-build) ;;
-    *) echo "ci-local.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
+    *) echo "ci-linux-docker.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
 done
@@ -141,7 +141,7 @@ if [[ ${#SELECTED[@]} -eq 0 ]]; then
   SELECTED=(build-test engine-headless app-smoke debug-build)
 fi
 
-command -v docker >/dev/null 2>&1 || { echo "ci-local.sh: docker not found on PATH" >&2; exit 1; }
+command -v docker >/dev/null 2>&1 || { echo "ci-linux-docker.sh: docker not found on PATH" >&2; exit 1; }
 
 # Build the image if it's missing or a rebuild was requested.
 if [[ "$REBUILD" -eq 1 ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
@@ -159,4 +159,4 @@ docker run --rm ${PLATFORM_ARGS[@]+"${PLATFORM_ARGS[@]}"} \
   -e "JOBS=${SELECTED[*]}" \
   -e "CLEAN=${CLEAN}" \
   "$IMAGE" \
-  bash scripts/ci-local.sh
+  bash scripts/ci-linux-docker.sh
