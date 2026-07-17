@@ -54,7 +54,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     -c|--clean)  CLEAN=1 ;;
     -h|--help)   sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    # Job selectors (with friendly aliases, matching ci-local.sh).
+    # Job selectors (with friendly aliases, matching the other ci-* scripts).
     build-test|test)          SELECTED="$SELECTED build-test" ;;
     engine-headless|headless) SELECTED="$SELECTED engine-headless" ;;
     app-smoke|smoke)          SELECTED="$SELECTED app-smoke" ;;
@@ -72,7 +72,8 @@ fi
 # After --help so the usage is readable anywhere; the jobs are macOS-only.
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "ci-mac.sh: this script runs the NATIVE macOS jobs — run it on a Mac." >&2
-  echo "           (Linux jobs: scripts/ci-local.sh; Windows: scripts/ci-windows.bat)" >&2
+  echo "           (Linux: scripts/ci-linux.sh natively, or scripts/ci-linux-docker.sh" >&2
+  echo "            in a container; Windows: scripts\\ci-windows.bat)" >&2
   exit 2
 fi
 
