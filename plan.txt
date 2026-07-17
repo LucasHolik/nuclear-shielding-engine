@@ -926,8 +926,7 @@ precede it. Ordered:
     |eta - ref| <= tol form and passes low-Z; the strict tol is set at that
     build (the ESTAR pattern).
 
-E3 was the stage that gives the electron tracks ANGLE. Through E2 every
-STAGE E3 — MULTIPLE SCATTERING: DETAILED PLAN (written 2026-07-14)
+E3 DETAILED PLAN (written 2026-07-14)
 
 E3 is the stage that gives the electron tracks ANGLE. Through E2 every
 electron and positron travelled in a straight line while it slowed down
