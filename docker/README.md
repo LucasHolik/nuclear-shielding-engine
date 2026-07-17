@@ -9,19 +9,24 @@ ask for it (manual dispatch) or tag a release.
   `ubuntu-latest` CI jobs install (GLFW build deps, plus `xvfb` +
   `libgl1-mesa-dri` for the software-GL smoke run) and the toolchain
   (`build-essential`, `cmake`, `ninja`, `git`).
-- `../scripts/ci-local.sh` — host wrapper: builds the image once, then runs the
-  jobs in a container with the repo bind-mounted.
+- `../scripts/ci-linux-docker.sh` — host wrapper: builds the image once, then
+  runs the jobs in a container with the repo bind-mounted.
+
+> Already on Linux and don't need the pinned `ubuntu:24.04` environment?
+> `scripts/ci-linux.sh` runs the same four jobs **natively** on your host —
+> no image build, no container — for a faster gate. Use the container path
+> here when you want CI's exact environment, or when you're not on Linux.
 
 ## Usage
 
 ```sh
-scripts/ci-local.sh                 # all four Linux jobs, in CI order
-scripts/ci-local.sh smoke           # just the app-smoke GL run
-scripts/ci-local.sh test headless   # a subset (aliases accepted)
-scripts/ci-local.sh --clean         # fresh configure + re-fetch of pinned deps
-scripts/ci-local.sh --amd64         # run as x86_64 (matches the CI runner arch)
-scripts/ci-local.sh --rebuild-image # rebuild the image (after editing Dockerfile)
-scripts/ci-local.sh --help
+scripts/ci-linux-docker.sh                 # all four Linux jobs, in CI order
+scripts/ci-linux-docker.sh smoke           # just the app-smoke GL run
+scripts/ci-linux-docker.sh test headless   # a subset (aliases accepted)
+scripts/ci-linux-docker.sh --clean         # fresh configure + re-fetch of pinned deps
+scripts/ci-linux-docker.sh --amd64         # run as x86_64 (matches the CI runner arch)
+scripts/ci-linux-docker.sh --rebuild-image # rebuild the image (after editing Dockerfile)
+scripts/ci-linux-docker.sh --help
 ```
 
 Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same

@@ -1,9 +1,11 @@
 name: CI
 
-# Every Linux CI job below is reproduced locally by `scripts/ci-local.sh`
-# (Docker), the macOS leg by `scripts/ci-mac.sh` on a Mac, and the Windows
-# leg by `scripts\ci-windows.bat` on a Windows machine, so we no longer burn
-# GitHub minutes on every push. This workflow now runs only:
+# Every Linux CI job below is reproduced locally — natively by
+# `scripts/ci-linux.sh` on a Linux host, or in a container by
+# `scripts/ci-linux-docker.sh` on any host — with the macOS leg by
+# `scripts/ci-mac.sh` on a Mac and the Windows leg by `scripts\ci-windows.bat`
+# on a Windows machine, so we no longer burn GitHub minutes on every push.
+# This workflow now runs only:
 #   - manually (workflow_dispatch), when you want the cross-platform backstop
 #     — chiefly Windows, when no Windows machine is at hand; and
 #   - on version tags, so releases still get a full 3-OS sign-off.
