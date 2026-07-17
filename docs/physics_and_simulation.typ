@@ -604,7 +604,7 @@ exists, we deposit the pair's kinetic energy locally and emit the two
 back-to-back 511 keV photons from the *creation point* (first direction
 isotropic, second opposite) — the positron is assumed to annihilate at
 rest where it was born, since its range is small against shield
-dimensions. Stage E4 moves the annihilation to the end of the transported
+dimensions. Stage E5 moves the annihilation to the end of the transported
 positron path and adds in-flight annihilation (@sec:kerma).
 
 == Photonuclear (deferred)
@@ -771,15 +771,32 @@ against published data, and each is permanently useful:
   displacement). _Validate:_ transverse spread and backscatter
   coefficients vs. published benchmarks — backscatter from high-$Z$
   targets is *the* classic acid test of a condensed-history
-  implementation.
-+ *Stage E4 — boundary crossing and straggling.* Shorten steps as
+  implementation. In practice pure Goudsmit--Saunderson condensed history
+  reproduces the diffusive (mid/high-$Z$) backscatter but over-predicts
+  low-$Z$ / high-energy backscatter, which is dominated by rare _single_
+  large-angle events; the strict backscatter gate therefore graduates in
+  E4.
++ *Stage E4 — mixed / class-II elastic scattering.* Split elastic
+  scattering the way E2 split energy loss: simulate hard (large-angle,
+  $mu < mu_c$) elastic events _discretely_ as a `Process`, and group only
+  the soft small-angle remainder ($mu > mu_c$) into the Goudsmit--Saunderson
+  step, using transport moments restricted to the soft cone. This is the
+  standard cure (PENELOPE class II; Geant4 WentzelVI + single Coulomb
+  scattering) for the low-$Z$ backscatter that pure condensed history
+  misses, and the soft cutoff also removes the small-$s$ Legendre
+  reconstruction pathology by construction. Preceded by a cross-check of
+  the elastic transport cross section against an independent evaluation
+  (NIST SRD 64 / ICRU 77 / ELSEPA). _Validate:_ the backscatter
+  coefficients graduate to a strict match vs. published benchmarks across
+  the full $Z$ range.
++ *Stage E5 — boundary crossing and straggling.* Shorten steps as
   boundaries approach (no multiple-scattering step may straddle two
   materials); add Landau/Vavilov energy-loss fluctuations; positron
   in-flight annihilation. _Validate:_ energy deposition in thin slabs
   and layered media vs. EGS/PENELOPE/Geant4 reference results.
 
-After E4 the electron model is "done properly" in the plan's sense —
-reached by four bounded, individually validated steps rather than one
+After E5 the electron model is "done properly" in the plan's sense —
+reached by five bounded, individually validated steps rather than one
 open-ended phase, and with the kerma approximation as a correct fallback
 at every point along the way.
 
@@ -1159,8 +1176,9 @@ builds on it.
   Statistical compatibility (overlapping error bars) is the acceptance
   criterion.
 + *Electron-stage benchmarks* as each stage of @sec:kerma lands: ESTAR
-  ranges (E1), radiative yields (E2), backscatter coefficients (E3),
-  thin-slab energy deposition vs. EGS/PENELOPE (E4).
+  ranges (E1), radiative yields (E2), backscatter coefficients (E3
+  emergence, E4 strict via mixed elastic), thin-slab energy deposition
+  vs. EGS/PENELOPE (E5).
 
 // ============================================================
 = How this maps onto the build plan <sec:roadmap>
@@ -1181,7 +1199,7 @@ milestone ladder in `rough_plan.txt`:
   [4], [Photon MC in a 1D slab + implicit capture/roulette; HVL and buildup validation], [@sec:mc, @sec:transport, @sec:photons, @sec:tallies, @sec:vr],
   [5], [CSG geometry + navigator; photon MC in 3D; cell importances], [@sec:geometry, @sec:vr],
   [6], [Full photon cascade: relaxation, annihilation photons, kerma-approximation dose], [@sec:photons, @sec:coupling],
-  [7], [Electron/positron transport, stages E1--E4], [@sec:electrons],
+  [7], [Electron/positron transport, stages E1--E5], [@sec:electrons],
   [8], [Neutron transport; capture gammas feed the photon field], [@sec:neutrons, @sec:coupling],
   [9], [GUI/visualisation polish: live tracks, heatmaps, spectra], [—],
 )
