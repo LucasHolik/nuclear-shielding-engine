@@ -51,7 +51,8 @@ Validated: the strict V4 audit closes with the full coupled cascade live,
 the radiative yield matches the committed stopping tables, and the delta
 spectra follow analytic Møller. The remaining E2 staging errors (straight
 tracks, no straggling) are deliberate; stages E3–E4 add multiple scattering
-and boundary-aware stepping + straggling. Later-phase work (weight windows,
+(E4 = mixed / class-II elastic for low-Z backscatter) and E5 adds
+boundary-aware stepping + straggling. Later-phase work (weight windows,
 neutron transport) is marked _(planned)_.
 
 ## Top-level layout

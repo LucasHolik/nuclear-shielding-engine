@@ -36,6 +36,7 @@
 #include "nse/random/rng.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace nse::data
@@ -129,6 +130,11 @@ private:
   // out[k] += weight * CDF.
   void accumulate_cdf(std::size_t i, double s, double weight,
                       std::vector<double> &out) const;
+  // Is the truncated-Legendre reconstruction trustworthy for energy row `i` at
+  // collision count s? False in the small-s / very-forward-peaked corner where
+  // the L-term series has not converged and rings (see reliable_ below); there
+  // the caller uses the small-angle fallback instead of the CDF.
+  bool reliable_at(std::size_t i, double s) const;
 
   MsConfig cfg_;
   std::vector<double> e_, ln_e_;    // incident energy grid, MeV
@@ -139,6 +145,17 @@ private:
   // cdf_[(i * path_bins + j) * mu_bins + k]: CDF over mu_grid_ for energy i,
   // collision count s_grid[j]. Monotone 0..1 in k.
   std::vector<double> cdf_;
+  // Per (energy i, s_grid[j]) flag: was the reconstruction well-converged?
+  // A very forward-peaked single-scatter law has Legendre moments out to
+  // l ~ 1/sqrt(screening) (hundreds), so at small s the L-term A_l series is
+  // truncated mid-tail and the reconstruction develops large negative lobes
+  // that, once clamped to zero, leave spurious backward mass. Cells where the
+  // clamped-away area is a non-negligible fraction of the continuous mass are
+  // marked unreliable; sample_deflection_cos falls back to a Rayleigh
+  // small-angle draw with the EXACT <1 - cos> there (the true distribution is a
+  // narrow forward peak with negligible backscatter). Layout matches cdf_'s
+  // (i, j) plane: reliable_[i * path_bins + j].
+  std::vector<std::uint8_t> reliable_;
   std::size_t stride_e_ = 0, stride_s_ = 0;
 };
 
