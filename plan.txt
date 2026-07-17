@@ -736,7 +736,6 @@ here at merge, E1-style)
 
 ================================================================
 STAGE E3 — MULTIPLE SCATTERING: DONE 2026-07-14
-================================================================
 
 E3 RESULTS (recorded at merge; the detailed plan below was executed with the
 decisions/deviations and resolved open questions noted here):
@@ -830,6 +829,9 @@ decisions/deviations and resolved open questions noted here):
     bumps that pin and the manifest, photon.bin/relaxation.bin byte-identical.
 
 E3 was the stage that gives the electron tracks ANGLE. Through E2 every
+STAGE E3 — MULTIPLE SCATTERING: DETAILED PLAN (written 2026-07-14)
+
+E3 is the stage that gives the electron tracks ANGLE. Through E2 every
 electron and positron travelled in a straight line while it slowed down
 (the documented E1/E2 staging error); the energy TOTALS and the radiative
 YIELDS were exact, but WHERE the energy — and the brems photons born along
