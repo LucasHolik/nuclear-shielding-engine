@@ -60,6 +60,15 @@ struct WeightControl
   std::vector<double> importances;
 };
 
+// Electron multiple-scattering model select (Phase 7 E3): the production
+// Goudsmit-Saunderson sampler (full large-angle tail — the backscatter acid
+// test) versus the Highland/Gaussian small-angle A/B cross-check (D-E3-1).
+enum class MsModel
+{
+  goudsmit_saunderson,
+  highland,
+};
+
 struct LoopConfig
 {
   double energy_cutoff = 1e-3;      // MeV; below this, deposit & die
@@ -81,6 +90,18 @@ struct LoopConfig
   // above the cutoff (the E2 coupled runs use 0.01 MeV).
   double electron_w_cut = std::numeric_limits<double>::infinity();
   double electron_k_cut = std::numeric_limits<double>::infinity();
+  // Electron/positron elastic multiple scattering (Phase 7 E3, ElectronLoop).
+  // DEFAULT OFF: the E1/E2 straight-line transport runs bit-for-bit (no MS
+  // RNG drawn), the same "draw nothing when the channel is closed" guard the
+  // E2 thresholds use — every pre-E3 suite passes unchanged. When on, the
+  // paired Material MUST be bound with an MsConfig (bind_electron(..., ms)).
+  bool electron_ms = false;
+  MsModel electron_ms_model = MsModel::goudsmit_saunderson;
+  // Step-size control (D-E3-3): the maximum path length per step in transport
+  // mean-free-path units (equivalently a cap on <1 - cos theta> per step). It
+  // caps step length only while MS is ON; with MS off it is inert. s_max =
+  // +inf with MS on still deflects (unbounded step, not "off").
+  double electron_s_max = 0.3;
   WeightControl vr;
 };
 

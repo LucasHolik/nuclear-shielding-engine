@@ -187,6 +187,24 @@ def spectrum_table(
     ]
 
 
+def angular_table(
+    z: int,
+    table_id: int,
+    e_inc_mev: np.ndarray,
+    distributions: list[tuple[np.ndarray, np.ndarray]],
+) -> list[Entry]:
+    """Ragged angular family (spec section 2.7): identical byte layout to a
+    spectrum table, but the outgoing axis is mu = cos(theta) in [-1, 1] and the
+    density is per unit mu. Shares the spectrum writer after a domain check —
+    the same-layout/different-meaning idiom `stopping` uses over `xs`."""
+    what = f"Z={z} table={table_id}"
+    for i, (mu, _pdf) in enumerate(distributions):
+        mu = np.asarray(mu, dtype=np.float64)
+        if mu.size and (mu[0] < -1.0 - 1e-9 or mu[-1] > 1.0 + 1e-9):
+            raise ValueError(f"{what}: distribution {i} mu outside [-1, 1]")
+    return spectrum_table(z, table_id, e_inc_mev, distributions)
+
+
 def vector_table(z: int, table_id: int, values: np.ndarray) -> list[Entry]:
     """Single bare array under component 2 (spec section 2.6)."""
     values = np.ascontiguousarray(values)

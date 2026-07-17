@@ -3,8 +3,10 @@
 #include "nse/core/constants.hpp"
 #include "nse/data/material.hpp"
 #include "nse/geometry/surface.hpp"
+#include "nse/physics/kinematics.hpp"
 
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <utility>
 
@@ -127,6 +129,10 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     if(!mat.is_electron_bound())
       throw std::logic_error("ElectronLoop: material '" + mat.name() +
                              "' was not bind_electron()-ed");
+    if(cfg_.electron_ms && !mat.is_scattering_bound())
+      throw std::logic_error(
+          "ElectronLoop: multiple scattering enabled but material '" +
+          mat.name() + "' was not bound with an MsConfig (bind_electron ms)");
 
     // Continuous stepping uses the RESTRICTED range table (soft loss only);
     // it equals the total range when the Material was bound at +inf
@@ -156,6 +162,23 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     {
       ds = r_res;
       stop = Stop::cutoff;
+    }
+
+    // Step-size control (E3, D-E3-3): cap the path length so the multiple-
+    // scattering theory folds a modest deflection into one step. s_max is a
+    // number of transport mean free paths; the cap is inert with MS off.
+    if(cfg_.electron_ms)
+    {
+      const double sig_tr = mat.electron_sigma_transport(p.energy);
+      if(sig_tr > 0.0 && std::isfinite(cfg_.electron_s_max))
+      {
+        const double ds_ms = cfg_.electron_s_max / sig_tr;
+        if(ds_ms < ds)
+        {
+          ds = ds_ms;
+          stop = Stop::cont;
+        }
+      }
     }
 
     const double d_bound =
@@ -195,9 +218,39 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       }
     }
 
-    // Move in a straight line, scoring track length at the pre-step
-    // energy (the photon loop's convention).
-    p.position += p.direction * ds;
+    // Advance over the step. MS off: E1/E2's straight-line move, no MS RNG
+    // drawn (bit-for-bit). MS on: apply the step's net angular deflection via
+    // the random-hinge mechanics (E3, D-E3-4). An INTERIOR step splits the
+    // path at a uniform hinge and rotates the direction between the two
+    // sub-moves (correct longitudinal + transverse moments). A boundary-
+    // limited step moves straight to the boundary — keeping the crossing point
+    // exact — and rotates only the OUTGOING direction; the sub-move split
+    // across the face is the named E3 imperfection E4 fixes.
+    if(cfg_.electron_ms)
+    {
+      const double cos_t =
+          cfg_.electron_ms_model == MsModel::highland
+              ? mat.sample_highland_deflection_cos(p.energy, ds, rng)
+              : mat.sample_ms_deflection_cos(p.energy, ds, rng);
+      const double phi = 2.0 * std::numbers::pi * rng.next_double();
+      if(stop == Stop::boundary)
+      {
+        p.position += p.direction * ds;
+        p.direction = physics::rotate_direction(p.direction, cos_t, phi);
+      }
+      else
+      {
+        const double tau = ds * rng.next_double();
+        p.position += p.direction * tau;
+        p.direction = physics::rotate_direction(p.direction, cos_t, phi);
+        p.position += p.direction * (ds - tau);
+      }
+    }
+    else
+    {
+      p.position += p.direction * ds;
+    }
+    // Score track length at the pre-step energy (the photon loop's convention).
     if(tallies_.flux)
       tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, ds,
                            p.energy);
@@ -212,6 +265,25 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       tallies_.deposition->score(static_cast<std::size_t>(cell), p.weight,
                                  p.energy - e_new);
     p.energy = e_new;
+
+    // MS interior steps can nudge the particle across a nearby face (the
+    // documented E3 hinge-straddle imperfection, E4's job): re-resolve the
+    // cell from the landed position so the geometry state stays valid before
+    // the next step's distance_to_boundary. A landing in unclaimed space is a
+    // free-flight escape/void-crossing, exactly as a boundary step handles it.
+    if(cfg_.electron_ms && stop != Stop::boundary && p.alive)
+    {
+      int here = nav_.find_cell(p.position);
+      if(here == geometry::Navigator::kOutside)
+        here = traverse_void(p);
+      if(here == geometry::Navigator::kOutside)
+      {
+        audit.escaped += p.weight * (p.energy + rest_budget);
+        p.kill();
+        break;
+      }
+      cell = here;
+    }
 
     if(stop == Stop::boundary)
     {

@@ -85,6 +85,17 @@ public:
     return *this;
   }
 
+  // A ragged angular table (kind `angular`, docs 2.7) — identical byte layout
+  // to a spectrum table, but the outgoing axis is mu = cos(theta) in [-1, 1].
+  NsdbBuilder &angular_table(std::uint16_t z, std::uint16_t table_id,
+                             std::span<const double> e_inc,
+                             std::span<const std::uint64_t> offsets,
+                             std::span<const double> mu,
+                             std::span<const double> pdf)
+  {
+    return spectrum_table(z, table_id, e_inc, offsets, mu, pdf);
+  }
+
   // Serialise to a valid NSDB byte buffer. Entries are sorted by
   // (z, table_id, component_id) as the format requires.
   std::vector<std::byte> build() const

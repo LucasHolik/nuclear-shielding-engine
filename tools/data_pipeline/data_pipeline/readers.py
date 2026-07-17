@@ -197,8 +197,13 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
     Returns {Z: {"xs": {MT: (E_eV, sigma_barns)},               # MF=23
                  "energy_transfer": {MT: (E_eV, ET_eV)},        # MF=26 LAW=8
                  "spectrum": {MT: (E_inc_eV (n,),
-                                   [(E_out_eV, pdf_per_eV), ...] n entries)}}}
+                                   [(E_out_eV, pdf_per_eV), ...] n entries)},
                                                                 # MF=26 LAW=1
+                 "angular": {MT: (E_inc_eV (n,),
+                                  [(mu, pdf_per_mu), ...] n entries)}}}
+                                                                # MF=26 LAW=2
+    The angular distributions are the elastic scattering-cosine pdfs f(mu|E)
+    (MT=525); mu = cos(theta) is dimensionless and each pdf integrates to 1.
     """
     out = {}
     for z, ev in _evaluations_by_z(eedl_path).items():
@@ -213,6 +218,7 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
 
         energy_transfer = {}
         spectrum = {}
+        angular = {}
         for mf, mt in ev.section:
             if mf != 26:
                 continue
@@ -246,12 +252,30 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
                         dists.append((pairs[:, 0].copy(), pairs[:, 1].copy()))
                     spectrum[mt] = (e_inc, dists)
                 elif law == 2:
-                    # Angular distribution (elastic); consume and skip —
-                    # Phase 7 stage E3 will define what it needs from this.
+                    # Discrete two-body angular distribution (elastic, MT=525):
+                    # a TAB2 over incident energies, then one LIST record per
+                    # incident energy. For LANG in {12, 14} the LIST payload is
+                    # NL (mu, f(mu)) pairs — a normalised scattering-cosine pdf
+                    # (Phase 7 E3). LANG=0 (Legendre) is not used by EEDL
+                    # elastic; reject it rather than guess.
                     tab2_params, _ = get_tab2_record(file_obj)
                     n_e = tab2_params[5]
-                    for _ in range(n_e):
-                        get_list_record(file_obj)
+                    e_inc = np.empty(n_e, dtype=np.float64)
+                    dists = []
+                    for i in range(n_e):
+                        items, values = get_list_record(file_obj)
+                        e_inc[i] = items[1]
+                        lang, n_mu = items[2], items[5]
+                        if lang not in (12, 14):
+                            raise NotImplementedError(
+                                f"EEDL Z={z} MT={mt}: LAW=2 LANG={lang} "
+                                "unsupported (expected tabulated 12/14)"
+                            )
+                        pairs = np.asarray(values, dtype=np.float64).reshape(
+                            n_mu, 2
+                        )
+                        dists.append((pairs[:, 0].copy(), pairs[:, 1].copy()))
+                    angular[mt] = (e_inc, dists)
                 elif law == 8:
                     _, tab1 = get_tab1_record(file_obj)
                     energy_transfer[mt] = _tab1_arrays(tab1)
@@ -263,5 +287,6 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
             "xs": xs,
             "energy_transfer": energy_transfer,
             "spectrum": spectrum,
+            "angular": angular,
         }
     return out
