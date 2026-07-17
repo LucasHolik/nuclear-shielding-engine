@@ -19,7 +19,8 @@ __pycache__/
 .pytest_cache/
 dist/
 
-# C++ build trees (build/, build-headless/, build-debug/, ...)
+# C++ build trees: dev (build/, build-debug/) and the nested CI runner trees
+# under build-ci/ (build-ci/linux, build-ci/mac, build-ci/linux-docker, ...).
 build*/
 
 # Stray compiler output

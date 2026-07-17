@@ -64,7 +64,7 @@ dev extra — `pip install -e 'tools/data_pipeline[dev]'`.
 Runs the four `ubuntu-latest` CI jobs (`build-test`, `engine-headless`,
 `app-smoke`, `debug-build`) **directly on a Linux host** — no Docker, no image
 build, no bind-mount — so it's the fastest way to gate a push when you're
-already on Linux. Build dirs are `build-ci-linux*`, separate from your dev
+already on Linux. Build dirs are `build-ci/linux*`, separate from your dev
 trees. The `app-smoke` job is headless (xvfb + software GL), so it works over
 SSH or in a TTY; it needs `xvfb` and `libgl1-mesa-dri` installed (the script's
 `--help` prints the full apt line).
@@ -107,7 +107,7 @@ libc++-only link errors, newer-CMake test discovery). Runs the macOS CI leg
 plus the three ubuntu-only jobs, all natively: `build-test` (Release +
 `-Werror`), `engine-headless`, `app-smoke` (a real window opens for 60 frames —
 needs a logged-in GUI session), and `debug-build`. Build dirs are
-`build-ci-mac*`, separate from your dev trees.
+`build-ci/mac*`, separate from your dev trees.
 
 ```sh
 ./scripts/ci-mac.sh              # all four jobs, natively
@@ -123,8 +123,8 @@ C++") and CMake on `PATH` — Windows containers require a Windows host, so this
 cannot run in Docker from a Mac. Reproduces the `windows-latest` CI leg
 (`build-test`: Release + `/WX`) plus `debug-build` (sharing one
 multi-config build tree) and `engine-headless`. Build dirs are
-`build-ci-win*`. There is no app-smoke job (CI doesn't run one on Windows
-either); smoke by hand with `build-ci-win\app\Release\nse_app.exe --frames 60`.
+`build-ci\win*`. There is no app-smoke job (CI doesn't run one on Windows
+either); smoke by hand with `build-ci\win\app\Release\nse_app.exe --frames 60`.
 
 ```bat
 scripts\ci-windows.bat            :: build-test + engine-headless + debug-build
