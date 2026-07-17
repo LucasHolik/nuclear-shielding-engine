@@ -127,7 +127,7 @@ here; only the absolute-accuracy-vs-published half awaits the regen.
   sub-moves; a BOUNDARY-limited step moves straight to the boundary (exact
   crossing point) and rotates the OUTGOING direction. Interior steps
   re-resolve the cell from the landed position (find_cell) so a hinge straddle
-  stays a bounded, valid-state E3 imperfection (E4's rigorous fix). MS off
+  stays a bounded, valid-state E3 imperfection (E5's rigorous fix). MS off
   draws NO MS RNG — the E1/E2 loop bit-for-bit. Enabling MS on a material not
   bound with an MsConfig is a hard std::logic_error. MS changes DIRECTION only
   — StepAudit and the strict V4 audit are untouched (U3).
@@ -171,7 +171,7 @@ binfmt angular tests pass; the E3 consistency gate skips pending the regen.
   ElectronLoop MS/hinge/step-control, the LoopConfig switches, the
   data/electron backscatter reference.
 - docs/edge_cases.txt: new "ELECTRON/POSITRON MULTIPLE SCATTERING" section
-  (V4 unchanged, MS-off bit-for-bit, the hinge/boundary straddle E4 defers,
+  (V4 unchanged, MS-off bit-for-bit, the hinge/boundary straddle E5 defers,
   the U7 positron-elastic interim, the no-collision-delta peel, the
   skip-until-regen gates); the E1 straight-line and D-E2-5 secondary-angle
   entries gain their E3 resolution pointers.
