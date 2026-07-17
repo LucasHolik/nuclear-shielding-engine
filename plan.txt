@@ -829,6 +829,89 @@ decisions/deviations and resolved open questions noted here):
     electron.bin is pipeline-pinned (test_committed_binaries.py); the E3 regen
     bumps that pin and the manifest, photon.bin/relaxation.bin byte-identical.
 
+E3 POST-MERGE REVIEW (2026-07-17; first run against a regenerated electron.bin
+carrying id 11 on a developer machine — the published-data gates de-skipped):
+
+  Two GS sampler bugs found and fixed (branch claude/review-changes-e3-*):
+  - MOMENT RENORMALISATION (material.cpp build_scattering): per-element moments
+    were normalised in place with `for(l..) g[l] /= g[0]`, which overwrites
+    g[0] on its own iteration and leaves g[1..L] scaled by the raw pdf mass
+    whenever G_0 != 1. Latent (real EEDL pdfs integrate to 1, so G_0 = 1 masked
+    it), but it drives Sigma_tr negative for any non-normalised table. Fixed by
+    caching G_0; new regression in test_material_scattering.cpp (a non-unit-mass
+    ramp pdf). Was NOT the backscatter failure.
+  - SMALL-s RECONSTRUCTION BLOW-UP (multiple_scattering_sampler.cpp): THE
+    backscatter bug. A screened-Rutherford law has Legendre moments out to
+    l ~ 1/sqrt(screening) ~ hundreds; at small s the net distribution is nearly
+    the single-scatter needle, so the L=64 series is truncated mid-tail, rings,
+    and the max(f,0) clamp leaves spurious backward mass. Verified vs a direct
+    compound-Poisson MC: at s=6 the sampler gave <1-cos>=0.35 / P(back)=0.16
+    when the truth is 0.003 / 1e-4 (100x / 1000x off). It accumulates over
+    steps, so smaller s_max injected MORE spurious backscatter (the s_max-
+    divergence). Not curable by raising L cheaply (L=512 still fails at s=6).
+    Fixed with a build-time convergence flag (clamped-away area > ~5% of the
+    continuous mass) + a runtime Rayleigh small-angle fallback using the EXACT
+    <1-cos> from the moments; one uniform drawn either way (V5 unchanged). New
+    regression in test_multiple_scattering_sampler.cpp. Sampler now matches the
+    direct MC at s=6/60/600 and transport backscatter is s_max-INDEPENDENT.
+
+  RESIDUAL (deferred to E4): after both fixes the pure-GS model reproduces
+  DIFFUSIVE mid/high-Z backscatter (Au ~0.52 vs published 0.48) but OVER-
+  predicts low-Z / high-E (C@1MeV ~0.17 vs 0.045; Al ~0.37 vs 0.11). The
+  residual is s_max-independent (not the hinge) and the sampler matches direct
+  MC (not the reconstruction). Measured range/lambda_tr(E) for carbon: ~0.9 at
+  0.1-0.3 MeV (right eta) but ~2.64 at 1 MeV (eta ~0.18). Two candidate causes,
+  see "E4 (next)" below. GATE RECALIBRATED (test_electron_backscatter.cpp):
+  asserts emergence + bounded + a high-Z anchor within 0.15, reports the full
+  eta-vs-published comparison as INFO; the strict |eta - ref| <= 0.08 form is
+  the E4 graduation target. The synthetic closed-form sampler/mechanics gates
+  remain STRICT and unconditional.
+
+E4 (next) — MIXED / CLASS-II ELASTIC SCHEME + the data cross-check that must
+precede it. Ordered:
+
+  STEP 1 (data investigation — do FIRST, cheap, de-risks step 2). Decide
+  whether the low-Z high-E over-prediction is DATA (the transport cross
+  section is too strong) or METHOD (pure GS over-predicts from correct data):
+    - Compare the engine's elastic transport mean free path / Sigma_tr(E) and
+      <1-mu>(E) for C, Al, Cu, Au against an authoritative independent source:
+      NIST SRD 64 (Electron Elastic-Scattering Cross-Section Database,
+      ELSEPA/Mott partial-wave), ICRU 77, or a direct ELSEPA run. If range/
+      lambda_tr at 1 MeV for carbon should be ~1 (not 2.64), it is a data bug.
+    - Nail the EEDL MT semantics: which of MT=525 / MT=526 is the TOTAL elastic
+      xs and which is the "large-angle"/transport-corrected one, and which the
+      angular distribution (MF=26 MT=525) must pair with for Sigma_tr. The
+      pipeline currently maps id 1 <- MT=526, id 2 <- MT=525, id 11 <- MT=525
+      angular; confirm this against the ENDF/EPICS manual (the flagged
+      "landmine"). A wrong pairing is a one-line pipeline fix.
+    - Check the id-11 incident-energy grid density (observed: only 16 points
+      over 1e-5..1e5 MeV, and <1-mu>(E) came out non-monotonic 0.3->0.5->1.0
+      MeV — an interpolation artifact). If decimated from EEDL's native grid,
+      fix the extraction.
+    Outcome: either a pipeline/data fix that (partly) closes the gap, or proof
+    the data is right so the residual is genuinely method-level (step 2).
+
+  STEP 2 (mixed / class-II elastic — the physically correct low-Z fix). Pure
+  condensed history is the known-weak approach for backscatter (cf. MCNP/ITS);
+  production codes (PENELOPE class II, Geant4 WentzelVI + single Coulomb
+  scattering, EGSnrc single-scattering-near-boundaries) resolve the rare LARGE-
+  ANGLE single events discretely. Mirrors E2's hard/soft energy-loss split, so
+  it extends an existing seam rather than new machinery:
+    - HARD elastic = a new Class-II Process registered with the electron
+      ProcessManager: Sigma_hard(E) = Sigma_el(E) * integral_{-1}^{mu_c} f dmu,
+      sampled as a discrete free-flight collision with mu drawn from f
+      restricted to [-1, mu_c] (reuse the E2 hard-channel sampling/selection).
+    - SOFT elastic = GS/Rayleigh over [mu_c, 1] ONLY, using RESTRICTED transport
+      moments G_l integrated over the soft cone. The cutoff removes the needle
+      that needed hundreds of Legendre terms, so the small-s blow-up cannot
+      recur by construction (a bonus robustness property).
+    - Choose mu_c (fixed vs energy-adaptive), and the soft-cone moment builder
+      in MultipleScatteringSampler. Boundary-aware step shortening (already E4)
+      pairs naturally with discrete hard events.
+    Accept: the backscatter eta(Z,E) gate graduates back to the strict
+    |eta - ref| <= tol form and passes low-Z; the strict tol is set at that
+    build (the ESTAR pattern).
+
 E3 was the stage that gives the electron tracks ANGLE. Through E2 every
 electron and positron travelled in a straight line while it slowed down
 (the documented E1/E2 staging error); the energy TOTALS and the radiative
@@ -1242,13 +1325,19 @@ here at merge, E1/E2-style)
 STAGE OUTLINE (detailed plan written when its turn comes)
 ================================================================
 
-E4 — Boundary crossing + straggling (the finishing stage)
-  Boundary-aware step shortening (no MS step straddles two materials —
-  the classic condensed-history correctness trap); Landau/Vavilov
-  energy-loss fluctuations consistent with the Class II split (fluctuate
-  only the sub-threshold restricted loss); positron in-flight annihilation
-  (completing W4). Open questions: boundary algorithm choice (shorten vs
-  hinge methods), straggling sampler, whether kerma mode is retired or
+E4 — Boundary crossing + straggling + MIXED ELASTIC (the finishing stage)
+  MIXED / CLASS-II ELASTIC (added by the E3 post-merge review — see the
+  detailed "E4 (next)" block in the E3 section above): the low-Z / high-E
+  backscatter over-prediction is the known limit of pure condensed history;
+  the fix is discrete hard elastic events + restricted-cone soft GS, preceded
+  by a data cross-check (NIST SRD 64 / ICRU 77 / ELSEPA and the MT-525/526
+  pairing). Boundary-aware step shortening (no MS step straddles two materials
+  — the classic condensed-history correctness trap, pairs with the discrete
+  hard events); Landau/Vavilov energy-loss fluctuations consistent with the
+  Class II split (fluctuate only the sub-threshold restricted loss); positron
+  in-flight annihilation (completing W4). Open questions: elastic angular
+  cutoff mu_c (fixed vs energy-adaptive); boundary algorithm choice (shorten
+  vs hinge methods); straggling sampler; whether kerma mode is retired or
   kept as a supported fast path (U6 decision point).
   Accept (7.7): thin-slab + layered-media energy deposition vs
   EGS/PENELOPE/Geant4 references; Phase 7 exit criteria — full suite,

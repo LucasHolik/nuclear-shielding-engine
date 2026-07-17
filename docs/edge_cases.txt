@@ -450,3 +450,41 @@ engine/src/transport/electron_loop.cpp)
   fully validated against synthetic closed-form data unconditionally; only
   the absolute-accuracy-vs-published half awaits the regen. See plan.txt E3
   RESULTS (the data-regen caveat).
+
+* Small-s / very-forward-peaked reconstruction fallback (added in review,
+  2026-07-17). A screened-Rutherford elastic law has Legendre moments out to
+  l ~ 1/sqrt(screening) (hundreds); at small s (few elastic collisions per
+  step) the net-deflection distribution is nearly the single-scatter needle
+  itself, so the L=64-term series is truncated mid-tail and rings, and the
+  max(f,0) clamp leaves spurious backward mass. Cells whose reconstruction
+  clamps away more than ~5% of the continuous mass are flagged at build time;
+  the sampler then draws a Rayleigh small-angle deflection using the EXACT
+  <1-cos> from the moments instead of the CDF. This is an APPROXIMATION that
+  drops the genuine (but ~1e-4) plural large-angle tail at small s; it is
+  acceptable because the true backscatter there is negligible and the
+  surface backscatter that matters is built from long (large-s) steps that
+  keep their full tail. Verified against a direct compound-Poisson reference:
+  the sampler now matches at s = 6/60/600 (was 100x off in the mean and 1000x
+  off in P(back) at s=6) and the transport backscatter is s_max-independent
+  (was diverging as s_max shrank). Exactly one uniform is drawn either way, so
+  V5 determinism is unchanged. Pinned by test_multiple_scattering_sampler.cpp
+  ("strongly forward-peaked law is faithful at small s").
+
+* Low-Z / high-energy backscatter is OVER-predicted (pure-GS limitation,
+  deferred to E4). After the two review fixes (moment renormalisation and the
+  small-s fallback above), the fixed pure-Goudsmit-Saunderson condensed-
+  history model reproduces DIFFUSIVE mid/high-Z backscatter well (Au ~0.52 vs
+  published 0.48) but over-predicts low-Z / high-energy backscatter (C at 1
+  MeV ~0.17 vs 0.045; Al ~0.37 vs 0.11). The over-prediction is s_max-
+  independent (so it is NOT the random hinge) and the sampler matches direct
+  Monte Carlo (so it is NOT the reconstruction): it is the data-derived
+  transport cross section being effectively too strong at high E (range/lambda_tr
+  ~ 2.6 at 1 MeV where the low-E value ~0.9 gives the right eta), and/or the
+  structural limit of PURE condensed history for a regime dominated by rare
+  SINGLE large-angle events rather than diffusion. The physically correct fix
+  is the E4 mixed / class-II elastic scheme (discrete hard elastic events +
+  restricted-cone soft GS); see plan.txt "E4 (next): mixed elastic scheme".
+  Until then the backscatter gate (test_electron_backscatter.cpp) is
+  recalibrated to assert the properties the model holds (emergence, bounded,
+  the high-Z anchor) and reports the full published-data comparison as INFO,
+  with the strict |eta - ref| <= 0.08 form named as the E4 graduation target.
