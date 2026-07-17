@@ -3,9 +3,9 @@
 Table ids per docs/data_format.md section 3.2. Consumed from Phase 7.
 Stage E1 added the per-subshell ionisation recoil spectra (tables 200+d,
 committed ahead for E2's delta-ray sampling too) and the derived stopping
-cross sections (tables 9/10, computed in stopping.py). Still deliberately
-not extracted: elastic angular distributions — stage E3 defines what it
-needs from those when it lands.
+cross sections (tables 9/10, computed in stopping.py). Stage E3 added the
+elastic angular distributions (table 11, kind `angular`) for multiple
+scattering.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ TABLE_BREMS_ELOSS = 7  # MF=26 MT=527 LAW=8
 TABLE_BREMS_SPECTRUM = 8  # MF=26 MT=527 LAW=1
 TABLE_COLLISION_STOPPING = 9  # derived (stopping.py); MeV*barn
 TABLE_RADIATIVE_STOPPING = 10  # derived (stopping.py); MeV*barn
+TABLE_ELASTIC_ANGULAR = 11  # MF=26 MT=525 LAW=2; kind `angular`, f(mu|E)
 SUBSHELL_BASE = 100  # + EADL designator d, from MT=533+d
 RECOIL_SPECTRUM_BASE = 200  # + EADL designator d, from MF=26 MT=533+d
 
@@ -58,6 +59,21 @@ def _spectrum_entries(
         for eout_ev, pdf_per_ev in (dists[int(i)] for i in idx)
     ]
     return binfmt.spectrum_table(z, table_id, e_inc_clipped, kept)
+
+
+def _angular_entries(
+    z: int, table_id: int, e_inc_ev: np.ndarray, dists
+) -> list[binfmt.Entry]:
+    """Elastic angular distributions: like _spectrum_entries but the outgoing
+    axis mu = cos(theta) and the pdf per mu are BOTH dimensionless — only the
+    incident energy grid is converted to MeV."""
+    e_inc = e_inc_ev * window.EV_TO_MEV
+    e_inc_clipped, idx = window.clip(e_inc, np.arange(e_inc.size))
+    kept = [
+        (np.asarray(mu, dtype=np.float64), np.asarray(pdf, dtype=np.float64))
+        for mu, pdf in (dists[int(i)] for i in idx)
+    ]
+    return binfmt.angular_table(z, table_id, e_inc_clipped, kept)
 
 
 def extract(
@@ -98,6 +114,12 @@ def extract(
             elif _SUBSHELL_MT_LO <= mt <= _SUBSHELL_MT_HI:
                 entries += _spectrum_entries(
                     z, RECOIL_SPECTRUM_BASE + (mt - 533), e_inc_ev, dists
+                )
+
+        for mt, (e_inc_ev, dists) in sorted(data.get("angular", {}).items()):
+            if mt == 525:  # elastic angular distributions f(mu|E)
+                entries += _angular_entries(
+                    z, TABLE_ELASTIC_ANGULAR, e_inc_ev, dists
                 )
 
         # Derived stopping cross sections (docs/data_format.md 2.5), eV*barns

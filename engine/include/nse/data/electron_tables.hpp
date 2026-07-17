@@ -8,7 +8,9 @@
 // Phase 7 stage E1 consumes only the two derived stopping-power tables
 // (section 2.5 of the format doc: xs encoding, value in MeV*barns/atom).
 // The evaluated cross sections and spectra listed alongside become live at
-// E2 (hard ionisation / bremsstrahlung) and E3 (elastic).
+// E2 (hard ionisation / bremsstrahlung) and E3 (elastic: the total elastic
+// xs id 1 for the collision rate and the elastic angular distributions id 11
+// for the multiple-scattering deflection).
 
 namespace nse::data
 {
@@ -26,6 +28,7 @@ enum class ElectronTable
   brems_spectrum = 8,      // MF=26 MT=527, outgoing-photon spectra
   collision_stopping = 9,  // derived stopping xs, MeV*barn (E1)
   radiative_stopping = 10, // derived stopping xs, MeV*barn (E1)
+  elastic_angular = 11,    // elastic angular distributions f(mu|E) (E3)
 };
 
 inline constexpr int electron_table_id(ElectronTable t)
