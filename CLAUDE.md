@@ -49,7 +49,7 @@ Authoritative references (read these before large changes):
 
 - `rough_plan.txt` — locked decisions, interaction tables, milestone ladder.
 - `docs/physics_and_simulation.typ` / `.pdf` — full physics and algorithms
-  write-up; section 7.7 defines the staged electron-transport plan (E1–E4),
+  write-up; section 7.7 defines the staged electron-transport plan (E1–E5),
   chapter 12 the variance-reduction workstream, chapter 13 the validation
   ladder.
 

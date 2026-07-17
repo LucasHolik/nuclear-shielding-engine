@@ -2,11 +2,13 @@ PHASE 7 — FULL ELECTRON/POSITRON TRANSPORT: IMPLEMENTATION PLAN
 ===============================================================
 
 Scope (rough_plan.txt Phase 7 + docs section 7.7): condensed-history
-electron/positron transport, built as four validated stages — E1 CSDA
+electron/positron transport, built as five validated stages — E1 CSDA
 slowing-down, E2 Class II hard events (delta rays + bremsstrahlung, coupling
-back to photons), E3 multiple scattering, E4 boundary crossing + straggling.
-After E4 the kerma approximation becomes an optional mode instead of the only
-mode, and the harness is fully coupled photon <-> electron/positron.
+back to photons), E3 multiple scattering, E4 mixed / class-II elastic (low-Z
+backscatter), E5 boundary crossing + straggling. (E4 was split out of the
+old E4 by the E3 post-merge review, 2026-07-17.) After E5 the kerma
+approximation becomes an optional mode instead of the only mode, and the
+harness is fully coupled photon <-> electron/positron.
 
 
 HOW THIS PHASE IS RUN (the staging decision)
@@ -39,7 +41,7 @@ grids) are best fixed once the previous stage's real behaviour is measured.
 A single monolithic plan for all four would be speculation past E1.
 
 
-UMBRELLA DECISIONS (hold across E1–E4)
+UMBRELLA DECISIONS (hold across E1–E5)
 --------------------------------------
 These are the cross-stage commitments; every stage plan must respect them.
 
@@ -60,7 +62,7 @@ U2. Coupling direction and timing:
       electron -> photon: bremsstrahlung photons (E2), fluorescence from
         electron-impact ionisation vacancies (E2, via the Phase 6 cascade
         sampler), annihilation photons (E1 for transported positron
-        primaries, E4 for in-flight annihilation) ride the existing shared
+        primaries, E5 for in-flight annihilation) ride the existing shared
         ParticleStack. No new stack machinery is needed — this is what it
         was built for.
 
@@ -117,8 +119,20 @@ STAGE LADDER (acceptance targets from docs 7.7 + validation ladder ch. 13)
       as stepping stone) + step-size control + path-length correction.
       Accept: backscatter coefficients vs published benchmarks (THE acid
       test); transverse spread.
-  E4  Boundary-aware stepping (no MS step straddles materials), Landau/
-      Vavilov straggling, positron in-flight annihilation.
+      Note (post-merge review): the pure-GS model reproduces diffusive
+      mid/high-Z backscatter but over-predicts low-Z / high-E; the strict
+      backscatter gate graduates in E4 (mixed elastic). See E3 POST-MERGE
+      REVIEW + "E4 (next)" below.
+  E4  MIXED / CLASS-II ELASTIC (split out of the old E4 by the E3 review,
+      2026-07-17): a data cross-check (NIST SRD 64 / ICRU 77 / ELSEPA, the
+      MT-525/526 pairing) then discrete hard elastic events + restricted-cone
+      soft GS, mirroring E2's hard/soft split. Completes the MS-accuracy story
+      E3 started.
+      Accept: backscatter coefficients vs published benchmarks graduate to the
+      strict |eta - ref| <= tol form and pass low-Z.
+  E5  Boundary-aware stepping (no MS step straddles materials), Landau/
+      Vavilov straggling, positron in-flight annihilation (the finishing
+      stage; was E4 before the split).
       Accept: thin-slab + layered-media energy deposition vs EGS/PENELOPE/
       Geant4 references. Phase 7 exit: docs 7.7 "done properly" criteria.
 
@@ -177,7 +191,7 @@ and the ESTAR validation gate.
 
 What E1 deliberately gets wrong (documented, fixed by later stages):
 straight lines overshoot true penetration depth (no detours -> E3), every
-history of a given energy has the same path length (no straggling -> E4),
+history of a given energy has the same path length (no straggling -> E5),
 and radiative loss is smeared continuously instead of emitting photons
 (-> E2). Depth-dose SHAPE is therefore only qualitatively right; energy
 TOTALS are exact. This is the docs-sanctioned staging error, not a bug.
@@ -278,7 +292,7 @@ W4. Positrons — end-of-range annihilation
     E_kinetic + 2*m_e*c^2; the budget is spent by the two pushed photons.
     An ESCAPING positron carries its unspent annihilation budget out with
     it (books as escaped) — document in edge_cases.txt; in-flight
-    annihilation is E4's business.
+    annihilation is E5's business.
   - Tests: every stopped positron history emits exactly two 0.511 MeV
     photons; V4 exact with positron primaries in Debug; a lead-slab run
     shows the 511 keV line from a positron beam.
@@ -411,7 +425,7 @@ validation mode and the cheap cask-scale photon mode.
 
 What E2 still gets wrong (documented, fixed later): electrons and their
 delta/brems secondaries still travel in STRAIGHT lines (no multiple
-scattering -> E3) with no path-length straggling (-> E4), and brems
+scattering -> E3) with no path-length straggling (-> E5), and brems
 photons are emitted along the undeflected electron direction. Radiative
 YIELDS and delta SPECTRA are validated to published data at E2; depth-dose
 SHAPE stays qualitatively-right-only until E3 gives the tracks angle.
@@ -906,8 +920,9 @@ precede it. Ordered:
       that needed hundreds of Legendre terms, so the small-s blow-up cannot
       recur by construction (a bonus robustness property).
     - Choose mu_c (fixed vs energy-adaptive), and the soft-cone moment builder
-      in MultipleScatteringSampler. Boundary-aware step shortening (already E4)
-      pairs naturally with discrete hard events.
+      in MultipleScatteringSampler. Boundary-aware step shortening (E5) pairs
+      naturally with discrete hard events, so watch the E4/E5 seam when both
+      land, even though they are separate stages.
     Accept: the backscatter eta(Z,E) gate graduates back to the strict
     |eta - ref| <= tol form and passes low-Z; the strict tol is set at that
     build (the ESTAR pattern).
@@ -954,7 +969,7 @@ What E3 still gets wrong (documented, fixed by E4): a hinge step may still
 straddle a material boundary — the classic condensed-history correctness
 trap, whose rigorous fix (boundary-aware step shortening so no MS step
 crosses two materials) is explicitly E4's; per-step energy loss is still the
-MEAN with no Landau/Vavilov straggling (-> E4); positrons still annihilate
+MEAN with no Landau/Vavilov straggling (-> E5); positrons still annihilate
 only at end-of-path, never in flight (-> E4). E3's gates (backscatter,
 transverse spread) live in semi-infinite single-material or few-layer
 targets where the boundary-straddle imperfection is bounded and does not
@@ -1033,7 +1048,7 @@ D-E3-4. TRANSPORT MECHANICS = the RANDOM-HINGE method (PENELOPE/EGSnrc
   simpler end-of-step deflection + explicit chord-shortening formula because
   the hinge reproduces BOTH the longitudinal (path-length) and transverse
   (lateral displacement) moments correctly to second order with no ad-hoc
-  correction factor, and it sets up E4's boundary handling cleanly. Per
+  correction factor, and it sets up E5's boundary handling cleanly. Per
   step of true path length s: pick a hinge point tau uniform in (0, s), move
   straight by tau, apply the full net MS deflection sampled for s (rotate
   the direction by theta_net and a uniform azimuth via rotate_direction),
@@ -1044,7 +1059,7 @@ D-E3-4. TRANSPORT MECHANICS = the RANDOM-HINGE method (PENELOPE/EGSnrc
   handling stays E1-grade at E3 (distance_to_boundary competes in the min(),
   a step is cut at the boundary and its deflection sampled for the shortened
   path) — the residual "a hinge sub-move can still poke across a nearby
-  boundary" imperfection is E4's named job (D-E3 "what E3 still gets wrong";
+  boundary" imperfection is E5's named job (D-E3 "what E3 still gets wrong";
   edge_cases.txt entry pointing at E4).
 
 D-E3-5. SECONDARY EMISSION ANGLES are now physically anchored for free — the
@@ -1325,20 +1340,28 @@ here at merge, E1/E2-style)
 STAGE OUTLINE (detailed plan written when its turn comes)
 ================================================================
 
-E4 — Boundary crossing + straggling + MIXED ELASTIC (the finishing stage)
-  MIXED / CLASS-II ELASTIC (added by the E3 post-merge review — see the
-  detailed "E4 (next)" block in the E3 section above): the low-Z / high-E
-  backscatter over-prediction is the known limit of pure condensed history;
-  the fix is discrete hard elastic events + restricted-cone soft GS, preceded
-  by a data cross-check (NIST SRD 64 / ICRU 77 / ELSEPA and the MT-525/526
-  pairing). Boundary-aware step shortening (no MS step straddles two materials
-  — the classic condensed-history correctness trap, pairs with the discrete
-  hard events); Landau/Vavilov energy-loss fluctuations consistent with the
-  Class II split (fluctuate only the sub-threshold restricted loss); positron
-  in-flight annihilation (completing W4). Open questions: elastic angular
-  cutoff mu_c (fixed vs energy-adaptive); boundary algorithm choice (shorten
-  vs hinge methods); straggling sampler; whether kerma mode is retired or
-  kept as a supported fast path (U6 decision point).
+E4 — Mixed / class-II elastic (completes the MS-accuracy story from E3)
+  Split out of the old E4 by the E3 post-merge review (2026-07-17) — see the
+  detailed ordered "E4 (next)" block in the E3 section above. The low-Z /
+  high-E backscatter over-prediction is the known limit of pure condensed
+  history; the fix, preceded by a data cross-check (NIST SRD 64 / ICRU 77 /
+  ELSEPA and the MT-525/526 pairing), is discrete hard elastic events (a new
+  Class-II Process) + restricted-cone soft GS, mirroring E2's hard/soft split.
+  The soft cutoff also removes the small-s Legendre needle by construction.
+  Open questions: is the residual data or method (STEP 1 decides); elastic
+  angular cutoff mu_c (fixed vs energy-adaptive); the soft-cone moment builder.
+  Accept: the backscatter eta(Z,E) gate graduates back to the strict
+  |eta - ref| <= tol form and passes low-Z (the ESTAR pattern).
+
+E5 — Boundary crossing + straggling (the finishing stage; was E4 pre-split)
+  Boundary-aware step shortening (no MS step straddles two materials — the
+  classic condensed-history correctness trap; pairs with E4's discrete hard
+  elastic events, so mind the E4/E5 seam); Landau/Vavilov energy-loss
+  fluctuations consistent with the Class II split (fluctuate only the sub-
+  threshold restricted loss); positron in-flight annihilation (completing W4).
+  Open questions: boundary algorithm choice (shorten vs hinge methods);
+  straggling sampler; whether kerma mode is retired or kept as a supported
+  fast path (U6 decision point).
   Accept (7.7): thin-slab + layered-media energy deposition vs
   EGS/PENELOPE/Geant4 references; Phase 7 exit criteria — full suite,
   cask run with full coupling, docs + edge_cases reconciled, rough_plan
