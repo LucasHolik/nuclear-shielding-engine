@@ -526,6 +526,16 @@ void restrict_to_cone(std::vector<double> &mu, std::vector<double> &pdf,
 {
   if(mu.size() < 2 || mu_cut <= mu.front())
     return;
+  if(mu_cut >= mu.back())
+  {
+    // Cone empty: the row's tabulated support ends at or below mu_cut (EEDL
+    // cuts every id 11 row at 0.999999, so any mu_cut in [0.999999, 1)
+    // lands here). Collapse to a massless law so the caller's soft-cone
+    // mass check throws the informative FormatError.
+    mu.assign(1, mu.back());
+    pdf.assign(1, 0.0);
+    return;
+  }
   const auto it = std::upper_bound(mu.begin(), mu.end(), mu_cut);
   const std::size_t hi = static_cast<std::size_t>(it - mu.begin());
   const std::size_t lo = hi - 1; // mu[lo] <= mu_cut < mu[hi]
