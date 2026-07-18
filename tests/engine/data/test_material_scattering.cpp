@@ -285,6 +285,48 @@ TEST_CASE("Material MS: soft-cone split has exact closed forms",
   CHECK_THAT(acc / n, WithinAbs(-0.5, 0.005));
 }
 
+TEST_CASE("Material MS: mu_cut at or above the angular support cut is a "
+          "FormatError",
+          "[material][ms][mixed]")
+{
+  // E4 review regression: EEDL cuts every id 11 row at mu = 0.999999, so a
+  // mu_cut in [0.999999, 1) passes the bind-time `mu_cut < 1` guard yet
+  // leaves an empty soft cone. restrict_to_cone read one past the mu array
+  // hunting the cone edge (heap overflow); it must instead surface the
+  // no-soft-mass FormatError.
+  const std::vector<double> grid = {0.01, 1.0, 100.0};
+  const std::vector<double> stop(grid.size(), 1.0);
+  const std::vector<double> el(grid.size(), 3.0);
+  const std::vector<double> e_ang = {0.1, 10.0};
+  const std::vector<std::uint64_t> offs = {0, 2, 4};
+  const double cut = 0.999999; // the EEDL large-angle support cut
+  const std::vector<double> mu = {-1.0, cut, -1.0, cut};
+  const std::vector<double> pdf = {0.5, 0.5, 0.5, 0.5};
+  test::NsdbBuilder b;
+  b.xs_table(1, kColId, grid, stop);
+  b.xs_table(1, kRadId, grid, stop);
+  b.xs_table(1, kElasticId, grid, el);
+  b.xs_table(1, kLargeId, grid, el);
+  b.angular_table(1, kAngId, e_ang, offs, mu, pdf);
+  const DataLibrary lib = wrap(b.build());
+
+  for(const double mu_cut : {cut, 0.9999995})
+  {
+    Material m = Material::from_atom_fractions("H", {{1, 1.0}}, 1.0);
+    MsConfig cfg = small_cfg();
+    cfg.mu_cut = mu_cut;
+    CHECK_THROWS_AS(m.bind_electron(lib, {}, nullptr, &cfg), data::FormatError);
+  }
+  // Just below the support cut the cone is razor-thin but valid.
+  {
+    Material m = Material::from_atom_fractions("H", {{1, 1.0}}, 1.0);
+    MsConfig cfg = small_cfg();
+    cfg.mu_cut = 0.999998;
+    m.bind_electron(lib, {}, nullptr, &cfg);
+    CHECK(m.is_mixed_elastic_bound());
+  }
+}
+
 TEST_CASE("Material MS: requesting MS without id 11 is a FormatError",
           "[material][ms]")
 {
