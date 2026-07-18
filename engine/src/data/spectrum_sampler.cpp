@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace nse::data
 {
@@ -70,7 +71,10 @@ SpectrumSampler::SpectrumSampler(const DataLibrary &lib, int z, int table_id)
       throw FormatError(identity() + ": non-monotone offsets");
     // Full-support integral: renormalise by the pdf's own mass so the
     // evaluated normalisation being epsilon off 1 does not bias prob/mean.
-    norm_[i] = dist_prob_above(i, 0.0);
+    // -inf, not 0: an angular table's outgoing axis is a cosine with support
+    // from -1, and a cutoff of 0 would count only the forward hemisphere
+    // (skewing prob_below and sample_below's row blend on such tables).
+    norm_[i] = dist_prob_above(i, -std::numeric_limits<double>::infinity());
     if(!(norm_[i] > 0.0))
       throw FormatError(identity() + ": distribution has non-positive norm");
   }
