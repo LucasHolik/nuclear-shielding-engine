@@ -171,6 +171,69 @@ double SpectrumSampler::dist_sample_above(std::size_t i, double cutoff,
   return x[m - 1]; // rounding guard: land on the top of support
 }
 
+// Unnormalised mass below cutoff — the mirror of dist_prob_above, clipping
+// each segment's UPPER bound to the cutoff.
+double SpectrumSampler::dist_prob_below(std::size_t i, double cutoff) const
+{
+  const auto x = dist_eout(i);
+  const auto p = dist_pdf(i);
+  const std::size_t m = x.size();
+  if(m < 2)
+    return (m == 1 && x[0] < cutoff) ? 1.0 : 0.0; // degenerate delta
+  double mass = 0.0;
+  for(std::size_t s = 0; s + 1 < m; ++s)
+  {
+    const double a = x[s];
+    double b = x[s + 1];
+    if(a >= cutoff)
+      break;
+    b = std::min(b, cutoff);
+    mass += seg_mass(a, b, x[s], x[s + 1], p[s], p[s + 1]);
+  }
+  return mass;
+}
+
+double SpectrumSampler::dist_sample_below(std::size_t i, double cutoff,
+                                          random::Rng &rng) const
+{
+  const auto x = dist_eout(i);
+  const auto p = dist_pdf(i);
+  const std::size_t m = x.size();
+  if(m < 2)
+    return x[0];
+  const double target = rng.next_double() * dist_prob_below(i, cutoff);
+  double acc = 0.0;
+  for(std::size_t s = 0; s + 1 < m; ++s)
+  {
+    const double x0 = x[s], x1 = x[s + 1];
+    if(x0 >= cutoff)
+      break;
+    const double b = std::min(x1, cutoff);
+    const double seg = seg_mass(x0, b, x0, x1, p[s], p[s + 1]);
+    if(acc + seg < target && x1 < cutoff)
+    {
+      acc += seg;
+      continue;
+    }
+    // Invert within [x0, b]: solve ∫_x0^x pdf = target - acc, pdf linear.
+    const double p0 = p[s];
+    const double slope = (x1 > x0) ? (p[s + 1] - p[s]) / (x1 - x0) : 0.0;
+    const double want = target - acc;
+    double d; // x - x0
+    if(std::abs(slope) < 1e-300)
+    {
+      d = p0 > 0.0 ? want / p0 : 0.0;
+    }
+    else
+    {
+      const double disc = std::max(0.0, p0 * p0 + 2.0 * slope * want);
+      d = (-p0 + std::sqrt(disc)) / slope;
+    }
+    return std::clamp(x0 + d, x0, b);
+  }
+  return std::min(x[m - 1], cutoff); // rounding guard
+}
+
 SpectrumSampler::Bracket SpectrumSampler::bracket(double energy) const
 {
   const std::size_t n = e_.size();
@@ -220,6 +283,30 @@ double SpectrumSampler::sample_above(double energy, double cutoff,
   const std::size_t pick =
       (total > 0.0 && rng.next_double() * total < m1) ? b.hi : b.lo;
   return dist_sample_above(pick, cutoff, rng);
+}
+
+double SpectrumSampler::prob_below(double energy, double cutoff) const
+{
+  const Bracket b = bracket(energy);
+  const double w0 = dist_prob_below(b.lo, cutoff) / norm_[b.lo];
+  if(b.lo == b.hi)
+    return w0;
+  const double w1 = dist_prob_below(b.hi, cutoff) / norm_[b.hi];
+  return (1.0 - b.f) * w0 + b.f * w1;
+}
+
+double SpectrumSampler::sample_below(double energy, double cutoff,
+                                     random::Rng &rng) const
+{
+  const Bracket b = bracket(energy);
+  if(b.lo == b.hi)
+    return dist_sample_below(b.lo, cutoff, rng);
+  const double m0 = (1.0 - b.f) * dist_prob_below(b.lo, cutoff) / norm_[b.lo];
+  const double m1 = b.f * dist_prob_below(b.hi, cutoff) / norm_[b.hi];
+  const double total = m0 + m1;
+  const std::size_t pick =
+      (total > 0.0 && rng.next_double() * total < m1) ? b.hi : b.lo;
+  return dist_sample_below(pick, cutoff, rng);
 }
 
 } // namespace nse::data

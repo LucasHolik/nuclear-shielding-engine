@@ -79,6 +79,17 @@ public:
   // cross section proportional to prob_above, so mass is guaranteed).
   double sample_above(double energy, double cutoff, random::Rng &rng) const;
 
+  // The BELOW-cutoff complements (Phase 7 E4, mixed elastic): probability
+  // that the outgoing value falls below `cutoff`, and one sample from the
+  // distribution restricted, renormalised, to outgoing < cutoff. Same
+  // bracket-selection consistency as the above-family. Unlike prob_above,
+  // no sign shortcut is applied to `cutoff` — the outgoing axis of an
+  // `angular` table is mu = cos(theta) in [-1, 1], where negative cutoffs
+  // are legitimate. sample_below requires prob_below(E,cutoff) > 0 (the
+  // caller's hard cross section is proportional to it).
+  double prob_below(double energy, double cutoff) const;
+  double sample_below(double energy, double cutoff, random::Rng &rng) const;
+
 private:
   // One distribution occupies eout_/pdf_ over [offsets_[i], offsets_[i+1]).
   std::span<const double> dist_eout(std::size_t i) const;
@@ -89,6 +100,9 @@ private:
   double dist_prob_above(std::size_t i, double cutoff) const;
   double dist_energy_above(std::size_t i, double cutoff) const;
   double dist_sample_above(std::size_t i, double cutoff,
+                           random::Rng &rng) const;
+  double dist_prob_below(std::size_t i, double cutoff) const;
+  double dist_sample_below(std::size_t i, double cutoff,
                            random::Rng &rng) const;
 
   // Incident bracket [lo, hi] and the log-E interpolation fraction f for E.
