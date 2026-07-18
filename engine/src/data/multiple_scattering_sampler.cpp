@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 
@@ -42,22 +43,47 @@ double log_interp(const std::vector<double> &ln_x, const std::vector<double> &y,
 
 } // namespace
 
-// Single-scatter Legendre moments (see header). Exact closed form per segment.
-std::vector<double>
-MultipleScatteringSampler::single_scatter_moments(const std::vector<double> &mu,
-                                                  const std::vector<double> &pdf,
-                                                  int L)
+// Single-scatter Legendre moments (see header).
+//
+// NUMERICS (E4 rewrite): the E3 closed form accumulated G_l from
+// antiderivative DIFFERENCES, then downstream derived the momentum-transfer
+// moments 1 - G_l. For EEDL's high-energy elastic needles (pdf ~ 1e12 over
+// mu-widths ~ 1e-9) the difference form carries an absolute error ~ 1e-4 in
+// G_l — catastrophically larger than the true 1 - G_1 ~ 1e-5, which
+// collapsed to 0 (Sigma_tr thousands of times too small at the >= 10 MeV
+// rows, and the log-log gap interpolation dragged the whole 0.256-10 MeV
+// hole down with it). The rewrite integrates the momentum-transfer moments
+//   q_l = int (1 - P_l(mu)) f(mu) dmu  >= 0
+// DIRECTLY as a sum of positive terms and returns g_l = mass - q_l, so
+// 1 - G_l is recoverable downstream at full relative precision. 1 - P_l is
+// evaluated by the exact Bonnet transform
+//   (l+1) d_{l+1} = (2l+1) (t + mu d_l) - l d_{l-1},   d_l = 1 - P_l,
+//   t = 1 - mu,
+// which is stable for the tiny t the needle lives at. Each tabulated
+// segment is subdivided uniformly in theta = acos(mu) so P_L never
+// oscillates more than ~ pi/4 per piece, then integrated with 8-point
+// Gauss-Legendre — exact for the low-order laws the unit tests pin (the
+// l = 1 transport moment is a quadratic integrand, machine-exact), and
+// ~ 1e-12 relative for the oscillatory high-l tail. The pdf mass (g_0) is
+// the exact trapezoid (f is piecewise linear).
+std::vector<double> MultipleScatteringSampler::single_scatter_moments(
+    const std::vector<double> &mu, const std::vector<double> &pdf, int L)
 {
-  const int top = L + 2; // antiderivatives need P up to L+1 -> P up to L+2
-  std::vector<double> pa(top + 1), pb(top + 1), apa(top + 1), apb(top + 1);
-  std::vector<double> g(L + 1, 0.0);
+  static constexpr double kNode[8] = {-0.9602898564975363, -0.7966664774136267,
+                                      -0.5255324099163290, -0.1834346424956498,
+                                      0.1834346424956498,  0.5255324099163290,
+                                      0.7966664774136267,  0.9602898564975363};
+  static constexpr double kWeight[8] = {0.1012285362903763, 0.2223810344533745,
+                                        0.3137066458778873, 0.3626837833783620,
+                                        0.3626837833783620, 0.3137066458778873,
+                                        0.2223810344533745, 0.1012285362903763};
 
-  auto antideriv = [](const std::vector<double> &p, std::vector<double> &ap,
-                      double x, int lmax) {
-    ap[0] = x; // int P_0 = x
-    for(int l = 1; l <= lmax; ++l)
-      ap[l] = (p[l + 1] - p[l - 1]) / (2 * l + 1);
-  };
+  std::vector<double> g(L + 1, 0.0);
+  std::vector<double> q(L + 1, 0.0);
+  std::vector<double> d(L + 1);
+  const double h_theta =
+      std::numbers::pi / (4.0 * static_cast<double>(std::max(L, 1)));
+  double mass = 0.0;
 
   for(std::size_t s = 0; s + 1 < mu.size(); ++s)
   {
@@ -66,25 +92,39 @@ MultipleScatteringSampler::single_scatter_moments(const std::vector<double> &mu,
       continue;
     const double c1 = (pdf[s + 1] - pdf[s]) / (b - a); // f(mu) = c0 + c1 mu
     const double c0 = pdf[s] - c1 * a;
-    legendre_all(a, top, pa);
-    legendre_all(b, top, pb);
-    antideriv(pa, apa, a, L + 1);
-    antideriv(pb, apb, b, L + 1);
-    for(int l = 0; l <= L; ++l)
+    mass += 0.5 * (pdf[s] + pdf[s + 1]) * (b - a); // exact for linear f
+
+    const double th_a = std::acos(std::clamp(a, -1.0, 1.0)); // th_a >= th_b
+    const double th_b = std::acos(std::clamp(b, -1.0, 1.0));
+    const int pieces =
+        std::max(1, static_cast<int>(std::ceil((th_a - th_b) / h_theta)));
+    for(int k = 0; k < pieces; ++k)
     {
-      const double int_p = apb[l] - apa[l]; // int_a^b P_l
-      double int_mu_p;                       // int_a^b mu P_l
-      if(l == 0)
-        int_mu_p = 0.5 * (b * b - a * a);
-      else
+      const double t0 = th_a + (th_b - th_a) * k / pieces;
+      const double t1 = th_a + (th_b - th_a) * (k + 1) / pieces;
+      const double m0 = std::cos(t0), m1 = std::cos(t1); // m0 <= m1
+      const double half = 0.5 * (m1 - m0);
+      const double mid = 0.5 * (m0 + m1);
+      if(!(half > 0.0))
+        continue;
+      for(int j = 0; j < 8; ++j)
       {
-        const double int_p_up = apb[l + 1] - apa[l + 1];
-        const double int_p_dn = apb[l - 1] - apa[l - 1];
-        int_mu_p = ((l + 1) * int_p_up + l * int_p_dn) / (2 * l + 1);
+        const double x = mid + half * kNode[j];
+        const double w = half * kWeight[j] * (c0 + c1 * x);
+        const double t = 1.0 - x;
+        d[0] = 0.0;
+        if(L >= 1)
+          d[1] = t;
+        for(int l = 1; l < L; ++l)
+          d[l + 1] = ((2 * l + 1) * (t + x * d[l]) - l * d[l - 1]) / (l + 1);
+        for(int l = 1; l <= L; ++l)
+          q[l] += w * d[l];
       }
-      g[l] += c0 * int_p + c1 * int_mu_p;
     }
   }
+  g[0] = mass;
+  for(int l = 1; l <= L; ++l)
+    g[l] = mass - q[l];
   return g;
 }
 
@@ -220,13 +260,13 @@ void MultipleScatteringSampler::build_from_moments(
       }
       // Convergence gate: the raw truncated series integrates to a_0 = 1 - p0
       // exactly (higher-l terms integrate to 0), so `acc` (the integral of the
-      // CLAMPED series) exceeds 1 - p0 by exactly the negative area the max(.,0)
-      // clamp removed. A large excess means the L-term series was truncated
-      // mid-tail and rings: the reconstructed shape (and its backward tail) is
-      // untrustworthy. Flag the cell so the sampler uses the small-angle
-      // fallback there. 1 - p0 -> 0 as s -> 0 (pure no-collision delta); guard
-      // it, and treat a vanishing continuous mass as reliable (nothing to draw
-      // but mu = 1).
+      // CLAMPED series) exceeds 1 - p0 by exactly the negative area the
+      // max(.,0) clamp removed. A large excess means the L-term series was
+      // truncated mid-tail and rings: the reconstructed shape (and its backward
+      // tail) is untrustworthy. Flag the cell so the sampler uses the
+      // small-angle fallback there. 1 - p0 -> 0 as s -> 0 (pure no-collision
+      // delta); guard it, and treat a vanishing continuous mass as reliable
+      // (nothing to draw but mu = 1).
       const double cont_mass = 1.0 - p0;
       const double clamp_excess =
           cont_mass > 0.0 ? (acc - cont_mass) / cont_mass : 0.0;
@@ -265,8 +305,8 @@ void MultipleScatteringSampler::accumulate_cdf(std::size_t i, double s,
                                                std::vector<double> &out) const
 {
   const std::size_t nmu = mu_grid_.size();
-  const double ln_s = std::log(std::clamp(s, std::exp(ln_s_.front()),
-                                          std::exp(ln_s_.back())));
+  const double ln_s =
+      std::log(std::clamp(s, std::exp(ln_s_.front()), std::exp(ln_s_.back())));
   // Bracket s in the log grid.
   std::size_t hj = 1;
   while(hj + 1 < ln_s_.size() && ln_s_[hj] < ln_s)
@@ -285,8 +325,8 @@ void MultipleScatteringSampler::accumulate_cdf(std::size_t i, double s,
 bool MultipleScatteringSampler::reliable_at(std::size_t i, double s) const
 {
   const std::size_t ns = ln_s_.size();
-  const double ln_s = std::log(std::clamp(s, std::exp(ln_s_.front()),
-                                          std::exp(ln_s_.back())));
+  const double ln_s =
+      std::log(std::clamp(s, std::exp(ln_s_.front()), std::exp(ln_s_.back())));
   std::size_t hj = 1;
   while(hj + 1 < ns && ln_s_[hj] < ln_s)
     ++hj;
@@ -315,8 +355,8 @@ double MultipleScatteringSampler::sample_deflection_cos(double energy,
   if(!ok)
   {
     const double omc = mean_one_minus_cos(energy, path_length); // exact <1-cos>
-    const double theta0 = std::sqrt(std::max(omc, 0.0));        // <1-cos> = θ0²
-    const double u = 1.0 - rng.next_double();                  // (0, 1]
+    const double theta0 = std::sqrt(std::max(omc, 0.0)); // <1-cos> = θ0²
+    const double u = 1.0 - rng.next_double();            // (0, 1]
     const double theta = theta0 * std::sqrt(-2.0 * std::log(u));
     return std::clamp(std::cos(theta), -1.0, 1.0);
   }
@@ -347,12 +387,12 @@ double MultipleScatteringSampler::mean_one_minus_cos(double energy,
   if(!(path_length > 0.0))
     return 0.0;
   const Bracket be = bracket_energy(energy);
-  const double sig = log_interp(ln_e_, sigma_el_, be.lo, be.hi,
-                                std::log(std::clamp(energy, e_.front(),
-                                                    e_.back())));
-  const double g1 = log_interp(ln_e_, g1_, be.lo, be.hi,
-                               std::log(std::clamp(energy, e_.front(),
-                                                   e_.back())));
+  const double sig =
+      log_interp(ln_e_, sigma_el_, be.lo, be.hi,
+                 std::log(std::clamp(energy, e_.front(), e_.back())));
+  const double g1 =
+      log_interp(ln_e_, g1_, be.lo, be.hi,
+                 std::log(std::clamp(energy, e_.front(), e_.back())));
   const double s = path_length * sig;
   return 1.0 - std::exp(-s * (1.0 - g1));
 }

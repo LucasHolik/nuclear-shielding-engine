@@ -132,4 +132,22 @@ double HardBremsProcess::sample(transport::Particle &p,
   return 0.0;
 }
 
+double HardElasticProcess::sample(transport::Particle &p,
+                                  const data::Material &mat, random::Rng &rng,
+                                  transport::ParticleStack &) const
+{
+  const double energy = p.energy;
+  const std::size_t n = mat.hard_elastic_channel_count();
+  const std::size_t ch = select_channel(n, rng, [&](std::size_t i) {
+    return mat.hard_elastic_channel_xs(i, energy);
+  });
+  if(ch == n)
+    return 0.0;
+
+  const double mu = mat.sample_hard_elastic_mu(ch, energy, rng);
+  const double phi = 2.0 * std::numbers::pi * rng.next_double();
+  p.direction = rotate_direction(p.direction, mu, phi);
+  return 0.0; // elastic: direction only, every MeV stays with the primary
+}
+
 } // namespace nse::physics
