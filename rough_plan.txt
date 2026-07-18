@@ -380,7 +380,7 @@ Phase 6 - Full photon cascade  [DONE 2026-07-12]
     (non-fatal) and exposes it for the cascade-enabled process set;
     richer GUI dose surfacing deliberately waits for Phase 9.
 
-Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07-13, E3 DONE 2026-07-14]
+Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07-13, E3 DONE 2026-07-14, E4 DONE 2026-07-17]
   The big one, built as five validated stages (see docs/, section 7.7):
   E1 CSDA slowing-down -> E2 Class II hard events (delta rays, brems,
   couples back to photons) -> E3 multiple scattering -> E4 mixed / class-II
@@ -413,6 +413,17 @@ Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07
   regen and the published-data backscatter gate run in the openmc-equipped
   pipeline environment (wired + auto-skipping until then). plan.txt has the
   full stage detail, the resolved open questions, and the regen caveat.
+  E4 DONE: mixed / class-II elastic + elastic data fidelity. The E3 low-Z
+  backscatter residual was traced to elastic DATA HANDLING (needle-row
+  moment cancellation, linear interpolation across EEDL's 0.256->10 MeV
+  angular-grid hole, and the id-11-pairs-with-id-2 large-angle pairing),
+  all fixed as bind-time consumption policy and pinned against a committed
+  analytic screened-Rutherford reference; electron.bin regenerated in-repo
+  with the id 11 tables. On top, the mixed scheme mirrors E2's hard/soft
+  split for elastic scattering (MsConfig::mu_cut; HardElasticProcess +
+  soft-cone GS; default off = pure GS bit-for-bit). The backscatter gate
+  graduated to the strict |eta - ref| <= 0.07 form and passes low-Z in both
+  the mixed and pure-GS modes. plan.txt has the measured numbers.
 
 Phase 8 - Neutron transport
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,
