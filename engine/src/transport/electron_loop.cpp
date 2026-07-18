@@ -133,6 +133,20 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       throw std::logic_error(
           "ElectronLoop: multiple scattering enabled but material '" +
           mat.name() + "' was not bound with an MsConfig (bind_electron ms)");
+    // E4 mixed elastic: the soft cone only exists as a *pair* with the
+    // discrete hard channel. Running a mixed-bound material without MS, with
+    // the Highland model (full-sphere, knows nothing of mu_cut), or without
+    // a process manager to fire the hard events would silently drop the
+    // large-angle tail — a physics error, not a mode.
+    if(mat.is_mixed_elastic_bound() &&
+       (!cfg_.electron_ms ||
+        cfg_.electron_ms_model != MsModel::goudsmit_saunderson ||
+        epm_ == nullptr))
+      throw std::logic_error(
+          "ElectronLoop: material '" + mat.name() +
+          "' has a mixed-elastic binding (MsConfig::mu_cut); it requires "
+          "electron_ms on, the Goudsmit-Saunderson model, and a wired "
+          "ElectronProcessManager (hard elastic events)");
 
     // Continuous stepping uses the RESTRICTED range table (soft loss only);
     // it equals the total range when the Material was bound at +inf
