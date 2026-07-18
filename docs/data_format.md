@@ -250,12 +250,22 @@ change (`format_version` stays 1).
 
 Table 11 (elastic angular distributions, kind `angular`, section 2.7) was
 added by Phase 7 stage E3 for multiple scattering. **EEDL convention pinned by
-a pipeline test:** the full elastic angular distribution `f(mu|E)` is filed
-under MT=525 (despite the generic ENDF "large-angle" meaning of that MT), and
-the magnitude it pairs with is the MT=526 **total** elastic cross section
-(table id 1), not the MT=525 large-angle cross section (table id 2). The pdf
-normalises to 1 over `mu ∈ [-1, 1]`; the engine derives the elastic transport
-cross section `σ_tr(E) = σ_el(E) · ∫ (1 − mu) f(mu|E) dmu` cold at bind time.
+a pipeline test (corrected by the E4 data investigation):** the angular
+distribution `f(mu|E)` filed under MT=525 is the **large-angle** distribution
+— its support is cut at `mu = 0.999999` at every incident energy — so the
+magnitude it pairs with is the MT=525 **large-angle** cross section (table
+id 2), not the MT=526 total (table id 1). The two cross sections coincide
+below the per-element forward-needle crossover (~0.8 MeV for C rising to
+~8 MeV for Au) and diverge above it, where the `mu > 0.999999` needle
+(deflections < 0.1°) carries the difference; the needle is transport-
+negligible and the engine drops it. The pdf normalises to 1 over its
+tabulated support; the engine derives the elastic transport cross section
+`σ_tr(E) = σ_525(E) · ∫ (1 − mu) f(mu|E) dmu` cold at bind time,
+interpolating the momentum-transfer moments `1 − G_l` **log-log in incident
+energy** between tabulated rows (the EEDL angular grid is sparse, with a
+0.256 → 10 MeV hole; the evaluation's declared TAB2 lin-lin interpolation is
+not transport-faithful across it — see the analytic screened-Rutherford
+cross-check in `test_e4_consistency.py`).
 
 ### 3.3 `relaxation.bin` — atomic relaxation (EADL2017)
 
