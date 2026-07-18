@@ -1,0 +1,134 @@
+PHASE 7 STAGE E4 — MIXED / CLASS-II ELASTIC + ELASTIC DATA FIDELITY:
+CHANGE SUMMARY
+====================================================================
+
+Branch: claude/phase-e4-execution-9zgyz2, 2026-07-17.
+Executes the ordered E4 plan from the E3 post-merge review (plan.txt: STEP 1
+data cross-check first, then STEP 2 mixed elastic); the plan's E4 section
+carries the measured numbers and resolved open questions.
+
+E4 finishes the multiple-scattering accuracy story E3 started. The E3 review
+left one residual: pure GS reproduced diffusive mid/high-Z backscatter but
+over-predicted low-Z / high-energy backscatter by ~4x (C @ 1 MeV eta ~0.17
+vs the published 0.045), with two candidate causes — bad data handling or
+the structural limit of pure condensed history. STEP 1 settled it: DATA
+HANDLING, three stacked defects. With them fixed, pure GS matches the
+published backscatter everywhere; the mixed / class-II elastic scheme ships
+on top as the robustness/production configuration, and the backscatter gate
+graduates to its strict form — the E4 acceptance.
+
+
+1. STEP 1 — THE DATA VERDICT (found by reading raw EEDL + an analytic
+   cross-check; all fixes are bind-time consumption policy, D-E2-1 grain)
+------------------------------------------------------------------------
+(a) NEEDLE-ROW MOMENT CANCELLATION (multiple_scattering_sampler.cpp; the
+    dominant seed). EEDL's >= 10 MeV elastic angular rows are needles (pdf
+    ~1e12 within 1e-6 of mu = 1). single_scatter_moments accumulated G_l
+    from antiderivative differences; the ~1e-4 ABSOLUTE error swamped the
+    true 1 - G_1 ~ 1.7e-5, collapsing the high-energy rows to "no
+    deflection" (Sigma_tr ~1e4x too small there). REWRITTEN to integrate the
+    momentum-transfer moments q_l = int (1-P_l) f dmu directly: stable
+    1 - P_l Bonnet transform, theta-resolved 8-point Gauss-Legendre pieces,
+    positive sums, g_l = mass - q_l. Machine-exact for the closed-form toy
+    laws the E3 tests pin; needle regression added.
+(b) GAP INTERPOLATION (material.cpp). EEDL tabulates the angular data at
+    only ~16 incident energies with a HOLE from 0.256 to 10 MeV. <1-mu>(E)
+    falls like a power law through it; E3's linear-in-value moment
+    interpolation over-predicted mid-gap <1-mu> by ~2.6x at 1 MeV (the
+    evaluation's own declared TAB2 INT=2, lin-lin in E, is 2-9x off — the
+    engine deliberately overrides it, documented in edge_cases.txt). FIX:
+    interpolate ln(1 - G_l) linearly in ln E (log-log) and densify the
+    bind-time union grid to adjacent-ratio <= MsConfig::max_grid_ratio
+    (default 1.25). Pinned by the committed analytic screened-Rutherford
+    reference (data_pipeline/elastic_reference.py + test_e4_consistency.py:
+    log-log lands within ~40% of the anchored mid-gap truth, linear > 1.7x
+    over) and by engine tests (log-log mixture test; committed-data
+    monotone-mfp test — the E3 non-monotonicity is pinned dead).
+(c) PAIRING — the flagged MT-525/526 landmine, resolved (material.cpp,
+    data_format.md 3.2, test_e3_consistency.py corrected). The id 11 pdf
+    support is cut at mu = 0.999999 at EVERY energy: it is the LARGE-ANGLE
+    distribution and pairs with the MT=525 large-angle xs (id 2), not the
+    MT=526 total (id 1) E3 used. Identical below the forward-needle
+    crossover (C 0.79 / Al 2.0 / Cu 3.2 / Au 7.9 MeV), so subdominant at
+    the gate energies; above it the mu > 0.999999 needle (deflections
+    < 0.1 deg) is dropped from MS as transport-negligible (edge_cases.txt).
+    MT semantics + support cut pinned in test_e4_consistency.py.
+
+After the fixes: carbon range/lambda_tr(1 MeV) = 0.79 (was 2.64; the
+independent cross-check expected ~0.8), <1-mu>(E) monotone through the hole.
+
+electron.bin REGENERATED IN-REPO (openmc 0.13.3 + the pinned EPICS2017 raw
+files, fetched and hash-verified): the id 11 tables are now committed
+(16,896 arrays, 14.9 MB), pipeline pins updated, photon.bin/relaxation.bin
+byte-identical. No extraction-code change was needed — E3's pipeline was
+already correct; only engine-side consumption policy changed.
+
+
+2. STEP 2 — MIXED / CLASS-II ELASTIC (mirrors E2's hard/soft split)
+--------------------------------------------------------------------
+* MsConfig::mu_cut (default -1 = OFF, bit-for-bit pure GS — the U6-inert
+  idiom): single scatters with mu < mu_cut become DISCRETE events; the GS
+  sampler condenses only the soft cone [mu_cut, 1] via cone-restricted,
+  renormalised moments (which removes the small-s Legendre needle by
+  construction — the E3 Rayleigh fallback stops being load-bearing in mixed
+  mode). Material builds, cold: Sigma_soft / soft transport tables (the
+  s_max cap reads the SOFT mfp), the macroscopic hard-elastic xs, and
+  per-element hard-tail channels.
+* SpectrumSampler grew the below-cutoff complement family (prob_below /
+  sample_below — the outgoing axis of an angular table is a cosine, where
+  negative cutoffs are legitimate), reusing the exact closed-form segment
+  machinery and the bracket-selection consistency contract.
+* HardElasticProcess (electron_process.cpp): the third ElectronProcess —
+  share-walk element selection, tail-restricted mu draw, rotate the primary,
+  deposit 0, push nothing. Elastic moves NO energy (nuclear recoil ~eV,
+  neglected, edge_cases.txt), so V4 is untouched by construction.
+  Registered unconditionally in make_electron_processes: macro_xs = 0
+  without a mixed binding, so pre-E4 configurations draw no extra RNG and
+  see no free-path change.
+* ElectronLoop: NO stepping-code edits (the E2 free-path/fire machinery
+  already handles it) — only a consistency guard: a mixed-bound material
+  without MS on, with the Highland model, or without an
+  ElectronProcessManager is a hard std::logic_error.
+
+3. VALIDATION (graduated to regression)
+----------------------------------------
+* THE STRICT GATE (the E4 acceptance, test_electron_backscatter.cpp):
+  |eta - ref| <= 0.07 at every committed reference point in the mixed mode
+  (mu_cut = 0.9, the recommended coupled-run setting) AND at pure-GS anchors
+  (C/Al @ 1 MeV, Au) — low-Z included. Tolerance honestly composed:
+  published-compilation spread ~0.02-0.03 + structural model error <= ~0.05
+  + MC noise ~0.016 (2 sigma, 4000 histories); beats the 0.08 target set by
+  the E3 review. Measured (20k histories, Release): worst |diff| 0.038 pure
+  GS (Au), 0.046 mixed (Pb); C @ 1 MeV now 0.027 vs ref 0.045 (was 0.17).
+* SPLIT IDENTITY (test_electron_mixed_elastic.cpp): with an isotropic law
+  and mu_cut = 0, soft-cone GS + discrete hard events is the SAME physics as
+  full-sphere GS (compound-Poisson thinning); the transported backscattered
+  energy agrees statistically between the modes. Plus V4 exact with hard
+  elastic live, V5 determinism, config guards, mu_cut-off inertness.
+* Material closed forms (test_material_scattering.cpp): id 2 pairing,
+  log-log mid-gap moments (geometric vs arithmetic mean, exact), soft-cone
+  split on the isotropic toy (Sigma_hard = Sigma_el/2, Sigma_tr^soft =
+  Sigma_el/4, tail sampler uniform on [-1, 0]).
+* Needle numerics regression (test_multiple_scattering_sampler.cpp).
+* Committed-data pins (test_electron_backscatter.cpp): carbon transport mfp
+  monotone through the EEDL grid hole; range/lambda_tr(1 MeV) in [0.5, 1.2].
+* Pipeline (tools/data_pipeline/tests): test_e4_consistency.py (MT
+  semantics, support cut, analytic on-grid factor band, the log-log-vs-
+  linear policy discriminator); test_e3_consistency.py's pairing pin
+  corrected to id 2. 84 pipeline tests pass.
+* Full suite green Debug + Release, app ON + OFF, headless; photon suite
+  untouched (U1 — zero photon-path edits).
+
+4. PERF
+--------
+Elemental-slab gate runs (20k histories, Release): pure GS 27.5 s, mixed
+34.5 s (~+25%; hard-event dispatch offset partly by longer soft-mfp steps).
+Kerma-mode cask runs unchanged (no electron sources; coupling off = zero new
+work).
+
+5. WHAT E4 STILL GETS WRONG (deliberate, staged)
+-------------------------------------------------
+Unchanged E5 items: hinge boundary straddle (boundary-aware stepping),
+Landau/Vavilov straggling, positron in-flight annihilation. Secondary
+intrinsic emission angles stay kerma-grade (D-E2-5 residue). Positron
+elastic (soft + hard tail) rides the U7 electron-data interim.
