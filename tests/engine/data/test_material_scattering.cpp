@@ -327,6 +327,37 @@ TEST_CASE("Material MS: mu_cut at or above the angular support cut is a "
   }
 }
 
+TEST_CASE("Material MS: re-bind without an MsConfig clears the scattering "
+          "binding",
+          "[material][ms]")
+{
+  // Phase 7 review regression: bind_electron cleared the E4 mixed-elastic
+  // state on re-bind but left ms_ engaged, so a re-bind without an MsConfig
+  // kept serving the PREVIOUS binding's sampler and transport tables instead
+  // of throwing the unbound-query logic_error.
+  const DataLibrary lib = iso_lib(2.0);
+  Material m = Material::from_atom_fractions("H", {{1, 1.0}}, 1.0);
+  MsConfig cfg = small_cfg();
+  cfg.mu_cut = 0.0; // mixed, so the hard-elastic state is exercised too
+  m.bind_electron(lib, {}, nullptr, &cfg);
+  REQUIRE(m.is_scattering_bound());
+  REQUIRE(m.is_mixed_elastic_bound());
+
+  m.bind_electron(lib); // E1 re-bind: no ms
+  CHECK_FALSE(m.is_scattering_bound());
+  CHECK_FALSE(m.is_mixed_elastic_bound());
+  CHECK(m.electron_sigma_hard_elastic(1.0) == 0.0);
+  CHECK_THROWS_AS(m.electron_sigma_transport(1.0), std::logic_error);
+  CHECK_THROWS_AS(m.radiation_length(), std::logic_error);
+  random::Rng rng(11, 0);
+  CHECK_THROWS_AS(m.sample_ms_deflection_cos(1.0, 0.1, rng), std::logic_error);
+
+  // Re-binding WITH an MsConfig again rebuilds a live sampler.
+  m.bind_electron(lib, {}, nullptr, &cfg);
+  CHECK(m.is_scattering_bound());
+  CHECK(m.is_mixed_elastic_bound());
+}
+
 TEST_CASE("Material MS: requesting MS without id 11 is a FormatError",
           "[material][ms]")
 {

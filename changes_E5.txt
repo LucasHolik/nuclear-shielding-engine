@@ -281,3 +281,49 @@ commit on this branch:
   straddle still fires.
 * Suites after the fix: Release and Debug both 240/240 (the 239 at merge
   plus the shape gate); pipeline unchanged (94 passed).
+
+
+9. PHASE 7 WHOLE-PHASE REVIEW (2026-07-19, branch claude/phase-7-review-*)
+--------------------------------------------------------------------------
+A full review of the E1-E5 change set as documented in changes_E1..E5.txt:
+the electron loop (all five stages' mechanics, the E5 interrupted hinge and
+straggling paths, the audit conventions for every positron-budget route —
+source, pair secondary, escape, at-rest, in-flight), the Material electron
+bindings (restricted stopping, Omega2, Heitler table, the scattering /
+mixed-elastic build), both samplers, the four ElectronProcesses (the
+annihilation two-body kinematics and Heitler antiderivative re-derived
+independently; transverse momentum balance verified algebraically), the
+photon coupling switches, the driver dispatch, and the pipeline modules
+(stopping, moller, elastic/landau/annihilation references — closed forms
+checked against the canonical formulas; LAW=2 parse and angular writer).
+Baseline suites re-run before any change: C++ Debug 240/240, pipeline 94
+passed (openmc-dependent module excluded, the documented split).
+
+One real bug found, fixed here with a regression:
+
+* STALE MS BINDING ON RE-BIND (material.cpp, bind_electron). The clearing
+  block reset the E4 mixed-elastic state on re-bind (the hazard E4's own
+  comment names) but left ms_ and radiation_length_cm_ untouched, so
+  re-binding a scattering-bound Material WITHOUT an MsConfig kept the
+  PREVIOUS binding's sampler and transport tables live:
+  is_scattering_bound() stayed true and electron_sigma_transport /
+  sample_ms_deflection_cos / radiation_length served stale physics instead
+  of throwing the unbound-query logic_error ("ms = nullptr leaves
+  scattering unbound", the E3 contract). Latent — no caller re-binds today
+  — but it is exactly the stale-state species the E4 clear was written to
+  prevent. Fixed by resetting both in the same block; regression in
+  test_material_scattering.cpp (bind mixed -> re-bind E1-style -> unbound
+  queries throw, hard-elastic xs 0, re-bind with ms works again), verified
+  to fail 4 assertions on the pre-fix code.
+
+Observations recorded, no change made (design-philosophy calls, not bugs):
+the per-step hard free-path total costs 3-4 virtual macro_xs hops per step
+(sanctioned by D-E2-3's manager shape; the bodies are flat lookups — U4's
+spirit holds, its letter bends); the GS sampler clamps sub-s_min paths to
+the s_min table cell, over-deflecting boundary-limited steps shorter than
+1e-3 elastic mfp by at most that cell's ~1e-3 scattered mass (real-data
+small-s cells take the exact-mean Rayleigh fallback anyway); the
+hard-elastic tail's bracket-row pick interpolates the mid-gap SHAPE
+linearly in the incident grid while the rate column is log-log (the rate
+is what the gate pins; the shape difference is confined to the EEDL grid
+hole).
