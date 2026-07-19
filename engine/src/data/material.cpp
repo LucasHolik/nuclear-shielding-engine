@@ -420,14 +420,16 @@ void Material::bind_electron(const DataLibrary &lib, ElectronThresholds thr,
   brems_channels_.clear();
   sigma_hard_ion_.assign(electron_.e.size(), 0.0);
   sigma_hard_brems_.assign(electron_.e.size(), 0.0);
-  // Mixed-elastic state (E4) is rebuilt by build_scattering when an MsConfig
-  // with mu_cut enabled is supplied; cleared here so a re-bind without one
-  // cannot leave a stale hard channel behind.
+  // Scattering state (E3/E4) is rebuilt by build_scattering when an MsConfig
+  // is supplied; cleared here so a re-bind without one cannot leave a stale
+  // MS sampler (or hard-elastic channel) serving the previous binding's data.
   elastic_mu_cut_ = -1.0;
   ms_e_.clear();
   ln_ms_e_.clear();
   sigma_hard_elastic_.clear();
   elastic_channels_.clear();
+  ms_.reset();
+  radiation_length_cm_ = 0.0;
 
   // E5 columns ride BOTH binding paths (cold): Omega2 reads only the
   // committed recoil spectra + w_cut (the full second moment at +inf), the
