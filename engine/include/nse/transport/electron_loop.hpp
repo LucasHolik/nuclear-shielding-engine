@@ -44,6 +44,27 @@
 // model (electron_ms_model). MS changes DIRECTION only — no energy, so the V4
 // audit is untouched. Enabling MS on a material not bound with an MsConfig is
 // a hard error.
+//
+// Phase 7 E5 — the finishing stage, three independent default-off switches
+// (each drawing NO RNG when off, so every pre-E5 stream is bit-for-bit, U6):
+//   * electron_exact_boundaries (D-E5-1, requires electron_ms): the
+//     interrupted random hinge. The step length drops the pre-emptive
+//     boundary cap; the hinge is picked first and each straight sub-move is
+//     ray-traced, truncating the step at the first face crossed — no
+//     condensed-history step straddles two materials, and soft loss / track
+//     length / deposition are booked for the path actually walked in the
+//     cell it was walked in. The deflection is drawn lazily at a reached
+//     hinge only; a truncated-before-hinge step draws none. The E3
+//     hinge-straddle re-resolution demotes to a Debug assertion.
+//   * electron_straggling (D-E5-2): the per-step soft (restricted) loss is
+//     replaced by a moment-matched sample — mean from the range inversion,
+//     variance Omega2 * traversed from the Material's soft-collision
+//     straggling coefficient (data::sample_soft_loss). The audit books the
+//     sampled loss, so V4 stays exact per history.
+//   * in-flight annihilation rides the ElectronProcess seam, not a loop
+//     switch: make_electron_processes(..., in_flight_annihilation) registers
+//     the positron-only AnnihilationProcess and the free-path total /
+//     selection became type-aware (D-E5-3).
 
 #include "nse/geometry/navigator.hpp"
 #include "nse/physics/electron_process_manager.hpp"
