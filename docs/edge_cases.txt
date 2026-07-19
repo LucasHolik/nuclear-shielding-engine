@@ -550,7 +550,13 @@ engine/src/physics/electron_process.cpp, tools/data_pipeline)
   an ElectronProcessManager is a hard std::logic_error (silently dropping
   the tail is a physics bug, not a mode). In mixed mode the E3 small-s
   Rayleigh fallback stops being load-bearing (the cone removes the needle),
-  but remains for the pure-GS A/B mode.
+  but remains for the pure-GS A/B mode. A mu_cut at or above a row's
+  tabulated support cut (EEDL cuts every id 11 row at 0.999999, so any
+  mu_cut in [0.999999, 1) passes the bind-time mu_cut < 1 check) leaves an
+  empty soft cone and is rejected per row with the no-soft-cone-mass
+  FormatError at bind time — a physically useful cutoff sits well below the
+  support cut anyway (post-merge review fix; pinned in
+  test_material_scattering.cpp).
 
 * Positron hard elastic rides the U7 electron-data interim (fourth
   sharpening: E1 stopping, E2 Moller deltas, E3 elastic angles, E4 the

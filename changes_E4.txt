@@ -244,3 +244,47 @@ Unchanged E5 items: hinge boundary straddle (boundary-aware stepping),
 Landau/Vavilov straggling, positron in-flight annihilation. Secondary
 intrinsic emission angles stay kerma-grade (D-E2-5 residue). Positron
 elastic (soft + hard tail) rides the U7 electron-data interim.
+
+
+7. CODE REVIEW (2026-07-18, branch claude/phase-e4-code-review-*)
+------------------------------------------------------------------
+Full-diff review of the E4 branch (engine, data pipeline, tests, committed
+binary). Verified clean: the Bonnet-transform moment rewrite (recurrence and
+Gauss-Legendre pieces checked against closed forms), the log-log moment /
+p_hard interpolation, the soft/hard mixture bookkeeping (per-channel columns
+linear in lnE so the share walk terminates), the loop guard placement, the
+hard process's zero-deposit contract, the analytic screened-Rutherford
+reference integrals, and the regenerated electron.bin (payload sha256
+matches the manifest; photon/relaxation untouched). Suites re-run green
+before the fixes (218/218 C++; pipeline 83 passing without openmc — the
+determinism/regen half needs the raw files, as documented). Two real bugs
+found, both fixed here with regressions (220/220 after):
+
+- BUG 1 — heap overflow for mu_cut at/above the angular support cut
+  (material.cpp, restrict_to_cone). The bind-time guard only enforces
+  mu_cut < 1, but every EEDL id 11 row's support is cut at mu = 0.999999,
+  so any mu_cut in [0.999999, 1) sent upper_bound past the end of the row's
+  mu array and read mu[size] (heap-buffer-overflow, confirmed with ASan
+  before the fix, clean after). Fixed: an empty soft cone now collapses the
+  row to a massless law so bind_electron surfaces the existing
+  "no soft-cone mass above mu_cut" FormatError. Regression:
+  test_material_scattering.cpp (mu_cut at and above the support cut throw;
+  just below binds fine); edge_cases.txt entry updated.
+
+- BUG 2 — SpectrumSampler norm_ assumed a non-negative outgoing axis
+  (spectrum_sampler.cpp, constructor). norm_[i] was dist_prob_above(i, 0.0)
+  — the full-support mass for ENERGY spectra, but on the E4 tail channel's
+  id 11 ANGULAR tables (support from mu = -1) it is only the forward-
+  hemisphere mass. prob_below/prob_above were wrong by the backward-mass
+  fraction (an isotropic row reports prob_below(E, 0) = 1.0, twice the true
+  0.5) and sample_below's bracket row-blend was skewed wherever the two
+  rows carry different backward masses. Transport impact with the committed
+  data is negligible (above 0.256 MeV the EEDL backward mass is <= ~3e-4;
+  only the sub-cutoff 1e-5 MeV isotropic stub row is factor-2 off), so eta
+  and the E4 gate numbers are unaffected — but the API contract ("same
+  statistical bracket-selection consistency as the above-family") was
+  violated. Fixed: norm_ integrates from -inf (bit-for-bit identical for
+  all energy spectra, whose support starts at 0). Regression:
+  test_spectrum_sampler.cpp (angular two-row toy: exact prob_below /
+  prob_above complements on- and mid-bracket, and the sample_below mean
+  against the closed-form blend).
