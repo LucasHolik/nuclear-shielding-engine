@@ -249,3 +249,35 @@ this file is the change inventory. Five commits:
   engine/pipeline split — unchanged by E5).
 * Committed data binaries byte-identical; V4 strict per-history audit
   exact with every E5 channel live; V5 determinism re-proven.
+
+
+8. POST-SUMMARY REVIEW FIX (2026-07-19, commit b04b116)
+-------------------------------------------------------
+A review pass over this change set found one bug; fixed in a sixth
+commit on this branch:
+
+* HEITLER CDF SIGN ERROR (electron_process.cpp): heitler_antiderivative
+  carried "- 1/z" where the antiderivative of the differential's -1/zeta^2
+  term is "+ 1/z" — the in-flight photon-energy split was sampled from a
+  distorted distribution (extreme splits overweighted by up to ~20%
+  relative, mean softer-photon fraction shifted 1-4% across gamma). The
+  annihilation RATE, energy books, and momentum conservation were all
+  unaffected (two-body kinematics is exact for any split), which is why
+  every section-4 gate passed over the bug: they pin totals and
+  conservation, never the spectral shape.
+* NEW SHAPE GATE (test_electron_e5.cpp, 20th new test): 200k sampled
+  events at 0.5 and 2 MeV against Simpson integration of the differential
+  written out independently in the test (mean reduced energy + a CDF
+  probe, fixed-seed deterministic), plus the identity that the
+  differential integrates to the same Heitler bracket the total-xs table
+  pins — the differential and the total can no longer drift apart.
+  Verified to FAIL by 7-9x its tolerance on the pre-fix code.
+* EXACT-MODE ASSERT TOLERANCE BAND (electron_loop.cpp): the Debug
+  no-straddle assertion also accepts a landing whose one-kBoundaryBump
+  backstep along the final sub-move is in-cell — an uncrossed endpoint
+  within kSurfaceTolerance of a face may resolve to the neighbour under
+  the half-open find_cell convention (the same band the SnoopSlab test
+  already skips), and only that benign face-grazing is excused; a genuine
+  straddle still fires.
+* Suites after the fix: Release and Debug both 240/240 (the 239 at merge
+  plus the shape gate); pipeline unchanged (94 passed).
