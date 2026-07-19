@@ -561,3 +561,15 @@ engine/src/physics/electron_process.cpp, tools/data_pipeline)
 * Positron hard elastic rides the U7 electron-data interim (fourth
   sharpening: E1 stopping, E2 Moller deltas, E3 elastic angles, E4 the
   discrete hard tail).
+
+* Test-case names must be ASCII. CMake's catch_discover_tests parses the
+  test binary's `--list-tests --reporter json` output with `string(JSON)'
+  (jsoncpp), whose UTF-8 byte handling depends on `char` signedness. A
+  non-ASCII byte in a TEST_CASE name (two em-dashes, U+2014, once slipped
+  in) parses fine where `char` is signed (x86_64) but makes discovery fail
+  with "string sub-command JSON failed parsing json string ... value,
+  object or array expected" where `char` is unsigned (AArch64 — e.g. the
+  arm64 CI Docker container on Apple Silicon). Fix: keep TEST_CASE names
+  ASCII (use "-" not "—"). Unrelated: -Wno-psabi in CMakeLists.txt silences
+  GCC's informational std::pair<double,double> parameter-passing note that
+  only fires on AArch64.

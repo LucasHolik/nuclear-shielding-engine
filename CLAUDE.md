@@ -93,6 +93,14 @@ and do not let it drift from the code.
   regression tests that all later phases keep passing. Never mark a phase
   done without them; run the full suite before committing. Unit tests must
   run offline and headless (no network, no GUI).
+- **`TEST_CASE` names and tags must be ASCII** — no em-dashes (`—`), no
+  `µ`/`±`/Greek, etc. CMake's `catch_discover_tests` parses the test
+  binary's `--list-tests --reporter json` output with `string(JSON)`
+  (jsoncpp), whose UTF-8 byte handling depends on `char` signedness, so a
+  non-ASCII byte in a test name breaks discovery on AArch64 (the arm64 CI
+  Docker container) while parsing fine on x86_64. Use `-` not `—`. This
+  applies **only** to test names/tags — comments, docs, and the physics
+  write-up use Unicode freely.
 - Build: CMake; deps via FetchContent (GLFW, Dear ImGui, ImPlot — MIT/zlib).
   Engine library and GUI app are separate targets; the engine must build and
   test headless.
