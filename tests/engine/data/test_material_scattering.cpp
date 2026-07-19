@@ -172,7 +172,7 @@ TEST_CASE("Material MS: Highland model is available and bounded",
   CHECK(m.sample_highland_deflection_cos(1.0, 0.0, rng) == 1.0);
 }
 
-TEST_CASE("Material MS: pairing — the sampler magnitude is the large-angle "
+TEST_CASE("Material MS: pairing - the sampler magnitude is the large-angle "
           "xs (id 2)",
           "[material][ms]")
 {
