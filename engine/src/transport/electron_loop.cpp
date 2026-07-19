@@ -375,7 +375,13 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       }
       cell = here;
     }
-    assert((!exact || crossed || nav_.find_cell(p.position) == cell) &&
+    // An uncrossed endpoint within kSurfaceTolerance of a face may resolve
+    // to the neighbour under the half-open find_cell convention; backing one
+    // bump up the final sub-move (traversed inside `cell` by construction)
+    // separates that benign face-grazing from a genuine straddle.
+    assert((!exact || crossed || nav_.find_cell(p.position) == cell ||
+            nav_.find_cell(p.position - p.direction * kBoundaryBump) ==
+                cell) &&
            "E5 exact-boundary mode: a completed step landed outside its "
            "cell");
 
