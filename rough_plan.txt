@@ -380,7 +380,7 @@ Phase 6 - Full photon cascade  [DONE 2026-07-12]
     (non-fatal) and exposes it for the cascade-enabled process set;
     richer GUI dose surfacing deliberately waits for Phase 9.
 
-Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07-13, E3 DONE 2026-07-14, E4 DONE 2026-07-17]
+Phase 7 - Full electron/positron transport  [DONE 2026-07-19: E1 2026-07-13, E2 2026-07-13, E3 2026-07-14, E4 2026-07-17, E5 2026-07-19]
   The big one, built as five validated stages (see docs/, section 7.7):
   E1 CSDA slowing-down -> E2 Class II hard events (delta rays, brems,
   couples back to photons) -> E3 multiple scattering -> E4 mixed / class-II
@@ -424,6 +424,17 @@ Phase 7 - Full electron/positron transport  [E1 DONE 2026-07-13, E2 DONE 2026-07
   soft-cone GS; default off = pure GS bit-for-bit). The backscatter gate
   graduated to the strict |eta - ref| <= 0.07 form and passes low-Z in both
   the mixed and pure-GS modes. plan.txt has the measured numbers.
+  E5 DONE (closes Phase 7): boundary-faithful stepping (the interrupted
+  random hinge — no condensed-history step straddles two materials; the E3
+  hinge-straddle re-resolution demotes to a Debug assertion), sub-threshold
+  soft-loss straggling (moment-matched to the committed recoil spectra via
+  Material's Omega2 coefficient; Landau/Vavilov committed as validation
+  references), and positron in-flight annihilation (analytic Heitler, a
+  positron-only ElectronProcess; the 2 m_e c^2 budget now spendable
+  mid-flight). Each leg is a default-off switch drawing no RNG when off —
+  every pre-E5 suite bit-for-bit. Kerma mode is KEPT permanently; the U7
+  positron-data interim closes as a documented permanent limitation.
+  plan.txt has the measured numbers and the Phase 7 close-out.
 
 Phase 8 - Neutron transport
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,

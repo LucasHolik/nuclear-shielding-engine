@@ -17,8 +17,29 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 7 stage E4 (mixed / class-II elastic + elastic
-data fidelity) complete** — the backscatter gate is STRICT and passes low-Z.
+Current milestone: **Phase 7 complete (stage E5, the finishing stage)** —
+condensed-history electron/positron transport is "done properly" in the
+docs-7.7 sense. Three independent legs landed, each behind its own
+default-off switch that draws no RNG when off (every pre-E5 suite is
+bit-for-bit): **boundary-faithful stepping** (`LoopConfig::
+electron_exact_boundaries`, the PENELOPE-style interrupted random hinge —
+no MS step straddles two materials; sub-moves are ray-traced and truncated
+at the first face, the deflection drawn lazily at a reached hinge, and the
+E3 hinge-straddle re-resolution demotes to a Debug assertion);
+**sub-threshold energy-loss straggling** (`LoopConfig::electron_straggling`
+— the per-step soft loss becomes a moment-matched sample with variance
+`Omega2 * ds` from `Material::electron_soft_loss_variance`, built cold from
+the SAME committed recoil spectra the restricted stopping subtracts, so
+mean/variance stay self-consistent; analytic Landau/Vavilov is a committed
+validation reference, never the runtime sampler); and **positron in-flight
+annihilation** (`AnnihilationProcess`, positron-only via the new
+`ElectronProcess::applies(ParticleType)`, analytic Heitler — the one
+closed-form channel, EEDL carries no annihilation data; registered behind a
+`make_electron_processes` factory flag). Kerma mode is KEPT permanently as
+a supported production path, and the U7 positron-data interim closes as a
+documented permanent limitation. Prior milestone — **Phase 7 stage E4
+(mixed / class-II elastic + elastic data fidelity)** — the backscatter gate
+is STRICT and passes low-Z.
 The E4 data investigation traced E3's low-Z over-prediction to elastic DATA
 HANDLING (needle-row moment cancellation, linear interpolation across EEDL's
 0.256→10 MeV angular-grid hole, and the id 11 pdf pairing with the MT=525
@@ -116,7 +137,15 @@ one job:
   tables) and per hard event; **only** samples, no physics selection. Since
   E4 it also answers the below-cutoff complements (`prob_below` /
   `sample_below`) — the hard elastic tail restriction over the id 11 angular
-  tables, whose outgoing axis is a cosine, not an energy.
+  tables, whose outgoing axis is a cosine, not an energy. Since E5 it also
+  answers the below-cutoff SECOND moment (`energy2_below`) — the ingredient
+  of the soft-collision straggling coefficient Omega2.
+- `soft_loss_sampler` — the E5 moment-matched per-step soft-loss sampler
+  (header-only free function): Gaussian branch (mean >= 3 sigma,
+  symmetric truncation preserving the mean exactly) or a two-point
+  distribution matching both moments exactly, clamped to the overdraw
+  bound. Stepping mechanics beside the Material tables, not a Process; the
+  ElectronLoop calls it once per step when straggling is on.
 - `multiple_scattering_sampler` — the reusable cold-built Goudsmit-Saunderson
   net-deflection sampler (E3), the angular sibling of `spectrum_sampler`.
   Built once per material from the combined single-scatter Legendre moments +
@@ -165,6 +194,12 @@ one job:
   below-`mu_cut` tail samplers) for `HardElasticProcess`. Absent an
   `MsConfig` (the default) scattering stays unbound — the E1/E2
   straight-line behaviour, so photon-only and MS-off runs pay nothing.
+  Since E5 BOTH electron-binding paths additionally precompute two flat E5
+  columns: the soft-collision straggling coefficient
+  `electron_soft_loss_variance` (Omega2(E; w_cut) from the recoil spectra's
+  second moments — the full ionisation second moment at +inf thresholds)
+  and the macroscopic Heitler in-flight annihilation cross section
+  `electron_sigma_annihilation` (n_e × the analytic closed form).
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
@@ -232,7 +267,15 @@ The interaction seam that consumes the data layer.
   drawn from the Material's tail-restricted angular sampler and moves no
   energy (V4-inert); its `macro_xs` is 0 on materials without a
   mixed-elastic binding, so registering it is free on every pre-E4
-  configuration. Unifying the two process families waits for Phase 8's
+  configuration. Since E5 the seam is particle-type aware
+  (`ElectronProcess::applies(ParticleType)`, default true) and the set
+  gains the positron-only `AnnihilationProcess` (in-flight two-gamma
+  annihilation on the analytic Heitler cross section; the event samples
+  the photon split from the closed-form Heitler CDF, pushes a
+  non-collinear photon pair carrying E_kin + 2 m_e c², and kills the
+  primary), registered by `make_electron_processes` behind a default-off
+  factory flag. The manager's `sigma_hard_total`/`select` take the
+  particle type. Unifying the two process families waits for Phase 8's
   neutrons.
 - `relaxation` — the vacancy-cascade sampler over `RelaxationData` views:
   LIFO vacancy stack, one transition per vacancy, production cutoff, and the
@@ -323,7 +366,17 @@ E1/E2 straight line bit-for-bit. Since E4 a mixed-elastic Material binding
 it without MS, with the Highland model, or without an
 `ElectronProcessManager` would silently drop the large-angle tail and is a
 hard error; the hard elastic event itself rides the existing E2 free-path /
-fire machinery with no loop edits.
+fire machinery with no loop edits. Since E5 the loop carries the two
+finishing-stage switches, both default OFF and drawing no RNG when off:
+`electron_exact_boundaries` (requires MS; the interrupted random hinge —
+the step drops the pre-emptive boundary cap, the hinge is picked first,
+each straight sub-move is ray-traced and truncated at the first face
+crossed, soft loss / track length / deposition are booked for the path
+actually walked in the cell it was walked in, and the deflection is drawn
+lazily at a reached hinge only) and `electron_straggling` (the sampled
+soft loss via `data::sample_soft_loss`; the audit books the sampled loss,
+so V4 stays exact per history). The hard free-path total became
+type-aware (in-flight annihilation is positron-only).
 
 ### Tallies — `nse/tally/` (built; SRP)
 

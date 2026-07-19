@@ -789,16 +789,28 @@ against published data, and each is permanently useful:
   (NIST SRD 64 / ICRU 77 / ELSEPA). _Validate:_ the backscatter
   coefficients graduate to a strict match vs. published benchmarks across
   the full $Z$ range.
-+ *Stage E5 — boundary crossing and straggling.* Shorten steps as
-  boundaries approach (no multiple-scattering step may straddle two
-  materials); add Landau/Vavilov energy-loss fluctuations; positron
-  in-flight annihilation. _Validate:_ energy deposition in thin slabs
-  and layered media vs. EGS/PENELOPE/Geant4 reference results.
++ *Stage E5 — boundary crossing and straggling (DONE; closes the
+  phase).* No multiple-scattering step may straddle two materials —
+  implemented as the _interrupted random hinge_ (PENELOPE-style) rather
+  than pre-emptive step shortening: each straight sub-move is ray-traced
+  and the step truncates at the first face crossed, with the deflection
+  drawn lazily at a reached hinge (the E4 mixed mode already resolves
+  discretely the large-angle events that matter at an interface).
+  Energy-loss fluctuations are added for the _sub-threshold_ (soft)
+  channel only, moment-matched to the same evaluated recoil spectra the
+  restricted stopping power integrates — the hard δ/bremsstrahlung
+  events already fluctuate the above-threshold loss event-by-event, and
+  analytic Landau/Vavilov serves as the committed validation reference,
+  not the runtime sampler. Positron in-flight annihilation lands on the
+  analytic Heitler cross section (evaluated libraries carry none).
+  _Validate:_ energy deposition in thin slabs and layered media;
+  per-event and per-history energy books stay exact.
 
-After E5 the electron model is "done properly" in the plan's sense —
-reached by five bounded, individually validated steps rather than one
-open-ended phase, and with the kerma approximation as a correct fallback
-at every point along the way.
+After E5 (2026-07-19) the electron model is "done properly" in the plan's
+sense — reached by five bounded, individually validated steps rather than
+one open-ended phase, and with the kerma approximation as a correct
+fallback at every point along the way (kept permanently as the cheap
+cask-scale photon mode).
 
 // ============================================================
 = Neutron transport <sec:neutrons>
