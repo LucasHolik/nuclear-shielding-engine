@@ -399,6 +399,14 @@ void Material::bind_electron(const DataLibrary &lib, ElectronThresholds thr,
   brems_channels_.clear();
   sigma_hard_ion_.assign(electron_.e.size(), 0.0);
   sigma_hard_brems_.assign(electron_.e.size(), 0.0);
+  // Mixed-elastic state (E4) is rebuilt by build_scattering when an MsConfig
+  // with mu_cut enabled is supplied; cleared here so a re-bind without one
+  // cannot leave a stale hard channel behind.
+  elastic_mu_cut_ = -1.0;
+  ms_e_.clear();
+  ln_ms_e_.clear();
+  sigma_hard_elastic_.clear();
+  elastic_channels_.clear();
 
   // E1 A/B mode: no hard channel opens; the restricted tables collapse onto
   // the total ones so the ElectronLoop can always walk the restricted table.
@@ -507,19 +515,57 @@ void Material::build_hard_channels(const DataLibrary &lib,
   }
 }
 
+namespace
+{
+
+// Truncate a piecewise-linear angular law to the soft cone [mu_cut, 1],
+// inserting an interpolated point exactly at mu_cut (E4, D-E4-2). mu_cut at
+// or below the support start returns the law unchanged.
+void restrict_to_cone(std::vector<double> &mu, std::vector<double> &pdf,
+                      double mu_cut)
+{
+  if(mu.size() < 2 || mu_cut <= mu.front())
+    return;
+  const auto it = std::upper_bound(mu.begin(), mu.end(), mu_cut);
+  const std::size_t hi = static_cast<std::size_t>(it - mu.begin());
+  const std::size_t lo = hi - 1; // mu[lo] <= mu_cut < mu[hi]
+  const double f = (mu_cut - mu[lo]) / (mu[hi] - mu[lo]);
+  const double p_cut = pdf[lo] + f * (pdf[hi] - pdf[lo]);
+  mu.erase(mu.begin(), mu.begin() + static_cast<std::ptrdiff_t>(hi));
+  pdf.erase(pdf.begin(), pdf.begin() + static_cast<std::ptrdiff_t>(hi));
+  mu.insert(mu.begin(), mu_cut);
+  pdf.insert(pdf.begin(), p_cut);
+}
+
+} // namespace
+
 void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
 {
-  const int elastic_id = electron_table_id(ElectronTable::elastic);        // 1
-  const int ang_id = electron_table_id(ElectronTable::elastic_angular);    // 11
+  // PAIRING (E4, D-E4-1): the id 11 angular pdf is EEDL's LARGE-ANGLE
+  // distribution (support [-1, 0.999999], unit mass), so its magnitude is the
+  // MT=525 large-angle cross section (id 2), NOT the MT=526 total (id 1).
+  // Below the per-element crossover (~1-8 MeV) the two are identical; above
+  // it the forward needle (mu > 0.999999, deflections < 0.1 deg) is dropped
+  // from MS entirely — negligible transport effect (docs/edge_cases.txt).
+  const int elastic_id =
+      electron_table_id(ElectronTable::elastic_large_angle);            // 2
+  const int ang_id = electron_table_id(ElectronTable::elastic_angular); // 11
   const int L = cfg.legendre_terms;
+  const bool mixed = cfg.mu_cut > -1.0;
+  if(mixed && !(cfg.mu_cut < 1.0))
+    throw std::invalid_argument("Material '" + name_ +
+                                "': MsConfig::mu_cut must be < 1");
 
-  // One element's elastic magnitude (id 1 xs), its angular incident grid, and
-  // the normalised single-scatter Legendre moments at each of those energies.
+  // One element's elastic magnitude (id 2 xs), its angular incident grid,
+  // and per grid energy: the SOFT-cone (full sphere when mu_cut is off)
+  // single-scatter moments, normalised so G_0 = 1, plus the hard-tail
+  // fraction P(mu < mu_cut).
   struct ElAng
   {
     CrossSectionTable xs;
-    std::vector<double> e_ang;             // MeV, ascending
-    std::vector<std::vector<double>> mom;  // per e_ang, size L+1, G_0 = 1
+    std::vector<double> e_ang;            // MeV, ascending
+    std::vector<std::vector<double>> mom; // per e_ang, size L+1, G_0 = 1
+    std::vector<double> p_hard;           // per e_ang; 0 when mu_cut off
     double number_density;
   };
   std::vector<ElAng> per;
@@ -530,10 +576,10 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
   {
     if(!lib.has(el.z, ang_id, nsdb::comp_e) ||
        !lib.has(el.z, elastic_id, nsdb::comp_e))
-      throw FormatError("Material '" + name_ + "': element Z=" +
-                        std::to_string(el.z) +
-                        " lacks elastic angular (id 11) / elastic xs (id 1) "
-                        "data required for multiple scattering");
+      throw FormatError("Material '" + name_ +
+                        "': element Z=" + std::to_string(el.z) +
+                        " lacks elastic angular (id 11) / large-angle elastic "
+                        "xs (id 2) data required for multiple scattering");
     CrossSectionTable xs(lib, el.z, elastic_id);
     const auto e_inc = lib.f64(el.z, ang_id, nsdb::comp_e);
     const auto offs = lib.u64(el.z, ang_id, nsdb::comp_offsets);
@@ -541,28 +587,40 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
     const auto pdf_all = lib.f64(el.z, ang_id, nsdb::comp_pdf);
     if(e_inc.empty() || offs.size() != e_inc.size() + 1 || offs.front() != 0 ||
        offs.back() != mu_all.size() || pdf_all.size() != mu_all.size())
-      throw FormatError("Material '" + name_ + "': malformed elastic angular "
-                        "table for Z=" + std::to_string(el.z));
+      throw FormatError("Material '" + name_ +
+                        "': malformed elastic angular "
+                        "table for Z=" +
+                        std::to_string(el.z));
 
-    ElAng ea{xs, {}, {}, el.number_density};
+    ElAng ea{xs, {}, {}, {}, el.number_density};
     ea.e_ang.assign(e_inc.begin(), e_inc.end());
     ea.mom.reserve(e_inc.size());
+    ea.p_hard.reserve(e_inc.size());
     for(std::size_t k = 0; k < e_inc.size(); ++k)
     {
-      const std::vector<double> mu(mu_all.begin() + offs[k],
-                                   mu_all.begin() + offs[k + 1]);
-      const std::vector<double> pdf(pdf_all.begin() + offs[k],
-                                    pdf_all.begin() + offs[k + 1]);
+      std::vector<double> mu(mu_all.begin() + offs[k],
+                             mu_all.begin() + offs[k + 1]);
+      std::vector<double> pdf(pdf_all.begin() + offs[k],
+                              pdf_all.begin() + offs[k + 1]);
+      const double full_mass =
+          MultipleScatteringSampler::single_scatter_moments(mu, pdf, 0)[0];
+      if(!(full_mass > 0.0))
+        throw FormatError("Material '" + name_ +
+                          "': elastic angular pdf of "
+                          "Z=" +
+                          std::to_string(el.z) +
+                          " has non-positive "
+                          "mass");
+      if(mixed)
+        restrict_to_cone(mu, pdf, cfg.mu_cut);
       std::vector<double> g =
           MultipleScatteringSampler::single_scatter_moments(mu, pdf, L);
       if(!(g[0] > 0.0))
-        throw FormatError("Material '" + name_ + "': elastic angular pdf of "
-                          "Z=" + std::to_string(el.z) + " has non-positive "
-                          "mass");
-      // Renormalise so G_0 = 1. Cache the mass FIRST: the loop overwrites
-      // g[0] on its own iteration, so dividing by g[0] in place would leave
-      // g[1..L] scaled by the raw pdf mass (a real bug when the tabulated pdf
-      // does not already integrate to 1 — it drives Sigma_tr negative).
+        throw FormatError("Material '" + name_ +
+                          "': elastic angular pdf of "
+                          "Z=" +
+                          std::to_string(el.z) +
+                          " has no soft-cone mass above mu_cut");
       // Renormalise so G_0 = 1. Cache the mass FIRST: the loop overwrites
       // g[0] on its own iteration, so dividing by g[0] in place would leave
       // g[1..L] scaled by the raw pdf mass (a real bug when the tabulated pdf
@@ -571,6 +629,7 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
       for(int l = 0; l <= L; ++l)
         g[l] /= g0;
       ea.mom.push_back(std::move(g));
+      ea.p_hard.push_back(mixed ? std::max(0.0, 1.0 - g0 / full_mass) : 0.0);
     }
     // Common coverage is the intersection of the angular grids, kept inside
     // the elastic-xs grid so Sigma_el(E) is always in range.
@@ -579,10 +638,11 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
     per.push_back(std::move(ea));
   }
   if(!(lo < hi))
-    throw FormatError("Material '" + name_ + "': elastic angular tables have "
+    throw FormatError("Material '" + name_ +
+                      "': elastic angular tables have "
                       "no common energy coverage");
 
-  // Union of the per-element angular incident grids, clipped to [lo, hi].
+  // Union of the per-element angular incident grids, clipped to [lo, hi]...
   std::vector<double> ms_e;
   for(const ElAng &ea : per)
     ms_e.insert(ms_e.end(), ea.e_ang.begin(), ea.e_ang.end());
@@ -592,10 +652,35 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
   if(ms_e.size() < 2)
     throw FormatError("Material '" + name_ +
                       "': elastic angular union grid has < 2 points");
+  // ... then DENSIFIED (E4, D-E4-1): EEDL's angular grid is sparse (a
+  // 0.256 -> 10 MeV hole), so log-spaced energies are inserted until
+  // adjacent points stay within max_grid_ratio. The inserted rows carry
+  // log-log-interpolated moments (below), which is what makes the sampler's
+  // internal linear row blending benign across the hole.
+  if(cfg.max_grid_ratio > 1.0)
+  {
+    std::vector<double> dense;
+    dense.reserve(ms_e.size() * 4);
+    const double ln_r = std::log(cfg.max_grid_ratio);
+    for(std::size_t i = 0; i + 1 < ms_e.size(); ++i)
+    {
+      dense.push_back(ms_e[i]);
+      const double span = std::log(ms_e[i + 1] / ms_e[i]);
+      const int extra = static_cast<int>(std::ceil(span / ln_r)) - 1;
+      for(int k = 1; k <= extra; ++k)
+        dense.push_back(ms_e[i] *
+                        std::exp(span * static_cast<double>(k) / (extra + 1)));
+    }
+    dense.push_back(ms_e.back());
+    ms_e = std::move(dense);
+  }
 
-  // Per-energy mixture-rule combination: the moments of a mixture of elastic
-  // laws are the elastic-xs-weighted sum of the per-element moments (linear,
-  // exact). Sigma_el(E) = Sigma_i N_i sigma_el,i(E).
+  // Per-element interpolation between tabulated rows is LOG-LOG in the
+  // momentum-transfer moments (1 - G_l) — exact for the power-law evolution
+  // screening theory predicts and pinned by the pipeline's analytic
+  // screened-Rutherford cross-check. Linear-in-value interpolation across
+  // EEDL's grid hole over-predicts <1 - cos> mid-gap by 2-4x (the E3 low-Z
+  // backscatter residual; plan.txt E4).
   auto interp_moments = [L](const ElAng &ea, double e) {
     const auto &eg = ea.e_ang;
     if(e <= eg.front())
@@ -605,38 +690,94 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
     const auto it = std::upper_bound(eg.begin(), eg.end(), e);
     const std::size_t hi2 = static_cast<std::size_t>(it - eg.begin());
     const std::size_t lo2 = hi2 - 1;
-    const double f =
-        (std::log(e) - std::log(eg[lo2])) / (std::log(eg[hi2]) - std::log(eg[lo2]));
+    const double f = (std::log(e) - std::log(eg[lo2])) /
+                     (std::log(eg[hi2]) - std::log(eg[lo2]));
     std::vector<double> g(L + 1);
-    for(int l = 0; l <= L; ++l)
-      g[l] = ea.mom[lo2][l] + f * (ea.mom[hi2][l] - ea.mom[lo2][l]);
+    g[0] = 1.0;
+    for(int l = 1; l <= L; ++l)
+    {
+      const double q0 = std::max(1.0 - ea.mom[lo2][l], 1e-15);
+      const double q1 = std::max(1.0 - ea.mom[hi2][l], 1e-15);
+      g[l] = 1.0 - std::exp((1.0 - f) * std::log(q0) + f * std::log(q1));
+    }
     return g;
   };
+  // The hard-tail fraction interpolates log-log too (a tail probability with
+  // the same power-law evolution); rows are clamped away from 0 so a
+  // vanishing tail stays vanishing rather than becoming NaN.
+  auto interp_p_hard = [](const ElAng &ea, double e) {
+    const auto &eg = ea.e_ang;
+    if(e <= eg.front())
+      return ea.p_hard.front();
+    if(e >= eg.back())
+      return ea.p_hard.back();
+    const auto it = std::upper_bound(eg.begin(), eg.end(), e);
+    const std::size_t hi2 = static_cast<std::size_t>(it - eg.begin());
+    const std::size_t lo2 = hi2 - 1;
+    const double f = (std::log(e) - std::log(eg[lo2])) /
+                     (std::log(eg[hi2]) - std::log(eg[lo2]));
+    const double p0 = std::max(ea.p_hard[lo2], 1e-300);
+    const double p1 = std::max(ea.p_hard[hi2], 1e-300);
+    return std::exp((1.0 - f) * std::log(p0) + f * std::log(p1));
+  };
 
+  // Per-energy mixture-rule combination over the SOFT cone: the moments of a
+  // mixture of elastic laws are the (soft) elastic-xs-weighted sum of the
+  // per-element moments (linear, exact). Sigma_soft(E) = Sigma_i N_i
+  // sigma_el,i(E) (1 - P_hard,i(E)); the hard remainder feeds the discrete
+  // channel below. With mu_cut off this is exactly the E3 full-sphere build.
   std::vector<std::vector<double>> combined;
-  std::vector<double> sigma_el;
+  std::vector<double> sigma_soft, sigma_hard;
+  std::vector<std::vector<double>> hard_cols(per.size());
   combined.reserve(ms_e.size());
-  sigma_el.reserve(ms_e.size());
+  sigma_soft.reserve(ms_e.size());
+  sigma_hard.reserve(ms_e.size());
   for(const double e : ms_e)
   {
-    double sig_el = 0.0;
-    for(const ElAng &ea : per)
-      sig_el += ea.number_density * ea.xs.at(e);
-    if(!(sig_el > 0.0))
-      throw FormatError("Material '" + name_ + "': non-positive macroscopic "
-                        "elastic cross section building MS tables");
+    double sig_soft = 0.0, sig_hard = 0.0;
     std::vector<double> gc(L + 1, 0.0);
-    for(const ElAng &ea : per)
+    for(std::size_t i = 0; i < per.size(); ++i)
     {
-      const double w = ea.number_density * ea.xs.at(e) / sig_el;
+      const ElAng &ea = per[i];
+      const double sig_el = ea.number_density * ea.xs.at(e);
+      const double ph = mixed ? interp_p_hard(ea, e) : 0.0;
+      const double soft_i = sig_el * (1.0 - ph);
+      const double hard_i = sig_el * ph;
+      sig_soft += soft_i;
+      sig_hard += hard_i;
+      if(mixed)
+        hard_cols[i].push_back(hard_i);
       const std::vector<double> gi = interp_moments(ea, e);
       for(int l = 0; l <= L; ++l)
-        gc[l] += w * gi[l];
+        gc[l] += soft_i * gi[l];
     }
+    if(!(sig_soft > 0.0))
+      throw FormatError("Material '" + name_ +
+                        "': non-positive macroscopic "
+                        "soft elastic cross section building MS tables");
+    for(int l = 0; l <= L; ++l)
+      gc[l] /= sig_soft;
     combined.push_back(std::move(gc));
-    sigma_el.push_back(sig_el);
+    sigma_soft.push_back(sig_soft);
+    sigma_hard.push_back(sig_hard);
   }
-  ms_.emplace(std::move(ms_e), std::move(combined), std::move(sigma_el), cfg);
+
+  elastic_mu_cut_ = mixed ? cfg.mu_cut : -1.0;
+  ms_e_ = ms_e;
+  ln_ms_e_.resize(ms_e_.size());
+  for(std::size_t i = 0; i < ms_e_.size(); ++i)
+    ln_ms_e_[i] = std::log(ms_e_[i]);
+  elastic_channels_.clear();
+  sigma_hard_elastic_.clear();
+  if(mixed)
+  {
+    sigma_hard_elastic_ = std::move(sigma_hard);
+    for(std::size_t i = 0; i < per.size(); ++i)
+      elastic_channels_.push_back(ElasticChannel{
+          components_[i].z, SpectrumSampler(lib, components_[i].z, ang_id),
+          std::move(hard_cols[i])});
+  }
+  ms_.emplace(std::move(ms_e), std::move(combined), std::move(sigma_soft), cfg);
 
   // Radiation length for the Highland A/B model (Tsai approximation, mass-
   // weighted mixture rule): 1/X0 [cm^2/g] = Sigma_i w_i / X0_i.
@@ -665,6 +806,52 @@ double Material::electron_transport_mfp(double energy) const
   const double st = electron_sigma_transport(energy);
   return st > 0.0 ? 1.0 / st : std::numeric_limits<double>::infinity();
 }
+namespace
+{
+// Linear-in-lnE interpolation of one flat column over the MS grid, clamped
+// at the ends. Linearity keeps the per-channel columns and their sum (the
+// total) exactly consistent, so the share walk always terminates.
+double interp_ms_column(const std::vector<double> &ln_e,
+                        const std::vector<double> &col, double energy)
+{
+  if(col.empty())
+    return 0.0;
+  const double ln_q = std::log(energy);
+  if(ln_q <= ln_e.front())
+    return col.front();
+  if(ln_q >= ln_e.back())
+    return col.back();
+  const auto it = std::upper_bound(ln_e.begin(), ln_e.end(), ln_q);
+  const std::size_t hi = static_cast<std::size_t>(it - ln_e.begin());
+  const std::size_t lo = hi - 1;
+  const double f = (ln_q - ln_e[lo]) / (ln_e[hi] - ln_e[lo]);
+  return col[lo] + f * (col[hi] - col[lo]);
+}
+} // namespace
+
+double Material::electron_sigma_hard_elastic(double energy) const
+{
+  return interp_ms_column(ln_ms_e_, sigma_hard_elastic_, energy);
+}
+std::size_t Material::hard_elastic_channel_count() const
+{
+  return elastic_channels_.size();
+}
+int Material::hard_elastic_channel_z(std::size_t i) const
+{
+  return elastic_channels_.at(i).z;
+}
+double Material::hard_elastic_channel_xs(std::size_t i, double energy) const
+{
+  return interp_ms_column(ln_ms_e_, elastic_channels_.at(i).hard_xs, energy);
+}
+double Material::sample_hard_elastic_mu(std::size_t i, double energy,
+                                        random::Rng &rng) const
+{
+  return elastic_channels_.at(i).tail.sample_below(energy, elastic_mu_cut_,
+                                                   rng);
+}
+
 double Material::sample_ms_deflection_cos(double energy, double path_cm,
                                           random::Rng &rng) const
 {

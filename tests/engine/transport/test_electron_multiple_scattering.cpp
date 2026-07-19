@@ -57,11 +57,15 @@ DataLibrary scattering_lib(double sigma_el_barns)
   const std::vector<double> mu = {-1.0, 1.0, -1.0, 1.0};
   const std::vector<double> pdf = {0.5, 0.5, 0.5, 0.5}; // isotropic
   test::NsdbBuilder b;
-  b.xs_table(1, t::electron_table_id(t::ElectronTable::collision_stopping), grid,
-             col);
-  b.xs_table(1, t::electron_table_id(t::ElectronTable::radiative_stopping), grid,
-             rad);
+  b.xs_table(1, t::electron_table_id(t::ElectronTable::collision_stopping),
+             grid, col);
+  b.xs_table(1, t::electron_table_id(t::ElectronTable::radiative_stopping),
+             grid, rad);
   b.xs_table(1, t::electron_table_id(t::ElectronTable::elastic), grid, el);
+  // E4 pairing: MS reads the large-angle xs (id 2); equal to the total here,
+  // as it is physically below the forward-needle crossover.
+  b.xs_table(1, t::electron_table_id(t::ElectronTable::elastic_large_angle),
+             grid, el);
   b.angular_table(1, t::electron_table_id(t::ElectronTable::elastic_angular),
                   e_ang, offs, mu, pdf);
   return DataLibrary::from_file(
@@ -134,8 +138,9 @@ TEST_CASE("MS transport: V4 closes exactly with multiple scattering live",
   }
 }
 
-TEST_CASE("MS transport: deflection produces backscatter, straight lines do not",
-          "[electron][ms]")
+TEST_CASE(
+    "MS transport: deflection produces backscatter, straight lines do not",
+    "[electron][ms]")
 {
   const DataLibrary lib = scattering_lib(200.0);
   Material mat = Material::from_atom_fractions("D", {{1, 1.0}}, 1.0);

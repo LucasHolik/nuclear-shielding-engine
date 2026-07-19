@@ -42,12 +42,30 @@
 namespace nse::data
 {
 
-// Cold-build resolution knobs. Defaults are the E3 shipped values; tests
+// Cold-build resolution knobs. Defaults are the E3/E4 shipped values; tests
 // shrink them for speed. `legendre_terms` is L in the series above (the
 // large-angle tail — backscatter — needs enough terms for peaked laws);
 // `mu_bins` the reconstruction/CDF resolution; the path grid is log-spaced in
 // elastic-collision count s over [s_min, s_max], which must bracket the s a
 // boundary-/f_max-capped step can reach.
+//
+// The last two knobs are BIND-TIME POLICIES consumed by
+// Material::build_scattering, not by this sampler (they shape the moment
+// tables the Material hands over):
+//   * max_grid_ratio (E4, D-E4-1): the Material fills the elastic angular
+//     union energy grid until adjacent energies stay within this ratio,
+//     interpolating the per-element moments log-log in (1 - G_l) across the
+//     inserted points. EEDL tabulates the angular laws on a sparse grid with
+//     a 0.256 -> 10 MeV hole; interpolating moments linearly across it
+//     over-predicts <1 - cos> mid-gap by 2-4x (the E3 low-Z backscatter
+//     residual). <= 1 disables densification (tests; synthetic grids).
+//   * mu_cut (E4, D-E4-2, mixed / class-II elastic): single-scatter cosines
+//     below mu_cut become DISCRETE hard elastic events (HardElasticProcess);
+//     the sampler condenses only the soft cone [mu_cut, 1], built from
+//     cone-restricted, renormalised moments. Restricting the cone removes
+//     the forward needle that needs hundreds of Legendre terms, so the
+//     small-s reconstruction converges by construction. -1 (the default)
+//     disables the split: pure GS over the full sphere, the E3 A/B mode.
 struct MsConfig
 {
   int legendre_terms = 64;
@@ -55,6 +73,8 @@ struct MsConfig
   int path_bins = 48;
   double s_min = 1e-3;
   double s_max = 1e3;
+  double max_grid_ratio = 1.25;
+  double mu_cut = -1.0;
 };
 
 class MultipleScatteringSampler
@@ -87,9 +107,9 @@ public:
   // (G_0 is the pdf mass). Exact closed-form per segment (Bonnet
   // antiderivatives). The reusable "Legendre moments" operation Material calls
   // per element before the mixture-rule sum.
-  static std::vector<double> single_scatter_moments(const std::vector<double> &mu,
-                                                     const std::vector<double> &pdf,
-                                                     int L);
+  static std::vector<double>
+  single_scatter_moments(const std::vector<double> &mu,
+                         const std::vector<double> &pdf, int L);
 
   // cos(theta_net) after travelling `path_length` cm at `energy` MeV. Energy
   // is clamped to the tabulated grid; path_length <= 0 returns 1.0 exactly
@@ -137,11 +157,11 @@ private:
   bool reliable_at(std::size_t i, double s) const;
 
   MsConfig cfg_;
-  std::vector<double> e_, ln_e_;    // incident energy grid, MeV
-  std::vector<double> sigma_el_;    // macroscopic total elastic, 1/cm
-  std::vector<double> g1_;          // single-scatter first moment G_1 per E
-  std::vector<double> mu_grid_;     // shared reconstruction/CDF mu grid
-  std::vector<double> ln_s_;        // log of the s (collision-count) grid
+  std::vector<double> e_, ln_e_; // incident energy grid, MeV
+  std::vector<double> sigma_el_; // macroscopic total elastic, 1/cm
+  std::vector<double> g1_;       // single-scatter first moment G_1 per E
+  std::vector<double> mu_grid_;  // shared reconstruction/CDF mu grid
+  std::vector<double> ln_s_;     // log of the s (collision-count) grid
   // cdf_[(i * path_bins + j) * mu_bins + k]: CDF over mu_grid_ for energy i,
   // collision count s_grid[j]. Monotone 0..1 in k.
   std::vector<double> cdf_;
