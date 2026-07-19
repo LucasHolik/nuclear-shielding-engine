@@ -121,3 +121,52 @@ TEST_CASE("spectrum sampler: incident interpolation is a convex combination")
   const double expect = s.energy_above(e, 0.5) / s.prob_above(e, 0.5);
   CHECK_THAT(sum / n, WithinAbs(expect, 4e-3));
 }
+
+TEST_CASE("spectrum sampler: angular support (negative outgoing axis) "
+          "normalises over the full support")
+{
+  // E4 review regression: norm_ was computed as the mass above 0, which is
+  // the full-support mass only for energy spectra. On an angular table
+  // (outgoing axis mu = cos(theta), support from -1) that made prob_below /
+  // prob_above wrong by the backward-mass fraction (an isotropic law gave
+  // prob_below(E, 0) = 1, twice the true 0.5) and skewed sample_below's row
+  // blend wherever the bracketing rows carried different backward masses.
+  //
+  // Two rows: isotropic on [-1, 1] (E=1) and forward-ramp f = (1+mu)/2
+  // (E=10). All masses below are exact closed forms.
+  const std::vector<double> e_inc = {1.0, 10.0};
+  const std::vector<std::uint64_t> offsets = {0, 2, 4};
+  const std::vector<double> mu = {-1.0, 1.0, /*ramp*/ -1.0, 1.0};
+  const std::vector<double> pdf = {0.5, 0.5, /*ramp*/ 0.0, 1.0};
+  test::NsdbBuilder b;
+  b.angular_table(1, 11, e_inc, offsets, mu, pdf);
+  const DataLibrary lib = wrap(b.build());
+  const SpectrumSampler s(lib, 1, 11);
+
+  // On-row: isotropic P(mu < 0) = 1/2; ramp P(mu < 0) = 1/4. Complements.
+  CHECK_THAT(s.prob_below(1.0, 0.0), WithinRel(0.5, 1e-12));
+  CHECK_THAT(s.prob_below(10.0, 0.0), WithinRel(0.25, 1e-12));
+  CHECK_THAT(s.prob_above(1.0, 0.0), WithinRel(0.5, 1e-12));
+  CHECK_THAT(s.prob_above(10.0, 0.0), WithinRel(0.75, 1e-12));
+  CHECK_THAT(s.prob_below(1.0, 1.0), WithinRel(1.0, 1e-12));
+
+  // Mid-bracket (log-midpoint, f = 1/2): the convex combination.
+  const double e = std::sqrt(10.0);
+  CHECK_THAT(s.prob_below(e, 0.0), WithinRel(0.5 * 0.5 + 0.5 * 0.25, 1e-12));
+
+  // sample_below must match the blend: E[mu | mu < 0] is -1/2 for the
+  // isotropic row and -1/3 for the ramp; the row pick is weighted by the
+  // below-mass shares (0.5 f0 vs 0.25 f1), so with f = 1/2 the expected
+  // mean is (0.5 * -1/2 + 0.25 * -1/3) / 0.75.
+  random::Rng rng(0xE4A11, 3);
+  const int n = 400000;
+  double sum = 0.0;
+  for(int i = 0; i < n; ++i)
+  {
+    const double x = s.sample_below(e, 0.0, rng);
+    REQUIRE(x <= 0.0);
+    sum += x;
+  }
+  const double expect = (0.5 * -0.5 + 0.25 * -1.0 / 3.0) / 0.75;
+  CHECK_THAT(sum / n, WithinAbs(expect, 3e-3));
+}
