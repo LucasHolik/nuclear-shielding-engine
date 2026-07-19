@@ -173,8 +173,10 @@ public:
   // riding its lifetime like the E1/E2 tables. nullptr (the default) leaves
   // scattering unbound — the E1/E2 straight-line behaviour, bit-for-bit — so
   // photon-only and MS-off runs pay nothing. When requested, every element
-  // MUST carry the elastic angular table (id 11) and the total elastic xs
-  // (id 1), else FormatError.
+  // MUST carry the elastic angular table (id 11) and the large-angle elastic
+  // xs (id 2 — the magnitude the EEDL angular pdf pairs with; E4 D-E4-1),
+  // else FormatError. An MsConfig with mu_cut enabled additionally builds
+  // the E4 mixed-elastic hard channel (soft-cone GS + discrete hard events).
   void bind_electron(const DataLibrary &lib, ElectronThresholds thresholds,
                      const RelaxationData *relaxation = nullptr,
                      const MsConfig *ms = nullptr);
@@ -231,10 +233,12 @@ public:
   // Macroscopic elastic transport cross section Sigma_tr(E) [1/cm] and its
   // reciprocal, the transport mean free path [cm] — the stepper's s_max cap
   // reads the mfp. Sigma_tr = Sigma_el (1 - <mu>_single), derived cold from
-  // the combined elastic angular law. Throw std::logic_error if scattering
+  // the combined elastic angular law; in the E4 mixed mode (MsConfig::mu_cut
+  // enabled) both refer to the SOFT cone only — the hard tail is resolved by
+  // discrete events, not condensed. Throw std::logic_error if scattering
   // was not bound.
-  double electron_sigma_transport(double energy) const;   // 1/cm
-  double electron_transport_mfp(double energy) const;     // cm
+  double electron_sigma_transport(double energy) const; // 1/cm
+  double electron_transport_mfp(double energy) const;   // cm
   // Sample cos(theta_net) for the net Goudsmit-Saunderson deflection over a
   // step of geometric length `path_cm` at `energy` (the production MS model,
   // D-E3-1). path_cm <= 0 -> 1.0 (no deflection). One uniform drawn.
@@ -246,6 +250,27 @@ public:
   double radiation_length() const; // cm
   double sample_highland_deflection_cos(double energy, double path_cm,
                                         random::Rng &rng) const;
+
+  // --- mixed / class-II elastic (Phase 7 E4; MsConfig::mu_cut enabled) ----
+  // The hard elastic channel: single scatters with mu < mu_cut fired as
+  // discrete events (HardElasticProcess), mirroring the E2 hard/soft split.
+  // Bound only when bind_electron(..., ms) was called with cfg.mu_cut > -1;
+  // otherwise the total is 0 everywhere (safe for an always-registered
+  // process) and the channel list is empty.
+  bool is_mixed_elastic_bound() const { return !elastic_channels_.empty(); }
+  // Total macroscopic hard elastic cross section [1/cm]:
+  // Sigma_i N_i sigma_el,i(E) P_i(mu < mu_cut | E). Flat lookup; 0.0 when
+  // the mixed channel is not bound (never throws — the free-path competitor
+  // reads it through the process manager on every material).
+  double electron_sigma_hard_elastic(double energy) const;
+  // Per-channel (per-element) shares for the struck-element selection, and
+  // the deflection cosine sampled from that element's angular law restricted
+  // to mu < mu_cut (the bound mu_cut is applied internally).
+  std::size_t hard_elastic_channel_count() const;
+  int hard_elastic_channel_z(std::size_t i) const;
+  double hard_elastic_channel_xs(std::size_t i, double energy) const; // 1/cm
+  double sample_hard_elastic_mu(std::size_t i, double energy,
+                                random::Rng &rng) const;
 
 private:
   struct Element
@@ -325,6 +350,15 @@ private:
     CrossSectionTable xs;     // id 3, barns
     SpectrumSampler spectrum; // id 8
   };
+  // One hard-elastic channel (E4 mixed mode): an element's angular law
+  // (id 11) viewed as a below-mu_cut tail sampler, plus its macroscopic
+  // hard cross section tabulated flat on the MS energy grid (ms_e_).
+  struct ElasticChannel
+  {
+    int z;
+    SpectrumSampler tail;        // id 11; sampled below mu_cut
+    std::vector<double> hard_xs; // N sigma_el P(mu < mu_cut), 1/cm, on ms_e_
+  };
 
   std::string name_;
   double density_g_cm3_ = 0.0;
@@ -344,6 +378,13 @@ private:
   // MsConfig. radiation_length_cm_ is the Highland A/B model's only datum.
   std::optional<MultipleScatteringSampler> ms_;
   double radiation_length_cm_ = 0.0;
+  // Mixed / class-II elastic (E4). Empty unless the MsConfig enabled mu_cut.
+  // ms_e_/ln_ms_e_ is the (densified) MS energy grid the hard-xs columns are
+  // tabulated on; sigma_hard_elastic_ is the per-channel sum.
+  double elastic_mu_cut_ = -1.0;
+  std::vector<double> ms_e_, ln_ms_e_;
+  std::vector<double> sigma_hard_elastic_; // 1/cm, on ms_e_
+  std::vector<ElasticChannel> elastic_channels_;
 
   static Material finalize(std::string name, std::vector<Element> components,
                            double density_g_cm3);

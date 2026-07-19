@@ -95,4 +95,27 @@ public:
                 transport::ParticleStack &secondaries) const override;
 };
 
+// Hard elastic scattering (Phase 7 E4, mixed / class-II elastic): the rare
+// large-angle single Coulomb scatters (mu < MsConfig::mu_cut) resolved as
+// discrete events, while the soft cone stays condensed in the GS sampler —
+// the elastic mirror of the E2 energy-loss split. The struck element is
+// sampled proportional to its hard elastic share; the deflection cosine
+// comes from that element's angular law restricted below mu_cut; the primary
+// is rotated in place. No energy moves: no secondaries, zero local deposit
+// (nuclear recoil is neglected, docs/edge_cases.txt), so V4 is untouched by
+// construction. macro_xs is 0 on materials without a mixed-elastic binding,
+// making the process safe to register unconditionally.
+class HardElasticProcess final : public ElectronProcess
+{
+public:
+  HardElasticProcess() = default;
+  double macro_xs(const data::Material &mat, double energy) const override
+  {
+    return mat.electron_sigma_hard_elastic(energy);
+  }
+  double sample(transport::Particle &p, const data::Material &mat,
+                random::Rng &rng,
+                transport::ParticleStack &secondaries) const override;
+};
+
 } // namespace nse::physics

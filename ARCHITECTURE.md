@@ -17,23 +17,33 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 7 stage E3 (elastic multiple scattering)
-complete** — the electron/positron tracks now have ANGLE. A reusable
-`MultipleScatteringSampler` (nse::data) reconstructs the Goudsmit-Saunderson
-net-deflection distribution cold at bind time (Legendre-moment
-exponentiation, the Poisson no-collision delta peeled off for a ring-free
-truncated series) from the id 11 elastic angular data; `Material` combines
-the per-element single-scatter moments by the mixture rule and exposes the
-elastic transport mean free path. The `ElectronLoop` grows a random-hinge
-deflection per step, an `s_max` step-size cap, and MS-off / GS-vs-Highland
-switches on `LoopConfig`. Multiple scattering changes DIRECTION only, so the
-strict V4 audit closes exactly with MS live; MS-off is the E1/E2 straight
-line bit-for-bit. The data-format contract and pipeline for the id 11
-elastic angular tables (MF=26 MT=525, kind `angular`) are in place; the
-electron.bin regeneration and the published-data backscatter gate run in the
-openmc-equipped pipeline environment (wired + auto-skipping until then). The
-remaining E3 staging errors (no straggling, hinge boundary straddle) are
-E4's. Prior milestone — **Phase 7 stage E2 (Class II hard events + photon
+Current milestone: **Phase 7 stage E4 (mixed / class-II elastic + elastic
+data fidelity) complete** — the backscatter gate is STRICT and passes low-Z.
+The E4 data investigation traced E3's low-Z over-prediction to elastic DATA
+HANDLING (needle-row moment cancellation, linear interpolation across EEDL's
+0.256→10 MeV angular-grid hole, and the id 11 pdf pairing with the MT=525
+large-angle xs id 2 rather than the id 1 total); the fixes are all bind-time
+consumption policy (stable momentum-transfer-moment integration, log-log
+moment interpolation + grid densification, corrected pairing), pinned by an
+analytic screened-Rutherford pipeline reference. On top, the E4 mixed
+scheme mirrors E2's hard/soft split for elastic scattering: single scatters
+below `MsConfig::mu_cut` fire as discrete `HardElasticProcess` events while
+the soft cone stays condensed in a cone-restricted GS sampler (which removes
+the small-s Legendre needle by construction); `mu_cut` off (the default) is
+pure full-sphere GS bit-for-bit. electron.bin is regenerated in-repo with
+the id 11 tables, so the published-data gates run everywhere. The remaining
+staging errors (no straggling, hinge boundary straddle, no in-flight
+annihilation) are E5's. Prior milestone — **Phase 7 stage E3 (elastic
+multiple scattering)** — the electron/positron tracks gained ANGLE: a
+reusable `MultipleScatteringSampler` (nse::data) reconstructs the
+Goudsmit-Saunderson net-deflection distribution cold at bind time
+(Legendre-moment exponentiation, the Poisson no-collision delta peeled off
+for a ring-free truncated series) from the id 11 elastic angular data;
+`Material` combines the per-element single-scatter moments by the mixture
+rule and exposes the elastic transport mean free path; the `ElectronLoop`
+grew the random-hinge deflection, the `s_max` step cap, and the MS-off /
+GS-vs-Highland switches. MS changes DIRECTION only, so the strict V4 audit
+closes exactly with it live. Before that — **Phase 7 stage E2 (Class II hard events + photon
 coupling)** — the electron model emits the energetic
 secondaries that couple the cascade back together. The continuous slowing
 down splits into a *restricted* (soft) continuous loss plus discrete hard
@@ -95,15 +105,18 @@ one job:
   excitation, ionisation, the derived stopping tables 9/10, subshell
   addressing 100+d / 200+d). Sibling of `photon_tables`; E1 consumes the
   stopping tables, E2 the bremsstrahlung/ionisation cross sections and the
-  spectrum tables (8, 200+d), E3 the total elastic xs (1) and the elastic
-  angular tables (11).
+  spectrum tables (8, 200+d), E3/E4 the elastic angular tables (11) paired
+  with the large-angle elastic xs (2) — the E4-corrected EEDL pairing.
 - `spectrum_sampler` — the reusable cold-built sampler over one element's
   ragged `spectrum` table (E2): probability above / mean above a threshold
   and inverse-CDF sampling of a secondary energy, with statistical
   incident-energy bracket interpolation kept consistent so `sigma_hard =
   sigma·prob_above` and the restricted-stopping subtraction stay
   self-consistent. Consumed at bind time (building Material's flat hard-xs
-  tables) and per hard event; **only** samples, no physics selection.
+  tables) and per hard event; **only** samples, no physics selection. Since
+  E4 it also answers the below-cutoff complements (`prob_below` /
+  `sample_below`) — the hard elastic tail restriction over the id 11 angular
+  tables, whose outgoing axis is a cosine, not an energy.
 - `multiple_scattering_sampler` — the reusable cold-built Goudsmit-Saunderson
   net-deflection sampler (E3), the angular sibling of `spectrum_sampler`.
   Built once per material from the combined single-scatter Legendre moments +
@@ -112,7 +125,13 @@ one job:
   off) into a (energy × path-in-elastic-mfp × mu) CDF table cold, and answers
   `sample_deflection_cos(energy, path, rng)` with a flat lookup + one
   inverse-CDF draw (U4). SRP-separate from `spectrum_sampler`: two classes,
-  two reasons to change; they share only the on-disk ragged encoding.
+  two reasons to change; they share only the on-disk ragged encoding. E4
+  rewrote the single-scatter moment integration to accumulate the
+  momentum-transfer moments (1 − G_l) as positive sums (stable for EEDL's
+  high-energy needle rows, where the E3 antiderivative-difference form lost
+  them to cancellation); in the mixed mode the sampler condenses only the
+  soft cone (`MsConfig::mu_cut`), which keeps its truncated Legendre series
+  convergent by construction.
 - `relaxation_tables` — the relaxation.bin taxonomy: the EADL subshell
   designator convention and the transition-table component ids. Sibling of
   `photon_tables`; the loader stays physics-free.
@@ -137,9 +156,15 @@ one job:
   layer: the per-element single-scatter moments (from id 11) mixture-combined
   into a bound `MultipleScatteringSampler`, the macroscopic elastic transport
   cross section / mean free path, and the material radiation length for the
-  Highland A/B model. Absent an `MsConfig` (the default) scattering stays
-  unbound — the E1/E2 straight-line behaviour, so photon-only and MS-off runs
-  pay nothing.
+  Highland A/B model — since E4 with log-log moment interpolation between
+  the tabulated angular rows, a densified energy grid
+  (`MsConfig::max_grid_ratio`), and the id 2 large-angle pairing. Given
+  `MsConfig::mu_cut` (E4, default off) the same build splits the elastic
+  law: cone-restricted soft moments feed the GS sampler while the hard tail
+  becomes flat per-element hard-elastic channels (macroscopic hard xs +
+  below-`mu_cut` tail samplers) for `HardElasticProcess`. Absent an
+  `MsConfig` (the default) scattering stays unbound — the E1/E2
+  straight-line behaviour, so photon-only and MS-off runs pay nothing.
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
@@ -201,8 +226,14 @@ The interaction seam that consumes the data layer.
   relaxation cascade) and `HardBremsProcess` (photon) read the Material's
   bind-time hard cross sections and sample secondaries from its bound
   `SpectrumSampler`s; the manager is a flat proportional selection over
-  `macro_xs` (electrons run analog at E2, so no scatter/absorb split).
-  Unifying the two process families waits for Phase 8's neutrons.
+  `macro_xs` (electrons run analog at E2, so no scatter/absorb split). Since
+  E4 the set includes `HardElasticProcess` — the discrete large-angle half
+  of the mixed / class-II elastic split: it rotates the primary by a cosine
+  drawn from the Material's tail-restricted angular sampler and moves no
+  energy (V4-inert); its `macro_xs` is 0 on materials without a
+  mixed-elastic binding, so registering it is free on every pre-E4
+  configuration. Unifying the two process families waits for Phase 8's
+  neutrons.
 - `relaxation` — the vacancy-cascade sampler over `RelaxationData` views:
   LIFO vacancy stack, one transition per vacancy, production cutoff, and the
   residual-closure rule (deposit = binding − emitted, never trusting EADL
@@ -287,7 +318,12 @@ NOT added to `ElectronProcessManager`; the deflection comes from the bound
 `MultipleScatteringSampler` (GS) or the Highland model, selected by
 `LoopConfig::electron_ms_model`. MS changes direction only, so `StepAudit`
 and the V4 audit are untouched. MS off (the default) draws no MS RNG — the
-E1/E2 straight line bit-for-bit.
+E1/E2 straight line bit-for-bit. Since E4 a mixed-elastic Material binding
+(soft-cone GS + discrete hard elastic) is guarded for consistency: running
+it without MS, with the Highland model, or without an
+`ElectronProcessManager` would silently drop the large-angle tail and is a
+hard error; the hard elastic event itself rides the existing E2 free-path /
+fire machinery with no loop edits.
 
 ### Tallies — `nse/tally/` (built; SRP)
 
