@@ -36,16 +36,22 @@ public:
     return processes_;
   }
 
-  // Total macroscopic hard cross section [1/cm] (sum over processes) — the
-  // per-step free-path competitor the ElectronLoop samples d_hard from.
-  double sigma_hard_total(const data::Material &mat, double energy) const;
+  // Total macroscopic hard cross section [1/cm] (sum over the processes
+  // that apply to `type` — Phase 7 E5: in-flight annihilation is
+  // positron-only) — the per-step free-path competitor the ElectronLoop
+  // samples d_hard from.
+  double sigma_hard_total(const data::Material &mat, double energy,
+                          transport::ParticleType type) const;
 
-  // Select a hard process proportional to its macroscopic xs; nullptr only
-  // if the total is zero (no hard event possible). The `sigma_total` overload
-  // reuses a total the loop already has from sigma_hard_total.
+  // Select a hard process proportional to its macroscopic xs among those
+  // applying to `type`; nullptr only if the total is zero (no hard event
+  // possible). The `sigma_total` overload reuses a total the loop already
+  // has from sigma_hard_total.
   const ElectronProcess *select(const data::Material &mat, double energy,
+                                transport::ParticleType type,
                                 random::Rng &rng) const;
   const ElectronProcess *select(const data::Material &mat, double energy,
+                                transport::ParticleType type,
                                 double sigma_total, random::Rng &rng) const;
 
 private:
@@ -57,9 +63,13 @@ private:
 // energies and the vacancy cascade the hard-ionisation event feeds and MUST
 // outlive the manager (and match the Material's bind_electron relaxation).
 // `production_cutoff` (MeV) bounds the cascade, mirroring the photoelectric
-// factory.
+// factory. `in_flight_annihilation` (Phase 7 E5, D-E5-3; the Phase 6
+// ctor-switch idiom) additionally registers the positron-only
+// AnnihilationProcess; the default OFF adds nothing to sigma_hard_total and
+// draws no RNG, so every E2-E4 stream is bit-for-bit (U6).
 ElectronProcessManager
 make_electron_processes(const data::RelaxationData *relaxation,
-                        double production_cutoff = 1e-3);
+                        double production_cutoff = 1e-3,
+                        bool in_flight_annihilation = false);
 
 } // namespace nse::physics

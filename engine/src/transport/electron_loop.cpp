@@ -2,9 +2,11 @@
 
 #include "nse/core/constants.hpp"
 #include "nse/data/material.hpp"
+#include "nse/data/soft_loss_sampler.hpp"
 #include "nse/geometry/surface.hpp"
 #include "nse/physics/kinematics.hpp"
 
+#include <cassert>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -33,6 +35,13 @@ ElectronLoop::ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg,
      !(cfg_.electron_k_cut > cfg_.energy_cutoff))
     throw std::invalid_argument("ElectronLoop: electron_k_cut must exceed "
                                 "energy_cutoff");
+  // E5 (D-E5-1): boundary-faithful stepping is a property OF the MS hinge;
+  // without MS the straight-line loop's d_bound cap is already exact, so
+  // requesting the switch there is a configuration error, not a no-op.
+  if(cfg_.electron_exact_boundaries && !cfg_.electron_ms)
+    throw std::invalid_argument(
+        "ElectronLoop: electron_exact_boundaries requires electron_ms "
+        "(there is no MS step to make boundary-faithful)");
 }
 
 int ElectronLoop::traverse_void(Particle &p) const
@@ -195,6 +204,11 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       }
     }
 
+    // Boundary distance along the incoming direction. Legacy (E3/E4) mode
+    // caps the step with it pre-emptively; exact mode (E5, D-E5-1) uses it
+    // only as the first sub-move's trace — the step length is chosen without
+    // the cap and truncated at the first face actually crossed.
+    const bool exact = cfg_.electron_exact_boundaries;
     const double d_bound =
         nav_.distance_to_boundary(p.position, p.direction, cell);
 
@@ -210,7 +224,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       break;
     }
 
-    if(d_bound <= ds)
+    if(!exact && d_bound <= ds)
     {
       ds = d_bound;
       stop = Stop::boundary;
@@ -219,9 +233,11 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     // Class II hard-event free path (E2), sampled at the STEP-START energy
     // (the f_max cap bounds the per-step cross-section drift; W3). Only when
     // a hard-event set is wired AND the material has open hard channels here
-    // — otherwise no RNG is drawn, so E1 runs keep their exact stream.
+    // — otherwise no RNG is drawn, so E1 runs keep their exact stream. The
+    // total is type-aware since E5 (in-flight annihilation is positron-only,
+    // D-E5-3).
     const double sigma_hard =
-        epm_ != nullptr ? epm_->sigma_hard_total(mat, p.energy) : 0.0;
+        epm_ != nullptr ? epm_->sigma_hard_total(mat, p.energy, p.type) : 0.0;
     if(sigma_hard > 0.0)
     {
       const double d_hard = rng.exponential_free_path(sigma_hard);
@@ -233,14 +249,57 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     }
 
     // Advance over the step. MS off: E1/E2's straight-line move, no MS RNG
-    // drawn (bit-for-bit). MS on: apply the step's net angular deflection via
-    // the random-hinge mechanics (E3, D-E3-4). An INTERIOR step splits the
-    // path at a uniform hinge and rotates the direction between the two
-    // sub-moves (correct longitudinal + transverse moments). A boundary-
-    // limited step moves straight to the boundary — keeping the crossing point
-    // exact — and rotates only the OUTGOING direction; the sub-move split
-    // across the face is the named E3 imperfection E4 fixes.
-    if(cfg_.electron_ms)
+    // drawn (bit-for-bit). MS on, legacy mode: apply the step's net angular
+    // deflection via the random-hinge mechanics (E3, D-E3-4). An INTERIOR
+    // step splits the path at a uniform hinge and rotates the direction
+    // between the two sub-moves (correct longitudinal + transverse moments).
+    // A boundary-limited step moves straight to the boundary — keeping the
+    // crossing point exact — and rotates only the OUTGOING direction; the
+    // sub-move split across the face is the named E3 imperfection E5 fixes.
+    // MS on, EXACT mode (E5, D-E5-1, the interrupted random hinge): pick the
+    // hinge FIRST, ray-trace each straight sub-move against the Navigator,
+    // and truncate the step at the first face crossed — booking only the
+    // path actually walked in this cell. The deflection (sampled for the
+    // FULL intended s — the documented second-order trade on truncated
+    // steps) is drawn lazily at a REACHED hinge only, so a step cut before
+    // its hinge draws no MS RNG at all.
+    double traversed = ds;
+    bool crossed = false;
+    if(cfg_.electron_ms && exact)
+    {
+      const double tau = ds * rng.next_double();
+      if(d_bound <= tau)
+      {
+        // Face before the hinge: end the step exactly on it, undeflected.
+        p.position += p.direction * d_bound;
+        traversed = d_bound;
+        crossed = true;
+      }
+      else
+      {
+        p.position += p.direction * tau;
+        const double cos_t =
+            cfg_.electron_ms_model == MsModel::highland
+                ? mat.sample_highland_deflection_cos(p.energy, ds, rng)
+                : mat.sample_ms_deflection_cos(p.energy, ds, rng);
+        const double phi = 2.0 * std::numbers::pi * rng.next_double();
+        p.direction = physics::rotate_direction(p.direction, cos_t, phi);
+        const double rest = ds - tau;
+        const double d2 =
+            nav_.distance_to_boundary(p.position, p.direction, cell);
+        if(d2 <= rest)
+        {
+          p.position += p.direction * d2;
+          traversed = tau + d2;
+          crossed = true;
+        }
+        else
+        {
+          p.position += p.direction * rest;
+        }
+      }
+    }
+    else if(cfg_.electron_ms)
     {
       const double cos_t =
           cfg_.electron_ms_model == MsModel::highland
@@ -264,15 +323,30 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     {
       p.position += p.direction * ds;
     }
-    // Score track length at the pre-step energy (the photon loop's convention).
+    // Score track length at the pre-step energy (the photon loop's
+    // convention); exact mode books only the traversed part of the step.
     if(tallies_.flux)
-      tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, ds,
+      tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, traversed,
                            p.energy);
 
     // Continuous (restricted) energy loss by range inversion; the difference
-    // deposits in this cell. ds <= r_res keeps the argument at or above the
-    // cutoff's range, so E_new lands in [E_cut, E) by construction.
-    const double e_new = mat.electron_energy_at_restricted_range(r_here - ds);
+    // deposits in this cell. traversed <= ds <= r_res keeps the argument at
+    // or above the cutoff's range, so E_new lands in [E_cut, E) by
+    // construction. Straggling (E5, D-E5-2): the deterministic soft loss is
+    // replaced by the moment-matched sample — mean unchanged, variance
+    // Omega2 * traversed — and the audit books the SAMPLED loss, so V4
+    // closes per history by construction. No draw when the switch is off.
+    double e_new =
+        mat.electron_energy_at_restricted_range(r_here - traversed);
+    if(cfg_.electron_straggling && e_new < p.energy && traversed > 0.0)
+    {
+      const double mean_loss = p.energy - e_new;
+      const double variance =
+          mat.electron_soft_loss_variance(p.energy) * traversed;
+      const double loss = data::sample_soft_loss(
+          mean_loss, variance, p.energy - cfg_.energy_cutoff, rng);
+      e_new = p.energy - loss;
+    }
     const double dep = p.weight * (p.energy - e_new);
     audit.deposited += dep;
     if(tallies_.deposition && dep > 0.0)
@@ -280,12 +354,15 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
                                  p.energy - e_new);
     p.energy = e_new;
 
-    // MS interior steps can nudge the particle across a nearby face (the
-    // documented E3 hinge-straddle imperfection, E4's job): re-resolve the
-    // cell from the landed position so the geometry state stays valid before
-    // the next step's distance_to_boundary. A landing in unclaimed space is a
-    // free-flight escape/void-crossing, exactly as a boundary step handles it.
-    if(cfg_.electron_ms && stop != Stop::boundary && p.alive)
+    // MS interior steps in LEGACY mode can nudge the particle across a
+    // nearby face (the documented E3 hinge-straddle imperfection):
+    // re-resolve the cell from the landed position so the geometry state
+    // stays valid before the next step's distance_to_boundary. A landing in
+    // unclaimed space is a free-flight escape/void-crossing, exactly as a
+    // boundary step handles it. In EXACT mode the sub-move tracing keeps
+    // every landed position inside `cell` by construction, so the
+    // re-resolution demotes to a Debug assertion (D-E5-1).
+    if(cfg_.electron_ms && !exact && stop != Stop::boundary && p.alive)
     {
       int here = nav_.find_cell(p.position);
       if(here == geometry::Navigator::kOutside)
@@ -298,8 +375,17 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       }
       cell = here;
     }
+    // An uncrossed endpoint within kSurfaceTolerance of a face may resolve
+    // to the neighbour under the half-open find_cell convention; backing one
+    // bump up the final sub-move (traversed inside `cell` by construction)
+    // separates that benign face-grazing from a genuine straddle.
+    assert((!exact || crossed || nav_.find_cell(p.position) == cell ||
+            nav_.find_cell(p.position - p.direction * kBoundaryBump) ==
+                cell) &&
+           "E5 exact-boundary mode: a completed step landed outside its "
+           "cell");
 
-    if(stop == Stop::boundary)
+    if(crossed || stop == Stop::boundary)
     {
       // Cross into whatever lies ahead — the next cell directly, or across
       // unclaimed vacuum in free flight. Nothing ahead = escape, kinetic
@@ -323,7 +409,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       // A null selection (hard xs vanished over the step) simply fizzles —
       // the electron continues, like a delta-tracking null collision.
       if(const physics::ElectronProcess *proc =
-             epm_->select(mat, p.energy, rng))
+             epm_->select(mat, p.energy, p.type, rng))
       {
         const double local = proc->sample(p, mat, rng, secondaries);
         if(local > 0.0)

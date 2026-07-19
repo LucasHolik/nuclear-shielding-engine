@@ -15,6 +15,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace nse;
@@ -169,4 +170,30 @@ TEST_CASE("spectrum sampler: angular support (negative outgoing axis) "
   }
   const double expect = (0.5 * -0.5 + 0.25 * -1.0 / 3.0) / 0.75;
   CHECK_THAT(sum / n, WithinAbs(expect, 3e-3));
+}
+
+TEST_CASE("spectrum sampler: energy2_below second moments are exact (E5)")
+{
+  const DataLibrary lib = toy_lib();
+  const SpectrumSampler s(lib, 1, 8);
+  const double inf = std::numeric_limits<double>::infinity();
+
+  // Uniform pdf=1 on [0,1] at E=1: E[W^2 . 1(W<t)] = t^3/3; full moment 1/3.
+  CHECK(s.energy2_below(1.0, 0.0) == 0.0);
+  CHECK_THAT(s.energy2_below(1.0, 0.5), WithinRel(0.125 / 3.0, 1e-12));
+  CHECK_THAT(s.energy2_below(1.0, 1.0), WithinRel(1.0 / 3.0, 1e-12));
+  CHECK_THAT(s.energy2_below(1.0, inf), WithinRel(1.0 / 3.0, 1e-12));
+
+  // Triangular pdf=2x on [0,1] at E=10: E[W^2 . 1(W<t)] = t^4/2; full 1/2.
+  CHECK_THAT(s.energy2_below(10.0, 0.5), WithinRel(0.0625 / 2.0, 1e-12));
+  CHECK_THAT(s.energy2_below(10.0, inf), WithinRel(0.5, 1e-12));
+
+  // Monotone in the cutoff (the Omega2 foundation).
+  CHECK(s.energy2_below(1.0, 0.25) < s.energy2_below(1.0, 0.5));
+
+  // Mid-bracket (log-midpoint, f = 1/2): the convex combination, the same
+  // bracket-selection consistency contract as prob/energy_above.
+  const double e = std::sqrt(10.0);
+  CHECK_THAT(s.energy2_below(e, 0.5),
+             WithinRel(0.5 * (0.125 / 3.0) + 0.5 * (0.0625 / 2.0), 1e-12));
 }
