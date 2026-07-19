@@ -138,7 +138,7 @@ TEST_CASE("E4 mixed elastic: V4 closes exactly with hard elastic events live",
              WithinRel(1.0, 1e-9));
 }
 
-TEST_CASE("E4 mixed elastic: split identity — soft cone + hard events "
+TEST_CASE("E4 mixed elastic: split identity - soft cone + hard events "
           "reproduce full-sphere GS",
           "[electron][ms][mixed]")
 {
