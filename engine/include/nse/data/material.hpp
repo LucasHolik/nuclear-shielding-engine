@@ -272,6 +272,25 @@ public:
   double sample_hard_elastic_mu(std::size_t i, double energy,
                                 random::Rng &rng) const;
 
+  // --- soft-loss straggling + in-flight annihilation (Phase 7 E5) ---------
+  // Soft-collision straggling coefficient (D-E5-2), built COLD at bind time
+  // from the SAME committed recoil spectra the restricted subtraction uses:
+  //   Omega2(E; w_cut) = sum_d N_d int_0^{w_cut} W^2 (dsig_ion,d/dW) dW
+  // [MeV^2/cm]. The per-step soft-loss variance is Omega2 * ds. Equals the
+  // full ionisation second moment at w_cut = +inf (the E1 A/B binding) and 0
+  // when the library carries no recoil spectra (toy fixtures — zero-variance
+  // straggling is then exact). Flat lookup (U4); throws std::logic_error
+  // before bind_electron().
+  double electron_soft_loss_variance(double energy) const; // MeV^2/cm
+  // Macroscopic two-photon in-flight annihilation cross section for a
+  // positron of kinetic energy E: n_e * sigma_Heitler(E) [1/cm], with n_e
+  // the material electron density and sigma the analytic Heitler free-
+  // electron-at-rest cross section (D-E5-3 — a documented closed-form
+  // deviation from evaluated-data-first: EEDL carries no annihilation data).
+  // Tabulated flat on the union grid at bind time (U4); throws
+  // std::logic_error before bind_electron().
+  double electron_sigma_annihilation(double energy) const; // 1/cm
+
 private:
   struct Element
   {
@@ -332,6 +351,14 @@ private:
   // supplied. Also computes the material radiation length (Highland).
   void build_scattering(const DataLibrary &lib, const MsConfig &cfg);
 
+  // Cold: build the E5 columns on the union grid — the soft-collision
+  // straggling coefficient Omega2(E; w_cut) from the committed recoil
+  // spectra, and the Heitler in-flight annihilation cross section from the
+  // composition's electron density. Called by bind_electron in both the
+  // total (+inf) and restricted paths.
+  void build_soft_variance(const DataLibrary &lib);
+  void build_annihilation();
+
   // One hard-ionisation channel: an (element, subshell) pair carrying an
   // ionisation cross section and a recoil spectrum, with the subshell
   // binding energy from relaxation data (E2).
@@ -385,6 +412,11 @@ private:
   std::vector<double> ms_e_, ln_ms_e_;
   std::vector<double> sigma_hard_elastic_; // 1/cm, on ms_e_
   std::vector<ElasticChannel> elastic_channels_;
+  // E5 columns on electron_.e: the soft-collision straggling coefficient
+  // (linear interpolation, like the hard-xs columns — it vanishes at low E)
+  // and the log-log-interpolated Heitler annihilation cross section.
+  std::vector<double> omega2_;                     // MeV^2/cm
+  std::vector<double> sigma_ann_, ln_sigma_ann_;   // 1/cm
 
   static Material finalize(std::string name, std::vector<Element> components,
                            double density_g_cm3);

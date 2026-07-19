@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 
@@ -328,6 +329,26 @@ bool in_coverage(const CrossSectionTable &t, double energy)
   return energy >= t.e_min() && energy <= t.e_max();
 }
 
+// Heitler two-gamma in-flight annihilation cross section on a free electron
+// at rest, per target electron, in barns (D-E5-3; the EGS/PENELOPE/Geant4
+// standard closed form). gamma = 1 + E_kin/m is the positron Lorentz factor:
+//   sigma = pi r_e^2 / (gamma+1) * [ (gamma^2+4 gamma+1)/(gamma^2-1)
+//             * ln(gamma + sqrt(gamma^2-1)) - (gamma+3)/sqrt(gamma^2-1) ].
+// Diverges ~1/beta toward rest (the at-rest annihilation limit the loop's
+// terminate() handles); finite and smooth over the tabulated grid.
+double heitler_annihilation_xs_barns(double kinetic_MeV)
+{
+  const double g = 1.0 + kinetic_MeV / core::kElectronMassMeV;
+  const double g2m1 = g * g - 1.0;
+  const double root = std::sqrt(g2m1);
+  const double pi_re2_barn = std::numbers::pi *
+                             core::kClassicalElectronRadiusCm *
+                             core::kClassicalElectronRadiusCm / core::kBarnCm2;
+  return pi_re2_barn / (g + 1.0) *
+         ((g * (g + 4.0) + 1.0) / g2m1 * std::log(g + root) -
+          (g + 3.0) / root);
+}
+
 } // namespace
 
 void Material::bind_electron(const DataLibrary &lib)
@@ -407,6 +428,13 @@ void Material::bind_electron(const DataLibrary &lib, ElectronThresholds thr,
   ln_ms_e_.clear();
   sigma_hard_elastic_.clear();
   elastic_channels_.clear();
+
+  // E5 columns ride BOTH binding paths (cold): Omega2 reads only the
+  // committed recoil spectra + w_cut (the full second moment at +inf), the
+  // annihilation table only the composition — neither depends on the Class II
+  // switchyard below.
+  build_soft_variance(lib);
+  build_annihilation();
 
   // E1 A/B mode: no hard channel opens; the restricted tables collapse onto
   // the total ones so the ElectronLoop can always walk the restricted table.
@@ -513,6 +541,76 @@ void Material::build_hard_channels(const DataLibrary &lib,
                      SpectrumSampler(lib, el.z, spec_id)});
     }
   }
+}
+
+void Material::build_soft_variance(const DataLibrary &lib)
+{
+  omega2_.assign(electron_.e.size(), 0.0);
+  for(const Element &el : components_)
+  {
+    for(const int tid : lib.tables(el.z))
+    {
+      // Per-subshell ionisation xs (id 100+d) paired with its recoil
+      // spectrum (id 200+d) — the SAME committed differential data the
+      // restricted-stopping subtraction integrates (D-E5-2), so the soft
+      // mean and the soft variance stay self-consistent by construction.
+      // No relaxation binding is needed: the sub-w_cut delta W^2 moment
+      // does not involve the subshell binding energy.
+      if(tid <= 100 || tid >= 200)
+        continue;
+      const int spec_id = electron_recoil_spectrum_table_id(tid - 100);
+      if(!lib.has(el.z, spec_id, nsdb::comp_e))
+        continue;
+      const CrossSectionTable xs(lib, el.z, tid);
+      const SpectrumSampler recoil(lib, el.z, spec_id);
+      for(std::size_t i = 0; i < electron_.e.size(); ++i)
+      {
+        const double e = electron_.e[i];
+        if(!in_coverage(xs, e))
+          continue;
+        omega2_[i] += el.number_density * xs.at(e) *
+                      recoil.energy2_below(e, thresholds_.w_cut);
+      }
+    }
+  }
+}
+
+void Material::build_annihilation()
+{
+  // Electron density in electrons/(barn*cm), so with sigma in barns the
+  // macroscopic table lands in 1/cm like every other hard channel.
+  double n_e = 0.0;
+  for(const Element &el : components_)
+    n_e += el.number_density * static_cast<double>(el.z);
+  sigma_ann_.resize(electron_.e.size());
+  ln_sigma_ann_.resize(electron_.e.size());
+  for(std::size_t i = 0; i < electron_.e.size(); ++i)
+  {
+    sigma_ann_[i] = n_e * heitler_annihilation_xs_barns(electron_.e[i]);
+    ln_sigma_ann_[i] = std::log(sigma_ann_[i]);
+  }
+}
+
+double Material::electron_soft_loss_variance(double energy) const
+{
+  electron_tables();
+  return lin_lookup(electron_.e, omega2_, energy);
+}
+
+double Material::electron_sigma_annihilation(double energy) const
+{
+  const ElectronTables &et = electron_tables();
+  if(energy <= et.e.front())
+    return sigma_ann_.front();
+  if(energy >= et.e.back())
+    return sigma_ann_.back();
+  const auto it = std::upper_bound(et.e.begin(), et.e.end(), energy);
+  const std::size_t hi = static_cast<std::size_t>(it - et.e.begin());
+  const std::size_t lo = hi - 1;
+  const double t =
+      (std::log(energy) - et.ln_e[lo]) / (et.ln_e[hi] - et.ln_e[lo]);
+  return std::exp(
+      std::fma(t, ln_sigma_ann_[hi] - ln_sigma_ann_[lo], ln_sigma_ann_[lo]));
 }
 
 namespace

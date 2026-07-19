@@ -267,6 +267,12 @@ engine/src/transport/electron_loop.cpp, engine/src/data/material.cpp)
   the tracks angle, so penetration depth and lateral spread are now
   physical and backscatter emerges; the no-straggling / same-path-length
   half remains E5's.
+  RESOLVED at E5 (2026-07-19) for the STRAGGLING half:
+  LoopConfig::electron_straggling samples the per-step soft loss from a
+  moment-matched distribution (mean unchanged, variance Omega2 * ds from
+  the committed recoil spectra) — the deposited-energy distribution now
+  fluctuates history-to-history; see the E5 section below for what the
+  fluctuation model deliberately still neglects.
 
 * Positrons transport on ELECTRON stopping-power tables (U7 interim).
   EEDL2017 is an electron library; evaluated positron stopping powers are
@@ -284,6 +290,12 @@ engine/src/transport/electron_loop.cpp, engine/src/data/material.cpp)
   annihilation is E5's). An ESCAPING positron carries the unspent budget out with it,
   booked as escaped energy — physically the annihilation happens outside
   the geometry. Pinned by the W4 positron accounting tests.
+  SHARPENED at E5 (2026-07-19): with the AnnihilationProcess registered
+  (make_electron_processes(..., in_flight_annihilation = true)) the budget
+  is also spendable MID-flight — the event pushes two photons whose lab
+  energies sum to E_kin + 2 m_e c^2 and kills the primary, so the at-rest
+  terminate() pair cannot double-fire. The escaping-positron rule is
+  unchanged.
 
 * Sub-cutoff / range-exhausted residual deposits locally: the terminal
   E <= energy_cutoff remainder (and, at the range-table floor, the ~100 eV
@@ -423,6 +435,13 @@ engine/src/transport/electron_loop.cpp)
   for that step was booked in the pre-move cell — a bounded straddle error,
   E5's boundary-aware stepping is its rigorous fix. MS-off transport never
   hits any of this.
+  RESOLVED at E5 (2026-07-19): LoopConfig::electron_exact_boundaries (the
+  interrupted random hinge, D-E5-1) ray-traces every hinge sub-move and
+  truncates the step at the first face crossed — no MS step straddles two
+  materials, positions stay in-cell by construction, and the legacy
+  find_cell re-resolution demotes to a Debug assertion in exact mode. The
+  legacy reconciliation above remains reachable with the switch off (the
+  default; U6 bit-for-bit floor).
 
 * Positrons scatter on ELECTRON elastic angular data (U7 interim, sharpened
   once more: E1 stopping, E2 Moller deltas, E3 elastic angles). EEDL has no
@@ -573,3 +592,90 @@ engine/src/physics/electron_process.cpp, tools/data_pipeline)
   ASCII (use "-" not "—"). Unrelated: -Wno-psabi in CMakeLists.txt silences
   GCC's informational std::pair<double,double> parameter-passing note that
   only fires on AArch64.
+
+
+PHASE 7 E5 — BOUNDARY-FAITHFUL STEPPING, SOFT STRAGGLING, IN-FLIGHT
+ANNIHILATION (2026-07-19; engine/src/transport/electron_loop.cpp,
+engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
+----------------------------------------------------------------------
+
+* All three E5 legs ship behind DEFAULT-OFF switches that draw NO RNG when
+  off (the U6 idiom): LoopConfig::electron_exact_boundaries,
+  LoopConfig::electron_straggling, and the make_electron_processes
+  in_flight_annihilation factory flag. Every pre-E5 stream is bit-for-bit
+  with the switches off — the entire pre-E5 suite is the proof. The
+  recommended production set (all three ON, with the E2/E4 recommended
+  thresholds) is recorded in plan.txt E5 RESULTS.
+
+* Credited-deflection second-order bias on truncated steps (D-E5-1,
+  recorded not fixed): in exact-boundary mode the hinge deflection is
+  sampled for the FULL intended step length s, but a post-hinge face
+  truncation walks only tau + d of it — the applied deflection slightly
+  over-credits the walked path. The bias vanishes with s_max -> 0 and is
+  the standard PENELOPE-accepted trade; the truncated hard free path needs
+  NO correction (the exponential free path is memoryless, so resampling
+  next step is unbiased). A step truncated BEFORE its hinge applies no
+  deflection at all — the deflection deficit is recovered statistically by
+  the uniform hinge position (the PENELOPE argument).
+
+* Straggling fluctuates ONLY the sub-w_cut ionisation ("soft") channel
+  (D-E5-2): the hard delta/brems events already fluctuate the
+  above-threshold loss event-by-event (that is what Class II is for), so
+  layering full Landau on top would double-count. NEGLECTED, deliberately:
+  excitation-channel variance (EEDL gives only sigma_exc and a mean —
+  transfers are eV-scale, negligible against sub-w_cut ionisation) and
+  soft-radiative (< k_cut) fluctuations (standard practice). Analytic
+  Landau/Vavilov is the committed VALIDATION reference
+  (data_pipeline/landau_reference.py), never the runtime sampler; the
+  runtime sampler is moment-matched to the SAME committed spectra the
+  restricted stopping subtracts, so mean and variance stay self-consistent
+  by construction.
+
+* Straggling sampler branches and clamps (data/soft_loss_sampler.hpp): the
+  Gaussian branch (mean >= 3 sigma) truncates SYMMETRICALLY about the mean
+  (mean preserved exactly; ~0.3% tail mass clipped at the branch point);
+  the two-point branch ({0, x} matching both moments exactly) clamps x to
+  the overdraw bound with p rescaled — mean exact, variance distorted
+  downward in the low-energy corner (measured, test_electron_e5_data.cpp).
+  A range-exhausted step still terminates on the STEP decision (the E1
+  rule): with straggling on, its sampled remainder deposits locally in the
+  same cell — the sub-range tail of the range-straggling distribution is
+  not transported past the mean CSDA range. Bounded by one f_max fraction
+  of E per history and invisible to the thin-slab/layered gates (which
+  never exhaust the range); recorded, not fixed.
+
+* The Omega2 straggling coefficient rides BOTH bind_electron paths: at
+  w_cut = +inf (the E1/kerma A/B binding) it is the FULL ionisation second
+  moment, and on toy libraries without recoil spectra it is 0 — straggling
+  there is degenerate-deterministic (the sampler returns the mean and
+  draws nothing), which keeps toy fixtures exact.
+
+* In-flight annihilation runs on the analytic Heitler two-gamma cross
+  section (free electron AT REST) — a deliberate, documented deviation
+  from evaluated-data-first: EEDL is an electron library and carries no
+  annihilation data, so there is no evaluation to prefer (the U7 family;
+  same justification as Highland's X_0). Neglected, permanently: target
+  binding and Doppler broadening of the 511 keV line, and the one- and
+  three-gamma channels (standard transport-code practice). The photon
+  pair is non-collinear in flight (two-body kinematics, transverse
+  momentum balanced by the shared azimuthal plane).
+
+* The U7 positron ledger CLOSES at Phase 7 exit as a documented permanent
+  model limitation (fifth and final sharpening): positrons ride ELECTRON
+  data for stopping (E1), hard deltas (E2, Moller-not-Bhabha), elastic
+  angles (E3), the hard elastic tail (E4), and annihilate on a free
+  at-rest target electron (E5). No positron-specific evaluated data is on
+  the horizon; analytic Bhabha sampling and a positron elastic correction
+  remain the named eventual fixes.
+
+* Intrinsic secondary emission angles remain kerma-grade PERMANENTLY (the
+  D-E2-5 remainder, now a recorded limitation rather than a staged debt):
+  photoelectrons and pair leptons emit isotropically, brems photons along
+  the electron direction (no tip-angle distribution), pair energy sharing
+  is the equal split, and Sauter-Gavrila photoelectron angles are not
+  sampled. The MS-evolved track frame (E3) resolved the dominant part.
+
+* Kerma mode is KEPT permanently (D-E5-4): docs 7.7 names it "a correct
+  fallback at every point" and it is the cheap cask-scale photon mode. No
+  E1-E4 A/B switch is retired at E5 (they are the regression floors); a
+  post-Phase-7 cleanup may revisit switches by plan, not silently.

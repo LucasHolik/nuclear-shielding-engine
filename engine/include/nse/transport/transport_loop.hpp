@@ -102,6 +102,24 @@ struct LoopConfig
   // caps step length only while MS is ON; with MS off it is inert. s_max =
   // +inf with MS on still deflects (unbounded step, not "off").
   double electron_s_max = 0.3;
+  // Boundary-faithful stepping (Phase 7 E5, D-E5-1): the interrupted random
+  // hinge. When on (requires electron_ms — there is no MS step to make
+  // boundary-faithful without it; the ElectronLoop ctor enforces this), the
+  // step length is chosen WITHOUT the pre-emptive distance-to-boundary cap
+  // and each hinge sub-move is ray-traced against the Navigator, truncating
+  // the step at the first face crossed — no condensed-history step straddles
+  // two materials, by construction. The deflection is drawn LAZILY at a
+  // reached hinge only, so truncated-before-hinge steps draw no MS RNG.
+  // DEFAULT OFF: the E3/E4 hinge/boundary reconciliation runs bit-for-bit.
+  bool electron_exact_boundaries = false;
+  // Sub-threshold energy-loss straggling (Phase 7 E5, D-E5-2): replace the
+  // deterministic per-step soft loss with a moment-matched sample (mean from
+  // the restricted range inversion, variance Omega2 * ds from the Material's
+  // soft-collision straggling coefficient). Only the RESTRICTED (< w_cut)
+  // continuous loss fluctuates — the hard delta/brems events already
+  // fluctuate the rest event-by-event (Class II). DEFAULT OFF: no straggling
+  // RNG is drawn, every pre-E5 stream is bit-for-bit (U6).
+  bool electron_straggling = false;
   WeightControl vr;
 };
 

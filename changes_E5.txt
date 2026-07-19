@@ -1,0 +1,283 @@
+PHASE 7 STAGE E5 — BOUNDARY CROSSING + STRAGGLING + IN-FLIGHT
+ANNIHILATION: CHANGE SUMMARY (closes Phase 7)
+====================================================================
+
+Branch: claude/phase-e5-implementation-83lq1b, 2026-07-19.
+Executes the E5 detailed plan (plan.txt, written 2026-07-19) as written:
+three independent legs, each behind its own default-off switch drawing NO
+RNG when off, so every pre-E5 behaviour stays reachable bit-for-bit (U6 —
+the entire pre-E5 suite, 220 tests, passed unchanged BEFORE the new suites
+were added, and rides along after). The plan's E5 RESULTS block carries the
+measured numbers, the resolved open questions, and the Phase 7 close-out;
+this file is the change inventory. Five commits:
+  1. E5 data layer: soft second moments, Omega2 straggling coefficient,
+     Heitler annihilation xs, moment-matched soft-loss sampler   (4d84179)
+  2. E5 transport: interrupted-hinge exact boundaries, sampled soft-loss
+     straggling, positron in-flight annihilation                 (ebd15b0)
+  3. E5 pipeline: consistency gate + Landau/Heitler references   (e8fc302)
+  4. E5 bookkeeping: Phase 7 DONE — plan write-back, seam map,
+     edge cases, docs 7.7 reconciled                             (7ff9bff)
+  5. this change summary.
+
+
+0. ENVIRONMENT NOTES
+--------------------
+* NO electron.bin regeneration (as the plan expected, U5): Omega2 derives
+  cold from the E1-committed spectra (id 100+d x id 200+d), annihilation
+  is closed-form, boundaries are mechanics. photon.bin / electron.bin /
+  relaxation.bin byte-identical; no pins moved.
+* HONEST CAVEAT (recorded in plan.txt E5 RESULTS, the E3-regen-caveat
+  precedent): the published calorimetric layered-media benchmarks
+  (Lockwood et al. SAND79-0414 / digitised EGS-PENELOPE curves) were NOT
+  committed — this session has no verifiable access to those datasets, and
+  digitising without provenance would corrupt the validation-reference
+  policy. The layered gate ships as the no-straddle mechanics proof +
+  strict conservation + the exact-vs-legacy interface A/B (measured,
+  recorded) + the w_cut-invariance distribution gate; committing the
+  published curves is the ONE named follow-up for a data-equipped session.
+* The pipeline pytest environment needed numpy pinned per pyproject
+  (numpy 1.26.4; numpy >= 2 removed np.trapz) — pre-existing pin, no
+  pipeline-code change.
+
+
+1. DATA LAYER (W2; commit 1)
+----------------------------
+* engine/include/nse/data/spectrum_sampler.hpp, engine/src/data/
+  spectrum_sampler.cpp: SpectrumSampler grows the SECOND-moment complement
+  energy2_below — E[W^2 . 1(W < cutoff)] per interaction, exact per
+  piecewise-linear segment (a seg_energy2 closed form beside seg_mass /
+  seg_energy), same incident-bracket convex-combination consistency
+  contract as prob/energy_above.
+* engine/include/nse/data/material.hpp, engine/src/data/material.cpp:
+  both electron-binding paths additionally precompute, cold (U4):
+    - electron_soft_loss_variance(E) -> Omega2(E; w_cut) [MeV^2/cm], the
+      soft-collision straggling coefficient, integrated from the SAME
+      committed recoil spectra + per-subshell ionisation xs the restricted
+      stopping subtracts (D-E5-2 — soft mean and soft variance
+      self-consistent by construction; no relaxation binding needed, so it
+      rides the E1 +inf path too, where it equals the FULL ionisation
+      second moment; 0 on spectra-less toy fixtures). Flat column on the
+      union grid, linear lookup like the hard-xs columns.
+    - electron_sigma_annihilation(E) [1/cm] = n_e * sigma_Heitler(E), the
+      analytic two-gamma cross section on a free electron at rest
+      (D-E5-3; EEDL carries no annihilation data — the U7 family). Flat
+      log-log-interpolated table; the closed form lives file-local beside
+      the Tsai radiation length (the Highland precedent).
+* engine/include/nse/data/soft_loss_sampler.hpp (NEW, header-only):
+  data::sample_soft_loss(mean, variance, max_loss, rng) — the per-step
+  moment-matched two-branch sampler (stepping mechanics beside the
+  Material tables, not a Process): GAUSSIAN branch when mean >= 3 sigma
+  (Box-Muller, symmetric truncation to [mean-w, mean+w] with w = min(mean,
+  max_loss-mean): the mean survives truncation EXACTLY, ~0.3% tail clipped
+  at the branch point), else the TWO-POINT {0, x} form matching both
+  moments exactly; the overdraw clamp rescales p to mean/max_loss (mean
+  exact, variance distorted downward — measured, not assumed). Degenerate
+  corners (mean <= 0, variance <= 0) draw nothing.
+
+
+2. TRANSPORT + PROCESS SEAM (W3; commit 2)
+------------------------------------------
+* engine/include/nse/transport/transport_loop.hpp: LoopConfig grows
+  electron_exact_boundaries and electron_straggling (both default OFF).
+* engine/include/nse/transport/electron_loop.hpp, engine/src/transport/
+  electron_loop.cpp:
+    - EXACT-BOUNDARY MODE (D-E5-1, requires electron_ms — ctor-validated
+      std::invalid_argument): the INTERRUPTED RANDOM HINGE. The step
+      length is chosen WITHOUT the pre-emptive distance-to-boundary cap;
+      tau ~ U(0, s) is picked FIRST; each straight sub-move is ray-traced
+      and the step TRUNCATES at the first face crossed, booking soft loss
+      / track length / deposition for the TRAVERSED path in the cell it
+      was walked in. The deflection (sampled for the full intended s —
+      the recorded second-order trade) is drawn LAZILY at a reached hinge
+      only, so a truncated-before-hinge step draws no MS RNG. The E3
+      hinge-straddle find_cell re-resolution demotes to a Debug assertion
+      (positions stay in-cell by construction); the truncated hard free
+      path needs no correction (memoryless — resampling next step is
+      unbiased). Legacy (E3/E4) mechanics preserved verbatim with the
+      switch off.
+    - STRAGGLING (D-E5-2): after the traversed length is known, the
+      deterministic soft loss is replaced by the moment-matched sample
+      (mean from the range inversion, variance Omega2 * traversed),
+      clamped so e_new lands in [energy_cutoff, E]; everything downstream
+      (deposit, cutoff/terminate handling) unchanged — the audit books
+      the SAMPLED loss, so strict V4 closes exactly per history by
+      construction. Deliberate recorded deviation: a range-exhausted step
+      still terminates on the STEP decision and deposits its sampled
+      remainder locally (edge_cases.txt).
+    - The hard free-path total and selection are TYPE-aware
+      (sigma_hard_total(mat, E, p.type) / select(..., p.type, ...)).
+* engine/include/nse/physics/electron_process.hpp, engine/src/physics/
+  electron_process.cpp: ElectronProcess grows applies(ParticleType)
+  (default true — the smallest seam widening, D-E5-3). NEW
+  AnnihilationProcess (positron-only): inverts the closed-form Heitler
+  CDF by bisection for the softer photon's fraction (one uniform + one
+  azimuth), pushes a NON-COLLINEAR two-body-kinematics photon pair whose
+  lab energies sum to E_kin + 2 m_e c^2 (the annihilation budget booked
+  at emission, now spendable MID-flight), kills the primary, deposits
+  nothing; the at-rest terminate() pair cannot double-fire.
+* engine/include/nse/physics/electron_process_manager.hpp, engine/src/
+  physics/electron_process_manager.cpp: sigma_hard_total / select take
+  the particle type and sum/select over applying processes only;
+  make_electron_processes grows the in_flight_annihilation factory flag
+  (default OFF — no xs enters the total, no RNG drawn: every E2-E4
+  positron stream bit-for-bit).
+
+
+3. PIPELINE + VALIDATION REFERENCES (W1; commit 3)
+--------------------------------------------------
+* tools/data_pipeline/tests/test_e5_consistency.py (11 tests,
+  committed-byte, offline — no openmc): coverage (every ionisation xs has
+  its recoil spectrum — Omega2 reads the pair WITHOUT the relaxation
+  binding); second-moment sanity (finite, positive, monotone in w_cut,
+  -> 0 as w_cut -> 0, the sharp bound Omega2 <= w_cut * soft first
+  moment); the EEDL-vs-Rutherford/Bohr physics cross-check (C + Al, 40% —
+  the calibrated EEDL-vs-free-electron band, the ESTAR pattern); Heitler
+  points pinned IDENTICALLY to the engine-side test (the two
+  implementations cannot drift apart silently); P_flight sanity from the
+  committed stopping tables; the kappa-regime record for the C++
+  thin-slab gates (kappa_soft ~ 3.85 -> 0.38 across the w_cut sweep — the
+  VAVILOV band, never Landau, so moment gates are meaningful).
+* tools/data_pipeline/data_pipeline/landau_reference.py (NEW): the
+  committed Landau/Vavilov VALIDATION reference (the Moller/Highland
+  pattern) — Landau xi, Vavilov kappa_soft = xi/w_cut, the restricted
+  Bohr variance 0.1535 (Z/A) rho w_cut / beta^2, the Gaussian-regime
+  predicate.
+* tools/data_pipeline/data_pipeline/annihilation_reference.py (NEW): the
+  Heitler closed form + the CSDA in-flight probability integral
+  P_flight(E0) = 1 - exp(-int n_e sigma/S dE) from the committed
+  electron.bin stopping tables; run as a script it prints the reference
+  table (Al/Cu/Pb at 0.5-5 MeV: 2.1% -> 11.1%). The C++ gate integrates
+  the same quantity independently from the Material tables.
+
+
+4. C++ VALIDATION (W4; commits 1-2 — graduated regression, 19 new tests)
+------------------------------------------------------------------------
+* tests/engine/data/test_electron_e5_data.cpp (NEW): toy closed-form
+  Omega2 across the w_cut sweep (+inf = full second moment; monotone;
+  sharp bound); hand-computed Heitler pins (exact at grid points);
+  soft-loss sampler moment reproduction in BOTH branches + the measured
+  overdraw-clamp distortion (mean exact, variance down) + no-draw
+  degenerate corners; committed-data Al Omega2 vs the Rutherford/Bohr
+  closed form (35%, 0.1-10 MeV).
+* tests/engine/data/test_spectrum_sampler.cpp: energy2_below
+  uniform/triangular closed forms, the +inf/0 limits, monotonicity, the
+  bracket convex combination.
+* tests/engine/transport/test_electron_e5.cpp (NEW): exact-boundaries
+  config validation (without MS = hard error); the NO-STRADDLE proof on
+  an instrumented layered run (a snooping Navigator wrapper checks every
+  hinted query position lies in the hinted cell — >10k checks, 0
+  violations; convex slab cells make endpoint containment imply sub-move
+  containment — plus the in-loop Debug assertion riding every exact-mode
+  test); exact-vs-legacy A/B agreement on the books; straggling moments
+  (V4 exact per history, mean preserved vs straggling-off, variance =
+  Omega2 * L in BOTH sampler branches via the f_max sweep — the step-size
+  independence / variance-additivity gate); per-event annihilation Liskov
+  identity with the 2 m_e c^2 budget term and momentum conservation exact
+  to 1e-9; type-aware selection (electrons never see the channel; factory
+  default off = 3 processes); committed-data gates — transported
+  in-flight fraction vs the analytic CSDA integral (Al + Pb at 2 MeV,
+  within 6% + 4 sigma_stat), the >511 keV photon continuum A/B (absent
+  with the flag off), w_cut INVARIANCE of the per-history deposited
+  distribution (water 0.2 cm, 5/10/50 keV, straggling on, full cascade
+  drain), V5 determinism with every E5 channel live, and the layered
+  Al|Au|Al exact-vs-legacy interface A/B.
+* tests/CMakeLists.txt: both new test files registered.
+
+
+5. MEASURED NUMBERS (Release, single-threaded; full detail in plan.txt
+   E5 RESULTS)
+----------------------------------------------------------------------
+* LAYERED INTERFACE A/B — 1 MeV e- into Al(0.08) | Au(0.01) | Al(0.08) cm,
+  full production physics, 20k histories (MeV/history +- 1 sigma):
+    legacy: Al0 0.7242+-0.0019  Au 0.2037+-0.0017  Al2 0.00257+-0.00021
+            escaped 0.0695   13.6 s
+    exact : Al0 0.7294+-0.0019  Au 0.1990+-0.0017  Al2 0.00295+-0.00023
+            escaped 0.0687   14.2 s
+  The legacy hinge straddle OVER-books the thin high-Z layer by ~2.3% of
+  its deposit and UNDER-books the downstream low-Z bin by ~13% relative;
+  exact-mode cost +4% wall time on this truncation-heavy stack.
+* PHASE 7 EXIT CASK A/B (the E2-deferred perf measurement) — the Phase 4-6
+  storage cask, 1 MeV isotropic source, implicit capture + roulette +
+  importance map, 40k histories: kerma 17.1 s vs FULL coupling 914.7 s
+  (~53x — kerma stays THE cheap cask-scale photon mode, D-E5-4 with
+  numbers). Air-cavity dose -50% under coupling (the docs-7.7 kerma-failure
+  regime, measured), the liner absorbs it (+0.1%), lead shells within
+  0.1-1.4% (~1 sigma each), detector-shell flux +4% (~0.4 combined sigma —
+  statistically flat): "small everywhere at cask scale except near
+  material boundaries", as predicted.
+* STRAGGLING: toy transmitted-energy variance == Omega2 * L within 5% at
+  40k histories in both branches; w_cut-invariance means within 4 combined
+  standard errors, variances within 15% (5 vs 10 keV) / 25% (5 vs 50 keV).
+* ANNIHILATION: reference integrals Al 0.065 / Pb 0.074 at 2 MeV; the
+  transported fractions match within the gate.
+
+
+6. BOOKKEEPING (W5; commit 4)
+-----------------------------
+* plan.txt: E5 section marked DONE with the E5 RESULTS block (measured
+  numbers, resolved open questions, the environment caveat) and the
+  PHASE 7 CLOSE-OUT note replacing the next-stage pointer (the next plan
+  is Phase 8's); header + stage ladder updated.
+* rough_plan.txt: Phase 7 marked DONE 2026-07-19 with the E5 summary.
+* ARCHITECTURE.md: milestone paragraph (Phase 7 complete) + the new seams
+  (type-aware electron-process selection + AnnihilationProcess;
+  energy2_below + soft_loss_sampler + the Omega2/annihilation Material
+  columns in the data layer; the exact-boundary hinge and the two new
+  LoopConfig switches in ElectronLoop).
+* docs/edge_cases.txt: the E3 hinge-straddle and E1 no-straggling entries
+  RESOLVED with pointers; the positron-budget entry sharpened
+  (mid-flight spending); new E5 section — default-off switches,
+  credited-deflection second-order bias, neglected excitation /
+  soft-radiative variance, sampler branches and clamps, the
+  range-exhausted-step termination rule, Omega2 on both binding paths,
+  the free-at-rest Heitler target, the U7 ledger closing as a permanent
+  limitation, intrinsic secondary angles as a recorded permanent
+  limitation, kerma kept permanently.
+* docs/physics_and_simulation.typ (+ recompiled .pdf): the 7.7 E5 stage
+  entry updated to the SHIPPED mechanism (interrupted hinge, not
+  pre-emptive step shortening; sub-threshold-only fluctuation;
+  Heitler) with its DONE cross-reference.
+* changes_E5.txt: this file.
+
+
+7. SUITES AT MERGE
+------------------
+* C++: Debug 239/239, Release 239/239 (220 pre-E5 + 19 new), headless;
+  app ON and OFF configurations both build.
+* Pipeline: 94 passed (83 pre-existing + 11 new); the openmc-dependent
+  determinism module excluded in this environment (the documented
+  engine/pipeline split — unchanged by E5).
+* Committed data binaries byte-identical; V4 strict per-history audit
+  exact with every E5 channel live; V5 determinism re-proven.
+
+
+8. POST-SUMMARY REVIEW FIX (2026-07-19, commit b04b116)
+-------------------------------------------------------
+A review pass over this change set found one bug; fixed in a sixth
+commit on this branch:
+
+* HEITLER CDF SIGN ERROR (electron_process.cpp): heitler_antiderivative
+  carried "- 1/z" where the antiderivative of the differential's -1/zeta^2
+  term is "+ 1/z" — the in-flight photon-energy split was sampled from a
+  distorted distribution (extreme splits overweighted by up to ~20%
+  relative, mean softer-photon fraction shifted 1-4% across gamma). The
+  annihilation RATE, energy books, and momentum conservation were all
+  unaffected (two-body kinematics is exact for any split), which is why
+  every section-4 gate passed over the bug: they pin totals and
+  conservation, never the spectral shape.
+* NEW SHAPE GATE (test_electron_e5.cpp, 20th new test): 200k sampled
+  events at 0.5 and 2 MeV against Simpson integration of the differential
+  written out independently in the test (mean reduced energy + a CDF
+  probe, fixed-seed deterministic), plus the identity that the
+  differential integrates to the same Heitler bracket the total-xs table
+  pins — the differential and the total can no longer drift apart.
+  Verified to FAIL by 7-9x its tolerance on the pre-fix code.
+* EXACT-MODE ASSERT TOLERANCE BAND (electron_loop.cpp): the Debug
+  no-straddle assertion also accepts a landing whose one-kBoundaryBump
+  backstep along the final sub-move is in-cell — an uncrossed endpoint
+  within kSurfaceTolerance of a face may resolve to the neighbour under
+  the half-open find_cell convention (the same band the SnoopSlab test
+  already skips), and only that benign face-grazing is excused; a genuine
+  straddle still fires.
+* Suites after the fix: Release and Debug both 240/240 (the 239 at merge
+  plus the shape gate); pipeline unchanged (94 passed).

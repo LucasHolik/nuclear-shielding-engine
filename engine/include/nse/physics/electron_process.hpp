@@ -33,6 +33,14 @@ class ElectronProcess
 public:
   virtual ~ElectronProcess();
 
+  // Does this event apply to particles of `type`? Default: every charged
+  // species the ElectronLoop transports (the E2-E4 processes ride the U7
+  // electron-data interim for positrons). Phase 7 E5 (D-E5-3) adds the one
+  // override: in-flight annihilation is positron-only. Consulted by the
+  // manager's summation/selection, never per flight step beyond the flat
+  // sigma_hard_total pass.
+  virtual bool applies(transport::ParticleType /*type*/) const { return true; }
+
   // Macroscopic hard cross section of this event in `mat` at energy E
   // (1/cm); a flat Material lookup, so selection needs no per-process code.
   virtual double macro_xs(const data::Material &mat, double energy) const = 0;
@@ -112,6 +120,37 @@ public:
   double macro_xs(const data::Material &mat, double energy) const override
   {
     return mat.electron_sigma_hard_elastic(energy);
+  }
+  double sample(transport::Particle &p, const data::Material &mat,
+                random::Rng &rng,
+                transport::ParticleStack &secondaries) const override;
+};
+
+// Two-photon in-flight annihilation (Phase 7 E5, D-E5-3) — positron-only,
+// the fourth process on the seam and the one that runs on a closed form
+// (analytic Heitler; EEDL carries no annihilation data, the U7 family).
+// The event samples the photon-energy split from the Heitler differential
+// (closed-form CDF, inverted by bisection — per event, rare, U4 fine),
+// pushes TWO photons whose lab energies sum to E_kin + 2 m_e c^2 with
+// directions from two-body kinematics (non-collinear in flight), and kills
+// the primary; zero local deposit. Audit convention (U3 extension): the
+// pushed photons exceed the primary's kinetic loss by exactly the
+// 2 m_e c^2 annihilation budget booked at emission — now spendable
+// MID-flight. The at-rest terminate() annihilation cannot double-fire: the
+// primary dies here, so the loop exits without terminate(). The target
+// electron is free and at rest (binding, Doppler, one-/three-gamma
+// channels neglected — D-E5-5, docs/edge_cases.txt).
+class AnnihilationProcess final : public ElectronProcess
+{
+public:
+  AnnihilationProcess() = default;
+  bool applies(transport::ParticleType type) const override
+  {
+    return type == transport::ParticleType::positron;
+  }
+  double macro_xs(const data::Material &mat, double energy) const override
+  {
+    return mat.electron_sigma_annihilation(energy);
   }
   double sample(transport::Particle &p, const data::Material &mat,
                 random::Rng &rng,
