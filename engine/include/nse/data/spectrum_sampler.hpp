@@ -90,6 +90,15 @@ public:
   double prob_below(double energy, double cutoff) const;
   double sample_below(double energy, double cutoff, random::Rng &rng) const;
 
+  // SECOND moment below cutoff (Phase 7 E5, soft-loss straggling):
+  // E[W^2 . 1(W < cutoff)] per interaction (MeV^2) — NOT conditioned on
+  // W < cutoff. This is the quantity the soft-collision straggling
+  // coefficient Omega2 integrates (sigma . energy2_below), sitting in the
+  // same bracket-selection consistency family as prob/energy_above: at
+  // cutoff = +inf it is the distribution's full second moment, at (or
+  // below) the support start it is 0, and it is monotone in cutoff.
+  double energy2_below(double energy, double cutoff) const;
+
 private:
   // One distribution occupies eout_/pdf_ over [offsets_[i], offsets_[i+1]).
   std::span<const double> dist_eout(std::size_t i) const;
@@ -104,6 +113,7 @@ private:
   double dist_prob_below(std::size_t i, double cutoff) const;
   double dist_sample_below(std::size_t i, double cutoff,
                            random::Rng &rng) const;
+  double dist_energy2_below(std::size_t i, double cutoff) const;
 
   // Incident bracket [lo, hi] and the log-E interpolation fraction f for E.
   struct Bracket
