@@ -48,6 +48,20 @@ double seg_energy(double a, double b, double x0, double x1, double p0,
   return p0 * d2 + m * (d3 - x0 * d2);
 }
 
+// integral of x^2*pdf(x) over [a,b] within segment [x0,x1] (exact for the
+// piecewise-cubic integrand).
+double seg_energy2(double a, double b, double x0, double x1, double p0,
+                   double p1)
+{
+  const double dx = x1 - x0;
+  const double m = dx > 0.0 ? (p1 - p0) / dx : 0.0;
+  // pdf(x) = p0 + m (x - x0); ∫ x²·pdf dx = p0·(b³-a³)/3
+  //          + m·[ (b⁴-a⁴)/4 - x0·(b³-a³)/3 ].
+  const double d3 = (b * b * b - a * a * a) / 3.0;
+  const double d4 = 0.25 * (b * b * b * b - a * a * a * a);
+  return p0 * d3 + m * (d4 - x0 * d3);
+}
+
 } // namespace
 
 SpectrumSampler::SpectrumSampler(const DataLibrary &lib, int z, int table_id)
@@ -238,6 +252,28 @@ double SpectrumSampler::dist_sample_below(std::size_t i, double cutoff,
   return std::min(x[m - 1], cutoff); // rounding guard
 }
 
+// Unnormalised second moment below cutoff — the E5 mirror of
+// dist_energy_above, clipping each segment's UPPER bound to the cutoff.
+double SpectrumSampler::dist_energy2_below(std::size_t i, double cutoff) const
+{
+  const auto x = dist_eout(i);
+  const auto p = dist_pdf(i);
+  const std::size_t m = x.size();
+  if(m < 2)
+    return (m == 1 && x[0] < cutoff) ? x[0] * x[0] : 0.0;
+  double e2 = 0.0;
+  for(std::size_t s = 0; s + 1 < m; ++s)
+  {
+    const double a = x[s];
+    double b = x[s + 1];
+    if(a >= cutoff)
+      break;
+    b = std::min(b, cutoff);
+    e2 += seg_energy2(a, b, x[s], x[s + 1], p[s], p[s + 1]);
+  }
+  return e2;
+}
+
 SpectrumSampler::Bracket SpectrumSampler::bracket(double energy) const
 {
   const std::size_t n = e_.size();
@@ -297,6 +333,16 @@ double SpectrumSampler::prob_below(double energy, double cutoff) const
     return w0;
   const double w1 = dist_prob_below(b.hi, cutoff) / norm_[b.hi];
   return (1.0 - b.f) * w0 + b.f * w1;
+}
+
+double SpectrumSampler::energy2_below(double energy, double cutoff) const
+{
+  const Bracket b = bracket(energy);
+  const double e0 = dist_energy2_below(b.lo, cutoff) / norm_[b.lo];
+  if(b.lo == b.hi)
+    return e0;
+  const double e1 = dist_energy2_below(b.hi, cutoff) / norm_[b.hi];
+  return (1.0 - b.f) * e0 + b.f * e1;
 }
 
 double SpectrumSampler::sample_below(double energy, double cutoff,
