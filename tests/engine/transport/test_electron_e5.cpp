@@ -449,6 +449,88 @@ TEST_CASE("E5 annihilation: per-event Liskov identity with the 2 m_e c^2 "
   CHECK_THAT(k_sum.z, WithinAbs(p_mom, 1e-9));
 }
 
+TEST_CASE("E5 annihilation: sampled photon-energy split follows the Heitler "
+          "differential (shape gate)",
+          "[e5][annihilation]")
+{
+  // The per-event kinematics tests above are shape-blind: energy and
+  // momentum conserve exactly for ANY split in the kinematic range, so only
+  // a distribution gate can catch a defect in the CDF inversion. The
+  // reference here integrates the Heitler differential NUMERICALLY
+  // (Simpson) — deliberately independent of the engine's closed-form
+  // antiderivative, so an error there cannot cancel out.
+  const DataLibrary elib = straggling_lib();
+  Material mat = Material::from_atom_fractions("H", {{1, 1.0}}, 1.0);
+  mat.bind_electron(elib);
+  physics::AnnihilationProcess ann;
+
+  for(const double e_kin : {0.5, 2.0})
+  {
+    const double gamma = 1.0 + e_kin / kMe;
+    const double root = std::sqrt(gamma * gamma - 1.0);
+    const double zeta_min = 1.0 / (gamma + 1.0 + root);
+    const double e_tot = e_kin + 2.0 * kMe;
+
+    // dsigma/dzeta ~ S(zeta) + S(1 - zeta) on [zeta_min, 1/2], the softer
+    // photon's reduced energy zeta = k / (E_kin + 2 m_e c^2).
+    const auto s_fn = [&](double z) {
+      return -(gamma + 1.0) * (gamma + 1.0) +
+             (gamma * (gamma + 4.0) + 1.0) / z - 1.0 / (z * z);
+    };
+    const auto pdf = [&](double z) { return s_fn(z) + s_fn(1.0 - z); };
+    const auto simpson = [&](auto f, double a, double b) {
+      const int n = 4000;
+      const double h = (b - a) / n;
+      double s = f(a) + f(b);
+      for(int i = 1; i < n; ++i)
+        s += f(a + i * h) * (i % 2 ? 4.0 : 2.0);
+      return s * h / 3.0;
+    };
+
+    // Internal consistency: the differential integrates to the SAME Heitler
+    // bracket the total-xs table pins (sigma * (gamma+1)(gamma^2-1) in
+    // pi r_e^2 units) — the differential and the total cannot drift apart.
+    const double norm = simpson(pdf, zeta_min, 0.5);
+    const double bracket = (gamma * (gamma + 4.0) + 1.0) *
+                               std::log(gamma + root) -
+                           (gamma + 3.0) * root;
+    CHECK_THAT(norm, WithinRel(bracket, 1e-6));
+
+    const double mean_ref =
+        simpson([&](double z) { return z * pdf(z); }, zeta_min, 0.5) / norm;
+    const double z_probe = zeta_min + 0.25 * (0.5 - zeta_min);
+    const double cdf_ref = simpson(pdf, zeta_min, z_probe) / norm;
+
+    // Sampled moments (fixed seed: deterministic, no flake margin needed).
+    // The tolerances sit ~8 standard errors above the estimator noise and a
+    // factor >=4 below the displacement a wrong-shape CDF produces.
+    constexpr int kEvents = 200000;
+    random::Rng rng(kSeed, 11);
+    double zeta_sum = 0.0;
+    int below_probe = 0;
+    for(int i = 0; i < kEvents; ++i)
+    {
+      ParticleStack sec;
+      Particle p;
+      p.type = ParticleType::positron;
+      p.energy = e_kin;
+      p.direction = {0, 0, 1};
+      p.history = 11;
+      ann.sample(p, mat, rng, sec);
+      REQUIRE(sec.size() == 2);
+      const Particle g1 = sec.pop(), g2 = sec.pop();
+      const double zeta = std::min(g1.energy, g2.energy) / e_tot;
+      REQUIRE(zeta >= zeta_min * (1.0 - 1e-9));
+      zeta_sum += zeta;
+      if(zeta < z_probe)
+        ++below_probe;
+    }
+    CHECK_THAT(zeta_sum / kEvents, WithinAbs(mean_ref, 1.5e-3));
+    CHECK_THAT(static_cast<double>(below_probe) / kEvents,
+               WithinAbs(cdf_ref, 5e-3));
+  }
+}
+
 TEST_CASE("E5 annihilation: type-aware selection keeps the channel "
           "positron-only",
           "[e5][annihilation]")

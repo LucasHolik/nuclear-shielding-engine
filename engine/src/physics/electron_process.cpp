@@ -146,7 +146,7 @@ namespace
 double heitler_antiderivative(double z, double gamma)
 {
   const double gp1 = gamma + 1.0;
-  return -gp1 * gp1 * z + (gamma * (gamma + 4.0) + 1.0) * std::log(z) -
+  return -gp1 * gp1 * z + (gamma * (gamma + 4.0) + 1.0) * std::log(z) +
          1.0 / z;
 }
 
