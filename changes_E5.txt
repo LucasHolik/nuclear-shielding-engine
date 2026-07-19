@@ -1,0 +1,123 @@
+PHASE 7 STAGE E5 — BOUNDARY CROSSING + STRAGGLING + IN-FLIGHT
+ANNIHILATION: CHANGE SUMMARY (closes Phase 7)
+====================================================================
+
+Branch: claude/phase-e5-implementation-83lq1b, 2026-07-19.
+Executes the E5 detailed plan (plan.txt, written 2026-07-19) as specified:
+three independent legs, each behind its own default-off switch drawing NO
+RNG when off, so every pre-E5 behaviour stays reachable bit-for-bit (U6 —
+the entire pre-E5 suite passes unchanged and is the proof). The plan's E5
+RESULTS block carries the measured numbers and resolved open questions.
+
+1. DATA LAYER (W2)
+------------------
+* SpectrumSampler grew the SECOND-moment complement energy2_below
+  (E[W^2 . 1(W<cutoff)] per interaction) — closed-form per piecewise-linear
+  segment, same bracket-selection consistency contract as prob/energy_above.
+  Unit-tested against uniform/triangular closed forms incl. the +inf/0
+  limits and the convex-combination bracket blend.
+* Material::electron_soft_loss_variance — Omega2(E; w_cut) [MeV^2/cm], the
+  soft-collision straggling coefficient, built COLD at bind time from the
+  SAME committed recoil spectra (id 200+d) + per-subshell ionisation xs
+  (id 100+d) the restricted-stopping subtraction integrates (the
+  D-E2-1/D-E2-2 grain, third application): mean and variance of the soft
+  channel are self-consistent by construction. Rides BOTH binding paths
+  (full second moment at +inf thresholds; 0 on spectra-less toy fixtures).
+* Material::electron_sigma_annihilation — n_e * sigma_Heitler(E) [1/cm],
+  the analytic two-gamma in-flight annihilation cross section on a free
+  electron at rest, tabulated flat on the union grid (log-log interpolated).
+  A documented closed-form deviation from evaluated-data-first (EEDL has no
+  annihilation data; U7 family).
+* nse/data/soft_loss_sampler.hpp — the moment-matched two-branch per-step
+  soft-loss sampler (Gaussian with symmetric mean-preserving truncation at
+  mean >= 3 sigma; a two-point {0, x} distribution matching both moments
+  exactly below; overdraw clamp keeps the mean exact, measured variance
+  distortion). Stepping mechanics beside the Material tables, not a Process.
+
+2. TRANSPORT (W3)
+-----------------
+* LoopConfig::electron_exact_boundaries (D-E5-1, requires electron_ms —
+  ctor-validated): the INTERRUPTED RANDOM HINGE. The step length drops the
+  pre-emptive distance-to-boundary cap; the hinge tau ~ U(0, s) is picked
+  first; each straight sub-move is ray-traced against the Navigator and the
+  step TRUNCATES at the first face crossed, booking soft loss / track
+  length / deposition for the traversed path in the cell it was walked in.
+  The deflection (sampled for the full intended s — the recorded
+  second-order trade) is drawn LAZILY at a reached hinge only; a step cut
+  before its hinge draws no MS RNG. No condensed-history step straddles two
+  materials; the E3 find_cell re-resolution demotes to a Debug assertion.
+  d_hard needs no truncation correction (memoryless free path).
+* LoopConfig::electron_straggling (D-E5-2): after the traversed length is
+  known, the deterministic soft loss is replaced by the moment-matched
+  sample (mean from the range inversion, variance Omega2 * traversed);
+  everything downstream is unchanged and the audit books the SAMPLED loss —
+  V4 stays exact per history by construction.
+* AnnihilationProcess (D-E5-3), the fourth ElectronProcess: positron-only
+  via the new ElectronProcess::applies(ParticleType) (default true — the
+  smallest seam widening); ElectronProcessManager::sigma_hard_total/select
+  take the particle type; the loop passes p.type at its existing call
+  sites. The event inverts the closed-form Heitler CDF for the photon
+  split, pushes a non-collinear two-body-kinematics photon pair carrying
+  E_kin + 2 m_e c^2 (the annihilation budget, now spendable MID-flight),
+  kills the primary, deposits nothing. Registered by
+  make_electron_processes behind a default-off factory flag; the at-rest
+  terminate() pair cannot double-fire.
+
+3. PIPELINE + VALIDATION REFERENCES (W1)
+----------------------------------------
+* tests/test_e5_consistency.py: coverage (every ionisation xs has its
+  recoil spectrum — Omega2 reads the pair without the relaxation binding);
+  second-moment sanity (finite, positive, monotone in w_cut, -> 0 with
+  w_cut, the sharp bound Omega2 <= w_cut * soft first moment); the
+  EEDL-vs-Rutherford/Bohr physics cross-check; pinned Heitler points
+  (shared with the C++ test so the two implementations cannot drift);
+  P_flight reference sanity; the kappa-regime bookkeeping for the C++
+  thin-slab gates (Vavilov band, never Landau — moment gates are valid).
+* data_pipeline/landau_reference.py — analytic Landau/Vavilov closed forms
+  (xi, kappa_soft, the restricted Bohr variance): the committed VALIDATION
+  reference for the straggling leg (the Moller/Highland pattern).
+* data_pipeline/annihilation_reference.py — the Heitler closed form + the
+  CSDA in-flight probability integral from the committed stopping tables
+  (script prints reference P_flight values; the C++ gate integrates the
+  same quantity independently from the Material tables).
+* NO electron.bin regeneration (as the plan expected): Omega2 derives cold
+  from the E1-committed spectra, annihilation is closed-form, boundaries
+  are mechanics. photon.bin/electron.bin/relaxation.bin byte-identical.
+
+4. C++ VALIDATION (W4 — graduated regression)
+---------------------------------------------
+* test_electron_e5_data.cpp: toy closed-form Omega2 across the w_cut sweep
+  (+inf = full second moment); hand-computed Heitler pins; soft-loss
+  sampler moment reproduction in both branches + the measured clamp
+  distortion; committed-data Omega2 vs the Rutherford/Bohr closed form
+  (Al, 35%).
+* test_electron_e5.cpp: exact-boundaries config validation; the NO-STRADDLE
+  proof on an instrumented layered run (a Navigator wrapper checks every
+  hinted query position lies in the hinted cell — with convex slab cells
+  that contains every sub-move; plus the in-loop Debug assertion); exact
+  A/B vs legacy agrees on the books; straggling moments (mean preserved,
+  variance = Omega2 * L, f_max sweep = branch sweep = step-size
+  independence); per-event annihilation Liskov identity with the 2 m_e c^2
+  budget term and exact momentum conservation; type-aware selection;
+  committed-data gates — the transported in-flight fraction vs the CSDA
+  integral (Al + Pb, self-consistency), the photon continuum above 511 keV
+  (A/B: absent with the flag off), w_cut INVARIANCE of the per-history
+  deposited distribution (water, 5/10/50 keV, straggling on), V5
+  determinism with every channel live, and the layered Al|Au|Al
+  exact-vs-legacy interface A/B.
+* test_spectrum_sampler.cpp grew the energy2_below closed-form cases.
+
+5. BOOKKEEPING (W5)
+-------------------
+* plan.txt: E5 marked DONE, measured numbers + resolved open questions
+  written back, PHASE 7 CLOSE-OUT note (the next plan is Phase 8's).
+* rough_plan.txt: Phase 7 marked DONE 2026-07-19 with the E5 summary.
+* ARCHITECTURE.md: the new seams (type-aware electron-process selection +
+  AnnihilationProcess, Omega2/annihilation columns + soft_loss_sampler in
+  the data layer, the exact-boundary hinge + the three switches).
+* docs/edge_cases.txt: E3 hinge-straddle and no-straggling entries
+  RESOLVED with pointers; new E5 section (credited-deflection second-order
+  bias, neglected excitation/soft-radiative variance, sampler branches and
+  clamps, free-at-rest annihilation target, the U7 ledger closing, kerma
+  kept permanently, intrinsic secondary angles as a recorded permanent
+  limitation).
