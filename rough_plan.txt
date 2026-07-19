@@ -435,6 +435,24 @@ Phase 7 - Full electron/positron transport  [DONE 2026-07-19: E1 2026-07-13, E2 
   every pre-E5 suite bit-for-bit. Kerma mode is KEPT permanently; the U7
   positron-data interim closes as a documented permanent limitation.
   plan.txt has the measured numbers and the Phase 7 close-out.
+  RECORD RETIRED (2026-07-19, post-merge): the Phase 7 engineering record —
+  plan.txt (staged detailed plans, measured numbers, resolved open
+  questions, close-out) and changes_E1..E5.txt (per-stage change summaries
+  + review records) — was removed from the tree once the phase merged.
+  Every "plan.txt has ..." pointer above and in code/test comments resolves
+  in git history (last present at the Phase 7 review merge, PR #37).
+  Follow-ups carried forward for a later plan:
+    * commit the published calorimetric layered-media benchmarks (Lockwood
+      et al. SAND79-0414 / digitised EGS-PENELOPE curves) from a session
+      with verifiable access, provenance-noted, and tighten the layered
+      interface gate against them (the E5 environment caveat);
+    * decide whether the recommended production electron switch set
+      (w_cut = k_cut = 0.01 MeV, GS + mixed mu_cut = 0.9, exact
+      boundaries, straggling, in-flight annihilation) flips on by default
+      — a post-Phase-7 cleanup BY PLAN, not silently (measured A/B costs
+      are in the retired plan's E5 RESULTS block);
+    * intrinsic secondary emission angles stay a documented permanent
+      limitation (docs/edge_cases.txt) until a plan decides otherwise.
 
 Phase 8 - Neutron transport
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,
