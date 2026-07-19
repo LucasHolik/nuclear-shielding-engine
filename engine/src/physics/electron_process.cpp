@@ -1,8 +1,10 @@
 #include "nse/physics/electron_process.hpp"
 
+#include "nse/core/constants.hpp"
 #include "nse/physics/kinematics.hpp"
 #include "nse/physics/relaxation.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <vector>
@@ -129,6 +131,95 @@ double HardBremsProcess::sample(transport::Particle &p,
   secondaries.push(photon);
 
   p.energy = energy - k;
+  return 0.0;
+}
+
+namespace
+{
+// Heitler differential in the reduced photon energy zeta = k / (E + 2m):
+// dsigma/dzeta ~ S(zeta) + S(1 - zeta) on [zeta_min, 1/2], with
+//   S(z) = -(gamma+1)^2 + (gamma^2 + 4 gamma + 1)/z - 1/z^2,
+//   zeta_min = 1 / (gamma + 1 + sqrt(gamma^2 - 1))
+// (the kinematic bound where the softer photon points straight backward).
+// The antiderivative is closed-form, so the CDF is inverted by bisection —
+// per annihilation event (rare), not per step (U4).
+double heitler_antiderivative(double z, double gamma)
+{
+  const double gp1 = gamma + 1.0;
+  return -gp1 * gp1 * z + (gamma * (gamma + 4.0) + 1.0) * std::log(z) +
+         1.0 / z;
+}
+
+double heitler_cdf_unnorm(double z, double zeta_min, double gamma)
+{
+  // integral over [zeta_min, z] of S(t) + S(1 - t) dt.
+  return (heitler_antiderivative(z, gamma) -
+          heitler_antiderivative(zeta_min, gamma)) +
+         (heitler_antiderivative(1.0 - zeta_min, gamma) -
+          heitler_antiderivative(1.0 - z, gamma));
+}
+} // namespace
+
+double AnnihilationProcess::sample(transport::Particle &p,
+                                   const data::Material & /*mat*/,
+                                   random::Rng &rng,
+                                   transport::ParticleStack &secondaries) const
+{
+  const double m = core::kElectronMassMeV;
+  const double e_kin = p.energy;
+  const double gamma = 1.0 + e_kin / m;
+  const double e_tot = e_kin + 2.0 * m; // both photons' lab energies sum
+  const double p_mom = std::sqrt(e_kin * (e_kin + 2.0 * m));
+  const double zeta_min = 1.0 / (gamma + 1.0 + std::sqrt(gamma * gamma - 1.0));
+
+  // Sample the softer photon's fraction zeta in [zeta_min, 1/2] by inverting
+  // the closed-form CDF (monotone: the integrand is non-negative on the
+  // kinematic range). One uniform; ~60 bisections of cheap closed forms.
+  double zeta = 0.5;
+  if(zeta_min < 0.5 - 1e-12)
+  {
+    const double target =
+        rng.next_double() * heitler_cdf_unnorm(0.5, zeta_min, gamma);
+    double lo = zeta_min, hi = 0.5;
+    for(int it = 0; it < 60; ++it)
+    {
+      const double mid = 0.5 * (lo + hi);
+      (heitler_cdf_unnorm(mid, zeta_min, gamma) < target ? lo : hi) = mid;
+    }
+    zeta = 0.5 * (lo + hi);
+  }
+
+  // Two-body kinematics: a photon of lab energy k leaves the positron
+  // direction at cos(theta) = (E_tot/p)(1 - m/k); the pair shares one
+  // azimuthal plane (phi, phi + pi), so transverse momentum balances by
+  // construction. Non-collinear in flight, back-to-back in the E -> 0 limit.
+  const double k1 = zeta * e_tot;
+  const double k2 = e_tot - k1;
+  const double phi = 2.0 * std::numbers::pi * rng.next_double();
+  const auto photon_cos = [&](double k) {
+    return p_mom > 0.0
+               ? std::clamp(e_tot / p_mom * (1.0 - m / k), -1.0, 1.0)
+               : 1.0;
+  };
+
+  transport::Particle photon = p;
+  photon.type = transport::ParticleType::photon;
+  photon.alive = true;
+  photon.collided = true;
+  photon.energy = k1;
+  photon.direction = rotate_direction(p.direction, photon_cos(k1), phi);
+  secondaries.push(photon);
+  photon.energy = k2;
+  photon.direction =
+      rotate_direction(p.direction, photon_cos(k2), phi + std::numbers::pi);
+  secondaries.push(photon);
+
+  // The primary dies in the event; the pushed photons carry E_kin + 2 m_e
+  // c^2 — the kinetic loss plus the annihilation budget booked at emission
+  // (U3). Nothing deposits locally, and the loop's while(p.alive) exits
+  // without the at-rest terminate() (no double annihilation).
+  p.energy = 0.0;
+  p.kill();
   return 0.0;
 }
 
