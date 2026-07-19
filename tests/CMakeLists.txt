@@ -38,6 +38,7 @@ add_executable(nse_tests
   engine/transport/test_cascade.cpp
   engine/transport/test_electron_transport.cpp
   engine/transport/test_electron_multiple_scattering.cpp
+  engine/transport/test_electron_mixed_elastic.cpp
   engine/transport/test_electron_backscatter.cpp
   engine/transport/test_electron_coupling.cpp
 )

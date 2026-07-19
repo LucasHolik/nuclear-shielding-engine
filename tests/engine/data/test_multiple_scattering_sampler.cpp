@@ -47,13 +47,13 @@ MultipleScatteringSampler forward_peaked(MsConfig cfg = {})
   return MultipleScatteringSampler(e, mu, pdf, sigma_el, cfg);
 }
 
-// A strongly forward-peaked screened-Rutherford law f(mu) ~ 1/(1 - mu + 2*eta)^2
-// on a fine mu grid clustered at mu = 1 (G_1 ~ 0.9995 for eta = 2.5e-5) — the
-// real-EEDL elastic regime. Such a law has Legendre moments out to l ~
-// 1/sqrt(eta) (hundreds), so the truncated-L reconstruction rings at small s;
-// this exercises the small-angle fallback.
-MultipleScatteringSampler screened_rutherford(double eta_screen, double sigma_el,
-                                              MsConfig cfg = {})
+// A strongly forward-peaked screened-Rutherford law f(mu) ~ 1/(1 - mu +
+// 2*eta)^2 on a fine mu grid clustered at mu = 1 (G_1 ~ 0.9995 for eta
+// = 2.5e-5) — the real-EEDL elastic regime. Such a law has Legendre moments out
+// to l ~ 1/sqrt(eta) (hundreds), so the truncated-L reconstruction rings at
+// small s; this exercises the small-angle fallback.
+MultipleScatteringSampler
+screened_rutherford(double eta_screen, double sigma_el, MsConfig cfg = {})
 {
   const int n = 3000;
   std::vector<double> mu(n), pdf(n);
@@ -83,7 +83,8 @@ TEST_CASE("MS sampler: transport moment matches the analytic law")
              WithinRel(1.0 - std::exp(-0.5), 1e-9));
 
   const auto fwd = forward_peaked();
-  CHECK_THAT(fwd.sigma_transport(1.0), WithinRel(2.0 * (1.0 - 1.0 / 3.0), 1e-9));
+  CHECK_THAT(fwd.sigma_transport(1.0),
+             WithinRel(2.0 * (1.0 - 1.0 / 3.0), 1e-9));
   // s = path * 2; 1 - G_1 = 2/3.
   CHECK_THAT(fwd.mean_one_minus_cos(1.0, 0.25),
              WithinRel(1.0 - std::exp(-0.25 * 2.0 * (2.0 / 3.0)), 1e-9));
@@ -184,6 +185,56 @@ TEST_CASE("MS sampler: forward-peaked law deflects less than isotropic")
   // At equal collision count the forward-peaked law keeps more forward memory.
   // iso: s = 0.5, 1-G1 = 1;  fwd: s = 0.5, 1-G1 = 2/3.
   CHECK(fwd.mean_one_minus_cos(1.0, 0.25) < iso.mean_one_minus_cos(1.0, 0.5));
+}
+
+TEST_CASE("MS sampler: needle moments survive extreme pdf magnitudes")
+{
+  // E4 numerics regression. EEDL's high-energy elastic rows are needles: pdf
+  // values ~ 1e12 concentrated within 1e-6 of mu = 1 (support cut at
+  // 0.999999), with 1 - G_1 ~ 1e-5. The E3 antiderivative-difference form
+  // lost ~1e-4 ABSOLUTE on such rows, collapsing 1 - G_1 to ~0 (Sigma_tr
+  // thousands of times too small at the 10 MeV rows — the seed of the E3
+  // low-Z backscatter failure once gap interpolation went log-log). The
+  // rewritten integrator accumulates the momentum-transfer moments as
+  // positive sums; this pins it against a stable t-space reference.
+  const double eta = 1e-7, mu_max = 0.999999;
+  const int n = 90;
+  std::vector<double> t_grid(n), mu(n), pdf(n);
+  // log-spaced in t = 1 - mu from the support cut down to the backward pole
+  const double t_lo = 1.0 - mu_max, t_hi = 2.0;
+  for(int i = 0; i < n; ++i)
+  {
+    const double f = static_cast<double>(i) / (n - 1);
+    // descending t -> ascending mu
+    t_grid[i] = t_hi * std::pow(t_lo / t_hi, f);
+    mu[i] = 1.0 - t_grid[i];
+    const double d = t_grid[i] + 2.0 * eta;
+    pdf[i] = 1.0 / (d * d);
+  }
+  const auto g = MultipleScatteringSampler::single_scatter_moments(mu, pdf, 8);
+
+  // Stable reference computed directly in t-space (no cancellation): for the
+  // piecewise-linear pdf, mass = sum trapezoids and the transport moment is
+  // int t f dt, both exact per segment.
+  double mass = 0.0, tmom = 0.0;
+  for(int i = 0; i + 1 < n; ++i)
+  {
+    const double ta = t_grid[i + 1], tb = t_grid[i]; // ta < tb
+    const double pa = pdf[i + 1], pb = pdf[i];
+    mass += 0.5 * (pa + pb) * (tb - ta);
+    // f(t) linear from (ta,pa) to (tb,pb): int t f dt exact
+    const double m = (pb - pa) / (tb - ta);
+    const double c = pa - m * ta;
+    tmom +=
+        c * 0.5 * (tb * tb - ta * ta) + m * (tb * tb * tb - ta * ta * ta) / 3.0;
+  }
+  CHECK_THAT(g[0], WithinRel(mass, 1e-9));
+  const double one_minus_g1 = 1.0 - g[1] / g[0];
+  CHECK_THAT(one_minus_g1, WithinRel(tmom / mass, 1e-6));
+  // The needle really is this extreme — the old form failed by orders of
+  // magnitude here.
+  CHECK(tmom / mass < 1e-4);
+  CHECK(one_minus_g1 > 0.0);
 }
 
 TEST_CASE("MS sampler: rejects malformed construction")
