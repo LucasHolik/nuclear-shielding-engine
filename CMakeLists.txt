@@ -19,7 +19,12 @@ add_library(nse_warnings INTERFACE)
 if(MSVC)
   target_compile_options(nse_warnings INTERFACE /W4 $<$<BOOL:${NSE_WERROR}>:/WX>)
 else()
-  target_compile_options(nse_warnings INTERFACE -Wall -Wextra $<$<BOOL:${NSE_WERROR}>:-Werror>)
+  # -Wno-psabi silences GCC's purely-informational note about the C++17
+  # std::pair<double,double> parameter-passing ABI change (fixed in GCC 10.1).
+  # It only fires on AArch64 (e.g. the arm64 CI Docker container on Apple
+  # Silicon), floods the build log, and describes an ABI break that cannot
+  # occur here — every TU is built with one compiler. No effect on x86_64.
+  target_compile_options(nse_warnings INTERFACE -Wall -Wextra -Wno-psabi $<$<BOOL:${NSE_WERROR}>:-Werror>)
 endif()
 
 add_subdirectory(engine)
