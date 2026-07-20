@@ -1,0 +1,263 @@
+PHASE 8 STAGE N1 — NEUTRON DATA PIPELINE + DATA LAYER: CHANGE LOG
+================================================================
+
+Scope: plan.txt "STAGE N1 — DATA PIPELINE + DATA LAYER" (work packages
+N1.1-N1.7). The gate stage: turn the pre-processed ENDF/B-VIII.0 HDF5
+neutron subset into clean NSDB tables and give the engine a physics-free
+data layer over them. No transport code (that is N2+).
+
+Environment note (plan O1 resolved): the openmc-equipped pipeline run was
+achieved in-session (openmc 0.15.3 from conda-forge via micromamba;
+GitHub blocked, openmc not on PyPI). The official ENDF/B-VIII.0 HDF5
+tarball (endfb80.tar.xz, 3.38 GB) was fetched from the stable
+openmc.org/data anl.box.com link, SHA-256-pinned from the first verified
+download, and the whole build + validate ran locally. N1 therefore
+CLOSES with real committed binaries, not the wired-and-auto-skipping
+fallback.
+
+Result: full C++ suite green in Debug + Release (256/256), pipeline suite
+111 passed / 1 skipped, xvfb app smoke green WITH and WITHOUT the neutron
+binaries present, every pre-existing photon/electron suite bit-for-bit.
+
+
+N1.1 — CONTRACT FIRST: docs/data_format.md
+------------------------------------------
+Written before any code, extended after inspecting the real evaluations
+(the plan's "MT=91 = Kalbach-Mann" assumption was too narrow).
+format_version stays 1 (adding kinds/ids is not a container change).
+
+New component-id roster (8-20) and new/extended kinds:
+  * 2.8  `grid`        - per-nuclide union energy grid (verbatim, MeV).
+  * 2.9  `xs_lin`      - reaction xs on the union grid: sigma array +
+                         scalar threshold_index (comp 8) + scalar Q
+                         (comp 9). LINEAR-linear; sigma >= 0 permitted
+                         (resonance dips); no ln arrays.
+  * 2.10 `pair`        - (E, value, INT code) tables (photon yields,
+                         multi-law applicability weights, evaporation
+                         parameters).
+  * 2.11 `correlated`  - Kalbach-Mann: spectrum layout + parallel r
+                         (comp 11) and a (comp 12) + interp codes + frame.
+  * 2.12 neutron-use `spectrum` extensions: frame (comp 13), per-dist
+                         interp code (comp 14), and the photon-spectrum
+                         discrete-line prefix count (comp 10).
+  * 2.13 `tabulated_ae`- fully tabulated energy-angle: two ragged levels
+                         (E_out pdf + per-E_out mu tables), comp 15-18.
+  * 2.14 `photon_lines`- per-reaction photon-production directory: per
+                         product yield table + line energy (comp 19) +
+                         flags (comp 20; continuous / primary).
+  Frames: 1 = lab, 2 = centre-of-mass.
+  Ragged incident grids are non-decreasing (duplicate discontinuity
+  pairs allowed, never three equal) - the angular sibling of the xs
+  edge-pair convention.
+
+New library sections:
+  * 3.4 `neutron.bin` (incident): z = NUCLIDE INDEX (1..N), z=0 directory
+    of ZA (0,1) / AWR (0,2) / natural abundance (0,3). Per-nuclide table
+    ids: grid=1, residual=2, xs 1000+MT, total 1001 (derived), dist
+    blocks 2000/4000+MT + angular 3000/5000+MT + applicability
+    6000/7000+MT, photon lines 8000+MT, photon spectrum 9000+MT.
+    Reaction set (D8): elastic (2), discrete levels (51-90), continuum
+    (91), capture (102), charged-particle absorption per-MT partials
+    (600-849), family sums (103-107) dropped when partials exist, the
+    derived residual lump, and the derived transport total.
+  * 3.5 `neutron_thermal.bin` (companion): z = thermal-law index, z=0
+    directory of AWR (0,2) + thermal_law_id (0,4). thermal_law_id enum:
+    1 = H_in_H2O, 2 = H_in_CH2 (both bind H1, ZA 1001). Per-law grid +
+    inelastic xs + tabulated_ae distribution + optional incoherent-
+    elastic [sigma_b, W] parameters (id 21).
+
+Neutron tables are NOT window-clipped (section 4's photon/electron window
+does not apply). All energies converted eV->MeV once, at extraction.
+
+
+N1.2 — SOURCES + FETCH
+----------------------
+* sources.py: added `endfb80_hdf5` row (official OpenMC ENDF/B-VIII.0
+  HDF5, incident neutron + thermal S(a,b), NJOY 2016.68). URL is the
+  openmc.org/data anl.box.com static link; served filename endfb80.tar.xz
+  (Content-Disposition). sha256
+  200cc6b97aa8cacc3f70ebc169bb91cf39381875fc80fb91ec5d84292da9b970
+  recorded from the first verified download (2026-07-20). Added a
+  per-row `mirror_env` field (default NSE_EPICS_MIRROR).
+* fetch.py: resolve_url now reads the source's own mirror_env, so the
+  new NSE_ENDF_MIRROR mirrors the neutron tarball the way NSE_EPICS_MIRROR
+  mirrors the EPICS .ALL files. Hashes enforced regardless of origin.
+* test_sources.py: box static-URL carve-out + endfb80 row assertions.
+
+
+N1.3 — EXTRACTION
+-----------------
+* readers.py (the ONLY openmc-touching module; grep-enforced):
+  - read_incident_neutron(): one nuclide at 293.6 K -> plain numpy/dict
+    (source units), classifying MTs into transported / absorption
+    partials / residual / derived, decoding every neutron- and
+    photon-product distribution (UncorrelatedAngleEnergy, KalbachMann,
+    CorrelatedAngleEnergy, LevelInelastic, ContinuousTabular,
+    Evaporation, Discrete/Mixture photon lines) and asserting neutron
+    yields == 1, fission MTs rejected.
+  - read_thermal(): incoherent inelastic (tabulated energy-angle) +
+    optional incoherent elastic (two-param closed form); other
+    representations hard-error.
+  - natural_isotopes() / openmc_version() helpers.
+* binfmt.py: new kind constructors matching data_format.md 2.8-2.14
+  (grid_table, xs_lin_table, pair_table, neutron_spectrum_table,
+  correlated_table, tabulated_ae_table, photon_lines_table,
+  neutron_angular_table) + the new component-id constants and shared
+  ragged/edge-pair validators. Mixture flattening keeps openmc's already-
+  weighted component values verbatim (weights are the component masses).
+* extract_neutron.py (NEW): the 39-nuclide preset-material subset (D2),
+  the z=0 directories, per-nuclide grid + xs_lin reactions with Q, the
+  derived transport total and residual lump as EXACT sums on the union
+  grid (the source stores no MT=1, so the total is built, not read -
+  collision probabilities sum to exactly 1), distribution/photon tables,
+  and both thermal laws split into their own file. Emits manifest stats
+  (residual fraction, family-sum deviation, photonless channels).
+  Sub-noise negative pdf entries (~-2e-28, single-precision ACE
+  ancestry) are clamped to 0; anything beyond relative noise hard-errors.
+* cli.py: `build-neutron` command (extracts the subset's HDF5 members
+  from the verified tarball idempotently, then builds neutron.bin +
+  neutron_thermal.bin); wired into `build` and `all`; `validate` now
+  runs the neutron gate too.
+
+
+N1.4 — STORAGE (measured, not guessed)
+--------------------------------------
+A single neutron.bin came out at 110.6 MB - over GitHub's 100 MB hard
+per-file limit. Resolved by the sublibrary split the source itself uses
+(incident vs thermal), which is format-legal (no multi-file concept to
+break):
+  * neutron.bin          70.5 MB  (incident, 39 nuclides)
+  * neutron_thermal.bin  40.1 MB  (2 S(a,b) laws)
+Both committed in PLAIN GIT - no LFS, so the LFS-quota failure mode never
+exists. Release-asset fallback documented, not built.
+
+
+N1.5 — PIPELINE GATES (all green)
+---------------------------------
+* validate_neutron.py (NEW): reads the committed bytes (no openmc dep),
+  runs the 2200 m/s (0.0253 eV) spot checks vs the committed Atlas
+  reference, the B10 1/v shape below 1 eV, and distribution sanity
+  (normalisation + mu domain + Kalbach r in [0,1]) over every stored pdf.
+  Writes data/processed/neutron_validation_report.json.
+* tests/references/neutron_thermal_reference.json + .provenance.md (NEW):
+  Mughabghab Atlas thermal-point constants (H1 0.3326 b, B10(n,a) 3844 b,
+  N14(n,p) 1.83 b, Fe56 2.59 b, Pb207 0.712 b, ...), each independently
+  cross-checked against the ENDF/B-VIII.0 evaluation at extraction.
+  C12/O16 capture deliberately excluded (evaluation-vs-Atlas spread > the
+  few-percent gate; noted in provenance).
+* test_committed_neutron.py + test_neutron_roundtrip.py (NEW): the N1.5
+  gates as pytest (committed ones need no openmc; round-trip/determinism
+  need openmc + the raw subset, auto-skip otherwise), plus bitwise
+  round-trip and full-rebuild payload-hash determinism.
+* conftest.py: neutron_processed / neutron_lib_dir fixtures with skips.
+Results: 9/9 spot checks in tolerance (worst +1.07%, Al27 capture),
+B10 1/v to 0.03%, 32,949 distributions normalised within 8.4e-6
+(continuous) / 1.3e-7 (mu), family-sum consistency 3.7e-5, deterministic.
+
+Note vs plan wording: the "residual clamp statistic" became moot - the
+built-total design means the total is the exact channel sum, so the gate
+checks family-sum-vs-partials consistency instead. The residual fraction
+per nuclide is still recorded in neutron.json for N5.
+
+
+N1.6 — ENGINE DATA LAYER (written against data_format.md only)
+--------------------------------------------------------------
+* neutron_tables.hpp (NEW): the taxonomy - z=0 directory ids, MT-blocked
+  table ids, neutron component ids, thermal_law_id enum. Constants only,
+  physics-free (the photon_tables.hpp idiom).
+* linear_xs_table.hpp (NEW): LinearXsTable - lin-lin interpolation over
+  one neutron reaction on its nuclide's union grid. SRP SIBLING of
+  CrossSectionTable, NOT a modification (the photon log-log hot path grew
+  no branch). Omission convention below threshold_index (returns 0);
+  hard RangeError outside the grid; carries evaluated Q. One binary
+  search + fma, no virtuals.
+* neutron_data.hpp / .cpp (NEW): NeutronData / NeutronThermalData - bind
+  a DataLibrary and hand out the z=0 directories (ZA/AWR/abundance - the
+  engine never hard-codes either, the atomic_weights.hpp idiom) plus
+  per-nuclide / per-law typed views. Views only, no physics/sampling
+  (the RelaxationData idiom). Validate directory structure on construct.
+* material.hpp / .cpp: Material::bind_neutron (the THIRD independent
+  binding alongside bind() / bind_electron() - photon-only and electron
+  runs pay nothing). Cold: expands the element composition to nuclides
+  via the committed abundance directory (asserts per-element abundances
+  sum to 1), builds the MATERIAL-LEVEL union grid (intersection coverage,
+  every nuclide's points kept verbatim) with flat Sigma_t precomputed -
+  ONLY Sigma_t (the flight-step hot path: one binary search + lin-lin
+  fma). Per-nuclide LinearXsTable views kept for per-collision splits
+  (N2+). Thermal-law declaration validated HARD (missing law/H1/AWR
+  mismatch = FormatError, never a silent fallback, D7). New queries:
+  neutron_sigma_total, neutron_e_min/max, neutron_grid_size, per-nuclide
+  accessors, neutron_thermal_law/cutoff.
+* engine/CMakeLists.txt: + src/data/neutron_data.cpp.
+
+
+N1.7 — C++ REGRESSION + APP STARTUP
+-----------------------------------
+* test_linear_xs_table.cpp (NEW): synthetic-NSDB unit tests - exact grid
+  hits, lin-lin midpoints (proving NOT log-log), below-threshold zero,
+  zero-valued resonance dips, hard RangeError, structural FormatErrors.
+* test_neutron_data.cpp (NEW): NeutronData directory resolution +
+  malformed-directory rejection, and bind_neutron's element expansion /
+  union Sigma_t / thermal-law hard-error paths - all closed-form.
+* test_neutron_regression.cpp (NEW): committed-binary regression in the
+  Phase 2 idiom. Payload-hash PINS (regenerating the data without
+  updating the pins fails the suite), the Atlas spot-check table
+  transcribed and run through DataLibrary -> NeutronData -> Material, B10
+  1/v, evaluated Q anchors, and every preset material binding (the D2
+  subset-coverage assertion) with Sigma_t == the per-nuclide sum. Data
+  absence FAILS (not skips) - a broken checkout, per tests/CMakeLists.txt.
+* tests/CMakeLists.txt: + the three neutron test files.
+* app/src/model/preset_materials.{hpp,cpp}: opens neutron.bin +
+  neutron_thermal.bin NON-FATALLY (its own try/catch, like relaxation),
+  exposes neutron()/neutron_thermal(), and neutron-binds every preset
+  (Water/Concrete -> H-in-H2O, Borated resin -> H-in-CH2). Binds copies
+  first, commits only on full success, so a failure never leaves a
+  Material viewing a torn-down library. The resin's "photon-only until
+  Phase 8" note is retired.
+
+
+BOOKKEEPING / DOCS
+------------------
+* ARCHITECTURE.md: current milestone set to Phase 8 N1; new data-layer
+  seams (neutron_tables, linear_xs_table, neutron_data) and Material's
+  neutron binding documented; data/processed/ row updated for the split
+  binaries.
+* docs/edge_cases.txt: D8 residual lump, photonless absorption channels,
+  isotropic neutron-born gammas (N3), concrete's bound-water
+  approximation (O3), the clamped sub-noise negative pdf entries, and the
+  URR no-ptable treatment.
+* tools/data_pipeline/README.md: neutron extension - the new commands,
+  NSE_ENDF_MIRROR, build-neutron, committed sizes + N1.5 gate results.
+
+
+FILES (35 changed, +6791 / -39)
+-------------------------------
+New engine:   engine/include/nse/data/{neutron_tables,linear_xs_table,
+              neutron_data}.hpp, engine/src/data/neutron_data.cpp
+New pipeline: tools/data_pipeline/data_pipeline/{extract_neutron,
+              validate_neutron}.py, tests/{test_committed_neutron,
+              test_neutron_roundtrip}.py
+New tests:    tests/engine/data/{test_linear_xs_table,test_neutron_data,
+              test_neutron_regression}.cpp
+New data:     data/processed/{neutron.bin,neutron.json,
+              neutron_thermal.bin,neutron_thermal.json,
+              neutron_validation_report.json}
+New refs:     tests/references/neutron_thermal_reference.{json,
+              provenance.md}
+Modified:     docs/data_format.md, docs/edge_cases.txt, ARCHITECTURE.md,
+              engine/CMakeLists.txt, engine/include/nse/data/material.hpp,
+              engine/src/data/material.cpp, tests/CMakeLists.txt,
+              app/src/model/preset_materials.{hpp,cpp},
+              tools/data_pipeline/data_pipeline/{sources,fetch,readers,
+              binfmt,cli}.py, tools/data_pipeline/tests/{conftest,
+              test_sources}.py, tools/data_pipeline/README.md
+
+
+GATE STATUS (plan "Gate to pass N1")
+------------------------------------
+[x] all pipeline gates green (round-trip, spot checks, distributions,
+    determinism)
+[x] C++ suite green in Debug + Release (256/256)
+[x] app ON + OFF (xvfb smoke green with and without neutron.bin)
+[x] photon/electron suites bit-for-bit (nothing they touch changed)
+[x] binaries are real (O1 pipeline run achieved in-session)
