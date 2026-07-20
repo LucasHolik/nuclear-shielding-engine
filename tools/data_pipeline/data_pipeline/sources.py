@@ -22,6 +22,10 @@ class Source:
     sha256: str  # hex digest of the file as downloaded
     library: str  # human-readable library identification
     sublibrary: str
+    # Environment variable that redirects this source to a local mirror
+    # (fetch.resolve_url). Per-row data so each library family keeps its
+    # own mirror knob (NSE_EPICS_MIRROR / NSE_ENDF_MIRROR).
+    mirror_env: str = "NSE_EPICS_MIRROR"
 
 
 # The EPICS2017 archive on the IAEA Nuclear Data Section server. The main
@@ -54,6 +58,23 @@ SOURCES: tuple[Source, ...] = (
         sha256="3e95100afbbacb3cab7df47cfeb8bcd15fe4a63f60b0a12b13a281e0b19189f0",
         library="EPICS2017",
         sublibrary="EADL (atomic relaxation)",
+    ),
+    # Phase 8 (N1): the OpenMC official pre-processed ENDF/B-VIII.0 HDF5
+    # library (NJOY 2016.68: resonances reconstructed, Doppler-broadened;
+    # incident neutron + thermal scattering, six temperatures per nuclide).
+    # Linked from https://openmc.org/data ("ENDF/B-VIII.0", Official Data
+    # Libraries); the anl.box.com static URL is an opaque token — the
+    # served file is named endfb80.tar.xz by its Content-Disposition, and
+    # a mirror (NSE_ENDF_MIRROR) serves it under that name. Hash recorded
+    # from the first verified download (2026-07-20).
+    Source(
+        name="endfb80_hdf5",
+        filename="endfb80.tar.xz",
+        url="https://anl.box.com/shared/static/uhbxlrx7hvxqw27psymfbhi7bx7s6u6a.xz",
+        sha256="200cc6b97aa8cacc3f70ebc169bb91cf39381875fc80fb91ec5d84292da9b970",
+        library="ENDF/B-VIII.0",
+        sublibrary="incident neutron + thermal S(a,b) (official OpenMC HDF5)",
+        mirror_env="NSE_ENDF_MIRROR",
     ),
 )
 
