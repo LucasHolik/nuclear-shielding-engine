@@ -114,17 +114,21 @@ D5. New table kinds (defined in data_format.md before any code):
         carrying the tabulated Kalbach r (precompound fraction) and a
         (slope) per outgoing-energy point, exactly as the processed
         library stores them. Sampling is closed-form given (r, a).
-    Per-nuclide table ids (section 3.4): 1 total (MT=1), 2 elastic (MT=2),
-    3 capture (MT=102), 4 continuum inelastic xs (MT=91), 5 lumped
-    residual absorption (D8, derived: MT=1 minus the transported parts —
-    pipeline-computed so the engine never does xs arithmetic), 10+i
-    discrete inelastic levels (MT=51+i): xs + Q + angular table, elastic
-    angular under its own id, photon-production yield/spectrum tables per
-    reaction where the evaluation provides them (MF=12/14/15 as exposed by
-    openmc.data), thermal tables (elastic + inelastic S(alpha,beta)
-    with their secondary distributions) under the thermal indices. Exact
-    id map is written into data_format.md in N1 — the doc, not this plan,
-    is the authority.
+    Per-nuclide table ids (section 3.4): total (MT=1), elastic (MT=2),
+    continuum inelastic (MT=91), one id per absorption-with-photon channel
+    (MT=102-107 where the nuclide has them, each with Q + its
+    photon-production tables), the lumped residual (D8, derived: MT=1
+    minus all transported parts — pipeline-computed so the engine never
+    does xs arithmetic), discrete inelastic levels (MT=51+i: xs + Q +
+    angular table), elastic angular under its own id, photon-production
+    yield/spectrum tables per reaction where the evaluation provides them
+    (as exposed by openmc.data, whatever their MF origin), thermal tables
+    (elastic + inelastic S(alpha,beta) with their secondary
+    distributions) under the thermal indices. A channel whose evaluation
+    carries NO photon data emits nothing and deposits its whole budget —
+    counted by the pipeline per nuclide and listed in edge_cases, never
+    silent. Exact id map is written into data_format.md in N1 — the doc,
+    not this plan, is the authority.
 
 D6. Interpolation/lookup engine-side: a new `nse::data::LinearXsTable`
     (sibling of CrossSectionTable, NOT a modification of it — SRP, and the
@@ -141,13 +145,19 @@ D7. Material neutron binding: `Material::bind_neutron(const DataLibrary&
       - expand the element composition to nuclides via the committed
         abundance directory (D4); number density per nuclide;
       - build the MATERIAL-LEVEL union energy grid (merge of the bound
-        nuclides' grids) and precompute flat Sigma_t, Sigma_scatter
-        (elastic + inelastic), Sigma_absorb (capture + residual) arrays on
-        it — the flight-step lookup is one binary search + fma, no
-        per-nuclide loop in the hot path. Memory is measured, not guessed:
-        expected O(10^5–10^6) points x 4 arrays per material, single-digit
-        MB — acceptable at cask scale; revisit only if measured otherwise
-        (the Phase 5 no-speculative-acceleration policy).
+        nuclides' grids) and precompute Sigma_t on it — ONLY Sigma_t: the
+        flight step (the true hot path) needs nothing else, and it gets
+        one binary search + fma, no per-nuclide loop. The
+        scatter/absorb/per-channel splits are needed only AT collisions
+        (orders of magnitude rarer), where per-nuclide LinearXsTable
+        lookups are fine. Memory is measured, not guessed: a
+        many-nuclide resonance material (steel, concrete) can push the
+        union grid to O(10^6) points, i.e. tens of MB for the two arrays
+        — expected acceptable at cask scale (a handful of materials); if
+        measurement says otherwise the fallback is per-nuclide
+        summation of Sigma_t per flight step (slower, near-zero memory),
+        NOT grid thinning — we never degrade the data (the Phase 5
+        no-speculative-acceleration policy, applied in both directions).
       - per-nuclide reaction lookups (needed only at collisions) stay as
         LinearXsTable views into the nuclide grids;
       - bind the thermal S(alpha,beta) table to the designated nuclide
@@ -160,27 +170,44 @@ D7. Material neutron binding: `Material::bind_neutron(const DataLibrary&
 
 D8. Reaction set v1 and the lumped residual: transported channels are
     elastic (MT=2), discrete-level inelastic (MT=51-90), continuum
-    inelastic (MT=91, Kalbach-Mann), radiative capture (MT=102). Everything
-    else in MT=1 — (n,p), (n,alpha), (n,2n), (n,3n), ... — becomes ONE
-    lumped residual-absorption channel: pipeline-derived sigma_residual =
-    sigma_total - sigma_elastic - sigma_inelastic - sigma_capture on the
-    union grid (clamped at >= 0; the clamp magnitude is a pipeline gate
-    statistic, must be at interpolation-noise level). On selection the
-    neutron is killed and its kinetic energy deposited locally, Q booked as
-    0 — secondaries of these channels are NOT produced in v1. This is a
-    deliberate, bounded, MEASURED approximation, not a silent one: the
+    inelastic (MT=91, Kalbach-Mann), and — as ONE process shape —
+    "absorption with photon production": radiative capture (MT=102) AND
+    the charged-particle absorptions (n,p)/(n,d)/(n,t)/(n,3He)/(n,alpha)
+    (MT=103-107), each an extracted per-MT channel with its evaluated Q
+    and photon-production tables. The charged-particle absorptions cannot
+    go into a mute lump: B-10's DOMINANT channel is (n,alpha) — the 0.478
+    MeV Li-7* gamma is the whole borated-resin story, and N-14(n,p)
+    matters for air — while their charged products have micron ranges, so
+    depositing them locally is physically right, not an approximation
+    (the kerma logic; edge_cases entry for the product photon anyway
+    being sampled isotropically). Mechanically they ARE capture: kill the
+    neutron, sample photons under the D10 budget (E_n + Q), deposit the
+    remainder — one process class, per-MT data.
+    The true lump is only what remains of MT=1: the neutron-multiplying /
+    multi-particle thresholds (n,2n), (n,3n), (n,np), ... — pipeline-
+    derived sigma_residual = sigma_total minus all transported channels
+    on the union grid (clamped at >= 0; the clamp magnitude is a pipeline
+    gate statistic, must be at interpolation-noise level). On selection
+    the neutron is killed and its kinetic energy deposited locally, Q
+    booked 0 — a deliberate, bounded, MEASURED approximation: the
     pipeline records the residual fraction of Sigma_t per nuclide vs
-    energy in the manifest, an N5 acceptance item quantifies the lumped
-    fraction over the cask spectrum (expected small: threshold reactions
-    live above ~5 MeV), and docs/edge_cases.txt gets the entry. (n,2n)
-    as a real multiplying channel is the first candidate for a follow-up
-    phase — it slots in as a new NeutronProcess subclass, no loop edit,
-    which is exactly the Open/Closed test the seam must pass.
+    energy in the manifest, an N5 acceptance item quantifies it over the
+    cask spectrum (expected small: these thresholds live above ~5-8 MeV),
+    and docs/edge_cases.txt gets the entry. (n,2n) as a real multiplying
+    channel is the first candidate for a follow-up phase — a new
+    NeutronProcess subclass, no loop edit, exactly the Open/Closed test
+    the seam must pass.
+    Unresolved-resonance-region self-shielding (probability tables) is
+    also out of scope v1: the pre-processed pointwise data carries the
+    smooth infinitely-dilute average through the URR, the standard
+    no-ptable treatment — edge_cases entry, revisit only if a validation
+    gate implicates it.
 
 D9. Thermal physics is two switchable layers, both default-ON for neutron
     transport but cleanly separable for validation A/B:
-      - FREE-GAS target motion (N4): below E < 400 kT (and always for
-        A < ~4 — the MCNP convention), elastic collisions sample the
+      - FREE-GAS target motion (N4): below E < 400 kT (and at all
+        energies for hydrogen — the MCNP convention), elastic collisions
+        sample the
         target velocity from a Maxwellian at the material temperature via
         the standard SVT constant-xs method; above, targets are static.
         This is runtime KINEMATICS, not data (the sigma tables are already
@@ -282,7 +309,12 @@ Work packages:
   N1.4 Storage: git LFS for neutron.bin per the rough plan, with one
        measure-first check: if the file lands well under the ~60 MB
        precedent of photon.bin, plain git is permitted instead (avoids the
-       LFS-quota failure mode entirely); if LFS, CI must fetch it and the
+       LFS-quota failure mode entirely). Note GitHub's hard 100 MB
+       per-file limit: a single neutron.bin plausibly exceeds it
+       (resonance grids are big), which forces LFS — or, if sharding is
+       ever needed, one NSDB file per nuclide group is format-legal
+       (the container has no multi-file concept to break); if LFS, CI must
+       fetch it and the
        committed-binary tests must fail loudly on an un-smudged pointer
        file. Release-asset fallback documented, not built, until needed.
   N1.5 Pipeline gates (Python side, the Phase 0 pattern):
@@ -315,9 +347,10 @@ session cannot fetch, but N1 does not CLOSE until the binaries are real.
 
 STAGE N2 — FAST-REGION TRANSPORT (ELASTIC + LUMPED ABSORPTION)
 --------------------------------------------------------------
-Neutrons move: elastic scattering off static nuclei, capture + residual as
-pure local absorption (no gammas yet — that is N3's coupling; booking is
-already on the D10 ledger so the audit is exercised from the start).
+Neutrons move: elastic scattering off static nuclei, every absorption
+channel as pure local absorption (no gammas yet — that is N3's coupling;
+booking is already on the D10 ledger so the audit is exercised from the
+start).
 
 Work packages:
   N2.1 The loop decision (D11): extract the compile-time-generic neutral
@@ -330,9 +363,10 @@ Work packages:
        the standard non-relativistic treatment (matches the evaluations'
        Newtonian kinematics convention).
   N2.3 ElasticScatterProcess (samples mu_CM from the bound angular table,
-       boosts to lab), CaptureProcess + ResidualAbsorptionProcess (v1:
-       absorb; capture's gamma emission arrives in N3 behind its
-       constructor switch, the Phase 6 idiom), NeutronProcessManager
+       boosts to lab), AbsorptionProcess (the one class behind every D8
+       absorption-with-photon channel, per-MT data; v1: absorb only —
+       gamma emission arrives in N3 behind its constructor switch, the
+       Phase 6 idiom) + ResidualAbsorptionProcess, NeutronProcessManager
        (Sigma splits + selection), make_neutron_processes factory.
   N2.4 Driver: neutron case in the dispatch; PencilBeam/PointIsotropic
        already take species — no source work needed yet.
@@ -343,9 +377,10 @@ Work packages:
              transmission matches exp(-Sigma_t x) within statistics —
              the Phase 4 anchor re-run for neutrons;
        V-N2c elastic energy distribution off static H and Pb vs the
-             analytic [alpha E, E] form (isotropic-CM energies uniform);
+             analytic [alpha E, E] form (uniform for isotropic CM — test
+             at energies where the evaluation IS isotropic, sub-100 keV);
        V-N2d slowing-down: infinite hydrogen medium, collision count to
-             thermalise ~ ln(E0/Eth)/xi (~18 for 2 MeV -> 1 eV), and the
+             thermalise ~ ln(E0/Eth)/xi (~18 for 2 MeV -> 0.025 eV), and the
              above-thermal flux ~ 1/E per lethargy (track-length tally);
        V-N2e V4 with the Q ledger strict in Debug (capture books +S_n even
              while the gamma is not yet emitted: deposited locally);
@@ -365,13 +400,15 @@ Work packages:
        de-excitation gammas from the evaluation's photon-production data
        where present; fallback single gamma of E_level (isotropic),
        counted + documented (edge_cases) where used.
-  N3.2 CaptureProcess grows its gamma cascade behind the constructor
-       switch: sample the capture photon spectrum (MF=12/15 tables) under
-       the D10 residual-closure budget rule. Emission isotropic (the
+  N3.2 AbsorptionProcess grows its gamma emission behind the constructor
+       switch: sample the channel's photon tables (radiative capture's
+       cascade spectrum; the discrete B-10 0.478 MeV line with its
+       branching) under the D10 residual-closure budget rule; channels
+       without photon data deposit the budget (D5). Emission isotropic (the
        intrinsic-angles limitation already documented for Phase 6/7
        extends to neutron-born gammas; same edge_cases entry).
   N3.3 Implicit capture with expected-value secondaries verified for
-       neutrons (the absorbed-weight phantom copy fires CaptureProcess so
+       neutrons (the absorbed-weight phantom copy fires AbsorptionProcess so
        capture gammas are never deleted by VR — the Phase 6 fix must hold
        here by construction, tested explicitly).
   N3.4 Validation:
