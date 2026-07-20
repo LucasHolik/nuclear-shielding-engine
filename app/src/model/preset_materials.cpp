@@ -42,7 +42,7 @@ std::vector<PresetMaterials::Entry> build_presets()
                                                              2.3)});
   // Phase 5 storage-cask materials. Steel is a plain carbon steel (1% C);
   // air is the NIST dry-air mix; the resin is 5 wt% borated polyethylene —
-  // a common cask neutron-shield stand-in (photon-only until Phase 8).
+  // the cask neutron shield (neutron-bound since Phase 8 N1).
   out.push_back({"Steel", Material::from_weight_fractions(
                               "Steel", {{6, 0.01}, {26, 0.99}}, 7.85)});
   out.push_back(
@@ -84,8 +84,7 @@ PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
     // Atomic relaxation (Phase 6): independent of the photon load and
     // equally non-fatal — without it the process set falls back to pure
     // kerma (relaxation() stays null).
-    const std::filesystem::path bin =
-        data_dir / "processed" / "relaxation.bin";
+    const std::filesystem::path bin = data_dir / "processed" / "relaxation.bin";
     relaxation_library_ = std::make_unique<nse::data::DataLibrary>(
         nse::data::DataLibrary::open(bin));
     relaxation_ =
@@ -96,6 +95,50 @@ PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
     relaxation_library_.reset();
     relaxation_.reset();
     relaxation_error_ = ex.what();
+  }
+
+  try
+  {
+    // Neutron data (Phase 8 N1): independent of the photon load and
+    // equally non-fatal — without it the presets stay photon/electron-only
+    // (neutron() stays null). Water and Concrete declare the H-in-H2O
+    // thermal law, Borated resin H-in-CH2 (D7).
+    neutron_library_ = std::make_unique<nse::data::DataLibrary>(
+        nse::data::DataLibrary::open(data_dir / "processed" / "neutron.bin"));
+    neutron_thermal_library_ =
+        std::make_unique<nse::data::DataLibrary>(nse::data::DataLibrary::open(
+            data_dir / "processed" / "neutron_thermal.bin"));
+    neutron_ = std::make_unique<nse::data::NeutronData>(*neutron_library_);
+    neutron_thermal_ = std::make_unique<nse::data::NeutronThermalData>(
+        *neutron_thermal_library_);
+    // Bind copies first and commit only when every preset succeeded, so a
+    // failure never leaves some Materials viewing a library this catch
+    // block is about to destroy.
+    std::vector<nse::data::Material> bound;
+    bound.reserve(entries_.size());
+    for(const Entry &e : entries_)
+    {
+      nse::data::NeutronBindOptions opts;
+      if(e.name == "Water" || e.name == "Concrete")
+        opts.thermal_law = nse::data::neutron::ThermalLaw::h_in_h2o;
+      else if(e.name == "Borated resin")
+        opts.thermal_law = nse::data::neutron::ThermalLaw::h_in_ch2;
+      if(opts.thermal_law != nse::data::neutron::ThermalLaw::none)
+        opts.thermal = neutron_thermal_.get();
+      nse::data::Material m = e.material;
+      m.bind_neutron(*neutron_, opts);
+      bound.push_back(std::move(m));
+    }
+    for(std::size_t i = 0; i < entries_.size(); ++i)
+      entries_[i].material = std::move(bound[i]);
+  }
+  catch(const std::exception &ex)
+  {
+    neutron_library_.reset();
+    neutron_thermal_library_.reset();
+    neutron_.reset();
+    neutron_thermal_.reset();
+    neutron_error_ = ex.what();
   }
 }
 

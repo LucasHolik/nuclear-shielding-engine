@@ -271,9 +271,7 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
                                 f"EEDL Z={z} MT={mt}: LAW=2 LANG={lang} "
                                 "unsupported (expected tabulated 12/14)"
                             )
-                        pairs = np.asarray(values, dtype=np.float64).reshape(
-                            n_mu, 2
-                        )
+                        pairs = np.asarray(values, dtype=np.float64).reshape(n_mu, 2)
                         dists.append((pairs[:, 0].copy(), pairs[:, 1].copy()))
                     angular[mt] = (e_inc, dists)
                 elif law == 8:
@@ -289,4 +287,503 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
             "spectrum": spectrum,
             "angular": angular,
         }
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Phase 8 (N1): incident-neutron + thermal S(alpha,beta) readers over the
+# pre-processed ENDF/B-VIII.0 HDF5 library. Everything returned is plain
+# numpy/dict structure in the SOURCE units (eV, barns, 1/eV); unit fixing
+# happens once, in extract_neutron. openmc object knowledge stays here.
+# ---------------------------------------------------------------------------
+
+# openmc interpolation nomenclature -> ENDF INT codes (the format stores the
+# INT code verbatim; only 1, 2 and 5 occur in the extracted subset).
+_TABULAR_INTERPOLATION = {
+    "histogram": 1,
+    "linear-linear": 2,
+    "linear-log": 3,
+    "log-linear": 4,
+    "log-log": 5,
+}
+
+
+def openmc_version() -> str:
+    import openmc
+
+    return openmc.__version__
+
+
+def natural_isotopes(symbol: str) -> list[tuple[str, int, int, float]]:
+    """Naturally occurring isotopes of an element: (name, Z, A, atom
+    fraction), ascending A, from openmc's IUPAC abundance table."""
+    from openmc.data import NATURAL_ABUNDANCE, zam
+
+    out = []
+    for name, abundance in NATURAL_ABUNDANCE.items():
+        z, a, m = zam(name)
+        if ATOMIC_SYMBOL[z] == symbol and m == 0:
+            out.append((name, z, a, float(abundance)))
+    if not out:
+        raise ValueError(f"no naturally occurring isotopes for {symbol!r}")
+    return sorted(out, key=lambda t: t[2])
+
+
+def _single_region_interpolation(tab, what: str) -> int:
+    """ENDF INT code of a single-region Tabulated1D / Tabular; hard error
+    on multi-region sources (the format stores one code per table)."""
+    interp = getattr(tab, "interpolation", None)
+    if isinstance(interp, str):
+        return _TABULAR_INTERPOLATION[interp]
+    interp = np.asarray(interp)
+    codes = set(interp.tolist())
+    if len(codes) != 1:
+        raise NotImplementedError(f"{what}: multi-region interpolation {interp}")
+    return int(codes.pop())
+
+
+def _pair(tab, what: str):
+    """(x, y, INT code) of a Tabulated1D; constant Polynomial -> None
+    (callers treat None as 'exactly 1')."""
+    from openmc.data import Polynomial, Tabulated1D
+
+    if isinstance(tab, Polynomial):
+        coeffs = np.asarray(tab.coef, dtype=np.float64)
+        if coeffs.size == 1:
+            return ("const", float(coeffs[0]))
+        raise NotImplementedError(f"{what}: non-constant Polynomial yield")
+    if isinstance(tab, Tabulated1D):
+        return (
+            np.asarray(tab.x, dtype=np.float64),
+            np.asarray(tab.y, dtype=np.float64),
+            _single_region_interpolation(tab, what),
+        )
+    raise NotImplementedError(f"{what}: unhandled function {type(tab).__name__}")
+
+
+def _angle_dict(angle, what: str):
+    """AngleDistribution -> {'e_ev', 'dists': [(mu, pdf, INT)]}."""
+    dists = []
+    for i, mu in enumerate(angle.mu):
+        if not hasattr(mu, "x"):
+            raise NotImplementedError(
+                f"{what}: angular entry {i} is {type(mu).__name__}, expected Tabular"
+            )
+        dists.append(
+            (
+                np.asarray(mu.x, dtype=np.float64),
+                np.asarray(mu.p, dtype=np.float64),
+                _single_region_interpolation(mu, f"{what} mu[{i}]"),
+            )
+        )
+    return {
+        "e_ev": np.asarray(angle.energy, dtype=np.float64),
+        "dists": dists,
+    }
+
+
+def _tabular_energy_dists(ct, what: str, allow_discrete: bool):
+    """ContinuousTabular -> [(eout_ev, pdf_per_ev, INT, n_discrete)].
+
+    Discrete lines (openmc Discrete / Mixture entries) become an entry
+    prefix: the first n_discrete (E, p) pairs are line energy +
+    line PROBABILITY; the rest are the continuous tabulated pdf. Mixture
+    weights are folded in so the total is preserved.
+    """
+    from openmc.stats import Discrete, Mixture, Tabular
+
+    out = []
+    for i, eo in enumerate(ct.energy_out):
+        who = f"{what} eout[{i}]"
+        if isinstance(eo, Tabular):
+            out.append(
+                (
+                    np.asarray(eo.x, dtype=np.float64),
+                    np.asarray(eo.p, dtype=np.float64),
+                    _single_region_interpolation(eo, who),
+                    0,
+                )
+            )
+            continue
+        if not allow_discrete:
+            raise NotImplementedError(f"{who}: {type(eo).__name__}")
+        if isinstance(eo, Discrete):
+            out.append(
+                (
+                    np.asarray(eo.x, dtype=np.float64),
+                    np.asarray(eo.p, dtype=np.float64),
+                    2,  # no continuum; code irrelevant but stored valid
+                    int(np.asarray(eo.x).size),
+                )
+            )
+            continue
+        if isinstance(eo, Mixture):
+            # ACE-derived mixtures: the components keep their RAW values —
+            # the discrete p already sum to the discrete fraction and the
+            # tabular pdf already integrates to the continuum fraction
+            # (Mixture.probability just restates those masses). Concatenate
+            # verbatim; the flattened distribution totals 1.
+            discrete = [d for d in eo.distribution if isinstance(d, Discrete)]
+            tabular = [d for d in eo.distribution if isinstance(d, Tabular)]
+            if len(discrete) != 1 or len(tabular) != 1 or len(eo.distribution) != 2:
+                raise NotImplementedError(f"{who}: unexpected Mixture shape")
+            d, t = discrete[0], tabular[0]
+            w = np.asarray(eo.probability, dtype=np.float64)
+            if abs(float(np.sum(np.asarray(d.p))) - float(w[0])) > 1e-6:
+                raise NotImplementedError(
+                    f"{who}: Mixture weights are not the component masses"
+                )
+            e = np.concatenate(
+                [np.asarray(d.x, dtype=np.float64), np.asarray(t.x, np.float64)]
+            )
+            p = np.concatenate(
+                [np.asarray(d.p, dtype=np.float64), np.asarray(t.p, dtype=np.float64)]
+            )
+            out.append(
+                (
+                    e,
+                    p,
+                    _single_region_interpolation(t, who),
+                    int(np.asarray(d.x).size),
+                )
+            )
+            continue
+        raise NotImplementedError(f"{who}: {type(eo).__name__}")
+    return out
+
+
+def _neutron_distribution(dist, rx, what: str):
+    """One AngleEnergy of a transported reaction's neutron product ->
+    neutral dict (see extract_neutron for the consumed shape)."""
+    from openmc.data import (
+        CorrelatedAngleEnergy,
+        KalbachMann,
+        UncorrelatedAngleEnergy,
+    )
+    from openmc.data.energy_distribution import (
+        ContinuousTabular,
+        Evaporation,
+        LevelInelastic,
+    )
+
+    frame = "cm" if rx.center_of_mass else "lab"
+    if isinstance(dist, KalbachMann):
+        dists = []
+        for i, eo in enumerate(dist.energy_out):
+            who = f"{what} KM eout[{i}]"
+            if not hasattr(eo, "x"):
+                raise NotImplementedError(f"{who}: {type(eo).__name__}")
+            eout = np.asarray(eo.x, dtype=np.float64)
+            r_tab = dist.precompound[i]
+            a_tab = dist.slope[i]
+            if not (
+                np.array_equal(np.asarray(r_tab.x), eout)
+                and np.array_equal(np.asarray(a_tab.x), eout)
+            ):
+                raise NotImplementedError(f"{who}: r/a grids differ from eout")
+            dists.append(
+                (
+                    eout,
+                    np.asarray(eo.p, dtype=np.float64),
+                    _single_region_interpolation(eo, who),
+                    np.asarray(r_tab.y, dtype=np.float64),
+                    np.asarray(a_tab.y, dtype=np.float64),
+                )
+            )
+        if frame != "cm":
+            raise NotImplementedError(f"{what}: Kalbach-Mann in lab frame")
+        return {
+            "law": "kalbach",
+            "frame": frame,
+            "e_ev": np.asarray(dist.energy, dtype=np.float64),
+            "dists": dists,
+        }
+    if isinstance(dist, CorrelatedAngleEnergy):
+        dists = []
+        for i, eo in enumerate(dist.energy_out):
+            who = f"{what} CAE eout[{i}]"
+            if not hasattr(eo, "x"):
+                raise NotImplementedError(f"{who}: {type(eo).__name__}")
+            mu_tables = []
+            for j, mu in enumerate(dist.mu[i]):
+                mu_tables.append(_mu_table(mu, f"{who} mu[{j}]"))
+            dists.append(
+                (
+                    np.asarray(eo.x, dtype=np.float64),
+                    np.asarray(eo.p, dtype=np.float64),
+                    _single_region_interpolation(eo, who),
+                    mu_tables,
+                )
+            )
+        return {
+            "law": "tabulated_ae",
+            "frame": frame,
+            "e_ev": np.asarray(dist.energy, dtype=np.float64),
+            "dists": dists,
+        }
+    if isinstance(dist, UncorrelatedAngleEnergy):
+        angle = None if dist.angle is None else _angle_dict(dist.angle, what)
+        e = dist.energy
+        if e is None:
+            energy = None
+        elif isinstance(e, LevelInelastic):
+            energy = {
+                "type": "level",
+                "threshold_ev": float(e.threshold),
+                "mass_ratio": float(e.mass_ratio),
+            }
+        elif isinstance(e, ContinuousTabular):
+            energy = {
+                "type": "tabular",
+                "e_ev": np.asarray(e.energy, dtype=np.float64),
+                "dists": _tabular_energy_dists(e, what, allow_discrete=False),
+            }
+        elif isinstance(e, Evaporation):
+            theta = _pair(e.theta, f"{what} evaporation theta")
+            if isinstance(theta[0], str):
+                raise NotImplementedError(f"{what}: constant evaporation theta")
+            energy = {
+                "type": "evaporation",
+                "e_ev": theta[0],
+                "theta_ev": theta[1],
+                "int": theta[2],
+                "u_ev": float(e.u),
+            }
+        else:
+            raise NotImplementedError(f"{what}: energy {type(e).__name__}")
+        return {
+            "law": "uncorrelated",
+            "frame": frame,
+            "angle": angle,
+            "energy": energy,
+        }
+    raise NotImplementedError(f"{what}: distribution {type(dist).__name__}")
+
+
+def _mu_table(mu, what: str):
+    """A per-outgoing-point mu entry: Tabular -> (mu, pdf, INT); Discrete
+    -> (mu, probabilities, 0)."""
+    from openmc.stats import Discrete, Tabular
+
+    if isinstance(mu, Tabular):
+        return (
+            np.asarray(mu.x, dtype=np.float64),
+            np.asarray(mu.p, dtype=np.float64),
+            _single_region_interpolation(mu, what),
+        )
+    if isinstance(mu, Discrete):
+        return (
+            np.asarray(mu.x, dtype=np.float64),
+            np.asarray(mu.p, dtype=np.float64),
+            0,
+        )
+    raise NotImplementedError(f"{what}: {type(mu).__name__}")
+
+
+def _photon_products(rx, what: str):
+    """Photon products of a reaction -> list of neutral dicts."""
+    from openmc.data.energy_distribution import ContinuousTabular
+    from openmc.data.product import Product
+
+    out = []
+    for p in rx.products:
+        if p.particle != "photon":
+            continue
+        assert isinstance(p, Product)
+        who = f"{what} photon[{len(out)}]"
+        y = _pair(p.yield_, f"{who} yield")
+        if len(p.distribution) != 1:
+            raise NotImplementedError(f"{who}: {len(p.distribution)} dists")
+        d = p.distribution[0]
+        e = getattr(d, "energy", None)
+        if type(e).__name__ == "DiscretePhoton" or type(d).__name__ == (
+            "DiscretePhoton"
+        ):
+            dp = e if type(e).__name__ == "DiscretePhoton" else d
+            out.append(
+                {
+                    "type": "line",
+                    "energy_ev": float(dp.energy),
+                    "primary": int(dp.primary_flag) == 2,
+                    "yield": y,
+                }
+            )
+        elif isinstance(e, ContinuousTabular):
+            out.append(
+                {
+                    "type": "continuous",
+                    "yield": y,
+                    "e_ev": np.asarray(e.energy, dtype=np.float64),
+                    "dists": _tabular_energy_dists(e, who, allow_discrete=True),
+                }
+            )
+        else:
+            raise NotImplementedError(f"{who}: photon energy {type(e).__name__}")
+    return out
+
+
+# MT classification for the neutron reader (ENDF reaction numbers — library
+# nomenclature, not format parsing). Derived/bookkeeping MTs carry KERMA,
+# damage, gas production or redundant sums and never enter transport totals.
+NEUTRON_TRANSPORTED_MTS = frozenset({2, 91, 102} | set(range(51, 91)))
+NEUTRON_FAMILY_MTS = frozenset({103, 104, 105, 106, 107})
+NEUTRON_PARTIAL_RANGES = {
+    103: range(600, 650),
+    104: range(650, 700),
+    105: range(700, 750),
+    106: range(750, 800),
+    107: range(800, 850),
+}
+NEUTRON_DERIVED_MTS = frozenset(
+    {1, 3, 4, 27, 101}
+    | set(range(201, 208))
+    | set(range(251, 254))
+    | {301, 444}
+    | set(range(900, 1000))
+)
+NEUTRON_FISSION_MTS = frozenset({18, 19, 20, 21, 38})
+# Summary MTs whose photon-production data ACE-derived files attach the
+# inelastic/nonelastic gamma cascades to; stored for N3 even though their
+# cross sections are redundant.
+NEUTRON_PHOTON_SUMMARY_MTS = frozenset({3, 4})
+
+
+def read_incident_neutron(path, temperature: str = "294K") -> dict:
+    """One nuclide's transport-relevant data at one temperature, as plain
+    numpy/dict structure in source units (eV, barns)."""
+    from openmc.data import IncidentNeutron
+
+    nuc = IncidentNeutron.from_hdf5(path)
+    if temperature not in nuc.energy:
+        raise ValueError(
+            f"{nuc.name}: temperature {temperature} not in {list(nuc.energy)}"
+        )
+    grid = np.asarray(nuc.energy[temperature], dtype=np.float64)
+
+    reactions: dict[int, dict] = {}
+    for mt_key, rx in nuc.reactions.items():
+        mt = int(mt_key)
+        if mt in NEUTRON_FISSION_MTS:
+            raise NotImplementedError(f"{nuc.name}: fission MT={mt} out of scope")
+        if mt in NEUTRON_DERIVED_MTS and mt not in NEUTRON_PHOTON_SUMMARY_MTS:
+            continue
+        what = f"{nuc.name} MT={mt}"
+        xs = rx.xs[temperature]
+        entry: dict = {
+            "q_value_ev": float(rx.q_value),
+            "center_of_mass": bool(rx.center_of_mass),
+        }
+        if mt not in NEUTRON_PHOTON_SUMMARY_MTS:
+            sigma = np.asarray(xs.y, dtype=np.float64)
+            _single_region_interpolation(xs, f"{what} xs")
+            threshold = grid.size - sigma.size
+            if threshold < 0 or not np.array_equal(np.asarray(xs.x), grid[threshold:]):
+                raise ValueError(f"{what}: xs grid is not a union-grid suffix")
+            entry["threshold_index"] = int(threshold)
+            entry["sigma"] = sigma
+        if mt in NEUTRON_TRANSPORTED_MTS or any(
+            mt in r for r in NEUTRON_PARTIAL_RANGES.values()
+        ):
+            neutron_products = [p for p in rx.products if p.particle == "neutron"]
+            dists = []
+            applicability = []
+            if neutron_products:
+                if len(neutron_products) != 1:
+                    raise NotImplementedError(
+                        f"{what}: {len(neutron_products)} neutron products"
+                    )
+            for p in neutron_products:
+                y = _pair(p.yield_, f"{what} neutron yield")
+                is_const = isinstance(y[0], str)
+                yield_one = y[1] == 1.0 if is_const else bool(np.all(y[1] == 1.0))
+                if not yield_one:
+                    raise NotImplementedError(f"{what}: neutron yield != 1")
+                if len(p.distribution) > 2:
+                    raise NotImplementedError(
+                        f"{what}: {len(p.distribution)} distribution slots"
+                    )
+                for k, d in enumerate(p.distribution):
+                    dists.append(_neutron_distribution(d, rx, f"{what} slot{k}"))
+                if len(p.distribution) > 1:
+                    for k, app in enumerate(p.applicability):
+                        applicability.append(_pair(app, f"{what} applicability[{k}]"))
+            entry["neutron_dists"] = dists
+            entry["applicability"] = applicability
+        entry["photon_products"] = _photon_products(rx, what)
+        reactions[mt] = entry
+
+    return {
+        "name": nuc.name,
+        "Z": int(nuc.atomic_number),
+        "A": int(nuc.mass_number),
+        "ZA": 1000 * int(nuc.atomic_number) + int(nuc.mass_number),
+        "awr": float(nuc.atomic_weight_ratio),
+        "grid_ev": grid,
+        "reactions": reactions,
+    }
+
+
+def read_thermal(path, temperature: str = "294K") -> dict:
+    """One thermal S(alpha,beta) evaluation at one temperature. Only the
+    representations of the two v1 laws are supported (format doc 3.4):
+    incoherent inelastic (tabulated energy-angle) plus optional incoherent
+    elastic in the two-parameter closed form."""
+    from openmc.data import ThermalScattering
+    from openmc.data.thermal import IncoherentElastic
+    from openmc.data.thermal_angle_energy import IncoherentInelasticAE
+
+    t = ThermalScattering.from_hdf5(path)
+    out: dict = {
+        "name": t.name,
+        "awr": float(t.atomic_weight_ratio),
+        "cutoff_ev": float(t.energy_max),
+        "nuclides": list(t.nuclides),
+    }
+
+    if t.elastic is not None:
+        xs = t.elastic.xs[temperature]
+        if not isinstance(xs, IncoherentElastic):
+            raise NotImplementedError(
+                f"{t.name}: elastic {type(xs).__name__} unsupported "
+                "(extend docs/data_format.md 3.4 first)"
+            )
+        out["elastic"] = {
+            "type": "incoherent_params",
+            "bound_xs_barns": float(xs.bound_xs),
+            "debye_waller_per_ev": float(xs.debye_waller),
+        }
+    else:
+        out["elastic"] = None
+
+    inel = t.inelastic
+    xs = inel.xs[temperature]
+    dist = inel.distribution[temperature]
+    if not isinstance(dist, IncoherentInelasticAE):
+        raise NotImplementedError(
+            f"{t.name}: inelastic {type(dist).__name__} unsupported "
+            "(extend docs/data_format.md 3.4 first)"
+        )
+    dists = []
+    for i, eo in enumerate(dist.energy_out):
+        who = f"{t.name} inelastic eout[{i}]"
+        mu_tables = [_mu_table(mu, f"{who} mu[{j}]") for j, mu in enumerate(dist.mu[i])]
+        dists.append(
+            (
+                np.asarray(eo.x, dtype=np.float64),
+                np.asarray(eo.p, dtype=np.float64),
+                _single_region_interpolation(eo, who),
+                mu_tables,
+            )
+        )
+    out["inelastic"] = {
+        "xs_e_ev": np.asarray(xs.x, dtype=np.float64),
+        "xs_barns": np.asarray(xs.y, dtype=np.float64),
+        "xs_int": _single_region_interpolation(xs, f"{t.name} inelastic xs"),
+        "dist": {
+            "law": "tabulated_ae",
+            "frame": "lab",
+            "e_ev": np.asarray(dist.energy, dtype=np.float64),
+            "dists": dists,
+        },
+    }
     return out

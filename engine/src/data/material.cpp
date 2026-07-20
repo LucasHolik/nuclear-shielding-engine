@@ -1180,4 +1180,191 @@ double Material::form_factor(int z, double x) const
   return element(z).coherent_ff->at(x);
 }
 
+// --------------------------------------------------------------------------
+// Neutron binding (Phase 8 N1, D7)
+// --------------------------------------------------------------------------
+
+void Material::bind_neutron(const NeutronData &data,
+                            const NeutronBindOptions &options)
+{
+  // Expand the element composition to nuclides via the committed
+  // abundance directory — the engine never hard-codes abundances (D2/D4).
+  std::vector<NeutronNuclide> nuclides;
+  for(const Element &el : components_)
+  {
+    const std::vector<std::size_t> isotopes = data.isotopes_of_element(el.z);
+    if(isotopes.empty())
+    {
+      throw FormatError("Material '" + name_ +
+                        "': neutron library carries no isotopes of Z=" +
+                        std::to_string(el.z));
+    }
+    double abundance_sum = 0.0;
+    for(const std::size_t index : isotopes)
+      abundance_sum += data.abundance(index);
+    if(std::abs(abundance_sum - 1.0) > 1e-3)
+    {
+      throw FormatError("Material '" + name_ + "': Z=" + std::to_string(el.z) +
+                        " isotope abundances do not sum to 1 (partial "
+                        "expansion in the library)");
+    }
+    for(const std::size_t index : isotopes)
+    {
+      nuclides.push_back(NeutronNuclide{
+          data.za(index), data.awr(index),
+          el.number_density * data.abundance(index), index, data.total(index)});
+    }
+  }
+
+  // Material coverage = the intersection of the nuclide evaluations; the
+  // union grid keeps every nuclide's points inside it verbatim (resonance
+  // structure is never thinned, D7).
+  double lo = 0.0, hi = std::numeric_limits<double>::infinity();
+  for(const NeutronNuclide &n : nuclides)
+  {
+    lo = std::max(lo, n.total.e_min());
+    hi = std::min(hi, n.total.e_max());
+  }
+  if(!(lo < hi))
+    throw FormatError("Material '" + name_ +
+                      "': nuclide grids have no common coverage");
+  std::vector<double> grid;
+  grid.push_back(lo);
+  grid.push_back(hi);
+  for(const NeutronNuclide &n : nuclides)
+  {
+    const std::span<const double> g = data.grid(n.index);
+    for(const double e : g)
+      if(e >= lo && e <= hi)
+        grid.push_back(e);
+  }
+  std::sort(grid.begin(), grid.end());
+  grid.erase(std::unique(grid.begin(), grid.end()), grid.end());
+
+  std::vector<double> sigma_t(grid.size());
+  for(std::size_t i = 0; i < grid.size(); ++i)
+  {
+    double total = 0.0;
+    for(const NeutronNuclide &n : nuclides)
+      total += n.number_density * n.total.at(grid[i]);
+    sigma_t[i] = total;
+  }
+
+  // Thermal law declaration (D7): hard errors, never silent fallbacks.
+  if(options.thermal_law != neutron::ThermalLaw::none)
+  {
+    if(options.thermal == nullptr)
+    {
+      throw FormatError("Material '" + name_ +
+                        "': thermal law declared without a thermal library");
+    }
+    const std::size_t law_index =
+        options.thermal->index_of_law(options.thermal_law);
+    if(law_index == 0)
+    {
+      throw FormatError("Material '" + name_ +
+                        "': declared thermal law is not in the library");
+    }
+    const NeutronNuclide *bound = nullptr;
+    for(const NeutronNuclide &n : nuclides)
+      if(n.za == neutron::thermal_bound_za)
+        bound = &n;
+    if(bound == nullptr)
+    {
+      throw FormatError("Material '" + name_ +
+                        "': thermal law declared but the material contains "
+                        "no H1");
+    }
+    if(std::abs(options.thermal->awr(law_index) - bound->awr) > 1e-3)
+    {
+      throw FormatError("Material '" + name_ +
+                        "': thermal law AWR does not match the bound "
+                        "nuclide");
+    }
+    thermal_cutoff_ = options.thermal->cutoff_energy(law_index);
+    thermal_law_ = options.thermal_law;
+  }
+  else
+  {
+    thermal_law_ = neutron::ThermalLaw::none;
+    thermal_cutoff_ = 0.0;
+  }
+
+  neutron_nuclides_ = std::move(nuclides);
+  neutron_e_ = std::move(grid);
+  neutron_sigma_t_ = std::move(sigma_t);
+  neutron_bound_ = &data;
+}
+
+double Material::neutron_sigma_total(double energy) const
+{
+  if(neutron_bound_ == nullptr)
+    throw std::logic_error("Material '" + name_ +
+                           "': neutron_sigma_total called before "
+                           "bind_neutron()");
+  if(!(energy >= neutron_e_.front() && energy <= neutron_e_.back()))
+  {
+    throw RangeError("Material '" + name_ + "': neutron energy " +
+                     std::to_string(energy) + " MeV outside coverage [" +
+                     std::to_string(neutron_e_.front()) + ", " +
+                     std::to_string(neutron_e_.back()) + "]");
+  }
+  std::size_t hi = static_cast<std::size_t>(
+      std::upper_bound(neutron_e_.begin(), neutron_e_.end(), energy) -
+      neutron_e_.begin());
+  hi = std::min(hi, neutron_e_.size() - 1);
+  const std::size_t lo = hi - 1;
+  if(energy == neutron_e_[lo])
+    return neutron_sigma_t_[lo];
+  if(energy == neutron_e_[hi])
+    return neutron_sigma_t_[hi];
+  const double t =
+      (energy - neutron_e_[lo]) / (neutron_e_[hi] - neutron_e_[lo]);
+  return std::fma(t, neutron_sigma_t_[hi] - neutron_sigma_t_[lo],
+                  neutron_sigma_t_[lo]);
+}
+
+double Material::neutron_e_min() const
+{
+  if(neutron_bound_ == nullptr)
+    throw std::logic_error("Material '" + name_ +
+                           "': neutron_e_min called before bind_neutron()");
+  return neutron_e_.front();
+}
+
+double Material::neutron_e_max() const
+{
+  if(neutron_bound_ == nullptr)
+    throw std::logic_error("Material '" + name_ +
+                           "': neutron_e_max called before bind_neutron()");
+  return neutron_e_.back();
+}
+
+std::size_t Material::neutron_grid_size() const { return neutron_e_.size(); }
+
+std::size_t Material::neutron_nuclide_count() const
+{
+  return neutron_nuclides_.size();
+}
+
+std::uint64_t Material::neutron_nuclide_za(std::size_t i) const
+{
+  return neutron_nuclides_.at(i).za;
+}
+
+double Material::neutron_nuclide_awr(std::size_t i) const
+{
+  return neutron_nuclides_.at(i).awr;
+}
+
+double Material::neutron_nuclide_density(std::size_t i) const
+{
+  return neutron_nuclides_.at(i).number_density;
+}
+
+std::size_t Material::neutron_nuclide_index(std::size_t i) const
+{
+  return neutron_nuclides_.at(i).index;
+}
+
 } // namespace nse::data

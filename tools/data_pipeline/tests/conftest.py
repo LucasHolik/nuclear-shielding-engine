@@ -35,3 +35,26 @@ def raw_dir() -> Path:
             "`python -m data_pipeline fetch`); this test needs them"
         )
     return RAW_DIR
+
+
+@pytest.fixture(scope="session")
+def neutron_processed() -> Path:
+    if not (PROCESSED / "neutron.bin").exists():
+        pytest.skip(
+            "committed neutron binaries not present "
+            "(run `python -m data_pipeline build-neutron`)"
+        )
+    return PROCESSED
+
+
+@pytest.fixture(scope="session")
+def neutron_lib_dir() -> Path:
+    """The extracted ENDF/B-VIII.0 HDF5 subset + a working openmc."""
+    lib = RAW_DIR / "endfb-viii.0-hdf5"
+    if not (lib / "neutron" / "H1.h5").exists():
+        pytest.skip(
+            "ENDF/B-VIII.0 HDF5 subset not extracted (run "
+            "`python -m data_pipeline fetch` then `build-neutron`)"
+        )
+    pytest.importorskip("openmc.data")
+    return lib

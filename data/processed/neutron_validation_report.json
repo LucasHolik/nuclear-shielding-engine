@@ -1,0 +1,178 @@
+{
+  "counts": {
+    "compared": 10,
+    "failed": 0,
+    "distributions_checked": 32949
+  },
+  "worst": [
+    {
+      "what": "Al27 (n,gamma)",
+      "nuclide": "Al27",
+      "sigma_barns": 0.23347210000000002,
+      "reference_barns": 0.231,
+      "rel_diff": 0.010701731601731712,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "Pb208 (n,gamma)",
+      "nuclide": "Pb208",
+      "sigma_barns": 0.00023206270000000002,
+      "reference_barns": 0.00023,
+      "rel_diff": 0.00896826086956537,
+      "tolerance": 0.15,
+      "pass": true
+    },
+    {
+      "what": "Fe56 (n,gamma)",
+      "nuclide": "Fe56",
+      "sigma_barns": 2.604458,
+      "reference_barns": 2.59,
+      "rel_diff": 0.005582239382239562,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "H2 (n,gamma)",
+      "nuclide": "H2",
+      "sigma_barns": 0.0005057371,
+      "reference_barns": 0.000508,
+      "rel_diff": -0.004454527559055177,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "Na23 (n,gamma)",
+      "nuclide": "Na23",
+      "sigma_barns": 0.5282124,
+      "reference_barns": 0.53,
+      "rel_diff": -0.0033728301886792877,
+      "tolerance": 0.02,
+      "pass": true
+    },
+    {
+      "what": "N14 (n,p)",
+      "nuclide": "N14",
+      "sigma_barns": 1.8272200000000003,
+      "reference_barns": 1.83,
+      "rel_diff": -0.0015191256830600075,
+      "tolerance": 0.02,
+      "pass": true
+    },
+    {
+      "what": "Pb207 (n,gamma)",
+      "nuclide": "Pb207",
+      "sigma_barns": 0.7118948,
+      "reference_barns": 0.712,
+      "rel_diff": -0.00014775280898859933,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "B10 (n,alpha)",
+      "nuclide": "B10",
+      "sigma_barns": 3844.396100000001,
+      "reference_barns": 3844.0,
+      "rel_diff": 0.00010304370447467015,
+      "tolerance": 0.02,
+      "pass": true
+    },
+    {
+      "what": "H1 (n,gamma)",
+      "nuclide": "H1",
+      "sigma_barns": 0.3326076,
+      "reference_barns": 0.3326,
+      "rel_diff": 2.2850270595231592e-05,
+      "tolerance": 0.02,
+      "pass": true
+    }
+  ],
+  "worst_norm": 8.325287645494228e-06,
+  "worst_mu_norm": 1.2345000000024697e-07,
+  "failures": [],
+  "spot_checks": [
+    {
+      "what": "H1 (n,gamma)",
+      "nuclide": "H1",
+      "sigma_barns": 0.3326076,
+      "reference_barns": 0.3326,
+      "rel_diff": 2.2850270595231592e-05,
+      "tolerance": 0.02,
+      "pass": true
+    },
+    {
+      "what": "H2 (n,gamma)",
+      "nuclide": "H2",
+      "sigma_barns": 0.0005057371,
+      "reference_barns": 0.000508,
+      "rel_diff": -0.004454527559055177,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "B10 (n,alpha)",
+      "nuclide": "B10",
+      "sigma_barns": 3844.396100000001,
+      "reference_barns": 3844.0,
+      "rel_diff": 0.00010304370447467015,
+      "tolerance": 0.02,
+      "pass": true
+    },
+    {
+      "what": "N14 (n,p)",
+      "nuclide": "N14",
+      "sigma_barns": 1.8272200000000003,
+      "reference_barns": 1.83,
+      "rel_diff": -0.0015191256830600075,
+      "tolerance": 0.02,
+      "pass": true
+    },
+    {
+      "what": "Na23 (n,gamma)",
+      "nuclide": "Na23",
+      "sigma_barns": 0.5282124,
+      "reference_barns": 0.53,
+      "rel_diff": -0.0033728301886792877,
+      "tolerance": 0.02,
+      "pass": true
+    },
+    {
+      "what": "Al27 (n,gamma)",
+      "nuclide": "Al27",
+      "sigma_barns": 0.23347210000000002,
+      "reference_barns": 0.231,
+      "rel_diff": 0.010701731601731712,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "Fe56 (n,gamma)",
+      "nuclide": "Fe56",
+      "sigma_barns": 2.604458,
+      "reference_barns": 2.59,
+      "rel_diff": 0.005582239382239562,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "Pb207 (n,gamma)",
+      "nuclide": "Pb207",
+      "sigma_barns": 0.7118948,
+      "reference_barns": 0.712,
+      "rel_diff": -0.00014775280898859933,
+      "tolerance": 0.03,
+      "pass": true
+    },
+    {
+      "what": "Pb208 (n,gamma)",
+      "nuclide": "Pb208",
+      "sigma_barns": 0.00023206270000000002,
+      "reference_barns": 0.00023,
+      "rel_diff": 0.00896826086956537,
+      "tolerance": 0.15,
+      "pass": true
+    }
+  ],
+  "one_over_v_max_dev": 0.0003133550540114216,
+  "pass": true
+}
