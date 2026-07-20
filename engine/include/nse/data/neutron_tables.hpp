@@ -1,0 +1,75 @@
+#pragma once
+
+// Per-library table-id meanings for neutron.bin / neutron_thermal.bin
+// (docs/data_format.md sections 3.4/3.5) — the incident-neutron sibling of
+// photon_tables.hpp. Giving table ids physical names is a physics concern;
+// the generic DataLibrary loader never sees these.
+//
+// neutron.bin addresses NUCLIDES by file index (1..N), not atomic number;
+// the z = 0 directory maps indices to ZA/AWR/abundance. neutron_thermal.bin
+// addresses thermal S(alpha,beta) laws by file index with its own z = 0
+// directory. NeutronData / NeutronThermalData (neutron_data.hpp) resolve
+// the directories; this header is the constant roster only.
+
+#include <cstdint>
+
+namespace nse::data::neutron
+{
+
+// --- z = 0 directory table ids (sections 3.4/3.5) -------------------------
+inline constexpr int dir_za = 1;           // u64: ZA per nuclide index
+inline constexpr int dir_awr = 2;          // f64: AWR per index (both files)
+inline constexpr int dir_abundance = 3;    // f64: natural atom fraction
+inline constexpr int dir_thermal_laws = 4; // u64: thermal_law_id per index
+
+// --- per-nuclide table ids ------------------------------------------------
+inline constexpr int table_grid = 1;     // union energy grid (kind `grid`)
+inline constexpr int table_residual = 2; // derived residual lump (xs_lin)
+inline constexpr int xs_base = 1000;     // + MT: reaction xs (xs_lin)
+inline constexpr int table_total = xs_base + 1; // derived transport total
+
+// Distribution blocks, + MT, per slot (multi-law reactions have 2 slots).
+inline constexpr int dist_base[2] = {2000, 4000};    // energy / energy-angle
+inline constexpr int angular_base[2] = {3000, 5000}; // angular (kind 2.7+)
+inline constexpr int applicability_base[2] = {6000, 7000}; // pair tables
+inline constexpr int photon_lines_base = 8000;    // photon-production directory
+inline constexpr int photon_spectrum_base = 9000; // continuous photon spectrum
+
+// --- thermal per-law table ids (section 3.5) ------------------------------
+// Thermal laws reuse table_grid / table_total for their own grid + bound
+// inelastic cross section.
+inline constexpr int thermal_inelastic_dist = 2001; // tabulated_ae, lab
+inline constexpr int thermal_elastic_params = 21;   // f64 [sigma_b, W]
+
+// --- component ids beyond the photon set (sections 2.8-2.14) --------------
+inline constexpr std::uint16_t comp_threshold = 8; // u64[1] threshold index
+inline constexpr std::uint16_t comp_scalar = 9;    // f64[1] Q / U
+inline constexpr std::uint16_t comp_n_discrete = 10;
+inline constexpr std::uint16_t comp_kalbach_r = 11;
+inline constexpr std::uint16_t comp_kalbach_a = 12;
+inline constexpr std::uint16_t comp_frame = 13;  // u64[1]: 1 lab, 2 cm
+inline constexpr std::uint16_t comp_interp = 14; // u64[n] ENDF INT codes
+inline constexpr std::uint16_t comp_mu_offsets = 15;
+inline constexpr std::uint16_t comp_mu = 16;
+inline constexpr std::uint16_t comp_mu_pdf = 17;
+inline constexpr std::uint16_t comp_mu_kind = 18; // 0 = discrete cosines
+inline constexpr std::uint16_t comp_line_energy = 19;
+inline constexpr std::uint16_t comp_flags = 20;
+
+inline constexpr std::uint64_t frame_lab = 1;
+inline constexpr std::uint64_t frame_cm = 2;
+// photon_lines flag bits
+inline constexpr std::uint64_t flag_continuous = 1;
+inline constexpr std::uint64_t flag_primary = 2;
+
+// --- thermal_law_id enum (section 3.5) ------------------------------------
+// Both v1 laws bind hydrogen (H1, ZA 1001).
+enum class ThermalLaw : std::uint64_t
+{
+  none = 0,
+  h_in_h2o = 1,
+  h_in_ch2 = 2,
+};
+inline constexpr std::uint64_t thermal_bound_za = 1001;
+
+} // namespace nse::data::neutron
