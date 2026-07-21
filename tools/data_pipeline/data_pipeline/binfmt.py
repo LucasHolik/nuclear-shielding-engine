@@ -41,6 +41,26 @@ COMP_LOG_VALUE = 4
 COMP_OFFSETS = 5  # spectrum tables: ragged offsets (u64)
 COMP_EOUT = 6  # spectrum tables: concatenated outgoing-energy grids
 COMP_PDF = 7  # spectrum tables: concatenated densities
+# Neutron extension (docs/data_format.md sections 2.8-2.14)
+COMP_THRESHOLD = 8  # xs_lin: scalar threshold index (u64)
+COMP_SCALAR = 9  # scalar Q (xs_lin) / restriction energy U (evaporation)
+COMP_N_DISCRETE = 10  # photon spectra: per-distribution line count (u64)
+COMP_KALBACH_R = 11  # correlated: precompound fraction, parallel to 6
+COMP_KALBACH_A = 12  # correlated: slope, parallel to 6
+COMP_FRAME = 13  # scalar frame (u64): 1 = lab, 2 = centre-of-mass
+COMP_INTERP = 14  # per-distribution ENDF INT code (u64)
+COMP_MU_OFFSETS = 15  # tabulated_ae: second-level offsets (u64)
+COMP_MU = 16  # tabulated_ae: concatenated mu grids
+COMP_MU_PDF = 17  # tabulated_ae: concatenated mu densities/probabilities
+COMP_MU_KIND = 18  # tabulated_ae: per-outgoing-point mu code (u64)
+COMP_LINE_ENERGY = 19  # photon_lines: per-product line energy (MeV)
+COMP_FLAGS = 20  # photon_lines: per-product flags (u64)
+
+FRAME_LAB = 1
+FRAME_CM = 2
+# photon_lines flag bits
+FLAG_CONTINUOUS = 1
+FLAG_PRIMARY = 2
 
 
 @dataclass(frozen=True)
@@ -203,6 +223,325 @@ def angular_table(
         if mu.size and (mu[0] < -1.0 - 1e-9 or mu[-1] > 1.0 + 1e-9):
             raise ValueError(f"{what}: distribution {i} mu outside [-1, 1]")
     return spectrum_table(z, table_id, e_inc_mev, distributions)
+
+
+# --------------------------------------------------------------------------
+# Neutron table constructors (docs/data_format.md sections 2.8-2.14).
+# --------------------------------------------------------------------------
+
+_VALID_INT = (1, 2, 5)  # ENDF INT codes occurring in the extracted subset
+
+
+def _check_pair_grid(e: np.ndarray, what: str) -> None:
+    """Pair-table grids are non-decreasing with at most duplicate pairs
+    (value discontinuities, the xs edge-pair convention)."""
+    diff = np.diff(e)
+    if np.any(diff < 0):
+        raise ValueError(f"{what}: energy grid decreases")
+    dup = np.flatnonzero(diff == 0)
+    if dup.size and np.any(np.diff(dup) == 1):
+        raise ValueError(f"{what}: three+ equal energies")
+
+
+def _u64_scalar(z: int, table_id: int, comp: int, value: int) -> Entry:
+    return Entry(z, table_id, comp, np.array([value], dtype=np.uint64))
+
+
+def _f64_scalar(z: int, table_id: int, comp: int, value: float) -> Entry:
+    return Entry(z, table_id, comp, np.array([value], dtype=np.float64))
+
+
+def grid_table(z: int, table_id: int, energy_mev: np.ndarray) -> list[Entry]:
+    """Union energy grid (spec 2.8): strictly increasing, no edge pairs."""
+    energy_mev = np.ascontiguousarray(energy_mev, dtype=np.float64)
+    what = f"Z={z} table={table_id}"
+    if energy_mev.size < 2 or not np.all(np.isfinite(energy_mev)):
+        raise ValueError(f"{what}: bad grid")
+    if energy_mev[0] <= 0.0 or np.any(np.diff(energy_mev) <= 0):
+        raise ValueError(f"{what}: grid must be positive, strictly increasing")
+    return [Entry(z, table_id, COMP_E, energy_mev)]
+
+
+def xs_lin_table(
+    z: int,
+    table_id: int,
+    grid_len: int,
+    threshold_index: int,
+    sigma_barns: np.ndarray,
+    q_mev: float | None = None,
+) -> list[Entry]:
+    """Cross section on the union grid (spec 2.9): lin-lin, sigma >= 0."""
+    sigma_barns = np.ascontiguousarray(sigma_barns, dtype=np.float64)
+    what = f"Z={z} table={table_id}"
+    if threshold_index < 0 or threshold_index + sigma_barns.size != grid_len:
+        raise ValueError(f"{what}: sigma length does not fit the grid")
+    if not np.all(np.isfinite(sigma_barns)) or np.any(sigma_barns < 0.0):
+        raise ValueError(f"{what}: sigma must be finite and >= 0")
+    entries = [
+        Entry(z, table_id, COMP_VALUE, sigma_barns),
+        _u64_scalar(z, table_id, COMP_THRESHOLD, threshold_index),
+    ]
+    if q_mev is not None:
+        entries.append(_f64_scalar(z, table_id, COMP_SCALAR, q_mev))
+    return entries
+
+
+def pair_table(
+    z: int,
+    table_id: int,
+    e_mev: np.ndarray,
+    value: np.ndarray,
+    interpolation: int,
+    *,
+    frame: int | None = None,
+    scalar: float | None = None,
+) -> list[Entry]:
+    """Interpolated (E, value) pair table (spec 2.10); also carries the
+    evaporation-law parameters when `scalar` (U, MeV) and `frame` are given."""
+    e_mev = np.ascontiguousarray(e_mev, dtype=np.float64)
+    value = np.ascontiguousarray(value, dtype=np.float64)
+    what = f"Z={z} table={table_id}"
+    if e_mev.shape != value.shape or e_mev.size < 2:
+        raise ValueError(f"{what}: bad pair table")
+    _check_pair_grid(e_mev, what)
+    if not np.all(np.isfinite(value)) or np.any(value < 0):
+        raise ValueError(f"{what}: values must be finite, >= 0")
+    if interpolation not in _VALID_INT:
+        raise ValueError(f"{what}: interpolation code {interpolation}")
+    entries = [
+        Entry(z, table_id, COMP_E, e_mev),
+        Entry(z, table_id, COMP_VALUE, value),
+        _u64_scalar(z, table_id, COMP_INTERP, interpolation),
+    ]
+    if frame is not None:
+        entries.append(_u64_scalar(z, table_id, COMP_FRAME, frame))
+    if scalar is not None:
+        entries.append(_f64_scalar(z, table_id, COMP_SCALAR, scalar))
+    return entries
+
+
+def _ragged(
+    z: int,
+    table_id: int,
+    e_inc_mev: np.ndarray,
+    dists: list[tuple[np.ndarray, np.ndarray]],
+    what: str,
+    *,
+    increasing_outgoing: bool = True,
+):
+    """Shared first-level ragged validation/assembly -> (entries, offsets).
+
+    Neutron incident grids are non-decreasing: an exactly-equal consecutive
+    pair carries a distribution discontinuity (below/above, the angular
+    sibling of the xs edge-pair convention); three or more equal energies
+    never occur (spec 3.4)."""
+    e_inc_mev = np.ascontiguousarray(e_inc_mev, dtype=np.float64)
+    if len(dists) != e_inc_mev.size or e_inc_mev.size < 1:
+        raise ValueError(f"{what}: distribution count mismatch")
+    diff = np.diff(e_inc_mev)
+    if np.any(diff < 0):
+        raise ValueError(f"{what}: incident grid decreases")
+    dup = np.flatnonzero(diff == 0)
+    if dup.size and np.any(np.diff(dup) == 1):
+        raise ValueError(f"{what}: three+ equal incident energies")
+    offsets = np.zeros(e_inc_mev.size + 1, dtype=np.uint64)
+    outs, pdfs = [], []
+    for i, (out, pdf) in enumerate(dists):
+        out = np.ascontiguousarray(out, dtype=np.float64)
+        pdf = np.ascontiguousarray(pdf, dtype=np.float64)
+        if out.shape != pdf.shape or out.size < 1:
+            raise ValueError(f"{what}: bad distribution {i}")
+        if increasing_outgoing and np.any(np.diff(out) <= 0):
+            raise ValueError(f"{what}: distribution {i} grid not increasing")
+        if not (np.all(np.isfinite(pdf)) and np.all(pdf >= 0)):
+            raise ValueError(f"{what}: distribution {i} has bad densities")
+        offsets[i + 1] = offsets[i] + out.size
+        outs.append(out)
+        pdfs.append(pdf)
+    entries = [
+        Entry(z, table_id, COMP_E, e_inc_mev),
+        Entry(z, table_id, COMP_OFFSETS, offsets),
+        Entry(z, table_id, COMP_EOUT, np.concatenate(outs)),
+        Entry(z, table_id, COMP_PDF, np.concatenate(pdfs)),
+    ]
+    return entries, offsets
+
+
+def _interp_entry(z, table_id, codes, what) -> Entry:
+    codes = np.asarray(codes, dtype=np.uint64)
+    if not all(int(c) in _VALID_INT for c in codes):
+        raise ValueError(f"{what}: interpolation codes {set(codes.tolist())}")
+    return Entry(z, table_id, COMP_INTERP, codes)
+
+
+def neutron_spectrum_table(
+    z: int,
+    table_id: int,
+    e_inc_mev: np.ndarray,
+    dists: list[tuple[np.ndarray, np.ndarray, int, int]],
+    frame: int,
+) -> list[Entry]:
+    """Neutron-use spectrum (spec 2.12): (eout, pdf, INT, n_discrete) per
+    incident energy. n_discrete > 0 is the photon-spectrum line prefix."""
+    what = f"Z={z} table={table_id}"
+    n_disc = np.asarray([d[3] for d in dists], dtype=np.uint64)
+    # Validate segment-wise monotonicity: line prefix and continuum
+    # separately (spec 2.12).
+    for i, (out, pdf, _code, nd) in enumerate(dists):
+        out = np.asarray(out)
+        # Line-prefix entries are unordered (stored as evaluated); only
+        # the continuum segment must be an increasing grid.
+        if out.size > nd + 1 and np.any(np.diff(out[nd:]) <= 0):
+            raise ValueError(f"{what}: dist {i} continuum not increasing")
+    entries, _ = _ragged(
+        z,
+        table_id,
+        e_inc_mev,
+        [(d[0], d[1]) for d in dists],
+        what,
+        increasing_outgoing=False,
+    )
+    entries.append(_interp_entry(z, table_id, [d[2] for d in dists], what))
+    entries.append(_u64_scalar(z, table_id, COMP_FRAME, frame))
+    if np.any(n_disc > 0):
+        entries.append(Entry(z, table_id, COMP_N_DISCRETE, n_disc))
+    return entries
+
+
+def correlated_table(
+    z: int,
+    table_id: int,
+    e_inc_mev: np.ndarray,
+    dists: list[tuple[np.ndarray, np.ndarray, int, np.ndarray, np.ndarray]],
+) -> list[Entry]:
+    """Kalbach-Mann energy-angle (spec 2.11): (eout, pdf, INT, r, a) per
+    incident energy; always centre-of-mass."""
+    what = f"Z={z} table={table_id}"
+    entries, _ = _ragged(z, table_id, e_inc_mev, [(d[0], d[1]) for d in dists], what)
+    r = np.concatenate([np.asarray(d[3], dtype=np.float64) for d in dists])
+    a = np.concatenate([np.asarray(d[4], dtype=np.float64) for d in dists])
+    n_out = sum(len(d[0]) for d in dists)
+    if r.size != n_out or a.size != n_out:
+        raise ValueError(f"{what}: r/a not parallel to eout")
+    if not np.all(np.isfinite(r)) or np.any(r < 0) or np.any(r > 1):
+        raise ValueError(f"{what}: Kalbach r outside [0, 1]")
+    if not np.all(np.isfinite(a)):
+        raise ValueError(f"{what}: non-finite Kalbach a")
+    entries.append(Entry(z, table_id, COMP_KALBACH_R, r))
+    entries.append(Entry(z, table_id, COMP_KALBACH_A, a))
+    entries.append(_interp_entry(z, table_id, [d[2] for d in dists], what))
+    entries.append(_u64_scalar(z, table_id, COMP_FRAME, FRAME_CM))
+    return entries
+
+
+def tabulated_ae_table(
+    z: int,
+    table_id: int,
+    e_inc_mev: np.ndarray,
+    dists: list[tuple[np.ndarray, np.ndarray, int, list]],
+    frame: int,
+) -> list[Entry]:
+    """Tabulated energy-angle (spec 2.13): (eout, pdf, INT, mu_tables) per
+    incident energy; each mu table is (mu, pdf_or_prob, code) with code 0 =
+    discrete cosines."""
+    what = f"Z={z} table={table_id}"
+    entries, _ = _ragged(z, table_id, e_inc_mev, [(d[0], d[1]) for d in dists], what)
+    entries.append(_interp_entry(z, table_id, [d[2] for d in dists], what))
+    entries.append(_u64_scalar(z, table_id, COMP_FRAME, frame))
+
+    mu_offsets = [0]
+    mu_parts, mu_pdf_parts, mu_kinds = [], [], []
+    for i, (out, _pdf, _code, mu_tables) in enumerate(dists):
+        if len(mu_tables) != len(out):
+            raise ValueError(f"{what}: dist {i} mu tables not per eout point")
+        for j, (mu, p, code) in enumerate(mu_tables):
+            mu = np.ascontiguousarray(mu, dtype=np.float64)
+            p = np.ascontiguousarray(p, dtype=np.float64)
+            if mu.shape != p.shape or mu.size < 1:
+                raise ValueError(f"{what}: dist {i} mu[{j}] bad shape")
+            if mu[0] < -1.0 - 1e-9 or mu[-1] > 1.0 + 1e-9:
+                raise ValueError(f"{what}: dist {i} mu[{j}] outside [-1, 1]")
+            if np.any(np.diff(mu) < 0):
+                raise ValueError(f"{what}: dist {i} mu[{j}] decreasing")
+            if not (np.all(np.isfinite(p)) and np.all(p >= 0)):
+                raise ValueError(f"{what}: dist {i} mu[{j}] bad densities")
+            if code != 0 and code not in _VALID_INT:
+                raise ValueError(f"{what}: dist {i} mu[{j}] code {code}")
+            mu_offsets.append(mu_offsets[-1] + mu.size)
+            mu_parts.append(mu)
+            mu_pdf_parts.append(p)
+            mu_kinds.append(code)
+    entries.append(
+        Entry(z, table_id, COMP_MU_OFFSETS, np.asarray(mu_offsets, np.uint64))
+    )
+    entries.append(Entry(z, table_id, COMP_MU, np.concatenate(mu_parts)))
+    entries.append(Entry(z, table_id, COMP_MU_PDF, np.concatenate(mu_pdf_parts)))
+    entries.append(Entry(z, table_id, COMP_MU_KIND, np.asarray(mu_kinds, np.uint64)))
+    return entries
+
+
+def photon_lines_table(
+    z: int,
+    table_id: int,
+    products: list[dict],
+) -> list[Entry]:
+    """Photon-production directory (spec 2.14). Each product dict carries
+    'yield' (e_mev, value, INT), 'flags' (FLAG_*), 'line_energy_mev'."""
+    what = f"Z={z} table={table_id}"
+    if not products:
+        raise ValueError(f"{what}: no products")
+    offsets = [0]
+    e_parts, y_parts, codes, lines, flags = [], [], [], [], []
+    n_continuous = 0
+    for i, p in enumerate(products):
+        e, y, code = p["yield"]
+        e = np.ascontiguousarray(e, dtype=np.float64)
+        y = np.ascontiguousarray(y, dtype=np.float64)
+        if e.shape != y.shape or e.size < 2:
+            raise ValueError(f"{what}: product {i} bad yield grid")
+        _check_pair_grid(e, f"{what}: product {i}")
+        if not np.all(np.isfinite(y)) or np.any(y < 0):
+            raise ValueError(f"{what}: product {i} bad yield values")
+        if code not in _VALID_INT:
+            raise ValueError(f"{what}: product {i} yield code {code}")
+        offsets.append(offsets[-1] + e.size)
+        e_parts.append(e)
+        y_parts.append(y)
+        codes.append(code)
+        lines.append(p["line_energy_mev"])
+        flags.append(p["flags"])
+        if p["flags"] & FLAG_CONTINUOUS:
+            n_continuous += 1
+    if n_continuous > 1:
+        raise ValueError(f"{what}: {n_continuous} continuous photon products")
+    return [
+        Entry(z, table_id, COMP_OFFSETS, np.asarray(offsets, np.uint64)),
+        Entry(z, table_id, COMP_EOUT, np.concatenate(e_parts)),
+        Entry(z, table_id, COMP_PDF, np.concatenate(y_parts)),
+        Entry(z, table_id, COMP_INTERP, np.asarray(codes, np.uint64)),
+        Entry(z, table_id, COMP_LINE_ENERGY, np.asarray(lines, np.float64)),
+        Entry(z, table_id, COMP_FLAGS, np.asarray(flags, np.uint64)),
+    ]
+
+
+def neutron_angular_table(
+    z: int,
+    table_id: int,
+    e_inc_mev: np.ndarray,
+    dists: list[tuple[np.ndarray, np.ndarray, int]],
+    frame: int,
+) -> list[Entry]:
+    """Neutron angular table: the `angular` kind (spec 2.7) plus the frame
+    scalar and per-distribution interpolation codes (spec 3.4)."""
+    what = f"Z={z} table={table_id}"
+    for i, (mu, _pdf, _code) in enumerate(dists):
+        mu = np.asarray(mu, dtype=np.float64)
+        if mu.size and (mu[0] < -1.0 - 1e-9 or mu[-1] > 1.0 + 1e-9):
+            raise ValueError(f"{what}: distribution {i} mu outside [-1, 1]")
+    entries, _ = _ragged(z, table_id, e_inc_mev, [(d[0], d[1]) for d in dists], what)
+    entries.append(_interp_entry(z, table_id, [d[2] for d in dists], what))
+    entries.append(_u64_scalar(z, table_id, COMP_FRAME, frame))
+    return entries
 
 
 def vector_table(z: int, table_id: int, values: np.ndarray) -> list[Entry]:

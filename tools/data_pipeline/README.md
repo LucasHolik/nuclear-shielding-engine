@@ -1,7 +1,9 @@
-# Data pipeline (Phase 0)
+# Data pipeline (Phase 0; neutron extension Phase 8 N1)
 
 Offline preprocessor that turns the EPICS2017 evaluated libraries
-(EPDL/EEDL/EADL, photons + electrons + atomic relaxation) into the NSDB
+(EPDL/EEDL/EADL, photons + electrons + atomic relaxation) and the
+ENDF/B-VIII.0 pre-processed neutron library (the official OpenMC HDF5
+distribution, incident neutron + thermal S(alpha,beta)) into the NSDB
 binaries the engine memory-maps at runtime. Developer-only tooling: the C++
 engine and its users never touch Python. The binary layout is specified in
 [`docs/data_format.md`](../../docs/data_format.md) — that document is the
@@ -27,12 +29,16 @@ the newest versions compatible with that tag.
 ## The three commands
 
 ```sh
-python -m data_pipeline fetch        # download + SHA-256-verify EPICS2017 into data/raw/
-python -m data_pipeline build        # convert to data/processed/{photon,electron,relaxation}.bin + manifests
-python -m data_pipeline emit-header  # write engine/include/nse/data/atomic_weights.hpp from photon.json
-python -m data_pipeline validate     # the acceptance gates: photon.bin vs data/photon/ (XCOM)
-                                     # and electron.bin vs data/electron/ (NIST ESTAR)
-python -m data_pipeline all          # all four
+python -m data_pipeline fetch          # download + SHA-256-verify EPICS2017 + the
+                                       # ENDF/B-VIII.0 HDF5 tarball (~3.4 GB) into data/raw/
+python -m data_pipeline build          # convert to data/processed/*.bin + manifests
+                                       # (photon, electron, relaxation, neutron, neutron_thermal)
+python -m data_pipeline build-neutron  # the neutron pair alone (needs only the tarball)
+python -m data_pipeline emit-header    # write engine/include/nse/data/atomic_weights.hpp from photon.json
+python -m data_pipeline validate       # the acceptance gates: photon.bin vs data/photon/ (XCOM),
+                                       # electron.bin vs data/electron/ (NIST ESTAR), and the
+                                       # neutron binaries vs the committed Atlas 2200 m/s table
+python -m data_pipeline all            # fetch + build + emit-header + validate
 ```
 
 `emit-header` regenerates the committed C++ header of standard atomic weights
@@ -44,9 +50,22 @@ agreement; the C++ suite checks the embedded hash against `photon.bin`).
 
 `fetch` is idempotent (verified files are not re-downloaded) and hard-errors
 on any hash mismatch. If the IAEA host is unreachable, point
-`NSE_EPICS_MIRROR` at a directory mirror of the three `.ALL` files — hashes
-are enforced regardless of origin. Raw files are gitignored and never
-committed.
+`NSE_EPICS_MIRROR` at a directory mirror of the three `.ALL` files; if the
+anl.box.com static link is unreachable, point `NSE_ENDF_MIRROR` at a mirror
+serving `endfb80.tar.xz` — hashes are enforced regardless of origin. Raw
+files (including the tarball and the HDF5 subset `build-neutron` extracts
+from it) are gitignored and never committed.
+
+`build-neutron` extracts only the nuclide subset the preset materials need
+(39 nuclides + 2 thermal laws, 293.6 K) from the tarball, converts through
+`openmc.data`'s HDF5 readers, and writes `neutron.bin` +
+`neutron_thermal.bin` — the incident/thermal sublibrary split keeps each
+committed file under GitHub's 100 MB hard limit in plain git (no LFS; the
+container is multi-file-agnostic, docs/data_format.md 3.4). The neutron
+build was first produced with openmc 0.15.3 (conda-forge); the payload is
+identical under the pinned 0.13.3 (arrays are copied verbatim — asserted
+by the round-trip gate either way, and the version used is recorded in the
+manifest).
 
 `validate` writes `data/processed/xcom_validation_report.json` and
 `data/processed/estar_validation_report.json` and exits non-zero on gate
@@ -64,9 +83,12 @@ overlays pipeline curves and XCOM points for Pb and Al.
 python -m pytest tools/data_pipeline/tests
 ```
 
-Offline and headless. Two tests are environment-gated: the determinism test
-skips unless `data/raw/` is populated, and the committed-binaries tests skip
-if `data/processed/` is absent.
+Offline and headless. Environment-gated tests: the determinism tests skip
+unless `data/raw/` is populated (the neutron ones also need openmc), and
+the committed-binaries tests skip if `data/processed/` is absent. The
+committed-neutron gate (`tests/test_committed_neutron.py`) needs no openmc
+— it reruns the 2200 m/s Atlas spot checks, the B10 1/v shape, and the
+distribution-sanity sweep against the committed bytes.
 
 ## Design (modified SOLID, see CLAUDE.md)
 
@@ -162,3 +184,15 @@ subshell carries its own grid (25 MB subshell tables + 20 MB totals; every
 other process together is ~5 MB). Phase 0 ships the evaluation verbatim;
 if Phase 2 wants a thinned fast-path grid, that becomes a documented,
 tested derived artifact of the phase that needs it.
+
+## Committed neutron binaries (Phase 8 N1, recorded 2026-07-20)
+
+`neutron.bin` 70.5 MB (39 nuclides: verbatim NJOY union grids — Fe/Pb
+resonance structure is most of the bulk — plus per-MT reaction tables,
+distributions and photon production), `neutron_thermal.bin` 40.1 MB (the
+two S(alpha,beta) laws; the three-level tabulated energy-angle
+distributions dominate). N1.5 gate results: all 9 Atlas 2200 m/s spot
+checks within tolerance (worst +1.07%, Al27 capture), B10 1/v shape to
+0.03%, 32,949 stored distributions all normalised within 8.4e-6
+(continuous) / 1.3e-7 (mu sets), family-sum vs partials consistency
+within 3.7e-5, bitwise round-trip and rebuild determinism green.

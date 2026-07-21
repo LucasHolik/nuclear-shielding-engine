@@ -17,12 +17,14 @@ from . import (
     binfmt,
     emit_header,
     extract_electron,
+    extract_neutron,
     extract_photon,
     extract_relaxation,
     fetch,
     manifest,
     readers,
     validate_estar,
+    validate_neutron,
     validate_xcom,
 )
 from .sources import by_name
@@ -60,7 +62,13 @@ def cmd_fetch(root: Path) -> None:
 
 
 def _build_library(
-    name: str, out_dir: Path, root: Path, entries, sources, extra=None
+    name: str,
+    out_dir: Path,
+    root: Path,
+    entries,
+    sources,
+    extra=None,
+    elements=None,
 ) -> None:
     bin_path = out_dir / f"{name}.bin"
     sha = binfmt.write(bin_path, entries)
@@ -68,7 +76,7 @@ def _build_library(
         out_dir / f"{name}.json",
         library=name,
         sources=sources,
-        elements=sorted({e.z for e in entries}),
+        elements=(sorted({e.z for e in entries}) if elements is None else elements),
         payload_sha256=sha,
         repo_root=root,
         extra=extra,
@@ -118,6 +126,94 @@ def cmd_build(root: Path) -> None:
         root,
         extract_electron.extract(readers.read_electroatomic(eedl), binding_ev),
         [by_name("eedl2017"), by_name("eadl2017")],
+    )
+    del relaxation_raw
+
+    cmd_build_neutron(root)
+
+
+# The official-library tarball's internal directory prefix.
+_ENDF_TAR_PREFIX = "endfb-viii.0-hdf5"
+
+
+def _neutron_subset() -> tuple[list[tuple[str, int, int, float]], list[str]]:
+    """(nuclide rows, thermal names) the preset materials need (D2)."""
+    rows: list[tuple[str, int, int, float]] = []
+    for symbol in extract_neutron.subset_elements():
+        rows += readers.natural_isotopes(symbol)
+    rows.sort(key=lambda r: (r[1], r[2]))
+    return rows, sorted(extract_neutron.THERMAL_LAW_IDS)
+
+
+def _ensure_neutron_files(raw: Path) -> Path:
+    """Extract the subset's HDF5 members from the verified tarball into the
+    raw cache (idempotent); returns the library directory."""
+    import tarfile
+
+    rows, thermal = _neutron_subset()
+    lib_dir = raw / _ENDF_TAR_PREFIX
+    members = [f"{_ENDF_TAR_PREFIX}/neutron/{name}.h5" for name, *_ in rows]
+    members += [f"{_ENDF_TAR_PREFIX}/thermal/{name}.h5" for name in thermal]
+    missing = [m for m in members if not (raw / m).exists()]
+    if not missing:
+        return lib_dir
+    tar_path = fetch.verified_path("endfb80_hdf5", raw)
+    print(f"  extracting {len(missing)} HDF5 files from {tar_path.name}…")
+    with tarfile.open(tar_path, "r:xz") as tf:
+        tf.extractall(raw, members=[tf.getmember(m) for m in missing])
+    still = [m for m in missing if not (raw / m).exists()]
+    if still:
+        raise RuntimeError(f"tarball is missing members: {still[:5]}")
+    return lib_dir
+
+
+def cmd_build_neutron(root: Path) -> None:
+    paths = _paths(root)
+    raw, out = paths["raw"], paths["processed"]
+
+    print("building neutron.bin (ENDF/B-VIII.0, 293.6 K)…")
+    lib_dir = _ensure_neutron_files(raw)
+    rows, thermal_names = _neutron_subset()
+    abundances = {name: ab for name, _z, _a, ab in rows}
+    nuclides = [
+        readers.read_incident_neutron(lib_dir / "neutron" / f"{name}.h5")
+        for name, *_ in rows
+    ]
+    thermal = [
+        readers.read_thermal(lib_dir / "thermal" / f"{name}.h5")
+        for name in thermal_names
+    ]
+    entries, thermal_entries, stats = extract_neutron.extract(
+        nuclides, abundances, thermal
+    )
+    elements = sorted({z for _name, z, _a, _ab in rows})
+    common = {
+        "temperature": "293.6 K",
+        "openmc_version": readers.openmc_version(),
+    }
+    _build_library(
+        "neutron",
+        out,
+        root,
+        entries,
+        [by_name("endfb80_hdf5")],
+        elements=elements,
+        extra=common
+        | {
+            "preset_material_elements": {
+                k: list(v) for k, v in extract_neutron.PRESET_MATERIAL_ELEMENTS.items()
+            },
+            "neutron": {"nuclides": stats["nuclides"]},
+        },
+    )
+    _build_library(
+        "neutron_thermal",
+        out,
+        root,
+        thermal_entries,
+        [by_name("endfb80_hdf5")],
+        elements=[1],  # both v1 laws bind hydrogen
+        extra=common | {"thermal": stats["thermal"]},
     )
 
 
@@ -175,7 +271,25 @@ def cmd_validate(root: Path) -> bool:
     print(f"  failures: {ec['failed']}")
     print(f"  report: {e_report_path}")
     print(f"  GATE {'PASS' if e_report['pass'] else 'FAIL'}")
-    return report["pass"] and e_report["pass"]
+
+    n_report = validate_neutron.validate(
+        paths["processed"] / "neutron.bin",
+        paths["processed"] / "neutron_thermal.bin",
+        root / "tests" / "references" / "neutron_thermal_reference.json",
+    )
+    n_report_path = paths["processed"] / "neutron_validation_report.json"
+    validate_neutron.write_report(n_report, n_report_path)
+    nc = n_report["counts"]
+    print(
+        f"Neutron validation: {nc['compared']} spot checks, "
+        f"{nc['distributions_checked']} distributions checked"
+    )
+    for w in n_report["worst"][:5]:
+        print(f"  worst {w['what']}: {w['rel_diff']:+.3%} ({w['nuclide']})")
+    print(f"  failures: {nc['failed']}")
+    print(f"  report: {n_report_path}")
+    print(f"  GATE {'PASS' if n_report['pass'] else 'FAIL'}")
+    return report["pass"] and e_report["pass"] and n_report["pass"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -186,7 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--root", help="repository root (default: auto-detect)")
     parser.add_argument(
-        "command", choices=["fetch", "build", "emit-header", "validate", "all"]
+        "command",
+        choices=["fetch", "build", "build-neutron", "emit-header", "validate", "all"],
     )
     args = parser.parse_args(argv)
     root = find_repo_root(args.root)
@@ -195,6 +310,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_fetch(root)
     if args.command in ("build", "all"):
         cmd_build(root)
+    if args.command == "build-neutron":
+        cmd_build_neutron(root)
     if args.command in ("emit-header", "all"):
         cmd_emit_header(root)
     if args.command in ("validate", "all"):

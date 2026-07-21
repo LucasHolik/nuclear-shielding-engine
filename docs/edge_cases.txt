@@ -679,3 +679,46 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   fallback at every point" and it is the cheap cask-scale photon mode. No
   E1-E4 A/B switch is retired at E5 (they are the regression floors); a
   post-Phase-7 cleanup may revisit switches by plan, not silently.
+
+* Phase 8 N1 (neutron data): the lumped-residual channel (D8). The
+  neutron-multiplying / multi-particle thresholds present in the
+  evaluations ((n,2n), (n,np), MT=5 "anything", and the tiny (n,2p)/
+  (n,2alpha)-class absorptions MT 108-117) are stored SUMMED as one
+  derived residual table per nuclide; on selection (from N2) the neutron
+  dies and deposits its kinetic energy locally, Q booked 0, its photons
+  never emitted. Bounded and MEASURED, not assumed: the pipeline records
+  the residual fraction of the transport total per nuclide in
+  neutron.json (these thresholds live above ~5-8 MeV; the extreme is
+  H2's breakup tail, which dominates its total only far above the cask
+  spectrum), and N5 quantifies the effect over the cask spectrum.
+  (n,2n) as a real multiplying channel is the first follow-up candidate —
+  a new NeutronProcess subclass, no loop edit.
+
+* Phase 8 N1: absorption channels with NO evaluated photon-production
+  data deposit their whole energy budget (E_n + Q) locally — physically
+  right for the pure charged-product channels (micron-range products, the
+  kerma logic; e.g. B10 (n,alpha0) to the Li-7 ground state), an
+  approximation where the evaluation simply omits the gammas. Counted per
+  nuclide in neutron.json ("photonless_absorption_mts"), never silent.
+
+* Phase 8 N1: neutron-born photons will be emitted ISOTROPICALLY in the
+  lab (from N3) — the evaluations' photon angular distributions are
+  dropped at extraction (docs/data_format.md 2.14). The same
+  intrinsic-angles limitation already recorded for Phase 6/7 secondaries;
+  capture/de-excitation gammas are nearly isotropic in practice.
+
+* Phase 8 N1: concrete's hydrogen binds the H-in-H2O thermal law (its
+  water is chemically bound, not free H2O) — the standard approximation
+  (plan O3). O-in-H2O and C-in-CH2 stay free-gas at N4 (no S(alpha,beta)
+  tables bound for them; standard practice). One temperature: 293.6 K.
+
+* Phase 8 N1: two entries of the CH2 thermal inelastic pdf (and only
+  those) carry sub-noise NEGATIVE values (~-2e-28, single-precision ACE
+  ancestry at a distribution tail). The extractor zeroes values within
+  -1e-12 * max|pdf| and hard-errors on anything larger, so the committed
+  format's pdf >= 0 invariant holds without masking a real data error.
+
+* Phase 8 N1: unresolved-resonance-region self-shielding (probability
+  tables) is out of scope v1 — the pre-processed pointwise data carries
+  the smooth infinitely-dilute average through the URR (the standard
+  no-ptable treatment). Revisit only if a validation gate implicates it.
