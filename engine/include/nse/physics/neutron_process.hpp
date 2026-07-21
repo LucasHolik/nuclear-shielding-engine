@@ -76,28 +76,76 @@ public:
          transport::ParticleStack &secondaries) const override;
 };
 
-// Absorption with (from N3) photon production — the ONE class behind every D8
+// Absorption with photon production — the ONE class behind every D8
 // absorption-with-photon channel: radiative capture (MT=102) and the
-// charged-particle partials (MT 103-107, 600-849). At N2 it absorbs only:
-// kill the neutron, deposit E_n + Q locally, book q_released = Q (capture
-// adds +S_n; the gamma emission arrives in N3 behind a constructor switch,
-// the Phase 6 idiom). It ALSO serves the staged inelastic mapping (N2-D4):
-// the discrete levels and continuum terminate here with Q = -E_level, until
-// N3's InelasticProcess takes them over — a documented staging error, not an
-// edge case.
+// charged-particle partials (MT 103-107, 600-849). Kill the neutron, book
+// q_released = Q (capture adds +S_n), and — since N3, behind the constructor
+// switch (the Phase 6 PhotoelectricProcess idiom) — spend the per-collision
+// budget E_avail = E_n + Q on de-excitation gammas from the channel's resolved
+// photon source (N3-D2), the remainder (charged products + recoil + unemitted
+// photons) depositing locally under the D10 residual-closure rule. With
+// photons off it is the N2 behaviour bit-for-bit (deposit E_n + Q, no gammas,
+// no RNG). When `serve_inelastic` is set (the N2-equivalence configuration
+// where InelasticProcess is not registered) it ALSO terminates inelastic
+// channels locally with Q = -E_level (the N2-D4 staged mapping).
 class AbsorptionProcess final : public NeutronProcess
 {
 public:
-  AbsorptionProcess() = default;
+  explicit AbsorptionProcess(bool photon_production = true,
+                             double production_cutoff = 1e-3,
+                             bool serve_inelastic = false)
+      : photon_production_(photon_production),
+        production_cutoff_(production_cutoff), serve_inelastic_(serve_inelastic)
+  {
+  }
   bool handles(data::neutron::NeutronChannelClass cls) const override
   {
     return cls == data::neutron::NeutronChannelClass::absorption ||
-           cls == data::neutron::NeutronChannelClass::inelastic;
+           (serve_inelastic_ &&
+            cls == data::neutron::NeutronChannelClass::inelastic);
   }
   NeutronSampleResult
   sample(transport::Particle &p, const data::Material &mat, std::size_t nuclide,
          const data::Material::NeutronChannelView &ch, random::Rng &rng,
          transport::ParticleStack &secondaries) const override;
+
+private:
+  bool photon_production_;
+  double production_cutoff_;
+  bool serve_inelastic_;
+};
+
+// Inelastic scattering (N3-D5) — the discrete levels (MT 51-90) and the
+// continuum (MT=91). The neutron SURVIVES with a reduced energy: a level uses
+// exact two-body kinematics (N3-D4) from Q + AWR and its CM angular table, the
+// continuum samples its stored law (Kalbach / tabulated_ae / spectrum+angular /
+// evaporation), CM->lab boosted where the stored frame says so and clamped to
+// E_out <= E_in. The de-excitation budget (a level: E_level = -Q; the continuum:
+// E_in - E_out) is spent on gammas from the resolved photon source (N3-D2), the
+// remainder (recoil + unresolved de-excitation) depositing. NET q_released = 0
+// (a prompt-de-excitation scatter conserves energy). With photons off the whole
+// budget deposits; the neutron still transports.
+class InelasticProcess final : public NeutronProcess
+{
+public:
+  explicit InelasticProcess(bool photon_production = true,
+                            double production_cutoff = 1e-3)
+      : photon_production_(photon_production),
+        production_cutoff_(production_cutoff)
+  {
+  }
+  bool handles(data::neutron::NeutronChannelClass cls) const override
+  {
+    return cls == data::neutron::NeutronChannelClass::inelastic;
+  }
+  NeutronSampleResult
+  sample(transport::Particle &p, const data::Material &mat, std::size_t nuclide,
+         const data::Material::NeutronChannelView &ch, random::Rng &rng,
+         transport::ParticleStack &secondaries) const override;
+
+private:
+  bool photon_production_;
+  double production_cutoff_;
 };
 
 // The D8 residual lump (table id 2): the neutron-multiplying / multi-particle

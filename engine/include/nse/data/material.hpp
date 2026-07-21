@@ -358,6 +358,7 @@ public:
     neutron::NeutronChannelClass cls = neutron::NeutronChannelClass::residual;
     double q = 0.0;
     const LinearXsTable *xs = nullptr;
+    std::size_t channel = 0; // material-local channel index (for N3 view lookup)
   };
   std::size_t neutron_nuclide_channel_count(std::size_t i) const;
   NeutronChannelView neutron_channel(std::size_t i, std::size_t c) const;
