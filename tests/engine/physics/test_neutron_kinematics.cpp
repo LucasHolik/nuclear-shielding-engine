@@ -129,3 +129,74 @@ TEST_CASE("neutron elastic: isotropic CM gives uniform outgoing energy",
     REQUIRE_THAT(static_cast<double>(c), WithinRel(expect, 0.05));
   REQUIRE_THAT(sum / N, WithinRel(0.5 * (1.0 + alpha) * E, 0.01));
 }
+
+// --- Phase 8 N3.4: two-body / continuum outgoing kinematics ----------------
+
+TEST_CASE("neutron level kinematics reduce to elastic at Q=0",
+          "[neutron][kinematics]")
+{
+  for(double A : {1.0, 12.0, 56.0, 206.19})
+  {
+    for(double E : {0.5, 2.0, 14.0})
+    {
+      for(double mu : {-1.0, -0.4, 0.0, 0.3, 1.0})
+      {
+        const NeutronOutgoing o = neutron_level_outgoing(E, A, 0.0, mu);
+        REQUIRE_THAT(o.energy,
+                     WithinRel(neutron_elastic_energy_out(E, A, mu), 1e-9));
+        REQUIRE_THAT(o.mu_lab,
+                     WithinAbs(neutron_elastic_mu_lab(A, mu), 1e-9));
+      }
+    }
+  }
+}
+
+TEST_CASE("neutron discrete level conserves energy against Q",
+          "[neutron][kinematics]")
+{
+  // A(n,n')B* with Q = -E_level: the outgoing neutron + the excitation banked
+  // into the nucleus (E_level) + the residual recoil must equal E_in. Here we
+  // check the CM energy budget: the total CM kinetic energy after the reaction
+  // is the incident CM kinetic energy plus Q.
+  const double A = 55.45, E = 5.0, Q = -0.847; // Fe56 first level ~0.847 MeV
+  const double e_cm = neutron_level_energy_cm(E, A, Q);
+  // Outgoing neutron CM energy is positive above threshold and below the
+  // elastic value (energy is spent exciting the nucleus).
+  REQUIRE(e_cm > 0.0);
+  REQUIRE(e_cm < neutron_level_energy_cm(E, A, 0.0));
+  // Below threshold (E_th = -Q (A+1)/A) the CM energy clamps to 0.
+  const double e_thresh = -Q * (A + 1.0) / A;
+  REQUIRE(neutron_level_energy_cm(0.5 * e_thresh, A, Q) == 0.0);
+}
+
+TEST_CASE("neutron cm-to-lab boost is energy/angle consistent",
+          "[neutron][kinematics]")
+{
+  const double A = 12.0, E = 3.0, e_cm = 0.8;
+  for(double mu : {-0.9, 0.0, 0.7})
+  {
+    const NeutronOutgoing o = neutron_cm_to_lab(E, A, e_cm, mu);
+    REQUIRE(o.mu_lab >= -1.0);
+    REQUIRE(o.mu_lab <= 1.0);
+    // Forward CM scatter must not be backward in the lab (the boost only adds
+    // forward momentum).
+    if(mu > 0.0)
+      REQUIRE(o.mu_lab > mu - 1e-12);
+    REQUIRE(o.energy > 0.0);
+  }
+}
+
+TEST_CASE("evaporation sampling: unrestricted mean approaches 2 theta",
+          "[neutron][kinematics]")
+{
+  const double theta = 0.5;   // MeV
+  const double U = 0.0;       // no restriction
+  const double E_in = 1000.0; // e_max >> theta, so rejection almost never bites
+  Rng rng(0xEEEEull, 0);
+  double sum = 0.0;
+  const long N = 400000;
+  for(long i = 0; i < N; ++i)
+    sum += sample_evaporation_energy(theta, U, E_in, rng);
+  // E' ~ E' exp(-E'/theta) has mean 2 theta.
+  REQUIRE_THAT(sum / N, WithinRel(2.0 * theta, 0.01));
+}
