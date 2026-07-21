@@ -165,9 +165,9 @@ engine converts to MeV/cm via number densities and the mixture rule.
 
 ### 2.6 Vector tables (kind `vector`)
 
-A single bare array (relaxation data). The array is stored under
-`component_id = 2` with the dtype given in its TOC entry. Element order is
-significant and defined per table in section 3.
+A single bare array (relaxation data, the neutron file directory). The
+array is stored under `component_id = 2` with the dtype given in its TOC
+entry. Element order is significant and defined per table in section 3.
 
 ### 2.7 Angular tables (kind `angular`)
 
@@ -199,6 +199,144 @@ container (`format_version` stays 1); it shares the ragged writer/validator in
 coefficients or transport moments are baked in (those are derived cold at bind
 time by the engine, so no runtime-policy quantity is pinned into the
 regenerable cache).
+
+**Neutron extension (Phase 8, sections 2.8–2.14):** neutron tables reuse this
+ragged layout and extend the component-id space. The full component-id roster:
+
+| `component_id` | dtype | role (per-kind meaning defined in its section)                          |
+| -------------: | ----- | ----------------------------------------------------------------------- |
+|              1 | f64   | energy / incident-energy / x grid                                        |
+|              2 | any   | value array (sigma, factor, vector payload, parameter list)              |
+|              3 | f64   | `ln` of component 1 (photon/electron `xs` only)                          |
+|              4 | f64   | `ln` of component 2 (photon/electron `xs` only)                          |
+|              5 | u64   | ragged offsets, first level (`n + 1` entries)                            |
+|              6 | f64   | concatenated outgoing grids (energy or mu)                               |
+|              7 | f64   | concatenated densities / probabilities                                   |
+|              8 | u64   | scalar `threshold_index` (`xs_lin`, 2.9)                                 |
+|              9 | f64   | scalar: reaction `Q` (`xs_lin`) or restriction energy `U` (`evaporation`) |
+|             10 | u64   | per-distribution discrete-line count (`spectrum` in neutron use, 2.12)   |
+|             11 | f64   | Kalbach `r` (precompound fraction), parallel to component 6 (2.11)       |
+|             12 | f64   | Kalbach `a` (slope), parallel to component 6 (2.11)                      |
+|             13 | u64   | scalar reference frame: `1` = laboratory, `2` = centre-of-mass           |
+|             14 | u64   | per-distribution interpolation code (ENDF INT: 1, 2, or 5)               |
+|             15 | u64   | ragged offsets, second level (mu tables per outgoing point, 2.13)        |
+|             16 | f64   | concatenated second-level mu grids (2.13)                                |
+|             17 | f64   | concatenated second-level mu densities / probabilities (2.13)            |
+|             18 | u64   | per-outgoing-point mu representation (0 = discrete, else INT code; 2.13) |
+|             19 | f64   | per-photon-product line energy, MeV (2.14)                               |
+|             20 | u64   | per-photon-product flags (2.14)                                          |
+
+### 2.8 Energy grids (kind `grid`)
+
+One bare `float64` array under `component_id = 1`: the per-nuclide union
+energy grid, MeV, strictly increasing (the processed library's grid kept
+verbatim — eV-scale resonance structure included — converted to MeV). Every
+`xs_lin` table of the same `z` references this grid by index. Neutron grids
+are **not** window-clipped: coverage is the evaluation's own range
+(~1e-11 MeV to 20+ MeV).
+
+### 2.9 Cross sections on the union grid (kind `xs_lin`)
+
+A reaction cross section tabulated on its nuclide's `grid` table:
+
+| `component_id` | dtype | contents                                                             |
+| -------------: | ----- | -------------------------------------------------------------------- |
+|              2 | f64   | `sigma`, barns/atom — length `grid_len - threshold_index`            |
+|              8 | u64   | scalar `threshold_index`: index of the first covered grid point      |
+|              9 | f64   | scalar reaction `Q`, MeV (present on reaction channels; absent on the derived total/residual tables) |
+
+Interpolation is **linear-linear** (NJOY-processed pointwise data is
+linearised to tolerance by construction; log-log would be wrong across
+resonances). No `ln` arrays. `sigma >= 0` is permitted — resonance windows
+and interference dips evaluate to ~0; the `> 0` rule of the photon `xs`
+kind does **not** carry over. Below `threshold_index` the value is 0 by the
+omission convention; lookup outside the grid itself is a hard error.
+
+### 2.10 Interpolated pair tables (kind `pair`)
+
+A general `(x, y)` lin-scale pair table with an explicit interpolation code —
+photon-production yields and multi-law applicability weights:
+
+| `component_id` | dtype | contents                                                        |
+| -------------: | ----- | --------------------------------------------------------------- |
+|              1 | f64   | `E` — incident energy grid, MeV, non-decreasing (duplicate pairs carry value discontinuities, the xs edge-pair convention; never three equal) |
+|              2 | f64   | value (photons per reaction, or probability), finite, `>= 0`    |
+|             14 | u64   | scalar ENDF interpolation code: 1 histogram, 2 lin-lin, 5 log-log |
+
+Single interpolation region only (the pipeline hard-errors on multi-region
+sources rather than approximating them). The same grid convention applies
+to the per-product yield grids inside `photon_lines` tables (2.14).
+
+### 2.11 Correlated energy-angle, Kalbach-Mann (kind `correlated`)
+
+Continuum reactions evaluated with the Kalbach-Mann systematics: the
+`spectrum` ragged layout (components 1, 5, 6, 7) plus two parallel `f64`
+components carrying the tabulated precompound fraction `r` and slope `a`
+per outgoing-energy point (components 11 and 12, both the same length as
+component 6), a per-distribution interpolation code array (component 14,
+length `n`) for the outgoing-energy pdf, and the frame scalar
+(component 13; Kalbach-Mann is always centre-of-mass, `2`). Sampling the
+angle is closed-form given `(r, a)`.
+
+### 2.12 Neutron spectrum tables (`spectrum`, neutron use)
+
+Outgoing-energy distributions of continuum neutron reactions and of
+continuous photon production reuse the `spectrum` layout (2.4) with three
+additions:
+
+- component 13 — scalar frame (neutron continua may be evaluated in either
+  frame; photon spectra are laboratory).
+- component 14 — per-distribution ENDF interpolation code for the pdf
+  (histogram spectra are common in ACE-derived data and are stored
+  verbatim, never resampled).
+- component 10 (photon spectra only) — per-distribution count of
+  **discrete-line entries**: within distribution `i`, the first
+  `n_discrete[i]` entries of components 6/7 are discrete lines — component
+  6 the line energy (MeV), component 7 the line **probability** (not a
+  density) — and the remaining entries are the continuous tabulated pdf.
+  Mixture weights are folded into the stored values so each distribution's
+  total (line probabilities + continuum integral) preserves the evaluation.
+  Line-prefix entries keep their evaluated order (unsorted); the continuum
+  segment is a strictly increasing grid.
+
+### 2.13 Tabulated energy-angle (kind `tabulated_ae`)
+
+Fully tabulated correlated energy-angle distributions (ACE LAW=61 continua
+and thermal S(alpha,beta) incoherent inelastic): the `spectrum` layout for
+the outgoing-energy pdf plus a second ragged level giving the mu
+distribution at every outgoing-energy point:
+
+| `component_id` | dtype | contents                                                                                     |
+| -------------: | ----- | -------------------------------------------------------------------------------------------- |
+|              1 | f64   | `E_inc` grid, MeV, `n` points                                                                |
+|              5 | u64   | first-level offsets, `n + 1`, into components 6/7                                            |
+|              6 | f64   | concatenated `E_out` grids, MeV (`n_out` total points)                                       |
+|              7 | f64   | concatenated outgoing-energy pdf, per MeV                                                    |
+|             13 | u64   | scalar frame                                                                                 |
+|             14 | u64   | per-distribution interpolation code for the energy pdf, `n`                                  |
+|             15 | u64   | second-level offsets, `n_out + 1`, into components 16/17                                     |
+|             16 | f64   | concatenated mu grids per outgoing point, dimensionless in `[-1, 1]`                         |
+|             17 | f64   | concatenated mu densities (per unit mu) **or** discrete-cosine probabilities                 |
+|             18 | u64   | per-outgoing-point mu representation: `0` = discrete cosines (component 17 holds equiprobable-style probabilities), else the ENDF INT code of a tabulated mu pdf |
+
+### 2.14 Photon-production directory (kind `photon_lines`)
+
+One table per reaction with photon production: every photon product's yield
+and, for discrete-photon products, the line itself. One entry per product:
+
+| `component_id` | dtype | contents                                                                                        |
+| -------------: | ----- | ----------------------------------------------------------------------------------------------- |
+|              5 | u64   | offsets, `n_products + 1`, into components 6/7 (product `j`'s yield table occupies `[offsets[j], offsets[j+1])`) |
+|              6 | f64   | concatenated per-product yield energy grids, MeV                                                |
+|              7 | f64   | concatenated per-product yield values, photons per reaction                                     |
+|             14 | u64   | per-product yield interpolation code, `n_products`                                              |
+|             19 | f64   | per-product line energy, MeV (`0` for the continuous-spectrum product)                          |
+|             20 | u64   | per-product flags: bit 0 = continuous spectrum (its distribution lives in the reaction's photon `spectrum` table), bit 1 = primary photon (line energy is `E_gamma + AWR/(AWR+1) * E_n`) |
+
+At most one continuous-spectrum product per reaction (asserted by the
+pipeline against the whole extracted subset). Photon **angular** data is not
+stored: neutron-born photons are sampled isotropically in the laboratory
+frame (documented approximation, `docs/edge_cases.txt`).
 
 ## 3. Libraries and table ids
 
@@ -292,7 +430,142 @@ Transition table components (one row per transition):
 Subshells with no evaluated transitions (outermost shells) have no
 `100 + d` table.
 
-## 4. Transport window
+### 3.4 `neutron.bin` — incident-neutron data (ENDF/B-VIII.0)
+
+Source: the OpenMC official pre-processed ENDF/B-VIII.0 HDF5 neutron
+library (NJOY 2016.68; resonances reconstructed, Doppler-broadened),
+293.6 K temperature only. The nuclide subset is the union of the nuclides
+of the preset materials, natural elements expanded to their naturally
+occurring isotopes (the exact list lives in the manifest and is asserted
+against the preset materials by a pipeline test).
+
+Incident-neutron data lives in `neutron.bin`; the thermal S(alpha,beta)
+laws live in a companion file, **`neutron_thermal.bin`** (section 3.5) —
+the same split the source libraries use (ENDF thermal sublibrary / the
+OpenMC `c_*.h5` files), and it keeps each committed file under GitHub's
+100 MB hard limit without LFS (the container has no multi-file concept to
+break; sharding is format-legal).
+
+#### Nuclide addressing and the `z = 0` directory
+
+The TOC `z` field holds a **nuclide index** (1..N in file order), not an
+atomic number — ZA values do not fit u16's 1–100 convention. A file-level
+directory under `z = 0` maps indices to identities:
+
+| `(z, table_id)` | kind     | contents                                                                     |
+| --------------- | -------- | ---------------------------------------------------------------------------- |
+| (0, 1)          | `vector` | u64, length N: ZA per nuclide index (ZA = 1000·Z + A)                        |
+| (0, 2)          | `vector` | f64, length N: AWR per nuclide index (target mass / neutron mass — the kinematics input; never re-derived from atomic weights) |
+| (0, 3)          | `vector` | f64, length N: natural abundance per nuclide index (atom fraction of its element; 0 for nuclides not naturally occurring) |
+
+#### Per-nuclide table ids
+
+`table_id` is blocked by kind, offset by the ENDF reaction number MT
+(MT < 1000 always):
+
+| `table_id`  | kind           | contents                                                                     |
+| ----------- | -------------- | ---------------------------------------------------------------------------- |
+| 1           | `grid`         | the union energy grid every `xs_lin` of this nuclide references              |
+| 2           | `xs_lin`       | derived **residual** absorption (see below); no Q component                  |
+| 1000 + MT   | `xs_lin`       | reaction cross section, with `threshold_index` and evaluated `Q`             |
+| 2000 + MT   | see below      | neutron-product energy / energy-angle distribution, slot 0                   |
+| 3000 + MT   | `angular`      | neutron-product angular distribution, slot 0 (with components 13/14)         |
+| 4000 + MT   | see below      | energy / energy-angle distribution, slot 1 (multi-law reactions)             |
+| 5000 + MT   | `angular`      | angular distribution, slot 1                                                 |
+| 6000 + MT   | `pair`         | slot-0 applicability weight vs energy (present only for multi-law reactions) |
+| 7000 + MT   | `pair`         | slot-1 applicability weight vs energy                                        |
+| 8000 + MT   | `photon_lines` | photon-production directory of reaction MT                                   |
+| 9000 + MT   | `spectrum`     | the continuous photon product's spectrum (neutron-use `spectrum`, 2.12)      |
+
+The `2000/4000 + MT` table's kind is one of `spectrum` (uncorrelated
+tabulated energy), `correlated` (Kalbach-Mann), or `tabulated_ae`,
+distinguished by its components (Kalbach `r` present → `correlated`;
+second-level mu offsets present → `tabulated_ae`; otherwise `spectrum`).
+An evaporation-law reaction stores kind **`pair`**-shaped data under
+`2000 + MT` — components 1 (E grid, MeV), 2 (theta(E), MeV), 14 (INT
+code), 9 (restriction energy U, MeV), 13 (frame) — the analytic law's
+parameters verbatim, sampled closed-form by the engine.
+
+Stored reactions (v1 transport set, D8):
+
+- **MT = 2** elastic: `xs_lin` + `angular` (centre-of-mass, asserted).
+- **MT = 51–90** discrete inelastic levels: `xs_lin` (Q = −E_level) +
+  `angular` (centre-of-mass). The outgoing energy is two-body kinematics
+  from Q and AWR — nothing else stored (the source `LevelInelastic`
+  parameters are asserted consistent with Q/AWR by the pipeline).
+- **MT = 91** continuum inelastic: `xs_lin` + its evaluated distribution
+  shape (`correlated`, `tabulated_ae`, `spectrum` + `angular`, or
+  evaporation parameters — whatever the evaluation carries; frame stored).
+- **MT = 102** radiative capture and **MT = 103–107 / 600–849**
+  charged-particle absorption: `xs_lin` + Q + photon tables. Where the
+  per-level partials (600–649 (n,p), 650–699 (n,d), 700–749 (n,t),
+  750–799 (n,3He), 800–849 (n,alpha)) exist they are stored — each with
+  its own Q and photon data — and the redundant family sums MT 103–107
+  are **omitted**; a family MT is stored only when the file carries no
+  partials for it. Pipeline gate: where both exist in the source, the
+  family sum matches the partial sum at interpolation-noise level.
+- **Table id 2, residual**: the sum of every remaining real reaction
+  present (neutron-multiplying / multi-particle thresholds: 5, 11, 16,
+  17, 22–45, 108–117, ...) on the union grid — an exact identity, not a
+  subtraction. Fission MTs hard-error (out of scope). The residual
+  fraction per nuclide is recorded in the manifest.
+- **1001 (total)**: derived transport total = elastic + levels + continuum
+  + capture + absorption channels + residual, summed on the union grid —
+  the engine's flight-step Sigma_t source, exact by construction. (The
+  source library stores no MT=1; redundant sums MT 3/4 are never stored.)
+
+Photon production is stored for the transported reactions and for the
+summary reactions the evaluation attaches it to (MT 3/4 in ACE-derived
+files); a `photon_lines`/`spectrum` table under `8000/9000 + MT` never
+implies an `xs_lin` at `1000 + MT`. Reaction yields for neutron products
+of transported reactions are asserted to be exactly 1.
+
+### 3.5 `neutron_thermal.bin` — thermal S(alpha,beta) laws
+
+Companion of `neutron.bin` (same source, same manifest discipline). The
+TOC `z` field is a **thermal-law index** (1..T in file order), with its
+own `z = 0` directory:
+
+| `(z, table_id)` | kind     | contents                                                    |
+| --------------- | -------- | ----------------------------------------------------------- |
+| (0, 2)          | `vector` | f64, length T: AWR of the bound nuclide per index           |
+| (0, 4)          | `vector` | u64, length T: `thermal_law_id` per index                   |
+
+`thermal_law_id` enum: `1` = H in H2O (binds to H1), `2` = H in CH2 /
+polyethylene (binds to H1). Adding a law extends this enum here first.
+
+Per-law tables:
+
+| `table_id` | kind           | contents                                                              |
+| ---------- | -------------- | --------------------------------------------------------------------- |
+| 1          | `grid`         | incoherent inelastic energy grid (up to the law's cutoff, ~5–10 eV)   |
+| 1001       | `xs_lin`       | incoherent inelastic cross section on grid 1 (barns per bound atom)   |
+| 2001       | `tabulated_ae` | incoherent inelastic secondary distribution (laboratory frame)        |
+| 21         | `vector`       | f64 `[sigma_b, W]`: incoherent **elastic** bound cross section (barns) and Debye-Waller integral (1/MeV) — both xs and mu closed-form; absent when the law has no elastic reaction |
+
+A thermal evaluation carrying any other representation (coherent elastic,
+discrete-form inelastic) is a pipeline hard error — extend this section
+first. The law's cutoff energy is `grid[last]`; its AWR matches the bound
+nuclide's. Below the cutoff the bound law **replaces** free-atom elastic
+for the designated nuclide (D7/D9).
+
+#### Neutron units and invariants
+
+- Energies MeV, cross sections barns, pdfs per MeV / per unit mu —
+  converted from the source's eV **once, at extraction** (Debye-Waller W:
+  1/eV → 1/MeV).
+- Union energy grids (`grid` tables) strictly increasing; no duplicate
+  edge pairs. **Incident-energy grids of ragged distribution tables** are
+  non-decreasing: an exactly-equal consecutive pair carries a distribution
+  discontinuity (below/above — the angular sibling of the photon xs
+  edge-pair convention); three or more equal energies never occur.
+- Frames: elastic and discrete levels are centre-of-mass (asserted);
+  continuum frames stored per table (component 13); photon spectra and
+  thermal laws laboratory.
+- Not window-clipped (section 2.8); the photon/electron transport window
+  of section 4 does not apply to neutron tables.
+
+## 4. Transport window (photon/electron libraries)
 
 All energy-gridded photon/electron tables are clipped to the transport window
 **100 eV – 100 MeV** (`1e-4` – `1e2` MeV) with margin: where the source grid

@@ -5,10 +5,13 @@ files. It downloads each entry of ``sources.SOURCES`` into a cache directory,
 verifies the pinned SHA-256, and is idempotent — a file that is already
 present and verified is not re-downloaded.
 
-Environment override: ``NSE_EPICS_MIRROR`` replaces the directory part of
-every source URL (for networks where the IAEA host is unreachable, point it
-at a local mirror). Hashes are enforced regardless of where the bytes came
-from.
+Environment override: each source names its mirror variable
+(``Source.mirror_env`` — ``NSE_EPICS_MIRROR`` for the EPICS2017 rows,
+``NSE_ENDF_MIRROR`` for the ENDF/B-VIII.0 neutron library). When set, the
+variable replaces the directory part of that source's URL and the source's
+``filename`` is appended (for networks where the upstream host is
+unreachable, point it at a local mirror). Hashes are enforced regardless
+of where the bytes came from.
 """
 
 from __future__ import annotations
@@ -22,7 +25,8 @@ from pathlib import Path
 from . import __version__
 from .sources import SOURCES, Source
 
-MIRROR_ENV = "NSE_EPICS_MIRROR"
+MIRROR_ENV = "NSE_EPICS_MIRROR"  # kept for backwards compatibility
+NEUTRON_MIRROR_ENV = "NSE_ENDF_MIRROR"
 
 _CHUNK = 1 << 20
 # The IAEA server answers 403 to urllib's default "Python-urllib/x.y"
@@ -40,7 +44,7 @@ def sha256_of(path: Path) -> str:
 
 
 def resolve_url(source: Source) -> str:
-    mirror = os.environ.get(MIRROR_ENV)
+    mirror = os.environ.get(source.mirror_env)
     if mirror:
         return mirror.rstrip("/") + "/" + source.filename
     return source.url

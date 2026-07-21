@@ -1,0 +1,61 @@
+{
+  "library": "neutron_thermal",
+  "format": "NSDB",
+  "format_version": 1,
+  "spec": "docs/data_format.md",
+  "generated": "2026-07-20T14:37:18+00:00",
+  "pipeline": {
+    "package": "nse-data-pipeline",
+    "version": "0.1.0",
+    "git_commit": "edb9dae9e6a5c35443a00c7750863d42497c99f6"
+  },
+  "sources": [
+    {
+      "name": "endfb80_hdf5",
+      "library": "ENDF/B-VIII.0",
+      "sublibrary": "incident neutron + thermal S(a,b) (official OpenMC HDF5)",
+      "filename": "endfb80.tar.xz",
+      "url": "https://anl.box.com/shared/static/uhbxlrx7hvxqw27psymfbhi7bx7s6u6a.xz",
+      "sha256": "200cc6b97aa8cacc3f70ebc169bb91cf39381875fc80fb91ec5d84292da9b970"
+    }
+  ],
+  "transport_window_mev": [
+    0.0001,
+    100.0
+  ],
+  "units": {
+    "energy": "MeV",
+    "cross_section": "barns/atom",
+    "momentum_transfer": "inverse angstroms"
+  },
+  "elements": [
+    1
+  ],
+  "payload_sha256": "3c078a72218a7173761f6a2265afd8cb60664311f9b2fc500d42ff8410c3114f",
+  "temperature": "293.6 K",
+  "openmc_version": "0.15.3",
+  "thermal": [
+    {
+      "name": "c_H_in_CH2",
+      "law_id": 2,
+      "index": 1,
+      "cutoff_mev": 4.899999999999999e-06,
+      "awr": 0.999167,
+      "bound_nuclides": [
+        "H1"
+      ],
+      "has_elastic": true
+    },
+    {
+      "name": "c_H_in_H2O",
+      "law_id": 1,
+      "index": 2,
+      "cutoff_mev": 9.999999999999999e-06,
+      "awr": 0.999167,
+      "bound_nuclides": [
+        "H1"
+      ],
+      "has_elastic": false
+    }
+  ]
+}

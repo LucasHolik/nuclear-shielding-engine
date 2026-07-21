@@ -17,7 +17,29 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 7 complete (stage E5, the finishing stage)** —
+Current milestone: **Phase 8 stage N1 (neutron data pipeline + data
+layer)** — the gate stage passed with real binaries: the pipeline gained
+the pinned ENDF/B-VIII.0 official OpenMC HDF5 source (`endfb80_hdf5` row,
+`NSE_ENDF_MIRROR`), `extract_neutron.py` (39-nuclide preset-material
+subset at 293.6 K: verbatim union grids + lin-lin `xs_lin` reaction
+tables with evaluated Q, per-MT absorption partials, the derived
+transport total and D8 residual lump, tabulated/Kalbach-Mann/evaporation
+distributions with stored frames + interpolation codes, photon-production
+lines/spectra, and the two thermal S(alpha,beta) laws), and the N1.5
+gates (bitwise round-trip, Atlas 2200 m/s spot checks, B10 1/v,
+distribution sanity, build determinism). Committed as TWO plain-git NSDB
+files — `neutron.bin` (~70 MB) + `neutron_thermal.bin` (~40 MB), the
+sublibrary split the source uses, each under GitHub's 100 MB limit so the
+LFS-quota failure mode never exists. Engine side: `neutron_tables.hpp`,
+`LinearXsTable` (lin-lin sibling of CrossSectionTable — the photon hot
+path grew no branch), `NeutronData` / `NeutronThermalData` views, and
+`Material::bind_neutron` (third independent binding: directory-driven
+nuclide expansion, material union grid + flat Sigma_t, hard-erroring
+thermal-law declaration). The app opens the neutron binaries non-fatally
+and neutron-binds every preset. Transport (N2+) not started; every
+photon/electron suite bit-for-bit.
+
+Prior milestone: **Phase 7 complete (stage E5, the finishing stage)** —
 condensed-history electron/positron transport is "done properly" in the
 docs-7.7 sense. Three independent legs landed, each behind its own
 default-off switch that draws no RNG when off (every pre-E5 suite is
@@ -93,7 +115,7 @@ neutron transport) is marked _(planned)_.
 | `engine/`              | The `nse::engine` static library (`nse::engine` alias, public headers under `engine/include/nse/`). Pure C++20, **no GUI dependencies**.                                                                                                                       | The whole physics core; the engine/GUI boundary (Dependency Inversion).                      |
 | `app/`                 | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation panel and the read-only Geometry panel), our own 3D scene renderer (`render/`, drawing the cask cells as wireframe cylinders), and the startup model (`model/`: nuclear-data loading into preset Materials plus the storage-cask preset, both non-fatal on missing data). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
 | `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`.                                                                    | Keeps raw-format parsing out of the engine entirely (Dependency Inversion).                  |
-| `data/processed/`      | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open.                                                                                 | The data the engine actually memory-maps.                                                    |
+| `data/processed/`      | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`, and since Phase 8 N1 `neutron.bin` + `neutron_thermal.bin` — the incident/thermal sublibrary split, each under GitHub's 100 MB limit in plain git) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open. | The data the engine actually memory-maps.                                                    |
 | `data/photon/`         | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.**                                                                                                                                                          | Feeds the Phase 0 XCOM acceptance gate.                                                      |
 | `data/electron/`       | NIST ESTAR stopping-power/range tables (elements + water) and published electron backscatter coefficients (`backscatter_eta.txt`). **Validation/regression reference only — never the runtime source.**                                                        | Feeds the Phase 7 E1 ESTAR gate and the E3 backscatter gate.                                 |
 | `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
@@ -164,6 +186,20 @@ one job:
 - `relaxation_tables` — the relaxation.bin taxonomy: the EADL subshell
   designator convention and the transition-table component ids. Sibling of
   `photon_tables`; the loader stays physics-free.
+- `neutron_tables` — the neutron.bin / neutron_thermal.bin taxonomy (Phase 8
+  N1): the z = 0 index directories, the MT-blocked table ids, the neutron
+  component ids, and the `thermal_law_id` enum. Sibling of `photon_tables`.
+- `linear_xs_table` — lin-lin interpolation over one neutron reaction on its
+  nuclide's union grid (`LinearXsTable`, D6): sibling of
+  `cross_section_table`, NOT a modification of it — the photon log-log hot
+  path grew no branch. Omission convention below the stored threshold index
+  (0, not an error); hard RangeError outside the grid; carries the
+  evaluated Q.
+- `neutron_data` — `NeutronData` / `NeutronThermalData`: bind the neutron
+  DataLibraries and hand out the index directories (ZA/AWR/natural
+  abundance — the engine never hard-codes either) plus per-nuclide /
+  per-law typed views. Views only, no physics (the RelaxationData idiom);
+  sampling and kinematics arrive with `nse/physics` at N2.
 - `relaxation_data` — binds a relaxation.bin `DataLibrary` and hands out
   per-element views (designators, binding energies, occupancies, transition
   tables as parallel spans). Views only — the cascade *sampling* lives in
@@ -200,6 +236,15 @@ one job:
   second moments — the full ionisation second moment at +inf thresholds)
   and the macroscopic Heitler in-flight annihilation cross section
   `electron_sigma_annihilation` (n_e × the analytic closed form).
+  Since Phase 8 N1 it optionally carries a third independent **neutron
+  binding** (`bind_neutron` over `NeutronData`): the element composition
+  expanded to nuclides through the library's abundance directory, the
+  material-level union energy grid with flat Sigma_t precomputed cold
+  (the flight-step hot path: one binary search + lin-lin fma, no
+  per-nuclide loop — per-channel splits stay per-collision work for N2),
+  and the declared thermal S(alpha,beta) law validated hard (a missing
+  law/H1/AWR mismatch is a bind error, never a silent fallback).
+  Photon-only and electron runs pay nothing (the E3 precedent).
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.

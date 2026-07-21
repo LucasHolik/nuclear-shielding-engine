@@ -1,0 +1,24 @@
+{
+  "description": "Thermal-point (2200 m/s, 0.0253 eV) neutron cross sections, barns/atom, for the N1 pipeline spot-check gate and its C++ committed-binary sibling. See neutron_thermal_reference.provenance.md.",
+  "energy_ev": 0.0253,
+  "values": [
+    { "nuclide": "H1",    "za": 1001,  "reaction": "(n,gamma)", "mts": [102],      "sigma_barns": 0.3326,   "tolerance": 0.02 },
+    { "nuclide": "H2",    "za": 1002,  "reaction": "(n,gamma)", "mts": [102],      "sigma_barns": 0.000508, "tolerance": 0.03 },
+    { "nuclide": "B10",   "za": 5010,  "reaction": "(n,alpha)", "mts": [800, 801], "sigma_barns": 3844.0,   "tolerance": 0.02 },
+    { "nuclide": "N14",   "za": 7014,  "reaction": "(n,p)",     "mts": [600],      "sigma_barns": 1.83,     "tolerance": 0.02 },
+    { "nuclide": "Na23",  "za": 11023, "reaction": "(n,gamma)", "mts": [102],      "sigma_barns": 0.53,     "tolerance": 0.02 },
+    { "nuclide": "Al27",  "za": 13027, "reaction": "(n,gamma)", "mts": [102],      "sigma_barns": 0.231,    "tolerance": 0.03 },
+    { "nuclide": "Fe56",  "za": 26056, "reaction": "(n,gamma)", "mts": [102],      "sigma_barns": 2.59,     "tolerance": 0.03 },
+    { "nuclide": "Pb207", "za": 82207, "reaction": "(n,gamma)", "mts": [102],      "sigma_barns": 0.712,    "tolerance": 0.03 },
+    { "nuclide": "Pb208", "za": 82208, "reaction": "(n,gamma)", "mts": [102],      "sigma_barns": 0.00023,  "tolerance": 0.15 }
+  ],
+  "one_over_v": {
+    "nuclide": "B10",
+    "za": 5010,
+    "mts": [800, 801],
+    "description": "B10 (n,alpha) follows 1/v below 1 eV: sigma(E) * sqrt(E) constant to tolerance between 0.001 eV and 1 eV.",
+    "e_lo_ev": 0.001,
+    "e_hi_ev": 1.0,
+    "tolerance": 0.02
+  }
+}
