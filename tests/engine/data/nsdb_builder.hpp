@@ -52,6 +52,21 @@ public:
     return *this;
   }
 
+  // Brace-list convenience overloads (a braced literal has no type and will not
+  // bind to std::span directly): materialise into a temporary and forward.
+  NsdbBuilder &f64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+                   std::initializer_list<double> values)
+  {
+    const std::vector<double> v(values);
+    return f64(z, table_id, comp, v);
+  }
+  NsdbBuilder &u64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+                   std::initializer_list<std::uint64_t> values)
+  {
+    const std::vector<std::uint64_t> v(values);
+    return u64(z, table_id, comp, v);
+  }
+
   // A full xs table (components 1-4): E, sigma, ln E, ln sigma.
   NsdbBuilder &xs_table(std::uint16_t z, std::uint16_t table_id,
                         std::span<const double> e_grid,
