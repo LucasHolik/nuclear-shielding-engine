@@ -76,11 +76,18 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
   while(p.alive)
   {
     const data::Material &mat = *nav_.material(cell);
-    const ProcessManager::Sigmas sig = pm_.sigmas(mat, p.energy);
+
+    // Flight step (N2-D1 move 1): the free path needs ONLY the total, so read
+    // it alone here. The {absorption, scatter} split is computed in the
+    // collision branch below, where it is actually consumed. sigma_total()
+    // sums in the same registration order as sigmas().total, so d_coll is
+    // bit-for-bit what the old `sigmas().total` gave.
+    const double sigma_total = pm_.sigma_total(mat, p.energy);
 
     // Nearer of the next collision and the next boundary.
-    const double d_coll = sig.total > 0.0 ? rng.exponential_free_path(sig.total)
-                                          : geometry::Navigator::infinity();
+    const double d_coll = sigma_total > 0.0
+                              ? rng.exponential_free_path(sigma_total)
+                              : geometry::Navigator::infinity();
     const double d_bound =
         nav_.distance_to_boundary(p.position, p.direction, cell);
 
@@ -210,6 +217,11 @@ StepAudit TransportLoop::transport(Particle &p, random::Rng &rng,
 
     // --- Collision -----------------------------------------------------
     const double e_in = p.energy;
+
+    // The {total, absorption, scatter} split is consumed only here (N2-D1
+    // move 1). sig.total == sigma_total above to fp round-off (identical
+    // summation), so nothing downstream sees a different total.
+    const ProcessManager::Sigmas sig = pm_.sigmas(mat, e_in);
 
     if(cfg_.terminal_collisions)
     {

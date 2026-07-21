@@ -46,6 +46,14 @@ public:
   // Macroscopic cross sections in `mat` at energy E, split by kind.
   Sigmas sigmas(const data::Material &mat, double energy) const;
 
+  // JUST the macroscopic total [1/cm] — the flight-step hot path needs only
+  // this (the {absorption, scatter} split is consumed at collisions, orders
+  // of magnitude rarer). Same registration-order summation as sigmas().total,
+  // so a loop reading sigma_total() per flight step and sigmas() per collision
+  // gets bit-for-bit-identical totals (N2-D1 move 1: narrow the flight step
+  // without touching the fp arithmetic).
+  double sigma_total(const data::Material &mat, double energy) const;
+
   // Select a collision process proportional to its macroscopic xs among ALL
   // processes (analog). Returns nullptr only if the total is zero. The
   // `sigma_total` overload avoids a redundant Sigma pass when the caller
