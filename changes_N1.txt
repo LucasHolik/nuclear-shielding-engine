@@ -261,3 +261,19 @@ GATE STATUS (plan "Gate to pass N1")
 [x] app ON + OFF (xvfb smoke green with and without neutron.bin)
 [x] photon/electron suites bit-for-bit (nothing they touch changed)
 [x] binaries are real (O1 pipeline run achieved in-session)
+
+
+POST-REVIEW FIX
+---------------
+* linear_xs_table.hpp: LinearXsTable::at() guarded against a size_t
+  underflow on single-point coverage. When a reaction's sigma covers
+  exactly the top grid point (threshold_index == grid.size()-1, covered
+  sub-grid of one point), upper_bound clamped hi to 0 and lo = hi - 1
+  wrapped to SIZE_MAX, reading grid_/sigma_ out of bounds. Not reachable
+  via N1's flight path (the transport total always spans the full grid),
+  but reachable via NeutronData::xs() on a degenerate reaction table, so
+  a one-point sub-grid now returns that point directly (the range check
+  already pins the query energy to it).
+* test_linear_xs_table.cpp: + a single-point-coverage regression (exact
+  hit at the grid top, below-coverage zero, hard RangeError past the
+  grid). Full C++ suite green in Debug (257/257).
