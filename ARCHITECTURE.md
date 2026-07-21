@@ -17,7 +17,31 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 8 stage N1 (neutron data pipeline + data
+Current milestone: **Phase 8 stage N2 (fast-region neutron transport —
+elastic + lumped absorption)** — neutrons move. The flight loop was made
+generic first: `detail::FlightLoop<Physics>` (an implementation detail under
+`engine/src/transport/`, not installed) now holds the shared history/flight
+body — void traversal, boundary/void geometry, the importance split/roulette,
+implicit capture with expected-value secondaries, roulette, the weight floor,
+tally scoring, `StepAudit` — with a compile-time `Physics` policy carrying the
+only per-species differences (the flight-step `Sigma_t` source, the
+termination rule, the collision draw). `TransportLoop` is the photon
+instantiation (public header/name/ctor unchanged, verified bit-for-bit);
+`NeutronLoop` the neutron one. On top: `NeutronAngularTable` (the CM elastic
+angular sampler), a per-nuclide **channel roster** built by
+`Material::bind_neutron` (`{MT, class, Q, xs-view}` + the bound elastic angular
+sampler), the `NeutronProcess` family (`ElasticScatterProcess`,
+`AbsorptionProcess` — absorb-only at N2, also serving the staged inelastic
+mapping — and `ResidualAbsorptionProcess`) behind `NeutronProcessManager`, and
+the driver's third stack-drain case (`neutron -> NeutronLoop`). The D10 Q
+ledger landed: `StepAudit`/`RunResult` grew `q_released`/`mean_q_released` and
+the strict per-history identity is now `source + vr_delta + q_released =
+deposited + escaped` (photon/electron paths never write it). Validated
+V-N2a..g against the real `neutron.bin`; every photon/electron suite
+bit-for-bit. Absorption gammas and photon coupling are N3; free-gas + thermal
+S(alpha,beta) are N4.
+
+Prior milestone: **Phase 8 stage N1 (neutron data pipeline + data
 layer)** — the gate stage passed with real binaries: the pipeline gained
 the pinned ENDF/B-VIII.0 official OpenMC HDF5 source (`endfb80_hdf5` row,
 `NSE_ENDF_MIRROR`), `extract_neutron.py` (39-nuclide preset-material
@@ -198,8 +222,15 @@ one job:
 - `neutron_data` — `NeutronData` / `NeutronThermalData`: bind the neutron
   DataLibraries and hand out the index directories (ZA/AWR/natural
   abundance — the engine never hard-codes either) plus per-nuclide /
-  per-law typed views. Views only, no physics (the RelaxationData idiom);
-  sampling and kinematics arrive with `nse/physics` at N2.
+  per-law typed views. Views only, no physics (the RelaxationData idiom).
+- `neutron_angular_table` — `NeutronAngularTable` (Phase 8 N2, N2-D5): the
+  reusable cold-bound centre-of-mass angular sampler over one neutron
+  `angular` table (the elastic law, id 3002). SRP **sibling** of
+  `spectrum_sampler` (they share only the ragged on-disk encoding, the same
+  split as `linear_xs_table` vs `cross_section_table`): validates frame == CM
+  and the per-row ENDF INT codes (1/2), and answers `sample_mu(E, rng)` by the
+  statistical incident-energy bracket + within-row inverse-CDF. The elastic
+  `Process` boosts CM → lab with `neutron_kinematics`.
 - `relaxation_data` — binds a relaxation.bin `DataLibrary` and hands out
   per-element views (designators, binding energies, occupancies, transition
   tables as parallel spans). Views only — the cascade *sampling* lives in
@@ -241,10 +272,15 @@ one job:
   expanded to nuclides through the library's abundance directory, the
   material-level union energy grid with flat Sigma_t precomputed cold
   (the flight-step hot path: one binary search + lin-lin fma, no
-  per-nuclide loop — per-channel splits stay per-collision work for N2),
-  and the declared thermal S(alpha,beta) law validated hard (a missing
-  law/H1/AWR mismatch is a bind error, never a silent fallback).
-  Photon-only and electron runs pay nothing (the E3 precedent).
+  per-nuclide loop), and the declared thermal S(alpha,beta) law validated
+  hard (a missing law/H1/AWR mismatch is a bind error, never a silent
+  fallback). Since Phase 8 N2 the same binding also builds, per nuclide, a
+  **channel roster** (`{MT, class, Q, LinearXsTable view}` per reaction,
+  N2-D2) and binds the MT=2 elastic angular sampler (a missing one is a hard
+  bind error) — the per-collision data the `NeutronProcess` family walks;
+  new queries (`neutron_channel`, `neutron_channel_xs`,
+  `sample_neutron_elastic_mu`) expose them, views only. Photon-only and
+  electron runs pay nothing (the E3 precedent).
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
 - `sha256` — hashing for the payload-integrity check.
@@ -320,8 +356,28 @@ The interaction seam that consumes the data layer.
   non-collinear photon pair carrying E_kin + 2 m_e c², and kills the
   primary), registered by `make_electron_processes` behind a default-off
   factory flag. The manager's `sigma_hard_total`/`select` take the
-  particle type. Unifying the two process families waits for Phase 8's
-  neutrons.
+  particle type. The three process families (photon / electron / neutron)
+  are NOT unified — each has a genuinely different contract (kerma switch +
+  coupling flag / applies(type) / the Q ledger + joint draw); the
+  modified-SOLID line asks the seams to be clean, not identical (D11).
+- `NeutronProcess` / `NeutronProcessManager` (Phase 8 N2, N2-D2/D3) — the
+  neutron-side seam, the third parallel family. A neutron collision is a
+  joint `(nuclide, channel)` draw, so a `NeutronProcess` carries no cross
+  section of its own (those live per-channel in the Material roster); the
+  manager walks `(nuclide × channel)` accumulating `N_i sigma_c(E)` and
+  dispatches the selected channel to the registered process that `handles()`
+  its class (Open/Closed: N3 swaps the class behind inelastic/absorption with
+  no walk edit). `ElasticScatterProcess` (CM sample + boost, recoil deposited
+  locally, survives), `AbsorptionProcess` (the one class behind every D8
+  absorption-with-photon channel — absorb-only at N2, also serving the
+  **staged** inelastic mapping, N2-D4), and `ResidualAbsorptionProcess` (the
+  D8 lump). Every `sample()` honours the D10 ledger: deposited + survivor +
+  secondaries == E_in + q_released. The manager's `sigma_total` is the flat
+  material lookup (the flight-step hook); `sigmas()` walks the roster and
+  Debug-asserts consistency with the flat total; `sample_collision` /
+  `sample_scatter` / `sample_absorber` mirror the photon manager's roles so
+  the shared loop's implicit-capture block works unchanged (D12).
+  `make_neutron_processes` is the registration-only factory.
 - `relaxation` — the vacancy-cascade sampler over `RelaxationData` views:
   LIFO vacancy stack, one transition per vacancy, production cutoff, and the
   residual-closure rule (deposit = binding − emitted, never trusting EADL
@@ -329,6 +385,10 @@ The interaction seam that consumes the data layer.
 - `kinematics` — pure, data-free sampling math (Compton energy, momentum
   transfer, exact Klein-Nishina via Kahn below / Koblinger-style direct
   inversion above the crossover, direction rotation); unit-tested in isolation.
+- `neutron_kinematics` — the neutron elastic sibling (Phase 8 N2, header-only
+  inline): the `eq:elastic` identities — `alpha(A)`, outgoing lab energy, lab
+  cosine from a CM cosine, and the direction update over the shared rotation
+  helper. Static targets (free-gas motion is N4); data-free, unit-tested.
 - `attenuation` — the Phase 3 analytic baseline (unchanged).
 
 ### Geometry / Navigator — `nse/geometry/` (built; Interface Segregation)
@@ -369,18 +429,30 @@ The value types and the inner loops. `Particle` (trivially copyable, `weight`
 first-class) and `ParticleStack` (flat LIFO secondary bank — since Phase 6
 carrying real physics secondaries, not just split copies); `Source`
 interface + `PencilBeam` / `PointIsotropic` (species a constructor
-parameter since E1, default photon); `TransportLoop` — free-path
-sample, min(collision, boundary), move + score, cross or collide, apply the
-`WeightControl` VR policy generically, roulette, E_cut. Contains no
-per-process code: the Phase 6 implicit-capture fix (expected-value
-secondaries — the absorbed weight fraction runs a `select_absorber`-chosen
-process on a phantom copy so absorption-born photons ride the stack) stays
-inside the generic VR policy. `WeightControl` carries the optional per-cell importance
-map (Phase 5): the loop splits/roulettes generically at its one
-cell-change branch, pushing split copies onto the stack — a transport/VR
-concern, so the Navigator stays purely geometric. Every stochastic weight
-game books its energy delta into `StepAudit::vr_delta`, which is what keeps
-the driver's per-history audit live under VR.
+parameter since E1, default photon).
+
+Since Phase 8 N2 the free-flight/collide inner loop is a compile-time
+template, `detail::FlightLoop<Physics>` (in `engine/src/transport/flight_loop.hpp`
+— an implementation detail behind the seam, **not** installed under
+`include/`). It owns everything species-independent: free-path sample,
+min(collision, boundary), move + score, cross or collide, the `WeightControl`
+VR policy applied generically (implicit capture with expected-value
+secondaries, roulette, the weight floor, the per-cell importance
+split/roulette at the one cell-change branch), tally scoring, and the
+`StepAudit` bookkeeping (`vr_delta` + the D10 `q_released`). The `Physics`
+policy carries only the per-species differences (N2-D1): the flight-step
+`Sigma_t` source, the termination rule, and collision sampling. `TransportLoop`
+is the PHOTON instantiation — its public header, name and constructor
+unchanged, a `PhotonPhysics` policy wrapping the `ProcessManager`, held via a
+pimpl so the detail template stays out of the public header (verified
+bit-for-bit). `NeutronLoop` is the neutron instantiation (`NeutronPhysics`:
+flat union-grid `Sigma_t`, the data-window termination rule with no `E_cut`,
+the joint (nuclide, channel) Q-ledger draw). Because the VR block is literally
+shared code, implicit capture / roulette / importances carry to neutrons for
+free (D12). The Navigator stays purely geometric; every stochastic weight game
+books its energy delta into `StepAudit::vr_delta`, and every neutron reaction's
+Q into `StepAudit::q_released`, which is what keeps the driver's per-history
+audit live under VR and the nuclear ledger.
 
 `ElectronLoop` (Phase 7 E1) — the condensed-history sibling: straight-line
 CSDA stepping for electron/positron primaries over the Material electron
@@ -445,18 +517,24 @@ energy-binned flux spectrum folded with a caller-supplied
 histories with per-history substreams, commits tallies, reduces to a
 `RunResult`, and runs the strict per-history energy audit in Debug in
 **every** mode: the loop books each stochastic weight game (roulette
-kills/boosts, non-integer split residuals) into `StepAudit::vr_delta`, so
-`source + vr_delta = deposited + escaped` closes exactly per history even
-with VR on. Since Phase 7 E1 the stack-drain point routes each popped
-particle **by type** — photons to `TransportLoop`, electrons/positrons to
-`ElectronLoop`, anything else a hard error (a thin non-virtual dispatch;
-a Transporter interface waits for Phase 8's neutrons) — and books positron
-source energy as kinetic + 2 m_e c² (the annihilation budget). Since Phase 7
-E2 it optionally holds an `ElectronProcessManager*` it hands the
-`ElectronLoop` (the Class II hard-event set); the caller wires it together
-with the coupled photon Process set and matching-threshold Materials. This is the
-narrow run/read/report interface the GUI consumes — no engine internals
-leak. _(Weight windows: planned.)_
+kills/boosts, non-integer split residuals) into `StepAudit::vr_delta` and
+every neutron reaction's Q into `StepAudit::q_released`, so the grown identity
+`source + vr_delta + q_released = deposited + escaped` closes exactly per
+history even with VR on (both deltas are 0 for photon/electron analog
+transport). Since Phase 7 E1 the stack-drain point routes each popped particle
+**by type** — photons to `TransportLoop`, electrons/positrons to
+`ElectronLoop`, and since Phase 8 N2 neutrons to `NeutronLoop`, anything else
+a hard error — and books positron source energy as kinetic + 2 m_e c² (the
+annihilation budget). The thin non-virtual switch over three fixed loop
+objects stays the smallest correct thing; no `Transporter` interface is minted
+(a virtual interface with three fixed implementations and no plugin story
+would be ceremony, and per-history dispatch is not the hot path — D11). It
+optionally holds an `ElectronProcessManager*` (the Class II hard-event set,
+Phase 7 E2) and a `NeutronProcessManager*` (the neutron process set, Phase 8
+N2), each handed to its loop; `RunResult` reports `mean_q_released` so
+Release-mode tests can check the ledger closure. This is the narrow
+run/read/report interface the GUI consumes — no engine internals leak.
+_(Weight windows: planned.)_
 
 ## Build & target topology
 

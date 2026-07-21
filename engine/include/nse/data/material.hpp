@@ -17,6 +17,7 @@
 #include "nse/data/data_library.hpp"
 #include "nse/data/factor_table.hpp"
 #include "nse/data/multiple_scattering_sampler.hpp"
+#include "nse/data/neutron_angular_table.hpp"
 #include "nse/data/neutron_data.hpp"
 #include "nse/data/photon_tables.hpp"
 #include "nse/data/relaxation_data.hpp"
@@ -337,6 +338,34 @@ public:
   // NeutronData::xs lookups at collisions).
   std::size_t neutron_nuclide_index(std::size_t i) const;
 
+  // --- per-nuclide channel roster (Phase 8 N2, N2-D2; require bind_neutron) --
+  // A view of one reaction channel of a bound nuclide: its ENDF MT, transport
+  // class, evaluated Q (MeV; 0 for the residual lump), and a pointer to its
+  // cross-section table (barns; the residual and total carry no Q). The
+  // physics layer walks (nuclide x channel) at a collision, accumulating
+  // N_i sigma_c(E), then dispatches to the NeutronProcess handling `cls`.
+  // Views only — the LinearXsTable references the neutron library, which must
+  // outlive this Material (the N1 lifetime rule).
+  struct NeutronChannelView
+  {
+    int mt = 0;
+    neutron::NeutronChannelClass cls = neutron::NeutronChannelClass::residual;
+    double q = 0.0;
+    const LinearXsTable *xs = nullptr;
+  };
+  std::size_t neutron_nuclide_channel_count(std::size_t i) const;
+  NeutronChannelView neutron_channel(std::size_t i, std::size_t c) const;
+  // Microscopic cross section (barns) of channel c of nuclide i at E — the
+  // per-collision selection weight before the number-density factor.
+  double neutron_channel_xs(std::size_t i, std::size_t c, double energy) const;
+
+  // Sample the elastic CM scattering cosine of nuclide i at incident energy
+  // E from its bound MT=2 angular table (N2-D5). A missing elastic angular
+  // table is a hard bind error, so this is always available for a bound
+  // material; std::logic_error before bind_neutron().
+  double sample_neutron_elastic_mu(std::size_t i, double energy,
+                                   random::Rng &rng) const;
+
   // The bound thermal law (none when the material declares no law) and
   // its cutoff energy (MeV; 0 when none): below it the bound law replaces
   // free-atom elastic for H1 (D7/D9 — consumed from stage N4).
@@ -480,6 +509,13 @@ private:
 
   // Neutron binding (Phase 8 N1). One entry per bound nuclide; the flat
   // union-grid Sigma_t arrays are the flight-step hot path (D7).
+  struct NeutronChannel
+  {
+    int mt;
+    neutron::NeutronChannelClass cls;
+    double q;          // MeV; 0 for the residual lump
+    LinearXsTable xs;  // reaction / residual cross section, barns
+  };
   struct NeutronNuclide
   {
     std::uint64_t za;
@@ -487,7 +523,16 @@ private:
     double number_density; // atoms/(barn*cm)
     std::size_t index;     // 1-based file index in the neutron library
     LinearXsTable total;   // transport total, barns
+    // Per-nuclide channel roster (N2-D2) and the bound MT=2 elastic angular
+    // sampler (N2-D5); both cold views into the neutron library.
+    std::vector<NeutronChannel> channels;
+    std::optional<NeutronAngularTable> elastic_angular;
   };
+  // Cold: enumerate one nuclide's reaction tables into its channel roster
+  // (N2-D2) and bind its MT=2 elastic angular sampler (N2-D5). Static because
+  // it only fills the passed nuclide; called only by bind_neutron.
+  static void build_neutron_channels(const NeutronData &data,
+                                     std::size_t index, NeutronNuclide &nuc);
   std::vector<NeutronNuclide> neutron_nuclides_;
   std::vector<double> neutron_e_;       // material union grid, MeV
   std::vector<double> neutron_sigma_t_; // macroscopic total, 1/cm

@@ -722,3 +722,20 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   tables) is out of scope v1 — the pre-processed pointwise data carries
   the smooth infinitely-dilute average through the URR (the standard
   no-ptable treatment). Revisit only if a validation gate implicates it.
+
+* Phase 8 N2: neutrons have NO energy cutoff (thermal neutrons ARE the
+  signal). A neutron ends by absorption, escape, roulette, the weight
+  floor, or falling below the material's data-window floor
+  (mat.neutron_e_min(), ~1e-11 MeV): on reaching a collision or entering a
+  material below the floor it deposits weight * E locally and is counted
+  (via the audit). Permanent behaviour, not a staging error - the floor is
+  the evaluation's own coverage, far below any physical interest. A neutron
+  ABOVE the window ceiling (mat.neutron_e_max()) is a configuration error
+  (a source outside the evaluated data), a hard error; static targets at N2
+  guarantee transport itself never up-scatters past it.
+
+* Phase 8 N2: elastic scattering deposits the recoiling nucleus's kinetic
+  energy (E_in - E_out) LOCALLY as kerma - the recoil range is negligible
+  (microns to nanometres for the nuclei here), so treating it as a local
+  deposit is physically right, not an approximation. The neutron survives
+  with the reduced energy; energy is conserved exactly (q_released = 0).
