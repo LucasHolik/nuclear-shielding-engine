@@ -3,10 +3,12 @@
 #include "nse/core/constants.hpp"
 #include "nse/tally/moment_accumulator.hpp"
 #include "nse/transport/electron_loop.hpp"
+#include "nse/transport/neutron_loop.hpp"
 
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 namespace nse::sim
@@ -43,9 +45,14 @@ RunResult Simulation::run(std::uint64_t n_histories) const
 {
   transport::TransportLoop loop(nav_, pm_, cfg_, tallies_);
   transport::ElectronLoop electron_loop(nav_, cfg_, tallies_, epm_);
+  // The neutron loop exists only when a neutron process set is wired (the
+  // third loop object, D11); a neutron primary without it is a hard error.
+  std::optional<transport::NeutronLoop> neutron_loop;
+  if(npm_ != nullptr)
+    neutron_loop.emplace(nav_, *npm_, cfg_, tallies_);
   transport::ParticleStack stack;
 
-  tally::MomentAccumulator source_acc, deposited_acc, escaped_acc;
+  tally::MomentAccumulator source_acc, deposited_acc, escaped_acc, q_acc;
 
   const auto t0 = std::chrono::steady_clock::now();
   for(std::uint64_t k = 0; k < n_histories; ++k)
@@ -76,6 +83,12 @@ RunResult Simulation::run(std::uint64_t n_histories) const
       case transport::ParticleType::positron:
         a = electron_loop.transport(p, rng, stack);
         break;
+      case transport::ParticleType::neutron:
+        if(!neutron_loop)
+          throw std::logic_error(
+              "Simulation: neutron primary but no NeutronProcessManager wired");
+        a = neutron_loop->transport(p, rng, stack);
+        break;
       default:
         throw std::logic_error(
             "Simulation: no transport loop for this particle type");
@@ -83,23 +96,32 @@ RunResult Simulation::run(std::uint64_t n_histories) const
       hist.deposited += a.deposited;
       hist.escaped += a.escaped;
       hist.vr_delta += a.vr_delta;
+      hist.q_released += a.q_released;
     }
 
     commit_tallies(tallies_);
     source_acc.add(source_energy);
     deposited_acc.add(hist.deposited);
     escaped_acc.add(hist.escaped);
+    q_acc.add(hist.q_released);
 
     // V4: the loop books every VR weight game (roulette kills/boosts,
-    // stochastic split residuals) into vr_delta, so the per-history
-    // balance source + vr_delta = deposited + escaped closes exactly in
-    // EVERY mode — vr_delta is identically zero in analog / implicit
-    // capture / integer-ratio splits. Assert it in Debug builds.
-    const double residual =
-        source_energy + hist.vr_delta - hist.deposited - hist.escaped;
-    assert(std::abs(residual) <= 1e-9 * (source_energy + 1e-30) &&
+    // stochastic split residuals) into vr_delta and every nuclear reaction's
+    // Q into q_released (Phase 8 N2, D10), so the grown per-history balance
+    //   source + vr_delta + q_released = deposited + escaped
+    // closes exactly in EVERY mode — both deltas are identically zero for
+    // photon/electron analog transport. Assert it in Debug builds. The
+    // tolerance scales with the total energy in play (source plus whatever
+    // the Q ledger injected), since a capture can deposit several MeV of S_n
+    // on top of a sub-eV neutron.
+    const double residual = source_energy + hist.vr_delta + hist.q_released -
+                            hist.deposited - hist.escaped;
+    const double scale =
+        source_energy + std::abs(hist.q_released) + 1e-30;
+    assert(std::abs(residual) <= 1e-9 * scale &&
            "per-history energy conservation violated");
     (void)residual;
+    (void)scale;
   }
   const auto t1 = std::chrono::steady_clock::now();
 
@@ -109,6 +131,7 @@ RunResult Simulation::run(std::uint64_t n_histories) const
   r.mean_source_energy = source_acc.mean();
   r.mean_deposited_energy = deposited_acc.mean();
   r.mean_escaped_energy = escaped_acc.mean();
+  r.mean_q_released = q_acc.mean();
   return r;
 }
 

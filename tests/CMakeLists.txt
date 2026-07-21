@@ -29,6 +29,7 @@ add_executable(nse_tests
   engine/geometry/test_csg_build.cpp
   engine/geometry/test_csg_navigator.cpp
   engine/physics/test_kinematics.cpp
+  engine/physics/test_neutron_kinematics.cpp
   engine/physics/test_processes.cpp
   engine/physics/test_relaxation_cascade.cpp
   engine/tally/test_tallies.cpp
@@ -46,6 +47,7 @@ add_executable(nse_tests
   engine/transport/test_electron_backscatter.cpp
   engine/transport/test_electron_coupling.cpp
   engine/transport/test_electron_e5.cpp
+  engine/transport/test_neutron_transport.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 

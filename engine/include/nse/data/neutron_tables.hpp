@@ -62,6 +62,31 @@ inline constexpr std::uint64_t frame_cm = 2;
 inline constexpr std::uint64_t flag_continuous = 1;
 inline constexpr std::uint64_t flag_primary = 2;
 
+// --- reaction channel classification (Phase 8 N2, N2-D2) ------------------
+// The transport class a per-nuclide reaction table falls into. Drives the
+// collision walk's scatter/absorb split and which NeutronProcess handles a
+// selected channel (Open/Closed: N3 swaps the class behind `inelastic` and
+// `absorption` without touching the walk). `elastic` is MT=2; `inelastic`
+// is the discrete levels (MT 51-90) and the continuum (MT=91); `absorption`
+// is radiative capture (MT=102) and the charged-particle partials
+// (MT 103-107, 600-849); `residual` is the derived D8 lump (table id 2).
+enum class NeutronChannelClass : std::uint8_t
+{
+  elastic,
+  inelastic,
+  absorption,
+  residual,
+};
+
+// Classify a reaction by its ENDF MT. Only the v1 transport set (D8) is
+// recognised; any other MT reaching here is a data-set violation the caller
+// rejects (never silently lumped).
+inline constexpr bool is_inelastic_mt(int mt) { return mt >= 51 && mt <= 91; }
+inline constexpr bool is_absorption_mt(int mt)
+{
+  return mt == 102 || (mt >= 103 && mt <= 107) || (mt >= 600 && mt <= 849);
+}
+
 // --- thermal_law_id enum (section 3.5) ------------------------------------
 // Both v1 laws bind hydrogen (H1, ZA 1001).
 enum class ThermalLaw : std::uint64_t

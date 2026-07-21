@@ -19,6 +19,17 @@ ProcessManager::Sigmas ProcessManager::sigmas(const data::Material &mat,
   return s;
 }
 
+double ProcessManager::sigma_total(const data::Material &mat,
+                                   double energy) const
+{
+  // Identical summation to sigmas().total (registration order), so the loop's
+  // per-flight-step total matches the per-collision split's total exactly.
+  double total = 0.0;
+  for(const auto &proc : processes_)
+    total += proc->macro_xs(mat, energy);
+  return total;
+}
+
 const Process *ProcessManager::select_collision(const data::Material &mat,
                                                 double energy,
                                                 random::Rng &rng) const
