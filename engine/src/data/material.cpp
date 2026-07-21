@@ -1216,7 +1216,8 @@ void Material::bind_neutron(const NeutronData &data,
                          index,
                          data.total(index),
                          {},
-                         std::nullopt};
+                         std::nullopt,
+                         {}};
       build_neutron_channels(data, index, nuc);
       nuclides.push_back(std::move(nuc));
     }
@@ -1390,7 +1391,8 @@ void Material::build_neutron_channels(const NeutronData &data,
       // carries no Q component by construction.
       nuc.channels.push_back(NeutronChannel{
           0, neutron::NeutronChannelClass::residual, 0.0,
-          data.xs(index, neutron::table_residual)});
+          data.xs(index, neutron::table_residual), {}, {},
+          neutron::NeutronPhotonMode::none, -1});
       continue;
     }
     if(table_id <= neutron::xs_base || table_id >= neutron::dist_base[0])
@@ -1413,7 +1415,8 @@ void Material::build_neutron_channels(const NeutronData &data,
 
     LinearXsTable xs = data.xs(index, table_id);
     nuc.channels.push_back(
-        NeutronChannel{mt, cls, xs.has_q() ? xs.q_value() : 0.0, xs});
+        NeutronChannel{mt, cls, xs.has_q() ? xs.q_value() : 0.0, xs, {}, {},
+                       neutron::NeutronPhotonMode::none, -1});
   }
 
   // Every neutron nuclide scatters elastically; a bound elastic channel with
@@ -1429,6 +1432,119 @@ void Material::build_neutron_channels(const NeutronData &data,
     nuc.elastic_angular.emplace(lib, static_cast<int>(index),
                                 neutron::angular_base[0] + 2,
                                 /*require_cm=*/true);
+  }
+
+  // N3 (N3.2): build each inelastic channel's outgoing-neutron law and resolve
+  // every channel's photon source (N3-D2). Cold, bind-time; views only.
+  const int z = static_cast<int>(index);
+  const auto classify_dist = [&](int tid) {
+    if(lib.has(z, tid, neutron::comp_kalbach_r))
+      return neutron::NeutronScatterLawKind::kalbach;
+    if(lib.has(z, tid, neutron::comp_mu_offsets))
+      return neutron::NeutronScatterLawKind::tabulated_ae;
+    if(lib.has(z, tid, nsdb::comp_value)) // pair-shaped evaporation parameters
+      return neutron::NeutronScatterLawKind::evaporation;
+    return neutron::NeutronScatterLawKind::spectrum;
+  };
+  const auto build_slot = [&](int mt, int slot) -> NeutronScatterLaw {
+    NeutronScatterLaw s;
+    const int dist_tid = neutron::dist_base[slot] + mt;
+    const int ang_tid = neutron::angular_base[slot] + mt;
+    if(lib.has(z, dist_tid, nsdb::comp_e))
+    {
+      s.kind = classify_dist(dist_tid);
+      switch(s.kind)
+      {
+      case neutron::NeutronScatterLawKind::kalbach:
+        s.kalbach.emplace(lib, z, dist_tid);
+        s.frame_cm = true;
+        break;
+      case neutron::NeutronScatterLawKind::tabulated_ae:
+        s.tabulated_ae.emplace(lib, z, dist_tid);
+        s.frame_cm = s.tabulated_ae->frame_cm();
+        break;
+      case neutron::NeutronScatterLawKind::spectrum:
+        s.spectrum.emplace(lib, z, dist_tid);
+        s.frame_cm = s.spectrum->frame_cm();
+        break;
+      case neutron::NeutronScatterLawKind::evaporation:
+      {
+        s.evaporation.emplace(lib, z, dist_tid);
+        const auto fr = lib.u64(z, dist_tid, neutron::comp_frame);
+        s.frame_cm = fr.size() == 1 && fr[0] == neutron::frame_cm;
+        break;
+      }
+      case neutron::NeutronScatterLawKind::level:
+        break; // unreachable: a stored dist table is never a bare level
+      }
+      // Uncorrelated laws (spectrum / evaporation) carry a SEPARATE angular
+      // table; absent -> isotropic in the stored frame.
+      if((s.kind == neutron::NeutronScatterLawKind::spectrum ||
+          s.kind == neutron::NeutronScatterLawKind::evaporation) &&
+         lib.has(z, ang_tid, nsdb::comp_e))
+        s.angular.emplace(lib, z, ang_tid, /*require_cm=*/false);
+    }
+    else
+    {
+      // Discrete level: outgoing energy is two-body kinematics from Q + AWR
+      // (nothing stored); the CM angular is present for most levels, isotropic
+      // CM otherwise.
+      s.kind = neutron::NeutronScatterLawKind::level;
+      s.frame_cm = true;
+      if(lib.has(z, ang_tid, nsdb::comp_e))
+        s.angular.emplace(lib, z, ang_tid, /*require_cm=*/true);
+    }
+    return s;
+  };
+
+  for(NeutronChannel &ch : nuc.channels)
+  {
+    if(ch.cls == neutron::NeutronChannelClass::inelastic)
+    {
+      ch.slots.push_back(build_slot(ch.mt, 0));
+      if(lib.has(z, neutron::dist_base[1] + ch.mt, nsdb::comp_e))
+      {
+        ch.slots.push_back(build_slot(ch.mt, 1));
+        ch.applicability.emplace_back(lib, z,
+                                      neutron::applicability_base[0] + ch.mt);
+        ch.applicability.emplace_back(lib, z,
+                                      neutron::applicability_base[1] + ch.mt);
+      }
+    }
+
+    // Photon-source resolution (N3-D2 precedence): own 8000+MT, else the
+    // narrowest covering summary (8000+4 for inelastic, else 8000+3 for any
+    // non-elastic channel), else the discrete-level E_level fallback, else null.
+    int resolve_mt = -1;
+    if(ch.cls == neutron::NeutronChannelClass::absorption ||
+       ch.cls == neutron::NeutronChannelClass::inelastic)
+    {
+      if(lib.has(z, neutron::photon_lines_base + ch.mt, nsdb::comp_offsets))
+        resolve_mt = ch.mt;
+      else if(neutron::is_inelastic_mt(ch.mt) &&
+              lib.has(z,
+                      neutron::photon_lines_base +
+                          neutron::photon_summary_inelastic,
+                      nsdb::comp_offsets))
+        resolve_mt = neutron::photon_summary_inelastic;
+      else if(lib.has(z,
+                      neutron::photon_lines_base +
+                          neutron::photon_summary_nonelastic,
+                      nsdb::comp_offsets))
+        resolve_mt = neutron::photon_summary_nonelastic;
+    }
+    if(resolve_mt >= 0)
+    {
+      ch.photon_mode = neutron::NeutronPhotonMode::resolved;
+      ch.photon_source_mt = resolve_mt;
+      nuc.photon_tables.try_emplace(
+          resolve_mt, lib, z, neutron::photon_lines_base + resolve_mt,
+          neutron::photon_spectrum_base + resolve_mt);
+    }
+    else if(neutron::is_discrete_level_mt(ch.mt))
+    {
+      ch.photon_mode = neutron::NeutronPhotonMode::level_fallback;
+    }
   }
 }
 
@@ -1458,6 +1574,57 @@ double Material::sample_neutron_elastic_mu(std::size_t i, double energy,
     throw std::logic_error("Material '" + name_ +
                            "': nuclide has no bound elastic angular table");
   return nuc.elastic_angular->sample_mu(energy, rng);
+}
+
+std::size_t Material::neutron_scatter_slot_count(std::size_t i,
+                                                 std::size_t c) const
+{
+  return neutron_nuclides_.at(i).channels.at(c).slots.size();
+}
+
+Material::NeutronScatterView
+Material::neutron_scatter_slot(std::size_t i, std::size_t c,
+                               std::size_t slot) const
+{
+  const NeutronNuclide &nuc = neutron_nuclides_.at(i);
+  const NeutronChannel &ch = nuc.channels.at(c);
+  const NeutronScatterLaw &s = ch.slots.at(slot);
+  NeutronScatterView v;
+  v.kind = s.kind;
+  v.frame_cm = s.frame_cm;
+  v.q = ch.q;
+  v.awr = nuc.awr;
+  v.angular = s.angular ? &*s.angular : nullptr;
+  v.kalbach = s.kalbach ? &*s.kalbach : nullptr;
+  v.tabulated_ae = s.tabulated_ae ? &*s.tabulated_ae : nullptr;
+  v.spectrum = s.spectrum ? &*s.spectrum : nullptr;
+  v.evaporation = s.evaporation ? &*s.evaporation : nullptr;
+  return v;
+}
+
+double Material::neutron_scatter_applicability(std::size_t i, std::size_t c,
+                                               std::size_t slot,
+                                               double energy) const
+{
+  const NeutronChannel &ch = neutron_nuclides_.at(i).channels.at(c);
+  if(ch.applicability.empty())
+    return 1.0; // single-slot channel: always applicable
+  return ch.applicability.at(slot).y(energy);
+}
+
+Material::NeutronPhotonView
+Material::neutron_photon_source(std::size_t i, std::size_t c) const
+{
+  const NeutronNuclide &nuc = neutron_nuclides_.at(i);
+  const NeutronChannel &ch = nuc.channels.at(c);
+  NeutronPhotonView v;
+  v.mode = ch.photon_mode;
+  v.awr = nuc.awr;
+  if(ch.photon_mode == neutron::NeutronPhotonMode::resolved)
+    v.production = &nuc.photon_tables.at(ch.photon_source_mt);
+  else if(ch.photon_mode == neutron::NeutronPhotonMode::level_fallback)
+    v.level_energy = -ch.q; // E_level = -Q (Q < 0 for a level)
+  return v;
 }
 
 } // namespace nse::data

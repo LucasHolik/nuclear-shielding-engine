@@ -10,6 +10,7 @@ add_library(nse_engine STATIC
   src/data/neutron_data.cpp
   src/data/neutron_angular_table.cpp
   src/data/pair_table.cpp
+  src/data/neutron_photon_production.cpp
   src/data/neutron_spectrum_sampler.cpp
   src/data/kalbach_sampler.cpp
   src/data/tabulated_ae_sampler.cpp

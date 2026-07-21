@@ -8,9 +8,11 @@
 #include "nse/data/data_library.hpp"
 #include "nse/data/kalbach_sampler.hpp"
 #include "nse/data/mapped_file.hpp"
+#include "nse/data/material.hpp"
 #include "nse/data/neutron_data.hpp"
 #include "nse/data/neutron_spectrum_sampler.hpp"
 #include "nse/data/neutron_tables.hpp"
+#include "nse/data/nsdb.hpp"
 #include "nse/data/pair_table.hpp"
 #include "nse/data/tabulated_ae_sampler.hpp"
 #include "nse/random/rng.hpp"
@@ -22,6 +24,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <set>
 #include <vector>
 
 using namespace nse;
@@ -323,3 +326,106 @@ TEST_CASE("neutron.bin distributions build and sample in range",
   CHECK(spectra + kalbach + tabae > 0); // the subset carries continuum laws
 }
 
+
+// --- N3-D2: the photon-source resolution reference (committed neutron.bin) --
+
+TEST_CASE("neutron photon-source resolution matches an independent derivation",
+          "[neutron][committed]")
+{
+  const DataLibrary lib = neutron_lib();
+  const data::NeutronData nd(lib);
+  // Every element present in the subset, expanded to its isotopes by binding.
+  std::set<int> elements;
+  for(std::size_t i = 1; i <= nd.nuclide_count(); ++i)
+    elements.insert(static_cast<int>(nd.za(i) / 1000));
+
+  // Independently reproduce the N3-D2 precedence from the raw library and check
+  // the Material agrees channel by channel; also pin the committed totals.
+  long resolved = 0, fallback = 0, none = 0, inel_slots = 0, multi = 0;
+  auto lines_present = [&](int z, int mt) {
+    return lib.has(z, neutron::photon_lines_base + mt, nse::data::nsdb::comp_offsets);
+  };
+  for(int el : elements)
+  {
+    data::Material m = data::Material::from_atom_fractions("m", {{el, 1.0}}, 1.0);
+    m.bind_neutron(nd);
+    for(std::size_t i = 0; i < m.neutron_nuclide_count(); ++i)
+    {
+      const int z = static_cast<int>(m.neutron_nuclide_index(i));
+      for(std::size_t c = 0; c < m.neutron_nuclide_channel_count(i); ++c)
+      {
+        const data::Material::NeutronChannelView ch = m.neutron_channel(i, c);
+        const data::Material::NeutronPhotonView pv = m.neutron_photon_source(i, c);
+
+        // Independent expectation.
+        neutron::NeutronPhotonMode expect = neutron::NeutronPhotonMode::none;
+        const bool nonelastic =
+            ch.cls == neutron::NeutronChannelClass::absorption ||
+            ch.cls == neutron::NeutronChannelClass::inelastic;
+        if(nonelastic)
+        {
+          if(lines_present(z, ch.mt))
+            expect = neutron::NeutronPhotonMode::resolved;
+          else if(neutron::is_inelastic_mt(ch.mt) &&
+                  lines_present(z, neutron::photon_summary_inelastic))
+            expect = neutron::NeutronPhotonMode::resolved;
+          else if(lines_present(z, neutron::photon_summary_nonelastic))
+            expect = neutron::NeutronPhotonMode::resolved;
+        }
+        if(expect == neutron::NeutronPhotonMode::none &&
+           neutron::is_discrete_level_mt(ch.mt))
+          expect = neutron::NeutronPhotonMode::level_fallback;
+        REQUIRE(pv.mode == expect);
+
+        // A resolved source hands out a live directory; a level fallback books
+        // the level energy (-Q > 0).
+        if(pv.mode == neutron::NeutronPhotonMode::resolved)
+        {
+          REQUIRE(pv.production != nullptr);
+          REQUIRE(pv.production->products() >= 1);
+          ++resolved;
+        }
+        else if(pv.mode == neutron::NeutronPhotonMode::level_fallback)
+        {
+          REQUIRE(pv.level_energy > 0.0);
+          ++fallback;
+        }
+        else
+          ++none;
+
+        // Inelastic channels carry >= 1 outgoing-neutron slot; others carry 0.
+        const std::size_t slots = m.neutron_scatter_slot_count(i, c);
+        if(ch.cls == neutron::NeutronChannelClass::inelastic)
+        {
+          REQUIRE(slots >= 1);
+          inel_slots += static_cast<long>(slots);
+          if(slots > 1)
+          {
+            ++multi;
+            // Applicability weights are non-negative and finite.
+            const double w0 = m.neutron_scatter_applicability(i, c, 0, 1.0);
+            const double w1 = m.neutron_scatter_applicability(i, c, 1, 1.0);
+            REQUIRE(w0 >= 0.0);
+            REQUIRE(w1 >= 0.0);
+          }
+          else
+          {
+            REQUIRE(m.neutron_scatter_applicability(i, c, 0, 1.0) == 1.0);
+          }
+        }
+        else
+          REQUIRE(slots == 0);
+      }
+    }
+  }
+
+  INFO("resolved=" << resolved << " fallback=" << fallback << " none=" << none
+                   << " inel_slots=" << inel_slots << " multi=" << multi);
+  // Pinned against the committed ENDF/B-VIII.0 subset (regenerating the binary
+  // without updating these fails the suite).
+  CHECK(resolved == 857);
+  CHECK(fallback == 541);
+  CHECK(none == 265);
+  CHECK(inel_slots == 682);
+  CHECK(multi == 3);
+}
