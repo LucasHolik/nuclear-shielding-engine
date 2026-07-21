@@ -49,6 +49,7 @@ add_executable(nse_tests
   engine/transport/test_electron_coupling.cpp
   engine/transport/test_electron_e5.cpp
   engine/transport/test_neutron_transport.cpp
+  engine/transport/test_neutron_n3.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 
