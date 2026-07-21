@@ -8,6 +8,7 @@ add_library(nse_engine STATIC
   src/data/material.cpp
   src/data/relaxation_data.cpp
   src/data/neutron_data.cpp
+  src/data/neutron_angular_table.cpp
   src/data/spectrum_sampler.cpp
   src/data/multiple_scattering_sampler.cpp
   src/physics/attenuation.cpp
@@ -16,11 +17,14 @@ add_library(nse_engine STATIC
   src/physics/process_manager.cpp
   src/physics/electron_process.cpp
   src/physics/electron_process_manager.cpp
+  src/physics/neutron_process.cpp
+  src/physics/neutron_process_manager.cpp
   src/physics/relaxation.cpp
   src/tally/dose.cpp
   src/transport/source.cpp
   src/transport/transport_loop.cpp
   src/transport/electron_loop.cpp
+  src/transport/neutron_loop.cpp
   src/geometry/slab_geometry.cpp
   src/geometry/surface.cpp
   src/geometry/csg.cpp
