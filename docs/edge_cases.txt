@@ -739,3 +739,48 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   (microns to nanometres for the nuclei here), so treating it as a local
   deposit is physically right, not an approximation. The neutron survives
   with the reduced energy; energy is conserved exactly (q_released = 0).
+
+* Phase 8 N3: neutron-born photons ARE emitted isotropically in the lab
+  (the N1 note now in effect) - capture, absorption-partial and
+  de-excitation gammas all sample rng.isotropic_direction(). The data
+  stores no photon angulars (data_format 2.14); capture/de-excitation
+  gammas are nearly isotropic in practice. Extends the Phase 6/7
+  intrinsic-angles entry.
+
+* Phase 8 N3: the per-collision photon budget rule (D10) biases individual
+  events but keeps the strict V4 audit exact. E_available = E_n_lost + Q
+  (absorption) or E_in - E_out (inelastic); sampled gammas spend it IN
+  DIRECTORY ORDER (N3-D6), and a sampled photon that would overdraw the
+  remaining budget is NOT emitted - its energy deposits locally. For a
+  capture CASCADE whose evaluated photon energy sits at ~S_n (e.g. Fe56,
+  evaluated ~7.8 MeV vs budget ~7.65 MeV) this biases the emitted photon
+  energy measurably downward (sampled ~4.8 MeV), the deposited remainder
+  making up the difference. This is deliberate: we never trust evaluated
+  average multiplicities/spectra to close per event (they do not); the
+  bias closes toward the evaluated line where the budget is not tight
+  (H1's single 2.2246 MeV line is exact). Pinned by V-N3a.
+
+* Phase 8 N3: discrete inelastic levels whose evaluation attaches no
+  photon table (and no covering MT 3/4 summary) fall back to a SINGLE
+  gamma of the level energy (-Q), isotropic - the standard treatment when
+  finer data is absent. Across the committed subset 541 (nuclide, level)
+  channels use this fallback (pinned by the resolution-reference test);
+  the rest resolve to their own or a summary photon directory.
+
+* Phase 8 N3: for MIXED nuclides (own-MT photon tables coexisting with the
+  MT 3/4 summary), the summary serves only channels without their own
+  table, and its yields - photons per SUMMARY-reaction event - are applied
+  per covered-channel event (the standard ACE-style treatment). A
+  documented approximation whose spectral effect the V-N3a/b/c gates bound.
+
+* Phase 8 N3: a continuum-inelastic (MT=91) outgoing energy sampled from an
+  evaluated AVERAGE spectrum can exceed E_in (a distribution-tail
+  artifact); it is CLAMPED to E_in. The budget rule keeps the ledger exact
+  regardless. Counted implicitly - the clamp only fires in the tail.
+
+* Phase 8 N3: channels whose evaluation carries NO photon data (the
+  manifest's photonless_absorption_mts - e.g. B-10 (n,alpha0) MT=800 to
+  the Li-7 ground state, and 265 channels across the subset) emit nothing
+  and deposit their whole E_available budget locally (charged products +
+  recoil, the D8 kerma logic). Never silent - counted by the pipeline and
+  pinned by the resolution-reference test.
