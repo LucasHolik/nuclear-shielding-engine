@@ -1,0 +1,201 @@
+PHASE 8 STAGE N2 — FAST-REGION TRANSPORT (ELASTIC + LUMPED ABSORPTION): CHANGE LOG
+=================================================================================
+
+Scope: plan.txt "STAGE N2 — FAST-REGION TRANSPORT" (work packages N2.1-N2.6).
+Neutrons move: elastic scattering off static nuclei, every absorption channel
+as pure local absorption (no gammas yet - that is N3's coupling; the D10 Q
+ledger is booked from the start so the audit is exercised in both directions).
+All new physics is behind the neutron seams / a new loop object; every
+pre-existing photon and electron suite is bit-for-bit.
+
+Result: full C++ suite green in Debug + Release; the V-N2a..g gates green as
+committed-binary CI regressions; photon/electron suites bit-for-bit (the loop
+extraction verified after EACH N2.1 commit and at stage end); xvfb app smoke
+green with and without the neutron binaries present.
+
+
+N2.1 — THE LOOP EXTRACTION (two commits, each bit-for-bit)
+----------------------------------------------------------
+Executing D11's "attempt the template first", landed BEFORE any neutron
+physics so the phase's Open/Closed acceptance gate starts here.
+
+Commit 1 - sigma_total flight-step narrowing (photon-only):
+  * ProcessManager::sigma_total(mat, E) - JUST the macroscopic total, the
+    same registration-order summation as sigmas().total.
+  * transport_loop.cpp reads sigma_total() on the flight step and computes
+    the {total, absorption, scatter} split (sigmas()) in the collision
+    branch, where it is actually consumed. No RNG is involved in either, and
+    the summation order is unchanged, so this is provably bit-for-bit.
+
+Commit 2 - the FlightLoop template hoist:
+  * engine/src/transport/flight_loop.hpp (NEW, an implementation detail
+    behind the seam - NOT installed under include/): detail::FlightLoop<
+    Physics>, the entire history/flight-step body extracted from the photon
+    loop. engine/ gained a PRIVATE src/ include path for such detail headers.
+  * The Physics policy carries the only genuine per-species differences
+    (N2-D1): the flight-step Sigma_t source, the termination rule
+    (terminate_on_entry + below_floor), the {total, absorption, scatter}
+    split, and the three collision samplers returning a neutral
+    CollisionOutcome {energy_deposited, q_released, survived}. Void
+    traversal, boundary/void geometry, the importance split/roulette block,
+    implicit capture with expected-value secondaries, low-weight roulette,
+    the weight floor, tally scoring, and StepAudit are SHARED VERBATIM.
+  * TransportLoop keeps its public header, name and constructor and becomes
+    the PHOTON instantiation (a PhotonPhysics policy wrapping the
+    ProcessManager). It holds the FlightLoop via a pimpl unique_ptr so the
+    detail template stays out of the public header.
+
+  TEMPLATE-VS-DUPLICATE DECISION (recorded per N2.1): the template WON. The
+  shared body is substantial (~200 lines of geometry + variance reduction)
+  and the only per-species seams are the flight-step sigma, the termination
+  rule, and collision sampling - all clean policy hooks, no shared-body
+  species branch. Duplicating into an honest NeutronLoop (the D11 fallback,
+  the ElectronLoop precedent) would have copied the whole VR block and put
+  D12's "VR carries to neutrons" at the mercy of the two copies staying in
+  sync; the template guarantees it by construction. The photon streams stay
+  bit-for-bit (the full determinism/importance/variance/buildup/cascade/
+  electron regressions, 53/53, pass unchanged after commit 2).
+
+  StepAudit grew an inert `q_released` term here (the D10 ledger; the photon
+  policy always books 0), and detail::CollisionOutcome carries it so the
+  shared body books it uniformly.
+
+
+N2.2 — NEUTRON ELASTIC KINEMATICS (pure math)
+---------------------------------------------
+* engine/include/nse/physics/neutron_kinematics.hpp (NEW): the eq:elastic
+  identities as header-only inline free functions (the kinematics.hpp idiom,
+  data-free): alpha(A) = ((A-1)/(A+1))^2, elastic_energy_out(E, A, mu_cm),
+  elastic_mu_lab(A, mu_cm), and a direction-update wrapper over the shared
+  rotation helper. Static targets (free-gas motion is N4); Newtonian, the
+  evaluations' convention at <= 20 MeV. The one degenerate point (H head-on,
+  A=1 & mu_cm=-1: E'->0, 0/0 lab cosine) returns 0, keeping the map finite.
+* test_neutron_kinematics.cpp (NEW): the H forward-only limit, the [alpha E,
+  E] band and its corners, CM->lab monotonicity, and the uniform
+  outgoing-energy law for isotropic CM scattering - all in isolation.
+
+
+N2.3 — THE PROCESS FAMILY + CHANNEL ROSTER + ANGULAR SAMPLER
+------------------------------------------------------------
+* neutron_angular_table.hpp / .cpp (NEW): NeutronAngularTable (nse::data,
+  N2-D5) - the reusable cold-bound CM angular sampler over one `angular`
+  table (id 3002 for elastic). SRP SIBLING of SpectrumSampler, sharing only
+  the ragged encoding: it validates frame == CM (require_cm), the per-row
+  ENDF INT codes (1 histogram / 2 lin-lin; anything else FormatError), and mu
+  in [-1, 1], then answers sample_mu(E, rng) by the statistical
+  incident-energy bracket (the SpectrumSampler convention: pick a row by its
+  log-E mass share) + inverse-CDF within the row.
+* neutron_tables.hpp: + NeutronChannelClass {elastic, inelastic, absorption,
+  residual} and the is_inelastic_mt / is_absorption_mt classifiers (physics-
+  free constants, the taxonomy home).
+* material.hpp / .cpp (N2-D2): bind_neutron now also builds, per bound
+  nuclide, a CHANNEL ROSTER (cold views only) - one {MT, class, Q,
+  LinearXsTable view} entry per reaction table present - and binds the MT=2
+  elastic angular sampler (a missing one is a hard bind error, never a silent
+  isotropic fallback). New queries expose it to the physics layer:
+  neutron_nuclide_channel_count, neutron_channel (a small NeutronChannelView),
+  neutron_channel_xs, sample_neutron_elastic_mu. The N1 flat Sigma_t and all
+  earlier queries are untouched.
+* neutron_process.hpp / .cpp (N2-D3/D4): the NeutronProcess seam (the E2
+  parallel-family idiom, no grand unification) with the joint-draw contract
+  and the D10 ledger. Three processes, each declaring which channel class it
+  handles (Open/Closed: N3 swaps the class behind inelastic/absorption with
+  no walk or loop edit):
+    - ElasticScatterProcess: mu_CM from the bound angular table, boost via
+      N2.2, recoil E_in-E_out deposited locally, survives, q_released = 0.
+    - AbsorptionProcess: the ONE class behind every D8 absorption-with-photon
+      channel (capture + charged-particle partials). v1: absorb only - deposit
+      E_n + Q, book q_released = Q (capture +S_n; level -E_level). Also serves
+      the STAGED inelastic mapping (N2-D4) - a documented staging error N3
+      replaces, NOT an edge case.
+    - ResidualAbsorptionProcess: the D8 lump - deposit E_n, Q booked 0.
+* neutron_process_manager.hpp / .cpp (N2-D2/D3): NeutronProcessManager -
+  sigma_total forwards to the flat material lookup (the flight-step hook);
+  sigmas() walks the roster for the split and Debug-asserts the walked total
+  equals the flat Sigma_t; sample_collision / sample_scatter / sample_absorber
+  do the joint (nuclide, channel) draw and dispatch to the process handling
+  the class, mirroring the photon manager's roles so the shared loop's analog
+  and implicit-capture blocks work UNCHANGED (D12). make_neutron_processes()
+  factory (registration only, no loop knowledge - the make_electron_processes
+  idiom).
+* neutron_loop.hpp / .cpp (NEW): NeutronLoop - the neutron instantiation of
+  detail::FlightLoop via a NeutronPhysics policy (flat Sigma_t flight step,
+  the data-window termination rule with NO E_cut - a neutron below the floor
+  deposits + dies, one above the ceiling is a config error, N2-D6 - and the
+  Q-ledger collision draw).
+
+
+N2.4 — DRIVER DISPATCH + THE Q LEDGER
+-------------------------------------
+* StepAudit / RunResult: + q_released / mean_q_released (D10). The strict V4
+  identity grows one named term: source + vr_delta + q_released = deposited +
+  escaped, asserted per history in Debug in every mode (the tolerance scales
+  with the Q injected, since a capture deposits several MeV of S_n on top of a
+  sub-eV neutron). Photon/electron paths never write q_released, so their
+  books and streams are untouched; RunResult::energy_balance_residual folds
+  the new term in (0 for them).
+* simulation.hpp / .cpp: Simulation grows an optional NeutronProcessManager*
+  (the epm_ idiom) and the stack-drain switch gains a neutron case ->
+  NeutronLoop (the third loop object; the switch's default stays a hard
+  error, no Transporter interface minted - D11). booked_energy is already
+  correct for neutrons (kinetic only). PencilBeam/PointIsotropic already take
+  a species, so no source work. App/GUI untouched (surfacing neutron runs is
+  Phase 9 / an N5 decide-by-plan item).
+
+
+N2.5 — VALIDATION (V-N2a..g, committed-binary CI regressions)
+-------------------------------------------------------------
+* test_neutron_transport.cpp (NEW), against the real neutron.bin, data
+  absence FAILS not skips (the N1.7 idiom), ASCII names:
+    V-N2a free paths follow Sigma_t exp(-Sigma_t s) at thermal / keV / fast
+          energies in iron (the lin-lin Sigma_t lookup exercised on smooth
+          parts and inside resonance structure; chi-square + mean free path).
+    V-N2b uncollided transmission = exp(-Sigma_t x) off a boron slab (the
+          Phase 4 Beer-Lambert anchor re-run for neutrons; the uncollided
+          tally makes it exact despite the small elastic share).
+    V-N2c elastic outgoing-energy law off static H and Pb - uniform on
+          [alpha E, E] where the evaluation is isotropic (H at 10 keV, Pb at
+          1 keV; p-wave anisotropy sets in above ~10 keV for Pb, verified by
+          probe). Pins sampler + kinematics + energy conservation together.
+    V-N2d hydrogen slowing-down: mean collisions to thermal ~ ln(E0/Eth) ~
+          18.2 (xi=1 for H), and a flat collision density per lethargy (the
+          1/E flux signature).
+    V-N2e the Q ledger: a capture-heavy boron run books strongly positive
+          q_released and the grown V4 identity closes (the per-history Debug
+          assert is the strict check; the RunResult means the ensemble echo).
+    V-N2f same-seed determinism: bitwise-equal tallies on re-run (pins the
+          N2-D7 draw order).
+    V-N2g implicit capture + roulette + cell importances vs analog on a
+          4-cell water slab: compatible within error bars, with LOWER
+          relative error and FOM reported - D12's "VR carries over through
+          the shared loop" proven for neutrons.
+* tests/CMakeLists.txt: + test_neutron_kinematics.cpp, test_neutron_transport.cpp.
+
+
+N2.6 — BOOKKEEPING
+------------------
+* ARCHITECTURE.md: milestone set to Phase 8 N2; the FlightLoop detail
+  template under the transport seam, the NeutronProcess family, the
+  NeutronAngularTable sibling, and the resolved neutron dispatch in nse/sim.
+* docs/edge_cases.txt: the below-window-floor termination (permanent) and the
+  neglected elastic recoil-nucleus range (deposited locally as kerma).
+* changes_N2.txt: this log.
+
+
+STAGE-LOCAL DESIGN DECISIONS AS BUILT (N2-D1..D7)
+-------------------------------------------------
+N2-D1 template chosen over duplicate (see N2.1). N2-D2 roster walk +
+flat-consistency assert as specified. N2-D3 NeutronProcess joint-draw contract
++ q_released plumbing. N2-D4 elastic real, everything else (incl. staged
+inelastic) local absorption. N2-D5 NeutronAngularTable, CM-asserted, INT codes
+1/2. N2-D6 no E_cut; below-floor deposit+die, above-ceiling config error.
+N2-D7 draw order (free path, [VR], channel selection, mu_CM, azimuth) pinned by
+V-N2f.
+
+
+GATE STATUS (plan "Gate to pass N2")
+------------------------------------
+[x] V-N2a..g green as CI regressions
+[x] full C++ suite green in Debug + Release
+[x] photon/electron suites bit-for-bit (after N2.1's each commit AND at end)
+[x] app ON + OFF xvfb smoke green with and without the neutron binaries
