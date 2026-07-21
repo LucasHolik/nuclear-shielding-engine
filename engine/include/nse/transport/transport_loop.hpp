@@ -26,6 +26,7 @@
 #include "nse/transport/particle_stack.hpp"
 
 #include <limits>
+#include <memory>
 #include <vector>
 
 namespace nse::transport
@@ -151,7 +152,28 @@ struct StepAudit
   // books close exactly: source + vr_delta = deposited + escaped — which
   // keeps the driver's strict energy audit live under EVERY VR mode.
   double vr_delta = 0.0;
+  // Net weighted energy the NUCLEAR Q ledger created (+) / absorbed (-) at
+  // collisions (Phase 8 N2, D10): a capture releases the neutron separation
+  // energy (+S_n), an inelastic banks -Q into the nucleus, a free-gas
+  // upscatter draws from the thermal bath. Booked exactly at each neutron
+  // collision from the sampled reaction's evaluated Q, so the strict identity
+  // grows one named term: source + vr_delta + q_released = deposited +
+  // escaped. Photon and electron transport never touch nuclei, so this stays
+  // identically zero for them and their books/streams are unchanged.
+  double q_released = 0.0;
 };
+
+// The generic flight loop and the photon policy are implementation details
+// behind the transport seam (engine/src/transport/flight_loop.hpp — not
+// installed): TransportLoop is the PHOTON instantiation, its public header,
+// name and constructor unchanged (N2-D1). Forward-declared here so the
+// public header stays free of the detail template.
+namespace detail
+{
+struct PhotonPhysics;
+template <class Physics>
+class FlightLoop;
+} // namespace detail
 
 class TransportLoop
 {
@@ -161,6 +183,7 @@ public:
   TransportLoop(const geometry::Navigator &nav,
                 const physics::ProcessManager &pm, LoopConfig cfg,
                 Tallies tallies);
+  ~TransportLoop();
 
   // Transport `p` to termination. Scores into the wired tallies (but does
   // NOT commit them — the driver commits once per history), pushes any
@@ -169,27 +192,7 @@ public:
                       ParticleStack &secondaries) const;
 
 private:
-  // Nudge (cm) used only to disambiguate which cell lies across a boundary;
-  // far smaller than any slab, so it never skips a region. Sits at the top
-  // of the geometry tolerance family documented in surface.hpp.
-  static constexpr double kBoundaryBump = 1e-9;
-
-  // Bound on consecutive unclaimed (vacuum) stretches crossed in one
-  // flight leg; each hop spans a whole void region, so real geometries
-  // need one or two — the bound only guards pathological inputs.
-  static constexpr int kMaxVoidHops = 64;
-
-  // The cell just ahead of `p`, flying it straight through any unclaimed
-  // space (vacuum) on the way: returns the entered cell with p.position
-  // advanced to its entry boundary, or kOutside when no geometry lies
-  // ahead (a true escape). For a particle on an ordinary two-cell
-  // boundary this is a single find_cell probe.
-  int traverse_void(Particle &p) const;
-
-  const geometry::Navigator &nav_;
-  const physics::ProcessManager &pm_;
-  LoopConfig cfg_;
-  Tallies tallies_;
+  std::unique_ptr<detail::FlightLoop<detail::PhotonPhysics>> impl_;
 };
 
 } // namespace nse::transport
