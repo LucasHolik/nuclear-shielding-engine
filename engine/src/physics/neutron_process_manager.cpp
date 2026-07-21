@@ -1,0 +1,150 @@
+#include "nse/physics/neutron_process_manager.hpp"
+
+#include <cassert>
+#include <cmath>
+#include <stdexcept>
+
+namespace nse::physics
+{
+
+using data::neutron::NeutronChannelClass;
+
+double NeutronProcessManager::sigma_total(const data::Material &mat,
+                                          double energy) const
+{
+  return mat.neutron_sigma_total(energy);
+}
+
+NeutronProcessManager::Sigmas
+NeutronProcessManager::sigmas(const data::Material &mat, double energy) const
+{
+  Sigmas s;
+  const std::size_t nn = mat.neutron_nuclide_count();
+  for(std::size_t i = 0; i < nn; ++i)
+  {
+    const double density = mat.neutron_nuclide_density(i);
+    const std::size_t nc = mat.neutron_nuclide_channel_count(i);
+    for(std::size_t c = 0; c < nc; ++c)
+    {
+      const data::Material::NeutronChannelView ch = mat.neutron_channel(i, c);
+      const double macro = density * ch.xs->at(energy);
+      s.total += macro;
+      if(ch.cls == NeutronChannelClass::elastic)
+        s.scatter += macro;
+      else
+        s.absorption += macro;
+    }
+  }
+  // N2-D2: the walked channel sum equals the flat Sigma_t (the material union
+  // grid keeps every nuclide point verbatim, so the transport total IS the
+  // exact channel sum). Assert the consistency at each collision in Debug.
+  const double flat = mat.neutron_sigma_total(energy);
+  assert(std::abs(s.total - flat) <=
+             1e-9 * (flat + 1e-30) + 1e-12 &&
+         "neutron roster walk disagrees with the flat Sigma_t");
+  (void)flat;
+  return s;
+}
+
+const NeutronProcess *
+NeutronProcessManager::handler(NeutronChannelClass cls) const
+{
+  for(const auto &proc : processes_)
+    if(proc->handles(cls))
+      return proc.get();
+  throw std::logic_error(
+      "NeutronProcessManager: no process registered for a selected channel "
+      "class");
+}
+
+template <class Include>
+NeutronSampleResult NeutronProcessManager::sample_walk(
+    transport::Particle &p, const data::Material &mat, double energy,
+    double sigma_partial, Include include, random::Rng &rng,
+    transport::ParticleStack &secondaries) const
+{
+  // One uniform selects the (nuclide, channel) among those satisfying
+  // `include`, proportional to N_i sigma_c(E) (N2-D7 draw order: channel
+  // selection first, then the process's own draws). sigma_partial is the
+  // matching partial total the loop already computed.
+  const double target = rng.next_double() * sigma_partial;
+  double acc = 0.0;
+  const std::size_t nn = mat.neutron_nuclide_count();
+  std::size_t last_i = 0, last_c = 0;
+  bool any = false;
+  for(std::size_t i = 0; i < nn; ++i)
+  {
+    const double density = mat.neutron_nuclide_density(i);
+    const std::size_t nc = mat.neutron_nuclide_channel_count(i);
+    for(std::size_t c = 0; c < nc; ++c)
+    {
+      const data::Material::NeutronChannelView ch = mat.neutron_channel(i, c);
+      if(!include(ch.cls))
+        continue;
+      any = true;
+      last_i = i;
+      last_c = c;
+      acc += density * ch.xs->at(energy);
+      if(acc >= target)
+        return handler(ch.cls)->sample(p, mat, i, ch, rng, secondaries);
+    }
+  }
+  // Rounding guard: fp accumulation fell just short of the target — dispatch
+  // the last matching channel (the standard selection tail).
+  if(any)
+  {
+    const data::Material::NeutronChannelView ch =
+        mat.neutron_channel(last_i, last_c);
+    return handler(ch.cls)->sample(p, mat, last_i, ch, rng, secondaries);
+  }
+  // Unreachable in practice (the caller only walks a class with positive
+  // partial total): no channel to sample — leave the neutron unchanged, dead.
+  return {0.0, 0.0, false};
+}
+
+NeutronSampleResult NeutronProcessManager::sample_collision(
+    transport::Particle &p, const data::Material &mat, double energy,
+    double sigma_total, random::Rng &rng,
+    transport::ParticleStack &secondaries) const
+{
+  return sample_walk(
+      p, mat, energy, sigma_total, [](NeutronChannelClass) { return true; },
+      rng, secondaries);
+}
+
+NeutronSampleResult NeutronProcessManager::sample_scatter(
+    transport::Particle &p, const data::Material &mat, double energy,
+    double sigma_scatter, random::Rng &rng,
+    transport::ParticleStack &secondaries) const
+{
+  return sample_walk(
+      p, mat, energy, sigma_scatter,
+      [](NeutronChannelClass cls) {
+        return cls == NeutronChannelClass::elastic;
+      },
+      rng, secondaries);
+}
+
+NeutronSampleResult NeutronProcessManager::sample_absorber(
+    transport::Particle &p, const data::Material &mat, double energy,
+    double sigma_absorption, random::Rng &rng,
+    transport::ParticleStack &secondaries) const
+{
+  return sample_walk(
+      p, mat, energy, sigma_absorption,
+      [](NeutronChannelClass cls) {
+        return cls != NeutronChannelClass::elastic;
+      },
+      rng, secondaries);
+}
+
+NeutronProcessManager make_neutron_processes()
+{
+  NeutronProcessManager pm;
+  pm.add(std::make_unique<ElasticScatterProcess>());
+  pm.add(std::make_unique<AbsorptionProcess>());
+  pm.add(std::make_unique<ResidualAbsorptionProcess>());
+  return pm;
+}
+
+} // namespace nse::physics

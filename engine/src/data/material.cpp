@@ -1210,9 +1210,15 @@ void Material::bind_neutron(const NeutronData &data,
     }
     for(const std::size_t index : isotopes)
     {
-      nuclides.push_back(NeutronNuclide{
-          data.za(index), data.awr(index),
-          el.number_density * data.abundance(index), index, data.total(index)});
+      NeutronNuclide nuc{data.za(index),
+                         data.awr(index),
+                         el.number_density * data.abundance(index),
+                         index,
+                         data.total(index),
+                         {},
+                         std::nullopt};
+      build_neutron_channels(data, index, nuc);
+      nuclides.push_back(std::move(nuc));
     }
   }
 
@@ -1365,6 +1371,93 @@ double Material::neutron_nuclide_density(std::size_t i) const
 std::size_t Material::neutron_nuclide_index(std::size_t i) const
 {
   return neutron_nuclides_.at(i).index;
+}
+
+void Material::build_neutron_channels(const NeutronData &data,
+                                      std::size_t index, NeutronNuclide &nuc)
+{
+  // Enumerate the library's tables for this nuclide (ascending) and fold each
+  // reaction cross section into the roster (N2-D2). The union grid (id 1),
+  // the transport total (id 1001), and the distribution/photon blocks are not
+  // collision channels — only the residual (id 2) and the 1000+MT reaction
+  // cross sections are.
+  const DataLibrary &lib = data.library();
+  for(const int table_id : lib.tables(static_cast<int>(index)))
+  {
+    if(table_id == neutron::table_residual)
+    {
+      // The D8 lump: kill + deposit E_n, Q booked 0. The residual table
+      // carries no Q component by construction.
+      nuc.channels.push_back(NeutronChannel{
+          0, neutron::NeutronChannelClass::residual, 0.0,
+          data.xs(index, neutron::table_residual)});
+      continue;
+    }
+    if(table_id <= neutron::xs_base || table_id >= neutron::dist_base[0])
+      continue; // not a 1000+MT reaction xs table
+    const int mt = table_id - neutron::xs_base;
+    if(mt == neutron::table_total - neutron::xs_base)
+      continue; // the derived transport total, not a collision channel (1001)
+
+    neutron::NeutronChannelClass cls;
+    if(mt == 2)
+      cls = neutron::NeutronChannelClass::elastic;
+    else if(neutron::is_inelastic_mt(mt))
+      cls = neutron::NeutronChannelClass::inelastic;
+    else if(neutron::is_absorption_mt(mt))
+      cls = neutron::NeutronChannelClass::absorption;
+    else
+      throw FormatError("Material neutron binding: nuclide index " +
+                        std::to_string(index) + " carries an out-of-set "
+                        "reaction MT=" + std::to_string(mt));
+
+    LinearXsTable xs = data.xs(index, table_id);
+    nuc.channels.push_back(
+        NeutronChannel{mt, cls, xs.has_q() ? xs.q_value() : 0.0, xs});
+  }
+
+  // Every neutron nuclide scatters elastically; a bound elastic channel with
+  // no CM angular table is a hard error, never a silent isotropic fallback
+  // (N2-D5). Build the sampler from the 3000+2 slot-0 angular table.
+  const bool has_elastic =
+      std::any_of(nuc.channels.begin(), nuc.channels.end(),
+                  [](const NeutronChannel &c) {
+                    return c.cls == neutron::NeutronChannelClass::elastic;
+                  });
+  if(has_elastic)
+  {
+    nuc.elastic_angular.emplace(lib, static_cast<int>(index),
+                                neutron::angular_base[0] + 2,
+                                /*require_cm=*/true);
+  }
+}
+
+std::size_t Material::neutron_nuclide_channel_count(std::size_t i) const
+{
+  return neutron_nuclides_.at(i).channels.size();
+}
+
+Material::NeutronChannelView Material::neutron_channel(std::size_t i,
+                                                      std::size_t c) const
+{
+  const NeutronChannel &ch = neutron_nuclides_.at(i).channels.at(c);
+  return NeutronChannelView{ch.mt, ch.cls, ch.q, &ch.xs};
+}
+
+double Material::neutron_channel_xs(std::size_t i, std::size_t c,
+                                    double energy) const
+{
+  return neutron_nuclides_.at(i).channels.at(c).xs.at(energy);
+}
+
+double Material::sample_neutron_elastic_mu(std::size_t i, double energy,
+                                           random::Rng &rng) const
+{
+  const NeutronNuclide &nuc = neutron_nuclides_.at(i);
+  if(!nuc.elastic_angular.has_value())
+    throw std::logic_error("Material '" + name_ +
+                           "': nuclide has no bound elastic angular table");
+  return nuc.elastic_angular->sample_mu(energy, rng);
 }
 
 } // namespace nse::data
