@@ -29,7 +29,7 @@ NeutronProcessManager::sigmas(const data::Material &mat, double energy) const
       const data::Material::NeutronChannelView ch = mat.neutron_channel(i, c);
       const double macro = density * ch.xs->at(energy);
       s.total += macro;
-      if(ch.cls == NeutronChannelClass::elastic)
+      if(is_scatter(ch.cls))
         s.scatter += macro;
       else
         s.absorption += macro;
@@ -119,10 +119,8 @@ NeutronSampleResult NeutronProcessManager::sample_scatter(
 {
   return sample_walk(
       p, mat, energy, sigma_scatter,
-      [](NeutronChannelClass cls) {
-        return cls == NeutronChannelClass::elastic;
-      },
-      rng, secondaries);
+      [this](NeutronChannelClass cls) { return is_scatter(cls); }, rng,
+      secondaries);
 }
 
 NeutronSampleResult NeutronProcessManager::sample_absorber(
@@ -132,17 +130,22 @@ NeutronSampleResult NeutronProcessManager::sample_absorber(
 {
   return sample_walk(
       p, mat, energy, sigma_absorption,
-      [](NeutronChannelClass cls) {
-        return cls != NeutronChannelClass::elastic;
-      },
-      rng, secondaries);
+      [this](NeutronChannelClass cls) { return !is_scatter(cls); }, rng,
+      secondaries);
 }
 
-NeutronProcessManager make_neutron_processes()
+NeutronProcessManager make_neutron_processes(const NeutronPhysicsOptions &opt)
 {
-  NeutronProcessManager pm;
+  NeutronProcessManager pm(/*inelastic_survives=*/opt.inelastic_transport);
   pm.add(std::make_unique<ElasticScatterProcess>());
-  pm.add(std::make_unique<AbsorptionProcess>());
+  // Absorption always; it serves the staged inelastic mapping only when
+  // inelastic transport is off (no InelasticProcess registered).
+  pm.add(std::make_unique<AbsorptionProcess>(
+      opt.photon_production, opt.production_cutoff,
+      /*serve_inelastic=*/!opt.inelastic_transport));
+  if(opt.inelastic_transport)
+    pm.add(std::make_unique<InelasticProcess>(opt.photon_production,
+                                              opt.production_cutoff));
   pm.add(std::make_unique<ResidualAbsorptionProcess>());
   return pm;
 }

@@ -1557,7 +1557,7 @@ Material::NeutronChannelView Material::neutron_channel(std::size_t i,
                                                       std::size_t c) const
 {
   const NeutronChannel &ch = neutron_nuclides_.at(i).channels.at(c);
-  return NeutronChannelView{ch.mt, ch.cls, ch.q, &ch.xs};
+  return NeutronChannelView{ch.mt, ch.cls, ch.q, &ch.xs, c};
 }
 
 double Material::neutron_channel_xs(std::size_t i, std::size_t c,
