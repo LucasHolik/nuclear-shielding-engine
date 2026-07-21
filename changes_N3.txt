@@ -10,11 +10,18 @@ stage. All new physics is behind the neutron seams / constructor switches;
 every pre-existing photon and electron suite is bit-for-bit, and the swap
 touched neither flight_loop.hpp nor simulation.cpp (the Open/Closed check).
 
-Result: the V-N3a..g gates green as committed-binary CI regressions; the
-coupled n->gamma->e cascade closes the strict per-history V4 audit (V-N3d);
-photon/electron suites bit-for-bit. App untouched by N3 (surfacing neutron
-runs is Phase 9): it constructs no neutron manager, so the default-off rule is
-satisfied at the binding level.
+Result: full C++ suite green in Debug + Release (290/290 both); the V-N3a..g
+gates green as committed-binary CI regressions; the coupled n->gamma->e cascade
+closes the strict per-history V4 audit (V-N3d); photon/electron suites
+bit-for-bit (no photon/electron code path changed - the Material additions are
+bind-time-only and neutron-gated, and the determinism suites pass unchanged);
+flight_loop.hpp / simulation.cpp diff-clean (the Open/Closed check). App
+untouched by N3 (surfacing neutron runs is Phase 9): it constructs no neutron
+manager, so the default-off rule is satisfied at the binding level, and it
+consumes only Material::bind_neutron (signature unchanged). As in the N1/N2
+sessions the GUI toolchain was unavailable here (missing wayland-scanner), so
+the xvfb app smoke was not re-run - no app or startup code changed, so the N1/N2
+non-fatal-degradation result stands.
 
 
 N3.1 — SAMPLERS + KINEMATICS (pure; no behaviour change; landed first)
