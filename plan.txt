@@ -591,40 +591,234 @@ STAGE N3 — INELASTIC + CAPTURE GAMMAS (THE COUPLING STAGE)
 The headline requirement: neutron-born photons ride the shared stack into
 the full Phase 6/7 photon-electron machinery.
 
-Work packages:
-  N3.1 InelasticProcess: discrete levels (two-body kinematics with
-       Q = -E_level, per-level angular tables) + continuum MT=91
-       (Kalbach-Mann sampling from the `correlated` tables). Level
-       de-excitation gammas from the evaluation's photon-production data
-       where present; fallback single gamma of E_level (isotropic),
-       counted + documented (edge_cases) where used.
-  N3.2 AbsorptionProcess grows its gamma emission behind the constructor
-       switch: sample the channel's photon tables (radiative capture's
-       cascade spectrum; the discrete B-10 0.478 MeV line with its
-       branching) under the D10 residual-closure budget rule; channels
-       without photon data deposit the budget (D5). Emission isotropic (the
-       intrinsic-angles limitation already documented for Phase 6/7
-       extends to neutron-born gammas; same edge_cases entry).
-  N3.3 Implicit capture with expected-value secondaries verified for
-       neutrons (the absorbed-weight phantom copy fires AbsorptionProcess so
-       capture gammas are never deleted by VR — the Phase 6 fix must hold
-       here by construction, tested explicitly).
-  N3.4 Validation:
-       V-N3a per-collision mean-energy closure: sampled photon emission
-             per capture converges to the evaluated mean (the residual-
-             closure rule biases individual events, never the mean —
-             measured, with the tolerance recorded);
+DETAILED IMPLEMENTATION PLAN (written against the N1/N2-delivered surface:
+the data_format.md 3.4 id roster — photon_lines/spectrum tables at
+8000/9000+MT INCLUDING the MT 3/4 summary attachments, distribution slots
+2000/4000+MT whose kind is spectrum / correlated / tabulated_ae /
+evaporation-parameters, applicability pair tables at 6000/7000+MT, the
+manifest's photonless_absorption_mts statistic — plus the N2 process
+family: the NeutronProcess joint-draw contract, the Material channel
+roster, NeutronProcessManager's class-predicate walk, the FlightLoop
+policy, and the StepAudit/RunResult q_released plumbing already landed).
+
+The stage is ENGINE-ONLY: the committed N1 binaries already carry every
+table N3 consumes (verified against extract_neutron.py — photon
+directories with line/primary flags, Kalbach r/a components, tabulated_ae,
+evaporation parameters, two-slot applicability, the MT 3/4 summary photon
+tables). No pipeline, data_format.md, or binary change — so O1 (the
+openmc-environment caveat) does not touch this stage at all.
+
+Stage-local design decisions (N3-D1..N3-D6)
+- - - - - - - - - - - - - - - - - - - - - -
+
+N3-D1. The per-collision closure rule (D10 made uniform). The Liskov/audit
+    identity — deposited + survivor energy + pushed secondaries ==
+    E_in + q_released, EXACT — stays the contract; each channel class
+    satisfies it as follows:
+      - Absorption (capture 102, partials 103-107/600-849): q_released =
+        Q_eval; photon budget E_avail = E_n + Q; sampled gammas spend it, a
+        gamma that would overdraw is not emitted (its energy deposits — the
+        D10 rule verbatim), the remainder deposits locally (charged
+        products + recoil, the D8 kerma logic).
+      - Discrete levels (51-90): exact two-body kinematics (N3-D4) gives
+        E_out and the recoil, which deposits; the de-excitation budget is
+        E_level = -Q exactly; gammas (from the resolved photon source,
+        N3-D2, else the fallback single E_level line) spend it, remainder
+        deposits. NET q_released = 0: the -E_level banked into the nucleus
+        and the +E_level promptly returned are both booked and cancel by
+        construction — a prompt-de-excitation inelastic scatter is energy-
+        conserving, so the ledger stays exact with no tolerance.
+      - Continuum (91): E_out sampled from the stored law (boosted CM->lab
+        where the stored frame says so), clamped to <= E_in (a
+        distribution-tail artifact of evaluated AVERAGE spectra; counted,
+        edge_cases); budget = E_in - E_out; gammas spend it, remainder
+        deposits (recoil + unresolved de-excitation); q_released = 0.
+        Per-event energy balance of a continuum reaction is not physical —
+        the evaluation closes only in the mean; the budget rule biases
+        events, never the mean (V-N3a measures exactly this, the gate D10
+        promised). A sampled E_out below the material window floor needs no
+        new rule: the next step terminates by the N2-D6 floor.
+
+N3-D2. Photon-source resolution (the MT 3/4 summary problem). Evaluations
+    attach photon production either per reaction or to the summary
+    reactions MT 3 (nonelastic) / MT 4 (inelastic); neutron.bin stores both
+    verbatim, and a photon table never implies an xs table (data_format
+    3.4). At bind_neutron time each roster channel resolves ONE photon
+    source, precedence:
+      1. its own 8000+MT directory;
+      2. the narrowest covering summary — 8000+4 for MT 51-91, else
+         8000+3 for any non-elastic channel;
+      3. (discrete levels only) the fallback single gamma of E_level,
+         isotropic — counted + documented (edge_cases) where used;
+      4. null: the whole budget deposits (the D5 rule; the manifest's
+         photonless_absorption_mts already counts these — permanent
+         edge_cases entry with the numbers).
+    A summary table's yields are photons per SUMMARY-reaction event;
+    applying them per covered-channel event is the standard ACE-style
+    treatment when the evaluation provides nothing finer. For MIXED
+    nuclides (own-MT and summary tables coexisting) the summary serves
+    only channels without their own table — a documented approximation
+    whose effect the V-N3a/b/c physical gates bound (edge_cases entry).
+    A committed C++ test enumerates the resolution outcome per nuclide of
+    the real neutron.bin (per-MT / summary / mixed / fallback / photonless)
+    and pins it as a reference table — the coverage statistic derives from
+    the committed binary alone, no pipeline rerun. Primary-photon products
+    (flag bit 1) get their line energy at SAMPLE time: E = E_line +
+    AWR/(AWR+1) * E_n (data_format 2.14).
+
+N3-D3. The sampler family — SRP SIBLINGS in nse::data (the N2-D5
+    reasoning: they share only the ragged encoding; nothing extends
+    SpectrumSampler or NeutronAngularTable):
+      - PairTable: the kind-2.10 (x, y) evaluator (INT 1/2/5) — photon
+        yields and slot-applicability weights.
+      - NeutronSpectrumSampler: neutron-use `spectrum` (2.12) — per-row
+        INT codes 1/2 (anything else FormatError, the pipeline guarantee),
+        the discrete-line prefix of photon spectra (component 10) sampled
+        line-vs-continuum by stored mass, frame honoured; answers
+        sample(E, rng) AND mean_energy(E) closed-form per segment — the
+        evaluated per-collision mean that V-N3a compares against.
+      - KalbachSampler: `correlated` (2.11) — E_out via the spectrum
+        layout, r/a interpolated at the sampled point, mu closed-form from
+        the Kalbach-Mann kernel (the standard inversion: precompound
+        branch with probability r, else the a-kernel); frame CM always
+        (asserted at construction, the require_cm idiom).
+      - TabulatedAESampler: `tabulated_ae` (2.13) — E_out row, then the mu
+        law at the bracketing outgoing point (discrete cosines as a pmf,
+        else the INT-coded tabulated pdf). Built HERE, consumed again by
+        N4's thermal inelastic (thermal_inelastic_dist is the same kind) —
+        one sampler, two stages, by design.
+      - Evaporation: closed-form sampling of the stored (theta(E), U)
+        parameters (standard two-uniform scheme, restricted to
+        E_out <= E_in - U) — a free function, no class needed.
+    All cold-bound, consumed per COLLISION or at bind time only. The
+    Sigma_t flight step is untouched — nothing new runs per flight step,
+    and no virtuals are added anywhere (the D7 hot-path line holds).
+
+N3-D4. Kinematics additions (neutron_kinematics.hpp — pure, data-free,
+    the N2.2 idiom): the general two-body outgoing energy / lab cosine for
+    a discrete level with Q < 0 (reducing exactly to the elastic
+    identities at Q = 0 — asserted by test), and the CM->lab boost of a
+    sampled continuum (E_cm, mu_cm) pair given AWR. Newtonian, matching
+    the evaluations' convention at <= 20 MeV.
+
+N3-D5. Process wiring — the Open/Closed test, executed. InelasticProcess
+    (NEW) takes handles(inelastic); AbsorptionProcess narrows to
+    absorption-only in the same commit and grows its photon emission
+    behind constructor options (the Phase 6 PhotoelectricProcess idiom:
+    off = N2 behaviour); ResidualAbsorptionProcess is untouched.
+    make_neutron_processes(NeutronPhysicsOptions{}) with options
+    {photon_production = true, inelastic_transport = true,
+    production_cutoff = 1e-3 MeV (the relaxation idiom: sampled gammas
+    below it deposit instead of pushing)}. Defaults are the FULL N3
+    physics: the phase preamble's default-off rule is satisfied at the
+    binding level (photon/electron runs never construct a neutron
+    manager), and V-N3e pins the N2-equivalence configuration
+    {photon_production = false, inelastic_transport = false} bit-for-bit
+    (switches off draw NO new RNG — the "draw nothing when the channel is
+    closed" convention). The manager's split MOVES inelastic from
+    absorption to scatter — a surviving channel must not sit on the
+    implicit-capture kill side: sigmas().scatter = elastic + inelastic,
+    .absorption = capture + partials + residual; sample_scatter's
+    predicate widens to match. Zero edits to the roster-walk mechanics,
+    flight_loop.hpp, or simulation.cpp — an EMPTY git diff over those
+    files is the stage's Open/Closed acceptance check (StepAudit /
+    RunResult already carry the ledger from N2).
+    Emission direction: isotropic lab for every neutron-born gamma (the
+    data stores no photon angulars — data_format 2.14; the Phase 6/7
+    intrinsic-angles edge_cases entry extends to cover this).
+    COUPLING PRECONDITION: a pushed photon drains through the driver's
+    existing photon case, which requires the run's materials to be
+    photon-BOUND and a ProcessManager wired. The N2 suite binds neutron
+    data only, so flipping the default would crash V-N2e as written — the
+    N2-test audit is therefore an explicit work item (N3.3): tests whose
+    point is the N2 ledger/streams pin the N2-equivalence options; tests
+    that want the new physics bind both libraries. Expectations are
+    reviewed, never loosened.
+
+N3-D6. RNG draw order, pinned (extending N2-D7 past channel selection):
+    [slot applicability, if the reaction stores two slots] -> the law's
+    E_out / mu draws -> photon production per product IN DIRECTORY ORDER
+    (count = floor(Y) + Bernoulli(frac(Y)) from the yield PairTable, then
+    per photon: [spectrum draws, continuous product only], direction = 2
+    draws) — and the budget is spent in that same deterministic order (the
+    per-event bias is the D10 rule; the mean closes per V-N3a). V-N3f
+    pins the order by same-seed bitwise equality.
+
+Work packages
+- - - - - - -
+  N3.1 Samplers + kinematics (pure; no behaviour change, lands first):
+       PairTable, NeutronSpectrumSampler, KalbachSampler,
+       TabulatedAESampler, the evaporation sampler, and the N3-D4
+       kinematics — each with isolated unit tests (normalisation, moments
+       vs closed forms, the elastic-limit assert, Kalbach mu-kernel mass
+       = 1, tabulated_ae mu rows, mean_energy vs hand integrals) against
+       both toy fixtures and the committed neutron.bin.
+  N3.2 Material roster extension (cold, bind-time only): per-channel
+       distribution handle (a variant over the four law kinds + the
+       optional two-slot applicability pair) and the N3-D2 resolved
+       photon source (yield PairTables + line directory + optional
+       continuous-spectrum sampler + fallback/null modes); new Material
+       queries for the physics layer (the N2-D2 idiom — views only,
+       lifetimes stay inside Material); the committed resolution-
+       reference test (N3-D2). Bind cost measured, not guessed (expected
+       trivial — views over the mmap, no new arrays).
+  N3.3 The physics swap (N3-D5): InelasticProcess (levels: mu_CM from the
+       per-level angular table, two-body boost, de-excitation budget;
+       continuum: law dispatch by stored kind, the E_out clamp, budget),
+       AbsorptionProcess's gamma emission (yield Bernoulli, lines
+       including primaries, capture-cascade spectrum, all under the
+       budget), the manager scatter/absorption split move, the factory
+       options — plus the V-N2 expectation audit (N3-D5's coupling
+       precondition): V-N2a/b/c/d/f/g are insensitive by construction
+       (elastic-only energies, uncollided tally, internal comparisons);
+       V-N2e pins the N2-equivalence options explicitly.
+  N3.4 Coupling verification: neutron-born photons drain into the full
+       Phase 6/7 machinery through the EXISTING driver switch — nothing
+       to build, the shared stack is the mechanism (D11); the test wires
+       photon + neutron managers over dual-bound materials. Implicit
+       capture's phantom-absorber block (the flight-loop expected-value-
+       secondaries fix) emits capture gammas at the phantom weight by
+       construction — V-N3g proves it end-to-end, per the Phase 6
+       requirement that VR never deletes absorption-born secondaries.
+  N3.5 Validation (committed-binary CI regressions; data absence FAILS,
+       not skips; ASCII test names):
+       V-N3a per-collision mean-energy closure: sampled photon energy per
+             capture (H1 thermal — the 2.2246 MeV line; a cascade nuclide,
+             e.g. Fe56) converges to the resolved table's evaluated
+             yield-weighted mean within a recorded tolerance — the D10
+             budget rule biases events, never the mean;
        V-N3b the 2.22 MeV H(n,gamma) line dominates its spectral
              neighbourhood behind a water slab (the Phase 6 511 keV test's
-             sibling); B-loaded resin suppresses it and shows the 0.478
-             MeV B10 line instead — the borated-polyethylene story told by
-             the code itself;
+             sibling); the borated-resin preset suppresses it and shows
+             the 0.478 MeV B-10 line instead — the borated-polyethylene
+             story told by the code itself;
        V-N3c steel slab under a fast source shows the Fe de-excitation
              gamma cluster (~0.85, 1.24 MeV lines) above the elastic-only
-             baseline;
-       V-N3d V4 strict with the full n->gamma->e->gamma cascade live —
-             the deepest exercise of the ledger yet;
-       V-N3e coupling OFF (switches off) reproduces N2 bit-for-bit.
+             baseline (A/B vs inelastic_transport = false);
+       V-N3d V4 strict with the full n->gamma->e->gamma cascade live
+             (neutron + photon managers, electron production switches on)
+             — the deepest exercise of the ledger yet: Debug per-history
+             assert + Release RunResult ensemble identity;
+       V-N3e switches-off reproduces N2 bit-for-bit: the N2-equivalence
+             configuration yields bitwise-equal tallies against reference
+             values pinned from the N2 code (the carried regression);
+       V-N3f same-seed determinism with full coupling live (pins the
+             N3-D6 draw order);
+       V-N3g implicit capture vs analog A/B on a capture-gamma leakage
+             tally: compatible means within error bars — the expected-
+             value-secondary fix holding for neutrons, proven not assumed.
+  N3.6 Bookkeeping + gate: ARCHITECTURE.md (the sampler-family siblings
+       under the data seam; InelasticProcess in the process family);
+       docs/edge_cases.txt (isotropic neutron-born gammas — extend the
+       Phase 6/7 intrinsic-angles entry; E_level fallback gammas with
+       their measured count; the summary-table / mixed-coverage
+       approximation; the continuum E_out clamp; photonless channels
+       depositing their budget, with the manifest numbers); changes_N3.txt
+       (the N1/N2 change-log precedent, recording the N2-test audit
+       outcome). Gate to pass N3: V-N3a..g green as CI regressions; full
+       C++ suite green in Debug + Release; photon/electron suites
+       bit-for-bit; flight_loop.hpp / simulation.cpp diff-clean (the
+       Open/Closed check); app ON + OFF smoke per the N1 idiom.
 
 STAGE N4 — THERMAL FIDELITY (FREE GAS + S(ALPHA,BETA))
 ------------------------------------------------------
