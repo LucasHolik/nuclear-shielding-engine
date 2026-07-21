@@ -29,6 +29,7 @@ add_executable(nse_tests
   engine/geometry/test_csg_build.cpp
   engine/geometry/test_csg_navigator.cpp
   engine/physics/test_kinematics.cpp
+  engine/physics/test_neutron_kinematics.cpp
   engine/physics/test_processes.cpp
   engine/physics/test_relaxation_cascade.cpp
   engine/tally/test_tallies.cpp
