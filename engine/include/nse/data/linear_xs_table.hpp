@@ -79,6 +79,9 @@ public:
     const std::span<const double> e = grid_.subspan(threshold_);
     if(energy < e.front())
       return 0.0; // omission convention: no coverage below threshold
+    if(e.size() == 1)
+      return sigma_.front(); // single covered point (== grid top): energy
+                             // is pinned to it by the range check above
     std::size_t hi = static_cast<std::size_t>(
         std::upper_bound(e.begin(), e.end(), energy) - e.begin());
     hi = std::min(hi, e.size() - 1);

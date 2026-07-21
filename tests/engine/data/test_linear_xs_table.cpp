@@ -105,6 +105,23 @@ TEST_CASE("zero cross sections inside coverage are legal", "[neutron][data]")
   REQUIRE(t.at(1.0e-2) == 0.0);
 }
 
+TEST_CASE("single-point coverage evaluates at the grid top", "[neutron][data]")
+{
+  // A reaction whose sigma covers exactly the top grid point (threshold ==
+  // grid.size()-1, so the covered sub-grid is one point). The lookup must
+  // return that point rather than underflow the sub-grid index.
+  const std::vector<double> grid = {1.0e-5, 1.0e-3, 1.0, 20.0};
+  const std::vector<double> sigma = {7.0}; // covers only grid[3]
+  const DataLibrary lib = xs_lin_lib(grid, sigma, 3);
+  const LinearXsTable t(lib, 1, 1102);
+
+  REQUIRE(t.size() == 1);
+  REQUIRE(t.e_threshold() == 20.0);
+  REQUIRE(t.at(20.0) == 7.0);   // the single covered point
+  REQUIRE(t.at(1.0) == 0.0);    // below coverage: omission convention
+  REQUIRE_THROWS_AS(t.at(20.000001), RangeError);
+}
+
 TEST_CASE("structural violations are format errors", "[neutron][data]")
 {
   const std::vector<double> grid = {1.0e-5, 1.0, 20.0};
