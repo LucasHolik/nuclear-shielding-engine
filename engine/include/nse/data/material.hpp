@@ -17,10 +17,12 @@
 #include "nse/data/data_library.hpp"
 #include "nse/data/factor_table.hpp"
 #include "nse/data/multiple_scattering_sampler.hpp"
+#include "nse/data/neutron_data.hpp"
 #include "nse/data/photon_tables.hpp"
 #include "nse/data/relaxation_data.hpp"
 #include "nse/data/spectrum_sampler.hpp"
 
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string>
@@ -50,6 +52,16 @@ struct ElectronThresholds
   {
     return std::isfinite(w_cut) || std::isfinite(k_cut);
   }
+};
+
+// Options for the neutron binding (Phase 8 N1, D7). A material that
+// declares a thermal S(alpha,beta) law must supply the thermal library;
+// a declared law the library lacks is a hard bind error, never a silent
+// fallback. Both v1 laws bind hydrogen (H1).
+struct NeutronBindOptions
+{
+  neutron::ThermalLaw thermal_law = neutron::ThermalLaw::none;
+  const NeutronThermalData *thermal = nullptr;
 };
 
 class Material
@@ -282,6 +294,54 @@ public:
   // straggling is then exact). Flat lookup (U4); throws std::logic_error
   // before bind_electron().
   double electron_soft_loss_variance(double energy) const; // MeV^2/cm
+
+  // --- neutron transport data (require bind_neutron; Phase 8 N1) ----------
+  // Third independent binding alongside bind() (photon) and bind_electron()
+  // — photon-only and electron runs pay nothing (the E3 precedent). Cold:
+  //   * expand the element composition to nuclides via the library's
+  //     committed abundance directory (D4) — per-nuclide number densities;
+  //   * build the MATERIAL-LEVEL union energy grid (merge of the bound
+  //     nuclides' grids over their common coverage) and precompute Sigma_t
+  //     on it — ONLY Sigma_t: the flight step needs nothing else, and it
+  //     gets one binary search + fma, no per-nuclide loop. Per-channel
+  //     splits are per-COLLISION work over the per-nuclide LinearXsTable
+  //     views (stage N2+).
+  //   * validate the declared thermal law (options): present in the
+  //     thermal library, the bound nuclide (H1) present in this material,
+  //     AWR consistent — hard FormatError otherwise.
+  // Lifetime: the NeutronData (and its DataLibrary), and the thermal
+  // library when a law is declared, must outlive this Material.
+  void bind_neutron(const NeutronData &data,
+                    const NeutronBindOptions &options = {});
+  bool is_neutron_bound() const { return neutron_bound_ != nullptr; }
+
+  // Hot-path flight-step lookup: macroscopic total cross section [1/cm]
+  // at E (MeV) — one binary search + lin-lin fma on the flat union-grid
+  // arrays. RangeError outside the bound coverage; std::logic_error
+  // before bind_neutron().
+  double neutron_sigma_total(double energy) const;
+  // Coverage of the material union grid (intersection of the bound
+  // nuclides' evaluations; a neutron below the floor terminates, D11).
+  double neutron_e_min() const;
+  double neutron_e_max() const;
+  std::size_t neutron_grid_size() const; // memory is measured, not guessed
+
+  // Per-nuclide access for the per-collision machinery (N2+): stable
+  // indices for this Material's lifetime.
+  std::size_t neutron_nuclide_count() const;
+  std::uint64_t neutron_nuclide_za(std::size_t i) const;
+  double neutron_nuclide_awr(std::size_t i) const;
+  // atoms/(barn*cm) of nuclide i (element density * natural abundance).
+  double neutron_nuclide_density(std::size_t i) const;
+  // The nuclide's 1-based file index in the neutron library (for
+  // NeutronData::xs lookups at collisions).
+  std::size_t neutron_nuclide_index(std::size_t i) const;
+
+  // The bound thermal law (none when the material declares no law) and
+  // its cutoff energy (MeV; 0 when none): below it the bound law replaces
+  // free-atom elastic for H1 (D7/D9 — consumed from stage N4).
+  neutron::ThermalLaw neutron_thermal_law() const { return thermal_law_; }
+  double neutron_thermal_cutoff() const { return thermal_cutoff_; }
   // Macroscopic two-photon in-flight annihilation cross section for a
   // positron of kinetic energy E: n_e * sigma_Heitler(E) [1/cm], with n_e
   // the material electron density and sigma the analytic Heitler free-
@@ -415,8 +475,25 @@ private:
   // E5 columns on electron_.e: the soft-collision straggling coefficient
   // (linear interpolation, like the hard-xs columns — it vanishes at low E)
   // and the log-log-interpolated Heitler annihilation cross section.
-  std::vector<double> omega2_;                     // MeV^2/cm
-  std::vector<double> sigma_ann_, ln_sigma_ann_;   // 1/cm
+  std::vector<double> omega2_;                   // MeV^2/cm
+  std::vector<double> sigma_ann_, ln_sigma_ann_; // 1/cm
+
+  // Neutron binding (Phase 8 N1). One entry per bound nuclide; the flat
+  // union-grid Sigma_t arrays are the flight-step hot path (D7).
+  struct NeutronNuclide
+  {
+    std::uint64_t za;
+    double awr;
+    double number_density; // atoms/(barn*cm)
+    std::size_t index;     // 1-based file index in the neutron library
+    LinearXsTable total;   // transport total, barns
+  };
+  std::vector<NeutronNuclide> neutron_nuclides_;
+  std::vector<double> neutron_e_;       // material union grid, MeV
+  std::vector<double> neutron_sigma_t_; // macroscopic total, 1/cm
+  const NeutronData *neutron_bound_ = nullptr;
+  neutron::ThermalLaw thermal_law_ = neutron::ThermalLaw::none;
+  double thermal_cutoff_ = 0.0;
 
   static Material finalize(std::string name, std::vector<Element> components,
                            double density_g_cm3);
