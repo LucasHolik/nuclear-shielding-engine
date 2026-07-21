@@ -38,9 +38,17 @@ public:
   struct Sigmas
   {
     double total = 0.0;      // walked sum (== flat Sigma_t to round-off) [1/cm]
-    double absorption = 0.0; // non-elastic channels (capture/inelastic/residual)
-    double scatter = 0.0;    // elastic only (at N2)
+    double absorption = 0.0; // killing channels (capture / partials / residual)
+    double scatter = 0.0;    // surviving channels (elastic; + inelastic in N3)
   };
+
+  // Whether inelastic channels SURVIVE (are transported by InelasticProcess and
+  // so sit on the scatter side of the implicit-capture split, N3-D5) or are
+  // treated as terminal absorption (the N2 staged mapping). Set by the factory.
+  explicit NeutronProcessManager(bool inelastic_survives = false)
+      : inelastic_survives_(inelastic_survives)
+  {
+  }
 
   void add(std::unique_ptr<NeutronProcess> process)
   {
@@ -97,13 +105,35 @@ private:
                                   random::Rng &rng,
                                   transport::ParticleStack &secondaries) const;
 
+  // A surviving channel (elastic, or inelastic when transported) sits on the
+  // scatter side of the split; everything else is absorption.
+  bool is_scatter(data::neutron::NeutronChannelClass cls) const
+  {
+    return cls == data::neutron::NeutronChannelClass::elastic ||
+           (inelastic_survives_ &&
+            cls == data::neutron::NeutronChannelClass::inelastic);
+  }
+
+  bool inelastic_survives_ = false;
   std::vector<std::unique_ptr<NeutronProcess>> processes_;
 };
 
-// The standard N2 neutron process set: elastic scatter, absorption-with-photon
-// (photons arrive in N3; here absorb-only, and it also serves the staged
-// inelastic mapping, N2-D4), and the D8 residual lump. Registration only — no
-// loop knowledge (the make_electron_processes idiom).
-NeutronProcessManager make_neutron_processes();
+// Options selecting the neutron physics (N3-D5). The defaults are the FULL N3
+// physics: neutron-born photons ride the shared stack and inelastic scatters
+// transport. The phase preamble's default-off rule is satisfied at the binding
+// level (photon/electron runs never construct a neutron manager).
+struct NeutronPhysicsOptions
+{
+  bool photon_production = true;   // emit de-excitation / capture gammas
+  bool inelastic_transport = true; // transport inelastic (else N2 local absorb)
+  double production_cutoff = 1e-3; // MeV; sampled gammas below it deposit
+};
+
+// The neutron process set for the given options. Registration only — no loop
+// knowledge (the make_electron_processes idiom). With both switches off it is
+// the N2 process set bit-for-bit (V-N3e); the switches draw no new RNG when off
+// (the "draw nothing when the channel is closed" convention).
+NeutronProcessManager
+make_neutron_processes(const NeutronPhysicsOptions &options = {});
 
 } // namespace nse::physics
