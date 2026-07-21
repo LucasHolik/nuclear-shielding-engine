@@ -19,6 +19,7 @@ add_executable(nse_tests
   engine/data/test_estar_regression.cpp
   engine/data/test_linear_xs_table.cpp
   engine/data/test_neutron_data.cpp
+  engine/data/test_neutron_samplers.cpp
   engine/data/test_neutron_regression.cpp
   engine/physics/test_attenuation.cpp
   engine/core/test_vec3.cpp

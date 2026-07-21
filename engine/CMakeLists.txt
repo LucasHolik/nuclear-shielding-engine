@@ -9,6 +9,10 @@ add_library(nse_engine STATIC
   src/data/relaxation_data.cpp
   src/data/neutron_data.cpp
   src/data/neutron_angular_table.cpp
+  src/data/pair_table.cpp
+  src/data/neutron_spectrum_sampler.cpp
+  src/data/kalbach_sampler.cpp
+  src/data/tabulated_ae_sampler.cpp
   src/data/spectrum_sampler.cpp
   src/data/multiple_scattering_sampler.cpp
   src/physics/attenuation.cpp
