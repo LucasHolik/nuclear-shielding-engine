@@ -34,4 +34,11 @@ add_library(nse::engine ALIAS nse_engine)
 target_include_directories(nse_engine PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+# Implementation-detail headers (e.g. the FlightLoop template, N2-D1) live
+# beside the .cpp under src/ and are visible only to the engine's own
+# translation units — never installed, never on consumers' or the tests'
+# include path.
+target_include_directories(nse_engine PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
 target_link_libraries(nse_engine PRIVATE nse_warnings)
