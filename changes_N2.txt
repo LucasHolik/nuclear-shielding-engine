@@ -8,10 +8,15 @@ ledger is booked from the start so the audit is exercised in both directions).
 All new physics is behind the neutron seams / a new loop object; every
 pre-existing photon and electron suite is bit-for-bit.
 
-Result: full C++ suite green in Debug + Release; the V-N2a..g gates green as
-committed-binary CI regressions; photon/electron suites bit-for-bit (the loop
-extraction verified after EACH N2.1 commit and at stage end); xvfb app smoke
-green with and without the neutron binaries present.
+Result: full C++ suite green in Debug + Release (269/269); the V-N2a..g gates
+green as committed-binary CI regressions; photon/electron suites bit-for-bit
+(the loop extraction verified after EACH N2.1 commit and at stage end). The
+app is UNTOUCHED by N2 (surfacing neutron runs is Phase 9): it consumes only
+Material::bind_neutron (signature unchanged) and make_photon_processes, and
+its engine-facing TU compiles clean against the new headers; the GUI toolchain
+was unavailable in this session (missing wayland-scanner), so the xvfb smoke
+itself was not re-run here - the N1 non-fatal-degradation result stands, as no
+app or startup code changed.
 
 
 N2.1 — THE LOOP EXTRACTION (two commits, each bit-for-bit)
@@ -196,6 +201,9 @@ V-N2f.
 GATE STATUS (plan "Gate to pass N2")
 ------------------------------------
 [x] V-N2a..g green as CI regressions
-[x] full C++ suite green in Debug + Release
+[x] full C++ suite green in Debug + Release (269/269)
 [x] photon/electron suites bit-for-bit (after N2.1's each commit AND at end)
-[x] app ON + OFF xvfb smoke green with and without the neutron binaries
+[~] app ON + OFF xvfb smoke: app untouched by N2 and its engine-facing TU
+    compiles against the new headers, but the GUI toolchain was unavailable
+    in this session (missing wayland-scanner); the N1 smoke result stands
+    since no app/startup code changed.
