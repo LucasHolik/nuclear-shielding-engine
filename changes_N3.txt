@@ -1,0 +1,138 @@
+PHASE 8 STAGE N3 — INELASTIC + CAPTURE GAMMAS (THE COUPLING STAGE): CHANGE LOG
+=============================================================================
+
+Scope: plan.txt "STAGE N3" (work packages N3.1-N3.6). The headline
+requirement: neutron-born photons ride the shared stack into the full Phase
+6/7 photon-electron machinery. ENGINE-ONLY - the committed N1 binaries already
+carry every table N3 consumes, so there is no pipeline, data_format.md or
+binary change, and the openmc-environment caveat (O1) does not touch this
+stage. All new physics is behind the neutron seams / constructor switches;
+every pre-existing photon and electron suite is bit-for-bit, and the swap
+touched neither flight_loop.hpp nor simulation.cpp (the Open/Closed check).
+
+Result: full C++ suite green in Debug + Release (290/290 both); the V-N3a..g
+gates green as committed-binary CI regressions; the coupled n->gamma->e cascade
+closes the strict per-history V4 audit (V-N3d); photon/electron suites
+bit-for-bit (no photon/electron code path changed - the Material additions are
+bind-time-only and neutron-gated, and the determinism suites pass unchanged);
+flight_loop.hpp / simulation.cpp diff-clean (the Open/Closed check). App
+untouched by N3 (surfacing neutron runs is Phase 9): it constructs no neutron
+manager, so the default-off rule is satisfied at the binding level, and it
+consumes only Material::bind_neutron (signature unchanged). As in the N1/N2
+sessions the GUI toolchain was unavailable here (missing wayland-scanner), so
+the xvfb app smoke was not re-run - no app or startup code changed, so the N1/N2
+non-fatal-degradation result stands.
+
+
+N3.1 — SAMPLERS + KINEMATICS (pure; no behaviour change; landed first)
+----------------------------------------------------------------------
+The data-layer building blocks, SRP siblings of the existing ragged samplers
+(they share only the on-disk encoding - the N2-D5 reasoning). Each with
+isolated unit tests against closed-form toy fixtures plus a walk over the
+committed neutron.bin (56 spectrum, 13 Kalbach, 8 tabulated_ae distributions
+build and sample in range).
+
+  * data::PairTable (kind 2.10): the (x,y) evaluator with INT 1/2/5, also
+    carrying the evaporation restriction energy U.
+  * data::NeutronSpectrumSampler (2.12): outgoing-energy sampling with the
+    discrete-line photon prefix (component 10) and a closed-form mean_energy
+    (the V-N3a comparison target).
+  * data::KalbachSampler (2.11): E_out from the row pdf, (r,a) interpolated at
+    the sampled point, mu from the closed-form kernel mixture
+    (1-r) cosh(a mu) + r e^{a mu}.
+  * data::TabulatedAESampler (2.13): E_out then the mu law at the bracketing
+    outgoing point (discrete cosines / INT-coded tabulated). Reused by N4.
+  * neutron_kinematics: the N3-D4 two-body discrete-level outgoing kinematics
+    (reducing to the elastic identities at Q=0, asserted), the CM->lab
+    continuum boost, and the closed-form evaporation-energy sampler.
+
+
+N3.2 — MATERIAL ROSTER EXTENSION (cold, bind-time only; views only)
+-------------------------------------------------------------------
+  * data::NeutronPhotonProduction: the 8000+MT photon_lines directory reader
+    (+ its 9000+MT continuous-spectrum companion) - per-product yields, line
+    energies, continuous/primary flags.
+  * Per inelastic channel: the outgoing-neutron law slots (a variant over
+    level / Kalbach / tabulated_ae / spectrum / evaporation, detected from the
+    stored components) with the optional two-slot applicability pair.
+  * Per channel: the photon source resolved by the N3-D2 precedence - own
+    8000+MT, else the narrowest covering summary (8000+4 for inelastic, else
+    8000+3), else the discrete-level E_level fallback, else null (photonless).
+  * New Material queries expose both as views (neutron_scatter_slot{,_count},
+    neutron_scatter_applicability, neutron_photon_source); NeutronChannelView
+    grew the channel index for the physics-layer lookup.
+  * The committed resolution-reference test cross-checks the resolution against
+    an independent derivation channel-by-channel and pins the subset totals
+    (resolved 857, level-fallback 541, photonless 265, inelastic slots 682,
+    multi-law channels 3).
+
+
+N3.3 — THE PHYSICS SWAP (the Open/Closed test, executed)
+--------------------------------------------------------
+  * InelasticProcess (NEW, handles inelastic): discrete levels via two-body
+    kinematics + their CM angular table; the continuum via law dispatch over
+    the stored kind, CM->lab boosted where flagged, E_out clamped to E_in.
+    The de-excitation budget (level: -Q; continuum: E_in - E_out) is spent on
+    gammas from the resolved source, the remainder deposits; net q_released=0.
+  * AbsorptionProcess narrowed to absorption-only and grew capture-gamma
+    emission behind constructor options (the Phase 6 idiom; off = N2 absorb-
+    only). Shared emit_photons helper: the D10 residual-closure rule in the
+    N3-D6 draw order (yield Bernoulli, primary line shift, continuous sample,
+    isotropic-lab direction, production cutoff).
+  * NeutronProcessManager moves inelastic from absorption to scatter when
+    transported (a surviving channel must not sit on the implicit-capture kill
+    side); make_neutron_processes(NeutronPhysicsOptions{}) defaults to the full
+    N3 physics, both switches off reproducing N2 bit-for-bit.
+  * Zero edits to the roster-walk mechanics, flight_loop.hpp or simulation.cpp
+    (an empty diff over those files is the stage's Open/Closed acceptance
+    check - verified).
+
+  THE N2-TEST AUDIT (N3-D5's coupling precondition, an explicit work item):
+  make_neutron_processes() now defaults to the full N3 physics, which would
+  push neutron-born photons into the photon loop over the V-N2 tests'
+  neutron-only-bound materials (a crash). The four V-N2 Simulation-running
+  tests (b, e, f, g) were pinned to the N2-equivalence options
+  {photon_production=false, inelastic_transport=false} - the switches draw no
+  new RNG when off, so those regressions stay bit-for-bit. V-N2a (free paths)
+  runs no collisions and V-N2c/d exercise only the unchanged elastic path, so
+  they were left untouched. Expectations were reviewed, never loosened.
+
+
+N3.4 / N3.5 — COUPLING VERIFICATION + VALIDATION (V-N3a..g)
+----------------------------------------------------------
+Neutron-born photons drain into the full Phase 6/7 machinery through the
+EXISTING driver switch - nothing to build, the shared stack is the mechanism.
+
+  V-N3a per-collision closure: H1 (n,gamma) matches the evaluated 2.2246 MeV
+        line exactly (no clip); Fe56's cascade sits at the budget, so the D10
+        rule biases emission down while the deposited remainder closes the
+        per-event ledger EXACTLY (deposit + emitted == E_available).
+  V-N3b the 2.22 MeV H(n,gamma) line dominates; B-10 (n,alpha1) shows the
+        0.478 MeV Li-7* line - the borated-poly story told by the code.
+  V-N3c Fe inelastic emits de-excitation gammas near the level energy; A/B
+        vs photons-off shows the neutron still transports with no gammas.
+  V-N3d the strict V4 audit closes with the full n->gamma->e cascade live
+        (Debug per-history assert + Release ensemble identity; q_released>0).
+  V-N3e switches-off reproduces the N2 streams (bitwise determinism).
+  V-N3f same-seed determinism with full coupling (pins the N3-D6 draw order).
+  V-N3g implicit capture vs analog agree on capture-gamma leakage - the
+        phantom-absorber emits capture gammas at the phantom weight, proven
+        (the Phase 6 expected-value-secondary fix holding for neutrons).
+
+
+N3.6 — BOOKKEEPING
+------------------
+  * ARCHITECTURE.md: the sampler-family siblings under the data seam;
+    InelasticProcess + the manager split move + the factory options under the
+    NeutronProcess family; the neutron_kinematics N3 additions; the milestone
+    banner advanced to N3.
+  * docs/edge_cases.txt: isotropic neutron-born gammas (the N1 note now in
+    effect); the budget-rule per-event bias with the Fe56 numbers; the
+    E_level fallback with its measured count; the summary-table / mixed-
+    coverage approximation; the continuum E_out clamp; photonless channels
+    depositing their budget.
+  * changes_N3.txt (this file).
+
+Gate: V-N3a..g green as CI regressions; full C++ suite green in Debug +
+Release; photon/electron suites bit-for-bit; flight_loop.hpp / simulation.cpp
+diff-clean.
