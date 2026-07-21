@@ -16,15 +16,21 @@
 #include "nse/data/cross_section_table.hpp"
 #include "nse/data/data_library.hpp"
 #include "nse/data/factor_table.hpp"
+#include "nse/data/kalbach_sampler.hpp"
 #include "nse/data/multiple_scattering_sampler.hpp"
 #include "nse/data/neutron_angular_table.hpp"
 #include "nse/data/neutron_data.hpp"
+#include "nse/data/neutron_photon_production.hpp"
+#include "nse/data/neutron_spectrum_sampler.hpp"
+#include "nse/data/pair_table.hpp"
 #include "nse/data/photon_tables.hpp"
 #include "nse/data/relaxation_data.hpp"
 #include "nse/data/spectrum_sampler.hpp"
+#include "nse/data/tabulated_ae_sampler.hpp"
 
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -366,6 +372,46 @@ public:
   double sample_neutron_elastic_mu(std::size_t i, double energy,
                                    random::Rng &rng) const;
 
+  // --- per-channel inelastic scatter law (Phase 8 N3, N3-D3; views only) ----
+  // The outgoing-neutron law of one slot of an inelastic channel. Exactly one
+  // energy sampler pointer is non-null per `kind` (level uses two-body
+  // kinematics from q + awr and no energy sampler); `angular` carries the CM
+  // cosine of a level or the separate angle of an uncorrelated (spectrum /
+  // evaporation) law, else null (isotropic). All pointers view the neutron
+  // library, which must outlive this Material.
+  struct NeutronScatterView
+  {
+    neutron::NeutronScatterLawKind kind = neutron::NeutronScatterLawKind::level;
+    bool frame_cm = true;
+    double q = 0.0;
+    double awr = 1.0;
+    const NeutronAngularTable *angular = nullptr;
+    const KalbachSampler *kalbach = nullptr;
+    const TabulatedAESampler *tabulated_ae = nullptr;
+    const NeutronSpectrumSampler *spectrum = nullptr;
+    const PairTable *evaporation = nullptr; // theta(E) + restriction U
+  };
+  // Slot count of inelastic channel c of nuclide i (>= 1 for an inelastic
+  // channel, 0 for elastic / absorption / residual). Multi-law reactions have
+  // two slots picked by applicability (N3-D2).
+  std::size_t neutron_scatter_slot_count(std::size_t i, std::size_t c) const;
+  NeutronScatterView neutron_scatter_slot(std::size_t i, std::size_t c,
+                                          std::size_t slot) const;
+  // Applicability weight of slot at incident energy E (1.0 for single-slot
+  // channels) — the physics layer picks the slot proportional to these.
+  double neutron_scatter_applicability(std::size_t i, std::size_t c,
+                                       std::size_t slot, double energy) const;
+
+  // --- per-channel photon source (Phase 8 N3, N3-D2; views only) -----------
+  struct NeutronPhotonView
+  {
+    neutron::NeutronPhotonMode mode = neutron::NeutronPhotonMode::none;
+    double level_energy = 0.0; // level_fallback: the single gamma energy (-Q)
+    double awr = 1.0;          // primary-photon line energy shift
+    const NeutronPhotonProduction *production = nullptr; // resolved mode
+  };
+  NeutronPhotonView neutron_photon_source(std::size_t i, std::size_t c) const;
+
   // The bound thermal law (none when the material declares no law) and
   // its cutoff energy (MeV; 0 when none): below it the bound law replaces
   // free-atom elastic for H1 (D7/D9 — consumed from stage N4).
@@ -509,12 +555,33 @@ private:
 
   // Neutron binding (Phase 8 N1). One entry per bound nuclide; the flat
   // union-grid Sigma_t arrays are the flight-step hot path (D7).
+  // One outgoing-neutron law slot of an inelastic channel (Phase 8 N3). Exactly
+  // one energy sampler is engaged per `kind` (level stores none); `angular`
+  // supplies the CM cosine (level) or the separate angle of an uncorrelated
+  // law. All cold views into the neutron library.
+  struct NeutronScatterLaw
+  {
+    neutron::NeutronScatterLawKind kind;
+    bool frame_cm;
+    std::optional<NeutronAngularTable> angular;
+    std::optional<KalbachSampler> kalbach;
+    std::optional<TabulatedAESampler> tabulated_ae;
+    std::optional<NeutronSpectrumSampler> spectrum;
+    std::optional<PairTable> evaporation;
+  };
   struct NeutronChannel
   {
     int mt;
     neutron::NeutronChannelClass cls;
     double q;          // MeV; 0 for the residual lump
     LinearXsTable xs;  // reaction / residual cross section, barns
+    // N3: the inelastic outgoing-neutron law (>= 1 slot for inelastic; empty
+    // otherwise) with its per-slot applicability, and the resolved photon
+    // source (a key into the nuclide's photon_tables, or the fallback mode).
+    std::vector<NeutronScatterLaw> slots;
+    std::vector<PairTable> applicability; // per slot when multi-law
+    neutron::NeutronPhotonMode photon_mode = neutron::NeutronPhotonMode::none;
+    int photon_source_mt = -1; // key into NeutronNuclide::photon_tables
   };
   struct NeutronNuclide
   {
@@ -527,10 +594,15 @@ private:
     // sampler (N2-D5); both cold views into the neutron library.
     std::vector<NeutronChannel> channels;
     std::optional<NeutronAngularTable> elastic_angular;
+    // N3: photon-production directories referenced by this nuclide's channels,
+    // keyed by source MT (own MT, or the summary MT 3/4). std::map so nodes
+    // are address-stable when the nuclide is moved into place at bind end.
+    std::map<int, NeutronPhotonProduction> photon_tables;
   };
   // Cold: enumerate one nuclide's reaction tables into its channel roster
-  // (N2-D2) and bind its MT=2 elastic angular sampler (N2-D5). Static because
-  // it only fills the passed nuclide; called only by bind_neutron.
+  // (N2-D2), bind its MT=2 elastic angular sampler (N2-D5), build the inelastic
+  // scatter laws and resolve each channel's photon source (N3-D2). Static
+  // because it only fills the passed nuclide; called only by bind_neutron.
   static void build_neutron_channels(const NeutronData &data,
                                      std::size_t index, NeutronNuclide &nuc);
   std::vector<NeutronNuclide> neutron_nuclides_;

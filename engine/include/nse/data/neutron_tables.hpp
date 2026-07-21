@@ -78,10 +78,40 @@ enum class NeutronChannelClass : std::uint8_t
   residual,
 };
 
+// The outgoing-neutron energy-angle law of one inelastic channel slot
+// (Phase 8 N3, N3-D3). `level` uses two-body kinematics from Q + AWR (no
+// energy sampler stored); the rest sample from their tabulated laws.
+enum class NeutronScatterLawKind : std::uint8_t
+{
+  level,
+  kalbach,
+  tabulated_ae,
+  spectrum,
+  evaporation,
+};
+
+// How a channel's photon production is resolved at bind time (N3-D2):
+//   none          — no photon source; the whole de-excitation/capture budget
+//                   deposits (photonless channels, D5);
+//   resolved      — a real 8000+MT directory (own MT or a summary MT 3/4);
+//   level_fallback — a discrete level with no resolved table: one gamma of the
+//                   level energy (-Q), isotropic (counted + documented).
+enum class NeutronPhotonMode : std::uint8_t
+{
+  none,
+  resolved,
+  level_fallback,
+};
+
+// The two summary photon reactions an evaluation may attach gammas to.
+inline constexpr int photon_summary_nonelastic = 3; // MT 3 (nonelastic)
+inline constexpr int photon_summary_inelastic = 4;  // MT 4 (inelastic)
+
 // Classify a reaction by its ENDF MT. Only the v1 transport set (D8) is
 // recognised; any other MT reaching here is a data-set violation the caller
 // rejects (never silently lumped).
 inline constexpr bool is_inelastic_mt(int mt) { return mt >= 51 && mt <= 91; }
+inline constexpr bool is_discrete_level_mt(int mt) { return mt >= 51 && mt <= 90; }
 inline constexpr bool is_absorption_mt(int mt)
 {
   return mt == 102 || (mt >= 103 && mt <= 107) || (mt >= 600 && mt <= 849);
