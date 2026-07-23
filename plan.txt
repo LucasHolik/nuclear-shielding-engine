@@ -822,28 +822,271 @@ Work packages
 
 STAGE N4 — THERMAL FIDELITY (FREE GAS + S(ALPHA,BETA))
 ------------------------------------------------------
-Work packages:
-  N4.1 Free-gas SVT sampler (pure math + temperature, unit-tested against
-       the analytic Maxwellian moments; D9) wired into elastic sampling
-       below the threshold; static-target behaviour above unchanged
-       bit-for-bit (switch draws no RNG when static).
-  N4.2 S(alpha,beta) collision sampling for the bound H (elastic +
-       inelastic thermal laws from the tables; below-cutoff replacement
-       per D7).
-  N4.3 Validation:
-       V-N4a infinite-medium equilibrium: neutrons in an absorption-free
-             free-gas medium relax to a Maxwellian at kT (spectrum tally
-             vs the closed form — THE test that thermalisation is right);
-       V-N4b upscatter books correctly (q_released ledger exact; net
-             energy exchange with the bath -> 0 at equilibrium);
-       V-N4c water thermal-flux spectrum with S(alpha,beta) vs free-gas
-             A/B: the bound law hardens the spectrum as published (shape
-             comparison against a committed reference curve, provenance
-             noted; see O2);
+Neutrons thermalise for real: elastic collisions below the free-gas
+threshold sample the target's Maxwellian motion, and the bound hydrogen in
+water / polyethylene scatters by the S(alpha,beta) laws below the table
+cutoff — the "moderate, then absorb" physics the borated-resin layer
+exists for becomes quantitatively right.
+
+DETAILED IMPLEMENTATION PLAN (written against the N1/N2/N3-delivered
+surface: neutron_thermal.bin is COMMITTED and validated — per-law grid,
+1001 bound-inelastic xs, 2001 tabulated_ae laboratory distribution, the
+[sigma_b, W] incoherent-elastic parameters (data_format 3.5), read by
+NeutronThermalData; Material already validates the declared law at
+bind_neutron and exposes neutron_thermal_law()/neutron_thermal_cutoff()
+(the N1 plumbing, "consumed from stage N4"); TabulatedAESampler was built
+in N3 for exactly this reuse ("one sampler, two stages, by design");
+the channel roster + manager walk, ElasticScatterProcess, the D10
+q_released ledger, and the FlightLoop policy stand as N2/N3 left them).
+
+The stage is ENGINE-ONLY, like N3: the committed binaries already carry
+every thermal table N4 consumes, so there is no pipeline, data_format.md,
+or binary change — O1 (the openmc-environment caveat) does not touch this
+stage.
+
+Stage-local design decisions (N4-D1..N4-D7)
+- - - - - - - - - - - - - - - - - - - - - -
+
+N4-D1. Temperature lives on the Material (D11, resolved) — as a CONSTANT.
+    Material grows neutron_kT(): kT for 293.6 K (k_B = 8.617333e-11 MeV/K
+    times 293.6 K = 2.5300e-8 MeV), the temperature of the bound library.
+    NO setter in v1: the sigma tables are Doppler-broadened at exactly one
+    temperature (a D1 decision and a phase non-goal), and a freely
+    settable material temperature would silently contradict the bound
+    data — the footgun is refused, not documented. When a multi-
+    temperature library ever lands, the accessor becomes a field set at
+    bind time and validated against the library — the seam is already in
+    the right place, which is all D11 asked for. LoopConfig grows nothing
+    (N2-D6 stands); the free-gas threshold is a physics option (N4-D6).
+
+N4-D2. The free-gas SVT sampler — pure math in neutron_kinematics.hpp
+    (the N2.2 idiom: data-free, unit-testable in isolation; free-gas is
+    elastic kinematics, so it extends the same header rather than minting
+    a new one). Three free functions:
+      - sample_free_gas_target(E, A, kT, rng): target speed and cosine
+        (vs the neutron direction) drawn from P(V, mu_t) proportional to
+        v_rel M(V) — the standard constant-xs SVT scheme (MCNP/OpenMC):
+        composition over the two Maxwellian-weighted speed components
+        with their known mixing weights, mu_t uniform, accept on
+        v_rel / (v_n + V);
+      - the relative energy E_rel = E (v_rel/v_n)^2 — the target-at-rest
+        equivalent energy at which the elastic angular table is sampled
+        (the MCNP/OpenMC convention; NeutronAngularTable's existing
+        row clamp covers E_rel outside its incident range);
+      - the outgoing assembly: build the target velocity vector (uniform
+        azimuth), v_cm = (v_n + A V_t)/(1 + A), rotate v_rel by the
+        sampled (mu_cm, phi) preserving its magnitude, and
+        v_n' = v_cm + (A/(1+A)) v_rel' — reducing EXACTLY to the static
+        identities at V_t = 0 (asserted by test, the N3-D4 idiom).
+    Applicability (D9): free-gas below E < 400 kT for every nuclide, and
+    at ALL energies for H1 (ZA 1001 — the MCNP convention; the roster
+    carries ZA, nothing is hard-coded); static above, and the static
+    path draws NO RNG — bit-for-bit with N3 above the threshold. Where a
+    bound thermal law covers H1 below its cutoff, the law replaces
+    elastic entirely (D7), so free-gas H1 applies only above it.
+    Ledger booking (D10 made concrete): with dE = E_out - E_in,
+    downscatter books deposited = -dE, q_released = 0 (the recoil kerma,
+    as N2); upscatter books deposited = 0, q_released = +dE (energy drawn
+    from the thermal bath). Both close deposited + survivor = E_in +
+    q_released exactly — no tolerance. A free-gas E_out above the
+    material window ceiling (Maxwellian-tail-impossible in practice) is
+    clamped to the ceiling with the excess deposited — counted, expected
+    zero, edge_cases entry (the N2-D6 hard-error rule stays for SOURCE
+    energies; transport itself can now up-scatter and must not crash).
+
+N4-D3. The roster seam, narrowed first (the N2.1 idiom). The manager's
+    sigmas() split and sample_walk today read ch.xs->at(E) — a raw
+    LinearXsTable dereference that cannot express "elastic is replaced
+    below the cutoff" or a closed-form thermal elastic. The stage
+    therefore opens with a photon-of-N2.1-style refactor, its own commit:
+    the walk consumes channel cross sections EXCLUSIVELY through the
+    existing Material::neutron_channel_xs(i, c, E) query (implemented
+    today as exactly ch.xs->at(E) — identical arithmetic, no RNG, so the
+    commit is provably bit-for-bit on the full suite). After it, WHAT a
+    channel's cross section is becomes Material's private concern —
+    thermal replacement lands behind the query with zero further walk
+    edits (Open/Closed, executed the N3 way).
+
+N4-D4. Thermal channels + the Sigma_t rebuild (bind-time, cold; the walk
+    and flight step never grow a branch). For a material declaring a
+    thermal law, bind_neutron additionally:
+      - appends two roster channels to the H1 nuclide, with two new
+        transport classes: thermal_inelastic (the 1001 tabulated xs) and
+        thermal_elastic (present only when the law carries the elastic
+        parameters). NeutronChannelClass grows both values; the manager's
+        is_scatter widens to include them (both survive) — the same
+        one-line widening N3's inelastic move was;
+      - GATES the query (N4-D3): the free MT=2 channel of H1 answers 0
+        below the cutoff; the thermal channels answer 0 at and above it
+        (and their tables are never dereferenced out of coverage). The
+        gate convention is pinned as E < cutoff = thermal, E >= cutoff =
+        free, identically everywhere;
+      - rebuilds the flat Sigma_t arrays below the cutoff: the law's
+        grid points merge into the material union grid (the material
+        window floor becomes the intersection with the law's grid), and
+        Sigma_t there sums all free totals MINUS N_H sigma_elastic_free
+        PLUS N_H (sigma_thermal_inelastic + sigma_thermal_elastic). At
+        the cutoff the internal arrays carry one duplicated-abscissa
+        edge pair (below = thermal sum, above = free sum — the photon
+        xs edge-pair convention), and neutron_sigma_total resolves an
+        exact-cutoff lookup to the above value, matching the gate.
+      - the thermal-elastic xs is closed-form (N4-D5), NOT piecewise
+        linear, so Material tabulates it once at bind onto the
+        below-cutoff union grid and BOTH consumers — the flat Sigma_t
+        sum and the neutron_channel_xs answer — read that one
+        tabulation. One definition, so the N2-D2 Debug assert (walked
+        sum == flat Sigma_t to fp round-off) stays EXACT below the
+        cutoff — no tolerance creep. The tabulation-vs-closed-form
+        deviation is measured by a unit test (the union grid is dense
+        down there); bind-time refinement points are added only if the
+        measurement says so (measured, not guessed).
+    A material declaring no law binds BIT-IDENTICALLY to N3 — every
+    rebuild step is law-gated. Bind cost and grid growth are measured
+    and recorded (the D7 memory discipline; thermal grids are O(100)
+    points — expected trivial).
+
+N4-D5. ThermalScatterProcess — the Open/Closed test, executed again. ONE
+    new NeutronProcess subclass handling both thermal classes; registered
+    unconditionally by make_neutron_processes (a material without a law
+    exposes no thermal channel, and a channel that cannot fire draws
+    nothing — the N2-D7 convention; process-set changes are stream-safe).
+      - thermal_inelastic: (E_out, mu) from the law's TabulatedAESampler
+        (bound at bind_neutron over the 2001 table; frame asserted LAB at
+        construction — the require_cm idiom, mirrored). Direction update
+        via the shared rotation helper; booking per the N4-D2 dE rule
+        (S(alpha,beta) upscatter books q_released identically to free
+        gas); survived = true. An E_out below the material window floor
+        needs no new rule — the next step terminates by N2-D6.
+      - thermal_elastic: E_out = E_in EXACTLY (the standard incoherent-
+        elastic treatment: momentum exchanged with the bound lattice,
+        no energy — deposited = 0, q_released = 0; edge_cases entry);
+        mu from the closed-form inverse CDF of p(mu) proportional to
+        exp(-2 E W (1 - mu)):
+          mu = 1 + ln(u (1 - e^{-4EW}) + e^{-4EW}) / (2 E W),
+        with the xs the matching closed form
+          sigma(E) = (sigma_b / 2) (1 - e^{-4EW}) / (2 E W)
+        (tabulated per N4-D4; mu stays closed-form at sample time).
+    Selection needs no new mechanics: the gated channels ride the
+    existing (nuclide, channel) walk, and implicit capture / roulette /
+    importances apply unchanged because thermal channels sit on the
+    scatter side of the split (D12 — the loop is the same code).
+
+N4-D6. Switches, defaults, and the pinned-test audit (the N3-D5
+    precedent). NeutronPhysicsOptions grows {free_gas = true,
+    free_gas_threshold_kT = 400.0}; ElasticScatterProcess takes them by
+    constructor (the Phase 6 idiom; off = N3 static targets, drawing no
+    RNG). S(alpha,beta) has NO process switch: it is a BINDING-level
+    choice (declare the law in NeutronBindOptions or not — the D7 seam
+    N1 built), because the replacement changes Sigma_t and free paths,
+    not just collision sampling. The N4-equivalence configuration is
+    therefore {free_gas = false} over materials binding no thermal law —
+    pinned bit-for-bit by V-N4e. Defaults are the FULL N4 physics
+    (D9: both layers default-ON for neutron transport; the phase
+    preamble's default-off rule stays satisfied at the binding level).
+    THE AUDIT (an explicit work item, as N3.3's was): H1 free-gas at all
+    energies perturbs every H-bearing elastic stream, so V-N2b/c/d/e/f/g
+    and V-N3a..g runs whose point is the pinned N2/N3 streams or
+    static-target physics set free_gas = false explicitly (none of them
+    declares a thermal law, so no bind change); V-N2a samples no
+    collision and stays untouched. Expectations are reviewed, never
+    loosened.
+
+N4-D7. RNG draw order, pinned (extending N3-D6). At an elastic collision
+    with free-gas active: target-speed composition-rejection loop (two
+    draws per attempt + the acceptance draw), target cosine, target
+    azimuth — then the unchanged (mu_CM at E_rel, azimuth). Static
+    elastic draws exactly the N2 order. A thermal_inelastic collision:
+    the TabulatedAESampler's draws (incident bracket, E_out inverse-CDF,
+    mu law), then azimuth; thermal_elastic: one mu draw, then azimuth.
+    Pinned by V-N4f same-seed bitwise equality. The rejection loop's
+    variable draw count is per-history-substream-safe (the N2-D7
+    discipline; no cross-history reuse exists to disturb).
+
+Work packages
+- - - - - - -
+  N4.1 The roster seam narrowing (N4-D3), landed BEFORE any physics: the
+       manager walk moves onto Material::neutron_channel_xs — one
+       commit, provably bit-for-bit on the full suite (no RNG, identical
+       arithmetic; the N2.1 precedent).
+  N4.2 Free-gas sampler + kinematics (N4-D2; pure, no behaviour change
+       until wired): sample_free_gas_target, E_rel, the vector outgoing
+       assembly, with isolated unit tests — sampled target-speed
+       distribution vs the analytic v_rel-biased Maxwellian (moment
+       comparison), acceptance-scheme correctness against a brute-force
+       rejection reference, the static-limit assert (V_t = 0 reproduces
+       neutron_elastic_* exactly), and single-collision detailed-balance
+       sanity off an equilibrium ensemble.
+  N4.3 Free-gas wiring (N4-D2/D6): ElasticScatterProcess grows the
+       constructor switch + the threshold/H1-always rule; the factory
+       options; the V-N2/V-N3 pinned-test audit executed and recorded in
+       the change log. Above-threshold runs verified bit-for-bit against
+       N3 references.
+  N4.4 Thermal binding (N4-D4; cold, bind-time only): the two channel
+       classes, the gated neutron_channel_xs, the law-grid merge +
+       Sigma_t rebuild with the cutoff edge pair, the bind-time
+       thermal-elastic tabulation, the TabulatedAESampler + elastic-
+       parameter binding, Material queries for the process layer (views
+       only, lifetimes inside Material — the N2-D2 idiom). Tests: the
+       no-law bind is bit-identical to N3 (hash the flat arrays);
+       walked-sum == flat Sigma_t below/at/above the cutoff (the N2-D2
+       assert exercised where it is hardest); cutoff gate consistency;
+       tabulation-vs-closed-form deviation measured; bind cost + grid
+       growth recorded.
+  N4.5 ThermalScatterProcess (N4-D5) + registration: both classes, the
+       lab-frame assert, the closed-form mu sampler (unit-tested against
+       the analytic CDF), booking per N4-D2; is_scatter widened; zero
+       edits to the walk mechanics, flight_loop.hpp, neutron_loop, or
+       simulation.cpp (the stage's Open/Closed acceptance check — an
+       empty diff over those files).
+  N4.6 Validation (committed-binary CI regressions; data absence FAILS,
+       not skips; ASCII test names):
+       V-N4a infinite-medium equilibrium: an absorption-free constant-xs
+             isotropic toy nuclide (the nsdb_builder fixture idiom, so
+             absorption genuinely vanishes) in a near-infinite medium
+             relaxes to the Maxwellian flux spectrum phi(E) ~
+             E exp(-E/kT) at the material kT (track-length spectrum
+             tally, shape gate vs the closed form — THE test that
+             thermalisation is right);
+       V-N4b the ledger at equilibrium: strict V4 closes in Debug with
+             upscatter live; Release checks source + vr_delta +
+             q_released = deposited + escaped from RunResult means AND
+             that net bath exchange (mean deposited minus mean
+             q_released from elastic collisions) -> 0 at equilibrium;
+       V-N4c water thermal-flux spectrum, S(alpha,beta) vs free-gas A/B:
+             the bound law hardens the spectrum as published; shape
+             comparison against a committed reference curve with
+             provenance (O2 — resolved in-stage IF a verifiable source
+             is accessible from this session; otherwise the A/B lands
+             with pinned self-reference + recorded shift numbers and
+             the published-curve check folds into N5.4's benchmark,
+             recorded in the change log — the Lockwood lesson, never
+             commit numbers we cannot source);
        V-N4d cask borated-resin layer: thermal capture rate in the resin
-             with/without S(alpha,beta) recorded (the design number the
-             layer exists for);
-       V-N4e free-gas/S(alpha,beta) OFF reproduces N3 bit-for-bit.
+             with/without S(alpha,beta) and with/without free gas
+             recorded (the design number the layer exists for);
+       V-N4e the N4-equivalence configuration ({free_gas = false}, no
+             declared law) reproduces N3 bit-for-bit (the carried
+             regression, V-N3e's sibling);
+       V-N4f same-seed determinism with full thermal physics live (pins
+             the N4-D7 draw order).
+  N4.7 Bookkeeping + gate: ARCHITECTURE.md (ThermalScatterProcess in the
+       process family; the free-gas sampler under neutron_kinematics;
+       the thermal binding under the Material seam); docs/edge_cases.txt
+       (O-in-H2O / C-in-CH2 / concrete-H free-gas approximations now IN
+       EFFECT (D9/O3); incoherent-elastic zero energy transfer; no DBRC
+       — constant-xs SVT is the standard treatment and none of our
+       nuclides has thermal resonances at 293.6 K; the bind-time
+       thermal-elastic tabulation with its measured deviation; E_rel
+       below the angular table's first row clamping to it (the N2
+       sampler behaviour, now exercised); the free-gas ceiling clamp
+       with its (expected zero) count; upscatter booking as q_released —
+       permanent D10 behaviour); changes_N4.txt (the N1/N2/N3 precedent,
+       recording the audit outcome and the O2 resolution).
+       Gate to pass N4: V-N4a..f green as CI regressions; full C++ suite
+       green in Debug + Release; photon/electron suites bit-for-bit;
+       flight_loop.hpp / neutron_loop / simulation.cpp / walk mechanics
+       diff-clean after N4.1 (the Open/Closed check); app ON + OFF smoke
+       per the N1 idiom, with and without the neutron binaries.
 
 STAGE N5 — INTEGRAL VALIDATION + CLOSE-OUT
 ------------------------------------------
