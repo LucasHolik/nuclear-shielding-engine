@@ -47,14 +47,17 @@ namespace
 {
 constexpr std::uint64_t kSeed = 0x51ABCDEFull;
 
-// The N2-equivalence configuration (N3-D5): photon production and inelastic
-// transport OFF, so these V-N2 regressions keep testing the N2 ledger/streams
-// bit-for-bit even though make_neutron_processes() now defaults to the full N3
-// physics (which would push neutron-born photons into the photon loop over
-// these neutron-only-bound materials). The switches draw no new RNG when off.
+// The N2-equivalence configuration (N3-D5 / N4-D6): photon production,
+// inelastic transport, AND free-gas motion OFF, so these V-N2 regressions keep
+// testing the N2 ledger/streams bit-for-bit even though make_neutron_processes()
+// now defaults to the full N3+N4 physics (photon production would push
+// neutron-born photons into the photon loop over these neutron-only-bound
+// materials; free-gas motion would perturb every H-bearing elastic stream). The
+// switches draw no new RNG when off.
 const physics::NeutronPhysicsOptions kN2Equiv{/*photon_production=*/false,
                                               /*inelastic_transport=*/false,
-                                              /*production_cutoff=*/1e-3};
+                                              /*production_cutoff=*/1e-3,
+                                              /*free_gas=*/false};
 
 DataLibrary neutron_lib()
 {
@@ -168,7 +171,7 @@ TEST_CASE("V-N2c: elastic outgoing energy off static H and Pb",
 {
   const DataLibrary lib = neutron_lib();
   const NeutronData nd(lib);
-  physics::ElasticScatterProcess elastic;
+  physics::ElasticScatterProcess elastic(/*free_gas=*/false); // static (N4-D6)
   transport::ParticleStack stack;
 
   auto scatter_hist = [&](const Material &m, std::uint64_t za, double E) {
@@ -227,7 +230,7 @@ TEST_CASE("V-N2d: hydrogen slowing-down (mean collisions + lethargy)",
   const DataLibrary lib = neutron_lib();
   const NeutronData nd(lib);
   const Material h = bound({{1, 1.0}}, 0.07, nd, "H");
-  const physics::ElasticScatterProcess elastic;
+  const physics::ElasticScatterProcess elastic(/*free_gas=*/false); // static
   transport::ParticleStack stack;
   const ElasticRef ref = find_elastic(h, 1001); // H1
 

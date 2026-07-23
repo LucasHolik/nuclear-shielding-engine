@@ -141,7 +141,8 @@ NeutronSampleResult NeutronProcessManager::sample_absorber(
 NeutronProcessManager make_neutron_processes(const NeutronPhysicsOptions &opt)
 {
   NeutronProcessManager pm(/*inelastic_survives=*/opt.inelastic_transport);
-  pm.add(std::make_unique<ElasticScatterProcess>());
+  pm.add(std::make_unique<ElasticScatterProcess>(opt.free_gas,
+                                                 opt.free_gas_threshold_kT));
   // Absorption always; it serves the staged inelastic mapping only when
   // inelastic transport is off (no InelasticProcess registered).
   pm.add(std::make_unique<AbsorptionProcess>(

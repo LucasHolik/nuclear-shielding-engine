@@ -127,6 +127,14 @@ struct NeutronPhysicsOptions
   bool photon_production = true;   // emit de-excitation / capture gammas
   bool inelastic_transport = true; // transport inelastic (else N2 local absorb)
   double production_cutoff = 1e-3; // MeV; sampled gammas below it deposit
+  // Free-gas thermal target motion (N4-D2/D6): below E < threshold_kT * kT
+  // (and at ALL energies for H1) an elastic collision samples the target's
+  // Maxwellian motion; static above (drawing no RNG - bit-for-bit with N3).
+  // off = N3 static targets. S(alpha,beta) has no switch here: it is a
+  // BINDING-level choice (declare the law or not), because the replacement
+  // changes Sigma_t and free paths, not just collision sampling.
+  bool free_gas = true;
+  double free_gas_threshold_kT = 400.0;
 };
 
 // The neutron process set for the given options. Registration only — no loop
