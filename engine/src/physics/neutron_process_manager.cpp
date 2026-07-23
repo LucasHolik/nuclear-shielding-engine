@@ -151,6 +151,11 @@ NeutronProcessManager make_neutron_processes(const NeutronPhysicsOptions &opt)
   if(opt.inelastic_transport)
     pm.add(std::make_unique<InelasticProcess>(opt.photon_production,
                                               opt.production_cutoff));
+  // Thermal S(alpha,beta) scattering, registered unconditionally (N4-D5): a
+  // material without a bound law exposes no thermal channel, so it never fires
+  // and draws nothing (stream-safe; the N2/N3-equivalence configs are
+  // bit-for-bit).
+  pm.add(std::make_unique<ThermalScatterProcess>());
   pm.add(std::make_unique<ResidualAbsorptionProcess>());
   return pm;
 }
