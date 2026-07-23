@@ -110,6 +110,8 @@ private:
   bool is_scatter(data::neutron::NeutronChannelClass cls) const
   {
     return cls == data::neutron::NeutronChannelClass::elastic ||
+           cls == data::neutron::NeutronChannelClass::thermal_inelastic ||
+           cls == data::neutron::NeutronChannelClass::thermal_elastic ||
            (inelastic_survives_ &&
             cls == data::neutron::NeutronChannelClass::inelastic);
   }
