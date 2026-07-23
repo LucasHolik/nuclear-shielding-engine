@@ -40,6 +40,8 @@ NeutronPhotonProduction::NeutronPhotonProduction(const DataLibrary &lib, int z,
   {
     if(offsets_[p] > offsets_[p + 1] || offsets_[p + 1] > x_.size())
       throw FormatError(identity() + ": non-monotone product offsets");
+    if(offsets_[p] == offsets_[p + 1])
+      throw FormatError(identity() + ": empty product yield row");
     if(interp_[p] != kHistogram && interp_[p] != kLinLin && interp_[p] != kLogLog)
       throw FormatError(identity() + ": unsupported yield INT code");
     if(flags_[p] & neutron::flag_continuous)
