@@ -43,8 +43,15 @@ TabulatedAESampler::TabulatedAESampler(const DataLibrary &lib, int z,
      mu_kind_.size() != n_out)
     throw FormatError(identity() + ": second-level mu offsets inconsistent");
   for(std::size_t i = 0; i < n; ++i)
+  {
+    if(offsets_[i] >= offsets_[i + 1])
+      throw FormatError(identity() + ": empty outgoing-energy row");
     if(interp_[i] != kHistogram && interp_[i] != kLinLin)
       throw FormatError(identity() + ": unsupported energy INT code");
+  }
+  for(std::size_t j = 0; j < n_out; ++j)
+    if(mu_off_[j] >= mu_off_[j + 1])
+      throw FormatError(identity() + ": empty mu row");
   const auto frame = lib.u64(z, table_id, neutron::comp_frame);
   if(frame.size() != 1)
     throw FormatError(identity() + ": frame must be a scalar");
