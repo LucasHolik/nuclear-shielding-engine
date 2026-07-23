@@ -127,4 +127,12 @@ enum class ThermalLaw : std::uint64_t
 };
 inline constexpr std::uint64_t thermal_bound_za = 1001;
 
+// The one temperature the pre-processed library is Doppler-broadened at
+// (D1/N4-D1). kT for 293.6 K, in MeV (k_B = 8.617333e-11 MeV/K). Temperature
+// lives on the Material as this CONSTANT — there is no setter in v1 (a freely
+// settable temperature would silently contradict the bound sigma tables).
+inline constexpr double boltzmann_MeV_per_K = 8.617333e-11;
+inline constexpr double thermal_temperature_K = 293.6;
+inline constexpr double thermal_kT = boltzmann_MeV_per_K * thermal_temperature_K;
+
 } // namespace nse::data::neutron
