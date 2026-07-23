@@ -27,7 +27,11 @@ NeutronProcessManager::sigmas(const data::Material &mat, double energy) const
     for(std::size_t c = 0; c < nc; ++c)
     {
       const data::Material::NeutronChannelView ch = mat.neutron_channel(i, c);
-      const double macro = density * ch.xs->at(energy);
+      // N4-D3: read the cross section EXCLUSIVELY through Material's query, so
+      // "what a channel's xs is" is Material's private concern (thermal
+      // replacement lands behind it in N4 with zero walk edits). Implemented
+      // today as exactly ch.xs->at(E) — identical arithmetic, bit-for-bit.
+      const double macro = density * mat.neutron_channel_xs(i, c, energy);
       s.total += macro;
       if(is_scatter(ch.cls))
         s.scatter += macro;
@@ -84,7 +88,7 @@ NeutronSampleResult NeutronProcessManager::sample_walk(
       any = true;
       last_i = i;
       last_c = c;
-      acc += density * ch.xs->at(energy);
+      acc += density * mat.neutron_channel_xs(i, c, energy); // N4-D3 (see above)
       if(acc >= target)
         return handler(ch.cls)->sample(p, mat, i, ch, rng, secondaries);
     }
