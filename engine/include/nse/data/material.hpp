@@ -418,6 +418,13 @@ public:
   // free-atom elastic for H1 (D7/D9 — consumed from stage N4).
   neutron::ThermalLaw neutron_thermal_law() const { return thermal_law_; }
   double neutron_thermal_cutoff() const { return thermal_cutoff_; }
+  // Material temperature as kT (MeV) — a CONSTANT (293.6 K, the one
+  // temperature the library is Doppler-broadened at; N4-D1). No setter in
+  // v1: a freely settable temperature would silently contradict the bound
+  // sigma tables. The free-gas target sampler and the thermal physics read
+  // this; when a multi-temperature library lands it becomes a bind-time
+  // field validated against the library (the seam is already here).
+  double neutron_kT() const { return neutron::thermal_kT; }
   // Macroscopic two-photon in-flight annihilation cross section for a
   // positron of kinetic energy E: n_e * sigma_Heitler(E) [1/cm], with n_e
   // the material electron density and sigma the analytic Heitler free-

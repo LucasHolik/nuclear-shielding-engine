@@ -329,9 +329,11 @@ TEST_CASE("V-N3e: the switches-off configuration reproduces the N2 reference",
   Material h2o = Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
   h2o.bind_neutron(nd);
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&h2o, 5.0}});
-  // Full N3 factory with BOTH switches off == the N2 physics (draws no new RNG).
+  // Full factory with photon production, inelastic transport, AND free-gas
+  // motion off == the N2 physics (draws no new RNG; N4-D6).
   const physics::NeutronPhysicsOptions off{/*photon_production=*/false,
-                                           /*inelastic_transport=*/false, 1e-3};
+                                           /*inelastic_transport=*/false, 1e-3,
+                                           /*free_gas=*/false};
   transport::PencilBeam beam(1.0, {0, 0, 0}, {1, 0, 0}, ParticleType::neutron);
 
   auto run = [&]() {
