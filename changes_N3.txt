@@ -46,6 +46,17 @@ build and sample in range).
     (reducing to the elastic identities at Q=0, asserted), the CM->lab
     continuum boost, and the closed-form evaporation-energy sampler.
 
+  Hardening (post-landing): each new ragged sampler ctor now rejects a
+  zero-length row up front (PairTable already required >=2 rows) - an empty
+  outgoing-energy / mu / yield row throws FormatError instead of reaching an
+  out-of-bounds .front()/[m-1] at sample time. This matches the sibling
+  NeutronAngularTable's existing "empty angular row" guard and the "reject
+  corruption, never crash" contract; the four ctors (NeutronSpectrumSampler,
+  KalbachSampler, TabulatedAESampler first- AND second-level rows,
+  NeutronPhotonProduction) are covered by a new "neutron samplers reject an
+  empty ragged row" regression. No runtime behaviour change - the committed
+  neutron.bin carries no empty rows (the in-range walk is unchanged).
+
 
 N3.2 — MATERIAL ROSTER EXTENSION (cold, bind-time only; views only)
 -------------------------------------------------------------------
