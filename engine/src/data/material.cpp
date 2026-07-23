@@ -1184,6 +1184,24 @@ double Material::form_factor(int z, double x) const
 // Neutron binding (Phase 8 N1, D7)
 // --------------------------------------------------------------------------
 
+namespace
+{
+// Incoherent-elastic (short-collision) cross section (N4-D5):
+//   sigma(E) = (sigma_b/2) (1 - e^{-4EW}) / (2EW) = sigma_b (1 - e^{-a})/a,
+// a = 4 E W. sigma -> sigma_b as E -> 0 (the bound cross section) and falls
+// as 1/E at high E. sigma_b in barns, W in 1/MeV, E in MeV.
+double thermal_elastic_sigma(double sigma_b, double W, double energy)
+{
+  const double a = 4.0 * energy * W;
+  if(!(a > 0.0))
+    return sigma_b; // E or W -> 0: the (1 - e^{-a})/a -> 1 limit
+  // Series near a = 0 to avoid catastrophic cancellation in (1 - e^{-a}).
+  const double factor =
+      a < 1e-8 ? 1.0 - 0.5 * a : (1.0 - std::exp(-a)) / a;
+  return sigma_b * factor;
+}
+} // namespace
+
 void Material::bind_neutron(const NeutronData &data,
                             const NeutronBindOptions &options)
 {
@@ -1223,84 +1241,203 @@ void Material::bind_neutron(const NeutronData &data,
     }
   }
 
+  // --- Thermal S(alpha,beta) law (D7/N4-D4): hard errors, never silent
+  // fallbacks. Validate the declaration and gather the law's data first;
+  // nothing is committed to members until the bind cannot fail. All of this is
+  // law-gated, so a material declaring no law binds bit-identically to N3.
+  neutron::ThermalLaw thermal_law = neutron::ThermalLaw::none;
+  double thermal_cutoff = 0.0;
+  bool thermal_has_elastic = false;
+  double thermal_sigma_b = 0.0, thermal_dw = 0.0;
+  std::optional<TabulatedAESampler> thermal_sampler;
+  std::optional<LinearXsTable> thermal_inelastic_xs;
+  std::optional<LinearXsTable> h1_free_elastic_xs; // copy: outlives the append
+  std::span<const double> thermal_law_grid;
+  NeutronNuclide *h1 = nullptr;
+  double n_h = 0.0;
+
+  if(options.thermal_law != neutron::ThermalLaw::none)
+  {
+    if(options.thermal == nullptr)
+      throw FormatError("Material '" + name_ +
+                        "': thermal law declared without a thermal library");
+    const std::size_t law_index =
+        options.thermal->index_of_law(options.thermal_law);
+    if(law_index == 0)
+      throw FormatError("Material '" + name_ +
+                        "': declared thermal law is not in the library");
+    for(NeutronNuclide &n : nuclides)
+      if(n.za == neutron::thermal_bound_za)
+        h1 = &n;
+    if(h1 == nullptr)
+      throw FormatError("Material '" + name_ +
+                        "': thermal law declared but the material contains "
+                        "no H1");
+    if(std::abs(options.thermal->awr(law_index) - h1->awr) > 1e-3)
+      throw FormatError("Material '" + name_ +
+                        "': thermal law AWR does not match the bound nuclide");
+    const NeutronChannel *h1_elastic = nullptr;
+    for(const NeutronChannel &ch : h1->channels)
+      if(ch.cls == neutron::NeutronChannelClass::elastic)
+        h1_elastic = &ch;
+    if(h1_elastic == nullptr || !h1_elastic->xs.has_value())
+      throw FormatError("Material '" + name_ +
+                        "': H1 carries no free elastic channel to replace");
+
+    thermal_law = options.thermal_law;
+    thermal_cutoff = options.thermal->cutoff_energy(law_index);
+    thermal_law_grid = options.thermal->grid(law_index);
+    thermal_inelastic_xs = options.thermal->inelastic_xs(law_index);
+    h1_free_elastic_xs = *h1_elastic->xs;
+    n_h = h1->number_density;
+    // The incoherent-inelastic secondary distribution (2001), asserted LAB
+    // (the require_cm idiom, mirrored — the pipeline stores thermal AE in the
+    // laboratory frame).
+    thermal_sampler.emplace(options.thermal->library(),
+                            static_cast<int>(law_index),
+                            neutron::thermal_inelastic_dist);
+    if(thermal_sampler->frame_cm())
+      throw FormatError("Material '" + name_ +
+                        "': thermal inelastic law must be lab-frame");
+    thermal_has_elastic = options.thermal->has_elastic(law_index);
+    if(thermal_has_elastic)
+    {
+      thermal_sigma_b = options.thermal->elastic_bound_xs(law_index);
+      thermal_dw = options.thermal->elastic_debye_waller(law_index);
+    }
+  }
+
   // Material coverage = the intersection of the nuclide evaluations; the
   // union grid keeps every nuclide's points inside it verbatim (resonance
-  // structure is never thinned, D7).
+  // structure is never thinned, D7). A bound thermal law raises the window
+  // floor to the law grid floor: below it there is neither free elastic
+  // (replaced) nor thermal data (N4-D4).
   double lo = 0.0, hi = std::numeric_limits<double>::infinity();
   for(const NeutronNuclide &n : nuclides)
   {
     lo = std::max(lo, n.total.e_min());
     hi = std::min(hi, n.total.e_max());
   }
+  if(thermal_law != neutron::ThermalLaw::none)
+    lo = std::max(lo, thermal_law_grid.front());
   if(!(lo < hi))
     throw FormatError("Material '" + name_ +
                       "': nuclide grids have no common coverage");
-  std::vector<double> grid;
-  grid.push_back(lo);
-  grid.push_back(hi);
+
+  // Base union points (every nuclide grid point in [lo, hi], verbatim).
+  std::vector<double> base;
+  base.push_back(lo);
+  base.push_back(hi);
   for(const NeutronNuclide &n : nuclides)
-  {
-    const std::span<const double> g = data.grid(n.index);
-    for(const double e : g)
+    for(const double e : data.grid(n.index))
       if(e >= lo && e <= hi)
-        grid.push_back(e);
-  }
-  std::sort(grid.begin(), grid.end());
-  grid.erase(std::unique(grid.begin(), grid.end()), grid.end());
+        base.push_back(e);
+  std::sort(base.begin(), base.end());
+  base.erase(std::unique(base.begin(), base.end()), base.end());
 
-  std::vector<double> sigma_t(grid.size());
-  for(std::size_t i = 0; i < grid.size(); ++i)
-  {
-    double total = 0.0;
+  // The free (static-target) macroscopic total at E — the exact channel sum on
+  // the union grid (the N1 transport total is that sum, D7/N2-D2).
+  const auto free_sigma = [&](double e) {
+    double s = 0.0;
     for(const NeutronNuclide &n : nuclides)
-      total += n.number_density * n.total.at(grid[i]);
-    sigma_t[i] = total;
-  }
+      s += n.number_density * n.total.at(e);
+    return s;
+  };
 
-  // Thermal law declaration (D7): hard errors, never silent fallbacks.
-  if(options.thermal_law != neutron::ThermalLaw::none)
+  std::vector<double> grid, sigma_t;
+  if(thermal_law == neutron::ThermalLaw::none)
   {
-    if(options.thermal == nullptr)
-    {
-      throw FormatError("Material '" + name_ +
-                        "': thermal law declared without a thermal library");
-    }
-    const std::size_t law_index =
-        options.thermal->index_of_law(options.thermal_law);
-    if(law_index == 0)
-    {
-      throw FormatError("Material '" + name_ +
-                        "': declared thermal law is not in the library");
-    }
-    const NeutronNuclide *bound = nullptr;
-    for(const NeutronNuclide &n : nuclides)
-      if(n.za == neutron::thermal_bound_za)
-        bound = &n;
-    if(bound == nullptr)
-    {
-      throw FormatError("Material '" + name_ +
-                        "': thermal law declared but the material contains "
-                        "no H1");
-    }
-    if(std::abs(options.thermal->awr(law_index) - bound->awr) > 1e-3)
-    {
-      throw FormatError("Material '" + name_ +
-                        "': thermal law AWR does not match the bound "
-                        "nuclide");
-    }
-    thermal_cutoff_ = options.thermal->cutoff_energy(law_index);
-    thermal_law_ = options.thermal_law;
+    grid = std::move(base);
+    sigma_t.resize(grid.size());
+    for(std::size_t k = 0; k < grid.size(); ++k)
+      sigma_t[k] = free_sigma(grid[k]);
   }
   else
   {
-    thermal_law_ = neutron::ThermalLaw::none;
-    thermal_cutoff_ = 0.0;
+    // Below-cutoff grid: base points <= cutoff merged with the law grid points,
+    // cutoff as the top. Above-cutoff grid: cutoff prefixed to base points >
+    // cutoff. The cutoff abscissa is DUPLICATED at the seam (below = thermal
+    // sum, above = free sum — the photon xs edge-pair convention), so
+    // neutron_sigma_total resolves an exact-cutoff lookup to the free value,
+    // matching the gate (E >= cutoff = free).
+    std::vector<double> below;
+    for(const double e : base)
+      if(e <= thermal_cutoff)
+        below.push_back(e);
+    for(const double e : thermal_law_grid)
+      if(e >= lo && e <= thermal_cutoff)
+        below.push_back(e);
+    below.push_back(thermal_cutoff);
+    std::sort(below.begin(), below.end());
+    below.erase(std::unique(below.begin(), below.end()), below.end());
+
+    std::vector<double> above;
+    above.push_back(thermal_cutoff);
+    for(const double e : base)
+      if(e > thermal_cutoff)
+        above.push_back(e);
+
+    // thermal_elastic closed-form xs tabulated on `below` (owned by the
+    // channel; the flat sum reads the SAME values so the walked-sum == flat
+    // assert stays exact below the cutoff).
+    std::vector<double> te_tab(below.size(), 0.0);
+    if(thermal_has_elastic)
+      for(std::size_t k = 0; k < below.size(); ++k)
+        te_tab[k] = thermal_elastic_sigma(thermal_sigma_b, thermal_dw, below[k]);
+
+    // Gate the free elastic off below the cutoff and append the thermal
+    // channels to H1. (Set the gate BEFORE the push_back that may reallocate
+    // the channel vector — the copied free-elastic xs and the local thermal xs
+    // outlive it.)
+    for(NeutronChannel &ch : h1->channels)
+      if(ch.cls == neutron::NeutronChannelClass::elastic)
+        ch.thermal_gated_free = true;
+    NeutronChannel ti;
+    ti.mt = 0;
+    ti.cls = neutron::NeutronChannelClass::thermal_inelastic;
+    ti.q = 0.0;
+    ti.xs = thermal_inelastic_xs;
+    h1->channels.push_back(std::move(ti));
+    if(thermal_has_elastic)
+    {
+      NeutronChannel te;
+      te.mt = 0;
+      te.cls = neutron::NeutronChannelClass::thermal_elastic;
+      te.q = 0.0;
+      te.xs = std::nullopt;
+      te.thermal_grid = below;
+      te.thermal_sigma = te_tab;
+      h1->channels.push_back(std::move(te));
+    }
+
+    grid.reserve(below.size() + above.size());
+    sigma_t.reserve(below.size() + above.size());
+    for(std::size_t k = 0; k < below.size(); ++k)
+    {
+      const double e = below[k];
+      // Replace N_H * free elastic with N_H * (thermal inelastic + elastic).
+      const double s = free_sigma(e) - n_h * h1_free_elastic_xs->at(e) +
+                       n_h * thermal_inelastic_xs->at(e) + n_h * te_tab[k];
+      grid.push_back(e);
+      sigma_t.push_back(s);
+    }
+    for(const double e : above)
+    {
+      grid.push_back(e);
+      sigma_t.push_back(free_sigma(e));
+    }
   }
 
   neutron_nuclides_ = std::move(nuclides);
   neutron_e_ = std::move(grid);
   neutron_sigma_t_ = std::move(sigma_t);
   neutron_bound_ = &data;
+  thermal_law_ = thermal_law;
+  thermal_cutoff_ = thermal_cutoff;
+  thermal_has_elastic_ = thermal_has_elastic;
+  thermal_elastic_sigma_b_ = thermal_sigma_b;
+  thermal_elastic_dw_ = thermal_dw;
+  thermal_inelastic_sampler_ = std::move(thermal_sampler);
 }
 
 double Material::neutron_sigma_total(double energy) const
@@ -1557,13 +1694,67 @@ Material::NeutronChannelView Material::neutron_channel(std::size_t i,
                                                       std::size_t c) const
 {
   const NeutronChannel &ch = neutron_nuclides_.at(i).channels.at(c);
-  return NeutronChannelView{ch.mt, ch.cls, ch.q, &ch.xs, c};
+  return NeutronChannelView{ch.mt, ch.cls, ch.q,
+                            ch.xs ? &*ch.xs : nullptr, c};
 }
+
+namespace
+{
+// Lin-lin interpolate an owned (grid, sigma) tabulation at E (the thermal_
+// elastic closed-form tabulation, on the below-cutoff material grid). E is
+// guaranteed inside [grid.front(), grid.back()] by the cutoff gate + window
+// floor; the flat Sigma_t sum reads these same points, so lin-interp here keeps
+// the walked-sum == flat identity exact (N4-D4).
+double interp_owned(const std::vector<double> &grid,
+                    const std::vector<double> &sigma, double energy)
+{
+  if(grid.empty())
+    return 0.0;
+  if(energy <= grid.front())
+    return sigma.front();
+  if(energy >= grid.back())
+    return sigma.back();
+  std::size_t hi = static_cast<std::size_t>(
+      std::upper_bound(grid.begin(), grid.end(), energy) - grid.begin());
+  hi = std::min(hi, grid.size() - 1);
+  const std::size_t lo = hi - 1;
+  if(energy == grid[lo])
+    return sigma[lo];
+  const double t = (energy - grid[lo]) / (grid[hi] - grid[lo]);
+  return std::fma(t, sigma[hi] - sigma[lo], sigma[lo]);
+}
+} // namespace
 
 double Material::neutron_channel_xs(std::size_t i, std::size_t c,
                                     double energy) const
 {
-  return neutron_nuclides_.at(i).channels.at(c).xs.at(energy);
+  const NeutronChannel &ch = neutron_nuclides_.at(i).channels.at(c);
+  // N4-D4 gating: the cutoff splits thermal (below) from free (at and above).
+  // The convention is pinned identically here and in the flat Sigma_t rebuild:
+  // E < cutoff = thermal, E >= cutoff = free.
+  switch(ch.cls)
+  {
+  case neutron::NeutronChannelClass::thermal_inelastic:
+    return energy < thermal_cutoff_ ? ch.xs->at(energy) : 0.0;
+  case neutron::NeutronChannelClass::thermal_elastic:
+    return energy < thermal_cutoff_
+               ? interp_owned(ch.thermal_grid, ch.thermal_sigma, energy)
+               : 0.0;
+  default:
+    // The free MT=2 elastic is replaced below the cutoff (returns 0 there);
+    // every other channel is answered from its own table at all energies.
+    if(ch.thermal_gated_free && energy < thermal_cutoff_)
+      return 0.0;
+    return ch.xs->at(energy);
+  }
+}
+
+const TabulatedAESampler &Material::neutron_thermal_inelastic_law() const
+{
+  if(!thermal_inelastic_sampler_.has_value())
+    throw std::logic_error("Material '" + name_ +
+                           "': no bound thermal inelastic law");
+  return *thermal_inelastic_sampler_;
 }
 
 double Material::sample_neutron_elastic_mu(std::size_t i, double energy,

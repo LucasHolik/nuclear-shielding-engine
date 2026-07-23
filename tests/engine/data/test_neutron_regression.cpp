@@ -204,15 +204,22 @@ TEST_CASE("every preset material binds and Sigma_t is the nuclide sum",
     REQUIRE(p.material.is_neutron_bound());
     REQUIRE(p.material.neutron_nuclide_count() >= 1);
 
-    // Sigma_t on the flat union grid equals the per-nuclide sum (the
-    // flight-step/collision identity the transport loop will rely on).
+    // Sigma_t on the flat union grid equals the walked channel sum (the
+    // flight-step/collision identity the transport loop relies on). Below a
+    // thermal cutoff the free elastic is gated off and replaced by the thermal
+    // channels, so the invariant is the GATED channel sum (neutron_channel_xs),
+    // not the raw free per-nuclide total (N4-D4). It holds identically below,
+    // at, and above the cutoff. 1e-6 MeV is below the H thermal cutoffs
+    // (~4.9e-6), so the thermal region is exercised for Water/Concrete/resin.
     for(const double e : {p.material.neutron_e_min(), 1.0e-6, 1.0, 19.0})
     {
       double expected = 0.0;
       for(std::size_t i = 0; i < p.material.neutron_nuclide_count(); ++i)
       {
-        expected += p.material.neutron_nuclide_density(i) *
-                    data.total(p.material.neutron_nuclide_index(i)).at(e);
+        const double density = p.material.neutron_nuclide_density(i);
+        for(std::size_t c = 0;
+            c < p.material.neutron_nuclide_channel_count(i); ++c)
+          expected += density * p.material.neutron_channel_xs(i, c, e);
       }
       INFO(p.material.name() << " at " << e << " MeV");
       REQUIRE_THAT(p.material.neutron_sigma_total(e),

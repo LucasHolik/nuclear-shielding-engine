@@ -70,12 +70,19 @@ inline constexpr std::uint64_t flag_primary = 2;
 // is the discrete levels (MT 51-90) and the continuum (MT=91); `absorption`
 // is radiative capture (MT=102) and the charged-particle partials
 // (MT 103-107, 600-849); `residual` is the derived D8 lump (table id 2).
+// `thermal_inelastic` (the bound incoherent-inelastic S(alpha,beta) law) and
+// `thermal_elastic` (the closed-form incoherent-elastic law) are appended to
+// the H1 nuclide when a material declares a thermal law (Phase 8 N4, N4-D4):
+// below the law cutoff they REPLACE the free MT=2 elastic for that nuclide.
+// Both survive (scatter side of the split).
 enum class NeutronChannelClass : std::uint8_t
 {
   elastic,
   inelastic,
   absorption,
   residual,
+  thermal_inelastic,
+  thermal_elastic,
 };
 
 // The outgoing-neutron energy-angle law of one inelastic channel slot
