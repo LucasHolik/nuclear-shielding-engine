@@ -6,10 +6,12 @@
 // ASCII test names only (CLAUDE.md).
 
 #include "nse/data/data_library.hpp"
+#include "nse/data/errors.hpp"
 #include "nse/data/kalbach_sampler.hpp"
 #include "nse/data/mapped_file.hpp"
 #include "nse/data/material.hpp"
 #include "nse/data/neutron_data.hpp"
+#include "nse/data/neutron_photon_production.hpp"
 #include "nse/data/neutron_spectrum_sampler.hpp"
 #include "nse/data/neutron_tables.hpp"
 #include "nse/data/nsdb.hpp"
@@ -148,6 +150,95 @@ TEST_CASE("neutron spectrum sampler: discrete-line prefix mixes with continuum")
   }
   CHECK_THAT(static_cast<double>(lines) / N, WithinAbs(0.5, 0.01));
   CHECK_THAT(sum / N, WithinAbs(0.5 * 2.22 + 1.0 / 3.0, 0.01));
+}
+
+// A ragged row of length zero (offsets {0, 0} over a single incident point)
+// must be rejected at construction, not sampled into out-of-bounds access: the
+// "reject corruption, never crash" contract the sibling NeutronAngularTable
+// already enforces. Pins the N3.1 empty-row guards.
+TEST_CASE("neutron samplers reject an empty ragged row")
+{
+  namespace nsdb = nse::data::nsdb;
+
+  SECTION("spectrum sampler")
+  {
+    test::NsdbBuilder b;
+    b.f64(1, 2091, nsdb::comp_e, {1.0});
+    b.u64(1, 2091, nsdb::comp_offsets, {0, 0});
+    b.f64(1, 2091, nsdb::comp_eout, std::vector<double>{});
+    b.f64(1, 2091, nsdb::comp_pdf, std::vector<double>{});
+    b.u64(1, 2091, neutron::comp_interp, {2});
+    b.u64(1, 2091, neutron::comp_frame, {neutron::frame_lab});
+    const DataLibrary lib = wrap(b.build());
+    REQUIRE_THROWS_AS((data::NeutronSpectrumSampler(lib, 1, 2091)),
+                      data::FormatError);
+  }
+
+  SECTION("kalbach sampler")
+  {
+    test::NsdbBuilder b;
+    b.f64(1, 4091, nsdb::comp_e, {1.0});
+    b.u64(1, 4091, nsdb::comp_offsets, {0, 0});
+    b.f64(1, 4091, nsdb::comp_eout, std::vector<double>{});
+    b.f64(1, 4091, nsdb::comp_pdf, std::vector<double>{});
+    b.f64(1, 4091, neutron::comp_kalbach_r, std::vector<double>{});
+    b.f64(1, 4091, neutron::comp_kalbach_a, std::vector<double>{});
+    b.u64(1, 4091, neutron::comp_interp, {2});
+    b.u64(1, 4091, neutron::comp_frame, {neutron::frame_cm});
+    const DataLibrary lib = wrap(b.build());
+    REQUIRE_THROWS_AS((data::KalbachSampler(lib, 1, 4091)), data::FormatError);
+  }
+
+  SECTION("tabulated_ae sampler: empty first-level energy row")
+  {
+    test::NsdbBuilder b;
+    b.f64(1, 4091, nsdb::comp_e, {1.0});
+    b.u64(1, 4091, nsdb::comp_offsets, {0, 0});
+    b.f64(1, 4091, nsdb::comp_eout, std::vector<double>{});
+    b.f64(1, 4091, nsdb::comp_pdf, std::vector<double>{});
+    b.u64(1, 4091, neutron::comp_interp, {2});
+    b.u64(1, 4091, neutron::comp_mu_offsets, {0});
+    b.f64(1, 4091, neutron::comp_mu, std::vector<double>{});
+    b.f64(1, 4091, neutron::comp_mu_pdf, std::vector<double>{});
+    b.u64(1, 4091, neutron::comp_mu_kind, std::vector<std::uint64_t>{});
+    b.u64(1, 4091, neutron::comp_frame, {neutron::frame_cm});
+    const DataLibrary lib = wrap(b.build());
+    REQUIRE_THROWS_AS((data::TabulatedAESampler(lib, 1, 4091)),
+                      data::FormatError);
+  }
+
+  SECTION("tabulated_ae sampler: empty second-level mu row")
+  {
+    // One valid outgoing point, but its mu sub-row is empty (mu_off {0, 0}).
+    test::NsdbBuilder b;
+    b.f64(1, 4091, nsdb::comp_e, {1.0});
+    b.u64(1, 4091, nsdb::comp_offsets, {0, 1});
+    b.f64(1, 4091, nsdb::comp_eout, {0.5});
+    b.f64(1, 4091, nsdb::comp_pdf, {1.0});
+    b.u64(1, 4091, neutron::comp_interp, {2});
+    b.u64(1, 4091, neutron::comp_mu_offsets, {0, 0});
+    b.f64(1, 4091, neutron::comp_mu, std::vector<double>{});
+    b.f64(1, 4091, neutron::comp_mu_pdf, std::vector<double>{});
+    b.u64(1, 4091, neutron::comp_mu_kind, {0});
+    b.u64(1, 4091, neutron::comp_frame, {neutron::frame_cm});
+    const DataLibrary lib = wrap(b.build());
+    REQUIRE_THROWS_AS((data::TabulatedAESampler(lib, 1, 4091)),
+                      data::FormatError);
+  }
+
+  SECTION("photon production directory")
+  {
+    test::NsdbBuilder b;
+    b.u64(1, 8102, nsdb::comp_offsets, {0, 0});
+    b.f64(1, 8102, nsdb::comp_eout, std::vector<double>{});
+    b.f64(1, 8102, nsdb::comp_pdf, std::vector<double>{});
+    b.u64(1, 8102, neutron::comp_interp, {2});
+    b.f64(1, 8102, neutron::comp_line_energy, {2.22});
+    b.u64(1, 8102, neutron::comp_flags, {0});
+    const DataLibrary lib = wrap(b.build());
+    REQUIRE_THROWS_AS(
+        (data::NeutronPhotonProduction(lib, 1, 8102, 9102)), data::FormatError);
+  }
 }
 
 // --- KalbachSampler (kind 2.11) --------------------------------------------

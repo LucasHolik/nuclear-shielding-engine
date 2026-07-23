@@ -39,6 +39,8 @@ KalbachSampler::KalbachSampler(const DataLibrary &lib, int z, int table_id)
   {
     if(offsets_[i] > offsets_[i + 1] || offsets_[i + 1] > eout_.size())
       throw FormatError(identity() + ": non-monotone offsets");
+    if(offsets_[i] == offsets_[i + 1])
+      throw FormatError(identity() + ": empty outgoing-energy row");
     if(interp_[i] != kHistogram && interp_[i] != kLinLin)
       throw FormatError(identity() + ": unsupported INT code");
   }
