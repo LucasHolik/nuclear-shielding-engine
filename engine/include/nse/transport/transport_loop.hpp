@@ -130,12 +130,27 @@ struct LoopConfig
 // track-length estimator (whole-geometry or per-cell — the loop always
 // hands it the cell, the tally's mode decides); `deposition` is per-cell
 // kerma.
+//
+// `flux_photon` / `flux_neutron` / `flux_electron` (Phase 8 N5, N5-D2) are the
+// per-SPECIES track-length slots a coupled run needs: a neutron cask emits
+// secondary photons, and the two spectra fold with DIFFERENT dose tables, so
+// they must tally apart. Each loop resolves its own slot ONCE at construction
+// (its species is a compile-time property of the FlightLoop Physics policy /
+// the ElectronLoop's fixed species) and scores it alongside the species-blind
+// `flux` — one extra null-check in the scoring block, no ParticleType branch,
+// no work when the slot is null. All default null, so every pre-N5 run is
+// bit-for-bit (the slots are unwired). When all four are present the partition
+// identity flux_photon + flux_neutron + flux_electron == flux holds bin by bin
+// exactly (V-N5e).
 struct Tallies
 {
   tally::SurfaceTally *transmission = nullptr;
   tally::SurfaceTally *uncollided = nullptr;
   tally::TrackLengthTally *flux = nullptr;
   tally::EnergyDepositionTally *deposition = nullptr;
+  tally::TrackLengthTally *flux_photon = nullptr;
+  tally::TrackLengthTally *flux_neutron = nullptr;
+  tally::TrackLengthTally *flux_electron = nullptr;
 };
 
 // Weighted energy bookkeeping for one transported particle.

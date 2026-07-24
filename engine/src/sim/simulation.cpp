@@ -26,6 +26,15 @@ void commit_tallies(const transport::Tallies &t)
     t.flux->commit();
   if(t.deposition)
     t.deposition->commit();
+  // Per-species flux slots (N5-D2): each is committed once per history like
+  // the species-blind flux, so its per-history variance is estimated the same
+  // way (no correlated over-counting). Null slots are skipped.
+  if(t.flux_photon)
+    t.flux_photon->commit();
+  if(t.flux_neutron)
+    t.flux_neutron->commit();
+  if(t.flux_electron)
+    t.flux_electron->commit();
 }
 
 // Energy a particle carries into the books (U3): kinetic energy, plus a

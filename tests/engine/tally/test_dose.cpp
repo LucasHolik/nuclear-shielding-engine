@@ -4,6 +4,7 @@
 // conversion-coefficient table (tests/references/flux_to_dose_ambient.*).
 
 #include "flux_to_dose_fixture.hpp"
+#include "flux_to_dose_neutron_fixture.hpp"
 
 #include "nse/core/constants.hpp"
 #include "nse/tally/dose.hpp"
@@ -65,6 +66,53 @@ TEST_CASE("dose route (b): coefficient table interpolation", "[tally][dose]")
   const double h_cs = ambient.coefficient(0.662);
   REQUIRE(h_cs > 2.91);
   REQUIRE(h_cs < 3.73);
+}
+
+TEST_CASE("V-N5a: the neutron ambient dose table (ICRP-74 H*(10))",
+          "[tally][dose][neutron][validation][committed]")
+{
+  // The committed neutron reference table (ICRP-74 Table A.42 H*(10), pSv cm^2;
+  // tests/references/flux_to_dose_neutron_ambient.*). The dose seam is
+  // table-agnostic (N5-D1), so this exercises the SAME FluxToDoseTable /
+  // fold_flux_to_dose helper against the neutron coefficients.
+  const FluxToDoseTable h = nse::test::ambient_dose_table_neutron();
+
+  // Exact values at grid anchors across the whole range.
+  REQUIRE(h.coefficient(2.53e-8) == 10.6); // thermal peak-ish
+  REQUIRE(h.coefficient(1.0e-3) == 7.90);  // the ~1 keV minimum
+  REQUIRE(h.coefficient(1.0) == 416.0);    // 1 MeV
+  REQUIRE(h.coefficient(2.0e1) == 600.0);  // the fast peak
+  REQUIRE(h.e_min() == 1.0e-9);
+  REQUIRE(h.e_max() == 2.01e2);
+
+  // Hand-computed log-log interpolants between grid points. Between E1 and E2
+  // with coefficients h1, h2, the log-log value at E is
+  //   h(E) = h1 * (E/E1)^k,  k = ln(h2/h1)/ln(E2/E1).
+  const auto loglog = [](double e1, double h1, double e2, double h2, double e) {
+    const double k = std::log(h2 / h1) / std::log(e2 / e1);
+    return h1 * std::pow(e / e1, k);
+  };
+  // Between 1.0 MeV (416) and 1.2 MeV (425), at 1.1 MeV.
+  REQUIRE_THAT(h.coefficient(1.1),
+               WithinRel(loglog(1.0, 416.0, 1.2, 425.0, 1.1), 1e-12));
+  // Between the thermal 2.53e-8 (10.6) and 1.0e-7 (12.9) points, at 5e-8.
+  REQUIRE_THAT(h.coefficient(5.0e-8),
+               WithinRel(loglog(2.53e-8, 10.6, 1.0e-7, 12.9, 5.0e-8), 1e-12));
+
+  // Out of coverage is a hard error, never silent extrapolation — the cask
+  // spectrum edges are chosen inside [e_min, e_max] (N5-D1).
+  REQUIRE_THROWS_AS(h.coefficient(9.0e-10), std::out_of_range);
+  REQUIRE_THROWS_AS(h.coefficient(2.5e2), std::out_of_range);
+
+  // A fold smoke over a toy thermal-to-fast neutron spectrum: two bins, all
+  // edges inside coverage, geometric midpoints 1e-6 and 1e-2 MeV. The folded
+  // dose is 4*h(1e-6) + 1*h(1e-2) with the table's own coefficients.
+  const std::vector<double> edges = {1.0e-8, 1.0e-4, 1.0e0};
+  const std::vector<double> flux = {4.0, 1.0};
+  const double emid0 = std::sqrt(edges[0] * edges[1]); // 1e-6
+  const double emid1 = std::sqrt(edges[1] * edges[2]); // 1e-2
+  const double expect = 4.0 * h.coefficient(emid0) + 1.0 * h.coefficient(emid1);
+  REQUIRE_THAT(fold_flux_to_dose(edges, flux, h), WithinRel(expect, 1e-12));
 }
 
 TEST_CASE("dose route (b): folding a binned spectrum", "[tally][dose]")

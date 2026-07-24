@@ -454,10 +454,56 @@ Phase 7 - Full electron/positron transport  [DONE 2026-07-19: E1 2026-07-13, E2 
     * intrinsic secondary emission angles stay a documented permanent
       limitation (docs/edge_cases.txt) until a plan decides otherwise.
 
-Phase 8 - Neutron transport
+Phase 8 - Neutron transport  [N1-N5 landed 2026-07-24; OPEN on O2 external
+  benchmark per N5-D6 rule 3]
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,
   git LFS); elastic, inelastic, capture; capture gammas feed back into
   photon transport. S(alpha,beta) thermal scattering for moderators.
+  N1 DONE: data pipeline + data layer - the pinned ENDF/B-VIII.0 OpenMC HDF5
+  source, extract_neutron.py (39-nuclide preset subset at 293.6 K), the NSDB
+  neutron.bin + neutron_thermal.bin (~70 + ~40 MB, plain git), the engine
+  data layer (neutron_tables, LinearXsTable, NeutronData, Material::
+  bind_neutron). plan.txt has the pipeline gates.
+  N2 DONE: fast-region transport - elastic scatter off static nuclei + all
+  absorption as local absorption; the generic FlightLoop<Physics> extraction
+  (TransportLoop = photon instantiation bit-for-bit, NeutronLoop = neutron),
+  the D10 Q ledger. V-N2a..g green.
+  N3 DONE: inelastic + capture gammas - neutron-born photons ride the shared
+  stack into the Phase 6/7 photon-electron machinery; the sampler-family
+  siblings (PairTable, NeutronSpectrumSampler, KalbachSampler,
+  TabulatedAESampler, NeutronPhotonProduction), InelasticProcess. V-N3a..g.
+  N4 DONE: thermal fidelity - free-gas SVT target motion + bound
+  S(alpha,beta) (H in H2O / CH2); ThermalScatterProcess. V-N4a..f.
+  N5 LANDED (2026-07-24): integral validation + close-out. The storage cask
+  runs end to end - a Cf-252 Watt source (WattSpectrumSource decorator),
+  neutrons moderating and capturing in the borated resin, capture gammas into
+  the photon-electron cascade, error-barred TOTAL detector-shell dose (neutron
+  spectrum folded with a committed ICRP-74 H*(10) table, photons with the
+  ICRU-95 table). The one engine seam change: species-resolved flux slots
+  (N5-D2). V-N5a/b/c/e/f green as CI regressions; the strict Debug V4 audit
+  closes over the full coupled n->gamma->e cascade in the real cask geometry.
+    RECORDED (smoke scale; converged acceptance a compute follow-up - see
+    changes_N5.txt): wall-clock ~50 ms/history (kerma) / ~300 ms (coupled),
+    heavy-tailed; capture-gamma flux R ~0.08-0.12 at smoke scale (neutron flux
+    R larger - the hard-to-reach signal); resin lumped-residual fraction ~5e-7
+    (CONVERGED, negligible - D8 confirmed); neutron FOM with-map >> without-map
+    (few histories reach the detector without the map). Both dose species
+    contribute; converged magnitudes pending compute.
+    N5-D8 close-out decisions (by the numbers): (a) O4 - the cask dose headline
+    DEFAULTS TO KERMA (coupling ~6x the cost for a flux-folded ambient dose it
+    barely moves; coupled = recorded cross-check), resolving the Phase 7 carried
+    follow-up; (b) neutron transport DEFAULT OFF in the cask GUI preset (a
+    usable run is minutes, not interactive; Phase 9 surfaces the toggle either
+    way - the engine default stays full N3+N4 physics).
+    OPEN (Phase 8 does NOT formally close): (1) O2 - the external layered-slab
+    transmission benchmark (V-N5d) was not verifiably sourceable this session,
+    so it landed under N5-D6 rule 3 (analytic anchor + NON-external
+    self-reference); a follow-up must transcribe a published benchmark (with
+    provenance) and replace the integral leg. (2) the CONVERGED cask acceptance
+    (R < 10% neutron flux + converged folded-dose magnitudes) needs a
+    compute-provisioned run beyond this session's budget (the heavy-tailed Watt
+    cost). Phase 8 is functionally complete - all machinery works and every gate
+    that fits a CI budget is green - but formally open on these two.
 
 Phase 9 - GUI / visualization polish
   Interactive source & geometry editing, live 3D particle tracks, dose
