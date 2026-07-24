@@ -42,9 +42,22 @@ NeutronProcessManager::sigmas(const data::Material &mat, double energy) const
   // N2-D2: the walked channel sum equals the flat Sigma_t (the material union
   // grid keeps every nuclide point verbatim, so the transport total IS the
   // exact channel sum). Assert the consistency at each collision in Debug.
+  //
+  // The tolerance is the D8 residual-clamp noise, not fp round-off. The flat
+  // Sigma_t sums the per-nuclide evaluated total (MT=1); the walk sums the
+  // individual channels, whose residual lump is the CLAMPED remainder
+  // max(0, MT1 - transported). Where MT1 - transported dips slightly negative
+  // (evaluated-total vs linearised-partials interpolation noise), the clamp
+  // pins residual at 0 and the walk exceeds the flat total by that noise. D8
+  // pledged this stays "at interpolation-noise level"; measured across every
+  // preset material over the full energy window the worst case is ~2e-5
+  // relative (Al-27 near 8.6 MeV, in the fast inelastic regime the earlier
+  // stages never transported). A 1e-4 relative bound clears that with margin
+  // while still catching a genuine walk defect (a dropped or double-counted
+  // channel moves Sigma_t by ORDERS more). Debug-diagnostic only: no result
+  // or RNG stream depends on it (N5 note).
   const double flat = mat.neutron_sigma_total(energy);
-  assert(std::abs(s.total - flat) <=
-             1e-9 * (flat + 1e-30) + 1e-12 &&
+  assert(std::abs(s.total - flat) <= 1e-4 * (flat + 1e-30) + 1e-12 &&
          "neutron roster walk disagrees with the flat Sigma_t");
   (void)flat;
   return s;

@@ -43,6 +43,11 @@ struct NeutronPhysics
   {
     return energy < mat.neutron_e_min();
   }
+  // N5-D2: the neutron instantiation scores the neutron flux slot.
+  tally::TrackLengthTally *species_flux_slot(const Tallies &t) const
+  {
+    return t.flux_neutron;
+  }
   FlightSigmas collision_sigmas(const data::Material &mat, double energy) const
   {
     const physics::NeutronProcessManager::Sigmas s = npm->sigmas(mat, energy);

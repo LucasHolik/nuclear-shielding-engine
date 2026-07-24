@@ -116,6 +116,9 @@ private:
   LoopConfig cfg_;
   Tallies tallies_;
   const physics::ElectronProcessManager *epm_;
+  // This loop's per-species flux slot (N5-D2): the electron slot, resolved
+  // once from `tallies_` at construction; null when unwired (pre-N5 runs).
+  tally::TrackLengthTally *species_flux_ = nullptr;
 };
 
 } // namespace nse::transport
