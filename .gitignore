@@ -26,5 +26,8 @@ build*/
 # Stray compiler output
 a.out
 
+# CTest run artifacts (regenerated on every `ctest` invocation)
+Testing/
+
 # Dear ImGui runtime layout file (written next to the app's cwd)
 imgui.ini

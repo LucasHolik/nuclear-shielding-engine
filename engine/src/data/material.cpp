@@ -1435,7 +1435,6 @@ void Material::bind_neutron(const NeutronData &data,
   thermal_law_ = thermal_law;
   thermal_cutoff_ = thermal_cutoff;
   thermal_has_elastic_ = thermal_has_elastic;
-  thermal_elastic_sigma_b_ = thermal_sigma_b;
   thermal_elastic_dw_ = thermal_dw;
   thermal_inelastic_sampler_ = std::move(thermal_sampler);
 }

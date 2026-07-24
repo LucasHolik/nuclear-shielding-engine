@@ -646,12 +646,14 @@ private:
   neutron::ThermalLaw thermal_law_ = neutron::ThermalLaw::none;
   double thermal_cutoff_ = 0.0;
   // Bound thermal-law state (N4): the incoherent-inelastic lab distribution
-  // sampler and the incoherent-elastic closed-form parameters. Set at
-  // bind_neutron when a law is declared; views the thermal library.
+  // sampler and the incoherent-elastic Debye-Waller factor. Set at
+  // bind_neutron when a law is declared; views the thermal library. The
+  // bound cross section sigma_b is not kept: the thermal-elastic xs is
+  // tabulated once at bind time (owned by the channel), so only W - which
+  // drives the runtime mu sampler - survives onto the Material.
   std::optional<TabulatedAESampler> thermal_inelastic_sampler_;
   bool thermal_has_elastic_ = false;
-  double thermal_elastic_sigma_b_ = 0.0; // barns
-  double thermal_elastic_dw_ = 0.0;      // W, 1/MeV
+  double thermal_elastic_dw_ = 0.0; // W, 1/MeV
 
   static Material finalize(std::string name, std::vector<Element> components,
                            double density_g_cm3);
