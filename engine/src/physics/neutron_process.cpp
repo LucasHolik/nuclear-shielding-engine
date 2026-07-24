@@ -17,6 +17,30 @@ namespace
 using NeutronPhotonView = data::Material::NeutronPhotonView;
 using NeutronScatterView = data::Material::NeutronScatterView;
 
+// The N4-D2 dE booking with the free-gas / thermal ceiling clamp, shared by the
+// free-gas elastic and the thermal-inelastic samplers. Given the incident
+// energy, the raw outgoing energy, and the material window ceiling, return the
+// {local deposit, q_released, clamped outgoing energy} that closes the ledger
+//   deposited + survivor == E_in + q_released
+// exactly: downscatter deposits the recoil (q = 0), upscatter books the bath
+// energy as q_released (deposit 0), and an above-ceiling outgoing energy is
+// clamped with the excess deposited (counted, expected zero).
+struct ThermalBooking
+{
+  double deposit;
+  double q_released;
+  double e_out;
+};
+ThermalBooking thermal_booking(double e_in, double e_out_raw, double e_max)
+{
+  const double q_released = e_out_raw > e_in ? e_out_raw - e_in : 0.0;
+  const double e_out = e_out_raw > e_max ? e_max : e_out_raw;
+  double deposit = e_in + q_released - e_out;
+  if(deposit < 0.0)
+    deposit = 0.0;
+  return {deposit, q_released, e_out};
+}
+
 // Push one isotropic-lab neutron-born photon that inherits the parent's weight,
 // position and history (the data stores no photon angular distributions —
 // data_format 2.14; the Phase 6/7 intrinsic-angles edge_cases entry extends to
@@ -105,18 +129,55 @@ NeutronSampleResult ElasticScatterProcess::sample(
 {
   const double e_in = p.energy;
   const double A = mat.neutron_nuclide_awr(nuclide);
-  // Draw order (N2-D7): channel selection already happened; now mu_CM, then
-  // the azimuth. Static target (free-gas motion is N4).
-  const double mu_cm = mat.sample_neutron_elastic_mu(nuclide, e_in, rng);
-  const double e_out = neutron_elastic_energy_out(e_in, A, mu_cm);
-  const double mu_lab = neutron_elastic_mu_lab(A, mu_cm);
+
+  // Applicability (N4-D2/D6): free-gas below E < threshold_kT * kT, and at ALL
+  // energies for H1 (ZA 1001 - the MCNP convention; the roster carries ZA,
+  // nothing is hard-coded). This decision draws NO RNG, so with free_gas off
+  // the static branch below is bit-for-bit with N3.
+  const bool use_free_gas =
+      free_gas_ &&
+      (mat.neutron_nuclide_za(nuclide) == data::neutron::thermal_bound_za ||
+       e_in < free_gas_threshold_kT_ * mat.neutron_kT());
+
+  if(!use_free_gas)
+  {
+    // Static target (the N2/N3 path, unchanged). Draw order (N2-D7): channel
+    // selection already happened; now mu_CM, then the azimuth.
+    const double mu_cm = mat.sample_neutron_elastic_mu(nuclide, e_in, rng);
+    const double e_out = neutron_elastic_energy_out(e_in, A, mu_cm);
+    const double mu_lab = neutron_elastic_mu_lab(A, mu_cm);
+    const double phi = 2.0 * std::numbers::pi * rng.next_double();
+    p.direction = neutron_elastic_scatter_direction(p.direction, mu_lab, phi);
+    p.energy = e_out;
+    // The recoil nucleus stops locally (micron range): its kinetic energy is
+    // deposited as kerma. Elastic conserves energy exactly, q_released = 0.
+    const double recoil = e_in - e_out;
+    return {recoil > 0.0 ? recoil : 0.0, 0.0, true};
+  }
+
+  // Free-gas branch. Draw order (N4-D7): target-speed rejection loop + target
+  // cosine, target azimuth, mu_CM at E_rel, scatter azimuth.
+  const double kT = mat.neutron_kT();
+  const FreeGasTarget target = sample_free_gas_target(e_in, A, kT, rng);
+  const double phi_t = 2.0 * std::numbers::pi * rng.next_double();
+  const double e_rel = free_gas_relative_energy(e_in, A, kT, target);
+  const double mu_cm = mat.sample_neutron_elastic_mu(nuclide, e_rel, rng);
   const double phi = 2.0 * std::numbers::pi * rng.next_double();
-  p.direction = neutron_elastic_scatter_direction(p.direction, mu_lab, phi);
-  p.energy = e_out;
-  // The recoil nucleus stops locally (micron range): its kinetic energy is
-  // deposited as kerma. Elastic conserves energy exactly, so q_released = 0.
-  const double recoil = e_in - e_out;
-  return {recoil > 0.0 ? recoil : 0.0, 0.0, true};
+  const FreeGasOutgoing out =
+      free_gas_elastic_outgoing(p.direction, e_in, A, kT, target, phi_t, mu_cm,
+                                phi);
+
+  // Ledger (N4-D2, made concrete): dE = E_out - E_in. Downscatter deposits the
+  // recoil (q_released = 0); upscatter draws dE from the thermal bath and books
+  // it as q_released (deposited = 0), so deposited + survivor == E_in +
+  // q_released exactly. A free-gas E_out above the material window ceiling
+  // (Maxwellian-tail-impossible in practice) is clamped, the excess deposited
+  // (counted, expected zero - edge_cases entry).
+  const ThermalBooking b =
+      thermal_booking(e_in, out.energy, mat.neutron_e_max());
+  p.direction = out.direction;
+  p.energy = b.e_out;
+  return {b.deposit, b.q_released, true};
 }
 
 NeutronSampleResult AbsorptionProcess::sample(
@@ -254,6 +315,50 @@ NeutronSampleResult InelasticProcess::sample(
   p.direction = neutron_elastic_scatter_direction(p.direction, mu_lab, phi);
   p.energy = e_out;
   return {deposit > 0.0 ? deposit : 0.0, 0.0, true};
+}
+
+NeutronSampleResult ThermalScatterProcess::sample(
+    transport::Particle &p, const data::Material &mat, std::size_t /*nuclide*/,
+    const data::Material::NeutronChannelView &ch, random::Rng &rng,
+    transport::ParticleStack & /*secondaries*/) const
+{
+  const double e_in = p.energy;
+
+  if(ch.cls == data::neutron::NeutronChannelClass::thermal_elastic)
+  {
+    // Incoherent-elastic: E_out = E_in exactly (no energy transfer to the bound
+    // lattice), mu from the closed-form inverse CDF of exp(-2 E W (1 - mu)):
+    //   mu = 1 + ln(u (1 - e^{-4EW}) + e^{-4EW}) / (2 E W).
+    // Draw order (N4-D7): one mu draw, then the azimuth. W -> 0 recovers the
+    // isotropic limit; mu is clamped against rounding at the corners.
+    const double W = mat.neutron_thermal_debye_waller();
+    const double a = 2.0 * e_in * W;
+    double mu;
+    if(a <= 0.0)
+      mu = 2.0 * rng.next_double() - 1.0; // isotropic when W -> 0
+    else
+    {
+      const double e2a = std::exp(-2.0 * a);
+      const double u = rng.next_double();
+      mu = 1.0 + std::log(u * (1.0 - e2a) + e2a) / a;
+      mu = std::clamp(mu, -1.0, 1.0);
+    }
+    const double phi = 2.0 * std::numbers::pi * rng.next_double();
+    p.direction = neutron_elastic_scatter_direction(p.direction, mu, phi);
+    // p.energy unchanged; deposited = 0, q_released = 0.
+    return {0.0, 0.0, true};
+  }
+
+  // thermal_inelastic: (E_out, mu) from the bound lab-frame TabulatedAESampler.
+  // Draw order (N4-D7): the sampler's draws (incident bracket, E_out inverse-
+  // CDF, mu law), then the azimuth. Booking per the N4-D2 dE rule.
+  const data::TabulatedAESampler &law = mat.neutron_thermal_inelastic_law();
+  const data::TabulatedAESampler::Sample s = law.sample(e_in, rng);
+  const double phi = 2.0 * std::numbers::pi * rng.next_double();
+  p.direction = neutron_elastic_scatter_direction(p.direction, s.mu, phi);
+  const ThermalBooking b = thermal_booking(e_in, s.e_out, mat.neutron_e_max());
+  p.energy = b.e_out;
+  return {b.deposit, b.q_released, true};
 }
 
 NeutronSampleResult ResidualAbsorptionProcess::sample(

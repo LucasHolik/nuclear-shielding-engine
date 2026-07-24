@@ -26,6 +26,7 @@
 #include "nse/random/rng.hpp"
 
 #include <cmath>
+#include <numbers>
 
 namespace nse::physics
 {
@@ -163,6 +164,112 @@ inline double sample_evaporation_energy(double theta, double u_restrict,
       return e;
   }
   return e_max; // pathological theta >> e_max: hand back the ceiling
+}
+
+// --- Free-gas thermal target motion (Phase 8 N4, N4-D2) --------------------
+// Below the free-gas threshold an elastic collision is off a MOVING target
+// drawn from the material Maxwellian. Pure math (data-free); the target
+// velocity is sampled by the standard constant-cross-section SVT scheme
+// (MCNP/OpenMC), the CM angular table is then sampled at the RELATIVE energy
+// E_rel, and the outgoing lab (energy, direction) is assembled from the two.
+// Everything is carried in beta-scaled velocity units u = beta * v with
+// beta = sqrt(A / (2 kT)); only y = beta * v_n = sqrt(A E / kT) and the sampled
+// x = beta * V enter, so no absolute constant (neutron mass) is needed. The
+// whole assembly reduces EXACTLY to the static identities at x = 0 (V_t = 0),
+// asserted by test (the N3-D4 idiom).
+
+struct FreeGasTarget
+{
+  double speed = 0.0; // beta-scaled target speed x = beta * V (dimensionless)
+  double mu = 0.0;    // cosine between the target velocity and the neutron dir
+};
+
+// Sample (x, mu_t) from the relative-speed-weighted Maxwellian
+//   P(V, mu_t) proportional to v_rel * V^2 exp(-A V^2 / (2 kT))
+// by the constant-xs SVT composition-rejection scheme. y = sqrt(A E / kT) is
+// the beta-scaled neutron speed. With probability alpha = 1/(1 + sqrt(pi) y/2)
+// the target speed-squared is drawn from the x e^{-x^2} component
+// (x^2 = -ln(r1 r2)), else from the x^2 e^{-x^2} component
+// (x^2 = -ln r1 - cos^2(pi z/2) ln r2); mu_t is uniform and the pair is
+// accepted with probability v_rel/(v_n + V) = sqrt(y^2 + x^2 - 2 x y mu_t) /
+// (y + x). Draw order (N4-D7), per attempt: the two speed uniforms, the branch
+// selector, mu_t, then the acceptance uniform — looped until acceptance.
+inline FreeGasTarget sample_free_gas_target(double energy, double A, double kT,
+                                            random::Rng &rng)
+{
+  const double y = std::sqrt(A * energy / kT);
+  const double alpha = 1.0 / (1.0 + std::sqrt(std::numbers::pi) * y * 0.5);
+  for(int tries = 0; tries < 1000; ++tries)
+  {
+    const double r1 = 1.0 - rng.next_double(); // (0, 1]
+    const double r2 = 1.0 - rng.next_double();
+    double x2;
+    if(rng.next_double() < alpha)
+      x2 = -std::log(r1 * r2);
+    else
+    {
+      const double c = std::cos(std::numbers::pi * 0.5 * rng.next_double());
+      x2 = -std::log(r1) - std::log(r2) * c * c;
+    }
+    const double x = std::sqrt(x2);
+    const double mu = 2.0 * rng.next_double() - 1.0;
+    const double vrel = std::sqrt(y * y + x2 - 2.0 * x * y * mu);
+    if(rng.next_double() * (y + x) <= vrel)
+      return {x, mu};
+  }
+  return {0.0, 1.0}; // pathological: hand back a static target (V ~ 0)
+}
+
+// Relative energy E_rel = E (v_rel/v_n)^2 = E (y^2 + x^2 - 2 x y mu_t)/y^2 —
+// the target-at-rest-equivalent energy at which the elastic angular table is
+// sampled (the MCNP/OpenMC convention). Reduces to E at x = 0.
+inline double free_gas_relative_energy(double energy, double A, double kT,
+                                       const FreeGasTarget &t)
+{
+  const double y2 = A * energy / kT;
+  const double vrel2 = y2 + t.speed * t.speed -
+                       2.0 * t.speed * std::sqrt(y2) * t.mu;
+  return energy * vrel2 / y2;
+}
+
+struct FreeGasOutgoing
+{
+  double energy = 0.0;    // outgoing lab energy E' (MeV)
+  core::Vec3 direction{}; // outgoing lab unit direction
+};
+
+// Assemble the outgoing lab (energy, direction) of a free-gas elastic
+// collision. `incident` is the neutron unit direction; (x, mu_t) the sampled
+// target; phi_t the target azimuth about `incident`; mu_cm the CM scattering
+// cosine (from the angular table at E_rel); phi the scattering azimuth about
+// the relative-velocity direction. In beta-scaled velocity units the target
+// velocity is x along the (mu_t, phi_t) direction, v_cm = (y n + A x t)/(1+A),
+// the neutron's CM speed (A/(1+A))|u_rel| is conserved and its direction
+// rotated by (mu_cm, phi) about u_rel, and u_out = v_cm + (A/(1+A)) u_rel'.
+// E_out = E (|u_out|/y)^2; reduces to neutron_elastic_energy_out / _mu_lab at
+// x = 0 (V_t = 0).
+inline FreeGasOutgoing
+free_gas_elastic_outgoing(const core::Vec3 &incident, double energy, double A,
+                          double kT, const FreeGasTarget &target, double phi_t,
+                          double mu_cm, double phi)
+{
+  const double y = std::sqrt(A * energy / kT);
+  const core::Vec3 u_n = incident * y;
+  const core::Vec3 t_dir = rotate_direction(incident, target.mu, phi_t);
+  const core::Vec3 u_t = t_dir * target.speed;
+  const core::Vec3 u_rel = u_n - u_t;
+  const double vrel = u_rel.norm();
+  const core::Vec3 u_cm = (u_n + u_t * A) / (1.0 + A);
+  // vrel ~ 0 (neutron co-moving with the target) leaves the CM direction
+  // immaterial (the rotated term vanishes) — use `incident` so
+  // rotate_direction stays well-defined.
+  const core::Vec3 rel_dir = vrel > 1e-300 ? u_rel / vrel : incident;
+  const core::Vec3 rel_out = rotate_direction(rel_dir, mu_cm, phi);
+  const core::Vec3 u_out = u_cm + rel_out * (A / (1.0 + A) * vrel);
+  const double u_out_mag = u_out.norm();
+  const double e_out = energy * (u_out_mag * u_out_mag) / (y * y);
+  const core::Vec3 dir = u_out_mag > 1e-300 ? u_out / u_out_mag : incident;
+  return {e_out, dir};
 }
 
 } // namespace nse::physics

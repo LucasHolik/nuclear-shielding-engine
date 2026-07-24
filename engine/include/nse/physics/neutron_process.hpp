@@ -62,10 +62,20 @@ public:
 // target at N2; free-gas motion is N4), deposits the nuclear recoil
 // E_in - E_out locally (the kerma of the recoiling nucleus — its range is
 // negligible), and survives with the reduced energy. q_released = 0.
+// Since N4, behind the constructor switches (the Phase 6 idiom): with
+// `free_gas` set, a collision below E < threshold_kT * kT (and at ALL energies
+// for H1, ZA 1001 - the MCNP convention) samples the target's Maxwellian
+// motion (N4-D2), booking upscatter energy as q_released; static above the
+// threshold, and the static path draws NO RNG (bit-for-bit with N3 when
+// free_gas is off).
 class ElasticScatterProcess final : public NeutronProcess
 {
 public:
-  ElasticScatterProcess() = default;
+  explicit ElasticScatterProcess(bool free_gas = true,
+                                 double free_gas_threshold_kT = 400.0)
+      : free_gas_(free_gas), free_gas_threshold_kT_(free_gas_threshold_kT)
+  {
+  }
   bool handles(data::neutron::NeutronChannelClass cls) const override
   {
     return cls == data::neutron::NeutronChannelClass::elastic;
@@ -74,6 +84,10 @@ public:
   sample(transport::Particle &p, const data::Material &mat, std::size_t nuclide,
          const data::Material::NeutronChannelView &ch, random::Rng &rng,
          transport::ParticleStack &secondaries) const override;
+
+private:
+  bool free_gas_;
+  double free_gas_threshold_kT_;
 };
 
 // Absorption with photon production — the ONE class behind every D8
@@ -146,6 +160,34 @@ public:
 private:
   bool photon_production_;
   double production_cutoff_;
+};
+
+// Thermal S(alpha,beta) scattering (N4-D5) — the ONE class behind both thermal
+// channels of a material with a bound law. The neutron SURVIVES:
+//   * thermal_inelastic: (E_out, mu) from the law's bound TabulatedAESampler
+//     (2001, lab frame); booking per the N4-D2 dE rule (upscatter from the bath
+//     books q_released, downscatter deposits the recoil), with the free-gas
+//     ceiling clamp;
+//   * thermal_elastic: E_out = E_in EXACTLY (the incoherent-elastic treatment:
+//     momentum exchanged with the bound lattice, no energy - deposited = 0,
+//     q_released = 0), mu from the closed-form inverse CDF of
+//     p(mu) proportional to exp(-2 E W (1 - mu)).
+// Registered unconditionally by make_neutron_processes: a material without a
+// law exposes no thermal channel, and a channel that cannot fire draws nothing
+// (the N2-D7 convention; process-set changes stay stream-safe).
+class ThermalScatterProcess final : public NeutronProcess
+{
+public:
+  ThermalScatterProcess() = default;
+  bool handles(data::neutron::NeutronChannelClass cls) const override
+  {
+    return cls == data::neutron::NeutronChannelClass::thermal_inelastic ||
+           cls == data::neutron::NeutronChannelClass::thermal_elastic;
+  }
+  NeutronSampleResult
+  sample(transport::Particle &p, const data::Material &mat, std::size_t nuclide,
+         const data::Material::NeutronChannelView &ch, random::Rng &rng,
+         transport::ParticleStack &secondaries) const override;
 };
 
 // The D8 residual lump (table id 2): the neutron-multiplying / multi-particle

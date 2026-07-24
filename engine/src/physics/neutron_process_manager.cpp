@@ -27,7 +27,11 @@ NeutronProcessManager::sigmas(const data::Material &mat, double energy) const
     for(std::size_t c = 0; c < nc; ++c)
     {
       const data::Material::NeutronChannelView ch = mat.neutron_channel(i, c);
-      const double macro = density * ch.xs->at(energy);
+      // N4-D3: read the cross section EXCLUSIVELY through Material's query, so
+      // "what a channel's xs is" is Material's private concern (thermal
+      // replacement lands behind it in N4 with zero walk edits). Implemented
+      // today as exactly ch.xs->at(E) — identical arithmetic, bit-for-bit.
+      const double macro = density * mat.neutron_channel_xs(i, c, energy);
       s.total += macro;
       if(is_scatter(ch.cls))
         s.scatter += macro;
@@ -84,7 +88,7 @@ NeutronSampleResult NeutronProcessManager::sample_walk(
       any = true;
       last_i = i;
       last_c = c;
-      acc += density * ch.xs->at(energy);
+      acc += density * mat.neutron_channel_xs(i, c, energy); // N4-D3 (see above)
       if(acc >= target)
         return handler(ch.cls)->sample(p, mat, i, ch, rng, secondaries);
     }
@@ -137,7 +141,8 @@ NeutronSampleResult NeutronProcessManager::sample_absorber(
 NeutronProcessManager make_neutron_processes(const NeutronPhysicsOptions &opt)
 {
   NeutronProcessManager pm(/*inelastic_survives=*/opt.inelastic_transport);
-  pm.add(std::make_unique<ElasticScatterProcess>());
+  pm.add(std::make_unique<ElasticScatterProcess>(opt.free_gas,
+                                                 opt.free_gas_threshold_kT));
   // Absorption always; it serves the staged inelastic mapping only when
   // inelastic transport is off (no InelasticProcess registered).
   pm.add(std::make_unique<AbsorptionProcess>(
@@ -146,6 +151,11 @@ NeutronProcessManager make_neutron_processes(const NeutronPhysicsOptions &opt)
   if(opt.inelastic_transport)
     pm.add(std::make_unique<InelasticProcess>(opt.photon_production,
                                               opt.production_cutoff));
+  // Thermal S(alpha,beta) scattering, registered unconditionally (N4-D5): a
+  // material without a bound law exposes no thermal channel, so it never fires
+  // and draws nothing (stream-safe; the N2/N3-equivalence configs are
+  // bit-for-bit).
+  pm.add(std::make_unique<ThermalScatterProcess>());
   pm.add(std::make_unique<ResidualAbsorptionProcess>());
   return pm;
 }

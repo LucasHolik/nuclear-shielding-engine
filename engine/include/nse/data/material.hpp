@@ -418,6 +418,25 @@ public:
   // free-atom elastic for H1 (D7/D9 — consumed from stage N4).
   neutron::ThermalLaw neutron_thermal_law() const { return thermal_law_; }
   double neutron_thermal_cutoff() const { return thermal_cutoff_; }
+  // Material temperature as kT (MeV) — a CONSTANT (293.6 K, the one
+  // temperature the library is Doppler-broadened at; N4-D1). No setter in
+  // v1: a freely settable temperature would silently contradict the bound
+  // sigma tables. The free-gas target sampler and the thermal physics read
+  // this; when a multi-temperature library lands it becomes a bind-time
+  // field validated against the library (the seam is already here).
+  double neutron_kT() const { return neutron::thermal_kT; }
+
+  // --- bound thermal S(alpha,beta) law views (Phase 8 N4; views only) -------
+  // Consumed by ThermalScatterProcess for the two thermal channels. Valid only
+  // when a law is bound (neutron_thermal_law() != none); std::logic_error
+  // otherwise. Lifetime: the sampler views the thermal library, which must
+  // outlive this Material (the N1 lifetime rule).
+  const TabulatedAESampler &neutron_thermal_inelastic_law() const;
+  // The incoherent-elastic law is present only for laws carrying the elastic
+  // parameters (H in H2O has it; H in CH2 does not). W is the Debye-Waller
+  // factor (1/MeV) driving the closed-form mu sampler (N4-D5).
+  bool neutron_thermal_has_elastic() const { return thermal_has_elastic_; }
+  double neutron_thermal_debye_waller() const { return thermal_elastic_dw_; }
   // Macroscopic two-photon in-flight annihilation cross section for a
   // positron of kinetic energy E: n_e * sigma_Heitler(E) [1/cm], with n_e
   // the material electron density and sigma the analytic Heitler free-
@@ -574,8 +593,13 @@ private:
   {
     int mt;
     neutron::NeutronChannelClass cls;
-    double q;          // MeV; 0 for the residual lump
-    LinearXsTable xs;  // reaction / residual cross section, barns
+    double q; // MeV; 0 for the residual lump
+    // Reaction / residual cross section (barns). A view over the neutron
+    // library for ordinary channels, over the THERMAL library for
+    // thermal_inelastic, and EMPTY for thermal_elastic (its cross section is
+    // the bind-time closed-form tabulation below). N4-D3: read only through
+    // Material::neutron_channel_xs, never dereferenced by the walk.
+    std::optional<LinearXsTable> xs;
     // N3: the inelastic outgoing-neutron law (>= 1 slot for inelastic; empty
     // otherwise) with its per-slot applicability, and the resolved photon
     // source (a key into the nuclide's photon_tables, or the fallback mode).
@@ -583,6 +607,15 @@ private:
     std::vector<PairTable> applicability; // per slot when multi-law
     neutron::NeutronPhotonMode photon_mode = neutron::NeutronPhotonMode::none;
     int photon_source_mt = -1; // key into NeutronNuclide::photon_tables
+    // N4 thermal gating (H1 in a material with a bound law). `thermal_gated_free`
+    // marks the free MT=2 channel that answers 0 below the cutoff (replaced by
+    // the thermal channels there). thermal_elastic carries its closed-form xs
+    // tabulated onto the below-cutoff material grid (owned): BOTH the flat
+    // Sigma_t sum and neutron_channel_xs read this one tabulation, so the
+    // N2-D2 walked-sum == flat assert stays exact (N4-D4).
+    bool thermal_gated_free = false;
+    std::vector<double> thermal_grid = {};  // below-cutoff abscissae (thermal_el)
+    std::vector<double> thermal_sigma = {}; // matching closed-form sigma, barns
   };
   struct NeutronNuclide
   {
@@ -612,6 +645,13 @@ private:
   const NeutronData *neutron_bound_ = nullptr;
   neutron::ThermalLaw thermal_law_ = neutron::ThermalLaw::none;
   double thermal_cutoff_ = 0.0;
+  // Bound thermal-law state (N4): the incoherent-inelastic lab distribution
+  // sampler and the incoherent-elastic closed-form parameters. Set at
+  // bind_neutron when a law is declared; views the thermal library.
+  std::optional<TabulatedAESampler> thermal_inelastic_sampler_;
+  bool thermal_has_elastic_ = false;
+  double thermal_elastic_sigma_b_ = 0.0; // barns
+  double thermal_elastic_dw_ = 0.0;      // W, 1/MeV
 
   static Material finalize(std::string name, std::vector<Element> components,
                            double density_g_cm3);
