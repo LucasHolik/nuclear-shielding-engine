@@ -189,7 +189,6 @@ neutron transport) is marked _(planned)_.
 | `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
 | `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs.                                                                      | Enforces the acceptance criteria that graduate into permanent regressions.                   |
 | `rough_plan.txt`       | Locked decisions, interaction tables, milestone ladder.                                                                                                                                                                                                        | Project-level source of truth.                                                               |
-| `cpp/`, `main.cpp`     | **Legacy prototype** (natural units, mass attenuation in cm²/g). May be referenced, **never extended.**                                                                                                                                                        | None — pre-rewrite code.                                                                     |
 
 ## Engine internals (`engine/include/nse/`, `engine/src/`)
 
@@ -365,8 +364,8 @@ not the hot path).
 ### Foundations — `nse/core/` (built)
 
 Header-only value types and constants shared everywhere. `Vec3` is the
-engine's own trivially-copyable double-3 (the legacy `cpp/Vector3D` is not
-extended); `constants` is the single home of the physics constants and the
+engine's own trivially-copyable double-3; `constants` is the single home of
+the physics constants and the
 Avogadro/barn factors the data layer aliases (one definition).
 
 ### RNG — `nse/random/` (built, hot path; SOLID relaxed)
