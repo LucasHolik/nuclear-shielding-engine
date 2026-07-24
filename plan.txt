@@ -1090,38 +1090,261 @@ Work packages
 
 STAGE N5 — INTEGRAL VALIDATION + CLOSE-OUT
 ------------------------------------------
-Work packages:
-  N5.1 Neutron dose: committed flux-to-dose conversion coefficients for
-       neutrons (ICRP 74 / ICRU 95 ambient dose H*(10), the photon table's
-       sibling in tests/references with the same provenance discipline);
-       tally::dose folds neutron spectra unchanged (it is already
-       species-agnostic — caller supplies the table).
-  N5.2 Source realism: Watt fission spectrum option on the existing Source
-       seam (a sampled-energy decorator or new Source subclass — no loop
-       involvement), parameters for Cf-252; the cask smoke source.
-  N5.3 Cask acceptance: the storage-cask preset goes fully live (borated
-       resin doing its job): Cf-252-like source in the cavity ->
-       detector-shell neutron flux, capture-gamma flux, and TOTAL dose
-       (neutron + secondary photon) with R < 10% at smoke-test scale;
-       the lumped-residual fraction over the cask spectrum measured and
-       recorded (D8); FOM with/without the importance map (D12).
-  N5.4 Code-to-code / published-benchmark check (O2): one committed
-       layered slab or sphere benchmark (neutron transmission + secondary
-       gamma dose) with statistical-compatibility acceptance — the
-       neutron sibling of the Phase 4 G-P buildup gate.
-  N5.5 Performance spot check (Release, cask): wall-clock per history and
-       the Sigma_t lookup share profiled; accepted as measured, no
-       speculative acceleration (the Phase 5/6 policy — the union-grid
-       binary search is the candidate hot spot; optimise only if it shows).
-  N5.6 Bookkeeping to close the phase: ARCHITECTURE.md (new seams: neutron
-       data layer, NeutronProcess family, the generic neutral loop, driver
-       dispatch note resolved), rough_plan.txt Phase 8 DONE entry with
-       measured numbers, edge_cases.txt entries (D8 lump, O-in-water
-       free-gas, below-window termination, fallback level gammas,
-       isotropic neutron-born gammas), docs/physics_and_simulation.typ
-       updates where implementation diverged from the write-up, pipeline
-       README. Decide-by-plan item: whether neutron transport defaults ON
-       in the cask preset GUI (Phase 9 will surface it either way).
+The phase lands: the storage cask runs its design case end to end — a
+Cf-252-like Watt source in the cavity, neutrons moderating and captured in
+the borated resin, capture gammas riding the shared stack into the Phase
+6/7 photon-electron machinery — with error-barred TOTAL dose at the
+detector shell, one external benchmark passed, and every deliberate
+approximation of the phase measured and recorded rather than assumed.
+
+DETAILED IMPLEMENTATION PLAN (written against the N1..N4-delivered
+surface: Material::bind_neutron with the full N4 thermal binding and the
+manifest's per-nuclide residual statistics (residual_mts /
+residual_max_fraction_of_total); make_neutron_processes defaulting to the
+full N3+N4 physics; the shared FlightLoop with the generic WeightControl
+VR and the D10 q_released ledger; sim::Simulation's three-loop dispatch +
+RunResult::mean_q_released; tally::FluxToDoseTable / fold_flux_to_dose
+(Phase 6 D6 — table-agnostic, log-log, hard error outside coverage) with
+the committed ICRU 95 photon table in tests/references;
+transport::Tallies {transmission, uncollided, flux, deposition}; the
+species-aware Source seam (PencilBeam / PointIsotropic); the app's
+storage-cask preset (nested finite z-cylinders, importances 1,1,2,4,8,16)
+mirrored by the A5 engine smoke in test_transport_3d.cpp; and the V-N4c
+published-curve check + V-N4d resin-capture records explicitly deferred
+into this stage).
+
+ENGINE + TESTS only; no pipeline, data_format.md, or binary change (O1
+does not touch this stage). The stage's two external inputs — the neutron
+flux-to-dose coefficients and the O2 benchmark — are committed REFERENCES
+under tests/references with provenance notes, never runtime inputs (the
+Lockwood lesson binds throughout: no number is committed that was not
+verifiably sourced in-session).
+
+Stage-local design decisions (N5-D1..N5-D8)
+- - - - - - - - - - - - - - - - - - - - - -
+
+N5-D1. The neutron flux-to-dose table is reference DATA, not code. The
+    dose seam already folds neutron spectra unchanged (FluxToDoseTable is
+    table-agnostic by design — the caller supplies the table; SRP holds,
+    zero engine edits). What lands is
+    tests/references/flux_to_dose_neutron_ambient.{json,provenance.md} —
+    the photon table's sibling: first choice the neutron ambient-dose
+    h*(E) set from the SAME ICRU 95 report the photon table was
+    transcribed from (the retrieval route proven 2026-07-12; exact table
+    id + spot anchors recorded in the provenance note at transcription
+    time), fallback the ICRP 74 neutron H*(10) conversion set — whichever
+    is verifiably retrievable this session. Coverage must span the
+    transported spectrum (thermal ~1e-9 MeV up to the 20 MeV source
+    ceiling); a spectrum bin outside the table is already a hard error in
+    fold_flux_to_dose, which is exactly the wanted behaviour (dose
+    coefficients are never silently extrapolated) — the cask spectrum
+    edges are chosen inside coverage.
+
+N5-D2. Species-resolved flux — the ONE engine seam change the stage
+    needs. A coupled cask run must tally neutron flux and secondary-photon
+    flux separately (two different dose tables fold them), but
+    transport::Tallies carries one flux slot scored by whichever loop
+    walks a track. The smallest correct extension, on the modified-SOLID
+    line: Tallies grows three optional per-species slots — flux_photon,
+    flux_neutron, flux_electron, all default nullptr — and each loop
+    scores `flux` (semantics unchanged) plus ITS slot. The species choice
+    is resolved ONCE at loop construction (each loop/instantiation picks
+    its slot from Tallies into a member — the FlightLoop Physics policy
+    already knows its species at compile time), so the inner scoring
+    block gains exactly one more null-check of the shape it already pays
+    — no ParticleType branch, no RNG, no arithmetic when null.
+    TrackLengthTally itself is untouched (SRP: it stays pure
+    accumulation; the split lives in the wiring). Every existing suite is
+    bit-for-bit by construction (new pointers null everywhere old); the
+    new invariant is the partition identity — flux_photon + flux_neutron
+    + flux_electron == flux, bin by bin, EXACTLY, when all four are wired
+    (V-N5e). This is the stage's one declared edit near the shared loop:
+    tally plumbing, not physics — the Open/Closed acceptance check
+    narrows to "no physics/control-flow/RNG edit" rather than an empty
+    diff, stated honestly in the gate.
+
+N5-D3. The Watt source is a Source DECORATOR — no loop involvement.
+    transport::WattSpectrumSource wraps any inner Source (the decorator
+    option of the stub, chosen over a subclass so position/direction
+    sampling is never duplicated: PointIsotropic under it in the cask,
+    PencilBeam under it in the benchmark if needed, same energy law):
+    emit() delegates, then overwrites the energy with a Watt draw.
+    Sampling is the standard EXACT closed-form construction (no rejection
+    in the base draw): w from a Maxwellian at temperature `a` by the
+    two-log-plus-cos^2 identity, then E = w + a^2 b/4 +
+    (2u-1) sqrt(a^2 b w) — the MCNP/OpenMC scheme; draw order pinned as
+    (u1, u2, u3 for the Maxwellian, u4 for the shift) by V-N5f. Ceiling
+    guard: the Watt tail is unbounded but a source above
+    mat.neutron_e_max() is a HARD error (N2-D6), so the decorator takes
+    e_max (the library ceiling, 20 MeV, for the cask) and RESAMPLES the
+    whole draw at or above it — the variable draw count is
+    per-history-substream-safe (the N4-D7 free-gas precedent), the
+    clipped fraction for Cf-252 at 20 MeV is negligible (order 1e-6,
+    counted by V-N5b, edge_cases entry). Constructor validates a > 0,
+    b >= 0, e_max > 0. Cf-252 parameters a = 1.025 MeV, b = 2.926 /MeV
+    land as named constants with a provenance comment (the MCNP-manual
+    values, verified in-session before commit); the sampler gate compares
+    against the analytic pdf AT the committed parameters, so it is
+    correct independently of the literature question.
+
+N5-D4. The cask acceptance harness mirrors the preset, engine-side.
+    Engine tests do not depend on app code (the standing rule; the A5
+    cask smoke already mirrors the layout) — N5.3 reuses that idiom with
+    the SAME dimensions, materials, and importances as
+    make_storage_cask (air cavity 40/90, steel liner 45/95, lead 55/105,
+    borated resin 70/120, steel outer 73/123, air detector shell 100/150
+    cm; importances 1,1,2,4,8,16), the dimensions living once in a small
+    test-side table with a comment pinning them to storage_cask.cpp (a
+    compile-time app dependency would drag GUI code into engine tests —
+    rejected). Materials are triple-bound (photon + neutron everywhere;
+    electron per the O4 arm), per-cell flux uses the analytic
+    cylinder-shell volumes, and the importance map is ON for the headline
+    numbers. Smoke scale: the history count is set by the R < 10% target
+    and RECORDED, not guessed. The run's deliverables (all landing in
+    changes_N5.txt + the rough_plan DONE entry):
+      - detector-shell neutron flux and capture-gamma flux, R < 10%;
+      - TOTAL detector-shell dose = neutron spectrum folded with the
+        N5-D1 table + photon spectrum folded with the committed photon
+        table — recorded BOTH O4 ways: kerma-grade (electron coupling
+        off) and full coupling (electron production on);
+      - the lumped-residual fraction over the cask spectrum (N5-D5);
+      - neutron FOM with and without the importance map (D12 — the
+        Phase 5 photon publication repeated for neutrons);
+      - wall-clock per history (N5-D7).
+
+N5-D5. The residual-lump measurement (the D8 promise, made concrete).
+    NO new tally machinery and no per-step counters in the loop: the
+    cask run already tallies the energy-binned neutron flux per cell, so
+    the residual fraction is pure post-processing over existing queries —
+    f_residual = sum over cells/bins of phi * Sigma_residual(E_mid)
+    divided by the same sum with Sigma_t, where Sigma_residual is walked
+    from the channel roster (class residual) through
+    Material::neutron_channel_xs and Sigma_t is neutron_sigma_total
+    (SRP: the measurement composes the seams, it does not add one). The
+    manifest's residual_max_fraction_of_total already bounds the
+    pointwise worst case per nuclide (recorded at N1); this is the
+    flux-weighted cask number D8 promised — expected small, since the
+    lumped thresholds live above ~5-8 MeV where the Watt tail is thin.
+    Recorded per cell and in total; the docs/edge_cases.txt D8 entry
+    gains the measured numbers.
+
+N5-D6. The O2 benchmark — resolution rules (N5.4). Preference order:
+      1. a published measured layered-slab transmission benchmark
+         compiled in Shultis & Faw (water / polyethylene / iron;
+         neutron transmission + secondary-gamma dose), transcribed with
+         provenance;
+      2. a published MCNP/OpenMC sample-problem result with citable
+         numbers;
+      3. if NEITHER is verifiably retrievable in-session, the stage does
+         NOT close (the N1 "does not close on skips" rule): the harness
+         lands wired with a pinned self-reference clearly labelled
+         non-external, the V-N4c thermal-shape check (folded in here by
+         N4) stays unresolved, and the phase close-out blocks on a
+         session that can source the reference.
+    Acceptance is STATISTICAL COMPATIBILITY — means within combined
+    error bars, or a recorded tolerance band honestly reflecting the
+    benchmark's own stated precision (transmission measurements carry
+    few-% scatter) — the Phase 4 G-P buildup idiom exactly: committed
+    reference JSON + provenance.md + a Catch2 gate. Geometry is a 1D
+    slab stack (SlabGeometry, the V-N2b sibling) unless the chosen
+    benchmark is spherical, in which case the CSG sphere path is
+    exercised instead — decided with the benchmark in hand, recorded in
+    the change log.
+
+N5-D7. Performance: measured, never CI-gated. One Release-mode cask
+    timing — wall-clock per history, plus the neutron_sigma_total share
+    (perf if available in-session, else a coarse bracket: the full run
+    vs a lookup micro-benchmark sweeping the recorded cask spectrum) —
+    recorded in changes_N5.txt. Acceptance = the numbers exist and are
+    sane; NO optimisation lands unless the measurement implicates a hot
+    spot (the Phase 5/6 no-speculative-acceleration policy, both
+    directions — the union-grid binary search is the declared candidate
+    and is judged by the number, not by intuition). CI never asserts on
+    timing (flaky by construction); the FOM numbers of N5-D4 carry the
+    statistical-efficiency story.
+
+N5-D8. Close-out decisions resolved BY the recorded numbers, not by
+    taste: (a) O4 — whether the cask dose headline defaults to full
+    electron coupling: decided from the N5-D4 kerma-vs-coupled dose
+    delta against its run-time cost (delta inside the error bars at
+    smoke scale => kerma stays the default cask path, the coupled number
+    the recorded cross-check); (b) the deferred decide-by-plan item —
+    whether neutron transport defaults ON in the cask preset GUI:
+    decided from the same runs' wall-clock (Phase 9 surfaces the toggle
+    either way). Both decisions land with their numbers in the
+    rough_plan.txt DONE entry and the change log. RNG: the stage adds no
+    collision physics, so no draw-order rules beyond N5-D3's source
+    draws; V-N5f pins the full-cask stream end to end.
+
+Work packages
+- - - - - - -
+  N5.1 Neutron dose reference (N5-D1): transcribe + commit the neutron
+       h*(E) table with its provenance note; unit gate V-N5a in the
+       photon dose-test idiom (exact values at grid points, hand-computed
+       log-log interpolants between them, hard error outside coverage,
+       a fold smoke over a toy spectrum). No engine code.
+  N5.2 Species-resolved flux slots (N5-D2) and the Watt decorator
+       (N5-D3), each its own commit, landed before the cask run needs
+       them:
+       - Tallies growth + per-loop slot pickup; V-N5e partition identity;
+         all existing suites green unchanged (the all-null bit-for-bit
+         proof);
+       - WattSpectrumSource + the Cf-252 constants; V-N5b sampler gate
+         (sampled mean vs the analytic 3a/2 + a^2 b/4 and variance,
+         chi-square vs the analytic pdf shape, the ceiling-resample
+         count recorded, constructor validation).
+  N5.3 Cask acceptance (N5-D4/D5): the mirrored-preset fixture,
+       triple-bound materials, both O4 arms, the residual-fraction
+       post-processing, the FOM A/B; V-N5c gates the statistical targets
+       and runs the strict Debug V4 audit over the full coupled
+       n->gamma->e cascade in the real cask geometry — the deepest
+       ledger exercise of the phase; the recorded numbers are asserted
+       sane (finite, positive, resin capture-dominance direction
+       consistent with V-N4d) rather than pinned to magic values.
+  N5.4 The benchmark (N5-D6): resolve O2, commit reference + provenance,
+       V-N5d statistical-compatibility gate — closing the V-N4c
+       published-curve debt folded in from N4.
+  N5.5 Performance spot check (N5-D7): the Release cask timing + lookup
+       share, measured and recorded; no CI assertion.
+  N5.6 Bookkeeping + close-out (N5-D8): ARCHITECTURE.md (the species
+       flux slots under the tally/transport seams, WattSpectrumSource
+       under the Source seam, the milestone banner advanced to "Phase 8
+       complete"); docs/edge_cases.txt (the D8 residual lump WITH its
+       measured cask fraction; the Watt ceiling resample with its count;
+       anything the cask runs surface); rough_plan.txt Phase 8 DONE
+       entry with the measured numbers and both N5-D8 decisions;
+       docs/physics_and_simulation.typ updated where the implementation
+       diverged from the write-up (Typst rebuilt per the standing
+       convention); tools/data_pipeline README note; changes_N5.txt (the
+       N1..N4 precedent).
+
+Validation (committed-binary CI regressions; data absence FAILS, not
+skips; ASCII test names):
+  V-N5a the neutron dose table: exact grid anchors, hand log-log
+        interpolants, hard out-of-coverage error, toy-spectrum fold;
+  V-N5b the Watt sampler: analytic moments + pdf shape at the committed
+        (a, b), the pinned draw order, the ceiling-resample count;
+  V-N5c the cask acceptance: R < 10% on detector-shell neutron flux,
+        capture-gamma flux, and folded TOTAL dose; strict Debug V4 over
+        the full cascade; recorded numbers present and sane;
+  V-N5d the O2 benchmark: statistical compatibility with the committed
+        external reference (the stage stays open on rule 3 of N5-D6);
+  V-N5e the flux partition identity (photon + neutron + electron == the
+        species-blind flux, exactly) plus the all-null bit-for-bit
+        carried by every pre-existing suite;
+  V-N5f same-seed determinism over the full cask configuration (Watt
+        source, coupled n->gamma->e, VR on) — bitwise-equal tallies on
+        re-run, the stage's stream pin.
+
+Gate to pass N5: V-N5a..f green as CI regressions (V-N5d against a real
+external reference — else the stage stays open); full C++ suite green in
+Debug + Release; every pre-existing suite bit-for-bit (the species slots
+are null everywhere old); flight_loop.hpp / neutron_loop / simulation.cpp
+/ the roster-walk mechanics free of any physics, RNG, or control-flow
+edit — the ONE permitted diff is the N5-D2 tally-slot pickup and its
+null-checked scoring line, declared up front; app ON + OFF smoke per the
+N1 idiom, with and without the neutron binaries; the N5.6 close-out
+bookkeeping landed, including both N5-D8 decisions.
 
 Acceptance to declare Phase 8 done: all V-N gates green as CI regressions;
 full suite green in Debug + Release, app ON + OFF; every pre-existing suite
