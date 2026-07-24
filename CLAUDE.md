@@ -73,8 +73,6 @@ and do not let it drift from the code.
 - `data/photon/` — NIST XCOM photon data. **Kept as a validation/regression
   reference only**, not the runtime data source (runtime uses preprocessed
   EPICS2017/ENDF data).
-- `cpp/`, `main.cpp` — legacy prototype code. May be referenced but the
-  engine is a full rewrite; do not extend the legacy code.
 
 ## Git workflow
 
