@@ -3,8 +3,7 @@
 // Vec3: the engine's own 3-vector value type (double3). Trivially copyable,
 // header-only, inline-thin — it lives in the hot path (particle position and
 // direction move every flight step), so it is a plain struct with free-ish
-// member math and NO virtual dispatch, NO allocation. The legacy
-// cpp/Vector3D is NOT extended (CLAUDE.md: legacy code is reference-only).
+// member math and NO virtual dispatch, NO allocation.
 //
 // Units are caller-defined (cm for positions, dimensionless unit vectors for
 // directions); Vec3 is pure geometry and carries none.

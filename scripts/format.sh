@@ -6,8 +6,7 @@
 #     C++     -> clang-format   (.clang-format: LLVM base, 2-space indent)
 #     Python  -> ruff format    (tools/data_pipeline/pyproject.toml: 4-space)
 #
-# C++ is formatted under engine/, app/, and tests/. The legacy prototype
-# (cpp/, root main.cpp) is intentionally left alone. Python is formatted
+# C++ is formatted under engine/, app/, and tests/. Python is formatted
 # under tools/data_pipeline/.
 #
 # Usage:
@@ -69,9 +68,8 @@ if [[ "${DO_CPP}" -eq 1 ]]; then
     exit 1
   fi
 
-  # Collect C++ sources under the active dirs (legacy cpp/ and root main.cpp
-  # are excluded by not searching them). `mapfile` is bash 4+, so populate the
-  # array with a read loop to stay bash 3.2-safe (Apple's stock /bin/bash).
+  # Collect C++ sources under the active dirs. `mapfile` is bash 4+, so populate
+  # the array with a read loop to stay bash 3.2-safe (Apple's stock /bin/bash).
   cpp_files=()
   while IFS= read -r f; do
     cpp_files+=("$f")
