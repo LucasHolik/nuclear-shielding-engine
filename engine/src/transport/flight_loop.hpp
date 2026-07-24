@@ -67,7 +67,7 @@ public:
   FlightLoop(const geometry::Navigator &nav, Physics physics, LoopConfig cfg,
              Tallies tallies)
       : nav_(nav), phys_(std::move(physics)), cfg_(std::move(cfg)),
-        tallies_(tallies)
+        tallies_(tallies), species_flux_(phys_.species_flux_slot(tallies))
   {
     // The bump must clear the geometry layer's crossing tolerance by orders
     // of magnitude, or a bumped particle could re-report the surface it just
@@ -159,10 +159,15 @@ public:
         break;
       }
 
-      // Move, scoring track length in this cell.
+      // Move, scoring track length in this cell — both the species-blind flux
+      // and this loop's own species slot (N5-D2; the slot was resolved once at
+      // construction, so this is one extra null-check, no ParticleType branch).
       p.position += p.direction * d;
       if(tallies_.flux)
         tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, d,
+                             p.energy);
+      if(species_flux_)
+        species_flux_->score(static_cast<std::size_t>(cell), p.weight, d,
                              p.energy);
 
       if(d_bound <= d_coll)
@@ -384,6 +389,10 @@ private:
   Physics phys_;
   LoopConfig cfg_;
   Tallies tallies_;
+  // This loop's per-species flux slot (N5-D2), picked from `tallies_` by the
+  // compile-time Physics policy at construction; null when unwired (every
+  // pre-N5 run) so the scoring block pays nothing.
+  tally::TrackLengthTally *species_flux_ = nullptr;
 };
 
 } // namespace nse::transport::detail

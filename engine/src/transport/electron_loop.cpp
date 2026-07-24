@@ -18,7 +18,8 @@ namespace nse::transport
 ElectronLoop::ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg,
                            Tallies tallies,
                            const physics::ElectronProcessManager *epm)
-    : nav_(nav), cfg_(std::move(cfg)), tallies_(tallies), epm_(epm)
+    : nav_(nav), cfg_(std::move(cfg)), tallies_(tallies), epm_(epm),
+      species_flux_(tallies.flux_electron)
 {
   static_assert(kBoundaryBump > 100.0 * geometry::kSurfaceTolerance);
   if(!(cfg_.electron_f_max > 0.0 && cfg_.electron_f_max < 1.0))
@@ -327,6 +328,9 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     // convention); exact mode books only the traversed part of the step.
     if(tallies_.flux)
       tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, traversed,
+                           p.energy);
+    if(species_flux_)
+      species_flux_->score(static_cast<std::size_t>(cell), p.weight, traversed,
                            p.energy);
 
     // Continuous (restricted) energy loss by range inversion; the difference

@@ -36,6 +36,11 @@ struct PhotonPhysics
   {
     return energy < energy_cutoff;
   }
+  // N5-D2: the photon instantiation scores the photon flux slot.
+  tally::TrackLengthTally *species_flux_slot(const Tallies &t) const
+  {
+    return t.flux_photon;
+  }
   FlightSigmas collision_sigmas(const data::Material &mat, double energy) const
   {
     const physics::ProcessManager::Sigmas s = pm->sigmas(mat, energy);

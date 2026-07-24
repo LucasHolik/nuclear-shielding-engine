@@ -1,0 +1,21 @@
+{
+  "quantity": "layered-slab neutron transmission (O2 benchmark, N5-D6)",
+  "status": "NON-EXTERNAL self-reference (rule 3) - the phase stays OPEN on O2",
+  "note": "See neutron_slab_transmission.provenance.md. The analytic leg is a self-contained physics gate (uncollided transmission = exp(-sum Sigma_t*x) from the committed ENDF/B-VIII library); the integral leg's total_transmission is a determinism pin captured from this engine, NOT an external benchmark.",
+  "configuration": {
+    "geometry": "1D slab stack along +x",
+    "layers": [
+      {"material": "Water (H2O, 1.0 g/cm3)", "thickness_cm": 5.0},
+      {"material": "Iron (7.87 g/cm3)", "thickness_cm": 3.0}
+    ],
+    "source": "2.0 MeV neutron pencil beam on the -x face",
+    "seed": "0x4E35DB",
+    "histories": 200000,
+    "photon_production": false
+  },
+  "reference": {
+    "total_transmission": 0.5560,
+    "tolerance_rel": 0.05,
+    "authority": "self-reference only (non-external)"
+  }
+}

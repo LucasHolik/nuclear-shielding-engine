@@ -836,3 +836,51 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   evaluated window without crashing (the N2-D6 hard-error rule stays for
   SOURCE energies; transport itself can now up-scatter). Counted; expected
   count is zero over any realistic run.
+
+* Phase 8 N5 (D8, the residual-lump measurement made concrete): the lumped
+  neutron-multiplying residual ((n,2n)/(n,3n)/... above ~5-8 MeV) is deposited
+  locally with Q booked 0. The flux-weighted residual fraction of Sigma_t over
+  the borated-resin layer of the cask spectrum is NEGLIGIBLE - measured at the
+  ~5e-7 level (well below 1e-6), because a Cf-252 Watt spectrum has a thin tail
+  above the multiplying thresholds and the resin has already moderated it. The
+  bounded, deliberate approximation D8 promised, now quantified over the real
+  cask spectrum (V-N5c / N5-D5). (n,2n) as a real multiplying channel remains
+  the first follow-up-phase candidate.
+
+* Phase 8 N5 (the Watt ceiling resample, N5-D3): WattSpectrumSource resamples
+  the whole energy draw when it lands at or above the material data-window
+  ceiling (20 MeV for the cask library), because a neutron above the ceiling is
+  a hard error (N2-D6). The clipped fraction for a Cf-252 spectrum at 20 MeV is
+  of order 1e-6 (measured, V-N5b) - negligible. The variable draw count is
+  per-history-substream-safe (the N4 free-gas precedent).
+
+* Phase 8 N5 (the roster-walk consistency assert, exposed by the first fast
+  integral run): the Debug NeutronProcessManager::sigmas() assert that the
+  walked channel sum equals the flat Sigma_t was written (N2-D2) assuming exact
+  equality, but the D8 residual clamp makes the walk exceed the flat MT=1 total
+  by interpolation noise wherever MT1 - transported dips negative and clamps to
+  0. This is invisible below ~3 MeV (where every pre-N5 neutron test lived) but
+  reaches ~2e-5 relative in the fast inelastic regime (Al-27 near 8.6 MeV). The
+  assert tolerance was widened from 1e-9 to 1e-4 (the clamp-noise level, with
+  margin); it still catches a genuine walk defect (orders larger). Permanent,
+  Debug-diagnostic only - no result or RNG stream depends on it.
+
+* Phase 8 N5 (the O4 delta is not isolated to the photon channel under VR
+  splitting): a coupled cask run's NEUTRON flux is NOT bit-identical to the
+  kerma-arm neutron flux at the same seed. Neutrons alone would drain first and
+  reproduce, but importance SPLITTING pushes neutron split-copies onto the same
+  per-history LIFO stack the secondary photons/electrons use, and that stack is
+  drained against ONE per-history RNG substream - so enabling electron coupling
+  (more stack entries) shifts the draining order and thus the neutron draws.
+  Expected and benign (both arms are unbiased estimators of the same means); it
+  just means the kerma-vs-coupled O4 dose delta cannot be read as a pure
+  photon-channel difference at fixed seed.
+
+* Phase 8 N5 (O2 benchmark, N5-D6 rule 3): no measured/published external
+  layered-slab neutron transmission benchmark was verifiably retrievable this
+  session, so V-N5d landed with an analytic uncollided-transmission anchor
+  (self-contained physics) plus a NON-external pinned self-reference. Phase 8 is
+  therefore NOT formally closed on O2 - a follow-up session with verifiable
+  access must transcribe a real benchmark (with provenance) and replace the
+  integral leg's self-reference. See
+  tests/references/neutron_slab_transmission.provenance.md.

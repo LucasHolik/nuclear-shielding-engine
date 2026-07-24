@@ -17,7 +17,35 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 8 stage N4 (thermal fidelity — free gas +
+Current milestone: **Phase 8 stage N5 (integral validation + close-out)** —
+the storage cask runs its design case end to end: a Cf-252-like Watt source in
+the cavity, neutrons moderating and capturing in the borated resin, capture
+gammas riding the shared stack into the Phase 6/7 photon-electron machinery,
+with an error-barred TOTAL detector-shell dose (neutron spectrum folded with a
+committed ICRP-74 H\*(10) table, secondary-photon spectrum with the ICRU-95
+photon table). The ONE engine seam change (N5-D2) is species-resolved flux:
+`transport::Tallies` grew three optional per-species slots (`flux_photon` /
+`flux_neutron` / `flux_electron`, all default null), each loop resolving its own
+slot ONCE at construction (the FlightLoop `Physics` policy / the ElectronLoop's
+fixed species) and scoring it beside the species-blind `flux` — one extra
+null-check, no ParticleType branch, every pre-N5 run bit-for-bit (the slots
+unwired). New `transport::WattSpectrumSource` (a Source DECORATOR wrapping any
+inner source, overwriting the energy with a closed-form Watt draw + ceiling
+resample; Cf-252 constants). The neutron dose table lands as committed
+reference DATA (`tests/references/flux_to_dose_neutron_ambient.*`), folded by
+the unchanged table-agnostic `FluxToDoseTable` seam. The residual-lump fraction
+(D8) and the neutron FOM A/B are pure post-processing over the existing tallies
++ channel roster (no new seam). One Debug-only edit outside the N5-D2 pickup:
+the `NeutronProcessManager::sigmas()` roster-walk-vs-flat-Sigma_t consistency
+assert had its tolerance widened from 1e-9 to the D8 residual-clamp noise
+(~1e-4), a latent N2 under-tolerance the first fast (Watt) integral run exposed
+— Debug-diagnostic only, no result or stream changes. O2 (the external
+transmission benchmark) could not be verifiably sourced this session, so V-N5d
+lands under N5-D6 rule 3 (an analytic uncollided-transmission anchor + a
+NON-external self-reference) and **Phase 8 is not formally closed on O2** until
+a session sources it.
+
+Prior milestone: **Phase 8 stage N4 (thermal fidelity — free gas +
 S(alpha,beta))** — neutrons thermalise for real. Engine-only (the N1 binaries
 already carried every thermal table). `neutron_kinematics` grew the **free-gas
 SVT target-motion sampler** (data-free math: `sample_free_gas_target` by the
@@ -519,7 +547,12 @@ The value types and the inner loops. `Particle` (trivially copyable, `weight`
 first-class) and `ParticleStack` (flat LIFO secondary bank — since Phase 6
 carrying real physics secondaries, not just split copies); `Source`
 interface + `PencilBeam` / `PointIsotropic` (species a constructor
-parameter since E1, default photon).
+parameter since E1, default photon). Since Phase 8 N5 `WattSpectrumSource` is a
+Source **decorator** (N5-D3): it wraps any inner source and overwrites the
+emitted energy with a closed-form Watt fission-spectrum draw (exact
+Maxwellian-shift construction + a resample above the data-window ceiling), so
+position/direction/species sampling is never duplicated — the Cf-252 cask
+source is `WattSpectrumSource` over `PointIsotropic`.
 
 Since Phase 8 N2 the free-flight/collide inner loop is a compile-time
 template, `detail::FlightLoop<Physics>` (in `engine/src/transport/flight_loop.hpp`
@@ -598,8 +631,19 @@ history so correlated events don't fake the error down. `dose` (Phase 6 D6)
 is the pure post-processing seam from tally results to dose figures:
 deposition → Gy per source particle (caller supplies the mass), and an
 energy-binned flux spectrum folded with a caller-supplied
-`FluxToDoseTable` (the committed reference coefficient set lives in
-`tests/references/flux_to_dose_ambient.*`, never as a runtime input).
+`FluxToDoseTable` (the committed reference coefficient sets live in
+`tests/references/flux_to_dose_ambient.*` for photons and, since Phase 8 N5,
+`flux_to_dose_neutron_ambient.*` for neutrons — ICRP-74 H\*(10); never runtime
+inputs). The seam is table-agnostic, so folding a neutron spectrum needed zero
+dose-code edits (N5-D1). Since Phase 8 N5 the `transport::Tallies` wiring struct
+also carries three optional **per-species track-length slots** (`flux_photon` /
+`flux_neutron` / `flux_electron`): a coupled cask must tally neutron and
+secondary-photon flux apart (they fold with different dose tables), so each loop
+scores its own slot beside the species-blind `flux`. `TrackLengthTally` itself
+is untouched (SRP: pure accumulation; the split lives in the wiring). All slots
+default null, so pre-N5 suites are bit-for-bit; when all wired the partition
+`flux_photon + flux_neutron + flux_electron == flux` holds bin by bin to
+round-off (V-N5e).
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 
