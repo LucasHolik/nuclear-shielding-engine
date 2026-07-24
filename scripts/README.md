@@ -41,8 +41,7 @@ Runs both formatters from their committed configs, so a plain
 `./scripts/format.sh` normalises the whole tree the same way on every machine:
 
 - **C++** → `clang-format` using `.clang-format` (LLVM base, **2-space** indent,
-  custom bracing). Applied under `engine/`, `app/`, and `tests/`; the legacy
-  prototype (`cpp/`, root `main.cpp`) is left untouched.
+  custom bracing). Applied under `engine/`, `app/`, and `tests/`.
 - **Python** → `ruff format` using `tools/data_pipeline/pyproject.toml`
   (`[tool.ruff]`, PEP-8 **4-space** indent). Applied under `tools/data_pipeline/`.
 
