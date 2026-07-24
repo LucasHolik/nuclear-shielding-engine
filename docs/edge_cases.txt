@@ -784,3 +784,55 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   and deposit their whole E_available budget locally (charged products +
   recoil, the D8 kerma logic). Never silent - counted by the pipeline and
   pinned by the resolution-reference test.
+
+* Phase 8 N4: free-gas upscatter books its energy gain as q_released (the
+  D10 ledger). A thermal elastic collision off a MOVING target can ADD
+  energy to the neutron (dE = E_out - E_in > 0); that energy is drawn from
+  the material thermal bath, so it is booked as q_released (deposited = 0)
+  exactly as capture books +S_n, keeping the strict V4 identity
+  source + vr_delta + q_released = deposited + escaped exact with no
+  tolerance. Downscatter books the recoil as deposited (q_released = 0).
+  Permanent D10 behaviour; pinned by V-N4b.
+
+* Phase 8 N4: incoherent-elastic S(alpha,beta) scattering (thermal_elastic,
+  present for H in CH2) transfers NO energy - momentum is exchanged with
+  the bound lattice, not the single nucleus. E_out = E_in exactly,
+  deposited = 0, q_released = 0; only the direction changes (the closed-form
+  mu sampler). The standard incoherent-elastic treatment.
+
+* Phase 8 N4: the free-gas target-velocity sampler uses the constant-cross-
+  section SVT scheme (MCNP/OpenMC) with NO Doppler-broadening rejection
+  correction (no DBRC). This is the standard treatment: none of our
+  nuclides has a low-lying resolved resonance near 293.6 K where DBRC
+  matters (that is a heavy-actinide / U-238 concern), and the pointwise
+  data is already Doppler-broadened at the one library temperature.
+  Revisit only if a validation gate ever implicates it.
+
+* Phase 8 N4: the O-in-H2O, C-in-CH2, and concrete-hydrogen scatterers are
+  treated as a FREE GAS (only the designated H1 in water/polyethylene gets
+  its bound S(alpha,beta) law; concrete's hydrogen borrows the H-in-H2O law,
+  O3). Standard practice - the bound-atom corrections for these are second
+  order next to hydrogen's. Now IN EFFECT (D9/O3); revisit only if a
+  validation gate says otherwise.
+
+* Phase 8 N4: the thermal_elastic cross section is closed-form
+  (sigma_b (1 - e^{-4EW})/(4EW)) but is TABULATED once at bind time onto the
+  below-cutoff material union grid, so both the flat Sigma_t sum and the
+  per-channel query read one definition and the walked-sum == flat Sigma_t
+  Debug assert stays EXACT below the cutoff (N4-D4). The tabulation-vs-
+  closed-form deviation is at interpolation-noise level on the dense thermal
+  grid (measured, not guessed); bind-time refinement points would be added
+  only if a measurement argued for them.
+
+* Phase 8 N4: a free-gas relative energy E_rel below the elastic angular
+  table's first incident row is CLAMPED to that row (the existing
+  NeutronAngularTable row-bracket convention, now exercised at thermal
+  energies). The sub-eV angular distribution is smooth and near-isotropic,
+  so the clamp is immaterial.
+
+* Phase 8 N4: a free-gas outgoing energy above the material window ceiling
+  (a Maxwellian-tail-impossible event in practice) is clamped to the
+  ceiling with the excess deposited locally, keeping transport inside the
+  evaluated window without crashing (the N2-D6 hard-error rule stays for
+  SOURCE energies; transport itself can now up-scatter). Counted; expected
+  count is zero over any realistic run.

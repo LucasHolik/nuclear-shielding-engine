@@ -17,32 +17,48 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 8 stage N3 (inelastic + capture gammas — the
+Current milestone: **Phase 8 stage N4 (thermal fidelity — free gas +
+S(alpha,beta))** — neutrons thermalise for real. Engine-only (the N1 binaries
+already carried every thermal table). `neutron_kinematics` grew the **free-gas
+SVT target-motion sampler** (data-free math: `sample_free_gas_target` by the
+constant-xs composition-rejection scheme, `free_gas_relative_energy`, and the
+full vector `free_gas_elastic_outgoing`, reducing exactly to the static
+identities at V_t = 0). `ElasticScatterProcess` gained the free-gas constructor
+switch (below E < threshold_kT·kT and at all energies for H1, the CM table
+sampled at E_rel; static above, drawing no RNG); upscatter books the bath
+energy as `q_released` (the D10 ledger). `Material` grew `neutron_kT()` (293.6
+K constant, no setter — N4-D1) and, for a material declaring a thermal law,
+appends two H1 channels (**`thermal_inelastic`**, the bound AE law, and
+**`thermal_elastic`**, the closed-form incoherent-elastic) behind the
+cutoff-gated `neutron_channel_xs` (the roster walk reads xs exclusively through
+that query since N4.1), rebuilding the flat Sigma_t below the cutoff with a
+duplicated-abscissa edge pair. The process family gained
+**`ThermalScatterProcess`** (both thermal classes: the reused
+`TabulatedAESampler` for inelastic, the closed-form inverse-CDF mu for
+elastic), registered unconditionally by `make_neutron_processes`
+(`NeutronPhysicsOptions` grew `{free_gas, free_gas_threshold_kT}`;
+S(alpha,beta) is a binding-level choice). The swap touched neither
+`flight_loop.hpp`, `neutron_loop`, `simulation.cpp`, nor the roster-walk
+mechanics (the Open/Closed acceptance check). Validated V-N4a..f against the
+real binaries (the infinite-medium Maxwellian flux; the ledger closes with
+bath exchange); photon/electron suites bit-for-bit.
+
+Prior milestone: **Phase 8 stage N3 (inelastic + capture gammas — the
 coupling stage)** — neutron-born photons ride the shared stack into the full
-Phase 6/7 photon-electron machinery. Engine-only (the N1 binaries already
-carried every table). New **data-layer sibling samplers** (SRP siblings of the
-existing ragged samplers, sharing only the on-disk encoding): `PairTable`
-(kind 2.10 (x,y) evaluator), `NeutronSpectrumSampler` (2.12, with the
-discrete-line photon prefix + closed-form `mean_energy`), `KalbachSampler`
+Phase 6/7 photon-electron machinery. New **data-layer sibling samplers**:
+`PairTable` (kind 2.10 (x,y) evaluator), `NeutronSpectrumSampler` (2.12, with
+the discrete-line photon prefix + closed-form `mean_energy`), `KalbachSampler`
 (2.11 correlated energy-angle), `TabulatedAESampler` (2.13, reused by N4
 thermal inelastic), and `NeutronPhotonProduction` (the 8000/9000+MT photon
 directory reader); `neutron_kinematics` grew the two-body discrete-level
 outgoing kinematics + CM->lab continuum boost + evaporation sampler.
-`Material::bind_neutron` now also resolves, per inelastic channel, its
-outgoing-neutron law (a variant over the four law kinds + two-slot
-applicability) and, per channel, its photon source by the N3-D2 precedence
-(own 8000+MT / summary 8000+4|3 / discrete-level E_level fallback / null),
-exposed as views. The process family gained **`InelasticProcess`** (levels
-via two-body kinematics, continuum via law dispatch, de-excitation gammas
-under the D10 budget) and `AbsorptionProcess` grew capture-gamma emission
-behind a constructor switch (off = N2 behaviour); `make_neutron_processes(
-NeutronPhysicsOptions{})` defaults to the full N3 physics and the manager
-moves inelastic from the absorption to the scatter side of the
-implicit-capture split. The swap touched neither `flight_loop.hpp` nor
-`simulation.cpp` (the Open/Closed acceptance check). Validated V-N3a..g
-against the real binaries (the coupled n->gamma->e cascade closes the strict
-V4 audit); photon/electron suites bit-for-bit. Free gas + thermal
-S(alpha,beta) are N4.
+`Material::bind_neutron` resolves, per inelastic channel, its outgoing-neutron
+law and its photon source by the N3-D2 precedence, exposed as views. The
+process family gained **`InelasticProcess`** and `AbsorptionProcess` grew
+capture-gamma emission behind a constructor switch (off = N2 behaviour);
+`make_neutron_processes(NeutronPhysicsOptions{})` moves inelastic to the
+scatter side of the implicit-capture split. Validated V-N3a..g (the coupled
+n->gamma->e cascade closes the strict V4 audit).
 
 Prior milestone: **Phase 8 stage N2 (fast-region neutron transport —
 elastic + lumped absorption)** — neutrons move. The flight loop was made
@@ -319,7 +335,14 @@ one job:
   N2-D2) and binds the MT=2 elastic angular sampler (a missing one is a hard
   bind error) — the per-collision data the `NeutronProcess` family walks;
   new queries (`neutron_channel`, `neutron_channel_xs`,
-  `sample_neutron_elastic_mu`) expose them, views only. Photon-only and
+  `sample_neutron_elastic_mu`) expose them, views only. Since Phase 8 N4, when
+  a thermal S(alpha,beta) law is declared the binding appends two H1 channels
+  (`thermal_inelastic` over the thermal library, `thermal_elastic` tabulated
+  from its closed form) behind the cutoff-gated `neutron_channel_xs` (the walk
+  reads xs exclusively through that query since N4.1), rebuilds the flat
+  Sigma_t below the cutoff with a duplicated-abscissa edge pair, and binds the
+  thermal AE sampler + elastic parameters for `ThermalScatterProcess`;
+  `neutron_kT()` is the 293.6 K constant (no setter — N4-D1). Photon-only and
   electron runs pay nothing (the E3 precedent).
 - `atomic_weight` / `atomic_weights` (generated) — element atomic-weight lookup;
   the `.hpp` is emitted by the data pipeline, not hand-edited.
@@ -417,8 +440,14 @@ The interaction seam that consumes the data layer.
   (the discrete levels via two-body kinematics + their CM angular table, the
   continuum via law dispatch over the stored Kalbach / tabulated_ae / spectrum /
   evaporation law, both emitting de-excitation gammas under the budget; the
-  neutron survives, net q_released = 0), and `ResidualAbsorptionProcess` (the
-  D8 lump). Every `sample()` honours the D10 ledger: deposited + survivor +
+  neutron survives, net q_released = 0), the Phase 8 N4 **`ThermalScatterProcess`**
+  (both thermal classes of a bound-law material: `thermal_inelastic` sampling
+  the bound lab-frame `TabulatedAESampler`, `thermal_elastic` with E_out = E_in
+  and the closed-form inverse-CDF mu; registered unconditionally, inert without
+  a law), and `ResidualAbsorptionProcess` (the D8 lump). Since N4
+  `ElasticScatterProcess` also carries the free-gas switch (target Maxwellian
+  motion below the threshold and always for H1; upscatter books q_released).
+  Every `sample()` honours the D10 ledger: deposited + survivor +
   secondaries == E_in + q_released. The manager's `sigma_total` is the flat
   material lookup (the flight-step hook); `sigmas()` walks the roster and
   Debug-asserts consistency with the flat total; `sample_collision` /
@@ -427,8 +456,11 @@ The interaction seam that consumes the data layer.
   transported inelastic channel sits on the SCATTER side of the split (a
   surviving channel must not sit on the implicit-capture kill side).
   `make_neutron_processes(NeutronPhysicsOptions{})` is the registration-only
-  factory; its defaults are the full N3 physics (photon production + inelastic
-  transport), both switches off reproducing N2 bit-for-bit.
+  factory; its defaults are the full N3+N4 physics (photon production +
+  inelastic transport + free gas), the switches off reproducing the earlier
+  stages bit-for-bit. S(alpha,beta) has no process switch — it is a
+  binding-level choice (declare the law or not), because the replacement
+  changes Sigma_t and free paths, not just collision sampling (N4-D6).
 - `relaxation` — the vacancy-cascade sampler over `RelaxationData` views:
   LIFO vacancy stack, one transition per vacancy, production cutoff, and the
   residual-closure rule (deposit = binding − emitted, never trusting EADL
@@ -442,8 +474,12 @@ The interaction seam that consumes the data layer.
   helper. Since N3 also the general non-elastic outgoing kinematics: the
   two-body discrete-level outgoing (energy, lab cosine) from Q + AWR (reducing
   to the elastic identities at Q=0, asserted), the CM->lab boost of a sampled
-  continuum pair, and the closed-form evaporation-energy sampler. Static
-  targets (free-gas motion is N4); data-free, unit-tested.
+  continuum pair, and the closed-form evaporation-energy sampler. Since N4 the
+  free-gas thermal-motion math (N4-D2): `sample_free_gas_target` (constant-xs
+  SVT composition-rejection), `free_gas_relative_energy` (E_rel, the target-at-
+  rest-equivalent energy), and the full vector `free_gas_elastic_outgoing`
+  (target velocity, v_cm, CM rotation about v_rel, back to the lab), reducing
+  exactly to the static identities at V_t = 0 (asserted). Data-free, unit-tested.
 - `attenuation` — the Phase 3 analytic baseline (unchanged).
 
 ### Geometry / Navigator — `nse/geometry/` (built; Interface Segregation)
