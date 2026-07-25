@@ -39,11 +39,16 @@ the unchanged table-agnostic `FluxToDoseTable` seam. The residual-lump fraction
 the `NeutronProcessManager::sigmas()` roster-walk-vs-flat-Sigma_t consistency
 assert had its tolerance widened from 1e-9 to the D8 residual-clamp noise
 (~1e-4), a latent N2 under-tolerance the first fast (Watt) integral run exposed
-— Debug-diagnostic only, no result or stream changes. O2 (the external
-transmission benchmark) could not be verifiably sourced this session, so V-N5d
-lands under N5-D6 rule 3 (an analytic uncollided-transmission anchor + a
-NON-external self-reference) and **Phase 8 is not formally closed on O2** until
-a session sources it.
+— Debug-diagnostic only, no result or stream changes. **O2 RESOLVED** (the
+2026-07-25 review follow-up, N5-D6 rule 2): V-N5d's integral leg is validated
+against an independent OpenMC 0.15.3 run of the identical water+iron slab on the
+SAME ENDF/B-VIII.0 library `neutron.bin` was extracted from (agreement within ~1
+combined sigma; committed reference + provenance + the OpenMC script under
+`tests/references`). The converged cask acceptance (detector neutron flux
+R = 0.060 < 10%, folded doses) is produced out-of-CI by the standalone drivers
+`tests/standalone/{cask_convergence,slab_benchmark}.cpp` (which reuse the V-N5c
+cask harness via `tests/engine/transport/cask_harness.hpp`); CI keeps the
+bounded smoke. **Phase 8 is complete.**
 
 Prior milestone: **Phase 8 stage N4 (thermal fidelity — free gas +
 S(alpha,beta))** — neutrons thermalise for real. Engine-only (the N1 binaries
