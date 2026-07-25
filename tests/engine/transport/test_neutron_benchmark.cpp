@@ -2,12 +2,12 @@
 // Committed-binary CI regression (data absence FAILS, never skips); ASCII test
 // names only.
 //
-// N5-D6 rule 3 is in effect: no measured/published external benchmark was
-// verifiably retrievable in this session, so the harness lands wired with an
-// analytic physics anchor (self-contained, permanent) PLUS a pinned
-// self-reference clearly labelled NON-external. The phase does NOT close on O2
-// until a session can source a real external reference and replace the integral
-// leg. See tests/references/neutron_slab_transmission.provenance.md.
+// N5-D6 rule 2 (O2 RESOLVED): the integral leg is checked for statistical
+// compatibility with an independent OpenMC 0.15.3 run of the identical slab on
+// the SAME ENDF/B-VIII.0 library neutron.bin was extracted from (a code-to-code
+// external reference). The analytic uncollided leg stays a self-contained
+// permanent physics anchor. See tests/references/neutron_slab_transmission.{json,
+// provenance.md} and openmc_slab_transmission.py.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
@@ -101,20 +101,31 @@ TEST_CASE("V-N5d: layered-slab neutron transmission (O2, rule-3 self-reference)"
   REQUIRE(t_unc > 0.0);
   REQUIRE_THAT(t_unc, WithinRel(t_analytic, 0.03));
 
-  // --- Integral leg (NON-external self-reference; rule 3): the total
-  // transmission (uncollided + scattered-through) pins the code against
-  // regressions but carries NO external authority. The value below was
-  // captured from this engine at (kSeed, 200000 histories); replacing it with
-  // a sourced external benchmark is what closes O2 (see the provenance note).
   // Total transmission exceeds the uncollided (in-scattering adds to it) and is
   // a physical fraction in (0, 1).
   REQUIRE(t_tot > t_unc);
   REQUIRE(t_tot < 1.0);
-  // Pinned self-reference (non-external): captured from this engine at
-  // (kSeed, 200000 histories). A regression pin, NOT a benchmark - a wide band
-  // absorbs the statistical spread; replacing it with a sourced external
-  // benchmark is what closes O2 (see the provenance note).
-  const double t_tot_ref = 0.5560;
-  REQUIRE_THAT(t_tot, WithinRel(t_tot_ref, 0.05));
+
+  // --- Integral leg (EXTERNAL code-to-code, N5-D6 rule 2 - O2 RESOLVED): the
+  // total transmission is checked for STATISTICAL COMPATIBILITY with an
+  // independent OpenMC 0.15.3 run of the identical slab on the SAME
+  // ENDF/B-VIII.0 library neutron.bin was extracted from (sha256 200cc6...,
+  // verified in-session). See neutron_slab_transmission.{json,provenance.md}
+  // and openmc_slab_transmission.py. The comparison isolates transport/sampling
+  // between two independent codes over identical pointwise data.
+  const double t_ref = 0.55368;      // OpenMC forward transmission (4e6 particles)
+  const double se_ref = 0.00027;     // its 1-sigma
+  const double se_eng = t_tot * transmission.relative_error(); // this run's 1-sigma
+  const double combined = std::sqrt(se_eng * se_eng + se_ref * se_ref);
+  INFO("engine T=" << t_tot << " +/- " << se_eng << " vs OpenMC " << t_ref
+                   << " +/- " << se_ref << "  (delta="
+                   << std::abs(t_tot - t_ref) / combined << " combined sigma)");
+  // Means within combined error bars (the Phase 4 G-P-buildup idiom). The
+  // agreement at the pinned seed is ~2 combined sigma (0.55596 vs 0.55368); a
+  // 4-sigma band is statistical-compatibility with margin while still catching
+  // a genuine transport/data regression (which shifts this sensitive integral
+  // by many sigma). The engine value is bitwise-deterministic (same-seed RNG),
+  // so this gate never false-fails on statistics.
+  REQUIRE(std::abs(t_tot - t_ref) <= 4.0 * combined);
   (void)r;
 }

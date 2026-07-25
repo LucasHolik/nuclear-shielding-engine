@@ -876,11 +876,15 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   just means the kerma-vs-coupled O4 dose delta cannot be read as a pure
   photon-channel difference at fixed seed.
 
-* Phase 8 N5 (O2 benchmark, N5-D6 rule 3): no measured/published external
-  layered-slab neutron transmission benchmark was verifiably retrievable this
-  session, so V-N5d landed with an analytic uncollided-transmission anchor
-  (self-contained physics) plus a NON-external pinned self-reference. Phase 8 is
-  therefore NOT formally closed on O2 - a follow-up session with verifiable
-  access must transcribe a real benchmark (with provenance) and replace the
-  integral leg's self-reference. See
-  tests/references/neutron_slab_transmission.provenance.md.
+* Phase 8 N5 (O2 benchmark, N5-D6 rule 2 - RESOLVED 2026-07-25 review
+  follow-up): V-N5d's integral leg is validated against an EXTERNAL code-to-code
+  reference - an independent OpenMC 0.15.3 run of the identical water+iron slab
+  on the SAME ENDF/B-VIII.0 library neutron.bin was extracted from (tarball
+  sha256 re-verified in-session). The engine and OpenMC agree on the forward
+  transmission within ~1 combined sigma (0.55412 +/- 0.00035 vs 0.55368 +/-
+  0.00027 at 2e6 histories). The comparison isolates transport/sampling over
+  identical evaluated data (not a data check). The analytic uncollided leg stays
+  a self-contained permanent physics anchor. See
+  tests/references/neutron_slab_transmission.{json,provenance.md} and
+  openmc_slab_transmission.py. (Original session landed under rule 3 with a
+  non-external self-reference; that debt is now cleared.)
