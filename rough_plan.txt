@@ -514,6 +514,19 @@ Phase 9 - GUI / visualization polish
 Validation threads throughout: XCOM for photon totals, half-value-layer checks,
 spot-checks against published benchmarks or Geant4.
 
+PORTABILITY GOAL (backlog): the whole stack should build and run on EVERY
+platform natively - Linux, macOS (incl. arm64), and Windows incl. ARM Windows.
+The C++ engine + GUI + tests already build cross-platform (CI covers Linux /
+macOS / Windows). The gap is the offline data pipeline (tools/data_pipeline):
+it installs on Linux/macOS but NOT on Windows, worst on ARM Windows, because the
+pinned numpy/h5py/scipy/pandas/openmc stack lacks win-arm64 wheels (see
+tools/data_pipeline/README.md "Platform support"). This blocks nothing today -
+the committed data/processed/*.bin are a regenerable cache the runtime reads
+directly, so no Python is needed to build/test/run - but "works anywhere" wants
+the pipeline portable too. Likely fixes: relax the version pins to wheel-shipping
+releases, drop the h5py/HDF5 dependency, or ship the pipeline as a container/CLI
+needing no host Python.
+
 
 DATA SOURCES (reference)
 ------------------------
