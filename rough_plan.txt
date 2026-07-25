@@ -454,8 +454,8 @@ Phase 7 - Full electron/positron transport  [DONE 2026-07-19: E1 2026-07-13, E2 
     * intrinsic secondary emission angles stay a documented permanent
       limitation (docs/edge_cases.txt) until a plan decides otherwise.
 
-Phase 8 - Neutron transport  [N1-N5 landed 2026-07-24; OPEN on O2 external
-  benchmark per N5-D6 rule 3]
+Phase 8 - Neutron transport  [N1-N5 landed 2026-07-24; O2 external benchmark
+  + converged cask acceptance CLOSED in the 2026-07-25 review follow-up]
   Extend the data pipeline to pre-processed ENDF/B-VIII (nuclide subset,
   git LFS); elastic, inelastic, capture; capture gammas feed back into
   photon transport. S(alpha,beta) thermal scattering for moderators.
@@ -482,28 +482,30 @@ Phase 8 - Neutron transport  [N1-N5 landed 2026-07-24; OPEN on O2 external
   ICRU-95 table). The one engine seam change: species-resolved flux slots
   (N5-D2). V-N5a/b/c/e/f green as CI regressions; the strict Debug V4 audit
   closes over the full coupled n->gamma->e cascade in the real cask geometry.
-    RECORDED (smoke scale; converged acceptance a compute follow-up - see
-    changes_N5.txt): wall-clock ~50 ms/history (kerma) / ~300 ms (coupled),
-    heavy-tailed; capture-gamma flux R ~0.08-0.12 at smoke scale (neutron flux
-    R larger - the hard-to-reach signal); resin lumped-residual fraction ~5e-7
-    (CONVERGED, negligible - D8 confirmed); neutron FOM with-map >> without-map
-    (few histories reach the detector without the map). Both dose species
-    contribute; converged magnitudes pending compute.
+    RECORDED - CONVERGED (2026-07-25 follow-up, tests/standalone/
+    cask_convergence.cpp, 20000 kerma histories, importance map ON): detector
+    neutron flux R = 0.060 (< 10% - the acceptance target MET); capture-gamma
+    flux R = 0.008; TOTAL detector dose 2.09e-5 pSv per source neutron (neutron
+    2.03e-5 + photon 5.6e-7); resin lumped-residual fraction ~3e-7 (negligible -
+    D8 confirmed); neutron FOM with-map 2.76x without-map (R 0.060 vs 0.140 at
+    20000 - D12 for neutrons); wall-clock ~31 ms/history (kerma) / ~260 ms
+    (coupled). Coupled arm (O4 cross-check) total dose 2.37e-5 pSv/src, within
+    the (400-history) noise of the kerma value - electron transport barely moves
+    a flux-folded ambient dose, as N5-D8(a) reasoned.
     N5-D8 close-out decisions (by the numbers): (a) O4 - the cask dose headline
-    DEFAULTS TO KERMA (coupling ~6x the cost for a flux-folded ambient dose it
+    DEFAULTS TO KERMA (coupling ~8x the cost for a flux-folded ambient dose it
     barely moves; coupled = recorded cross-check), resolving the Phase 7 carried
     follow-up; (b) neutron transport DEFAULT OFF in the cask GUI preset (a
     usable run is minutes, not interactive; Phase 9 surfaces the toggle either
     way - the engine default stays full N3+N4 physics).
-    OPEN (Phase 8 does NOT formally close): (1) O2 - the external layered-slab
-    transmission benchmark (V-N5d) was not verifiably sourceable this session,
-    so it landed under N5-D6 rule 3 (analytic anchor + NON-external
-    self-reference); a follow-up must transcribe a published benchmark (with
-    provenance) and replace the integral leg. (2) the CONVERGED cask acceptance
-    (R < 10% neutron flux + converged folded-dose magnitudes) needs a
-    compute-provisioned run beyond this session's budget (the heavy-tailed Watt
-    cost). Phase 8 is functionally complete - all machinery works and every gate
-    that fits a CI budget is green - but formally open on these two.
+    O2 RESOLVED (2026-07-25 follow-up, N5-D6 rule 2): the V-N5d integral leg is
+    now checked for statistical compatibility against an independent OpenMC
+    0.15.3 run of the identical water+iron slab on the SAME ENDF/B-VIII.0 library
+    neutron.bin was extracted from (tarball sha256 re-verified in-session). OpenMC
+    forward transmission 0.55368 +/- 0.00027; this engine 0.55412 +/- 0.00035 at
+    2e6 histories - agreement within ~1 combined sigma. Committed reference +
+    provenance + the OpenMC script under tests/references. Both formerly-open
+    items are closed; Phase 8 is complete.
 
 Phase 9 - GUI / visualization polish
   Interactive source & geometry editing, live 3D particle tracks, dose

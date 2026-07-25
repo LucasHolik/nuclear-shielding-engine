@@ -202,3 +202,73 @@ external benchmark OPEN (rule 3); full C++ suite green Debug + Release;
 pre-existing suites bit-for-bit; the one permitted N5-D2 tally-slot diff plus the
 declared Debug-assert tolerance widening are the only edits near the shared
 loop / walk. Phase 8 stays OPEN on O2 per N5-D6.
+
+
+============================================================================
+POST-REVIEW FOLLOW-UP (2026-07-25) - THE TWO OPEN ITEMS CLOSED
+============================================================================
+The Phase 8 review (branch claude/phase-8-review) found the engine complete and
+all 311 CI tests green in Debug + Release, no bugs - but two acceptance items
+still formally open: (1) O2, the external V-N5d benchmark (rule-3 self-reference
+only); (2) the converged cask acceptance (R < 10% + converged folded dose). Both
+are now closed.
+
+O2 RESOLVED - OpenMC code-to-code external benchmark (N5-D6 rule 2)
+------------------------------------------------------------------
+No measured/published slab benchmark was cleanly transcribable (the same
+paywalls the N5 session hit), so O2 is resolved the rule-2 way: an INDEPENDENT
+transport code on the SAME evaluated data.
+  * In-session, micromamba installed OpenMC 0.15.3 (conda-forge) and the official
+    ENDF/B-VIII.0 HDF5 library was fetched and its SHA-256 RE-VERIFIED to equal
+    the pipeline's pinned value (200cc6b9...) - i.e. the exact library neutron.bin
+    was extracted from.
+  * openmc_slab_transmission.py (committed under tests/references) runs the
+    identical V-N5d config - water(5 cm)+iron(3 cm), 2.0 MeV normal beam, infinite
+    transverse slab, 293.6 K, free-gas, no S(a,b), neutron-only - and tallies the
+    forward transmission (current through the far face): 0.55368 +/- 0.00027
+    (4e6 particles). Because both codes read the SAME pointwise data, the
+    comparison isolates transport/sampling (a genuine code-to-code verification of
+    the FlightLoop + neutron process sampling), authority independent of us.
+  * This engine (nse_slab_benchmark, a new standalone driver): 0.55412 +/- 0.00035
+    at 2e6 histories - agreement within ~1 combined sigma; 0.55596 +/- 0.00111 at
+    the 200000-history V-N5d test point (~2 sigma). V-N5d's integral leg now
+    asserts statistical compatibility (means within combined 1-sigma error bars,
+    a 4-sigma band; the engine value is bitwise-deterministic so the gate never
+    false-fails on statistics). The reference JSON + provenance.md are rewritten
+    as EXTERNAL (rule 2); the analytic uncollided leg is unchanged (permanent).
+
+CONVERGED CASK ACCEPTANCE - R < 10% MET (N5-D4 headline)
+-------------------------------------------------------
+The V-N5c CI test stays a bounded smoke (the plan's "CI never re-runs a
+multi-minute integral"), but the converged run now exists, produced by a new
+standalone driver run OUT of CI:
+  * tests/standalone/cask_convergence.cpp - reuses the EXACT V-N5c cask harness,
+    which was extracted verbatim into tests/engine/transport/cask_harness.hpp so
+    the smoke test and the driver build the cask from ONE definition (the plan's
+    "dimensions live once" rule; test_neutron_n5.cpp now includes the header - a
+    behaviour-preserving refactor, every V-N5 test bit-for-bit).
+  * Converged numbers (20000 kerma histories, importance map ON, seed 0x4E35CA5B):
+      - detector neutron flux  R = 0.060  (< 10% - the acceptance TARGET MET)
+      - detector capture-gamma flux R = 0.008
+      - TOTAL detector dose = 2.09e-5 pSv per source neutron
+        (neutron 2.03e-5 + photon 5.6e-7)
+      - resin lumped-residual fraction ~3e-7 (converged, negligible - D8)
+      - neutron FOM with-map / without-map = 2.76x (R 0.060 vs 0.140 at 20000) -
+        D12's "VR carries over" for neutrons, now a converged A/B (not the
+        smoke-scale "few reach the detector" extreme)
+      - wall-clock ~31 ms/history (kerma) / ~260 ms (coupled)
+      - coupled arm (O4 cross-check, 400 histories): TOTAL dose 2.37e-5 pSv/src,
+        within the (small-N) noise of the kerma dose - electron transport barely
+        moves a flux-folded ambient dose, confirming N5-D8(a).
+
+The two standalone drivers are built with the tests but are NOT registered with
+ctest (out of the CI budget by design); both exit non-zero if their acceptance
+target is missed, so they double as manual gates.
+
+Bookkeeping updated: rough_plan.txt Phase 8 entry (both items CLOSED, converged
+numbers), docs/edge_cases.txt (the O2 entry now rule-2 resolved), ARCHITECTURE.md
+(milestone O2-resolved + the standalone drivers / cask_harness note).
+
+FINAL GATE: V-N5a..f green as CI regressions (V-N5d now against a real EXTERNAL
+code-to-code reference); full C++ suite green Debug + Release (311/311 both);
+pre-existing suites bit-for-bit. Phase 8 is COMPLETE - no item formally open.
