@@ -1,7 +1,7 @@
 """Analytic screened-Rutherford elastic transport reference (Phase 7 E4).
 
 The independent cross-check behind the E4 elastic data investigation
-(plan.txt E4 STEP 1): a Moliere-screened Rutherford single-scatter law,
+(E4 STEP 1): a Moliere-screened Rutherford single-scatter law,
 restricted to EEDL's tabulated support mu <= 0.999999. Like Moller (E2) and
 ESTAR/XCOM it is a VALIDATION-ONLY closed form, never a runtime source: the
 engine's transport moments come from the evaluated EEDL angular tables

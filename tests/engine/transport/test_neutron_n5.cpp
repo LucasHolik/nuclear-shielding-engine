@@ -283,9 +283,9 @@ TEST_CASE("V-N5e: species flux slots partition the blind flux",
 //   * Release = a larger run that additionally drives the detector neutron flux
 //              to the R < 10% acceptance target.
 // The FULL-scale acceptance numbers (R, folded dose both O4 arms, resin
-// residual fraction, neutron FOM A/B, wall-clock) are RECORDED in
-// changes_N5.txt from a dedicated Release run (N5-D4/D7) - CI never re-runs a
-// multi-minute integral every build.
+// residual fraction, neutron FOM A/B, wall-clock) are RECORDED in the
+// rough_plan.txt Phase 8 entry from a dedicated Release run (N5-D4/D7) - CI
+// never re-runs a multi-minute integral every build.
 // A coupled (electron-transporting) cask history is ~10x a kerma one, so the
 // coupled arms carry far fewer histories - they exist to exercise the strict
 // V4 audit over the full cascade, not to drive statistics.
@@ -295,7 +295,7 @@ TEST_CASE("V-N5e: species flux slots partition the blind flux",
 // Debug a smoke). The converged acceptance numbers (detector neutron flux
 // R = 0.060 < 10%, folded doses) HAVE now been produced out-of-CI by the
 // standalone driver (tests/standalone/cask_convergence.cpp, 20000 kerma
-// histories) and are recorded in changes_N5.txt; CI keeps the bounded smoke.
+// histories) and are recorded in rough_plan.txt; CI keeps the bounded smoke.
 #ifdef NDEBUG
 constexpr std::uint64_t kCaskAccept = 2000; // Release: the flux/dose smoke
 constexpr std::uint64_t kCaskCoupled = 150; // Release: the coupled V4 cross-check
@@ -343,7 +343,7 @@ TEST_CASE("V-N5c: storage cask integral run, error-barred total dose",
   // than either the Debug V4 build or a CI Release smoke can spend. The CI gate
   // therefore asserts a usable-but-loose bound and RECORDS R (INFO above); the
   // converged run (R = 0.060, 20000 histories) is produced out-of-CI by
-  // tests/standalone/cask_convergence.cpp and recorded in changes_N5.txt.
+  // tests/standalone/cask_convergence.cpp and recorded in rough_plan.txt.
   REQUIRE(kerma.neutron_re > 0.0);
   REQUIRE(kerma.neutron_re < 0.9);
 #ifdef NDEBUG
