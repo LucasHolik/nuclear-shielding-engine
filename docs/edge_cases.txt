@@ -253,7 +253,7 @@ engine/src/transport/electron_loop.cpp, engine/src/data/material.cpp)
 ---------------------------------------------------------------------
 
 * Straight lines, no straggling, smeared radiative loss — the E1 staging
-  errors, deliberate and docs-sanctioned (docs section 7.7; plan.txt E1).
+  errors, deliberate and docs-sanctioned (docs section 7.7).
   Electron/positron primaries follow straight lines while losing energy
   continuously via the TOTAL (collision + radiative) stopping power, so:
   penetration depth overshoots truth (no detours until E3's multiple
@@ -467,8 +467,8 @@ engine/src/transport/electron_loop.cpp)
   backscatter_eta.txt), transverse spread, the GS-vs-Highland RMS cross-
   check, and the depth-dose SHAPE assertion. The MS physics/mechanics are
   fully validated against synthetic closed-form data unconditionally; only
-  the absolute-accuracy-vs-published half awaits the regen. See plan.txt E3
-  RESULTS (the data-regen caveat).
+  the absolute-accuracy-vs-published half awaits the regen (the E3 data-regen
+  caveat).
   [RESOLVED at E4, 2026-07-17: electron.bin regenerated in-repo with the
   id 11 tables; the backscatter gate now runs everywhere and is STRICT. The
   skip guard remains only as a stale-binary safety.]
@@ -505,7 +505,7 @@ engine/src/transport/electron_loop.cpp)
   structural limit of PURE condensed history for a regime dominated by rare
   SINGLE large-angle events rather than diffusion. The physically correct fix
   is the E4 mixed / class-II elastic scheme (discrete hard elastic events +
-  restricted-cone soft GS); see plan.txt "E4 (next): mixed elastic scheme".
+  restricted-cone soft GS).
   Until then the backscatter gate (test_electron_backscatter.cpp) is
   recalibrated to assert the properties the model holds (emergence, bounded,
   the high-Z anchor) and reports the full published-data comparison as INFO,
@@ -562,8 +562,8 @@ engine/src/physics/electron_process.cpp, tools/data_pipeline)
   NO energy: the ~eV nuclear recoil of an elastic collision is neglected
   (standard electron-transport practice; it is orders of magnitude below
   the 1 keV transport cutoff), so V4 is untouched by construction. The
-  recommended coupled-run setting is mu_cut = 0.9 (measured sweep in
-  plan.txt E4 RESULTS); eta is insensitive to the exact cutoff — the split
+  recommended coupled-run setting is mu_cut = 0.9 (measured sweep at
+  E4); eta is insensitive to the exact cutoff — the split
   is self-consistent (verified by the isotropic split-identity test).
   A mixed-bound material without MS on, with the Highland model, or without
   an ElectronProcessManager is a hard std::logic_error (silently dropping
@@ -605,7 +605,7 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   in_flight_annihilation factory flag. Every pre-E5 stream is bit-for-bit
   with the switches off — the entire pre-E5 suite is the proof. The
   recommended production set (all three ON, with the E2/E4 recommended
-  thresholds) is recorded in plan.txt E5 RESULTS.
+  thresholds) is the E5 recommendation.
 
 * Credited-deflection second-order bias on truncated steps (D-E5-1,
   recorded not fixed): in exact-boundary mode the hinge deflection is
