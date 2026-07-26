@@ -1001,3 +1001,25 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   reason: DataSet::neutron_error() is EMPTY in exactly that case, because the
   file opened fine and it was the bind that threw. Hence PresetMaterials keeps
   its own neutron_error_ rather than forwarding the DataSet's.
+
+* Phase 9 G1 review (committed doubles derived from transcendentals are NOT
+  bit-comparable across platforms): examples/cask.nse carries its 35 tally bin
+  edges as 17-digit literals, and the drift check in
+  tests/engine/sim/test_run_setup.cpp re-derives the same grid in code with
+  `lo * std::pow(hi / lo, i / n)` and compares. That comparison was exact, which
+  made it a test of the host libm rather than of the file: std::pow is NOT
+  required to be correctly rounded, and the three libms this project ships
+  against disagree in the last place (glibc's pow is correctly rounded; Apple's
+  and the MSVC UCRT's are accurate to about 1 ulp). The literals were generated
+  on Linux/glibc, so the check could fail on macOS or Windows over a difference
+  with no physical meaning - and it would have looked like a data or format
+  problem, which it is not. The edges are now compared WITHIN 4 ULP and the rest
+  of the Scenario still compares exactly, field for field, including the edge
+  COUNT. Verified both ways: +1/+3/+4 ulp on an edge passes, +5 fails, and the
+  three real drift modes are still caught (a retuned edge, a dropped bin, an
+  unrelated field). THE RULE this leaves behind: a committed double that came
+  out of pow/exp/log may be compared to a re-derivation only with a tolerance.
+  sqrt is exempt - IEEE-754 requires it correctly rounded, which is why the
+  geometric bin midpoints (cask_harness.hpp, fold_flux_to_dose) stay exact.
+  Unrelated to the data pipeline: no .bin file is involved, and identical
+  nuclear data on every platform would not have changed this.
