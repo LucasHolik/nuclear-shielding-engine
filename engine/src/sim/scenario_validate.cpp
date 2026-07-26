@@ -4,8 +4,11 @@
 #include "nse/tally/dose_tables.hpp"
 
 #include <cmath>
+#include <cstddef>
 #include <locale>
 #include <sstream>
+#include <string>
+#include <string_view>
 
 namespace nse::sim
 {
@@ -38,6 +41,30 @@ bool printable_ascii(const std::string &s)
     if(c < 0x20 || c > 0x7e)
       return false;
   return true;
+}
+
+// Leading or trailing space/tab in a TEXT field. Two reasons this is a
+// problem rather than a curiosity:
+//   * the writer emits a value verbatim and the reader trims it
+//     (docs/scenario_format.md 1), so such a field cannot survive
+//     read(write(s)) - it comes back shorter, silently;
+//   * the catalogues match names EXACTLY, so an invisible trailing space is
+//     what turns a correct-looking `material = Air ` into the baffling
+//     report "unknown preset material 'Air'".
+// Saying so directly beats either failure mode.
+bool has_edge_space(const std::string &s)
+{
+  const auto space = [](char c) { return c == ' ' || c == '\t'; };
+  return !s.empty() && (space(s.front()) || space(s.back()));
+}
+
+// The message every text field shares, so the rule reads the same wherever it
+// fires.
+std::string edge_space(const std::string &who, const char *field)
+{
+  return who + ": " + field +
+         " has leading or trailing whitespace, which a scenario file cannot "
+         "carry (values are trimmed when read).";
 }
 
 bool finite_or_positive_inf(double v)
@@ -113,6 +140,11 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
   // the fold after minutes of transport.
   if(spec.dose_table.empty())
     return;
+  if(has_edge_space(spec.dose_table))
+  {
+    out.push_back(edge_space(std::string(who) + " flux tally", "dose table"));
+    return; // the lookup below would only report it as "unknown"
+  }
   const tally::FluxToDoseTable *table =
       tally::find_dose_table(spec.dose_table);
   if(table == nullptr)
@@ -146,7 +178,9 @@ void check_material(const ShellSpec &shell, std::size_t index,
   const std::string who = "shell " + ordinal(index);
   if(!shell.material.preset.empty())
   {
-    if(data::find_preset(shell.material.preset) == nullptr)
+    if(has_edge_space(shell.material.preset))
+      out.push_back(edge_space(who, "material name"));
+    else if(data::find_preset(shell.material.preset) == nullptr)
     {
       std::string known;
       for(const data::MaterialComposition &c : data::presets())
@@ -161,6 +195,8 @@ void check_material(const ShellSpec &shell, std::size_t index,
   const data::MaterialComposition &m = shell.material.inline_spec;
   if(m.name.empty() || !printable_ascii(m.name))
     out.push_back(who + ": inline material name must be non-empty ASCII.");
+  else if(has_edge_space(m.name))
+    out.push_back(edge_space(who, "inline material name"));
   if(m.fractions.empty())
     out.push_back(who + ": inline material has no elements.");
   if(!(m.density_g_cm3 > 0.0) || !std::isfinite(m.density_g_cm3))
@@ -210,6 +246,8 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   // --- R1: identity ------------------------------------------------------
   if(s.name.empty() || !printable_ascii(s.name))
     out.push_back("scenario name must be non-empty printable ASCII.");
+  else if(has_edge_space(s.name))
+    out.push_back(edge_space("scenario", "name"));
   if(s.histories < 1)
     out.push_back("histories must be at least 1.");
 
@@ -222,6 +260,8 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     const std::string who = "shell " + ordinal(i);
     if(shell.label.empty() || !printable_ascii(shell.label))
       out.push_back(who + ": label must be non-empty printable ASCII.");
+    else if(has_edge_space(shell.label))
+      out.push_back(edge_space(who, "label"));
 
     // R3: both dimensions positive and strictly increasing outward, so every
     // shell has a positive volume and the ends are shielded too.
@@ -332,9 +372,13 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   if(!(e.f_max > 0.0) || !(e.f_max <= 1.0) || !std::isfinite(e.f_max))
     out.push_back("electron f_max is " + num(e.f_max) +
                   ", must lie in (0, 1].");
-  if(!(e.s_max > 0.0))
+  // Finite as well as positive: +inf slipped through here while every other
+  // double demanded finiteness, and the writer emits it as `inf`, which the
+  // reader legally rejects for every key but the two electron cuts - so an
+  // inf s_max validated clean and then could not be written and read back.
+  if(!(e.s_max > 0.0) || !std::isfinite(e.s_max))
     out.push_back("electron s_max is " + num(e.s_max) +
-                  ", must be greater than 0.");
+                  ", must be finite and greater than 0.");
   if(!(e.mu_cut >= -1.0) || !(e.mu_cut < 1.0))
     out.push_back("electron mu_cut is " + num(e.mu_cut) +
                   ", must lie in [-1, 1) (-1 switches the mixed elastic "

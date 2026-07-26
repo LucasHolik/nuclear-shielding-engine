@@ -14,6 +14,12 @@
 // the window still opens, and the panel shows the reason. That is what keeps the
 // headless --frames smoke run green with or without data present.
 //
+// It is also PER STAGE, not per object. Photon binding and neutron binding are
+// separate passes with separate error strings, because the Attenuation panel
+// needs only the first: a neutron library that opens but cannot bind a preset
+// must leave the photon curves standing. Binding both in one pass and clearing
+// the whole list on any exception is the bug this shape exists to prevent.
+//
 // It survives this stage rather than retiring because the Attenuation panel
 // still consumes exactly this shape; full retirement waits for the G5 panels,
 // which read a Scenario instead.
@@ -66,19 +72,26 @@ public:
   }
 
   // The neutron data views, or nullptr when the neutron binaries were
-  // absent/corrupt. When present, every preset Material is also neutron-bound.
+  // absent/corrupt. When present AND the neutron binding succeeded, every
+  // preset Material is also neutron-bound.
   const nse::data::NeutronData *neutron() const { return data_->neutron(); }
   const nse::data::NeutronThermalData *neutron_thermal() const
   {
     return data_->neutron_thermal();
   }
-  const std::string &neutron_error() const { return data_->neutron_error(); }
+  // Empty only when the presets really are neutron-bound. This is NOT just the
+  // DataSet's open error: the library can open cleanly and the bind still
+  // fail, and the panel needs to be told which happened.
+  const std::string &neutron_error() const { return neutron_error_; }
 
 private:
   // Heap-owned and non-movable: the Materials below hold views into it.
   std::unique_ptr<nse::data::DataSet> data_;
   std::vector<Entry> entries_;
+  // Photon failure (fatal to the list) and neutron failure (not) are separate
+  // strings because they are separate stages — see the constructor.
   std::string error_;
+  std::string neutron_error_;
 };
 
 } // namespace nse::app

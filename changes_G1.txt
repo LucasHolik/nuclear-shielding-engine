@@ -9,8 +9,8 @@ startup model; no threading, no mesh tally, no track capture, no GUI panels -
 those are G2-G6 and were deliberately kept out so this diff reads as "the same
 physics, assembled once".
 
-Result: the seam landed and the collapse is real. cask_harness.hpp lost 302 of
-337 lines; app/src/model/preset_materials.cpp went 145 -> 55 lines and holds no
+Result: the seam landed and the collapse is real. cask_harness.hpp went 337 ->
+211 lines; app/src/model/preset_materials.cpp went 145 -> 55 lines and holds no
 composition, file name or bind order; app/src/model/storage_cask.cpp holds no
 cask. V-P9g is green (round trips both directions, one hard-error test per syntax
 rule WITH its line number, and examples/cask.nse asserted equal to the in-code

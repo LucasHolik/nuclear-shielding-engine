@@ -2,9 +2,10 @@
 
 #include <algorithm>
 #include <charconv>
-#include <initializer_list>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
+#include <initializer_list>
 #include <iomanip>
 #include <ios>
 #include <istream>
@@ -12,6 +13,9 @@
 #include <locale>
 #include <ostream>
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nse::sim
@@ -39,6 +43,26 @@ std::string_view trim(std::string_view s)
     s.remove_suffix(1);
   return s;
 }
+
+// Imbue a stream with the classic locale for a scope and put back whatever
+// the caller had. write_scenario(ostream &) promises locale independence in
+// its header; the numbers all go out through format_double / std::to_string,
+// which are locale-proof on their own, but the promise should be enforced by
+// the function rather than by every future `out << x` remembering to be.
+class ImbueClassic
+{
+public:
+  explicit ImbueClassic(std::ostream &out)
+      : out_(out), saved_(out.imbue(std::locale::classic()))
+  {}
+  ~ImbueClassic() { out_.imbue(saved_); }
+  ImbueClassic(const ImbueClassic &) = delete;
+  ImbueClassic &operator=(const ImbueClassic &) = delete;
+
+private:
+  std::ostream &out_;
+  std::locale saved_;
+};
 
 // A double, written so it round-trips bit-exactly, through a classic-locale
 // stream (never printf: a GUI process may have imbued a comma-decimal global
@@ -606,7 +630,19 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
                   "shell has neither a 'material' key nor an inline "
                   "[shell.material] section");
     if(named)
-      shell.material.preset = r.require("material").string_value();
+    {
+      const ValueReader material = r.require("material");
+      shell.material.preset = material.string_value();
+      // An EMPTY `material` is neither form: the value model spells "inline"
+      // as an empty preset name, so without this the shell would silently
+      // become an inline material the user never wrote, and validate() would
+      // report three problems about a section that is not in the file. Part
+      // of S13 - exactly one of the two forms, said where it is typed.
+      if(shell.material.preset.empty())
+        material.bad("names a preset material, so it cannot be empty; drop "
+                     "the key and add an inline [shell.material] section "
+                     "instead");
+    }
     else
       read_inline_material(cursor, *raw.material, shell.material.inline_spec);
     shell.outer_radius_cm = r.require("outer_radius_cm").real();
@@ -708,6 +744,8 @@ Scenario read_scenario_file(const std::filesystem::path &path)
 
 void write_scenario(std::ostream &out, const Scenario &s)
 {
+  const ImbueClassic classic(out);
+
   // Sections and keys in the order docs/scenario_format.md section 5 fixes.
   // '\n' rather than std::endl throughout: the writer always emits LF and the
   // caller opened the stream in binary mode.
@@ -821,8 +859,9 @@ void write_scenario(std::ostream &out, const Scenario &s)
 
 std::string write_scenario(const Scenario &scenario)
 {
+  // No imbue here: the ostream overload does it for whatever stream it is
+  // handed, this one included.
   std::ostringstream out;
-  out.imbue(std::locale::classic());
   write_scenario(out, scenario);
   return out.str();
 }
