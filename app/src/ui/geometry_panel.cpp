@@ -16,19 +16,23 @@ void GeometryPanel::draw(const StorageCask &cask)
   }
 
   // ASCII only: ImGui's default font has no glyphs beyond Latin-1.
-  ImGui::TextWrapped("Storage cask preset - nested cylinders (cm). "
-                     "Read-only; editing arrives in Phase 9.");
+  ImGui::TextWrapped("Scenario '%s' - nested cylinders (cm). "
+                     "Read-only; editing arrives in stage G5.",
+                     cask.scenario.name.c_str());
 
   if(cask.complete())
   {
-    ImGui::Text("Engine geometry: %d cells, %zu surfaces.",
-                cask.compiled->num_cells(), cask.compiled->num_surfaces());
+    ImGui::Text("Engine geometry: %d cells, %zu surfaces, %zu materials.",
+                cask.setup->geometry().num_cells(),
+                cask.setup->geometry().num_surfaces(),
+                cask.setup->material_count());
   }
   else
   {
-    ImGui::TextWrapped(
-        "Engine geometry not compiled (nuclear data unavailable); "
-        "the wireframe below is display-only.");
+    ImGui::TextWrapped("Engine geometry not compiled; the wireframe below is "
+                       "display-only.");
+    if(!cask.error.empty())
+      ImGui::TextWrapped("Reason: %s", cask.error.c_str());
   }
   ImGui::Separator();
 
@@ -50,13 +54,13 @@ void GeometryPanel::draw(const StorageCask &cask)
       ImGui::TextColored(ImVec4(c.color[0], c.color[1], c.color[2], 1.0f), "%s",
                          c.name.c_str());
       ImGui::TableNextColumn();
-      if(c.material != nullptr)
+      if(cask.complete())
       {
         ImGui::TextUnformatted(c.material_name.c_str());
       }
       else
       {
-        ImGui::TextDisabled("%s (no data)", c.material_name.c_str());
+        ImGui::TextDisabled("%s (not bound)", c.material_name.c_str());
       }
       ImGui::TableNextColumn();
       ImGui::Text("%.0f", c.outer_radius_cm);

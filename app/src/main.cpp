@@ -21,11 +21,13 @@ namespace
 int usage(const char *argv0)
 {
   std::fprintf(stderr,
-               "usage: %s [--frames N] [--data-dir PATH]\n"
+               "usage: %s [--frames N] [--data-dir PATH] [--scenario FILE]\n"
                "  --frames N      render exactly N frames then exit "
                "(headless smoke-test hook)\n"
                "  --data-dir PATH nuclear-data directory (contains "
-               "processed/photon.bin)\n",
+               "processed/photon.bin)\n"
+               "  --scenario FILE .nse scenario to open (default: "
+               "examples/cask.nse)\n",
                argv0);
   return 2;
 }
@@ -59,12 +61,37 @@ std::filesystem::path resolve_data_dir(const char *cli_data_dir)
 #endif
 }
 
+// Resolve the scenario to open: --scenario wins, then NSE_SCENARIO env, then
+// the compile-time default (the repo's examples/cask.nse) - the same
+// three-step resolution as the data directory.
+std::filesystem::path resolve_scenario(const char *cli_scenario)
+{
+  if(cli_scenario != nullptr)
+    return cli_scenario;
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+  const char *env = std::getenv("NSE_SCENARIO");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+  if(env != nullptr)
+    return env;
+#ifdef NSE_SCENARIO_FILE
+  return NSE_SCENARIO_FILE;
+#else
+  return "examples/cask.nse";
+#endif
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
   long frames = -1; // < 0: run until the window is closed
   const char *data_dir_arg = nullptr;
+  const char *scenario_arg = nullptr;
   for(int i = 1; i < argc; ++i)
   {
     if(std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
@@ -80,6 +107,10 @@ int main(int argc, char **argv)
     {
       data_dir_arg = argv[++i];
     }
+    else if(std::strcmp(argv[i], "--scenario") == 0 && i + 1 < argc)
+    {
+      scenario_arg = argv[++i];
+    }
     else
     {
       return usage(argv[0]);
@@ -91,10 +122,14 @@ int main(int argc, char **argv)
   // keeps the headless smoke run green with or without data present.
   const nse::app::PresetMaterials materials(resolve_data_dir(data_dir_arg));
 
-  // The Phase 5 storage-cask preset: rendered by the scene view, listed by
-  // the Geometry panel, and compiled to the engine geometry when the data
-  // loaded (its dimensions never need data, so this too is non-fatal).
-  const nse::app::StorageCask cask = nse::app::make_storage_cask(materials);
+  // The storage cask, loaded from examples/cask.nse (Phase 9 G1-D11 - the ONE
+  // cask, shared with the tests and nse_cli): rendered by the scene view,
+  // listed by the Geometry panel, and compiled to a full RunSetup when the
+  // data loaded. Non-fatal throughout - the shells still draw with no data.
+  const nse::app::StorageCask cask =
+      nse::app::make_storage_cask(materials, resolve_scenario(scenario_arg));
+  if(!cask.error.empty())
+    std::fprintf(stderr, "scenario: %s\n", cask.error.c_str());
 
   try
   {
