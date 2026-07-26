@@ -113,9 +113,13 @@ constexpr std::size_t kDetector = 5; // the outermost air (detector) shell
 
 inline Material make_material(const char *name)
 {
+  // Air is the NIST dry-air mixture (G1-D3): the single merged composition
+  // under that name across the project. The pre-merge harness form was
+  // atom {N 0.79, O 0.21} at the same density - a convenience approximation
+  // that left two different mixtures alive under one name.
   if(std::string(name) == "air")
-    return Material::from_atom_fractions("Air", {{7, 0.79}, {8, 0.21}},
-                                         1.205e-3);
+    return Material::from_weight_fractions(
+        "Air", {{7, 0.755}, {8, 0.232}, {18, 0.013}}, 1.205e-3);
   if(std::string(name) == "steel")
     return Material::from_weight_fractions("Steel", {{6, 0.01}, {26, 0.99}},
                                            7.85);
