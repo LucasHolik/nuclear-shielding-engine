@@ -237,6 +237,14 @@ one off. Each is a per-cell track-length flux tally over the shells.
 | `edges_MeV`  | `list`   | ascending bin edges, at least 2, all `> 0` when enabled; may be empty when not  |
 | `dose_table` | `string` | a dose-table name (section 4.2), or empty for no folding                       |
 
+`enabled` scopes what the tally **means**, not what the section may hold. The
+grid rules above (at least two ascending positive edges, a known table, and its
+coverage) apply only when `enabled = true`. Representability applies always:
+every edge must be finite and `dose_table` must be printable ASCII with no
+surrounding whitespace, because the canonical form writes both keys regardless
+(section 3.4) and a switched-off tally's values are therefore just as much part
+of the file as a scored one's.
+
 ## 4. Named catalogues
 
 Names are matched **exactly** (case- and space-sensitive). An unknown name is a
@@ -291,7 +299,11 @@ read back:
 - a non-finite double outside the two keys that admit `inf` (section 1.1)
   would be written as a token the reader rejects — **including in a key the
   run does not consume**, since the canonical form writes every key regardless
-  (section 3.4);
+  (section 3.4). "Does not consume" covers both a value this `kind`/`spectrum`
+  ignores *and* a whole section this run switches off: a `[tally.flux.*]` with
+  `enabled = false` still writes its `edges_MeV` and its `dose_table`, so both
+  are held to the same representability rules as a scored tally's
+  (section 3.8);
 - a shell holding *both* a preset name and an inline composition (S13's
   value-side half): the writer emits only the preset, so the composition would
   be dropped silently. The file has no way to spell both, and neither does a

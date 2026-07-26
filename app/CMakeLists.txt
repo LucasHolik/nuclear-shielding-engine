@@ -25,12 +25,11 @@ target_link_libraries(nse_app PRIVATE
   nse_warnings
 )
 
-# Default nuclear-data directory, resolved at startup unless --data-dir or
-# NSE_DATA_DIR overrides it. Mirrors how the tests get NSE_TEST_DATA_DIR;
-# points at the repo's committed data/ so a dev build "just runs".
-# Default nuclear-data directory and default scenario, both resolved at
-# startup unless overridden. The scenario default is examples/cask.nse — the ONE
-# cask (Phase 9 G1-D11), shared with the tests and the CLI.
+# Default nuclear-data directory and default scenario, both resolved at startup
+# unless --data-dir / --scenario or NSE_DATA_DIR / NSE_SCENARIO override them.
+# Mirrors how the tests get NSE_TEST_DATA_DIR; both point into the repo so a dev
+# build "just runs". The scenario default is examples/cask.nse — the ONE cask
+# (Phase 9 G1-D11), shared with the tests and the CLI.
 target_compile_definitions(nse_app PRIVATE
   NSE_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
   NSE_SCENARIO_FILE="${CMAKE_SOURCE_DIR}/examples/cask.nse"

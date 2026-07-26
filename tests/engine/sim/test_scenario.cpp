@@ -524,11 +524,74 @@ TEST_CASE("validate R17: flux tally edges are at least two and ascending",
   s.tallies.photon.edges_MeV = {0.0, 1.0};
   expect_problem(s, "greater than 0");
 
-  // A disabled tally is not inspected: it carries no edges and that is fine.
+  // A disabled tally's GRID is not inspected: it carries no edges, or a grid
+  // nothing will score into, and either is fine.
   s = clean();
   s.tallies.photon.enabled = false;
   s.tallies.photon.edges_MeV.clear();
   s.tallies.photon.dose_table.clear();
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s = clean();
+  s.tallies.photon.enabled = false;
+  s.tallies.photon.edges_MeV = {5.0, 1.0}; // descending, and one edge
+  s.tallies.photon.dose_table = "no_such_table";
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R17: a disabled flux tally is still WRITTEN, so it must be "
+          "representable",
+          "[sim][scenario][scenario_io]")
+{
+  // `enabled` scopes what a tally MEANS, never what a scenario file can carry:
+  // the canonical form emits edges_MeV and dose_table always
+  // (docs/scenario_format.md 3.4). The same rule as the source doubles - a
+  // value the run ignores is still written, and a non-finite edge goes out as
+  // a token the reader rejects. Skipping the whole tally when it is switched
+  // off is how a disabled tally holding `inf` used to validate clean and then
+  // save to a file that could never be loaded again.
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  Scenario s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.edges_MeV = {1e-3, inf};
+  expect_problem(s, "no scenario file can carry");
+
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.edges_MeV = {nan, 1.0};
+  expect_problem(s, "no scenario file can carry");
+
+  // ... and the same for an ENABLED tally, which must not lose the message to
+  // the grid rules.
+  s = clean();
+  s.tallies.photon.edges_MeV = {0.01, inf};
+  expect_problem(s, "no scenario file can carry");
+
+  // A disabled tally's dose-table name is a text field like any other: it is
+  // written verbatim and read back trimmed, so whitespace loses bytes and a
+  // non-ASCII byte makes the file unreadable.
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "icru95_photon ";
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "caf\xc3\xa9";
+  expect_problem(s, "printable ASCII");
+
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "a\nb";
+  expect_problem(s, "printable ASCII");
+
+  // An UNKNOWN but representable name on a disabled tally is not a problem:
+  // nothing folds, and the file carries it back unchanged.
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "no_such_table";
   REQUIRE(validate(s, repo_data()).empty());
 }
 
