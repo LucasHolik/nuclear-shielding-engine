@@ -170,11 +170,14 @@ pairs, so the format has exactly one list syntax.
 | `watt_b_per_MeV` | `double` | `> 0`; Watt parameter *b*. Unused for `mono`                        |
 | `watt_e_max_MeV` | `double` | `> 0`; the Watt resample ceiling. Unused for `mono`                 |
 | `position_cm`    | `vec3`   | emission point; must lie strictly inside the outermost shell        |
-| `direction`      | `vec3`   | beam direction; must be non-zero for `pencil_beam`. Unused otherwise |
+| `direction`      | `vec3`   | finite; must additionally be non-zero for `pencil_beam`. Unused otherwise |
 
 Every key is always present so the canonical form has a fixed shape; the keys
-a given `kind`/`spectrum` does not consume are still validated for type but
-carry no physics.
+a given `kind`/`spectrum` does not consume are still validated for type **and
+for range** but carry no physics. The range half is not decoration: an unused
+key is still *written*, so a non-finite value in one would be written as a
+token the reader rejects and the file could never be loaded again (section 5).
+"Unused" means the run ignores it, never that `validate()` does.
 
 ### 3.5 `[physics]`
 
@@ -191,7 +194,7 @@ carry no physics.
 | `electron_ms`                     | `bool`   | elastic multiple scattering                                                  |
 | `electron_ms_model`               | `enum`   | `goudsmit_saunderson` or `highland`                                          |
 | `electron_s_max`                  | `double` | finite and `> 0`; step cap in transport mean free paths                      |
-| `electron_mu_cut`                 | `double` | mixed elastic split cosine, in `[-1, 1)`; `-1` is the documented "off"        |
+| `electron_mu_cut`                 | `double` | mixed elastic split cosine, in `[-1, 1)`; `-1` is the documented "off"; above `-1` requires `electron_ms` |
 | `electron_exact_boundaries`       | `bool`   | boundary-faithful hinge stepping; requires `electron_ms`                     |
 | `electron_straggling`             | `bool`   | sub-threshold energy-loss straggling                                         |
 | `electron_in_flight_annihilation` | `bool`   | positron in-flight annihilation as a discrete process                        |
@@ -279,11 +282,24 @@ Two guarantees, both pinned by test:
   bit-identical.
 
 The `validate()` qualifier on the second guarantee is load-bearing, and the
-rules that earn it are the ones a file cannot express: a text field with
-surrounding whitespace (section 1) would come back trimmed, and a non-finite
-double outside the two keys that admit `inf` (section 1.1) would be written as
-a token the reader rejects. Both are `validate()` problems, so a scenario that
-passes it can always be written and read back.
+rules that earn it are the ones a file cannot express. All three are
+`validate()` problems, so a scenario that passes it can always be written and
+read back:
+
+- a text field with surrounding whitespace (section 1) would come back
+  trimmed;
+- a non-finite double outside the two keys that admit `inf` (section 1.1)
+  would be written as a token the reader rejects — **including in a key the
+  run does not consume**, since the canonical form writes every key regardless
+  (section 3.4);
+- a shell holding *both* a preset name and an inline composition (S13's
+  value-side half): the writer emits only the preset, so the composition would
+  be dropped silently. The file has no way to spell both, and neither does a
+  scenario that validates.
+
+Note the second and third differ in how they fail. A non-finite double throws
+on read-back, loudly; the double material form parses cleanly and returns a
+*different* scenario, which is the quieter and therefore worse of the two.
 
 A hand-written file need only satisfy the weaker
 `read(write(read(f))) == write(read(f))` — writing normalises it.

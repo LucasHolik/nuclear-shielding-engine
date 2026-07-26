@@ -1,4 +1,4 @@
-// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R20.
+// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R21.
 //
 // validate() is pure, total and the ONLY semantic rule set - the GUI lists what
 // it returns and compile() throws on the first message - so every rule gets its
@@ -11,6 +11,7 @@
 #include "nse/sim/scenario.hpp"
 
 #include "nse/data/data_set.hpp"
+#include "nse/data/presets.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -233,6 +234,69 @@ TEST_CASE("validate R8: mono energy and Watt parameters", "[sim][scenario]")
   expect_problem(s, "e_max");
 }
 
+TEST_CASE("validate R8: the source doubles are checked whether or not this "
+          "kind and spectrum consume them",
+          "[sim][scenario][scenario_io]")
+{
+  // The canonical form emits EVERY source key always, so a value the run
+  // ignores is still written - and a non-finite one is written as a token the
+  // reader rejects, which breaks the reverse round trip for a scenario
+  // validate() accepted (docs/scenario_format.md 5). Consumption and
+  // representability are different questions, so the range checks do not sit
+  // inside the branch that reads the value.
+  const double inf = std::numeric_limits<double>::infinity();
+
+  // energy_MeV is "read but unused" under watt - and still written.
+  Scenario s = clean();
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.energy_MeV = inf;
+  expect_problem(s, "source energy");
+
+  // ... and symmetrically, the Watt parameters under mono.
+  s = clean();
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.watt_a_MeV = inf;
+  expect_problem(s, "Watt parameter a");
+
+  s = clean();
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.watt_b_per_MeV = inf;
+  expect_problem(s, "Watt parameter b");
+
+  s = clean();
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.watt_e_max_MeV = -inf;
+  expect_problem(s, "e_max");
+}
+
+TEST_CASE("validate R7: the source direction is finite for every source kind",
+          "[sim][scenario][scenario_io]")
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  // `direction` is unused by an isotropic source, and still written.
+  Scenario s = clean();
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.direction = {nan, 0.0, 1.0};
+  expect_problem(s, "direction is not finite");
+
+  // For a pencil beam, finiteness is checked BEFORE the non-zero rule:
+  // norm2() of an infinite direction is +inf, which passes "> 0" while being
+  // unwritable, so the order is what makes the rule bite.
+  s = clean();
+  s.source.kind = SourceKind::pencil_beam;
+  s.source.direction = {inf, 0.0, 0.0};
+  expect_problem(s, "direction is not finite");
+
+  // A zero direction is finite, so an isotropic source still does not care -
+  // the R7 rule is unchanged, not widened.
+  s = clean();
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.direction = {0.0, 0.0, 0.0};
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
 TEST_CASE("validate R9: the source species needs its library",
           "[sim][scenario]")
 {
@@ -283,6 +347,67 @@ TEST_CASE("validate R11: electron thresholds exceed the cutoff and need "
   Scenario k = clean();
   k.physics.electrons.w_cut_MeV = 1e-6; // below the 1e-3 cutoff
   REQUIRE(validate(k, repo_data()).empty());
+}
+
+TEST_CASE("validate R21: mu_cut splits the elastic channel only with MS on",
+          "[sim][scenario]")
+{
+  // compile() carries mu_cut in the MsConfig it hands bind_electron, and it
+  // builds an MsConfig at all only when electron_ms is on - so mu_cut with MS
+  // off configures nothing and the run silently behaves as if it were -1.
+  Scenario s = clean();
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.ms = false;
+  expect_problem(s, "mu_cut");
+
+  // With MS on it is a live knob.
+  s.physics.electrons.ms = true;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // -1 is the documented "off" and needs nothing.
+  s = clean();
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.electrons.mu_cut = -1.0;
+  s.physics.electrons.ms = false;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // Inert under kerma with a neutral source, like every other electron switch
+  // (R12's precedent - the rule lives inside transports_electrons()).
+  s = clean();
+  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.ms = false;
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R5: a shell carries exactly one material form",
+          "[sim][scenario][scenario_io]")
+{
+  // The reader rejects a FILE that spells both (S13), but a Scenario built in
+  // code can hold both, and the writer emits only the preset - so the inline
+  // composition would vanish on save, silently. An editor that lets a user
+  // compose a mixture and then pick a preset is exactly how that arises.
+  Scenario s = clean();
+  s.shells[0].material.preset = "Water";
+  s.shells[0].material.inline_spec = {"leftover",
+                                      nse::data::FractionKind::atom,
+                                      {{1, 1.0}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
+  expect_problem(s, "exactly one material form");
+
+  // Either form ALONE is fine: clearing the inline composition ...
+  s.shells[0].material.inline_spec = {};
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // ... or clearing the preset name, which is how a Scenario spells "inline".
+  s.shells[0].material.inline_spec = {"leftover",
+                                      nse::data::FractionKind::atom,
+                                      {{1, 1.0}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
+  s.shells[0].material.preset.clear();
+  REQUIRE(validate(s, repo_data()).empty());
 }
 
 TEST_CASE("validate R12: exact boundaries require multiple scattering",
@@ -444,6 +569,8 @@ TEST_CASE("validate R20: no field carries a non-representable value",
 {
   // Seeds and history counts are u64, so nothing there can be
   // unrepresentable; the doubles are where NaN and stray infinities get in.
+  // The doubles a given kind/spectrum does NOT consume are the easy ones to
+  // miss and have their own cases above (R7 direction, R8 source doubles).
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
 
