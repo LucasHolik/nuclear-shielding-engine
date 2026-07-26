@@ -1,6 +1,6 @@
 """Phase 7 E4 pipeline gate: the elastic-data findings of the E4 STEP 1
 investigation, pinned against the committed electron.bin so a future data
-change cannot silently reintroduce them (plan.txt E4).
+change cannot silently reintroduce them (Phase 7 E4).
 
 Three pins:
   1. MT SEMANTICS: MT=525 (id 2) is the LARGE-ANGLE elastic cross section,

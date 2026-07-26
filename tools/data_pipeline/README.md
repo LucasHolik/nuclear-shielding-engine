@@ -26,6 +26,31 @@ openmc is installed from the GitHub source tree at pinned tag `v0.13.3`
 `openmc.data`, never the transport binary). numpy/scipy/pandas are pinned to
 the newest versions compatible with that tag.
 
+### Platform support (known limitation — pipeline only)
+
+This pipeline currently installs cleanly on **Linux and macOS** (including
+Apple Silicon / arm64). It does **not** install on **Windows**, and **ARM
+Windows** (e.g. a Windows VM on an Apple-Silicon Mac) is the worst case: the
+pinned scientific stack (`numpy==1.26.4`, `h5py`, `lxml`, `scipy`, `pandas`)
+has few or no prebuilt `win-arm64` wheels on PyPI, so pip falls back to
+compiling from source — which needs an MSVC toolchain and HDF5 dev libraries
+and generally fails. (Plain x86-64 Windows fares a little better but `openmc`
++ `h5py` on Windows are still fragile.)
+
+**This blocks nothing.** The pipeline is offline, regeneration-only tooling;
+the engine, tests, and GUI read only the committed `data/processed/*.bin`
+files. You never need Python to build, test, run, or ship the project. If you
+*do* want to regenerate the data on a Windows machine, run the pipeline under
+**WSL2** (Linux) or in a Linux container instead of native Windows — or simply
+run it on the Mac side (osx-arm64 works).
+
+> FUTURE GOAL: make the whole stack — pipeline included — build and run on
+> every platform natively (native Windows / ARM Windows). Likely paths:
+> relax the exact version pins to whatever ships `win-arm64` wheels, drop the
+> `h5py`/HDF5 dependency by reading the OpenMC HDF5 via a pure-Python or
+> wheel-only reader, or vendor the pipeline behind a small container/CLI so no
+> host Python env is needed. Tracked in rough_plan.txt.
+
 ## The three commands
 
 ```sh

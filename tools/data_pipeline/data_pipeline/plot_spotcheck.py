@@ -1,4 +1,4 @@
-"""Visual spot-check of extracted photon tables (plan.txt step 4).
+"""Visual spot-check of extracted photon tables (Phase 0 step 4).
 
 Usage: python -m data_pipeline.plot_spotcheck [output.png]
 

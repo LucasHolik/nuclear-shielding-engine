@@ -7,7 +7,7 @@ transport window, using the same log-log interpolation rule the engine will
 use, against the *committed bytes* (via the binfmt reader), not the
 in-memory tables that produced them.
 
-Pass criteria (Phase 0 gate, from plan.txt step 7): |relative difference|
+Pass criteria (Phase 0 gate, step 7): |relative difference|
 <= 1% for total-without-coherent and for each process where that process is
 dominant or comparable (sigma_i > 1% of the total), with the following
 explicit, physics-explained regional exceptions — every one counted in the

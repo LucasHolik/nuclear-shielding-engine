@@ -3,8 +3,8 @@
 // ElectronLoop (hot path; SOLID relaxed like TransportLoop) — the Phase 7
 // E1 condensed-history stepper for electron/positron primaries: continuous
 // slowing down (CSDA) along straight lines, no discrete events, no angular
-// deflection, no straggling (the documented staging errors; docs 7.7 and
-// plan.txt E1). Structurally separate from the photon TransportLoop (U1):
+// deflection, no straggling (the documented staging errors; docs 7.7).
+// Structurally separate from the photon TransportLoop (U1):
 // stepping mechanics are different in kind from free-flight-and-collide,
 // and the photon loop stays bit-for-bit untouched while electron stages
 // land.
