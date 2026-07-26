@@ -524,6 +524,151 @@ physics changes; examples/cask.nse is untouched and still prints byte-identical.
   violations across every field.
 
 
+R5 - FOURTH REVIEW PASS: THE PRECONDITIONS validate() MIRRORS, AND A RUN THAT
+NEVER RETURNS
+-----------------------------------------------------------------------------
+R1-R4 all worked the same seam - what a SCENARIO FILE can carry - and closed it:
+this pass re-ran R4's sweep driver independently (about 250 mutations over every
+double and every text field, both round-trip directions) and found zero
+violations, and re-checked locale independence over the scenario writer and all
+four report emitters under a globally imbued comma-decimal grouping locale, byte
+for byte identical. That half is done.
+
+The six defects below are in the OTHER seam, the one R1-R4 never probed: what
+happens after a scenario validates. Five of them are a run that validate()
+accepted and compile() built and that then failed - or, once, never finished -
+and they were found by driving configurations rather than by reading. No
+physics changes; examples/cask.nse is untouched, still validates and still
+prints byte-identical.
+
+  * electron_f_max = 1 VALIDATED AND THEN THREW. R13 checked (0, 1] while the
+    ElectronLoop constructor demands (0, 1) - one comparison operator apart
+    from the precondition it exists to state first. R13's own test bracketed
+    the interval with 0 and 1.5, so it never touched the endpoint that was
+    wrong, which is where a mirrored precondition drifts by construction. Now
+    (0, 1) in validate(), in the key table, and with 1.0 and 0.999 both in the
+    test - the second so the change reads as a boundary move rather than a
+    tightening.
+
+  * electron_mu_cut UNDER THE HIGHLAND MODEL VALIDATED, COMPILED, AND THREW
+    std::logic_error OUT OF THE FIRST ELECTRON STEP. The ElectronLoop states
+    the E4 mixed-elastic precondition as a CONJUNCTION of three - electron_ms
+    on, the Goudsmit-Saunderson model, and a wired ElectronProcessManager - and
+    R3's R21 said only the first. Highland is full-sphere and knows nothing of
+    mu_cut, so the hard tail the soft cone leaves behind can never be fired,
+    and the loop refuses a material bound that way. Said in the user's terms
+    now. The THIRD arm gets no rule and a comment instead: compile() builds an
+    ElectronProcessManager whenever the run transports charged particles, so it
+    is satisfied by construction, and a rule for it would be a rule that can
+    never fire. THE RULE left behind: when validate() mirrors a precondition
+    stated elsewhere, it mirrors the WHOLE of it, comparison operators
+    included, and the test probes the boundary rather than brackets it.
+
+  * weight_cutoff = 0 WITH implicit_capture NEVER TERMINATES. This is the worst
+    of the six, because there is no exception to read: nse_cli or the GUI
+    simply never comes back. Survival biasing multiplies the weight downward at
+    every collision and never absorbs the particle, so the weight floor is what
+    ends the history - "it guarantees termination of the shrinking-weight swarm
+    even with roulette off" (WeightControl). At exactly 0 the comparison
+    `weight < weight_cutoff` is never true, not even once the weight has
+    underflowed to exactly zero, and a photon in a medium with a channel that
+    does not lower its energy (coherent scattering in lead, which implicit
+    capture reaches precisely because absorption no longer kills) walks
+    forever. Measured: a SINGLE history did not finish in 120 s where the same
+    scenario at 1e-12 finishes instantly. R22 now requires a positive floor
+    whenever implicit capture is on. Roulette is deliberately NOT accepted as a
+    substitute - it is a second switch that may be off, and roulette_survival =
+    1, which R16 permits, never kills. Analog runs keep weight 1 and 0 stays a
+    legitimate "no floor" there. G1 is what made this reachable from a text
+    file: weight_cutoff used to be a LoopConfig field only code could set.
+
+  * A NEUTRON SOURCE ABOVE THE BOUND DATA WINDOW, and the one rule that is
+    compile()'s rather than validate()'s. The NeutronLoop hard-errors on a
+    neutron above a material's union-grid ceiling (N2-D6), and G1 exposed both
+    energies that reach it - energy_MeV and watt_e_max_MeV - as fields checked
+    only for `> 0`, where the pre-G1 harness hard-coded 20 MeV. A mono source
+    above the window dies on the first history; a WATT ceiling above it is far
+    worse, because the tail is rare: measured, 200 histories at
+    watt_e_max_MeV = 40 completed happily, so the smoke passes and the
+    overnight run dies. compile() now refuses both, naming the energy, the
+    ceiling and the material. It is not a validate() rule and cannot become
+    one - the ceiling is the intersection of the BOUND nuclides' evaluations,
+    so it exists only after a bind, and validate() consults the DataSet for
+    availability and never for physics. That is the same bucket as a bind
+    failure, which every caller of compile() already wraps, and it is declared
+    in run_setup.hpp and in scenario_format.md 2 rather than left as a surprise.
+    Equality is fine and is what the committed cask relies on: the Watt sampler
+    returns a draw in (0, e_max), so e_max itself is never emitted.
+
+  * electron_s_max = inf IS AN ENGINE MODE THE FORMAT HAD QUIETLY DELETED.
+    transport_loop.hpp documents "+inf with MS on still deflects (unbounded
+    step, not off)". R1 found that an inf s_max validated and then failed to
+    read back, and closed it by forbidding the value: diagnosis right, wrong
+    half fixed. `inf` is now legal for THREE keys rather than two, the reader's
+    message lists all three, and the round trip is unaffected because the
+    writer emits `inf` and the reader takes it there, symmetrically. THE RULE:
+    the set of keys a file may spell as `inf` is fixed by what the ENGINE
+    accepts, not by what is convenient to parse. Stays format_version = 1 under
+    section 6's additive rule - an older build reading the new spelling fails
+    loudly on S8, quoting the key and the line.
+
+  * DataSet::bind WAS ALL-OR-NOTHING ABOUT THE CALL, NOT THE ARGUMENT. Its
+    header promised "a request either binds everything it asked for or throws",
+    and it asked each availability question immediately before the binding that
+    question guarded - so a photon+neutron request against a DataSet with no
+    neutron.bin threw only AFTER writing the photon binding into the caller's
+    Material. Both callers happen to discard such a Material, which is exactly
+    why the discipline had to stop being theirs to remember. Every availability
+    question is now settled before the first binding is applied, including the
+    two INDIRECT ones that name a second library through an option rather than
+    by asking for it (a declared thermal law, restricted electron thresholds).
+    The one case that can still leave a partly bound Material is a FormatError
+    from a bind that was ATTEMPTED - the library was there and the material is
+    what it could not serve - and the header now says that instead of claiming
+    more than it delivers.
+
+  Two smaller things, and one non-fix:
+    * .github/workflows/ci.yml ran `nse_cli print ... | diff -` under GitHub's
+      default `bash -e`, which reports only a pipeline's LAST command - so a
+      crash in `print` was masked by diff's exit status, in the one check that
+      exists to catch a `print` regression. The step now sets `set -euo
+      pipefail` explicitly. All four scripts/ci-* runners already did.
+    * docs/scenario_format.md 7's worked example carried seed 1312470619 while
+      examples/cask.nse carries 1312148059 (0x4E35CA5B, the harness's kSeed).
+      The section's "abridged for readability" note covers precision, not a
+      different seed. Corrected to the committed value.
+    * NOT changed: nse_cli's stderr progress line prints its numbers through an
+      unguarded stream. It is prose to a console, not interchange - and the CLI
+      never calls std::locale::global, so std::cerr is classic by construction.
+      Adding a guard there would be dead code arguing with a promise the module
+      does not make; the CSVs and the report, which DO make it, are guarded.
+
+  A TEST FIXTURE HAD TO MOVE, and it is worth naming because it hid something.
+  test_scenario_io.cpp's sample() - the "every writer branch" scenario - paired
+  ms_model = highland with mu_cut = 0.9, which R21 now correctly rejects. It
+  keeps highland (the non-default enum IS a writer branch worth covering) and
+  drops mu_cut to -1. The reason this matters beyond the edit: the round-trip
+  SCOPE cases assert REQUIRE_FALSE(validate(...).empty()) after breaking one
+  field, so a fixture that had quietly stopped validating would satisfy every
+  one of them without testing anything. That the fixture validates is now
+  ASSERTED at the top of the case rather than assumed.
+
+  Each fix ships with a test, and all six were reverted AT ONCE to check they
+  do not overlap: exactly seven test cases fail and no others (six fixes, with
+  the s_max change failing both the validate case and the reader's S8 case),
+  and all seven pass with the fixes restored.
+
+Suite after R5: 396 green (was 393) in Debug AND Release with NSE_WERROR=ON,
+the strict Debug per-history energy audit live throughout; `nse_cli print
+examples/cask.nse` is still byte-identical to the committed file and the three
+CI CLI checks pass. Three cases are new - R22, the compile() data-window
+refusal, and DataSet::bind's untouched-Material case - and R13, R21, the
+round-trip scoping case and S8 were WIDENED rather than added, which is why the
+count rises by three and not six. The app was verified by compilation only
+(-Wall -Wextra -Werror over its model TUs); the GUI was not linked in this
+container, as in R1-R4.
+
+
 DEVIATIONS FROM THE PLAN, DECLARED
 ----------------------------------
 1. tests/standalone/slab_benchmark.cpp was NOT rewired onto RunSetup, though
@@ -587,8 +732,9 @@ GATE STATUS
   Suite  385 tests green (was 311) in Debug and Release, NSE_BUILD_APP ON and
          OFF, with NSE_WERROR=ON. The strict Debug per-history energy audit is
          live throughout. (These are the numbers AS THE STAGE LANDED; the
-         R1-R2 review fixes above took the suite to 388. Left as recorded
-         rather than restated, so the stage's own gate stays readable.)
+         review passes above took the suite to 388, then 392, 393 and 396.
+         Left as recorded rather than restated, so the stage's own gate stays
+         readable.)
   CI     scripts/ci-linux.sh engine-headless green including the three new CLI
          checks. The other three runners and ci.yml carry the same checks
          (unrun here - no macOS/Windows host).

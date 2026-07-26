@@ -34,6 +34,8 @@
 #include <filesystem>
 #include <memory>
 #include <numbers>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -283,6 +285,59 @@ TEST_CASE("compile: an invalid scenario throws the first validate message",
     // The message is validate()'s first problem, quoted verbatim.
     REQUIRE(std::string(ex.what()).find("name") != std::string::npos);
   }
+}
+
+TEST_CASE("compile: a neutron source above the bound data window is refused",
+          "[sim][compile][committed]")
+{
+  // The NeutronLoop throws "source out of window" the first time a neutron
+  // arrives above a material's union-grid ceiling. That is a mid-FLIGHT error
+  // from a run that compiled clean, and with a Watt spectrum it is the worst
+  // shape there is: the tail above the ceiling is rare, so a short run passes
+  // and a long one dies hours in. compile() says it up front instead.
+  //
+  // It cannot be a validate() rule: the ceiling is the intersection of the
+  // BOUND nuclides' evaluations, so it exists only after a bind, and
+  // validate() never binds.
+  Scenario s = cask_scenario(1);
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.energy_MeV = 30.0; // the committed libraries stop at 20 MeV
+  REQUIRE(nse::sim::validate(s, repo_data()).empty());
+  try
+  {
+    compile(s, repo_data());
+    FAIL("compile should have refused the out-of-window source");
+  }
+  catch(const std::invalid_argument &ex)
+  {
+    const std::string message = ex.what();
+    INFO("message: " << message);
+    // It names the energy, the ceiling and the material, so the fix is
+    // obvious without opening a data file.
+    REQUIRE(message.find("30") != std::string::npos);
+    REQUIRE(message.find("20") != std::string::npos);
+    REQUIRE(message.find("watt_e_max_MeV") != std::string::npos);
+  }
+
+  // The Watt ceiling is the checked quantity for a Watt spectrum, because the
+  // sampler resamples whole above it - this is the case a short run hides.
+  Scenario watt = cask_scenario(1);
+  watt.source.watt_e_max_MeV = 40.0;
+  REQUIRE(nse::sim::validate(watt, repo_data()).empty());
+  REQUIRE_THROWS_AS(compile(watt, repo_data()), std::invalid_argument);
+
+  // e_max EXACTLY at the ceiling is fine: the sampler returns a draw in
+  // (0, e_max), so the ceiling itself is never emitted. The committed cask
+  // sits here, which is why it has always worked.
+  REQUIRE_NOTHROW(compile(cask_scenario(1), repo_data()));
+
+  // A photon run is not subject to it at all, even with neutron transport on:
+  // nothing up-scatters past the window, so the source is the only way in.
+  Scenario photons = cask_scenario(1);
+  photons.source.species = ParticleType::photon;
+  photons.source.spectrum = SpectrumKind::mono;
+  photons.source.energy_MeV = 30.0;
+  REQUIRE_NOTHROW(compile(photons, repo_data()));
 }
 
 TEST_CASE("compile: two setups stay alive and independent (O3)",
