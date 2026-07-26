@@ -99,6 +99,13 @@ and do not let it drift from the code.
   Docker container) while parsing fine on x86_64. Use `-` not `—`. This
   applies **only** to test names/tags — comments, docs, and the physics
   write-up use Unicode freely.
+- **`TEST_CASE` names and tags must not contain a semicolon** — same seam,
+  different failure. `CatchAddTests.cmake` expands the cut-down test listing
+  **unquoted** (`string(JSON single_test GET ${test_listing} ${idx})`, Catch2
+  v3.9.1), so a `;` anywhere in the listing splits that argument into two and
+  the JSON parse fails. Catch2 shuffles `--list-tests` output, so whether it
+  breaks depends on where the offending name lands — it fails on some builds
+  and passes on others, which is worse than failing always. Use `-` or `,`.
 - Build: CMake; deps via FetchContent (GLFW, Dear ImGui, ImPlot — MIT/zlib).
   Engine library and GUI app are separate targets; the engine must build and
   test headless.

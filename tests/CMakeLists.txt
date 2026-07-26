@@ -57,6 +57,7 @@ add_executable(nse_tests
   engine/transport/test_neutron_benchmark.cpp
   engine/sim/test_scenario.cpp
   engine/sim/test_run_setup.cpp
+  engine/sim/test_scenario_io.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 
