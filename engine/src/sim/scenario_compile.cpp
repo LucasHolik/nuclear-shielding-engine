@@ -1,0 +1,226 @@
+#include "nse/sim/run_setup.hpp"
+
+#include "nse/data/presets.hpp"
+
+#include <numbers>
+#include <stdexcept>
+#include <utility>
+
+namespace nse::sim
+{
+
+namespace
+{
+
+using data::MaterialComposition;
+using geometry::Axis;
+using geometry::CsgGeometryBuilder;
+using geometry::Shape;
+using geometry::ShapeHandle;
+
+// What one shell's material needs from the DataSet, given the run's physics.
+// Photon binding is unconditional: secondary photons ride the shared stack
+// from every species, so a run without photon cross sections cannot transport
+// what it produces.
+data::BindRequest bind_request(const Scenario &s, const MaterialComposition &m,
+                               const data::MsConfig *ms)
+{
+  data::BindRequest request;
+  request.photon = true;
+  request.neutron = s.physics.neutrons;
+  request.electron = transports_electrons(s);
+  if(request.electron)
+  {
+    request.thresholds =
+        data::ElectronThresholds{s.physics.electrons.w_cut_MeV,
+                                 s.physics.electrons.k_cut_MeV};
+    request.ms = ms;
+  }
+  if(request.neutron)
+    request.thermal_law = m.thermal_law;
+  return request;
+}
+
+transport::LoopConfig make_config(const Scenario &s,
+                                  std::vector<double> importances)
+{
+  transport::LoopConfig cfg;
+  cfg.energy_cutoff = s.physics.energy_cutoff_MeV;
+  cfg.vr.implicit_capture = s.vr.implicit_capture;
+  cfg.vr.roulette = s.vr.roulette;
+  cfg.vr.roulette_weight = s.vr.roulette_weight;
+  cfg.vr.roulette_survival = s.vr.roulette_survival;
+  cfg.vr.weight_cutoff = s.vr.weight_cutoff;
+  // The importance column is always wired. An all-ones column is bit-for-bit
+  // identical to leaving it empty: the loop's crossing block computes a ratio
+  // of exactly 1 and takes neither the split nor the roulette branch, so no
+  // RNG is drawn (flight_loop.hpp). "Importances off" is therefore spelled as
+  // "every importance is 1", with no second representation.
+  cfg.vr.importances = std::move(importances);
+
+  // The electron switches reach LoopConfig only when the run transports
+  // charged particles (docs/scenario_format.md 3.5). Under kerma with a
+  // neutral source they are inert, and leaving the engine defaults in place
+  // keeps such a run identical to a pre-Phase-9 hand-wired one.
+  if(transports_electrons(s))
+  {
+    const ElectronSwitches &e = s.physics.electrons;
+    cfg.electron_w_cut = e.w_cut_MeV;
+    cfg.electron_k_cut = e.k_cut_MeV;
+    cfg.electron_f_max = e.f_max;
+    cfg.electron_ms = e.ms;
+    cfg.electron_ms_model = e.ms_model;
+    cfg.electron_s_max = e.s_max;
+    cfg.electron_exact_boundaries = e.exact_boundaries;
+    cfg.electron_straggling = e.straggling;
+  }
+  return cfg;
+}
+
+// The one branch point for source kinds and spectra (the containment rule):
+// a new kind is a new enum value plus a case here.
+std::unique_ptr<transport::Source> make_inner_source(const SourceSpec &spec)
+{
+  switch(spec.kind)
+  {
+  case SourceKind::point_isotropic:
+    return std::make_unique<transport::PointIsotropic>(
+        spec.energy_MeV, spec.position, spec.species);
+  case SourceKind::pencil_beam:
+    return std::make_unique<transport::PencilBeam>(
+        spec.energy_MeV, spec.position, spec.direction, spec.species);
+  }
+  throw std::invalid_argument("compile: unknown source kind");
+}
+
+} // namespace
+
+RunSetup::~RunSetup() = default;
+
+std::unique_ptr<RunSetup> compile(const Scenario &scenario,
+                                  const data::DataSet &data)
+{
+  // One rule set, two consumers: the GUI lists every message, compile()
+  // throws on the first (D1).
+  const std::vector<std::string> problems = validate(scenario, data);
+  if(!problems.empty())
+    throw std::invalid_argument("scenario is not valid: " + problems.front());
+
+  std::unique_ptr<RunSetup> setup(new RunSetup());
+  setup->scenario_ = scenario;
+
+  // --- 1. de-duplicate materials by composition --------------------------
+  // The cask names Air twice and Steel twice, and a neutron bind rebuilds a
+  // union grid, so this is the difference between one and two expensive binds
+  // each. Sharing one Material across cells is numerically identical to
+  // per-shell copies: a bound Material is const during transport and the
+  // engine has no mutable state (verified by sweep, G1-O2 pins it by test).
+  std::vector<MaterialComposition> distinct;
+  setup->cell_material_.reserve(scenario.shells.size());
+  for(const ShellSpec &shell : scenario.shells)
+  {
+    const MaterialComposition *m = resolve_material(shell.material);
+    if(m == nullptr) // validate() ruled this out; belt and braces
+      throw std::invalid_argument("compile: unresolved material '" +
+                                  shell.material.preset + "'");
+    std::size_t index = distinct.size();
+    for(std::size_t i = 0; i < distinct.size(); ++i)
+      if(distinct[i] == *m)
+      {
+        index = i;
+        break;
+      }
+    if(index == distinct.size())
+      distinct.push_back(*m);
+    setup->cell_material_.push_back(index);
+  }
+
+  // --- 2. bind each distinct material ------------------------------------
+  data::MsConfig ms;
+  ms.mu_cut = scenario.physics.electrons.mu_cut;
+  const data::MsConfig *ms_ptr =
+      transports_electrons(scenario) && scenario.physics.electrons.ms ? &ms
+                                                                      : nullptr;
+  setup->materials_.reserve(distinct.size());
+  for(const MaterialComposition &m : distinct)
+  {
+    auto material = std::make_unique<data::Material>(data::make_material(m));
+    data.bind(*material, bind_request(scenario, m, ms_ptr));
+    setup->materials_.push_back(std::move(material));
+  }
+
+  // --- 3. geometry: nested shells, each cylinder_i minus cylinder_{i-1} ---
+  CsgGeometryBuilder builder;
+  ShapeHandle previous;
+  for(std::size_t i = 0; i < scenario.shells.size(); ++i)
+  {
+    const ShellSpec &shell = scenario.shells[i];
+    ShapeHandle cylinder = Shape::cylinder(Axis::z, {0.0, 0.0, 0.0},
+                                           shell.outer_radius_cm,
+                                           shell.half_height_cm);
+    builder.add_cell(previous ? Shape::difference_of(cylinder, previous)
+                              : cylinder,
+                     setup->materials_[setup->cell_material_[i]].get());
+    previous = std::move(cylinder);
+  }
+  setup->navigator_ =
+      std::make_unique<geometry::CsgNavigator>(builder.compile());
+
+  // --- 4. per-cell volumes, analytically ---------------------------------
+  // pi r^2 * 2h differences. Exact for this parametric geometry; a general
+  // CSG tree would need a user-supplied or stochastic volume (edge_cases).
+  std::vector<double> importances;
+  setup->volumes_.reserve(scenario.shells.size());
+  importances.reserve(scenario.shells.size());
+  double previous_volume = 0.0;
+  for(const ShellSpec &shell : scenario.shells)
+  {
+    const double v = std::numbers::pi * shell.outer_radius_cm *
+                     shell.outer_radius_cm * 2.0 * shell.half_height_cm;
+    setup->volumes_.push_back(v - previous_volume);
+    previous_volume = v;
+    importances.push_back(shell.importance);
+  }
+
+  // --- 5. tallies, source, config, process sets --------------------------
+  setup->tallies_ =
+      std::make_unique<TallySet>(scenario.tallies, setup->volumes_);
+
+  setup->inner_source_ = make_inner_source(scenario.source);
+  if(scenario.source.spectrum == SpectrumKind::watt)
+    setup->watt_source_ = std::make_unique<transport::WattSpectrumSource>(
+        *setup->inner_source_, scenario.source.watt_a_MeV,
+        scenario.source.watt_b_per_MeV, scenario.source.watt_e_max_MeV);
+
+  setup->config_ = make_config(scenario, std::move(importances));
+
+  // Process sets come from the existing factories; adding a Process never
+  // touches this file (Open/Closed).
+  const data::RelaxationData *relaxation =
+      scenario.physics.photon_cascade ? data.relaxation() : nullptr;
+  setup->photon_processes_ = physics::make_photon_processes(
+      relaxation, scenario.physics.production_cutoff_MeV,
+      scenario.physics.coupling == CouplingMode::coupled);
+  if(transports_electrons(scenario))
+    setup->electron_processes_ = physics::make_electron_processes(
+        data.relaxation(), scenario.physics.production_cutoff_MeV,
+        scenario.physics.electrons.in_flight_annihilation);
+  if(scenario.physics.neutrons)
+  {
+    physics::NeutronPhysicsOptions options;
+    options.production_cutoff = scenario.physics.production_cutoff_MeV;
+    setup->neutron_processes_ = physics::make_neutron_processes(options);
+  }
+
+  return setup;
+}
+
+Simulation make_simulation(RunSetup &setup)
+{
+  return Simulation(setup.navigator(), setup.photon_processes(),
+                    setup.source(), setup.config(), setup.tallies().view(),
+                    setup.scenario().seed, setup.electron_processes(),
+                    setup.neutron_processes());
+}
+
+} // namespace nse::sim
