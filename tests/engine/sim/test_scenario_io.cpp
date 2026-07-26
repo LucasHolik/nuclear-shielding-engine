@@ -1,0 +1,512 @@
+// Reading and writing .nse scenario files (Phase 9 G1-D7), against
+// docs/scenario_format.md.
+//
+// Three families, and they are the other half of V-P9g:
+//   * ROUND TRIPS. write(read(f)) is byte-exact on a canonical file, and
+//     read(write(s)) is field-exact including bit-exact doubles.
+//   * STRICTNESS. One case per syntax rule S1-S13, each requiring the
+//     expected LINE NUMBER as well as the failure - a parser that hard-errors
+//     without saying where is only half a parser.
+//   * PORTABILITY. A comma-decimal locale imbued globally must not change a
+//     single byte, and a CRLF file must still load.
+
+#include "nse/sim/scenario_io.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <cstdint>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <string>
+
+using nse::sim::CouplingMode;
+using nse::sim::read_scenario;
+using nse::sim::Scenario;
+using nse::sim::ScenarioSyntaxError;
+using nse::sim::SourceKind;
+using nse::sim::SpectrumKind;
+using nse::sim::write_scenario;
+using nse::transport::ParticleType;
+
+namespace
+{
+
+// A scenario exercising every branch the writer has: two shells, one naming a
+// preset and one carrying an inline composition; a Watt source; the electron
+// switches with one finite cut and one +inf; all three flux tallies, one of
+// them disabled with an empty edge list and no dose table.
+Scenario sample()
+{
+  Scenario s;
+  s.name = "round trip";
+  s.seed = 0x4E35CA5Bull;
+  s.histories = 4321;
+
+  nse::sim::ShellSpec inner;
+  inner.label = "cavity";
+  inner.material.preset = "Air";
+  inner.outer_radius_cm = 40.0;
+  inner.half_height_cm = 90.0;
+  inner.importance = 1.0;
+  s.shells.push_back(inner);
+
+  nse::sim::ShellSpec outer;
+  outer.label = "custom shield";
+  outer.material.preset.clear();
+  outer.material.inline_spec = {"Odd mix",
+                                nse::data::FractionKind::weight,
+                                {{1, 0.1234567890123456}, {8, 0.8765432109876544}},
+                                1.0009999999999999,
+                                nse::data::neutron::ThermalLaw::h_in_h2o};
+  outer.outer_radius_cm = 100.0;
+  outer.half_height_cm = 150.0;
+  outer.importance = 16.0;
+  s.shells.push_back(outer);
+
+  s.source.kind = SourceKind::pencil_beam;
+  s.source.species = ParticleType::neutron;
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.energy_MeV = 1.0;
+  s.source.watt_a_MeV = 1.025;
+  s.source.watt_b_per_MeV = 2.926;
+  s.source.watt_e_max_MeV = 20.0;
+  s.source.position = {1.5, -2.25, 0.125};
+  s.source.direction = {0.0, 0.0, -1.0};
+
+  s.physics.photon_cascade = true;
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.neutrons = true;
+  s.physics.energy_cutoff_MeV = 1e-3;
+  s.physics.production_cutoff_MeV = 1e-3;
+  s.physics.electrons.w_cut_MeV = 0.01;
+  s.physics.electrons.k_cut_MeV = std::numeric_limits<double>::infinity();
+  s.physics.electrons.f_max = 0.05;
+  s.physics.electrons.ms = true;
+  s.physics.electrons.ms_model = nse::transport::MsModel::highland;
+  s.physics.electrons.s_max = 0.3;
+  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.exact_boundaries = true;
+  s.physics.electrons.straggling = true;
+  s.physics.electrons.in_flight_annihilation = true;
+
+  s.vr.implicit_capture = true;
+  s.vr.roulette = true;
+  s.vr.roulette_weight = 1e-3;
+  s.vr.roulette_survival = 0.5;
+  s.vr.weight_cutoff = 1e-12;
+
+  s.tallies.deposition = true;
+  s.tallies.neutron.enabled = true;
+  s.tallies.neutron.edges_MeV = {1e-8, 1.0 / 3.0, 20.0};
+  s.tallies.neutron.dose_table = "icrp74_neutron";
+  s.tallies.photon.enabled = true;
+  s.tallies.photon.edges_MeV = {0.01, 10.0};
+  s.tallies.photon.dose_table = "icru95_photon";
+  s.tallies.electron.enabled = false;
+  return s;
+}
+
+// The smallest file that parses, used as the base for the strictness cases.
+const char *kMinimal = R"(format_version = 1
+
+[scenario]
+name = tiny
+seed = 1
+histories = 1
+
+[shell]
+label = only
+material = Water
+outer_radius_cm = 1
+half_height_cm = 1
+importance = 1
+
+[source]
+kind = point_isotropic
+species = photon
+spectrum = mono
+energy_MeV = 1
+watt_a_MeV = 1
+watt_b_per_MeV = 1
+watt_e_max_MeV = 20
+position_cm = 0, 0, 0
+direction = 0, 0, 1
+
+[physics]
+photon_cascade = true
+coupling = kerma
+neutrons = false
+energy_cutoff_MeV = 0.001
+production_cutoff_MeV = 0.001
+electron_w_cut_MeV = inf
+electron_k_cut_MeV = inf
+electron_f_max = 0.05
+electron_ms = false
+electron_ms_model = goudsmit_saunderson
+electron_s_max = 0.3
+electron_mu_cut = -1
+electron_exact_boundaries = false
+electron_straggling = false
+electron_in_flight_annihilation = false
+
+[vr]
+implicit_capture = false
+roulette = false
+roulette_weight = 0.0001
+roulette_survival = 0.25
+weight_cutoff = 1e-12
+
+[tally]
+deposition = false
+
+[tally.flux.photon]
+enabled = false
+edges_MeV =
+dose_table =
+
+[tally.flux.neutron]
+enabled = false
+edges_MeV =
+dose_table =
+
+[tally.flux.electron]
+enabled = false
+edges_MeV =
+dose_table =
+)";
+
+// Parse and require a syntax error on `line` mentioning `needle`.
+void expect_error(const std::string &text, std::size_t line,
+                  const std::string &needle)
+{
+  try
+  {
+    read_scenario(text, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    INFO("message: " << ex.what());
+    CHECK(ex.line() == line);
+    CHECK_THAT(ex.detail(), Catch::Matchers::ContainsSubstring(needle));
+  }
+}
+
+// Replace the first occurrence of `from` with `to` in the minimal file.
+std::string tweak(const std::string &from, const std::string &to)
+{
+  std::string text = kMinimal;
+  const std::size_t at = text.find(from);
+  REQUIRE(at != std::string::npos);
+  return text.replace(at, from.size(), to);
+}
+
+} // namespace
+
+// ===========================================================================
+// Round trips
+// ===========================================================================
+
+TEST_CASE("scenario round trip: read(write(s)) is field-exact",
+          "[sim][scenario_io][validation][committed]")
+{
+  const Scenario original = sample();
+  const Scenario back = read_scenario(write_scenario(original), "<memory>");
+  REQUIRE(back == original);
+
+  // Field equality above already implies it, but state the double-precision
+  // claim explicitly: 1/3 and a 17-digit fraction survive intact.
+  REQUIRE(back.tallies.neutron.edges_MeV[1] == 1.0 / 3.0);
+  REQUIRE(back.shells[1].material.inline_spec.fractions[0].second ==
+          0.1234567890123456);
+  REQUIRE(back.shells[1].material.inline_spec.density_g_cm3 ==
+          1.0009999999999999);
+  REQUIRE(std::isinf(back.physics.electrons.k_cut_MeV));
+  REQUIRE(back.physics.electrons.w_cut_MeV == 0.01);
+}
+
+TEST_CASE("scenario round trip: write(read(f)) is byte-exact on canonical files",
+          "[sim][scenario_io][validation][committed]")
+{
+  const std::string canonical = write_scenario(sample());
+  REQUIRE(write_scenario(read_scenario(canonical, "<memory>")) == canonical);
+
+  // The minimal hand-written file only has to satisfy the weaker claim:
+  // writing normalises it, and writing again changes nothing.
+  const std::string normalised = write_scenario(read_scenario(kMinimal, "<a>"));
+  REQUIRE(write_scenario(read_scenario(normalised, "<b>")) == normalised);
+}
+
+TEST_CASE("the canonical form is LF-only with one trailing newline",
+          "[sim][scenario_io]")
+{
+  const std::string canonical = write_scenario(sample());
+  REQUIRE(canonical.find('\r') == std::string::npos);
+  REQUIRE(canonical.back() == '\n');
+  REQUIRE(canonical.rfind("format_version = 1\n", 0) == 0);
+  // Every byte is ASCII.
+  for(unsigned char c : canonical)
+    REQUIRE(c <= 0x7f);
+}
+
+TEST_CASE("scenario I/O is locale independent", "[sim][scenario_io][committed]")
+{
+  // A GUI process can imbue a comma-decimal locale globally. Neither the
+  // writer nor the reader may notice.
+  struct CommaDecimal : std::numpunct<char>
+  {
+    char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '.'; }
+    std::string do_grouping() const override { return "\3"; }
+  };
+  const std::locale saved = std::locale::global(
+      std::locale(std::locale::classic(), new CommaDecimal));
+
+  std::string written;
+  Scenario back;
+  try
+  {
+    written = write_scenario(sample());
+    back = read_scenario(written, "<memory>");
+  }
+  catch(...)
+  {
+    std::locale::global(saved);
+    throw;
+  }
+  std::locale::global(saved);
+
+  // Byte-identical to what the classic locale produces, and still parses.
+  REQUIRE(written == write_scenario(sample()));
+  REQUIRE(written.find(',') != std::string::npos); // list separators survive
+  REQUIRE(back == sample());
+}
+
+TEST_CASE("the reader tolerates one trailing CR per line",
+          "[sim][scenario_io][committed]")
+{
+  // A file that has been through a Windows editor still loads; byte-exact
+  // round-tripping is defined on LF files only (edge_cases).
+  std::string crlf;
+  for(char c : std::string(kMinimal))
+  {
+    if(c == '\n')
+      crlf += '\r';
+    crlf += c;
+  }
+  const Scenario from_crlf = read_scenario(crlf, "<crlf>");
+  REQUIRE(from_crlf == read_scenario(kMinimal, "<lf>"));
+  // Writing it back produces LF.
+  REQUIRE(write_scenario(from_crlf).find('\r') == std::string::npos);
+}
+
+TEST_CASE("comments, blank lines and surrounding space are ignored",
+          "[sim][scenario_io]")
+{
+  std::string text = "# leading comment\n\n";
+  text += kMinimal;
+  // Indentation and padding around '=' are trimmed; a '#' inside a value is
+  // part of the value, not a comment.
+  const std::size_t at = text.find("name = tiny");
+  text = text.replace(at, std::string("name = tiny").size(),
+                      "\t  name   =   tiny # not a comment  ");
+  const Scenario s = read_scenario(text, "<memory>");
+  REQUIRE(s.name == "tiny # not a comment");
+}
+
+// ===========================================================================
+// Strictness: one case per rule, each pinning the line number
+// ===========================================================================
+
+TEST_CASE("S1: a non-ASCII byte is rejected with its line",
+          "[sim][scenario_io]")
+{
+  const std::string text = tweak("name = tiny", "name = t\xc3\xa9st");
+  expect_error(text, 4, "non-ASCII");
+}
+
+TEST_CASE("S2: a line that is not a comment, header or assignment",
+          "[sim][scenario_io]")
+{
+  expect_error(tweak("name = tiny", "this is not an assignment"), 4,
+               "expected 'key = value'");
+  expect_error(tweak("[vr]", "[vr"), 43, "malformed section header");
+}
+
+TEST_CASE("S3: an unknown section", "[sim][scenario_io]")
+{
+  expect_error(tweak("[vr]", "[vrr]"), 43, "unknown section");
+}
+
+TEST_CASE("S4: an unknown key, and a key before any section",
+          "[sim][scenario_io]")
+{
+  expect_error(tweak("roulette = false", "rouletteish = false"), 45,
+               "unknown key 'rouletteish'");
+  // A key between format_version and the first header has no section to
+  // belong to.
+  expect_error(tweak("[scenario]", "stray = 1\n\n[scenario]"), 3,
+               "before any [section]");
+}
+
+TEST_CASE("S5: a duplicate scalar key names both lines", "[sim][scenario_io]")
+{
+  expect_error(tweak("seed = 1", "seed = 1\nseed = 2"), 6, "duplicate key");
+}
+
+TEST_CASE("S6: a repeated one-shot section", "[sim][scenario_io]")
+{
+  std::string text = kMinimal;
+  text += "\n[vr]\nimplicit_capture = false\nroulette = false\n"
+          "roulette_weight = 1\nroulette_survival = 1\nweight_cutoff = 0\n";
+  expect_error(text, 68, "more than once");
+}
+
+TEST_CASE("S7: a missing required key", "[sim][scenario_io]")
+{
+  expect_error(tweak("histories = 1\n", ""), 3, "missing required key");
+}
+
+TEST_CASE("S8: malformed numbers, bools, enums, vectors and lists",
+          "[sim][scenario_io]")
+{
+  expect_error(tweak("energy_MeV = 1", "energy_MeV = one"), 19,
+               "expected a number");
+  expect_error(tweak("neutrons = false", "neutrons = yes"), 29,
+               "expected 'true' or 'false'");
+  expect_error(tweak("species = photon", "species = muon"), 17,
+               "expected one of");
+  expect_error(tweak("position_cm = 0, 0, 0", "position_cm = 0, 0"), 23,
+               "three comma-separated");
+  expect_error(tweak("edges_MeV =\ndose_table =\n\n[tally.flux.neutron]",
+                     "edges_MeV = 1, two\ndose_table =\n\n[tally.flux.neutron]"),
+               55, "expected a number");
+
+  // `inf` is legal for exactly two keys; `nan` and `-inf` are legal nowhere.
+  expect_error(tweak("energy_MeV = 1", "energy_MeV = inf"), 19,
+               "legal only for");
+  expect_error(tweak("electron_w_cut_MeV = inf", "electron_w_cut_MeV = nan"),
+               32, "not a finite number");
+  expect_error(tweak("electron_w_cut_MeV = inf", "electron_w_cut_MeV = -inf"),
+               32, "not a finite number");
+}
+
+TEST_CASE("S9: an integer that does not fit or carries a sign",
+          "[sim][scenario_io]")
+{
+  expect_error(tweak("seed = 1", "seed = -1"), 5, "decimal integer");
+  expect_error(tweak("seed = 1", "seed = 18446744073709551616"), 5,
+               "does not fit");
+  // The maximum u64 does fit.
+  const Scenario s =
+      read_scenario(tweak("seed = 1", "seed = 18446744073709551615"), "<m>");
+  REQUIRE(s.seed == std::numeric_limits<std::uint64_t>::max());
+}
+
+TEST_CASE("S10: format_version must be present, first, and implemented",
+          "[sim][scenario_io][committed]")
+{
+  // A file with no version line at all: the failure is reported against the
+  // file, not a line.
+  expect_error("# only a comment\n", 0, "no 'format_version'");
+  expect_error(tweak("format_version = 1", "name = early"), 1,
+               "must be 'format_version = 1'");
+  // Dropping the line leaves the first SECTION as the first non-comment line,
+  // which is the same rule seen from the other side.
+  expect_error(tweak("format_version = 1\n", ""), 2,
+               "must be the first non-comment line");
+  // The message quotes the version it got and the one it implements, so the
+  // first real break cannot be argued about later (O8).
+  expect_error(tweak("format_version = 1", "format_version = 2"), 1,
+               "unsupported format_version 2");
+  expect_error(tweak("format_version = 1", "[scenario]"), 1,
+               "first non-comment line");
+}
+
+TEST_CASE("S11: a missing required section, and no shells at all",
+          "[sim][scenario_io]")
+{
+  expect_error(tweak("[vr]\nimplicit_capture = false\nroulette = false\n"
+                     "roulette_weight = 0.0001\nroulette_survival = 0.25\n"
+                     "weight_cutoff = 1e-12\n\n",
+                     ""),
+               0, "missing required section [vr]");
+  expect_error(tweak("[shell]\nlabel = only\nmaterial = Water\n"
+                     "outer_radius_cm = 1\nhalf_height_cm = 1\n"
+                     "importance = 1\n\n",
+                     ""),
+               0, "at least one [shell]");
+}
+
+TEST_CASE("S12: [shell.material] must immediately follow a [shell]",
+          "[sim][scenario_io]")
+{
+  std::string text = kMinimal;
+  text += "\n[shell.material]\nname = orphan\nfraction_kind = atom\n"
+          "elements = 1\nfractions = 1\ndensity_g_cm3 = 1\nthermal_law = none\n";
+  expect_error(text, 68, "immediately follow");
+}
+
+TEST_CASE("S13: a shell names exactly one material form",
+          "[sim][scenario_io]")
+{
+  // Both forms at once.
+  const std::string both =
+      tweak("importance = 1\n",
+            "importance = 1\n\n[shell.material]\nname = mix\n"
+            "fraction_kind = atom\nelements = 1\nfractions = 1\n"
+            "density_g_cm3 = 1\nthermal_law = none\n");
+  expect_error(both, 15, "AND carries an inline");
+
+  // Neither form.
+  expect_error(tweak("material = Water\n", ""), 8, "neither a 'material' key");
+}
+
+TEST_CASE("inline material: elements and fractions must be parallel",
+          "[sim][scenario_io]")
+{
+  const std::string text =
+      tweak("material = Water\n",
+            "") // drop the preset...
+      ;
+  const std::string with_inline =
+      [&] {
+        std::string t = text;
+        const std::size_t at = t.find("importance = 1\n");
+        return t.replace(at, std::string("importance = 1\n").size(),
+                         "importance = 1\n\n[shell.material]\nname = mix\n"
+                         "fraction_kind = atom\nelements = 1, 8\n"
+                         "fractions = 2\ndensity_g_cm3 = 1\n"
+                         "thermal_law = none\n");
+      }();
+  expect_error(with_inline, 18, "'elements' has 2");
+}
+
+TEST_CASE("the writer emits both material forms and the reader takes them back",
+          "[sim][scenario_io]")
+{
+  const std::string canonical = write_scenario(sample());
+  // Shell 0 names a preset and carries no inline section; shell 1 is inline
+  // and carries no `material` key.
+  CHECK_THAT(canonical, Catch::Matchers::ContainsSubstring("material = Air"));
+  CHECK_THAT(canonical,
+             Catch::Matchers::ContainsSubstring("[shell.material]"));
+  CHECK_THAT(canonical, Catch::Matchers::ContainsSubstring("name = Odd mix"));
+  CHECK_THAT(canonical,
+             Catch::Matchers::ContainsSubstring("thermal_law = h_in_h2o"));
+  CHECK_THAT(canonical, Catch::Matchers::ContainsSubstring("elements = 1, 8"));
+
+  const Scenario back = read_scenario(canonical, "<memory>");
+  CHECK(back.shells[0].material.preset == "Air");
+  CHECK(back.shells[1].material.preset.empty());
+  CHECK(back.shells[1].material.inline_spec.name == "Odd mix");
+}
+
+TEST_CASE("a missing scenario file is a syntax error with line 0",
+          "[sim][scenario_io]")
+{
+  REQUIRE_THROWS_AS(nse::sim::read_scenario_file("no/such/file.nse"),
+                    ScenarioSyntaxError);
+}

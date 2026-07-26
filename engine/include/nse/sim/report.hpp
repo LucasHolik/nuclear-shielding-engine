@@ -1,0 +1,88 @@
+#pragma once
+
+// Reporting a finished run (Phase 9 G1-D9): std-only, engine-side.
+//
+// The CLI prints these and the Results panel will export them (G5), so they
+// live in the engine rather than in either consumer - one set of column
+// headers, units and orderings, not two that drift. The CSV emitters in
+// particular are a DATA INTERCHANGE FORMAT, not console decoration: their
+// headers and column order are pinned by a golden-string test, and changing
+// one is a deliberate change to a contract.
+//
+// Everything here is pure post-processing over a RunSetup's tallies and a
+// RunResult. No transport, no physics, no files - the caller supplies the
+// stream, so the same code serves stdout, a file and a GUI text box.
+//
+// Numbers go through streams imbued with std::locale::classic(), for the same
+// reason the scenario writer does: a GUI process may have imbued a
+// comma-decimal global locale, and a CSV whose decimal point moves between
+// machines is not an interchange format.
+
+#include "nse/sim/run_setup.hpp"
+#include "nse/sim/simulation.hpp"
+#include "nse/transport/particle.hpp"
+
+#include <cstddef>
+#include <iosfwd>
+#include <string>
+
+namespace nse::sim
+{
+
+// The ambient dose one species' spectrum folds to in one cell.
+struct DoseResult
+{
+  bool available = false; // false when that tally is off or names no table
+  std::string table;      // the dose-table name, when folded
+  double value = 0.0;     // (flux unit) x (coefficient unit) per history
+};
+
+// Fold cell `cell`'s spectrum for `species` with the dose table its TallySpec
+// names. validate() has already guaranteed the table covers every bin, so this
+// cannot throw for a scenario that compiled.
+DoseResult fold_cell_dose(const RunSetup &setup,
+                          transport::ParticleType species, std::size_t cell);
+
+// --- human-readable report -------------------------------------------------
+
+// Run identity, timing, and the ensemble energy audit with its residual.
+void write_run_summary(std::ostream &out, const RunSetup &setup,
+                       const RunResult &result);
+
+// One row per cell: label, material, volume, deposited energy with its
+// relative error, and each enabled species' integrated flux and folded dose.
+void write_cell_table(std::ostream &out, const RunSetup &setup,
+                      const RunResult &result);
+
+// One species' per-cell spectrum: bin edges, flux, relative error. Does
+// nothing when that tally is off.
+void write_spectrum(std::ostream &out, const RunSetup &setup,
+                    transport::ParticleType species);
+
+// Summary + cell table + every enabled spectrum, in that order. What
+// `nse_cli run` prints to stdout.
+void write_report(std::ostream &out, const RunSetup &setup,
+                  const RunResult &result);
+
+// --- CSV (the interchange format) ------------------------------------------
+
+// Header:
+//   cell,label,bin,e_lo_MeV,e_hi_MeV,flux_per_cm2_per_history,rel_error
+// One row per (cell, bin), cells outermost. Writes only the header when the
+// tally is off.
+void write_spectrum_csv(std::ostream &out, const RunSetup &setup,
+                        transport::ParticleType species);
+
+// Header:
+//   cell,label,material,volume_cm3,deposited_MeV_per_history,rel_error
+// One row per cell. Writes only the header when the deposition tally is off.
+void write_deposition_csv(std::ostream &out, const RunSetup &setup);
+
+// Header:
+//   quantity,value
+// The RunResult fields plus the energy-balance residual, one per row - so a
+// scripted run can diff its headline numbers without parsing prose.
+void write_summary_csv(std::ostream &out, const RunSetup &setup,
+                       const RunResult &result);
+
+} // namespace nse::sim

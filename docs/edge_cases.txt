@@ -888,3 +888,79 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   tests/references/neutron_slab_transmission.{json,provenance.md} and
   openmc_slab_transmission.py. (Original session landed under rule 3 with a
   non-external self-reference; that debt is now cleared.)
+
+* Phase 9 G1 (G1-D3, the "Air" composition merge, 2026-07-26): two different
+  mixtures were alive in the project under the name "Air". The app preset was
+  NIST dry air - weight {N 0.755, O 0.232, Ar 0.013} at 1.205e-3 g/cm^3 - and
+  the engine-side cask harness used atom {N 0.79, O 0.21} at the same density,
+  a convenience approximation with no argon. Phase 9 puts the catalogue in the
+  engine (nse::data::presets), so one of them had to win, by plan and in
+  writing rather than silently. The NIST mixture wins: it is the physically
+  correct composition, it is the one a user already sees in the app, and the
+  data supports it (the neutron pipeline's preset table already lists Ar for
+  Air, so the merged mixture binds for photon, neutron and electron alike).
+  CONSEQUENCE: the cask's cavity and detector shells change medium, so their
+  RNG streams decorrelate and every cask number moves at the statistical-noise
+  level. Measured at 400 kerma histories / seed 0x4E35CA5B, before -> after:
+  detector neutron flux 1.0545e-07 -> 1.0062e-07 (R = 0.350 both, so ~0.13
+  sigma), capture-gamma flux 2.9323e-07 -> 2.9142e-07 (R = 0.051, ~0.12 sigma),
+  neutron dose 3.1125e-05 -> 2.9627e-05 pSv/src, photon dose 5.890e-07 ->
+  5.843e-07 pSv/src, total dose 3.1714e-05 -> 3.0212e-05 pSv/src, resin
+  residual fraction 2.83e-07 -> 1.98e-07, ensemble energy residual -1.12e-02 ->
+  +1.17e-03. Every N5 gate is a bound or an in-test A/B comparison, so all of
+  them stayed green with no bound re-derived (verified by running, not
+  assumed). The converged numbers recorded in rough_plan.txt are re-recorded at
+  the Phase 9 close-out from a fresh cask_convergence run - they are not left
+  stale and not quietly edited to smoke values. This is the ONE physics change
+  in stage G1; V-P9h ("rewiring is inert") is asserted from the commit after
+  this one onwards.
+
+* Phase 9 G1 (the .nse newline contract, G1-D7): the scenario writer always
+  emits LF and opens files in binary mode; the reader tolerates and strips at
+  most ONE trailing CR per line, so a scenario that has been through a Windows
+  editor still loads. Byte-exact round-tripping (write(read(f)) == f) is
+  therefore defined on LF files ONLY - a CRLF file loads to the same Scenario
+  but writes back as LF, which is a normalisation, not a loss. `nse_cli print`
+  puts stdout into binary mode on Windows for the same reason: text-mode CRLF
+  translation would silently break the byte comparison CI uses to catch exactly
+  this class of bug (G1-O5).
+
+* Phase 9 G1 (analytic shell volumes, G1-O3): compile() computes each cell's
+  volume in closed form (pi r^2 * 2h differences) because the v1 geometry IS the
+  parametric nested-shell stack. That is exact here and wrong in general: a CSG
+  tree with arbitrary primitives and booleans has no closed-form volume, and a
+  flux tally divides by one. When the general tree editor lands (deferred, D11),
+  it needs a volume source - user-supplied per cell, or stochastic (ray/point
+  sampling with its own error bar). Recorded now so the limitation is visible
+  when that editor is designed rather than discovered later as a wrong flux.
+
+* Phase 9 G1 (importances off is spelled as all-ones): LoopConfig's importance
+  column is always wired from the scenario, and "no importance map" is expressed
+  as every shell importance equal to 1 rather than as an empty column. The two
+  are bit-for-bit identical: the crossing block computes a ratio of exactly 1
+  and takes neither the split nor the roulette branch, so no RNG is drawn
+  (flight_loop.hpp). One representation, not two - pinned by test in
+  tests/engine/sim/test_run_setup.cpp.
+
+* Phase 9 G1 (the electron switches are inert under kerma): the [physics]
+  electron_* keys configure electron/positron transport and are consumed only
+  when the run actually transports charged particles - coupling = coupled, or an
+  electron/positron source. Under kerma with a neutral source no electron
+  binding happens, no ElectronProcessManager is built, and LoopConfig keeps the
+  engine defaults, so such a run is identical to a pre-Phase-9 hand-wired one.
+  The keys still round-trip, which is the point: examples/cask.nse carries the
+  coupled arm's thresholds (0.05 MeV) while running kerma, and flipping
+  `coupling` turns on exactly the set the file already describes. Documented in
+  docs/scenario_format.md 3.5.
+
+* Phase 9 G1 (a ';' in a Catch2 TEST_CASE name breaks test discovery, found and
+  fixed in-stage): CatchAddTests.cmake (Catch2 v3.9.1, line 156) expands the
+  cut-down test listing UNQUOTED - `string(JSON single_test GET ${test_listing}
+  ${idx})` - so a semicolon anywhere in the listing splits that argument in two
+  and the JSON parse fails with a syntax error pointing at an arbitrary line.
+  Because Catch2 SHUFFLES --list-tests output, whether it breaks depends on
+  where the offending name lands: the Phase 7 test name "A/B: kerma vs coupled
+  both conserve; coupling lets energy escape" had been there since Phase 7 and
+  failed roughly half of all builds. Intermittent is worse than always. The name
+  lost its semicolon and CLAUDE.md's test-naming convention gained the rule
+  beside its existing non-ASCII sibling (same seam, different failure mode).

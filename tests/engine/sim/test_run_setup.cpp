@@ -1,0 +1,474 @@
+// compile() -> RunSetup (Phase 9 G1-D5) and nse::sim::TallySet (D8).
+//
+// Two things are pinned here, and they are the load-bearing half of V-P9g:
+//
+//  1. STRUCTURE. A cask scenario compiles to the geometry, material set,
+//     volumes and importances the pre-G1 hand-wiring built - asserted field by
+//     field, not by eye.
+//  2. INERTNESS OF DE-DUPLICATION (G1-O2). compile() shares ONE bound Material
+//     between cells that name the same composition; the cask names Air twice
+//     and Steel twice. This file runs the SAME cask both ways - hand-wired
+//     with one Material per shell (de-duplication off, exactly what Phase 8
+//     did) and compiled (de-duplication on) - and requires bit-identical
+//     tallies and RunResult. If that ever fails it is a shared-state bug worth
+//     finding now rather than in G2's threading.
+
+#include "nse/sim/run_setup.hpp"
+#include "nse/sim/scenario_io.hpp"
+
+#include "nse/data/presets.hpp"
+#include "nse/geometry/csg.hpp"
+#include "nse/physics/electron_process_manager.hpp"
+#include "nse/physics/neutron_process_manager.hpp"
+#include "nse/physics/process_manager.hpp"
+#include "nse/tally/energy_deposition_tally.hpp"
+#include "nse/tally/track_length_tally.hpp"
+#include "nse/transport/source.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <numbers>
+#include <type_traits>
+#include <vector>
+
+using nse::data::DataSet;
+using nse::sim::compile;
+using nse::sim::CouplingMode;
+using nse::sim::make_simulation;
+using nse::sim::RunSetup;
+using nse::sim::Scenario;
+using nse::sim::ShellSpec;
+using nse::sim::SourceKind;
+using nse::sim::SpectrumKind;
+using nse::sim::TallySet;
+using nse::transport::ParticleType;
+
+namespace
+{
+
+const DataSet &repo_data()
+{
+  static const DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
+  return data;
+}
+
+// The Phase 8 cask, as a Scenario. Dimensions, materials, importances, source
+// and VR settings are exactly the pre-G1 harness's (cask_harness.hpp before
+// the rewire); this is the reference the structural assertions compare to.
+constexpr std::uint64_t kSeed = 0x4E35CA5Bull;
+
+struct Shell
+{
+  const char *label;
+  const char *material;
+  double r, hh, importance;
+};
+constexpr Shell kCask[] = {
+    {"Source cavity", "Air", 40.0, 90.0, 1.0},
+    {"Steel liner", "Steel", 45.0, 95.0, 1.0},
+    {"Lead gamma shield", "Lead", 55.0, 105.0, 2.0},
+    {"Borated resin", "Borated resin", 70.0, 120.0, 4.0},
+    {"Steel outer shell", "Steel", 73.0, 123.0, 8.0},
+    {"Detector shell", "Air", 100.0, 150.0, 16.0},
+};
+
+std::vector<double> log_edges(double lo, double hi, int n)
+{
+  std::vector<double> e;
+  for(int i = 0; i <= n; ++i)
+    e.push_back(lo * std::pow(hi / lo, double(i) / n));
+  return e;
+}
+
+Scenario cask_scenario(std::uint64_t histories)
+{
+  Scenario s;
+  s.name = "Storage cask";
+  s.seed = kSeed;
+  s.histories = histories;
+  for(const Shell &shell : kCask)
+    s.shells.push_back({shell.label,
+                        {shell.material, {}},
+                        shell.r,
+                        shell.hh,
+                        shell.importance});
+
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.species = ParticleType::neutron;
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.energy_MeV = 1.0;
+  s.source.watt_a_MeV = nse::transport::kCf252WattA;
+  s.source.watt_b_per_MeV = nse::transport::kCf252WattB;
+  s.source.watt_e_max_MeV = 20.0;
+
+  s.physics.photon_cascade = true;
+  s.physics.coupling = CouplingMode::kerma;
+  s.physics.neutrons = true;
+  s.physics.energy_cutoff_MeV = 1e-3;
+  s.physics.production_cutoff_MeV = 1e-3;
+  s.physics.electrons.w_cut_MeV = 0.05;
+  s.physics.electrons.k_cut_MeV = 0.05;
+
+  s.vr.implicit_capture = true;
+  s.vr.roulette = true;
+  s.vr.roulette_weight = 1e-3;
+  s.vr.roulette_survival = 0.5;
+
+  s.tallies.deposition = true;
+  s.tallies.neutron.enabled = true;
+  s.tallies.neutron.edges_MeV = log_edges(1.0e-8, 2.0e1, 20);
+  s.tallies.neutron.dose_table = "icrp74_neutron";
+  s.tallies.photon.enabled = true;
+  s.tallies.photon.edges_MeV = log_edges(1.0e-2, 1.0e1, 14);
+  s.tallies.photon.dose_table = "icru95_photon";
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("RunSetup is neither copyable nor movable", "[sim][compile]")
+{
+  // WattSpectrumSource holds its inner source by reference, CompiledCell holds
+  // a Material pointer, and a bound Material views the DataSet's libraries. A
+  // move would dangle all three (O3).
+  STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<RunSetup>);
+  STATIC_REQUIRE_FALSE(std::is_move_constructible_v<RunSetup>);
+  STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<RunSetup>);
+  STATIC_REQUIRE_FALSE(std::is_move_assignable_v<RunSetup>);
+  STATIC_REQUIRE_FALSE(std::is_move_constructible_v<TallySet>);
+}
+
+TEST_CASE("compile: the cask scenario reproduces the hand-wired geometry",
+          "[sim][compile][validation][committed]")
+{
+  const std::unique_ptr<RunSetup> setup =
+      compile(cask_scenario(1), repo_data());
+
+  // Six cells, in shell order.
+  REQUIRE(setup->navigator().num_cells() == 6);
+  REQUIRE(setup->cell_volumes().size() == 6);
+
+  // Volumes: pi r^2 * 2h differences, the same closed form the harness used.
+  double previous = 0.0;
+  for(std::size_t i = 0; i < 6; ++i)
+  {
+    const double v = std::numbers::pi * kCask[i].r * kCask[i].r * 2.0 *
+                     kCask[i].hh;
+    REQUIRE(setup->cell_volumes()[i] == v - previous);
+    previous = v;
+  }
+
+  // Importances land on WeightControl in shell order.
+  REQUIRE(setup->config().vr.importances.size() == 6);
+  for(std::size_t i = 0; i < 6; ++i)
+    REQUIRE(setup->config().vr.importances[i] == kCask[i].importance);
+
+  // De-duplication: six shells, FOUR distinct materials (Air and Steel twice),
+  // and the cells that share a composition share one bound Material object.
+  REQUIRE(setup->material_count() == 4);
+  REQUIRE(&setup->cell_material(0) == &setup->cell_material(5)); // Air
+  REQUIRE(&setup->cell_material(1) == &setup->cell_material(4)); // Steel
+  REQUIRE(setup->cell_material(0).name() == "Air");
+  REQUIRE(setup->cell_material(1).name() == "Steel");
+  REQUIRE(setup->cell_material(2).name() == "Lead");
+  REQUIRE(setup->cell_material(3).name() == "Borated resin");
+
+  // Every material is photon- and neutron-bound; the resin carries its
+  // declared thermal law. Kerma coupling means no electron binding.
+  for(std::size_t i = 0; i < setup->material_count(); ++i)
+  {
+    INFO("material " << i);
+    REQUIRE(setup->material(i).is_bound());
+    REQUIRE(setup->material(i).is_neutron_bound());
+    REQUIRE_FALSE(setup->material(i).is_electron_bound());
+  }
+  REQUIRE(setup->cell_material(3).neutron_thermal_law() ==
+          nse::data::neutron::ThermalLaw::h_in_ch2);
+  REQUIRE(setup->cell_material(0).neutron_thermal_law() ==
+          nse::data::neutron::ThermalLaw::none);
+
+  // The geometry's cell materials are the shared objects, not copies.
+  const nse::geometry::CompiledGeometry &g = setup->geometry();
+  for(std::size_t i = 0; i < 6; ++i)
+    REQUIRE(g.cells[i].material == &setup->cell_material(i));
+
+  // LoopConfig mirrors the VrSpec, and the electron switches stay at their
+  // engine defaults because a kerma neutron run transports no electrons.
+  REQUIRE(setup->config().energy_cutoff == 1e-3);
+  REQUIRE(setup->config().vr.implicit_capture);
+  REQUIRE(setup->config().vr.roulette);
+  REQUIRE(setup->config().vr.roulette_weight == 1e-3);
+  REQUIRE(setup->config().vr.roulette_survival == 0.5);
+  REQUIRE(std::isinf(setup->config().electron_w_cut));
+  REQUIRE(std::isinf(setup->config().electron_k_cut));
+
+  // Process sets: photon always, neutron because the scenario asks, electron
+  // not at all under kerma.
+  REQUIRE(setup->neutron_processes() != nullptr);
+  REQUIRE(setup->electron_processes() == nullptr);
+
+  // Tallies: two per-cell species fluxes plus deposition, no blind flux.
+  const TallySet &tallies = setup->tallies();
+  REQUIRE(tallies.flux_neutron() != nullptr);
+  REQUIRE(tallies.flux_photon() != nullptr);
+  REQUIRE(tallies.flux_electron() == nullptr);
+  REQUIRE(tallies.deposition() != nullptr);
+  REQUIRE(tallies.flux_neutron()->regions() == 6);
+  REQUIRE(tallies.flux_neutron()->bins() == 20);
+  REQUIRE(tallies.flux_photon()->bins() == 14);
+}
+
+TEST_CASE("compile: the coupled arm binds electrons and wires the switches",
+          "[sim][compile]")
+{
+  Scenario s = cask_scenario(1);
+  s.physics.coupling = CouplingMode::coupled;
+  const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+
+  for(std::size_t i = 0; i < setup->material_count(); ++i)
+    REQUIRE(setup->material(i).is_electron_bound());
+  REQUIRE(setup->electron_processes() != nullptr);
+  REQUIRE(setup->config().electron_w_cut == 0.05);
+  REQUIRE(setup->config().electron_k_cut == 0.05);
+}
+
+TEST_CASE("compile: an invalid scenario throws the first validate message",
+          "[sim][compile]")
+{
+  Scenario s = cask_scenario(1);
+  s.shells[2].outer_radius_cm = 1.0; // no longer increasing outward
+  REQUIRE_THROWS_AS(compile(s, repo_data()), std::invalid_argument);
+
+  Scenario nameless = cask_scenario(1);
+  nameless.name.clear();
+  try
+  {
+    compile(nameless, repo_data());
+    FAIL("compile should have thrown");
+  }
+  catch(const std::invalid_argument &ex)
+  {
+    // The message is validate()'s first problem, quoted verbatim.
+    REQUIRE(std::string(ex.what()).find("name") != std::string::npos);
+  }
+}
+
+TEST_CASE("compile: two setups stay alive and independent (O3)",
+          "[sim][compile]")
+{
+  // The non-movability guard exists so RunSetup's internal self-references
+  // cannot dangle. Prove that two of them coexist and interleave: build both,
+  // run a history through each, and require both to have scored.
+  const std::unique_ptr<RunSetup> a = compile(cask_scenario(1), repo_data());
+  Scenario second = cask_scenario(1);
+  second.name = "Storage cask (photon)";
+  second.source.species = ParticleType::photon;
+  second.source.spectrum = SpectrumKind::mono;
+  second.source.energy_MeV = 2.0;
+  second.physics.neutrons = false;
+  second.tallies.neutron.enabled = false;
+  second.tallies.neutron.edges_MeV.clear();
+  second.tallies.neutron.dose_table.clear();
+  const std::unique_ptr<RunSetup> b = compile(second, repo_data());
+
+  REQUIRE(a->neutron_processes() != nullptr);
+  REQUIRE(b->neutron_processes() == nullptr);
+  // Different scenarios, different bound material sets, both live.
+  REQUIRE(a->material_count() == 4);
+  REQUIRE(b->material_count() == 4);
+  REQUIRE(&a->cell_material(0) != &b->cell_material(0));
+
+  make_simulation(*a).run(1);
+  make_simulation(*b).run(1);
+  make_simulation(*a).run(1);
+  REQUIRE(b->tallies().flux_photon()->region_results(0, 0).count() > 0);
+  REQUIRE(a->tallies().flux_neutron()->region_results(0, 0).count() > 0);
+}
+
+// ===========================================================================
+// G1-O2 - material de-duplication is numerically inert
+// ===========================================================================
+
+#ifdef NDEBUG
+constexpr std::uint64_t kDedupHistories = 60;
+#else
+constexpr std::uint64_t kDedupHistories = 8;
+#endif
+
+TEST_CASE("G1-O2: sharing one Material between cells changes no number",
+          "[sim][compile][validation][committed]")
+{
+  const Scenario scenario = cask_scenario(kDedupHistories);
+
+  // --- Arm A: de-duplication OFF, hand-wired exactly as Phase 8 did. ------
+  // One Material per shell (six objects, two pairs of identical
+  // compositions), bound in the same photon -> neutron order.
+  std::vector<std::unique_ptr<nse::data::Material>> mats;
+  for(const Shell &shell : kCask)
+  {
+    auto m = std::make_unique<nse::data::Material>(
+        nse::data::make_material(*nse::data::find_preset(shell.material)));
+    nse::data::BindRequest request;
+    request.photon = true;
+    request.neutron = true;
+    request.thermal_law = nse::data::find_preset(shell.material)->thermal_law;
+    repo_data().bind(*m, request);
+    mats.push_back(std::move(m));
+  }
+
+  nse::geometry::CsgGeometryBuilder builder;
+  nse::geometry::ShapeHandle previous;
+  std::vector<double> volumes, importances;
+  double previous_volume = 0.0;
+  for(std::size_t i = 0; i < std::size(kCask); ++i)
+  {
+    auto cylinder = nse::geometry::Shape::cylinder(
+        nse::geometry::Axis::z, {0, 0, 0}, kCask[i].r, kCask[i].hh);
+    builder.add_cell(previous ? nse::geometry::Shape::difference_of(cylinder,
+                                                                    previous)
+                              : cylinder,
+                     mats[i].get());
+    previous = std::move(cylinder);
+    const double v = std::numbers::pi * kCask[i].r * kCask[i].r * 2.0 *
+                     kCask[i].hh;
+    volumes.push_back(v - previous_volume);
+    previous_volume = v;
+    importances.push_back(kCask[i].importance);
+  }
+  const nse::geometry::CsgNavigator nav(builder.compile());
+
+  nse::tally::TrackLengthTally flux_n(volumes, scenario.tallies.neutron.edges_MeV);
+  nse::tally::TrackLengthTally flux_p(volumes, scenario.tallies.photon.edges_MeV);
+  nse::tally::EnergyDepositionTally dep(volumes.size());
+  nse::transport::Tallies wired;
+  wired.flux_neutron = &flux_n;
+  wired.flux_photon = &flux_p;
+  wired.deposition = &dep;
+
+  nse::transport::PointIsotropic inner(1.0, {0, 0, 0}, ParticleType::neutron);
+  nse::transport::WattSpectrumSource src(inner, nse::transport::kCf252WattA,
+                                         nse::transport::kCf252WattB, 20.0);
+
+  nse::transport::LoopConfig cfg;
+  cfg.vr.implicit_capture = true;
+  cfg.vr.roulette = true;
+  cfg.vr.roulette_weight = 1e-3;
+  cfg.vr.roulette_survival = 0.5;
+  cfg.vr.importances = importances;
+
+  nse::physics::NeutronProcessManager npm =
+      nse::physics::make_neutron_processes();
+  nse::physics::ProcessManager pm = nse::physics::make_photon_processes(
+      repo_data().relaxation(), 1e-3, false);
+
+  const nse::sim::RunResult hand =
+      nse::sim::Simulation(nav, pm, src, cfg, wired, kSeed, nullptr, &npm)
+          .run(kDedupHistories);
+
+  // --- Arm B: de-duplication ON, through compile(). ----------------------
+  const std::unique_ptr<RunSetup> setup = compile(scenario, repo_data());
+  REQUIRE(setup->material_count() == 4); // the whole point of the arm
+  const nse::sim::RunResult compiled =
+      make_simulation(*setup).run(kDedupHistories);
+
+  // --- The two must agree bit for bit. -----------------------------------
+  REQUIRE(compiled.histories == hand.histories);
+  REQUIRE(compiled.mean_source_energy == hand.mean_source_energy);
+  REQUIRE(compiled.mean_deposited_energy == hand.mean_deposited_energy);
+  REQUIRE(compiled.mean_escaped_energy == hand.mean_escaped_energy);
+  REQUIRE(compiled.mean_q_released == hand.mean_q_released);
+
+  const nse::tally::TrackLengthTally &cn = *setup->tallies().flux_neutron();
+  const nse::tally::TrackLengthTally &cp = *setup->tallies().flux_photon();
+  const nse::tally::EnergyDepositionTally &cd = *setup->tallies().deposition();
+  for(std::size_t cell = 0; cell < volumes.size(); ++cell)
+  {
+    INFO("cell " << cell);
+    REQUIRE(cd.results(cell).sum() == dep.results(cell).sum());
+    REQUIRE(cd.results(cell).sample_variance() ==
+            dep.results(cell).sample_variance());
+    REQUIRE(cd.results(cell).max_score() == dep.results(cell).max_score());
+    for(std::size_t b = 0; b < flux_n.bins(); ++b)
+    {
+      INFO("neutron bin " << b);
+      REQUIRE(cn.region_results(cell, b).sum() ==
+              flux_n.region_results(cell, b).sum());
+      REQUIRE(cn.region_results(cell, b).sample_variance() ==
+              flux_n.region_results(cell, b).sample_variance());
+    }
+    for(std::size_t b = 0; b < flux_p.bins(); ++b)
+    {
+      INFO("photon bin " << b);
+      REQUIRE(cp.region_results(cell, b).sum() ==
+              flux_p.region_results(cell, b).sum());
+      REQUIRE(cp.region_results(cell, b).sample_variance() ==
+              flux_p.region_results(cell, b).sample_variance());
+    }
+  }
+}
+
+TEST_CASE("compile: an all-ones importance column is inert", "[sim][compile]")
+{
+  // "Importances off" is spelled as "every importance is 1" - the loop's
+  // crossing block computes a ratio of exactly 1 and draws no RNG, so this
+  // must reproduce a run with no importance map at all, bit for bit.
+  Scenario s = cask_scenario(kDedupHistories);
+  s.physics.neutrons = false;
+  s.source.species = ParticleType::photon;
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.energy_MeV = 2.0;
+  s.tallies.neutron.enabled = false;
+  s.tallies.neutron.edges_MeV.clear();
+  s.tallies.neutron.dose_table.clear();
+  for(ShellSpec &shell : s.shells)
+    shell.importance = 1.0;
+
+  const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+  const nse::sim::RunResult with_ones =
+      make_simulation(*setup).run(kDedupHistories);
+
+  // The same run with the column removed from LoopConfig entirely.
+  const std::unique_ptr<RunSetup> other = compile(s, repo_data());
+  nse::transport::LoopConfig bare = other->config();
+  bare.vr.importances.clear();
+  const nse::sim::RunResult without =
+      nse::sim::Simulation(other->navigator(), other->photon_processes(),
+                           other->source(), bare, other->tallies().view(),
+                           s.seed, other->electron_processes(),
+                           other->neutron_processes())
+          .run(kDedupHistories);
+
+  REQUIRE(with_ones.mean_deposited_energy == without.mean_deposited_energy);
+  REQUIRE(with_ones.mean_escaped_energy == without.mean_escaped_energy);
+  for(std::size_t cell = 0; cell < s.shells.size(); ++cell)
+    for(std::size_t b = 0; b < setup->tallies().flux_photon()->bins(); ++b)
+      REQUIRE(setup->tallies().flux_photon()->region_results(cell, b).sum() ==
+              other->tallies().flux_photon()->region_results(cell, b).sum());
+}
+
+// ===========================================================================
+// G1-D11 - examples/cask.nse IS the cask
+// ===========================================================================
+
+TEST_CASE("examples/cask.nse is the cask this file describes",
+          "[sim][compile][scenario_io][validation][committed]")
+{
+  // The committed reference scenario and the in-code cask above must be the
+  // same run. If they ever drift, one of them is lying about what Phase 8
+  // validated - so compare the whole value, not a few fields.
+  const Scenario from_file = nse::sim::read_scenario_file(
+      std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
+  Scenario expected = cask_scenario(from_file.histories);
+  REQUIRE(from_file == expected);
+
+  // ... and it compiles clean against the committed data.
+  REQUIRE(nse::sim::validate(from_file, repo_data()).empty());
+  Scenario one_history = from_file;
+  one_history.histories = 1;
+  const std::unique_ptr<RunSetup> setup = compile(one_history, repo_data());
+  REQUIRE(setup->navigator().num_cells() == 6);
+  REQUIRE(setup->material_count() == 4);
+}
