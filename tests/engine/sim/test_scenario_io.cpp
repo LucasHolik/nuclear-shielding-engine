@@ -24,6 +24,7 @@
 #include <locale>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using nse::sim::CouplingMode;
 using nse::sim::read_scenario;
@@ -88,9 +89,15 @@ Scenario sample()
   s.physics.electrons.k_cut_MeV = std::numeric_limits<double>::infinity();
   s.physics.electrons.f_max = 0.05;
   s.physics.electrons.ms = true;
+  // highland is the non-default enum, so the writer's ms_model branch is
+  // exercised; mu_cut therefore stays at -1, because R21 forbids the SPLIT
+  // under the full-sphere model. The pairing matters: this fixture must keep
+  // validating clean, since the round-trip SCOPE cases below assert against
+  // it, and a fixture that quietly stopped validating would make every
+  // REQUIRE_FALSE(validate(...).empty()) pass for the wrong reason.
   s.physics.electrons.ms_model = nse::transport::MsModel::highland;
   s.physics.electrons.s_max = 0.3;
-  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.mu_cut = -1.0;
   s.physics.electrons.exact_boundaries = true;
   s.physics.electrons.straggling = true;
   s.physics.electrons.in_flight_annihilation = true;
@@ -253,19 +260,41 @@ TEST_CASE("everything validate() accepts survives read(write(s))",
   // place: if any of these validate() rules is ever relaxed, this fails.
   const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
 
+  // The fixture itself must validate, ASSERTED rather than assumed: every
+  // case below breaks one thing and requires validate() to object, and a
+  // fixture that had quietly stopped validating would satisfy all of them
+  // without testing anything.
+  {
+    const std::vector<std::string> problems =
+        nse::sim::validate(sample(), data);
+    INFO("sample() problems: " << (problems.empty() ? std::string("<none>")
+                                                    : problems[0]));
+    REQUIRE(problems.empty());
+    REQUIRE(read_scenario(write_scenario(sample()), "<memory>") == sample());
+  }
+
   // (a) surrounding whitespace: rejected, and would not have round-tripped.
   Scenario spaced = sample();
   spaced.name = "round trip ";
   REQUIRE_FALSE(nse::sim::validate(spaced, data).empty());
   CHECK(read_scenario(write_scenario(spaced), "<memory>").name == "round trip");
 
-  // (b) a non-finite double outside the two keys that admit `inf`: rejected,
-  // and the writer's `inf` would not have parsed back.
+  // (b) a non-finite double outside the three keys that admit `inf`:
+  // rejected, and the writer's `inf` would not have parsed back.
   Scenario infinite = sample();
-  infinite.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  infinite.physics.energy_cutoff_MeV = std::numeric_limits<double>::infinity();
   REQUIRE_FALSE(nse::sim::validate(infinite, data).empty());
   CHECK_THROWS_AS(read_scenario(write_scenario(infinite), "<memory>"),
                   ScenarioSyntaxError);
+
+  // (b2) the other side of the same coin: electron_s_max IS one of the three,
+  // because +inf is the engine's documented "no step cap" mode. It validates
+  // AND round-trips, which is how the scope stays a statement about what a
+  // file can carry rather than a licence to forbid engine modes.
+  Scenario uncapped = sample();
+  uncapped.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  REQUIRE(nse::sim::validate(uncapped, data).empty());
+  CHECK(read_scenario(write_scenario(uncapped), "<memory>") == uncapped);
 
   // (c) the same, for the source doubles this kind/spectrum does NOT consume.
   // They are written regardless, so "unused" never means "unchecked" - the
@@ -500,13 +529,24 @@ TEST_CASE("S8: malformed numbers, bools, enums, vectors and lists",
                      "edges_MeV = 1, two\ndose_table =\n\n[tally.flux.neutron]"),
                55, "expected a number");
 
-  // `inf` is legal for exactly two keys; `nan` and `-inf` are legal nowhere.
+  // `inf` is legal for exactly three keys; `nan` and `-inf` are legal nowhere.
   expect_error(tweak("energy_MeV = 1", "energy_MeV = inf"), 19,
                "legal only for");
   expect_error(tweak("electron_w_cut_MeV = inf", "electron_w_cut_MeV = nan"),
                32, "not a finite number");
   expect_error(tweak("electron_w_cut_MeV = inf", "electron_w_cut_MeV = -inf"),
                32, "not a finite number");
+  // electron_s_max is the third, so `inf` parses there and -inf/nan still do
+  // not. The reader's message lists all three, so a user who spells `inf` in
+  // the wrong place is told where it IS legal.
+  expect_error(tweak("electron_s_max = 0.3", "electron_s_max = -inf"), 37,
+               "not a finite number");
+  expect_error(tweak("electron_s_max = 0.3", "electron_s_max = nan"), 37,
+               "not a finite number");
+  REQUIRE(read_scenario(tweak("electron_s_max = 0.3", "electron_s_max = inf"),
+                        "<m>")
+              .physics.electrons.s_max ==
+          std::numeric_limits<double>::infinity());
 }
 
 TEST_CASE("S9: an integer that does not fit or carries a sign",

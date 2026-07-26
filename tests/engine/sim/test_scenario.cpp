@@ -349,7 +349,8 @@ TEST_CASE("validate R11: electron thresholds exceed the cutoff and need "
   REQUIRE(validate(k, repo_data()).empty());
 }
 
-TEST_CASE("validate R21: mu_cut splits the elastic channel only with MS on",
+TEST_CASE("validate R21: mu_cut splits the elastic channel only with MS on "
+          "and the Goudsmit-Saunderson model",
           "[sim][scenario]")
 {
   // compile() carries mu_cut in the MsConfig it hands bind_electron, and it
@@ -363,6 +364,22 @@ TEST_CASE("validate R21: mu_cut splits the elastic channel only with MS on",
 
   // With MS on it is a live knob.
   s.physics.electrons.ms = true;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // The ElectronLoop's precondition is a conjunction of three, and this is
+  // the second: a mixed-bound material run under the full-sphere Highland
+  // model drops the large-angle tail, so the loop refuses it - mid-flight,
+  // with a std::logic_error, after compile() reported success. Said here
+  // instead, in the user's terms, which is R11/R12's whole point.
+  s.physics.electrons.ms_model = nse::transport::MsModel::highland;
+  expect_problem(s, "goudsmit_saunderson");
+
+  // Highland is perfectly fine on its own - it is the SPLIT that needs GS.
+  s.physics.electrons.mu_cut = -1.0;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.ms_model = nse::transport::MsModel::goudsmit_saunderson;
   REQUIRE(validate(s, repo_data()).empty());
 
   // -1 is the documented "off" and needs nothing.
@@ -434,16 +451,41 @@ TEST_CASE("validate R13: the electron step knobs stay in range",
   s.physics.electrons.f_max = 1.5;
   expect_problem(s, "f_max");
 
+  // The interval is OPEN at 1, exactly as the ElectronLoop constructor has it
+  // ("must be in (0, 1)"). This is the value the rule used to admit and the
+  // loop then rejected, so it belongs in the suite by name: probing 0 and 1.5
+  // brackets the interval without ever touching the endpoint that was wrong.
+  s = clean();
+  s.physics.electrons.f_max = 1.0;
+  expect_problem(s, "f_max");
+
+  // Just inside is still clean, so the fix is a boundary move and not a
+  // blanket tightening.
+  s = clean();
+  s.physics.electrons.f_max = 0.999;
+  REQUIRE(validate(s, repo_data()).empty());
+
   s = clean();
   s.physics.electrons.s_max = 0.0;
   expect_problem(s, "s_max");
 
-  // Finite too, not merely positive: the writer emits +inf as `inf`, which is
-  // legal for exactly the two electron cuts, so an inf s_max would validate
-  // clean and then fail to read back (the round-trip guarantee is scoped to
-  // scenarios validate() accepts).
+  s = clean();
+  s.physics.electrons.s_max = -1.0;
+  expect_problem(s, "s_max");
+
+  // +inf is the THIRD key the format spells as `inf`: it is the engine's
+  // documented "no step cap" mode (transport_loop.hpp), so validate() accepts
+  // it and the file carries it. -inf and nan are neither a mode nor writable.
   s = clean();
   s.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s = clean();
+  s.physics.electrons.s_max = -std::numeric_limits<double>::infinity();
+  expect_problem(s, "s_max");
+
+  s = clean();
+  s.physics.electrons.s_max = std::numeric_limits<double>::quiet_NaN();
   expect_problem(s, "s_max");
 
   s = clean();
@@ -507,6 +549,47 @@ TEST_CASE("validate R16: the variance-reduction knobs stay in range",
   s = clean();
   s.vr.weight_cutoff = -1.0;
   expect_problem(s, "weight cutoff");
+}
+
+TEST_CASE("validate R22: implicit capture needs a weight floor",
+          "[sim][scenario]")
+{
+  // Survival biasing shrinks the weight at every collision and never absorbs
+  // the particle, so the weight floor is what ends the history. At 0 the
+  // comparison never fires - not even once the weight has underflowed to
+  // exactly zero - and a particle in a medium with a channel that does not
+  // lower its energy (coherent scattering in lead) walks forever. Verified:
+  // a SINGLE history of the two-shell scenario below does not finish.
+  Scenario s = clean();
+  s.vr.implicit_capture = true;
+  s.vr.weight_cutoff = 0.0;
+  expect_problem(s, "weight_cutoff must be greater than 0");
+
+  // Any floor at all is enough - the rule is about zero, not about taste.
+  s.vr.weight_cutoff = 1e-30;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // Roulette is deliberately NOT a substitute: it is a second switch that may
+  // be off, and roulette_survival = 1 - which R16 permits - never kills.
+  s.vr.weight_cutoff = 0.0;
+  s.vr.roulette = true;
+  s.vr.roulette_survival = 1.0;
+  expect_problem(s, "weight_cutoff must be greater than 0");
+
+  // Analog transport keeps weight 1, the floor never fires, and 0 is a
+  // legitimate "no floor".
+  s = clean();
+  s.vr.implicit_capture = false;
+  s.vr.weight_cutoff = 0.0;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // A negative floor is still R16's problem, not R22's, and only one message
+  // fires so the user is not told two things about one field.
+  s.vr.implicit_capture = true;
+  s.vr.weight_cutoff = -1.0;
+  const std::vector<std::string> problems = validate(s, repo_data());
+  REQUIRE(problems.size() == 1);
+  REQUIRE(mentions(problems, "weight cutoff is -1"));
 }
 
 TEST_CASE("validate R17: flux tally edges are at least two and ascending",

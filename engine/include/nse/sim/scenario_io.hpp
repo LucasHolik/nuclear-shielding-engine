@@ -23,7 +23,7 @@
 // and read(write(s)) == s field for field with every double bit-identical for
 // every `s` that validate() accepts — the qualifier matters, because the two
 // things a file cannot express (surrounding whitespace in a text field, a
-// non-finite double outside the two keys that admit `inf`) are validate()
+// non-finite double outside the three keys that admit `inf`) are validate()
 // rules precisely so that this holds.
 
 #include "nse/sim/scenario.hpp"

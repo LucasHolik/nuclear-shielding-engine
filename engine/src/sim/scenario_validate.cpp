@@ -126,7 +126,8 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
       out.push_back(label + ": energy edge " + ordinal(i) + " is " +
                     num(spec.edges_MeV[i]) +
                     " MeV, which no scenario file can carry (only the two "
-                    "electron cuts admit a non-finite value).");
+                    "electron cuts and electron_s_max admit a non-finite "
+                    "value).");
       representable = false;
     }
   if(!printable_ascii(spec.dose_table))
@@ -428,16 +429,25 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
 
   // R13 holds whether or not electrons are transported: an out-of-range knob
   // is wrong in the file even while it is inert.
-  if(!(e.f_max > 0.0) || !(e.f_max <= 1.0) || !std::isfinite(e.f_max))
+  //
+  // The interval is OPEN at 1, matching the ElectronLoop's own constructor
+  // precondition exactly (electron_loop.cpp: "must be in (0, 1)"). It read
+  // (0, 1] here, which let f_max = 1 validate clean and then throw out of the
+  // constructor - the failure R11/R12 exist to prevent, at the one value a
+  // test that probes 0 and 1.5 never reaches. A step that takes ALL of a
+  // particle's energy is not a fractional cap.
+  if(!(e.f_max > 0.0) || !(e.f_max < 1.0) || !std::isfinite(e.f_max))
     out.push_back("electron f_max is " + num(e.f_max) +
-                  ", must lie in (0, 1].");
-  // Finite as well as positive: +inf slipped through here while every other
-  // double demanded finiteness, and the writer emits it as `inf`, which the
-  // reader legally rejects for every key but the two electron cuts - so an
-  // inf s_max validated clean and then could not be written and read back.
-  if(!(e.s_max > 0.0) || !std::isfinite(e.s_max))
+                  ", must lie in (0, 1).");
+  // +inf is legal here and means "no step cap" (transport_loop.hpp: unbounded
+  // step, not off), so this is the THIRD key the file format spells as `inf`.
+  // R1 made it finite-only to close a round-trip hole - correctly diagnosed,
+  // wrong half fixed: the writer and the reader now carry the value the engine
+  // has always accepted, rather than validate() forbidding an engine mode
+  // because the format could not spell it.
+  if(!finite_or_positive_inf(e.s_max) || !(e.s_max > 0.0))
     out.push_back("electron s_max is " + num(e.s_max) +
-                  ", must be finite and greater than 0.");
+                  ", must be greater than 0 (or +inf for no step cap).");
   if(!(e.mu_cut >= -1.0) || !(e.mu_cut < 1.0))
     out.push_back("electron mu_cut is " + num(e.mu_cut) +
                   ", must lie in [-1, 1) (-1 switches the mixed elastic "
@@ -484,11 +494,31 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     // elastic channel is built, and the run silently behaves as mu_cut = -1.
     // Say so instead - a switch that quietly does nothing is worse than one
     // that refuses, the same call G1 made on nse_cli's --threads.
-    if(e.mu_cut > -1.0 && !e.ms)
-      out.push_back("electron mu_cut " + num(e.mu_cut) +
-                    " splits the elastic channel, which requires electron "
-                    "multiple scattering (electron_ms) to be on; -1 switches "
-                    "the split off.");
+    //
+    // The ElectronLoop states the mixed binding's precondition as a
+    // CONJUNCTION of three (electron_loop.cpp): electron_ms on, the
+    // Goudsmit-Saunderson model, and a wired ElectronProcessManager. R21
+    // originally said only the first, so the second failed the run instead:
+    // mu_cut with the Highland model validated clean, bound a mixed material,
+    // and threw std::logic_error out of the first electron step. Highland is a
+    // full-sphere model that knows nothing of mu_cut, so it cannot fire the
+    // hard tail the soft cone leaves behind. The third arm needs no rule -
+    // compile() builds an ElectronProcessManager whenever the run transports
+    // charged particles, so it is satisfied by construction, not by luck.
+    if(e.mu_cut > -1.0)
+    {
+      if(!e.ms)
+        out.push_back("electron mu_cut " + num(e.mu_cut) +
+                      " splits the elastic channel, which requires electron "
+                      "multiple scattering (electron_ms) to be on; -1 switches "
+                      "the split off.");
+      if(e.ms_model != transport::MsModel::goudsmit_saunderson)
+        out.push_back("electron mu_cut " + num(e.mu_cut) +
+                      " splits the elastic channel, which requires the "
+                      "goudsmit_saunderson multiple-scattering model (the "
+                      "highland model is full-sphere and cannot resolve the "
+                      "hard tail); -1 switches the split off.");
+    }
   }
 
   // R15: coupled needs both halves of the coupling.
@@ -548,6 +578,28 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   if(!(s.vr.weight_cutoff >= 0.0) || !std::isfinite(s.vr.weight_cutoff))
     out.push_back("weight cutoff is " + num(s.vr.weight_cutoff) +
                   ", must be finite and at least 0.");
+  // R22: implicit capture NEEDS a weight floor. Survival biasing multiplies a
+  // particle's weight by Sigma_s/Sigma_t at every collision, monotonically
+  // downward, and never absorbs it; the weight floor is what terminates the
+  // resulting swarm - "it guarantees termination of the shrinking-weight swarm
+  // even with roulette off" (WeightControl, transport_loop.hpp). With the
+  // floor at 0 the comparison `weight < 0` is never true, not even once the
+  // weight has underflowed to exactly zero, so a particle in a medium with a
+  // channel that does not lower its energy (coherent scattering in lead) walks
+  // FOREVER. That is not a slow run: a single history does not finish, and
+  // nse_cli or the GUI simply never comes back.
+  //
+  // Low-weight roulette is deliberately NOT accepted as a substitute. It is a
+  // second switch that may be off, and roulette_survival = 1 - which R16
+  // permits - never kills, so "roulette is on" is not the guarantee the floor
+  // is. Analog runs (implicit capture off) keep weight 1, where the floor
+  // never fires and 0 is a legitimate "no floor".
+  else if(s.vr.implicit_capture && !(s.vr.weight_cutoff > 0.0))
+    out.push_back("weight cutoff is 0, but implicit capture shrinks a "
+                  "particle's weight at every collision and the weight floor "
+                  "is what ends the history: with implicit_capture on, "
+                  "weight_cutoff must be greater than 0 (the default is "
+                  "1e-12).");
 
   // --- R17/R18: tallies --------------------------------------------------
   check_flux_tally(s.tallies.photon, "photon", out);

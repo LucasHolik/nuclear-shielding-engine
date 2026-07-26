@@ -155,8 +155,8 @@ public:
     return v;
   }
 
-  // `allow_inf` is true for exactly the two documented keys whose "off" state
-  // is +inf. NaN and -inf are never legal anywhere.
+  // `allow_inf` is true for exactly the three documented keys whose "no
+  // limit" state is +inf. NaN and -inf are never legal anywhere.
   double real(bool allow_inf = false) const
   {
     return parse_real(entry_.value, allow_inf);
@@ -248,8 +248,8 @@ private:
     if(text == "inf")
     {
       if(!allow_inf)
-        bad("'inf' is legal only for electron_w_cut_MeV and "
-            "electron_k_cut_MeV");
+        bad("'inf' is legal only for electron_w_cut_MeV, electron_k_cut_MeV "
+            "and electron_s_max");
       return std::numeric_limits<double>::infinity();
     }
     // Reject every other spelling of a non-finite value up front, so the
@@ -668,13 +668,15 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
     p.neutrons = r.require("neutrons").boolean();
     p.energy_cutoff_MeV = r.require("energy_cutoff_MeV").real();
     p.production_cutoff_MeV = r.require("production_cutoff_MeV").real();
-    // The only two keys that admit `inf` - it IS their documented off state.
+    // The three keys that admit `inf` - it IS their documented "no limit"
+    // state: the two Class II thresholds produce no discrete secondary, and
+    // s_max caps no step (transport_loop.hpp).
     p.electrons.w_cut_MeV = r.require("electron_w_cut_MeV").real(true);
     p.electrons.k_cut_MeV = r.require("electron_k_cut_MeV").real(true);
     p.electrons.f_max = r.require("electron_f_max").real();
     p.electrons.ms = r.require("electron_ms").boolean();
     p.electrons.ms_model = r.require("electron_ms_model").enumeration(kMsModels);
-    p.electrons.s_max = r.require("electron_s_max").real();
+    p.electrons.s_max = r.require("electron_s_max").real(true);
     p.electrons.mu_cut = r.require("electron_mu_cut").real();
     p.electrons.exact_boundaries =
         r.require("electron_exact_boundaries").boolean();

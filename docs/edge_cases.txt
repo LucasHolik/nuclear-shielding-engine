@@ -1071,3 +1071,98 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   geometric bin midpoints (cask_harness.hpp, fold_flux_to_dose) stay exact.
   Unrelated to the data pipeline: no .bin file is involved, and identical
   nuclear data on every platform would not have changed this.
+
+* Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
+  approximation of them): the R11/R12/R21 family exists so a run that cannot
+  work is refused up front, in the user's terms, rather than throwing out of a
+  constructor or a transport step. Three of them were stated inexactly and each
+  one let a scenario validate clean and then die at run time.
+  (1) electron_f_max was checked against (0, 1] while the ElectronLoop
+  constructor demands (0, 1) - f_max = 1 threw std::invalid_argument, and the
+  rule's own test bracketed the interval with 0 and 1.5 without ever touching
+  the endpoint that was wrong. A boundary is exactly where a mirrored
+  precondition drifts, so it now has its own case, together with 0.999 to prove
+  the fix moved a boundary rather than tightening the rule.
+  (2) The ElectronLoop states the E4 mixed-elastic precondition as a
+  CONJUNCTION of three - electron_ms on, the Goudsmit-Saunderson model, and a
+  wired ElectronProcessManager - and R21 said only the first. mu_cut above -1
+  under the full-sphere Highland model therefore bound a mixed material,
+  compiled, and threw std::logic_error out of the first electron step (Highland
+  knows nothing of mu_cut, so the hard tail the soft cone leaves behind can
+  never be fired). The second arm is now a rule; the THIRD needs none, because
+  compile() builds an ElectronProcessManager whenever the run transports
+  charged particles - satisfied by construction, which is worth saying in the
+  code so the next reader does not add a rule for it.
+  THE RULE this leaves behind: when validate() mirrors a precondition stated
+  elsewhere, it must mirror the WHOLE of it, comparison operators included, and
+  the test must probe the boundary rather than bracket it.
+
+* Phase 9 G1 review (implicit capture without a weight floor never terminates):
+  survival biasing multiplies a particle's weight by Sigma_s/Sigma_t at every
+  collision and never absorbs it, so the deterministic weight floor is what
+  ends the history - "it guarantees termination of the shrinking-weight swarm
+  even with roulette off" (WeightControl, transport_loop.hpp). validate()
+  accepted weight_cutoff >= 0, and at exactly 0 the comparison `weight <
+  weight_cutoff` is never true - not even once the weight has underflowed to
+  exactly zero, since 0 < 0 is false. A photon in a medium with a channel that
+  does not lower its energy (coherent scattering in lead, which implicit
+  capture reaches because absorption no longer kills) then walks FOREVER:
+  measured, a SINGLE history of a two-shell cask did not finish in 120 s, where
+  the same scenario at 1e-12 finishes instantly. Not a slow run - nse_cli or
+  the GUI simply never comes back, which is the worst failure mode in the
+  phase. R22 now requires weight_cutoff > 0 whenever implicit_capture is on.
+  Low-weight roulette is deliberately NOT accepted as a substitute: it is a
+  second switch that may be off, and roulette_survival = 1 - which R16 permits
+  - never kills, so "roulette is on" is not the guarantee the floor is. Analog
+  runs keep weight 1, the floor never fires, and 0 stays a legitimate "no
+  floor" there. G1 is what made this reachable from a text file: before it,
+  weight_cutoff was a LoopConfig field only code could set.
+
+* Phase 9 G1 review (a neutron source above the bound data window, and why the
+  check is compile()'s and not validate()'s): the NeutronLoop hard-errors on a
+  neutron above a material's union-grid ceiling ("source out of window", N2-D6),
+  and G1 exposed both energies that can reach it - energy_MeV and
+  watt_e_max_MeV - as scenario fields checked only for `> 0`, where the
+  pre-G1 harness hard-coded the ceiling at 20 MeV. A mono source above the
+  window dies on the first history; a WATT ceiling above it is far worse, because
+  the tail above the window is rare - measured, 200 histories at
+  watt_e_max_MeV = 40 completed perfectly happily, so a smoke test passes and
+  the overnight run dies. compile() now refuses both, naming the energy, the
+  ceiling and the material. It is NOT a validate() rule and cannot become one:
+  the ceiling is the intersection of the BOUND nuclides' evaluations, so it
+  exists only after a bind, and validate() consults the DataSet for
+  availability and never for physics. That puts it in the same bucket as a bind
+  failure - an exception every caller of compile() already wraps - which is the
+  honest place for it rather than a fourth rule set. Equality is fine and is
+  what the committed cask relies on: the Watt sampler returns a draw in
+  (0, e_max), so e_max itself is never emitted.
+
+* Phase 9 G1 review (electron_s_max = +inf is an engine MODE, and the format
+  had quietly removed it): transport_loop.hpp documents "+inf with MS on still
+  deflects (unbounded step, not off)". R1 found that an inf s_max validated and
+  then failed to read back, and closed it by forbidding the value - diagnosis
+  right, half wrong. The reader now admits `inf` for electron_s_max as well as
+  the two Class II cuts, so the file carries what the engine has always
+  accepted; the round-trip guarantee is unaffected, because the writer emits
+  `inf` and the reader takes it for that key, symmetrically. THE RULE: the set
+  of keys a file may spell as `inf` is fixed by what the ENGINE accepts, not by
+  what is convenient to parse - a knob whose +inf is a real mode and cannot be
+  spelled is a capability the format has silently deleted. Stays
+  format_version = 1 under section 6's additive rule (an older build reading
+  the new spelling fails loudly on S8, quoting the key and the line).
+
+* Phase 9 G1 review (DataSet::bind was all-or-nothing about the CALL, not the
+  ARGUMENT): the header promised "a request either binds everything it asked
+  for or throws", and bind() asked each availability question immediately
+  before the binding it guarded. A photon+neutron request against a DataSet
+  with no neutron.bin therefore threw only AFTER the photon binding had been
+  written into the caller's Material - a partly bound object handed back
+  through an exception. Both callers happened to discard it, which is exactly
+  why the discipline had to stop being theirs to remember. Every availability
+  question (including the two INDIRECT ones - a declared thermal law, and
+  restricted electron thresholds - which name a second library through an
+  option rather than by asking for it) is now settled before the first binding
+  is applied. The one case that can still leave a partly bound Material is a
+  FormatError from a bind that was attempted: the library was there and the
+  material is what it could not serve. The header says so now instead of
+  claiming more than it delivers.
