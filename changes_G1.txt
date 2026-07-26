@@ -377,6 +377,77 @@ stopped meeting, which is the failure mode a stage log is least likely to catch
 on its own.
 
 
+R3 - SECOND REVIEW PASS: FOUR MORE, ALL IN THE SAME TWO SEAMS
+-------------------------------------------------------------
+A second read of the whole G1 diff, with the new seams probed by a driver rather
+than only by the suite, found four more defects. Three are the SAME CLASS R1
+addressed and had simply not been swept exhaustively; the fourth is a switch
+that did nothing. No physics changes, examples/cask.nse is untouched and still
+prints byte-identical, and every cask number is unmoved (none of these paths is
+reachable from a scenario that already validated).
+
+  * THE REVERSE ROUND TRIP WAS STILL NOT TRUE AS STATED. R1 closed
+    electron_s_max and stopped. But EVERY double validate() checked
+    CONDITIONALLY had the same hole, because the writer is not conditional -
+    the canonical form emits every key always. Confirmed by driver, all
+    validating with zero problems and then failing to read back:
+    energy_MeV = inf under `spectrum = watt`; watt_a/watt_b/watt_e_max = inf
+    under `spectrum = mono`; and `direction` non-finite, which was never
+    checked at all under point_isotropic and which +inf slipped past even for a
+    pencil beam (norm2() == +inf > 0). The last is the worst of them:
+    write_scenario_file SUCCEEDS on such a scenario, so a GUI Save reports
+    success and writes a file that can never be loaded - silent loss, not an
+    error. All source doubles are now checked unconditionally; the rule left
+    behind is that a validate() condition may mirror the WRITER's condition,
+    never the reader's-of-record consumption.
+
+  * A SHELL COULD HOLD BOTH MATERIAL FORMS. S13 stops a FILE naming a preset
+    and carrying a [shell.material] section, but a Scenario built in code can
+    hold both, validate() looked only at the preset, and the writer emits only
+    the preset - so read(write(s)) came back a DIFFERENT scenario with the
+    inline composition silently gone. Reachable the moment G5's editor lets a
+    user compose a mixture and then pick a preset. Now a validate() problem:
+    S13's value-side half, in the same words.
+
+  * electron_mu_cut WAS SILENTLY INERT WITHOUT electron_ms. mu_cut is a
+    binding-level choice carried in the MsConfig compile() hands
+    bind_electron, and compile() builds an MsConfig only when electron_ms is
+    on - so mu_cut above -1 with MS off configured nothing and the run behaved
+    as mu_cut = -1, with nothing said. That is precisely the failure mode this
+    stage rejected by design when it made nse_cli's --threads accepted-and-
+    refused rather than ignored. Now R21, inside transports_electrons() on
+    R12's precedent.
+
+  * THE REPORT'S CSVs WERE NOT LOCALE INDEPENDENT AFTER ALL. report.hpp calls
+    its CSVs an interchange format and promises classic-locale numbers, and its
+    doubles kept that promise - but its INTEGERS (history count, seed, cell and
+    bin indices) went straight to the caller's stream. Under a globally imbued
+    grouping locale `histories,1234567` became `histories,1.234.567`, which
+    splits a CSV field. R1 had already fixed exactly this shape in
+    write_scenario by guarding the FUNCTION with an ImbueClassic; that guard is
+    now shared (engine/src/sim/classic_locale.hpp, the flight_loop.hpp
+    private-header precedent) and every public report writer opens with it. The
+    existing locale test missed it because it exercised only
+    write_deposition_csv, whose only bare integer is a cell index below 1000 -
+    too small to group. G3's mesh tally would have taken cell indices past 999
+    and turned this into wrong numbers in an exported file.
+
+  Each fix ships with a test, and each test was verified to FAIL with its fix
+  reverted and pass with it restored - all four reverted at once produces
+  exactly six failures and no others, which is also the check that they do not
+  overlap. R5/R7/R8/R21 in tests/engine/sim/test_scenario.cpp, the round-trip
+  scoping extended in test_scenario_io.cpp (now covering all three rules that
+  earn the scope), and test_report.cpp's locale case widened to all four
+  emitters with a history count large enough to group.
+
+Suite after R3: 392 green (was 388) in Debug AND Release with NSE_WERROR=ON,
+the strict Debug per-history energy audit live throughout; the three CI CLI
+checks pass and `nse_cli print examples/cask.nse` is still byte-identical to
+the committed file. The four new cases are R5, R7, R8 and R21; the round-trip
+scoping case and the report locale case were WIDENED rather than added, which
+is why the count rises by four and not six.
+
+
 DEVIATIONS FROM THE PLAN, DECLARED
 ----------------------------------
 1. tests/standalone/slab_benchmark.cpp was NOT rewired onto RunSetup, though

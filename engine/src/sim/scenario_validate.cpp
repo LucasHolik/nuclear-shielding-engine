@@ -178,6 +178,18 @@ void check_material(const ShellSpec &shell, std::size_t index,
   const std::string who = "shell " + ordinal(index);
   if(!shell.material.preset.empty())
   {
+    // S13's value-side half. The reader rejects a FILE that carries both a
+    // `material` key and a [shell.material] section, but a Scenario built in
+    // code can hold both, and the writer then emits only the preset - so the
+    // inline composition would vanish on save, silently, and read(write(s))
+    // would not equal s. An editor that lets a user compose a mixture and
+    // then pick a preset is exactly how that state arises.
+    if(!(shell.material.inline_spec == data::MaterialComposition{}))
+      out.push_back(who + ": names the preset material '" +
+                    shell.material.preset +
+                    "' and also carries an inline composition; a shell has "
+                    "exactly one material form (clear the inline composition, "
+                    "or clear the preset name to use it).");
     if(has_edge_space(shell.material.preset))
       out.push_back(edge_space(who, "material name"));
     else if(data::find_preset(shell.material.preset) == nullptr)
@@ -291,47 +303,56 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   }
 
   // --- R6/R7/R8: the source ---------------------------------------------
-  if(!s.shells.empty())
+  //
+  // EVERY source double is range-checked UNCONDITIONALLY, whether or not this
+  // kind/spectrum consumes it. Consumption and representability are different
+  // questions: the canonical form emits every key always
+  // (docs/scenario_format.md 3.4), so a value the run ignores is still WRITTEN
+  // - and a non-finite one is written as a token the reader rejects, which
+  // breaks the reverse round trip for a scenario validate() accepted. Checking
+  // these only inside the branch that reads them is how `energy_MeV = inf`
+  // under `spectrum = watt` used to validate clean and then save to a file
+  // that could never be loaded again.
+  const core::Vec3 &p = s.source.position;
+  const double rho = std::sqrt(p.x * p.x + p.y * p.y);
+  if(!std::isfinite(rho) || !std::isfinite(p.z))
+    out.push_back("source position is not finite.");
+  else if(!s.shells.empty())
   {
     const ShellSpec &outer = s.shells.back();
-    const core::Vec3 &p = s.source.position;
-    const double rho = std::sqrt(p.x * p.x + p.y * p.y);
-    if(!std::isfinite(rho) || !std::isfinite(p.z))
-      out.push_back("source position is not finite.");
-    else if(!(rho < outer.outer_radius_cm) ||
-            !(std::abs(p.z) < outer.half_height_cm))
+    if(!(rho < outer.outer_radius_cm) ||
+       !(std::abs(p.z) < outer.half_height_cm))
       out.push_back("source position (" + num(p.x) + ", " + num(p.y) + ", " +
                     num(p.z) +
                     ") cm is not strictly inside the outermost shell (radius " +
                     num(outer.outer_radius_cm) + " cm, half height " +
                     num(outer.half_height_cm) + " cm).");
   }
-  if(s.source.kind == SourceKind::pencil_beam &&
-     !(s.source.direction.norm2() > 0.0))
+
+  // Finiteness FIRST: norm2() of an infinite direction is +inf, which sails
+  // past the "non-zero" test below while being unwritable.
+  const core::Vec3 &d = s.source.direction;
+  if(!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z))
+    out.push_back("source direction is not finite.");
+  else if(s.source.kind == SourceKind::pencil_beam && !(d.norm2() > 0.0))
     out.push_back("source direction must be non-zero for a pencil beam.");
 
-  if(s.source.spectrum == SpectrumKind::mono)
-  {
-    if(!(s.source.energy_MeV > 0.0) || !std::isfinite(s.source.energy_MeV))
-      out.push_back("source energy is " + num(s.source.energy_MeV) +
-                    " MeV, must be finite and greater than 0.");
-  }
-  else
-  {
-    // Validated BEFORE WattSpectrumSource's own constructor throws, so the
-    // GUI never sees the exception.
-    if(!(s.source.watt_a_MeV > 0.0) || !std::isfinite(s.source.watt_a_MeV))
-      out.push_back("Watt parameter a is " + num(s.source.watt_a_MeV) +
-                    " MeV, must be finite and greater than 0.");
-    if(!(s.source.watt_b_per_MeV > 0.0) ||
-       !std::isfinite(s.source.watt_b_per_MeV))
-      out.push_back("Watt parameter b is " + num(s.source.watt_b_per_MeV) +
-                    " 1/MeV, must be finite and greater than 0.");
-    if(!(s.source.watt_e_max_MeV > 0.0) ||
-       !std::isfinite(s.source.watt_e_max_MeV))
-      out.push_back("Watt ceiling e_max is " + num(s.source.watt_e_max_MeV) +
-                    " MeV, must be finite and greater than 0.");
-  }
+  if(!(s.source.energy_MeV > 0.0) || !std::isfinite(s.source.energy_MeV))
+    out.push_back("source energy is " + num(s.source.energy_MeV) +
+                  " MeV, must be finite and greater than 0.");
+  // The Watt parameters are also validated BEFORE WattSpectrumSource's own
+  // constructor throws, so the GUI never sees the exception.
+  if(!(s.source.watt_a_MeV > 0.0) || !std::isfinite(s.source.watt_a_MeV))
+    out.push_back("Watt parameter a is " + num(s.source.watt_a_MeV) +
+                  " MeV, must be finite and greater than 0.");
+  if(!(s.source.watt_b_per_MeV > 0.0) ||
+     !std::isfinite(s.source.watt_b_per_MeV))
+    out.push_back("Watt parameter b is " + num(s.source.watt_b_per_MeV) +
+                  " 1/MeV, must be finite and greater than 0.");
+  if(!(s.source.watt_e_max_MeV > 0.0) ||
+     !std::isfinite(s.source.watt_e_max_MeV))
+    out.push_back("Watt ceiling e_max is " + num(s.source.watt_e_max_MeV) +
+                  " MeV, must be finite and greater than 0.");
 
   // --- R9: the data the source species needs -----------------------------
   // Every run photon-binds its materials (secondary photons ride the shared
@@ -417,6 +438,19 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     if(e.exact_boundaries && !e.ms)
       out.push_back("electron exact_boundaries requires electron multiple "
                     "scattering (electron_ms) to be on.");
+
+    // R21: the mixed / class-II elastic split (E4) is a BINDING-level choice -
+    // compile() carries mu_cut in the MsConfig it hands bind_electron, and it
+    // builds an MsConfig at all only when electron_ms is on. So a mu_cut above
+    // -1 with MS off configures nothing: no soft cone is condensed, no hard
+    // elastic channel is built, and the run silently behaves as mu_cut = -1.
+    // Say so instead - a switch that quietly does nothing is worse than one
+    // that refuses, the same call G1 made on nse_cli's --threads.
+    if(e.mu_cut > -1.0 && !e.ms)
+      out.push_back("electron mu_cut " + num(e.mu_cut) +
+                    " splits the elastic channel, which requires electron "
+                    "multiple scattering (electron_ms) to be on; -1 switches "
+                    "the split off.");
   }
 
   // R15: coupled needs both halves of the coupling.

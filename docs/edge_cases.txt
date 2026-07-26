@@ -967,18 +967,66 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
 
 * Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
   the reverse round-trip guarantee - read(write(s)) == s field for field - is
-  scoped to scenarios validate() ACCEPTS, and two rules earn that scope rather
+  scoped to scenarios validate() ACCEPTS, and THREE rules earn that scope rather
   than merely decorating it. (1) Values are trimmed when read, so a text field
   with a leading or trailing space cannot survive a write/read cycle: it comes
   back shorter, silently. (2) The writer emits +inf as `inf`, which the reader
   legally accepts for exactly electron_w_cut_MeV and electron_k_cut_MeV, so a
-  non-finite double anywhere else writes a token the reader rejects. Both were
-  reachable before this change - `name = "cask "` and electron_s_max = +inf each
-  validated clean and then failed to round trip - so both are now validate()
-  problems, and tests/engine/sim/test_scenario_io.cpp pins the coupling from the
-  I/O side so relaxing either rule fails there. The whitespace rule pays a
-  second dividend: the catalogues match names EXACTLY, so an invisible trailing
-  space used to surface as "unknown preset material 'Air'".
+  non-finite double anywhere else writes a token the reader rejects. (3) A shell
+  may hold a preset name or an inline composition but never both: the writer
+  emits only the preset, so the composition would be dropped on save. All three
+  were reachable - `name = "cask "`, electron_s_max = +inf, and a preset name
+  left standing beside a composition each validated clean and then failed to
+  round trip - so all three are now validate() problems, and
+  tests/engine/sim/test_scenario_io.cpp pins the coupling from the I/O side so
+  relaxing any of them fails there. The whitespace rule pays a second dividend:
+  the catalogues match names EXACTLY, so an invisible trailing space used to
+  surface as "unknown preset material 'Air'". NOTE the two failure SHAPES: (1)
+  and (3) come back as a different scenario, quietly, while (2) throws on
+  read-back - and the quiet one is the dangerous one, because a GUI Save
+  reports success and the loss surfaces only on the next Load.
+
+* Phase 9 G1 review (an "unused" key is still a WRITTEN key): the canonical form
+  emits every key of every section always, so the source doubles a given
+  kind/spectrum does not consume - energy_MeV under `watt`, the three watt_*
+  parameters under `mono`, `direction` under `point_isotropic` - are still
+  written to the file. Range-checking them only inside the branch that READS
+  them is therefore not a saving but a hole: `energy_MeV = inf` with
+  `spectrum = watt` validated clean, saved, and produced a file the reader
+  legally refused. validate() now checks every source double unconditionally,
+  and docs/scenario_format.md 3.4 says so. THE RULE: consumption and
+  representability are different questions, and a validate() rule may be
+  conditioned on the former only when the writer is too. `direction` also shows
+  why ORDER matters within a rule - norm2() of an infinite direction is +inf,
+  which sails past the "non-zero for a pencil beam" test, so finiteness has to
+  be asked first.
+
+* Phase 9 G1 review (electron_mu_cut needs electron_ms, and used to be silently
+  inert without it): mu_cut is a BINDING-level choice - compile() carries it in
+  the MsConfig it hands Material::bind_electron, and it builds an MsConfig at
+  all only when electron_ms is on. So `electron_mu_cut = 0.9` with
+  `electron_ms = false` condensed no soft cone and built no discrete hard
+  elastic channel: the run behaved exactly as if mu_cut were -1, with nothing
+  said. That is the failure mode G1 rejected elsewhere by design (nse_cli's
+  --threads is ACCEPTED AND REFUSED rather than ignored), so validate() now
+  reports it, following R12's precedent - the rule lives inside
+  transports_electrons(), because like every other electron switch it is inert,
+  legitimately, under kerma with a neutral source.
+
+* Phase 9 G1 review (locale independence is a property of the FUNCTION, not of
+  each line in it): nse::sim::report promised in its header that its CSVs are an
+  interchange format independent of the process locale, and its DOUBLES were -
+  they went through classic-locale stringstreams. Its INTEGERS were not: the
+  history count, the seed and the cell/bin indices were streamed straight to the
+  caller's stream, so under a globally imbued grouping locale
+  `histories,1234567` came out `histories,1.234.567` - a separator that splits a
+  CSV field, not a cosmetic difference. The scenario writer had already learned
+  this and guards with an ImbueClassic; report.cpp now shares that guard
+  (engine/src/sim/classic_locale.hpp) and every public writer opens with it.
+  WHY THE EXISTING LOCALE TEST MISSED IT: it exercised only
+  write_deposition_csv, whose sole bare integer is a cell index below 1000, so
+  no grouping could occur. A locale test must include a value large enough to
+  group and cover the writer that prints a COUNT.
 
 * Phase 9 G1 review (an empty `material =` is neither material form): the value
   model spells "inline composition" as an EMPTY preset name, so a shell whose
