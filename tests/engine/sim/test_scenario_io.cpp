@@ -292,6 +292,23 @@ TEST_CASE("everything validate() accepts survives read(write(s))",
       std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0};
   rejected_and_unwritable(isotropic_direction);
 
+  // (c2) the same, for a flux tally that is switched OFF. `enabled` scopes the
+  // tally's MEANING; the writer emits its edges and its table name either way,
+  // so "not scored" never means "not written". The dose-table name is a text
+  // field, so it fails the quiet way - trimmed on read-back - while a
+  // non-finite edge fails loudly.
+  Scenario disabled_inf = sample();
+  disabled_inf.tallies.electron.enabled = false;
+  disabled_inf.tallies.electron.edges_MeV = {1e-3, inf};
+  rejected_and_unwritable(disabled_inf);
+
+  Scenario disabled_table = sample();
+  disabled_table.tallies.electron.enabled = false;
+  disabled_table.tallies.electron.dose_table = "icru95_photon ";
+  REQUIRE_FALSE(nse::sim::validate(disabled_table, data).empty());
+  CHECK(read_scenario(write_scenario(disabled_table), "<memory>")
+            .tallies.electron.dose_table == "icru95_photon");
+
   // (d) a shell holding BOTH material forms. This one does not throw on
   // read-back - the writer emits only the preset, so it parses fine and comes
   // back a DIFFERENT scenario, which is the quieter failure of the two.

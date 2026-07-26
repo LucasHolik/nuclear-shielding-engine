@@ -70,8 +70,14 @@ PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
       nse::data::BindRequest request;
       request.photon = false; // already bound in stage 1
       request.neutron = true;
-      if(data_->has_neutron_thermal())
-        request.thermal_law = catalogue[i].thermal_law;
+      // The declared law is requested UNCONDITIONALLY. Skipping it when
+      // neutron_thermal.bin is absent would bind Water, Concrete and Borated
+      // resin without their S(alpha,beta) law and still report success, which
+      // is the silent degradation this project refuses elsewhere (it is what
+      // validate() R14 reports as a problem, and what the pre-Phase-9 code
+      // reported by failing the whole neutron stage). Asking for it makes
+      // DataSet::bind say so, and the catch below keeps it non-fatal.
+      request.thermal_law = catalogue[i].thermal_law;
       nse::data::Material material = entries_[i].material;
       data_->bind(material, request);
       bound.push_back({entries_[i].name, std::move(material)});

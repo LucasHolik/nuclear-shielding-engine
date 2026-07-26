@@ -98,37 +98,79 @@ std::string because(const std::string &error)
 // The geometric bin midpoint fold_flux_to_dose uses.
 double bin_mid(double lo, double hi) { return std::sqrt(lo * hi); }
 
-// R17 + R18 for one species' flux tally.
+// R17 + R18 for one species' flux tally, in two halves.
+//
+// REPRESENTABILITY runs whether or not the tally is enabled, because the
+// WRITER is not conditional: the canonical form emits `edges_MeV` and
+// `dose_table` always (docs/scenario_format.md 3.4), so a value the run
+// ignores is still written - and a non-finite edge or a non-ASCII table name
+// goes out as bytes the reader rejects. `enabled` scopes what the tally MEANS,
+// never what a file can carry. Gating these on it is how a switched-off tally
+// carrying `inf` used to validate clean and then save to a file that could
+// never be loaded again, and how a trailing space on a table name came back
+// silently trimmed. Same rule as the source doubles above.
+//
+// SEMANTICS - at least two ascending positive edges, a known table, coverage -
+// is what `enabled` genuinely scopes: a tally that scores nothing needs no
+// grid.
 void check_flux_tally(const FluxTallySpec &spec, const char *who,
                       std::vector<std::string> &out)
 {
-  if(!spec.enabled)
+  const std::string label = std::string(who) + " flux tally";
+
+  // --- representability, enabled or not ----------------------------------
+  bool representable = true;
+  for(std::size_t i = 0; i < spec.edges_MeV.size(); ++i)
+    if(!std::isfinite(spec.edges_MeV[i]))
+    {
+      out.push_back(label + ": energy edge " + ordinal(i) + " is " +
+                    num(spec.edges_MeV[i]) +
+                    " MeV, which no scenario file can carry (only the two "
+                    "electron cuts admit a non-finite value).");
+      representable = false;
+    }
+  if(!printable_ascii(spec.dose_table))
+  {
+    out.push_back(label +
+                  ": dose table name must be printable ASCII (it is written to "
+                  "the scenario file verbatim).");
+    representable = false;
+  }
+  else if(has_edge_space(spec.dose_table))
+  {
+    out.push_back(edge_space(label, "dose table"));
+    representable = false;
+  }
+
+  // A tally that cannot be written is already reported; piling the semantic
+  // rules on top of it would only bury the sentence the user must act on.
+  if(!spec.enabled || !representable)
     return;
 
-  // R17: at least two edges, strictly ascending, all positive.
+  // R17: at least two edges, strictly ascending, all positive. Finiteness is
+  // settled above, so this half is purely about the grid.
   if(spec.edges_MeV.size() < 2)
   {
-    out.push_back(std::string(who) +
-                  " flux tally: needs at least 2 energy edges, has " +
+    out.push_back(label + ": needs at least 2 energy edges, has " +
                   std::to_string(spec.edges_MeV.size()) + ".");
     return;
   }
   bool edges_ok = true;
   for(std::size_t i = 0; i < spec.edges_MeV.size(); ++i)
   {
-    if(!(spec.edges_MeV[i] > 0.0) || !std::isfinite(spec.edges_MeV[i]))
+    if(!(spec.edges_MeV[i] > 0.0))
     {
-      out.push_back(std::string(who) + " flux tally: energy edge " +
-                    ordinal(i) + " is " + num(spec.edges_MeV[i]) +
+      out.push_back(label + ": energy edge " + ordinal(i) + " is " +
+                    num(spec.edges_MeV[i]) +
                     " MeV, must be finite and greater than 0.");
       edges_ok = false;
     }
     else if(i > 0 && !(spec.edges_MeV[i] > spec.edges_MeV[i - 1]))
     {
-      out.push_back(std::string(who) + " flux tally: energy edge " +
-                    ordinal(i) + " (" + num(spec.edges_MeV[i]) +
-                    " MeV) is not above edge " + ordinal(i - 1) + " (" +
-                    num(spec.edges_MeV[i - 1]) + " MeV).");
+      out.push_back(label + ": energy edge " + ordinal(i) + " (" +
+                    num(spec.edges_MeV[i]) + " MeV) is not above edge " +
+                    ordinal(i - 1) + " (" + num(spec.edges_MeV[i - 1]) +
+                    " MeV).");
       edges_ok = false;
     }
   }
@@ -137,14 +179,10 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
 
   // R18: a named dose table must exist AND cover every bin midpoint.
   // FluxToDoseTable hard-errors outside its grid, and a run must not die at
-  // the fold after minutes of transport.
+  // the fold after minutes of transport. (A name with edge whitespace was
+  // rejected above, so the lookup below cannot misreport one as "unknown".)
   if(spec.dose_table.empty())
     return;
-  if(has_edge_space(spec.dose_table))
-  {
-    out.push_back(edge_space(std::string(who) + " flux tally", "dose table"));
-    return; // the lookup below would only report it as "unknown"
-  }
   const tally::FluxToDoseTable *table =
       tally::find_dose_table(spec.dose_table);
   if(table == nullptr)
@@ -152,8 +190,8 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
     std::string known;
     for(std::string_view n : tally::dose_table_names())
       known += (known.empty() ? "" : ", ") + std::string(n);
-    out.push_back(std::string(who) + " flux tally: unknown dose table '" +
-                  spec.dose_table + "'. Known tables: " + known + ".");
+    out.push_back(label + ": unknown dose table '" + spec.dose_table +
+                  "'. Known tables: " + known + ".");
     return;
   }
   for(std::size_t b = 0; b + 1 < spec.edges_MeV.size(); ++b)
@@ -161,8 +199,8 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
     const double mid = bin_mid(spec.edges_MeV[b], spec.edges_MeV[b + 1]);
     if(mid < table->e_min() || mid > table->e_max())
     {
-      out.push_back(std::string(who) + " flux tally: bin " + ordinal(b) +
-                    " has midpoint " + num(mid) +
+      out.push_back(label + ": bin " + ordinal(b) + " has midpoint " +
+                    num(mid) +
                     " MeV, outside the coverage of dose table '" +
                     spec.dose_table + "' (" + num(table->e_min()) + " to " +
                     num(table->e_max()) + " MeV).");
