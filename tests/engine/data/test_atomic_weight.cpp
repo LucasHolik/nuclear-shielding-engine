@@ -30,7 +30,7 @@ TEST_CASE("atomic weight is out of range outside 1..100", "[atomic_weight]")
 }
 
 #ifdef NSE_TEST_DATA_DIR
-// Drift protection (plan.txt step 4): the header's embedded payload hash
+// Drift protection: the header's embedded payload hash
 // must equal photon.bin's actual payload hash. Regenerating the binary
 // without regenerating the header fails here — CI runs no Python, so this
 // is the C++-side tie-down.

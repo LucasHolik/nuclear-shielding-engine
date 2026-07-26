@@ -790,7 +790,7 @@ void Material::build_scattering(const DataLibrary &lib, const MsConfig &cfg)
   // screening theory predicts and pinned by the pipeline's analytic
   // screened-Rutherford cross-check. Linear-in-value interpolation across
   // EEDL's grid hole over-predicts <1 - cos> mid-gap by 2-4x (the E3 low-Z
-  // backscatter residual; plan.txt E4).
+  // backscatter residual).
   auto interp_moments = [L](const ElAng &ea, double e) {
     const auto &eg = ea.e_ang;
     if(e <= eg.front())

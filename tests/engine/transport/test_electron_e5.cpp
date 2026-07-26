@@ -846,8 +846,7 @@ TEST_CASE("E5 layered media: exact-vs-legacy interface A/B conserves and is "
   // Both modes book every cell finitely and agree on the coarse energy
   // split; the interface-bin difference IS the physics the exact mode buys
   // and is REPORTED (captured below) rather than pinned — the published
-  // layered-media benchmark comparison calibrates the tolerance (plan E5
-  // W4; recorded in plan.txt at merge).
+  // layered-media benchmark comparison calibrates the tolerance.
   double total_legacy = 0.0, total_exact = 0.0;
   for(int i = 0; i < 3; ++i)
   {

@@ -1,6 +1,6 @@
 # Electron backscatter coefficients eta(Z, E) at NORMAL incidence — the
 # Phase 7 stage E3 headline acceptance reference (THE condensed-history acid
-# test; docs 7.7, plan.txt E3 W4). Validation reference ONLY, never a runtime
+# test; docs 7.7). Validation reference ONLY, never a runtime
 # source — the same policy as data/photon/ (XCOM) and the ESTAR files here.
 #
 # eta is the fraction of incident electrons re-emerging through the entry
@@ -11,7 +11,7 @@
 # numbers for that band, committed to calibrate and pin the E3 backscatter
 # gate; the gate's honest, physics-explained tolerances are calibrated on the
 # first regenerated-data build (the ESTAR-gate pattern) and written back into
-# plan.txt and the test alongside the observed EEDL-vs-benchmark spread.
+# the test alongside the observed EEDL-vs-benchmark spread.
 #
 # Provenance: representative values from the standard electron-backscatter
 # compilations (Everhart 1960; Bishop 1965; Hunger & Kuchler 1979; Tabata et

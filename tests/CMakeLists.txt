@@ -73,3 +73,29 @@ target_compile_definitions(nse_tests PRIVATE
 
 include(Catch)
 catch_discover_tests(nse_tests)
+
+# Standalone storage-cask convergence driver (Phase 8 N5). Built with the tests
+# so it never bit-rots, but deliberately NOT registered with ctest: it is the
+# compute-provisioned R < 10% acceptance run the plan defers out of CI (a single
+# full-cask Watt history is heavy-tailed and ~50 ms, so convergence is minutes).
+# Run it by hand: build/tests/nse_cask_convergence [kerma_n] [coupled_n] [seed].
+# It reuses the exact V-N5c cask harness (cask_harness.hpp) - one definition.
+add_executable(nse_cask_convergence
+  standalone/cask_convergence.cpp
+)
+target_link_libraries(nse_cask_convergence PRIVATE nse::engine nse_warnings)
+target_include_directories(nse_cask_convergence PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/engine/transport)
+target_compile_definitions(nse_cask_convergence PRIVATE
+  NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+
+# Standalone slab-transmission convergence driver (Phase 8 N5, V-N5d support):
+# the water+iron 2 MeV slab at high N, to measure the engine's total
+# transmission with a tight error for the OpenMC code-to-code comparison. Also
+# out of ctest (the V-N5d regression stays bounded).
+add_executable(nse_slab_benchmark
+  standalone/slab_benchmark.cpp
+)
+target_link_libraries(nse_slab_benchmark PRIVATE nse::engine nse_warnings)
+target_compile_definitions(nse_slab_benchmark PRIVATE
+  NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data")

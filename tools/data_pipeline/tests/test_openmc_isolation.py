@@ -1,6 +1,6 @@
 """Dependency Inversion, grep-enforced: openmc is imported ONLY in readers.py.
 
-This is the project's load-bearing data-layer rule (CLAUDE.md / plan.txt):
+This is the project's load-bearing data-layer rule (CLAUDE.md):
 openmc.data is the single surface through which any evaluated format is
 read. If this test fails, ENDF-awareness leaked out of the reader seam.
 """
