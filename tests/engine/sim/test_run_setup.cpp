@@ -14,6 +14,7 @@
 //     finding now rather than in G2's threading.
 
 #include "nse/sim/run_setup.hpp"
+#include "nse/sim/scenario_io.hpp"
 
 #include "nse/data/presets.hpp"
 #include "nse/geometry/csg.hpp"
@@ -446,4 +447,28 @@ TEST_CASE("compile: an all-ones importance column is inert", "[sim][compile]")
     for(std::size_t b = 0; b < setup->tallies().flux_photon()->bins(); ++b)
       REQUIRE(setup->tallies().flux_photon()->region_results(cell, b).sum() ==
               other->tallies().flux_photon()->region_results(cell, b).sum());
+}
+
+// ===========================================================================
+// G1-D11 - examples/cask.nse IS the cask
+// ===========================================================================
+
+TEST_CASE("examples/cask.nse is the cask this file describes",
+          "[sim][compile][scenario_io][validation][committed]")
+{
+  // The committed reference scenario and the in-code cask above must be the
+  // same run. If they ever drift, one of them is lying about what Phase 8
+  // validated - so compare the whole value, not a few fields.
+  const Scenario from_file = nse::sim::read_scenario_file(
+      std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
+  Scenario expected = cask_scenario(from_file.histories);
+  REQUIRE(from_file == expected);
+
+  // ... and it compiles clean against the committed data.
+  REQUIRE(nse::sim::validate(from_file, repo_data()).empty());
+  Scenario one_history = from_file;
+  one_history.histories = 1;
+  const std::unique_ptr<RunSetup> setup = compile(one_history, repo_data());
+  REQUIRE(setup->navigator().num_cells() == 6);
+  REQUIRE(setup->material_count() == 4);
 }

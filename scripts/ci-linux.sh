@@ -92,11 +92,26 @@ run_build_test() {
   ctest --test-dir "$DIR_MAIN" -C Release --output-on-failure --parallel "$N"
 }
 
+run_cli_checks() {
+  # nse_cli against the committed reference scenario (Phase 9 G1-D10). This is
+  # the answer to "how do you test a GUI phase": the exact run path the GUI
+  # drives is exercised headlessly here.
+  #   validate  the scenario is semantically clean against the committed data
+  #   print     canonical form is a FIXED POINT, compared byte for byte, so any
+  #             accidental locale or newline dependence fails here first
+  #   run       a short real run, end to end, exit code checked
+  echo "::: nse_cli (examples/cask.nse) :::"
+  "$1/cli/nse_cli" validate examples/cask.nse
+  "$1/cli/nse_cli" print examples/cask.nse | diff - examples/cask.nse
+  "$1/cli/nse_cli" run examples/cask.nse --histories 20 --quiet > /dev/null
+}
+
 run_engine_headless() {
   echo "::: engine-headless (NSE_BUILD_APP=OFF — GUI deps never fetched) :::"
   cmake -B "$DIR_HEADLESS" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
   cmake --build "$DIR_HEADLESS" --parallel "$N"
   ctest --test-dir "$DIR_HEADLESS" --output-on-failure --parallel "$N"
+  run_cli_checks "$DIR_HEADLESS"
 }
 
 run_app_smoke() {
