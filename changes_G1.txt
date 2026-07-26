@@ -74,10 +74,12 @@ Non-copyable AND non-movable: a bound Material holds views into these libraries,
 so the Phase 2 lifetime rule is now enforced by the TYPE rather than by a
 comment. Tests follow the DataLibrary corruption precedent (a scratch directory
 with files absent, garbage, truncated) and pin that one broken file never takes
-the others down, and that a bind naming missing data says WHICH FILE - including
-the two indirect cases, a declared thermal law and restricted electron
-thresholds, which name neutron_thermal.bin and relaxation.bin rather than an
-internal precondition.
+the others down, and that a bind naming missing data says WHICH LIBRARY -
+including the two indirect cases, a declared thermal law and restricted electron
+thresholds, which name the thermal and relaxation libraries rather than an
+internal precondition. (The messages gained the actual FILE NAMES in R4; as C3
+landed they named the library in prose only, which the paragraph above
+overstated.)
 
 C4 (P9.2b) - THE AIR MERGE: THE ONE PHYSICS CHANGE (G1-D3)
 ----------------------------------------------------------
@@ -446,6 +448,80 @@ checks pass and `nse_cli print examples/cask.nse` is still byte-identical to
 the committed file. The four new cases are R5, R7, R8 and R21; the round-trip
 scoping case and the report locale case were WIDENED rather than added, which
 is why the count rises by four and not six.
+
+
+R4 - THIRD REVIEW PASS: THE LAST CONDITIONAL BLOCK, AND THREE SMALLER THINGS
+-----------------------------------------------------------------------------
+A third read, driven by a sweep rather than by spot checks: a driver poisons
+EVERY double and EVERY text field reachable from a Scenario in turn and asserts
+the documented invariant directly - validate() accepts => read(write(s)) == s.
+Before this pass it produced 7 violations, all in one place; after it, 0. No
+physics changes; examples/cask.nse is untouched and still prints byte-identical.
+
+  * THE REVERSE ROUND TRIP WAS STILL NOT TRUE AS STATED, and for the third
+    time in the same shape. R3 swept the source doubles and stopped at the
+    tally sections, but check_flux_tally opened with `if(!spec.enabled)
+    return;` while write_flux is unconditional - so a SWITCHED-OFF flux tally
+    was the one block where "the run ignores it" still meant "nobody checks
+    it". Confirmed by driver, all validating with zero problems: a disabled
+    tally's edges_MeV holding +inf, -inf or nan writes a file that can never be
+    read back (write_scenario_file SUCCEEDS - a GUI Save reports success and
+    loses the scenario); a dose_table with a leading or trailing space comes
+    back trimmed, silently; a dose_table holding a non-ASCII byte or a newline
+    makes the file unreadable, and it was the one text field with NO
+    printable-ASCII check at all.
+
+    check_flux_tally is now two halves with the seam named in the code:
+    REPRESENTABILITY (every edge finite, dose_table printable ASCII with no
+    surrounding whitespace) runs whether or not the tally is enabled, because
+    the WRITER is not conditional; SEMANTICS (two ascending positive edges, a
+    known table, its coverage) is what `enabled` genuinely scopes. The rule
+    left behind generalises R3's: `enabled` scopes what a field MEANS, never
+    what a file can carry - and that applies to a whole SECTION a run switches
+    off, not only to a value a kind/spectrum ignores. scenario_format.md 3.8
+    and 5 say so now; the old text said "including in a key the run does not
+    consume" and was read, wrongly, as covering only the second case.
+
+    Why the existing tests missed it: R17's disabled case cleared BOTH fields
+    before asserting clean, so it exercised only the benign shape, and
+    test_scenario_io's scoping case enumerated the three rules R1/R3 had found
+    rather than sweeping. The sweep driver is the difference between "we fixed
+    the ones we thought of" and "there are none left".
+
+  * scripts/ci-windows.bat RAN nse_cli FROM THE WRONG PATH, so the Windows
+    engine-headless job failed outright rather than running the three CLI
+    checks C9 added. It used %DIR_HEADLESS%\Release\nse_cli.exe; a
+    multi-config generator puts a target's binary under its own subdirectory,
+    %DIR_HEADLESS%\cli\Release\nse_cli.exe - which is the pattern the script's
+    own help text already uses for the app. Verified against a Ninja
+    Multi-Config configure. The three unix runners and ci.yml were correct;
+    this is exactly the surface R1-R3 flagged as unverified for want of a
+    Windows host.
+
+  * THE APP DROPPED THERMAL SCATTERING LAWS SILENTLY. C10's PresetMaterials
+    asked for a preset's declared law only `if(data_->has_neutron_thermal())`,
+    so a missing neutron_thermal.bin left Water, Concrete and Borated resin
+    neutron-bound WITHOUT their S(alpha,beta) law and reported success -
+    neutron_error_ empty, which preset_materials.hpp documents as meaning the
+    presets really are bound. Pre-Phase-9 the two files opened under one try
+    and a missing thermal library failed the whole neutron stage with a reason.
+    The law is now requested unconditionally, so DataSet::bind says so and the
+    existing catch keeps it non-fatal - the pre-Phase-9 contract, and the same
+    call validate() R14 makes engine-side.
+
+  * DataSet::bind's messages now NAME THE FILE ("neutron_thermal.bin" rather
+    than "thermal neutron data"), which is what C3 claimed of them and what the
+    app now surfaces verbatim when a bind fails. C3's paragraph is corrected in
+    place rather than quietly left standing.
+
+  Also: app/CMakeLists.txt had C10's new comment stacked on top of the one it
+  replaced; the two are now one.
+
+  The two new/extended validate() cases were verified to FAIL with the fix
+  reverted and pass with it restored - exactly two test cases fail and no
+  others, which is also the check that they do not overlap. Suite after R4: 393
+  green (was 392) in Release, and the sweep driver reports zero invariant
+  violations across every field.
 
 
 DEVIATIONS FROM THE PLAN, DECLARED
