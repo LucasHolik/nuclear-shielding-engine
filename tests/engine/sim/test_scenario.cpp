@@ -1,0 +1,510 @@
+// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R20.
+//
+// validate() is pure, total and the ONLY semantic rule set - the GUI lists what
+// it returns and compile() throws on the first message - so every rule gets its
+// own case here. The pattern is: start from a scenario that validates clean,
+// break exactly one thing, and require a message that names it.
+//
+// Syntax errors (unknown keys, line numbers) are the reader's business and are
+// tested in test_scenario_io.cpp.
+
+#include "nse/sim/scenario.hpp"
+
+#include "nse/data/data_set.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using nse::sim::CouplingMode;
+using nse::sim::FluxTallySpec;
+using nse::sim::Scenario;
+using nse::sim::ShellSpec;
+using nse::sim::SourceKind;
+using nse::sim::SpectrumKind;
+using nse::sim::transports_electrons;
+using nse::sim::validate;
+using nse::transport::ParticleType;
+
+namespace
+{
+
+const nse::data::DataSet &repo_data()
+{
+  // One DataSet for the whole file: opening five mmaps per assertion would
+  // dominate the runtime, and validate() only ever reads availability.
+  static const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
+  return data;
+}
+
+// A small photon scenario that validates clean against the committed data:
+// two shells, a point source at the origin, kerma, no neutrons, one flux
+// tally folded to ambient dose.
+Scenario clean()
+{
+  Scenario s;
+  s.name = "test";
+  s.seed = 12345;
+  s.histories = 10;
+  s.shells.push_back({"inner", {"Water", {}}, 10.0, 12.0, 1.0});
+  s.shells.push_back({"outer", {"Lead", {}}, 20.0, 22.0, 2.0});
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.species = ParticleType::photon;
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.energy_MeV = 1.0;
+  s.physics.photon_cascade = true;
+  s.physics.coupling = CouplingMode::kerma;
+  s.physics.neutrons = false;
+  s.tallies.deposition = true;
+  s.tallies.photon.enabled = true;
+  s.tallies.photon.edges_MeV = {0.01, 0.1, 1.0, 10.0};
+  s.tallies.photon.dose_table = "icru95_photon";
+  return s;
+}
+
+// Does any message mention `needle`?
+bool mentions(const std::vector<std::string> &problems, const std::string &needle)
+{
+  for(const std::string &p : problems)
+    if(p.find(needle) != std::string::npos)
+      return true;
+  return false;
+}
+
+// Break one thing and require that validate() says so.
+void expect_problem(const Scenario &s, const std::string &needle)
+{
+  const std::vector<std::string> problems = validate(s, repo_data());
+  INFO("problems: " << [&] {
+    std::string all;
+    for(const std::string &p : problems)
+      all += "\n  " + p;
+    return all;
+  }());
+  REQUIRE_FALSE(problems.empty());
+  REQUIRE(mentions(problems, needle));
+}
+
+} // namespace
+
+TEST_CASE("validate: a well-formed scenario has no problems", "[sim][scenario]")
+{
+  const std::vector<std::string> problems = validate(clean(), repo_data());
+  INFO("problems: " << (problems.empty() ? std::string("<none>") : problems[0]));
+  REQUIRE(problems.empty());
+}
+
+TEST_CASE("validate R1: name and history count", "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.name.clear();
+  expect_problem(s, "name");
+
+  s = clean();
+  s.name = "tab\there";
+  expect_problem(s, "ASCII");
+
+  s = clean();
+  s.histories = 0;
+  expect_problem(s, "histories");
+}
+
+TEST_CASE("validate R2: at least one shell", "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.shells.clear();
+  expect_problem(s, "at least one shell");
+}
+
+TEST_CASE("validate R3: radii and half heights increase strictly outward",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.shells[1].outer_radius_cm = 10.0; // equal to shell 1's, not greater
+  expect_problem(s, "outer radius");
+
+  s = clean();
+  s.shells[1].half_height_cm = 5.0;
+  expect_problem(s, "half height");
+
+  s = clean();
+  s.shells[0].outer_radius_cm = 0.0;
+  expect_problem(s, "greater than 0");
+
+  s = clean();
+  s.shells[0].half_height_cm = -1.0;
+  expect_problem(s, "half height");
+}
+
+TEST_CASE("validate R4: every shell importance is positive", "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.shells[1].importance = 0.0;
+  expect_problem(s, "importance");
+}
+
+TEST_CASE("validate R5: the material resolves", "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.shells[0].material.preset = "Unobtainium";
+  expect_problem(s, "unknown preset material");
+
+  // The inline form is validated on its own terms.
+  s = clean();
+  s.shells[0].material.preset.clear();
+  s.shells[0].material.inline_spec = {
+      "mix", nse::data::FractionKind::weight, {{1, 0.5}, {8, 0.5}}, 1.0,
+      nse::data::neutron::ThermalLaw::none};
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s.shells[0].material.inline_spec.fractions.clear();
+  expect_problem(s, "no elements");
+
+  s = clean();
+  s.shells[0].material.preset.clear();
+  s.shells[0].material.inline_spec = {
+      "mix", nse::data::FractionKind::atom, {{0, 1.0}}, 1.0,
+      nse::data::neutron::ThermalLaw::none};
+  expect_problem(s, "Z = 0");
+
+  s.shells[0].material.inline_spec.fractions = {{1, 1.0}, {1, 2.0}};
+  expect_problem(s, "more than once");
+
+  s.shells[0].material.inline_spec.fractions = {{1, -1.0}};
+  expect_problem(s, "fraction");
+
+  s.shells[0].material.inline_spec.fractions = {{1, 1.0}};
+  s.shells[0].material.inline_spec.density_g_cm3 = 0.0;
+  expect_problem(s, "density");
+}
+
+TEST_CASE("validate R6: the source sits inside the outermost shell",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.source.position = {21.0, 0.0, 0.0}; // past the 20 cm outer radius
+  expect_problem(s, "strictly inside");
+
+  s = clean();
+  s.source.position = {0.0, 0.0, 22.0}; // exactly on the end cap
+  expect_problem(s, "strictly inside");
+
+  s = clean();
+  s.source.position = {0.0, 0.0, 21.9};
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R7: a pencil beam needs a direction", "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.source.kind = SourceKind::pencil_beam;
+  s.source.direction = {0.0, 0.0, 0.0};
+  expect_problem(s, "direction");
+
+  // An isotropic source does not care.
+  s.source.kind = SourceKind::point_isotropic;
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R8: mono energy and Watt parameters", "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.source.energy_MeV = 0.0;
+  expect_problem(s, "source energy");
+
+  // The Watt parameters are checked BEFORE WattSpectrumSource's own ctor
+  // would throw, so the GUI never sees the exception.
+  s = clean();
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.watt_a_MeV = 0.0;
+  expect_problem(s, "Watt parameter a");
+
+  s = clean();
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.watt_b_per_MeV = -1.0;
+  expect_problem(s, "Watt parameter b");
+
+  s = clean();
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.watt_e_max_MeV = 0.0;
+  expect_problem(s, "e_max");
+}
+
+TEST_CASE("validate R9: the source species needs its library",
+          "[sim][scenario]")
+{
+  // A DataSet over a directory with nothing in it: every availability rule
+  // fires, and each message quotes the per-file reason.
+  const nse::data::DataSet empty{std::filesystem::path("does-not-exist")};
+
+  Scenario s = clean();
+  s.source.species = ParticleType::neutron;
+  s.physics.neutrons = true;
+  const std::vector<std::string> problems = validate(s, empty);
+  REQUIRE(mentions(problems, "neutron.bin"));
+  REQUIRE(mentions(problems, "photon.bin"));
+
+  Scenario e = clean();
+  e.source.species = ParticleType::electron;
+  REQUIRE(mentions(validate(e, empty), "electron.bin"));
+}
+
+TEST_CASE("validate R10: transport cutoffs are positive", "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.physics.energy_cutoff_MeV = 0.0;
+  expect_problem(s, "energy cutoff");
+
+  s = clean();
+  s.physics.production_cutoff_MeV = -1.0;
+  expect_problem(s, "production cutoff");
+}
+
+TEST_CASE("validate R11: electron thresholds exceed the cutoff and need "
+          "relaxation data",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.electrons.w_cut_MeV = 0.05;
+  s.physics.electrons.k_cut_MeV = 0.05;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // Below the transport cutoff: the ElectronLoop's own precondition, said
+  // first and in the user's terms.
+  s.physics.energy_cutoff_MeV = 0.1;
+  expect_problem(s, "w_cut");
+
+  // Inert while the run is kerma with a neutral source - the switches are
+  // not consumed, so the pairing is not asserted.
+  Scenario k = clean();
+  k.physics.electrons.w_cut_MeV = 1e-6; // below the 1e-3 cutoff
+  REQUIRE(validate(k, repo_data()).empty());
+}
+
+TEST_CASE("validate R12: exact boundaries require multiple scattering",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.electrons.exact_boundaries = true;
+  s.physics.electrons.ms = false;
+  expect_problem(s, "exact_boundaries");
+
+  s.physics.electrons.ms = true;
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R13: the electron step knobs stay in range",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.physics.electrons.f_max = 0.0;
+  expect_problem(s, "f_max");
+
+  s = clean();
+  s.physics.electrons.f_max = 1.5;
+  expect_problem(s, "f_max");
+
+  s = clean();
+  s.physics.electrons.s_max = 0.0;
+  expect_problem(s, "s_max");
+
+  s = clean();
+  s.physics.electrons.mu_cut = 1.0; // the open end of [-1, 1)
+  expect_problem(s, "mu_cut");
+
+  s = clean();
+  s.physics.electrons.mu_cut = -1.5;
+  expect_problem(s, "mu_cut");
+
+  // -1 is the documented "off" sentinel, not an out-of-range value.
+  s = clean();
+  s.physics.electrons.mu_cut = -1.0;
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R14: a declared thermal law needs the thermal library",
+          "[sim][scenario]")
+{
+  // Borated resin declares H-in-CH2.
+  Scenario s = clean();
+  s.physics.neutrons = true;
+  s.shells[0].material.preset = "Borated resin";
+  REQUIRE(validate(s, repo_data()).empty());
+
+  const nse::data::DataSet empty{std::filesystem::path("does-not-exist")};
+  REQUIRE(mentions(validate(s, empty), "neutron_thermal.bin"));
+
+  // With neutrons off the declared law is inert and never asked about.
+  Scenario off = s;
+  off.physics.neutrons = false;
+  REQUIRE_FALSE(mentions(validate(off, empty), "neutron_thermal.bin"));
+}
+
+TEST_CASE("validate R15: coupled transport needs electron and relaxation data",
+          "[sim][scenario]")
+{
+  const nse::data::DataSet empty{std::filesystem::path("does-not-exist")};
+  Scenario s = clean();
+  s.physics.coupling = CouplingMode::coupled;
+  const std::vector<std::string> problems = validate(s, empty);
+  REQUIRE(mentions(problems, "electron.bin"));
+  REQUIRE(mentions(problems, "relaxation.bin"));
+}
+
+TEST_CASE("validate R16: the variance-reduction knobs stay in range",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.vr.roulette_weight = 0.0;
+  expect_problem(s, "roulette weight");
+
+  s = clean();
+  s.vr.roulette_survival = 0.0;
+  expect_problem(s, "survival");
+
+  s = clean();
+  s.vr.roulette_survival = 1.5;
+  expect_problem(s, "survival");
+
+  s = clean();
+  s.vr.weight_cutoff = -1.0;
+  expect_problem(s, "weight cutoff");
+}
+
+TEST_CASE("validate R17: flux tally edges are at least two and ascending",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.tallies.photon.edges_MeV = {1.0};
+  expect_problem(s, "at least 2 energy edges");
+
+  s = clean();
+  s.tallies.photon.edges_MeV = {1.0, 0.5, 2.0};
+  expect_problem(s, "is not above edge");
+
+  s = clean();
+  s.tallies.photon.edges_MeV = {0.0, 1.0};
+  expect_problem(s, "greater than 0");
+
+  // A disabled tally is not inspected: it carries no edges and that is fine.
+  s = clean();
+  s.tallies.photon.enabled = false;
+  s.tallies.photon.edges_MeV.clear();
+  s.tallies.photon.dose_table.clear();
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R18: a dose table exists and covers every bin",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.tallies.photon.dose_table = "no_such_table";
+  expect_problem(s, "unknown dose table");
+
+  // The ICRU-95 photon table covers 0.01-50 MeV; a bin below that would make
+  // fold_flux_to_dose throw after minutes of transport.
+  s = clean();
+  s.tallies.photon.edges_MeV = {1e-6, 1e-4, 1.0};
+  expect_problem(s, "outside the coverage");
+
+  // No table named means no folding, and then coverage is not a question.
+  s = clean();
+  s.tallies.photon.edges_MeV = {1e-6, 1e-4, 1.0};
+  s.tallies.photon.dose_table.clear();
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R19: a neutron source with neutrons off is a contradiction",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.source.species = ParticleType::neutron;
+  s.physics.neutrons = false;
+  expect_problem(s, "neutron transport is off");
+
+  s.physics.neutrons = true;
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R20: no field carries a non-representable value",
+          "[sim][scenario]")
+{
+  // Seeds and history counts are u64, so nothing there can be
+  // unrepresentable; the doubles are where NaN and stray infinities get in.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double inf = std::numeric_limits<double>::infinity();
+
+  Scenario s = clean();
+  s.shells[0].outer_radius_cm = nan;
+  expect_problem(s, "outer radius");
+
+  s = clean();
+  s.source.energy_MeV = inf;
+  expect_problem(s, "source energy");
+
+  s = clean();
+  s.vr.weight_cutoff = nan;
+  expect_problem(s, "weight cutoff");
+
+  // +inf IS the documented "off" state of the two electron cuts, and only
+  // of those two.
+  s = clean();
+  s.physics.electrons.w_cut_MeV = inf;
+  s.physics.electrons.k_cut_MeV = inf;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s.physics.electrons.w_cut_MeV = -inf;
+  expect_problem(s, "w_cut");
+
+  s = clean();
+  s.physics.electrons.k_cut_MeV = nan;
+  expect_problem(s, "k_cut");
+}
+
+TEST_CASE("validate reports every problem, not just the first",
+          "[sim][scenario]")
+{
+  Scenario s = clean();
+  s.name.clear();
+  s.histories = 0;
+  s.shells[1].importance = -1.0;
+  s.vr.roulette_survival = 2.0;
+  const std::vector<std::string> problems = validate(s, repo_data());
+  REQUIRE(problems.size() >= 4);
+}
+
+TEST_CASE("transports_electrons is the one predicate", "[sim][scenario]")
+{
+  Scenario s = clean();
+  REQUIRE_FALSE(transports_electrons(s));
+
+  s.physics.coupling = CouplingMode::coupled;
+  REQUIRE(transports_electrons(s));
+
+  s = clean();
+  s.source.species = ParticleType::electron;
+  REQUIRE(transports_electrons(s));
+  s.source.species = ParticleType::positron;
+  REQUIRE(transports_electrons(s));
+  s.source.species = ParticleType::neutron;
+  REQUIRE_FALSE(transports_electrons(s));
+}
+
+TEST_CASE("Scenario compares by value", "[sim][scenario]")
+{
+  const Scenario a = clean();
+  Scenario b = clean();
+  REQUIRE(a == b);
+  b.shells[1].outer_radius_cm = 20.5;
+  REQUIRE_FALSE(a == b);
+  b = a;
+  b.tallies.photon.edges_MeV.push_back(20.0);
+  REQUIRE_FALSE(a == b);
+  b = a;
+  b.physics.electrons.ms = true;
+  REQUIRE_FALSE(a == b);
+}
