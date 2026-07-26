@@ -29,7 +29,6 @@
 
 #include <charconv>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -339,7 +338,11 @@ int main(int argc, char **argv)
     return usage();
   const std::string_view command = argv[1];
   if(command == "--help" || command == "-h" || command == "help")
-    return usage() == kUsage ? kOk : kOk;
+  {
+    // Asking for help is not a usage error.
+    usage();
+    return kOk;
+  }
   if(command == "--version")
   {
     std::cout << "nse_cli " << nse::version() << '\n';
