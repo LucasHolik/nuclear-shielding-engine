@@ -1,29 +1,28 @@
 #pragma once
 
-// PresetMaterials: the app's startup nuclear-data load, wrapped so a
-// missing/corrupt photon.bin is non-fatal. Owns the DataLibraries and a
-// small set of bound preset Materials (the Phase 2 lifetime rule: the
-// libraries outlive everything bound to them, so all live here together).
-// Since Phase 6 it also opens relaxation.bin — equally non-fatal — and
-// exposes the RelaxationData needed to build the cascade-enabled photon
-// process set (make_photon_processes(relaxation())).
+// PresetMaterials: the app's startup nuclear-data load.
 //
-// This is the narrow interface the Attenuation panel consumes: a list of
-// named, bound Materials — never DataLibrary or CrossSectionTable
-// internals (Interface Segregation). If loading fails, materials() is empty
-// and error() explains why; the panel shows the string instead of crashing,
-// which keeps the headless --frames smoke run green with or without data.
+// Since Phase 9 G1 this is a THIN ADAPTER (G1-D2). The compositions live in the
+// engine (nse::data::presets) and the files, the per-file non-fatal open and the
+// binding live in nse::data::DataSet; this class owns one DataSet, binds the
+// catalogue against it, and presents the narrow list the Attenuation panel
+// consumes — a vector of named, bound Materials. It no longer knows any
+// composition, any file name, or any binding order.
 //
-// Since Phase 8 N1 it also opens neutron.bin / neutron_thermal.bin —
-// equally non-fatal — and gives every preset its neutron binding (the
-// nuclide expansion + Sigma_t union grid; Water/Concrete declare the
-// H-in-H2O thermal law, Borated resin H-in-CH2). Photon behaviour is
-// untouched when the neutron files are absent.
+// The non-fatal contract is unchanged and still load-bearing: a missing or
+// corrupt library leaves the corresponding accessor empty with an error string,
+// the window still opens, and the panel shows the reason. That is what keeps the
+// headless --frames smoke run green with or without data present.
+//
+// It survives this stage rather than retiring because the Attenuation panel
+// still consumes exactly this shape; full retirement waits for the G5 panels,
+// which read a Scenario instead.
+//
+// Lifetime: the DataSet is heap-owned and non-movable, and every bound Material
+// views its libraries — so it lives here, with them.
 
-#include "nse/data/data_library.hpp"
+#include "nse/data/data_set.hpp"
 #include "nse/data/material.hpp"
-#include "nse/data/neutron_data.hpp"
-#include "nse/data/relaxation_data.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -42,48 +41,44 @@ public:
     nse::data::Material material;
   };
 
-  // Resolve data_dir/processed/photon.bin, open it, and build the preset
-  // Materials. Never throws: on any failure the object is left empty with
-  // error() set.
+  // Open `data_dir` and bind the preset catalogue against it. Never throws: on
+  // any failure the affected part is left empty with its error set.
   explicit PresetMaterials(const std::filesystem::path &data_dir);
+
+  // The loaded libraries, for anything that needs to compile a run against
+  // them (the storage-cask preset does).
+  const nse::data::DataSet &data() const { return *data_; }
 
   bool ok() const { return error_.empty(); }
   const std::string &error() const { return error_; }
   const std::vector<Entry> &materials() const { return entries_; }
 
-  // The atomic-relaxation views for the full photon cascade (Phase 6), or
-  // nullptr when relaxation.bin was absent/corrupt — the process factory
-  // takes exactly this pointer, falling back to pure kerma on null.
+  // The atomic-relaxation views for the full photon cascade, or nullptr when
+  // relaxation.bin was absent/corrupt — the process factory takes exactly this
+  // pointer, falling back to pure kerma on null.
   const nse::data::RelaxationData *relaxation() const
   {
-    return relaxation_.get();
+    return data_->relaxation();
   }
-  const std::string &relaxation_error() const { return relaxation_error_; }
+  const std::string &relaxation_error() const
+  {
+    return data_->relaxation_error();
+  }
 
-  // The neutron data views (Phase 8 N1), or nullptr when the neutron
-  // binaries were absent/corrupt. When present, every preset Material is
-  // also neutron-bound.
-  const nse::data::NeutronData *neutron() const { return neutron_.get(); }
+  // The neutron data views, or nullptr when the neutron binaries were
+  // absent/corrupt. When present, every preset Material is also neutron-bound.
+  const nse::data::NeutronData *neutron() const { return data_->neutron(); }
   const nse::data::NeutronThermalData *neutron_thermal() const
   {
-    return neutron_thermal_.get();
+    return data_->neutron_thermal();
   }
-  const std::string &neutron_error() const { return neutron_error_; }
+  const std::string &neutron_error() const { return data_->neutron_error(); }
 
 private:
-  // Heap-owned so the Materials' non-owning views stay valid across the
-  // move that returns this object into main's stack frame.
-  std::unique_ptr<nse::data::DataLibrary> library_;
-  std::unique_ptr<nse::data::DataLibrary> relaxation_library_;
-  std::unique_ptr<nse::data::RelaxationData> relaxation_;
-  std::unique_ptr<nse::data::DataLibrary> neutron_library_;
-  std::unique_ptr<nse::data::DataLibrary> neutron_thermal_library_;
-  std::unique_ptr<nse::data::NeutronData> neutron_;
-  std::unique_ptr<nse::data::NeutronThermalData> neutron_thermal_;
+  // Heap-owned and non-movable: the Materials below hold views into it.
+  std::unique_ptr<nse::data::DataSet> data_;
   std::vector<Entry> entries_;
   std::string error_;
-  std::string relaxation_error_;
-  std::string neutron_error_;
 };
 
 } // namespace nse::app

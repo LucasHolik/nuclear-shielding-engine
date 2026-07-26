@@ -65,6 +65,7 @@ namespace neutron = nse::data::neutron;
 // standalone convergence driver (tests/standalone/cask_convergence.cpp) builds
 // the cask from the SAME single definition (the plan pins its dimensions once).
 #include "cask_harness.hpp"
+#include "nse/data/presets.hpp"
 using namespace nse::cask_test;
 
 
@@ -204,14 +205,18 @@ TEST_CASE("V-N5e: species flux slots partition the blind flux",
   // blind flux and exactly its own species slot with identical increments.
   // The partition flux_photon + flux_neutron + flux_electron == flux must then
   // hold bin by bin (N5-D2). Coupled ON so all three species appear.
-  Material resin = make_material("resin");
-  resin.bind(photon_lib());
-  NeutronBindOptions bopts;
-  bopts.thermal_law = neutron::ThermalLaw::h_in_ch2;
-  bopts.thermal = &thermal_data();
-  resin.bind_neutron(neutron_data(), bopts);
-  resin.bind_electron(electron_lib(), data::ElectronThresholds{0.05, 0.05},
-                      &relaxation_data());
+  // The cask's resin, from the one preset catalogue, triple-bound through the
+  // one DataSet (Phase 9 G1-D1/D2 - the harness's make_material() and per-file
+  // library accessors are gone).
+  Material resin =
+      data::make_material(*data::find_preset("Borated resin"));
+  data::BindRequest request;
+  request.photon = true;
+  request.neutron = true;
+  request.electron = true;
+  request.thresholds = data::ElectronThresholds{0.05, 0.05};
+  request.thermal_law = neutron::ThermalLaw::h_in_ch2;
+  cask_data().bind(resin, request);
 
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&resin, 20.0}});
 
@@ -236,9 +241,9 @@ TEST_CASE("V-N5e: species flux slots partition the blind flux",
   cfg.electron_k_cut = 0.05;
   physics::NeutronProcessManager npm = physics::make_neutron_processes();
   physics::ProcessManager pm =
-      physics::make_photon_processes(&relaxation_data(), 1e-3, true);
+      physics::make_photon_processes(cask_data().relaxation(), 1e-3, true);
   physics::ElectronProcessManager epm =
-      physics::make_electron_processes(&relaxation_data());
+      physics::make_electron_processes(cask_data().relaxation());
   sim::Simulation(geo, pm, src, cfg, tallies, kSeed, &epm, &npm).run(3000);
 
   // Every species must actually appear (else the test proves nothing).
