@@ -62,6 +62,16 @@ jobs:
         run: cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel
+      # nse_cli is engine-only (Phase 9 D14), so it builds here too - and
+      # RUNNING it against the committed reference scenario is how a GUI phase
+      # gets tested: this is the exact run path the GUI drives, headless.
+      # `print` is compared byte for byte, so any accidental locale or newline
+      # dependence fails here first.
+      - name: CLI (validate, print-idempotence, short run)
+        run: |
+          ./build/cli/nse_cli validate examples/cask.nse
+          ./build/cli/nse_cli print examples/cask.nse | diff - examples/cask.nse
+          ./build/cli/nse_cli run examples/cask.nse --histories 20 --quiet > /dev/null
 
   # Proves GLFW init, a GL 3.3 core context, ImGui/ImPlot init, our FBO
   # render path, and clean shutdown actually execute (llvmpipe provides

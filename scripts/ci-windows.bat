@@ -115,6 +115,20 @@ call cmake --build "%DIR_HEADLESS%" --config Release --parallel %N%
 if errorlevel 1 exit /b 1
 call ctest --test-dir "%DIR_HEADLESS%" -C Release --output-on-failure --parallel %N%
 if errorlevel 1 exit /b 1
+rem nse_cli against the committed reference scenario (Phase 9 G1-D10):
+rem validate, print-idempotence (byte for byte - this is where an accidental
+rem locale or CRLF dependence surfaces first, which is exactly why it runs on
+rem Windows), and a short real run.
+echo ::: nse_cli (examples/cask.nse) :::
+call "%DIR_HEADLESS%\Release\nse_cli.exe" validate examples\cask.nse
+if errorlevel 1 exit /b 1
+call "%DIR_HEADLESS%\Release\nse_cli.exe" print examples\cask.nse > "%TEMP%\nse_cask_print.nse"
+if errorlevel 1 exit /b 1
+rem fc /b compares bytes, so a stray CR fails here rather than silently passing.
+call fc /b "%TEMP%\nse_cask_print.nse" examples\cask.nse > nul
+if errorlevel 1 (echo nse_cli print is not byte-identical to examples\cask.nse & exit /b 1)
+call "%DIR_HEADLESS%\Release\nse_cli.exe" run examples\cask.nse --histories 20 --quiet > nul
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :job_debug_build
