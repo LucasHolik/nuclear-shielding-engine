@@ -1,5 +1,7 @@
 #include "nse/sim/scenario_io.hpp"
 
+#include "sim/classic_locale.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -44,25 +46,10 @@ std::string_view trim(std::string_view s)
   return s;
 }
 
-// Imbue a stream with the classic locale for a scope and put back whatever
-// the caller had. write_scenario(ostream &) promises locale independence in
-// its header; the numbers all go out through format_double / std::to_string,
-// which are locale-proof on their own, but the promise should be enforced by
-// the function rather than by every future `out << x` remembering to be.
-class ImbueClassic
-{
-public:
-  explicit ImbueClassic(std::ostream &out)
-      : out_(out), saved_(out.imbue(std::locale::classic()))
-  {}
-  ~ImbueClassic() { out_.imbue(saved_); }
-  ImbueClassic(const ImbueClassic &) = delete;
-  ImbueClassic &operator=(const ImbueClassic &) = delete;
-
-private:
-  std::ostream &out_;
-  std::locale saved_;
-};
+// write_scenario(ostream &) promises locale independence in its header; the
+// guard that keeps it is shared with report.cpp, which makes the same promise
+// (sim/classic_locale.hpp).
+using detail::ImbueClassic;
 
 // A double, written so it round-trips bit-exactly, through a classic-locale
 // stream (never printf: a GUI process may have imbued a comma-decimal global

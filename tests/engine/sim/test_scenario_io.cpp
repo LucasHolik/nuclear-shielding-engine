@@ -13,6 +13,7 @@
 #include "nse/sim/scenario_io.hpp"
 
 #include "nse/data/data_set.hpp"
+#include "nse/data/presets.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -246,10 +247,10 @@ TEST_CASE("everything validate() accepts survives read(write(s))",
           "[sim][scenario_io][validation][committed]")
 {
   // The reverse round-trip guarantee is SCOPED to scenarios validate()
-  // accepts (docs/scenario_format.md 5), and the two rules that earn the scope
-  // are the two things a file cannot express. Both are checked here from the
-  // I/O side, so the coupling between the two rule sets is pinned in one
-  // place: if either validate() rule is ever relaxed, this fails.
+  // accepts (docs/scenario_format.md 5), and the rules that earn the scope are
+  // the things a file cannot express. Every one of them is checked here from
+  // the I/O side, so the coupling between the two rule sets is pinned in one
+  // place: if any of these validate() rules is ever relaxed, this fails.
   const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
 
   // (a) surrounding whitespace: rejected, and would not have round-tripped.
@@ -265,6 +266,46 @@ TEST_CASE("everything validate() accepts survives read(write(s))",
   REQUIRE_FALSE(nse::sim::validate(infinite, data).empty());
   CHECK_THROWS_AS(read_scenario(write_scenario(infinite), "<memory>"),
                   ScenarioSyntaxError);
+
+  // (c) the same, for the source doubles this kind/spectrum does NOT consume.
+  // They are written regardless, so "unused" never means "unchecked" - the
+  // hole that let `energy_MeV = inf` under watt save to an unloadable file.
+  const double inf = std::numeric_limits<double>::infinity();
+  const auto rejected_and_unwritable = [&](const Scenario &s) {
+    REQUIRE_FALSE(nse::sim::validate(s, data).empty());
+    CHECK_THROWS_AS(read_scenario(write_scenario(s), "<memory>"),
+                    ScenarioSyntaxError);
+  };
+  Scenario watt_energy = sample();
+  watt_energy.source.spectrum = SpectrumKind::watt;
+  watt_energy.source.energy_MeV = inf;
+  rejected_and_unwritable(watt_energy);
+
+  Scenario mono_watt_a = sample();
+  mono_watt_a.source.spectrum = SpectrumKind::mono;
+  mono_watt_a.source.watt_a_MeV = inf;
+  rejected_and_unwritable(mono_watt_a);
+
+  Scenario isotropic_direction = sample();
+  isotropic_direction.source.kind = SourceKind::point_isotropic;
+  isotropic_direction.source.direction = {
+      std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0};
+  rejected_and_unwritable(isotropic_direction);
+
+  // (d) a shell holding BOTH material forms. This one does not throw on
+  // read-back - the writer emits only the preset, so it parses fine and comes
+  // back a DIFFERENT scenario, which is the quieter failure of the two.
+  Scenario both_forms = sample();
+  both_forms.shells[0].material.preset = "Water";
+  both_forms.shells[0].material.inline_spec = {
+      "leftover",
+      nse::data::FractionKind::atom,
+      {{1, 1.0}},
+      1.0,
+      nse::data::neutron::ThermalLaw::none};
+  REQUIRE_FALSE(nse::sim::validate(both_forms, data).empty());
+  CHECK_FALSE(read_scenario(write_scenario(both_forms), "<memory>") ==
+              both_forms);
 
   // The sample itself is valid, so it round trips - which is the guarantee.
   REQUIRE(nse::sim::validate(sample(), data).empty());
