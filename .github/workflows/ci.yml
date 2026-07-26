@@ -68,7 +68,13 @@ jobs:
       # `print` is compared byte for byte, so any accidental locale or newline
       # dependence fails here first.
       - name: CLI (validate, print-idempotence, short run)
+        # pipefail explicitly: GitHub's default shell is `bash -e`, under which
+        # a pipeline reports only its LAST command, so a crash in `print` would
+        # be masked by diff's exit status. The scripts/ci-* runners already set
+        # `set -euo pipefail`; this job is the one place that did not.
+        shell: bash
         run: |
+          set -euo pipefail
           ./build/cli/nse_cli validate examples/cask.nse
           ./build/cli/nse_cli print examples/cask.nse | diff - examples/cask.nse
           ./build/cli/nse_cli run examples/cask.nse --histories 20 --quiet > /dev/null

@@ -74,10 +74,15 @@ have changed. The decimal point is always `.` and the list separator is always
 round-trips an IEEE-754 binary64 exactly. `read(write(s))` reproduces every
 double bit-for-bit.
 
-**Infinities.** `inf` is a legal value for **exactly two** keys —
-`electron_w_cut_MeV` and `electron_k_cut_MeV`, whose documented "off" state
-*is* `+inf`. Everywhere else `inf` is a hard error. `nan` is never legal
-anywhere, and negative infinity is never legal.
+**Infinities.** `inf` is a legal value for **exactly three** keys —
+`electron_w_cut_MeV`, `electron_k_cut_MeV` and `electron_s_max`, whose
+documented "no limit" state *is* `+inf` (no discrete secondary above the
+threshold; no cap on the step). Everywhere else `inf` is a hard error. `nan`
+is never legal anywhere, and negative infinity is never legal.
+
+The set is fixed by what the ENGINE accepts, not by what is convenient to
+parse: a knob whose `+inf` is a real mode and cannot be spelled here is a
+capability the format has quietly removed.
 
 ## 2. Strictness
 
@@ -106,6 +111,13 @@ bins — are **not** the reader's business. They belong to
 `nse::sim::validate(const Scenario &, const data::DataSet &)`, which returns
 every problem as a human-readable message with no line numbers. One rule set,
 two consumers (the GUI lists them; `compile()` throws on the first).
+
+One check is `compile()`'s alone, because it is not knowable from the file and
+the libraries: a **neutron source may not reach above the ceiling of the
+neutron data bound for any material in the run** (`energy_MeV` for `mono`,
+`watt_e_max_MeV` for `watt`). That ceiling is the intersection of the bound
+nuclides' evaluations, so it exists only after a bind, and `validate()` never
+binds. It is a `compile()` exception, in the same bucket as a bind failure.
 
 ## 3. Sections and keys
 
@@ -190,11 +202,11 @@ token the reader rejects and the file could never be loaded again (section 5).
 | `production_cutoff_MeV`           | `double` | `> 0`; bounds sampled cascade / de-excitation secondaries                    |
 | `electron_w_cut_MeV`              | `double` | delta-ray production threshold, or `inf` (off)                               |
 | `electron_k_cut_MeV`              | `double` | bremsstrahlung production threshold, or `inf` (off)                          |
-| `electron_f_max`                  | `double` | in `(0, 1]`; maximum fractional energy loss per CSDA step                    |
+| `electron_f_max`                  | `double` | in `(0, 1)`; maximum fractional energy loss per CSDA step                    |
 | `electron_ms`                     | `bool`   | elastic multiple scattering                                                  |
 | `electron_ms_model`               | `enum`   | `goudsmit_saunderson` or `highland`                                          |
-| `electron_s_max`                  | `double` | finite and `> 0`; step cap in transport mean free paths                      |
-| `electron_mu_cut`                 | `double` | mixed elastic split cosine, in `[-1, 1)`; `-1` is the documented "off"; above `-1` requires `electron_ms` |
+| `electron_s_max`                  | `double` | `> 0`, or `inf` for no cap; step cap in transport mean free paths            |
+| `electron_mu_cut`                 | `double` | mixed elastic split cosine, in `[-1, 1)`; `-1` is the documented "off"; above `-1` requires `electron_ms` **and** the `goudsmit_saunderson` model |
 | `electron_exact_boundaries`       | `bool`   | boundary-faithful hinge stepping; requires `electron_ms`                     |
 | `electron_straggling`             | `bool`   | sub-threshold energy-loss straggling                                         |
 | `electron_in_flight_annihilation` | `bool`   | positron in-flight annihilation as a discrete process                        |
@@ -218,7 +230,19 @@ Variance reduction. Per-cell importances are **not** here — they live on each
 | `roulette`          | `bool`   | Russian roulette below `roulette_weight`     |
 | `roulette_weight`   | `double` | `> 0`; the roulette weight floor            |
 | `roulette_survival` | `double` | in `(0, 1]`; the survival probability       |
-| `weight_cutoff`     | `double` | `>= 0`; the deterministic weight floor      |
+| `weight_cutoff`     | `double` | `>= 0`; the deterministic weight floor. Must be `> 0` when `implicit_capture` is on |
+
+**Why the weight floor is conditional.** Survival biasing multiplies a
+particle's weight downward at every collision and never absorbs it, so the
+weight floor is what ends the history — "it guarantees termination of the
+shrinking-weight swarm even with roulette off" (`WeightControl`,
+`transport_loop.hpp`). With the floor at `0` the comparison never fires, not
+even after the weight has underflowed to exactly zero, and a particle in a
+medium with a channel that does not lower its energy (coherent scattering in
+lead) never terminates — a single history runs forever. Roulette is not
+accepted as a substitute: it is a separate switch that may be off, and
+`roulette_survival = 1` never kills. In analog mode the weight stays 1, the
+floor never fires, and `0` is a legitimate "no floor".
 
 ### 3.7 `[tally]`
 
@@ -296,7 +320,7 @@ read back:
 
 - a text field with surrounding whitespace (section 1) would come back
   trimmed;
-- a non-finite double outside the two keys that admit `inf` (section 1.1)
+- a non-finite double outside the three keys that admit `inf` (section 1.1)
   would be written as a token the reader rejects — **including in a key the
   run does not consume**, since the canonical form writes every key regardless
   (section 3.4). "Does not consume" covers both a value this `kind`/`spectrum`
@@ -346,7 +370,7 @@ format_version = 1
 
 [scenario]
 name = Storage cask
-seed = 1312470619
+seed = 1312148059
 histories = 2000
 
 [shell]

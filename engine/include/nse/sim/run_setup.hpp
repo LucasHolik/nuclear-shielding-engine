@@ -142,6 +142,14 @@ private:
 // throw into a frame loop (O4). Also propagates whatever the bindings throw
 // (data::FormatError for a library that cannot serve a material).
 //
+// One rule lives HERE rather than in validate(), because it is only knowable
+// after a bind: a neutron source may not reach above the ceiling of the
+// neutron data bound for any material in the run (the union grid is the
+// intersection of the bound nuclides' evaluations). Left to the transport
+// loop it is a mid-flight throw, and with a Watt spectrum a rare one - a
+// short run passes, a long run dies. Callers must therefore wrap compile()
+// even when validate() came back clean, which every caller already does.
+//
 // `data` must outlive the returned RunSetup.
 std::unique_ptr<RunSetup> compile(const Scenario &scenario,
                                   const data::DataSet &data);
