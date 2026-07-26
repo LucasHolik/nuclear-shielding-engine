@@ -29,6 +29,11 @@ endif()
 
 add_subdirectory(engine)
 
+# nse_cli (Phase 9 D14): engine-only, so it is built in EVERY configuration —
+# including NSE_BUILD_APP=OFF, where it is the headless exercise of the exact
+# run path the GUI drives.
+add_subdirectory(cli)
+
 if(NSE_BUILD_APP)
   # GUI dependencies are declared only inside this branch: with
   # NSE_BUILD_APP=OFF they are never even downloaded, which is the

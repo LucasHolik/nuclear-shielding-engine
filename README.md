@@ -11,11 +11,19 @@ statistical uncertainties, and variance reduction.
 - `docs/physics_and_simulation.pdf` — full physics and algorithms write-up.
 - Internal units: **MeV** (energy), **cm** (length).
 
-The project is two separate CMake targets: `nse_engine` (`nse::engine`), a
-pure C++ static library with **no GUI dependencies**, and `nse_app`, the
-GLFW/Dear ImGui/ImPlot GUI. The GUI dependencies are pinned via CMake
-FetchContent — no system installs are needed beyond a compiler, CMake, and
-(on Linux) the X11/Wayland dev packages below.
+The project is three separate CMake targets: `nse_engine` (`nse::engine`), a
+pure C++ static library with **no GUI dependencies**; `nse_cli`, a headless
+command-line front end linking the engine alone; and `nse_app`, the GLFW/Dear
+ImGui/ImPlot GUI. The GUI dependencies are pinned via CMake FetchContent — no
+system installs are needed beyond a compiler, CMake, and (on Linux) the
+X11/Wayland dev packages below.
+
+A **run is a value**: a `.nse` scenario file describes one completely (geometry,
+materials, source, physics switches, variance reduction, tallies, seed, history
+count), and the CLI, the GUI and the unit tests all go through the same
+`Scenario → validate → compile → run` path. The format is specified in
+[`docs/scenario_format.md`](docs/scenario_format.md); `examples/cask.nse` is the
+reference scenario.
 
 ## Prerequisites
 
@@ -50,7 +58,35 @@ ctest --test-dir build -C Release           # run the unit tests
 On Windows the app lands at `build\app\Release\nse_app.exe`.
 
 `nse_app --frames N` renders exactly N frames and exits (the headless CI
-smoke hook; also handy for quick sanity checks).
+smoke hook; also handy for quick sanity checks). `nse_app --scenario FILE` opens
+a different scenario; the default is `examples/cask.nse`.
+
+## Running a scenario from the command line
+
+`nse_cli` needs no GUI and no display, and it is the same run path the app
+drives — so a number you see in the GUI is reproducible from a shell.
+
+```sh
+./build/cli/nse_cli validate examples/cask.nse   # semantic check, no run
+./build/cli/nse_cli print    examples/cask.nse   # canonical re-emit (idempotent)
+
+# Run it. Progress goes to stderr and results to stdout, so `> out.txt` is clean.
+./build/cli/nse_cli run examples/cask.nse --histories 500 > out.txt
+
+# Overrides and CSV export (summary, per-cell deposition, per-species spectra).
+./build/cli/nse_cli run examples/cask.nse \
+    --histories 2000 --seed 12345 --csv out/ --quiet
+```
+
+Exit codes: `0` ok, `1` I/O or run failure, `2` usage, `3` scenario invalid
+(every problem printed, one per line). `--data-dir` overrides the nuclear-data
+directory, as in the app. `--threads` is accepted but rejected until stage G2
+lands threaded runs.
+
+Editing a scenario by hand is fine — the reader is strict and reports the line
+number of anything it cannot accept — but run `nse_cli print` over the result
+before committing, because the committed files are in canonical form and CI
+compares them byte for byte.
 
 ## Standalone acceptance drivers (out of the test suite)
 
@@ -58,9 +94,11 @@ Two Phase 8 neutron acceptance runs are too expensive for CI (a full-cask
 Watt history is heavy-tailed, tens of ms each), so their `ctest` regressions
 run a bounded smoke while the *converged* runs live in separate executables.
 They build alongside the tests (any `NSE_BUILD_TESTS=ON` build) but are **not**
-registered with `ctest`; run them by hand. Both reuse the exact V-N5c cask
-harness (`tests/engine/transport/cask_harness.hpp`) and exit non-zero if their
-acceptance target is missed, so they double as manual gates.
+registered with `ctest`; run them by hand. Both exit non-zero if their
+acceptance target is missed, so they double as manual gates. The cask driver
+reuses the V-N5c harness (`tests/engine/transport/cask_harness.hpp`), which since
+Phase 9 G1 builds its cask from `examples/cask.nse` — the same file the CLI and
+the app read.
 
 ```sh
 # Storage-cask acceptance: drives the detector-shell neutron flux to R < 10%
@@ -95,9 +133,12 @@ ctest --test-dir build
 
 With `NSE_BUILD_APP=OFF` the GUI dependencies are never even downloaded;
 only Catch2 is fetched, for the tests (`NSE_BUILD_TESTS=OFF` disables that
-too). CI runs this configuration as its own job, which is what structurally
-guarantees the engine stays free of GUI dependencies. If a sandbox blocks
-GitHub downloads entirely, point FetchContent at local mirrors with
+too). `nse_cli` is built here too — it links the engine alone — and CI
+additionally *runs* it against `examples/cask.nse` in this job (validate,
+byte-exact print-idempotence, a short run), so the exact run path the GUI drives
+is exercised without a display. CI runs this configuration as its own job, which
+is what structurally guarantees the engine stays free of GUI dependencies. If a
+sandbox blocks GitHub downloads entirely, point FetchContent at local mirrors with
 `-DFETCHCONTENT_SOURCE_DIR_<DEP>=/path/to/checkout` (DEP one of `GLFW`,
 `IMGUI`, `IMPLOT`, `CATCH2`).
 
@@ -127,8 +168,11 @@ stack, so a stale or mismatched binary fails `ctest`.
 
 - `engine/` — the `nse::engine` library (public headers under
   `engine/include/nse/`).
+- `cli/` — the `nse_cli` headless front end (engine-only).
 - `app/` — the GUI app: platform (GLFW/GL context), UI panels
   (ImGui/ImPlot), and our own 3D scene renderer.
+- `examples/` — committed `.nse` scenarios; `cask.nse` is the reference one,
+  shared by the tests, the CLI and the app.
 - `cmake/` — one pinned FetchContent module per third-party dependency.
 - `tests/` — Catch2 unit tests (offline, headless).
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).

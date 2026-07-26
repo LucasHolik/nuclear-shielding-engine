@@ -8,6 +8,8 @@ add_executable(nse_tests
   engine/data/test_cross_section_table.cpp
   engine/data/test_atomic_weight.cpp
   engine/data/test_material.cpp
+  engine/data/test_presets.cpp
+  engine/data/test_data_set.cpp
   engine/data/test_relaxation_data.cpp
   engine/data/test_xcom_regression.cpp
   engine/data/test_electron_data.cpp
@@ -53,6 +55,10 @@ add_executable(nse_tests
   engine/transport/test_neutron_n4.cpp
   engine/transport/test_neutron_n5.cpp
   engine/transport/test_neutron_benchmark.cpp
+  engine/sim/test_scenario.cpp
+  engine/sim/test_run_setup.cpp
+  engine/sim/test_scenario_io.cpp
+  engine/sim/test_report.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 
@@ -69,6 +75,10 @@ target_compile_definitions(nse_tests PRIVATE
   # Committed-data tests read the repo's data/ directory (the binaries are
   # committed); absence is a broken checkout, so those tests FAIL not skip.
   NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
+  # The committed reference scenario (Phase 9 G1-D11): tests read
+  # examples/cask.nse rather than hand-writing a cask, which keeps them
+  # offline and headless AND exercises the parser on every run.
+  NSE_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
 )
 
 include(Catch)
@@ -87,7 +97,8 @@ target_link_libraries(nse_cask_convergence PRIVATE nse::engine nse_warnings)
 target_include_directories(nse_cask_convergence PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/engine/transport)
 target_compile_definitions(nse_cask_convergence PRIVATE
-  NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+  NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
+  NSE_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples")
 
 # Standalone slab-transmission convergence driver (Phase 8 N5, V-N5d support):
 # the water+iron 2 MeV slab at high N, to measure the engine's total

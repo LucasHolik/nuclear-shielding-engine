@@ -295,7 +295,9 @@ TEST_CASE("V4: the strict per-history audit closes with full E2 coupling",
   CHECK(r.mean_source_energy > 0.0);
 }
 
-TEST_CASE("A/B: kerma vs coupled both conserve; coupling lets energy escape",
+// NOTE the missing semicolon in the name: a ';' in a TEST_CASE name breaks
+// catch_discover_tests intermittently (see the CLAUDE.md convention).
+TEST_CASE("A/B: kerma vs coupled both conserve - coupling lets energy escape",
           "[e2][coupling][committed]")
 {
   const DataLibrary photon_lib = open_processed("photon.bin");
