@@ -17,8 +17,8 @@
 #include <vector>
 
 using Catch::Matchers::WithinRel;
-using nse::data::FractionKind;
 using nse::data::find_preset;
+using nse::data::FractionKind;
 using nse::data::make_material;
 using nse::data::MaterialComposition;
 using nse::data::presets;
@@ -52,8 +52,8 @@ TEST_CASE("preset catalogue: the eight entries in display order",
 {
   const auto all = presets();
   REQUIRE(all.size() == 8);
-  const char *expected[] = {"Water", "Aluminium", "Iron",  "Lead",
-                            "Concrete", "Steel",   "Air",   "Borated resin"};
+  const char *expected[] = {"Water",    "Aluminium", "Iron", "Lead",
+                            "Concrete", "Steel",     "Air",  "Borated resin"};
   for(std::size_t i = 0; i < all.size(); ++i)
     CHECK(all[i].name == expected[i]);
 }

@@ -23,7 +23,10 @@ using neutron::ThermalLaw;
 const std::vector<MaterialComposition> &catalogue()
 {
   static const std::vector<MaterialComposition> entries = {
-      {"Water", FractionKind::atom, {{1, 2.0}, {8, 1.0}}, 1.0,
+      {"Water",
+       FractionKind::atom,
+       {{1, 2.0}, {8, 1.0}},
+       1.0,
        ThermalLaw::h_in_h2o},
       {"Aluminium", FractionKind::atom, {{13, 1.0}}, 2.70, ThermalLaw::none},
       {"Iron", FractionKind::atom, {{26, 1.0}}, 7.874, ThermalLaw::none},
@@ -46,15 +49,24 @@ const std::vector<MaterialComposition> &catalogue()
        2.3,
        ThermalLaw::h_in_h2o},
       // Plain carbon steel (1 wt% C).
-      {"Steel", FractionKind::weight, {{6, 0.01}, {26, 0.99}}, 7.85,
+      {"Steel",
+       FractionKind::weight,
+       {{6, 0.01}, {26, 0.99}},
+       7.85,
        ThermalLaw::none},
       // NIST dry air (N/O/Ar). The neutron pipeline's preset table lists Ar
       // for Air, so this binds for photon, neutron and electron alike.
-      {"Air", FractionKind::weight, {{7, 0.755}, {8, 0.232}, {18, 0.013}},
-       1.205e-3, ThermalLaw::none},
+      {"Air",
+       FractionKind::weight,
+       {{7, 0.755}, {8, 0.232}, {18, 0.013}},
+       1.205e-3,
+       ThermalLaw::none},
       // 5 wt% borated polyethylene — the cask neutron shield.
-      {"Borated resin", FractionKind::weight,
-       {{1, 0.1365}, {5, 0.05}, {6, 0.8135}}, 0.95, ThermalLaw::h_in_ch2},
+      {"Borated resin",
+       FractionKind::weight,
+       {{1, 0.1365}, {5, 0.05}, {6, 0.8135}},
+       0.95,
+       ThermalLaw::h_in_ch2},
   };
   return entries;
 }
