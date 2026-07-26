@@ -5,7 +5,7 @@
 // books any escaped energy backscattered). Compared to the committed
 // published reference data/electron/backscatter_eta.txt across low-to-high Z.
 //
-// E4 GRADUATION (plan.txt E4): the strict |eta - ref| <= kEtaAbsTol form,
+// E4 GRADUATION: the strict |eta - ref| <= kEtaAbsTol form,
 // low-Z included. E3 shipped this gate in a weakened form because pure GS
 // over-predicted low-Z / high-energy backscatter (C @ 1 MeV gave ~0.17 vs
 // the published 0.045). E4's data investigation traced that to the elastic

@@ -2,7 +2,7 @@
 
 // Accessor over the generated atomic_weights.hpp table. Standard atomic
 // weights A_i (amu) for Z = 1..100 — the exact values the Phase 0 gate
-// used (docs plan.txt step 4). Converting barns/atom to macroscopic
+// used. Converting barns/atom to macroscopic
 // quantities (Material) needs A_i.
 
 #include "nse/data/atomic_weights.hpp"
