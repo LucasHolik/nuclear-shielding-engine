@@ -1,0 +1,566 @@
+PHASE 9 - GUI / VISUALIZATION POLISH: DETAILED PLAN
+===================================================
+
+Scope (from rough_plan.txt): "Interactive source & geometry editing, live 3D
+particle tracks, dose heatmaps, spectra, threaded runs with progress."
+
+Phase 9 is the first phase whose headline deliverable is the PRODUCT rather
+than the physics, but it is not a paint job: three of its five items
+(threaded runs, dose heatmaps, live tracks) are engine work behind the
+existing seams, and one (interactive editing) forces the question the engine
+has so far dodged - "what IS a run?" Today assembling a run is ~80 lines of
+hand-wiring (materials -> bindings -> CSG builder -> volumes -> importances
+-> tallies -> source -> LoopConfig -> three process managers -> Simulation),
+written longhand in tests/engine/transport/cask_harness.hpp and mirrored by
+comment against app/src/model/storage_cask.cpp. The GUI would be the THIRD
+copy, re-executed on every edit. D1 answers that once, in the engine.
+
+Non-goals (deferred by decision, not oversight):
+  - General CSG editing in the GUI (arbitrary primitives + booleans). The
+    parametric nested-shell editor ships now; the scenario/UI are shaped so a
+    tree editor drops in later, and a read-only compiled-tree view lands this
+    phase (D11).
+  - New physics of any kind. No process, sampler, or data change. The only
+    engine physics-adjacent addition is a new ESTIMATOR (MeshTally, D6).
+  - Weight windows (still the later VR workstream), distributed/GPU runs,
+    scenario diffing/versioning beyond the format version, and the
+    data-pipeline portability item (rough_plan PORTABILITY GOAL backlog).
+  - Restarting/continuing a finished run from its saved state (a run is
+    re-run from its scenario + seed, which is exactly reproducible - D4).
+
+Staged like Phases 7 and 8: G1 (scenario seam + CLI) -> G2 (threading,
+progress, cancel) -> G3 (mesh tally) -> G4 (track capture) -> G5 (app: run
+control + editing) -> G6 (app: 3D visualisation + close-out). Each stage
+lands with its gates green and every earlier suite passing; new engine
+behaviour sits behind default-off/null wiring, so pre-Phase-9 runs are
+bit-for-bit EXCEPT for the one deliberate, plan-level change recorded in D4
+(the chunked reduction's last-ulp shift).
+
+The modified-SOLID split, applied to this phase:
+  - SOLID seams: sim::Scenario / compile() / RunSetup / TallySet / AsyncRun
+    (the engine/GUI boundary, widened but still narrow - the GUI sees
+    scenario in, progress + tally readers out, and nothing else);
+    tally::MeshTally (SRP: a spatial estimator that only accumulates);
+    transport::TrackRecorder + Instrumentation (SRP: records polylines,
+    scores nothing); the app's panels (one panel, one concern).
+  - Hot path (SOLID relaxed): the mesh 3D-DDA voxel walk and the track
+    vertex push are plain functions behind ONE null-pointer check each, the
+    idiom transport::Tallies already established; no virtual call per step,
+    no allocation per step.
+
+
+DESIGN DECISIONS (D1-D16)
+-------------------------
+
+D1. THE SCENARIO LIVES IN THE ENGINE (decided by Lucas, 2026-07-26; the
+    duplicate-assembly cost outweighs the god-object risk).
+
+    New: engine/include/nse/sim/scenario.hpp - PLAIN DATA, no behaviour, no
+    physics, no ownership of engine objects:
+
+      struct MaterialSpec  - preset name OR inline (elements, fractions,
+                             density, fraction kind);
+      struct ShellSpec     - material, outer radius, half height, importance;
+      struct SourceSpec    - kind (point_isotropic | pencil_beam), species,
+                             energy or spectrum (mono | watt with a/b/e_max),
+                             position, direction;
+      struct PhysicsSpec   - photon cascade on/off, coupling mode
+                             (kerma | coupled), neutrons on/off, cutoffs, the
+                             Phase 7 electron switch set (w_cut, k_cut, ms,
+                             ms_model, s_max, exact_boundaries, straggling,
+                             in-flight annihilation, mixed mu_cut);
+      struct VrSpec        - implicit capture, roulette weight/survival,
+                             weight cutoff, per-cell importances;
+      struct TallySpec     - which tallies exist: per-cell flux edges per
+                             species, deposition, mesh (D6), surface;
+      struct Scenario      - the above + seed + histories + a name.
+
+    Compilation is a FREE FUNCTION in its own TU
+    (engine/src/sim/scenario_compile.cpp):
+
+      std::unique_ptr<RunSetup> compile(const Scenario&, const data::DataSet&);
+
+    RunSetup is the owning bundle - bound Materials, CompiledGeometry +
+    CsgNavigator, the three process managers, the Source (and the Watt
+    decorator's inner source, O3), the TallySet, LoopConfig, per-cell volumes
+    - with const accessors and a ready-made `Tallies` view. It is
+    NON-MOVABLE and handed out by unique_ptr: several engine objects hold
+    references to their siblings (WattSpectrumSource::inner_, Material views
+    into DataLibrary), so a move would dangle (O3).
+
+    Validation is separate and pure:
+      std::vector<std::string> validate(const Scenario&, const DataSet&);
+    returning human-readable problems ("shell 3 radius 40 cm is not greater
+    than shell 2's 45 cm"). compile() calls it and throws
+    std::invalid_argument on the first message; the GUI calls it every frame
+    to grey out Apply. One rule set, two consumers.
+
+    God-object containment (the review test for every later change):
+      * Scenario has NO member functions. Anything that DOES something is a
+        free function over it.
+      * Adding a physics Process requires NO Scenario edit (process sets come
+        from the existing make_*_processes factories).
+      * Adding a Source kind or tally kind = one new enum value + one branch
+        in scenario_compile.cpp. That TU is the designated place where
+        variability is expected to concentrate; nothing else grows.
+      * Scenario never holds engine objects, pointers, or handles - if a
+        field cannot be written to a text file (D3), it does not belong.
+
+D2. PRESET MATERIALS AND DATA LOADING MOVE INTO THE ENGINE. Scenario refers
+    to materials by name, so the name -> composition catalogue must be
+    engine-side: new nse::data::presets (Water, Aluminium, Iron, Steel, Lead,
+    Concrete, Air, Borated resin - the union of today's app preset list and
+    cask_harness::make_material, whose compositions must be verified
+    identical before the merge, and any difference resolved in the plan, not
+    silently). New nse::data::DataSet owns the five DataLibraries
+    (photon/electron/relaxation/neutron/neutron_thermal) with per-file
+    NON-FATAL open (the app requirement) and per-file error strings, plus the
+    binding helpers. app::PresetMaterials becomes a thin adapter over it (or
+    retires); cask_harness.hpp's copies die. Nothing about binding policy
+    changes - the same bind()/bind_neutron()/bind_electron() calls in the
+    same order.
+
+D3. SCENARIO FILE FORMAT: hand-rolled, zero-dependency text (decided by
+    Lucas). The engine keeps its ZERO third-party dependencies (GLFW/ImGui/
+    ImPlot are app-only, Catch2 tests-only). Extension `.nse`.
+
+    Contract-first, the data_format.md discipline: docs/scenario_format.md is
+    written and reviewed BEFORE the parser. Rules:
+      * line-oriented, `key = value`, `[section]` headers, `#` comments,
+        ASCII only, LF newlines, repeated `[shell]` sections in order;
+      * `format_version = 1` mandatory and first;
+      * STRICT: unknown key, unknown section, missing required key,
+        out-of-range value, or duplicate scalar key = hard error with line
+        number. Never guess, never default silently (the loader precedent
+        from Phase 0: never extrapolate, hard-error instead);
+      * doubles written with %.17g so a value round-trips bit-exactly;
+      * the writer emits a canonical form: fixed section order, fixed key
+        order, so write(read(f)) == f byte-for-byte for canonical files.
+    Tests: round-trip both directions, one hard-error test per validation
+    rule (the DataLibrary corruption-test precedent), and the committed
+    examples/cask.nse parses to the same Scenario the app preset builds.
+
+D4. THREADING CONTRACT: BIT-EXACT INDEPENDENT OF THREAD COUNT (decided by
+    Lucas). The mechanism is a FIXED-SIZE CHUNK reduction:
+
+      * histories are partitioned into chunks of C (RunOptions::chunk,
+        default 1024) fixed by (N, C) alone - never by the thread count;
+      * chunk c transports histories [cC, min((c+1)C, N)) into a PRIVATE
+        TallySet partial (plus private audit accumulators);
+      * completed partials are merged into the master TallySet strictly in
+        ASCENDING CHUNK INDEX ORDER by one merging thread.
+    Floating-point summation order is therefore a pure function of (N, C):
+    1 thread and 64 threads give bit-identical tallies, RunResult, and
+    per-voxel/per-bin moments. V5 (same-seed determinism) grows a thread-count
+    axis (V-P9a) instead of weakening to a tolerance.
+
+    Consequences, accepted deliberately:
+      (a) ONE SUMMATION ORDER IN THE ENGINE, NOT TWO. The chunked reduction
+          is the ONLY path: run(n) delegates to run(n, RunOptions{}) with the
+          same default chunk, so a 1-thread run's last ulps differ from
+          today's pure sequential accumulation whenever N > C, everywhere, at
+          once. Physics is unchanged (identical per-history scores in
+          identical substreams); only the order of adding them changes.
+          The alternative - keeping sequential accumulation on the legacy call
+          and chunked on the new one - was REJECTED after the O1 sweep: this
+          suite proves stages correct by asserting that a feature switched off
+          reproduces the previous stage bit-for-bit (18 such assertions in 11
+          files, bare `==` on RunResult doubles). That proof technique is
+          valid only while both arms sum the same way. Two coexisting orders
+          would leave a booby trap: the first A/B whose arms straddle the two
+          paths fails for reasons with nothing to do with physics, while
+          looking exactly like a physics bug. One order, forever, is worth a
+          one-time last-ulp shift. edge_cases.txt gets an entry.
+      (a') MEANS ARE STEADY UNDER REGROUPING; ERROR BARS ARE NOT, QUITE.
+          sample_variance() is the one-pass form (S2 - S1^2/N)/(N-1) - two
+          nearly-equal large numbers subtracted, so a last-ulp move in S1 or
+          S2 can shift the VARIANCE proportionally more (the existing
+          `var < 0 ? 0` guard in moment_accumulator.hpp:58 is that
+          cancellation already showing). R, the FOM and the error bars are
+          therefore the sensitive outputs of this change, not the fluxes.
+          O9 asks whether the accumulator's numerics should move with it.
+      (b) the reduction is the ONLY synchronisation point, so it doubles as
+          the progress/snapshot cadence (D5) and gives cancellation an exact
+          prefix semantics (V-P9d): cancelling after k whole chunks yields a
+          result bit-identical to a complete run of kC histories.
+      (c) memory: partials are pooled and reused (threads + small slack
+          instances, cleared before reuse), not allocated per chunk. The pool
+          bound is what makes a large MeshTally affordable (O2); the ordered
+          drain holds at most `max_pending` completed partials before
+          back-pressuring workers.
+    Scheduling is an atomic chunk counter (workers claim the next index), so
+    the heavy-tailed history-cost distribution load-balances; determinism
+    comes from the merge order, not the execution order. std::thread only -
+    no third-party pool, no OpenMP.
+
+D5. PROGRESS, CANCELLATION, AND SNAPSHOTS (Interface Segregation).
+      struct RunOptions { unsigned threads = 0 /* 0 = hardware_concurrency */;
+                          uint64_t chunk = 1024;
+                          RunObserver *observer = nullptr;
+                          const std::atomic<bool> *cancel = nullptr;
+                          double min_report_seconds = 0.1; };
+      class RunObserver { virtual void on_progress(const RunProgress&,
+                                                   const TallySet&) = 0; };
+    on_progress is called ONLY at a chunk merge, only from the merging
+    thread, and the TallySet reference is valid only for the call's duration
+    (the GUI copies what its panels show, under its own lock). RunProgress
+    carries histories done/requested, chunks done, elapsed seconds, rate, and
+    the running energy-audit means. `cancel` is polled between chunk
+    dispatches; RunResult grows `cancelled` and `histories_requested`.
+
+    Simulation keeps its existing signature and gains
+    `run(n, const RunOptions&)`; `run(n)` delegates to `run(n, RunOptions{})`
+    with threads = 1 and the SAME default chunk. There is deliberately no
+    "give me the old summation order" escape hatch - that was the two-path
+    trap D4(a) rejects.
+
+    sim::AsyncRun is the GUI's ~80-line facade: start(RunSetup&, n,
+    RunOptions), request_cancel(), running(), wait(); joins in its
+    destructor; rethrows a worker exception on wait(). It lives in the engine
+    (std-only, and it is where thread-lifetime correctness deserves to be
+    written once and tested headlessly), NOT in the app.
+
+D6. MeshTally: BOTH MODES, FIXED AT CONSTRUCTION (decided by Lucas) - the
+    TrackLengthTally precedent (whole-geometry vs per-cell, mode fixed at
+    construction).
+      * regular Cartesian mesh over an AABB: (nx, ny, nz), uniform voxels;
+      * mode A - RESPONSE-WEIGHTED: one accumulator per voxel, scoring
+        w * l * R(E) where R is a caller-supplied response. A null response
+        gives plain track-length flux; a FluxToDoseTable-shaped response
+        gives a dose map directly, with no per-voxel spectrum;
+      * mode B - ENERGY-BINNED: voxel x energy bins, post-folded by the
+        existing tally::fold_flux_to_dose (per-voxel spectra: click a voxel,
+        read its spectrum);
+      * both commit per history through BinnedHistoryAccumulator, so every
+        voxel carries first and second moments (the standing convention:
+        results always ship with error bars);
+      * flux = mean per-history score / voxel volume, exactly as
+        TrackLengthTally does per cell;
+      * the mesh knows nothing of cells, materials or physics (SRP): it takes
+        a segment (p0 -> p1, energy, weight) and walks voxels by 3D-DDA
+        (Amanatides-Woo), scoring each voxel's path length. Segments outside
+        the mesh AABB are clipped; a segment entirely outside costs one slab
+        test;
+      * a hard construction-time cap on total accumulators (default 16M, i.e.
+        ~256 MB of moments) with a clear exception - a GUI must not be able
+        to OOM the machine by typing 512 into a box (O2).
+    Wiring mirrors the N5-D2 per-species slot idiom exactly: `mesh` (species
+    blind) plus `mesh_photon` / `mesh_neutron` / `mesh_electron` in
+    transport::Tallies, all null by default, each loop resolving its slot once
+    at construction. Off = one null check per flight segment.
+
+D7. TrackRecorder: a NEW, SEPARATE wiring struct - transport::Instrumentation
+    { TrackRecorder *tracks = nullptr; } - added as an optional trailing
+    constructor argument to the three loops and Simulation (defaulted, so
+    every existing call site compiles unchanged). NOT a field of `Tallies`:
+    a track sink scores nothing, and a struct named Tallies holding it would
+    be a naming lie (SRP at the wiring level).
+      * interface: begin_track(history, type, energy, weight) / vertex(pos,
+        energy) / end_track(reason); one virtual call per TRACK plus a
+        vertex push per flight step (cheap, no allocation - reserved buffers);
+      * capacity policy, deterministic by construction: record only histories
+        with index < max_histories (so which tracks exist never depends on
+        thread count), cap vertices per track and total vertices, count and
+        report drops - never silently truncate the picture without saying so;
+      * per-chunk recorder partials merged in chunk order like tallies (D4),
+        so the recorded track LIST is deterministic too;
+      * default null: no vertices, no branches taken, pre-Phase-9 streams
+        bit-for-bit and RNG untouched (the E3/E5 default-off precedent).
+
+D8. TallySet (nse::sim): the owning bundle that makes D4, D5 and D6
+    possible - it owns the tally objects a run scores into, exposes a
+    `transport::Tallies view()`, and provides `clone_empty()` and
+    `merge(const TallySet&)`. Merging is delegated all the way down:
+    TallySet -> each tally -> BinnedHistoryAccumulator -> MomentAccumulator
+    (sum += sum, sum_sq += sum_sq, count += count, max = max). Two invariants
+    the tests pin: merge is exactly associative in the order used (D4), and
+    merging a partial with an UNCOMMITTED history in its buffer is a hard
+    error (a chunk always ends on a history boundary).
+    OPEN, decide at G2 (O9): whether MomentAccumulator keeps its documented
+    MCNP-style (S1, S2) form or moves to the (count, mean, M2) Welford/Chan
+    form - which is both numerically stable against D4(a')'s cancellation and
+    the natural parallel-merge formulation this decision needs anyway. Not
+    settled here: it rewrites a documented convention (the header spells out
+    the S1/S2 formulas) and shifts every existing error bar in its last ulps.
+
+D9. GUI ARCHITECTURE. The app holds a Scenario, calls validate() live,
+    compile() on Apply, drives AsyncRun, and reads published snapshots. ImGui
+    draws only on the main thread, only from a snapshot; the worker never
+    touches ImGui. The observer (worker side) builds an app-side RunSnapshot
+    {progress, per-cell spectra + errors, dose figures, mesh slice, decimated
+    tracks} under a mutex; the UI thread swaps it in at frame start. Snapshot
+    building is throttled by RunOptions::min_report_seconds and decimates
+    (tracks capped, mesh reduced to the displayed slice) so a fast run cannot
+    starve the UI (O4). New panels: Run, Results, Geometry (editable),
+    Source, Physics & VR, Heatmap, Tracks - one concern each, the existing
+    attenuation/geometry panel idiom.
+
+D10. SCENE VIEW UPGRADES (app/src/render, still our own GL):
+      * orbit / pan / zoom camera driven by mouse in the Viewport panel
+        (ImGui capture rules respected), with a framing reset;
+      * the cask wireframe generalises to "draw the shells the scenario
+        describes" - the renderer stays model-agnostic (it draws the
+        primitives it is handed);
+      * track polylines: one VBO rebuilt per snapshot, colour by species
+        (photon / electron / positron / neutron), intensity by energy, alpha
+        fade for old tracks;
+      * heatmap: an axis-aligned textured slice quad through the mesh with a
+        colormap in the shader, plus axis + position sliders and a log-scale
+        toggle; the same colormap draws the ImGui legend. Volume rendering is
+        explicitly out of scope.
+
+D11. GEOMETRY EDITING: PARAMETRIC NOW, CSG HOOKS LATER (decided by Lucas).
+     The editor edits the nested-shell cask (add/remove/reorder shells;
+     radius, half height, material, importance), validated live by D1's
+     validate() with errors listed and Apply disabled while invalid. Hooks:
+     compile() already goes through the general CsgGeometryBuilder path, and
+     a read-only compiled-tree view (cells, surface counts, volumes,
+     materials) ships this phase, so a general tree editor is a later,
+     additive change. Editing during a run stages into a PENDING scenario:
+     results belong to exactly one scenario, so Apply stops the run and
+     restarts it (with a confirm) rather than silently mixing.
+
+D12. SOURCE EDITING maps onto existing engine classes only: PointIsotropic /
+     PencilBeam x species x (mono | Watt via WattSpectrumSource). No new
+     source class this phase; the SourceSpec enum has room and compile() is
+     the one branch point (D1).
+
+D13. PHYSICS / VR EDITING exposes the switches that already exist, with the
+     defaults the plan already decided: kerma is the default coupling mode
+     (N5-D8(a)) and neutron transport is default OFF in the cask preset
+     (N5-D8(b)) - both toggleable. The Phase 7 electron switches live under
+     an "advanced" group with the recommended production set (w_cut = k_cut =
+     0.01 MeV, GS + mixed mu_cut = 0.9, exact boundaries, straggling,
+     in-flight annihilation) available as a ONE-CLICK NAMED PRESET. That
+     resolves the Phase 7 carried follow-up "decide whether the recommended
+     set flips on by default - by plan, not silently": the answer is that
+     ENGINE DEFAULTS STAY AS THEY ARE (every committed regression keeps its
+     meaning) and the recommended set becomes a named, discoverable scenario
+     preset. Recorded in the phase close-out.
+
+D14. nse_cli: a THIRD top-level target (decided by Lucas), cli/, engine-only,
+     no GUI dependency. `nse_cli run scenario.nse [--histories N] [--threads
+     N] [--seed S] [--csv DIR] [--quiet]` loads a scenario, runs it threaded
+     with progress on stderr, and prints tallies + dose with error bars on
+     stdout; `nse_cli validate FILE` and `nse_cli print FILE` (canonical
+     re-emit) round out the tool. It builds and runs in the NSE_BUILD_APP=OFF
+     CI job, so the exact run path the GUI uses is exercised headlessly in CI
+     - the answer to "how do you test a GUI phase". A committed
+     examples/cask.nse is the reference scenario. CSV export of spectra and
+     mesh slices lives here (and the Results panel reuses the same writer),
+     so numbers can leave the tool without a screenshot.
+
+D15. TEST STRATEGY (offline, headless, per the standing convention).
+      * Everything numeric is engine-side and Catch2-tested: threading
+        determinism, cancellation prefix, TallySet merge algebra, MeshTally
+        analytic + cross-mode gates, track recorder fidelity, scenario
+        round-trip + validation + compile equivalence.
+      * The app keeps a GUI-FREE core: a small nse_app_core static library
+        (camera math, colormap, snapshot decimation) built only under
+        NSE_BUILD_APP=ON, with tests in tests/app/ added to the same
+        nse_tests binary under the same condition. No test may create a
+        window or GL context (tests/CMakeLists.txt already says so).
+      * The xvfb smoke run grows into a scripted pass: nse_app --frames 200
+        --scenario examples/cask.nse --autorun 200 exercises run control,
+        live spectra, tracks and the heatmap in one headless frame loop,
+        still failing on any KHR_debug GL error.
+      * NEW CI job (proposed): a ThreadSanitizer build running the threading
+        + mesh + track tests and a short nse_cli run. Threading is the one
+        addition whose failure mode is invisible to ordinary tests.
+
+D16. THREAD-SAFETY AUDIT IS A WORK PACKAGE, NOT AN ASSUMPTION. The run-time
+     object graph (Navigator, Material, Process/Sampler families, DataLibrary
+     mmaps) must be logically const and free of shared mutable state before
+     G2 flips threads on. Known-good: the RNG is counter-based per-history,
+     and the two scratch buffers in process.cpp / electron_process.cpp are
+     already `static thread_local`. The audit sweeps every `mutable`,
+     `static`, and lazily-populated member in the engine and records the
+     result; anything found becomes thread_local or is hoisted to bind time
+     (never a lock on the hot path).
+
+
+WORK PACKAGES
+-------------
+
+G1 - SCENARIO SEAM + CLI (no behaviour change; everything bit-for-bit)
+  P9.1  docs/scenario_format.md written first (D3): grammar, key reference,
+        ranges, error rules, versioning policy, worked example.
+  P9.2  nse::data::presets + nse::data::DataSet (D2). Verify the app and
+        cask_harness compositions are identical; resolve any difference here,
+        in writing.
+  P9.3  nse::sim::Scenario + validate() + compile() -> RunSetup (D1), and
+        nse::sim::TallySet (D8; merge lands in G2, the owning/view half now).
+  P9.4  Scenario reader/writer (D3) with the strict-error and round-trip
+        tests.
+  P9.5  cli/ + nse_cli (D14) + examples/cask.nse; CI: build + run it in the
+        engine-only job.
+  P9.6  Rewire onto the seam: cask_harness.hpp builds its cask from the
+        scenario (its hand-copy deleted), tests/standalone drivers use
+        RunSetup, app startup builds its cask from examples/cask.nse.
+  Gate: V-P9g, V-P9h; full suite green; every physics number unchanged.
+
+G2 - THREADED RUNS, PROGRESS, CANCELLATION
+  P9.7  D16 thread-safety audit + recorded findings.
+  P9.8  merge() down the tally stack (MomentAccumulator ->
+        BinnedHistoryAccumulator -> each tally -> TallySet), with the
+        associativity and uncommitted-buffer tests.
+  P9.9  RunOptions / RunProgress / RunObserver; Simulation::run(n, opts) with
+        the fixed-chunk partition, pooled partials, ordered drain, atomic
+        chunk counter, cancel polling (D4, D5).
+  P9.10 sim::AsyncRun + its headless tests (start/cancel/join/exception).
+  Gate: V-P9a, V-P9d, V-P9i; the Debug per-history V4 audit still strict
+        under threads.
+
+G3 - MESH TALLY / DOSE HEATMAPS
+  P9.11 tally::MeshTally, both modes, DDA walk, caps, error bars (D6).
+  P9.12 Tallies mesh slots + per-loop resolution; TallySpec + compile()
+        support; CLI CSV export of a mesh slice.
+  Gate: V-P9b, V-P9c.
+
+G4 - TRACK CAPTURE
+  P9.13 transport::TrackRecorder + Instrumentation threading through the
+        loops and Simulation (D7), capacity policy, per-chunk merge.
+  Gate: V-P9e.
+
+G5 - APP: RUN CONTROL + EDITING
+  P9.14 Run panel (histories, seed, threads, chunk, start/stop, progress bar,
+        rate, elapsed/ETA) over AsyncRun; snapshot plumbing (D9).
+  P9.15 Results panel: per-cell spectra with error bars (ImPlot), folded
+        doses, FOM, R, largest-score diagnostic, energy-balance readout, CSV
+        export.
+  P9.16 Geometry / Source / Physics & VR panels with live validation, the
+        named presets (D13), scenario new/open/save, recent files.
+  Gate: V-P9f, V-P9j.
+
+G6 - APP: 3D VISUALISATION + CLOSE-OUT
+  P9.17 Camera (orbit/pan/zoom/reset) + scenario-driven shell rendering.
+  P9.18 Track rendering (species colours, energy intensity, fade).
+  P9.19 Heatmap slice rendering + colormap + legend + log toggle + slice
+        controls; read-only compiled-tree view (D11).
+  P9.20 Close-out: ARCHITECTURE.md (new seams + the cli/ target + the app's
+        panel/renderer growth), docs/physics_and_simulation.typ (the mesh
+        estimator in the tallies chapter; the chunked-reduction determinism
+        note in the Monte Carlo chapter; the Phase 9 roadmap row),
+        docs/edge_cases.txt entries, README run instructions, recorded
+        performance numbers.
+  Gate: all of V-P9a..j; full suite green in Debug + Release, app ON + OFF;
+        xvfb scripted smoke green.
+
+
+VALIDATION GATES (V-P9a - V-P9j)
+--------------------------------
+
+V-P9a  THREAD-COUNT INVARIANCE. The same scenario run with threads = 1, 2, 3,
+       8 and chunk = 64 gives BIT-IDENTICAL tally moments (every bin, every
+       voxel, every region: mean, sum, sum_sq, max, count) and identical
+       RunResult fields except `seconds`. Explicit thread counts, never
+       hardware_concurrency (CI runners vary - O6). Extends V5.
+V-P9b  MESH vs ANALYTIC. Uncollided point source in a homogeneous sphere: the
+       response-off mesh's voxel flux matches exp(-mu r)/(4 pi r^2) at voxel
+       centres within the volume-averaging error (analytic per-voxel bound,
+       not a fudge factor), and the mesh summed over a cell matches that
+       cell's TrackLengthTally within combined error bars.
+V-P9c  MESH CROSS-MODE IDENTITY. Same seed, same scenario: mode A with a
+       flux-to-dose response equals mode B post-folded by fold_flux_to_dose,
+       voxel by voxel, to round-off. This is what makes the cheap dose map
+       trustworthy.
+V-P9d  CANCELLATION PREFIX. Cancelling after k whole chunks yields tallies
+       bit-identical to an uncancelled run of k*chunk histories, and
+       RunResult reports cancelled = true with the exact completed count.
+V-P9e  TRACK FIDELITY. Recorder off = bit-for-bit and RNG-draw-identical
+       (pinned by draw_index). Recorder on: the recorded polyline for a
+       chosen history equals the positions a single-threaded replay of that
+       history visits, vertex for vertex; drops are counted and reported, and
+       the recorded track set is thread-count invariant.
+V-P9f  APP LOGIC. nse_app_core unit tests (camera invariants, colormap
+       monotonicity + endpoints, snapshot decimation preserves totals).
+V-P9g  SCENARIO ROUND-TRIP. write(read(f)) byte-exact on canonical files,
+       read(write(s)) field-exact including bit-exact doubles, one hard-error
+       test per validation rule, and examples/cask.nse compiles to a geometry
+       and material set identical to the Phase 8 cask harness's.
+V-P9h  REWIRING IS INERT. After G1, the cask smoke, V-N5* and every earlier
+       suite produce identical numbers - the seam moved, the physics did not.
+V-P9i  V4 UNDER THREADS. The strict Debug per-history energy audit stays live
+       and exact with threads > 1 (it is per-history, so it must be); the
+       ensemble balance closes as before.
+V-P9j  HEADLESS SCRIPTED GUI PASS. nse_app --frames 200 --scenario
+       examples/cask.nse --autorun 200 exits 0 with zero GL errors, having
+       drawn every new panel at least once (asserted by a frame-coverage
+       counter printed at exit), with data present AND absent.
+
+Performance (measured and recorded, NOT gated - the Phase 6 precedent):
+thread scaling on the cask kerma arm at 1/2/4/8 threads (expect near-linear;
+the per-chunk merge is O(tally size) per 1024 histories), the mesh tally's
+cost per flight segment with a 64^3 mesh, the track recorder's cost at its
+default caps, and the GUI's frame time during a live run.
+
+
+STAGE / PHASE GATE
+------------------
+
+Phase 9 is done when: every gate above is green; the full suite passes in
+Debug and Release with NSE_BUILD_APP ON and OFF; the CLI runs the committed
+example scenario in the engine-only CI job; the xvfb scripted smoke passes;
+ARCHITECTURE.md, scenario_format.md, the write-up and edge_cases.txt are
+updated in the same change as the code they describe; and a user can open the
+app with no arguments, edit the cask and its source, press Run, watch tracks
+and a dose heatmap develop with error-barred spectra, stop, save the
+scenario, and reproduce the identical numbers from the command line.
+
+
+OPEN QUESTIONS / RISKS
+----------------------
+
+O1. RESOLVED BY SWEEP (2026-07-26, before the plan merged). Question: does
+    any committed test or recorded number pin a bit-exact value the chunked
+    reduction (D4) would move? Findings:
+      * no test compares against a frozen hard-coded constant at bit
+        precision - every `[committed]` regression carries a physics
+        tolerance (1% XCOM, sigma-level OpenMC, WithinRel/WithinAbs);
+      * all 18 bit-exact assertions (11 files, e.g. test_electron_coupling
+        :361, test_electron_mixed_elastic:198, test_determinism V5) compare
+        two runs made INSIDE one test through the SAME call, so a uniform
+        reduction change moves both arms identically;
+      * the one cross-accumulator identity the prose calls "exact" - V-N5e's
+        species-flux partition - already asserts WithinRel(whole, 1e-12)
+        with a comment noting the sum is only regrouped (test_neutron_n5
+        :267);
+      * recorded headline numbers (the N5 convergence block in
+        rough_plan.txt) are quoted to 3-4 significant figures and cannot
+        move at 1e-16.
+    Residual risk is therefore NOT the existing suite but the design: it
+    survives only while there is exactly one summation order (D4(a)) and
+    while new A/B tests never straddle two. Re-run the sweep as a checklist
+    item when G2 lands, and re-check anything asserting a tight R (D4(a')).
+O2. Mesh memory under threading: pool size (threads + slack) x mesh size. A
+    64^3 x 20-bin mode-B mesh is ~5M accumulators (~80 MB) PER partial. The
+    construction cap (D6) and a pool-aware warning in the GUI are the
+    mitigation; measure before choosing the default mesh resolution.
+O3. RunSetup self-reference: WattSpectrumSource holds its inner Source by
+    reference, and Materials hold views into DataLibrary. RunSetup is
+    non-movable behind unique_ptr; a static_assert plus a test that compiles
+    two setups and runs both guards it.
+O4. GUI responsiveness at high history rates (a photon-only slab run is
+    ~microseconds per history): snapshot throttling + decimation must be
+    measured, not assumed.
+O5. Do tests/standalone/{cask_convergence,slab_benchmark} retire into nse_cli
+    once scenarios exist? They carry acceptance semantics (exit codes, A/B
+    arms) the CLI does not. Proposal: keep them, rebuilt on RunSetup;
+    revisit at close-out.
+O6. CI runners report small hardware_concurrency and vary by OS - V-P9a must
+    use explicit thread counts, and the TSan job (D15) needs its own smaller
+    history budget.
+O7. Dock layout: new panels are invisible to anyone with an existing
+    imgui.ini (the default layout is built only on a first run). Ship a
+    "Reset layout" menu item and bump the ini's layout key.
+O8. Scenario format versioning: v1 is the only version this phase, but the
+    reader's version check and the writer's stamp must exist from day one, or
+    the first change breaks every saved file silently.
+O9. MomentAccumulator numerics (raised by D4(a'), decided at G2, Lucas's
+    call): keep (S1, S2) or move to (count, mean, M2). Keeping it is zero
+    churn and leaves the documented convention intact, at the cost that error
+    bars on low-variance tallies stay cancellation-sensitive. Moving is the
+    stable form AND the natural merge form, at the cost of rewriting the
+    convention in the header, the write-up's statistics section, and the last
+    ulps of every existing error bar. Whichever way it goes, V-P9a compares
+    sum_sq as well as sum, so the choice is pinned by test either way.
