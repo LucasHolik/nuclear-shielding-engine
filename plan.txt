@@ -155,12 +155,30 @@ D4. THREADING CONTRACT: BIT-EXACT INDEPENDENT OF THREAD COUNT (decided by
     axis (V-P9a) instead of weakening to a tolerance.
 
     Consequences, accepted deliberately:
-      (a) a 1-thread run's last ulps differ from today's pure sequential
-          accumulation whenever N > C. Physics is unchanged (the same
-          per-history scores in the same per-history substreams); only the
-          order of adding them changes. O1 verifies no committed test pins a
-          frozen bit-exact constant, and any recorded headline number that
-          moves is re-recorded with a note. edge_cases.txt gets an entry.
+      (a) ONE SUMMATION ORDER IN THE ENGINE, NOT TWO. The chunked reduction
+          is the ONLY path: run(n) delegates to run(n, RunOptions{}) with the
+          same default chunk, so a 1-thread run's last ulps differ from
+          today's pure sequential accumulation whenever N > C, everywhere, at
+          once. Physics is unchanged (identical per-history scores in
+          identical substreams); only the order of adding them changes.
+          The alternative - keeping sequential accumulation on the legacy call
+          and chunked on the new one - was REJECTED after the O1 sweep: this
+          suite proves stages correct by asserting that a feature switched off
+          reproduces the previous stage bit-for-bit (18 such assertions in 11
+          files, bare `==` on RunResult doubles). That proof technique is
+          valid only while both arms sum the same way. Two coexisting orders
+          would leave a booby trap: the first A/B whose arms straddle the two
+          paths fails for reasons with nothing to do with physics, while
+          looking exactly like a physics bug. One order, forever, is worth a
+          one-time last-ulp shift. edge_cases.txt gets an entry.
+      (a') MEANS ARE STEADY UNDER REGROUPING; ERROR BARS ARE NOT, QUITE.
+          sample_variance() is the one-pass form (S2 - S1^2/N)/(N-1) - two
+          nearly-equal large numbers subtracted, so a last-ulp move in S1 or
+          S2 can shift the VARIANCE proportionally more (the existing
+          `var < 0 ? 0` guard in moment_accumulator.hpp:58 is that
+          cancellation already showing). R, the FOM and the error bars are
+          therefore the sensitive outputs of this change, not the fluxes.
+          O9 asks whether the accumulator's numerics should move with it.
       (b) the reduction is the ONLY synchronisation point, so it doubles as
           the progress/snapshot cadence (D5) and gives cancellation an exact
           prefix semantics (V-P9d): cancelling after k whole chunks yields a
@@ -190,10 +208,11 @@ D5. PROGRESS, CANCELLATION, AND SNAPSHOTS (Interface Segregation).
     the running energy-audit means. `cancel` is polled between chunk
     dispatches; RunResult grows `cancelled` and `histories_requested`.
 
-    Simulation keeps its existing signature (`run(n)` delegates to
-    `run(n, RunOptions{})` with threads = 1, chunk = +inf, so a caller that
-    upgrades nothing gets today's exact sequential reduction - the escape
-    hatch behind O1) and gains `run(n, const RunOptions&)`.
+    Simulation keeps its existing signature and gains
+    `run(n, const RunOptions&)`; `run(n)` delegates to `run(n, RunOptions{})`
+    with threads = 1 and the SAME default chunk. There is deliberately no
+    "give me the old summation order" escape hatch - that was the two-path
+    trap D4(a) rejects.
 
     sim::AsyncRun is the GUI's ~80-line facade: start(RunSetup&, n,
     RunOptions), request_cancel(), running(), wait(); joins in its
@@ -257,6 +276,12 @@ D8. TallySet (nse::sim): the owning bundle that makes D4, D5 and D6
     the tests pin: merge is exactly associative in the order used (D4), and
     merging a partial with an UNCOMMITTED history in its buffer is a hard
     error (a chunk always ends on a history boundary).
+    OPEN, decide at G2 (O9): whether MomentAccumulator keeps its documented
+    MCNP-style (S1, S2) form or moves to the (count, mean, M2) Welford/Chan
+    form - which is both numerically stable against D4(a')'s cancellation and
+    the natural parallel-merge formulation this decision needs anyway. Not
+    settled here: it rewrites a documented convention (the header spells out
+    the S1/S2 formulas) and shifts every existing error bar in its last ulps.
 
 D9. GUI ARCHITECTURE. The app holds a Scenario, calls validate() live,
     compile() on Apply, drives AsyncRun, and reads published snapshots. ImGui
@@ -486,10 +511,27 @@ scenario, and reproduce the identical numbers from the command line.
 OPEN QUESTIONS / RISKS
 ----------------------
 
-O1. Does any committed test or recorded number pin a bit-exact value that the
-    chunked reduction (D4) would move? Sweep before G2 lands. Expected: none
-    (physics tests use tolerances; V5 compares runs to each other). Any that
-    exist are re-recorded with a note, or opt into chunk = +inf.
+O1. RESOLVED BY SWEEP (2026-07-26, before the plan merged). Question: does
+    any committed test or recorded number pin a bit-exact value the chunked
+    reduction (D4) would move? Findings:
+      * no test compares against a frozen hard-coded constant at bit
+        precision - every `[committed]` regression carries a physics
+        tolerance (1% XCOM, sigma-level OpenMC, WithinRel/WithinAbs);
+      * all 18 bit-exact assertions (11 files, e.g. test_electron_coupling
+        :361, test_electron_mixed_elastic:198, test_determinism V5) compare
+        two runs made INSIDE one test through the SAME call, so a uniform
+        reduction change moves both arms identically;
+      * the one cross-accumulator identity the prose calls "exact" - V-N5e's
+        species-flux partition - already asserts WithinRel(whole, 1e-12)
+        with a comment noting the sum is only regrouped (test_neutron_n5
+        :267);
+      * recorded headline numbers (the N5 convergence block in
+        rough_plan.txt) are quoted to 3-4 significant figures and cannot
+        move at 1e-16.
+    Residual risk is therefore NOT the existing suite but the design: it
+    survives only while there is exactly one summation order (D4(a)) and
+    while new A/B tests never straddle two. Re-run the sweep as a checklist
+    item when G2 lands, and re-check anything asserting a tight R (D4(a')).
 O2. Mesh memory under threading: pool size (threads + slack) x mesh size. A
     64^3 x 20-bin mode-B mesh is ~5M accumulators (~80 MB) PER partial. The
     construction cap (D6) and a pool-aware warning in the GUI are the
@@ -514,3 +556,11 @@ O7. Dock layout: new panels are invisible to anyone with an existing
 O8. Scenario format versioning: v1 is the only version this phase, but the
     reader's version check and the writer's stamp must exist from day one, or
     the first change breaks every saved file silently.
+O9. MomentAccumulator numerics (raised by D4(a'), decided at G2, Lucas's
+    call): keep (S1, S2) or move to (count, mean, M2). Keeping it is zero
+    churn and leaves the documented convention intact, at the cost that error
+    bars on low-variance tallies stay cancellation-sensitive. Moving is the
+    stable form AND the natural merge form, at the cost of rewriting the
+    convention in the header, the write-up's statistics section, and the last
+    ulps of every existing error bar. Whichever way it goes, V-P9a compares
+    sum_sq as well as sum, so the choice is pinned by test either way.
