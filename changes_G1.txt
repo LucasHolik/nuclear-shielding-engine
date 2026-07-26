@@ -1,0 +1,369 @@
+PHASE 9 STAGE G1 - SCENARIO SEAM + CLI: CHANGE LOG
+==================================================
+
+Scope: plan.txt "STAGE G1" (work packages P9.1-P9.6, landed as commits C1-C11).
+The seam stage: after it, "a run" is a VALUE (sim::Scenario) plus a pure function
+(compile()) plus an owning bundle (RunSetup), and the THREE hand-wired copies of
+run assembly collapse to one. ENGINE + TESTS + a new CLI target + the app's
+startup model; no threading, no mesh tally, no track capture, no GUI panels -
+those are G2-G6 and were deliberately kept out so this diff reads as "the same
+physics, assembled once".
+
+Result: the seam landed and the collapse is real. cask_harness.hpp lost 302 of
+337 lines; app/src/model/preset_materials.cpp went 145 -> 55 lines and holds no
+composition, file name or bind order; app/src/model/storage_cask.cpp holds no
+cask. V-P9g is green (round trips both directions, one hard-error test per syntax
+rule WITH its line number, and examples/cask.nse asserted equal to the in-code
+cask field for field). V-P9h is green from C5 onward: after the whole rewire every
+cask physics number is BIT-IDENTICAL to its C4 value. The suite grew 311 -> 385
+tests, green in Debug and Release with NSE_BUILD_APP ON and OFF. The app was
+verified under xvfb (60 frames, zero GL errors) with data present, with data
+absent, and with an unreadable scenario.
+
+ONE deliberate physics change, reviewed and isolated in its own commit (C4): the
+two rival "Air" compositions were merged in favour of NIST dry air (G1-D3). Every
+cask number moves at the statistical-noise level; the before/after set is in the
+C4 commit message and docs/edge_cases.txt. V-P9h is asserted from C5, not C4.
+
+
+C1 (P9.1) - THE FORMAT CONTRACT, FIRST (G1-D7)
+----------------------------------------------
+docs/scenario_format.md, written and reviewed BEFORE a line of parser existed
+(the data_format.md discipline). Fixes: the lexical rules (line-oriented
+`key = value`, `[section]` headers, `#` comments, ASCII only, value = rest of
+line so nothing needs escaping); the value-type table; the strict-error catalogue
+S1-S13; the full key reference with types, ranges and meanings; the canonical
+form and its two round-trip guarantees; and the versioning policy (O8) - adding
+an optional key or section keeps format_version = 1 because the reader ships with
+the writer, while removing a key, renaming one or changing a value's meaning
+bumps it. Three portability decisions are stated here and pinned by test later:
+doubles through classic-locale streams at precision 17, `inf` legal for exactly
+two keys, LF written and one trailing CR tolerated.
+
+One shaping decision worth naming: `elements` and `fractions` are two PARALLEL
+comma lists rather than one list of `Z: fraction` pairs, so the format has
+exactly ONE list syntax and no second separator to specify.
+
+C2 (P9.2) - nse::data::presets (G1-D1)
+--------------------------------------
+The name -> composition catalogue, COMPOSITIONS ONLY (SRP). MaterialComposition
+is plain, text-writable data (so it round-trips through an inline
+[shell.material] section without inventing a second representation) with a
+defaulted operator== that compile()'s de-duplication and the round-trip test both
+use. make_material() is exactly the unbound from_atom_fractions /
+from_weight_fractions call the composition names; the module knows no
+DataLibrary, no file and no binding.
+
+Eight entries, the reconciled union of the app's startup list and the cask
+harness's hand-written materials. tests/engine/data/test_presets.cpp asserts
+every fraction, density and thermal law against literals copied from those
+pre-merge sources - which is what made deleting the copies safe.
+
+C3 (P9.2) - nse::data::DataSet (G1-D2)
+--------------------------------------
+One owner for the five libraries. Resolves <dir>/processed/*.bin, opens each
+INDEPENDENTLY and NON-FATALLY with a per-file error string (the app's existing
+requirement, preserved exactly - the window must open with no data), and applies
+bindings in the fixed order photon -> neutron (+ declared thermal law) ->
+electron, lifted verbatim from the cask harness so nothing shifts under a
+Material that used to be assembled by hand. A library that opens but whose
+derived view is malformed leaves BOTH null, never a live library with a dead
+view.
+
+Non-copyable AND non-movable: a bound Material holds views into these libraries,
+so the Phase 2 lifetime rule is now enforced by the TYPE rather than by a
+comment. Tests follow the DataLibrary corruption precedent (a scratch directory
+with files absent, garbage, truncated) and pin that one broken file never takes
+the others down, and that a bind naming missing data says WHICH FILE - including
+the two indirect cases, a declared thermal law and restricted electron
+thresholds, which name neutron_thermal.bin and relaxation.bin rather than an
+internal precondition.
+
+C4 (P9.2b) - THE AIR MERGE: THE ONE PHYSICS CHANGE (G1-D3)
+----------------------------------------------------------
+Two different mixtures were alive under the name "Air": the app's NIST dry air
+(weight N 0.755 / O 0.232 / Ar 0.013) and the cask harness's atom
+{N 0.79, O 0.21}, both at 1.205e-3 g/cm^3. The NIST mixture wins - physically
+correct, already what a user sees in the app, and supported by the data (the
+neutron pipeline's preset table already lists Ar for Air, so the merged mixture
+binds for photon, neutron and electron alike). The rejected alternative (inline
+the N/O air in examples/cask.nse to keep the cask bit-exact) would have frozen a
+convenience approximation into the phase's reference scenario and kept two
+mixtures alive under one name - the exact duplication G1 exists to end.
+
+The diff is the composition and nothing else. Measured at 400 kerma histories,
+seed 0x4E35CA5B, before -> after:
+
+  detector neutron flux    1.054488e-07 -> 1.006220e-07  (R 0.3500 -> 0.3499)
+  detector gamma flux      2.932337e-07 -> 2.914164e-07  (R 0.0510 -> 0.0518)
+  detector neutron dose    3.112461e-05 -> 2.962748e-05  pSv/src
+  detector photon  dose    5.889781e-07 -> 5.843131e-07  pSv/src
+  detector TOTAL   dose    3.171359e-05 -> 3.021179e-05  pSv/src
+  resin residual fraction  2.825e-07    -> 1.982e-07
+  ensemble energy residual -1.121e-02   -> +1.172e-03
+  FOM improvement factor   4.22x        -> 4.24x
+
+Both flux moves are ~0.13 sigma at the recorded R. Every N5 gate is a bound or an
+in-test A/B comparison, so the full suite stayed green with NO bound re-derived -
+verified by running, not assumed (G1-O1's mitigation, unexercised because it was
+not needed). edge_cases.txt records the two compositions, the date and the
+choice.
+
+C5 (P9.2) - DOSE TABLES INTO THE ENGINE (G1-D8)
+-----------------------------------------------
+nse/tally/dose_tables.hpp: ambient_dose_photon() (ICRU-95), ambient_dose_neutron()
+(ICRP-74), find_dose_table() and dose_table_names(). A TallySpec names its table
+as TEXT and both the CLI and the Results panel fold a dose, so the coefficients
+could not stay in test fixtures. The two fixtures become one-line forwarders, so
+the numbers exist in exactly ONE place in code; tests/references/*.json and their
+provenance notes remain the reference of record and the "keep in sync" note moved
+onto the engine header.
+
+C6 (P9.3) - Scenario + validate() (G1-D4, G1-D6)
+------------------------------------------------
+Scenario is a run as a VALUE: plain aggregates, no member functions, every field
+writable as text. The god-object containment rules are written INTO the header as
+the review test for every later change - a new Process needs no edit here, a new
+source or tally kind is one enum value plus one branch in scenario_compile.cpp,
+and a field that cannot be written to a text file does not belong.
+
+validate() is pure, total, and the ONLY semantic rule set: it returns EVERY
+problem as a human-readable sentence naming the field in the user's terms, so the
+GUI lists them and compile() throws on the first. Syntax stays the reader's
+business - the two rule sets do not overlap. R1-R20 each get a test that breaks
+exactly one thing and requires a message that names it. Two rules earn their
+keep beyond type-checking:
+  * R11/R12 say the ElectronLoop's own constructor preconditions FIRST, in the
+    user's terms, so the GUI never surfaces a constructor exception;
+  * R18 checks dose-table COVERAGE at every bin midpoint, so a run cannot die at
+    the fold after minutes of transport.
+
+DECISION recorded here (documented in scenario_format.md 3.5, tested, and in
+edge_cases.txt): the electron_* switches configure electron/positron transport
+and are consumed ONLY when the run actually transports charged particles -
+coupling = coupled, or an electron/positron source. That predicate is
+transports_electrons(). Under kerma with a neutral source they are inert: no
+electron binding, no ElectronProcessManager, LoopConfig keeps the engine
+defaults - which is exactly why such a run is identical to a pre-Phase-9
+hand-wired one, and why examples/cask.nse can carry the coupled arm's 0.05 MeV
+thresholds while running kerma.
+
+C7 (P9.3) - TallySet + compile() -> RunSetup (G1-D5, D8)
+--------------------------------------------------------
+TallySet owns the tally objects a run scores into and hands out the
+transport::Tallies view. clone_empty()/merge() are deliberately NOT written -
+nothing merges until G2's chunked reduction, and an untested merge is worse than
+no merge - but the spec and volumes are stored so both are a few lines there.
+
+compile() is the ONE place a run is assembled: validate, de-duplicate materials
+by composition, bind each distinct one through DataSet, build the nested-shell
+CSG and compile the navigator, compute per-cell volumes analytically, then wire
+the TallySet, source (Watt decorator when asked), LoopConfig and the three
+process managers. Process sets still come from the existing make_*_processes
+factories, so adding a Process never touches this file.
+
+RunSetup owns all of it and is NON-COPYABLE and NON-MOVABLE behind unique_ptr
+(O3): the Watt decorator holds its inner source by reference, CompiledCell holds
+a `const Material *`, and a bound Material views the DataSet - a move would
+dangle all three. Guarded by static_assert plus a test that compiles two setups
+from two scenarios and runs both, interleaved.
+
+TWO INERTNESS CLAIMS PINNED BY TEST, both of which had to hold for V-P9h:
+  * G1-O2, material de-duplication. The cask names Air twice and Steel twice, so
+    compile() binds 4 materials where Phase 8 bound 6. The same cask is run both
+    ways - hand-wired with one Material per shell (de-duplication OFF, exactly
+    what Phase 8 did) and compiled (ON) - and the RunResult plus every per-cell,
+    per-bin sum, sample variance and max score must be BIT-IDENTICAL. It is. The
+    justification ("no `mutable` anywhere in the engine") is now a test, not an
+    assertion.
+  * "Importances off" is spelled as "every importance is 1", with no second
+    representation: the crossing block computes a ratio of exactly 1 and takes
+    neither the split nor the roulette branch, so no RNG is drawn. A test
+    requires an all-ones column to match a run with the column removed entirely.
+
+C8 (P9.4) - THE .nse READER AND WRITER (G1-D7)
+----------------------------------------------
+Implements scenario_format.md exactly. Strict: unknown key, unknown section,
+missing required key, duplicate scalar key, malformed value, misplaced
+[shell.material], both-or-neither material forms, or an unimplemented version is
+a hard error carrying the 1-based LINE NUMBER and the offending text. Every
+strictness test asserts the line number as well as the message - a parser that
+hard-errors without saying where is only half a parser.
+
+One design correction made during the stage: the unknown-key sweep runs BEFORE
+the required-key sweep. Otherwise a mistyped `rouletteish` surfaces as "missing
+required key 'roulette'" pointing at the section header, when what the user needs
+is "unknown key 'rouletteish'" pointing at the line they typed.
+
+Portability, each pinned by test rather than asserted in prose: a globally imbued
+comma-decimal numpunct changes not one byte and the file still parses; every
+double round-trips bit-exactly (1/3 and a 17-digit fraction are in the fixture);
+`inf` is legal for exactly the two electron cuts and `nan`/`-inf` nowhere; a CRLF
+file loads to the same Scenario and writes back as LF.
+
+C9 (P9.5) - examples/cask.nse, sim::report, nse_cli (G1-D9, D10, D11)
+---------------------------------------------------------------------
+examples/cask.nse is THE cask (G1-D11): one canonical committed file, and a test
+requires it to equal the in-code cask scenario field for field, so the reference
+and the tests cannot drift. examples/README.md says what it is and warns that
+hand-edits should be run through `nse_cli print` because CI compares bytes.
+
+nse::sim::report (G1-D9) writes the run summary (identity, timing, the ensemble
+energy audit and its residual), the per-cell table (deposition with R and FOM,
+per-species integrated flux, folded dose), the per-species spectra with error
+bars, and three CSVs. It lives in the engine because the CLI prints it now and
+the Results panel exports the same bytes in G5 - one set of column headers, not
+two. The CSV headers are pinned as golden strings, values are written at 17
+digits, labels containing a comma are quoted, and a disabled tally emits its
+header and nothing else so a consumer never special-cases a missing file.
+
+nse_cli (G1-D10) is a THIRD top-level target linking nse::engine only: `run`
+(--histories/--seed/--data-dir/--csv/--quiet), `validate`, `print`. Exit codes
+0 ok / 1 I/O or run failure / 2 usage / 3 scenario invalid; progress to stderr and
+results to stdout so `> out.txt` is clean. `--threads` is ACCEPTED and REJECTED
+with "not until G2" - a flag that silently does nothing is worse than one that
+says so.
+
+CI wiring in .github/workflows/ci.yml and all four scripts/ci-* runners: the
+engine-headless job now also RUNS the CLI against the reference scenario -
+validate, print-idempotence compared BYTE FOR BYTE, and a short real run. That is
+the answer to "how do you test a GUI phase" (D15): the exact run path the GUI
+drives, headless, on every leg. `print` puts stdout into binary mode on Windows,
+because text-mode CRLF translation would otherwise mask the very newline bug the
+byte comparison exists to catch (G1-O5); the Windows runner uses `fc /b`.
+
+C10 (P9.6) - THE REWIRE
+-----------------------
+cask_harness.hpp: 337 -> 211 lines. Gone are the hard-coded shell table, the
+make_material() switch, the per-file DataLibrary accessors and the whole
+materials -> binds -> CSG -> volumes -> tallies -> source -> LoopConfig -> three
+managers -> Simulation block. run_cask() loads examples/cask.nse, mutates the
+in-memory Scenario for its arms (coupling, importances, histories, seed) and
+compiles. What STAYS is the acceptance post-processing - peak-bin R, integrated
+flux, the lumped-residual fraction - which is acceptance semantics, not assembly.
+Its dose fold now goes through sim::fold_cell_dose and the tables the SCENARIO
+names, so there is no second copy of the fold either. test_neutron_n5.cpp's
+V-N5e block moved onto presets + DataSet.
+
+app::PresetMaterials: 145 -> 55 lines, the thin adapter G1-D2 called for. It owns
+one DataSet and binds the engine catalogue, and knows no composition, no file
+name and no binding order. Its public shape is unchanged, so the Attenuation
+panel is untouched; full retirement waits for the G5 panels.
+
+app::make_storage_cask loads examples/cask.nse and keeps only what the renderer
+and the Geometry panel need (labels, colours, radii), taking the compiled
+geometry from the RunSetup. Colours stay app-side - a colour cannot be written to
+a scenario file, so it does not belong in one. The app gains --scenario (and
+NSE_SCENARIO), defaulting to examples/cask.nse. It calls validate() FIRST and
+wraps compile(), so no exception can reach the frame loop (G1-O4), and the
+Geometry panel now shows the reason when the run did not compile.
+
+C11 - BOOKKEEPING
+-----------------
+  * ARCHITECTURE.md: new milestone paragraph; cli/ and examples/ rows in the
+    top-level layout; nse::data::presets and nse::data::DataSet under the data
+    layer; nse::tally::dose_tables under the tally seam; the four new nse/sim/
+    seams (scenario+validate, run_setup+compile, tally_set, scenario_io, report)
+    with the non-movability reasoning; three first-class CMake targets instead of
+    two; and a SECOND data-flow diagram for the assembly path, since the existing
+    one describes transport only.
+  * docs/edge_cases.txt: the Air merge (C4) with its measured before/after set;
+    the LF/CR contract and why `print` goes binary on Windows; analytic shell
+    volumes and what a general CSG editor will need instead (G1-O3); "importances
+    off" as all-ones; the electron switches being inert under kerma; and the
+    catch_discover_tests semicolon failure.
+  * README.md: the scenario concept up front, a "Running a scenario from the
+    command line" section with real invocations and exit codes, --scenario on the
+    app, cli/ and examples/ in the layout, and the note that the engine-only CI
+    job runs the CLI.
+  * changes_G1.txt (this file).
+  * docs/physics_and_simulation.typ: reviewed, NOT changed. G1 introduced no
+    physics beyond the Air composition merge (already in edge_cases.txt) and adds
+    no estimator, sampler or algorithm the write-up describes; the mesh estimator
+    and the chunked-reduction determinism note belong to G3/G2 and land at the
+    Phase 9 close-out (G6, P9.20). Nothing to reconcile here.
+  * rough_plan.txt: NOT written back. The Phase 9 entry belongs to the phase
+    close-out (G6), not to its first stage.
+
+
+DEVIATIONS FROM THE PLAN, DECLARED
+----------------------------------
+1. tests/standalone/slab_benchmark.cpp was NOT rewired onto RunSetup, though
+   C10's text names it. Its geometry is a 1-D SlabGeometry stack, which the
+   scenario's v1 parametric nested-shell geometry (G1-D4: coaxial z-cylinders)
+   cannot express; routing it through the seam would require the geometry-kind
+   enum this phase explicitly defers (D11, general CSG editing). It keeps its
+   hand-wiring with a comment saying why - which G1-D12 also endorses, since it
+   tests transport against analytic and external references, not run assembly.
+   Revisit when a geometry-kind enum lands. cask_convergence.cpp DID move (it
+   rides the rewired harness unchanged).
+
+2. ONE FIX OUTSIDE THE STAGE'S SCOPE, because it was blocking the build. A
+   semicolon in a Catch2 TEST_CASE name breaks catch_discover_tests:
+   CatchAddTests.cmake (v3.9.1, line 156) expands the cut-down test listing
+   UNQUOTED - `string(JSON single_test GET ${test_listing} ${idx})` - so the
+   semicolon splits that argument in two and the JSON parse fails with a syntax
+   error pointing at an arbitrary line. Because Catch2 SHUFFLES --list-tests
+   output, whether it breaks depends on where the offending name lands: the
+   Phase 7 name "A/B: kerma vs coupled both conserve; coupling lets energy
+   escape" had been there since Phase 7 and failed roughly half the builds in
+   this session. Intermittent is worse than always. The name lost its semicolon
+   and CLAUDE.md's test-naming convention gained the rule beside its existing
+   non-ASCII sibling - same seam, different failure mode. Recorded in
+   edge_cases.txt.
+
+3. scripts/format.sh was NOT run over the tree. This container's clang-format is
+   newer than whatever produced the committed formatting and reformats ~50
+   untouched files; that churn was reverted and only the stage's own files were
+   formatted. Worth pinning a clang-format version at some point - noted, not
+   acted on.
+
+
+PERFORMANCE (measured, never CI-gated - the Phase 6 precedent)
+--------------------------------------------------------------
+  Cask wall-clock, Release, single core, unchanged by the stage (the seam moved,
+  the work did not): ~27-28 ms/history kerma, ~250-300 ms/history coupled. The
+  extra work G1 adds per RUN is one file parse, one validate() pass and four
+  material binds instead of six - unmeasurable against a run, and strictly less
+  binding than before.
+  Suite wall-clock: ~120-150 s Release, ~480 s Debug (385 tests, 4-way parallel).
+  compile() itself is dominated by the neutron binds, as it was when they were
+  hand-written; de-duplication removes two of six.
+
+
+GATE STATUS
+-----------
+  V-P9g  GREEN. write(read(f)) byte-exact on canonical files; read(write(s))
+         field-exact with bit-exact doubles; one hard-error test per syntax rule
+         S1-S13 with its expected line number; the comma-decimal-locale and
+         CR-tolerance tests; and examples/cask.nse asserted equal to the in-code
+         cask field for field, then compiled and checked cell by cell against the
+         pre-G1 geometry, material set, volumes and importances.
+  V-P9h  GREEN from C5 onward. After the entire rewire, the cask smoke's physics
+         numbers are BIT-IDENTICAL to their C4 values - detector neutron flux,
+         capture-gamma flux, both doses, both peak-bin Rs, the resin residual
+         fraction and the ensemble energy residual all match exactly. Only the
+         FOM figures differ, and only because FOM is 1/(R^2 T) with T a wall
+         clock; R itself is identical on both arms. V-N5* and every earlier suite
+         pass unchanged.
+  Suite  385 tests green (was 311) in Debug and Release, NSE_BUILD_APP ON and
+         OFF, with NSE_WERROR=ON. The strict Debug per-history energy audit is
+         live throughout.
+  CI     scripts/ci-linux.sh engine-headless green including the three new CLI
+         checks. The other three runners and ci.yml carry the same checks
+         (unrun here - no macOS/Windows host).
+  App    Builds with -Werror; xvfb smoke 60 frames, zero GL errors, exit 0 - with
+         data present, with data absent, and with an unreadable scenario. All
+         three non-fatal paths report a sentence and keep the window open.
+
+Stage G1 is DONE against its gate. Carried forward:
+  * G2 owns tally merge(), the chunked reduction, RunOptions/observer/cancel,
+    AsyncRun, the D16 thread-safety audit, and O9 (MomentAccumulator numerics).
+    TallySet already stores what merge() needs.
+  * G6 (close-out) owes the re-recorded converged cask numbers: rough_plan.txt's
+    N5 convergence block is now stale by the Air merge's noise-level shift, and
+    the plan is explicit that it be re-measured from a fresh cask_convergence
+    run rather than edited to smoke values.
+  * O5 (do the standalone drivers retire into nse_cli?) stays open per plan:
+    cask_convergence now rides the seam and could, but it carries acceptance
+    semantics - exit codes, A/B arms - the CLI does not. Revisit at close-out.
