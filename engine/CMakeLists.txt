@@ -6,6 +6,7 @@ add_library(nse_engine STATIC
   src/data/sha256.cpp
   src/data/data_library.cpp
   src/data/material.cpp
+  src/data/presets.cpp
   src/data/relaxation_data.cpp
   src/data/neutron_data.cpp
   src/data/neutron_angular_table.cpp
