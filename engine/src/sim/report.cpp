@@ -1,0 +1,263 @@
+#include "nse/sim/report.hpp"
+
+#include "nse/tally/dose.hpp"
+#include "nse/tally/dose_tables.hpp"
+
+#include <iomanip>
+#include <locale>
+#include <ostream>
+#include <sstream>
+#include <vector>
+
+namespace nse::sim
+{
+
+namespace
+{
+
+using transport::ParticleType;
+
+const char *species_name(ParticleType species)
+{
+  switch(species)
+  {
+  case ParticleType::photon:
+    return "photon";
+  case ParticleType::electron:
+    return "electron";
+  case ParticleType::positron:
+    return "positron";
+  case ParticleType::neutron:
+    return "neutron";
+  }
+  return "unknown";
+}
+
+const FluxTallySpec &flux_spec(const RunSetup &setup, ParticleType species)
+{
+  const TallySpec &t = setup.scenario().tallies;
+  switch(species)
+  {
+  case ParticleType::neutron:
+    return t.neutron;
+  case ParticleType::electron:
+  case ParticleType::positron:
+    return t.electron;
+  case ParticleType::photon:
+    break;
+  }
+  return t.photon;
+}
+
+// Every number this module prints goes through here: full precision for the
+// CSV interchange columns, and always the classic locale.
+std::string number(double v, int precision)
+{
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(precision) << v;
+  return out.str();
+}
+std::string full(double v) { return number(v, 17); }
+std::string brief(double v) { return number(v, 6); }
+
+// A CSV field. The values this module writes are numbers, engine-controlled
+// material names, and user-supplied shell labels; only the last can contain a
+// comma or a quote, so only it can need quoting.
+std::string csv_field(const std::string &text)
+{
+  if(text.find_first_of(",\"") == std::string::npos)
+    return text;
+  std::string quoted = "\"";
+  for(char c : text)
+  {
+    if(c == '"')
+      quoted += '"';
+    quoted += c;
+  }
+  return quoted + '"';
+}
+
+const std::string &cell_label(const RunSetup &setup, std::size_t cell)
+{
+  return setup.scenario().shells[cell].label;
+}
+
+double integrated_flux(const tally::TrackLengthTally &t, std::size_t cell)
+{
+  double sum = 0.0;
+  for(std::size_t b = 0; b < t.bins(); ++b)
+    sum += t.region_flux(cell, b);
+  return sum;
+}
+
+} // namespace
+
+DoseResult fold_cell_dose(const RunSetup &setup, ParticleType species,
+                          std::size_t cell)
+{
+  DoseResult out;
+  const tally::TrackLengthTally *flux = setup.tallies().flux(species);
+  const FluxTallySpec &spec = flux_spec(setup, species);
+  if(flux == nullptr || spec.dose_table.empty())
+    return out;
+  const tally::FluxToDoseTable *table = tally::find_dose_table(spec.dose_table);
+  if(table == nullptr)
+    return out; // validate() rules this out; a report never throws
+
+  std::vector<double> per_bin(flux->bins());
+  for(std::size_t b = 0; b < flux->bins(); ++b)
+    per_bin[b] = flux->region_flux(cell, b);
+  out.available = true;
+  out.table = spec.dose_table;
+  out.value = tally::fold_flux_to_dose(spec.edges_MeV, per_bin, *table);
+  return out;
+}
+
+void write_run_summary(std::ostream &out, const RunSetup &setup,
+                       const RunResult &result)
+{
+  const Scenario &s = setup.scenario();
+  out << "scenario   : " << s.name << '\n'
+      << "seed       : " << s.seed << '\n'
+      << "histories  : " << result.histories << '\n'
+      << "wall clock : " << brief(result.seconds) << " s";
+  if(result.seconds > 0.0)
+    out << "  ("
+        << brief(1e3 * result.seconds / static_cast<double>(
+                                            result.histories == 0
+                                                ? 1
+                                                : result.histories))
+        << " ms/history)";
+  out << "\n\nenergy audit (ensemble means, MeV per history)\n"
+      << "  source        : " << brief(result.mean_source_energy) << '\n'
+      << "  q released    : " << brief(result.mean_q_released) << '\n'
+      << "  deposited     : " << brief(result.mean_deposited_energy) << '\n'
+      << "  escaped       : " << brief(result.mean_escaped_energy) << '\n'
+      << "  residual      : " << brief(result.energy_balance_residual())
+      << '\n';
+}
+
+void write_cell_table(std::ostream &out, const RunSetup &setup,
+                      const RunResult &result)
+{
+  const tally::EnergyDepositionTally *dep = setup.tallies().deposition();
+  const ParticleType kSpecies[] = {ParticleType::photon, ParticleType::neutron,
+                                   ParticleType::electron};
+
+  out << "\nper-cell results\n";
+  for(std::size_t cell = 0; cell < setup.cell_volumes().size(); ++cell)
+  {
+    out << "  [" << cell << "] " << cell_label(setup, cell) << "  ("
+        << setup.cell_material(cell).name() << ", "
+        << brief(setup.cell_volumes()[cell]) << " cm^3)\n";
+    if(dep != nullptr)
+      out << "      deposited : " << brief(dep->deposited(cell))
+          << " MeV/history  (R = " << brief(dep->relative_error(cell))
+          << ")\n";
+    for(ParticleType species : kSpecies)
+    {
+      const tally::TrackLengthTally *flux = setup.tallies().flux(species);
+      if(flux == nullptr)
+        continue;
+      out << "      " << species_name(species) << " flux : "
+          << brief(integrated_flux(*flux, cell)) << " /cm^2/history\n";
+      const DoseResult dose = fold_cell_dose(setup, species, cell);
+      if(dose.available)
+        out << "      " << species_name(species)
+            << " dose : " << brief(dose.value) << " (" << dose.table
+            << ") per history\n";
+    }
+  }
+  (void)result;
+}
+
+void write_spectrum(std::ostream &out, const RunSetup &setup,
+                    ParticleType species)
+{
+  const tally::TrackLengthTally *flux = setup.tallies().flux(species);
+  if(flux == nullptr)
+    return;
+  const FluxTallySpec &spec = flux_spec(setup, species);
+
+  out << '\n' << species_name(species) << " spectrum (flux /cm^2/history)\n";
+  for(std::size_t cell = 0; cell < flux->regions(); ++cell)
+  {
+    out << "  [" << cell << "] " << cell_label(setup, cell) << '\n';
+    for(std::size_t b = 0; b < flux->bins(); ++b)
+      out << "      " << brief(spec.edges_MeV[b]) << " - "
+          << brief(spec.edges_MeV[b + 1]) << " MeV : "
+          << brief(flux->region_flux(cell, b))
+          << "  (R = " << brief(flux->region_relative_error(cell, b)) << ")\n";
+  }
+}
+
+void write_report(std::ostream &out, const RunSetup &setup,
+                  const RunResult &result)
+{
+  write_run_summary(out, setup, result);
+  write_cell_table(out, setup, result);
+  write_spectrum(out, setup, ParticleType::photon);
+  write_spectrum(out, setup, ParticleType::neutron);
+  write_spectrum(out, setup, ParticleType::electron);
+}
+
+void write_spectrum_csv(std::ostream &out, const RunSetup &setup,
+                        ParticleType species)
+{
+  out << "cell,label,bin,e_lo_MeV,e_hi_MeV,flux_per_cm2_per_history,rel_error"
+      << '\n';
+  const tally::TrackLengthTally *flux = setup.tallies().flux(species);
+  if(flux == nullptr)
+    return;
+  const FluxTallySpec &spec = flux_spec(setup, species);
+  for(std::size_t cell = 0; cell < flux->regions(); ++cell)
+    for(std::size_t b = 0; b < flux->bins(); ++b)
+      out << cell << ',' << csv_field(cell_label(setup, cell)) << ',' << b
+          << ',' << full(spec.edges_MeV[b]) << ',' << full(spec.edges_MeV[b + 1])
+          << ',' << full(flux->region_flux(cell, b)) << ','
+          << full(flux->region_relative_error(cell, b)) << '\n';
+}
+
+void write_deposition_csv(std::ostream &out, const RunSetup &setup)
+{
+  out << "cell,label,material,volume_cm3,deposited_MeV_per_history,rel_error"
+      << '\n';
+  const tally::EnergyDepositionTally *dep = setup.tallies().deposition();
+  if(dep == nullptr)
+    return;
+  for(std::size_t cell = 0; cell < setup.cell_volumes().size(); ++cell)
+    out << cell << ',' << csv_field(cell_label(setup, cell)) << ','
+        << csv_field(setup.cell_material(cell).name()) << ','
+        << full(setup.cell_volumes()[cell]) << ',' << full(dep->deposited(cell))
+        << ',' << full(dep->relative_error(cell)) << '\n';
+}
+
+void write_summary_csv(std::ostream &out, const RunSetup &setup,
+                       const RunResult &result)
+{
+  out << "quantity,value\n"
+      << "histories," << result.histories << '\n'
+      << "seconds," << full(result.seconds) << '\n'
+      << "mean_source_energy_MeV," << full(result.mean_source_energy) << '\n'
+      << "mean_q_released_MeV," << full(result.mean_q_released) << '\n'
+      << "mean_deposited_energy_MeV," << full(result.mean_deposited_energy)
+      << '\n'
+      << "mean_escaped_energy_MeV," << full(result.mean_escaped_energy) << '\n'
+      << "energy_balance_residual_MeV," << full(result.energy_balance_residual())
+      << '\n';
+  // Folded doses, one row per (cell, species) that has one - the numbers a
+  // shielding run exists to produce, in the same file as the audit.
+  const ParticleType kSpecies[] = {ParticleType::photon, ParticleType::neutron,
+                                   ParticleType::electron};
+  for(std::size_t cell = 0; cell < setup.cell_volumes().size(); ++cell)
+    for(ParticleType species : kSpecies)
+    {
+      const DoseResult dose = fold_cell_dose(setup, species, cell);
+      if(dose.available)
+        out << "dose_" << species_name(species) << "_cell" << cell << ','
+            << full(dose.value) << '\n';
+    }
+}
+
+} // namespace nse::sim

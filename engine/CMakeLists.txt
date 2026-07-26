@@ -42,6 +42,7 @@ add_library(nse_engine STATIC
   src/sim/scenario_compile.cpp
   src/sim/tally_set.cpp
   src/sim/scenario_io.cpp
+  src/sim/report.cpp
 )
 add_library(nse::engine ALIAS nse_engine)
 

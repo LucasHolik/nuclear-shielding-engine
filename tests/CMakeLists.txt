@@ -58,6 +58,7 @@ add_executable(nse_tests
   engine/sim/test_scenario.cpp
   engine/sim/test_run_setup.cpp
   engine/sim/test_scenario_io.cpp
+  engine/sim/test_report.cpp
 )
 target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
 
@@ -74,6 +75,10 @@ target_compile_definitions(nse_tests PRIVATE
   # Committed-data tests read the repo's data/ directory (the binaries are
   # committed); absence is a broken checkout, so those tests FAIL not skip.
   NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
+  # The committed reference scenario (Phase 9 G1-D11): tests read
+  # examples/cask.nse rather than hand-writing a cask, which keeps them
+  # offline and headless AND exercises the parser on every run.
+  NSE_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
 )
 
 include(Catch)
