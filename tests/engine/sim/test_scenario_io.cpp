@@ -12,10 +12,13 @@
 
 #include "nse/sim/scenario_io.hpp"
 
+#include "nse/data/data_set.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <locale>
 #include <sstream>
@@ -239,6 +242,35 @@ TEST_CASE("scenario round trip: write(read(f)) is byte-exact on canonical files"
   REQUIRE(write_scenario(read_scenario(normalised, "<b>")) == normalised);
 }
 
+TEST_CASE("everything validate() accepts survives read(write(s))",
+          "[sim][scenario_io][validation][committed]")
+{
+  // The reverse round-trip guarantee is SCOPED to scenarios validate()
+  // accepts (docs/scenario_format.md 5), and the two rules that earn the scope
+  // are the two things a file cannot express. Both are checked here from the
+  // I/O side, so the coupling between the two rule sets is pinned in one
+  // place: if either validate() rule is ever relaxed, this fails.
+  const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
+
+  // (a) surrounding whitespace: rejected, and would not have round-tripped.
+  Scenario spaced = sample();
+  spaced.name = "round trip ";
+  REQUIRE_FALSE(nse::sim::validate(spaced, data).empty());
+  CHECK(read_scenario(write_scenario(spaced), "<memory>").name == "round trip");
+
+  // (b) a non-finite double outside the two keys that admit `inf`: rejected,
+  // and the writer's `inf` would not have parsed back.
+  Scenario infinite = sample();
+  infinite.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  REQUIRE_FALSE(nse::sim::validate(infinite, data).empty());
+  CHECK_THROWS_AS(read_scenario(write_scenario(infinite), "<memory>"),
+                  ScenarioSyntaxError);
+
+  // The sample itself is valid, so it round trips - which is the guarantee.
+  REQUIRE(nse::sim::validate(sample(), data).empty());
+  REQUIRE(read_scenario(write_scenario(sample()), "<memory>") == sample());
+}
+
 TEST_CASE("the canonical form is LF-only with one trailing newline",
           "[sim][scenario_io]")
 {
@@ -282,6 +314,32 @@ TEST_CASE("scenario I/O is locale independent", "[sim][scenario_io][committed]")
   REQUIRE(written == write_scenario(sample()));
   REQUIRE(written.find(',') != std::string::npos); // list separators survive
   REQUIRE(back == sample());
+}
+
+TEST_CASE("the writer imbues the stream it is given, and puts it back",
+          "[sim][scenario_io]")
+{
+  // The ostream overload enforces its own locale independence rather than
+  // relying on every value happening to go through a locale-proof helper - and
+  // it restores what the caller had, because imbuing someone else's stream and
+  // walking away is a side effect nobody asked for.
+  struct CommaDecimal : std::numpunct<char>
+  {
+    char do_decimal_point() const override { return ','; }
+  };
+  const std::locale comma(std::locale::classic(), new CommaDecimal);
+
+  std::ostringstream out;
+  out.imbue(comma);
+  write_scenario(out, sample());
+
+  CHECK(out.str() == write_scenario(sample()));
+  // Decimal points are '.' and list separators are ', ', both in one line.
+  CHECK_THAT(out.str(), Catch::Matchers::ContainsSubstring(
+                            "position_cm = 1.5, -2.25, 0.125"));
+  // The caller's locale survives the call.
+  CHECK(std::use_facet<std::numpunct<char>>(out.getloc()).decimal_point() ==
+        ',');
 }
 
 TEST_CASE("the reader tolerates one trailing CR per line",
@@ -462,6 +520,13 @@ TEST_CASE("S13: a shell names exactly one material form",
 
   // Neither form.
   expect_error(tweak("material = Water\n", ""), 8, "neither a 'material' key");
+
+  // An EMPTY `material` is neither form too, and it must say so where it is
+  // typed. The value model spells "inline" as an empty preset name, so without
+  // this rule the shell silently becomes an inline material the user never
+  // wrote and validate() reports three problems about a section that is not in
+  // the file.
+  expect_error(tweak("material = Water", "material ="), 10, "cannot be empty");
 }
 
 TEST_CASE("inline material: elements and fractions must be parallel",

@@ -34,6 +34,12 @@ A file is a sequence of LF-terminated lines, ASCII only.
   because there is nothing to escape: a value runs to end of line, so
   `material = Borated resin` needs no quotes. A value may be empty (see the
   key reference for which keys admit that).
+- Because values are **trimmed**, a text field cannot carry leading or
+  trailing whitespace: the file has no way to spell one. `validate()` rejects
+  such a field rather than letting it come back silently shortened (and rather
+  than letting an invisible trailing space surface as `unknown preset material
+  'Air'` from an exact-match catalogue lookup). Interior spaces are fine —
+  `Borated resin` is a preset name.
 - `#` is a comment introducer only at the start of a line. A `#` inside a value
   is part of the value.
 - **Newlines.** The writer always emits LF and opens the file in binary mode.
@@ -92,7 +98,7 @@ a hard error carrying the **1-based line number** and the offending text:
 | S10  | `format_version` absent, not first, or a version this build does not implement |
 | S11  | a missing required section, or no `[shell]` section at all                   |
 | S12  | `[shell.material]` not immediately following a `[shell]`                     |
-| S13  | a shell that names **both** a preset (`material =`) and an inline `[shell.material]`, or **neither** |
+| S13  | a shell that names **both** a preset (`material =`) and an inline `[shell.material]`, or **neither** — including an EMPTY `material =`, which is neither |
 
 Semantic problems — a radius that does not increase, a source outside the
 geometry, an unknown preset name, a dose table that does not cover the tally
@@ -130,7 +136,7 @@ ends are shielded too.
 | key               | type     | meaning                                                       |
 | ----------------- | -------- | ------------------------------------------------------------- |
 | `label`           | `string` | non-empty display name (`Source cavity`, `Lead gamma shield`)  |
-| `material`        | `string` | a preset name (section 4). **Omitted** iff `[shell.material]` follows |
+| `material`        | `string` | a preset name (section 4), non-empty. **Omitted** iff `[shell.material]` follows |
 | `outer_radius_cm` | `double` | `> 0`, strictly greater than the previous shell's              |
 | `half_height_cm`  | `double` | `> 0`, strictly greater than the previous shell's              |
 | `importance`      | `double` | `> 0`; the cell's geometry-splitting importance                |
@@ -184,7 +190,7 @@ carry no physics.
 | `electron_f_max`                  | `double` | in `(0, 1]`; maximum fractional energy loss per CSDA step                    |
 | `electron_ms`                     | `bool`   | elastic multiple scattering                                                  |
 | `electron_ms_model`               | `enum`   | `goudsmit_saunderson` or `highland`                                          |
-| `electron_s_max`                  | `double` | `> 0`; step cap in transport mean free paths                                 |
+| `electron_s_max`                  | `double` | finite and `> 0`; step cap in transport mean free paths                      |
 | `electron_mu_cut`                 | `double` | mixed elastic split cosine, in `[-1, 1)`; `-1` is the documented "off"        |
 | `electron_exact_boundaries`       | `bool`   | boundary-faithful hinge stepping; requires `electron_ms`                     |
 | `electron_straggling`             | `bool`   | sub-threshold energy-loss straggling                                         |
@@ -268,8 +274,16 @@ Two guarantees, both pinned by test:
 
 - **byte-exact forward round trip**: for a canonical file `f`,
   `write(read(f)) == f`, byte for byte;
-- **field-exact reverse round trip**: for any `Scenario s`,
-  `read(write(s))` equals `s` field by field, with every double bit-identical.
+- **field-exact reverse round trip**: for any `Scenario s` that `validate()`
+  accepts, `read(write(s))` equals `s` field by field, with every double
+  bit-identical.
+
+The `validate()` qualifier on the second guarantee is load-bearing, and the
+rules that earn it are the ones a file cannot express: a text field with
+surrounding whitespace (section 1) would come back trimmed, and a non-finite
+double outside the two keys that admit `inf` (section 1.1) would be written as
+a token the reader rejects. Both are `validate()` problems, so a scenario that
+passes it can always be written and read back.
 
 A hand-written file need only satisfy the weaker
 `read(write(read(f))) == write(read(f))` — writing normalises it.
