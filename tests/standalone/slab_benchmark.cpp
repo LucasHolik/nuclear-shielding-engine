@@ -8,6 +8,15 @@
 // keeps a bounded history count.
 //
 // Usage: nse_slab_benchmark [histories] [seed]
+//
+// NOT rewired onto nse::sim::RunSetup in Phase 9 G1, deliberately. The scenario
+// seam's v1 geometry is the parametric nested-shell stack (coaxial z-cylinders,
+// G1-D4); this driver's geometry is a 1-D SlabGeometry stack, which a Scenario
+// cannot express. Routing it through the seam would mean adding a geometry kind
+// the phase explicitly defers (D11, general CSG editing), so it keeps its
+// hand-wiring - which is also fine by G1-D12: it tests transport against an
+// analytic and an external reference, not run assembly. Revisit when a
+// geometry-kind enum lands.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"

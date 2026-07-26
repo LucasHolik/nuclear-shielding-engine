@@ -8,12 +8,14 @@
 
 #include "nse/core/constants.hpp"
 #include "nse/tally/dose.hpp"
+#include "nse/tally/dose_tables.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 using Catch::Matchers::WithinRel;
@@ -132,4 +134,39 @@ TEST_CASE("dose route (b): folding a binned spectrum", "[tally][dose]")
   REQUIRE_THROWS_AS(
       fold_flux_to_dose(std::vector<double>{}, std::vector<double>{}, linear),
       std::invalid_argument);
+}
+
+// ===========================================================================
+// G1-D8 - the dose tables are engine-side and name-addressed
+// ===========================================================================
+
+TEST_CASE("dose tables are addressable by their scenario names",
+          "[tally][dose][committed]")
+{
+  // A TallySpec names its table as text (docs/scenario_format.md 4.2), so the
+  // lookup is the seam between a scenario file and the committed coefficients.
+  const FluxToDoseTable *photon = nse::tally::find_dose_table("icru95_photon");
+  const FluxToDoseTable *neutron =
+      nse::tally::find_dose_table("icrp74_neutron");
+  REQUIRE(photon != nullptr);
+  REQUIRE(neutron != nullptr);
+
+  // The named tables ARE the ones the fixtures forward to - one set of
+  // coefficients in the project, not two.
+  REQUIRE(photon == &nse::tally::ambient_dose_photon());
+  REQUIRE(neutron == &nse::tally::ambient_dose_neutron());
+  REQUIRE(photon->coefficient(1.0) == 4.49);
+  REQUIRE(neutron->coefficient(1.0) == 416.0);
+
+  // Exact-match lookup, and an empty name is not a table (a scenario spells
+  // "no folding" as an empty value).
+  REQUIRE(nse::tally::find_dose_table("") == nullptr);
+  REQUIRE(nse::tally::find_dose_table("ICRU95_photon") == nullptr);
+  REQUIRE(nse::tally::find_dose_table("icru95") == nullptr);
+
+  // The advertised name list is exactly what resolves.
+  const auto names = nse::tally::dose_table_names();
+  REQUIRE(names.size() == 2);
+  for(std::string_view n : names)
+    REQUIRE(nse::tally::find_dose_table(n) != nullptr);
 }

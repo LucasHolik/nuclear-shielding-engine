@@ -1,153 +1,73 @@
 #pragma once
 
-// The storage-cask acceptance harness (Phase 8 N5-D4), engine-side and shared.
-// Extracted verbatim from test_neutron_n5.cpp so BOTH the V-N5c CI regression
-// (a bounded smoke) and the standalone convergence driver
-// (tests/standalone/cask_convergence.cpp - the compute-provisioned R < 10% run
-// the plan defers out of CI) build the cask from ONE definition. The dimensions
-// still live once, pinned by comment to the app preset (storage_cask.cpp); no
-// app dependency (engine tests never link GUI code).
+// The storage-cask acceptance harness (Phase 8 N5-D4), rewired onto the Phase 9
+// scenario seam (G1-D11).
 //
-// Header-only (inline functions); Catch-free, so the standalone driver links
-// against nse::engine alone with its own main().
+// What used to be here: ~110 lines of hand-wiring - a hard-coded shell table, a
+// make_material() switch, per-file DataLibrary accessors, and the
+// materials -> binds -> CSG -> volumes -> tallies -> source -> LoopConfig ->
+// three managers -> Simulation block. All of it is gone. The cask now comes from
+// ONE committed file, examples/cask.nse, which the app opens at startup and
+// nse_cli runs in CI; run_cask() loads it, MUTATES the in-memory Scenario for
+// its arms (coupling on/off, importances on/off, histories, seed) and compiles.
+//
+// What stays: CaskResult and the acceptance POST-PROCESSING - peak-bin relative
+// error, integrated flux, and the flux-weighted lumped-residual fraction. Those
+// are acceptance semantics, not run assembly, and they have no other home.
+//
+// Reading a committed text file in unit tests keeps them offline and headless,
+// and means every test run exercises the scenario parser.
+//
+// Header-only (inline functions); Catch-free, so the standalone convergence
+// driver links against nse::engine alone with its own main().
 
-#include "../tally/flux_to_dose_fixture.hpp"
-#include "../tally/flux_to_dose_neutron_fixture.hpp"
-
-#include "nse/data/data_library.hpp"
+#include "nse/data/data_set.hpp"
 #include "nse/data/material.hpp"
-#include "nse/data/neutron_data.hpp"
 #include "nse/data/neutron_tables.hpp"
-#include "nse/data/relaxation_data.hpp"
-#include "nse/geometry/csg.hpp"
-#include "nse/geometry/csg_navigator.hpp"
-#include "nse/physics/electron_process_manager.hpp"
-#include "nse/physics/neutron_process_manager.hpp"
-#include "nse/physics/process_manager.hpp"
-#include "nse/sim/simulation.hpp"
-#include "nse/tally/dose.hpp"
-#include "nse/tally/energy_deposition_tally.hpp"
+#include "nse/sim/report.hpp"
+#include "nse/sim/run_setup.hpp"
+#include "nse/sim/scenario.hpp"
+#include "nse/sim/scenario_io.hpp"
 #include "nse/tally/track_length_tally.hpp"
-#include "nse/transport/source.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <numbers>
-#include <stdexcept>
-#include <string>
+#include <memory>
 #include <vector>
 
 namespace nse::cask_test
 {
 
-using data::DataLibrary;
+using data::DataSet;
 using data::Material;
-using data::NeutronBindOptions;
-using data::NeutronData;
-using data::NeutronThermalData;
-using data::RelaxationData;
-using geometry::Axis;
-using geometry::CsgGeometryBuilder;
-using geometry::CsgNavigator;
-using geometry::Shape;
-using transport::ParticleType;
 namespace neutron = nse::data::neutron;
 
-// The default seed for the cask harness (the V-N5c/e/f value).
+// The default seed for the cask harness (the V-N5c/e/f value). It is also the
+// seed committed in examples/cask.nse; kept here as a named constant because
+// the tests pass it explicitly.
 constexpr std::uint64_t kSeed = 0x4E35CA5Bull;
 
-inline DataLibrary open_processed(const char *name)
+// The outermost air shell, where the acceptance numbers are measured.
+constexpr std::size_t kDetector = 5;
+
+// The nuclear data, opened once for the whole test binary. Non-movable (bound
+// Materials view its libraries), so it is constructed in place.
+inline const DataSet &cask_data()
 {
-  return DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) /
-                           "processed" / name);
-}
-inline const NeutronData &neutron_data()
-{
-  static const DataLibrary lib = open_processed("neutron.bin");
-  static const NeutronData data(lib);
+  static const DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
   return data;
 }
-inline const NeutronThermalData &thermal_data()
+
+// The committed reference scenario, parsed once. Callers copy and mutate it.
+inline const sim::Scenario &cask_scenario()
 {
-  static const DataLibrary lib = open_processed("neutron_thermal.bin");
-  static const NeutronThermalData data(lib);
-  return data;
-}
-inline const DataLibrary &photon_lib()
-{
-  static const DataLibrary lib = open_processed("photon.bin");
-  return lib;
-}
-inline const RelaxationData &relaxation_data()
-{
-  static const DataLibrary lib = open_processed("relaxation.bin");
-  static const RelaxationData data(lib);
-  return data;
-}
-inline const DataLibrary &electron_lib()
-{
-  static const DataLibrary lib = open_processed("electron.bin");
-  return lib;
+  static const sim::Scenario scenario = sim::read_scenario_file(
+      std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
+  return scenario;
 }
 
-// --- The cask acceptance harness (N5-D4) ----------------------------------
-// The SAME nested-cylinder layout, materials, and importances as the app's
-// make_storage_cask (app/src/model/storage_cask.cpp) - engine tests do not
-// depend on app code, so the dimensions live once here with a comment pinning
-// them to the preset. Six shells; each cell is cylinder_i minus cylinder_{i-1}.
-struct CaskShell
-{
-  const char *material;
-  double r, hh, importance;
-};
-// Pinned to storage_cask.cpp: air cavity 40/90, steel liner 45/95, lead 55/105,
-// borated resin 70/120, steel outer 73/123, air detector shell 100/150 cm;
-// importances 1,1,2,4,8,16.
-constexpr CaskShell kCask[] = {
-    {"air", 40.0, 90.0, 1.0},   {"steel", 45.0, 95.0, 1.0},
-    {"lead", 55.0, 105.0, 2.0}, {"resin", 70.0, 120.0, 4.0},
-    {"steel", 73.0, 123.0, 8.0}, {"air", 100.0, 150.0, 16.0},
-};
-constexpr std::size_t kDetector = 5; // the outermost air (detector) shell
-
-inline Material make_material(const char *name)
-{
-  if(std::string(name) == "air")
-    return Material::from_atom_fractions("Air", {{7, 0.79}, {8, 0.21}},
-                                         1.205e-3);
-  if(std::string(name) == "steel")
-    return Material::from_weight_fractions("Steel", {{6, 0.01}, {26, 0.99}},
-                                           7.85);
-  if(std::string(name) == "lead")
-    return Material::from_atom_fractions("Lead", {{82, 1.0}}, 11.35);
-  if(std::string(name) == "resin")
-    return Material::from_weight_fractions(
-        "Borated resin", {{1, 0.1365}, {5, 0.05}, {6, 0.8135}}, 0.95);
-  throw std::logic_error("unknown cask material");
-}
-
-// Neutron flux spectrum edges: the whole transported window, inside the ICRP-74
-// table coverage (1e-9..201 MeV) and the 20 MeV Watt/library ceiling.
-inline std::vector<double> neutron_edges()
-{
-  std::vector<double> e;
-  const double lo = 1.0e-8, hi = 2.0e1;
-  const int n = 20;
-  for(int i = 0; i <= n; ++i)
-    e.push_back(lo * std::pow(hi / lo, double(i) / n));
-  return e;
-}
-// Secondary-photon spectrum edges, inside the photon table coverage (1e-2..50).
-inline std::vector<double> photon_edges()
-{
-  std::vector<double> e;
-  const double lo = 1.0e-2, hi = 1.0e1;
-  const int n = 14;
-  for(int i = 0; i <= n; ++i)
-    e.push_back(lo * std::pow(hi / lo, double(i) / n));
-  return e;
-}
+// --- acceptance post-processing (unchanged semantics) ----------------------
 
 // The largest-flux detector bin's relative error - a conservative proxy for
 // "detector-shell flux R < 10%": the integrated flux has a SMALLER relative
@@ -170,6 +90,7 @@ inline double peak_bin_rel_error(const tally::TrackLengthTally &t,
   peak_flux_out = best;
   return best_re;
 }
+
 inline double integrated_flux(const tally::TrackLengthTally &t, std::size_t cell,
                               std::size_t nbins)
 {
@@ -223,90 +144,44 @@ struct CaskResult
   double energy_residual = 0.0;
 };
 
+// The scenario the arm asks for: the committed cask with `coupled`,
+// `importances_on`, `histories` and `seed` overridden.
+//
+// "Importances off" is spelled as "every importance is 1", which the loop
+// treats identically to no importance map at all (a crossing ratio of exactly 1
+// takes neither the split nor the roulette branch and draws no RNG) - one
+// representation, pinned by test in tests/engine/sim/test_run_setup.cpp.
+inline sim::Scenario cask_arm(std::uint64_t histories, bool coupled,
+                              bool importances_on, std::uint64_t seed)
+{
+  sim::Scenario s = cask_scenario();
+  s.histories = histories;
+  s.seed = seed;
+  s.physics.coupling =
+      coupled ? sim::CouplingMode::coupled : sim::CouplingMode::kerma;
+  if(!importances_on)
+    for(sim::ShellSpec &shell : s.shells)
+      shell.importance = 1.0;
+  return s;
+}
+
 // Run the cask once. `coupled` turns on full electron coupling (the O4 arm);
-// `importances_on` toggles the VR map (the FOM A/B). Materials are triple-bound
-// (photon everywhere, neutron everywhere, electron on the coupled arm).
+// `importances_on` toggles the VR map (the FOM A/B).
 inline CaskResult run_cask(std::uint64_t histories, bool coupled,
                            bool importances_on, std::uint64_t seed)
 {
-  const std::vector<double> nedges = neutron_edges();
-  const std::vector<double> pedges = photon_edges();
-  const std::size_t nnb = nedges.size() - 1, npb = pedges.size() - 1;
-
-  // Materials, one per shell (rebuilt per run so the bindings are fresh).
-  std::vector<Material> mats;
-  mats.reserve(std::size(kCask));
-  for(const CaskShell &s : kCask)
-    mats.push_back(make_material(s.material));
-  for(Material &m : mats)
-  {
-    m.bind(photon_lib());
-    NeutronBindOptions bopts;
-    if(m.name() == "Borated resin")
-    {
-      bopts.thermal_law = neutron::ThermalLaw::h_in_ch2;
-      bopts.thermal = &thermal_data();
-    }
-    m.bind_neutron(neutron_data(), bopts);
-    if(coupled)
-      m.bind_electron(electron_lib(), data::ElectronThresholds{0.05, 0.05},
-                      &relaxation_data());
-  }
-
-  // Geometry + per-cell volumes + importances.
-  CsgGeometryBuilder b;
-  geometry::ShapeHandle previous;
-  std::vector<double> volumes, importances;
-  double v_prev = 0.0;
-  const double pi = std::numbers::pi;
-  for(std::size_t i = 0; i < std::size(kCask); ++i)
-  {
-    auto cyl = Shape::cylinder(Axis::z, {0, 0, 0}, kCask[i].r, kCask[i].hh);
-    b.add_cell(previous ? Shape::difference_of(cyl, previous) : cyl, &mats[i]);
-    previous = std::move(cyl);
-    const double v = pi * kCask[i].r * kCask[i].r * 2.0 * kCask[i].hh;
-    volumes.push_back(v - v_prev);
-    v_prev = v;
-    importances.push_back(kCask[i].importance);
-  }
-  const CsgNavigator nav(b.compile());
-
-  tally::TrackLengthTally flux_n(volumes, nedges);
-  tally::TrackLengthTally flux_p(volumes, pedges);
-  tally::EnergyDepositionTally dep(volumes.size());
-  transport::Tallies tallies;
-  tallies.flux_neutron = &flux_n;
-  tallies.flux_photon = &flux_p;
-  tallies.deposition = &dep;
-
-  // Cf-252 Watt source, isotropic, in the cavity centre.
-  transport::PointIsotropic inner(1.0, {0, 0, 0}, ParticleType::neutron);
-  transport::WattSpectrumSource src(inner, transport::kCf252WattA,
-                                    transport::kCf252WattB, 20.0);
-
-  transport::LoopConfig cfg;
-  cfg.vr.implicit_capture = true;
-  cfg.vr.roulette = true;
-  cfg.vr.roulette_weight = 1e-3;
-  cfg.vr.roulette_survival = 0.5;
-  if(importances_on)
-    cfg.vr.importances = importances;
-  if(coupled)
-  {
-    cfg.electron_w_cut = 0.05;
-    cfg.electron_k_cut = 0.05;
-  }
-
-  physics::NeutronProcessManager npm = physics::make_neutron_processes();
-  physics::ProcessManager pm =
-      physics::make_photon_processes(&relaxation_data(), 1e-3, coupled);
-  physics::ElectronProcessManager epm =
-      physics::make_electron_processes(&relaxation_data());
-
+  const sim::Scenario scenario =
+      cask_arm(histories, coupled, importances_on, seed);
+  const std::unique_ptr<sim::RunSetup> setup =
+      sim::compile(scenario, cask_data());
   const sim::RunResult r =
-      sim::Simulation(nav, pm, src, cfg, tallies, seed,
-                      coupled ? &epm : nullptr, &npm)
-          .run(histories);
+      sim::make_simulation(*setup).run(scenario.histories);
+
+  const std::vector<double> &nedges = scenario.tallies.neutron.edges_MeV;
+  const std::vector<double> &pedges = scenario.tallies.photon.edges_MeV;
+  const std::size_t nnb = nedges.size() - 1, npb = pedges.size() - 1;
+  const tally::TrackLengthTally &flux_n = *setup->tallies().flux_neutron();
+  const tally::TrackLengthTally &flux_p = *setup->tallies().flux_photon();
 
   CaskResult out;
   out.neutron_re = peak_bin_rel_error(flux_n, kDetector, nnb, out.neutron_flux);
@@ -314,21 +189,20 @@ inline CaskResult run_cask(std::uint64_t histories, bool coupled,
   out.photon_re = peak_bin_rel_error(flux_p, kDetector, npb, out.photon_flux);
   out.photon_flux = integrated_flux(flux_p, kDetector, npb);
 
-  // Folded dose at the detector shell: neutron spectrum with the ICRP-74
-  // table, secondary-photon spectrum with the committed photon table.
-  const tally::FluxToDoseTable ntab = nse::test::ambient_dose_table_neutron();
-  const tally::FluxToDoseTable ptab = nse::test::ambient_dose_table();
-  std::vector<double> nflux(nnb), pflux(npb);
-  for(std::size_t bb = 0; bb < nnb; ++bb)
-    nflux[bb] = flux_n.region_flux(kDetector, bb);
-  for(std::size_t bb = 0; bb < npb; ++bb)
-    pflux[bb] = flux_p.region_flux(kDetector, bb);
-  out.neutron_dose = tally::fold_flux_to_dose(nedges, nflux, ntab);
-  out.photon_dose = tally::fold_flux_to_dose(pedges, pflux, ptab);
+  // Folded dose at the detector shell, through the dose tables the scenario
+  // NAMES (icrp74_neutron and icru95_photon) - the same fold the CLI and the
+  // Results panel do, not a second copy of it.
+  out.neutron_dose =
+      sim::fold_cell_dose(*setup, transport::ParticleType::neutron, kDetector)
+          .value;
+  out.photon_dose =
+      sim::fold_cell_dose(*setup, transport::ParticleType::photon, kDetector)
+          .value;
   out.total_dose = out.neutron_dose + out.photon_dose;
 
-  out.resin_residual_fraction = residual_fraction(mats[3], flux_n, 3, nedges);
-  out.detector_deposit = dep.deposited(kDetector);
+  out.resin_residual_fraction =
+      residual_fraction(setup->cell_material(3), flux_n, 3, nedges);
+  out.detector_deposit = setup->tallies().deposition()->deposited(kDetector);
   out.seconds = r.seconds;
   out.energy_residual = r.energy_balance_residual();
   return out;

@@ -1,23 +1,30 @@
 #pragma once
 
-// StorageCask: the Phase 5 "nuclear storage container" preset — nested
-// axis-aligned finite cylinders (air source cavity, steel liner, lead gamma
-// shield, borated-resin neutron layer (photon-only for now), steel outer
-// shell, surrounding air/detector shell) built from the preset Materials.
-// This one description is what the scene view renders, the Geometry panel
-// lists, and (when the data loaded) the engine geometry is compiled from —
-// the GUI and the simulation share it.
+// StorageCask: the storage-container preset the app opens with.
 //
-// Engine tests build their own small geometries and do NOT depend on this
-// product preset; equivalently, the cask renders fine with no nuclear data
-// (the dimensions are static — only the compiled engine geometry needs
-// Materials).
+// Since Phase 9 G1 (G1-D11) the app no longer HOLDS a cask description — it
+// loads one from `examples/cask.nse`, the same committed file the unit tests
+// build their cask from and `nse_cli run` runs in CI. There is exactly one cask
+// in the project, and editing that file changes what all three do.
+//
+// What this struct keeps is what the RENDERER and the Geometry panel need and
+// the engine has no business knowing: per-shell display colours, plus the shell
+// dimensions and labels lifted out of the scenario so the wireframe draws with
+// no nuclear data at all. The compiled engine geometry comes from the
+// nse::sim::RunSetup, which is present only when the data loaded and the
+// scenario compiled.
+//
+// Non-fatal throughout, exactly as before: a missing library, an unreadable
+// scenario file or a compile failure leaves `setup` null and `error` set. The
+// cask still renders and the panel still lists it.
 
 #include "model/preset_materials.hpp"
-#include "nse/geometry/csg.hpp"
+#include "nse/sim/run_setup.hpp"
+#include "nse/sim/scenario.hpp"
 
 #include <array>
-#include <optional>
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,32 +37,34 @@ struct StorageCask
   {
     std::string name;
     std::string material_name;
-    // Bound preset Material, or null when the data failed to load (the
-    // cask still renders; only the engine geometry needs Materials).
-    const nse::data::Material *material = nullptr;
-    // Cell importance for geometry splitting (D6/D7) — increasing outward
-    // toward the detector shell, the classic factor-of-2-per-mfp
-    // heuristic in coarse form. Read-only display this phase.
+    // Cell importance for geometry splitting, straight from the scenario.
     double importance = 1.0;
-    // Nested finite z-cylinders: this cell is the space inside this
-    // cylinder and outside the previous (inner) one.
+    // Nested finite z-cylinders: this cell is the space inside this cylinder
+    // and outside the previous (inner) one.
     double outer_radius_cm = 0.0;
     double half_height_cm = 0.0;
     std::array<float, 3> color{}; // wireframe colour in the scene view
   };
 
+  // The scenario as loaded, verbatim. The editable model in G5 starts here.
+  nse::sim::Scenario scenario;
   std::vector<Cell> cells;
 
-  // The engine geometry compiled from the cells (each cell is
-  // cylinder_i - cylinder_{i-1}); present only when every cell found its
-  // Material. Hand it to CsgNavigator to transport in the cask.
-  std::optional<nse::geometry::CompiledGeometry> compiled;
+  // The compiled run (geometry, bound materials, tallies, source, config), or
+  // null when the scenario could not be loaded or compiled. Non-movable, hence
+  // the unique_ptr.
+  std::unique_ptr<nse::sim::RunSetup> setup;
 
-  bool complete() const { return compiled.has_value(); }
+  // Why `setup` is null, in the user's terms. Empty when everything worked.
+  std::string error;
+
+  bool complete() const { return setup != nullptr; }
 };
 
-// Build the cask from the preset materials (missing entries leave the
-// affected cells' material null and `compiled` empty — never throws).
-StorageCask make_storage_cask(const PresetMaterials &materials);
+// Load `scenario_path` and compile it against `materials`' DataSet. Never
+// throws: on any failure the cask still carries its cells (when the file
+// parsed) and `error` explains the rest.
+StorageCask make_storage_cask(const PresetMaterials &materials,
+                              const std::filesystem::path &scenario_path);
 
 } // namespace nse::app

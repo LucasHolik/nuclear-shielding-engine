@@ -6,6 +6,8 @@ add_library(nse_engine STATIC
   src/data/sha256.cpp
   src/data/data_library.cpp
   src/data/material.cpp
+  src/data/presets.cpp
+  src/data/data_set.cpp
   src/data/relaxation_data.cpp
   src/data/neutron_data.cpp
   src/data/neutron_angular_table.cpp
@@ -26,6 +28,7 @@ add_library(nse_engine STATIC
   src/physics/neutron_process_manager.cpp
   src/physics/relaxation.cpp
   src/tally/dose.cpp
+  src/tally/dose_tables.cpp
   src/transport/source.cpp
   src/transport/transport_loop.cpp
   src/transport/electron_loop.cpp
@@ -35,6 +38,11 @@ add_library(nse_engine STATIC
   src/geometry/csg.cpp
   src/geometry/csg_navigator.cpp
   src/sim/simulation.cpp
+  src/sim/scenario_validate.cpp
+  src/sim/scenario_compile.cpp
+  src/sim/tally_set.cpp
+  src/sim/scenario_io.cpp
+  src/sim/report.cpp
 )
 add_library(nse::engine ALIAS nse_engine)
 
