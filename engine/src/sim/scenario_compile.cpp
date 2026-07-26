@@ -201,6 +201,11 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
   setup->photon_processes_ = physics::make_photon_processes(
       relaxation, scenario.physics.production_cutoff_MeV,
       scenario.physics.coupling == CouplingMode::coupled);
+  // NOT gated on photon_cascade, deliberately: make_electron_processes'
+  // relaxation pointer must MATCH the one bind_electron was given (its
+  // contract), and DataSet::bind always passes the DataSet's. photon_cascade
+  // switches the PHOTOELECTRIC cascade; gating this on it would leave a
+  // manager without relaxation reading a Material bound with it.
   if(transports_electrons(scenario))
     setup->electron_processes_ = physics::make_electron_processes(
         data.relaxation(), scenario.physics.production_cutoff_MeV,

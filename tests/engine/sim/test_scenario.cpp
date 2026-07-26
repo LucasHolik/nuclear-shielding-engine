@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -312,6 +313,14 @@ TEST_CASE("validate R13: the electron step knobs stay in range",
   s.physics.electrons.s_max = 0.0;
   expect_problem(s, "s_max");
 
+  // Finite too, not merely positive: the writer emits +inf as `inf`, which is
+  // legal for exactly the two electron cuts, so an inf s_max would validate
+  // clean and then fail to read back (the round-trip guarantee is scoped to
+  // scenarios validate() accepts).
+  s = clean();
+  s.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  expect_problem(s, "s_max");
+
   s = clean();
   s.physics.electrons.mu_cut = 1.0; // the open end of [-1, 1)
   expect_problem(s, "mu_cut");
@@ -463,6 +472,48 @@ TEST_CASE("validate R20: no field carries a non-representable value",
   s = clean();
   s.physics.electrons.k_cut_MeV = nan;
   expect_problem(s, "k_cut");
+}
+
+TEST_CASE("validate: a text field cannot carry surrounding whitespace",
+          "[sim][scenario][scenario_io]")
+{
+  // Values are trimmed when read, so a field with a leading or trailing space
+  // comes back SHORTER - which would break the reverse round-trip guarantee
+  // (docs/scenario_format.md 5) silently, and, for the exact-match catalogues,
+  // shows up as a baffling "unknown preset material 'Air'". Every text field
+  // gets the rule.
+  Scenario s = clean();
+  s.name = "cask ";
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.shells[0].label = " inner";
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.shells[0].material.preset = "Water ";
+  expect_problem(s, "whitespace");
+  // ... and it says WHITESPACE, not "unknown preset material".
+  REQUIRE_FALSE(mentions(validate(s, repo_data()), "unknown preset material"));
+
+  s = clean();
+  s.shells[0].material.preset.clear();
+  s.shells[0].material.inline_spec = {
+      " mix", nse::data::FractionKind::atom, {{1, 1.0}}, 1.0,
+      nse::data::neutron::ThermalLaw::none};
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.tallies.photon.dose_table = "icru95_photon ";
+  expect_problem(s, "whitespace");
+  REQUIRE_FALSE(mentions(validate(s, repo_data()), "unknown dose table"));
+
+  // Interior spaces are ordinary - "Borated resin" is a preset name.
+  s = clean();
+  s.shells[0].material.preset = "Borated resin";
+  s.name = "storage cask";
+  s.shells[0].label = "source cavity";
+  REQUIRE(validate(s, repo_data()).empty());
 }
 
 TEST_CASE("validate reports every problem, not just the first",
