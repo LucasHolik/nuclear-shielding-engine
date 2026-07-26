@@ -154,6 +154,8 @@ void write_cell_table(std::ostream &out, const RunSetup &setup,
     if(dep != nullptr)
       out << "      deposited : " << brief(dep->deposited(cell))
           << " MeV/history  (R = " << brief(dep->relative_error(cell))
+          << ", FOM = "
+          << brief(dep->results(cell).figure_of_merit(result.seconds))
           << ")\n";
     for(ParticleType species : kSpecies)
     {
@@ -169,7 +171,6 @@ void write_cell_table(std::ostream &out, const RunSetup &setup,
             << ") per history\n";
     }
   }
-  (void)result;
 }
 
 void write_spectrum(std::ostream &out, const RunSetup &setup,
