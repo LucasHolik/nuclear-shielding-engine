@@ -17,7 +17,25 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 8 stage N5 (integral validation + close-out)** —
+Current milestone: **Phase 9 stage G1 (scenario seam + CLI)** — "a run" is now
+a VALUE. `nse::sim::Scenario` is plain, text-writable data describing one run
+end to end (geometry, materials, source, physics switches, variance reduction,
+tallies, seed, histories); `validate()` is the one semantic rule set over it;
+`compile()` is the one function that assembles a run, returning an owning,
+non-movable `RunSetup`. The three hand-written copies of run assembly (the cask
+harness, the app's startup model, and the editor the GUI would have needed)
+collapse to that one path, and the cask itself lives in ONE committed file,
+`examples/cask.nse`, shared by the unit tests, the CLI and the app. Supporting
+seams: `nse::data::presets` (the composition catalogue), `nse::data::DataSet`
+(the libraries and the binding), `nse::sim::TallySet` (the owning tally bundle
+behind `transport::Tallies`), `nse::sim::report` (the text/CSV interchange
+format), `nse::tally::dose_tables` (the committed coefficient sets, moved out of
+test fixtures), and a third top-level target, `nse_cli`. No physics changed
+except one reviewed exception: the two rival "Air" compositions were merged in
+favour of NIST dry air (G1-D3, recorded in `docs/edge_cases.txt`). Threading,
+the mesh tally, track capture and the GUI panels are stages G2–G6.
+
+The previous milestone, **Phase 8 stage N5 (integral validation + close-out)** —
 the storage cask runs its design case end to end: a Cf-252-like Watt source in
 the cavity, neutrons moderating and capturing in the borated resin, capture
 gammas riding the shared stack into the Phase 6/7 photon-electron machinery,
@@ -213,12 +231,14 @@ neutron transport) is marked _(planned)_.
 | Path                   | Owns                                                                                                                                                                                                                                                           | Seam                                                                                         |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `engine/`              | The `nse::engine` static library (`nse::engine` alias, public headers under `engine/include/nse/`). Pure C++20, **no GUI dependencies**.                                                                                                                       | The whole physics core; the engine/GUI boundary (Dependency Inversion).                      |
-| `app/`                 | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation panel and the read-only Geometry panel), our own 3D scene renderer (`render/`, drawing the cask cells as wireframe cylinders), and the startup model (`model/`: nuclear-data loading into preset Materials plus the storage-cask preset, both non-fatal on missing data). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
+| `app/`                 | The `nse_app` GUI: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation panel and the read-only Geometry panel), our own 3D scene renderer (`render/`, drawing the cask cells as wireframe cylinders), and the startup model (`model/`: a thin adapter over `nse::data::DataSet` + the engine preset catalogue, plus the storage cask LOADED from `examples/cask.nse` and compiled to a `sim::RunSetup` — all non-fatal on missing data or an unreadable scenario). | Consumes the engine only through a narrow run/read/report interface (Interface Segregation). |
+| `cli/`                 | The `nse_cli` executable (Phase 9 D14): `run` / `validate` / `print` over a `.nse` scenario, linking `nse::engine` only. Built in **every** configuration, including `NSE_BUILD_APP=OFF`, where CI also RUNS it — the headless exercise of the exact run path the GUI drives. | The engine/consumer boundary, proven without a GUI. |
+| `examples/`            | Committed `.nse` scenarios, canonical form. `cask.nse` is the project's ONE reference scenario (Phase 9 G1-D11) — the tests, the CLI and the app all read it. | The reference input; changing it changes all three. |
 | `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`.                                                                    | Keeps raw-format parsing out of the engine entirely (Dependency Inversion).                  |
 | `data/processed/`      | Runtime nuclear-data binaries (`photon.bin`, `electron.bin`, `relaxation.bin`, and since Phase 8 N1 `neutron.bin` + `neutron_thermal.bin` — the incident/thermal sublibrary split, each under GitHub's 100 MB limit in plain git) + JSON sidecars. A **regenerable cache**, committed for convenience, SHA-256-validated on open. | The data the engine actually memory-maps.                                                    |
 | `data/photon/`         | NIST XCOM per-element text data. **Validation/regression reference only — never the runtime source.**                                                                                                                                                          | Feeds the Phase 0 XCOM acceptance gate.                                                      |
 | `data/electron/`       | NIST ESTAR stopping-power/range tables (elements + water) and published electron backscatter coefficients (`backscatter_eta.txt`). **Validation/regression reference only — never the runtime source.**                                                        | Feeds the Phase 7 E1 ESTAR gate and the E3 backscatter gate.                                 |
-| `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
+| `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), the scenario-format contract (`scenario_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
 | `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
 | `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs.                                                                      | Enforces the acceptance criteria that graduate into permanent regressions.                   |
 | `rough_plan.txt`       | Locked decisions, interaction tables, milestone ladder.                                                                                                                                                                                                        | Project-level source of truth.                                                               |
@@ -230,6 +250,18 @@ neutron transport) is marked _(planned)_.
 The seam that turns bytes on disk into physics-ready lookups. Each class has
 one job:
 
+- `presets` — the name → composition catalogue (Phase 9 G1-D1).
+  `MaterialComposition` is plain, text-writable data and `make_material()` is
+  the unbound `from_*_fractions` call it names; the module knows no library, no
+  file and no binding policy. One composition per name in the project — the
+  app's and the cask harness's rival copies are gone.
+- `data_set` — the run's nuclear data, opened once and bound through one door
+  (Phase 9 G1-D2). Resolves `<dir>/processed/*.bin`, opens each of the five
+  libraries **independently and non-fatally** with a per-file error string (the
+  GUI must open with no data), and applies bindings in the fixed order photon →
+  neutron (+ declared thermal law) → electron. Non-copyable and non-movable: a
+  bound `Material` views its libraries, so the Phase 2 lifetime rule is now
+  enforced by the type.
 - `mapped_file` — memory-maps (or reads) a file into a read-only byte span;
   owns the mapping lifetime. Knows nothing about the format.
 - `nsdb` — the on-disk NSDB format constants (magic, header/TOC sizes,
@@ -640,7 +672,11 @@ energy-binned flux spectrum folded with a caller-supplied
 `tests/references/flux_to_dose_ambient.*` for photons and, since Phase 8 N5,
 `flux_to_dose_neutron_ambient.*` for neutrons — ICRP-74 H\*(10); never runtime
 inputs). The seam is table-agnostic, so folding a neutron spectrum needed zero
-dose-code edits (N5-D1). Since Phase 8 N5 the `transport::Tallies` wiring struct
+dose-code edits (N5-D1). Since Phase 9 G1-D8 the coefficients themselves live in
+`dose_tables` and are addressable **by name** (`icru95_photon`,
+`icrp74_neutron`), because a `TallySpec` names its table as text and both the
+CLI and the GUI fold a dose; the two test fixtures are one-line forwarders, so
+the numbers exist in exactly one place in code. Since Phase 8 N5 the `transport::Tallies` wiring struct
 also carries three optional **per-species track-length slots** (`flux_photon` /
 `flux_neutron` / `flux_electron`): a coupled cask must tally neutron and
 secondary-photon flux apart (they fold with different dose tables), so each loop
@@ -675,11 +711,49 @@ Release-mode tests can check the ledger closure. This is the narrow
 run/read/report interface the GUI consumes — no engine internals leak.
 _(Weight windows: planned.)_
 
+Since Phase 9 G1 this directory also holds **the answer to "what IS a run?"**,
+which is the stage's headline seam:
+
+- `scenario` — a run as a VALUE: plain aggregates, no member functions, every
+  field writable as text (`docs/scenario_format.md`). The containment rules that
+  keep it from becoming a god object are written into the header as the review
+  test for later changes: a new `Process` needs no edit here, a new source or
+  tally kind is one enum value plus one branch in `scenario_compile.cpp`, and a
+  field that cannot be written to a text file does not belong. `validate()` is
+  the one SEMANTIC rule set over it — pure, total, returning every problem as a
+  sentence naming the field, so the GUI can list them and `compile()` can throw
+  on the first.
+- `run_setup` / `scenario_compile` — `compile(Scenario, DataSet)` is the ONE
+  place a run is assembled (de-duplicate materials by composition, bind, build
+  the nested-shell CSG and its navigator, compute per-cell volumes, wire the
+  `TallySet`, source, `LoopConfig` and process managers). `RunSetup` owns the lot
+  and is non-copyable and non-movable behind `unique_ptr`: the Watt decorator
+  holds its inner source by reference, `CompiledCell` holds a `Material *`, and a
+  bound `Material` views the `DataSet` — a move would dangle all three.
+  `scenario_compile.cpp` is the DESIGNATED place variability concentrates;
+  nothing else grows.
+- `tally_set` — the owning bundle of the tally objects a run scores into, handing
+  out the `transport::Tallies` view. `clone_empty()` / `merge()` land in G2 (the
+  chunked reduction needs them); the spec and volumes are already stored so both
+  are a few lines there.
+- `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
+  (line numbers, unknown keys); semantics belong to `validate()`. Doubles go
+  through classic-locale streams at 17 digits, so a process-wide comma-decimal
+  locale cannot change a byte and every double round-trips bit-exactly.
+- `report` — the text report and the CSV interchange format (headers, units and
+  column order fixed and pinned by golden-string test). It lives here rather than
+  in the CLI because the Results panel exports the same bytes in G5.
+
 ## Build & target topology
 
-Two first-class CMake targets from the root `CMakeLists.txt`:
+Three first-class CMake targets from the root `CMakeLists.txt`:
 
 - `nse_engine` (`nse::engine`) — always built.
+- `nse_cli` — always built (Phase 9 D14). Links `nse::engine` only, so it comes
+  up in the `NSE_BUILD_APP=OFF` configuration too, where CI additionally RUNS it
+  against `examples/cask.nse` (validate, byte-exact print-idempotence, a short
+  run). That is how a GUI phase gets tested: the exact run path the GUI drives,
+  exercised headlessly on every leg.
 - `nse_app` — built only when `NSE_BUILD_APP=ON` (default). GUI deps are
   `include()`d **only inside that branch**, so `-DNSE_BUILD_APP=OFF` never even
   downloads them — the structural guarantee that the engine has no GUI
@@ -704,7 +778,21 @@ nse::data::DataLibrary  ──►  CrossSectionTable / Material  ──►  Proc
                                                                    │
                                     RNG ──► Source ──► TransportLoop (Navigator)
                                                                    │
-                                                        tallies ──► sim::Simulation ──► app/ GUI
+                                                        tallies ──► sim::Simulation ──► sim::report
+```
+
+Since Phase 9 G1 the *assembly* of all that is one path, entered from a value:
+
+```
+examples/*.nse  ──►  sim::read_scenario  ──►  sim::Scenario   (plain data)
+    (or the GUI's editable model, or a test's mutated copy)         │
+                                              sim::validate ◄──────┤ (every frame)
+                                                                   ▼
+                       nse::data::DataSet  ──►  sim::compile  ──►  sim::RunSetup
+                                                                   │
+                                            sim::make_simulation ──┤──► RunResult
+                                                                   ▼
+                                                  sim::report  ──►  text / CSV
 ```
 
 Raw evaluated formats are read **only** in the Python pipeline; the C++ engine
