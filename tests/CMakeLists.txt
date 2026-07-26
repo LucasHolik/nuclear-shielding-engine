@@ -97,7 +97,8 @@ target_link_libraries(nse_cask_convergence PRIVATE nse::engine nse_warnings)
 target_include_directories(nse_cask_convergence PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/engine/transport)
 target_compile_definitions(nse_cask_convergence PRIVATE
-  NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+  NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
+  NSE_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples")
 
 # Standalone slab-transmission convergence driver (Phase 8 N5, V-N5d support):
 # the water+iron 2 MeV slab at high N, to measure the engine's total
