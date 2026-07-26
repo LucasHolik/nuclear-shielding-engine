@@ -38,6 +38,7 @@ add_library(nse_engine STATIC
   src/geometry/csg.cpp
   src/geometry/csg_navigator.cpp
   src/sim/simulation.cpp
+  src/sim/scenario_validate.cpp
 )
 add_library(nse::engine ALIAS nse_engine)
 
