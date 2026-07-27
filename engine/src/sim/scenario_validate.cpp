@@ -384,10 +384,19 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   if(!(s.source.watt_a_MeV > 0.0) || !std::isfinite(s.source.watt_a_MeV))
     out.push_back("Watt parameter a is " + num(s.source.watt_a_MeV) +
                   " MeV, must be finite and greater than 0.");
-  if(!(s.source.watt_b_per_MeV > 0.0) ||
+  // b is the one Watt parameter whose precondition is >= 0, not > 0, and the
+  // asymmetry is WattSpectrumSource's deliberate one (source.cpp: `a` and
+  // `e_max` demand > 0, `b` demands >= 0). At b = 0 the closed-form draw
+  // collapses to its Maxwellian term, e = w, which is a standard fission
+  // source model and terminates like any other. Mirroring the precondition as
+  // `> 0` refused it - failing CLOSED rather than open, but the same defect
+  // R13 was: a mirrored precondition one comparison operator away from the
+  // rule it exists to state first.
+  if(!(s.source.watt_b_per_MeV >= 0.0) ||
      !std::isfinite(s.source.watt_b_per_MeV))
     out.push_back("Watt parameter b is " + num(s.source.watt_b_per_MeV) +
-                  " 1/MeV, must be finite and greater than 0.");
+                  " 1/MeV, must be finite and at least 0 (0 is the pure "
+                  "Maxwellian).");
   if(!(s.source.watt_e_max_MeV > 0.0) ||
      !std::isfinite(s.source.watt_e_max_MeV))
     out.push_back("Watt ceiling e_max is " + num(s.source.watt_e_max_MeV) +

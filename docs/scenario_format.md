@@ -179,7 +179,7 @@ pairs, so the format has exactly one list syntax.
 | `spectrum`       | `enum`   | `mono` or `watt`                                                    |
 | `energy_MeV`     | `double` | `> 0`; the emission energy for `mono`. Read but unused for `watt`   |
 | `watt_a_MeV`     | `double` | `> 0`; Watt parameter *a*. Unused for `mono`                        |
-| `watt_b_per_MeV` | `double` | `> 0`; Watt parameter *b*. Unused for `mono`                        |
+| `watt_b_per_MeV` | `double` | `>= 0`; Watt parameter *b*, where `0` is the pure Maxwellian. Unused for `mono` |
 | `watt_e_max_MeV` | `double` | `> 0`; the Watt resample ceiling. Unused for `mono`                 |
 | `position_cm`    | `vec3`   | emission point; must lie strictly inside the outermost shell        |
 | `direction`      | `vec3`   | finite; must additionally be non-zero for `pencil_beam`. Unused otherwise |
