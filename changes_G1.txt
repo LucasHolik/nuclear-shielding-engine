@@ -9,8 +9,8 @@ startup model; no threading, no mesh tally, no track capture, no GUI panels -
 those are G2-G6 and were deliberately kept out so this diff reads as "the same
 physics, assembled once".
 
-Result: the seam landed and the collapse is real. cask_harness.hpp lost 302 of
-337 lines; app/src/model/preset_materials.cpp went 145 -> 55 lines and holds no
+Result: the seam landed and the collapse is real. cask_harness.hpp went 337 ->
+211 lines; app/src/model/preset_materials.cpp went 145 -> 55 lines and holds no
 composition, file name or bind order; app/src/model/storage_cask.cpp holds no
 cask. V-P9g is green (round trips both directions, one hard-error test per syntax
 rule WITH its line number, and examples/cask.nse asserted equal to the in-code
@@ -74,10 +74,12 @@ Non-copyable AND non-movable: a bound Material holds views into these libraries,
 so the Phase 2 lifetime rule is now enforced by the TYPE rather than by a
 comment. Tests follow the DataLibrary corruption precedent (a scratch directory
 with files absent, garbage, truncated) and pin that one broken file never takes
-the others down, and that a bind naming missing data says WHICH FILE - including
-the two indirect cases, a declared thermal law and restricted electron
-thresholds, which name neutron_thermal.bin and relaxation.bin rather than an
-internal precondition.
+the others down, and that a bind naming missing data says WHICH LIBRARY -
+including the two indirect cases, a declared thermal law and restricted electron
+thresholds, which name the thermal and relaxation libraries rather than an
+internal precondition. (The messages gained the actual FILE NAMES in R4; as C3
+landed they named the library in prose only, which the paragraph above
+overstated.)
 
 C4 (P9.2b) - THE AIR MERGE: THE ONE PHYSICS CHANGE (G1-D3)
 ----------------------------------------------------------
@@ -286,6 +288,387 @@ C11 - BOOKKEEPING
     close-out (G6), not to its first stage.
 
 
+R1-R2 - POST-STAGE REVIEW FIXES
+-------------------------------
+A review pass over the whole G1 diff (build, full suite, ASan/UBSan/LSan, and
+adversarial probing of the new seams) found six defects. All are fixed in two
+commits AFTER the stage log above; nothing below changes any physics, and
+examples/cask.nse is untouched and still prints byte-identical.
+
+R1 - the round-trip guarantee, the empty material form, and the app's stages.
+
+  * THE REVERSE ROUND TRIP WAS NOT TRUE AS STATED. read(write(s)) == s was
+    claimed for ANY Scenario, and two kinds of value broke it. (i) A text field
+    with a leading or trailing space: values are TRIMMED when read, so the field
+    came back shorter, silently - `name = "cask "` validated clean and round
+    tripped to "cask". (ii) electron_s_max = +inf: it was the one double whose
+    rule omitted std::isfinite, so it validated, and the writer then emitted
+    `inf`, a token the reader legally rejects for every key but the two electron
+    cuts. Both are now validate() problems; scenario_format.md 5 scopes the
+    guarantee to scenarios validate() ACCEPTS and states the two rules that earn
+    the scope; test_scenario_io.cpp pins the coupling from the I/O side so
+    relaxing either rule fails there rather than silently widening what cannot
+    be saved. The whitespace rule pays a second dividend - the catalogues match
+    EXACTLY, so an invisible trailing space used to surface as the baffling
+    "unknown preset material 'Air'".
+
+  * AN EMPTY `material =` WAS NEITHER FORM AND SAID NOTHING. The value model
+    spells "inline composition" as an empty preset name, so a shell with a
+    present-but-empty `material` key slipped past S13 and became an inline
+    material the user never wrote - validate() then reported three problems
+    about a [shell.material] section that is not in the file. Now a hard error
+    at the line the key is typed on, naming which form to use.
+
+  * THE APP'S PRESET LOAD LOST ITS SEPARATE STAGES. C10's rewire bound photon
+    and neutron in ONE pass and cleared the whole list on any exception, so a
+    neutron library that opens but cannot bind a preset took the Attenuation
+    panel's photon curves down with it - and lost the reason too, because
+    DataSet::neutron_error() is EMPTY in exactly that case (the file opened; the
+    BIND threw). Restored to two stages: photon binds and commits, neutron binds
+    onto copies and commits only on success, and a stage-2 failure sets
+    PresetMaterials' own neutron_error_ and leaves entries_ standing. That is
+    the pre-Phase-9 contract, which preset_materials.hpp had gone on advertising
+    while the code no longer honoured it.
+
+  Also: write_scenario(ostream &) now imbues the classic locale and restores the
+  caller's, as its header already promised (every number went out through a
+  locale-proof helper, so nothing was WRONG - but the promise is now kept by the
+  function, not by every future `out << x` remembering to); three TUs include
+  what they use rather than leaning on transitive includes; and
+  scenario_compile.cpp now says WHY make_electron_processes is not gated on
+  photon_cascade - its relaxation pointer must MATCH the one bind_electron was
+  given (the factory's contract), so gating it would leave a manager without
+  relaxation reading a Material bound with it. Behaviour unchanged there; the
+  review question is answered in place so it is not asked again.
+
+R2 - a test that pinned the host's libm, not the file.
+
+  test_run_setup.cpp re-derives cask.nse's 35 tally edges with
+  `lo * std::pow(hi / lo, i / n)` and compared them to the committed literals
+  through Scenario's defaulted operator== - an EXACT double comparison. std::pow
+  is not required to be correctly rounded and the three libms this project ships
+  against disagree in the last place (glibc correctly rounded; Apple's and the
+  MSVC UCRT's ~1 ulp), and the literals were generated on Linux/glibc. So the
+  check could fail on macOS or Windows over a difference with no physical
+  meaning - and would have presented as a data or format problem, which it is
+  not. NOTE what this is not: no .bin file is involved, and identical nuclear
+  data on every platform would not have changed it.
+
+  Edges are now compared within 4 ulp, then the file's values are adopted into
+  `expected` so the field-for-field comparison still covers every OTHER field
+  exactly - including the edge COUNT, which a tolerance alone would stop
+  covering. Verified in both directions: +1/+3/+4 ulp on an edge pass and +5
+  fails, and all three real drift modes are still caught (a retuned edge at the
+  ulp check naming the edge, a dropped bin at the size check, an unrelated field
+  at the whole-value comparison). docs/edge_cases.txt records the rule left
+  behind - a committed double that came out of pow/exp/log may be compared to a
+  re-derivation only with a tolerance; sqrt is exempt, IEEE-754 requiring it
+  correctly rounded, which is why the geometric bin midpoints stay exact.
+
+Suite after both: 388 green (was 385) in Debug AND Release with NSE_WERROR=ON,
+the strict per-history energy audit live throughout; ASan+UBSan+LSan clean over
+the sim/data seams and over nse_cli; the three CI CLI checks pass. The app TUs
+compile clean under -Wall -Wextra -Werror but the GUI itself was NOT linked in
+the review container (no X11 dev packages), so the app change is verified by
+compilation and by driving the reachable load paths, not by running the window.
+
+Six were found and six were fixed; the review is not evidence that the stage was
+unsound, and V-P9g / V-P9h still hold - but two of the six (the round-trip claim
+and the app's non-fatal contract) were documented guarantees the code had
+stopped meeting, which is the failure mode a stage log is least likely to catch
+on its own.
+
+
+R3 - SECOND REVIEW PASS: FOUR MORE, ALL IN THE SAME TWO SEAMS
+-------------------------------------------------------------
+A second read of the whole G1 diff, with the new seams probed by a driver rather
+than only by the suite, found four more defects. Three are the SAME CLASS R1
+addressed and had simply not been swept exhaustively; the fourth is a switch
+that did nothing. No physics changes, examples/cask.nse is untouched and still
+prints byte-identical, and every cask number is unmoved (none of these paths is
+reachable from a scenario that already validated).
+
+  * THE REVERSE ROUND TRIP WAS STILL NOT TRUE AS STATED. R1 closed
+    electron_s_max and stopped. But EVERY double validate() checked
+    CONDITIONALLY had the same hole, because the writer is not conditional -
+    the canonical form emits every key always. Confirmed by driver, all
+    validating with zero problems and then failing to read back:
+    energy_MeV = inf under `spectrum = watt`; watt_a/watt_b/watt_e_max = inf
+    under `spectrum = mono`; and `direction` non-finite, which was never
+    checked at all under point_isotropic and which +inf slipped past even for a
+    pencil beam (norm2() == +inf > 0). The last is the worst of them:
+    write_scenario_file SUCCEEDS on such a scenario, so a GUI Save reports
+    success and writes a file that can never be loaded - silent loss, not an
+    error. All source doubles are now checked unconditionally; the rule left
+    behind is that a validate() condition may mirror the WRITER's condition,
+    never the reader's-of-record consumption.
+
+  * A SHELL COULD HOLD BOTH MATERIAL FORMS. S13 stops a FILE naming a preset
+    and carrying a [shell.material] section, but a Scenario built in code can
+    hold both, validate() looked only at the preset, and the writer emits only
+    the preset - so read(write(s)) came back a DIFFERENT scenario with the
+    inline composition silently gone. Reachable the moment G5's editor lets a
+    user compose a mixture and then pick a preset. Now a validate() problem:
+    S13's value-side half, in the same words.
+
+  * electron_mu_cut WAS SILENTLY INERT WITHOUT electron_ms. mu_cut is a
+    binding-level choice carried in the MsConfig compile() hands
+    bind_electron, and compile() builds an MsConfig only when electron_ms is
+    on - so mu_cut above -1 with MS off configured nothing and the run behaved
+    as mu_cut = -1, with nothing said. That is precisely the failure mode this
+    stage rejected by design when it made nse_cli's --threads accepted-and-
+    refused rather than ignored. Now R21, inside transports_electrons() on
+    R12's precedent.
+
+  * THE REPORT'S CSVs WERE NOT LOCALE INDEPENDENT AFTER ALL. report.hpp calls
+    its CSVs an interchange format and promises classic-locale numbers, and its
+    doubles kept that promise - but its INTEGERS (history count, seed, cell and
+    bin indices) went straight to the caller's stream. Under a globally imbued
+    grouping locale `histories,1234567` became `histories,1.234.567`, which
+    splits a CSV field. R1 had already fixed exactly this shape in
+    write_scenario by guarding the FUNCTION with an ImbueClassic; that guard is
+    now shared (engine/src/sim/classic_locale.hpp, the flight_loop.hpp
+    private-header precedent) and every public report writer opens with it. The
+    existing locale test missed it because it exercised only
+    write_deposition_csv, whose only bare integer is a cell index below 1000 -
+    too small to group. G3's mesh tally would have taken cell indices past 999
+    and turned this into wrong numbers in an exported file.
+
+  Each fix ships with a test, and each test was verified to FAIL with its fix
+  reverted and pass with it restored - all four reverted at once produces
+  exactly six failures and no others, which is also the check that they do not
+  overlap. R5/R7/R8/R21 in tests/engine/sim/test_scenario.cpp, the round-trip
+  scoping extended in test_scenario_io.cpp (now covering all three rules that
+  earn the scope), and test_report.cpp's locale case widened to all four
+  emitters with a history count large enough to group.
+
+Suite after R3: 392 green (was 388) in Debug AND Release with NSE_WERROR=ON,
+the strict Debug per-history energy audit live throughout; the three CI CLI
+checks pass and `nse_cli print examples/cask.nse` is still byte-identical to
+the committed file. The four new cases are R5, R7, R8 and R21; the round-trip
+scoping case and the report locale case were WIDENED rather than added, which
+is why the count rises by four and not six.
+
+
+R4 - THIRD REVIEW PASS: THE LAST CONDITIONAL BLOCK, AND THREE SMALLER THINGS
+-----------------------------------------------------------------------------
+A third read, driven by a sweep rather than by spot checks: a driver poisons
+EVERY double and EVERY text field reachable from a Scenario in turn and asserts
+the documented invariant directly - validate() accepts => read(write(s)) == s.
+Before this pass it produced 7 violations, all in one place; after it, 0. No
+physics changes; examples/cask.nse is untouched and still prints byte-identical.
+
+  * THE REVERSE ROUND TRIP WAS STILL NOT TRUE AS STATED, and for the third
+    time in the same shape. R3 swept the source doubles and stopped at the
+    tally sections, but check_flux_tally opened with `if(!spec.enabled)
+    return;` while write_flux is unconditional - so a SWITCHED-OFF flux tally
+    was the one block where "the run ignores it" still meant "nobody checks
+    it". Confirmed by driver, all validating with zero problems: a disabled
+    tally's edges_MeV holding +inf, -inf or nan writes a file that can never be
+    read back (write_scenario_file SUCCEEDS - a GUI Save reports success and
+    loses the scenario); a dose_table with a leading or trailing space comes
+    back trimmed, silently; a dose_table holding a non-ASCII byte or a newline
+    makes the file unreadable, and it was the one text field with NO
+    printable-ASCII check at all.
+
+    check_flux_tally is now two halves with the seam named in the code:
+    REPRESENTABILITY (every edge finite, dose_table printable ASCII with no
+    surrounding whitespace) runs whether or not the tally is enabled, because
+    the WRITER is not conditional; SEMANTICS (two ascending positive edges, a
+    known table, its coverage) is what `enabled` genuinely scopes. The rule
+    left behind generalises R3's: `enabled` scopes what a field MEANS, never
+    what a file can carry - and that applies to a whole SECTION a run switches
+    off, not only to a value a kind/spectrum ignores. scenario_format.md 3.8
+    and 5 say so now; the old text said "including in a key the run does not
+    consume" and was read, wrongly, as covering only the second case.
+
+    Why the existing tests missed it: R17's disabled case cleared BOTH fields
+    before asserting clean, so it exercised only the benign shape, and
+    test_scenario_io's scoping case enumerated the three rules R1/R3 had found
+    rather than sweeping. The sweep driver is the difference between "we fixed
+    the ones we thought of" and "there are none left".
+
+  * scripts/ci-windows.bat RAN nse_cli FROM THE WRONG PATH, so the Windows
+    engine-headless job failed outright rather than running the three CLI
+    checks C9 added. It used %DIR_HEADLESS%\Release\nse_cli.exe; a
+    multi-config generator puts a target's binary under its own subdirectory,
+    %DIR_HEADLESS%\cli\Release\nse_cli.exe - which is the pattern the script's
+    own help text already uses for the app. Verified against a Ninja
+    Multi-Config configure. The three unix runners and ci.yml were correct;
+    this is exactly the surface R1-R3 flagged as unverified for want of a
+    Windows host.
+
+  * THE APP DROPPED THERMAL SCATTERING LAWS SILENTLY. C10's PresetMaterials
+    asked for a preset's declared law only `if(data_->has_neutron_thermal())`,
+    so a missing neutron_thermal.bin left Water, Concrete and Borated resin
+    neutron-bound WITHOUT their S(alpha,beta) law and reported success -
+    neutron_error_ empty, which preset_materials.hpp documents as meaning the
+    presets really are bound. Pre-Phase-9 the two files opened under one try
+    and a missing thermal library failed the whole neutron stage with a reason.
+    The law is now requested unconditionally, so DataSet::bind says so and the
+    existing catch keeps it non-fatal - the pre-Phase-9 contract, and the same
+    call validate() R14 makes engine-side.
+
+  * DataSet::bind's messages now NAME THE FILE ("neutron_thermal.bin" rather
+    than "thermal neutron data"), which is what C3 claimed of them and what the
+    app now surfaces verbatim when a bind fails. C3's paragraph is corrected in
+    place rather than quietly left standing.
+
+  Also: app/CMakeLists.txt had C10's new comment stacked on top of the one it
+  replaced; the two are now one.
+
+  The two new/extended validate() cases were verified to FAIL with the fix
+  reverted and pass with it restored - exactly two test cases fail and no
+  others, which is also the check that they do not overlap. Suite after R4: 393
+  green (was 392) in Release, and the sweep driver reports zero invariant
+  violations across every field.
+
+
+R5 - FOURTH REVIEW PASS: THE PRECONDITIONS validate() MIRRORS, AND A RUN THAT
+NEVER RETURNS
+-----------------------------------------------------------------------------
+R1-R4 all worked the same seam - what a SCENARIO FILE can carry - and closed it:
+this pass re-ran R4's sweep driver independently (about 250 mutations over every
+double and every text field, both round-trip directions) and found zero
+violations, and re-checked locale independence over the scenario writer and all
+four report emitters under a globally imbued comma-decimal grouping locale, byte
+for byte identical. That half is done.
+
+The six defects below are in the OTHER seam, the one R1-R4 never probed: what
+happens after a scenario validates. Five of them are a run that validate()
+accepted and compile() built and that then failed - or, once, never finished -
+and they were found by driving configurations rather than by reading. No
+physics changes; examples/cask.nse is untouched, still validates and still
+prints byte-identical.
+
+  * electron_f_max = 1 VALIDATED AND THEN THREW. R13 checked (0, 1] while the
+    ElectronLoop constructor demands (0, 1) - one comparison operator apart
+    from the precondition it exists to state first. R13's own test bracketed
+    the interval with 0 and 1.5, so it never touched the endpoint that was
+    wrong, which is where a mirrored precondition drifts by construction. Now
+    (0, 1) in validate(), in the key table, and with 1.0 and 0.999 both in the
+    test - the second so the change reads as a boundary move rather than a
+    tightening.
+
+  * electron_mu_cut UNDER THE HIGHLAND MODEL VALIDATED, COMPILED, AND THREW
+    std::logic_error OUT OF THE FIRST ELECTRON STEP. The ElectronLoop states
+    the E4 mixed-elastic precondition as a CONJUNCTION of three - electron_ms
+    on, the Goudsmit-Saunderson model, and a wired ElectronProcessManager - and
+    R3's R21 said only the first. Highland is full-sphere and knows nothing of
+    mu_cut, so the hard tail the soft cone leaves behind can never be fired,
+    and the loop refuses a material bound that way. Said in the user's terms
+    now. The THIRD arm gets no rule and a comment instead: compile() builds an
+    ElectronProcessManager whenever the run transports charged particles, so it
+    is satisfied by construction, and a rule for it would be a rule that can
+    never fire. THE RULE left behind: when validate() mirrors a precondition
+    stated elsewhere, it mirrors the WHOLE of it, comparison operators
+    included, and the test probes the boundary rather than brackets it.
+
+  * weight_cutoff = 0 WITH implicit_capture NEVER TERMINATES. This is the worst
+    of the six, because there is no exception to read: nse_cli or the GUI
+    simply never comes back. Survival biasing multiplies the weight downward at
+    every collision and never absorbs the particle, so the weight floor is what
+    ends the history - "it guarantees termination of the shrinking-weight swarm
+    even with roulette off" (WeightControl). At exactly 0 the comparison
+    `weight < weight_cutoff` is never true, not even once the weight has
+    underflowed to exactly zero, and a photon in a medium with a channel that
+    does not lower its energy (coherent scattering in lead, which implicit
+    capture reaches precisely because absorption no longer kills) walks
+    forever. Measured: a SINGLE history did not finish in 120 s where the same
+    scenario at 1e-12 finishes instantly. R22 now requires a positive floor
+    whenever implicit capture is on. Roulette is deliberately NOT accepted as a
+    substitute - it is a second switch that may be off, and roulette_survival =
+    1, which R16 permits, never kills. Analog runs keep weight 1 and 0 stays a
+    legitimate "no floor" there. G1 is what made this reachable from a text
+    file: weight_cutoff used to be a LoopConfig field only code could set.
+
+  * A NEUTRON SOURCE ABOVE THE BOUND DATA WINDOW, and the one rule that is
+    compile()'s rather than validate()'s. The NeutronLoop hard-errors on a
+    neutron above a material's union-grid ceiling (N2-D6), and G1 exposed both
+    energies that reach it - energy_MeV and watt_e_max_MeV - as fields checked
+    only for `> 0`, where the pre-G1 harness hard-coded 20 MeV. A mono source
+    above the window dies on the first history; a WATT ceiling above it is far
+    worse, because the tail is rare: measured, 200 histories at
+    watt_e_max_MeV = 40 completed happily, so the smoke passes and the
+    overnight run dies. compile() now refuses both, naming the energy, the
+    ceiling and the material. It is not a validate() rule and cannot become
+    one - the ceiling is the intersection of the BOUND nuclides' evaluations,
+    so it exists only after a bind, and validate() consults the DataSet for
+    availability and never for physics. That is the same bucket as a bind
+    failure, which every caller of compile() already wraps, and it is declared
+    in run_setup.hpp and in scenario_format.md 2 rather than left as a surprise.
+    Equality is fine and is what the committed cask relies on: the Watt sampler
+    returns a draw in (0, e_max), so e_max itself is never emitted.
+
+  * electron_s_max = inf IS AN ENGINE MODE THE FORMAT HAD QUIETLY DELETED.
+    transport_loop.hpp documents "+inf with MS on still deflects (unbounded
+    step, not off)". R1 found that an inf s_max validated and then failed to
+    read back, and closed it by forbidding the value: diagnosis right, wrong
+    half fixed. `inf` is now legal for THREE keys rather than two, the reader's
+    message lists all three, and the round trip is unaffected because the
+    writer emits `inf` and the reader takes it there, symmetrically. THE RULE:
+    the set of keys a file may spell as `inf` is fixed by what the ENGINE
+    accepts, not by what is convenient to parse. Stays format_version = 1 under
+    section 6's additive rule - an older build reading the new spelling fails
+    loudly on S8, quoting the key and the line.
+
+  * DataSet::bind WAS ALL-OR-NOTHING ABOUT THE CALL, NOT THE ARGUMENT. Its
+    header promised "a request either binds everything it asked for or throws",
+    and it asked each availability question immediately before the binding that
+    question guarded - so a photon+neutron request against a DataSet with no
+    neutron.bin threw only AFTER writing the photon binding into the caller's
+    Material. Both callers happen to discard such a Material, which is exactly
+    why the discipline had to stop being theirs to remember. Every availability
+    question is now settled before the first binding is applied, including the
+    two INDIRECT ones that name a second library through an option rather than
+    by asking for it (a declared thermal law, restricted electron thresholds).
+    The one case that can still leave a partly bound Material is a FormatError
+    from a bind that was ATTEMPTED - the library was there and the material is
+    what it could not serve - and the header now says that instead of claiming
+    more than it delivers.
+
+  Two smaller things, and one non-fix:
+    * .github/workflows/ci.yml ran `nse_cli print ... | diff -` under GitHub's
+      default `bash -e`, which reports only a pipeline's LAST command - so a
+      crash in `print` was masked by diff's exit status, in the one check that
+      exists to catch a `print` regression. The step now sets `set -euo
+      pipefail` explicitly. All four scripts/ci-* runners already did.
+    * docs/scenario_format.md 7's worked example carried seed 1312470619 while
+      examples/cask.nse carries 1312148059 (0x4E35CA5B, the harness's kSeed).
+      The section's "abridged for readability" note covers precision, not a
+      different seed. Corrected to the committed value.
+    * NOT changed: nse_cli's stderr progress line prints its numbers through an
+      unguarded stream. It is prose to a console, not interchange - and the CLI
+      never calls std::locale::global, so std::cerr is classic by construction.
+      Adding a guard there would be dead code arguing with a promise the module
+      does not make; the CSVs and the report, which DO make it, are guarded.
+
+  A TEST FIXTURE HAD TO MOVE, and it is worth naming because it hid something.
+  test_scenario_io.cpp's sample() - the "every writer branch" scenario - paired
+  ms_model = highland with mu_cut = 0.9, which R21 now correctly rejects. It
+  keeps highland (the non-default enum IS a writer branch worth covering) and
+  drops mu_cut to -1. The reason this matters beyond the edit: the round-trip
+  SCOPE cases assert REQUIRE_FALSE(validate(...).empty()) after breaking one
+  field, so a fixture that had quietly stopped validating would satisfy every
+  one of them without testing anything. That the fixture validates is now
+  ASSERTED at the top of the case rather than assumed.
+
+  Each fix ships with a test, and all six were reverted AT ONCE to check they
+  do not overlap: exactly seven test cases fail and no others (six fixes, with
+  the s_max change failing both the validate case and the reader's S8 case),
+  and all seven pass with the fixes restored.
+
+Suite after R5: 396 green (was 393) in Debug AND Release with NSE_WERROR=ON,
+the strict Debug per-history energy audit live throughout; `nse_cli print
+examples/cask.nse` is still byte-identical to the committed file and the three
+CI CLI checks pass. Three cases are new - R22, the compile() data-window
+refusal, and DataSet::bind's untouched-Material case - and R13, R21, the
+round-trip scoping case and S8 were WIDENED rather than added, which is why the
+count rises by three and not six. The app was verified by compilation only
+(-Wall -Wextra -Werror over its model TUs); the GUI was not linked in this
+container, as in R1-R4.
+
+
 DEVIATIONS FROM THE PLAN, DECLARED
 ----------------------------------
 1. tests/standalone/slab_benchmark.cpp was NOT rewired onto RunSetup, though
@@ -348,7 +731,10 @@ GATE STATUS
          pass unchanged.
   Suite  385 tests green (was 311) in Debug and Release, NSE_BUILD_APP ON and
          OFF, with NSE_WERROR=ON. The strict Debug per-history energy audit is
-         live throughout.
+         live throughout. (These are the numbers AS THE STAGE LANDED; the
+         review passes above took the suite to 388, then 392, 393 and 396.
+         Left as recorded rather than restated, so the stage's own gate stays
+         readable.)
   CI     scripts/ci-linux.sh engine-headless green including the three new CLI
          checks. The other three runners and ci.yml carry the same checks
          (unrun here - no macOS/Windows host).

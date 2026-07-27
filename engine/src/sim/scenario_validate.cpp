@@ -4,8 +4,11 @@
 #include "nse/tally/dose_tables.hpp"
 
 #include <cmath>
+#include <cstddef>
 #include <locale>
 #include <sstream>
+#include <string>
+#include <string_view>
 
 namespace nse::sim
 {
@@ -40,6 +43,30 @@ bool printable_ascii(const std::string &s)
   return true;
 }
 
+// Leading or trailing space/tab in a TEXT field. Two reasons this is a
+// problem rather than a curiosity:
+//   * the writer emits a value verbatim and the reader trims it
+//     (docs/scenario_format.md 1), so such a field cannot survive
+//     read(write(s)) - it comes back shorter, silently;
+//   * the catalogues match names EXACTLY, so an invisible trailing space is
+//     what turns a correct-looking `material = Air ` into the baffling
+//     report "unknown preset material 'Air'".
+// Saying so directly beats either failure mode.
+bool has_edge_space(const std::string &s)
+{
+  const auto space = [](char c) { return c == ' ' || c == '\t'; };
+  return !s.empty() && (space(s.front()) || space(s.back()));
+}
+
+// The message every text field shares, so the rule reads the same wherever it
+// fires.
+std::string edge_space(const std::string &who, const char *field)
+{
+  return who + ": " + field +
+         " has leading or trailing whitespace, which a scenario file cannot "
+         "carry (values are trimmed when read).";
+}
+
 bool finite_or_positive_inf(double v)
 {
   return std::isfinite(v) || (std::isinf(v) && v > 0.0);
@@ -71,37 +98,80 @@ std::string because(const std::string &error)
 // The geometric bin midpoint fold_flux_to_dose uses.
 double bin_mid(double lo, double hi) { return std::sqrt(lo * hi); }
 
-// R17 + R18 for one species' flux tally.
+// R17 + R18 for one species' flux tally, in two halves.
+//
+// REPRESENTABILITY runs whether or not the tally is enabled, because the
+// WRITER is not conditional: the canonical form emits `edges_MeV` and
+// `dose_table` always (docs/scenario_format.md 3.4), so a value the run
+// ignores is still written - and a non-finite edge or a non-ASCII table name
+// goes out as bytes the reader rejects. `enabled` scopes what the tally MEANS,
+// never what a file can carry. Gating these on it is how a switched-off tally
+// carrying `inf` used to validate clean and then save to a file that could
+// never be loaded again, and how a trailing space on a table name came back
+// silently trimmed. Same rule as the source doubles above.
+//
+// SEMANTICS - at least two ascending positive edges, a known table, coverage -
+// is what `enabled` genuinely scopes: a tally that scores nothing needs no
+// grid.
 void check_flux_tally(const FluxTallySpec &spec, const char *who,
                       std::vector<std::string> &out)
 {
-  if(!spec.enabled)
+  const std::string label = std::string(who) + " flux tally";
+
+  // --- representability, enabled or not ----------------------------------
+  bool representable = true;
+  for(std::size_t i = 0; i < spec.edges_MeV.size(); ++i)
+    if(!std::isfinite(spec.edges_MeV[i]))
+    {
+      out.push_back(label + ": energy edge " + ordinal(i) + " is " +
+                    num(spec.edges_MeV[i]) +
+                    " MeV, which no scenario file can carry (only the two "
+                    "electron cuts and electron_s_max admit a non-finite "
+                    "value).");
+      representable = false;
+    }
+  if(!printable_ascii(spec.dose_table))
+  {
+    out.push_back(label +
+                  ": dose table name must be printable ASCII (it is written to "
+                  "the scenario file verbatim).");
+    representable = false;
+  }
+  else if(has_edge_space(spec.dose_table))
+  {
+    out.push_back(edge_space(label, "dose table"));
+    representable = false;
+  }
+
+  // A tally that cannot be written is already reported; piling the semantic
+  // rules on top of it would only bury the sentence the user must act on.
+  if(!spec.enabled || !representable)
     return;
 
-  // R17: at least two edges, strictly ascending, all positive.
+  // R17: at least two edges, strictly ascending, all positive. Finiteness is
+  // settled above, so this half is purely about the grid.
   if(spec.edges_MeV.size() < 2)
   {
-    out.push_back(std::string(who) +
-                  " flux tally: needs at least 2 energy edges, has " +
+    out.push_back(label + ": needs at least 2 energy edges, has " +
                   std::to_string(spec.edges_MeV.size()) + ".");
     return;
   }
   bool edges_ok = true;
   for(std::size_t i = 0; i < spec.edges_MeV.size(); ++i)
   {
-    if(!(spec.edges_MeV[i] > 0.0) || !std::isfinite(spec.edges_MeV[i]))
+    if(!(spec.edges_MeV[i] > 0.0))
     {
-      out.push_back(std::string(who) + " flux tally: energy edge " +
-                    ordinal(i) + " is " + num(spec.edges_MeV[i]) +
+      out.push_back(label + ": energy edge " + ordinal(i) + " is " +
+                    num(spec.edges_MeV[i]) +
                     " MeV, must be finite and greater than 0.");
       edges_ok = false;
     }
     else if(i > 0 && !(spec.edges_MeV[i] > spec.edges_MeV[i - 1]))
     {
-      out.push_back(std::string(who) + " flux tally: energy edge " +
-                    ordinal(i) + " (" + num(spec.edges_MeV[i]) +
-                    " MeV) is not above edge " + ordinal(i - 1) + " (" +
-                    num(spec.edges_MeV[i - 1]) + " MeV).");
+      out.push_back(label + ": energy edge " + ordinal(i) + " (" +
+                    num(spec.edges_MeV[i]) + " MeV) is not above edge " +
+                    ordinal(i - 1) + " (" + num(spec.edges_MeV[i - 1]) +
+                    " MeV).");
       edges_ok = false;
     }
   }
@@ -110,7 +180,8 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
 
   // R18: a named dose table must exist AND cover every bin midpoint.
   // FluxToDoseTable hard-errors outside its grid, and a run must not die at
-  // the fold after minutes of transport.
+  // the fold after minutes of transport. (A name with edge whitespace was
+  // rejected above, so the lookup below cannot misreport one as "unknown".)
   if(spec.dose_table.empty())
     return;
   const tally::FluxToDoseTable *table =
@@ -120,8 +191,8 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
     std::string known;
     for(std::string_view n : tally::dose_table_names())
       known += (known.empty() ? "" : ", ") + std::string(n);
-    out.push_back(std::string(who) + " flux tally: unknown dose table '" +
-                  spec.dose_table + "'. Known tables: " + known + ".");
+    out.push_back(label + ": unknown dose table '" + spec.dose_table +
+                  "'. Known tables: " + known + ".");
     return;
   }
   for(std::size_t b = 0; b + 1 < spec.edges_MeV.size(); ++b)
@@ -129,8 +200,8 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
     const double mid = bin_mid(spec.edges_MeV[b], spec.edges_MeV[b + 1]);
     if(mid < table->e_min() || mid > table->e_max())
     {
-      out.push_back(std::string(who) + " flux tally: bin " + ordinal(b) +
-                    " has midpoint " + num(mid) +
+      out.push_back(label + ": bin " + ordinal(b) + " has midpoint " +
+                    num(mid) +
                     " MeV, outside the coverage of dose table '" +
                     spec.dose_table + "' (" + num(table->e_min()) + " to " +
                     num(table->e_max()) + " MeV).");
@@ -146,7 +217,21 @@ void check_material(const ShellSpec &shell, std::size_t index,
   const std::string who = "shell " + ordinal(index);
   if(!shell.material.preset.empty())
   {
-    if(data::find_preset(shell.material.preset) == nullptr)
+    // S13's value-side half. The reader rejects a FILE that carries both a
+    // `material` key and a [shell.material] section, but a Scenario built in
+    // code can hold both, and the writer then emits only the preset - so the
+    // inline composition would vanish on save, silently, and read(write(s))
+    // would not equal s. An editor that lets a user compose a mixture and
+    // then pick a preset is exactly how that state arises.
+    if(!(shell.material.inline_spec == data::MaterialComposition{}))
+      out.push_back(who + ": names the preset material '" +
+                    shell.material.preset +
+                    "' and also carries an inline composition; a shell has "
+                    "exactly one material form (clear the inline composition, "
+                    "or clear the preset name to use it).");
+    if(has_edge_space(shell.material.preset))
+      out.push_back(edge_space(who, "material name"));
+    else if(data::find_preset(shell.material.preset) == nullptr)
     {
       std::string known;
       for(const data::MaterialComposition &c : data::presets())
@@ -161,6 +246,8 @@ void check_material(const ShellSpec &shell, std::size_t index,
   const data::MaterialComposition &m = shell.material.inline_spec;
   if(m.name.empty() || !printable_ascii(m.name))
     out.push_back(who + ": inline material name must be non-empty ASCII.");
+  else if(has_edge_space(m.name))
+    out.push_back(edge_space(who, "inline material name"));
   if(m.fractions.empty())
     out.push_back(who + ": inline material has no elements.");
   if(!(m.density_g_cm3 > 0.0) || !std::isfinite(m.density_g_cm3))
@@ -210,6 +297,8 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   // --- R1: identity ------------------------------------------------------
   if(s.name.empty() || !printable_ascii(s.name))
     out.push_back("scenario name must be non-empty printable ASCII.");
+  else if(has_edge_space(s.name))
+    out.push_back(edge_space("scenario", "name"));
   if(s.histories < 1)
     out.push_back("histories must be at least 1.");
 
@@ -222,6 +311,8 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     const std::string who = "shell " + ordinal(i);
     if(shell.label.empty() || !printable_ascii(shell.label))
       out.push_back(who + ": label must be non-empty printable ASCII.");
+    else if(has_edge_space(shell.label))
+      out.push_back(edge_space(who, "label"));
 
     // R3: both dimensions positive and strictly increasing outward, so every
     // shell has a positive volume and the ends are shielded too.
@@ -251,47 +342,56 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   }
 
   // --- R6/R7/R8: the source ---------------------------------------------
-  if(!s.shells.empty())
+  //
+  // EVERY source double is range-checked UNCONDITIONALLY, whether or not this
+  // kind/spectrum consumes it. Consumption and representability are different
+  // questions: the canonical form emits every key always
+  // (docs/scenario_format.md 3.4), so a value the run ignores is still WRITTEN
+  // - and a non-finite one is written as a token the reader rejects, which
+  // breaks the reverse round trip for a scenario validate() accepted. Checking
+  // these only inside the branch that reads them is how `energy_MeV = inf`
+  // under `spectrum = watt` used to validate clean and then save to a file
+  // that could never be loaded again.
+  const core::Vec3 &p = s.source.position;
+  const double rho = std::sqrt(p.x * p.x + p.y * p.y);
+  if(!std::isfinite(rho) || !std::isfinite(p.z))
+    out.push_back("source position is not finite.");
+  else if(!s.shells.empty())
   {
     const ShellSpec &outer = s.shells.back();
-    const core::Vec3 &p = s.source.position;
-    const double rho = std::sqrt(p.x * p.x + p.y * p.y);
-    if(!std::isfinite(rho) || !std::isfinite(p.z))
-      out.push_back("source position is not finite.");
-    else if(!(rho < outer.outer_radius_cm) ||
-            !(std::abs(p.z) < outer.half_height_cm))
+    if(!(rho < outer.outer_radius_cm) ||
+       !(std::abs(p.z) < outer.half_height_cm))
       out.push_back("source position (" + num(p.x) + ", " + num(p.y) + ", " +
                     num(p.z) +
                     ") cm is not strictly inside the outermost shell (radius " +
                     num(outer.outer_radius_cm) + " cm, half height " +
                     num(outer.half_height_cm) + " cm).");
   }
-  if(s.source.kind == SourceKind::pencil_beam &&
-     !(s.source.direction.norm2() > 0.0))
+
+  // Finiteness FIRST: norm2() of an infinite direction is +inf, which sails
+  // past the "non-zero" test below while being unwritable.
+  const core::Vec3 &d = s.source.direction;
+  if(!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z))
+    out.push_back("source direction is not finite.");
+  else if(s.source.kind == SourceKind::pencil_beam && !(d.norm2() > 0.0))
     out.push_back("source direction must be non-zero for a pencil beam.");
 
-  if(s.source.spectrum == SpectrumKind::mono)
-  {
-    if(!(s.source.energy_MeV > 0.0) || !std::isfinite(s.source.energy_MeV))
-      out.push_back("source energy is " + num(s.source.energy_MeV) +
-                    " MeV, must be finite and greater than 0.");
-  }
-  else
-  {
-    // Validated BEFORE WattSpectrumSource's own constructor throws, so the
-    // GUI never sees the exception.
-    if(!(s.source.watt_a_MeV > 0.0) || !std::isfinite(s.source.watt_a_MeV))
-      out.push_back("Watt parameter a is " + num(s.source.watt_a_MeV) +
-                    " MeV, must be finite and greater than 0.");
-    if(!(s.source.watt_b_per_MeV > 0.0) ||
-       !std::isfinite(s.source.watt_b_per_MeV))
-      out.push_back("Watt parameter b is " + num(s.source.watt_b_per_MeV) +
-                    " 1/MeV, must be finite and greater than 0.");
-    if(!(s.source.watt_e_max_MeV > 0.0) ||
-       !std::isfinite(s.source.watt_e_max_MeV))
-      out.push_back("Watt ceiling e_max is " + num(s.source.watt_e_max_MeV) +
-                    " MeV, must be finite and greater than 0.");
-  }
+  if(!(s.source.energy_MeV > 0.0) || !std::isfinite(s.source.energy_MeV))
+    out.push_back("source energy is " + num(s.source.energy_MeV) +
+                  " MeV, must be finite and greater than 0.");
+  // The Watt parameters are also validated BEFORE WattSpectrumSource's own
+  // constructor throws, so the GUI never sees the exception.
+  if(!(s.source.watt_a_MeV > 0.0) || !std::isfinite(s.source.watt_a_MeV))
+    out.push_back("Watt parameter a is " + num(s.source.watt_a_MeV) +
+                  " MeV, must be finite and greater than 0.");
+  if(!(s.source.watt_b_per_MeV > 0.0) ||
+     !std::isfinite(s.source.watt_b_per_MeV))
+    out.push_back("Watt parameter b is " + num(s.source.watt_b_per_MeV) +
+                  " 1/MeV, must be finite and greater than 0.");
+  if(!(s.source.watt_e_max_MeV > 0.0) ||
+     !std::isfinite(s.source.watt_e_max_MeV))
+    out.push_back("Watt ceiling e_max is " + num(s.source.watt_e_max_MeV) +
+                  " MeV, must be finite and greater than 0.");
 
   // --- R9: the data the source species needs -----------------------------
   // Every run photon-binds its materials (secondary photons ride the shared
@@ -329,12 +429,25 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
 
   // R13 holds whether or not electrons are transported: an out-of-range knob
   // is wrong in the file even while it is inert.
-  if(!(e.f_max > 0.0) || !(e.f_max <= 1.0) || !std::isfinite(e.f_max))
+  //
+  // The interval is OPEN at 1, matching the ElectronLoop's own constructor
+  // precondition exactly (electron_loop.cpp: "must be in (0, 1)"). It read
+  // (0, 1] here, which let f_max = 1 validate clean and then throw out of the
+  // constructor - the failure R11/R12 exist to prevent, at the one value a
+  // test that probes 0 and 1.5 never reaches. A step that takes ALL of a
+  // particle's energy is not a fractional cap.
+  if(!(e.f_max > 0.0) || !(e.f_max < 1.0) || !std::isfinite(e.f_max))
     out.push_back("electron f_max is " + num(e.f_max) +
-                  ", must lie in (0, 1].");
-  if(!(e.s_max > 0.0))
+                  ", must lie in (0, 1).");
+  // +inf is legal here and means "no step cap" (transport_loop.hpp: unbounded
+  // step, not off), so this is the THIRD key the file format spells as `inf`.
+  // R1 made it finite-only to close a round-trip hole - correctly diagnosed,
+  // wrong half fixed: the writer and the reader now carry the value the engine
+  // has always accepted, rather than validate() forbidding an engine mode
+  // because the format could not spell it.
+  if(!finite_or_positive_inf(e.s_max) || !(e.s_max > 0.0))
     out.push_back("electron s_max is " + num(e.s_max) +
-                  ", must be greater than 0.");
+                  ", must be greater than 0 (or +inf for no step cap).");
   if(!(e.mu_cut >= -1.0) || !(e.mu_cut < 1.0))
     out.push_back("electron mu_cut is " + num(e.mu_cut) +
                   ", must lie in [-1, 1) (-1 switches the mixed elastic "
@@ -373,6 +486,39 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     if(e.exact_boundaries && !e.ms)
       out.push_back("electron exact_boundaries requires electron multiple "
                     "scattering (electron_ms) to be on.");
+
+    // R21: the mixed / class-II elastic split (E4) is a BINDING-level choice -
+    // compile() carries mu_cut in the MsConfig it hands bind_electron, and it
+    // builds an MsConfig at all only when electron_ms is on. So a mu_cut above
+    // -1 with MS off configures nothing: no soft cone is condensed, no hard
+    // elastic channel is built, and the run silently behaves as mu_cut = -1.
+    // Say so instead - a switch that quietly does nothing is worse than one
+    // that refuses, the same call G1 made on nse_cli's --threads.
+    //
+    // The ElectronLoop states the mixed binding's precondition as a
+    // CONJUNCTION of three (electron_loop.cpp): electron_ms on, the
+    // Goudsmit-Saunderson model, and a wired ElectronProcessManager. R21
+    // originally said only the first, so the second failed the run instead:
+    // mu_cut with the Highland model validated clean, bound a mixed material,
+    // and threw std::logic_error out of the first electron step. Highland is a
+    // full-sphere model that knows nothing of mu_cut, so it cannot fire the
+    // hard tail the soft cone leaves behind. The third arm needs no rule -
+    // compile() builds an ElectronProcessManager whenever the run transports
+    // charged particles, so it is satisfied by construction, not by luck.
+    if(e.mu_cut > -1.0)
+    {
+      if(!e.ms)
+        out.push_back("electron mu_cut " + num(e.mu_cut) +
+                      " splits the elastic channel, which requires electron "
+                      "multiple scattering (electron_ms) to be on; -1 switches "
+                      "the split off.");
+      if(e.ms_model != transport::MsModel::goudsmit_saunderson)
+        out.push_back("electron mu_cut " + num(e.mu_cut) +
+                      " splits the elastic channel, which requires the "
+                      "goudsmit_saunderson multiple-scattering model (the "
+                      "highland model is full-sphere and cannot resolve the "
+                      "hard tail); -1 switches the split off.");
+    }
   }
 
   // R15: coupled needs both halves of the coupling.
@@ -432,6 +578,28 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   if(!(s.vr.weight_cutoff >= 0.0) || !std::isfinite(s.vr.weight_cutoff))
     out.push_back("weight cutoff is " + num(s.vr.weight_cutoff) +
                   ", must be finite and at least 0.");
+  // R22: implicit capture NEEDS a weight floor. Survival biasing multiplies a
+  // particle's weight by Sigma_s/Sigma_t at every collision, monotonically
+  // downward, and never absorbs it; the weight floor is what terminates the
+  // resulting swarm - "it guarantees termination of the shrinking-weight swarm
+  // even with roulette off" (WeightControl, transport_loop.hpp). With the
+  // floor at 0 the comparison `weight < 0` is never true, not even once the
+  // weight has underflowed to exactly zero, so a particle in a medium with a
+  // channel that does not lower its energy (coherent scattering in lead) walks
+  // FOREVER. That is not a slow run: a single history does not finish, and
+  // nse_cli or the GUI simply never comes back.
+  //
+  // Low-weight roulette is deliberately NOT accepted as a substitute. It is a
+  // second switch that may be off, and roulette_survival = 1 - which R16
+  // permits - never kills, so "roulette is on" is not the guarantee the floor
+  // is. Analog runs (implicit capture off) keep weight 1, where the floor
+  // never fires and 0 is a legitimate "no floor".
+  else if(s.vr.implicit_capture && !(s.vr.weight_cutoff > 0.0))
+    out.push_back("weight cutoff is 0, but implicit capture shrinks a "
+                  "particle's weight at every collision and the weight floor "
+                  "is what ends the history: with implicit_capture on, "
+                  "weight_cutoff must be greater than 0 (the default is "
+                  "1e-12).");
 
   // --- R17/R18: tallies --------------------------------------------------
   check_flux_tally(s.tallies.photon, "photon", out);

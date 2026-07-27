@@ -27,12 +27,17 @@ void open_library(const std::filesystem::path &path,
   }
 }
 
-// A missing library requested by a bind is a hard error naming the file and
-// quoting whatever went wrong when we tried to open it.
-[[noreturn]] void missing(const char *what, const std::string &error)
+// A missing library requested by a bind is a hard error naming the FILE and
+// quoting whatever went wrong when we tried to open it. The file name is the
+// point: the two indirect requests - a declared thermal law and restricted
+// electron thresholds - are reached through a Material's options rather than
+// asked for by name, so "thermal neutron data is missing" leaves a user
+// hunting for which of five binaries to fetch.
+[[noreturn]] void missing(const char *what, const char *file,
+                          const std::string &error)
 {
   throw std::runtime_error(
-      "DataSet: " + std::string(what) + " data is not loaded" +
+      "DataSet: " + std::string(what) + " data (" + file + ") is not loaded" +
       (error.empty() ? std::string(" (file not opened)") : ": " + error));
 }
 
@@ -102,25 +107,48 @@ DataSet::~DataSet() = default;
 
 void DataSet::bind(Material &mat, const BindRequest &request) const
 {
+  // EVERY availability question is asked BEFORE the first binding is applied,
+  // in the order the bindings themselves run, so a request that names a
+  // library this DataSet does not have leaves `mat` exactly as it was. Asking
+  // them one at a time - the shape this started as - still threw, but only
+  // after photon (and possibly neutron) binding had already been written into
+  // the caller's Material: "binds everything it asked for or throws" was true
+  // of the CALL and false of the ARGUMENT. Both current callers happen to
+  // discard such a Material, which is precisely why the discipline had to
+  // stop being theirs to remember.
+  //
+  // Restricted thresholds need the subshell binding energies relaxation data
+  // supplies (Material::bind_electron's contract). Passing a null relaxation
+  // with finite thresholds is the caller's error; checked here so the message
+  // names the FILE rather than the internal precondition.
+  if(request.photon && !photon_)
+    missing("photon", "photon.bin", photon_error_);
+  if(request.neutron)
+  {
+    if(!neutron_)
+      missing("neutron", "neutron.bin", neutron_error_);
+    if(request.thermal_law != neutron::ThermalLaw::none && !neutron_thermal_)
+      missing("thermal neutron", "neutron_thermal.bin", neutron_thermal_error_);
+  }
+  if(request.electron)
+  {
+    if(!electron_)
+      missing("electron", "electron.bin", electron_error_);
+    if(request.thresholds.restricted() && !relaxation_)
+      missing("atomic relaxation", "relaxation.bin", relaxation_error_);
+  }
+
   // Order is load-bearing: photon, then neutron (+ thermal law), then
   // electron. Lifted verbatim from the Phase 8 cask harness so no binding
   // shifts under a material that used to be assembled by hand.
   if(request.photon)
-  {
-    if(!photon_)
-      missing("photon", photon_error_);
     mat.bind(*photon_);
-  }
 
   if(request.neutron)
   {
-    if(!neutron_)
-      missing("neutron", neutron_error_);
     NeutronBindOptions options;
     if(request.thermal_law != neutron::ThermalLaw::none)
     {
-      if(!neutron_thermal_)
-        missing("thermal neutron", neutron_thermal_error_);
       options.thermal_law = request.thermal_law;
       options.thermal = neutron_thermal_.get();
     }
@@ -128,18 +156,8 @@ void DataSet::bind(Material &mat, const BindRequest &request) const
   }
 
   if(request.electron)
-  {
-    if(!electron_)
-      missing("electron", electron_error_);
-    // Restricted thresholds need the subshell binding energies relaxation
-    // data supplies (Material::bind_electron's contract). Passing a null
-    // relaxation with finite thresholds is the caller's error; check it here
-    // so the message names the FILE rather than the internal precondition.
-    if(request.thresholds.restricted() && !relaxation_)
-      missing("atomic relaxation", relaxation_error_);
     mat.bind_electron(*electron_, request.thresholds, relaxation_.get(),
                       request.ms);
-  }
 }
 
 } // namespace nse::data

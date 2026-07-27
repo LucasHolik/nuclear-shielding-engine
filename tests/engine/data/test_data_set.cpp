@@ -180,6 +180,61 @@ TEST_CASE("DataSet::bind reports the missing library by name",
   }
 }
 
+TEST_CASE("DataSet::bind leaves the Material untouched when a library is "
+          "missing",
+          "[data][data_set]")
+{
+  // The header promises a request either binds everything it asked for or
+  // throws. That was true of the CALL and false of the ARGUMENT: the checks
+  // ran one at a time between the bindings, so a photon+neutron request
+  // against a DataSet with no neutron.bin threw only AFTER writing the photon
+  // binding into the caller's Material. Every availability question is now
+  // asked before the first binding is applied.
+  const ScratchDir scratch("partial");
+  scratch.copy_from_repo("photon.bin");
+  const DataSet data(scratch.path());
+
+  Material m = make_material(*find_preset("Steel"));
+  BindRequest req;
+  req.photon = true;  // available
+  req.neutron = true; // not
+  REQUIRE_THROWS_WITH(data.bind(m, req),
+                      Catch::Matchers::ContainsSubstring("neutron.bin"));
+  CHECK_FALSE(m.is_bound()); // the photon binding was NOT applied
+  CHECK_FALSE(m.is_neutron_bound());
+
+  // The same one step further in: photon and neutron are both available, the
+  // ELECTRON library is not, and neither of the first two is applied.
+  const ScratchDir two("partial2");
+  two.copy_from_repo("photon.bin");
+  two.copy_from_repo("neutron.bin");
+  const DataSet no_electron(two.path());
+  Material n = make_material(*find_preset("Steel"));
+  BindRequest all;
+  all.photon = true;
+  all.neutron = true;
+  all.electron = true;
+  REQUIRE_THROWS_WITH(no_electron.bind(n, all),
+                      Catch::Matchers::ContainsSubstring("electron.bin"));
+  CHECK_FALSE(n.is_bound());
+  CHECK_FALSE(n.is_neutron_bound());
+  CHECK_FALSE(n.is_electron_bound());
+
+  // And the indirect requests, which name a second library through an option
+  // rather than by asking for it: a declared thermal law, and restricted
+  // electron thresholds. Both must also be settled before anything is bound.
+  Material resin = make_material(*find_preset("Borated resin"));
+  BindRequest thermal;
+  thermal.photon = true;
+  thermal.neutron = true;
+  thermal.thermal_law = neutron::ThermalLaw::h_in_ch2;
+  REQUIRE_THROWS_WITH(
+      no_electron.bind(resin, thermal),
+      Catch::Matchers::ContainsSubstring("neutron_thermal.bin"));
+  CHECK_FALSE(resin.is_bound());
+  CHECK_FALSE(resin.is_neutron_bound());
+}
+
 TEST_CASE("DataSet::bind applies photon, neutron and electron in that order",
           "[data][data_set]")
 {
