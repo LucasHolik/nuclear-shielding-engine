@@ -41,7 +41,13 @@ struct WeightControl
   bool implicit_capture = false;   // survival biasing (docs @eq:implicit)
   bool roulette = false;           // Russian roulette below roulette_weight
   double roulette_weight = 1e-4;   // w_min
-  double roulette_survival = 0.25; // survival probability p in (0,1)
+  // Survival probability p in (0, 1]. The closed end is deliberate and is what
+  // sim::validate() R16 accepts: p = 1 is inert (the particle always survives
+  // and its weight is unchanged), not invalid — which is exactly why R22 does
+  // NOT accept "roulette is on" as a substitute for a positive weight_cutoff
+  // under implicit capture. This comment said (0, 1); the rule set and the
+  // format spec both said (0, 1], and they are the ones with a test.
+  double roulette_survival = 0.25;
   // Deterministic floor: when implicit capture shrinks the weight below
   // this, deposit the remaining (negligible) weighted energy locally and
   // stop. Unlike roulette this is energy-conserving and unbiased-in-the-
