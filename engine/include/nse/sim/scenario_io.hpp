@@ -21,10 +21,15 @@
 // every key explicit, LF newlines, doubles at 17 significant digits through a
 // classic-locale stream. write(read(f)) == f byte for byte on canonical files,
 // and read(write(s)) == s field for field with every double bit-identical for
-// every `s` that validate() accepts — the qualifier matters, because the two
-// things a file cannot express (surrounding whitespace in a text field, a
-// non-finite double outside the three keys that admit `inf`) are validate()
-// rules precisely so that this holds.
+// every `s` that validate() accepts — the qualifier matters, because the THREE
+// things a file cannot express are validate() rules precisely so that this
+// holds (docs/scenario_format.md 5):
+//   * surrounding whitespace in a text field (values are trimmed on read);
+//   * a non-finite double outside the three keys that admit `inf`;
+//   * a shell holding BOTH a preset name and an inline composition — the
+//     writer emits only the preset, so the composition would be dropped.
+// The first two throw on read-back; the third comes back as a different
+// scenario, quietly, which is the worse shape.
 
 #include "nse/sim/scenario.hpp"
 

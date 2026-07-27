@@ -122,8 +122,12 @@ struct Options
 };
 
 // Returns kOk when parsing succeeded, else the exit code to return.
+//
+// `allow_data_dir` is false for `print`, which never opens a library: a flag
+// that is accepted and silently does nothing is worse than one that says so,
+// which is the same call this tool makes on --threads.
 int parse_options(int argc, char **argv, int first, Options &out,
-                  bool allow_run_flags)
+                  bool allow_run_flags, bool allow_data_dir)
 {
   for(int i = first; i < argc; ++i)
   {
@@ -134,10 +138,15 @@ int parse_options(int argc, char **argv, int first, Options &out,
       slot = argv[++i];
       return true;
     };
-    if(arg == "--data-dir")
+    if(allow_data_dir && arg == "--data-dir")
     {
       if(!value(out.data_dir))
         return usage("--data-dir needs a path");
+    }
+    else if(arg == "--data-dir")
+    {
+      return usage("--data-dir does not apply to 'print', which reads no "
+                   "nuclear data");
     }
     else if(allow_run_flags && arg == "--csv")
     {
@@ -355,8 +364,9 @@ int main(int argc, char **argv)
 
   Options options;
   options.file = argv[2];
-  const int parsed =
-      parse_options(argc, argv, 3, options, /*allow_run_flags=*/command == "run");
+  const int parsed = parse_options(argc, argv, 3, options,
+                                   /*allow_run_flags=*/command == "run",
+                                   /*allow_data_dir=*/command != "print");
   if(parsed != kOk)
     return parsed;
 
