@@ -669,6 +669,101 @@ count rises by three and not six. The app was verified by compilation only
 container, as in R1-R4.
 
 
+R6 - FIFTH REVIEW PASS: A PRECONDITION MIRRORED THE WRONG WAY, AND FIVE
+CONTRACTS THAT HAD DRIFTED
+-----------------------------------------------------------------------------
+An independent pass over the WHOLE G1 diff, verified by building rather than
+by reading: Release and Debug suites (396 green each, NSE_WERROR=ON, the
+strict Debug per-history audit live), the three CI CLI checks, and three
+purpose-built drivers - a round-trip sweep (~300 poisonings of every double
+and text field, plus the inline-material and enum arms and the forward byte
+round trip), a CONFIGURATION sweep (902 scenarios that validate, each compiled,
+run, and put through all six report emitters), and a reader-strictness probe
+(hex floats, `INF`/`infinity`/`nan`, signed integers, ragged lists, overflow).
+
+R1-R5's two seams both HELD: zero round-trip violations and zero
+validated-but-failed configurations. No defect was found in transport, compile,
+scenario I/O or report. What this pass found is one behavioural defect and five
+contracts the code or the docs had stopped meeting. No physics changes;
+examples/cask.nse is untouched and still prints byte-identical.
+
+  * watt_b_per_MeV = 0 IS AN ENGINE MODE validate() REFUSED. This is R5's
+    electron_f_max defect again - a mirrored precondition one comparison
+    operator from the rule it exists to state first - but failing CLOSED
+    instead of open, which is why no sweep of "validates and then throws"
+    could ever have found it. WattSpectrumSource demands `b >= 0` while
+    demanding `a > 0` and `e_max > 0`, and the asymmetry is deliberate: at
+    b = 0 the closed-form draw collapses to its Maxwellian term. Measured,
+    100k draws at a = 1.025: mean 1.5406 MeV against the analytic 1.5a =
+    1.5375, terminating normally. R8 said `> 0`, so `nse_cli validate` refused
+    a standard fission source with exit 3. Now `>= 0` in validate(), in the key
+    table, and with 0 and -1 both in the test - and the test also constructs
+    the WattSpectrumSource, so the rule and the precondition cannot drift apart
+    again silently. THE RULE, restated because R5's wording invited this: a
+    mirrored precondition is wrong when it is TIGHTER than the original too,
+    and only a test that probes the boundary from the accepting side catches
+    that direction.
+
+  * PresetMaterials::neutron_error() DID NOT MEET ITS OWN INVARIANT. The header
+    says it is empty "only when the presets really are neutron-bound", and R1
+    made that a load-bearing distinction (the library can open and the BIND
+    still fail). But both photon-failure exits - no photon.bin, and a stage-1
+    bind throw - returned with entries_ empty and neutron_error_ EMPTY, so a
+    total failure read as a clean neutron stage. Confirmed by driver against an
+    empty data directory. No consumer asks that question today, which is why
+    the suite was silent; the G5 panels are the consumer that will. Both exits
+    now set it, naming the stage that failed so a photon problem is not
+    reported as a neutron one.
+
+  * docs/edge_cases.txt CONTRADICTED ITSELF, and it is the current-state
+    register. The R1 entry still said `inf` was legal "for exactly
+    electron_w_cut_MeV and electron_k_cut_MeV" and cited electron_s_max = +inf
+    as a validate() problem - both reversed by R5 170 lines below it, which
+    made s_max = +inf legal and round-tripping. Corrected IN PLACE on R4's
+    precedent (it corrected C3's paragraph rather than leaving it standing),
+    with the correction marked so the history is not erased either.
+
+  * scenario_io.hpp SAID "THE TWO THINGS A FILE CANNOT EXPRESS" AND LISTED TWO.
+    R3 added the third - a shell holding both material forms - and updated
+    scenario_format.md 5 but not the header. Now all three, with the failure
+    shape of each, since the quiet one is the dangerous one.
+
+  * scenario_format.md 7's WORKED EXAMPLE CARRIED A NEUTRON EDGE THAT DOES NOT
+    EXIST. It showed `1e-08, 1.5399265260594848e-08, ...`; the committed file
+    has `1e-08, 2.9177729906913334e-08, ...`. The doc value corresponds to no
+    grid this project builds (~49.6 bins against the real 20), and the
+    "abridged for readability" note covers precision and omission, not a
+    different number - exactly the reading R5 applied when it fixed the seed in
+    that same section.
+
+  * WeightControl AND R16 DISAGREED ON AN ENDPOINT. transport_loop.hpp
+    documented roulette_survival as "p in (0, 1)" while validate() R16 and the
+    format spec both say (0, 1] - and R22's rationale for refusing roulette as
+    a substitute for a weight floor rests on p = 1 being permitted. p = 1 is
+    inert, not invalid (the particle always survives, weight unchanged), so the
+    comment moved rather than the rule: the rule set and the spec are the two
+    with a test.
+
+  Two smaller things:
+    * nse_cli `print` accepted --data-dir and silently ignored it (`print`
+      opens no library). That is the stage's own --threads rule applied
+      inconsistently, so `print` now refuses it with the reason. `run` and
+      `validate` are unchanged.
+    * tests/engine/data/test_data_set.cpp's untouched-Material case commented
+      that BOTH indirect bind requests were covered, but exercised only the
+      declared thermal law; the restricted-thresholds/relaxation arm is now
+      exercised too. The code was already correct - R5's text over-reported its
+      own coverage by one arm.
+
+Suite after R6: 396 green in Debug AND Release with NSE_WERROR=ON; the three CI
+CLI checks pass and `nse_cli print examples/cask.nse` is still byte-identical to
+the committed file. No test count change: R8's case and the DataSet
+untouched-Material case were WIDENED, not added. The app was verified by
+compilation only (-Wall -Wextra -Werror over its model TUs) plus a driver over
+PresetMaterials' load paths; the GUI was not linked in this container, as in
+R1-R5.
+
+
 DEVIATIONS FROM THE PLAN, DECLARED
 ----------------------------------
 1. tests/standalone/slab_benchmark.cpp was NOT rewired onto RunSetup, though
@@ -722,13 +817,23 @@ GATE STATUS
          CR-tolerance tests; and examples/cask.nse asserted equal to the in-code
          cask field for field, then compiled and checked cell by cell against the
          pre-G1 geometry, material set, volumes and importances.
-  V-P9h  GREEN from C5 onward. After the entire rewire, the cask smoke's physics
-         numbers are BIT-IDENTICAL to their C4 values - detector neutron flux,
+  V-P9h  GREEN from C5 onward, AS A ONE-TIME MEASUREMENT - read the caveat.
+         After the entire rewire, the cask smoke's physics numbers were
+         BIT-IDENTICAL to their C4 values - detector neutron flux,
          capture-gamma flux, both doses, both peak-bin Rs, the resin residual
-         fraction and the ensemble energy residual all match exactly. Only the
+         fraction and the ensemble energy residual all matched exactly. Only the
          FOM figures differ, and only because FOM is 1/(R^2 T) with T a wall
          clock; R itself is identical on both arms. V-N5* and every earlier suite
          pass unchanged.
+         THE CAVEAT: nothing in the suite PINS those values. Every N5 gate is a
+         bound or an in-test A/B comparison (which is exactly why the C4 Air
+         merge needed no bound re-derived), so V-P9h cannot regress-detect the
+         way CLAUDE.md's "acceptance criteria graduate into permanent
+         regressions" convention asks. It was verified by measurement at the
+         time and is not re-verified by CI. Committing golden cask numbers to
+         close that gap is a real option and a deliberate cost - they would be
+         libm- and platform-sensitive in the way R2 documents - so it is left
+         open for the G6 close-out rather than decided here.
   Suite  385 tests green (was 311) in Debug and Release, NSE_BUILD_APP ON and
          OFF, with NSE_WERROR=ON. The strict Debug per-history energy audit is
          live throughout. (These are the numbers AS THE STAGE LANDED; the
