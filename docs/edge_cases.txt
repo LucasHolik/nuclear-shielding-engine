@@ -971,15 +971,24 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   than merely decorating it. (1) Values are trimmed when read, so a text field
   with a leading or trailing space cannot survive a write/read cycle: it comes
   back shorter, silently. (2) The writer emits +inf as `inf`, which the reader
-  legally accepts for exactly electron_w_cut_MeV and electron_k_cut_MeV, so a
-  non-finite double anywhere else writes a token the reader rejects. (3) A shell
-  may hold a preset name or an inline composition but never both: the writer
-  emits only the preset, so the composition would be dropped on save. All three
-  were reachable - `name = "cask "`, electron_s_max = +inf, and a preset name
-  left standing beside a composition each validated clean and then failed to
-  round trip - so all three are now validate() problems, and
+  legally accepts for exactly electron_w_cut_MeV, electron_k_cut_MeV and
+  electron_s_max, so a non-finite double anywhere else writes a token the reader
+  rejects. (3) A shell may hold a preset name or an inline composition but never
+  both: the writer emits only the preset, so the composition would be dropped on
+  save. All three were reachable - `name = "cask "`, a non-finite source double,
+  and a preset name left standing beside a composition each validated clean and
+  then failed to round trip - so all three are now validate() problems, and
   tests/engine/sim/test_scenario_io.cpp pins the coupling from the I/O side so
-  relaxing any of them fails there. The whitespace rule pays a second dividend:
+  relaxing any of them fails there.
+  CORRECTED IN PLACE (the later G1 review pass on electron_s_max, below): this
+  entry originally named TWO inf-legal keys and cited electron_s_max = +inf as
+  the reachable case for rule (2), because that pass closed the hole by
+  forbidding the value. That was the wrong half: +inf s_max is an engine mode,
+  the reader now takes it, and it is NOT a validate() problem. Rule (2) itself
+  stands unchanged - only the key set it excepts, and the example, were wrong.
+  Left corrected rather than superseded, because this file is the current-state
+  register and two entries disagreeing is worse than one being edited.
+  The whitespace rule pays a second dividend:
   the catalogues match names EXACTLY, so an invisible trailing space used to
   surface as "unknown preset material 'Air'". NOTE the two failure SHAPES: (1)
   and (3) come back as a different scenario, quietly, while (2) throws on
@@ -1166,3 +1175,19 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   FormatError from a bind that was attempted: the library was there and the
   material is what it could not serve. The header says so now instead of
   claiming more than it delivers.
+
+* Phase 9 G1 review (watt_b_per_MeV = 0 is the pure Maxwellian, and validate()
+  used to refuse it): WattSpectrumSource states its preconditions as a > 0,
+  e_max > 0 and b >= 0, and that asymmetry is deliberate - at b = 0 the
+  closed-form draw loses its shift term and returns the Maxwellian energy w
+  directly, which is a standard fission source model. Measured over 100k draws
+  at a = 1.025: mean 1.5406 MeV against the analytic Maxwellian 1.5a = 1.5375,
+  terminating like any other draw. R8 mirrored the precondition as `> 0`, so a
+  Maxwellian scenario validated as invalid and `nse_cli validate` exited 3.
+  This is the electron_f_max defect (a mirrored precondition one comparison
+  operator out) in the other direction: failing CLOSED, so no sweep for
+  "validates and then throws" could find it, and the boundary test bracketed
+  the interval from the rejecting side only. THE RULE: mirror the whole
+  precondition, and probe the boundary from BOTH sides - the accepting one is
+  where a too-tight rule hides. The format spells 0 as an ordinary finite
+  double, so nothing about the round trip changes.

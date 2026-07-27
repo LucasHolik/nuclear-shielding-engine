@@ -1,4 +1,4 @@
-// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R21.
+// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R22.
 //
 // validate() is pure, total and the ONLY semantic rule set - the GUI lists what
 // it returns and compile() throws on the first message - so every rule gets its
@@ -12,6 +12,7 @@
 
 #include "nse/data/data_set.hpp"
 #include "nse/data/presets.hpp"
+#include "nse/transport/source.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -227,6 +228,24 @@ TEST_CASE("validate R8: mono energy and Watt parameters", "[sim][scenario]")
   s.source.spectrum = SpectrumKind::watt;
   s.source.watt_b_per_MeV = -1.0;
   expect_problem(s, "Watt parameter b");
+
+  // b = 0 is ACCEPTED, and the boundary is probed rather than bracketed
+  // (R13's rule). WattSpectrumSource demands b >= 0 while demanding a > 0 and
+  // e_max > 0, and that asymmetry is deliberate: at b = 0 the closed-form draw
+  // collapses to its Maxwellian term, which is a standard fission source. This
+  // rule used to say `> 0` and refused it - a mirrored precondition one
+  // comparison operator away from the engine's, failing closed.
+  s = clean();
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.watt_b_per_MeV = 0.0;
+  REQUIRE(validate(s, repo_data()).empty());
+  // ... and the engine really does accept what validate() now passes through.
+  {
+    const nse::transport::PointIsotropic inner(
+        1.0, {0.0, 0.0, 0.0}, nse::transport::ParticleType::neutron);
+    REQUIRE_NOTHROW(
+        nse::transport::WattSpectrumSource(inner, 1.025, 0.0, 20.0));
+  }
 
   s = clean();
   s.source.spectrum = SpectrumKind::watt;

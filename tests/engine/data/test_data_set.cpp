@@ -233,6 +233,24 @@ TEST_CASE("DataSet::bind leaves the Material untouched when a library is "
       Catch::Matchers::ContainsSubstring("neutron_thermal.bin"));
   CHECK_FALSE(resin.is_bound());
   CHECK_FALSE(resin.is_neutron_bound());
+
+  // The second indirect one: restricted electron thresholds reach for
+  // relaxation.bin through an OPTION rather than by asking for it. The
+  // photon and electron libraries are both here, so the photon binding is
+  // the one that must not have happened when the throw arrives.
+  const ScratchDir no_relax("partial3");
+  no_relax.copy_from_repo("photon.bin");
+  no_relax.copy_from_repo("electron.bin");
+  const DataSet without_relaxation(no_relax.path());
+  Material steel = make_material(*find_preset("Steel"));
+  BindRequest restricted;
+  restricted.photon = true;
+  restricted.electron = true;
+  restricted.thresholds = ElectronThresholds{0.05, 0.05};
+  REQUIRE_THROWS_WITH(without_relaxation.bind(steel, restricted),
+                      Catch::Matchers::ContainsSubstring("relaxation.bin"));
+  CHECK_FALSE(steel.is_bound());
+  CHECK_FALSE(steel.is_electron_bound());
 }
 
 TEST_CASE("DataSet::bind applies photon, neutron and electron in that order",

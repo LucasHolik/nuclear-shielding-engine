@@ -5,10 +5,23 @@
 #include <cstddef>
 #include <exception>
 #include <span>
+#include <string>
 #include <utility>
 
 namespace nse::app
 {
+
+namespace
+{
+// The neutron-stage reason when stage 1 never got off the ground. Says which
+// stage failed, so the panel does not report a photon problem as a neutron
+// one while still honouring "empty means bound".
+std::string no_presets(const std::string &photon_error)
+{
+  return "no preset materials are bound at all (the photon stage failed): " +
+         photon_error;
+}
+} // namespace
 
 PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
     : data_(std::make_unique<nse::data::DataSet>(data_dir))
@@ -19,6 +32,12 @@ PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
     // them there is nothing to list. Non-fatal: the window opens and the panel
     // shows this string.
     error_ = data_->photon_error();
+    // neutron_error_ too, and this is not belt and braces: the header promises
+    // it is empty ONLY when the presets really are neutron-bound, and on this
+    // path nothing is bound at all. Leaving it empty made a total failure read
+    // as a clean neutron stage to anyone who asked that question rather than
+    // ok(); the G5 panels are exactly the consumer that will.
+    neutron_error_ = no_presets(error_);
     return;
   }
 
@@ -49,6 +68,7 @@ PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
   {
     entries_.clear();
     error_ = ex.what();
+    neutron_error_ = no_presets(error_); // same reason as above
     return;
   }
 
