@@ -79,7 +79,9 @@ public:
   {
     return data_->neutron_thermal();
   }
-  // Empty only when the presets really are neutron-bound. This is NOT just the
+  // Empty only when the presets really are neutron-bound — including when the
+  // PHOTON stage failed, where nothing is bound at all and this carries that
+  // reason rather than staying misleadingly empty. This is NOT just the
   // DataSet's open error: the library can open cleanly and the bind still
   // fail, and the panel needs to be told which happened.
   const std::string &neutron_error() const { return neutron_error_; }
