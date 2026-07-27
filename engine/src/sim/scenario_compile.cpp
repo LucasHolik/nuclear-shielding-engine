@@ -2,8 +2,11 @@
 
 #include "nse/data/presets.hpp"
 
+#include <locale>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace nse::sim
@@ -75,6 +78,27 @@ transport::LoopConfig make_config(const Scenario &s,
     cfg.electron_straggling = e.straggling;
   }
   return cfg;
+}
+
+// The highest energy this source can emit. `mono` emits exactly its energy;
+// the Watt sampler resamples whole above its ceiling and returns a draw in
+// (0, e_max), so e_max is the supremum and is itself never emitted.
+double max_source_energy(const SourceSpec &spec)
+{
+  return spec.spectrum == SpectrumKind::watt ? spec.watt_e_max_MeV
+                                             : spec.energy_MeV;
+}
+
+// Numbers inside a message go through the classic locale, for the reason
+// scenario_validate.cpp's num() gives: a GUI process may have imbued a
+// comma-decimal global locale, and a message that reads "20,0 MeV" on one
+// machine is a bug report waiting to happen.
+std::string num(double v)
+{
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << v;
+  return out.str();
 }
 
 // The one branch point for source kinds and spectra (the containment rule):
@@ -149,6 +173,32 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
     setup->materials_.push_back(std::move(material));
   }
 
+  // --- 2b. the neutron source must fit the bound data window --------------
+  // A neutron above a material's union-grid ceiling is a configuration error
+  // the NeutronLoop throws on mid-flight ("source out of window"), and with a
+  // Watt spectrum that is the worst possible shape: the tail above the ceiling
+  // is rare, so a short run passes and a long one dies hours in. Said here and
+  // not in validate() because the ceiling is the intersection of the BOUND
+  // nuclides' evaluations - it exists only once a Material has been bound, and
+  // validate() never binds (it consults the DataSet for availability, never
+  // for physics). This is the same bucket as a bind failure, which every
+  // caller of compile() already handles: nse_cli exits 1 and the app reports
+  // the sentence beside the geometry.
+  if(scenario.physics.neutrons &&
+     scenario.source.species == transport::ParticleType::neutron)
+  {
+    const double e_source = max_source_energy(scenario.source);
+    for(const std::unique_ptr<data::Material> &m : setup->materials_)
+      if(e_source > m->neutron_e_max())
+        throw std::invalid_argument(
+            "compile: the neutron source reaches " + num(e_source) +
+            " MeV, above the " + num(m->neutron_e_max()) +
+            " MeV ceiling of the neutron data bound for material '" +
+            m->name() +
+            "'; lower the source energy (watt_e_max_MeV for a Watt spectrum) "
+            "to that value or below.");
+  }
+
   // --- 3. geometry: nested shells, each cylinder_i minus cylinder_{i-1} ---
   CsgGeometryBuilder builder;
   ShapeHandle previous;
@@ -201,6 +251,11 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
   setup->photon_processes_ = physics::make_photon_processes(
       relaxation, scenario.physics.production_cutoff_MeV,
       scenario.physics.coupling == CouplingMode::coupled);
+  // NOT gated on photon_cascade, deliberately: make_electron_processes'
+  // relaxation pointer must MATCH the one bind_electron was given (its
+  // contract), and DataSet::bind always passes the DataSet's. photon_cascade
+  // switches the PHOTOELECTRIC cascade; gating this on it would leave a
+  // manager without relaxation reading a Material bound with it.
   if(transports_electrons(scenario))
     setup->electron_processes_ = physics::make_electron_processes(
         data.relaxation(), scenario.physics.production_cutoff_MeV,

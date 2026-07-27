@@ -126,20 +126,39 @@ TEST_CASE("CSV values are full precision and locale independent",
 {
   const Run &run = tiny_run();
 
+  // A hostile locale: comma decimal point AND digit grouping. The grouping
+  // half is what catches the INTEGER columns - history counts, cell and bin
+  // indices - which do not go through the double helpers and so are covered
+  // only by each writer's ImbueClassic guard. write_deposition_csv alone does
+  // not exercise it: its one bare integer is a cell index below 1000.
   struct CommaDecimal : std::numpunct<char>
   {
     char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '.'; }
     std::string do_grouping() const override { return "\3"; }
   };
-  std::ostringstream classic_out;
-  nse::sim::write_deposition_csv(classic_out, *run.setup);
 
+  // A history count big enough for grouping to bite. Only the REPORTED number
+  // changes; re-running the transport would prove nothing extra.
+  RunResult big = run.result;
+  big.histories = 1234567;
+
+  const auto emit_all = [&] {
+    std::ostringstream out;
+    nse::sim::write_summary_csv(out, *run.setup, big);
+    nse::sim::write_deposition_csv(out, *run.setup);
+    nse::sim::write_spectrum_csv(out, *run.setup, ParticleType::photon);
+    nse::sim::write_run_summary(out, *run.setup, big);
+    return out.str();
+  };
+
+  const std::string classic_all = emit_all();
   const std::locale saved = std::locale::global(
       std::locale(std::locale::classic(), new CommaDecimal));
-  std::ostringstream comma_out;
+  std::string comma_all;
   try
   {
-    nse::sim::write_deposition_csv(comma_out, *run.setup);
+    comma_all = emit_all();
   }
   catch(...)
   {
@@ -147,7 +166,17 @@ TEST_CASE("CSV values are full precision and locale independent",
     throw;
   }
   std::locale::global(saved);
-  REQUIRE(comma_out.str() == classic_out.str());
+  REQUIRE(comma_all == classic_all);
+
+  // Belt and braces: name the failure mode rather than relying on the two
+  // strings differing somewhere. A separator inside a CSV integer field is not
+  // a cosmetic difference - it splits the field.
+  CHECK_THAT(classic_all,
+             Catch::Matchers::ContainsSubstring("histories,1234567"));
+  CHECK_THAT(classic_all, !Catch::Matchers::ContainsSubstring("1.234.567"));
+
+  std::ostringstream classic_out;
+  nse::sim::write_deposition_csv(classic_out, *run.setup);
 
   // Full precision, not display precision: the cavity volume is
   // pi * 40^2 * 180, an irrational number, and the CSV must carry enough

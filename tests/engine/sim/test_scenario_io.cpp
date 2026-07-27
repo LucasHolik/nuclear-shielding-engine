@@ -12,14 +12,19 @@
 
 #include "nse/sim/scenario_io.hpp"
 
+#include "nse/data/data_set.hpp"
+#include "nse/data/presets.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <locale>
 #include <sstream>
 #include <string>
+#include <vector>
 
 using nse::sim::CouplingMode;
 using nse::sim::read_scenario;
@@ -84,9 +89,15 @@ Scenario sample()
   s.physics.electrons.k_cut_MeV = std::numeric_limits<double>::infinity();
   s.physics.electrons.f_max = 0.05;
   s.physics.electrons.ms = true;
+  // highland is the non-default enum, so the writer's ms_model branch is
+  // exercised; mu_cut therefore stays at -1, because R21 forbids the SPLIT
+  // under the full-sphere model. The pairing matters: this fixture must keep
+  // validating clean, since the round-trip SCOPE cases below assert against
+  // it, and a fixture that quietly stopped validating would make every
+  // REQUIRE_FALSE(validate(...).empty()) pass for the wrong reason.
   s.physics.electrons.ms_model = nse::transport::MsModel::highland;
   s.physics.electrons.s_max = 0.3;
-  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.mu_cut = -1.0;
   s.physics.electrons.exact_boundaries = true;
   s.physics.electrons.straggling = true;
   s.physics.electrons.in_flight_annihilation = true;
@@ -239,6 +250,114 @@ TEST_CASE("scenario round trip: write(read(f)) is byte-exact on canonical files"
   REQUIRE(write_scenario(read_scenario(normalised, "<b>")) == normalised);
 }
 
+TEST_CASE("everything validate() accepts survives read(write(s))",
+          "[sim][scenario_io][validation][committed]")
+{
+  // The reverse round-trip guarantee is SCOPED to scenarios validate()
+  // accepts (docs/scenario_format.md 5), and the rules that earn the scope are
+  // the things a file cannot express. Every one of them is checked here from
+  // the I/O side, so the coupling between the two rule sets is pinned in one
+  // place: if any of these validate() rules is ever relaxed, this fails.
+  const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
+
+  // The fixture itself must validate, ASSERTED rather than assumed: every
+  // case below breaks one thing and requires validate() to object, and a
+  // fixture that had quietly stopped validating would satisfy all of them
+  // without testing anything.
+  {
+    const std::vector<std::string> problems =
+        nse::sim::validate(sample(), data);
+    INFO("sample() problems: " << (problems.empty() ? std::string("<none>")
+                                                    : problems[0]));
+    REQUIRE(problems.empty());
+    REQUIRE(read_scenario(write_scenario(sample()), "<memory>") == sample());
+  }
+
+  // (a) surrounding whitespace: rejected, and would not have round-tripped.
+  Scenario spaced = sample();
+  spaced.name = "round trip ";
+  REQUIRE_FALSE(nse::sim::validate(spaced, data).empty());
+  CHECK(read_scenario(write_scenario(spaced), "<memory>").name == "round trip");
+
+  // (b) a non-finite double outside the three keys that admit `inf`:
+  // rejected, and the writer's `inf` would not have parsed back.
+  Scenario infinite = sample();
+  infinite.physics.energy_cutoff_MeV = std::numeric_limits<double>::infinity();
+  REQUIRE_FALSE(nse::sim::validate(infinite, data).empty());
+  CHECK_THROWS_AS(read_scenario(write_scenario(infinite), "<memory>"),
+                  ScenarioSyntaxError);
+
+  // (b2) the other side of the same coin: electron_s_max IS one of the three,
+  // because +inf is the engine's documented "no step cap" mode. It validates
+  // AND round-trips, which is how the scope stays a statement about what a
+  // file can carry rather than a licence to forbid engine modes.
+  Scenario uncapped = sample();
+  uncapped.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  REQUIRE(nse::sim::validate(uncapped, data).empty());
+  CHECK(read_scenario(write_scenario(uncapped), "<memory>") == uncapped);
+
+  // (c) the same, for the source doubles this kind/spectrum does NOT consume.
+  // They are written regardless, so "unused" never means "unchecked" - the
+  // hole that let `energy_MeV = inf` under watt save to an unloadable file.
+  const double inf = std::numeric_limits<double>::infinity();
+  const auto rejected_and_unwritable = [&](const Scenario &s) {
+    REQUIRE_FALSE(nse::sim::validate(s, data).empty());
+    CHECK_THROWS_AS(read_scenario(write_scenario(s), "<memory>"),
+                    ScenarioSyntaxError);
+  };
+  Scenario watt_energy = sample();
+  watt_energy.source.spectrum = SpectrumKind::watt;
+  watt_energy.source.energy_MeV = inf;
+  rejected_and_unwritable(watt_energy);
+
+  Scenario mono_watt_a = sample();
+  mono_watt_a.source.spectrum = SpectrumKind::mono;
+  mono_watt_a.source.watt_a_MeV = inf;
+  rejected_and_unwritable(mono_watt_a);
+
+  Scenario isotropic_direction = sample();
+  isotropic_direction.source.kind = SourceKind::point_isotropic;
+  isotropic_direction.source.direction = {
+      std::numeric_limits<double>::quiet_NaN(), 0.0, 1.0};
+  rejected_and_unwritable(isotropic_direction);
+
+  // (c2) the same, for a flux tally that is switched OFF. `enabled` scopes the
+  // tally's MEANING; the writer emits its edges and its table name either way,
+  // so "not scored" never means "not written". The dose-table name is a text
+  // field, so it fails the quiet way - trimmed on read-back - while a
+  // non-finite edge fails loudly.
+  Scenario disabled_inf = sample();
+  disabled_inf.tallies.electron.enabled = false;
+  disabled_inf.tallies.electron.edges_MeV = {1e-3, inf};
+  rejected_and_unwritable(disabled_inf);
+
+  Scenario disabled_table = sample();
+  disabled_table.tallies.electron.enabled = false;
+  disabled_table.tallies.electron.dose_table = "icru95_photon ";
+  REQUIRE_FALSE(nse::sim::validate(disabled_table, data).empty());
+  CHECK(read_scenario(write_scenario(disabled_table), "<memory>")
+            .tallies.electron.dose_table == "icru95_photon");
+
+  // (d) a shell holding BOTH material forms. This one does not throw on
+  // read-back - the writer emits only the preset, so it parses fine and comes
+  // back a DIFFERENT scenario, which is the quieter failure of the two.
+  Scenario both_forms = sample();
+  both_forms.shells[0].material.preset = "Water";
+  both_forms.shells[0].material.inline_spec = {
+      "leftover",
+      nse::data::FractionKind::atom,
+      {{1, 1.0}},
+      1.0,
+      nse::data::neutron::ThermalLaw::none};
+  REQUIRE_FALSE(nse::sim::validate(both_forms, data).empty());
+  CHECK_FALSE(read_scenario(write_scenario(both_forms), "<memory>") ==
+              both_forms);
+
+  // The sample itself is valid, so it round trips - which is the guarantee.
+  REQUIRE(nse::sim::validate(sample(), data).empty());
+  REQUIRE(read_scenario(write_scenario(sample()), "<memory>") == sample());
+}
+
 TEST_CASE("the canonical form is LF-only with one trailing newline",
           "[sim][scenario_io]")
 {
@@ -282,6 +401,32 @@ TEST_CASE("scenario I/O is locale independent", "[sim][scenario_io][committed]")
   REQUIRE(written == write_scenario(sample()));
   REQUIRE(written.find(',') != std::string::npos); // list separators survive
   REQUIRE(back == sample());
+}
+
+TEST_CASE("the writer imbues the stream it is given, and puts it back",
+          "[sim][scenario_io]")
+{
+  // The ostream overload enforces its own locale independence rather than
+  // relying on every value happening to go through a locale-proof helper - and
+  // it restores what the caller had, because imbuing someone else's stream and
+  // walking away is a side effect nobody asked for.
+  struct CommaDecimal : std::numpunct<char>
+  {
+    char do_decimal_point() const override { return ','; }
+  };
+  const std::locale comma(std::locale::classic(), new CommaDecimal);
+
+  std::ostringstream out;
+  out.imbue(comma);
+  write_scenario(out, sample());
+
+  CHECK(out.str() == write_scenario(sample()));
+  // Decimal points are '.' and list separators are ', ', both in one line.
+  CHECK_THAT(out.str(), Catch::Matchers::ContainsSubstring(
+                            "position_cm = 1.5, -2.25, 0.125"));
+  // The caller's locale survives the call.
+  CHECK(std::use_facet<std::numpunct<char>>(out.getloc()).decimal_point() ==
+        ',');
 }
 
 TEST_CASE("the reader tolerates one trailing CR per line",
@@ -384,13 +529,24 @@ TEST_CASE("S8: malformed numbers, bools, enums, vectors and lists",
                      "edges_MeV = 1, two\ndose_table =\n\n[tally.flux.neutron]"),
                55, "expected a number");
 
-  // `inf` is legal for exactly two keys; `nan` and `-inf` are legal nowhere.
+  // `inf` is legal for exactly three keys; `nan` and `-inf` are legal nowhere.
   expect_error(tweak("energy_MeV = 1", "energy_MeV = inf"), 19,
                "legal only for");
   expect_error(tweak("electron_w_cut_MeV = inf", "electron_w_cut_MeV = nan"),
                32, "not a finite number");
   expect_error(tweak("electron_w_cut_MeV = inf", "electron_w_cut_MeV = -inf"),
                32, "not a finite number");
+  // electron_s_max is the third, so `inf` parses there and -inf/nan still do
+  // not. The reader's message lists all three, so a user who spells `inf` in
+  // the wrong place is told where it IS legal.
+  expect_error(tweak("electron_s_max = 0.3", "electron_s_max = -inf"), 37,
+               "not a finite number");
+  expect_error(tweak("electron_s_max = 0.3", "electron_s_max = nan"), 37,
+               "not a finite number");
+  REQUIRE(read_scenario(tweak("electron_s_max = 0.3", "electron_s_max = inf"),
+                        "<m>")
+              .physics.electrons.s_max ==
+          std::numeric_limits<double>::infinity());
 }
 
 TEST_CASE("S9: an integer that does not fit or carries a sign",
@@ -462,6 +618,13 @@ TEST_CASE("S13: a shell names exactly one material form",
 
   // Neither form.
   expect_error(tweak("material = Water\n", ""), 8, "neither a 'material' key");
+
+  // An EMPTY `material` is neither form too, and it must say so where it is
+  // typed. The value model spells "inline" as an empty preset name, so without
+  // this rule the shell silently becomes an inline material the user never
+  // wrote and validate() reports three problems about a section that is not in
+  // the file.
+  expect_error(tweak("material = Water", "material ="), 10, "cannot be empty");
 }
 
 TEST_CASE("inline material: elements and fractions must be parallel",

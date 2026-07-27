@@ -2,6 +2,7 @@
 
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
+#include "sim/classic_locale.hpp"
 
 #include <iomanip>
 #include <locale>
@@ -15,6 +16,7 @@ namespace nse::sim
 namespace
 {
 
+using detail::ImbueClassic;
 using transport::ParticleType;
 
 const char *species_name(ParticleType species)
@@ -49,8 +51,12 @@ const FluxTallySpec &flux_spec(const RunSetup &setup, ParticleType species)
   return t.photon;
 }
 
-// Every number this module prints goes through here: full precision for the
-// CSV interchange columns, and always the classic locale.
+// Every DOUBLE this module prints goes through here: full precision for the
+// CSV interchange columns, and always the classic locale. The integers -
+// history counts, seeds, cell and bin indices - go straight to the caller's
+// stream, so each public writer opens with an ImbueClassic guard; between the
+// two, nothing this module emits can pick up a comma decimal point or a
+// thousands separator.
 std::string number(double v, int precision)
 {
   std::ostringstream out;
@@ -117,6 +123,7 @@ DoseResult fold_cell_dose(const RunSetup &setup, ParticleType species,
 void write_run_summary(std::ostream &out, const RunSetup &setup,
                        const RunResult &result)
 {
+  const ImbueClassic classic(out);
   const Scenario &s = setup.scenario();
   out << "scenario   : " << s.name << '\n'
       << "seed       : " << s.seed << '\n'
@@ -141,6 +148,7 @@ void write_run_summary(std::ostream &out, const RunSetup &setup,
 void write_cell_table(std::ostream &out, const RunSetup &setup,
                       const RunResult &result)
 {
+  const ImbueClassic classic(out);
   const tally::EnergyDepositionTally *dep = setup.tallies().deposition();
   const ParticleType kSpecies[] = {ParticleType::photon, ParticleType::neutron,
                                    ParticleType::electron};
@@ -176,6 +184,7 @@ void write_cell_table(std::ostream &out, const RunSetup &setup,
 void write_spectrum(std::ostream &out, const RunSetup &setup,
                     ParticleType species)
 {
+  const ImbueClassic classic(out);
   const tally::TrackLengthTally *flux = setup.tallies().flux(species);
   if(flux == nullptr)
     return;
@@ -196,6 +205,10 @@ void write_spectrum(std::ostream &out, const RunSetup &setup,
 void write_report(std::ostream &out, const RunSetup &setup,
                   const RunResult &result)
 {
+  // Guarded like the rest even though it only delegates: "every public writer
+  // opens with the guard" is a rule a later edit can follow, "this one does
+  // not need it yet" is not.
+  const ImbueClassic classic(out);
   write_run_summary(out, setup, result);
   write_cell_table(out, setup, result);
   write_spectrum(out, setup, ParticleType::photon);
@@ -206,6 +219,7 @@ void write_report(std::ostream &out, const RunSetup &setup,
 void write_spectrum_csv(std::ostream &out, const RunSetup &setup,
                         ParticleType species)
 {
+  const ImbueClassic classic(out);
   out << "cell,label,bin,e_lo_MeV,e_hi_MeV,flux_per_cm2_per_history,rel_error"
       << '\n';
   const tally::TrackLengthTally *flux = setup.tallies().flux(species);
@@ -222,6 +236,7 @@ void write_spectrum_csv(std::ostream &out, const RunSetup &setup,
 
 void write_deposition_csv(std::ostream &out, const RunSetup &setup)
 {
+  const ImbueClassic classic(out);
   out << "cell,label,material,volume_cm3,deposited_MeV_per_history,rel_error"
       << '\n';
   const tally::EnergyDepositionTally *dep = setup.tallies().deposition();
@@ -237,6 +252,7 @@ void write_deposition_csv(std::ostream &out, const RunSetup &setup)
 void write_summary_csv(std::ostream &out, const RunSetup &setup,
                        const RunResult &result)
 {
+  const ImbueClassic classic(out);
   out << "quantity,value\n"
       << "histories," << result.histories << '\n'
       << "seconds," << full(result.seconds) << '\n'

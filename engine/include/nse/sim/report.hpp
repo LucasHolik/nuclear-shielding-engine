@@ -16,7 +16,10 @@
 // Numbers go through streams imbued with std::locale::classic(), for the same
 // reason the scenario writer does: a GUI process may have imbued a
 // comma-decimal global locale, and a CSV whose decimal point moves between
-// machines is not an interchange format.
+// machines is not an interchange format. Every writer below imbues the stream
+// it is GIVEN and puts the caller's locale back, so the guarantee covers the
+// integer columns (history counts, cell and bin indices) as well as the
+// doubles - it is a property of the function, not of each line inside it.
 
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/simulation.hpp"

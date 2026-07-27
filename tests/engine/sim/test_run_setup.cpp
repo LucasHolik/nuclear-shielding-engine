@@ -26,11 +26,16 @@
 #include "nse/transport/source.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <numbers>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -75,12 +80,38 @@ constexpr Shell kCask[] = {
     {"Detector shell", "Air", 100.0, 150.0, 16.0},
 };
 
+// A logarithmic bin grid. The edges committed in examples/cask.nse came from
+// this function, so it is the independent re-derivation the drift check below
+// compares against.
+//
+// NOT bit-comparable across platforms, and that is a property of std::pow, not
+// of this code: pow is not required to be correctly rounded, and the three
+// libms we ship against disagree in the last place (glibc's is correctly
+// rounded; Apple's and the MSVC UCRT's are accurate to ~1 ulp). Committed
+// literals are therefore compared to a pow() result WITHIN A FEW ULP - see
+// kEdgeUlps and the note in docs/edge_cases.txt.
 std::vector<double> log_edges(double lo, double hi, int n)
 {
   std::vector<double> e;
   for(int i = 0; i <= n; ++i)
     e.push_back(lo * std::pow(hi / lo, double(i) / n));
   return e;
+}
+
+// Slack for one pow() rounding, and nowhere near enough to hide a real edit:
+// any actual change to a grid moves an edge by orders of magnitude, not bits.
+constexpr std::uint64_t kEdgeUlps = 4;
+
+// Bin edges agree to within kEdgeUlps, element by element.
+void require_edges_match(const std::vector<double> &actual,
+                         const std::vector<double> &expected)
+{
+  REQUIRE(actual.size() == expected.size());
+  for(std::size_t i = 0; i < expected.size(); ++i)
+  {
+    INFO("edge " << i);
+    REQUIRE_THAT(actual[i], Catch::Matchers::WithinULP(expected[i], kEdgeUlps));
+  }
 }
 
 Scenario cask_scenario(std::uint64_t histories)
@@ -254,6 +285,59 @@ TEST_CASE("compile: an invalid scenario throws the first validate message",
     // The message is validate()'s first problem, quoted verbatim.
     REQUIRE(std::string(ex.what()).find("name") != std::string::npos);
   }
+}
+
+TEST_CASE("compile: a neutron source above the bound data window is refused",
+          "[sim][compile][committed]")
+{
+  // The NeutronLoop throws "source out of window" the first time a neutron
+  // arrives above a material's union-grid ceiling. That is a mid-FLIGHT error
+  // from a run that compiled clean, and with a Watt spectrum it is the worst
+  // shape there is: the tail above the ceiling is rare, so a short run passes
+  // and a long one dies hours in. compile() says it up front instead.
+  //
+  // It cannot be a validate() rule: the ceiling is the intersection of the
+  // BOUND nuclides' evaluations, so it exists only after a bind, and
+  // validate() never binds.
+  Scenario s = cask_scenario(1);
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.energy_MeV = 30.0; // the committed libraries stop at 20 MeV
+  REQUIRE(nse::sim::validate(s, repo_data()).empty());
+  try
+  {
+    compile(s, repo_data());
+    FAIL("compile should have refused the out-of-window source");
+  }
+  catch(const std::invalid_argument &ex)
+  {
+    const std::string message = ex.what();
+    INFO("message: " << message);
+    // It names the energy, the ceiling and the material, so the fix is
+    // obvious without opening a data file.
+    REQUIRE(message.find("30") != std::string::npos);
+    REQUIRE(message.find("20") != std::string::npos);
+    REQUIRE(message.find("watt_e_max_MeV") != std::string::npos);
+  }
+
+  // The Watt ceiling is the checked quantity for a Watt spectrum, because the
+  // sampler resamples whole above it - this is the case a short run hides.
+  Scenario watt = cask_scenario(1);
+  watt.source.watt_e_max_MeV = 40.0;
+  REQUIRE(nse::sim::validate(watt, repo_data()).empty());
+  REQUIRE_THROWS_AS(compile(watt, repo_data()), std::invalid_argument);
+
+  // e_max EXACTLY at the ceiling is fine: the sampler returns a draw in
+  // (0, e_max), so the ceiling itself is never emitted. The committed cask
+  // sits here, which is why it has always worked.
+  REQUIRE_NOTHROW(compile(cask_scenario(1), repo_data()));
+
+  // A photon run is not subject to it at all, even with neutron transport on:
+  // nothing up-scatters past the window, so the source is the only way in.
+  Scenario photons = cask_scenario(1);
+  photons.source.species = ParticleType::photon;
+  photons.source.spectrum = SpectrumKind::mono;
+  photons.source.energy_MeV = 30.0;
+  REQUIRE_NOTHROW(compile(photons, repo_data()));
 }
 
 TEST_CASE("compile: two setups stay alive and independent (O3)",
@@ -462,6 +546,22 @@ TEST_CASE("examples/cask.nse is the cask this file describes",
   const Scenario from_file = nse::sim::read_scenario_file(
       std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
   Scenario expected = cask_scenario(from_file.histories);
+
+  // The tally edges are the one exception to "compare the whole value", and it
+  // is a portability rule rather than a weakening: they are pow()-derived, the
+  // file carries the digits THIS machine's libm produced, and pow is not
+  // required to be correctly rounded. Comparing them bit-exactly would fail on
+  // macOS or Windows over a last-place difference that means nothing. So check
+  // them numerically to a few ulp, then adopt the file's values so the
+  // field-for-field comparison below still covers every other field exactly -
+  // including that the edge COUNT and every other double are what they were.
+  require_edges_match(from_file.tallies.neutron.edges_MeV,
+                      expected.tallies.neutron.edges_MeV);
+  require_edges_match(from_file.tallies.photon.edges_MeV,
+                      expected.tallies.photon.edges_MeV);
+  expected.tallies.neutron.edges_MeV = from_file.tallies.neutron.edges_MeV;
+  expected.tallies.photon.edges_MeV = from_file.tallies.photon.edges_MeV;
+
   REQUIRE(from_file == expected);
 
   // ... and it compiles clean against the committed data.
