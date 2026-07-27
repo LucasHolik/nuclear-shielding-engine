@@ -422,7 +422,7 @@ deposition = true
 
 [tally.flux.neutron]
 enabled = true
-edges_MeV = 1e-08, 1.5399265260594848e-08, ...
+edges_MeV = 1e-08, 2.9177729906913334e-08, 8.5133992252078471e-08, ...
 dose_table = icrp74_neutron
 ```
 
