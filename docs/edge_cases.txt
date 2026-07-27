@@ -1166,3 +1166,19 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   FormatError from a bind that was attempted: the library was there and the
   material is what it could not serve. The header says so now instead of
   claiming more than it delivers.
+
+* Phase 9 G1 review (watt_b_per_MeV = 0 is the pure Maxwellian, and validate()
+  used to refuse it): WattSpectrumSource states its preconditions as a > 0,
+  e_max > 0 and b >= 0, and that asymmetry is deliberate - at b = 0 the
+  closed-form draw loses its shift term and returns the Maxwellian energy w
+  directly, which is a standard fission source model. Measured over 100k draws
+  at a = 1.025: mean 1.5406 MeV against the analytic Maxwellian 1.5a = 1.5375,
+  terminating like any other draw. R8 mirrored the precondition as `> 0`, so a
+  Maxwellian scenario validated as invalid and `nse_cli validate` exited 3.
+  This is the electron_f_max defect (a mirrored precondition one comparison
+  operator out) in the other direction: failing CLOSED, so no sweep for
+  "validates and then throws" could find it, and the boundary test bracketed
+  the interval from the rejecting side only. THE RULE: mirror the whole
+  precondition, and probe the boundary from BOTH sides - the accepting one is
+  where a too-tight rule hides. The format spells 0 as an ordinary finite
+  double, so nothing about the round trip changes.
