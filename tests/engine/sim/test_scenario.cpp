@@ -1,4 +1,4 @@
-// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R20.
+// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R21.
 //
 // validate() is pure, total and the ONLY semantic rule set - the GUI lists what
 // it returns and compile() throws on the first message - so every rule gets its
@@ -11,10 +11,12 @@
 #include "nse/sim/scenario.hpp"
 
 #include "nse/data/data_set.hpp"
+#include "nse/data/presets.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -232,6 +234,69 @@ TEST_CASE("validate R8: mono energy and Watt parameters", "[sim][scenario]")
   expect_problem(s, "e_max");
 }
 
+TEST_CASE("validate R8: the source doubles are checked whether or not this "
+          "kind and spectrum consume them",
+          "[sim][scenario][scenario_io]")
+{
+  // The canonical form emits EVERY source key always, so a value the run
+  // ignores is still written - and a non-finite one is written as a token the
+  // reader rejects, which breaks the reverse round trip for a scenario
+  // validate() accepted (docs/scenario_format.md 5). Consumption and
+  // representability are different questions, so the range checks do not sit
+  // inside the branch that reads the value.
+  const double inf = std::numeric_limits<double>::infinity();
+
+  // energy_MeV is "read but unused" under watt - and still written.
+  Scenario s = clean();
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.energy_MeV = inf;
+  expect_problem(s, "source energy");
+
+  // ... and symmetrically, the Watt parameters under mono.
+  s = clean();
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.watt_a_MeV = inf;
+  expect_problem(s, "Watt parameter a");
+
+  s = clean();
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.watt_b_per_MeV = inf;
+  expect_problem(s, "Watt parameter b");
+
+  s = clean();
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.watt_e_max_MeV = -inf;
+  expect_problem(s, "e_max");
+}
+
+TEST_CASE("validate R7: the source direction is finite for every source kind",
+          "[sim][scenario][scenario_io]")
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  // `direction` is unused by an isotropic source, and still written.
+  Scenario s = clean();
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.direction = {nan, 0.0, 1.0};
+  expect_problem(s, "direction is not finite");
+
+  // For a pencil beam, finiteness is checked BEFORE the non-zero rule:
+  // norm2() of an infinite direction is +inf, which passes "> 0" while being
+  // unwritable, so the order is what makes the rule bite.
+  s = clean();
+  s.source.kind = SourceKind::pencil_beam;
+  s.source.direction = {inf, 0.0, 0.0};
+  expect_problem(s, "direction is not finite");
+
+  // A zero direction is finite, so an isotropic source still does not care -
+  // the R7 rule is unchanged, not widened.
+  s = clean();
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.direction = {0.0, 0.0, 0.0};
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
 TEST_CASE("validate R9: the source species needs its library",
           "[sim][scenario]")
 {
@@ -284,6 +349,84 @@ TEST_CASE("validate R11: electron thresholds exceed the cutoff and need "
   REQUIRE(validate(k, repo_data()).empty());
 }
 
+TEST_CASE("validate R21: mu_cut splits the elastic channel only with MS on "
+          "and the Goudsmit-Saunderson model",
+          "[sim][scenario]")
+{
+  // compile() carries mu_cut in the MsConfig it hands bind_electron, and it
+  // builds an MsConfig at all only when electron_ms is on - so mu_cut with MS
+  // off configures nothing and the run silently behaves as if it were -1.
+  Scenario s = clean();
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.ms = false;
+  expect_problem(s, "mu_cut");
+
+  // With MS on it is a live knob.
+  s.physics.electrons.ms = true;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // The ElectronLoop's precondition is a conjunction of three, and this is
+  // the second: a mixed-bound material run under the full-sphere Highland
+  // model drops the large-angle tail, so the loop refuses it - mid-flight,
+  // with a std::logic_error, after compile() reported success. Said here
+  // instead, in the user's terms, which is R11/R12's whole point.
+  s.physics.electrons.ms_model = nse::transport::MsModel::highland;
+  expect_problem(s, "goudsmit_saunderson");
+
+  // Highland is perfectly fine on its own - it is the SPLIT that needs GS.
+  s.physics.electrons.mu_cut = -1.0;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.ms_model = nse::transport::MsModel::goudsmit_saunderson;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // -1 is the documented "off" and needs nothing.
+  s = clean();
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.electrons.mu_cut = -1.0;
+  s.physics.electrons.ms = false;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // Inert under kerma with a neutral source, like every other electron switch
+  // (R12's precedent - the rule lives inside transports_electrons()).
+  s = clean();
+  s.physics.electrons.mu_cut = 0.9;
+  s.physics.electrons.ms = false;
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R5: a shell carries exactly one material form",
+          "[sim][scenario][scenario_io]")
+{
+  // The reader rejects a FILE that spells both (S13), but a Scenario built in
+  // code can hold both, and the writer emits only the preset - so the inline
+  // composition would vanish on save, silently. An editor that lets a user
+  // compose a mixture and then pick a preset is exactly how that arises.
+  Scenario s = clean();
+  s.shells[0].material.preset = "Water";
+  s.shells[0].material.inline_spec = {"leftover",
+                                      nse::data::FractionKind::atom,
+                                      {{1, 1.0}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
+  expect_problem(s, "exactly one material form");
+
+  // Either form ALONE is fine: clearing the inline composition ...
+  s.shells[0].material.inline_spec = {};
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // ... or clearing the preset name, which is how a Scenario spells "inline".
+  s.shells[0].material.inline_spec = {"leftover",
+                                      nse::data::FractionKind::atom,
+                                      {{1, 1.0}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
+  s.shells[0].material.preset.clear();
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
 TEST_CASE("validate R12: exact boundaries require multiple scattering",
           "[sim][scenario]")
 {
@@ -308,8 +451,41 @@ TEST_CASE("validate R13: the electron step knobs stay in range",
   s.physics.electrons.f_max = 1.5;
   expect_problem(s, "f_max");
 
+  // The interval is OPEN at 1, exactly as the ElectronLoop constructor has it
+  // ("must be in (0, 1)"). This is the value the rule used to admit and the
+  // loop then rejected, so it belongs in the suite by name: probing 0 and 1.5
+  // brackets the interval without ever touching the endpoint that was wrong.
+  s = clean();
+  s.physics.electrons.f_max = 1.0;
+  expect_problem(s, "f_max");
+
+  // Just inside is still clean, so the fix is a boundary move and not a
+  // blanket tightening.
+  s = clean();
+  s.physics.electrons.f_max = 0.999;
+  REQUIRE(validate(s, repo_data()).empty());
+
   s = clean();
   s.physics.electrons.s_max = 0.0;
+  expect_problem(s, "s_max");
+
+  s = clean();
+  s.physics.electrons.s_max = -1.0;
+  expect_problem(s, "s_max");
+
+  // +inf is the THIRD key the format spells as `inf`: it is the engine's
+  // documented "no step cap" mode (transport_loop.hpp), so validate() accepts
+  // it and the file carries it. -inf and nan are neither a mode nor writable.
+  s = clean();
+  s.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s = clean();
+  s.physics.electrons.s_max = -std::numeric_limits<double>::infinity();
+  expect_problem(s, "s_max");
+
+  s = clean();
+  s.physics.electrons.s_max = std::numeric_limits<double>::quiet_NaN();
   expect_problem(s, "s_max");
 
   s = clean();
@@ -375,6 +551,47 @@ TEST_CASE("validate R16: the variance-reduction knobs stay in range",
   expect_problem(s, "weight cutoff");
 }
 
+TEST_CASE("validate R22: implicit capture needs a weight floor",
+          "[sim][scenario]")
+{
+  // Survival biasing shrinks the weight at every collision and never absorbs
+  // the particle, so the weight floor is what ends the history. At 0 the
+  // comparison never fires - not even once the weight has underflowed to
+  // exactly zero - and a particle in a medium with a channel that does not
+  // lower its energy (coherent scattering in lead) walks forever. Verified:
+  // a SINGLE history of the two-shell scenario below does not finish.
+  Scenario s = clean();
+  s.vr.implicit_capture = true;
+  s.vr.weight_cutoff = 0.0;
+  expect_problem(s, "weight_cutoff must be greater than 0");
+
+  // Any floor at all is enough - the rule is about zero, not about taste.
+  s.vr.weight_cutoff = 1e-30;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // Roulette is deliberately NOT a substitute: it is a second switch that may
+  // be off, and roulette_survival = 1 - which R16 permits - never kills.
+  s.vr.weight_cutoff = 0.0;
+  s.vr.roulette = true;
+  s.vr.roulette_survival = 1.0;
+  expect_problem(s, "weight_cutoff must be greater than 0");
+
+  // Analog transport keeps weight 1, the floor never fires, and 0 is a
+  // legitimate "no floor".
+  s = clean();
+  s.vr.implicit_capture = false;
+  s.vr.weight_cutoff = 0.0;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // A negative floor is still R16's problem, not R22's, and only one message
+  // fires so the user is not told two things about one field.
+  s.vr.implicit_capture = true;
+  s.vr.weight_cutoff = -1.0;
+  const std::vector<std::string> problems = validate(s, repo_data());
+  REQUIRE(problems.size() == 1);
+  REQUIRE(mentions(problems, "weight cutoff is -1"));
+}
+
 TEST_CASE("validate R17: flux tally edges are at least two and ascending",
           "[sim][scenario]")
 {
@@ -390,11 +607,74 @@ TEST_CASE("validate R17: flux tally edges are at least two and ascending",
   s.tallies.photon.edges_MeV = {0.0, 1.0};
   expect_problem(s, "greater than 0");
 
-  // A disabled tally is not inspected: it carries no edges and that is fine.
+  // A disabled tally's GRID is not inspected: it carries no edges, or a grid
+  // nothing will score into, and either is fine.
   s = clean();
   s.tallies.photon.enabled = false;
   s.tallies.photon.edges_MeV.clear();
   s.tallies.photon.dose_table.clear();
+  REQUIRE(validate(s, repo_data()).empty());
+
+  s = clean();
+  s.tallies.photon.enabled = false;
+  s.tallies.photon.edges_MeV = {5.0, 1.0}; // descending, and one edge
+  s.tallies.photon.dose_table = "no_such_table";
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R17: a disabled flux tally is still WRITTEN, so it must be "
+          "representable",
+          "[sim][scenario][scenario_io]")
+{
+  // `enabled` scopes what a tally MEANS, never what a scenario file can carry:
+  // the canonical form emits edges_MeV and dose_table always
+  // (docs/scenario_format.md 3.4). The same rule as the source doubles - a
+  // value the run ignores is still written, and a non-finite edge goes out as
+  // a token the reader rejects. Skipping the whole tally when it is switched
+  // off is how a disabled tally holding `inf` used to validate clean and then
+  // save to a file that could never be loaded again.
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+
+  Scenario s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.edges_MeV = {1e-3, inf};
+  expect_problem(s, "no scenario file can carry");
+
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.edges_MeV = {nan, 1.0};
+  expect_problem(s, "no scenario file can carry");
+
+  // ... and the same for an ENABLED tally, which must not lose the message to
+  // the grid rules.
+  s = clean();
+  s.tallies.photon.edges_MeV = {0.01, inf};
+  expect_problem(s, "no scenario file can carry");
+
+  // A disabled tally's dose-table name is a text field like any other: it is
+  // written verbatim and read back trimmed, so whitespace loses bytes and a
+  // non-ASCII byte makes the file unreadable.
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "icru95_photon ";
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "caf\xc3\xa9";
+  expect_problem(s, "printable ASCII");
+
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "a\nb";
+  expect_problem(s, "printable ASCII");
+
+  // An UNKNOWN but representable name on a disabled tally is not a problem:
+  // nothing folds, and the file carries it back unchanged.
+  s = clean();
+  s.tallies.electron.enabled = false;
+  s.tallies.electron.dose_table = "no_such_table";
   REQUIRE(validate(s, repo_data()).empty());
 }
 
@@ -435,6 +715,8 @@ TEST_CASE("validate R20: no field carries a non-representable value",
 {
   // Seeds and history counts are u64, so nothing there can be
   // unrepresentable; the doubles are where NaN and stray infinities get in.
+  // The doubles a given kind/spectrum does NOT consume are the easy ones to
+  // miss and have their own cases above (R7 direction, R8 source doubles).
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double inf = std::numeric_limits<double>::infinity();
 
@@ -463,6 +745,48 @@ TEST_CASE("validate R20: no field carries a non-representable value",
   s = clean();
   s.physics.electrons.k_cut_MeV = nan;
   expect_problem(s, "k_cut");
+}
+
+TEST_CASE("validate: a text field cannot carry surrounding whitespace",
+          "[sim][scenario][scenario_io]")
+{
+  // Values are trimmed when read, so a field with a leading or trailing space
+  // comes back SHORTER - which would break the reverse round-trip guarantee
+  // (docs/scenario_format.md 5) silently, and, for the exact-match catalogues,
+  // shows up as a baffling "unknown preset material 'Air'". Every text field
+  // gets the rule.
+  Scenario s = clean();
+  s.name = "cask ";
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.shells[0].label = " inner";
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.shells[0].material.preset = "Water ";
+  expect_problem(s, "whitespace");
+  // ... and it says WHITESPACE, not "unknown preset material".
+  REQUIRE_FALSE(mentions(validate(s, repo_data()), "unknown preset material"));
+
+  s = clean();
+  s.shells[0].material.preset.clear();
+  s.shells[0].material.inline_spec = {
+      " mix", nse::data::FractionKind::atom, {{1, 1.0}}, 1.0,
+      nse::data::neutron::ThermalLaw::none};
+  expect_problem(s, "whitespace");
+
+  s = clean();
+  s.tallies.photon.dose_table = "icru95_photon ";
+  expect_problem(s, "whitespace");
+  REQUIRE_FALSE(mentions(validate(s, repo_data()), "unknown dose table"));
+
+  // Interior spaces are ordinary - "Borated resin" is a preset name.
+  s = clean();
+  s.shells[0].material.preset = "Borated resin";
+  s.name = "storage cask";
+  s.shells[0].label = "source cavity";
+  REQUIRE(validate(s, repo_data()).empty());
 }
 
 TEST_CASE("validate reports every problem, not just the first",

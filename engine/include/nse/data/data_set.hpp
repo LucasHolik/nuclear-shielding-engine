@@ -100,8 +100,15 @@ public:
   // Apply `request` to `mat`, in the fixed order photon -> neutron -> electron.
   // Throws std::runtime_error naming the missing library (and quoting its
   // error string) when the request asks for data this DataSet does not have;
-  // propagates FormatError from the bind itself. Never partially "succeeds"
-  // silently: a request either binds everything it asked for or throws.
+  // propagates FormatError from the bind itself.
+  //
+  // AVAILABILITY IS ALL-OR-NOTHING, and checked before the first binding is
+  // applied: if any library the request names is absent, `mat` is untouched
+  // when the throw arrives. A FormatError from a bind that was ATTEMPTED is
+  // the one case that can still leave a partly bound Material - the library
+  // was there and the material is what it could not serve - so a caller that
+  // means to reuse `mat` after catching must bind onto a copy (which is what
+  // the app's two-stage preset load does).
   void bind(Material &mat, const BindRequest &request) const;
 
 private:

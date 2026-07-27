@@ -1,10 +1,13 @@
 #include "nse/sim/scenario_io.hpp"
 
+#include "sim/classic_locale.hpp"
+
 #include <algorithm>
 #include <charconv>
-#include <initializer_list>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
+#include <initializer_list>
 #include <iomanip>
 #include <ios>
 #include <istream>
@@ -12,6 +15,9 @@
 #include <locale>
 #include <ostream>
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nse::sim
@@ -39,6 +45,11 @@ std::string_view trim(std::string_view s)
     s.remove_suffix(1);
   return s;
 }
+
+// write_scenario(ostream &) promises locale independence in its header; the
+// guard that keeps it is shared with report.cpp, which makes the same promise
+// (sim/classic_locale.hpp).
+using detail::ImbueClassic;
 
 // A double, written so it round-trips bit-exactly, through a classic-locale
 // stream (never printf: a GUI process may have imbued a comma-decimal global
@@ -144,8 +155,8 @@ public:
     return v;
   }
 
-  // `allow_inf` is true for exactly the two documented keys whose "off" state
-  // is +inf. NaN and -inf are never legal anywhere.
+  // `allow_inf` is true for exactly the three documented keys whose "no
+  // limit" state is +inf. NaN and -inf are never legal anywhere.
   double real(bool allow_inf = false) const
   {
     return parse_real(entry_.value, allow_inf);
@@ -237,8 +248,8 @@ private:
     if(text == "inf")
     {
       if(!allow_inf)
-        bad("'inf' is legal only for electron_w_cut_MeV and "
-            "electron_k_cut_MeV");
+        bad("'inf' is legal only for electron_w_cut_MeV, electron_k_cut_MeV "
+            "and electron_s_max");
       return std::numeric_limits<double>::infinity();
     }
     // Reject every other spelling of a non-finite value up front, so the
@@ -606,7 +617,19 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
                   "shell has neither a 'material' key nor an inline "
                   "[shell.material] section");
     if(named)
-      shell.material.preset = r.require("material").string_value();
+    {
+      const ValueReader material = r.require("material");
+      shell.material.preset = material.string_value();
+      // An EMPTY `material` is neither form: the value model spells "inline"
+      // as an empty preset name, so without this the shell would silently
+      // become an inline material the user never wrote, and validate() would
+      // report three problems about a section that is not in the file. Part
+      // of S13 - exactly one of the two forms, said where it is typed.
+      if(shell.material.preset.empty())
+        material.bad("names a preset material, so it cannot be empty; drop "
+                     "the key and add an inline [shell.material] section "
+                     "instead");
+    }
     else
       read_inline_material(cursor, *raw.material, shell.material.inline_spec);
     shell.outer_radius_cm = r.require("outer_radius_cm").real();
@@ -645,13 +668,15 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
     p.neutrons = r.require("neutrons").boolean();
     p.energy_cutoff_MeV = r.require("energy_cutoff_MeV").real();
     p.production_cutoff_MeV = r.require("production_cutoff_MeV").real();
-    // The only two keys that admit `inf` - it IS their documented off state.
+    // The three keys that admit `inf` - it IS their documented "no limit"
+    // state: the two Class II thresholds produce no discrete secondary, and
+    // s_max caps no step (transport_loop.hpp).
     p.electrons.w_cut_MeV = r.require("electron_w_cut_MeV").real(true);
     p.electrons.k_cut_MeV = r.require("electron_k_cut_MeV").real(true);
     p.electrons.f_max = r.require("electron_f_max").real();
     p.electrons.ms = r.require("electron_ms").boolean();
     p.electrons.ms_model = r.require("electron_ms_model").enumeration(kMsModels);
-    p.electrons.s_max = r.require("electron_s_max").real();
+    p.electrons.s_max = r.require("electron_s_max").real(true);
     p.electrons.mu_cut = r.require("electron_mu_cut").real();
     p.electrons.exact_boundaries =
         r.require("electron_exact_boundaries").boolean();
@@ -708,6 +733,8 @@ Scenario read_scenario_file(const std::filesystem::path &path)
 
 void write_scenario(std::ostream &out, const Scenario &s)
 {
+  const ImbueClassic classic(out);
+
   // Sections and keys in the order docs/scenario_format.md section 5 fixes.
   // '\n' rather than std::endl throughout: the writer always emits LF and the
   // caller opened the stream in binary mode.
@@ -821,8 +848,9 @@ void write_scenario(std::ostream &out, const Scenario &s)
 
 std::string write_scenario(const Scenario &scenario)
 {
+  // No imbue here: the ostream overload does it for whatever stream it is
+  // handed, this one included.
   std::ostringstream out;
-  out.imbue(std::locale::classic());
   write_scenario(out, scenario);
   return out.str();
 }

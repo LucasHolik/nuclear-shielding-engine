@@ -964,3 +964,205 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   failed roughly half of all builds. Intermittent is worse than always. The name
   lost its semicolon and CLAUDE.md's test-naming convention gained the rule
   beside its existing non-ASCII sibling (same seam, different failure mode).
+
+* Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
+  the reverse round-trip guarantee - read(write(s)) == s field for field - is
+  scoped to scenarios validate() ACCEPTS, and THREE rules earn that scope rather
+  than merely decorating it. (1) Values are trimmed when read, so a text field
+  with a leading or trailing space cannot survive a write/read cycle: it comes
+  back shorter, silently. (2) The writer emits +inf as `inf`, which the reader
+  legally accepts for exactly electron_w_cut_MeV and electron_k_cut_MeV, so a
+  non-finite double anywhere else writes a token the reader rejects. (3) A shell
+  may hold a preset name or an inline composition but never both: the writer
+  emits only the preset, so the composition would be dropped on save. All three
+  were reachable - `name = "cask "`, electron_s_max = +inf, and a preset name
+  left standing beside a composition each validated clean and then failed to
+  round trip - so all three are now validate() problems, and
+  tests/engine/sim/test_scenario_io.cpp pins the coupling from the I/O side so
+  relaxing any of them fails there. The whitespace rule pays a second dividend:
+  the catalogues match names EXACTLY, so an invisible trailing space used to
+  surface as "unknown preset material 'Air'". NOTE the two failure SHAPES: (1)
+  and (3) come back as a different scenario, quietly, while (2) throws on
+  read-back - and the quiet one is the dangerous one, because a GUI Save
+  reports success and the loss surfaces only on the next Load.
+
+* Phase 9 G1 review (an "unused" key is still a WRITTEN key): the canonical form
+  emits every key of every section always, so the source doubles a given
+  kind/spectrum does not consume - energy_MeV under `watt`, the three watt_*
+  parameters under `mono`, `direction` under `point_isotropic` - are still
+  written to the file. Range-checking them only inside the branch that READS
+  them is therefore not a saving but a hole: `energy_MeV = inf` with
+  `spectrum = watt` validated clean, saved, and produced a file the reader
+  legally refused. validate() now checks every source double unconditionally,
+  and docs/scenario_format.md 3.4 says so. THE RULE: consumption and
+  representability are different questions, and a validate() rule may be
+  conditioned on the former only when the writer is too. `direction` also shows
+  why ORDER matters within a rule - norm2() of an infinite direction is +inf,
+  which sails past the "non-zero for a pencil beam" test, so finiteness has to
+  be asked first.
+
+* Phase 9 G1 review (electron_mu_cut needs electron_ms, and used to be silently
+  inert without it): mu_cut is a BINDING-level choice - compile() carries it in
+  the MsConfig it hands Material::bind_electron, and it builds an MsConfig at
+  all only when electron_ms is on. So `electron_mu_cut = 0.9` with
+  `electron_ms = false` condensed no soft cone and built no discrete hard
+  elastic channel: the run behaved exactly as if mu_cut were -1, with nothing
+  said. That is the failure mode G1 rejected elsewhere by design (nse_cli's
+  --threads is ACCEPTED AND REFUSED rather than ignored), so validate() now
+  reports it, following R12's precedent - the rule lives inside
+  transports_electrons(), because like every other electron switch it is inert,
+  legitimately, under kerma with a neutral source.
+
+* Phase 9 G1 review (locale independence is a property of the FUNCTION, not of
+  each line in it): nse::sim::report promised in its header that its CSVs are an
+  interchange format independent of the process locale, and its DOUBLES were -
+  they went through classic-locale stringstreams. Its INTEGERS were not: the
+  history count, the seed and the cell/bin indices were streamed straight to the
+  caller's stream, so under a globally imbued grouping locale
+  `histories,1234567` came out `histories,1.234.567` - a separator that splits a
+  CSV field, not a cosmetic difference. The scenario writer had already learned
+  this and guards with an ImbueClassic; report.cpp now shares that guard
+  (engine/src/sim/classic_locale.hpp) and every public writer opens with it.
+  WHY THE EXISTING LOCALE TEST MISSED IT: it exercised only
+  write_deposition_csv, whose sole bare integer is a cell index below 1000, so
+  no grouping could occur. A locale test must include a value large enough to
+  group and cover the writer that prints a COUNT.
+
+* Phase 9 G1 review (an empty `material =` is neither material form): the value
+  model spells "inline composition" as an EMPTY preset name, so a shell whose
+  `material` key is present but empty used to slip past S13 and become an inline
+  material the user never wrote - validate() then reported three problems about
+  a [shell.material] section that is not in the file. The reader now hard-errors
+  on it, at the line the key is typed on, and says which of the two forms to
+  use. Recorded because the underlying asymmetry survives: empty-preset-means-
+  inline is still how a Scenario built in CODE spells it, and only the FILE
+  makes the empty spelling ambiguous.
+
+* Phase 9 G1 review (the app's preset load fails in two stages, not one): the
+  Attenuation panel plots photon cross sections and nothing else, so a neutron
+  library that opens but cannot bind a preset must leave the photon curves
+  standing. PresetMaterials binds photon first and commits, then binds neutron
+  onto COPIES and commits only on success; a stage-2 exception sets
+  neutron_error_ and leaves entries_ alone. Binding both in one pass and
+  clearing the whole list on any exception (which is what the G1 rewire briefly
+  did) turns a neutron-only problem into a blank panel, and also loses the
+  reason: DataSet::neutron_error() is EMPTY in exactly that case, because the
+  file opened fine and it was the bind that threw. Hence PresetMaterials keeps
+  its own neutron_error_ rather than forwarding the DataSet's.
+
+* Phase 9 G1 review (committed doubles derived from transcendentals are NOT
+  bit-comparable across platforms): examples/cask.nse carries its 35 tally bin
+  edges as 17-digit literals, and the drift check in
+  tests/engine/sim/test_run_setup.cpp re-derives the same grid in code with
+  `lo * std::pow(hi / lo, i / n)` and compares. That comparison was exact, which
+  made it a test of the host libm rather than of the file: std::pow is NOT
+  required to be correctly rounded, and the three libms this project ships
+  against disagree in the last place (glibc's pow is correctly rounded; Apple's
+  and the MSVC UCRT's are accurate to about 1 ulp). The literals were generated
+  on Linux/glibc, so the check could fail on macOS or Windows over a difference
+  with no physical meaning - and it would have looked like a data or format
+  problem, which it is not. The edges are now compared WITHIN 4 ULP and the rest
+  of the Scenario still compares exactly, field for field, including the edge
+  COUNT. Verified both ways: +1/+3/+4 ulp on an edge passes, +5 fails, and the
+  three real drift modes are still caught (a retuned edge, a dropped bin, an
+  unrelated field). THE RULE this leaves behind: a committed double that came
+  out of pow/exp/log may be compared to a re-derivation only with a tolerance.
+  sqrt is exempt - IEEE-754 requires it correctly rounded, which is why the
+  geometric bin midpoints (cask_harness.hpp, fold_flux_to_dose) stay exact.
+  Unrelated to the data pipeline: no .bin file is involved, and identical
+  nuclear data on every platform would not have changed this.
+
+* Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
+  approximation of them): the R11/R12/R21 family exists so a run that cannot
+  work is refused up front, in the user's terms, rather than throwing out of a
+  constructor or a transport step. Three of them were stated inexactly and each
+  one let a scenario validate clean and then die at run time.
+  (1) electron_f_max was checked against (0, 1] while the ElectronLoop
+  constructor demands (0, 1) - f_max = 1 threw std::invalid_argument, and the
+  rule's own test bracketed the interval with 0 and 1.5 without ever touching
+  the endpoint that was wrong. A boundary is exactly where a mirrored
+  precondition drifts, so it now has its own case, together with 0.999 to prove
+  the fix moved a boundary rather than tightening the rule.
+  (2) The ElectronLoop states the E4 mixed-elastic precondition as a
+  CONJUNCTION of three - electron_ms on, the Goudsmit-Saunderson model, and a
+  wired ElectronProcessManager - and R21 said only the first. mu_cut above -1
+  under the full-sphere Highland model therefore bound a mixed material,
+  compiled, and threw std::logic_error out of the first electron step (Highland
+  knows nothing of mu_cut, so the hard tail the soft cone leaves behind can
+  never be fired). The second arm is now a rule; the THIRD needs none, because
+  compile() builds an ElectronProcessManager whenever the run transports
+  charged particles - satisfied by construction, which is worth saying in the
+  code so the next reader does not add a rule for it.
+  THE RULE this leaves behind: when validate() mirrors a precondition stated
+  elsewhere, it must mirror the WHOLE of it, comparison operators included, and
+  the test must probe the boundary rather than bracket it.
+
+* Phase 9 G1 review (implicit capture without a weight floor never terminates):
+  survival biasing multiplies a particle's weight by Sigma_s/Sigma_t at every
+  collision and never absorbs it, so the deterministic weight floor is what
+  ends the history - "it guarantees termination of the shrinking-weight swarm
+  even with roulette off" (WeightControl, transport_loop.hpp). validate()
+  accepted weight_cutoff >= 0, and at exactly 0 the comparison `weight <
+  weight_cutoff` is never true - not even once the weight has underflowed to
+  exactly zero, since 0 < 0 is false. A photon in a medium with a channel that
+  does not lower its energy (coherent scattering in lead, which implicit
+  capture reaches because absorption no longer kills) then walks FOREVER:
+  measured, a SINGLE history of a two-shell cask did not finish in 120 s, where
+  the same scenario at 1e-12 finishes instantly. Not a slow run - nse_cli or
+  the GUI simply never comes back, which is the worst failure mode in the
+  phase. R22 now requires weight_cutoff > 0 whenever implicit_capture is on.
+  Low-weight roulette is deliberately NOT accepted as a substitute: it is a
+  second switch that may be off, and roulette_survival = 1 - which R16 permits
+  - never kills, so "roulette is on" is not the guarantee the floor is. Analog
+  runs keep weight 1, the floor never fires, and 0 stays a legitimate "no
+  floor" there. G1 is what made this reachable from a text file: before it,
+  weight_cutoff was a LoopConfig field only code could set.
+
+* Phase 9 G1 review (a neutron source above the bound data window, and why the
+  check is compile()'s and not validate()'s): the NeutronLoop hard-errors on a
+  neutron above a material's union-grid ceiling ("source out of window", N2-D6),
+  and G1 exposed both energies that can reach it - energy_MeV and
+  watt_e_max_MeV - as scenario fields checked only for `> 0`, where the
+  pre-G1 harness hard-coded the ceiling at 20 MeV. A mono source above the
+  window dies on the first history; a WATT ceiling above it is far worse, because
+  the tail above the window is rare - measured, 200 histories at
+  watt_e_max_MeV = 40 completed perfectly happily, so a smoke test passes and
+  the overnight run dies. compile() now refuses both, naming the energy, the
+  ceiling and the material. It is NOT a validate() rule and cannot become one:
+  the ceiling is the intersection of the BOUND nuclides' evaluations, so it
+  exists only after a bind, and validate() consults the DataSet for
+  availability and never for physics. That puts it in the same bucket as a bind
+  failure - an exception every caller of compile() already wraps - which is the
+  honest place for it rather than a fourth rule set. Equality is fine and is
+  what the committed cask relies on: the Watt sampler returns a draw in
+  (0, e_max), so e_max itself is never emitted.
+
+* Phase 9 G1 review (electron_s_max = +inf is an engine MODE, and the format
+  had quietly removed it): transport_loop.hpp documents "+inf with MS on still
+  deflects (unbounded step, not off)". R1 found that an inf s_max validated and
+  then failed to read back, and closed it by forbidding the value - diagnosis
+  right, half wrong. The reader now admits `inf` for electron_s_max as well as
+  the two Class II cuts, so the file carries what the engine has always
+  accepted; the round-trip guarantee is unaffected, because the writer emits
+  `inf` and the reader takes it for that key, symmetrically. THE RULE: the set
+  of keys a file may spell as `inf` is fixed by what the ENGINE accepts, not by
+  what is convenient to parse - a knob whose +inf is a real mode and cannot be
+  spelled is a capability the format has silently deleted. Stays
+  format_version = 1 under section 6's additive rule (an older build reading
+  the new spelling fails loudly on S8, quoting the key and the line).
+
+* Phase 9 G1 review (DataSet::bind was all-or-nothing about the CALL, not the
+  ARGUMENT): the header promised "a request either binds everything it asked
+  for or throws", and bind() asked each availability question immediately
+  before the binding it guarded. A photon+neutron request against a DataSet
+  with no neutron.bin therefore threw only AFTER the photon binding had been
+  written into the caller's Material - a partly bound object handed back
+  through an exception. Both callers happened to discard it, which is exactly
+  why the discipline had to stop being theirs to remember. Every availability
+  question (including the two INDIRECT ones - a declared thermal law, and
+  restricted electron thresholds - which name a second library through an
+  option rather than by asking for it) is now settled before the first binding
+  is applied. The one case that can still leave a partly bound Material is a
+  FormatError from a bind that was attempted: the library was there and the
+  material is what it could not serve. The header says so now instead of
+  claiming more than it delivers.

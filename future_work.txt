@@ -1,0 +1,174 @@
+FUTURE WORK
+===========
+
+Known problems and deferred work that are NOT scheduled into a phase, recorded
+so they are visible when the relevant phase is planned rather than rediscovered
+under time pressure. This is the register for work we have decided to do LATER
+and know we still owe.
+
+Distinct from its neighbours, on purpose:
+  * rough_plan.txt      - the plan: locked decisions and the milestone ladder.
+  * docs/edge_cases.txt - behaviours that ARE correct and are staying, with the
+                          reason and where they are pinned. Bugs get fixed, not
+                          listed there.
+  * this file           - things that are genuinely not right yet, with what it
+                          would take to make them right.
+
+Append entries; do not silently delete them. An entry leaves this file when the
+work lands (and the commit that lands it says so), or when we decide not to do
+it (and the entry says THAT, with the reason).
+
+
+-------------------------------------------------------------------------------
+FW-1  THE OFFLINE DATA PIPELINE DOES NOT RUN EVERYWHERE, AND CI NEVER RUNS IT
+-------------------------------------------------------------------------------
+Status:   open, not blocking today
+Owner:    unassigned
+Raised:   2026-07-26 (Phase 9 G1 review)
+See also: tools/data_pipeline/README.md "Platform support", rough_plan.txt
+          "PORTABILITY GOAL (backlog)"
+
+THE GOAL
+--------
+The whole stack should build and run natively on every platform we care about -
+Linux, macOS (incl. Apple Silicon), and Windows including ARM Windows - and that
+means the data pipeline too, not just the C++.
+
+The C++ half already clears this bar: engine, GUI, CLI and tests build and pass
+on Linux, macOS and Windows, and CI covers all three. The gap is entirely in
+tools/data_pipeline.
+
+
+THE PROBLEM, IN TWO PARTS
+-------------------------
+Part A - IT DOES NOT INSTALL ON WINDOWS.
+
+  tools/data_pipeline installs cleanly on Linux and macOS (including osx-arm64).
+  It does NOT install on native Windows. ARM Windows is the worst case - e.g. a
+  Windows VM on an Apple-Silicon Mac, which is a realistic developer setup for
+  this project, not a hypothetical.
+
+  Mechanism: the pinned scientific stack has few or no prebuilt win-arm64 wheels
+  on PyPI, so pip falls back to building from source, which wants an MSVC
+  toolchain and HDF5 development libraries, and generally fails. The pins
+  (tools/data_pipeline/pyproject.toml) are:
+
+      numpy==1.26.4      pinned: numpy >= 2 changed the ABI
+      scipy==1.11.4      pinned: scipy >= 1.12 removed `simps`
+      pandas==2.2.3
+      openmc @ git+https://github.com/openmc-dev/openmc@v0.13.3
+      (h5py and lxml arrive transitively via openmc)
+      requires-python >= 3.10, < 3.13
+
+  Note what those pin comments say: every pin exists to stay compatible with
+  openmc 0.13.3. openmc is the root of the constraint, not numpy or scipy.
+
+  x86-64 Windows is UNVERIFIED. Nobody has actually tried it. The pipeline
+  README currently asserts it "fares a little better but openmc + h5py on
+  Windows are still fragile" - that sentence is an expectation, not a test
+  result, and should be treated as such until someone runs it. Establishing
+  whether plain x86-64 Windows works is the cheapest first step here and would
+  usefully split the problem in two.
+
+Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
+
+  Found during the G1 review and worth as much attention as Part A.
+  tools/data_pipeline/tests/ holds 17 test files - the binary-format round
+  trips, the committed-binary checks, the XCOM/ESTAR validation gates, the
+  openmc-isolation test, determinism. NOTHING runs them:
+
+    * .github/workflows/ci.yml has no Python step at all (four jobs, all C++);
+    * none of scripts/ci-linux.sh, ci-linux-docker.sh, ci-mac.sh, ci-windows.bat
+      invokes pytest or python.
+
+  So the portability gap is not "the pipeline runs on 2 of 3 platforms" - it is
+  "the pipeline runs on 2 of 3 platforms and is verified on 0 of 3". A change to
+  the pipeline is currently checked by whoever remembers to run pytest by hand.
+
+
+WHY IT BLOCKS NOTHING TODAY
+---------------------------
+The pipeline is offline, regeneration-only tooling. The engine, the CLI, the
+GUI and the C++ tests read only the committed data/processed/*.bin files, which
+are validated by SHA-256 on open. No Python is needed to build, test, run or
+ship the project, on any platform. A contributor who never touches nuclear data
+will never notice this.
+
+That is exactly why it has survived nine phases, and exactly why it should be
+written down rather than left as folklore.
+
+
+WHY IT WILL EVENTUALLY BITE
+---------------------------
+1. "Regenerable cache" is only true for someone with a Linux or macOS box. The
+   moment the data must actually be regenerated - a new evaluated library, a
+   data_format.md version bump, a bug found in the preprocessor - a Windows-only
+   contributor is blocked completely, not merely inconvenienced.
+
+2. Phase 0 is a PROJECT GATE (CLAUDE.md): the pipeline is the only place raw
+   ENDF-6/ACE/HDF5 is ever read. An unrunnable, untested gate is a gate in name
+   only. Someone editing the preprocessor on Windows cannot run its tests to
+   find out whether they broke the format contract.
+
+3. It quietly forces the ~170 MB of committed binaries (neutron 70 MB, photon
+   50 MB, neutron_thermal 40 MB, electron 15 MB, relaxation 3 MB) to stay
+   committed, because for some developers that is the ONLY way to get them.
+   Coupled concern, not a separate one: fixing the pipeline is what would make
+   "regenerate instead of commit" a real option.
+
+4. It is the kind of debt that is cheap now and expensive later. The whole
+   dependency set is anchored to one pinned openmc tag, and the distance
+   between that tag and upstream only grows - so the cost of moving off it
+   rises with every month we do not.
+
+
+LIKELY PATHS (not yet chosen - deliberately)
+--------------------------------------------
+In rough order of increasing effort and increasing payoff:
+
+  (a) TEST WHAT WE HAVE. Add a CI leg that runs the pipeline's pytest suite on
+      Linux, then extend to macOS, then attempt Windows. This is Part B, it is
+      independent of Part A, and it is worth doing FIRST whatever we choose for
+      the rest: it turns "we think it works on macOS" into a fact and gives any
+      later port a regression net to land against. Cheapest item in this entry.
+
+  (b) RELAX THE PINS to whatever ships win-arm64 wheels. Bounded but not free:
+      the pins exist for openmc 0.13.3, so this means moving openmc first and
+      re-checking `simps` and the numpy 2 ABI. Would need the committed binaries
+      regenerated and byte-compared, which (a) makes safe to attempt.
+
+  (c) DROP THE h5py / HDF5 DEPENDENCY, reading the OpenMC HDF5 through a
+      pure-Python or wheel-only reader. h5py is the single worst offender for
+      source builds on Windows, so this removes most of the pain by itself.
+
+  (d) SHIP THE PIPELINE AS A CONTAINER OR SELF-CONTAINED CLI so no host Python
+      environment is needed anywhere. Sidesteps the wheel problem entirely
+      rather than solving it, and is the most honest fit for "offline tooling
+      you run twice a year" - but it makes the pipeline harder to hack on, which
+      is a real cost for the one component whose correctness gates all the data.
+
+Current mitigation, and it is a workaround rather than a fix: run the pipeline
+under WSL2, in a Linux container, or on the macOS side.
+
+
+WHAT WOULD "DONE" LOOK LIKE
+---------------------------
+  * `pip install -e tools/data_pipeline` succeeds on Linux, macOS and Windows,
+    including ARM Windows, with no compiler and no HDF5 dev libraries; AND
+  * the pipeline's pytest suite runs in CI on at least Linux and macOS, ideally
+    all three; AND
+  * regenerating data/processed/*.bin on any platform reproduces the committed
+    binaries, verified by their SHA-256 sidecars - because a pipeline that runs
+    everywhere but produces different bytes per platform is a worse problem than
+    the one we started with.
+
+That last clause is the one to design for from the start, not to discover at the
+end. It is the same class of problem as the pow() portability bug fixed in the
+G1 review (docs/edge_cases.txt): the moment a committed artefact is compared
+against a freshly computed one, "which platform computed it" becomes a question
+the design has to have an answer to.
+
+
+-------------------------------------------------------------------------------
+FW-2  (next entry goes here)
+-------------------------------------------------------------------------------
