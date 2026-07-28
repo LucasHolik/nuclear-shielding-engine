@@ -148,6 +148,63 @@ TEST_CASE("validate R3: radii and half heights increase strictly outward",
   expect_problem(s, "half height");
 }
 
+TEST_CASE("validate R23: every shell must have a usable volume",
+          "[sim][scenario]")
+{
+  // R3's stated purpose is "so every shell has a positive volume", and strict
+  // increase does not deliver it in binary64 at either end. Both ends are
+  // probed from BOTH sides, and the thresholds are the arithmetic's, not
+  // round numbers: pi*r^2*2h overflows just above r = 1e102 and underflows
+  // just below r = 1e-108.
+  Scenario s = clean();
+  s.shells.resize(1);
+
+  // UNDERFLOW, the innermost shell: its own volume rounds to zero.
+  s.shells[0].outer_radius_cm = 1e-110;
+  s.shells[0].half_height_cm = 1e-110;
+  s.source.position = {0.0, 0.0, 0.0};
+  expect_problem(s, "has a volume of 0 cm^3");
+  // ... and one decade up it is denormal but POSITIVE, so it is accepted:
+  // the rule is "greater than 0", not "big enough to be comfortable".
+  s.shells[0].outer_radius_cm = 1e-108;
+  s.shells[0].half_height_cm = 1e-108;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // OVERFLOW: pi*r^2*2h is +inf.
+  s.shells[0].outer_radius_cm = 1e103;
+  s.shells[0].half_height_cm = 1e103;
+  expect_problem(s, "past what pi*r^2*2h can represent");
+  // ... and one decade down it is enormous but finite, so it is accepted.
+  s.shells[0].outer_radius_cm = 1e102;
+  s.shells[0].half_height_cm = 1e102;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // The DIFFERENCE arm: two shells that R3 is happy with - strictly
+  // increasing in both dimensions - whose volumes are denormal and one ULP
+  // apart, so the outer shell has no volume left. R3 alone cannot see this.
+  const double r = 5e-108;
+  const double up = std::numeric_limits<double>::infinity();
+  Scenario d = clean();
+  d.shells[0] = {"inner", {"Water", {}}, r, r, 1.0};
+  d.shells[1] = {"outer", {"Lead", {}}, std::nextafter(r, up),
+                 std::nextafter(r, up), 1.0};
+  d.source.position = {0.0, 0.0, 0.0};
+  REQUIRE(d.shells[1].outer_radius_cm > d.shells[0].outer_radius_cm);
+  REQUIRE(d.shells[1].half_height_cm > d.shells[0].half_height_cm);
+  const std::vector<std::string> problems = validate(d, repo_data());
+  REQUIRE(mentions(problems, "shell 2: has a volume of 0 cm^3"));
+  REQUIRE(mentions(problems, "too close to shell 1's"));
+
+  // A geometry R3 already refused earns ONE message, not a derived second
+  // one about the volume it cannot have.
+  Scenario bad = clean();
+  bad.shells[0].outer_radius_cm = std::numeric_limits<double>::quiet_NaN();
+  REQUIRE_FALSE(mentions(validate(bad, repo_data()), "volume"));
+
+  // And the ordinary case is untouched.
+  REQUIRE(validate(clean(), repo_data()).empty());
+}
+
 TEST_CASE("validate R4: every shell importance is positive", "[sim][scenario]")
 {
   Scenario s = clean();
@@ -252,14 +309,21 @@ TEST_CASE("validate R6: the containment test does not overflow",
           "[sim][scenario]")
 {
   // rho was sqrt(x*x + y*y), whose squares overflow for |x| above ~1.3e154.
-  // Both coordinates below are finite and round-trip through a file, so
-  // "source position is not finite" was a false statement - and inside a
-  // geometry large enough to contain the point, a false rejection.
+  // The coordinate below is finite and round-trips through a file, so "source
+  // position is not finite" was a false statement about it.
+  //
+  // A geometry large enough to CONTAIN such a point is refused by R23 - x*x
+  // and r*r overflow at the same 1.3e154, so an outer radius that could hold
+  // this position has no finite volume. That is the honest outcome, and the
+  // point of this arm is that the position is no longer among the reasons.
   Scenario s = clean();
   s.shells[0] = {"inner", {"Water", {}}, 1e299, 1e299, 1.0};
   s.shells[1] = {"outer", {"Lead", {}}, 1e300, 1e300, 1.0};
   s.source.position = {1e200, 0.0, 0.0};
-  REQUIRE(validate(s, repo_data()).empty());
+  const std::vector<std::string> huge = validate(s, repo_data());
+  REQUIRE_FALSE(huge.empty());
+  REQUIRE(mentions(huge, "volume"));
+  REQUIRE_FALSE(mentions(huge, "position"));
 
   // The same point in the ordinary 20 cm geometry is still refused - and now
   // for the true reason, in the words the rule of record uses.

@@ -1265,23 +1265,39 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   check when the engine consumes a DERIVED quantity - a sum, a length, a
   normalised component. Find the division and check what it divides by.
 
-* Phase 9 G1 review P3 (a geometry can validate and still have no usable
-  volume - KNOWN, handed to P5 with the evidence rather than fixed here): R3
-  requires radii and half heights to increase strictly outward "so every shell
-  has a positive volume" (docs/scenario_format.md 3.2), and strict increase
-  does not deliver that in binary64, at either end of the range.
-  UNDERFLOW: an innermost shell at denorm_min validates clean and compile()
-  then throws "TrackLengthTally: volume must be > 0", which names neither the
-  shell nor the geometry. Two shells one ULP apart at cm scale are fine
-  (measured: 4.5e-12 cm^3, positive); the failure needs radii within about
-  1e-16 relative, which a 17-digit file can spell.
-  OVERFLOW, which is worse because it is SILENT: pi*r^2*2h overflows from
-  about r ~ 1e102 upward - the product overflows well before r^2 does - so the
-  innermost cell volume is inf and every shell outside it is inf - inf = -nan.
-  TrackLengthTally's check is the ONLY volume check in the seam, so a run with
-  the flux tallies off compiles clean and carries NaN volumes into the report
-  (measured: r = 1e150, deposition only, compiles; the same scenario with the
-  photon flux tally on throws). Both arms want one rule - every cell volume
-  finite and greater than 0, whatever the tallies are - in
-  scenario_compile.cpp / TallySet, which is P5's file set and where the plan
-  already asks for the zero-volume shell.
+* Phase 9 G1 review P3 (strict increase does not guarantee a volume, so
+  validate() checks the volumes themselves - R23): R3 requires radii and half
+  heights to increase strictly outward "so every shell has a positive volume"
+  (docs/scenario_format.md 3.2), and in binary64 that clause was not true at
+  either end of the range.
+  OVERFLOW: pi*r^2*2h overflows to +inf just above r = 1e102 - the product
+  goes long before r^2 does - so the innermost cell volume was inf and every
+  shell outside it was inf - inf = -nan. TrackLengthTally's "volume must be
+  > 0" was the ONLY volume check in the seam, so a run with the flux tallies
+  off compiled CLEAN and carried NaN volumes into the report (measured at
+  r = 1e150 with deposition only; the same scenario with the photon flux tally
+  on threw).
+  UNDERFLOW: pi*r^2*2h underflows to 0 just below r = 1e-108, and so does the
+  DIFFERENCE between two shells whose volumes are denormal and one ULP apart -
+  measured, r = 5e-108 with the next representable radius and half height
+  outside it gives an outer shell of volume exactly 0, with R3 perfectly
+  satisfied. That arm threw out of TrackLengthTally, naming no shell.
+  Both are now one validate() rule: every shell volume must be finite and
+  greater than 0, checked against shell_volumes() - the same function compile()
+  fills RunSetup::cell_volumes() from, so the rule and the run cannot disagree
+  about a shell's volume, and the formula has exactly one home. The rule fires
+  only when R3 has already passed, so a NaN radius still earns one message
+  rather than a derived second one. A denormal-but-positive volume (r = 1e-108,
+  v = 4.9e-324 cm^3) is ACCEPTED: the rule is "greater than 0", not "large
+  enough to be comfortable". The bounds are far outside any shielding geometry
+  - a 1e102 cm cylinder dwarfs the observable universe - so this guards
+  arithmetic rather than restricting modelling.
+  CORRECTION IN PLACE (the R4/R6 precedent): the P3 entry above says the
+  position rule's hypot fix WIDENED what validate() accepts, and that the
+  widening was checked against the round-trip guarantee. Both were true when
+  written, and the widening is now unreachable: x*x and r*r overflow at the
+  same 1.34e154, so any geometry large enough to contain a position whose rho
+  overflows has an infinite volume and R23 refuses it. What survives of that
+  fix is the sentence the user is shown - a position outside an ordinary
+  geometry now reports "not strictly inside" instead of the false "not finite"
+  - which is what its test pins.
