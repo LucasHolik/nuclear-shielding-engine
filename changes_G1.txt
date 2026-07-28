@@ -121,6 +121,18 @@ the numbers exist in exactly ONE place in code; tests/references/*.json and thei
 provenance notes remain the reference of record and the "keep in sync" note moved
 onto the engine header.
 
+CORRECTED BY THE G1 REVIEW, P2. The paragraph above is true of the CODE and reads
+as a strengthening, but for the TESTS this move was a weakening, and the log did
+not say so. Forwarding meant every dose assertion in the suite began reading its
+expected value from the object under test: of the 172 tabulated numbers, only
+about eight survived as an independent pin, and the "keep in sync" note on the
+header was unenforceable because nothing compared the engine tables to the JSONs.
+Driven rather than argued - transposing one digit of the ICRU-95 coefficient at
+0.5 MeV passed 400/400. P2 added a second, deliberate transcription of both JSONs
+in test_dose.cpp that pins every point, so the sync note is now enforced. The
+coefficients themselves were never wrong: all 172 agree exactly across the JSONs,
+the engine copy and the pre-G1 fixtures.
+
 C6 (P9.3) - Scenario + validate() (G1-D4, G1-D6)
 ------------------------------------------------
 Scenario is a run as a VALUE: plain aggregates, no member functions, every field

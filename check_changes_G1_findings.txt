@@ -707,3 +707,118 @@ consistent by test." Both done: 172 numbers verified three ways and now pinned
 permanently against the reference of record, and the coverage pair proven by a
 biconditional test that goes red when R18 drifts in either direction. The
 transcription was clean; the thing guarding it was not.
+
+
+P2 ADDENDUM - THE THREE HANDED-FORWARD ITEMS, CLOSED HERE INSTEAD
+=================================================================
+P2 originally recorded three items as notes for later phases. On the repo
+owner's instruction (2026-07-28: fix things when they arise rather than defer
+them) all three are closed in this commit. One of them turned out to contain a
+real defect in P2's OWN first attempt at the fix, which is recorded below
+rather than quietly corrected.
+
+
+P2-2  A REPORT COULD THROW IF R17 WERE EVER RELAXED
+      CLASS   D-C (a documented contract resting on a distant rule)
+      WHERE   engine/src/sim/report.cpp, fold_cell_dose; the contract is in
+              engine/include/nse/sim/report.hpp. Introduced by C9.
+      WHAT    report.hpp promises fold_cell_dose "cannot throw for a scenario
+              that compiled", and report.cpp:112 already guards one of the two
+              ways it could ("validate() rules this out; a report never
+              throws"). The other was ungarded. fold_flux_to_dose demands
+              bins+1 edges; TrackLengthTally DOCUMENTS an empty edge list as
+              one total-flux bin (track_length_tally.hpp:20,62), so a flux
+              tally built without edges arrives with bins() == 1 and 0 edges
+              and throws std::invalid_argument out of the middle of a report.
+              Nothing structural pairs the two - the only thing in the way is
+              R17 refusing an enabled tally with fewer than two edges, three
+              seams away in scenario_validate.cpp.
+      HOW     Reading, from P2's trace of the "never throws" claim, then bounded
+              by driving: RunSetup's default constructor is private with
+              compile() the only friend (run_setup.hpp:115-118), so a mismatched
+              setup CANNOT be built through the public seam, and the defect is
+              unreachable today. It is a latent dependency, not a live bug.
+      REACH   Nobody today. The exposure is entirely forward: G2's threading and
+              G5's panels both add callers, and an unbinned per-cell flux tally
+              is a mode TrackLengthTally already advertises, so the first
+              consumer to want a total-flux tally meets it.
+      FIX     fold_cell_dose returns `available = false` on a shape mismatch,
+              exactly as it already does for an unknown table and with the same
+              rationale - so the header's promise holds by construction rather
+              than by R17 staying as strict as it is today. NOT PINNED BY A
+              TEST, and that is stated rather than implied: the guard is
+              unreachable through the public seam for the same reason its
+              neighbour is, and manufacturing a RunSetup to reach it would mean
+              breaching the private constructor that O3 exists to enforce.
+              What IS pinned is the dependency itself - "a compiled flux tally
+              has bins+1 edges" in test_run_setup.cpp, whose refusal section
+              requires a sub-two-edge scenario not to compile at all. VERIFIED
+              FAILING when R17's `edges_MeV.size() < 2` check is disabled.
+      DOCS    report.hpp's contract now names both things it declines rather
+              than throws on, and says the guarantee does not rest on a distant
+              rule.
+
+
+P2-3  P2's OWN FIRST TEST FOR P2-2 DID NOT PIN WHAT ITS COMMENT CLAIMED
+      CLASS   D-G, self-inflicted
+      WHERE   tests/engine/sim/test_run_setup.cpp, "a compiled flux tally has
+              bins+1 edges", as first written in this session.
+      WHAT    The case asserted spec.edges_MeV.size() == flux->bins() + 1 over
+              a compiled cask, a one-bin grid and a disabled tally, and its
+              comment claimed it was "pinned here, where relaxing R17 makes it
+              red rather than making a report throw". It does no such thing.
+              Every scenario it compiles HAS a decent grid, so the pairing holds
+              regardless of what R17 does; R17 only bites on a scenario with
+              fewer than two edges, and the case never built one.
+      HOW     Driven, and only because it was driven. R17's size check was
+              replaced with `if(false)`, the suite rebuilt, and the case came
+              back GREEN - 13 assertions, all passing, with the rule it claimed
+              to pin entirely gutted. Had the poison not been run the comment
+              would have shipped as a false claim of coverage, which is the
+              exact shape R6 found and the taxonomy names D-G.
+      REACH   Tests only, but the reach of the CLAIM is what matters: a future
+              phase reading that comment would believe the R17 dependency was
+              guarded and could relax R17 with a green suite.
+      FIX     A fourth section that asserts the REFUSAL - an enabled tally with
+              zero edges, and one with a single edge, must not compile - which
+              is what relaxing R17 actually changes. VERIFIED FAILING with the
+              same `if(false)` poison in place (REQUIRE_THROWS_AS red, "no
+              exception was thrown where one was expected"), and green with R17
+              restored. The misleading comment is replaced with one that says
+              explicitly which section pins the dependency and which sections
+              do not, so the distinction is not lost again.
+      DOCS    none needed (test-local).
+
+
+P2-4  THE STAGE LOG'S ACCOUNT OF C5 READ AS A STRENGTHENING
+      CLASS   D-C (documented contract drift), the claim-audit shape
+      WHERE   changes_G1.txt, the C5 section. Deferred to P12 by P2's first
+              pass; closed here instead.
+      WHAT    C5's paragraph says the fixtures became forwarders "so the numbers
+              exist in exactly ONE place in code". True of the code, and the
+              right move - but for the TESTS the same change was a weakening,
+              and the log did not say so. That is the omission P2-1 is about.
+      FIX     A correction appended IN PLACE under the original paragraph
+              (R4/R6 precedent - corrections are marked, not rewritten away),
+              stating what forwarding cost the suite, that only ~8 of 172
+              numbers stayed independently pinned, that a transposed digit
+              passed 400/400, and that the coefficients themselves were never
+              wrong. P12 still owns the rest of the claim audit.
+      DOCS    this is the doc change.
+
+
+CROSS-PHASE OWNERSHIP (the third handed-forward item, closed)
+-------------------------------------------------------------
+"validate R18 and fold_flux_to_dose agree on coverage exactly" lives in
+tests/engine/sim/test_scenario.cpp, which P3 and P4 own. It stays there - it
+has to drive validate(), and clean()/repo_data() are in that file, so moving it
+would mean a second scenario fixture - but the case now carries a header saying
+it was added by P2, why it is in that file, and that P3/P4 own everything around
+it. The surprise, rather than the placement, was the thing worth fixing.
+
+
+CLAUDE.md
+---------
+The Git workflow section is removed entirely, on the repo owner's instruction
+(2026-07-28). It previously carried the 2026-07-06 standing instruction to
+commit everything straight to `main`. No other file in the repo cited it.

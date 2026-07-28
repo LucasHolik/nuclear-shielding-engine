@@ -722,6 +722,11 @@ TEST_CASE("validate R18: a dose table exists and covers every bin",
   REQUIRE(validate(s, repo_data()).empty());
 }
 
+// Added by the G1 review's P2 (dose tables), not by the phase that owns this
+// file. It lives here rather than in tests/engine/tally/test_dose.cpp because
+// it has to drive validate(), and clean() / repo_data() are here; moving it
+// would mean a second scenario fixture, which is worse. P3 and P4 own the rest
+// of the R1-R22 cases below and above it.
 TEST_CASE("validate R18 and fold_flux_to_dose agree on coverage exactly",
           "[sim][scenario][tally]")
 {

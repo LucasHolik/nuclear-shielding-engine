@@ -74,13 +74,6 @@ and do not let it drift from the code.
   reference only**, not the runtime data source (runtime uses preprocessed
   EPICS2017/ENDF data).
 
-## Git workflow
-
-- **Work on a branch, then merge.** Develop each piece of work on its own
-  branch and merge it into `main` when it is done and green — do not commit
-  directly to `main` (standing instruction from the repo owner, 2026-07-28,
-  superseding the earlier commit-straight-to-`main` rule).
-
 ## Standing conventions
 
 - Internal units: **MeV** (energy), **cm** (length) — nuclear-code convention.
