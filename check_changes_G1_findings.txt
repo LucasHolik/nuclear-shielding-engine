@@ -1,0 +1,193 @@
+PHASE 9 STAGE G1 - BUG-HUNT REVIEW: FINDINGS LOG
+================================================
+
+The running record for the review planned in check_changes_G1_plan.txt. One
+entry per finding, newest phase last, in the plan's section-5 format:
+
+    Pn-k  <one-line title in the shape "WHAT WAS WRONG">
+          CLASS   D-x (from plan section 2), or NEW CLASS: <name>
+          WHERE   file:line, and which of C1-C11 / R1-R6 introduced it
+          WHAT    what the code does, and what it was supposed to do
+                  (quote the contract of record)
+          HOW     how it was found - driver, test, reading
+          REACH   who can hit it today, and who will in G2-G6
+          FIX     the change, plus the test, plus "verified failing when
+                  reverted" or an explicit note that it was not
+          DOCS    edge_cases.txt / spec / header updates in the same change
+
+A phase that finds nothing says so explicitly, with what was driven. Silence
+is not a result.
+
+
+P0 - BASELINE AND HARNESS
+=========================
+NO FINDINGS. The baseline is green and reproducible; every claim P0 was asked
+to check reproduced. What was driven is below, so later phases can compare
+against it rather than re-establish it.
+
+
+THE DIFF UNDER REVIEW - RANGE CONFIRMED
+---------------------------------------
+The plan quotes `7c8c425..HEAD` as 57 files, +9229 / -549. Measured today:
+
+    git diff --shortstat 7c8c425..f6f8326   57 files, +9229 / -549   EXACT MATCH
+    git diff --shortstat 7c8c425..HEAD      58 files, +9901 / -549
+
+The difference is entirely c960c47, the commit that added
+check_changes_G1_plan.txt itself (1 file, +672) after the plan's numbers were
+taken: 58 - 57 = 1 and 9901 - 9229 = 672. The plan's range is correct as
+written; later phases should quote `7c8c425..HEAD` and expect the plan file to
+be the one extra path. Not a finding.
+
+
+BUILD MATRIX - ALL GREEN
+------------------------
+All four Linux CI jobs were run natively (scripts/ci-linux.sh), not just the
+two P0 names, because this container turned out able to build the GUI (see
+CONTAINER CAPABILITY below) and the extra legs were therefore available:
+
+  build-test       Release, NSE_WERROR=ON, NSE_BUILD_APP=ON     396/396 passed
+                   (engine + app + tests)                       184.27 s
+  engine-headless  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF    396/396 passed
+                   (Dependency-Inversion enforcement)           149.33 s
+  app-smoke        60 frames, xvfb + llvmpipe software GL       exit 0
+  debug-build      Debug, NSE_WERROR=ON, NSE_BUILD_APP=ON       396/396 passed
+                   (per-history energy audit live)              794.87 s
+
+  scripts/ci-linux.sh exit status: 0 ("all selected jobs passed") for both
+  invocations (engine-headless alone, then build-test app-smoke debug-build).
+
+So Release AND Debug, NSE_WERROR=ON, with NSE_BUILD_APP both OFF and ON, are
+all green. Toolchain: GCC 13.3.0 (Ubuntu 24.04), CMake 3.28.3, 4 cores.
+
+WARNINGS. 10 compiler warnings total across the two app-building trees, ALL of
+them in the FetchContent'd ImPlot sources (implot.cpp x3, implot_demo.cpp x2,
+in each of build-ci/linux and build-ci/linux-debug). ZERO warnings in our own
+targets, which is what NSE_WERROR=ON asserts - nse_warnings is applied to our
+targets only and third-party code is consumed via SYSTEM includes, so this is
+the designed behaviour, not a leak.
+
+
+TEST COUNT - THE 396 CLAIM IS TRUE
+----------------------------------
+changes_G1.txt asserts "Suite after R6: 396 green in Debug AND Release with
+NSE_WERROR=ON". Measured:
+
+    ctest -N                          Total Tests: 396
+    nse_tests --list-tests            396 test cases
+    ctest (Release, APP=OFF)          100% tests passed, 0 failed out of 396
+    ctest (Release, APP=ON)           100% tests passed, 0 failed out of 396
+    ctest (Debug,   APP=ON)           100% tests passed, 0 failed out of 396
+
+VERIFIED. Note the two counts are EQUAL - 396 Catch2 test cases discover as
+396 ctest tests, 1:1 - which is the harness check worth having rather than the
+headline number. CLAUDE.md warns that catch_discover_tests can silently drop
+tests when a name carries a non-ASCII byte or a semicolon, and a dropped test
+would show up here as ctest < Catch2 while every leg still reported green.
+Both hazards were checked directly over `--list-tests --verbosity high`:
+
+    non-ASCII bytes in the listing    0
+    semicolons in the listing         0
+
+So the suite is fully discovered, and the 396 in changes_G1.txt counts tests
+that actually RAN.
+
+
+THE THREE CLI CHECKS - RUN BY HAND, EXIT CODES ASSERTED
+-------------------------------------------------------
+Run by hand (not only inside run_cli_checks), against all three built trees -
+Release APP=OFF, Release APP=ON, and Debug:
+
+    nse_cli validate examples/cask.nse
+        -> "examples/cask.nse: valid", exit 0
+    nse_cli print examples/cask.nse | diff - examples/cask.nse
+        -> no diff, exit 0; `cmp` confirms BYTE-IDENTICAL to the committed file
+    nse_cli run examples/cask.nse --histories 20 --quiet
+        -> exit 0; 13548 bytes on stdout, ZERO bytes on stderr under --quiet
+
+All three pass in all three configurations. The stdout/stderr split holds under
+--quiet in the one arm P0 exercised (P9 owns the full redirection matrix).
+
+
+DATA DIRECTORY - ALL FIVE LIBRARIES PRESENT, AND BOTH ARMS ARE DRIVABLE
+-----------------------------------------------------------------------
+data/processed/ in this container holds all five binaries the engine reads:
+
+    photon.bin           50457872   10ca87f46a4ad0743433a334f48c1dcc
+    neutron.bin          70466784   5e64f758ef54218aeb3accd40192d7bd
+    neutron_thermal.bin  40128600   c775e9b0bb56c597562ee122d5977f9f
+    electron.bin         14862576   39b11dbd495a628a94717d613ad9b1ac
+    relaxation.bin        3318864   712d816b5ddbfb29fdc89b53eb43c111
+
+Resolution order (cli/src/main.cpp resolve_data_dir, matching the app):
+--data-dir, then NSE_DATA_DIR, then the compile-time NSE_DATA_DIR, which
+cmake sets to ${CMAKE_SOURCE_DIR}/data; DataSet then appends "processed".
+
+The DATA-PRESENT arm is therefore the default. The DATA-ABSENT and CORRUPT
+arms are reachable WITHOUT touching the committed files, via --data-dir at a
+scratch tree - which is the thing P1, P3 and P10 need to know before planning
+around it. Driven, all four exiting 3 (scenario invalid) as documented:
+
+    --data-dir <dir with an empty processed/>     exit 3
+    --data-dir <dir with no processed/ at all>    exit 3
+    --data-dir <a path that does not exist>       exit 3
+    --data-dir <processed/photon.bin truncated to 1 KiB>
+                                                  exit 3, and the photon message
+                                                  changes to "TOC extends past
+                                                  end of file" while the other
+                                                  four keep "No such file or
+                                                  directory"
+
+Two things worth carrying forward, both consistent with what R4 claimed and
+neither a finding: every one of the five messages NAMES ITS FILE by full path
+(D-H), and a corrupt photon.bin did NOT change the other four messages, which
+is the non-fatal independence P1 has to drive properly. P0 only observed it on
+one poisoning; P1 owns the full corruption matrix.
+
+
+CONTAINER CAPABILITY - THE GUI LINKS HERE, WHICH IT DID NOT FOR R1-R6
+----------------------------------------------------------------------
+Every previous pass recorded "the app was verified by compilation only; the GUI
+was not linked in this container" (R1-R5 and R6 alike). That constraint does
+NOT hold for this container. The GLFW build dependencies were missing at
+session start (xorg-dev, libwayland-dev, libxkbcommon-dev, wayland-protocols
+and libgl1-mesa-dev all absent; only libgl1-mesa-dri and xvfb were present),
+but they install cleanly from the Ubuntu archive after `apt-get update` - the
+first attempt 404s against a stale index, which is a container quirk and not a
+repo problem. With them installed:
+
+    build-test  links nse_app under NSE_BUILD_APP=ON with zero warnings in our
+                targets
+    app-smoke   runs 60 frames under xvfb + LIBGL_ALWAYS_SOFTWARE=1 and exits 0
+                (re-run by hand outside the script to confirm it is a real run
+                and not a silent no-op)
+
+CONSEQUENCE FOR P10. The plan's P10 says "if the GUI cannot be linked in this
+container, say so in the findings exactly as R1-R6 did, and drive the model TUs
+directly rather than claiming a smoke that did not run." That escape hatch is
+NOT needed: P10 can and should drive the real app binary through the non-fatal
+matrix (no data dir, empty data dir, photon only, corrupt files, unreadable
+scenario, scenario failing validate(), scenario throwing in compile()) rather
+than compiling the model TUs and inferring. This is the single most valuable
+thing P0 established, because P10 is where the plan itself says the remaining
+defects are most likely to sit.
+
+Any session picking this up must re-install those five packages first; they are
+container state, not repo state.
+
+
+BRANCH NOTE
+-----------
+The plan's section 1 names branch `claude/changes-g1-review-plan-me3lg3` for
+this review's commits. P0 was committed to `claude/phase-0-completion-09cndf`
+instead, on explicit instruction for this session. Later phases should confirm
+which branch is wanted before committing rather than assuming either.
+
+
+P0 EXIT: MET
+------------
+"A recorded, reproducible green baseline, or a first finding if it is not
+green." The baseline is green in all four CI jobs, the 396 claim is verified
+and shown to be fully discovered, the three CLI checks pass by hand in three
+configurations with `print` byte-identical, and both data arms are known to be
+drivable. P1 may start.
