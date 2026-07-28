@@ -32,7 +32,8 @@ behind `transport::Tallies`), `nse::sim::report` (the text/CSV interchange
 format), `nse::tally::dose_tables` (the committed coefficient sets, moved out of
 test fixtures), and a third top-level target, `nse_cli`. No physics changed
 except one reviewed exception: the two rival "Air" compositions were merged in
-favour of NIST dry air (G1-D3, recorded in `docs/edge_cases.txt`). Threading,
+favour of the NIST dry-air mixture, rounded to three decimals (G1-D3, recorded
+with its deviations in `docs/edge_cases.txt`). Threading,
 the mesh tally, track capture and the GUI panels are stages G2–G6.
 
 The previous milestone, **Phase 8 stage N5 (integral validation + close-out)** —

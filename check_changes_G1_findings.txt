@@ -191,3 +191,291 @@ green." The baseline is green in all four CI jobs, the 396 claim is verified
 and shown to be fully discovered, the three CLI checks pass by hand in three
 configurations with `print` byte-identical, and both data arms are known to be
 drivable. P1 may start.
+
+
+P1 - THE DATA LAYER: presets + DataSet + the Air merge
+======================================================
+THREE FINDINGS, all fixed here with tests verified failing when reverted. The
+compositions are clean - the only thing the digit-by-digit check turned up is
+an overstated claim in edge_cases.txt, corrected in place. Everything else
+sits in DataSet. P1-1 had survived six review passes and P0's own D-H sweep
+for one reason: reaching it needs a data file that is VALID and WRONG at the
+same time, and nobody had built one.
+
+
+P1-1  A DERIVED VIEW'S FAILURE LEFT AN ERROR STRING THAT DID NOT NAME ITS FILE
+      CLASS   D-H, on top of D-C (the header promised what the code did not)
+      WHERE   engine/src/data/data_set.cpp, the three derived-view catch
+              blocks; engine/include/nse/data/data_set.hpp, the *_error()
+              accessor comment. Introduced by C2 (the DataSet seam itself).
+      WHAT    data_set.hpp: "Empty when the corresponding file opened cleanly;
+              otherwise the exception message, which names the path." True of
+              the LIBRARY reader, which prefixes every message with the file
+              (data_library.cpp's fail()). NOT true of the three DERIVED views:
+              RelaxationData, NeutronData and NeutronThermalData are handed an
+              already-open DataLibrary and have no path to name, so their own
+              validation messages carry none. A neutron.bin whose directory is
+              structurally valid but semantically wrong reported, in full:
+
+                  "neutron directory: ZA not ascending/unique"
+
+              and the same for "thermal directory: law/AWR vectors must be
+              non-empty and equal length" and "relaxation data (z=1):
+              designator/binding/occupancy tables must be non-empty and of
+              equal length". Which of five binaries to replace: not stated.
+      HOW     Driver, in two steps. First the cheap probe - copy a VALID
+              photon.bin over each of the other four names - and that one
+              PASSED, naming the file every time, because the view failed on a
+              missing array and DataLibrary::f64 raised it. That is why six
+              review passes and P0 saw a clean D-H sweep here. Reaching the
+              views' OWN messages needs a file that opens: magic, TOC and
+              payload SHA-256 all correct, contents wrong. tests/engine/data/
+              nsdb_builder.hpp builds exactly that, and all three then came
+              back pathless.
+      REACH   Today: the app. PresetMaterials passes DataSet::neutron_error()
+              to the panel verbatim (app/src/model/preset_materials.cpp:78), so
+              a GUI user is told a directory is wrong and not which file holds
+              it. The CLI escapes because sim::validate() names the file itself
+              and only APPENDS this string. In G2-G6 every new consumer of the
+              five accessors inherits the hole, and the G5 panels are next.
+      FIX     DataSet supplies the path when the message does not already carry
+              it (with_path), so it appears exactly once either way. The three
+              near-identical library+view catch blocks collapse into one
+              open_view() helper, so "both null, never a live library with a
+              dead view" now holds by construction rather than three times over
+              by hand. Test: "DataSet: a derived view's failure still names its
+              file" - builds the three malformed-but-valid libraries, REQUIREs
+              each one opens as a DataLibrary first (else the case would pass
+              for the reader's reason, not the view's), then asserts both the
+              view's reason and the file name survive, plus a no-double-prefix
+              check on a reader-sourced message. VERIFIED FAILING when reverted
+              (3 assertions red, one per view).
+      DOCS    data_set.hpp's accessor comment now says where the guarantee
+              comes from; docs/edge_cases.txt entry added.
+
+
+P1-2  A BindRequest CARRYING DATA FOR A BINDING IT DID NOT ASK FOR WAS IGNORED
+      CLASS   D-D (silently inert switch)
+      WHERE   engine/src/data/data_set.cpp, DataSet::bind; the BindRequest
+              field comments in data_set.hpp. Introduced by C2.
+      WHAT    thermal_law, thresholds and ms are each read ONLY inside their
+              own binding. A request with thermal_law = h_in_ch2 and
+              neutron = false therefore bound cleanly and dropped the law
+              without a word - and did so identically whether or not there was
+              a neutron_thermal.bin to honour it with, which is the arm that
+              makes it dangerous: the caller cannot tell "no law wanted" from
+              "law wanted, silently unavailable". Same shape for restricted
+              thresholds and for a non-null ms with electron = false. The
+              stage's own rule for exactly this is nse_cli --threads:
+              accepted-and-refused beats ignored.
+      HOW     Driver: bind Borated resin with photon = true, neutron = false,
+              thermal_law = h_in_ch2, against the committed tree AND against a
+              tree holding photon.bin alone. Both returned without throwing;
+              m.neutron_thermal_law() came back `none` in both.
+      REACH   Nobody today, and that is the whole of it: both callers guard the
+              field (scenario_compile.cpp's bind_request() sets thermal_law
+              only inside `if(request.neutron)`, and the app's stage-2 load
+              always sets neutron = true). It is a trap laid for the next
+              caller - a G5 panel or a G2 worker filling a request from a
+              MaterialComposition wholesale gets a material quietly missing the
+              law it asked for. Because no caller constructs such a request,
+              the fix CANNOT move a cask number.
+      FIX     bind() refuses all three, with the other preconditions and before
+              anything is bound (D-F), each message saying which binding would
+              have read the field. Unrestricted (+inf) thresholds are the
+              DEFAULT and mean "no Class II channel", so they are not data a
+              request carries and are never refused - the test pins that arm
+              too, because refusing it would break every photon-only bind in
+              the tree. Test: "DataSet::bind refuses a request carrying data it
+              would not read", three sections, each also asserting the Material
+              is untouched and (for the thermal arm) that the same request WITH
+              the binding still succeeds - so the rule rejects the pairing, not
+              the field. VERIFIED FAILING when reverted (3 assertions red).
+      DOCS    data_set.hpp: the bind() contract and all three BindRequest field
+              comments; docs/edge_cases.txt entry added.
+
+
+P1-3  TWO TESTS REPORTED MORE COVERAGE THAN THEY HAD (the weaker of the three)
+      CLASS   D-G
+      WHERE   tests/engine/data/test_data_set.cpp. Introduced by C2/R5.
+      WHAT    (a) The untouched-Material case - R5's own regression test -
+              asserted only is_bound() / is_neutron_bound() / is_electron_bound()
+              false. Those are three pointers set at the END of their binding,
+              so a bind that wrote per-element tables into the caller's
+              Material and threw before setting the flag would leave every one
+              of them false and pass. The claim under test is "mat is untouched",
+              which is strictly stronger than "mat is unbound". It also drove
+              four of the five availability questions, omitting photon.
+              (b) "DataSet::bind applies photon, neutron and electron in that
+              order" asserts no ordering. It cannot: the three bindings write
+              disjoint state, so the order is not observable from outside a
+              bound Material. The name claimed a guarantee the body did not
+              test - R6's shape exactly.
+      HOW     Reading, then bounded by driving. Injecting R5's own defect
+              (apply the photon binding before the later availability
+              questions) reddens the OLD assertions too - 4 of 13 - so the
+              case does still guard the exact regression it was written for,
+              and this finding is about the margin around it, not a hole
+              through it. The margin is real and is visible by construction:
+              is_bound() / is_neutron_bound() / is_electron_bound() read three
+              pointers set at the END of their bindings, so they answer "is
+              mat bound", and the claim on the tin is "is mat untouched".
+      REACH   Tests only, and the assertions are stronger now than the shapes
+              a defect could take here: with the availability questions ahead
+              of every binding, a partial write can only arrive via an
+              ATTEMPTED bind, which the header declares as out of scope. The
+              honest limit of the strengthening is stated below.
+      FIX     (a) The case now snapshots the full observable state (name,
+              density, per-element mass fractions and number densities at 17
+              digits, every is_*_bound flag, the bound thermal law and cutoff)
+              AND the Material's own object representation, and compares both
+              after the throw. All five availability questions are driven,
+              photon included, through one lambda so the enumeration is
+              visibly complete. Re-injecting the R5 defect goes red on 8
+              assertions rather than 4, on BOTH the observable and the memcmp
+              comparison (memcmp reports -96 != 0, so it is doing real work
+              and not passing by accident).
+              WHAT IT STILL WOULD NOT CATCH, stated rather than implied: the
+              memcmp covers the Material OBJECT, so a mutation confined to
+              heap that leaves the members bit-identical - Material::bind's
+              per-element `tables.clear()` followed by the same five
+              emplace_backs, which returns the vector to the same pointer,
+              size and capacity - is invisible to it, and the observable
+              snapshot does not read the bound tables either. That case is
+              only reachable through an ATTEMPTED bind, which the header
+              declares may leave a partly bound Material, so it is out of
+              scope by contract rather than by oversight.
+              (b) Renamed to "... in one call", with the ordering claim moved
+              into a comment that says where the order IS pinned (review
+              against 7c8c425:tests/engine/transport/cask_harness.hpp) and why
+              no assertion here can pin it.
+      DOCS    none needed (test-local).
+
+
+WHAT ELSE WAS DRIVEN, AND CAME BACK CLEAN
+-----------------------------------------
+THE EIGHT COMPOSITIONS, against the external source rather than against the
+copies they were merged from (a shared transcription error agrees with itself,
+which is why the plan asked for the numbers and not the agreement):
+
+  Concrete   NIST "Concrete, Portland", all ten weight fractions digit for
+             digit at 2.3 g/cm^3. Published sum 0.999999; Material normalises.
+  Air        NIST "Air, dry (near sea level)" is C 0.000124, N 0.755267,
+             O 0.231781, Ar 0.012827 at 1.20479e-3. The catalogue is that
+             rounded to three decimals with the trace carbon dropped - which
+             is why its three fractions sum to exactly 1.000. DEFENSIBLE and
+             left alone (1.2e-4 by weight of carbon in the cavity/detector
+             medium is orders below the noise the G1-D3 entry measures), but
+             the edge_cases.txt entry called it "NIST dry air" flat, so the
+             entry was CORRECTED IN PLACE (R4/R6 precedent) and the provenance
+             of all eight now sits in presets.cpp beside the literals.
+  Water, Aluminium, Iron, Lead   elemental/stoichiometric; densities 1.00,
+             2.70 (NIST 2.6989), 7.874, 11.35.
+  Borated resin   not tabulated anywhere - derived. CH2 splits by A into
+             H 0.143719 / C 0.856281; 0.95 of that is H 0.13653 / C 0.81347,
+             matching the literals to four decimals with 5 wt% B. Consistent.
+  Steel      a modelling choice, not a reference material (1 wt% C). Says so.
+
+  THERMAL LAWS, which are a composition field like any other and were checked
+  the same way: Water and Concrete declare h_in_h2o, Borated resin h_in_ch2,
+  the other five none. All three match the app's pre-merge assignment
+  (7c8c425:app/src/model/preset_materials.cpp, the `if(e.name == ...)` block)
+  and all three are the physically right call - concrete's hydrogen sits in
+  bound water and hydroxyl, so H-in-H2O is the standard approximation, and the
+  resin is polyethylene, so H-in-CH2 is exact. Both v1 laws bind H1, and every
+  material declaring one contains hydrogen; a material that did not would be
+  caught at bind time ("thermal law declared but the material contains no H1",
+  driven above).
+
+  Against the PRE-MERGE sources: every literal matches
+  7c8c425:app/src/model/preset_materials.cpp, and the four cask materials
+  match 7c8c425:tests/engine/transport/cask_harness.hpp, Air excepted as
+  G1-D3 declares. No second difference exists.
+
+FRACTIONS, ATOM vs WEIGHT, AND CROSS-WIRING. make_material() has ONE branch on
+`kind`, so per-entry cross-wiring is not expressible; what IS expressible is a
+wrong `kind` on an entry, and the literal test pins all eight. The factory
+BRANCH itself was driven by only two of the eight, so a new case drives all
+eight against the property that separates the branches (a weight composition's
+mass fractions come back as the declared ones normalised; a multi-element atom
+composition's must not). Inverting the branch turns it red.
+
+make_material's DOCUMENTED throw contract, driven arm by arm: empty
+composition, Z = 0 / 101 / -1, fraction 0 / negative / NaN, density 0 /
+negative / NaN all throw as documented. +inf fraction, +inf density and a
+duplicate Z do NOT throw - and neither is a documentation defect, because the
+header says "non-positive" and +inf is positive. All three are caught upstream
+by validate() (scenario_validate.cpp:253-274 rejects non-finite density,
+non-finite fraction and a repeated Z), which is the only route by which a
+non-preset composition reaches this function. Recorded for P3/P4, not a
+finding.
+
+DataSet::bind's UNTOUCHED-ARGUMENT CLAIM (D-F, R5's fix). The availability
+questions were enumerated against the two bind implementations rather than
+against R5's account of them, and the enumeration is COMPLETE at five: photon,
+neutron, thermal-law-implies-thermal-library, electron, and
+restricted-thresholds-implies-relaxation. There is no sixth - an MsConfig
+needs id 11 and id 2 from the electron library it was already given, no
+further file. All five were then driven with the libraries BEFORE them present
+(so a late check would have had something to bind first), and all five leave
+the Material identical on both the observable snapshot and memcmp of its object
+representation.
+
+THE ONE CASE THE HEADER STILL ADMITS. Driven: a bind that was ATTEMPTED throws
+FormatError and nothing else - Z=99 against the neutron library ("Material
+'Exotic': neutron library carries no isotopes of Z=99") and a declared H-law on
+a material with no hydrogen ("Material 'NoH': thermal law declared but the
+material contains no H1"). Both happen to leave the Material observably
+unchanged, but the header does not promise that and neither does this note.
+The wording is now exactly true and no more.
+
+NON-FATAL INDEPENDENCE, driven as a matrix rather than as a sample: 5
+libraries x {garbage, truncated} = 10 cases, each poisoning ONE file and
+requiring the other four intact with empty error strings; plus all five absent
+at once (the empty-directory case, which already existed); plus the fourth
+failure mode this phase had to invent - a valid NSDB file the derived view
+rejects - over its 3 views. In every one the broken library is null with an
+error naming it, the others are untouched, and the constructor does not throw.
+Pinned by a new case rather than left in a driver, since the old test poisoned
+two files and inferred the rest.
+
+D-I, LIFETIME. Non-copyable and non-movable enforced by the type (already
+tested, still true after the open_view refactor - it changes no member). The
+BIND ORDER photon -> neutron(+thermal) -> electron was checked against
+7c8c425:tests/engine/transport/cask_harness.hpp:243/250/252, not against the
+comment claiming it was lifted: it matches. NOTE for P12's claim audit: the
+comment calls the order "load-bearing", and on the evidence it is not, in the
+sense that word implies. Reading the member writes of the three bind
+implementations, they are disjoint (bind touches the per-element photon
+tables and bound_; bind_electron the electron_* tables, channels, MS state and
+electron_bound_; bind_neutron the neutron_* arrays and thermal state), and each
+reads only composition state the factory wrote - so no test at this seam can
+observe the order, which is a reading, not a driven proof. It is preserved, which is the useful property, and preserving it is
+free. Left as it stands; flagged rather than reworded because rewording it is
+P12's call, not P1's.
+
+ENGINE/CMakeLists.txt (P1's fifth file). presets.cpp and data_set.cpp are
+added to nse_engine and nothing else changes - no new dependency, no GUI
+reach. The headless leg builds and tests both, which is the Dependency-
+Inversion enforcement.
+
+SRP AT THE SEAM. presets knows compositions only - no DataLibrary, no file, no
+binding (make_material returns an UNBOUND Material, asserted for all eight
+now). DataSet knows files and binding only. Neither grew a branch per Process.
+The one addition this phase makes to DataSet is a refusal, not a capability.
+
+SUITE: 400 tests, up from P0's 396 - one new presets case (the all-eight
+factory-branch check) and three new DataSet cases (the corruption matrix, the
+refusal rule, the derived-view file name). The two cases P1-3 strengthened were
+edited in place, not added, so the count moves by exactly the four new ones.
+Green in Release and Debug with NSE_WERROR=ON, NSE_BUILD_APP OFF and ON, plus
+the three CLI checks; ctest and Catch2 still agree 1:1 (400 = 400), with zero
+non-ASCII bytes and zero semicolons in the listing.
+
+
+P1 EXIT: MET
+------------
+"Every composition verified against an external source; bind's contract driven,
+not read; corruption matrix driven." All three done, with the external-source
+check turning up one overstated claim (Air) and the driven corruption matrix
+turning up P1-1, which reading had missed six times.
