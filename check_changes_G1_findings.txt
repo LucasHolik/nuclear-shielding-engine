@@ -479,3 +479,346 @@ P1 EXIT: MET
 not read; corruption matrix driven." All three done, with the external-source
 check turning up one overstated claim (Air) and the driven corruption matrix
 turning up P1-1, which reading had missed six times.
+
+
+P2 - DOSE TABLES INTO THE TALLY SEAM
+====================================
+ONE FINDING, fixed here with tests verified failing when reverted in BOTH
+arms. The coefficients themselves are clean - all 172 tabulated numbers agree
+exactly across three independent copies, so C5 moved them without touching
+one. What C5 did change is who is watching them: the numbers stopped being
+test data and became runtime data, while the tests that had pinned them turned
+into forwarders to the thing under test. The plan predicted this exact shape
+("the one place C5 could have silently changed a number while every test still
+passed") and it was there.
+
+
+P2-1  A DIGIT TRANSPOSED IN A RUNTIME DOSE COEFFICIENT PASSED THE WHOLE SUITE
+      CLASS   D-G (a test that pins the wrong thing)
+      WHERE   tests/engine/tally/flux_to_dose_fixture.hpp,
+              flux_to_dose_neutron_fixture.hpp and tests/engine/tally/
+              test_dose.cpp, against engine/src/tally/dose_tables.cpp.
+              Introduced by C5 (the move of the tables into the engine).
+      WHAT    C5 collapsed both test fixtures to one-line forwarders onto
+              nse::tally::ambient_dose_photon() / ambient_dose_neutron(), so
+              the coefficients exist in one place in code. That is the right
+              call and the header says so. The consequence nobody followed
+              through: every dose assertion in the suite now reads its
+              expected value from the same object it is testing. What survived
+              as an independent pin is the handful of hard literals in
+              test_dose.cpp - 0.519 and 4.49 for the photon table, 10.6, 12.9,
+              7.90, 416, 425 and 600 for the neutron one, plus e_min/e_max -
+              about eight of the 172 tabulated numbers. The other ~164 were
+              pinned by nothing at all.
+              The contract of record is dose_tables.hpp's own "KEEP THE TWO IN
+              SYNC: if a coefficient changes there, it changes here in the same
+              commit", and tests/references/*.json remaining the reference of
+              record. Before this phase that instruction was unenforceable: no
+              test compared the engine tables to the JSONs, so a violation was
+              invisible.
+      HOW     Driver, not reading. tests/references/*.json, dose_tables.cpp and
+              the PRE-G1 fixtures at 7c8c425 were parsed and compared as
+              doubles, three ways, 172 numbers: all three agree exactly, which
+              is what said the defect was not in the numbers. Then the gap was
+              driven directly - transpose one digit of the ICRU-95 photon
+              coefficient at 0.5 MeV (2.46e0 -> 2.64e0, a 7% error in a
+              coefficient the CLI and the Results panel fold at run time),
+              rebuild, run the suite: 400/400 PASSED, 0 failed.
+      REACH   Anyone, today, and silently. These are no longer test data: the
+              CLI folds them for every `nse_cli run` that names a dose_table,
+              examples/cask.nse names both, and G5's Results panel will export
+              the same numbers. A mistyped coefficient is a wrong dose reported
+              with an error bar on it, which is the worst failure this project
+              has - a confidently-quoted wrong answer. In G2-G6 the exposure
+              only grows (G5 panels, G6 golden numbers, which would be
+              regenerated FROM whatever the table then said).
+      FIX     A second, deliberate transcription of both JSONs in test_dose.cpp
+              ("the committed dose tables match their references of record"),
+              laid out row for row as the JSON files have them so the two can
+              be diffed by eye, pinning size, e_min, e_max and all 172 points
+              by EXACT equality. Exact, not a tolerance: coefficient() compares
+              its argument against the grid before interpolating, so a grid hit
+              returns the stored value bit-for-bit. The literals were GENERATED
+              from the JSONs rather than retyped, so the test's numbers
+              provably come from the reference of record and not from the
+              engine copy they are checking.
+              VERIFIED FAILING when reverted, in both arms, which matters
+              because one loop is asked to catch two different mistakes:
+                coefficient  2.46e0 -> 2.64e0  ->  RED, "point 14 at 0.5 MeV",
+                             2.64000000000000012 == 2.45999999999999996
+                energy       7.00e-2 -> 8.00e-2 (neutron, ordering preserved so
+                             the constructor still accepts it)
+                                                ->  RED, "point 22 at 0.07 MeV",
+                             53.88523318408228135 == 60.0
+              The second arm is the one that needed driving rather than
+              asserting: a wrong ENERGY is caught only because the lookup then
+              misses the grid and interpolates, and the interpolant has to miss
+              the tabulated coefficient. It does, by 10%.
+      DOCS    dose_tables.hpp's "the coefficients exist in exactly ONE place in
+              code" was true and became false with this change, so it is
+              corrected in place (D-C discipline, R4/R6 precedent): the header
+              now says these are the only coefficients any RUN reads, and that
+              "keep the two in sync" is ENFORCED by the named test rather than
+              merely asked for. The same sentence in both fixture headers is
+              corrected the same way, each naming the test that does the
+              pinning. No edge_cases.txt entry: this was a hole, not a
+              deliberate behaviour, and bugs get fixed rather than listed.
+
+
+THE R18/FOLD COVERAGE PAIR - CONSISTENT, AND NOW PROVEN SO BY TEST
+------------------------------------------------------------------
+The plan asks whether "covers this midpoint" means the same thing in R18 as it
+does in the fold at run time, because a midpoint R18 accepts that the fold then
+extrapolates is a defect in the PAIR rather than in either half. It is
+consistent, on all four counts, and none of it was pinned before:
+
+  * The MIDPOINT. R18's bin_mid() is sqrt(lo*hi) (scenario_validate.cpp:99) and
+    the fold's is sqrt(edges[b]*edges[b+1]) (dose.cpp) - the same expression,
+    and no contraction is possible across a sqrt, so the two agree bit for bit.
+  * The PREDICATE. R18 refuses `mid < e_min || mid > e_max`; coefficient()
+    accepts `E >= e_min && E <= e_max`. The same CLOSED interval, so a midpoint
+    landing exactly on an endpoint is accepted by both. This is the D-A case a
+    bracketing test never touches, and no test touched it.
+  * The EDGES. fold_cell_dose folds spec.edges_MeV, the same array R18 checked,
+    and flux_spec() maps species to spec exactly as TallySet::flux() maps
+    species to tally (photon/neutron/electron+positron), so the grid, the
+    tally and the verdict are always the same tally's.
+  * NaN cannot reach either. R18's representability half refuses a non-finite
+    edge whether or not the tally is enabled, and coefficient()'s guard is
+    written as a negated conjunction so a NaN energy throws rather than
+    falling through to a lookup.
+
+Pinned by a new case, "validate R18 and fold_flux_to_dose agree on coverage
+exactly", written as a BICONDITIONAL over the same grids rather than as two
+separate rule checks: for each catalogue table, a bin whose geometric midpoint
+lands bit-exactly ON e_min and on e_max (halving and doubling are exact in
+binary; the test REQUIREs the midpoint equals the endpoint rather than assuming
+it), then the tightest possible refusal on the other side - the upper edge
+walked by nextafter until the midpoint leaves the interval - then 44 grids per
+table straddling, inside and wholly outside coverage, each asserting
+"validate() refuses IFF the fold throws". 185 assertions.
+
+VERIFIED FAILING when reverted, in BOTH directions, which is the whole point of
+a mirrored rule (D-A):
+    too TIGHT   `<`/`>` -> `<=`/`>=`         RED at the exact-endpoint case
+    too LOOSE   e_min*0.5 / e_max*2.0        RED at the one-ULP-outside case
+Neither drift is caught by the pre-existing R18 test, which probes only a bin
+decades below coverage.
+
+
+WHAT ELSE WAS DRIVEN, AND CAME BACK CLEAN
+-----------------------------------------
+THE TRANSCRIPTION, three ways and digit by digit, as the plan asked - the JSONs
+of record, dose_tables.cpp, and the pre-merge fixtures at 7c8c425, parsed and
+compared as doubles rather than as text: 31+31 photon and 55+55 neutron numbers,
+all three copies EXACTLY equal, plus the constructor's own invariants (all
+positive, strictly ascending). So C5 moved 172 numbers and changed none, and
+the header's coverage claims are exactly right (photon 0.01-50 MeV, neutron
+1e-9-201 MeV).
+
+INTERPOLATION. Log-log, as documented and as the JSONs' "interpolation" field
+declares: t is taken in ln E and applied in ln h. AT the endpoints the lookup
+is exact, and the last point is worth stating because it is reached by a
+different path from every other: upper_bound puts e_max past the end of the
+grid and the `hi = min(hi, size-1)` clamp brings it back, after which the
+`energy == e_[hi]` branch returns the tabulated coefficient. Pinned now at both
+ends, with one ULP outside throwing on both sides and a NaN energy throwing
+too ("dose table coverage is a closed interval, probed from both sides"). No
+adjacent pair of equal coefficients exists in either table, so the flat-segment
+case where exp(log(h)) need not round-trip is not reachable.
+
+find_dose_table() / dose_table_names() - the leniency question. Exact match,
+case-sensitive, no trimming, no normalisation: "ICRU95_photon", "icru95" and ""
+all resolve to nullptr, already tested. So there is no leniency here to become
+a leniency in R18 or in the reader. The catalogue cannot drift in the dangerous
+direction BY CONSTRUCTION - find_dose_table compares against kNames[0]/kNames[1]
+rather than against its own string literals, so a name that resolves is
+necessarily advertised - and the reverse (a name advertised but not resolving)
+is already pinned by the existing "dose tables are addressable by their
+scenario names" case. Left alone under SCOPE DISCIPLINE: a table-driven
+resolver would be tidier but this one works and is pinned.
+
+VALIDATE-vs-READER, the SRP check the plan sets at every phase ("validate() is
+semantics only and the reader syntax only, with NO overlap - a rule that
+appears in both is a defect either way"). The reader does not consult
+find_dose_table at all: scenario_io.cpp:708 reads dose_table as a trimmed
+string and stops. Every rule about the NAME - printable ASCII, no edge
+whitespace, known, covering - lives once, in check_flux_tally. No overlap.
+
+"A REPORT NEVER THROWS" (report.cpp:112) traced rather than trusted, because
+fold_flux_to_dose has two throw sites and fold_cell_dose calls it. Both are
+unreachable from a RunSetup: compile() runs validate() first and throws on the
+first message (scenario_compile.cpp:129), so out_of_range is ruled out by R18's
+coverage half and invalid_argument by R17's two-edge minimum. The disabled-tally
+arm exits earlier still, on the null tally pointer. Worth recording because the
+shape mismatch is closer than it looks - TrackLengthTally::bins() returns 1, not
+0, for an empty edge list, so an enabled tally with no edges would reach the
+fold with 1 bin and 0 edges and throw. R17 is the only thing standing between
+that and a report, which is a dependency P4 should know it owns.
+
+DESIGN PHILOSOPHY at this seam. dose_tables is a catalogue of constants and
+names no Process; a new Process requires no edit here, and neither the tables
+nor find_dose_table sit in the hot path (the fold is post-processing, once per
+cell per report). SRP holds as the header claims: the catalogue interpolates
+nothing and folds nothing. The one branch-per-kind in this file is the table
+lookup, which is the catalogue itself rather than growth.
+
+SUITE: 403 tests, up from P1's 400 - three new cases, no existing case edited
+except in comments. All three build legs green:
+
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   403/403   153.75 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   403/403   789.41 s
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=ON    403/403   166.86 s
+
+5 compiler warnings, all of them in the FetchContent'd ImPlot (implot.cpp x3,
+implot_demo.cpp x2), zero in our own targets - the same profile P0 recorded.
+The three CLI checks pass in Release AND Debug, `print` byte-identical to
+examples/cask.nse under cmp, 13548 bytes on stdout and 0 on stderr under
+--quiet, matching P0's baseline exactly. ctest and Catch2 agree 1:1
+(403 = 403), with zero non-ASCII bytes and zero semicolons in the listing.
+
+One methodology note, since P0 reports the same two counts and a later phase
+will re-run them: check those two at BYTE level, not with a grep bracket
+expression. `grep -c '[^\x00-\x7F]'` does NOT mean "non-ASCII" to POSIX grep -
+\xNN is not an escape inside a bracket expression, so it matches the literal
+characters x, 0, 7, F and \, and it reported 1499 false hits on a listing that
+a byte-level check then showed contains none.
+
+The GUI build dependencies (xorg-dev, libwayland-dev, libxkbcommon-dev,
+wayland-protocols, libgl1-mesa-dev) were absent again at session start and
+installed cleanly from the Ubuntu archive, confirming P0's note that they are
+CONTAINER state and not repo state: every session wanting the APP=ON leg must
+install them first.
+
+NOTE FOR P12's CLAIM AUDIT. changes_G1.txt's account of C5 is that the tables
+moved and the fixtures became forwarders "so the coefficients exist in exactly
+one place in code". That is true of the code and was the right move, but as
+written it reads as a strengthening when for the TESTS it was a weakening -
+the suite's independent pin on the coefficients went from a handful of literals
+to a handful of literals checking a copy of themselves. The header sentence has
+been corrected here; whether the stage log's wording also wants correcting is
+P12's call.
+
+
+P2 EXIT: MET
+------------
+"Coefficients verified against the JSONs; the R18/fold coverage pair proven
+consistent by test." Both done: 172 numbers verified three ways and now pinned
+permanently against the reference of record, and the coverage pair proven by a
+biconditional test that goes red when R18 drifts in either direction. The
+transcription was clean; the thing guarding it was not.
+
+
+P2 ADDENDUM - THE THREE HANDED-FORWARD ITEMS, CLOSED HERE INSTEAD
+=================================================================
+P2 originally recorded three items as notes for later phases. On the repo
+owner's instruction (2026-07-28: fix things when they arise rather than defer
+them) all three are closed in this commit. One of them turned out to contain a
+real defect in P2's OWN first attempt at the fix, which is recorded below
+rather than quietly corrected.
+
+
+P2-2  A REPORT COULD THROW IF R17 WERE EVER RELAXED
+      CLASS   D-C (a documented contract resting on a distant rule)
+      WHERE   engine/src/sim/report.cpp, fold_cell_dose; the contract is in
+              engine/include/nse/sim/report.hpp. Introduced by C9.
+      WHAT    report.hpp promises fold_cell_dose "cannot throw for a scenario
+              that compiled", and report.cpp:112 already guards one of the two
+              ways it could ("validate() rules this out; a report never
+              throws"). The other was ungarded. fold_flux_to_dose demands
+              bins+1 edges; TrackLengthTally DOCUMENTS an empty edge list as
+              one total-flux bin (track_length_tally.hpp:20,62), so a flux
+              tally built without edges arrives with bins() == 1 and 0 edges
+              and throws std::invalid_argument out of the middle of a report.
+              Nothing structural pairs the two - the only thing in the way is
+              R17 refusing an enabled tally with fewer than two edges, three
+              seams away in scenario_validate.cpp.
+      HOW     Reading, from P2's trace of the "never throws" claim, then bounded
+              by driving: RunSetup's default constructor is private with
+              compile() the only friend (run_setup.hpp:115-118), so a mismatched
+              setup CANNOT be built through the public seam, and the defect is
+              unreachable today. It is a latent dependency, not a live bug.
+      REACH   Nobody today. The exposure is entirely forward: G2's threading and
+              G5's panels both add callers, and an unbinned per-cell flux tally
+              is a mode TrackLengthTally already advertises, so the first
+              consumer to want a total-flux tally meets it.
+      FIX     fold_cell_dose returns `available = false` on a shape mismatch,
+              exactly as it already does for an unknown table and with the same
+              rationale - so the header's promise holds by construction rather
+              than by R17 staying as strict as it is today. NOT PINNED BY A
+              TEST, and that is stated rather than implied: the guard is
+              unreachable through the public seam for the same reason its
+              neighbour is, and manufacturing a RunSetup to reach it would mean
+              breaching the private constructor that O3 exists to enforce.
+              What IS pinned is the dependency itself - "a compiled flux tally
+              has bins+1 edges" in test_run_setup.cpp, whose refusal section
+              requires a sub-two-edge scenario not to compile at all. VERIFIED
+              FAILING when R17's `edges_MeV.size() < 2` check is disabled.
+      DOCS    report.hpp's contract now names both things it declines rather
+              than throws on, and says the guarantee does not rest on a distant
+              rule.
+
+
+P2-3  P2's OWN FIRST TEST FOR P2-2 DID NOT PIN WHAT ITS COMMENT CLAIMED
+      CLASS   D-G, self-inflicted
+      WHERE   tests/engine/sim/test_run_setup.cpp, "a compiled flux tally has
+              bins+1 edges", as first written in this session.
+      WHAT    The case asserted spec.edges_MeV.size() == flux->bins() + 1 over
+              a compiled cask, a one-bin grid and a disabled tally, and its
+              comment claimed it was "pinned here, where relaxing R17 makes it
+              red rather than making a report throw". It does no such thing.
+              Every scenario it compiles HAS a decent grid, so the pairing holds
+              regardless of what R17 does; R17 only bites on a scenario with
+              fewer than two edges, and the case never built one.
+      HOW     Driven, and only because it was driven. R17's size check was
+              replaced with `if(false)`, the suite rebuilt, and the case came
+              back GREEN - 13 assertions, all passing, with the rule it claimed
+              to pin entirely gutted. Had the poison not been run the comment
+              would have shipped as a false claim of coverage, which is the
+              exact shape R6 found and the taxonomy names D-G.
+      REACH   Tests only, but the reach of the CLAIM is what matters: a future
+              phase reading that comment would believe the R17 dependency was
+              guarded and could relax R17 with a green suite.
+      FIX     A fourth section that asserts the REFUSAL - an enabled tally with
+              zero edges, and one with a single edge, must not compile - which
+              is what relaxing R17 actually changes. VERIFIED FAILING with the
+              same `if(false)` poison in place (REQUIRE_THROWS_AS red, "no
+              exception was thrown where one was expected"), and green with R17
+              restored. The misleading comment is replaced with one that says
+              explicitly which section pins the dependency and which sections
+              do not, so the distinction is not lost again.
+      DOCS    none needed (test-local).
+
+
+P2-4  THE STAGE LOG'S ACCOUNT OF C5 READ AS A STRENGTHENING
+      CLASS   D-C (documented contract drift), the claim-audit shape
+      WHERE   changes_G1.txt, the C5 section. Deferred to P12 by P2's first
+              pass; closed here instead.
+      WHAT    C5's paragraph says the fixtures became forwarders "so the numbers
+              exist in exactly ONE place in code". True of the code, and the
+              right move - but for the TESTS the same change was a weakening,
+              and the log did not say so. That is the omission P2-1 is about.
+      FIX     A correction appended IN PLACE under the original paragraph
+              (R4/R6 precedent - corrections are marked, not rewritten away),
+              stating what forwarding cost the suite, that only ~8 of 172
+              numbers stayed independently pinned, that a transposed digit
+              passed 400/400, and that the coefficients themselves were never
+              wrong. P12 still owns the rest of the claim audit.
+      DOCS    this is the doc change.
+
+
+CROSS-PHASE OWNERSHIP (the third handed-forward item, closed)
+-------------------------------------------------------------
+"validate R18 and fold_flux_to_dose agree on coverage exactly" lives in
+tests/engine/sim/test_scenario.cpp, which P3 and P4 own. It stays there - it
+has to drive validate(), and clean()/repo_data() are in that file, so moving it
+would mean a second scenario fixture - but the case now carries a header saying
+it was added by P2, why it is in that file, and that P3/P4 own everything around
+it. The surprise, rather than the placement, was the thing worth fixing.
+
+
+CLAUDE.md
+---------
+The Git workflow section is removed entirely, on the repo owner's instruction
+(2026-07-28). It previously carried the 2026-07-06 standing instruction to
+commit everything straight to `main`. No other file in the repo cited it.

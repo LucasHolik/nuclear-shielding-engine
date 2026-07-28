@@ -74,13 +74,6 @@ and do not let it drift from the code.
   reference only**, not the runtime data source (runtime uses preprocessed
   EPICS2017/ENDF data).
 
-## Git workflow
-
-- **Commit everything to `main`** unless Lucas says otherwise for a
-  specific piece of work. No PR flow for now; direct commits/fast-forward
-  pushes to `main` are the norm (standing instruction from the repo owner,
-  2026-07-06).
-
 ## Standing conventions
 
 - Internal units: **MeV** (energy), **cm** (length) — nuclear-code convention.

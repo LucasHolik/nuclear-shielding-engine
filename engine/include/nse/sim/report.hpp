@@ -42,7 +42,10 @@ struct DoseResult
 
 // Fold cell `cell`'s spectrum for `species` with the dose table its TallySpec
 // names. validate() has already guaranteed the table covers every bin, so this
-// cannot throw for a scenario that compiled.
+// cannot throw for a scenario that compiled — and it reports `available =
+// false` rather than throwing on the two things validate() rules out (an
+// unknown table, a grid that is not bins+1 edges), so the guarantee does not
+// rest on a rule three seams away staying as strict as it is today.
 DoseResult fold_cell_dose(const RunSetup &setup,
                           transport::ParticleType species, std::size_t cell);
 
