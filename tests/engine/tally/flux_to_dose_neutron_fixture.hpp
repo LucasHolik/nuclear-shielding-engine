@@ -9,7 +9,9 @@
 // tests/references/flux_to_dose_neutron_ambient.json stays the reference of
 // record (see its provenance note; ICRP Publication 74 Table A.42, H*(10)
 // ambient dose equivalent per unit neutron fluence, pSv cm^2, transcribed from
-// PNNL-19273). Keep the two in sync.
+// PNNL-19273). The two are kept in sync BY TEST: see "the committed dose
+// tables match their references of record" in test_dose.cpp, which transcribes
+// the JSON independently and pins every point.
 
 #include "nse/tally/dose_tables.hpp"
 

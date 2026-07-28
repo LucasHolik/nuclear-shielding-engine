@@ -111,6 +111,19 @@ DoseResult fold_cell_dose(const RunSetup &setup, ParticleType species,
   if(table == nullptr)
     return out; // validate() rules this out; a report never throws
 
+  // Same belt and braces, for the other throw site in fold_flux_to_dose. It
+  // wants bins+1 edges, and the two agree only because R17 refuses an ENABLED
+  // tally with fewer than two edges: TrackLengthTally treats an empty edge
+  // list as one total-flux bin (a documented mode of that class), so a tally
+  // built without edges would arrive here with 1 bin and 0 edges and throw
+  // invalid_argument out of a function this header promises cannot throw.
+  // Unreachable today, and deliberately not left depending on a rule three
+  // seams away staying exactly as strict as it is now. The pairing is pinned
+  // from the other side by "a compiled flux tally has bins+1 edges" in
+  // test_run_setup.cpp, which goes red if R17 is ever relaxed.
+  if(spec.edges_MeV.size() != flux->bins() + 1)
+    return out;
+
   std::vector<double> per_bin(flux->bins());
   for(std::size_t b = 0; b < flux->bins(); ++b)
     per_bin[b] = flux->region_flux(cell, b);
