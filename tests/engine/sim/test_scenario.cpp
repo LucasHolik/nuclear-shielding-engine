@@ -12,13 +12,18 @@
 
 #include "nse/data/data_set.hpp"
 #include "nse/data/presets.hpp"
+#include "nse/tally/dose.hpp"
+#include "nse/tally/dose_tables.hpp"
 #include "nse/transport/source.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <limits>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using nse::sim::CouplingMode;
@@ -715,6 +720,108 @@ TEST_CASE("validate R18: a dose table exists and covers every bin",
   s.tallies.photon.edges_MeV = {1e-6, 1e-4, 1.0};
   s.tallies.photon.dose_table.clear();
   REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R18 and fold_flux_to_dose agree on coverage exactly",
+          "[sim][scenario][tally]")
+{
+  // R18 exists for one reason: to stop fold_flux_to_dose throwing after
+  // minutes of transport. That makes it a MIRRORED PRECONDITION, and a mirror
+  // is only worth having if it is exact - a midpoint R18 accepts that the fold
+  // then refuses is a defect in the pair, not in either half. So the two are
+  // checked here as a biconditional over the same grids rather than rule by
+  // rule, with the endpoints (which a bracketing test never touches) probed
+  // from both sides.
+  //
+  // Both halves take the bin's geometric midpoint sqrt(lo*hi); R18 accepts the
+  // closed interval [e_min, e_max] and FluxToDoseTable::coefficient accepts
+  // the same. R18 is species-blind about the table NAME, so both catalogue
+  // tables are driven through the photon tally, which isolates the rule.
+
+  // Does validate() refuse this grid on coverage grounds?
+  const auto coverage_refused = [](const std::vector<double> &edges,
+                                   const std::string &table) {
+    Scenario s = clean();
+    s.tallies.photon.edges_MeV = edges;
+    s.tallies.photon.dose_table = table;
+    const std::vector<std::string> problems = validate(s, repo_data());
+    // Nothing else about the grid may be wrong, or the biconditional below
+    // would be comparing a coverage verdict against an unrelated refusal.
+    for(const std::string &p : problems)
+    {
+      INFO("unexpected problem: " << p);
+      REQUIRE(p.find("outside the coverage") != std::string::npos);
+    }
+    return !problems.empty();
+  };
+
+  // ... and does the fold actually throw on it?
+  const auto fold_throws = [](const std::vector<double> &edges,
+                              const nse::tally::FluxToDoseTable &t) {
+    const std::vector<double> flux(edges.size() - 1, 1.0);
+    try
+    {
+      nse::tally::fold_flux_to_dose(edges, flux, t);
+      return false;
+    }
+    catch(const std::out_of_range &)
+    {
+      return true;
+    }
+  };
+
+  for(std::string_view name : nse::tally::dose_table_names())
+  {
+    const nse::tally::FluxToDoseTable *t = nse::tally::find_dose_table(name);
+    REQUIRE(t != nullptr);
+    const std::string table(name);
+    INFO("table " << table);
+
+    for(const double endpoint : {t->e_min(), t->e_max()})
+    {
+      INFO("endpoint " << endpoint << " MeV");
+
+      // A bin bracketing the endpoint geometrically. Halving and doubling are
+      // exact in binary, and the midpoint lands bit-exactly ON the endpoint -
+      // asserted, not assumed, so the case cannot quietly stop being the
+      // boundary case it is named for.
+      const std::vector<double> on = {endpoint * 0.5, endpoint * 2.0};
+      REQUIRE(std::sqrt(on[0] * on[1]) == endpoint);
+      REQUIRE_FALSE(coverage_refused(on, table));
+      REQUIRE_FALSE(fold_throws(on, *t));
+
+      // One ULP outside, found by walking the upper edge until the midpoint
+      // leaves the interval - the tightest refusal there is, rather than a
+      // comfortable one a drifted rule would still catch.
+      const bool low = (endpoint == t->e_min());
+      std::vector<double> off = on;
+      int steps = 0;
+      while(steps < 64)
+      {
+        const double mid = std::sqrt(off[0] * off[1]);
+        if(low ? (mid < endpoint) : (mid > endpoint))
+          break;
+        off[1] = std::nextafter(
+            off[1], low ? 0.0 : std::numeric_limits<double>::infinity());
+        ++steps;
+      }
+      REQUIRE(steps < 64); // the walk terminated
+      REQUIRE(steps > 0);  // ... and it actually moved off the endpoint
+      REQUIRE(coverage_refused(off, table));
+      REQUIRE(fold_throws(off, *t));
+    }
+
+    // The general property, over a spread of grids that straddle, sit inside
+    // and sit wholly outside both tables' coverage.
+    for(const double lo : {1e-12, 1e-9, 1e-6, 1e-3, 1e-2, 0.5, 1.0, 30.0, 50.0,
+                           201.0, 400.0})
+      for(const double span : {1.5, 10.0, 1e3, 1e6})
+      {
+        const std::vector<double> edges = {lo, lo * span, lo * span * span};
+        INFO("grid lo " << lo << " span " << span);
+        REQUIRE(coverage_refused(edges, table) == fold_throws(edges, *t));
+      }
+  }
 }
 
 TEST_CASE("validate R19: a neutron source with neutrons off is a contradiction",
