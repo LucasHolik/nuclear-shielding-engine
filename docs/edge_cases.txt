@@ -914,6 +914,41 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   stale and not quietly edited to smoke values. This is the ONE physics change
   in stage G1; V-P9h ("rewiring is inert") is asserted from the commit after
   this one onwards.
+  CORRECTED by the G1 review (P1, 2026-07-28), which checked all eight
+  compositions against the external source instead of against the copies they
+  were merged from: "NIST dry air" above is NIST dry air ROUNDED. The published
+  mixture is C 0.000124, N 0.755267, O 0.231781, Ar 0.012827 at 1.20479e-3
+  g/cm^3; the catalogue carries the three majors at three decimals and drops
+  the trace carbon, which is exactly why its fractions sum to 1.000 on the
+  nose. Deliberate and left as it stands - 1.2e-4 by weight of carbon in a
+  cavity/detector medium is far below the statistical noise the entry above
+  measures - but it is an approximation and the entry claimed a reference
+  composition. The provenance of all eight, with the deviations named, is now
+  in engine/src/data/presets.cpp beside the literals.
+
+* Phase 9 G1 review (P1, 2026-07-28): nse::data::DataSet::bind REFUSES a
+  BindRequest that carries data for a binding it did not ask for - a declared
+  thermal S(alpha,beta) law without `neutron`, or restricted electron
+  thresholds or a multiple-scattering config without `electron`. Each of those
+  three fields is read only inside its own binding, so such a request used to
+  succeed and drop the field silently: a caller that filled a request from a
+  MaterialComposition wholesale got back a material quietly missing the law it
+  had asked for, and got it just as quietly when there was no
+  neutron_thermal.bin to honour it with. The stage's own rule (nse_cli
+  --threads) is that accepted-and-refused beats ignored, so it throws, with the
+  other preconditions, before anything is bound. Unrestricted (+inf)
+  thresholds are the DEFAULT and mean "no Class II channel", so they are not
+  data a request carries and are never refused. No caller in the tree
+  constructs such a request, so no cask number moves.
+
+* Phase 9 G1 review (P1, 2026-07-28): every DataSet error string names the file
+  it came from, and DataSet is what guarantees it. The library reader prefixes
+  the path itself, but the three DERIVED views (RelaxationData, NeutronData,
+  NeutronThermalData) are handed an already-open library and have none to name,
+  so a structurally valid file with a bad directory reported "neutron
+  directory: ZA not ascending/unique" and nothing else - a message the app's
+  preset panel shows verbatim. DataSet now supplies the path when the message
+  does not already carry it, so it appears exactly once either way.
 
 * Phase 9 G1 (the .nse newline contract, G1-D7): the scenario writer always
   emits LF and opens files in binary mode; the reader tolerates and strips at

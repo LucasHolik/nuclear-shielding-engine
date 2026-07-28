@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -127,6 +128,52 @@ TEST_CASE("make_material builds the composition it names", "[data][presets]")
   const nse::data::Material s = make_material(*steel);
   CHECK_THAT(s.mass_fraction(6), WithinRel(0.01, 1e-12));
   CHECK_THAT(s.mass_fraction(26), WithinRel(0.99, 1e-12));
+}
+
+TEST_CASE("make_material takes the branch its kind names, for all eight",
+          "[data][presets]")
+{
+  // The case above drives two of the eight. This drives all of them, against
+  // the one property that separates the branches: a WEIGHT composition's mass
+  // fractions come back as the declared fractions, normalised, whereas an ATOM
+  // composition's are re-weighted by A_i and so must NOT - unless the material
+  // has a single element, where the two branches necessarily agree. A branch
+  // taken on the wrong entry is invisible to a composition-literal check.
+  for(const MaterialComposition &c : presets())
+  {
+    INFO("preset " << c.name);
+    const nse::data::Material m = make_material(c);
+    CHECK(m.name() == c.name);
+    CHECK(m.density() == c.density_g_cm3);
+    CHECK_FALSE(m.is_bound()); // the catalogue never binds (SRP)
+    REQUIRE(m.elements().size() == c.fractions.size());
+
+    double sum = 0.0;
+    for(const auto &[z, fraction] : c.fractions)
+      sum += fraction;
+    REQUIRE(sum > 0.0);
+
+    bool any_reweighted = false;
+    for(const auto &[z, fraction] : c.fractions)
+    {
+      INFO("Z=" << z);
+      const double declared = fraction / sum;
+      if(c.kind == FractionKind::weight)
+        CHECK_THAT(m.mass_fraction(z), WithinRel(declared, 1e-12));
+      else if(std::abs(m.mass_fraction(z) - declared) > 1e-9)
+        any_reweighted = true;
+      // Whichever branch ran, the mass fractions are a normalised partition.
+      CHECK(m.mass_fraction(z) > 0.0);
+      CHECK(m.number_density(z) > 0.0);
+    }
+    if(c.kind == FractionKind::atom && c.fractions.size() > 1)
+      CHECK(any_reweighted);
+
+    double mass_sum = 0.0;
+    for(const auto &[z, fraction] : c.fractions)
+      mass_sum += m.mass_fraction(z);
+    CHECK_THAT(mass_sum, WithinRel(1.0, 1e-12));
+  }
 }
 
 TEST_CASE("MaterialComposition compares by value", "[data][presets]")
