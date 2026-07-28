@@ -153,6 +153,18 @@ ends are shielded too.
 | `half_height_cm`  | `double` | `> 0`, strictly greater than the previous shell's              |
 | `importance`      | `double` | `> 0`; the cell's geometry-splitting importance                |
 
+**Every shell must also have a volume**, and strict increase is not enough to
+guarantee one. The volume is `pi r^2 2h` differenced against the shell inside
+it, evaluated in binary64: it **overflows** to `inf` just above `r = 1e102`
+(and the shell outside an infinite one then differences to `NaN`), and it
+**underflows** to `0` just below `r = 1e-108` — as does the *difference*
+between two shells whose volumes are denormal and a few ULPs apart, which the
+strict-increase rule cannot see. `validate()` therefore checks the volumes
+themselves and refuses any shell whose volume is not finite and `> 0`, naming
+the shell. Those bounds are far outside any shielding geometry — a 1e102 cm
+cylinder is many orders of magnitude larger than the observable universe — so
+the rule is a guard against arithmetic, not a restriction on modelling.
+
 ### 3.3 `[shell.material]` (optional, immediately after a `[shell]`)
 
 An inline material composition, for a mixture that is not in the preset

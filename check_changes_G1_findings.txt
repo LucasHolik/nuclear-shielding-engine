@@ -826,17 +826,20 @@ commit everything straight to `main`. No other file in the repo cited it.
 
 P3 - Scenario, THE VALUE + validate() PART 1
 ============================================
-THREE FINDINGS, all fixed here with tests verified failing when reverted. All
-three are the same shape and none of them is a range check that was missing:
-every offending field passes its own rule, and the defect is in a quantity the
-ENGINE derives from it - a sum, a length, a sum of squares. Two of the three
-fail SILENTLY: no exception, no NaN in the report, no complaint from the
-per-history energy audit, just wrong numbers with error bars. That is why six
+FOUR FINDINGS, all fixed here with tests verified failing when reverted. The
+first three are the same shape, and none of them is a range check that was
+missing: every offending field passes its own rule, and the defect is in a
+quantity the ENGINE derives from it - a sum, a length, a sum of squares. Two
+of the three fail SILENTLY: no exception, no NaN in the report, no complaint
+from the per-history energy audit, just wrong numbers with error bars. That is why six
 review passes and a hostile-input sweep did not surface them: every sweep so
 far has looked for "validates and then throws", and these validate and then
-LIE. R1-R10's rules against the docs/scenario_format.md 3 key table are
-otherwise exact, in both directions, and the containment rules on the header
-hold field for field.
+LIE. The fourth, P3-4, is the geometry item this phase originally handed to
+P5: a rule whose STATED purpose ("so every shell has a positive volume") its
+own arithmetic did not deliver, closed here instead on the repo owner's call.
+R1-R10's rules against the docs/scenario_format.md 3 key table are otherwise
+exact, in both directions, and the containment rules on the header hold field
+for field.
 
 
 P3-1  INLINE FRACTIONS THAT OVERFLOW THEIR SUM MADE A SHELL OF VACUUM, SILENTLY
@@ -971,13 +974,81 @@ P3-3  A FINITE SOURCE POSITION WAS REPORTED AS "NOT FINITE"
               mention "not finite", a NaN component asserted to still report
               exactly that, and the rho = 20 boundary from both sides.
               VERIFIED FAILING when reverted.
-              The widening was checked against the P7 invariant, whose scope
-              is "scenarios validate() ACCEPTS": position
-              (1e200, -3.25e154, 7) inside a 1e300 cm shell satisfies both
-              read(write(s)) == s and write(read(write(s))) byte for byte.
+              CORRECTED IN PLACE after P3-4 landed: this entry said the fix
+              WIDENS what validate() accepts, and that the widening was
+              checked against the P7 invariant (position
+              (1e200, -3.25e154, 7) inside a 1e300 cm shell round-trips both
+              ways). That was true when written. P3-4's R23 makes it
+              unreachable: x*x and r*r overflow at the SAME 1.34e154, so any
+              geometry large enough to contain a position whose rho overflows
+              has an infinite volume and is refused for that. What survives
+              is the message - the arm the test pins - and the accepted set
+              is unchanged.
       DOCS    docs/edge_cases.txt entry (3). No spec change: the rule of
               record (3.4, "must lie strictly inside the outermost shell") is
               what the code now implements.
+
+
+P3-4  STRICT INCREASE DID NOT GIVE EVERY SHELL A VOLUME, AT EITHER END
+      CLASS   D-J, on top of D-C (R3's stated purpose was not delivered)
+      WHERE   engine/src/sim/scenario_validate.cpp, the R2/R3 geometry block;
+              engine/src/sim/scenario_compile.cpp step 4. Introduced by C6/C7.
+      WHAT    docs/scenario_format.md 3.2 says radii and half heights increase
+              strictly outward "so every shell has a positive volume". In
+              binary64 that clause fails at both ends of the range, and R3
+              cannot see either from the radii alone.
+              OVERFLOW: pi*r^2*2h overflows to +inf just above r = 1e102 - the
+              PRODUCT goes long before r^2 does, which is why the threshold is
+              1e102 and not the 1.3e154 of P3-3 - so the innermost cell volume
+              is inf and every shell outside it differences to inf - inf =
+              -nan. TrackLengthTally's "volume must be > 0" is the ONLY volume
+              check in the seam, so a run with the flux tallies off compiled
+              CLEAN and carried a NaN volume into the report.
+              UNDERFLOW: the same expression rounds to 0 just below
+              r = 1e-108, and so does the DIFFERENCE between two shells whose
+              volumes are denormal and one ULP apart - a geometry R3 is
+              perfectly happy with. That arm threw out of TrackLengthTally,
+              naming neither the shell nor the geometry.
+      HOW     Driver, and found by answering a question rather than by
+              sweeping: asking what P3-3's widening could reach turned up the
+              overflow arm, which the first P3 commit had recorded only as the
+              (loud) underflow one. Measured: r = 1e150 with deposition only
+              compiles clean with volumes (inf, -nan); the same scenario with
+              the photon flux tally on throws. r = 5e-108 with the next
+              representable radius and half height outside it gives an outer
+              shell of volume exactly 0.
+      REACH   Nobody sane today - the thresholds are 1e102 cm (larger than the
+              observable universe) and 1e-108 cm - which is why this ranks
+              below P3-1 and P3-2 and why the bounds were set where the
+              arithmetic sets them rather than at some "reasonable" radius. It
+              is reachable from a file, and the overflow arm is silent, so the
+              cost of leaving it is a NaN in a report nobody can explain.
+      FIX     One rule, R23, covering both arms: every shell volume must be
+              finite and greater than 0. It is checked against a new free
+              function shell_volumes(const Scenario &) which is now the ONE
+              home of the pi*r^2*2h difference formula - compile() fills
+              RunSetup::cell_volumes() from the same call, so the rule and the
+              run cannot disagree about a shell's volume, and the rule needed
+              no second copy of the formula to exist (the SRP condition for
+              putting it in validate() at all, rather than leaving it as a
+              compile() exception like the 2b data window - which genuinely
+              cannot be a validate() rule because it needs a bind, while this
+              one is knowable from the fields alone and therefore belongs
+              where the GUI can list it).
+              R23 fires only when R3 has passed, so a NaN radius still earns
+              ONE message rather than a derived second one about the volume it
+              cannot have. Test: "validate R23: every shell must have a usable
+              volume" - both arms, each probed from BOTH sides at the
+              arithmetic's own thresholds (1e-110 refused / 1e-108 accepted at
+              4.9e-324 cm^3, 1e103 refused / 1e102 accepted), the difference
+              arm with REQUIREs that R3 is satisfied first, the
+              one-message-not-two check, and the ordinary case. Plus, in
+              test_run_setup.cpp, shell_volumes(cask) == cell_volumes() to pin
+              the single home. VERIFIED FAILING when reverted (2 cases red).
+      DOCS    docs/scenario_format.md 3.2 gains the rule and its thresholds;
+              docs/edge_cases.txt's P3 geometry entry rewritten as CURRENT
+              STATE (it described the pre-fix behaviour) with the correction to
+              P3-3's widening claim marked in place.
 
 
 WHAT ELSE WAS DRIVEN, AND CAME BACK CLEAN
@@ -1056,32 +1127,8 @@ end (validate -> compile -> run):
                        (deposited 0.330, escaped 0.670, residual -1.1e-16).
   * equal radii      - R3 refuses, naming both shells.
   * equal half heights - R3 refuses, naming both shells.
-  * DEGENERATE BUT ACCEPTED, in BOTH directions. R3's stated purpose (3.2: "so
-    every shell has a positive volume") is not delivered by strict increase
-    alone in binary64, and the two arms fail differently:
-      - UNDERFLOW. An innermost shell at denorm_min validates clean and
-        compile() throws "TrackLengthTally: volume must be > 0", naming
-        neither the shell nor the geometry. Two shells ONE ULP apart at cm
-        scale are fine (4.5e-12 cm^3, positive) - the failure needs a relative
-        gap below ~1e-16, which a 17-digit file can spell.
-      - OVERFLOW, and this one is SILENT. pi*r^2*2h overflows from about
-        r ~ 1e102 upward (not 1.3e154 - the product goes first), so
-        cell_volumes() comes back inf for the innermost shell and inf - inf =
-        -nan for every shell outside it. compile() ACCEPTS that whenever the
-        flux tallies are off, because TrackLengthTally's `volume must be > 0`
-        is the only volume check in the seam and nothing else asks: driven,
-        r = 1e150 with deposition only compiles clean, and the same scenario
-        with the photon flux tally enabled throws. A NaN volume then reaches
-        the report as the cell's printed volume.
-    Both arms are HANDED TO P5 WITH THE EVIDENCE rather than fixed here: the
-    fix belongs in scenario_compile.cpp / TallySet, which is P5's file set and
-    where the plan already asks for the zero-volume shell, and the rule P5
-    needs (every cell volume finite and > 0, whatever the tallies are) is one
-    rule covering both arms rather than two patches. Recorded in
-    edge_cases.txt as a current-state entry so it cannot be lost.
-    NOTE for P5: the overflow arm was ALREADY reachable before P3-3, with the
-    source at the origin - it is a property of the radii, not of the position -
-    so P3-3's widening adds no scenario to it (see below).
+  * DEGENERATE BUT ACCEPTED, in both directions - now P3-4 below, fixed here
+    rather than handed to P5.
 
 WHAT P3 DID NOT DO, STATED RATHER THAN IMPLIED
 ----------------------------------------------
@@ -1090,29 +1137,25 @@ WHAT P3 DID NOT DO, STATED RATHER THAN IMPLIED
 * No cask number changes: the committed cask has no inline material, an
   isotropic source and a position at the origin, so none of the three fixes
   can touch it. `nse_cli run examples/cask.nse --histories 20` is unchanged.
-* P3-3 is the one fix that WIDENS what validate() accepts, so it was checked
-  for what the widening reaches. A position only benefits from the hypot form
-  when rho is above ~1.3e154, which requires an outer radius above that too -
-  or the point is refused as outside, exactly as before. Every scenario newly
-  accepted therefore has radii far inside the overflow regime described above,
-  which was ALREADY reachable with the source at the origin: driven, r = 1e300
-  with position (0, 0, 0) and with position (1e200, 0, 0) validate identically
-  and compile to identical (inf, -nan) volumes. The widening opens no door
-  that was shut; it stops the rule from making a false statement about a
-  finite number. The narrowing fixes (P3-1, P3-2) are the ones that could
-  refuse an existing file, and neither reaches any committed scenario or
-  test - the suite and the cask are unchanged.
+* P3-3 looked like the one fix that WIDENS what validate() accepts, and
+  asking what the widening reaches is what found P3-4. The answer is now
+  NOTHING: x*x and r*r overflow at the same 1.34e154, so every geometry that
+  could contain such a position has an infinite volume and R23 refuses it.
+  P3-3 reduces to a message-accuracy fix, and all four changes NARROW or hold
+  the accepted set. A narrowing is the direction that can refuse an existing
+  file, so each was checked against the committed scenarios and the suite:
+  nothing in the tree is affected, and the cask is unchanged.
 
 
 THE SUITE, AS THE STANDING RULE ASKS
 ------------------------------------
-  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   407/407 passed   417 s
-  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   407/407 passed  2448 s
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   408/408 passed   431 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   408/408 passed  2471 s
                                               (per-history energy audit live)
   ZERO warnings in our own targets in both.
 
-407 = the 404 standing at this HEAD (P0's 396 plus P1's and P2's cases) plus
-the three added here. The three CLI checks pass by hand in BOTH trees:
+408 = the 404 standing at this HEAD (P0's 396 plus P1's and P2's cases) plus
+the four added here. The three CLI checks pass by hand in BOTH trees:
 `validate` exits 0, `print | cmp` is byte-identical to examples/cask.nse, and
 `run --histories 20 --quiet` exits 0 with ZERO bytes on stderr.
 
@@ -1122,7 +1165,11 @@ working tree) and both binaries were run over examples/cask.nse at 20
 histories: the two reports are IDENTICAL over all 262 lines once the wall
 clock and FOM - which are functions of elapsed time, not of physics - are
 excluded. The fixes cannot reach the cask by construction either: it carries no
-inline material, an isotropic source, and a position at the origin.
+inline material, an isotropic source, and a position at the origin, and its
+smallest shell volume is 9.0e5 cm^3 - 108 orders of magnitude clear of R23's
+lower bound. Re-run after R23 landed: still identical, and the volume formula
+moving into shell_volumes() is bit-for-bit (the cask geometry test derives all
+six volumes independently from the committed literals and compares with ==).
 
 CONTAINER CAPABILITY, stated because it differs from P0's
 ---------------------------------------------------------
