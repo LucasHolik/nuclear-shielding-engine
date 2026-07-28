@@ -5,18 +5,30 @@
 // directory with files missing or truncated and assert that the failure is
 // contained to that file - the constructor never throws, the other libraries
 // still load, and a bind that needs the broken file fails with a message
-// naming it.
+// naming it. The matrix runs over all five libraries in all three failure
+// modes (absent / garbage / truncated), plus the fourth mode only a hand-built
+// NSDB file reaches: a library that opens cleanly and is rejected by the
+// derived VIEW that reads it.
+
+#include "nsdb_builder.hpp"
 
 #include "nse/data/data_set.hpp"
+#include "nse/data/neutron_tables.hpp"
+#include "nse/data/nsdb.hpp"
 #include "nse/data/presets.hpp"
+#include "nse/data/relaxation_tables.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 using nse::data::BindRequest;
 using nse::data::DataSet;
@@ -75,10 +87,45 @@ public:
     const auto size = fs::file_size(processed(name));
     fs::resize_file(processed(name), size / 2);
   }
+  // Write a STRUCTURALLY VALID NSDB file (magic, TOC and payload SHA-256 all
+  // correct, so DataLibrary::open succeeds) whose contents the derived view
+  // rejects. This is the only way to reach the derived views' own error
+  // messages, which - unlike the library reader's - carry no path.
+  void write_library(const char *name,
+                     const std::vector<std::byte> &bytes) const
+  {
+    std::ofstream out(processed(name), std::ios::binary);
+    out.write(reinterpret_cast<const char *>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+  }
 
 private:
   fs::path path_;
 };
+
+// Everything a Material answers that a binding could disturb: the composition
+// it was built from and every is_*_bound flag. Comparing this catches a bind
+// that wrote into the caller's Material without setting the flag, which the
+// flags alone do not.
+std::string observable(const Material &m)
+{
+  std::string s = m.name() + "|" + std::to_string(m.density()) + "|";
+  for(const int z : m.elements())
+  {
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "Z%d:%.17g:%.17g|", z, m.mass_fraction(z),
+                  m.number_density(z));
+    s += buf;
+  }
+  s += std::to_string(static_cast<int>(m.is_bound()));
+  s += std::to_string(static_cast<int>(m.is_electron_bound()));
+  s += std::to_string(static_cast<int>(m.is_neutron_bound()));
+  s += std::to_string(static_cast<int>(m.is_scattering_bound()));
+  s += std::to_string(static_cast<int>(m.is_mixed_elastic_bound()));
+  s += std::to_string(static_cast<int>(m.neutron_thermal_law()));
+  s += ":" + std::to_string(m.neutron_thermal_cutoff());
+  return s;
+}
 
 } // namespace
 
@@ -147,6 +194,67 @@ TEST_CASE("DataSet: one broken file does not take the others down",
   CHECK(air.is_bound());
 }
 
+TEST_CASE("DataSet: the whole corruption matrix is contained per file",
+          "[data][data_set]")
+{
+  // The independence claim, driven over every file rather than the one pair
+  // the case above happens to poison: for each of the five libraries, in each
+  // of the three failure modes, THAT library must be null with an error naming
+  // it and the other four must be untouched. Absence is covered by the empty
+  // directory case; this covers a file that is present and unusable.
+  static constexpr const char *kFiles[] = {"photon.bin", "electron.bin",
+                                           "relaxation.bin", "neutron.bin",
+                                           "neutron_thermal.bin"};
+
+  for(const bool truncate : {false, true})
+  {
+    for(const char *broken : kFiles)
+    {
+      INFO((truncate ? "truncated " : "garbage ") << broken);
+      const ScratchDir scratch("matrix");
+      for(const char *name : kFiles)
+      {
+        if(std::string(name) == broken)
+          truncate ? scratch.write_truncated(name) : scratch.write_garbage(name);
+        else
+          scratch.copy_from_repo(name);
+      }
+
+      const DataSet data(scratch.path());
+      struct Row
+      {
+        const char *file;
+        bool has;
+        const std::string &error;
+      };
+      const Row rows[] = {
+          {"photon.bin", data.has_photon(), data.photon_error()},
+          {"electron.bin", data.has_electron(), data.electron_error()},
+          {"relaxation.bin", data.has_relaxation(), data.relaxation_error()},
+          {"neutron.bin", data.has_neutron(), data.neutron_error()},
+          {"neutron_thermal.bin", data.has_neutron_thermal(),
+           data.neutron_thermal_error()},
+      };
+      for(const Row &row : rows)
+      {
+        INFO("library " << row.file);
+        if(std::string(row.file) == broken)
+        {
+          CHECK_FALSE(row.has);
+          CHECK_FALSE(row.error.empty());
+          // D-H: the message says which file to replace.
+          CHECK(row.error.find(row.file) != std::string::npos);
+        }
+        else
+        {
+          CHECK(row.has);
+          CHECK(row.error.empty());
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("DataSet::bind reports the missing library by name",
           "[data][data_set]")
 {
@@ -190,72 +298,229 @@ TEST_CASE("DataSet::bind leaves the Material untouched when a library is "
   // against a DataSet with no neutron.bin threw only AFTER writing the photon
   // binding into the caller's Material. Every availability question is now
   // asked before the first binding is applied.
+  //
+  // "Untouched" is asserted twice over, because the is_*_bound flags alone are
+  // too weak to catch it: a bind that wrote per-element tables into the
+  // caller's Material and threw before setting `bound_` would leave every flag
+  // false and still have mutated the argument. So each arm compares the full
+  // observable state AND the Material's own object representation, byte for
+  // byte, against a snapshot taken before the call.
+  const auto untouched = [](const DataSet &data, const char *preset,
+                            const BindRequest &req, const char *names_file) {
+    INFO("preset " << preset << ", expecting a message naming " << names_file);
+    Material m = make_material(*find_preset(preset));
+    const std::string before = observable(m);
+    std::array<std::byte, sizeof(Material)> bytes{};
+    std::memcpy(bytes.data(), &m, sizeof(Material));
+
+    REQUIRE_THROWS_WITH(data.bind(m, req),
+                        Catch::Matchers::ContainsSubstring(names_file));
+    CHECK(observable(m) == before);
+    CHECK(std::memcmp(bytes.data(), &m, sizeof(Material)) == 0);
+  };
+
+  // Q1: photon, the first question of all - nothing can precede it, but the
+  // arm is here so the enumeration below is the complete one.
+  const ScratchDir bare("bare");
+  const DataSet nothing(bare.path());
+  BindRequest photon_only;
+  untouched(nothing, "Steel", photon_only, "photon.bin");
+
+  // Q2: neutron, with photon AVAILABLE - so the photon binding is the one
+  // that must not have been applied when the throw arrives.
   const ScratchDir scratch("partial");
   scratch.copy_from_repo("photon.bin");
   const DataSet data(scratch.path());
+  BindRequest neutron_req;
+  neutron_req.photon = true;  // available
+  neutron_req.neutron = true; // not
+  untouched(data, "Steel", neutron_req, "neutron.bin");
 
-  Material m = make_material(*find_preset("Steel"));
-  BindRequest req;
-  req.photon = true;  // available
-  req.neutron = true; // not
-  REQUIRE_THROWS_WITH(data.bind(m, req),
-                      Catch::Matchers::ContainsSubstring("neutron.bin"));
-  CHECK_FALSE(m.is_bound()); // the photon binding was NOT applied
-  CHECK_FALSE(m.is_neutron_bound());
-
-  // The same one step further in: photon and neutron are both available, the
-  // ELECTRON library is not, and neither of the first two is applied.
   const ScratchDir two("partial2");
   two.copy_from_repo("photon.bin");
   two.copy_from_repo("neutron.bin");
   const DataSet no_electron(two.path());
-  Material n = make_material(*find_preset("Steel"));
-  BindRequest all;
-  all.photon = true;
-  all.neutron = true;
-  all.electron = true;
-  REQUIRE_THROWS_WITH(no_electron.bind(n, all),
-                      Catch::Matchers::ContainsSubstring("electron.bin"));
-  CHECK_FALSE(n.is_bound());
-  CHECK_FALSE(n.is_neutron_bound());
-  CHECK_FALSE(n.is_electron_bound());
 
-  // And the indirect requests, which name a second library through an option
-  // rather than by asking for it: a declared thermal law, and restricted
-  // electron thresholds. Both must also be settled before anything is bound.
-  Material resin = make_material(*find_preset("Borated resin"));
+  // Q3: the first INDIRECT question - a declared thermal law names a second
+  // library through an option rather than by asking for it. Photon and neutron
+  // are both here, so both are bindings that must not have run.
   BindRequest thermal;
   thermal.photon = true;
   thermal.neutron = true;
   thermal.thermal_law = neutron::ThermalLaw::h_in_ch2;
-  REQUIRE_THROWS_WITH(
-      no_electron.bind(resin, thermal),
-      Catch::Matchers::ContainsSubstring("neutron_thermal.bin"));
-  CHECK_FALSE(resin.is_bound());
-  CHECK_FALSE(resin.is_neutron_bound());
+  untouched(no_electron, "Borated resin", thermal, "neutron_thermal.bin");
 
-  // The second indirect one: restricted electron thresholds reach for
-  // relaxation.bin through an OPTION rather than by asking for it. The
-  // photon and electron libraries are both here, so the photon binding is
-  // the one that must not have happened when the throw arrives.
+  // Q4: electron, one step further in - photon and neutron both available.
+  BindRequest all;
+  all.photon = true;
+  all.neutron = true;
+  all.electron = true;
+  untouched(no_electron, "Steel", all, "electron.bin");
+
+  // Q5: the second indirect one - restricted electron thresholds reach for
+  // relaxation.bin through an OPTION. The photon and electron libraries are
+  // both here, so the photon binding is the one that must not have happened.
   const ScratchDir no_relax("partial3");
   no_relax.copy_from_repo("photon.bin");
   no_relax.copy_from_repo("electron.bin");
   const DataSet without_relaxation(no_relax.path());
-  Material steel = make_material(*find_preset("Steel"));
   BindRequest restricted;
   restricted.photon = true;
   restricted.electron = true;
   restricted.thresholds = ElectronThresholds{0.05, 0.05};
-  REQUIRE_THROWS_WITH(without_relaxation.bind(steel, restricted),
-                      Catch::Matchers::ContainsSubstring("relaxation.bin"));
-  CHECK_FALSE(steel.is_bound());
-  CHECK_FALSE(steel.is_electron_bound());
+  untouched(without_relaxation, "Steel", restricted, "relaxation.bin");
 }
 
-TEST_CASE("DataSet::bind applies photon, neutron and electron in that order",
+TEST_CASE("DataSet::bind refuses a request carrying data it would not read",
           "[data][data_set]")
 {
+  // D-D, the stage's own rule: accepted-and-refused beats ignored. Each of
+  // these three fields is read ONLY inside its own binding, so asking for one
+  // without that binding used to succeed and silently drop it - handing back a
+  // material quietly different from the one the caller described. The refusal
+  // sits with the availability questions, so nothing is bound when it fires.
+  const DataSet data(repo_data_dir());
+
+  SECTION("a thermal law without the neutron binding")
+  {
+    Material m = make_material(*find_preset("Borated resin"));
+    const std::string before = observable(m);
+    BindRequest req;
+    req.photon = true;
+    req.neutron = false;
+    req.thermal_law = neutron::ThermalLaw::h_in_ch2;
+    REQUIRE_THROWS_WITH(data.bind(m, req),
+                        Catch::Matchers::ContainsSubstring("thermal"));
+    CHECK(observable(m) == before);
+    // ... and the same request WITH the neutron binding is fine, so the rule
+    // rejects the pairing and not the field.
+    req.neutron = true;
+    REQUIRE_NOTHROW(data.bind(m, req));
+    CHECK(m.neutron_thermal_law() == neutron::ThermalLaw::h_in_ch2);
+  }
+  SECTION("restricted thresholds without the electron binding")
+  {
+    Material m = make_material(*find_preset("Iron"));
+    const std::string before = observable(m);
+    BindRequest req;
+    req.photon = true;
+    req.electron = false;
+    req.thresholds = ElectronThresholds{0.05, 0.05};
+    REQUIRE_THROWS_WITH(data.bind(m, req),
+                        Catch::Matchers::ContainsSubstring("threshold"));
+    CHECK(observable(m) == before);
+    // Unrestricted (+inf) thresholds are the DEFAULT and mean "no Class II
+    // channel", so they are not data the request carries - never refused.
+    req.thresholds = ElectronThresholds{};
+    REQUIRE_NOTHROW(data.bind(m, req));
+  }
+  SECTION("a scattering config without the electron binding")
+  {
+    Material m = make_material(*find_preset("Iron"));
+    const std::string before = observable(m);
+    const nse::data::MsConfig ms{};
+    BindRequest req;
+    req.photon = true;
+    req.electron = false;
+    req.ms = &ms;
+    REQUIRE_THROWS_WITH(data.bind(m, req), Catch::Matchers::ContainsSubstring(
+                                               "multiple-scattering"));
+    CHECK(observable(m) == before);
+  }
+}
+
+TEST_CASE("DataSet: a derived view's failure still names its file",
+          "[data][data_set]")
+{
+  // The three libraries with a derived view (relaxation, neutron, thermal) can
+  // open cleanly as NSDB files and be rejected by the view that reads them.
+  // Those views are handed an already-open DataLibrary and have no path to
+  // name, so their messages carry none - "neutron directory: ZA not
+  // ascending/unique" and nothing else. DataSet is the object that knows the
+  // path and the header promises every error string carries it, so DataSet
+  // supplies one. Without that, the app's preset panel (which reports
+  // neutron_error() verbatim) tells a user a directory is wrong but not which
+  // of five binaries holds it.
+  using nse::test::NsdbBuilder;
+  namespace nsdb = nse::data::nsdb;
+
+  const ScratchDir scratch("derived");
+  {
+    // ZA present, ascending/unique violated.
+    NsdbBuilder b;
+    b.u64(0, neutron::dir_za, nsdb::comp_value, {1001ull, 1001ull});
+    b.f64(0, neutron::dir_awr, nsdb::comp_value, {0.999, 0.999});
+    b.f64(0, neutron::dir_abundance, nsdb::comp_value, {0.5, 0.5});
+    scratch.write_library("neutron.bin", b.build());
+  }
+  {
+    // Law ids and AWR of different lengths.
+    NsdbBuilder b;
+    b.u64(0, neutron::dir_thermal_laws, nsdb::comp_value, {1ull, 2ull});
+    b.f64(0, neutron::dir_awr, nsdb::comp_value, {0.999});
+    scratch.write_library("neutron_thermal.bin", b.build());
+  }
+  {
+    // One element whose designator / binding / occupancy vectors disagree.
+    NsdbBuilder b;
+    b.u64(1, nse::data::relaxation_designators_table, nsdb::comp_value,
+          {1ull, 2ull});
+    b.f64(1, nse::data::relaxation_binding_table, nsdb::comp_value, {1.0e-5});
+    b.f64(1, nse::data::relaxation_occupancy_table, nsdb::comp_value,
+          {2.0, 1.0});
+    scratch.write_library("relaxation.bin", b.build());
+  }
+
+  // Each file really IS a valid library - otherwise this test would be
+  // re-testing the reader's own path-naming and would pass for the wrong
+  // reason.
+  for(const char *name : {"neutron.bin", "neutron_thermal.bin",
+                          "relaxation.bin"})
+  {
+    INFO("library " << name);
+    REQUIRE_NOTHROW(nse::data::DataLibrary::open(scratch.processed(name)));
+  }
+
+  const DataSet data(scratch.path());
+  CHECK_FALSE(data.has_neutron());
+  CHECK_FALSE(data.has_neutron_thermal());
+  CHECK_FALSE(data.has_relaxation());
+  // Both null, never a live library with a dead view.
+  CHECK(data.neutron() == nullptr);
+  CHECK(data.neutron_thermal() == nullptr);
+  CHECK(data.relaxation() == nullptr);
+  // The view's own reason survives...
+  CHECK_THAT(data.neutron_error(),
+             Catch::Matchers::ContainsSubstring("ZA not ascending"));
+  // ... and so does the file it came from.
+  CHECK_THAT(data.neutron_error(),
+             Catch::Matchers::ContainsSubstring("neutron.bin"));
+  CHECK_THAT(data.neutron_thermal_error(),
+             Catch::Matchers::ContainsSubstring("neutron_thermal.bin"));
+  CHECK_THAT(data.relaxation_error(),
+             Catch::Matchers::ContainsSubstring("relaxation.bin"));
+  // The path is supplied once, not twice: a reader-sourced message already
+  // carries it and must not be prefixed again.
+  const ScratchDir absent("absent");
+  const DataSet none(absent.path());
+  const std::string &err = none.neutron_error();
+  const std::string prefix = absent.processed("neutron.bin").string();
+  CHECK(err.find(prefix) == 0);
+  CHECK(err.find(prefix, 1) == std::string::npos);
+}
+
+TEST_CASE("DataSet::bind applies photon, neutron and electron in one call",
+          "[data][data_set]")
+{
+  // NOT an ordering test, despite what this case used to be called: the three
+  // bindings write disjoint state, so photon -> neutron -> electron is not
+  // observable from outside a bound Material and no assertion here can pin it.
+  // The order is load-bearing only in the sense that it is the Phase 8 cask
+  // harness's, kept verbatim so nothing shifts under a material that used to
+  // be assembled by hand; it is pinned by review against that harness (git
+  // 7c8c425:tests/engine/transport/cask_harness.hpp) and by the comment in
+  // DataSet::bind, not by this case. What this case does assert is that one
+  // call satisfies all three requests, including both indirect ones.
   const DataSet data(repo_data_dir());
 
   // The cask's resin: triple-bound with its declared thermal law and the
