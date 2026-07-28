@@ -42,12 +42,16 @@ struct BindRequest
   bool neutron = false;
   bool electron = false;
   // Class II production thresholds; must match the run's LoopConfig
-  // (Material owns the tables LoopConfig describes).
+  // (Material owns the tables LoopConfig describes). Read only by the electron
+  // binding: restricted thresholds with `electron = false` are refused, not
+  // ignored.
   ElectronThresholds thresholds{};
   // Elastic multiple-scattering build config, or null for no MS tables.
-  // Points at caller storage that need only outlive the bind() call.
+  // Points at caller storage that need only outlive the bind() call. Read only
+  // by the electron binding; non-null with `electron = false` is refused.
   const MsConfig *ms = nullptr;
-  // The S(alpha,beta) law this material declares, or `none`.
+  // The S(alpha,beta) law this material declares, or `none`. Read only by the
+  // neutron binding; a declared law with `neutron = false` is refused.
   neutron::ThermalLaw thermal_law = neutron::ThermalLaw::none;
 };
 
@@ -72,9 +76,13 @@ public:
   bool has_neutron() const { return neutron_ != nullptr; }
   bool has_neutron_thermal() const { return neutron_thermal_ != nullptr; }
 
-  // Empty when the corresponding file opened cleanly; otherwise the
-  // exception message, which names the path. Reported verbatim by
-  // sim::validate() so a user sees WHY a scenario cannot run.
+  // Empty when the corresponding file opened cleanly; otherwise the exception
+  // message, ALWAYS prefixed by the path it came from — including when the
+  // failure came from a derived view (NeutronData and friends read an
+  // already-open library and have no path of their own, so DataSet supplies
+  // it). Reported verbatim by sim::validate() and by the app's preset panel,
+  // so a user sees WHY a scenario cannot run AND which of the five binaries to
+  // replace.
   const std::string &photon_error() const { return photon_error_; }
   const std::string &electron_error() const { return electron_error_; }
   const std::string &relaxation_error() const { return relaxation_error_; }
@@ -101,6 +109,12 @@ public:
   // Throws std::runtime_error naming the missing library (and quoting its
   // error string) when the request asks for data this DataSet does not have;
   // propagates FormatError from the bind itself.
+  //
+  // A request must not carry data for a binding it does not ask for:
+  // `thermal_law` without `neutron`, and restricted `thresholds` or a non-null
+  // `ms` without `electron`, are std::runtime_error rather than silently
+  // dropped — the field is read only inside its own binding, so ignoring it
+  // would hand back a material that is quietly not the one that was asked for.
   //
   // AVAILABILITY IS ALL-OR-NOTHING, and checked before the first binding is
   // applied: if any library the request names is absent, `mat` is untouched
