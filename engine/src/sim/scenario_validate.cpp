@@ -254,6 +254,7 @@ void check_material(const ShellSpec &shell, std::size_t index,
     out.push_back(who + ": inline material density is " +
                   num(m.density_g_cm3) +
                   " g/cm^3, must be finite and greater than 0.");
+  bool fractions_ok = true;
   for(std::size_t i = 0; i < m.fractions.size(); ++i)
   {
     const auto [z, fraction] = m.fractions[i];
@@ -262,9 +263,12 @@ void check_material(const ShellSpec &shell, std::size_t index,
                     " has Z = " + std::to_string(z) +
                     ", outside the supported range 1 to 100.");
     if(!(fraction > 0.0) || !std::isfinite(fraction))
+    {
       out.push_back(who + ": inline material component " + ordinal(i) +
                     " has fraction " + num(fraction) +
                     ", must be finite and greater than 0.");
+      fractions_ok = false;
+    }
     for(std::size_t j = 0; j < i; ++j)
       if(m.fractions[j].first == z)
       {
@@ -272,6 +276,27 @@ void check_material(const ShellSpec &shell, std::size_t index,
                       std::to_string(z) + " more than once.");
         break;
       }
+  }
+
+  // The fractions "need not normalise" (docs/scenario_format.md 3.3) because
+  // Material normalises them - and that is a precondition on the SET which no
+  // per-entry rule states: BOTH factories divide every entry by the sum
+  // (material.cpp), so the sum must be finite. Two entries near DBL_MAX
+  // overflow it, each of them finite, positive and perfectly writable, and the
+  // division that follows is silent: the atom form yields 0/0 = NaN for every
+  // mass fraction and number density, the weight form yields 0. Neither
+  // throws. A NaN cross section fails every comparison in the flight loop, so
+  // the shell then behaves as VACUUM and the run reports plausible numbers
+  // with error bars - the failure mode this rule set exists to prevent.
+  if(fractions_ok && !m.fractions.empty())
+  {
+    double sum = 0.0;
+    for(const auto &[z, fraction] : m.fractions)
+      sum += fraction;
+    if(!std::isfinite(sum))
+      out.push_back(who + ": inline material fractions sum to " + num(sum) +
+                    ", which cannot be normalised (every fraction is divided "
+                    "by their sum); scale them down.");
   }
 }
 
@@ -353,11 +378,18 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   // under `spectrum = watt` used to validate clean and then save to a file
   // that could never be loaded again.
   const core::Vec3 &p = s.source.position;
-  const double rho = std::sqrt(p.x * p.x + p.y * p.y);
-  if(!std::isfinite(rho) || !std::isfinite(p.z))
+  if(!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
     out.push_back("source position is not finite.");
   else if(!s.shells.empty())
   {
+    // std::hypot, not sqrt(x*x + y*y): the squares overflow to +inf for |x|
+    // above ~1.3e154, a coordinate a file can carry, and the old form then
+    // reported a FINITE position as "source position is not finite" - a false
+    // statement always, and inside a large enough geometry a false rejection.
+    // Finiteness is now asked of the COMPONENTS, which is what representability
+    // means; a rho that overflows for real is still larger than any finite
+    // radius, so the containment test below says so in the right words.
+    const double rho = std::hypot(p.x, p.y);
     const ShellSpec &outer = s.shells.back();
     if(!(rho < outer.outer_radius_cm) ||
        !(std::abs(p.z) < outer.half_height_cm))
@@ -373,8 +405,33 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   const core::Vec3 &d = s.source.direction;
   if(!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z))
     out.push_back("source direction is not finite.");
-  else if(s.source.kind == SourceKind::pencil_beam && !(d.norm2() > 0.0))
-    out.push_back("source direction must be non-zero for a pencil beam.");
+  else if(s.source.kind == SourceKind::pencil_beam)
+  {
+    // PencilBeam normalises in its constructor (source.hpp) and
+    // Vec3::normalised() divides each component by norm(), so the precondition
+    // is on the LENGTH, and BOTH ends of it bite with finite, writable
+    // components:
+    //   * (1e200, 0, 0) - norm2() overflows to +inf, norm() with it, and every
+    //     component divides to 0. The old rule tested norm2() > 0, which +inf
+    //     passes, so the beam was emitted with a ZERO direction and the run
+    //     came back with plausible, meaningless numbers and error bars. That
+    //     silence is why the length, not the sum of squares, is the quantity
+    //     to test.
+    //   * (1e-200, 0, 0) - norm2() underflows to 0 and normalised() is
+    //     (inf, nan, nan). Caught before and still caught, but "must be
+    //     non-zero" was the wrong sentence for a direction that is not zero.
+    const double length = d.norm();
+    const std::string which = "source direction (" + num(d.x) + ", " +
+                              num(d.y) + ", " + num(d.z) + ")";
+    if(!(length > 0.0))
+      out.push_back(which +
+                    " has zero length in double precision, so a pencil beam "
+                    "cannot be pointed along it.");
+    else if(!std::isfinite(length))
+      out.push_back(which + " is too large to normalise (its length is " +
+                    num(length) +
+                    "); use direction components of ordinary magnitude.");
+  }
 
   if(!(s.source.energy_MeV > 0.0) || !std::isfinite(s.source.energy_MeV))
     out.push_back("source energy is " + num(s.source.energy_MeV) +

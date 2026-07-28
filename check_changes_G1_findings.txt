@@ -822,3 +822,296 @@ CLAUDE.md
 The Git workflow section is removed entirely, on the repo owner's instruction
 (2026-07-28). It previously carried the 2026-07-06 standing instruction to
 commit everything straight to `main`. No other file in the repo cited it.
+
+
+P3 - Scenario, THE VALUE + validate() PART 1
+============================================
+THREE FINDINGS, all fixed here with tests verified failing when reverted. All
+three are the same shape and none of them is a range check that was missing:
+every offending field passes its own rule, and the defect is in a quantity the
+ENGINE derives from it - a sum, a length, a sum of squares. Two of the three
+fail SILENTLY: no exception, no NaN in the report, no complaint from the
+per-history energy audit, just wrong numbers with error bars. That is why six
+review passes and a hostile-input sweep did not surface them: every sweep so
+far has looked for "validates and then throws", and these validate and then
+LIE. R1-R10's rules against the docs/scenario_format.md 3 key table are
+otherwise exact, in both directions, and the containment rules on the header
+hold field for field.
+
+
+P3-1  INLINE FRACTIONS THAT OVERFLOW THEIR SUM MADE A SHELL OF VACUUM, SILENTLY
+      CLASS   D-J (arithmetic / degenerate input past validate())
+      WHERE   engine/src/sim/scenario_validate.cpp:257-291, check_material's
+              per-component loop. Introduced by C6 (the rule set itself);
+              untouched by R1-R6.
+      WHAT    The fractions are checked one at a time - finite, > 0, Z in
+              range, no repeats - and never as a SET. docs/scenario_format.md
+              3.3 says they "need not normalise", which is true only because
+              Material normalises them, and BOTH factories divide every entry
+              by the sum (material.cpp: `f / atom_sum`, `f / mass_sum`). Two
+              entries of 1e308 are each finite, positive and writable at 17
+              digits; their sum is +inf. The atom form then computes
+              f/inf = 0 for every atom fraction and mass_sum = 0, so every
+              mass fraction and number density is 0/0 = NaN; the weight form
+              computes mass_fraction = 0 and number_density = 0. Neither
+              throws - validate_composition's four preconditions are all met.
+      HOW     Driver (scratch p3_probe2/p3_probe3), not reading. compile()
+              succeeded and printed the bound Material: Z=1 and Z=8 both with
+              mass_f = -nan, N = -nan. Then the run: 200 histories of a 1 MeV
+              photon into a two-shell cask with the poisoned material inner.
+              Deposited 0 in cell 0 and 1.0 in cell 1 - the shell behaves as
+              VACUUM, because a NaN cross section fails every comparison in
+              the flight loop. mean_source_energy = deposited = 1, escaped 0,
+              energy_balance_residual = 0: the Debug per-history audit agrees
+              with itself, because the audit checks the ledger, not the
+              physics. A user gets a shielding answer with a shield missing.
+      REACH   Anyone with an inline [shell.material] section today - the
+              reader parses 1e308 as an ordinary double, and this is the one
+              material form a scenario file can carry without the preset
+              catalogue. In G2-G6 it is the GUI's material editor: a mixture
+              typed in scientific notation with a stray exponent is exactly
+              this input, and the panel would show a clean scenario.
+      FIX     validate() requires the sum to be finite, once the per-entry
+              rules have passed (so a bad entry still gets ONE sentence, not
+              two piled on it). Test: "validate R5: inline fractions must sum
+              to a finite value" - both fraction kinds, plus the boundary from
+              the other side (a merely enormous sum, 1e308 + 1.0, and the
+              ordinary un-normalised 2:1 case, both still accepted), plus the
+              one-message check. It also pins WHAT the rule prevents rather
+              than asserting it in a comment: it builds the Material from the
+              same composition and REQUIREs number_density(1) is not finite.
+              VERIFIED FAILING when reverted (the first expect_problem goes
+              red with an empty problem list).
+      DOCS    docs/scenario_format.md 3.3: the `fractions` row and a paragraph
+              saying why the SUM is constrained where the entries are not;
+              docs/edge_cases.txt entry (1) of the P3 group.
+
+
+P3-2  A PENCIL BEAM COULD BE COMPILED WITH A DIRECTION OF (0, 0, 0)
+      CLASS   D-J, on top of D-A (a mirrored precondition, mirrored as the
+              wrong quantity)
+      WHERE   engine/src/sim/scenario_validate.cpp:376 (the R7 branch).
+              The rule is C6's; R3 added the finiteness guard immediately
+              above it and left the non-zero test as it stood.
+      WHAT    PencilBeam normalises in its constructor (source.hpp:44,
+              `direction_(direction.normalised())`) and Vec3::normalised()
+              divides each component by norm(), so the precondition is on the
+              LENGTH. The rule tested `!(d.norm2() > 0.0)` - the sum of
+              SQUARES - which is a different quantity at both ends. For
+              (1e200, 0, 0), three finite writable doubles, norm2() overflows
+              to +inf, passes `> 0`, and normalised() then divides every
+              component by inf: the run is handed a primary with a ZERO
+              direction. For (1e-200, 0, 0) norm2() underflows to 0, which the
+              old rule caught - but reported as "must be non-zero" about a
+              direction that is not zero. The comment above the rule (R3's)
+              had reasoned about exactly this shape for INFINITE components
+              and stopped there: "norm2() of an infinite direction is +inf,
+              which sails past the non-zero test below while being unwritable".
+              The finite half sails past it too, and is writable.
+      HOW     Driver. validate() returned zero problems; compile() succeeded;
+              source().emit() returned direction (0, 0, 0). Then the same
+              scenario run twice, 200 histories, seed fixed: with (0, 0, 1)
+              the two shells take 0.315 / 0.685 of the source energy, with
+              (1e200, 0, 0) they take 0.617 / 0.383. No throw, no hang, no NaN,
+              residual 0 in both.
+      REACH   Any pencil-beam scenario from a file or the GUI. It needs a
+              direction component above ~1e154, so it is not a typo a user
+              makes twice - but it is precisely what a units slip or a
+              generated scan file produces, and the failure is invisible.
+              G2's threading and G6's golden numbers would both inherit a
+              silently wrong reference run.
+      FIX     The rule now tests the length: zero (which covers the true zero
+              vector AND the underflow case) and non-finite are separate
+              messages, each naming the offending vector. It stays inside the
+              pencil_beam branch, because an isotropic source does not consume
+              the direction and only representability applies there - the
+              consumption/representability split R3 established is unchanged.
+              Test: "validate R7: a pencil beam direction must survive
+              normalising" - both ends, the old rule's own predicate asserted
+              to have passed (`norm2() > 0`), the engine's side of the
+              statement pinned (normalised() == (0,0,0), and (inf,nan,nan) for
+              the underflow end), both sides of the boundary
+              ((1e-160, 1e-160, 1e-160) normalises to 0.5773502691896258 and
+              is ACCEPTED), and the isotropic arm asserted still clean.
+              VERIFIED FAILING when reverted.
+      DOCS    docs/scenario_format.md 3.4: the `direction` row and a paragraph
+              on why the rule is on the length; docs/edge_cases.txt entry (2).
+
+
+P3-3  A FINITE SOURCE POSITION WAS REPORTED AS "NOT FINITE"
+      CLASS   D-H (a hard error that does not say where), with a D-A arm (the
+              rule was too tight in a geometry large enough to matter)
+      WHERE   engine/src/sim/scenario_validate.cpp:356-358 as it stood - the
+              `rho = std::sqrt(p.x * p.x + p.y * p.y)` form and the
+              `!std::isfinite(rho)` test. Introduced by R3, which hoisted rho
+              out of C6's containment check.
+      WHAT    The squares overflow for |x| above ~1.3e154, so rho is +inf for
+              a position whose components are perfectly finite. The message
+              then says "source position is not finite", which is false about
+              the value the user wrote; and in a geometry whose outer radius
+              is larger than the position (1e300 cm shells, position 1e200),
+              the scenario is REJECTED although the point is strictly inside
+              it. Representability is a property of the components - that is
+              what the writer emits - and the intermediate had quietly become
+              the thing being tested.
+      HOW     Driver: position (1e200, 0, 0) inside 1e299/1e300 cm shells
+              returned one problem, "source position is not finite", with
+              sqrt(x*x+y*y) = inf and std::hypot(x, y) = 1e200 printed beside
+              it.
+      REACH   Small today - it needs a coordinate above 1e154 - and it fails
+              CLOSED, which is why it ranks below the other two. It is on the
+              GUI's path in G5 all the same: the position is three text boxes,
+              and "not finite" is the sentence a user would be shown for a
+              number they can see is finite.
+      FIX     std::hypot for rho, and finiteness asked of the COMPONENTS. A
+              rho that genuinely overflows is still larger than any finite
+              radius, so it now comes back as "not strictly inside", which is
+              true. Test: "validate R6: the containment test does not
+              overflow" - the accepted case, the refused case asserted NOT to
+              mention "not finite", a NaN component asserted to still report
+              exactly that, and the rho = 20 boundary from both sides.
+              VERIFIED FAILING when reverted.
+              The widening was checked against the P7 invariant, whose scope
+              is "scenarios validate() ACCEPTS": position
+              (1e200, -3.25e154, 7) inside a 1e300 cm shell satisfies both
+              read(write(s)) == s and write(read(write(s))) byte for byte.
+      DOCS    docs/edge_cases.txt entry (3). No spec change: the rule of
+              record (3.4, "must lie strictly inside the outermost shell") is
+              what the code now implements.
+
+
+WHAT ELSE WAS DRIVEN, AND CAME BACK CLEAN
+-----------------------------------------
+THE CONTAINMENT RULES, applied to scenario.hpp as the review test they are
+declared to be:
+  * NO member functions. The only in-class functions are the defaulted
+    `friend bool operator==` on each of the eight structs, which are free
+    functions by definition. resolve_material / transports_electrons /
+    validate are free functions in the header's second half, as the rule asks.
+  * NO engine objects, pointers or handles. The non-scalar members are
+    std::string, std::vector, core::Vec3, data::MaterialComposition and four
+    enums (SourceKind, SpectrumKind, CouplingMode, transport::ParticleType,
+    transport::MsModel) - every one of them plain data.
+  * EVERY field writable as text, checked by counting fields against the key
+    table rather than by eye: ShellSpec 5 = 3.2's 5; MaterialComposition 5 =
+    3.3's 6 keys (elements/fractions are the one field split into two parallel
+    lists, as 3.3 says); SourceSpec 9 = 3.4's 9; PhysicsSpec 5 + ElectronSwitches
+    10 = 3.5's 15; VrSpec 5 = 3.6's 5; TallySpec 1 + 3 x FluxTallySpec 3 =
+    3.7's 1 + 3 x 3.8's 3; Scenario's own name/seed/histories = 3.1's 3. No
+    field is unwritable and no key is unbacked.
+
+R1-R10 AGAINST THE KEY TABLE, one rule at a time, and against the precondition
+each one mirrors. Beyond the two drifts above, the mirrors are exact:
+  * histories >= 1 (3.1) - Simulation::run reduces per-history accumulators.
+  * radius / half height > 0 and strictly increasing (3.2) - both operators
+    checked from both sides: equal radii and equal half heights are each
+    refused with the neighbouring shell named, one ULP apart is accepted.
+  * importance > 0 (3.2) against LoopConfig::importances' "one entry per cell,
+    every value > 0". validate is STRICTER by also demanding finiteness, which
+    is right: +inf is "positive" to the loop and would split without bound,
+    and it is unwritable besides.
+  * the material rules against Material::validate_composition's four
+    (non-empty, density > 0, Z in 1..100, fraction > 0) - all four mirrored
+    exactly, plus two validate() adds deliberately: duplicate Z (which
+    Material would silently double-count) and finiteness.
+  * watt_b >= 0 while a and e_max demand > 0 - R6's asymmetry, re-derived
+    against source.cpp rather than against R6's account of it. Correct.
+  * energy_cutoff / production_cutoff > 0 and finite (3.5).
+
+D-B, THE CONDITIONAL-CHECK SWEEP, over R1-R10: no rule in this half sits
+inside a kind/spectrum/enabled guard. The source doubles and the direction's
+finiteness are unconditional (R3's fix, re-derived here from the writer's
+shape rather than trusted); the containment test is guarded on `shells`
+being non-empty, which is R2's message and not a scoping of R6; the inline
+material rules are guarded on `preset.empty()`, which is sound because the
+other arm is the both-forms rule (R5) - a Scenario carrying preset AND a
+non-default inline composition is refused outright, so no unchecked inline
+field can reach the writer.
+
+R9 CONSULTS AVAILABILITY ONLY. The three rules ask has_photon / has_neutron /
+has_electron and append the DataSet's own reason; no physics query, no path,
+no file. Each message names the .bin it needs, so P1-1's fix (the file name in
+a derived view's reason) arrives at the user through this seam intact.
+
+PURITY AND TOTALITY, driven rather than read. A deliberately hostile Scenario
+(non-ASCII and control bytes in every text field, NaN/inf in every double,
+negative and out-of-range Z, duplicate Z, a neutron source with neutrons off,
+an empty geometry, a 3-shell stack of NaN radii) returns 47 messages and does
+not throw. Two consecutive calls return an identical vector, so the documented
+"stable order" holds. It touches no file: /proc/self/fd is unchanged (4) across
+200 validate() calls, which is the check worth having, since the DataSet is
+opened before validate() ever sees it. A default-constructed Scenario returns
+exactly three problems (name, histories, geometry) - the empty case is total
+too.
+
+compile() THROWS THE FIRST MESSAGE, as documented: driven with three
+simultaneous problems, `what()` compares equal to
+"scenario is not valid: " + problems.front().
+
+THE GEOMETRY CASES THE PLAN ASKS P3 TO ANSWER FOR P5, all four driven end to
+end (validate -> compile -> run):
+  * no shells        - R2 refuses; compile throws "the geometry needs at least
+                       one shell".
+  * one shell        - accepted; compiles to one cell of 7539.82 cm^3 and runs
+                       (deposited 0.330, escaped 0.670, residual -1.1e-16).
+  * equal radii      - R3 refuses, naming both shells.
+  * equal half heights - R3 refuses, naming both shells.
+  * DEGENERATE BUT ACCEPTED: an innermost shell at denorm_min validates clean
+    and compile() throws "TrackLengthTally: volume must be > 0", which names
+    neither the shell nor the geometry. R3's stated purpose (3.2: "so every
+    shell has a positive volume") is therefore not delivered by strict
+    increase alone in binary64. Two shells ONE ULP apart at cm scale are fine
+    (4.5e-12 cm^3, positive) - the failure needs a relative gap below ~1e-16,
+    which a 17-digit file can spell. HANDED TO P5 WITH THE EVIDENCE rather
+    than fixed here: it fails loudly, and the fix belongs in
+    scenario_compile.cpp / TallySet, which is P5's file set and where the plan
+    already asks for the zero-volume shell. Recorded in edge_cases.txt as a
+    current-state entry so it cannot be lost.
+
+WHAT P3 DID NOT DO, STATED RATHER THAN IMPLIED
+----------------------------------------------
+* The mirrored preconditions for R11-R22 (ElectronLoop, WeightControl,
+  the tally seam) are P4's, and were not re-derived here.
+* No cask number changes: the committed cask has no inline material, an
+  isotropic source and a position at the origin, so none of the three fixes
+  can touch it. `nse_cli run examples/cask.nse --histories 20` is unchanged.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   407/407 passed   417 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   407/407 passed  2448 s
+                                              (per-history energy audit live)
+  ZERO warnings in our own targets in both.
+
+407 = the 404 standing at this HEAD (P0's 396 plus P1's and P2's cases) plus
+the three added here. The three CLI checks pass by hand in BOTH trees:
+`validate` exits 0, `print | cmp` is byte-identical to examples/cask.nse, and
+`run --histories 20 --quiet` exits 0 with ZERO bytes on stderr.
+
+NO CASK NUMBER MOVED, proven rather than argued. A pristine HEAD engine + CLI
+was built in a separate git worktree (tests off, so it shares nothing with the
+working tree) and both binaries were run over examples/cask.nse at 20
+histories: the two reports are IDENTICAL over all 262 lines once the wall
+clock and FOM - which are functions of elapsed time, not of physics - are
+excluded. The fixes cannot reach the cask by construction either: it carries no
+inline material, an isotropic source, and a position at the origin.
+
+CONTAINER CAPABILITY, stated because it differs from P0's
+---------------------------------------------------------
+The GUI could NOT be built in this container: build-test fails at CONFIGURE
+time with "Failed to find wayland-scanner" out of the FetchContent'd GLFW, so
+the build-test, app-smoke and debug-build legs of scripts/ci-linux.sh never
+ran (the script is fail-fast). P0 recorded the opposite for its container, so
+this is a per-container fact and not a regression - nothing in P3 touches app/
+or the CMake for it. The NSE_BUILD_APP=ON arm is therefore UNVERIFIED here,
+and P10, which owns the app boundary, must check its own container before
+planning around it.
+
+
+P3 EXIT: MET
+------------
+"Every rule in this half checked against the spec table AND its precondition
+of origin; boundary probed from both sides." Done for R1-R10, with three
+defects fixed and their boundaries probed from the accepting side as well as
+the refusing one. P4 may start.
