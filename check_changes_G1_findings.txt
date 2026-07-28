@@ -1056,17 +1056,32 @@ end (validate -> compile -> run):
                        (deposited 0.330, escaped 0.670, residual -1.1e-16).
   * equal radii      - R3 refuses, naming both shells.
   * equal half heights - R3 refuses, naming both shells.
-  * DEGENERATE BUT ACCEPTED: an innermost shell at denorm_min validates clean
-    and compile() throws "TrackLengthTally: volume must be > 0", which names
-    neither the shell nor the geometry. R3's stated purpose (3.2: "so every
-    shell has a positive volume") is therefore not delivered by strict
-    increase alone in binary64. Two shells ONE ULP apart at cm scale are fine
-    (4.5e-12 cm^3, positive) - the failure needs a relative gap below ~1e-16,
-    which a 17-digit file can spell. HANDED TO P5 WITH THE EVIDENCE rather
-    than fixed here: it fails loudly, and the fix belongs in
-    scenario_compile.cpp / TallySet, which is P5's file set and where the plan
-    already asks for the zero-volume shell. Recorded in edge_cases.txt as a
-    current-state entry so it cannot be lost.
+  * DEGENERATE BUT ACCEPTED, in BOTH directions. R3's stated purpose (3.2: "so
+    every shell has a positive volume") is not delivered by strict increase
+    alone in binary64, and the two arms fail differently:
+      - UNDERFLOW. An innermost shell at denorm_min validates clean and
+        compile() throws "TrackLengthTally: volume must be > 0", naming
+        neither the shell nor the geometry. Two shells ONE ULP apart at cm
+        scale are fine (4.5e-12 cm^3, positive) - the failure needs a relative
+        gap below ~1e-16, which a 17-digit file can spell.
+      - OVERFLOW, and this one is SILENT. pi*r^2*2h overflows from about
+        r ~ 1e102 upward (not 1.3e154 - the product goes first), so
+        cell_volumes() comes back inf for the innermost shell and inf - inf =
+        -nan for every shell outside it. compile() ACCEPTS that whenever the
+        flux tallies are off, because TrackLengthTally's `volume must be > 0`
+        is the only volume check in the seam and nothing else asks: driven,
+        r = 1e150 with deposition only compiles clean, and the same scenario
+        with the photon flux tally enabled throws. A NaN volume then reaches
+        the report as the cell's printed volume.
+    Both arms are HANDED TO P5 WITH THE EVIDENCE rather than fixed here: the
+    fix belongs in scenario_compile.cpp / TallySet, which is P5's file set and
+    where the plan already asks for the zero-volume shell, and the rule P5
+    needs (every cell volume finite and > 0, whatever the tallies are) is one
+    rule covering both arms rather than two patches. Recorded in
+    edge_cases.txt as a current-state entry so it cannot be lost.
+    NOTE for P5: the overflow arm was ALREADY reachable before P3-3, with the
+    source at the origin - it is a property of the radii, not of the position -
+    so P3-3's widening adds no scenario to it (see below).
 
 WHAT P3 DID NOT DO, STATED RATHER THAN IMPLIED
 ----------------------------------------------
@@ -1075,6 +1090,18 @@ WHAT P3 DID NOT DO, STATED RATHER THAN IMPLIED
 * No cask number changes: the committed cask has no inline material, an
   isotropic source and a position at the origin, so none of the three fixes
   can touch it. `nse_cli run examples/cask.nse --histories 20` is unchanged.
+* P3-3 is the one fix that WIDENS what validate() accepts, so it was checked
+  for what the widening reaches. A position only benefits from the hypot form
+  when rho is above ~1.3e154, which requires an outer radius above that too -
+  or the point is refused as outside, exactly as before. Every scenario newly
+  accepted therefore has radii far inside the overflow regime described above,
+  which was ALREADY reachable with the source at the origin: driven, r = 1e300
+  with position (0, 0, 0) and with position (1e200, 0, 0) validate identically
+  and compile to identical (inf, -nan) volumes. The widening opens no door
+  that was shut; it stops the rule from making a false statement about a
+  finite number. The narrowing fixes (P3-1, P3-2) are the ones that could
+  refuse an existing file, and neither reaches any committed scenario or
+  test - the suite and the cask are unchanged.
 
 
 THE SUITE, AS THE STANDING RULE ASKS
