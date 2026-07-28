@@ -13,6 +13,7 @@
 //     tallies and RunResult. If that ever fails it is a shared-state bug worth
 //     finding now rather than in G2's threading.
 
+#include "nse/sim/report.hpp"
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario_io.hpp"
 
@@ -531,6 +532,96 @@ TEST_CASE("compile: an all-ones importance column is inert", "[sim][compile]")
     for(std::size_t b = 0; b < setup->tallies().flux_photon()->bins(); ++b)
       REQUIRE(setup->tallies().flux_photon()->region_results(cell, b).sum() ==
               other->tallies().flux_photon()->region_results(cell, b).sum());
+}
+
+TEST_CASE("a compiled flux tally has bins+1 edges", "[sim][compile][tally]")
+{
+  // The invariant fold_cell_dose folds on. It reads spec.edges_MeV alongside
+  // the tally's own bins(), and fold_flux_to_dose demands bins+1 edges - so if
+  // those two ever disagree, a function report.hpp promises cannot throw
+  // throws std::invalid_argument in the middle of writing a report.
+  //
+  // Nothing structural enforces the pairing. TrackLengthTally documents an
+  // empty edge list as ONE total-flux bin, so a tally built without edges has
+  // bins() == 1 and edges.size() == 0, which is the mismatch. The only thing
+  // standing in the way is R17 refusing an ENABLED tally with fewer than two
+  // edges, three seams away in scenario_validate.cpp.
+  //
+  // Note what pins what, because it is not what it first looks like: the
+  // pairing assertions below hold for any scenario that HAS a decent grid, so
+  // they stay green even with R17 gutted (driven - it was written that way
+  // first and the poison did not redden it). What actually pins the
+  // dependency is the refusal section, which requires the sub-two-edge
+  // scenario not to compile at all.
+  const auto require_paired = [](const RunSetup &setup, ParticleType species) {
+    const nse::tally::TrackLengthTally *flux = setup.tallies().flux(species);
+    if(flux == nullptr)
+      return; // disabled: fold_cell_dose exits on the null tally first
+    const auto &t = setup.scenario().tallies;
+    const nse::sim::FluxTallySpec &spec =
+        species == ParticleType::neutron    ? t.neutron
+        : species == ParticleType::photon   ? t.photon
+                                            : t.electron;
+    INFO("bins " << flux->bins() << ", edges " << spec.edges_MeV.size());
+    REQUIRE(spec.edges_MeV.size() == flux->bins() + 1);
+    REQUIRE(flux->bins() >= 1);
+  };
+
+  SECTION("the cask, both species tallied")
+  {
+    const std::unique_ptr<RunSetup> setup =
+        compile(cask_scenario(4), repo_data());
+    require_paired(*setup, ParticleType::neutron);
+    require_paired(*setup, ParticleType::photon);
+    require_paired(*setup, ParticleType::electron);
+  }
+
+  SECTION("R17 is the only thing standing between the fold and a mismatch")
+  {
+    // The section that gives this case its teeth. TrackLengthTally documents
+    // an empty edge list as ONE total-flux bin, so an enabled tally with no
+    // edges compiles to bins() == 1 against 0 edges - exactly the pairing
+    // fold_flux_to_dose refuses. Nothing structural prevents it; R17 does, by
+    // refusing the scenario outright. Assert the REFUSAL, because that is what
+    // relaxing R17 changes: the pairing assertions above hold for any scenario
+    // that has decent edges to begin with, and stay green while R17 is gutted.
+    Scenario s = cask_scenario(4);
+    s.tallies.neutron.edges_MeV.clear();
+    REQUIRE_THROWS_AS(compile(s, repo_data()), std::invalid_argument);
+
+    s = cask_scenario(4);
+    s.tallies.neutron.edges_MeV = {1.0e-8}; // one edge is one too few
+    REQUIRE_THROWS_AS(compile(s, repo_data()), std::invalid_argument);
+  }
+
+  SECTION("R17's own boundary: the smallest grid it admits is two edges")
+  {
+    // One bin, which is as close to the empty-edge mismatch as a validated
+    // scenario is allowed to get.
+    Scenario s = cask_scenario(4);
+    s.tallies.neutron.edges_MeV = {1.0e-8, 2.0e1};
+    s.tallies.photon.edges_MeV = {1.0e-2, 1.0e1};
+    const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+    require_paired(*setup, ParticleType::neutron);
+    require_paired(*setup, ParticleType::photon);
+    REQUIRE(setup->tallies().flux_neutron()->bins() == 1);
+
+    // ... and it still folds, rather than throwing, at that minimum.
+    REQUIRE_NOTHROW(
+        nse::sim::fold_cell_dose(*setup, ParticleType::neutron, 0));
+  }
+
+  SECTION("a disabled tally has no tally at all, so nothing to pair")
+  {
+    Scenario s = cask_scenario(4);
+    s.tallies.neutron.enabled = false;
+    s.tallies.photon.enabled = false;
+    const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+    REQUIRE(setup->tallies().flux(ParticleType::neutron) == nullptr);
+    REQUIRE(setup->tallies().flux(ParticleType::photon) == nullptr);
+    REQUIRE_FALSE(
+        nse::sim::fold_cell_dose(*setup, ParticleType::neutron, 0).available);
+  }
 }
 
 // ===========================================================================
