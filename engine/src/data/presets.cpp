@@ -16,6 +16,31 @@ using neutron::ThermalLaw;
 // G1-D3 sweep was Air, resolved in favour of the NIST dry-air mixture (see
 // docs/edge_cases.txt).
 //
+// PROVENANCE, checked against the external source rather than against the
+// copies these were merged from (a shared transcription error would agree with
+// itself). NIST here means the composition tables of NIST SRD 126 (X-ray mass
+// attenuation coefficients).
+//
+//   Water, Aluminium, Iron, Lead   elemental / stoichiometric; densities
+//                                  1.00, 2.70 (NIST 2.6989), 7.874, 11.35.
+//   Concrete                       NIST "Concrete, Portland", digit for digit,
+//                                  at its 2.3 g/cm^3. The ten weight fractions
+//                                  sum to 0.999999 as published; Material
+//                                  normalises.
+//   Air                            NIST "Air, dry (near sea level)" is
+//                                  C 0.000124, N 0.755267, O 0.231781,
+//                                  Ar 0.012827 at 1.20479e-3 g/cm^3. Ours is
+//                                  that, rounded to three decimals with the
+//                                  trace carbon dropped, which is why the
+//                                  three fractions sum to exactly 1.000.
+//   Steel                          a modelling choice, not a reference
+//                                  material: plain carbon steel, 1 wt% C.
+//   Borated resin                  derived, not tabulated: 5 wt% B in
+//                                  polyethylene. CH2 splits by A into
+//                                  H 0.143719 / C 0.856281, and 0.95 of that
+//                                  is H 0.13653 / C 0.81347 - the literals
+//                                  below to four decimals.
+//
 // Water and Concrete declare H-in-H2O, Borated resin H-in-CH2 — the thermal
 // laws the app already carried. A declared law is honoured only when the
 // thermal library is present; validate() says so rather than letting the bind
