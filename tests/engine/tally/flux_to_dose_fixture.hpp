@@ -6,11 +6,14 @@
 // (nse::tally::ambient_dose_photon(), engine/src/tally/dose_tables.cpp) — the
 // CLI and the Results panel fold a dose too, and a scenario names its table as
 // text. This fixture is now a one-line forwarder, so the existing tests keep
-// their spelling and the coefficients exist in exactly one place in code.
+// their spelling and no test carries a private copy of the coefficients.
 //
 // tests/references/flux_to_dose_ambient.json stays the reference of record
 // (see its provenance note; ICRU Report 95 Table A.5.1a, kerma-approximation
-// ambient dose per fluence, pSv cm^2). Keep the two in sync.
+// ambient dose per fluence, pSv cm^2). The two are kept in sync BY TEST: see
+// "the committed dose tables match their references of record" in
+// test_dose.cpp, which transcribes the JSON independently and pins every
+// point. Forwarding alone would only compare the engine table to itself.
 
 #include "nse/tally/dose_tables.hpp"
 
