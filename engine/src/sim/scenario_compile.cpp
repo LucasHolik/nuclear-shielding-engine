@@ -121,6 +121,23 @@ std::unique_ptr<transport::Source> make_inner_source(const SourceSpec &spec)
 
 RunSetup::~RunSetup() = default;
 
+std::vector<double> shell_volumes(const Scenario &scenario)
+{
+  // pi r^2 * 2h differences. Exact for this parametric geometry; a general
+  // CSG tree would need a user-supplied or stochastic volume (edge_cases).
+  std::vector<double> volumes;
+  volumes.reserve(scenario.shells.size());
+  double previous = 0.0;
+  for(const ShellSpec &shell : scenario.shells)
+  {
+    const double v = std::numbers::pi * shell.outer_radius_cm *
+                     shell.outer_radius_cm * 2.0 * shell.half_height_cm;
+    volumes.push_back(v - previous);
+    previous = v;
+  }
+  return volumes;
+}
+
 std::unique_ptr<RunSetup> compile(const Scenario &scenario,
                                   const data::DataSet &data)
 {
@@ -217,20 +234,14 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
       std::make_unique<geometry::CsgNavigator>(builder.compile());
 
   // --- 4. per-cell volumes, analytically ---------------------------------
-  // pi r^2 * 2h differences. Exact for this parametric geometry; a general
-  // CSG tree would need a user-supplied or stochastic volume (edge_cases).
+  // Through the shared formula, so what R23 validated is what the run tallies
+  // with. Every volume here is finite and > 0: R23 said so before compile()
+  // got past validate().
+  setup->volumes_ = shell_volumes(scenario);
   std::vector<double> importances;
-  setup->volumes_.reserve(scenario.shells.size());
   importances.reserve(scenario.shells.size());
-  double previous_volume = 0.0;
   for(const ShellSpec &shell : scenario.shells)
-  {
-    const double v = std::numbers::pi * shell.outer_radius_cm *
-                     shell.outer_radius_cm * 2.0 * shell.half_height_cm;
-    setup->volumes_.push_back(v - previous_volume);
-    previous_volume = v;
     importances.push_back(shell.importance);
-  }
 
   // --- 5. tallies, source, config, process sets --------------------------
   setup->tallies_ =

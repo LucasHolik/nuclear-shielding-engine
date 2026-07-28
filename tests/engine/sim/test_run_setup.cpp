@@ -193,6 +193,11 @@ TEST_CASE("compile: the cask scenario reproduces the hand-wired geometry",
     previous = v;
   }
 
+  // The formula has exactly one home: R23 refuses a geometry by asking
+  // shell_volumes(), and compile() fills cell_volumes() from the same call,
+  // so the rule and the run cannot disagree about a shell's volume.
+  REQUIRE(nse::sim::shell_volumes(cask_scenario(1)) == setup->cell_volumes());
+
   // Importances land on WeightControl in shell order.
   REQUIRE(setup->config().vr.importances.size() == 6);
   for(std::size_t i = 0; i < 6; ++i)

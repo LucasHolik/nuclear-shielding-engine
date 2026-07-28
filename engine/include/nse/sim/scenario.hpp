@@ -198,6 +198,17 @@ struct Scenario
 // validate() reports as R5).
 const data::MaterialComposition *resolve_material(const MaterialSpec &spec);
 
+// The per-shell volumes in cm^3, analytically: shell i is cylinder i minus
+// cylinder i-1, so its volume is the DIFFERENCE of two pi r^2 2h terms.
+//
+// This is the ONE place that formula lives. compile() fills
+// RunSetup::cell_volumes() from it and validate()'s R23 refuses what it
+// cannot produce a usable number for, so the rule and the run can never
+// disagree about a shell's volume. Pure arithmetic over the fields: it
+// assumes nothing about them, and its answer is meaningful only for a
+// geometry R3 has already accepted.
+std::vector<double> shell_volumes(const Scenario &scenario);
+
 // Does this run transport charged particles? True when the coupling is
 // `coupled` or the source emits electrons/positrons. This is the predicate
 // that decides whether Materials are electron-bound, whether an

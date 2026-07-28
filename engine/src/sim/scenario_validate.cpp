@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nse::sim
 {
@@ -330,6 +331,10 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   // --- R2/R3/R4/R5: the geometry ----------------------------------------
   if(s.shells.empty())
     out.push_back("the geometry needs at least one shell.");
+  // Tracks R3 alone, because R23 below reads the radii and half heights
+  // arithmetically and a NaN radius would earn a second, derived message on
+  // top of the one the user must act on.
+  bool geometry_ok = !s.shells.empty();
   for(std::size_t i = 0; i < s.shells.size(); ++i)
   {
     const ShellSpec &shell = s.shells[i];
@@ -340,22 +345,35 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
       out.push_back(edge_space(who, "label"));
 
     // R3: both dimensions positive and strictly increasing outward, so every
-    // shell has a positive volume and the ends are shielded too.
+    // shell has a positive volume (R23 is what finishes that sentence) and
+    // the ends are shielded too.
     if(!(shell.outer_radius_cm > 0.0) || !std::isfinite(shell.outer_radius_cm))
+    {
       out.push_back(who + ": outer radius is " + num(shell.outer_radius_cm) +
                     " cm, must be finite and greater than 0.");
+      geometry_ok = false;
+    }
     else if(i > 0 && !(shell.outer_radius_cm > s.shells[i - 1].outer_radius_cm))
+    {
       out.push_back(who + ": outer radius " + num(shell.outer_radius_cm) +
                     " cm is not greater than shell " + ordinal(i - 1) + "'s " +
                     num(s.shells[i - 1].outer_radius_cm) + " cm.");
+      geometry_ok = false;
+    }
 
     if(!(shell.half_height_cm > 0.0) || !std::isfinite(shell.half_height_cm))
+    {
       out.push_back(who + ": half height is " + num(shell.half_height_cm) +
                     " cm, must be finite and greater than 0.");
+      geometry_ok = false;
+    }
     else if(i > 0 && !(shell.half_height_cm > s.shells[i - 1].half_height_cm))
+    {
       out.push_back(who + ": half height " + num(shell.half_height_cm) +
                     " cm is not greater than shell " + ordinal(i - 1) + "'s " +
                     num(s.shells[i - 1].half_height_cm) + " cm.");
+      geometry_ok = false;
+    }
 
     // R4
     if(!(shell.importance > 0.0) || !std::isfinite(shell.importance))
@@ -364,6 +382,49 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
 
     // R5
     check_material(shell, i, out);
+  }
+
+  // --- R23: every shell must have a volume the run can use ---------------
+  // R3's stated purpose is "so every shell has a positive volume"
+  // (docs/scenario_format.md 3.2), and strict increase does not deliver that
+  // in binary64 at EITHER end:
+  //   * pi*r^2*2h overflows to +inf from about r ~ 1e103 - the product goes
+  //     long before r^2 does - and the shell outside an infinite one then
+  //     differences to inf - inf = NaN;
+  //   * it underflows to 0 below about r ~ 1e-109, and so does the DIFFERENCE
+  //     between two shells whose volumes are denormal and a few ULPs apart.
+  // Neither was refused here before. The underflow arm threw out of
+  // TrackLengthTally ("volume must be > 0"), naming no shell; the overflow arm
+  // was SILENT whenever the flux tallies were off, because that is the only
+  // volume check in the seam, and a NaN volume reached the report. The rule is
+  // checked against shell_volumes() - the same function compile() fills
+  // RunSetup::cell_volumes() from - so the rule and the run cannot disagree
+  // about a shell's volume.
+  if(geometry_ok)
+  {
+    const std::vector<double> volumes = shell_volumes(s);
+    for(std::size_t i = 0; i < volumes.size(); ++i)
+    {
+      const std::string who = "shell " + ordinal(i);
+      const ShellSpec &shell = s.shells[i];
+      if(!std::isfinite(volumes[i]))
+        out.push_back(who + ": has a volume of " + num(volumes[i]) +
+                      " cm^3 - an outer radius of " +
+                      num(shell.outer_radius_cm) + " cm with half height " +
+                      num(shell.half_height_cm) +
+                      " cm is past what pi*r^2*2h can represent.");
+      else if(!(volumes[i] > 0.0))
+        out.push_back(
+            who + ": has a volume of " + num(volumes[i]) + " cm^3 - " +
+            (i == 0 ? "an outer radius of " + num(shell.outer_radius_cm) +
+                          " cm with half height " + num(shell.half_height_cm) +
+                          " cm is too small for pi*r^2*2h to come out above 0."
+                    : "its outer radius and half height are too close to "
+                      "shell " +
+                          ordinal(i - 1) +
+                          "'s for the difference to survive double "
+                          "precision."));
+    }
   }
 
   // --- R6/R7/R8: the source ---------------------------------------------
