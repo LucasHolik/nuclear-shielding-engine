@@ -76,10 +76,10 @@ and do not let it drift from the code.
 
 ## Git workflow
 
-- **Commit everything to `main`** unless Lucas says otherwise for a
-  specific piece of work. No PR flow for now; direct commits/fast-forward
-  pushes to `main` are the norm (standing instruction from the repo owner,
-  2026-07-06).
+- **Work on a branch, then merge.** Develop each piece of work on its own
+  branch and merge it into `main` when it is done and green — do not commit
+  directly to `main` (standing instruction from the repo owner, 2026-07-28,
+  superseding the earlier commit-straight-to-`main` rule).
 
 ## Standing conventions
 
