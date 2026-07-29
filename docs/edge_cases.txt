@@ -680,6 +680,11 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   E1-E4 A/B switch is retired at E5 (they are the regression floors); a
   post-Phase-7 cleanup may revisit switches by plan, not silently.
 
+
+PHASE 8 N1 — NEUTRON DATA: LUMPED CHANNELS, PHOTON PRODUCTION,
+THERMAL LAWS AND THE URR
+--------------------------------------------------------------
+
 * Phase 8 N1 (neutron data): the lumped-residual channel (D8). The
   neutron-multiplying / multi-particle thresholds present in the
   evaluations ((n,2n), (n,np), MT=5 "anything", and the tiny (n,2p)/
@@ -723,6 +728,10 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   the smooth infinitely-dilute average through the URR (the standard
   no-ptable treatment). Revisit only if a validation gate implicates it.
 
+
+PHASE 8 N2 — THE NEUTRON LOOP: NO ENERGY CUTOFF, AND THE RECOIL LEDGER
+----------------------------------------------------------------------
+
 * Phase 8 N2: neutrons have NO energy cutoff (thermal neutrons ARE the
   signal). A neutron ends by absorption, escape, roulette, the weight
   floor, or falling below the material's data-window floor
@@ -739,6 +748,11 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   (microns to nanometres for the nuclei here), so treating it as a local
   deposit is physically right, not an approximation. The neutron survives
   with the reduced energy; energy is conserved exactly (q_released = 0).
+
+
+PHASE 8 N3 — NEUTRON-BORN PHOTONS: THE PER-COLLISION BUDGET AND THE
+CHANNELS THE EVALUATIONS DO NOT COVER
+-------------------------------------------------------------------
 
 * Phase 8 N3: neutron-born photons ARE emitted isotropically in the lab
   (the N1 note now in effect) - capture, absorption-partial and
@@ -784,6 +798,10 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   and deposit their whole E_available budget locally (charged products +
   recoil, the D8 kerma logic). Never silent - counted by the pipeline and
   pinned by the resolution-reference test.
+
+
+PHASE 8 N4 — THERMAL SCATTERING: FREE GAS AND S(alpha,beta)
+-----------------------------------------------------------
 
 * Phase 8 N4: free-gas upscatter books its energy gain as q_released (the
   D10 ledger). A thermal elastic collision off a MOVING target can ADD
@@ -837,6 +855,11 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   SOURCE energies; transport itself can now up-scatter). Counted; expected
   count is zero over any realistic run.
 
+
+PHASE 8 N5 — THE FISSION SOURCE, THE RESIDUAL LUMP AND THE CASK
+BENCHMARK
+---------------------------------------------------------------
+
 * Phase 8 N5 (D8, the residual-lump measurement made concrete): the lumped
   neutron-multiplying residual ((n,2n)/(n,3n)/... above ~5-8 MeV) is deposited
   locally with Q booked 0. The flux-weighted residual fraction of Sigma_t over
@@ -888,6 +911,10 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   tests/references/neutron_slab_transmission.{json,provenance.md} and
   openmc_slab_transmission.py. (Original session landed under rule 3 with a
   non-external self-reference; that debt is now cleared.)
+
+
+PHASE 9 G1 — THE DATA LAYER: THE PRESET CATALOGUE AND DataSet
+-------------------------------------------------------------
 
 * Phase 9 G1 (G1-D3, the "Air" composition merge, 2026-07-26): two different
   mixtures were alive in the project under the name "Air". The app preset was
@@ -950,6 +977,11 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   preset panel shows verbatim. DataSet now supplies the path when the message
   does not already carry it, so it appears exactly once either way.
 
+
+PHASE 9 G1 — THE SCENARIO SEAM: THE .nse FORMAT, compile() AND THE
+TEST HARNESS
+------------------------------------------------------------------
+
 * Phase 9 G1 (the .nse newline contract, G1-D7): the scenario writer always
   emits LF and opens files in binary mode; the reader tolerates and strips at
   most ONE trailing CR per line, so a scenario that has been through a Windows
@@ -999,6 +1031,10 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   failed roughly half of all builds. Intermittent is worse than always. The name
   lost its semicolon and CLAUDE.md's test-naming convention gained the rule
   beside its existing non-ASCII sibling (same seam, different failure mode).
+
+
+PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P3)
+---------------------------------------------------------
 
 * Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
   the reverse round-trip guarantee - read(write(s)) == s field for field - is
