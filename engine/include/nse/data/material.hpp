@@ -134,6 +134,30 @@ public:
   sigma_macro_total_without_coherent(double energy,
                                      EdgeSide side = EdgeSide::above) const;
 
+  // The energy window the photon lookups above are defined on — the range a
+  // caller may query without a RangeError, given this material's elements
+  // (require bind; std::logic_error before it, like the sibling accessors).
+  //
+  // The floor is the HIGHEST first grid point among the NON-threshold tables
+  // (photoelectric, incoherent, coherent) over every element: below it a
+  // lookup is off the bottom of some element's grid. The threshold tables
+  // (pair production, ~2.09 MeV in the committed libraries) are deliberately
+  // excluded, because absence of coverage below a threshold is 0 and not an
+  // error — that is this class's own threshold-below-coverage policy, stated
+  // at the top of this header, and a window that included them would claim
+  // the material is unusable below 2 MeV.
+  // The ceiling is the LOWEST last grid point over every element and EVERY
+  // table, threshold ones included: above a table's top there is no such
+  // exemption. In the committed libraries the photoelectric table is the
+  // binding one at ~100 MeV.
+  //
+  // sim::compile() refuses a run whose transport cutoff sits below the floor
+  // or whose source reaches above the ceiling — the same post-bind check the
+  // neutron and electron windows already get, and the reason it cannot be a
+  // sim::validate() rule: the window exists only once a Material is bound.
+  double photon_e_min() const;
+  double photon_e_max() const;
+
   // --- per-element quantities (require bind) --------------------------
   // Macroscopic cross section contributed by element z alone for process p
   // (1/cm): Sigma_i = N_i * sigma_i(E). The Compton process walks the
