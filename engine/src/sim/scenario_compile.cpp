@@ -101,6 +101,13 @@ std::string num(double v)
   return out.str();
 }
 
+// The species in the user's terms, for the data-window messages below. Only
+// the two charged primaries reach it.
+const char *species_name(transport::ParticleType t)
+{
+  return t == transport::ParticleType::positron ? "positron" : "electron";
+}
+
 // The one branch point for source kinds and spectra (the containment rule):
 // a new kind is a new enum value plus a case here.
 std::unique_ptr<transport::Source> make_inner_source(const SourceSpec &spec)
@@ -190,7 +197,7 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
     setup->materials_.push_back(std::move(material));
   }
 
-  // --- 2b. the neutron source must fit the bound data window --------------
+  // --- 2b. the run must fit the bound data windows ------------------------
   // A neutron above a material's union-grid ceiling is a configuration error
   // the NeutronLoop throws on mid-flight ("source out of window"), and with a
   // Watt spectrum that is the worst possible shape: the tail above the ceiling
@@ -214,6 +221,50 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
             m->name() +
             "'; lower the source energy (watt_e_max_MeV for a Watt spectrum) "
             "to that value or below.");
+  }
+
+  // The same question, asked of the ELECTRON window, and for the same reason:
+  // the window is the union of the bound elements' grids, so it exists only
+  // after a bind and validate() (which never binds) cannot state it.
+  //   * the transport cutoff is a FLOOR question. The ElectronLoop walks the
+  //     restricted range table from the cutoff up - its first step evaluates
+  //     electron_restricted_range(energy_cutoff) - so a cutoff below the grid
+  //     floor is a RangeError on the first electron, out of the Material
+  //     ("electron energy 1e-05 MeV outside stopping-table coverage"), naming
+  //     neither the knob that is wrong nor the value to use. Measured: the
+  //     committed libraries floor at 1e-4 MeV, so `energy_cutoff_MeV = 1e-5`
+  //     with coupling = coupled - a plausible "be more accurate" edit - dies
+  //     on history 1. Only asked when the run transports charged particles:
+  //     under kerma no electron table is ever consulted.
+  //   * an electron/positron PRIMARY is the ceiling question, exactly the
+  //     neutron source's above.
+  // Equality is inside the window on both ends (the lookups are inclusive).
+  if(transports_electrons(scenario))
+  {
+    const bool charged_source =
+        scenario.source.species == transport::ParticleType::electron ||
+        scenario.source.species == transport::ParticleType::positron;
+    const double e_source = max_source_energy(scenario.source);
+    const std::string species = species_name(scenario.source.species);
+    for(const std::unique_ptr<data::Material> &m : setup->materials_)
+    {
+      const std::string bound =
+          " of the electron data bound for material '" + m->name() + "'; ";
+      if(scenario.physics.energy_cutoff_MeV < m->electron_e_min())
+        throw std::invalid_argument(
+            "compile: the transport cutoff is " +
+            num(scenario.physics.energy_cutoff_MeV) + " MeV, below the " +
+            num(m->electron_e_min()) + " MeV floor" + bound +
+            "raise energy_cutoff_MeV to that value or above (electron "
+            "transport walks the stopping-power tables from the cutoff up).");
+      if(charged_source && e_source > m->electron_e_max())
+        throw std::invalid_argument(
+            "compile: the " + species + " source reaches " + num(e_source) +
+            " MeV, above the " + num(m->electron_e_max()) + " MeV ceiling" +
+            bound +
+            "lower the source energy (watt_e_max_MeV for a Watt spectrum) to "
+            "that value or below.");
+    }
   }
 
   // --- 3. geometry: nested shells, each cylinder_i minus cylinder_{i-1} ---

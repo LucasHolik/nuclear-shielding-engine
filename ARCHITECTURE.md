@@ -733,7 +733,12 @@ which is the stage's headline seam:
   holds its inner source by reference, `CompiledCell` holds a `Material *`, and a
   bound `Material` views the `DataSet` — a move would dangle all three.
   `scenario_compile.cpp` is the DESIGNATED place variability concentrates;
-  nothing else grows.
+  nothing else grows. It is also where the POST-BIND refusals live — the checks
+  that compare a scenario energy (a neutron or charged source, the transport
+  cutoff) with the window of the data actually bound. Those cannot be
+  `validate()` rules: the window is a union/intersection of the bound
+  evaluations, so it exists only after a bind, and `validate()` asks the
+  `DataSet` for availability and never for physics.
 - `tally_set` — the owning bundle of the tally objects a run scores into, handing
   out the `transport::Tallies` view. `clone_empty()` / `merge()` land in G2 (the
   chunked reduction needs them); the spec and volumes are already stored so both
