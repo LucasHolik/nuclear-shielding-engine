@@ -319,6 +319,15 @@ engine/src/transport/electron_loop.cpp, engine/src/data/material.cpp)
   when a stage has a physical need. Surface (transmission/uncollided)
   tallies are likewise photon-beam diagnostics and are not scored by the
   electron loop.
+  CORRECTED IN PLACE (the G1 review, P5): "affects photons only" was true
+  when written and stopped being true at Phase 8 N2, which made NeutronLoop
+  a second detail::FlightLoop instantiation - so the crossing block, and
+  with it the whole WeightControl policy, carries to neutrons unchanged
+  (D12). An importance map affects PHOTONS AND NEUTRONS; the cask leans on
+  the neutron half, and "V-N5c FOM: the importance map improves the neutron
+  FOM" measures it. What is still true, and is the point of the entry, is
+  the ELECTRON exemption. Corrected rather than superseded: this file is the
+  current-state register.
 
 * Materials must be bind_electron()-ed before an electron/positron enters
   them — a hard std::logic_error, not a silent kerma fallback (unlike the
@@ -1462,3 +1471,31 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P4)
   measured where a SCENARIO meets it. The message names the material, the
   element and the knob, and mu_cut that close to 1 is a split cosine of
   0.0008 degrees, so nothing is done about it beyond writing it down.
+
+* Phase 9 G1 review P5 (a compiled RunSetup is re-runnable, and a second run
+  REPLAYS rather than continues): the tally objects live in the RunSetup's
+  TallySet, so calling make_simulation(setup).run(n) twice scores into the
+  SAME accumulators. Two things are true at once and only their combination
+  surprises. run(n) is deterministic from history 0 by construction (the
+  project's per-history substream rule, CLAUDE.md), so the second call
+  transports the identical n histories; and a tally accumulates, so its
+  MomentAccumulator count grows. The means therefore do not move - the flux
+  and the folded dose are bit-identical pass to pass - but the relative error
+  falls as 1/sqrt(passes) on no new information at all. Measured on a
+  200-history two-shell photon run: R = 0.0856, 0.0605, 0.0493 over three
+  passes (exactly sqrt(2) and sqrt(3)), with the flux unmoved at
+  2.3270707187554e-4 and the dose at 2.67755604303582e-3. The RunResult is
+  per-CALL, so after a second pass a report pairs a cumulative flux with a
+  last-call energy audit.
+  NOTHING TODAY DOES THIS. nse_cli runs a setup exactly once and exits; the
+  app compiles a RunSetup and never runs it; the one test that runs a setup
+  twice (test_run_setup.cpp, "two setups stay alive and independent") asserts
+  only that both scored. So this is written down rather than changed: fixing
+  it means either advancing the history offset per call (which moves every
+  RNG stream, and G1 is allowed exactly one physics change, C4) or giving
+  TallySet a reset/clone_empty - and clone_empty is already G2's, where the
+  chunked reduction has to answer "what is one run" properly anyway. G2 and
+  G5 are the two that will meet it: a GUI Run button wired to one long-lived
+  RunSetup is precisely the shape that manufactures the error bar above.
+  Pinned by test ("a second run on the same RunSetup replays and accumulates")
+  so that whichever way G2 resolves it, it is resolved deliberately.
