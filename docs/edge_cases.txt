@@ -1364,34 +1364,66 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P4)
   guess, and it can be too tight as easily as too loose - fails CLOSED, which
   no "validates and then throws" sweep can find.
 
-* Phase 9 G1 review P4 (the transport cutoff has a FLOOR, and it is a property
-  of the bound data): the ElectronLoop walks the restricted range table from
-  energy_cutoff upward - its first step evaluates
-  electron_restricted_range(energy_cutoff) - so a cutoff below the bound
-  electron grid is a RangeError out of the Material on the first electron:
-  "Material 'Water': electron energy 1e-05 MeV outside stopping-table
-  coverage", which names neither the knob that is wrong nor the value to use.
-  The committed libraries floor at 1e-4 MeV against a default cutoff of 1e-3,
-  so `energy_cutoff_MeV = 1e-5` with `coupling = coupled` - the shape of edit a
-  user makes to be "more accurate" - dies on history 1. compile() now refuses
-  it, and refuses an electron/positron SOURCE above the same window's ceiling
-  (~106 MeV for water), both in the words the neutron-source rule already used.
-  Like that rule these cannot be validate() rules: the window is the union of
-  the BOUND elements' grids and exists only after a bind. Only asked of a run
-  that transports charged particles - under kerma no electron table is ever
-  consulted, so the same cutoff is fine there, and that arm is pinned too.
-  STILL OPEN, deliberately, and recorded as current state: the PHOTON arm of
-  the same family. A photon source above the photon tables' ceiling (about 106
-  MeV) validates, compiles, and dies at the first collision with "xs table
-  (z=1, table=2): energy 10000.000000 MeV outside table coverage [0.000100,
-  105.924839]" - loud and immediate, but in the data layer's words rather than
-  the scenario's. It is not fixed here because Material publishes no photon
-  window (there is no photon_e_min/e_max to ask), so closing it means growing
-  the data seam rather than the sim seam; P5, which owns the compile()-side
-  window block, is where that call belongs. The cutoff FLOOR has no photon arm
-  at all: photon lookups below the grid are unreachable in practice because
-  absorption dominates long before, and 20 histories at energy_cutoff = 5e-324
-  ran clean.
+* Phase 9 G1 review P4 (a scenario energy against the window of the data
+  actually bound - one question per end, answered by the tightest library):
+  compile() step 2b refused a neutron source above the bound neutron ceiling
+  and nothing else, and the other three arms of the same question were
+  reachable, silent about which knob to change, or both.
+  THE FLOOR. The transport loops terminate a particle at or below
+  energy_cutoff_MeV and look its cross sections up otherwise, so a cutoff
+  below a bound grid's floor leaves a band in which a particle is alive and
+  has nothing to look up. For ELECTRONS it is immediate and deterministic -
+  the ElectronLoop evaluates electron_restricted_range(energy_cutoff) on its
+  first step, so `energy_cutoff_MeV = 1e-5` with coupling = coupled dies on
+  history 1 with "Material 'Water': electron energy 0.000010 MeV outside
+  stopping-table coverage", naming neither the knob nor the value to use. For
+  PHOTONS it is rare and therefore worse: a 20-history probe at a cutoff of
+  5e-324 never entered the band, because absorption dominates long before
+  100 eV, so a short run passes and a long one dies on an unlucky fluorescence
+  photon. The committed libraries floor at 1e-4 MeV against a default cutoff
+  of 1e-3 - one decade of headroom, and "be more accurate" is exactly the edit
+  that spends it.
+  THE CEILING. Measured per element and per process table over all eight
+  presets: the photon window tops out around 100.1-101.2 MeV (the
+  photoelectric table is the binding one), the electron window at 106-125, the
+  neutron window at 20-150. The photon ceiling is asked of EVERY source, not
+  of photon sources, because a photon can be born carrying as much energy as
+  its parent - and the gap that proves it is real: water's electron window
+  reaches 106.4 MeV and its photon window 101.2, so a 105 MeV electron source
+  passes the electron check and then dies, measured, on "xs table (z=1,
+  table=1): energy 104.321903 MeV outside table coverage [0.000098,
+  103.216709]" - a hard bremsstrahlung photon just below its parent's energy.
+  That arm needs a finite electron_k_cut (the Class II mode, where radiative
+  loss becomes a discrete photon); at the default +inf no photon is created
+  and the same run completes, which is why the rule is on the SOURCE energy
+  rather than on a switch.
+  THE SHAPE OF THE FIX matters as much as its content. Three checks in source
+  order would RACE: the photon window is tighter than the electron one at both
+  ends for the committed libraries, so an electron check running second could
+  never fire and a test for it would pass on the photon message - a rule that
+  cannot fire and a test that pins the wrong thing, both invisible. 2b
+  therefore asks each question ONCE over every library the run binds and
+  answers with the tightest bound, naming the library and material that set
+  it. The electron arms are kept although they are currently shadowed, because
+  a window is a property of the DATA and a regenerated library can move either
+  end; test_run_setup.cpp pins WHICH window is tighter, so the shadowing
+  cannot change unnoticed.
+  WHICH LIBRARY APPLIES WHERE: photon at both ends, always (every run
+  photon-binds, since secondary photons ride the shared stack from every
+  species); electron at the floor when charged particles are transported and
+  at the ceiling for an electron/positron source; neutron at the ceiling only,
+  for a neutron source - the NeutronLoop has no E_cut, because thermal
+  neutrons ARE the signal, so it floors on the data window itself.
+  Equality is inside the window at both ends, which the committed cask relies
+  on. None of this can be a validate() rule, for the reason the neutron arm
+  already carried: a window exists only once a Material is bound, and
+  validate() consults the DataSet for availability and never for physics.
+  Material::photon_e_min/photon_e_max are new and their asymmetry is this
+  register's business too: the FLOOR excludes the threshold tables (pair
+  production starts at 2.09 MeV and is 0 below, not an error - the
+  threshold-below-coverage policy), or the window would claim water is
+  unusable below 2 MeV; the CEILING includes them, because above a table's top
+  there is no such exemption.
 
 * Phase 9 G1 review P4 (electron_f_max and electron_s_max are COST knobs with
   no lower bound, and the bottom of the range does not terminate): both are
