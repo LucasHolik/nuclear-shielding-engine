@@ -1198,3 +1198,444 @@ P3 EXIT: MET
 of origin; boundary probed from both sides." Done for R1-R10, with three
 defects fixed and their boundaries probed from the accepting side as well as
 the refusing one. P4 may start.
+
+
+P4 - validate() PART 2: electrons, neutrons, VR, tallies
+========================================================
+TWO FINDINGS, both fixed here with tests verified failing when reverted. (A
+third entry, P4-3, was written as found-but-not-fixed and then closed on the
+repo owner's instruction; it is folded into P4-2 and left standing as a
+withdrawal note rather than deleted.) The shape of this half is different from
+P3's: R11-R22 mirror preconditions that live in OTHER objects (the ElectronLoop
+constructor, WeightControl, DataSet::bind, Material::bind_electron), so the
+question is never "is the range right" but "is this the same statement". Two
+were not. Neither is a range check: one rule was keyed on a MODE where the
+engine's precondition is keyed on a VALUE (P4-1, refusing a mode the engine
+supports), and one whole class of precondition - a scenario energy against the
+window of the data actually bound - had exactly one of its four arms checked
+(P4-2). The rest of R11-R22 mirrors its origin operator for operator, and the
+R17/R18 representability/semantics split, re-derived field by field and driven
+through the round trip, is complete.
+
+Everything below was driven. The drivers are in the session scratchpad and each
+finding names what it measured.
+
+
+P4-1  RELAXATION DATA WAS MADE A COUPLING QUESTION WHEN IT IS A THRESHOLD ONE
+      CLASS   D-A (mirrored precondition drift, TOO TIGHT - the watt_b = 0
+              direction), with a D-C arm (two sentences for one missing file)
+      WHERE   engine/src/sim/scenario_validate.cpp, the R15 block, and the
+              electron/positron arm of R9. Introduced by C6 (the rule set);
+              R4/R5 rewrote the neighbouring rules and left both standing.
+      WHAT    R15 said `coupling = coupled` needs electron.bin AND
+              relaxation.bin.
+              THE FALSE REFUSAL. Relaxation data has exactly two consumers: the
+              photoelectric cascade (its own rule, one line below) and the
+              Class II hard-ionisation channel, which exists only under
+              RESTRICTED thresholds. Material::bind_electron's contract says
+              "Thresholds = +inf ignores `relaxation` and reproduces the E1
+              tables exactly", and DataSet::bind states the availability
+              question the same way (`request.thresholds.restricted() &&
+              !relaxation_`) - which validate() ALREADY mirrors, in R11's
+              block, in the user's terms. So at the default w_cut = k_cut =
+              +inf a coupled run needs nothing from relaxation.bin, and R15
+              refused it anyway: with that one file failed or absent, `coupling
+              = coupled` was unreachable in the mode the E1/E2 A/B tests
+              themselves use. docs/scenario_format.md's key table never asked
+              for it either - it names relaxation.bin on `photon_cascade` and
+              nowhere else - so this is a C1 case: the spec was written first
+              and the code was the suspect.
+              THE DUPLICATE. `coupled` implies transports_electrons(), so
+              R11's block already asks for electron.bin; R15 asked again. R9's
+              electron/positron-source arm is the same predicate reached a
+              third way, and asked a third time. A coupled run against an empty
+              DataSet produced two sentences about electron.bin, an electron
+              source likewise.
+      HOW     Driver, in two steps. (1) validate() over a DataSet built on a
+              directory holding photon.bin and electron.bin only: one problem,
+              "coupled transport needs atomic relaxation data". (2) The engine
+              underneath it, HAND-WIRED so validate() could not gate it - the
+              same two-shell water/lead geometry, coupled photon processes,
+              make_electron_processes(data.relaxation(), ...) - run 500
+              histories against a DataSet WITH relaxation.bin and one WITHOUT.
+              Bit-identical: src/dep/esc and both per-cell deposits agree to
+              the last digit (0.3540975560103628 / 0.64590244398963781). The
+              null relaxation pointer is never dereferenced because
+              electron_sigma_hard_ionisation is 0 everywhere at +inf
+              thresholds, so HardIonisationProcess::sample is never reached.
+              The duplicate was counted by driving validate() over an empty
+              DataSet for each of the three predicates.
+      REACH   Anyone whose relaxation.bin failed to load - which the DataSet is
+              built to survive per file, and which is exactly the case this
+              rule set exists to report accurately. It fails CLOSED, so no
+              sweep for "validates and then throws" could ever have found it,
+              and six review passes did not. In G5 it is the GUI's coupling
+              checkbox refusing to turn on with a message about a file the run
+              does not need.
+      FIX     The R15 block is gone, and so is R9's charged-source arm; both
+              are replaced by comments saying why nothing stands there, because
+              a deleted rule is exactly what a later pass re-adds. The two
+              rules that remain state the whole precondition: electron.bin
+              whenever the run transports charged particles, relaxation.bin
+              when a threshold is finite. Test: "validate: relaxation data is a
+              THRESHOLD question, not a coupling one" - it builds a scratch
+              data directory holding photon.bin and electron.bin only, requires
+              the coupled/cascade-off/unrestricted scenario to VALIDATE and to
+              COMPILE (i.e. to bind) against it, then walks the three arms that
+              must still fire (finite w_cut, finite k_cut, photon_cascade), and
+              counts electron.bin messages for coupled / electron source /
+              positron source, requiring exactly one each. VERIFIED FAILING
+              when reverted, both halves separately: restoring R15 reddens the
+              first REQUIRE, restoring R9's arm reddens the count.
+      DOCS    docs/scenario_format.md: the `coupling` row names electron.bin,
+              the two threshold rows name relaxation.bin and the cutoff
+              relation, and 3.5 gains a "What needs relaxation.bin" paragraph;
+              docs/edge_cases.txt entry (1) of the P4 group.
+
+
+P4-2  THREE OF THE FOUR ARMS OF THE DATA-WINDOW QUESTION WERE NOT ASKED
+      CLASS   D-J (degenerate input past validate()), in the "validates and
+              then throws" shape R5 fixed for the neutron source only
+      WHERE   engine/src/sim/scenario_compile.cpp step 2b - which existed, and
+              covered one arm of the same question. Introduced by C7; R5 wrote
+              2b for the neutron source and stopped there.
+      WHAT    2b compares a scenario energy with the window of the data
+              actually bound. There are two questions - is the cutoff below a
+              floor, is the source above a ceiling - over three libraries, and
+              only the neutron ceiling was asked.
+              THE FLOOR. The loops terminate a particle at or below
+              energy_cutoff_MeV and look its cross sections up otherwise, so a
+              cutoff below a bound grid's floor leaves a band where a particle
+              is alive and unlookupable. Electrons hit it immediately: the
+              ElectronLoop evaluates electron_restricted_range(energy_cutoff)
+              on its first step, so `energy_cutoff_MeV = 1e-5` with coupling =
+              coupled dies on history 1 with "Material 'Water': electron energy
+              0.000010 MeV outside stopping-table coverage", naming neither the
+              knob that is wrong nor the value to use. Photons hit it RARELY,
+              which is worse: a short run passes and a long one dies on an
+              unlucky fluorescence photon. The committed libraries floor at
+              1e-4 MeV against a default cutoff of 1e-3 - one decade of
+              headroom, and "be more accurate" is the edit that spends it.
+              THE CEILING. The photon ceiling (~100 MeV) belongs to EVERY
+              source rather than to photon sources, because a photon can be
+              born carrying as much energy as its parent. Water's electron
+              window reaches 106.4 MeV and its photon window 101.2, so a
+              105 MeV electron source passes the electron check and then dies
+              on a hard bremsstrahlung photon.
+      HOW     Driver: a sweep of energy_cutoff over 1e-3 .. 5e-324 and of
+              source energy over 1 .. 1e6 MeV, photon / electron / neutron,
+              each through validate() -> compile() -> run. validate() returned
+              zero problems for every one of them; the electron cutoff arm
+              threw from 1e-5 down, the photon and electron source arms from
+              1e4 up, and the photon cutoff arm ran clean at every value -
+              which is the point, it is latent rather than absent. A second
+              driver drove the electron/photon ceiling gap hand-wired: a
+              105 MeV electron source in water with k_cut = 0.01 threw "xs
+              table (z=1, table=1): energy 104.321903 MeV outside table
+              coverage [0.000098, 103.216709]", while the same run at
+              k_cut = +inf, where no discrete brems photon is created,
+              completed. A third measured the window itself per element and per
+              process table over all eight presets, which is what the new
+              accessor's semantics were chosen against rather than guessed.
+      REACH   Any run from a file or the GUI. The immediate arms fail loudly
+              but in the data layer's terms, so the actionable half ("raise
+              energy_cutoff_MeV") was missing; the photon cutoff arm fails
+              rarely, which is the shape R5 called worst.
+      FIX     2b now asks each question ONCE, over every library the run binds,
+              and answers with the TIGHTEST bound, naming the library and the
+              material that set it. The SHAPE is half the finding: three checks
+              in source order would RACE, because the photon window is tighter
+              than the electron one at both ends for the committed libraries -
+              an electron check running second could never fire, and a test for
+              it would pass on the photon message. That is not hypothetical.
+              The first version of this fix WAS three blocks, and its electron
+              test passed on the photon message; it was caught by driving the
+              boundary rather than by reading the code, which is the plan's own
+              rule earning its keep one more time.
+              Applicability: photon at both ends always (every run
+              photon-binds), electron at the floor under charged transport and
+              at the ceiling for a charged source, neutron at the ceiling for a
+              neutron source only - the NeutronLoop has no E_cut, because
+              thermal neutrons ARE the signal. The electron arms are kept
+              although they are currently shadowed: a window is a property of
+              the DATA, and a regenerated library can move either end.
+              Material gains photon_e_min/photon_e_max, whose halves are
+              deliberately asymmetric - the FLOOR excludes the threshold tables
+              (pair production is 0 below its threshold by policy, not an
+              error, so including them would claim water is unusable below
+              2 MeV) and the CEILING includes them, because above a table's top
+              there is no such exemption.
+              Tests: "compile: the run must fit every bound data window" -
+              both questions, each probed from BOTH sides, each message
+              asserted to name the value, the bound, the field, the LIBRARY and
+              the material; the electron-primary gap; the neutron arm asserted
+              to still name the neutron library; and an assertion that the
+              photon window is the tighter one at both ends, so the shadowing
+              cannot change unnoticed. Plus "Material: the photon window is the
+              range a lookup cannot leave", which pins the accessor against the
+              lookups themselves - one ULP inside each end works, outside is a
+              RangeError - rather than against a committed literal.
+              VERIFIED FAILING when reverted, arm by arm: dropping the photon
+              library reddens the floor case, dropping the neutron arm reddens
+              both the new test and the pre-existing neutron one, and including
+              the threshold tables in the floor reddens the accessor test.
+      DOCS    docs/scenario_format.md 2 rewritten - two checks, a table of
+              which library applies where, the equality convention, and which
+              window is tightest for the committed data; docs/edge_cases.txt
+              entry (2) of the P4 group.
+
+
+
+P4-3  (WITHDRAWN - CLOSED IN P4 AFTER ALL)
+      This entry recorded the photon arm as found-but-not-fixed, on the grounds
+      that closing it needed a photon window accessor on Material and that P5
+      owns the 2b block. The repo owner asked for it to be closed here instead,
+      so it is folded into P4-2 above: Material::photon_e_min/photon_e_max
+      exist, both photon arms are checked, and the electron arms were restated
+      in the same pass because the photon window turned out to SHADOW them.
+      One number this entry carried was also wrong and is corrected in place:
+      it quoted the photon ceiling as ~106 MeV, which was the first per-element
+      TABLE the probe happened to hit (z=1 incoherent, 105.924839 MeV), not the
+      material's window. Measured properly it is 100.1-101.2 MeV across the
+      eight presets, with the photoelectric table binding. Left standing rather
+      than deleted: a findings log that quietly loses an entry is worse than
+      one that says what became of it.
+
+
+WHAT ELSE WAS DRIVEN, AND CAME BACK CLEAN
+-----------------------------------------
+transports_electrons() AS THE GATE, all four (coupling x species) arms
+enumerated and each one's inertness driven rather than read:
+
+    coupling=kerma   species=photon    inert
+    coupling=kerma   species=neutron   inert
+    coupling=kerma   species=electron  TRANSPORTS
+    coupling=kerma   species=positron  TRANSPORTS
+    coupling=coupled species=*         TRANSPORTS
+
+  What "inert" means was checked at three levels, not asserted: (1) validate()
+  returns zero problems for a kerma scenario whose whole electron block is
+  mutated (finite w_cut/k_cut below the cutoff, f_max = 0.5, ms on with the
+  Highland model, s_max = +inf, exact_boundaries, straggling, in-flight
+  annihilation); (2) compile() leaves every LoopConfig electron field at the
+  ENGINE default rather than at zero, builds no ElectronProcessManager and
+  binds no electron tables; (3) the RUN is bit-identical, RunResult and every
+  per-cell deposition and flux moment. That is the claim examples/cask.nse
+  leans on (it is kerma and carries w_cut = k_cut = 0.05), and NOTHING pinned
+  it before - the R11/R12/R21 cases only assert that validate() stays quiet.
+  It is now "compile: the electron switches are inert under kerma with a
+  neutral source", and it is not vacuous: making make_config() copy the
+  switches unconditionally reddens it.
+
+R11/R12/R13/R21 AGAINST THE ELECTRONLOOP CONSTRUCTOR, operator by operator,
+against electron_loop.cpp rather than against R5's account of it:
+  * f_max: rule (0, 1), constructor `f_max > 0.0 && f_max < 1.0`. Identical.
+  * w_cut/k_cut: rule "finite => must exceed energy_cutoff", constructor
+    `isfinite(w_cut) && !(w_cut > energy_cutoff)`. Identical, including which
+    end is strict and that +inf is exempt on both sides.
+  * exact_boundaries: rule "requires ms", constructor the same conjunction.
+  * mu_cut: the constructor's precondition is a conjunction of THREE (ms on,
+    Goudsmit-Saunderson, a wired ElectronProcessManager); R21 states the first
+    two and compile() satisfies the third by construction. Re-derived from
+    electron_loop.cpp:140-160: correct.
+  * s_max: no constructor precondition exists; the loop divides by
+    sigma_transport and multiplies, so 0 and negative values are the danger and
+    both are refused. +inf is a documented mode and is accepted.
+  Then DRIVEN: 22 configurations at the edge of what validate() accepts, one
+  process each so a hang could be time-boxed, each compiled and run. Every one
+  that validate() accepted either ran or is one of the two documented
+  exceptions below.
+
+THE TWO EXCEPTIONS, both written into docs/edge_cases.txt rather than fixed,
+with the reasoning recorded because "we looked and decided not to" is a result:
+  * f_max and s_max are COST knobs with no lower bound. Measured (0.5 MeV
+    electron, 1 cm water, 3 histories): f_max = 0.05 instant, 1e-6 takes 8.2 s,
+    1e-16 does not finish in 40 s; below 2^-54, 1 - f_max rounds to exactly 1,
+    the step length is exactly 0 and no progress is possible at all. There is
+    no non-arbitrary threshold to refuse at - the provable one (1 - f_max < 1)
+    still admits 1e-16, which needs ~1e16 steps and would give false comfort -
+    and asking for 1e16 steps is the same kind of request as asking for 1e19
+    histories, which nothing refuses either. R22 is genuinely different and
+    stays: weight_cutoff = 0 does not terminate at any value of the knob.
+  * mu_cut has a DATA-DEPENDENT ceiling. Measured over all eight presets, the
+    boundary is identical: 0.99999 binds, 0.999999 throws out of
+    bind_electron ("elastic angular pdf of Z=1 has no soft-cone mass above
+    mu_cut"). That is the data-window bucket (P4-2's), not the rule-set one -
+    validate() cannot ask a bound angular pdf where its mass is - and the
+    message names material, element and knob. Not a new discovery from the
+    data side either: EEDL cuts every angular row at mu = 0.999999 and the E4
+    review pinned the FormatError there ("Material MS: mu_cut at or above the
+    angular support cut is a FormatError"). What P4 adds is the measurement
+    from the SCENARIO side - which values of a .nse field reach it, and that
+    every preset shares the boundary.
+
+R22 AT ITS BOUNDARY, which is the item the plan flagged as the one that hangs
+rather than throws. Time-boxed, hand-wired (the configuration under test is one
+validate() refuses):
+  * The rationale REPRODUCES exactly. On test_scenario.cpp's clean() geometry
+    with implicit capture and weight_cutoff = 0, ONE history did not finish in
+    60 s.
+  * The smallest positive floor there is - denorm_min, 4.94e-324, which R16
+    accepts - terminates it: 2.7 s for that same history. So "any floor at all"
+    is a true statement about the arithmetic and not a comfortable
+    approximation, and R22's boundary is at exactly the right place.
+  * Analog transport at 0 is genuinely safe: 200 histories in 0.020 s, and the
+    weight never moves off 1.
+  * Above the boundary the floor is a cost knob like any other, and a low one
+    costs little: on the same clean() geometry 1e-12 runs 200 histories in
+    0.42 s, and in a pure lead cylinder 200 histories cost 0.041 s at 1e-12
+    against 0.13 s at 1e-300 and at denorm_min.
+
+R16 vs WeightControl vs THE SPEC on roulette_survival = 1, all three read
+against each other after R6 moved the comment: transport_loop.hpp says "p = 1
+is inert (the particle always survives and its weight is unchanged)",
+docs/scenario_format.md 3.6 says "in (0, 1]", the rule says `> 0.0 && <= 1.0`.
+They agree. The engine half was checked rather than trusted:
+flight_loop.hpp's roulette draw is `rng.next_double() < cfg_.vr.roulette_
+survival` and Rng::next_double() returns [0, 1), so at p = 1 the comparison is
+unconditionally true and the weight division is by 1 - inert in outcome,
+though it does consume one draw. R22's rationale (roulette is not a substitute
+for the floor) therefore rests on a true statement.
+
+R14/R19 AGAINST DataSet::bind, driven over a DataSet with no neutron library:
+  * a declared thermal law reports the shell, the material NAME and
+    neutron_thermal.bin, through both material forms (preset "Borated resin"
+    and an inline composition declaring h_in_ch2), and only when
+    physics.neutrons is on - which matches compile()'s bind_request, since a
+    request carrying a law it does not ask for is refused by DataSet::bind
+    itself (P1-2);
+  * a preset name that does not resolve produces the unknown-material message
+    and NOT a second, derived one - R14 skips a null composition rather than
+    dereferencing it;
+  * R19 (neutron source, transport off) is one message naming both halves of
+    the contradiction, and it is the only one: with neutrons off nothing asks
+    for neutron.bin.
+
+R17/R18: THE REPRESENTABILITY / SEMANTICS SPLIT, RE-DERIVED FROM SCRATCH rather
+than read off R4's account of it. Every field of TallySpec and FluxTallySpec,
+and which side it belongs on:
+
+    TallySpec::deposition       bool     neither: a bool always writes and
+                                         always reads back
+    FluxTallySpec::enabled      bool     neither, and it is the SCOPE of the
+                                         semantic half
+    FluxTallySpec::edges_MeV    list     REPRESENTABILITY: every edge finite
+                                         (a non-finite one writes a token the
+                                         reader rejects for this key)
+                                SEMANTICS: >= 2 edges, ascending, all > 0,
+                                         and dose-table coverage of every bin
+                                         midpoint
+    FluxTallySpec::dose_table   string   REPRESENTABILITY: printable ASCII, no
+                                         leading/trailing whitespace
+                                SEMANTICS: a name the catalogue knows
+
+  Nothing else is a field, so the split is complete by construction. It was
+  then DRIVEN, which is the part that would have caught R1/R3/R4's three
+  misses: 65 poisoned tallies (both `enabled` states x 15 edge grids and x 15
+  table names, plus the deposition flag, the other two species, and the two
+  species a kerma photon run never transports), each put through
+  validate() and, when accepted, through read(write(s)) == s AND
+  write(read(write(s))) == write(s). ZERO round-trip violations. The cases
+  worth naming because they are the ones a conditional rule would have lost:
+  a DISABLED tally with an empty edge list (the default, and it round-trips),
+  with one edge, with descending or equal or zero or negative edges, with an
+  unknown table name, with a table name containing '#', '=', '[', or interior
+  spaces - all accepted and all round-tripping; +inf/-inf/NaN edges, a
+  whitespace-padded or non-ASCII or NUL-bearing table name - all refused
+  whether the tally is on or off.
+
+D-J DOWNSTREAM of the grids validate() accepts, compiled, run, folded and put
+through all six report emitters: a two-edge tally folds (dose 0.00298751), a
+1000-edge tally folds, a denormal bottom edge and a 1.8e308 top edge both run
+unfolded, an enabled tally for a species the run never transports (neutron
+tally with neutrons off, electron tally under kerma) runs and reports zeros,
+and a scenario with NO tallies at all runs. No NaN or inf reached any report in
+any of them. The two grids whose bin midpoint leaves the dose table's coverage
+(a denormal edge; a midpoint that overflows to +inf) are refused by R18 with
+the midpoint quoted - the fold and the rule agree, which is what P2 pinned as a
+biconditional.
+
+D-B, THE CONDITIONAL-CHECK SWEEP, over R11-R22: every representability rule in
+this half is unconditional (f_max, s_max, mu_cut, w_cut, k_cut, the three VR
+doubles, both tally fields). The rules that ARE scoped are scoped by
+CONSUMPTION and each has a writer that is scoped the same way or a value that
+is written regardless and already checked: R11/R12/R21 by transports_electrons
+(), R14 by physics.neutrons, R18 by `enabled`, R22 by implicit_capture. No rule
+in R11-R22 sits inside a guard that hides a representability question.
+
+
+WHAT P4 DID NOT DO, STATED RATHER THAN IMPLIED
+----------------------------------------------
+* P4-3 was recorded as not-fixed and then FIXED, on the repo owner's
+  instruction, in the same phase - which is what the plan's fix policy asks
+  for and what P4 had talked itself out of on seam-boundary grounds. Closing it
+  needed one new accessor pair on Material (photon_e_min/photon_e_max) and it
+  paid for itself immediately: the photon window turned out to SHADOW the
+  electron window at both ends, so the electron checks P4 had just added could
+  never fire and their test was passing on the photon message. Deferring would
+  have handed P5 a dead rule and a vacuous test rather than an open item.
+* The f_max/s_max cost continuum and the mu_cut soft-cone ceiling are
+  documented, not refused, with the reasoning in docs/edge_cases.txt.
+* The app-side half of R14's declared-law path (R4's fix) is P10's and was not
+  re-driven here; the ENGINE side is above.
+* No cask number moved, proven rather than argued: a pristine HEAD engine + CLI
+  built in a separate git worktree and this tree's, both run over
+  examples/cask.nse at 20 histories, produce IDENTICAL reports over all 269
+  lines except the wall clock and the four FOM values, which are functions of
+  elapsed time. The fixes cannot reach the cask by construction either: it is
+  kerma with a neutron source (so the electron window is never asked), its
+  cutoff is 1e-3 against a 1e-4 floor, its source ceiling is the 20 MeV
+  neutron window it already relied on, and its relaxation.bin is present.
+  Re-verified after the photon window landed: still identical.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   411/411 passed   117 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   411/411 passed   679 s
+                                              (per-history energy audit live)
+  ZERO warnings in our own targets in both.
+
+411 = the 408 standing at this HEAD plus the three cases added here: the
+bound-data-window family, Material's photon window against the lookups
+themselves, and the kerma inertness of the electron block. The R15 case was
+rewritten in place rather than added to, and the electron-window case written
+earlier in this phase was folded into the window family rather than left
+beside it - a second case asserting the same message would have been the
+vacuous pin that started the rewrite. The three CLI checks pass by hand:
+`validate` exits 0 printing "examples/cask.nse: valid", `print | cmp` is
+byte-identical to examples/cask.nse, and `run --histories 20 --quiet` exits 0
+with ZERO bytes on stderr.
+
+CONTAINER CAPABILITY: as in P3, the GUI could not be built here (GLFW's
+configure fails on a missing wayland-scanner), so the NSE_BUILD_APP=ON legs
+were not run. Nothing in P4 touches app/ or its CMake.
+
+
+P4 EXIT: MET
+------------
+"Every R11-R22 rule traced to its precondition of origin; the
+representability/semantics split re-derived independently and found complete."
+Done: every rule in this half was read against the object that states its
+precondition and then driven at the boundary, two defects were fixed with tests
+verified failing when reverted, and the tally split was re-derived field by
+field and put through an independent round-trip sweep at zero violations. The
+data-window family (P4-2) was closed in full rather than handed on, so P5
+inherits a 2b block whose every arm is exercised rather than an open item and a
+dead rule. P5 may start.
+
+ADDENDUM: TWO BOOKKEEPING NOTES P4 LEAVES STANDING
+--------------------------------------------------
+* R15's NUMBER is retired rather than reused, and the numbering keeps its hole.
+  scenario_validate.cpp says where it used to be and why nothing stands there,
+  test_scenario.cpp's header says the same. Renumbering would silently change
+  what "R15" means in six review passes' worth of findings and commit messages.
+* plan.txt's R1-R20 list (G1-D6) is the ORIGINAL plan text and already diverges
+  from the implemented rule set in at least three places that earlier passes
+  corrected in the code and not there - R8's `b > 0` (R6 fixed it to `>= 0`),
+  R13's `0 < f_max <= 1` (R5 fixed it to an open interval), and the absence of
+  R21/R22/R23 entirely. P4 followed that precedent and left it alone: the
+  CURRENT statement of the rules is docs/scenario_format.md's key table plus
+  the code, both of which this phase updated. Whether plan.txt should be
+  reconciled or explicitly marked historical is P12's call, with this as the
+  fourth data point.

@@ -187,6 +187,49 @@ double Material::sigma_macro(PhotonProcess p, double energy,
   return density_g_cm3_ * mu_rho(p, energy, side);
 }
 
+double Material::photon_e_min() const
+{
+  if(bound_ == nullptr)
+    throw std::logic_error("Material '" + name_ +
+                           "': photon_e_min called before bind()");
+  // The highest floor among the tables a lookup may actually hit at low
+  // energy: the threshold ones are exempt below their first grid point (0,
+  // not an error - element_mu_rho above), so including them would report a
+  // window starting at the pair threshold.
+  double floor = 0.0;
+  for(const Element &el : components_)
+    for(PhotonProcess p : all_photon_processes)
+    {
+      if(is_threshold_process(p))
+        continue;
+      const double lo =
+          el.tables[static_cast<std::size_t>(photon_table_id(p)) - 1].e_min();
+      if(lo > floor)
+        floor = lo;
+    }
+  return floor;
+}
+
+double Material::photon_e_max() const
+{
+  if(bound_ == nullptr)
+    throw std::logic_error("Material '" + name_ +
+                           "': photon_e_max called before bind()");
+  // The lowest ceiling over EVERY table, threshold ones included: above a
+  // table's top grid point there is no zero-by-construction exemption, so the
+  // first one to run out is where the material stops being usable.
+  double ceiling = std::numeric_limits<double>::infinity();
+  for(const Element &el : components_)
+    for(PhotonProcess p : all_photon_processes)
+    {
+      const double hi =
+          el.tables[static_cast<std::size_t>(photon_table_id(p)) - 1].e_max();
+      if(hi < ceiling)
+        ceiling = hi;
+    }
+  return ceiling;
+}
+
 double Material::mu_rho_total_without_coherent(double energy,
                                                EdgeSide side) const
 {

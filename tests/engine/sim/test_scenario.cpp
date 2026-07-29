@@ -1,4 +1,11 @@
-// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule R1-R22.
+// nse::sim::validate (Phase 9 G1-D6): one test per semantic rule.
+//
+// The rules are numbered R1-R23 in scenario_validate.cpp and their current
+// statement is docs/scenario_format.md's key table; R15 was RETIRED by the G1
+// review's P4 (the two rules that remain say the whole of what it said, and
+// one half of it was wrong), so the numbering has a hole rather than being
+// renumbered - a rule number in a findings log or a commit message has to keep
+// meaning what it meant.
 //
 // validate() is pure, total and the ONLY semantic rule set - the GUI lists what
 // it returns and compile() throws on the first message - so every rule gets its
@@ -13,6 +20,7 @@
 #include "nse/core/vec3.hpp"
 #include "nse/data/data_set.hpp"
 #include "nse/data/presets.hpp"
+#include "nse/sim/run_setup.hpp"
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
 #include "nse/transport/source.hpp"
@@ -48,6 +56,42 @@ const nse::data::DataSet &repo_data()
   static const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
   return data;
 }
+
+// A scratch data directory holding a CHOSEN SUBSET of the committed
+// libraries, so a rule about "this file did not load" can be driven against a
+// DataSet that really is missing one (test_data_set.cpp's ScratchDir, cut down
+// to the two operations wanted here). Removed when the guard dies, so a failing
+// REQUIRE leaves no litter.
+class ScratchDataDir
+{
+public:
+  explicit ScratchDataDir(const char *tag)
+  {
+    path_ =
+        std::filesystem::temp_directory_path() /
+        ("nse_scenario_" + std::string(tag) + "_" + std::to_string(::rand()));
+    std::filesystem::create_directories(path_ / "processed");
+  }
+  ~ScratchDataDir()
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(path_, ec);
+  }
+  ScratchDataDir(const ScratchDataDir &) = delete;
+  ScratchDataDir &operator=(const ScratchDataDir &) = delete;
+
+  const std::filesystem::path &path() const { return path_; }
+  void copy_from_repo(const char *name) const
+  {
+    std::filesystem::copy_file(
+        std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" / name,
+        path_ / "processed" / name,
+        std::filesystem::copy_options::overwrite_existing);
+  }
+
+private:
+  std::filesystem::path path_;
+};
 
 // A small photon scenario that validates clean against the committed data:
 // two shells, a point source at the origin, kerma, no neutrons, one flux
@@ -743,15 +787,72 @@ TEST_CASE("validate R14: a declared thermal law needs the thermal library",
   REQUIRE_FALSE(mentions(validate(off, empty), "neutron_thermal.bin"));
 }
 
-TEST_CASE("validate R15: coupled transport needs electron and relaxation data",
-          "[sim][scenario]")
+TEST_CASE("validate: relaxation data is a THRESHOLD question, not a coupling "
+          "one",
+          "[sim][scenario][committed]")
 {
-  const nse::data::DataSet empty{std::filesystem::path("does-not-exist")};
+  // What used to be R15 said `coupling = coupled` needs electron.bin AND
+  // relaxation.bin. Both halves were wrong, in opposite directions.
+  //
+  // THE FALSE REFUSAL. Relaxation data is read by the photoelectric cascade
+  // (its own rule) and by the Class II hard-ionisation channel, which exists
+  // only under RESTRICTED thresholds - at the default +inf, bind_electron
+  // ignores relaxation and the hard-ionisation cross section is 0 everywhere,
+  // so its null pointer is never dereferenced. A coupled run with the cascade
+  // off therefore needs nothing from relaxation.bin, and refusing it made an
+  // engine mode unreachable whenever that one file failed to load.
+  ScratchDataDir partial("photon_electron");
+  partial.copy_from_repo("photon.bin");
+  partial.copy_from_repo("electron.bin");
+  const nse::data::DataSet no_relaxation{partial.path()};
+  REQUIRE(no_relaxation.has_photon());
+  REQUIRE(no_relaxation.has_electron());
+  REQUIRE_FALSE(no_relaxation.has_relaxation());
+
   Scenario s = clean();
   s.physics.coupling = CouplingMode::coupled;
-  const std::vector<std::string> problems = validate(s, empty);
-  REQUIRE(mentions(problems, "electron.bin"));
-  REQUIRE(mentions(problems, "relaxation.bin"));
+  s.physics.photon_cascade = false;
+  REQUIRE(validate(s, no_relaxation).empty());
+  // Not just "validates": it BINDS and RUNS, which is the claim.
+  REQUIRE_NOTHROW(nse::sim::compile(s, no_relaxation));
+
+  // The rule that is genuinely there mirrors DataSet::bind's own availability
+  // question (thresholds.restricted() && !relaxation_), and still fires.
+  s.physics.electrons.w_cut_MeV = 0.01;
+  REQUIRE(mentions(validate(s, no_relaxation), "relaxation.bin"));
+  s.physics.electrons.w_cut_MeV = std::numeric_limits<double>::infinity();
+  s.physics.electrons.k_cut_MeV = 0.01;
+  REQUIRE(mentions(validate(s, no_relaxation), "relaxation.bin"));
+
+  // The cascade is the other consumer, and its rule is independent of the
+  // coupling.
+  s.physics.electrons.k_cut_MeV = std::numeric_limits<double>::infinity();
+  s.physics.photon_cascade = true;
+  REQUIRE(mentions(validate(s, no_relaxation), "relaxation.bin"));
+
+  // THE DUPLICATE. Every predicate that implies transports_electrons() -
+  // coupled, an electron source, a positron source - used to add its own
+  // sentence about electron.bin on top of the electron-transport rule's. One
+  // missing file is one message.
+  const nse::data::DataSet empty{std::filesystem::path("does-not-exist")};
+  const auto electron_bin_messages = [&](const Scenario &scenario) {
+    int n = 0;
+    for(const std::string &p : validate(scenario, empty))
+      if(p.find("electron.bin") != std::string::npos)
+        ++n;
+    return n;
+  };
+  Scenario coupled = clean();
+  coupled.physics.coupling = CouplingMode::coupled;
+  REQUIRE(electron_bin_messages(coupled) == 1);
+  Scenario beta = clean();
+  beta.source.species = ParticleType::electron;
+  REQUIRE(electron_bin_messages(beta) == 1);
+  Scenario positron = clean();
+  positron.source.species = ParticleType::positron;
+  REQUIRE(electron_bin_messages(positron) == 1);
+  // ... and it is still SAID, which is the half that matters.
+  REQUIRE(mentions(validate(coupled, empty), "electron.bin"));
 }
 
 TEST_CASE("validate R16: the variance-reduction knobs stay in range",
