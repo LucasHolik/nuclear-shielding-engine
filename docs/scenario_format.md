@@ -153,6 +153,18 @@ ends are shielded too.
 | `half_height_cm`  | `double` | `> 0`, strictly greater than the previous shell's              |
 | `importance`      | `double` | `> 0`; the cell's geometry-splitting importance                |
 
+**Every shell must also have a volume**, and strict increase is not enough to
+guarantee one. The volume is `pi r^2 2h` differenced against the shell inside
+it, evaluated in binary64: it **overflows** to `inf` just above `r = 1e102`
+(and the shell outside an infinite one then differences to `NaN`), and it
+**underflows** to `0` just below `r = 1e-108` — as does the *difference*
+between two shells whose volumes are denormal and a few ULPs apart, which the
+strict-increase rule cannot see. `validate()` therefore checks the volumes
+themselves and refuses any shell whose volume is not finite and `> 0`, naming
+the shell. Those bounds are far outside any shielding geometry — a 1e102 cm
+cylinder is many orders of magnitude larger than the observable universe — so
+the rule is a guard against arithmetic, not a restriction on modelling.
+
 ### 3.3 `[shell.material]` (optional, immediately after a `[shell]`)
 
 An inline material composition, for a mixture that is not in the preset
@@ -163,12 +175,18 @@ catalogue. Present iff the preceding `[shell]` omitted its `material` key.
 | `name`          | `string` | non-empty; the `Material`'s name                                  |
 | `fraction_kind` | `enum`   | `atom` or `weight`                                                |
 | `elements`      | `ints`   | atomic numbers, each in `[1, 100]`, no repeats, at least one      |
-| `fractions`     | `list`   | same length as `elements`, every entry `> 0`; need not normalise  |
+| `fractions`     | `list`   | same length as `elements`, every entry `> 0`; need not normalise, but their **sum** must be finite |
 | `density_g_cm3` | `double` | `> 0`                                                             |
 | `thermal_law`   | `enum`   | `none`, `h_in_h2o`, or `h_in_ch2` (bound S(alpha,beta) law)       |
 
 `elements` and `fractions` are two parallel lists rather than one list of
 pairs, so the format has exactly one list syntax.
+
+"Need not normalise" is true because `Material` normalises them — and that is
+also why the **sum** is constrained where the individual entries are not: both
+factories divide every entry by it, so a sum that overflows to `inf` turns
+every number density into `NaN` (atom form) or `0` (weight form) without
+throwing, and the shell silently behaves as vacuum.
 
 ### 3.4 `[source]`
 
@@ -182,7 +200,7 @@ pairs, so the format has exactly one list syntax.
 | `watt_b_per_MeV` | `double` | `>= 0`; Watt parameter *b*, where `0` is the pure Maxwellian. Unused for `mono` |
 | `watt_e_max_MeV` | `double` | `> 0`; the Watt resample ceiling. Unused for `mono`                 |
 | `position_cm`    | `vec3`   | emission point; must lie strictly inside the outermost shell        |
-| `direction`      | `vec3`   | finite; must additionally be non-zero for `pencil_beam`. Unused otherwise |
+| `direction`      | `vec3`   | finite; for `pencil_beam` its **length** must additionally be finite and `> 0`. Unused otherwise |
 
 Every key is always present so the canonical form has a fixed shape; the keys
 a given `kind`/`spectrum` does not consume are still validated for type **and
@@ -190,6 +208,14 @@ for range** but carry no physics. The range half is not decoration: an unused
 key is still *written*, so a non-finite value in one would be written as a
 token the reader rejects and the file could never be loaded again (section 5).
 "Unused" means the run ignores it, never that `validate()` does.
+
+The `direction` rule is on the vector's **length**, not on its components,
+because `PencilBeam` normalises it: `(1e200, 0, 0)` is three finite,
+writable doubles whose sum of squares overflows, and dividing each of them by
+that `inf` leaves a beam pointing nowhere, while `(1e-200, 0, 0)` has no
+length left to divide by. Both are refused, naming the offending vector. An
+isotropic source never consumes the direction, so there only finiteness — the
+representability half — applies.
 
 ### 3.5 `[physics]`
 

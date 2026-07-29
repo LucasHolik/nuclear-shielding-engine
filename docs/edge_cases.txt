@@ -1226,3 +1226,78 @@ engine/src/data/material.cpp, engine/src/physics/electron_process.cpp)
   precondition, and probe the boundary from BOTH sides - the accepting one is
   where a too-tight rule hides. The format spells 0 as an ordinary finite
   double, so nothing about the round trip changes.
+
+* Phase 9 G1 review P3 (a scenario field can be finite, positive, writable and
+  still destroy the run, because something downstream DIVIDES by it): three of
+  R1-R10 checked their fields one at a time and left the derived quantity
+  unchecked, and two of the three failed SILENTLY - no exception, no NaN in the
+  report, just wrong numbers with error bars.
+  (1) Inline material fractions "need not normalise" only because Material
+  normalises them, and both factories divide every entry by the SUM. Two
+  entries of 1e308 - each finite, positive and legal per-entry - overflow it,
+  and the division that follows yields NaN for every mass fraction and number
+  density (atom form) or 0 (weight form). Measured: the shell then behaves as
+  VACUUM - a 1 MeV photon run deposited 0 in the inner shell and 1.0 in the
+  outer one, energy balance residual 0, so even the per-history audit agrees
+  with itself. validate() now requires the sum to be finite; the per-entry
+  message still fires alone when an entry is itself bad, so the user gets one
+  sentence, not two.
+  (2) A pencil beam's direction is NORMALISED by PencilBeam's constructor, so
+  the precondition is on the length. The rule tested norm2() > 0, which
+  (1e200, 0, 0) passes with norm2() = +inf - and normalised() then divides
+  every component by inf and hands the run a ZERO direction. Measured against
+  the same scenario with (0, 0, 1): 0.617/0.383 of the source energy in the two
+  shells against 0.315/0.685, with no diagnostic anywhere. The rule now tests
+  the length at both ends, which also gives the underflow case
+  ((1e-200, 0, 0), where normalised() is (inf, nan, nan)) the right sentence
+  instead of "must be non-zero" about a direction that is not zero.
+  (3) The containment test computed rho as sqrt(x*x + y*y), whose squares
+  overflow above |x| ~ 1.3e154, so a FINITE position was reported as "source
+  position is not finite" - a false statement always, and inside a large enough
+  geometry a false rejection. std::hypot states the same rule without the
+  intermediate, finiteness is now asked of the components (which is what
+  representability means), and a rho that genuinely overflows is still larger
+  than any finite radius, so it is reported as "not strictly inside" - which is
+  true. The widened acceptance was checked against the round-trip guarantee:
+  position (1e200, -3.25e154, 7) inside a 1e300 cm shell writes and reads back
+  bit-identically.
+  THE RULE this leaves behind: a per-field range check is not a precondition
+  check when the engine consumes a DERIVED quantity - a sum, a length, a
+  normalised component. Find the division and check what it divides by.
+
+* Phase 9 G1 review P3 (strict increase does not guarantee a volume, so
+  validate() checks the volumes themselves - R23): R3 requires radii and half
+  heights to increase strictly outward "so every shell has a positive volume"
+  (docs/scenario_format.md 3.2), and in binary64 that clause was not true at
+  either end of the range.
+  OVERFLOW: pi*r^2*2h overflows to +inf just above r = 1e102 - the product
+  goes long before r^2 does - so the innermost cell volume was inf and every
+  shell outside it was inf - inf = -nan. TrackLengthTally's "volume must be
+  > 0" was the ONLY volume check in the seam, so a run with the flux tallies
+  off compiled CLEAN and carried NaN volumes into the report (measured at
+  r = 1e150 with deposition only; the same scenario with the photon flux tally
+  on threw).
+  UNDERFLOW: pi*r^2*2h underflows to 0 just below r = 1e-108, and so does the
+  DIFFERENCE between two shells whose volumes are denormal and one ULP apart -
+  measured, r = 5e-108 with the next representable radius and half height
+  outside it gives an outer shell of volume exactly 0, with R3 perfectly
+  satisfied. That arm threw out of TrackLengthTally, naming no shell.
+  Both are now one validate() rule: every shell volume must be finite and
+  greater than 0, checked against shell_volumes() - the same function compile()
+  fills RunSetup::cell_volumes() from, so the rule and the run cannot disagree
+  about a shell's volume, and the formula has exactly one home. The rule fires
+  only when R3 has already passed, so a NaN radius still earns one message
+  rather than a derived second one. A denormal-but-positive volume (r = 1e-108,
+  v = 4.9e-324 cm^3) is ACCEPTED: the rule is "greater than 0", not "large
+  enough to be comfortable". The bounds are far outside any shielding geometry
+  - a 1e102 cm cylinder dwarfs the observable universe - so this guards
+  arithmetic rather than restricting modelling.
+  CORRECTION IN PLACE (the R4/R6 precedent): the P3 entry above says the
+  position rule's hypot fix WIDENED what validate() accepts, and that the
+  widening was checked against the round-trip guarantee. Both were true when
+  written, and the widening is now unreachable: x*x and r*r overflow at the
+  same 1.34e154, so any geometry large enough to contain a position whose rho
+  overflows has an infinite volume and R23 refuses it. What survives of that
+  fix is the sentence the user is shown - a position outside an ordinary
+  geometry now reports "not strictly inside" instead of the false "not finite"
+  - which is what its test pins.
