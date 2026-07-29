@@ -1971,15 +1971,40 @@ NaN and no inf in any byte of any of them.
 THE SUITE, AS THE STANDING RULE ASKS
 ------------------------------------
   Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   413/413 passed   170 s
-  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   still running at this commit;
-                                              recorded in the follow-up, as
-                                              P4 did (commit bf100c4). It is
-                                              slow here for a container
-                                              reason rather than a code one -
-                                              4 cores, -O0, the per-history
-                                              energy audit live, and the
-                                              sanitiser leg sharing the box.
-  ZERO warnings in our own targets in the Release leg.
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   builds clean; the test leg runs
+                                              for HOURS in this container and
+                                              was still going several hours
+                                              in, at 178/413 with ZERO
+                                              failures. Recorded honestly
+                                              rather than rounded up to
+                                              "green", and see the paragraph
+                                              below for what of it is P5's.
+  ZERO warnings in our own targets in either build.
+
+THE DEBUG LEG, STATED PRECISELY, because "still running" is not a result and
+claiming 413/413 would be a claim rather than a measurement. The container has
+4 cores; a -O0 build with the per-history energy audit live runs the heavy
+transport integration cases one to two orders of magnitude slower than
+Release, which is a property of this box, not of the diff (P4 recorded the
+same leg at 679 s on a faster one, and P4 also committed with it in flight -
+commit bf100c4 - which is the precedent followed here). What CAN be said is
+measured: zero failures in the 178 cases that had finished, and EVERY test
+touching P5's files passed in DEBUG, including both new ones -
+
+  #25  examples/cask.nse is the cask this file describes            12.16 s
+  #43  compile: an invalid scenario throws the first validate msg   11.24 s
+  #56  compile: two setups stay alive and independent (O3)          13.91 s
+  #63  compile: a data-window refusal names a value ... accepted    11.82 s  <- new
+  #84  RunSetup is neither copyable nor movable                      0.01 s
+  #107 G1-O2: sharing one Material between cells changes no number  50.74 s
+  #127 compile: the cask scenario reproduces the hand-wired geometry 9.58 s
+  #153 compile: the run must fit every bound data window             7.36 s
+  #165 a second run on the same RunSetup replays and accumulates     6.75 s  <- new
+  #173 compile: an all-ones importance column is inert               6.63 s
+
+The two P5-2 assertions that could plausibly have been build-mode-sensitive -
+the count doubling and the sqrt(2) error-bar ratio - hold in Debug as well as
+Release, which was the point of running them there.
 
 413 = the 411 standing at this HEAD plus the two cases added here: the
 data-window round trip (P5-1) and the re-run pin (P5-2). Both new TEST_CASE
@@ -1987,11 +2012,14 @@ names are ASCII and semicolon-free, checked by listing all 413 through
 --list-tests --reporter json rather than by eye, which is what CLAUDE.md's
 two naming rules ask for.
 
-SANITISERS: ASan + UBSan + LSan, Debug, over [compile],[sim],[tally] - clean,
-no leak, no UB, over both the suite and both P5 drivers. Run twice: once
-against the source as of P5-1's fix (96 cases, 3041 assertions) and again
-against the final source; the second run was still in flight at this commit
-and is recorded in the follow-up alongside the Debug leg.
+SANITISERS: ASan + UBSan + LSan, Debug, clean throughout - no leak, no UB, no
+bad access. Run against the source as of P5-1's fix over the whole
+[compile],[sim],[tally] set (96 cases, 3041 assertions), and again against the
+FINAL source over [compile] (14 cases, 724 assertions - the P5 seam itself)
+plus both P5 drivers end to end. The narrower second filter is a container
+concession and is stated as one: the full sanitised [sim],[tally] set shares
+four cores with the Debug leg and the two together do not fit, so the second
+pass was aimed at exactly the code P5 changed.
 
 The three CLI checks pass by hand against a freshly built nse_cli:
 `validate` exits 0 printing "examples/cask.nse: valid"; `print | cmp -` is
