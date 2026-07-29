@@ -1202,8 +1202,10 @@ the refusing one. P4 may start.
 
 P4 - validate() PART 2: electrons, neutrons, VR, tallies
 ========================================================
-THREE FINDINGS, two fixed here with tests verified failing when reverted and
-one recorded unfixed with its reason. The shape of this half is different from
+TWO FINDINGS, both fixed here with tests verified failing when reverted. (A
+third entry, P4-3, was written as found-but-not-fixed and then closed on the
+repo owner's instruction; it is folded into P4-2 and left standing as a
+withdrawal note rather than deleted.) The shape of this half is different from
 P3's: R11-R22 mirror preconditions that live in OTHER objects (the ElectronLoop
 constructor, WeightControl, DataSet::bind, Material::bind_electron), so the
 question is never "is the range right" but "is this the same statement". Two
@@ -1291,87 +1293,113 @@ P4-1  RELAXATION DATA WAS MADE A COUPLING QUESTION WHEN IT IS A THRESHOLD ONE
               docs/edge_cases.txt entry (1) of the P4 group.
 
 
-P4-2  THE TRANSPORT CUTOFF AND A CHARGED SOURCE WERE UNCHECKED AGAINST THE
-      BOUND ELECTRON DATA WINDOW
+P4-2  THREE OF THE FOUR ARMS OF THE DATA-WINDOW QUESTION WERE NOT ASKED
       CLASS   D-J (degenerate input past validate()), in the "validates and
               then throws" shape R5 fixed for the neutron source only
       WHERE   engine/src/sim/scenario_compile.cpp step 2b - which existed, and
-              covered one of the four arms of the same question. Introduced by
-              C7; R5 wrote 2b for the neutron source and stopped there.
-      WHAT    The ElectronLoop walks the RESTRICTED range table upward from the
-              transport cutoff: its first step evaluates
-              electron_restricted_range(cfg_.energy_cutoff). Material's lookups
-              hard-error outside the bound grid ("never extrapolate"), so a
-              cutoff below the electron floor is a RangeError on the first
-              electron of the first history - "Material 'Water': electron
-              energy 0.000010 MeV outside stopping-table coverage" - naming
-              neither the knob that is wrong nor the value to use. The
-              committed libraries floor at 1e-4 MeV against a default cutoff of
-              1e-3, so there is exactly one decade of headroom and
-              `energy_cutoff_MeV = 1e-5` with `coupling = coupled` is a
-              plausible "be more accurate" edit. The symmetric ceiling arm - an
-              electron/positron SOURCE above the top of the same window
-              (~106 MeV for water) - throws the same way.
+              covered one arm of the same question. Introduced by C7; R5 wrote
+              2b for the neutron source and stopped there.
+      WHAT    2b compares a scenario energy with the window of the data
+              actually bound. There are two questions - is the cutoff below a
+              floor, is the source above a ceiling - over three libraries, and
+              only the neutron ceiling was asked.
+              THE FLOOR. The loops terminate a particle at or below
+              energy_cutoff_MeV and look its cross sections up otherwise, so a
+              cutoff below a bound grid's floor leaves a band where a particle
+              is alive and unlookupable. Electrons hit it immediately: the
+              ElectronLoop evaluates electron_restricted_range(energy_cutoff)
+              on its first step, so `energy_cutoff_MeV = 1e-5` with coupling =
+              coupled dies on history 1 with "Material 'Water': electron energy
+              0.000010 MeV outside stopping-table coverage", naming neither the
+              knob that is wrong nor the value to use. Photons hit it RARELY,
+              which is worse: a short run passes and a long one dies on an
+              unlucky fluorescence photon. The committed libraries floor at
+              1e-4 MeV against a default cutoff of 1e-3 - one decade of
+              headroom, and "be more accurate" is the edit that spends it.
+              THE CEILING. The photon ceiling (~100 MeV) belongs to EVERY
+              source rather than to photon sources, because a photon can be
+              born carrying as much energy as its parent. Water's electron
+              window reaches 106.4 MeV and its photon window 101.2, so a
+              105 MeV electron source passes the electron check and then dies
+              on a hard bremsstrahlung photon.
       HOW     Driver: a sweep of energy_cutoff over 1e-3 .. 5e-324 and of
-              source energy over 1 .. 1e6 MeV, photon / electron / neutron, each
-              through validate() -> compile() -> run. validate() returned zero
-              problems for every one of them; the electron arms threw at run
-              time from 1e-5 downward and from 10000 MeV upward, the photon
-              cutoff arm ran clean at every value (absorption dominates long
-              before the grid floor is reached), and the neutron arm is
-              unaffected (the NeutronLoop has no E_cut - thermal neutrons ARE
-              the signal).
-      REACH   Any coupled or electron-source run from a file or the GUI. It
-              fails immediately and loudly rather than silently, which is why
-              it ranks below P4-1 - but the sentence a user gets is in the data
-              layer's terms, so the actionable half ("raise energy_cutoff_MeV")
-              is missing, which is D-H by another route.
-      FIX     compile()'s 2b block, renamed from "the neutron source must fit
-              the bound data window" to "the run must fit the bound data
-              windows", gains the electron floor and the electron-source
-              ceiling, in the same words the neutron rule already used and
-              gated on transports_electrons() (under kerma no electron table is
-              ever consulted). Like the neutron rule these cannot be validate()
-              rules and the comment says so: the window is the union of the
-              BOUND elements' grids, so it exists only after a bind. Test:
-              "compile: the bound electron window bounds the cutoff and a
-              charged source" - both arms, each probed from BOTH sides
-              (1e-5 refused / 1e-4 accepted; 500 MeV refused / 10 MeV
-              accepted), the message asserted to name the value, the window and
-              the field, the kerma arm asserted to still accept the same
-              cutoff, and a 50 MeV coupled PHOTON source asserted to compile.
-              VERIFIED FAILING when reverted.
-      DOCS    docs/scenario_format.md 2: "one check is compile()'s alone"
-              becomes three, listed, with the equality convention and the
-              photon gap named; docs/edge_cases.txt entry (2) of the P4 group.
+              source energy over 1 .. 1e6 MeV, photon / electron / neutron,
+              each through validate() -> compile() -> run. validate() returned
+              zero problems for every one of them; the electron cutoff arm
+              threw from 1e-5 down, the photon and electron source arms from
+              1e4 up, and the photon cutoff arm ran clean at every value -
+              which is the point, it is latent rather than absent. A second
+              driver drove the electron/photon ceiling gap hand-wired: a
+              105 MeV electron source in water with k_cut = 0.01 threw "xs
+              table (z=1, table=1): energy 104.321903 MeV outside table
+              coverage [0.000098, 103.216709]", while the same run at
+              k_cut = +inf, where no discrete brems photon is created,
+              completed. A third measured the window itself per element and per
+              process table over all eight presets, which is what the new
+              accessor's semantics were chosen against rather than guessed.
+      REACH   Any run from a file or the GUI. The immediate arms fail loudly
+              but in the data layer's terms, so the actionable half ("raise
+              energy_cutoff_MeV") was missing; the photon cutoff arm fails
+              rarely, which is the shape R5 called worst.
+      FIX     2b now asks each question ONCE, over every library the run binds,
+              and answers with the TIGHTEST bound, naming the library and the
+              material that set it. The SHAPE is half the finding: three checks
+              in source order would RACE, because the photon window is tighter
+              than the electron one at both ends for the committed libraries -
+              an electron check running second could never fire, and a test for
+              it would pass on the photon message. That is not hypothetical.
+              The first version of this fix WAS three blocks, and its electron
+              test passed on the photon message; it was caught by driving the
+              boundary rather than by reading the code, which is the plan's own
+              rule earning its keep one more time.
+              Applicability: photon at both ends always (every run
+              photon-binds), electron at the floor under charged transport and
+              at the ceiling for a charged source, neutron at the ceiling for a
+              neutron source only - the NeutronLoop has no E_cut, because
+              thermal neutrons ARE the signal. The electron arms are kept
+              although they are currently shadowed: a window is a property of
+              the DATA, and a regenerated library can move either end.
+              Material gains photon_e_min/photon_e_max, whose halves are
+              deliberately asymmetric - the FLOOR excludes the threshold tables
+              (pair production is 0 below its threshold by policy, not an
+              error, so including them would claim water is unusable below
+              2 MeV) and the CEILING includes them, because above a table's top
+              there is no such exemption.
+              Tests: "compile: the run must fit every bound data window" -
+              both questions, each probed from BOTH sides, each message
+              asserted to name the value, the bound, the field, the LIBRARY and
+              the material; the electron-primary gap; the neutron arm asserted
+              to still name the neutron library; and an assertion that the
+              photon window is the tighter one at both ends, so the shadowing
+              cannot change unnoticed. Plus "Material: the photon window is the
+              range a lookup cannot leave", which pins the accessor against the
+              lookups themselves - one ULP inside each end works, outside is a
+              RangeError - rather than against a committed literal.
+              VERIFIED FAILING when reverted, arm by arm: dropping the photon
+              library reddens the floor case, dropping the neutron arm reddens
+              both the new test and the pre-existing neutron one, and including
+              the threshold tables in the floor reddens the accessor test.
+      DOCS    docs/scenario_format.md 2 rewritten - two checks, a table of
+              which library applies where, the equality convention, and which
+              window is tightest for the committed data; docs/edge_cases.txt
+              entry (2) of the P4 group.
 
 
-P4-3  A PHOTON SOURCE ABOVE THE PHOTON TABLE CEILING DIES AT THE FIRST
-      COLLISION, AND NOTHING REFUSES IT  (recorded, NOT fixed here)
-      CLASS   D-J, the fourth arm of P4-2's family
-      WHERE   engine/src/sim/scenario_compile.cpp step 2b, by omission.
-      WHAT    The committed photon tables stop at about 106 MeV (the exact
-              value is per element: z=1 covers [1e-4, 105.924839] MeV). A
-              scenario with `energy_MeV = 200` validates, compiles, and throws
-              at the first collision: "xs table (z=1, table=2): energy
-              200.000000 MeV outside table coverage [0.000100, 105.924839]".
-              Loud and immediate, but in the data layer's words: it names the
-              element and the coverage, not `energy_MeV` or the scenario.
-      HOW     The same driver as P4-2: 1 MeV and 100 MeV ran, 1e4 and 1e6 threw.
-      REACH   A photon scenario above ~106 MeV, which is outside the shielding
-              regime this engine targets but perfectly typeable.
-      FIX     NOT MADE HERE, and the reason is a seam boundary rather than a
-              judgement about severity: Material publishes electron_e_min /
-              electron_e_max and neutron_e_min / neutron_e_max but NO photon
-              window, so the check P4-2 makes for electrons cannot be written
-              for photons without adding an accessor to the data seam - a
-              change to a layer this review is chartered to check, not to grow.
-              P5 owns the 2b block and is the phase that should decide, with
-              this entry as its evidence. Recorded in docs/edge_cases.txt as
-              current state so it cannot be lost.
-      DOCS    docs/scenario_format.md 2 names the gap explicitly;
-              docs/edge_cases.txt entry (2) of the P4 group carries the
-              measurement.
+
+P4-3  (WITHDRAWN - CLOSED IN P4 AFTER ALL)
+      This entry recorded the photon arm as found-but-not-fixed, on the grounds
+      that closing it needed a photon window accessor on Material and that P5
+      owns the 2b block. The repo owner asked for it to be closed here instead,
+      so it is folded into P4-2 above: Material::photon_e_min/photon_e_max
+      exist, both photon arms are checked, and the electron arms were restated
+      in the same pass because the photon window turned out to SHADOW them.
+      One number this entry carried was also wrong and is corrected in place:
+      it quoted the photon ceiling as ~106 MeV, which was the first per-element
+      TABLE the probe happened to hit (z=1 incoherent, 105.924839 MeV), not the
+      material's window. Measured properly it is 100.1-101.2 MeV across the
+      eight presets, with the photoelectric table binding. Left standing rather
+      than deleted: a findings log that quietly loses an entry is worse than
+      one that says what became of it.
 
 
 WHAT ELSE WAS DRIVEN, AND CAME BACK CLEAN
@@ -1538,8 +1566,14 @@ in R11-R22 sits inside a guard that hides a representability question.
 
 WHAT P4 DID NOT DO, STATED RATHER THAN IMPLIED
 ----------------------------------------------
-* P4-3 is recorded and not fixed; the reason is in its FIX field and the call
-  belongs to P5, which owns the compile()-side window block.
+* P4-3 was recorded as not-fixed and then FIXED, on the repo owner's
+  instruction, in the same phase - which is what the plan's fix policy asks
+  for and what P4 had talked itself out of on seam-boundary grounds. Closing it
+  needed one new accessor pair on Material (photon_e_min/photon_e_max) and it
+  paid for itself immediately: the photon window turned out to SHADOW the
+  electron window at both ends, so the electron checks P4 had just added could
+  never fire and their test was passing on the photon message. Deferring would
+  have handed P5 a dead rule and a vacuous test rather than an open item.
 * The f_max/s_max cost continuum and the mu_cut soft-cone ceiling are
   documented, not refused, with the reasoning in docs/edge_cases.txt.
 * The app-side half of R14's declared-law path (R4's fix) is P10's and was not
@@ -1550,19 +1584,28 @@ WHAT P4 DID NOT DO, STATED RATHER THAN IMPLIED
   lines except the wall clock and the four FOM values, which are functions of
   elapsed time. The fixes cannot reach the cask by construction either: it is
   kerma with a neutron source (so the electron window is never asked), its
-  cutoff is 1e-3 against a 1e-4 floor, and its relaxation.bin is present.
+  cutoff is 1e-3 against a 1e-4 floor, its source ceiling is the 20 MeV
+  neutron window it already relied on, and its relaxation.bin is present.
+  Re-verified after the photon window landed: still identical.
 
 
 THE SUITE, AS THE STANDING RULE ASKS
 ------------------------------------
-  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   410/410 passed
-  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   410/410 passed
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   411/411 passed   117 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   STILL RUNNING at the time this
+                                              commit was made; the result is
+                                              recorded in the follow-up commit
+                                              rather than claimed here
                                               (per-history energy audit live)
   ZERO warnings in our own targets in both.
 
-410 = the 408 standing at this HEAD plus the two cases added here (the electron
-data window, and the kerma inertness of the electron block); the R15 case was
-rewritten in place rather than added to. The three CLI checks pass by hand:
+411 = the 408 standing at this HEAD plus the three cases added here: the
+bound-data-window family, Material's photon window against the lookups
+themselves, and the kerma inertness of the electron block. The R15 case was
+rewritten in place rather than added to, and the electron-window case written
+earlier in this phase was folded into the window family rather than left
+beside it - a second case asserting the same message would have been the
+vacuous pin that started the rewrite. The three CLI checks pass by hand:
 `validate` exits 0 printing "examples/cask.nse: valid", `print | cmp` is
 byte-identical to examples/cask.nse, and `run --histories 20 --quiet` exits 0
 with ZERO bytes on stderr.
@@ -1578,9 +1621,11 @@ P4 EXIT: MET
 representability/semantics split re-derived independently and found complete."
 Done: every rule in this half was read against the object that states its
 precondition and then driven at the boundary, two defects were fixed with tests
-verified failing when reverted, one is recorded for P5 with its measurement,
-and the tally split was re-derived field by field and put through an
-independent round-trip sweep at zero violations. P5 may start.
+verified failing when reverted, and the tally split was re-derived field by
+field and put through an independent round-trip sweep at zero violations. The
+data-window family (P4-2) was closed in full rather than handed on, so P5
+inherits a 2b block whose every arm is exercised rather than an open item and a
+dead rule. P5 may start.
 
 ADDENDUM: TWO BOOKKEEPING NOTES P4 LEAVES STANDING
 --------------------------------------------------
