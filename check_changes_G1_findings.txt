@@ -1639,3 +1639,413 @@ ADDENDUM: TWO BOOKKEEPING NOTES P4 LEAVES STANDING
   the code, both of which this phase updated. Whether plan.txt should be
   reconciled or explicitly marked historical is P12's call, with this as the
   fourth data point.
+
+
+P5 - compile(), RunSetup, TallySet
+==================================
+TWO FINDINGS. One is a defect fixed with a test verified failing when reverted
+(P5-1); one is a behaviour that is defensible in each half and indefensible in
+combination, which under the plan's fix policy is documented and pinned rather
+than changed, because changing it moves RNG streams and G1 has exactly one
+physics change (P5-2). A third item is structural hardening rather than a live
+bug and is written up as P5-3 so it is not mistaken for either.
+
+The shape of this phase is different again from P3's and P4's. Those were
+about RULES; this one is about OWNERSHIP, and the headline the plan set - D-I,
+every pointer and reference RunSetup holds - came back clean under a driver AND
+under sanitisers, for a reason worth recording rather than burying: the design
+does not rely on any vector staying put. `materials_` is a vector of
+`unique_ptr<Material>`, so `CompiledCell`'s `const Material *` points at a heap
+object and would survive a reallocation that never happens anyway; the Watt
+decorator's inner source and the TallySet behind `view()` are likewise behind
+unique_ptr; and the DataSet is not owned at all. What was left to check was
+therefore the two INERTNESS claims and the arithmetic, and that is where the
+phase spent its time.
+
+
+P5-1  A REFUSAL TOLD THE USER TO SET A KEY TO A VALUE THAT IS ALSO REFUSED
+      CLASS   D-H (error message quality), with a D-E tail - the same helper
+              carried the locale guard.
+      WHERE   engine/src/sim/scenario_compile.cpp:127, the `num()` helper the
+              2b data-window block formats every number with. Introduced by
+              R5 (which added the window refusal), carried through R6 and
+              rewritten around by P4-2 without the helper being looked at.
+      WHAT    The two 2b sentences do not REPORT a bound, they instruct:
+              "... above the N MeV ceiling of the photon data bound for
+              material 'Water'; lower the source energy (watt_e_max_MeV for a
+              Watt spectrum) to that value or below", and the mirror-image
+              sentence for the floor. So N is not decoration - N is the fix,
+              and it has to be a value compile() then accepts.
+
+              It was not. `num()` wrote through a default-precision ostream:
+              six significant digits. Water's photon ceiling is 101.1579 MeV,
+              which prints as "101.158" - ABOVE the ceiling. A user who did
+              exactly what the message said got back a refusal IDENTICAL to
+              the first one, character for character, with nothing to say what
+              had changed. Driven end to end:
+
+                source = 101.15795 MeV
+                -> "the source reaches 101.158 MeV, above the 101.158 MeV
+                    ceiling ... lower ... to that value or below."
+                set watt_e_max/energy = 101.158, as instructed
+                -> the same sentence, verbatim.
+
+              Note the first clause too: "reaches 101.158, above the 101.158
+              ceiling" is self-contradictory on its face, because both numbers
+              rounded into the same six digits.
+
+              The floor end has the identical bug and was correct only by
+              luck: water's photon floor is 9.9999999999999991e-05, prints as
+              "0.0001", and 0.0001 parses to a double one ulp ABOVE the floor,
+              so following that advice happened to work. A regenerated library
+              whose floor rounds the other way would break it with no code
+              change at all.
+
+              The contract of record is the header's own framing of 2b as the
+              rule that exists to turn a rare mid-flight death into something
+              said up front (run_setup.hpp:138-155). A refusal a user cannot
+              act on does not do that job.
+      HOW     Driver. The message-quality probe (scratchpad p5_msg.cpp) reads
+              the bound back OUT of the sentence with strtod - the way a user
+              reads it off - puts it in the scenario and recompiles. Six
+              earlier passes read this message and none of them typed the
+              number back in. It was invisible to every existing test because
+              every one of them used a ROUND probe value (30, 500, 20, 1e-5)
+              whose six-digit form is exact, and the one non-round number in
+              play, the floor, rounded the safe way.
+      REACH   Anyone today. Any source energy in (101.1579, 101.158) for a
+              water run reproduces it; every material has its own such gap at
+              both ends, and none of the eight has a round window. The people
+              who meet it are exactly the people the rule is for - someone
+              whose source sits just outside a data window - and what they get
+              is a loop. G5's Results/Geometry panels surface this same string,
+              so the GUI inherits it verbatim.
+      FIX     `num()` now formats with std::to_chars' shortest round-trip
+              form, so the value printed IS the bound: "101.1579",
+              "9.999999999999999e-05". Deliberately NOT the writer's
+              format_double (precision 17) - that is a byte-exactness contract
+              for a FILE, and a sentence does not need 17 digits of a number
+              that has 8. to_chars is also locale-independent by construction,
+              which is what replaced the classic-locale imbue the helper used
+              to need, so the D-E guard got stronger rather than weaker.
+
+              Test: "compile: a data-window refusal names a value that is then
+              accepted" (test_run_setup.cpp), three sections - ceiling, floor,
+              and a global comma-decimal locale. Each one parses the number
+              out of the message and requires the recompile to succeed, which
+              is the property rather than the spelling, so it survives a data
+              regeneration. It opens by asserting the PRECONDITION that makes
+              it mean anything - that six-digit rendering of the ceiling comes
+              back above the ceiling - so if a regenerated library ever lands
+              on a round window the case goes red instead of going quiet.
+              VERIFIED FAILING WHEN REVERTED: restoring the ostream helper
+              reddens 2 cases / 3 assertions (the new case at both ends, and
+              the derived floor assertion in "the run must fit every bound
+              data window").
+      DOCS    The reasoning lives in the helper's own comment, since the next
+              person to touch it is the person who needs it. The literal
+              "0.0001" in the pre-existing floor case was replaced by a
+              derivation from Material::photon_e_min() - a literal there was a
+              D-G waiting to happen, and it is what made the message look
+              right for six passes.
+
+
+P5-2  A COMPILED RunSetup IS RE-RUNNABLE, AND A SECOND RUN MANUFACTURES
+      PRECISION
+      CLASS   NEW CLASS: COMPOSED-INVARIANT DRIFT. Two components each keep
+              their own contract, and the object that newly holds both
+              together breaks a third that neither states. It is not D-C (no
+              document is wrong), not D-I (nothing dangles) and not D-J (no
+              degenerate input) - it needed the seam to exist before it could
+              be true.
+      WHERE   engine/include/nse/sim/tally_set.hpp (the TallySet lives in the
+              RunSetup and is never cleared) meeting Simulation::run()'s
+              determinism. C7 created the pairing; neither half is new.
+      WHAT    Two true things:
+                * a tally ACCUMULATES - that is what a tally is;
+                * run(n) is deterministic from history 0, per the project's
+                  per-history substream rule (CLAUDE.md), so it transports the
+                  SAME n histories every call.
+              Before G1 those never met: every caller declared its tally
+              objects as locals, so "run again" meant "fresh tallies". G1
+              introduced a reusable compiled bundle that owns them, and now a
+              second run scores the identical sample into the same
+              accumulators. The means do not move - they cannot, the sample is
+              the same - while the counts grow, so the ERROR BAR shrinks by
+              1/sqrt(passes) on no new information whatever.
+
+              Measured, 200 histories, two-shell photon run, cell 1 bin 2:
+
+                pass 1   count 200   flux 2.3270707187554e-4   R 0.0856
+                pass 2   count 400   flux 2.3270707187554e-4   R 0.0605
+                pass 3   count 600   flux 2.3270707187554e-4   R 0.0493
+
+              0.0856/sqrt(2) = 0.0605 and /sqrt(3) = 0.0494. The dose fold is
+              bit-identical across all three. The RunResult is per-CALL, so a
+              report written after pass 2 pairs a cumulative flux with a
+              last-call energy audit.
+      HOW     Driver (scratchpad p5_rerun.cpp), written while checking the
+              plan's question "does the Tallies view stay valid across
+              everything the run does?" - it does; what does not survive is
+              the meaning of the numbers behind it.
+      REACH   NOBODY TODAY, and that is stated rather than assumed: nse_cli
+              runs a setup once and exits, the app compiles a RunSetup and
+              never runs it, and the only test that runs one twice ("two
+              setups stay alive and independent") asserts nothing but that
+              both scored. G2 and G5 both walk into it - G5 most obviously, a
+              Run button wired to one long-lived RunSetup being precisely the
+              shape above.
+      FIX     NOT CHANGED, deliberately, and this is the plan's own rule
+              rather than a dodge. Advancing the history offset per call moves
+              every RNG stream - the plan says STOP if a fix would change a
+              cask number, and G1 has exactly one physics change (C4). Giving
+              TallySet a reset()/clone_empty() is G2's, where the chunked
+              reduction has to answer "what is one run" properly anyway, and
+              tally_set.hpp already says clone_empty() lands there. So the
+              behaviour is documented at both seams and PINNED BY TEST ("a
+              second run on the same RunSetup replays and accumulates"), which
+              asserts the count doubling, the means holding still and the R
+              improving by about sqrt(2) - about, not exactly, because the
+              sample variance divides by n-1 while the standard error divides
+              by n (0.13% at n = 200, measured; the window is 1%, and a
+              second run that CLEARED the tallies would miss it by 41%).
+              NO "verified failing when reverted" is claimed, because nothing
+              was reverted - the test pins CURRENT behaviour so that whichever
+              way G2 resolves it, it is resolved on purpose.
+      DOCS    docs/edge_cases.txt gets the entry with the measured numbers;
+              tally_set.hpp and run_setup.hpp's make_simulation each get the
+              sentence, on the grounds that the person who needs it is reading
+              a header, not a register.
+
+
+P5-3  ONE OF THE TWO "one branch per kind" SITES WAS NOT COMPILER-ENFORCED
+      CLASS   Open/Closed, from section 3 - hardening, NOT a live bug, and
+              recorded separately so it is not read as one.
+      WHERE   engine/src/sim/scenario_compile.cpp:95, max_source_energy().
+      WHAT    The plan asks this phase to count the branches: one per source
+              kind, one per tally kind, nothing else grown a switch. The count
+              is clean - the file names no Process and adding one requires no
+              edit here - but the two kind-branches are not equally safe.
+              make_inner_source() is a `switch` with no default, so -Wall's
+              -Wswitch under NSE_WERROR makes a new SourceKind a BUILD
+              FAILURE. max_source_energy() was a ternary on
+              `spectrum == watt`, which is invisible to the compiler: a third
+              SpectrumKind would have fallen through to `energy_MeV` silently.
+
+              That matters more there than anywhere else in the file, because
+              max_source_energy feeds the 2b window CEILING. A new spectrum
+              answering with the wrong field would not fail to build and would
+              not fail to run - it would pass a safety check it had never been
+              measured against, which is the exact failure 2b exists to
+              prevent. The containment rule the header states ("a new kind is
+              a new enum value plus a case here") is only a rule if the
+              compiler is the one asking.
+      HOW     Reading, then driven: a third SpectrumKind was added to the enum
+              temporarily and the build re-run. After the change:
+              "error: enumeration value 'probe_third_kind' not handled in
+              switch [-Werror=switch]" at scenario_compile.cpp:97. Before it,
+              nothing.
+      REACH   Nobody today - SpectrumKind has two values. Whoever adds the
+              third, which the format spec anticipates (the additive policy,
+              O8).
+      FIX     The ternary is a switch. Zero behaviour change (verified: the
+              full suite and the cask are unmoved). NO TEST, and the reason is
+              that a test cannot construct an enum value that does not exist -
+              the compiler IS the test, and the temporary-enum probe above is
+              the evidence that it fires. The `if (spectrum == watt)` that
+              builds the Watt decorator is left alone: a missing kind there is
+              a missing FEATURE, loud at the first run, not a safety check
+              silently answered wrong.
+      DOCS    In the function's comment, where the next person adding a
+              spectrum will be standing.
+
+
+WHAT P5 DROVE AND FOUND NOTHING IN, STATED RATHER THAN IMPLIED
+--------------------------------------------------------------
+Silence is not a result, so:
+
+D-I, THE HEADLINE, CLEAN. Every pointer and reference RunSetup holds was
+walked and then driven. `materials_` is `vector<unique_ptr<Material>>`, so
+CompiledCell's `const Material *` addresses a heap object, not a vector slot -
+the plan's "does anything reallocate that vector after cells are built?" is
+answered by construction rather than by the reserve() call, and a 40-DISTINCT-
+material scenario (which grows the vector 40 times while cells are being
+added) was driven to prove it: every CompiledCell::material equals the
+RunSetup's own object and dereferences live. The Watt decorator's inner source
+and the TallySet behind view() are behind unique_ptr likewise; view() is
+idempotent and its pointers equal the reader accessors'. The DataSet is not
+owned, and it outlives the RunSetup at both call sites by DECLARATION ORDER,
+checked rather than assumed: cli/src/main.cpp declares `data` before `setup` in
+command_run, and app/src/main.cpp declares `materials` before `cask`.
+SANITISERS: ASan + UBSan + LSan, Debug, over [compile],[sim],[tally] and over
+both P5 drivers - clean, no leak, no UB (details under THE SUITE below).
+
+DE-DUPLICATION (G1-O2). The predicate is defaulted operator== over the whole
+composition, so equality implies make_material() produces the identical object
+and sharing is safe by construction; the float comparison can only ever make it
+MISS a share (drift toward correctness), which was driven - a reordered
+fraction list gives 2 materials, not 1, and a NaN density never reaches the
+comparison because validate() refuses it first. The stronger evidence for
+shareability than the A/B run is structural and was checked directly: there is
+not one `mutable` member in nse::data or nse::physics, so a bound Material has
+no state a second cell could perturb. The A/B test itself was re-read against
+D-G and does still run both arms - arm A builds six Material objects by hand,
+arm B REQUIREs material_count() == 4 before comparing - so it would redden if
+sharing changed a number. Non-adjacent de-duplication (shells 3, 10 and 39
+collapsing to one) was driven separately, since the loop's early-exit is the
+part a reader trusts.
+
+THE TWO INERTNESS CLAIMS, RE-PROVEN RATHER THAN RE-READ. "Importances off ==
+all ones" rests on the crossing block drawing no RNG at a ratio of exactly 1;
+the block was READ (flight_loop.hpp:188-230 - `ratio > 1.0` and `ratio < 1.0`
+are its only two arms and every next_double() call sits inside one of them, so
+a ratio of exactly 1.0 takes neither and no RNG is drawn) and then
+DRIVEN on three arms rather than the one the committed test covers: kerma
+photon, coupled photon, and an electron source. All three bit-identical to the
+same run with the column removed from LoopConfig entirely. The electron-switch
+inertness under kerma was left as P4 closed it.
+
+make_config(), RE-DERIVED FIELD BY FIELD. All five VrSpec fields, all ten
+ElectronSwitches fields, PhysicsSpec::energy_cutoff_MeV and ShellSpec::
+importance were poisoned ONE AT A TIME and the WHOLE LoopConfig diffed against
+an unpoisoned compile - the test being not "did the field arrive" but "did
+anything ELSE move". Seventeen probes, and every one moved exactly the field it
+should and nothing besides: fifteen land on a LoopConfig field, and the other
+two are the ones that must NOT (mu_cut reaches MsConfig,
+in_flight_annihilation reaches make_electron_processes; both were asserted to
+leave LoopConfig bit-identical rather than assumed to). Two exclusions,
+deliberate and stated: LoopConfig::terminal_collisions is the one field no
+Scenario can set, correctly - it is the V2 Beer-Lambert test knob, not a run
+knob - and PhysicsSpec::production_cutoff_MeV is not a LoopConfig field at all,
+it is handed to the three make_*_processes factories, which is outside what
+make_config() can get wrong. The untransported-electron path leaves ENGINE
+DEFAULTS (a default-constructed LoopConfig), not zeros.
+
+VOLUMES, DERIVED INDEPENDENTLY. The cask's six, re-derived in long double as
+2*pi*(r_i^2 h_i - r_{i-1}^2 h_{i-1}) - a different association of the same
+product - agree to < 1e-14 relative, every one finite and positive, and they
+SUM to the outermost cylinder to the same tolerance, which is the check the
+per-shell comparison cannot make. Innermost 904778.68423386046 cm^3, outermost
+5306357.3370282985, total 9424777.9607693795 = pi*100^2*300. The D-J arm the
+plan asks about (a zero-thickness or zero-height shell) cannot reach compile()
+- P3-4 closed that at R23, and R23 asks shell_volumes() itself, so the rule and
+the run cannot disagree.
+
+2b, THE REST OF IT. Beyond P5-1: the boundary is inclusive at both ends and was
+probed one ULP either side of each (at the ceiling accepted, +1 ulp refused; at
+the floor accepted, -1 ulp refused), the Watt arm checks watt_e_max and ignores
+energy_MeV, and with two materials the message names the one that actually set
+the bound (Concrete's 100.122 beating Water's 101.1579), not the first one
+looked at. The claim that this CANNOT be a validate() rule was checked rather
+than accepted: DataSet exposes no window accessor and DataLibrary offers only
+raw f64(z, table, component) spans, so the material window genuinely does not
+exist as a queryable quantity until a bind has unioned it - the header's
+wording is exactly true, and the SRP half of the argument (validate() consults
+the DataSet for availability, never physics) stands on top of it rather than
+instead of it.
+
+TallySet. Driven directly rather than through compile(): an empty volume column
+throws, spec() and cell_volumes() are stored verbatim (which is what G2's
+merge needs, and it is sufficient - a merge needs the grid and the volumes and
+nothing else), a DISABLED tally with edges present yields no tally at all, the
+species-blind `flux` slot stays null, positron shares the electron tally, and
+an empty spec wires nothing while still knowing its cells. merge() and
+clone_empty() do not exist and nothing anywhere calls them (grepped, one hit:
+the comment promising them to G2).
+
+OPEN/CLOSED, COUNTED. scenario_compile.cpp names no concrete Process and would
+need no edit to add one - process sets come from the make_*_processes factories
+(the photon relaxation pointer is passed unconditionally, with the reason
+written down). The branches are: one switch over SourceKind (2 cases, no
+default), one switch over SpectrumKind after P5-3, one `if` for the Watt
+decorator, and three ParticleType comparisons in 2b which are species-scoped
+PHYSICS questions rather than kind dispatch. Nothing else has grown a switch.
+ARCHITECTURE.md needed no edit: P5 added, moved and retired no seam.
+
+REPORT EMITTERS over six compiled arms (deposition only, no tallies at all,
+flux without a dose table, flux with one, an electron tally in a run that never
+transports electrons, and a single history) - all six emitters each time, no
+NaN and no inf in any byte of any of them.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   413/413 passed   170 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   413/413 passed   732 s
+                                              (per-history energy audit live)
+  ZERO warnings in our own targets in both.
+
+A NOTE ON HOW THAT DEBUG NUMBER WAS NEARLY MIS-RECORDED, because it is the
+same failure mode this review keeps finding in other people's claims. An
+earlier draft of this section reported the Debug leg as "still running after
+several hours, 178/413, zero failures", and blamed the container: 4 cores, -O0,
+the energy audit. That diagnosis was WRONG. The cause was contention - a
+sanitised copy of the same suite was running beside it on the same four cores,
+and each was starving the other. With the sanitiser leg stopped, the Debug leg
+finished in 732 s, which is P4's 679 s plus the two new cases and noise. The
+container was never the problem. Recorded rather than quietly overwritten,
+because "the environment is slow" is exactly the kind of explanation that
+sounds like a measurement and is not one.
+
+413 = the 411 standing at this HEAD plus the two cases added here: the
+data-window round trip (P5-1) and the re-run pin (P5-2). Both new TEST_CASE
+names are ASCII and semicolon-free, checked by listing all 413 through
+--list-tests --reporter json rather than by eye, which is what CLAUDE.md's
+two naming rules ask for.
+
+SANITISERS: ASan + UBSan + LSan, Debug, over [compile],[sim],[tally] against
+the FINAL source - 97 cases, 3049 assertions, ALL PASSED, no leak, no UB, no
+bad access - plus both P5 drivers end to end, also clean. (Run twice: once
+mid-phase against the source as of P5-1's fix, 96 cases / 3041 assertions, and
+again at the end with the two new cases in.)
+
+The three CLI checks pass by hand against a freshly built nse_cli:
+`validate` exits 0 printing "examples/cask.nse: valid"; `print | cmp -` is
+byte-identical to examples/cask.nse; `run --histories 20 --quiet` exits 0 with
+ZERO bytes on stderr.
+
+CONTAINER CAPABILITY: as in P3 and P4, the GUI could not be built here (GLFW's
+configure fails on a missing wayland-scanner), so the NSE_BUILD_APP=ON legs
+were not run. P5 changes nothing under app/; the app was READ for the one
+question the plan puts to this phase - does the DataSet outlive the RunSetup -
+and it does, by declaration order in main().
+
+NO CASK NUMBER MOVED. P5-1 and P5-3 are a message string and a ternary rewritten
+as a switch; P5-2 changed no code at all. Re-verified rather than argued:
+`nse_cli run examples/cask.nse --histories 20` before and after produce
+identical reports over every line except the wall clock and the FOMs, which are
+functions of elapsed time.
+
+
+ONE ITEM HANDED FORWARD, AND ONE CORRECTED IN PLACE INSTEAD
+-----------------------------------------------------------
+* CORRECTED HERE, because it is a current-state register carrying a false
+  statement and P12 is four phases away: docs/edge_cases.txt's electron-VR
+  entry said "an importance map on the geometry affects photons only". True
+  when written; false since Phase 8 N2 made NeutronLoop a second
+  detail::FlightLoop instantiation, which carries the whole WeightControl
+  policy - crossing block included - to neutrons (D12). The cask leans on the
+  neutron half and "V-N5c FOM: the importance map improves the neutron FOM"
+  measures it, so the file contradicted a green test. Corrected in place per
+  the R4/R6/P4 precedent; the entry's actual subject, the ELECTRON exemption,
+  is untouched and still true. P12 still owns the end-to-end read.
+* HANDED TO P10, not fixed here, because the code is CORRECT and only the
+  contract is silent: app/model/storage_cask.hpp's make_storage_cask() returns
+  a StorageCask owning a unique_ptr<RunSetup> compiled against `materials`'
+  DataSet, and says nothing about `materials` having to outlive the result.
+  app/src/main.cpp gets the order right today (materials declared before cask,
+  destroyed after). P10's remit is exactly "who owns the DataSet and the
+  RunSetup app-side"; this is the sentence it should add while it is there.
+
+
+P5 EXIT: MET
+------------
+"Every lifetime traced to its owner; the two inertness claims re-proven rather
+than re-read; volumes derived independently." Done: the lifetimes were traced
+to unique_ptr owners, driven with a 40-material reallocation stress and cleared
+by ASan/UBSan/LSan; both inertness claims were driven on more arms than the
+committed tests cover rather than re-read; the volumes were re-derived in long
+double by a different association and cross-checked against their own sum. One
+defect fixed with a test verified failing when reverted, one composed-invariant
+documented and pinned for G2, one Open/Closed site hardened from a comment into
+a compiler error. P6 may start.
