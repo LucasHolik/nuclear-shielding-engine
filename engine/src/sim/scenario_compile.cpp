@@ -2,10 +2,9 @@
 
 #include "nse/data/presets.hpp"
 
+#include <charconv>
 #include <limits>
-#include <locale>
 #include <numbers>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -84,22 +83,53 @@ transport::LoopConfig make_config(const Scenario &s,
 // The highest energy this source can emit. `mono` emits exactly its energy;
 // the Watt sampler resamples whole above its ceiling and returns a draw in
 // (0, e_max), so e_max is the supremum and is itself never emitted.
+//
+// A SWITCH, not the ternary this was, and for the same reason make_inner_source
+// below is one: -Wall's -Wswitch plus NSE_WERROR makes a new SpectrumKind a
+// BUILD failure here rather than a silent fallthrough. That matters more here
+// than anywhere else in the file, because the value feeds the 2b data-window
+// ceiling - a new spectrum quietly answering with `energy_MeV` would not fail
+// to build or fail to run, it would pass a safety check it had never been
+// measured against. The containment rule ("one new enum value plus one branch
+// in this TU") is only a rule if the compiler is the one asking.
 double max_source_energy(const SourceSpec &spec)
 {
-  return spec.spectrum == SpectrumKind::watt ? spec.watt_e_max_MeV
-                                             : spec.energy_MeV;
+  switch(spec.spectrum)
+  {
+  case SpectrumKind::mono:
+    return spec.energy_MeV;
+  case SpectrumKind::watt:
+    return spec.watt_e_max_MeV;
+  }
+  throw std::invalid_argument("compile: unknown source spectrum");
 }
 
-// Numbers inside a message go through the classic locale, for the reason
-// scenario_validate.cpp's num() gives: a GUI process may have imbued a
-// comma-decimal global locale, and a message that reads "20,0 MeV" on one
-// machine is a bug report waiting to happen.
+// Numbers inside a message, in the SHORTEST form that parses back to the same
+// double. Two things ride on that, and only the first is shared with
+// scenario_validate.cpp's num():
+//
+//   * LOCALE. std::to_chars is locale-independent by definition, so a GUI
+//     process that imbued a comma-decimal global locale cannot turn "20 MeV"
+//     into "20,0 MeV" here (D-E). It needs no imbue to say so.
+//   * ROUND TRIP, which is this message's alone. The 2b sentences below do
+//     not merely REPORT a bound, they tell the user to set a key TO it - so
+//     the printed bound has to be a value that is then accepted. At the
+//     stream default of six significant digits water's photon ceiling of
+//     101.1579 MeV prints as "101.158", which is ABOVE the ceiling: a user
+//     who does exactly what the message says gets the same refusal back, word
+//     for word, with no indication of what changed. The floor end was correct
+//     only by luck (its rounding happened to go the safe way). Shortest
+//     round-trip removes the luck from both ends.
+//
+// It is deliberately NOT the writer's format_double (precision 17): that one
+// is a byte-exactness contract for a file, and "9.9999999999999991e-05" in a
+// sentence is a digit longer than the truth needs.
 std::string num(double v)
 {
-  std::ostringstream out;
-  out.imbue(std::locale::classic());
-  out << v;
-  return out.str();
+  char buffer[40];
+  const std::to_chars_result result =
+      std::to_chars(buffer, buffer + sizeof(buffer), v);
+  return std::string(buffer, result.ptr);
 }
 
 // The one branch point for source kinds and spectra (the containment rule):

@@ -158,6 +158,13 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
 // compile() so that "what a run is" has exactly one answer in the codebase.
 // Non-const because the loops need writable tally pointers; the returned
 // Simulation holds references into `setup`, which must outlive it.
+//
+// ONE SETUP, ONE RUN. `setup`'s TallySet accumulates and is never cleared, and
+// run(n) replays the same n histories every time (deterministic substreams), so
+// a second run scores the identical sample into the same accumulators: the
+// means hold still while the error bars shrink by 1/sqrt(passes). Compile
+// again for a second run until G2 says otherwise — see tally_set.hpp and
+// docs/edge_cases.txt.
 Simulation make_simulation(RunSetup &setup);
 
 } // namespace nse::sim
