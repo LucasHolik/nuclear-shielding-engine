@@ -1592,10 +1592,7 @@ WHAT P4 DID NOT DO, STATED RATHER THAN IMPLIED
 THE SUITE, AS THE STANDING RULE ASKS
 ------------------------------------
   Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   411/411 passed   117 s
-  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   STILL RUNNING at the time this
-                                              commit was made; the result is
-                                              recorded in the follow-up commit
-                                              rather than claimed here
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   411/411 passed   679 s
                                               (per-history energy audit live)
   ZERO warnings in our own targets in both.
 
