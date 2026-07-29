@@ -1033,7 +1033,7 @@ TEST HARNESS
   beside its existing non-ASCII sibling (same seam, different failure mode).
 
 
-PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P3)
+PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P4)
 ---------------------------------------------------------
 
 * Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
@@ -1337,3 +1337,96 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P3)
   fix is the sentence the user is shown - a position outside an ordinary
   geometry now reports "not strictly inside" instead of the false "not finite"
   - which is what its test pins.
+
+* Phase 9 G1 review P4 (relaxation data is a THRESHOLD question, and validate()
+  used to make it a COUPLING one): R15 said `coupling = coupled` needs
+  electron.bin AND relaxation.bin. The second half refused an engine mode.
+  Relaxation data has exactly two consumers - the photoelectric cascade, which
+  has its own rule, and the Class II hard-ionisation channel, which exists only
+  under RESTRICTED thresholds. At the default w_cut = k_cut = +inf,
+  Material::bind_electron ignores the relaxation pointer entirely ("thresholds
+  = +inf ignores relaxation and reproduces the E1 tables exactly") and
+  electron_sigma_hard_ionisation is 0 everywhere, so HardIonisationProcess is
+  never sampled and its null pointer never dereferenced. DataSet::bind states
+  the real precondition itself (thresholds.restricted() && !relaxation_), and
+  validate() already mirrored that one rule above. Measured: a coupled run with
+  the cascade off and unrestricted thresholds is BIT-IDENTICAL against a
+  DataSet with relaxation.bin and one without it, and docs/scenario_format.md's
+  key table never asked for the file either - it names relaxation.bin on
+  photon_cascade and nowhere else, so the SPEC was right and the code was the
+  suspect (C1's rule). The first half was merely redundant: coupled implies
+  transports_electrons(), so a coupled run with no electron.bin earned two
+  sentences about one missing file - as did an electron or positron SOURCE,
+  which reached the same predicate through R9. Both extra arms are gone; the
+  electron-transport rule that covers every case that reaches it is what says
+  it now. THE RULE this leaves behind: a rule keyed on a MODE ("coupled") when
+  the engine's precondition is keyed on a VALUE ("a finite threshold") is a
+  guess, and it can be too tight as easily as too loose - fails CLOSED, which
+  no "validates and then throws" sweep can find.
+
+* Phase 9 G1 review P4 (the transport cutoff has a FLOOR, and it is a property
+  of the bound data): the ElectronLoop walks the restricted range table from
+  energy_cutoff upward - its first step evaluates
+  electron_restricted_range(energy_cutoff) - so a cutoff below the bound
+  electron grid is a RangeError out of the Material on the first electron:
+  "Material 'Water': electron energy 1e-05 MeV outside stopping-table
+  coverage", which names neither the knob that is wrong nor the value to use.
+  The committed libraries floor at 1e-4 MeV against a default cutoff of 1e-3,
+  so `energy_cutoff_MeV = 1e-5` with `coupling = coupled` - the shape of edit a
+  user makes to be "more accurate" - dies on history 1. compile() now refuses
+  it, and refuses an electron/positron SOURCE above the same window's ceiling
+  (~106 MeV for water), both in the words the neutron-source rule already used.
+  Like that rule these cannot be validate() rules: the window is the union of
+  the BOUND elements' grids and exists only after a bind. Only asked of a run
+  that transports charged particles - under kerma no electron table is ever
+  consulted, so the same cutoff is fine there, and that arm is pinned too.
+  STILL OPEN, deliberately, and recorded as current state: the PHOTON arm of
+  the same family. A photon source above the photon tables' ceiling (about 106
+  MeV) validates, compiles, and dies at the first collision with "xs table
+  (z=1, table=2): energy 10000.000000 MeV outside table coverage [0.000100,
+  105.924839]" - loud and immediate, but in the data layer's words rather than
+  the scenario's. It is not fixed here because Material publishes no photon
+  window (there is no photon_e_min/e_max to ask), so closing it means growing
+  the data seam rather than the sim seam; P5, which owns the compile()-side
+  window block, is where that call belongs. The cutoff FLOOR has no photon arm
+  at all: photon lookups below the grid are unreachable in practice because
+  absorption dominates long before, and 20 histories at energy_cutoff = 5e-324
+  ran clean.
+
+* Phase 9 G1 review P4 (electron_f_max and electron_s_max are COST knobs with
+  no lower bound, and the bottom of the range does not terminate): both are
+  accuracy/performance knobs whose step count scales as 1/knob, and validate()
+  mirrors the ElectronLoop's precondition on f_max exactly - (0, 1) - which
+  admits values that cannot finish. Measured on a 0.5 MeV electron in a 1 cm
+  water cylinder, 3 histories: f_max = 0.05 (the default) is instant, 1e-6
+  takes 8.2 s, 1e-16 does not finish in 40 s. Below 2^-54 it cannot advance AT
+  ALL: 1 - f_max rounds to exactly 1, so the step length is exactly 0 and the
+  loop makes no progress on any hardware. The same continuum holds for
+  electron_s_max with MS on (denormal s_max: no history in 40 s). NOT refused,
+  and the reasoning is worth keeping: there is no non-arbitrary threshold to
+  refuse at. The provable one (1 - f_max < 1) still admits 1e-16, which needs
+  ~1e16 steps per history, so a rule there would give false comfort rather than
+  protection; and asking for 1e16 steps is the same kind of request as asking
+  for 1e19 histories, which nothing refuses either. Contrast R22, which IS
+  refused: weight_cutoff = 0 does not terminate at ANY value of the knob, so
+  there the boundary is a property of the arithmetic and not of the user's
+  patience.
+
+* Phase 9 G1 review P4 (electron_mu_cut has a data-dependent ceiling that
+  validate() cannot state): R21 admits mu_cut anywhere in [-1, 1) once
+  electron_ms and the Goudsmit-Saunderson model are on, and the soft cone
+  [mu_cut, 1] is built from the bound elements' angular pdfs. Above about
+  1 - 1e-6 that cone has no mass on the committed EEDL grids and bind_electron
+  refuses the material: "Material 'Water': elastic angular pdf of Z=1 has no
+  soft-cone mass above mu_cut". Measured over all eight presets, the boundary
+  is identical: 0.99999 binds, 0.999999 does not. This is the data-window
+  bucket, not the rule-set one - the threshold is a property of the bound
+  angular data, so validate() (which consults the DataSet for availability and
+  never for physics) cannot ask it, and the refusal is a compile()-time
+  exception every caller already wraps. The threshold is not arbitrary: EEDL
+  cuts every id 11 angular row at mu = 0.999999, which the E4 review already
+  pinned from the data side ("Material MS: mu_cut at or above the angular
+  support cut is a FormatError", test_material_scattering.cpp) - P4 only
+  measured where a SCENARIO meets it. The message names the material, the
+  element and the knob, and mu_cut that close to 1 is a split cosine of
+  0.0008 degrees, so nothing is done about it beyond writing it down.

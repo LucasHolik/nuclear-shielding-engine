@@ -112,12 +112,28 @@ bins — are **not** the reader's business. They belong to
 every problem as a human-readable message with no line numbers. One rule set,
 two consumers (the GUI lists them; `compile()` throws on the first).
 
-One check is `compile()`'s alone, because it is not knowable from the file and
-the libraries: a **neutron source may not reach above the ceiling of the
-neutron data bound for any material in the run** (`energy_MeV` for `mono`,
-`watt_e_max_MeV` for `watt`). That ceiling is the intersection of the bound
-nuclides' evaluations, so it exists only after a bind, and `validate()` never
-binds. It is a `compile()` exception, in the same bucket as a bind failure.
+Three checks are `compile()`'s alone, because they are not knowable from the
+file and the libraries — each compares a scenario energy with the **window of
+the data actually bound**, which is a union or intersection of the bound
+elements'/nuclides' evaluations and therefore exists only after a bind.
+`validate()` never binds, so it cannot state them; they are `compile()`
+exceptions, in the same bucket as a bind failure.
+
+- a **neutron source may not reach above the ceiling of the neutron data bound
+  for any material in the run** (`energy_MeV` for `mono`, `watt_e_max_MeV` for
+  `watt`);
+- when the run transports charged particles, **`energy_cutoff_MeV` may not sit
+  below the floor of the bound electron data** — the stepper walks the
+  stopping-power tables from the cutoff up, so a lower cutoff is a lookup off
+  the bottom of the grid on the first electron;
+- an **electron/positron source may not reach above the ceiling of the bound
+  electron data**, the first rule said of the other library.
+
+Equality is inside the window at both ends. There is no `compile()` check on a
+PHOTON source against the photon tables' ceiling (about 106 MeV for the
+committed libraries): the failure is a `RangeError` from the cross-section
+table at the first collision above it, naming the element and the coverage but
+not the scenario field — see `docs/edge_cases.txt`.
 
 ## 3. Sections and keys
 
@@ -222,12 +238,12 @@ representability half — applies.
 | key                               | type     | meaning                                                                     |
 | --------------------------------- | -------- | --------------------------------------------------------------------------- |
 | `photon_cascade`                  | `bool`   | atomic relaxation cascade after photoelectric absorption; needs `relaxation.bin` |
-| `coupling`                        | `enum`   | `kerma` (charged secondaries deposit locally) or `coupled` (transported)     |
+| `coupling`                        | `enum`   | `kerma` (charged secondaries deposit locally) or `coupled` (transported); `coupled` needs `electron.bin` |
 | `neutrons`                        | `bool`   | bind and transport neutrons; needs `neutron.bin`                             |
 | `energy_cutoff_MeV`               | `double` | `> 0`; below this a particle deposits and dies                               |
 | `production_cutoff_MeV`           | `double` | `> 0`; bounds sampled cascade / de-excitation secondaries                    |
-| `electron_w_cut_MeV`              | `double` | delta-ray production threshold, or `inf` (off)                               |
-| `electron_k_cut_MeV`              | `double` | bremsstrahlung production threshold, or `inf` (off)                          |
+| `electron_w_cut_MeV`              | `double` | delta-ray production threshold, or `inf` (off); a finite value must exceed `energy_cutoff_MeV` and needs `relaxation.bin` |
+| `electron_k_cut_MeV`              | `double` | bremsstrahlung production threshold, or `inf` (off); same two conditions as `electron_w_cut_MeV` |
 | `electron_f_max`                  | `double` | in `(0, 1)`; maximum fractional energy loss per CSDA step                    |
 | `electron_ms`                     | `bool`   | elastic multiple scattering                                                  |
 | `electron_ms_model`               | `enum`   | `goudsmit_saunderson` or `highland`                                          |
@@ -244,6 +260,14 @@ particles — that is, when `coupling = coupled` **or** the source species is
 electron binding happens, no `ElectronProcessManager` is built, and the loop
 configuration keeps the engine defaults. They still round-trip, so switching
 `coupling` to `coupled` turns on exactly the set the file describes.
+
+**What needs `relaxation.bin`.** Two things, and `coupled` is neither of them:
+the photoelectric cascade (`photon_cascade`, which is why that row names the
+file) and the Class II hard-ionisation channel, which exists only when
+`electron_w_cut_MeV` or `electron_k_cut_MeV` is finite — at the default `inf`
+the binding ignores relaxation data and the channel's cross section is 0
+everywhere. A coupled run with the cascade off and both thresholds at `inf` is
+a supported mode on a `DataSet` that never loaded `relaxation.bin`.
 
 ### 3.6 `[vr]`
 

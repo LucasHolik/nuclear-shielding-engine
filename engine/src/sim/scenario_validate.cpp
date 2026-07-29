@@ -73,22 +73,6 @@ bool finite_or_positive_inf(double v)
   return std::isfinite(v) || (std::isinf(v) && v > 0.0);
 }
 
-const char *species_name(transport::ParticleType t)
-{
-  switch(t)
-  {
-  case transport::ParticleType::photon:
-    return "photon";
-  case transport::ParticleType::electron:
-    return "electron";
-  case transport::ParticleType::positron:
-    return "positron";
-  case transport::ParticleType::neutron:
-    return "neutron";
-  }
-  return "unknown";
-}
-
 // "... because: <the DataSet's reason>", or a bare full stop when the file
 // simply was not there.
 std::string because(const std::string &error)
@@ -531,13 +515,11 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     out.push_back("a neutron source needs neutron data (neutron.bin), which "
                   "did not load" +
                   because(data.neutron_error()));
-  if((s.source.species == transport::ParticleType::electron ||
-      s.source.species == transport::ParticleType::positron) &&
-     !data.has_electron())
-    out.push_back(std::string("a ") + species_name(s.source.species) +
-                  " source needs electron data (electron.bin), which did not "
-                  "load" +
-                  because(data.electron_error()));
+  // An electron/positron SOURCE has no arm here, deliberately: it makes
+  // transports_electrons() true, so the electron-transport rule below already
+  // asks for electron.bin - and asking twice is what R15 used to do for the
+  // coupled arm of the same predicate, two sentences about one missing file.
+  // The rule that survives is the one true of every case that reaches it.
 
   // --- R10: transport cutoffs -------------------------------------------
   if(!(s.physics.energy_cutoff_MeV > 0.0) ||
@@ -550,7 +532,7 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
                   num(s.physics.production_cutoff_MeV) +
                   " MeV, must be finite and greater than 0.");
 
-  // --- R11/R12/R13/R15: electrons ---------------------------------------
+  // --- R11/R12/R13/R21: electrons ---------------------------------------
   const ElectronSwitches &e = s.physics.electrons;
   const bool electrons = transports_electrons(s);
 
@@ -648,18 +630,25 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     }
   }
 
-  // R15: coupled needs both halves of the coupling.
-  if(s.physics.coupling == CouplingMode::coupled)
-  {
-    if(!data.has_electron())
-      out.push_back("coupled transport needs electron data (electron.bin), "
-                    "which did not load" +
-                    because(data.electron_error()));
-    if(!data.has_relaxation())
-      out.push_back("coupled transport needs atomic relaxation data "
-                    "(relaxation.bin), which did not load" +
-                    because(data.relaxation_error()));
-  }
+  // R15 USED TO BE HERE, and it said `coupling = coupled` needs electron.bin
+  // AND relaxation.bin. Both halves were wrong, in opposite directions:
+  //   * the electron.bin half DUPLICATED the rule above - coupled implies
+  //     transports_electrons(), so a coupled run with no electron.bin earned
+  //     two messages about one missing file;
+  //   * the relaxation.bin half refused an engine mode. Relaxation data is
+  //     read by exactly two things: the photoelectric cascade (its own rule,
+  //     below) and the Class II hard-ionisation channel, which exists only
+  //     under RESTRICTED thresholds - and that is the rule above, mirroring
+  //     DataSet::bind's own availability question (`thresholds.restricted()
+  //     && !relaxation_`). At the default +inf thresholds bind_electron
+  //     ignores relaxation entirely and HardIonisationProcess's cross section
+  //     is 0 everywhere, so its null pointer is never dereferenced. Measured:
+  //     a coupled run with the cascade off and unrestricted thresholds is
+  //     BIT-IDENTICAL against a DataSet with relaxation.bin and one without.
+  //     docs/scenario_format.md's key table never asked for it either - it
+  //     names relaxation.bin on `photon_cascade` and nowhere else.
+  // Nothing replaces it: the two rules above already state the whole
+  // precondition, each in one place.
   if(s.physics.photon_cascade && !data.has_relaxation())
     out.push_back("the photon cascade needs atomic relaxation data "
                   "(relaxation.bin), which did not load" +
