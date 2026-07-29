@@ -10,12 +10,14 @@
 
 #include "nse/sim/scenario.hpp"
 
+#include "nse/core/vec3.hpp"
 #include "nse/data/data_set.hpp"
 #include "nse/data/presets.hpp"
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
 #include "nse/transport/source.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -146,6 +148,77 @@ TEST_CASE("validate R3: radii and half heights increase strictly outward",
   expect_problem(s, "half height");
 }
 
+TEST_CASE("validate R23: every shell must have a usable volume",
+          "[sim][scenario]")
+{
+  // R3's stated purpose is "so every shell has a positive volume", and strict
+  // increase does not deliver it in binary64 at either end. Both ends are
+  // probed from BOTH sides, and the thresholds are the arithmetic's, not
+  // round numbers: pi*r^2*2h overflows just above r = 1e102, and underflows
+  // through the denormal band into 0 below about r = 1e-108.
+  Scenario s = clean();
+  s.shells.resize(1);
+
+  // UNDERFLOW, the innermost shell: its own volume rounds to zero. 6.3e-330
+  // is below half of denorm_min, so this is 0 on every IEEE platform and
+  // under flush-to-zero alike.
+  s.shells[0].outer_radius_cm = 1e-110;
+  s.shells[0].half_height_cm = 1e-110;
+  s.source.position = {0.0, 0.0, 0.0};
+  expect_problem(s, "has a volume of 0 cm^3");
+  // ... and ten decades up the volume is 6.3e-300, a NORMAL double, so it is
+  // accepted everywhere: the rule is "greater than 0", not "big enough to be
+  // comfortable".
+  s.shells[0].outer_radius_cm = 1e-100;
+  s.shells[0].half_height_cm = 1e-100;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // Between those two lies the DENORMAL band, where whether the volume is 0
+  // or 4.9e-324 is a property of the platform's flush-to-zero mode and not of
+  // the scenario - so asserting an outcome here would pin the host rather
+  // than the rule (R2's lesson, one layer down). What must hold either way is
+  // that validate() and the run agree, since R23 asks shell_volumes() exactly
+  // as compile() does.
+  s.shells[0].outer_radius_cm = 1e-108;
+  s.shells[0].half_height_cm = 1e-108;
+  const bool has_volume = nse::sim::shell_volumes(s)[0] > 0.0;
+  REQUIRE(validate(s, repo_data()).empty() == has_volume);
+
+  // OVERFLOW: pi*r^2*2h is +inf.
+  s.shells[0].outer_radius_cm = 1e103;
+  s.shells[0].half_height_cm = 1e103;
+  expect_problem(s, "past what pi*r^2*2h can represent");
+  // ... and one decade down it is enormous but finite, so it is accepted.
+  s.shells[0].outer_radius_cm = 1e102;
+  s.shells[0].half_height_cm = 1e102;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // The DIFFERENCE arm: two shells that R3 is happy with - strictly
+  // increasing in both dimensions - whose volumes are denormal and one ULP
+  // apart, so the outer shell has no volume left. R3 alone cannot see this.
+  const double r = 5e-108;
+  const double up = std::numeric_limits<double>::infinity();
+  Scenario d = clean();
+  d.shells[0] = {"inner", {"Water", {}}, r, r, 1.0};
+  d.shells[1] = {"outer", {"Lead", {}}, std::nextafter(r, up),
+                 std::nextafter(r, up), 1.0};
+  d.source.position = {0.0, 0.0, 0.0};
+  REQUIRE(d.shells[1].outer_radius_cm > d.shells[0].outer_radius_cm);
+  REQUIRE(d.shells[1].half_height_cm > d.shells[0].half_height_cm);
+  const std::vector<std::string> problems = validate(d, repo_data());
+  REQUIRE(mentions(problems, "shell 2: has a volume of 0 cm^3"));
+  REQUIRE(mentions(problems, "too close to shell 1's"));
+
+  // A geometry R3 already refused earns ONE message, not a derived second
+  // one about the volume it cannot have.
+  Scenario bad = clean();
+  bad.shells[0].outer_radius_cm = std::numeric_limits<double>::quiet_NaN();
+  REQUIRE_FALSE(mentions(validate(bad, repo_data()), "volume"));
+
+  // And the ordinary case is untouched.
+  REQUIRE(validate(clean(), repo_data()).empty());
+}
+
 TEST_CASE("validate R4: every shell importance is positive", "[sim][scenario]")
 {
   Scenario s = clean();
@@ -188,6 +261,48 @@ TEST_CASE("validate R5: the material resolves", "[sim][scenario]")
   expect_problem(s, "density");
 }
 
+TEST_CASE("validate R5: inline fractions must sum to a finite value",
+          "[sim][scenario]")
+{
+  // "Need not normalise" (docs/scenario_format.md 3.3) is only true because
+  // Material normalises them, and BOTH factories divide every entry by the
+  // sum - so the sum has a precondition the per-entry rules do not state.
+  // Every entry below is finite, positive and writable; the sum is not.
+  Scenario s = clean();
+  s.shells[0].material.preset.clear();
+  s.shells[0].material.inline_spec = {
+      "overflow", nse::data::FractionKind::atom, {{1, 1e308}, {8, 1e308}}, 1.0,
+      nse::data::neutron::ThermalLaw::none};
+  expect_problem(s, "sum to");
+
+  s.shells[0].material.inline_spec.kind = nse::data::FractionKind::weight;
+  expect_problem(s, "sum to");
+
+  // WHAT THE RULE PREVENTS, pinned rather than asserted in a comment: the
+  // atom form divides 0 by 0 and hands back a Material whose number densities
+  // are NaN - which is not an exception but a shell that behaves as vacuum,
+  // and a run that reports numbers with error bars.
+  s.shells[0].material.inline_spec.kind = nse::data::FractionKind::atom;
+  const nse::data::Material poisoned =
+      nse::data::make_material(s.shells[0].material.inline_spec);
+  REQUIRE_FALSE(std::isfinite(poisoned.number_density(1)));
+
+  // The boundary from the OTHER side: a sum that is merely enormous is fine,
+  // and so is the ordinary un-normalised case the format promises.
+  s.shells[0].material.inline_spec.fractions = {{1, 1e308}, {8, 1.0}};
+  REQUIRE(validate(s, repo_data()).empty());
+  s.shells[0].material.inline_spec.fractions = {{1, 2.0}, {8, 1.0}};
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // A fraction that is itself bad is reported once, as itself - the sum rule
+  // does not pile a second sentence on top of it.
+  s.shells[0].material.inline_spec.fractions = {
+      {1, std::numeric_limits<double>::infinity()}, {8, 1.0}};
+  const std::vector<std::string> problems = validate(s, repo_data());
+  REQUIRE(mentions(problems, "must be finite and greater than 0"));
+  REQUIRE_FALSE(mentions(problems, "sum to"));
+}
+
 TEST_CASE("validate R6: the source sits inside the outermost shell",
           "[sim][scenario]")
 {
@@ -202,6 +317,46 @@ TEST_CASE("validate R6: the source sits inside the outermost shell",
   s = clean();
   s.source.position = {0.0, 0.0, 21.9};
   REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R6: the containment test does not overflow",
+          "[sim][scenario]")
+{
+  // rho was sqrt(x*x + y*y), whose squares overflow for |x| above ~1.3e154.
+  // The coordinate below is finite and round-trips through a file, so "source
+  // position is not finite" was a false statement about it.
+  //
+  // A geometry large enough to CONTAIN such a point is refused by R23 - x*x
+  // and r*r overflow at the same 1.3e154, so an outer radius that could hold
+  // this position has no finite volume. That is the honest outcome, and the
+  // point of this arm is that the position is no longer among the reasons.
+  Scenario s = clean();
+  s.shells[0] = {"inner", {"Water", {}}, 1e299, 1e299, 1.0};
+  s.shells[1] = {"outer", {"Lead", {}}, 1e300, 1e300, 1.0};
+  s.source.position = {1e200, 0.0, 0.0};
+  const std::vector<std::string> huge = validate(s, repo_data());
+  REQUIRE_FALSE(huge.empty());
+  REQUIRE(mentions(huge, "volume"));
+  REQUIRE_FALSE(mentions(huge, "position"));
+
+  // The same point in the ordinary 20 cm geometry is still refused - and now
+  // for the true reason, in the words the rule of record uses.
+  Scenario t = clean();
+  t.source.position = {1e200, 0.0, 0.0};
+  expect_problem(t, "strictly inside");
+  REQUIRE_FALSE(mentions(validate(t, repo_data()), "not finite"));
+
+  // Representability is unchanged: a non-finite COMPONENT is still exactly
+  // what "source position is not finite" reports.
+  t.source.position = {std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
+  expect_problem(t, "source position is not finite");
+
+  // And the boundary the rule turns on is untouched: rho = 20 exactly, from
+  // (12, 16), is not strictly inside a 20 cm radius.
+  t.source.position = {12.0, 16.0, 0.0};
+  expect_problem(t, "strictly inside");
+  t.source.position = {std::nextafter(20.0, 0.0), 0.0, 0.0};
+  REQUIRE(validate(t, repo_data()).empty());
 }
 
 TEST_CASE("validate R7: a pencil beam needs a direction", "[sim][scenario]")
@@ -318,6 +473,50 @@ TEST_CASE("validate R7: the source direction is finite for every source kind",
   s = clean();
   s.source.kind = SourceKind::point_isotropic;
   s.source.direction = {0.0, 0.0, 0.0};
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R7: a pencil beam direction must survive normalising",
+          "[sim][scenario]")
+{
+  // PencilBeam normalises in its constructor, so the precondition is on the
+  // LENGTH. norm2() > 0 - the rule that used to stand here - is not that
+  // precondition at either end, and the overflow end is the dangerous one:
+  // it fails SILENTLY rather than throwing.
+  Scenario s = clean();
+  s.source.kind = SourceKind::pencil_beam;
+  s.source.direction = {1e200, 0.0, 0.0};
+  expect_problem(s, "too large to normalise");
+
+  // The engine's side of the same statement: this is what the run would have
+  // been given - a primary with no direction at all.
+  REQUIRE(nse::core::Vec3{1e200, 0.0, 0.0}.norm2() >
+          0.0); // the old rule passed it
+  const nse::core::Vec3 lost = nse::core::Vec3{1e200, 0.0, 0.0}.normalised();
+  REQUIRE(lost == nse::core::Vec3{0.0, 0.0, 0.0});
+
+  // The underflow end: a direction that is not zero but has no length left.
+  s.source.direction = {1e-200, 0.0, 0.0};
+  expect_problem(s, "zero length");
+  REQUIRE_FALSE(std::isfinite(
+      nse::core::Vec3{1e-200, 0.0, 0.0}.normalised().x)); // (inf, nan, nan)
+
+  s.source.direction = {0.0, 0.0, 0.0};
+  expect_problem(s, "zero length");
+
+  // Both sides of the boundary: components far too small to square, whose
+  // LENGTH is still an ordinary number, normalise perfectly and are accepted.
+  s.source.direction = {1e-160, 1e-160, 1e-160};
+  REQUIRE(nse::core::Vec3{1e-160, 1e-160, 1e-160}.normalised().x ==
+          Catch::Approx(0.5773502691896258));
+  REQUIRE(validate(s, repo_data()).empty());
+  s.source.direction = {0.0, 0.0, 1.0};
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // An isotropic source does not consume the direction, so the rule stays
+  // where it belongs: representability only, exactly as before.
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.direction = {1e200, 0.0, 0.0};
   REQUIRE(validate(s, repo_data()).empty());
 }
 

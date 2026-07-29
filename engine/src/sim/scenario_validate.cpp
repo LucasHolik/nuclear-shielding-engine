@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nse::sim
 {
@@ -254,6 +255,7 @@ void check_material(const ShellSpec &shell, std::size_t index,
     out.push_back(who + ": inline material density is " +
                   num(m.density_g_cm3) +
                   " g/cm^3, must be finite and greater than 0.");
+  bool fractions_ok = true;
   for(std::size_t i = 0; i < m.fractions.size(); ++i)
   {
     const auto [z, fraction] = m.fractions[i];
@@ -262,9 +264,12 @@ void check_material(const ShellSpec &shell, std::size_t index,
                     " has Z = " + std::to_string(z) +
                     ", outside the supported range 1 to 100.");
     if(!(fraction > 0.0) || !std::isfinite(fraction))
+    {
       out.push_back(who + ": inline material component " + ordinal(i) +
                     " has fraction " + num(fraction) +
                     ", must be finite and greater than 0.");
+      fractions_ok = false;
+    }
     for(std::size_t j = 0; j < i; ++j)
       if(m.fractions[j].first == z)
       {
@@ -272,6 +277,27 @@ void check_material(const ShellSpec &shell, std::size_t index,
                       std::to_string(z) + " more than once.");
         break;
       }
+  }
+
+  // The fractions "need not normalise" (docs/scenario_format.md 3.3) because
+  // Material normalises them - and that is a precondition on the SET which no
+  // per-entry rule states: BOTH factories divide every entry by the sum
+  // (material.cpp), so the sum must be finite. Two entries near DBL_MAX
+  // overflow it, each of them finite, positive and perfectly writable, and the
+  // division that follows is silent: the atom form yields 0/0 = NaN for every
+  // mass fraction and number density, the weight form yields 0. Neither
+  // throws. A NaN cross section fails every comparison in the flight loop, so
+  // the shell then behaves as VACUUM and the run reports plausible numbers
+  // with error bars - the failure mode this rule set exists to prevent.
+  if(fractions_ok && !m.fractions.empty())
+  {
+    double sum = 0.0;
+    for(const auto &[z, fraction] : m.fractions)
+      sum += fraction;
+    if(!std::isfinite(sum))
+      out.push_back(who + ": inline material fractions sum to " + num(sum) +
+                    ", which cannot be normalised (every fraction is divided "
+                    "by their sum); scale them down.");
   }
 }
 
@@ -305,6 +331,10 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   // --- R2/R3/R4/R5: the geometry ----------------------------------------
   if(s.shells.empty())
     out.push_back("the geometry needs at least one shell.");
+  // Tracks R3 alone, because R23 below reads the radii and half heights
+  // arithmetically and a NaN radius would earn a second, derived message on
+  // top of the one the user must act on.
+  bool geometry_ok = !s.shells.empty();
   for(std::size_t i = 0; i < s.shells.size(); ++i)
   {
     const ShellSpec &shell = s.shells[i];
@@ -315,22 +345,35 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
       out.push_back(edge_space(who, "label"));
 
     // R3: both dimensions positive and strictly increasing outward, so every
-    // shell has a positive volume and the ends are shielded too.
+    // shell has a positive volume (R23 is what finishes that sentence) and
+    // the ends are shielded too.
     if(!(shell.outer_radius_cm > 0.0) || !std::isfinite(shell.outer_radius_cm))
+    {
       out.push_back(who + ": outer radius is " + num(shell.outer_radius_cm) +
                     " cm, must be finite and greater than 0.");
+      geometry_ok = false;
+    }
     else if(i > 0 && !(shell.outer_radius_cm > s.shells[i - 1].outer_radius_cm))
+    {
       out.push_back(who + ": outer radius " + num(shell.outer_radius_cm) +
                     " cm is not greater than shell " + ordinal(i - 1) + "'s " +
                     num(s.shells[i - 1].outer_radius_cm) + " cm.");
+      geometry_ok = false;
+    }
 
     if(!(shell.half_height_cm > 0.0) || !std::isfinite(shell.half_height_cm))
+    {
       out.push_back(who + ": half height is " + num(shell.half_height_cm) +
                     " cm, must be finite and greater than 0.");
+      geometry_ok = false;
+    }
     else if(i > 0 && !(shell.half_height_cm > s.shells[i - 1].half_height_cm))
+    {
       out.push_back(who + ": half height " + num(shell.half_height_cm) +
                     " cm is not greater than shell " + ordinal(i - 1) + "'s " +
                     num(s.shells[i - 1].half_height_cm) + " cm.");
+      geometry_ok = false;
+    }
 
     // R4
     if(!(shell.importance > 0.0) || !std::isfinite(shell.importance))
@@ -339,6 +382,49 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
 
     // R5
     check_material(shell, i, out);
+  }
+
+  // --- R23: every shell must have a volume the run can use ---------------
+  // R3's stated purpose is "so every shell has a positive volume"
+  // (docs/scenario_format.md 3.2), and strict increase does not deliver that
+  // in binary64 at EITHER end:
+  //   * pi*r^2*2h overflows to +inf from about r ~ 1e103 - the product goes
+  //     long before r^2 does - and the shell outside an infinite one then
+  //     differences to inf - inf = NaN;
+  //   * it underflows to 0 below about r ~ 1e-109, and so does the DIFFERENCE
+  //     between two shells whose volumes are denormal and a few ULPs apart.
+  // Neither was refused here before. The underflow arm threw out of
+  // TrackLengthTally ("volume must be > 0"), naming no shell; the overflow arm
+  // was SILENT whenever the flux tallies were off, because that is the only
+  // volume check in the seam, and a NaN volume reached the report. The rule is
+  // checked against shell_volumes() - the same function compile() fills
+  // RunSetup::cell_volumes() from - so the rule and the run cannot disagree
+  // about a shell's volume.
+  if(geometry_ok)
+  {
+    const std::vector<double> volumes = shell_volumes(s);
+    for(std::size_t i = 0; i < volumes.size(); ++i)
+    {
+      const std::string who = "shell " + ordinal(i);
+      const ShellSpec &shell = s.shells[i];
+      if(!std::isfinite(volumes[i]))
+        out.push_back(who + ": has a volume of " + num(volumes[i]) +
+                      " cm^3 - an outer radius of " +
+                      num(shell.outer_radius_cm) + " cm with half height " +
+                      num(shell.half_height_cm) +
+                      " cm is past what pi*r^2*2h can represent.");
+      else if(!(volumes[i] > 0.0))
+        out.push_back(
+            who + ": has a volume of " + num(volumes[i]) + " cm^3 - " +
+            (i == 0 ? "an outer radius of " + num(shell.outer_radius_cm) +
+                          " cm with half height " + num(shell.half_height_cm) +
+                          " cm is too small for pi*r^2*2h to come out above 0."
+                    : "its outer radius and half height are too close to "
+                      "shell " +
+                          ordinal(i - 1) +
+                          "'s for the difference to survive double "
+                          "precision."));
+    }
   }
 
   // --- R6/R7/R8: the source ---------------------------------------------
@@ -353,11 +439,18 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   // under `spectrum = watt` used to validate clean and then save to a file
   // that could never be loaded again.
   const core::Vec3 &p = s.source.position;
-  const double rho = std::sqrt(p.x * p.x + p.y * p.y);
-  if(!std::isfinite(rho) || !std::isfinite(p.z))
+  if(!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
     out.push_back("source position is not finite.");
   else if(!s.shells.empty())
   {
+    // std::hypot, not sqrt(x*x + y*y): the squares overflow to +inf for |x|
+    // above ~1.3e154, a coordinate a file can carry, and the old form then
+    // reported a FINITE position as "source position is not finite" - a false
+    // statement always, and inside a large enough geometry a false rejection.
+    // Finiteness is now asked of the COMPONENTS, which is what representability
+    // means; a rho that overflows for real is still larger than any finite
+    // radius, so the containment test below says so in the right words.
+    const double rho = std::hypot(p.x, p.y);
     const ShellSpec &outer = s.shells.back();
     if(!(rho < outer.outer_radius_cm) ||
        !(std::abs(p.z) < outer.half_height_cm))
@@ -373,8 +466,33 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   const core::Vec3 &d = s.source.direction;
   if(!std::isfinite(d.x) || !std::isfinite(d.y) || !std::isfinite(d.z))
     out.push_back("source direction is not finite.");
-  else if(s.source.kind == SourceKind::pencil_beam && !(d.norm2() > 0.0))
-    out.push_back("source direction must be non-zero for a pencil beam.");
+  else if(s.source.kind == SourceKind::pencil_beam)
+  {
+    // PencilBeam normalises in its constructor (source.hpp) and
+    // Vec3::normalised() divides each component by norm(), so the precondition
+    // is on the LENGTH, and BOTH ends of it bite with finite, writable
+    // components:
+    //   * (1e200, 0, 0) - norm2() overflows to +inf, norm() with it, and every
+    //     component divides to 0. The old rule tested norm2() > 0, which +inf
+    //     passes, so the beam was emitted with a ZERO direction and the run
+    //     came back with plausible, meaningless numbers and error bars. That
+    //     silence is why the length, not the sum of squares, is the quantity
+    //     to test.
+    //   * (1e-200, 0, 0) - norm2() underflows to 0 and normalised() is
+    //     (inf, nan, nan). Caught before and still caught, but "must be
+    //     non-zero" was the wrong sentence for a direction that is not zero.
+    const double length = d.norm();
+    const std::string which = "source direction (" + num(d.x) + ", " +
+                              num(d.y) + ", " + num(d.z) + ")";
+    if(!(length > 0.0))
+      out.push_back(which +
+                    " has zero length in double precision, so a pencil beam "
+                    "cannot be pointed along it.");
+    else if(!std::isfinite(length))
+      out.push_back(which + " is too large to normalise (its length is " +
+                    num(length) +
+                    "); use direction components of ordinary magnitude.");
+  }
 
   if(!(s.source.energy_MeV > 0.0) || !std::isfinite(s.source.energy_MeV))
     out.push_back("source energy is " + num(s.source.energy_MeV) +
