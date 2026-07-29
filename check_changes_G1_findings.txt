@@ -1039,10 +1039,19 @@ P3-4  STRICT INCREASE DID NOT GIVE EVERY SHELL A VOLUME, AT EITHER END
               ONE message rather than a derived second one about the volume it
               cannot have. Test: "validate R23: every shell must have a usable
               volume" - both arms, each probed from BOTH sides at the
-              arithmetic's own thresholds (1e-110 refused / 1e-108 accepted at
-              4.9e-324 cm^3, 1e103 refused / 1e102 accepted), the difference
-              arm with REQUIREs that R3 is satisfied first, the
-              one-message-not-two check, and the ordinary case. Plus, in
+              arithmetic's own thresholds (1e-110 refused, 1e-100 accepted,
+              1e103 refused, 1e102 accepted), the difference arm with REQUIREs
+              that R3 is satisfied first, the one-message-not-two check, and
+              the ordinary case. The accepted-side probes are deliberately
+              NORMAL doubles: between them lies the denormal band, where
+              whether pi*r^2*2h is 0 or 4.9e-324 is a property of the host's
+              flush-to-zero mode rather than of the scenario, so the case at
+              1e-108 asserts the invariant that survives either mode -
+              validate()'s verdict agrees with shell_volumes()' sign - instead
+              of pinning the host (R2's lesson, one layer down: this is
+              denormal handling rather than libm, and it would have shown up
+              as a red test on an arm64 or a -ffast-math build rather than as
+              a wrong number). Plus, in
               test_run_setup.cpp, shell_volumes(cask) == cell_volumes() to pin
               the single home. VERIFIED FAILING when reverted (2 cases red).
       DOCS    docs/scenario_format.md 3.2 gains the rule and its thresholds;
