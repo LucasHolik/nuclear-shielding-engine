@@ -154,21 +154,35 @@ TEST_CASE("validate R23: every shell must have a usable volume",
   // R3's stated purpose is "so every shell has a positive volume", and strict
   // increase does not deliver it in binary64 at either end. Both ends are
   // probed from BOTH sides, and the thresholds are the arithmetic's, not
-  // round numbers: pi*r^2*2h overflows just above r = 1e102 and underflows
-  // just below r = 1e-108.
+  // round numbers: pi*r^2*2h overflows just above r = 1e102, and underflows
+  // through the denormal band into 0 below about r = 1e-108.
   Scenario s = clean();
   s.shells.resize(1);
 
-  // UNDERFLOW, the innermost shell: its own volume rounds to zero.
+  // UNDERFLOW, the innermost shell: its own volume rounds to zero. 6.3e-330
+  // is below half of denorm_min, so this is 0 on every IEEE platform and
+  // under flush-to-zero alike.
   s.shells[0].outer_radius_cm = 1e-110;
   s.shells[0].half_height_cm = 1e-110;
   s.source.position = {0.0, 0.0, 0.0};
   expect_problem(s, "has a volume of 0 cm^3");
-  // ... and one decade up it is denormal but POSITIVE, so it is accepted:
-  // the rule is "greater than 0", not "big enough to be comfortable".
+  // ... and ten decades up the volume is 6.3e-300, a NORMAL double, so it is
+  // accepted everywhere: the rule is "greater than 0", not "big enough to be
+  // comfortable".
+  s.shells[0].outer_radius_cm = 1e-100;
+  s.shells[0].half_height_cm = 1e-100;
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // Between those two lies the DENORMAL band, where whether the volume is 0
+  // or 4.9e-324 is a property of the platform's flush-to-zero mode and not of
+  // the scenario - so asserting an outcome here would pin the host rather
+  // than the rule (R2's lesson, one layer down). What must hold either way is
+  // that validate() and the run agree, since R23 asks shell_volumes() exactly
+  // as compile() does.
   s.shells[0].outer_radius_cm = 1e-108;
   s.shells[0].half_height_cm = 1e-108;
-  REQUIRE(validate(s, repo_data()).empty());
+  const bool has_volume = nse::sim::shell_volumes(s)[0] > 0.0;
+  REQUIRE(validate(s, repo_data()).empty() == has_volume);
 
   // OVERFLOW: pi*r^2*2h is +inf.
   s.shells[0].outer_radius_cm = 1e103;
