@@ -17,6 +17,7 @@
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario_io.hpp"
 
+#include "nse/data/errors.hpp"
 #include "nse/data/presets.hpp"
 #include "nse/geometry/csg.hpp"
 #include "nse/physics/electron_process_manager.hpp"
@@ -366,30 +367,28 @@ TEST_CASE("compile: a neutron source above the bound data window is refused",
   REQUIRE_NOTHROW(compile(photons, repo_data()));
 }
 
-TEST_CASE("compile: the bound electron window bounds the cutoff and a charged "
-          "source",
+TEST_CASE("compile: the run must fit every bound data window",
           "[sim][compile][committed]")
 {
-  // The neutron rule above has three siblings, and this covers the two the
-  // electron window can state. Both are the same shape as the neutron one and
-  // are here for the same reason: the window is the union of the BOUND
-  // elements' grids, so validate() - which never binds - cannot say it.
+  // 2b asks two questions - is the transport cutoff below some grid's floor,
+  // is the source above some grid's ceiling - over every library the run
+  // binds, and answers with the TIGHTEST bound, naming the library that set
+  // it. What is pinned here is that each question fires, that the boundary is
+  // inclusive on both sides, and WHICH library wins for the committed data,
+  // because that last fact is what decides whether the electron arm is live.
   //
-  // THE FLOOR. The ElectronLoop walks the restricted range table from the
-  // transport cutoff up, evaluating electron_restricted_range(energy_cutoff)
-  // on the first step of the first electron. Below the grid floor that is a
-  // RangeError out of the Material ("electron energy 1e-05 MeV outside
-  // stopping-table coverage") which names neither the knob that is wrong nor
-  // the value to use - and energy_cutoff_MeV = 1e-5 is the shape of edit a
-  // user makes to "be more accurate".
-  Scenario s = water_shell_scenario();
-  s.physics.coupling = CouplingMode::coupled;
-  s.physics.energy_cutoff_MeV = 1e-5;
-  REQUIRE(nse::sim::validate(s, repo_data()).empty());
+  // THE FLOOR, and it is unconditional: this is a kerma photon scenario that
+  // transports no electrons at all. Without the rule the failure is a
+  // RangeError deep in a lookup, and a RARE one - a 20-history probe at a
+  // cutoff of 5e-324 never reached it, because absorption dominates long
+  // before 100 eV - so a short run passes and a long one dies.
+  Scenario low = water_shell_scenario();
+  low.physics.energy_cutoff_MeV = 1e-5;
+  REQUIRE(nse::sim::validate(low, repo_data()).empty());
   try
   {
-    compile(s, repo_data());
-    FAIL("compile should have refused the cutoff below the electron window");
+    compile(low, repo_data());
+    FAIL("compile should have refused the cutoff below the data window");
   }
   catch(const std::invalid_argument &ex)
   {
@@ -398,51 +397,156 @@ TEST_CASE("compile: the bound electron window bounds the cutoff and a charged "
     REQUIRE(message.find("1e-05") != std::string::npos);  // the cutoff
     REQUIRE(message.find("0.0001") != std::string::npos); // the floor
     REQUIRE(message.find("energy_cutoff_MeV") != std::string::npos);
-    REQUIRE(message.find("Water") != std::string::npos);
+    REQUIRE(message.find("photon data") != std::string::npos); // which library
+    REQUIRE(message.find("Water") != std::string::npos);       // which material
   }
 
-  // The boundary from the accepting side: the committed libraries floor at
-  // 1e-4 MeV and the lookup there is inside the window, so EQUALITY compiles.
-  s.physics.energy_cutoff_MeV = 1e-4;
-  REQUIRE_NOTHROW(compile(s, repo_data()));
+  // Equality is inside the window: the committed libraries floor at 1e-4.
+  low.physics.energy_cutoff_MeV = 1e-4;
+  REQUIRE_NOTHROW(compile(low, repo_data()));
 
-  // And it is asked only of a run that transports charged particles: under
-  // kerma no electron table is ever consulted, so the same cutoff is fine.
-  Scenario kerma = water_shell_scenario();
-  kerma.physics.energy_cutoff_MeV = 1e-5;
-  REQUIRE_NOTHROW(compile(kerma, repo_data()));
-
-  // THE CEILING, for an electron/positron primary - the neutron source rule,
-  // said of the other library.
+  // THE CEILING, asked of the source whatever its species, because a photon
+  // can be born carrying as much energy as its parent.
   Scenario hot = water_shell_scenario();
-  hot.source.species = ParticleType::electron;
-  hot.source.energy_MeV = 500.0; // water's electron tables stop at ~106 MeV
+  hot.source.energy_MeV = 500.0;
   REQUIRE(nse::sim::validate(hot, repo_data()).empty());
   try
   {
     compile(hot, repo_data());
-    FAIL("compile should have refused the source above the electron window");
+    FAIL("compile should have refused the source above the data window");
   }
   catch(const std::invalid_argument &ex)
   {
     const std::string message = ex.what();
     INFO("message: " << message);
     REQUIRE(message.find("500") != std::string::npos);
-    REQUIRE(message.find("106") != std::string::npos);
-    REQUIRE(message.find("electron source") != std::string::npos);
+    REQUIRE(message.find("101") != std::string::npos); // water's photon ceiling
+    REQUIRE(message.find("photon data") != std::string::npos);
+    REQUIRE(message.find("watt_e_max_MeV") != std::string::npos);
   }
-
-  hot.source.energy_MeV = 10.0;
+  hot.source.energy_MeV = 100.0; // just under it
   REQUIRE_NOTHROW(compile(hot, repo_data()));
 
-  // A PHOTON source is not subject to the electron ceiling: nothing it makes
-  // can be more energetic than it is, and the photon tables stop below the
-  // electron ones anyway (see docs/edge_cases.txt on the photon arm, which
-  // has no compile()-side check because Material publishes no photon window).
-  Scenario photons = water_shell_scenario();
-  photons.physics.coupling = CouplingMode::coupled;
-  photons.source.energy_MeV = 50.0;
-  REQUIRE_NOTHROW(compile(photons, repo_data()));
+  // AN ELECTRON PRIMARY between the two windows is the case that makes the
+  // ceiling a rule about every species rather than about photon sources: it
+  // passes the electron window (106.4 MeV in water) and its hard
+  // bremsstrahlung photon does not pass the photon one (101.2). Measured
+  // hand-wired at a finite k_cut: "xs table (z=1, table=1): energy 104.321903
+  // MeV outside table coverage".
+  Scenario beta = water_shell_scenario();
+  beta.source.species = ParticleType::electron;
+  beta.source.energy_MeV = 105.0;
+  beta.physics.electrons.k_cut_MeV = 0.01;
+  beta.physics.electrons.w_cut_MeV = 0.01;
+  REQUIRE(nse::sim::validate(beta, repo_data()).empty());
+  try
+  {
+    compile(beta, repo_data());
+    FAIL("compile should have refused the electron source above the photon "
+         "window");
+  }
+  catch(const std::invalid_argument &ex)
+  {
+    const std::string message = ex.what();
+    INFO("message: " << message);
+    REQUIRE(message.find("photon data") != std::string::npos);
+  }
+
+  // WHICH LIBRARY WINS, pinned rather than assumed. For the committed data the
+  // photon window is the tighter one at BOTH ends, which is why the messages
+  // above all name it and why the electron arm of the rule - correct, and kept
+  // - cannot currently fire. If a regenerated library moves either end, this
+  // is the assertion that says so rather than a message test quietly changing
+  // meaning.
+  nse::data::Material water =
+      nse::data::make_material(*nse::data::find_preset("Water"));
+  nse::data::BindRequest request;
+  request.photon = true;
+  request.electron = true;
+  repo_data().bind(water, request);
+  REQUIRE(water.photon_e_max() < water.electron_e_max());
+  REQUIRE(water.photon_e_min() <= water.electron_e_min());
+
+  // THE NEUTRON CEILING is the one that bites today: 20 MeV against the photon
+  // window's 100, so a neutron source names the neutron library. (The cask's
+  // own out-of-window cases are the test above this one.)
+  Scenario neutrons = cask_scenario(1);
+  neutrons.source.spectrum = SpectrumKind::mono;
+  neutrons.source.energy_MeV = 30.0;
+  try
+  {
+    compile(neutrons, repo_data());
+    FAIL("compile should have refused the neutron source above the window");
+  }
+  catch(const std::invalid_argument &ex)
+  {
+    const std::string message = ex.what();
+    INFO("message: " << message);
+    REQUIRE(message.find("neutron data") != std::string::npos);
+  }
+
+  // And the committed cask sits inside every window it binds.
+  REQUIRE_NOTHROW(compile(cask_scenario(1), repo_data()));
+}
+
+TEST_CASE("Material: the photon window is the range a lookup cannot leave",
+          "[data][material][committed]")
+{
+  // The accessor compile() reads. Its two halves are asymmetric on purpose,
+  // and the asymmetry is this class's own threshold-below-coverage policy:
+  //   * the FLOOR excludes the threshold tables (pair production starts at
+  //     ~2.09 MeV in the committed libraries and is 0 below, not an error), so
+  //     a window that included them would claim water is unusable below 2 MeV;
+  //   * the CEILING includes them, because above a table's top there is no
+  //     such exemption.
+  nse::data::Material water =
+      nse::data::make_material(*nse::data::find_preset("Water"));
+  nse::data::BindRequest request;
+  request.photon = true;
+  repo_data().bind(water, request);
+
+  // The committed libraries floor at 100 eV and run out around 100 MeV. Not
+  // pinned to a literal: the value is the library's, and a data regeneration
+  // may move it - what must hold is the PROPERTY below, and that the window is
+  // where the documentation says it is to within a factor.
+  REQUIRE_THAT(water.photon_e_min(), Catch::Matchers::WithinRel(1e-4, 1e-6));
+  REQUIRE(water.photon_e_max() > 100.0);
+  REQUIRE(water.photon_e_max() < 102.0);
+
+  // The window is exactly where the lookups stop throwing, which is the whole
+  // claim: one ULP inside each end works, and outside it is a RangeError.
+  REQUIRE_NOTHROW(water.mu_rho_total(water.photon_e_min()));
+  REQUIRE_NOTHROW(water.mu_rho_total(water.photon_e_max()));
+  REQUIRE_THROWS_AS(
+      water.mu_rho_total(std::nextafter(water.photon_e_min(), 0.0)),
+      nse::data::RangeError);
+  REQUIRE_THROWS_AS(
+      water.mu_rho_total(std::nextafter(
+          water.photon_e_max(), std::numeric_limits<double>::infinity())),
+      nse::data::RangeError);
+
+  // Below the pair threshold the total is still fine - the arm the floor's
+  // exclusion of the threshold tables exists to keep open.
+  REQUIRE_NOTHROW(water.mu_rho_total(0.5));
+
+  // A multi-element material takes the tightest end of each: Concrete's
+  // ceiling is set by whichever element runs out first, and is below water's.
+  nse::data::Material concrete =
+      nse::data::make_material(*nse::data::find_preset("Concrete"));
+  repo_data().bind(concrete, request);
+  REQUIRE(concrete.photon_e_max() <= water.photon_e_max());
+  REQUIRE(concrete.photon_e_min() >= water.photon_e_min());
+  REQUIRE_NOTHROW(concrete.mu_rho_total(concrete.photon_e_max()));
+  REQUIRE_THROWS_AS(
+      concrete.mu_rho_total(std::nextafter(
+          concrete.photon_e_max(), std::numeric_limits<double>::infinity())),
+      nse::data::RangeError);
+
+  // Before bind() it is a logic error, like every other bound-data accessor.
+  nse::data::Material unbound =
+      nse::data::make_material(*nse::data::find_preset("Water"));
+  REQUIRE_THROWS_AS(unbound.photon_e_min(), std::logic_error);
+  REQUIRE_THROWS_AS(unbound.photon_e_max(), std::logic_error);
 }
 
 TEST_CASE("compile: the electron switches are inert under kerma with a "

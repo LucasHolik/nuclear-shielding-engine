@@ -2,6 +2,7 @@
 
 #include "nse/data/presets.hpp"
 
+#include <limits>
 #include <locale>
 #include <numbers>
 #include <sstream>
@@ -101,13 +102,6 @@ std::string num(double v)
   return out.str();
 }
 
-// The species in the user's terms, for the data-window messages below. Only
-// the two charged primaries reach it.
-const char *species_name(transport::ParticleType t)
-{
-  return t == transport::ParticleType::positron ? "positron" : "electron";
-}
-
 // The one branch point for source kinds and spectra (the containment rule):
 // a new kind is a new enum value plus a case here.
 std::unique_ptr<transport::Source> make_inner_source(const SourceSpec &spec)
@@ -198,73 +192,125 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
   }
 
   // --- 2b. the run must fit the bound data windows ------------------------
-  // A neutron above a material's union-grid ceiling is a configuration error
-  // the NeutronLoop throws on mid-flight ("source out of window"), and with a
-  // Watt spectrum that is the worst possible shape: the tail above the ceiling
-  // is rare, so a short run passes and a long one dies hours in. Said here and
-  // not in validate() because the ceiling is the intersection of the BOUND
-  // nuclides' evaluations - it exists only once a Material has been bound, and
-  // validate() never binds (it consults the DataSet for availability, never
-  // for physics). This is the same bucket as a bind failure, which every
-  // caller of compile() already handles: nse_cli exits 1 and the app reports
-  // the sentence beside the geometry.
-  if(scenario.physics.neutrons &&
-     scenario.source.species == transport::ParticleType::neutron)
-  {
-    const double e_source = max_source_energy(scenario.source);
-    for(const std::unique_ptr<data::Material> &m : setup->materials_)
-      if(e_source > m->neutron_e_max())
-        throw std::invalid_argument(
-            "compile: the neutron source reaches " + num(e_source) +
-            " MeV, above the " + num(m->neutron_e_max()) +
-            " MeV ceiling of the neutron data bound for material '" +
-            m->name() +
-            "'; lower the source energy (watt_e_max_MeV for a Watt spectrum) "
-            "to that value or below.");
-  }
-
-  // The same question, asked of the ELECTRON window, and for the same reason:
-  // the window is the union of the bound elements' grids, so it exists only
-  // after a bind and validate() (which never binds) cannot state it.
-  //   * the transport cutoff is a FLOOR question. The ElectronLoop walks the
-  //     restricted range table from the cutoff up - its first step evaluates
-  //     electron_restricted_range(energy_cutoff) - so a cutoff below the grid
-  //     floor is a RangeError on the first electron, out of the Material
+  // TWO questions - is the transport cutoff below some grid's floor, is the
+  // source above some grid's ceiling - each asked ONCE, over every library
+  // this run binds, and answered by the TIGHTEST bound. Three separate checks
+  // in source order would race: the photon window is tighter than the electron
+  // one at both ends in the committed libraries, so an electron-window check
+  // that ran second could never fire, and a test for it would pass on the
+  // photon message. One question, one sentence, naming the library that
+  // actually stops the run.
+  //
+  // None of this can be a validate() rule, and that is the load-bearing
+  // reason it lives here: a window is the union/intersection of the BOUND
+  // evaluations, so it exists only once a Material has been bound, and
+  // validate() consults the DataSet for availability and never for physics.
+  // It is the same bucket as a bind failure, which every caller of compile()
+  // already handles: nse_cli exits 1 and the app reports the sentence beside
+  // the geometry.
+  //
+  // WHICH LIBRARY APPLIES:
+  //   * PHOTON, unconditionally and at both ends. Every run photon-binds,
+  //     because secondary photons ride the shared stack from every species.
+  //     The ceiling is therefore asked of the source whatever its species: a
+  //     photon can be born carrying as much energy as its parent. That is not
+  //     hypothetical - water's electron window tops out at 106.4 MeV and its
+  //     photon window at 101.2, and a 105 MeV electron source with a finite
+  //     electron_k_cut (the Class II mode, where radiative loss becomes a
+  //     discrete photon) dies on "xs table (z=1, table=1): energy 104.321903
+  //     MeV outside table coverage [0.000098, 103.216709]" - a hard
+  //     bremsstrahlung photon just below its parent's energy. The floor is
+  //     asked of the transport cutoff: the flight loop terminates a photon at
+  //     or below the cutoff and looks its cross sections up otherwise, so a
+  //     lower cutoff leaves a band where a photon is alive and unlookupable.
+  //     That band is entered RARELY - a 20-history probe at a cutoff of
+  //     5e-324 never reached it, because absorption dominates long before
+  //     100 eV - which makes it the worst shape rather than a harmless one:
+  //     a short run passes and a long one dies on an unlucky fluorescence
+  //     photon.
+  //   * ELECTRON, when the run transports charged particles (under kerma with
+  //     a neutral source no electron table is ever consulted). Floor: the
+  //     ElectronLoop walks the restricted range table from the cutoff up, so
+  //     a cutoff below the grid is a RangeError on the first electron
   //     ("electron energy 1e-05 MeV outside stopping-table coverage"), naming
-  //     neither the knob that is wrong nor the value to use. Measured: the
-  //     committed libraries floor at 1e-4 MeV, so `energy_cutoff_MeV = 1e-5`
-  //     with coupling = coupled - a plausible "be more accurate" edit - dies
-  //     on history 1. Only asked when the run transports charged particles:
-  //     under kerma no electron table is ever consulted.
-  //   * an electron/positron PRIMARY is the ceiling question, exactly the
-  //     neutron source's above.
-  // Equality is inside the window on both ends (the lookups are inclusive).
-  if(transports_electrons(scenario))
+  //     neither the knob nor the value to use. Ceiling: an electron/positron
+  //     primary. Both are correct and both are currently SHADOWED by the
+  //     photon window for the committed libraries; they are kept because the
+  //     window is a property of the data, not of this code, and a regenerated
+  //     library can move either end (test_run_setup.cpp pins which one is
+  //     tighter, so the shadowing cannot change unnoticed).
+  //   * NEUTRON, ceiling only, and only for a neutron source: the NeutronLoop
+  //     has no E_cut (thermal neutrons ARE the signal, so it floors on the
+  //     data window itself), and nothing up-scatters past the top. This is the
+  //     one that bites today - 20 MeV against the photon window's 100 - and
+  //     with a Watt spectrum it is the worst shape there is, because the tail
+  //     above the ceiling is rare: a short run passes and a long one dies
+  //     hours in.
+  //
+  // Equality is inside the window at both ends: the lookups are inclusive,
+  // and the Watt sampler returns a draw in (0, e_max), so e_max itself is
+  // never emitted - which is what the committed cask relies on.
   {
     const bool charged_source =
         scenario.source.species == transport::ParticleType::electron ||
         scenario.source.species == transport::ParticleType::positron;
+    const bool neutron_source =
+        scenario.physics.neutrons &&
+        scenario.source.species == transport::ParticleType::neutron;
     const double e_source = max_source_energy(scenario.source);
-    const std::string species = species_name(scenario.source.species);
+
+    // The tightest bound of each kind, and which library and material set it.
+    double floor = 0.0;
+    double ceiling = std::numeric_limits<double>::infinity();
+    const char *floor_library = "";
+    const char *ceiling_library = "";
+    const std::string *floor_material = nullptr;
+    const std::string *ceiling_material = nullptr;
     for(const std::unique_ptr<data::Material> &m : setup->materials_)
     {
-      const std::string bound =
-          " of the electron data bound for material '" + m->name() + "'; ";
-      if(scenario.physics.energy_cutoff_MeV < m->electron_e_min())
-        throw std::invalid_argument(
-            "compile: the transport cutoff is " +
-            num(scenario.physics.energy_cutoff_MeV) + " MeV, below the " +
-            num(m->electron_e_min()) + " MeV floor" + bound +
-            "raise energy_cutoff_MeV to that value or above (electron "
-            "transport walks the stopping-power tables from the cutoff up).");
-      if(charged_source && e_source > m->electron_e_max())
-        throw std::invalid_argument(
-            "compile: the " + species + " source reaches " + num(e_source) +
-            " MeV, above the " + num(m->electron_e_max()) + " MeV ceiling" +
-            bound +
-            "lower the source energy (watt_e_max_MeV for a Watt spectrum) to "
-            "that value or below.");
+      const auto lowest = [&](double value, const char *library) {
+        if(value < ceiling)
+        {
+          ceiling = value;
+          ceiling_library = library;
+          ceiling_material = &m->name();
+        }
+      };
+      const auto highest = [&](double value, const char *library) {
+        if(value > floor)
+        {
+          floor = value;
+          floor_library = library;
+          floor_material = &m->name();
+        }
+      };
+      highest(m->photon_e_min(), "photon");
+      lowest(m->photon_e_max(), "photon");
+      if(transports_electrons(scenario))
+      {
+        highest(m->electron_e_min(), "electron");
+        if(charged_source)
+          lowest(m->electron_e_max(), "electron");
+      }
+      if(neutron_source)
+        lowest(m->neutron_e_max(), "neutron");
     }
+
+    if(e_source > ceiling)
+      throw std::invalid_argument(
+          "compile: the source reaches " + num(e_source) + " MeV, above the " +
+          num(ceiling) + " MeV ceiling of the " + ceiling_library +
+          " data bound for material '" + *ceiling_material +
+          "'; lower the source energy (watt_e_max_MeV for a Watt spectrum) to "
+          "that value or below.");
+    if(scenario.physics.energy_cutoff_MeV < floor)
+      throw std::invalid_argument(
+          "compile: the transport cutoff is " +
+          num(scenario.physics.energy_cutoff_MeV) + " MeV, below the " +
+          num(floor) + " MeV floor of the " + floor_library +
+          " data bound for material '" + *floor_material +
+          "'; raise energy_cutoff_MeV to that value or above (a particle "
+          "between the two is alive and has no cross section to look up).");
   }
 
   // --- 3. geometry: nested shells, each cylinder_i minus cylinder_{i-1} ---

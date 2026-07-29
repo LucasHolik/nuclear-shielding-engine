@@ -112,28 +112,37 @@ bins — are **not** the reader's business. They belong to
 every problem as a human-readable message with no line numbers. One rule set,
 two consumers (the GUI lists them; `compile()` throws on the first).
 
-Three checks are `compile()`'s alone, because they are not knowable from the
+Two checks are `compile()`'s alone, because they are not knowable from the
 file and the libraries — each compares a scenario energy with the **window of
 the data actually bound**, which is a union or intersection of the bound
 elements'/nuclides' evaluations and therefore exists only after a bind.
 `validate()` never binds, so it cannot state them; they are `compile()`
 exceptions, in the same bucket as a bind failure.
 
-- a **neutron source may not reach above the ceiling of the neutron data bound
-  for any material in the run** (`energy_MeV` for `mono`, `watt_e_max_MeV` for
-  `watt`);
-- when the run transports charged particles, **`energy_cutoff_MeV` may not sit
-  below the floor of the bound electron data** — the stepper walks the
-  stopping-power tables from the cutoff up, so a lower cutoff is a lookup off
-  the bottom of the grid on the first electron;
-- an **electron/positron source may not reach above the ceiling of the bound
-  electron data**, the first rule said of the other library.
+- **`energy_cutoff_MeV` may not sit below the floor** of any library the run
+  binds. The transport loops terminate a particle at or below the cutoff and
+  look its cross sections up otherwise, so a lower cutoff leaves a band in
+  which a particle is alive and has nothing to look up.
+- **the source may not reach above the ceiling** of any library the run binds
+  (`energy_MeV` for `mono`, `watt_e_max_MeV` for `watt`).
 
-Equality is inside the window at both ends. There is no `compile()` check on a
-PHOTON source against the photon tables' ceiling (about 106 MeV for the
-committed libraries): the failure is a `RangeError` from the cross-section
-table at the first collision above it, naming the element and the coverage but
-not the scenario field — see `docs/edge_cases.txt`.
+Each question is answered by the **tightest** applicable bound, and the message
+names the library and material that set it. Which libraries apply:
+
+| library    | floor                              | ceiling                                            |
+| ---------- | ---------------------------------- | -------------------------------------------------- |
+| photon     | always — every run photon-binds    | always: a secondary photon can carry as much energy as its parent, so this is not a photon-source rule |
+| electron   | when the run transports charged particles | for an `electron`/`positron` source            |
+| neutron    | never — the neutron loop has no `energy_cutoff`, it floors on the data window itself | for a `neutron` source |
+
+Equality is inside the window at both ends: the lookups are inclusive, and the
+Watt sampler returns a draw in `(0, e_max)`, so `e_max` itself is never
+emitted — which is what the committed cask relies on.
+
+For the committed libraries the photon window (about 1e-4 to 100 MeV) is the
+tighter one at both ends except against a neutron source, whose ceiling is
+20 MeV — so a neutron scenario is refused by the neutron window and everything
+else by the photon window.
 
 ## 3. Sections and keys
 
