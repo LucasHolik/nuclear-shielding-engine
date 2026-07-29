@@ -30,13 +30,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
+#include <locale>
 #include <memory>
 #include <numbers>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -178,6 +182,41 @@ Scenario water_shell_scenario()
   s.source.energy_MeV = 1.0;
   s.tallies.deposition = true;
   return s;
+}
+
+// Water, photon- and electron-bound: the material whose windows every
+// data-window case below is stated in terms of.
+const nse::data::Material &bound_water()
+{
+  static const nse::data::Material water = [] {
+    nse::data::Material m =
+        nse::data::make_material(*nse::data::find_preset("Water"));
+    nse::data::BindRequest request;
+    request.photon = true;
+    request.electron = true;
+    repo_data().bind(m, request);
+    return m;
+  }();
+  return water;
+}
+
+// The shortest decimal that parses back to `v` - the spelling a message has
+// to use for the value it names to survive being copied out of it.
+std::string shortest(double v)
+{
+  char buffer[40];
+  const std::to_chars_result result =
+      std::to_chars(buffer, buffer + sizeof(buffer), v);
+  return std::string(buffer, result.ptr);
+}
+
+// The number the message quotes immediately after `after`, as the user would
+// read it off and type it back in.
+double number_after(const std::string &message, const std::string &after)
+{
+  const std::size_t at = message.find(after);
+  REQUIRE(at != std::string::npos);
+  return std::strtod(message.c_str() + at + after.size(), nullptr);
 }
 
 } // namespace
@@ -394,8 +433,12 @@ TEST_CASE("compile: the run must fit every bound data window",
   {
     const std::string message = ex.what();
     INFO("message: " << message);
-    REQUIRE(message.find("1e-05") != std::string::npos);  // the cutoff
-    REQUIRE(message.find("0.0001") != std::string::npos); // the floor
+    REQUIRE(message.find("1e-05") != std::string::npos); // the cutoff
+    // The floor is the LIBRARY's number, not a round one, so it is derived
+    // rather than spelled out - see the round-trip case below for why the
+    // exact digits matter.
+    REQUIRE(message.find(shortest(bound_water().photon_e_min())) !=
+            std::string::npos);
     REQUIRE(message.find("energy_cutoff_MeV") != std::string::npos);
     REQUIRE(message.find("photon data") != std::string::npos); // which library
     REQUIRE(message.find("Water") != std::string::npos);       // which material
@@ -487,6 +530,121 @@ TEST_CASE("compile: the run must fit every bound data window",
 
   // And the committed cask sits inside every window it binds.
   REQUIRE_NOTHROW(compile(cask_scenario(1), repo_data()));
+}
+
+TEST_CASE("compile: a data-window refusal names a value that is then accepted",
+          "[sim][compile][committed]")
+{
+  // The 2b sentences do not merely REPORT a bound, they instruct: "lower the
+  // source energy ... to that value or below", "raise energy_cutoff_MeV to
+  // that value or above". So the number they print is not decoration - it is
+  // the fix, and it has to be a value compile() then accepts.
+  //
+  // It was not. At the stream default of six significant digits water's
+  // photon ceiling of 101.1579 MeV printed as "101.158", which is ABOVE the
+  // ceiling: a user who did exactly what the message said got back a refusal
+  // identical to the first one, character for character, with nothing to say
+  // what had changed. Nothing caught it because every case here used a round
+  // number (30, 500, 1e-5) whose six-digit form is exact, and because the
+  // floor end rounded the safe way by luck rather than by rule.
+  //
+  // The property, stated so it survives a data regeneration: read the bound
+  // back OUT of the message, put it in the scenario, and require the run to
+  // compile.
+  const double ceiling = bound_water().photon_e_max();
+  const double floor = bound_water().photon_e_min();
+  // The precondition that makes the two sections below mean anything, stated
+  // as the defect itself: rendered the way the old helper rendered it - a
+  // default-precision stream, six significant digits - the ceiling comes back
+  // ABOVE the ceiling. Any source energy in that gap reproduces the bug, so
+  // this is not an ULP game. If a regenerated library ever lands on a ceiling
+  // whose six-digit form is exact, this goes red rather than going quiet, and
+  // whoever sees it should pick a probe that still has a gap.
+  std::ostringstream six_digits;
+  six_digits.imbue(std::locale::classic());
+  six_digits << ceiling;
+  REQUIRE(std::strtod(six_digits.str().c_str(), nullptr) > ceiling);
+
+  SECTION("the ceiling it names is inside the window")
+  {
+    Scenario s = water_shell_scenario();
+    s.source.energy_MeV = std::nextafter(ceiling, 1e300);
+    std::string first;
+    try
+    {
+      compile(s, repo_data());
+      FAIL("compile should have refused the source above the ceiling");
+    }
+    catch(const std::invalid_argument &ex)
+    {
+      first = ex.what();
+    }
+    INFO("message: " << first);
+    REQUIRE(first.find(shortest(ceiling)) != std::string::npos);
+
+    // Do exactly what it says.
+    s.source.energy_MeV = number_after(first, "above the ");
+    REQUIRE(s.source.energy_MeV <= ceiling);
+    REQUIRE_NOTHROW(compile(s, repo_data()));
+  }
+
+  SECTION("the floor it names is inside the window")
+  {
+    Scenario s = water_shell_scenario();
+    s.physics.energy_cutoff_MeV = std::nextafter(floor, 0.0);
+    std::string first;
+    try
+    {
+      compile(s, repo_data());
+      FAIL("compile should have refused the cutoff below the floor");
+    }
+    catch(const std::invalid_argument &ex)
+    {
+      first = ex.what();
+    }
+    INFO("message: " << first);
+    REQUIRE(first.find(shortest(floor)) != std::string::npos);
+
+    s.physics.energy_cutoff_MeV = number_after(first, "below the ");
+    REQUIRE(s.physics.energy_cutoff_MeV >= floor);
+    REQUIRE_NOTHROW(compile(s, repo_data()));
+  }
+
+  SECTION("and the numbers are locale-proof, like every other emitter")
+  {
+    // std::to_chars is locale-independent by construction, which is what
+    // replaced the classic-locale imbue this helper used to need. Pin it the
+    // way test_report.cpp pins the CSVs: under a global comma-decimal locale.
+    const std::locale previous = std::locale();
+    bool imbued = false;
+    try
+    {
+      std::locale::global(std::locale("de_DE.UTF-8"));
+      imbued = true;
+    }
+    catch(const std::runtime_error &)
+    {
+      SUCCEED("no comma-decimal locale on this host");
+    }
+    if(imbued)
+    {
+      Scenario s = water_shell_scenario();
+      s.source.energy_MeV = std::nextafter(ceiling, 1e300);
+      std::string message;
+      try
+      {
+        compile(s, repo_data());
+      }
+      catch(const std::invalid_argument &ex)
+      {
+        message = ex.what();
+      }
+      std::locale::global(previous);
+      INFO("message: " << message);
+      REQUIRE(message.find(',') == std::string::npos);
+      REQUIRE(message.find(shortest(ceiling)) != std::string::npos);
+    }
+  }
 }
 
 TEST_CASE("Material: the photon window is the range a lookup cannot leave",
@@ -644,6 +802,65 @@ TEST_CASE("compile: two setups stay alive and independent (O3)",
   make_simulation(*a).run(1);
   REQUIRE(b->tallies().flux_photon()->region_results(0, 0).count() > 0);
   REQUIRE(a->tallies().flux_neutron()->region_results(0, 0).count() > 0);
+}
+
+TEST_CASE("a second run on the same RunSetup replays and accumulates",
+          "[sim][compile][tally]")
+{
+  // Not an assertion that this is RIGHT - an assertion that it is what
+  // happens, so G2 and G5 change it on purpose rather than discover it.
+  //
+  // The TallySet lives in the RunSetup and is never cleared, and run(n) is
+  // deterministic from history 0 (the per-history substream rule), so a second
+  // run transports the SAME n histories into the SAME accumulators. The means
+  // therefore do not move at all while the counts grow - which means the
+  // relative error falls by 1/sqrt(passes) on no new information. A GUI Run
+  // button wired to one long-lived RunSetup is exactly that shape.
+  Scenario s;
+  s.name = "rerun";
+  s.seed = 99;
+  s.histories = 200;
+  s.shells.push_back({"water", {"Water", {}}, 5.0, 5.0, 1.0});
+  s.shells.push_back({"lead", {"Lead", {}}, 9.0, 9.0, 1.0});
+  s.source.energy_MeV = 1.0;
+  s.tallies.deposition = true;
+  s.tallies.photon.enabled = true;
+  s.tallies.photon.edges_MeV = {0.01, 0.1, 1.0, 10.0};
+  s.tallies.photon.dose_table = "icru95_photon";
+
+  const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+  const nse::tally::TrackLengthTally &flux = *setup->tallies().flux_photon();
+
+  const nse::sim::RunResult first = make_simulation(*setup).run(s.histories);
+  const double mean = flux.region_flux(1, 2);
+  const double error = flux.region_relative_error(1, 2);
+  const double dose =
+      nse::sim::fold_cell_dose(*setup, ParticleType::photon, 1).value;
+  REQUIRE(flux.region_results(1, 2).count() == s.histories);
+  REQUIRE(error > 0.0);
+
+  const nse::sim::RunResult second = make_simulation(*setup).run(s.histories);
+
+  // The RunResult is per-CALL and identical, because the histories are.
+  REQUIRE(second.histories == first.histories);
+  REQUIRE(second.mean_deposited_energy == first.mean_deposited_energy);
+
+  // The tally is CUMULATIVE, and it accumulated a replay.
+  REQUIRE(flux.region_results(1, 2).count() == 2 * s.histories);
+  REQUIRE_THAT(flux.region_flux(1, 2), Catch::Matchers::WithinRel(mean, 1e-12));
+  REQUIRE_THAT(nse::sim::fold_cell_dose(*setup, ParticleType::photon, 1).value,
+               Catch::Matchers::WithinRel(dose, 1e-12));
+
+  // ... and the error bar improved by sqrt(2) for nothing. THIS is the line
+  // that has to be edited when G2 decides what a second run means.
+  //
+  // "About" sqrt(2), not exactly: the sample variance divides by n-1 while
+  // the standard error divides by n, so doubling n moves the ratio by O(1/n)
+  // (0.13% at n = 200, measured). The 1% window is that correction with room
+  // to spare, and is nowhere near wide enough to hide the alternative - a
+  // second run that CLEARED the tallies would leave R unchanged, a 41% miss.
+  REQUIRE_THAT(flux.region_relative_error(1, 2),
+               Catch::Matchers::WithinRel(error / std::sqrt(2.0), 0.01));
 }
 
 // ===========================================================================
