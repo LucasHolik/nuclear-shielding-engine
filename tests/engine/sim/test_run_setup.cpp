@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <stdexcept>
@@ -156,6 +157,25 @@ Scenario cask_scenario(std::uint64_t histories)
   s.tallies.photon.enabled = true;
   s.tallies.photon.edges_MeV = log_edges(1.0e-2, 1.0e1, 14);
   s.tallies.photon.dose_table = "icru95_photon";
+  return s;
+}
+
+// A one-shell photon/electron scenario for the rules that are about a bound
+// MATERIAL's window rather than about the cask: one water shell binds in a
+// fraction of the time six cask shells do, and the window is a property of the
+// material either way.
+Scenario water_shell_scenario()
+{
+  Scenario s;
+  s.name = "water shell";
+  s.seed = 24680;
+  s.histories = 4;
+  s.shells.push_back({"water", {"Water", {}}, 5.0, 5.0, 1.0});
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.species = ParticleType::photon;
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.energy_MeV = 1.0;
+  s.tallies.deposition = true;
   return s;
 }
 
@@ -344,6 +364,150 @@ TEST_CASE("compile: a neutron source above the bound data window is refused",
   photons.source.spectrum = SpectrumKind::mono;
   photons.source.energy_MeV = 30.0;
   REQUIRE_NOTHROW(compile(photons, repo_data()));
+}
+
+TEST_CASE("compile: the bound electron window bounds the cutoff and a charged "
+          "source",
+          "[sim][compile][committed]")
+{
+  // The neutron rule above has three siblings, and this covers the two the
+  // electron window can state. Both are the same shape as the neutron one and
+  // are here for the same reason: the window is the union of the BOUND
+  // elements' grids, so validate() - which never binds - cannot say it.
+  //
+  // THE FLOOR. The ElectronLoop walks the restricted range table from the
+  // transport cutoff up, evaluating electron_restricted_range(energy_cutoff)
+  // on the first step of the first electron. Below the grid floor that is a
+  // RangeError out of the Material ("electron energy 1e-05 MeV outside
+  // stopping-table coverage") which names neither the knob that is wrong nor
+  // the value to use - and energy_cutoff_MeV = 1e-5 is the shape of edit a
+  // user makes to "be more accurate".
+  Scenario s = water_shell_scenario();
+  s.physics.coupling = CouplingMode::coupled;
+  s.physics.energy_cutoff_MeV = 1e-5;
+  REQUIRE(nse::sim::validate(s, repo_data()).empty());
+  try
+  {
+    compile(s, repo_data());
+    FAIL("compile should have refused the cutoff below the electron window");
+  }
+  catch(const std::invalid_argument &ex)
+  {
+    const std::string message = ex.what();
+    INFO("message: " << message);
+    REQUIRE(message.find("1e-05") != std::string::npos);  // the cutoff
+    REQUIRE(message.find("0.0001") != std::string::npos); // the floor
+    REQUIRE(message.find("energy_cutoff_MeV") != std::string::npos);
+    REQUIRE(message.find("Water") != std::string::npos);
+  }
+
+  // The boundary from the accepting side: the committed libraries floor at
+  // 1e-4 MeV and the lookup there is inside the window, so EQUALITY compiles.
+  s.physics.energy_cutoff_MeV = 1e-4;
+  REQUIRE_NOTHROW(compile(s, repo_data()));
+
+  // And it is asked only of a run that transports charged particles: under
+  // kerma no electron table is ever consulted, so the same cutoff is fine.
+  Scenario kerma = water_shell_scenario();
+  kerma.physics.energy_cutoff_MeV = 1e-5;
+  REQUIRE_NOTHROW(compile(kerma, repo_data()));
+
+  // THE CEILING, for an electron/positron primary - the neutron source rule,
+  // said of the other library.
+  Scenario hot = water_shell_scenario();
+  hot.source.species = ParticleType::electron;
+  hot.source.energy_MeV = 500.0; // water's electron tables stop at ~106 MeV
+  REQUIRE(nse::sim::validate(hot, repo_data()).empty());
+  try
+  {
+    compile(hot, repo_data());
+    FAIL("compile should have refused the source above the electron window");
+  }
+  catch(const std::invalid_argument &ex)
+  {
+    const std::string message = ex.what();
+    INFO("message: " << message);
+    REQUIRE(message.find("500") != std::string::npos);
+    REQUIRE(message.find("106") != std::string::npos);
+    REQUIRE(message.find("electron source") != std::string::npos);
+  }
+
+  hot.source.energy_MeV = 10.0;
+  REQUIRE_NOTHROW(compile(hot, repo_data()));
+
+  // A PHOTON source is not subject to the electron ceiling: nothing it makes
+  // can be more energetic than it is, and the photon tables stop below the
+  // electron ones anyway (see docs/edge_cases.txt on the photon arm, which
+  // has no compile()-side check because Material publishes no photon window).
+  Scenario photons = water_shell_scenario();
+  photons.physics.coupling = CouplingMode::coupled;
+  photons.source.energy_MeV = 50.0;
+  REQUIRE_NOTHROW(compile(photons, repo_data()));
+}
+
+TEST_CASE("compile: the electron switches are inert under kerma with a "
+          "neutral source",
+          "[sim][compile][committed]")
+{
+  // docs/scenario_format.md 3.5 promises the electron_* keys are consumed only
+  // when the run transports charged particles, and examples/cask.nse leans on
+  // it: the committed cask is kerma and carries w_cut/k_cut = 0.05, which must
+  // configure NOTHING. The rule set says so in three places (R11, R12 and R21
+  // all live inside transports_electrons()), and until now nothing checked
+  // that the RUN agrees - only that validate() stays quiet.
+  Scenario base = water_shell_scenario();
+  base.histories = 200;
+  base.shells.push_back({"lead", {"Lead", {}}, 10.0, 10.0, 1.0});
+  base.tallies.photon.enabled = true;
+  base.tallies.photon.edges_MeV = {0.01, 0.1, 1.0, 10.0};
+  base.tallies.photon.dose_table = "icru95_photon";
+
+  Scenario wild = base;
+  wild.physics.electrons.w_cut_MeV = 0.01;
+  wild.physics.electrons.k_cut_MeV = 0.02;
+  wild.physics.electrons.f_max = 0.5;
+  wild.physics.electrons.ms = true;
+  wild.physics.electrons.ms_model = nse::transport::MsModel::highland;
+  wild.physics.electrons.s_max = std::numeric_limits<double>::infinity();
+  wild.physics.electrons.exact_boundaries = true;
+  wild.physics.electrons.straggling = true;
+  wild.physics.electrons.in_flight_annihilation = true;
+  REQUIRE(nse::sim::validate(wild, repo_data()).empty());
+
+  const std::unique_ptr<RunSetup> a = compile(base, repo_data());
+  const std::unique_ptr<RunSetup> b = compile(wild, repo_data());
+
+  // Nothing electron-shaped reaches the run: LoopConfig keeps the ENGINE
+  // defaults (not zeros), no ElectronProcessManager is built, and no material
+  // is electron-bound.
+  REQUIRE(b->electron_processes() == nullptr);
+  REQUIRE_FALSE(b->material(0).is_electron_bound());
+  REQUIRE(b->config().electron_f_max == a->config().electron_f_max);
+  REQUIRE(b->config().electron_ms == a->config().electron_ms);
+  REQUIRE(b->config().electron_s_max == a->config().electron_s_max);
+  REQUIRE(b->config().electron_w_cut == a->config().electron_w_cut);
+  REQUIRE(b->config().electron_k_cut == a->config().electron_k_cut);
+  REQUIRE(b->config().electron_exact_boundaries ==
+          a->config().electron_exact_boundaries);
+  REQUIRE(b->config().electron_straggling == a->config().electron_straggling);
+  REQUIRE(b->config().electron_ms_model == a->config().electron_ms_model);
+
+  // And the numbers are bit-identical, which is the claim the format spec
+  // actually makes.
+  const nse::sim::RunResult ra = make_simulation(*a).run(base.histories);
+  const nse::sim::RunResult rb = make_simulation(*b).run(wild.histories);
+  REQUIRE(ra.mean_source_energy == rb.mean_source_energy);
+  REQUIRE(ra.mean_deposited_energy == rb.mean_deposited_energy);
+  REQUIRE(ra.mean_escaped_energy == rb.mean_escaped_energy);
+  for(std::size_t cell = 0; cell < base.shells.size(); ++cell)
+  {
+    INFO("cell " << cell);
+    REQUIRE(a->tallies().deposition()->results(cell).sum() ==
+            b->tallies().deposition()->results(cell).sum());
+    for(std::size_t bin = 0; bin < a->tallies().flux_photon()->bins(); ++bin)
+      REQUIRE(a->tallies().flux_photon()->region_results(cell, bin).sum() ==
+              b->tallies().flux_photon()->region_results(cell, bin).sum());
+  }
 }
 
 TEST_CASE("compile: two setups stay alive and independent (O3)",
