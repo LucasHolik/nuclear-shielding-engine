@@ -18,6 +18,16 @@
 // when they land. They are deliberately NOT written now: nothing merges yet,
 // and an untested merge is worse than no merge.
 //
+// A TallySet ACCUMULATES, and it is never cleared. Running the same RunSetup
+// twice therefore scores into these same objects a second time — and because
+// run(n) is deterministic from history 0 (the per-history substream rule),
+// the second pass transports the SAME n histories: the means do not move and
+// the relative error falls by 1/sqrt(passes) on no new information. Nothing
+// in the engine, the CLI or the app does this today; G2's clone_empty() and
+// G5's Run button are the two that will want to, and one of them has to say
+// what a second run means. Measured and written up in docs/edge_cases.txt,
+// pinned by test in tests/engine/sim/test_run_setup.cpp.
+//
 // Non-copyable AND non-movable: view() hands out raw pointers into this
 // object, so relocating one would dangle every wired loop. G2's partial pool
 // holds unique_ptr<TallySet>.
