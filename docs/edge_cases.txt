@@ -1042,7 +1042,7 @@ TEST HARNESS
   beside its existing non-ASCII sibling (same seam, different failure mode).
 
 
-PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P4)
+PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P6)
 ---------------------------------------------------------
 
 * Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
@@ -1499,3 +1499,40 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P4)
   RunSetup is precisely the shape that manufactures the error bar above.
   Pinned by test ("a second run on the same RunSetup replays and accumulates")
   so that whichever way G2 resolves it, it is resolved deliberately.
+
+* Phase 9 G1 review P6 (what a `double` in a .nse file is, decided by the
+  format rather than by the host's standard library): the reader checks a real
+  against the format's own grammar (docs/scenario_format.md 1.1) and makes its
+  own range decision, instead of forwarding whatever `istringstream >> double`
+  accepts. Both halves of that delegation were measured to differ between
+  standard libraries, with the same source, on the same machine.
+  (1) GRAMMAR: libc++'s num_get accepts a C99 hex float, so `energy_MeV = 0x10`
+  read as 16 MeV there and was refused under libstdc++ - a silent misread on
+  one platform, from a file that is legal on neither. (2) RANGE: glibc AND
+  Darwin set ERANGE for a SUBNORMAL strtod result, and libc++ forwards every
+  ERANGE as a stream failure where libstdc++ forwards only overflow, so
+  `weight_cutoff = 1e-320` - finite, accepted by validate(), written verbatim
+  by the writer at 17 digits - was a hard "expected a number" on macOS and a
+  subnormal on Linux. The second is worse than it looks: it breaks section 5's
+  reverse round-trip guarantee on that platform for a scenario the guarantee
+  covers. The decided behaviour, now identical on both: the documented decimal
+  grammar and nothing else; a magnitude above about 1.8e308 is a hard error
+  naming the range (not "expected a number" - it IS a number, and the integer
+  path already says "does not fit in 64 bits"); anything below the smallest
+  subnormal rounds to 0 like any other rounding. `1e-999` therefore reads as
+  0 with no complaint, which is deliberate, and where that 0 goes was driven
+  key by key over the canonical cask rather than argued: every key for which 0
+  is not a legal value is refused by validate(), naming the key and the value -
+  both radii, importance, energy_MeV, watt_a_MeV, watt_e_max_MeV, both cutoffs,
+  f_max, s_max, roulette_weight, roulette_survival, a tally edge, and
+  weight_cutoff under implicit capture (R22). The keys that DO accept 0 accept
+  it as a documented mode, not as a mistake: watt_b_per_MeV = 0 is the pure
+  Maxwellian (R6), electron_mu_cut = 0 is an ordinary split cosine, a vec3
+  component of 0 is a position or a direction axis, and weight_cutoff = 0 is
+  "no floor", which is inert in analog transport and refused when implicit
+  capture is on. The two electron cuts accept 0 only in the arms where they are
+  inert anyway (kerma with a neutral source); under `coupled` R11/R12 refuse
+  it, because a finite cut must exceed energy_cutoff_MeV.
+  Pinned by two TEST_CASEs in tests/engine/sim/test_scenario_io.cpp;
+  note that on a libstdc++ host the hex and subnormal cases pass with or
+  without the fix, so the mac CI leg is what actually enforces them.
