@@ -2449,13 +2449,37 @@ TWO ITEMS HANDED FORWARD
 
 THE SUITE, AS THE STANDING RULE ASKS
 ------------------------------------
-  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   415/415 passed   244 s
-  ZERO warnings in our own targets.
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   415/415 passed    244 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   415/415 passed   1472 s
+                                              (per-history energy audit live)
+  ZERO warnings in our own targets in both.
+
+ON THAT DEBUG NUMBER, since P5 left a standing warning about exactly this kind
+of figure: 1471.86 s with `ctest -j2` is TWICE P5's recorded 732 s, and the
+honest account is that it is an upper bound rather than a clean measurement -
+the three CLI checks, two clang++/libc++ builds of the probe, the section-7
+audit and the test-name listing all shared the same four cores while it ran.
+The leg is green, so no further diagnosis was attempted: guessing at a cause for
+a timing difference is the failure mode P5 named ("the environment is slow"
+sounds like a measurement and is not one), and inventing one here would repeat
+it. The Release leg was then re-run against the FINAL committed source on an
+otherwise idle container - 415/415 in 253 s, within noise of the 244 s above,
+which is the closest thing to a controlled comparison this container offers.
 
 415 = P5's 413 plus the two TEST_CASEs added here (the grammar and the range).
 Both new names are ASCII and semicolon-free, checked by listing all 415 through
 --list-tests --reporter json and scanning the bytes rather than by eye, which is
 what CLAUDE.md's two naming rules ask for.
+
+SANITISERS: ASan + UBSan + LSan, Debug, over [scenario_io],[sim],[compile]
+against the FINAL source - 82 cases, 2935 assertions, ALL PASSED, no leak, no
+UB, no bad access. Both P6 drivers were then run under the same sanitisers,
+which matters more than the suite here because they are what actually drives the
+changed function: the 233-case hostile-input probe (0 mismatches) and the
+order/promise probe (all checks passed) each produced ZERO bytes of sanitiser
+output. The probe feeds parse_real a 1 MB value, a 20 000-entry list, NUL bytes,
+lone CRs and truncated numbers, so it exercises the new grammar scan's bounds
+far harder than any committed test does.
 
 The three CLI checks pass by hand against a freshly built nse_cli: `validate`
 exits 0 printing "examples/cask.nse: valid"; `print | cmp -` is byte-identical
@@ -2467,13 +2491,6 @@ separate argument: precision-17 defaultfloat round-trips a binary64 exactly, so
 distinct doubles print as distinct bytes. If P6's change had altered ANY double
 read from examples/cask.nse, `print | cmp -` would differ. It does not.
 
-The Debug leg (NSE_WERROR=ON, per-history energy audit live) and the
-ASan+UBSan+LSan leg over [scenario_io],[sim],[compile] were still running when
-this was committed; the Debug BUILD is already clean (zero warnings, zero
-errors). Both are recorded in a follow-up commit rather than rounded or
-predicted here - the P5 precedent, and for the reason P5 gave: "the environment
-is slow" is exactly the kind of explanation that sounds like a measurement and
-is not one.
 
 CONTAINER CAPABILITY: as in P3-P5 the GUI could not be built here (GLFW's
 configure fails on a missing wayland-scanner), so the NSE_BUILD_APP=ON legs were
