@@ -46,6 +46,45 @@ std::string_view trim(std::string_view s)
   return s;
 }
 
+// The format's own grammar for a `double` (docs/scenario_format.md 1.1): an
+// optional sign, digits with an optional '.', an optional decimal exponent.
+// Written out here rather than left to `istringstream >> double`, because
+// num_get's grammar is neither the same across standard libraries nor stated
+// by the standard in enough detail to rely on: libc++'s accepts a C99 hex
+// float ("0x10" -> 16) where libstdc++'s does not, and a scenario file has to
+// mean one thing on every platform we ship a CI leg for. `inf` is handled
+// before this is reached - it is a value, not a spelling of a decimal.
+bool decimal_real(std::string_view s)
+{
+  std::size_t i = 0;
+  if(i < s.size() && (s[i] == '+' || s[i] == '-'))
+    ++i;
+  const auto digits = [&] {
+    const std::size_t from = i;
+    while(i < s.size() && s[i] >= '0' && s[i] <= '9')
+      ++i;
+    return i - from;
+  };
+  const std::size_t whole = digits();
+  std::size_t fraction = 0;
+  if(i < s.size() && s[i] == '.')
+  {
+    ++i;
+    fraction = digits();
+  }
+  if(whole == 0 && fraction == 0)
+    return false; // "", "-", ".", ".e3"
+  if(i < s.size() && (s[i] == 'e' || s[i] == 'E'))
+  {
+    ++i;
+    if(i < s.size() && (s[i] == '+' || s[i] == '-'))
+      ++i;
+    if(digits() == 0)
+      return false; // "1e", "1e+"
+  }
+  return i == s.size(); // no trailing anything: "1.0abc", "0x10", "1 0"
+}
+
 // write_scenario(ostream &) promises locale independence in its header; the
 // guard that keeps it is shared with report.cpp, which makes the same promise
 // (sim/classic_locale.hpp).
@@ -264,12 +303,44 @@ private:
        lowered.find("nan") != std::string::npos)
       bad("not a finite number");
 
+    // The GRAMMAR is ours, checked before the stream ever sees the text
+    // (docs/scenario_format.md 1.1). Delegating it to the host's `num_get`
+    // makes what a scenario file MEANS depend on which standard library the
+    // build used: libc++ accepts a C99 hex float, so `energy_MeV = 0x10`
+    // reads as 16 MeV there and is refused here.
+    if(!decimal_real(text))
+      bad("expected a number");
+
     std::istringstream in(text);
     in.imbue(std::locale::classic());
     double v = 0.0;
     in >> v;
-    if(in.fail() || in.peek() != std::char_traits<char>::eof())
-      bad("expected a number");
+    // BEFORE any peek(): at end of input peek() constructs a failed sentry and
+    // sets failbit ITSELF, so the conversion's own verdict has to be taken
+    // first. The previous single condition `in.fail() || in.peek() != eof`
+    // depended on short-circuit evaluation for that; splitting it does not.
+    const bool conversion_failed = in.fail();
+    if(!conversion_failed && in.peek() != std::char_traits<char>::eof())
+      bad("expected a number"); // unreachable via decimal_real, kept as a belt
+
+    // The text is a well-formed real, so a failure here is a MAGNITUDE
+    // question - and which magnitudes the host reports is the second half of
+    // the same portability problem: libc++ forwards every strtod ERANGE as
+    // failbit, and glibc and Darwin both set ERANGE for a subnormal result, so
+    // `weight_cutoff = 1e-320` is a hard "expected a number" there and a
+    // subnormal here. Decide it once, in our own terms:
+    //   * a magnitude no double can hold is a hard error, like an integer that
+    //     does not fit (S9) - it is a number, so saying "expected a number"
+    //     tells the user nothing;
+    //   * anything smaller than the smallest subnormal is the correctly
+    //     rounded value, 0, exactly as 0.1 is rounded to the nearest double.
+    // On failure the value stored is the implementation's out-of-range clamp
+    // (numeric_limits::max(), C++ [facet.num.get.virtuals]) or strtod's own
+    // result (+-inf), so its magnitude separates the two cases with 308
+    // decades of margin either side of the 1.0 tested here.
+    if(conversion_failed && std::fabs(v) >= 1.0)
+      bad("number too large for a double; the largest magnitude a scenario "
+          "file can carry is about 1.8e308");
     return v;
   }
 

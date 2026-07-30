@@ -747,7 +747,10 @@ which is the stage's headline seam:
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
   (line numbers, unknown keys); semantics belong to `validate()`. Doubles go
   through classic-locale streams at 17 digits, so a process-wide comma-decimal
-  locale cannot change a byte and every double round-trips bit-exactly.
+  locale cannot change a byte and every double round-trips bit-exactly — and the
+  reader defines its own decimal grammar and range rule rather than inheriting
+  `num_get`'s, which differs between standard libraries, so a `.nse` file means
+  the same thing on every platform we ship.
 - `report` — the text report and the CSV interchange format (headers, units and
   column order fixed and pinned by golden-string test). It lives here rather than
   in the CLI because the Results panel exports the same bytes in G5.

@@ -57,12 +57,39 @@ A file is a sequence of LF-terminated lines, ASCII only.
 | -------- | ------------------------------------------------------------------------------------------- |
 | `bool`   | exactly `true` or `false`                                                                     |
 | `int`    | decimal digits, no sign, no separators; must fit in `uint64_t`                                |
-| `double` | a C++ `defaultfloat` real, parsed through a stream imbued with `std::locale::classic()`      |
+| `double` | `[+-]? ( digits [ . digits? ] \| . digits ) ( [eE] [+-]? digits )?` — see below               |
 | `string` | the trimmed rest of the line                                                                  |
 | `enum`   | one of a fixed set of lowercase identifiers, listed per key                                  |
 | `vec3`   | exactly three `double`s separated by commas                                                   |
 | `list`   | zero or more `double`s separated by commas; an empty value is the empty list                  |
 | `ints`   | zero or more `int`s separated by commas                                                       |
+
+**The `double` grammar is the format's own**, spelled out above rather than
+delegated to "whatever `istringstream >> double` takes". That grammar admits a
+decimal real with an optional sign and an optional decimal exponent, and
+nothing else: **no hex float** (`0x10`), no `0b`, no digit separators, no
+trailing text. The reason it is stated here and checked before any conversion
+is that `num_get`'s grammar is *not* the same in every standard library —
+libc++'s accepts a C99 hex float, libstdc++'s does not — so a file carrying
+`energy_MeV = 0x10` would mean 16 MeV on one platform and be a hard error on
+another. A scenario means one thing everywhere.
+
+**Range.** A double is the *nearest* binary64 to the number written.
+
+- A magnitude **too large** for a double (above about `1.8e308`) is a hard
+  error naming the range, the same shape as an integer that does not fit
+  (S9). It is a number, so "expected a number" would be the wrong thing to
+  say.
+- A magnitude **too small** rounds like any other value: subnormals load
+  exactly, and something below the smallest subnormal (`1e-999`) reads as `0`.
+  Every key where `0` is not a legal value refuses it in `validate()`.
+
+This too is the format's decision rather than the host's. `strtod` reports a
+subnormal result as `ERANGE` on both glibc and Darwin, and libc++ forwards
+every `ERANGE` as a stream failure while libstdc++ forwards only overflow — so
+left to the stream, `weight_cutoff = 1e-320` (a value `validate()` accepts and
+the writer emits verbatim) would load on Linux and be unreadable on macOS,
+breaking section 5's round trip on one platform only.
 
 **Locale independence.** Doubles are written and read through
 `std::istringstream` / `std::ostringstream` imbued with `std::locale::classic()`
@@ -87,7 +114,10 @@ capability the format has quietly removed.
 ## 2. Strictness
 
 The reader never guesses and never defaults silently. Each of the following is
-a hard error carrying the **1-based line number** and the offending text:
+a hard error carrying the **1-based line number** and the offending text —
+except the three whose subject is the file as a whole rather than a line
+(S10 when `format_version` is absent entirely, and S11), which report line
+**0** and name what is missing:
 
 | rule | error                                                                        |
 | ---- | ---------------------------------------------------------------------------- |
@@ -97,8 +127,8 @@ a hard error carrying the **1-based line number** and the offending text:
 | S4   | an unknown key, or a key outside any section (before the first header)        |
 | S5   | a duplicate scalar key within one section instance                            |
 | S6   | a duplicate section (for the non-repeatable sections)                        |
-| S7   | a missing required key (see section 3 — **every** key of a present section is required) |
-| S8   | a malformed number, bool, enum, vec3 or list                                 |
+| S7   | a missing required key (see section 3 — **every** key of a present section is required); reported against the section's header line |
+| S8   | a malformed number, bool, enum, vec3 or list, or a real too large for a double (section 1.1) |
 | S9   | an integer that does not fit `uint64_t`, or a negative integer                |
 | S10  | `format_version` absent, not first, or a version this build does not implement |
 | S11  | a missing required section, or no `[shell]` section at all                   |
