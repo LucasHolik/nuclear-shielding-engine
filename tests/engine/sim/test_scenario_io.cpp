@@ -296,6 +296,18 @@ TEST_CASE("everything validate() accepts survives read(write(s))",
   REQUIRE(nse::sim::validate(uncapped, data).empty());
   CHECK(read_scenario(write_scenario(uncapped), "<memory>") == uncapped);
 
+  // (b3) a SUBNORMAL is finite, so validate() accepts it and the writer emits
+  // it at full precision - which means the reader owes it back, bit for bit,
+  // on every platform. It did not: the host stream refuses subnormals under
+  // libc++ (glibc and Darwin set ERANGE for them), so this scenario's own
+  // canonical file could not be read on macOS.
+  Scenario subnormal = sample();
+  subnormal.vr.weight_cutoff = std::numeric_limits<double>::denorm_min();
+  REQUIRE(nse::sim::validate(subnormal, data).empty());
+  CHECK(read_scenario(write_scenario(subnormal), "<memory>") == subnormal);
+  CHECK(read_scenario(write_scenario(subnormal), "<memory>").vr.weight_cutoff ==
+        std::numeric_limits<double>::denorm_min());
+
   // (c) the same, for the source doubles this kind/spectrum does NOT consume.
   // They are written regardless, so "unused" never means "unchecked" - the
   // hole that let `energy_MeV = inf` under watt save to an unloadable file.
@@ -549,6 +561,131 @@ TEST_CASE("S8: malformed numbers, bools, enums, vectors and lists",
           std::numeric_limits<double>::infinity());
 }
 
+TEST_CASE("S8: a real's grammar is the format's, not the host's",
+          "[sim][scenario_io][committed]")
+{
+  // The reader used to let `istringstream >> double` decide what a number
+  // looks like, and num_get's grammar is NOT the same across standard
+  // libraries: libc++'s accepts a C99 hex float, so `energy_MeV = 0x10` read
+  // as 16 MeV on macOS and was refused on Linux - the same file meaning two
+  // things. docs/scenario_format.md 1.1 states one grammar; this pins it.
+  //
+  // On a libstdc++ host these cases pass with or without the fix, because
+  // libstdc++'s num_get happens to reject hex too. The mac CI leg is what
+  // gives them teeth, which is the point: the assertion is portable, the
+  // enforcement is the platform where the behaviour differed.
+  for(const char *hex : {"0x10", "0X10", "0x1p3", "-0x1", "0xA"})
+    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + hex), 19,
+                 "expected a number");
+
+  // Everything the documented grammar DOES admit, on every platform.
+  for(const char *good : {"1", "1.", ".5", "+1", "-1", "1e3", "1E3", "1e+3",
+                          "1.5e-3", "0", "-0"})
+    REQUIRE_NOTHROW(read_scenario(
+        tweak("energy_MeV = 1", std::string("energy_MeV = ") + good), "<m>"));
+  // ... and the near-misses it does not.
+  for(const char *bad : {"1e", "1e+", "e5", ".", "-", "1 0", "1_000", "1.0abc",
+                         "1.2.3", "--1"})
+    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + bad), 19,
+                 "expected a number");
+}
+
+TEST_CASE("S8: a real too large for a double says so, and a subnormal loads",
+          "[sim][scenario_io][committed]")
+{
+  // The RANGE half of the same seam. Which magnitudes the host stream refuses
+  // is under-specified: libc++ forwards every strtod ERANGE as failbit, and
+  // glibc and Darwin both set ERANGE for a SUBNORMAL result, so
+  // `weight_cutoff = 1e-320` - a value validate() accepts and the writer emits
+  // verbatim - was a hard error on macOS and a subnormal on Linux, breaking
+  // section 5's round trip on one platform only. The reader decides now:
+  // too large is a hard error, too small is the correctly rounded value.
+  expect_error(tweak("energy_MeV = 1", "energy_MeV = 1e999"), 19,
+               "too large for a double");
+  expect_error(tweak("energy_MeV = 1", "energy_MeV = -1e999"), 19,
+               "too large for a double");
+  // A number, not a typo: the message may not say "expected a number".
+  expect_error(tweak("energy_MeV = 1", "energy_MeV = 1e309"), 19,
+               "too large for a double");
+  // DBL_MAX itself is in range.
+  REQUIRE(read_scenario(
+              tweak("energy_MeV = 1", "energy_MeV = 1.7976931348623157e308"),
+              "<m>")
+              .source.energy_MeV == std::numeric_limits<double>::max());
+
+  // WHICH side of the range a failed conversion was on is read off the TEXT,
+  // not off the value the host's stream left behind (that is
+  // numeric_limits::max() under one standard library and +-inf under another).
+  // So the boundary has to survive every spelling that makes a magnitude hard
+  // to read off - leading zeros, no integer part, an exponent no `long` holds.
+  // These are host-independent and fail everywhere if that scan is wrong.
+  for(const char *big : {"1.7976931348623159e308", "1e309", "0.00000001e320",
+                         ".1e310", "000000001e309", "1e99999999999999999999"})
+    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + big), 19,
+                 "too large for a double");
+  for(const char *fits : {"1e308", "17976931348623157e292", "0.00000001e316",
+                          ".1e309"})
+    REQUIRE(read_scenario(
+                tweak("energy_MeV = 1", std::string("energy_MeV = ") + fits),
+                "<m>")
+                .source.energy_MeV > 0.0);
+  // A zero is a zero however large its exponent: the magnitude scan must not
+  // mistake `0e999999` for something enormous.
+  for(const char *zero : {"0e999999", "0.0e400"})
+    REQUIRE(read_scenario(
+                tweak("weight_cutoff = 1e-12",
+                      std::string("weight_cutoff = ") + zero),
+                "<m>")
+                .vr.weight_cutoff == 0.0);
+
+  // Subnormals load, bit-exactly, on every platform.
+  const double tiny = std::numeric_limits<double>::denorm_min();
+  REQUIRE(read_scenario(tweak("weight_cutoff = 1e-12",
+                              "weight_cutoff = 4.9406564584124654e-324"),
+                        "<m>")
+              .vr.weight_cutoff == tiny);
+  REQUIRE(read_scenario(
+              tweak("weight_cutoff = 1e-12", "weight_cutoff = 1e-320"), "<m>")
+              .vr.weight_cutoff > 0.0);
+}
+
+TEST_CASE("S8: a real too small for a double is an error, not a silent zero",
+          "[sim][scenario_io][committed]")
+{
+  // The small end mirrors the large one, and for the reason a file gives
+  // itself: a scenario that means zero spells it `0`, so a number that comes
+  // back as zero having been written as something else lost every digit it
+  // had. There is no threshold to argue about here - the boundary is exactly
+  // where the value stops existing.
+  for(const char *gone : {"1e-999", "-1e-999", "1e-324",
+                          "0.00000000000000000001e-400",
+                          "1e-99999999999999999999"})
+    expect_error(tweak("weight_cutoff = 1e-12",
+                       std::string("weight_cutoff = ") + gone),
+                 48, "too small for a double");
+
+  // Ordinary rounding is untouched, and the boundary is exact: half the
+  // smallest subnormal rounds UP to it and loads, one ulp less rounds to zero
+  // and is refused. Both are host-independent, so unlike the hex and subnormal
+  // arms above these fail everywhere if the rule is wrong.
+  REQUIRE(read_scenario(tweak("weight_cutoff = 1e-12",
+                              "weight_cutoff = 2.4703282292062328e-324"),
+                        "<m>")
+              .vr.weight_cutoff == std::numeric_limits<double>::denorm_min());
+  expect_error(tweak("weight_cutoff = 1e-12",
+                     "weight_cutoff = 2.4703282292062327e-324"),
+               48, "too small for a double");
+
+  // A zero is a zero however it is spelled, and however large its exponent -
+  // the rule is about losing digits, and a zero has none to lose.
+  for(const char *zero : {"0", "0.0", "-0", "0e999999", "0.0e400"})
+    REQUIRE(read_scenario(
+                tweak("weight_cutoff = 1e-12",
+                      std::string("weight_cutoff = ") + zero),
+                "<m>")
+                .vr.weight_cutoff == 0.0);
+}
+
 TEST_CASE("S9: an integer that does not fit or carries a sign",
           "[sim][scenario_io]")
 {
@@ -672,4 +809,25 @@ TEST_CASE("a missing scenario file is a syntax error with line 0",
 {
   REQUIRE_THROWS_AS(nse::sim::read_scenario_file("no/such/file.nse"),
                     ScenarioSyntaxError);
+}
+
+TEST_CASE("a directory is refused as a directory", "[sim][scenario_io]")
+{
+  // A directory OPENS on POSIX and reads as nothing, so it used to arrive at
+  // the parser as an empty document and come back "no 'format_version' line;
+  // this is not a scenario file" - true, and not what the user needs told.
+  // "." is a directory on every platform the suite runs on and needs no
+  // fixture written to disk.
+  try
+  {
+    nse::sim::read_scenario_file(".");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    INFO("message: " << ex.what());
+    CHECK(ex.line() == 0);
+    CHECK_THAT(ex.detail(),
+               Catch::Matchers::ContainsSubstring("is a directory"));
+  }
 }
