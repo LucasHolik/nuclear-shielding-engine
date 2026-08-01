@@ -1508,12 +1508,15 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P6)
   standard libraries, with the same source, on the same machine.
   (1) GRAMMAR: libc++'s num_get accepts a C99 hex float, so `energy_MeV = 0x10`
   read as 16 MeV there and was refused under libstdc++ - a silent misread on
-  one platform, from a file that is legal on neither. (2) RANGE: glibc AND
-  Darwin set ERANGE for a SUBNORMAL strtod result, and libc++ forwards every
-  ERANGE as a stream failure where libstdc++ forwards only overflow, so
-  `weight_cutoff = 1e-320` - finite, accepted by validate(), written verbatim
-  by the writer at 17 digits - was a hard "expected a number" on macOS and a
-  subnormal on Linux. The second is worse than it looks: it breaks section 5's
+  one platform, from a file that is legal on neither. (2) RANGE: POSIX leaves it to
+  the C library whether a SUBNORMAL strtod result sets ERANGE ("may"), glibc
+  does, and libc++ forwards every ERANGE as a stream failure where libstdc++
+  forwards only overflow, so `weight_cutoff = 1e-320` - finite, accepted by
+  validate(), written verbatim by the writer at 17 digits - was a hard
+  "expected a number" under libc++ and a subnormal under libstdc++ (measured
+  with libc++ 18 on glibc; whether Darwin's own libc sets ERANGE for subnormals
+  was NOT measured, so the macOS half of this one is inferred where the hex
+  half above is not - that one is libc++'s grammar and needs no libc at all). The second is worse than it looks: it breaks section 5's
   reverse round-trip guarantee on that platform for a scenario the guarantee
   covers. The decided behaviour, now identical on both: the documented decimal
   grammar and nothing else; a magnitude above about 1.8e308 is a hard error

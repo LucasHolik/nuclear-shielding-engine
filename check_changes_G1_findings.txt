@@ -2137,9 +2137,10 @@ P6-2  A SUBNORMAL DOUBLE MADE A SCENARIO'S OWN CANONICAL FILE UNREADABLE ON
               guarantee is documented without a platform qualifier.
       WHERE   engine/src/sim/scenario_io.cpp, parse_real again - the
               `if(in.fail() || ...) bad("expected a number")` line. C8.
-      WHAT    `strtod` reports a SUBNORMAL result as ERANGE on both glibc and
-              Darwin, and libc++ forwards every ERANGE as a stream failure
-              where libstdc++ forwards only overflow. So:
+      WHAT    POSIX leaves it to the C library whether a SUBNORMAL result of
+              `strtod` sets ERANGE ("may"); glibc does, and libc++ forwards
+              every ERANGE as a stream failure where libstdc++ forwards only
+              overflow. So, measured with libc++ 18 against glibc:
 
                 weight_cutoff = 1e-308    libstdc++: 9.99999...e-309
                                           libc++:    HARD ERROR
