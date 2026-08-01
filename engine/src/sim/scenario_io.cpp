@@ -46,6 +46,16 @@ std::string_view trim(std::string_view s)
   return s;
 }
 
+// What a scan of a `double` token yields: whether it IS one, and how big it
+// is, both decided from the text alone.
+struct ScannedReal
+{
+  bool valid = false;   // matches the grammar in docs/scenario_format.md 1.1
+  bool zero = true;     // no significant digit, so the value is exactly 0
+  long magnitude = 0;   // decimal exponent of the first significant digit:
+                        // 1.5e3 -> 3, 0.004 -> -3. Meaningless when `zero`.
+};
+
 // The format's own grammar for a `double` (docs/scenario_format.md 1.1): an
 // optional sign, digits with an optional '.', an optional decimal exponent.
 // Written out here rather than left to `istringstream >> double`, because
@@ -54,35 +64,70 @@ std::string_view trim(std::string_view s)
 // float ("0x10" -> 16) where libstdc++'s does not, and a scenario file has to
 // mean one thing on every platform we ship a CI leg for. `inf` is handled
 // before this is reached - it is a value, not a spelling of a decimal.
-bool decimal_real(std::string_view s)
+//
+// The magnitude comes from the same single pass because the caller needs it
+// for the range question, and needs it from the TEXT: see parse_real.
+ScannedReal scan_real(std::string_view s)
 {
+  ScannedReal out;
   std::size_t i = 0;
   if(i < s.size() && (s[i] == '+' || s[i] == '-'))
     ++i;
-  const auto digits = [&] {
+
+  const auto digit_run = [&] {
     const std::size_t from = i;
     while(i < s.size() && s[i] >= '0' && s[i] <= '9')
       ++i;
-    return i - from;
+    return s.substr(from, i - from);
   };
-  const std::size_t whole = digits();
-  std::size_t fraction = 0;
+
+  const std::string_view whole = digit_run();
+  std::string_view fraction;
   if(i < s.size() && s[i] == '.')
   {
     ++i;
-    fraction = digits();
+    fraction = digit_run();
   }
-  if(whole == 0 && fraction == 0)
-    return false; // "", "-", ".", ".e3"
+  if(whole.empty() && fraction.empty())
+    return out; // "", "-", ".", ".e3"
+
+  long exponent = 0;
   if(i < s.size() && (s[i] == 'e' || s[i] == 'E'))
   {
     ++i;
+    const bool negative = i < s.size() && s[i] == '-';
     if(i < s.size() && (s[i] == '+' || s[i] == '-'))
       ++i;
-    if(digits() == 0)
-      return false; // "1e", "1e+"
+    const std::string_view written = digit_run();
+    if(written.empty())
+      return out; // "1e", "1e+"
+    for(const char c : written)
+      if(exponent < 1000000) // saturating: nothing near this is representable
+        exponent = exponent * 10 + (c - '0');
+    if(negative)
+      exponent = -exponent;
   }
-  return i == s.size(); // no trailing anything: "1.0abc", "0x10", "1 0"
+  if(i != s.size())
+    return out; // trailing anything: "1.0abc", "0x10", "1 0"
+
+  out.valid = true;
+  // The decimal place of the first significant digit: in "123.45" the '1' sits
+  // at 10^2 (length - 1 - index), in "0.004" the '4' sits at 10^-3.
+  for(std::size_t p = 0; p < whole.size(); ++p)
+    if(whole[p] != '0')
+    {
+      out.zero = false;
+      out.magnitude = static_cast<long>(whole.size() - 1 - p) + exponent;
+      return out;
+    }
+  for(std::size_t q = 0; q < fraction.size(); ++q)
+    if(fraction[q] != '0')
+    {
+      out.zero = false;
+      out.magnitude = -static_cast<long>(q + 1) + exponent;
+      return out;
+    }
+  return out; // valid, and exactly zero
 }
 
 // write_scenario(ostream &) promises locale independence in its header; the
@@ -308,7 +353,8 @@ private:
     // makes what a scenario file MEANS depend on which standard library the
     // build used: libc++ accepts a C99 hex float, so `energy_MeV = 0x10`
     // reads as 16 MeV there and is refused here.
-    if(!decimal_real(text))
+    const ScannedReal scanned = scan_real(text);
+    if(!scanned.valid)
       bad("expected a number");
 
     std::istringstream in(text);
@@ -335,11 +381,15 @@ private:
     //     tells the user nothing;
     //   * anything smaller than the smallest subnormal is the correctly
     //     rounded value, 0, exactly as 0.1 is rounded to the nearest double.
-    // On failure the value stored is the implementation's out-of-range clamp
-    // (numeric_limits::max(), C++ [facet.num.get.virtuals]) or strtod's own
-    // result (+-inf), so its magnitude separates the two cases with 308
-    // decades of margin either side of the 1.0 tested here.
-    if(conversion_failed && std::fabs(v) >= 1.0)
+    // WHICH of the two a failure was is decided from the TEXT, not from the
+    // value the failed conversion happened to leave behind - that value is
+    // numeric_limits::max() under one library ([facet.num.get.virtuals]) and
+    // strtod's own +-inf under another, and a third could leave anything at
+    // all. It needs no guessing: the grammar already passed, so a failure is a
+    // range failure, and a number whose leading digit sits at or above 10^308
+    // is the only kind that can be too LARGE (DBL_MAX is 1.79e308). Everything
+    // else that fails underflowed, and underflow keeps the rounded value.
+    if(conversion_failed && !scanned.zero && scanned.magnitude >= 308)
       bad("number too large for a double; the largest magnitude a scenario "
           "file can carry is about 1.8e308");
     return v;
