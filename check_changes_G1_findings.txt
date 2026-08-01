@@ -2436,8 +2436,13 @@ NO FINDINGS IN THE REST, WITH WHAT WAS DRIVEN
   is the new grammar check, which is lexical by construction and knows nothing
   about which key it is reading.
 
-TWO ITEMS HANDED FORWARD
-------------------------
+TWO ITEMS HANDED FORWARD - BOTH CLOSED HERE INSTEAD, ON THE OWNER'S CALL
+------------------------------------------------------------------------
+Recorded as handed forward when P6 first closed, then done in this phase after
+all when the owner asked for them. Left in their original wording above the
+closing note, because what they said about ownership is still the right
+reasoning and only the timing changed.
+
 * TO P12, which owns the claim audit, with the line numbers so it cannot be
   missed: changes_G1.txt:39-41 states "Three portability decisions are stated
   here and pinned by test later: doubles through classic-locale streams at
@@ -2532,3 +2537,129 @@ forward. P7 may start - and should note that P6 leaves the WRITER's side of
 the same seam untouched: format_double still emits through a stream, which is
 correct for output (a stream cannot invent a hex float on the way out), but
 P7 owns proving it.
+
+
+P6 ADDENDUM - THE TWO HANDED-FORWARD ITEMS, AND A DECISION REVERSED
+===================================================================
+Three changes after P6 first closed, all at the owner's instruction rather than
+from a new defect: the two items P6 had handed to later phases, and one
+behaviour P6 had decided the other way.
+
+P6-5  A DIRECTORY WAS REPORTED AS A FILE THAT IS NOT A SCENARIO
+      CLASS   D-H (error message quality).
+      WHERE   engine/src/sim/scenario_io.cpp, read_scenario_file. C8.
+      WHAT    `nse_cli validate somedir/` printed
+
+                somedir/: no 'format_version' line; this is not a scenario file
+
+              A directory OPENS on POSIX - libstdc++'s filebuf lets it - and
+              then reads as nothing, so it reached the parser as an empty
+              document and got the empty document's message. True of a
+              directory, and not what the user needs told; scenario_io.hpp's
+              "throws with line 0 when the file cannot be read" was met only in
+              letter.
+      HOW     Driver (the P6 order/promise probe drove a directory, an empty
+              file, a missing file and an empty stream side by side, which is
+              what made the two identical messages visible).
+      REACH   Anyone who tab-completes a directory, on any platform. It was
+              handed to P9 because the CLI owns the exit-code table and the
+              message follows from that decision; closing it here does not take
+              that decision away - the exception TYPE is unchanged, so the exit
+              code is whatever P9 decides it should be, and only the sentence
+              improved.
+      FIX     is_directory() before the open, and a bad() check after the slurp
+              so a mid-read I/O error is not parsed as a file that simply ended
+              early. TEST: "a directory is refused as a directory", using "."
+              so no fixture is written to disk. VERIFIED FAILING WHEN REVERTED
+              (the message is the old one, on every platform).
+      DOCS    None needed: the header already promised this behaviour.
+
+P6-6  THE STAGE LOG STILL CARRIED TWO PORTABILITY CLAIMS THAT HAD MOVED
+      CLASS   D-C (documented contract drift).
+      WHERE   changes_G1.txt:39-41, the C1 section. Written at C1, overtaken by
+              R5 and by P6.
+      WHAT    "Three portability decisions ... doubles through classic-locale
+              streams at precision 17, `inf` legal for exactly two keys, LF
+              written and one trailing CR tolerated." `inf` became legal for
+              THREE keys at R5; R6 corrected that count in scenario_io.hpp and
+              edge_cases.txt and missed this line. And "classic-locale streams"
+              turned out to be a decision about the decimal SEPARATOR only -
+              the grammar and the range still came from the host, which is
+              P6-1 and P6-2.
+      HOW     Reading, prompted by P6-1: the phrase "three portability
+              decisions" is exactly the claim P6 had just falsified.
+      REACH   Nobody at runtime. It matters because P12's exit criterion is a
+              file set free of internal contradiction, and this was the one
+              place a reader would go looking.
+      FIX     Corrected in place with a marked CORRECTED BY paragraph, on the
+              precedent of the C3 and C5 corrections already in that file. No
+              test: it is a log. P12's audit is unaffected in scope - one fewer
+              item to find, and the correction is itself auditable.
+      DOCS    changes_G1.txt only.
+
+P6-7  (NOT A DEFECT - A DECISION REVERSED) A REAL THAT UNDERFLOWS NOW THROWS
+      WHERE   engine/src/sim/scenario_io.cpp, parse_real; the small end of
+              P6-2's range rule.
+      WHAT    P6 decided that a value below the smallest subnormal reads as 0,
+              on the grounds that it is the correctly rounded result and that
+              every key where 0 is illegal refuses it downstream - a survey
+              this phase drove key by key and which still stands. The owner's
+              rule is better and simpler: if zero is what is meant, zero is
+              what is written, so the reader must not substitute one. `1e-999`
+              is now a hard error.
+              The cutoff needed no arbitrary constant, which was the open
+              question when the change was asked for. The boundary is where the
+              value stops existing: a token with a significant digit that
+              converts to exactly 0.0 lost every digit it had. Ordinary
+              rounding is untouched - subnormals load as themselves.
+      REACH   No committed file, no test fixture and no writer output contains
+              such a token, so nothing existing changes. A hand-written file
+              carrying one now fails loudly instead of quietly meaning zero.
+      COST    None elsewhere, checked rather than assumed: a nonzero double
+              always prints at 17 digits as at least 4.9e-324, so the writer
+              cannot emit a token this rule rejects, and section 5's round-trip
+              guarantee therefore needs no new validate() rule. (A stricter
+              floor - refusing all subnormals, at DBL_MIN - would NOT have been
+              free: it would need a matching validate() rule across ~20 numeric
+              fields, or the app could save a file it then refuses to open,
+              which is the shape of the bug P6-2 fixed. Offered and declined.)
+      TESTS   "S8: a real too small for a double is an error, not a silent
+              zero": five underflowing spellings including the negative side
+              (-0.0 == 0.0 catches it) and an exponent no `long` can hold; the
+              boundary driven at the ULP - 2.4703282292062328e-324 rounds UP to
+              the smallest subnormal and loads, one ulp less rounds to zero and
+              is refused; and five spellings of zero itself, which must still
+              load (a zero has no digits to lose, however large its exponent).
+              Host-independent, so unlike the hex and subnormal arms these fail
+              everywhere if the rule breaks. VERIFIED FAILING WHEN REVERTED.
+      DOCS    scenario_format.md 1.1's Range bullets rewritten symmetrically;
+              docs/edge_cases.txt's P6 entry corrected in place, keeping the
+              driven survey of where a 0 would have gone, because that is why
+              the old behaviour was defensible and not why it was right.
+
+
+THE SUITE, AFTER THE ADDENDUM
+-----------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   417/417 passed   174 s
+  ZERO warnings in our own targets.
+
+417 = the 415 P6 closed with, plus the two TEST_CASEs added here (the small end
+of the range rule, and the directory). Both names ASCII and semicolon-free.
+Reverting the addendum's source fails both new cases on any platform - neither
+depends on the host, unlike P6-1's and P6-2's arms.
+
+The three CLI checks still pass by hand: `validate` prints
+"examples/cask.nse: valid", `print | cmp -` is byte-identical, `run --histories
+20 --quiet` exits 0 with zero bytes on stderr - so no cask number moved, by the
+same precision-17 argument P6 used. `nse_cli validate .` now prints
+".: is a directory, not a scenario file"; the EXIT CODE is untouched (1, as
+before) because the exception type is unchanged, which is what leaves P9's
+exit-code table its own decision to make.
+
+All four P6 drivers were re-run against the final source under BOTH standard
+libraries: the 233-case probe (identical output on each, 0 mismatches), the
+order/promise probe, the large-end boundary driver and a new small-end driver
+that walks the underflow boundary at the ULP. The large-end driver gained a
+case in the process - a saturated NEGATIVE exponent
+(1e-99999999999999999999) must be refused as too SMALL, not too large, which
+is the one way the magnitude scan's sign could have been wrong.

@@ -80,9 +80,14 @@ another. A scenario means one thing everywhere.
   error naming the range, the same shape as an integer that does not fit
   (S9). It is a number, so "expected a number" would be the wrong thing to
   say.
-- A magnitude **too small** rounds like any other value: subnormals load
-  exactly, and something below the smallest subnormal (`1e-999`) reads as `0`.
-  Every key where `0` is not a legal value refuses it in `validate()`.
+- A magnitude **too small** — one that rounds all the way to zero, below about
+  `4.9e-324` — is a hard error for the symmetric reason: it is not the number
+  that was written, it is the total loss of it, and **a file that means zero
+  spells it `0`**. That is the whole rule; there is no chosen threshold here,
+  because the boundary is where the value stops existing.
+- Everything in between is the nearest double, including **subnormals**:
+  `1e-320` loads as the (tiny, real) value it is, exactly as `0.1` loads as
+  the nearest double to `0.1`. Rounding is not the same thing as erasure.
 
 This too is the format's decision rather than the host's. POSIX leaves it to
 the C library whether a **subnormal** result of `strtod` sets `ERANGE` (it
