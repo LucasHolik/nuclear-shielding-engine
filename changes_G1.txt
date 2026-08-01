@@ -40,6 +40,24 @@ bumps it. Three portability decisions are stated here and pinned by test later:
 doubles through classic-locale streams at precision 17, `inf` legal for exactly
 two keys, LF written and one trailing CR tolerated.
 
+CORRECTED BY THE G1 REVIEW, P6, on the precedent set when C3's paragraph and the
+C5 note above were corrected in place rather than left standing. Two of those
+three portability decisions no longer read true. (i) `inf` became legal for
+THREE keys at R5, which added electron_s_max because +inf is the engine's
+documented "no step cap" mode; R6 corrected that same stale count in
+scenario_io.hpp and docs/edge_cases.txt and missed this line, so the file set
+disagreed with itself in the one place a reader of this log would look. (ii)
+"doubles through classic-locale streams" turned out to be a decision about the
+decimal SEPARATOR and nothing more. The GRAMMAR and the RANGE still came from
+the host's num_get, and those differ between standard libraries in both
+directions: libc++ accepts a C99 hex float, so `energy_MeV = 0x10` read as 16
+MeV there and was refused under libstdc++, and libc++ refuses every subnormal
+that libstdc++ accepts, which broke this document's own round-trip guarantee on
+macOS. Measured by building one reader source against both libraries and
+diffing 233 verdicts (P6-1, P6-2). The reader now states its own grammar and
+its own range rule, so the portability decision is three-part: separator,
+grammar, range.
+
 One shaping decision worth naming: `elements` and `fractions` are two PARALLEL
 comma lists rather than one list of `Z: fraction` pairs, so the format has
 exactly ONE list syntax and no second separator to specify.

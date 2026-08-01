@@ -1042,7 +1042,7 @@ TEST HARNESS
   beside its existing non-ASCII sibling (same seam, different failure mode).
 
 
-PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P4)
+PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P6)
 ---------------------------------------------------------
 
 * Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
@@ -1499,3 +1499,51 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P4)
   RunSetup is precisely the shape that manufactures the error bar above.
   Pinned by test ("a second run on the same RunSetup replays and accumulates")
   so that whichever way G2 resolves it, it is resolved deliberately.
+
+* Phase 9 G1 review P6 (what a `double` in a .nse file is, decided by the
+  format rather than by the host's standard library): the reader checks a real
+  against the format's own grammar (docs/scenario_format.md 1.1) and makes its
+  own range decision, instead of forwarding whatever `istringstream >> double`
+  accepts. Both halves of that delegation were measured to differ between
+  standard libraries, with the same source, on the same machine.
+  (1) GRAMMAR: libc++'s num_get accepts a C99 hex float, so `energy_MeV = 0x10`
+  read as 16 MeV there and was refused under libstdc++ - a silent misread on
+  one platform, from a file that is legal on neither. (2) RANGE: POSIX leaves it to
+  the C library whether a SUBNORMAL strtod result sets ERANGE ("may"), glibc
+  does, and libc++ forwards every ERANGE as a stream failure where libstdc++
+  forwards only overflow, so `weight_cutoff = 1e-320` - finite, accepted by
+  validate(), written verbatim by the writer at 17 digits - was a hard
+  "expected a number" under libc++ and a subnormal under libstdc++ (measured
+  with libc++ 18 on glibc; whether Darwin's own libc sets ERANGE for subnormals
+  was NOT measured, so the macOS half of this one is inferred where the hex
+  half above is not - that one is libc++'s grammar and needs no libc at all).
+  The second is worse than it looks: it breaks section 5's reverse round-trip
+  guarantee on that platform for a scenario the guarantee covers. The decided behaviour, now identical on both: the documented decimal
+  grammar and nothing else; a magnitude above about 1.8e308 is a hard error
+  naming the range (not "expected a number" - it IS a number, and the integer
+  path already says "does not fit in 64 bits"), and a magnitude that rounds all
+  the way to zero (below about 4.9e-324) is a hard error for the symmetric
+  reason: it is not the number that was written, it is the total loss of it,
+  and a file that means zero spells it `0`. There is no chosen threshold at
+  either end - both are the point where the value stops existing - and
+  ordinary rounding is untouched in between, subnormals included: 1e-320 loads
+  as the tiny real value it is, exactly as 0.1 loads as the nearest double to
+  0.1. The boundary is exact and was driven at the ulp: half the smallest
+  subnormal rounds UP to it and loads, one ulp less rounds to zero and is
+  refused, identically under both standard libraries.
+    CORRECTED HERE FROM THIS ENTRY'S FIRST VERSION, which had the reader accept
+    an underflow as 0 and documented where those zeros went (13 keys refuse a
+    0, and the four that accept it - watt_b_per_MeV = 0 the pure Maxwellian,
+    electron_mu_cut = 0 an ordinary split cosine, a vec3 component, and
+    weight_cutoff = 0 meaning "no floor" - accept it as a documented mode).
+    That survey stands and is why the old behaviour was defensible; it is not
+    why it was right. The owner's call, and the better rule: if zero is what is
+    meant, zero is what is written, so the reader no longer substitutes one.
+    Refusing costs nothing elsewhere - a nonzero double always prints as at
+    least 4.9e-324, so the writer can never emit a token this rule rejects and
+    section 5's round trip is untouched.
+  Pinned by three TEST_CASEs in tests/engine/sim/test_scenario_io.cpp (the
+  grammar, the large end, the small end); note that on a libstdc++ host the hex
+  and subnormal cases pass with or without the fix, so the mac CI leg is what
+  actually enforces those two - the range cases at both ends fail everywhere if
+  the rule is wrong, because the reader reads the magnitude off the token.
