@@ -2710,3 +2710,361 @@ EVERYTHING ELSE CHECKED AND CLEAN
     reader's number rules.
 
 Release 417/417 after the two fixes.
+
+
+P7 - THE WRITER, CANONICAL FORM AND THE ROUND TRIP
+==================================================
+Three defects. The plan's instruction for this phase was "re-derive the
+invariant from scratch with a NEW sweep driver", and the reason it is worth the
+duplication is visible in what the existing one covers: R4's sweep "poisons
+EVERY double and EVERY text field reachable from a Scenario" (changes_G1.txt:
+485), which is every field that can hold a NUMBER or a STRING. A Scenario also
+has seven enum fields and two uint64s. This phase's driver was written from
+docs/scenario_format.md 5 rather than from the existing one - its own base
+scenario, its own poison alphabets, its own statement of the invariant - and
+its first finding is in the part of the value space no earlier sweep visited.
+
+THE INVARIANT, RE-DERIVED INDEPENDENTLY
+---------------------------------------
+The sweep asserts both guarantees of section 5 over every scenario it builds:
+
+    validate(s) empty  =>  read(write(s)) == s          (reverse, field-exact)
+    b = write(s)       =>  write(read(b)) == b          (forward, byte-exact)
+
+931 scenarios: two base scenarios (one written here from the spec - preset
+shell plus inline shell, pencil beam, electron source, coupled, all three
+tallies - and examples/cask.nse as read from disk), then every double field
+against 20 poison values (0, -0, +-inf, NaN, 1/3, a 17-digit fraction,
+denorm_min, 1e-320, DBL_MIN, DBL_MAX, 1e308, 1e103, nextafter(1,2), ...), every
+text field against 22 (empty, leading/trailing space, trailing tab, interior
+spaces, comma, ' = ', '#', '[shell]', 'inf', newline, CR, NUL, non-ASCII, 4096
+bytes, ...), every enum over a range spanning its enumerators and past both
+ends, every bool both ways,
+seed and histories at 0 / 1 / 2^32 / UINT64_MAX, shells at 0 / 1 / 2 / 32, edge
+lists at 0 / 1 / 2 / 3 / 200 (enabled AND disabled), and the inline
+composition's shapes (0 / 1 / 100 entries, Z at -1, 0, 1, 100, 101, 1e6, both
+material forms at once).
+
+    BEFORE the fixes: 20 violations, every one an enum (P7-1).
+    AFTER:             0 violations, 493 of the 931 accepted by validate().
+
+Everything else the plan told this phase to re-derive held, and the list of
+what that covers is under NO FINDINGS IN THE REST below.
+
+
+P7-1  AN ENUM VALUE NO FILE CAN SPELL VALIDATED CLEAN, AND THE WRITER
+      INVENTED A TOKEN FOR IT
+      CLASS   NEW CLASS: UNSPELLABLE VALUE PAST validate(). It is D-B's rule
+              ("the canonical form emits every key always, so representability
+              is unconditional") applied to a field that is not a number -
+              which is why three passes that swept the doubles all missed it.
+      WHERE   engine/src/sim/scenario_io.cpp, name_of() - `return "?"; //
+              unreachable for values this module produces`, C8; and the
+              absence of any enum rule in engine/src/sim/scenario_validate.cpp,
+              C6.
+      WHAT    A Scenario is plain data (scenario.hpp's containment rules), and
+              seven of its fields are enums. Nothing checked that one held a
+              value the format has a name for. validate() did not: every rule
+              that reads an enum asks `== <a known value>`, so an unknown one
+              simply falls through - an unknown `coupling` is not `coupled`,
+              so transports_electrons() says no and the ENTIRE electron rule
+              set goes quiet. The writer then emitted `?` and carried on, and
+              write_scenario_file wrote that file to disk over the user's
+              existing one (see P7-2). Reading it back is a hard error:
+              "key 'species': expected one of: photon, electron, positron,
+              neutron (got '?')". That is the reverse guarantee broken for a
+              scenario validate() accepted - the exact thing
+              docs/scenario_format.md 5's "all three are validate() problems"
+              paragraph exists to promise cannot happen.
+      HOW     Driver. The independent sweep above, which poisons enums because
+              the plan says to poison enums; R4's sweep and P6's probes did
+              not. 20 of 931 cases, across all seven enum fields.
+              Note on one of the 20: `electron_ms_model` first appeared CLEAN,
+              because the sweep's base scenario has mu_cut = 0.1 and R21
+              refuses a split cosine under any model but Goudsmit-Saunderson -
+              so every non-GS arm was being rejected for a reason that had
+              nothing to do with the enum. Unmasking it (mu_cut = -1) took the
+              count from 17 to 20. A masked arm looks exactly like a passing
+              one, which is the D-G lesson pointed at a driver rather than a
+              test.
+      REACH   Two of the seven are reachable TODAY with no undefined behaviour
+              anywhere: ParticleType has a FIXED underlying type (uint8_t), so
+              all 256 byte values are values of it, and ThermalLaw's three
+              laws sit in a two-bit value range that holds four. The other
+              five have no fixed underlying type and only two enumerators, so
+              constructing an out-of-set value is UB and the sweep's cases for
+              them are UB too - stated plainly here rather than counted as
+              evidence, and no committed test constructs one.
+              The reach that needs no cast at all is the one that matters:
+              ParticleType is the ENGINE's enum, shared with transport and the
+              tallies. The day it gains a species the .nse tables do not - a
+              proton source, say - every scenario using it validates clean and
+              saves to a file that can never be opened again. Today: the GUI
+              (G5's editor writes enums from combo indices) and any code path
+              that builds a Scenario without reading one.
+      FIX     TWO changes, because the defect has two halves and each is a
+              backstop for the other order of the same mistake.
+              (a) validate() R24 refuses an unspellable enum in all seven
+              fields, before any rule that branches on one, saying which field
+              and which numeric value. The checks are SWITCHES over the
+              enumerators rather than a second copy of scenario_io.cpp's
+              spelling tables: with NSE_WERROR, -Wswitch turns "someone added
+              an enumerator" into a compile error HERE, where a person has to
+              decide whether a file can carry it (P5-3's precedent - the seam's
+              open/closed rule is worth nothing if it is not compiler-enforced).
+              (b) name_of() no longer has a placeholder. It takes the key and
+              throws std::invalid_argument naming the key and the value. That
+              covers the direction no switch can: a table row missing for an
+              enumerator R24 was taught to accept.
+              TESTS "validate R24: an enum value the format cannot spell is
+              refused" (test_scenario.cpp) drives the two well-defined cases,
+              requires the writer to throw for each, and then asserts the
+              INVARIANT exhaustively over every value those two fields can
+              hold - all 256 ParticleTypes and all four ThermalLaws: either
+              validate() objects or the scenario round trips. That last loop
+              is what keeps the rule and the spelling table from drifting apart
+              in either direction, with no list to maintain. The scope case in
+              test_scenario_io.cpp gains the fourth rule as arm (e), so the one
+              place that pins the coupling between the two rule sets stays
+              complete - that case is where a reader goes to find out what the
+              scope IS.
+              VERIFIED FAILING WHEN REVERTED, each half separately: with R24
+              removed the rule case fails; with `return "?"` restored, three
+              cases fail (the R24 throws, the locale-throw-path case and the
+              file-refusal case below).
+      DOCS    docs/scenario_format.md 5 and scenario_io.hpp now say FOUR things
+              a file cannot express, not three, with the new one's failure
+              shape (throws on WRITE - a third shape, where the document
+              previously contrasted two). docs/edge_cases.txt's "what a .nse
+              file cannot express" entry extended in place, on the R4/R6
+              precedent. ARCHITECTURE.md's scenario_io bullet gains the one
+              seam-level sentence: the writer has no placeholder token.
+              One sentence CORRECTED while counting the shapes, and it was
+              wrong before this phase: scenario_io.hpp said "the first two
+              throw on read-back", where the FIRST is a trimmed text field,
+              which comes back quietly different and throws nothing. The spec
+              had it right ("the second and third differ in how they fail"), so
+              this was the header drifting from the document it implements -
+              D-C, small, and exactly what P12's audit is for. Fixed here since
+              the same sentence had to be rewritten anyway.
+
+P7-2  A REFUSAL TO WRITE EMPTIED THE FILE IT REFUSED TO REPLACE
+      CLASS   D-F (partial mutation before throw), applied to a file rather
+              than to an argument.
+      WHERE   engine/src/sim/scenario_io.cpp, write_scenario_file. C8.
+      WHAT    `std::ofstream out(path, binary)` TRUNCATES on open, and the
+              bytes were serialised afterwards, in the insertion expression.
+              Any throw from the serialiser therefore left the target at zero
+              bytes - the user's saved scenario destroyed by the call that
+              declined to overwrite it.
+      HOW     Reading, while adding P7-1(b): a writer that can now throw makes
+              the ordering reachable, so the ordering had to be checked. Then
+              driven.
+      REACH   Before P7-1(b) it needed a throw from the serialiser itself, and
+              the only one available was std::bad_alloc - narrow, but the
+              ordering was already wrong and nothing pinned it, which is why
+              this is a defect in its own right rather than fallout from
+              P7-1. Now an unspellable enum reaches it as an ordinary refusal.
+              After G5 gives the GUI a Save button, that is one bad combo-box
+              index away from a user's saved scenario.
+      FIX     Serialise into a string BEFORE opening the file. One line moved,
+              and it makes the whole call all-or-nothing with respect to the
+              target. TEST "a scenario the writer refuses does not destroy the
+              target file": write a good scenario, attempt an unwritable one
+              over it, require the bytes unchanged. VERIFIED FAILING WHEN
+              REVERTED (the file is empty).
+      DOCS    scenario_io.hpp's write_scenario_file comment states it.
+
+P7-3  THE CANONICAL FORM ENDED TWO LINES IN A SPACE, AND CI COMPARED
+      THOSE BYTES
+      CLASS   D-E (portability leakage), in its tooling rather than its locale
+              form - the same family as the CRLF rule: a property of the file
+              that survives our code and not the things that carry it.
+      WHERE   engine/src/sim/scenario_io.cpp, write_scenario's `kv` lambda
+              (`out << key << " = " << value`), C8; and examples/cask.nse
+              lines 100-101, C9.
+      WHAT    A key with an empty value was written `key = ` - with the
+              separator's trailing space still on it. Two keys can legally be
+              empty in a scenario that validates (a flux tally's `edges_MeV`
+              and its `dose_table`), and examples/cask.nse has both, on the
+              disabled electron tally. So the committed reference file carried
+              two lines ending in a space, and CI compares that file to
+              `nse_cli print` BYTE FOR BYTE (G1-D10).
+              Trailing whitespace is not a neutral byte: `git diff --check`
+              reports it as an error (it does, on those exact two lines - that
+              is how this was confirmed rather than argued), `git apply
+              --whitespace=fix` strips it and is what `git am` does by
+              DEFAULT, and every editor with "trim trailing whitespace on
+              save" does the same. Any of those rewrites the file, and the
+              byte-exact guarantee fails through an edit nobody made, in a job
+              whose failure message points at the writer.
+      HOW     Reading the canonical bytes with `cat -A` while checking section
+              5's "no trailing blank line" claim, then confirmed with git's own
+              verdict on the committed file.
+      REACH   Anyone who moves a change through `git am` or a patch file, or
+              opens examples/cask.nse in an editor configured the way most
+              are. It had not fired yet; it needed one contributor with a
+              default setting.
+      FIX     An empty value is written `key =`, so no line of a canonical
+              file ends in whitespace. The reader trims either way, so nothing
+              about what a file MEANS changes - and a file carrying the old
+              spelling still loads (tested), it is simply no longer a byte
+              fixed point until `print` normalises it, which is exactly the
+              weaker guarantee section 5 already gives hand-written files.
+              examples/cask.nse regenerated with `nse_cli print`: the whole
+              diff is the two trailing spaces, and NO NUMBER MOVED (`git diff`
+              shows 2 lines, both whitespace-only).
+              TESTS "no line of a canonical file ends in whitespace" (every
+              line of the canonical form, plus the two `key =` spellings
+              asserted present, plus the old spelling still reading and
+              normalising) and "examples/cask.nse is a byte-exact fixed point
+              of the writer". Both VERIFIED FAILING WHEN REVERTED.
+      DOCS    docs/scenario_format.md 5 gains it as canonical-form item 6;
+              examples/README.md says it where it describes the canonical
+              form; docs/edge_cases.txt has the entry, including what it costs
+              (an older file is no longer a byte fixed point).
+
+A NOTE ON THE SECOND TEST IN P7-3, WHICH IS NOT ABOUT WHITESPACE
+----------------------------------------------------------------
+Until this phase, guarantee 1 was pinned on examples/cask.nse only by the CI
+shell scripts (`nse_cli print f | diff - f`, in four runners and ci.yml). That
+is a check on the CLI, the shell and the runner as much as on the writer, it
+runs after a full build, and it is invisible to anyone running ctest. The new
+case reads the committed bytes and asserts write(read(bytes)) == bytes inside
+the unit suite, so a canonical-form change now fails in the same second as the
+change. The CLI checks stay - they cover the CLI's own byte path (Windows
+binary-mode stdout, G1-O5), which no unit test can.
+
+
+NO FINDINGS IN THE REST, WITH WHAT WAS DRIVEN
+---------------------------------------------
+* THE SCOPE RULES, enumerated and each traced to a validate() rule, a test and
+  both documents. Trimming: driven for all seven text fields (name, shell
+  label, preset name, inline material name, and the THREE dose tables) - the
+  sweep's leading-space, trailing-space and trailing-tab arms are rejected by
+  validate() everywhere, so none of them can reach a round trip. Non-finite
+  doubles: the sweep's +-inf and NaN arms over 31 double fields. Both material
+  forms: driven. The fourth is P7-1.
+* `inf`, SYMMETRIC, and proven from the ACCEPTED side as well as the rejected
+  one: the reader passes allow_inf for exactly three keys (electron_w_cut_MeV,
+  electron_k_cut_MeV, electron_s_max - three `real(true)` call sites
+  against fifteen plain `real()`), and a cask with all three at +inf validates, writes exactly
+  three `= inf` lines, and round trips. `-inf` and `nan` are written as `-inf`
+  and `nan`, which the reader refuses by name; no key accepts them.
+* -0.0 SURVIVES WITH ITS SIGN. It is the one value operator== cannot
+  distinguish from its opposite, so a field-equality round trip would pass even
+  if the sign were lost. Checked on the bits instead: `electron_mu_cut = -0.0`
+  writes `-0` and reads back with signbit set.
+* PRECISION 17, measured rather than quoted: 2 000 000 random binary64 values
+  (bit patterns from a Mersenne twister, non-finite ones skipped) through
+  `setprecision(17) << defaultfloat` and back - zero mismatches.
+* THE LOCALE GUARD, both paths. A globally imbued comma-decimal locale WITH
+  digit grouping ("\3", '.' as thousands separator) changes not one byte of a
+  cask whose seed is 1234567890123456789 and whose history count is 1234567 -
+  the integers go out through std::to_string, which no locale touches. The
+  ostream overload restores the caller's locale after a successful write, and
+  also when the writer throws: driven twice, once with a streambuf that fails
+  500 bytes into the document (ios_base::failure) and once with an unwritable
+  enum (std::invalid_argument). The second of those is now a committed test.
+* KEY AND SECTION ORDER, audited mechanically rather than by eye: a script
+  parses the key tables out of docs/scenario_format.md 3.1-3.8 and the section
+  and key order out of real canonical bytes (a cask given an inline
+  composition, so [shell.material] is in the dump), and diffs them. 10
+  distinct section names and 53 keys over a 16-section dump: exact match, in
+  order, including the S13 exception (a shell emits `material` and no
+  [shell.material], or the section and no `material` key, never both).
+* THE FIXED POINT, BY HAND: `nse_cli print examples/cask.nse | diff -` is
+  byte-identical after the regeneration, and the file is 2499 bytes (2501
+  before, minus the two spaces).
+* examples/cask.nse IS COMPARED FIELD FOR FIELD, not to a re-read of itself:
+  test_run_setup.cpp's "examples/cask.nse is the cask this file describes"
+  builds the cask IN CODE (cask_scenario(), from kCask, kSeed, log_edges()) and
+  compares the whole value. Checked, because the plan asked. One field is
+  exempt by construction - `histories`, which the test takes FROM the file so
+  the in-code builder can be parameterised - so the file's 2000 is pinned by
+  nothing. That is defensible (a history count is a run-length choice, and the
+  CLI overrides it) and is recorded here rather than changed.
+* THE ROUND-TRIP SUITE ASSERTS ITS FIXTURE VALIDATES, at the top of the scope
+  case, which is R5's finding and it is still true. Re-checked rather than
+  re-read: giving sample() a trailing space in its name makes the case fail at
+  test_scenario_io.cpp:275, `REQUIRE(problems.empty())`, instead of letting the
+  eight REQUIRE_FALSE(validate(...).empty()) cases below it pass vacuously.
+* WHAT SURVIVES THAT MIGHT SURPRISE, all driven through the round trip: a label
+  containing ` = `, one that reads `[shell]`, one starting with `#`, one that
+  is 4096 bytes long, a preset name with interior spaces, a scenario with 32
+  shells, an edge list with 200 entries, an inline composition with 100
+  elements, seed = UINT64_MAX. None of these is a hole - the format has no
+  quoting because a value runs to end of line, and the reader only treats `[`
+  and `#` specially at the START of a line.
+* HOT PATH: nothing in this phase's changes is reachable from the flight loop,
+  the crossing block or a cross-section lookup. write_scenario runs once per
+  save, validate() once per frame at most (the GUI's own call), and R24 is
+  seven switches over enumerators.
+* OPEN/CLOSED and SRP: R24 adds no branch per source or tally KIND - it is one
+  question per enum FIELD, and its switches are the mechanism by which adding a
+  kind is a compile error rather than a silent hole. The writer still names no
+  Process. validate() still judges semantics only: "is this value one the
+  format has a name for" is a representability question, which is the same
+  category the source doubles and the flux tallies were already in (R8, R17),
+  not a syntax rule - the reader cannot ask it, because a file has no spelling
+  for the value in the first place.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   422/422 passed    162 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   422/422 passed    DEBUG_TIME
+                                              (per-history energy audit live)
+  ZERO warnings in our own targets in both.
+
+422 = the 417 P6 closed with, plus the five TEST_CASEs added here (R24, the
+trailing-whitespace rule, the cask fixed point, the writer's throw path, and
+the file it must not destroy). All 422 names and all 76 tags were listed
+through --list-tests --reporter json and scanned byte by byte for CLAUDE.md's
+two rules: no non-ASCII, no semicolon.
+
+The three CLI checks pass by hand against a freshly built nse_cli: `validate`
+prints "examples/cask.nse: valid", `print | diff -` is byte-identical to the
+regenerated examples/cask.nse, and `run --histories 20 --quiet` exits 0. The
+three invocations in examples/README.md were also run as written, including
+`run --histories 500 --csv out/` - five CSVs, exit 0 - because a README command
+that does not work is a defect and this phase owns that file.
+
+SANITISERS: ASan + UBSan + LSan, Debug, -fno-sanitize-recover=all, over
+[scenario_io],[sim],[scenario],[compile] - 89 cases, 3257 assertions, all
+passed, no leak, no UB, no bad access. Both P7 drivers were then run against
+the same sanitised library and produced ZERO bytes of sanitiser output, which
+matters more than the suite here because they are what drives the changed
+functions: the 931-scenario sweep (0 violations) and the writer probe
+(14 checks). nse_cli was built in the same tree: `validate`, `print | diff -`
+(byte-identical) and a 5-history `run` are all clean.
+  ON THE ENUM CASES AND UBSAN, since the point of P7-1 is that they are legal:
+  GCC's -fsanitize=undefined includes -fsanitize=enum, and the committed test's
+  loop over all 256 ParticleType values draws no diagnostic - which is the
+  expected answer for an enum with a fixed underlying type and the reason that
+  loop is the one written down. The sweep DRIVER additionally casts out-of-set
+  values into the five enums that have no fixed underlying type; that is
+  undefined behaviour, it drew no diagnostic either, and it is stated here
+  rather than relied on. No committed test does it.
+
+NO CASK NUMBER MOVED. examples/cask.nse changed by exactly two bytes - the
+trailing space on `edges_MeV =` and on `dose_table =`, both on the disabled
+electron tally - and `git diff` shows those two lines and nothing else. The
+argument P6 used still holds and is independent of that diff: precision-17
+defaultfloat round-trips a binary64 exactly, so distinct doubles print as
+distinct bytes, and `print | diff -` would show any double that had moved. It
+shows nothing else.
+
+
+P7 EXIT: MET
+------------
+"An independent sweep at zero violations; the byte fixed point re-verified by
+hand; the locale test extended to the writer's error path." All three, plus the
+two the plan folded into them: the sweep was written from the spec rather than
+from the committed fixture and found a defect class three earlier passes had
+swept past (931 scenarios, 20 violations before, 0 after); the fixed point was
+re-verified by hand AND is now pinned inside the unit suite rather than only by
+four CI shell scripts; and the writer's error path is driven twice, once by a
+failing streambuf and once by a refusal, with the caller's locale asserted
+restored in both. Three defects fixed, each with a test verified failing when
+reverted, each half of P7-1 separately. P8 may start.
