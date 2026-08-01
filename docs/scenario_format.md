@@ -398,7 +398,15 @@ The writer emits a **canonical** file:
    default. The single exception is the `material` / `[shell.material]` pair,
    where exactly one of the two forms is emitted per shell (S13);
 5. one blank line between sections, no comments, LF newlines, no trailing
-   blank line beyond the final `\n`.
+   blank line beyond the final `\n`;
+6. **no trailing whitespace on any line.** A key whose value is empty is
+   written `key =`, not `key = `. The reader trims either way, so this is not
+   about meaning — it is about the other tools that touch the file.
+   `git apply --whitespace=fix` (what `git am` does by default) and any editor
+   that strips trailing space on save would otherwise rewrite a canonical file
+   into one the writer no longer reproduces, breaking the byte-exact guarantee
+   below through an edit nobody made. `git diff --check` calls such a line an
+   error, and it was right: `examples/cask.nse` carried two.
 
 Two guarantees, both pinned by test:
 
@@ -409,7 +417,7 @@ Two guarantees, both pinned by test:
   bit-identical.
 
 The `validate()` qualifier on the second guarantee is load-bearing, and the
-rules that earn it are the ones a file cannot express. All three are
+rules that earn it are the ones a file cannot express. All four are
 `validate()` problems, so a scenario that passes it can always be written and
 read back:
 
@@ -423,14 +431,26 @@ read back:
   `enabled = false` still writes its `edges_MeV` and its `dose_table`, so both
   are held to the same representability rules as a scored tally's
   (section 3.8);
+- an **enum value outside the set this document names** — a `species` that is
+  not one of the four, a `thermal_law` that is not one of the three. A
+  `Scenario` is plain data and the type system does not stop one:
+  `ParticleType` has a fixed underlying type, so all 256 byte values are
+  values of it, and three thermal laws occupy a two-bit range that holds four.
+  The writer has no placeholder to emit for such a value and refuses
+  (`std::invalid_argument`) rather than writing a token the reader would
+  reject. The rule matters most for the case that needs no cast at all: the
+  day the engine's `ParticleType` gains a species this format does not spell,
+  every scenario using it would otherwise validate clean and save to a file
+  that could never be opened again;
 - a shell holding *both* a preset name and an inline composition (S13's
   value-side half): the writer emits only the preset, so the composition would
   be dropped silently. The file has no way to spell both, and neither does a
   scenario that validates.
 
-Note the second and third differ in how they fail. A non-finite double throws
-on read-back, loudly; the double material form parses cleanly and returns a
-*different* scenario, which is the quieter and therefore worse of the two.
+Note how differently they fail. A non-finite double throws on read-back and an
+unspellable enum on write, both loudly; the double material form parses
+cleanly and returns a *different* scenario, which is the quieter and therefore
+worse of the three shapes.
 
 A hand-written file need only satisfy the weaker
 `read(write(read(f))) == write(read(f))` — writing normalises it.
