@@ -1042,7 +1042,7 @@ TEST HARNESS
   beside its existing non-ASCII sibling (same seam, different failure mode).
 
 
-PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P6)
+PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
 ---------------------------------------------------------
 
 * Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
@@ -1074,6 +1074,22 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P6)
   and (3) come back as a different scenario, quietly, while (2) throws on
   read-back - and the quiet one is the dangerous one, because a GUI Save
   reports success and the loss surfaces only on the next Load.
+  EXTENDED IN PLACE (the P7 pass over the writer): there is a FOURTH rule, and
+  it sits one type-system layer below the other three. An ENUM field can hold a
+  value the format has no spelling for - a Scenario is plain data, ParticleType
+  has a fixed underlying type so all 256 byte values are values of it, and
+  ThermalLaw's three laws sit in a two-bit value range that holds four - and
+  the writer used to emit `?` for one and carry on, producing a file no reader
+  accepts, with write_scenario_file truncating the user's existing file to do
+  it. Neither cast is undefined behaviour, so both are reachable today; the
+  reach that needs no cast at all is the day ParticleType gains a species the
+  .nse tables do not, when every scenario using it would validate clean and
+  save to a file that could never be opened again. validate()'s R24 now refuses
+  such a value (by SWITCH, so -Wswitch makes that day a compile error rather
+  than a runtime surprise) and the writer throws std::invalid_argument instead
+  of inventing a token. The four rules have three failure shapes between them:
+  (1) and (3) come back as a different scenario quietly, (2) throws on
+  read-back, (4) throws on write.
 
 * Phase 9 G1 review (an "unused" key is still a WRITTEN key): the canonical form
   emits every key of every section always, so the source doubles a given
@@ -1547,3 +1563,24 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P6)
   and subnormal cases pass with or without the fix, so the mac CI leg is what
   actually enforces those two - the range cases at both ends fail everywhere if
   the rule is wrong, because the reader reads the magnitude off the token.
+
+* Phase 9 G1 review P7 (a canonical file has no trailing whitespace, because
+  the tools that touch a file are part of its round trip): a key whose value is
+  empty is written `key =`, not `key = `. The reader trims a value either way,
+  so this changes nothing about what a file MEANS - it is about everything else
+  that edits one. `git apply --whitespace=fix` is what `git am` does by
+  default, `git diff --check` reports a trailing space as an error, and editors
+  strip them on save; any of those silently rewrites a canonical file, and
+  section 5's byte-exact guarantee then fails through an edit nobody made.
+  examples/cask.nse carried exactly two such lines - the disabled electron
+  tally's empty `edges_MeV` and `dose_table` - and CI compares that file to
+  `nse_cli print` byte for byte, so the repo's own gate was one whitespace-
+  stripping tool away from red for a reason that has nothing to do with the
+  engine. The committed file was regenerated; no number in it moved (only the
+  two trailing spaces are gone, which `git diff` shows in full).
+  A file written by an older build, or one padded by hand, still LOADS - the
+  reader trims - so this is a change to what the writer emits, not to what the
+  format accepts. What it costs is that such a file is no longer a byte fixed
+  point of the writer: it satisfies only the weaker
+  read(write(read(f))) == write(read(f)) that section 5 already grants
+  hand-written files, and running `print` over it makes it canonical again.

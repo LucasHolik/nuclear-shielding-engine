@@ -19,10 +19,13 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -254,10 +257,11 @@ TEST_CASE("everything validate() accepts survives read(write(s))",
           "[sim][scenario_io][validation][committed]")
 {
   // The reverse round-trip guarantee is SCOPED to scenarios validate()
-  // accepts (docs/scenario_format.md 5), and the rules that earn the scope are
-  // the things a file cannot express. Every one of them is checked here from
-  // the I/O side, so the coupling between the two rule sets is pinned in one
-  // place: if any of these validate() rules is ever relaxed, this fails.
+  // accepts (docs/scenario_format.md 5), and the FOUR rules that earn the
+  // scope are the things a file cannot express. Every one of them is checked
+  // here from the I/O side, so the coupling between the two rule sets is
+  // pinned in one place: if any of these validate() rules is ever relaxed,
+  // this fails.
   const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
 
   // The fixture itself must validate, ASSERTED rather than assumed: every
@@ -365,6 +369,18 @@ TEST_CASE("everything validate() accepts survives read(write(s))",
   CHECK_FALSE(read_scenario(write_scenario(both_forms), "<memory>") ==
               both_forms);
 
+  // (e) an enum value the format has no spelling for. A Scenario is plain
+  // data, and ParticleType has a fixed underlying type, so this cast is well
+  // defined and the field really can hold it. This one fails on the WRITE -
+  // the writer has no token to emit and refuses rather than inventing one -
+  // which is a third failure shape beside (b)'s throw on read-back and (d)'s
+  // quiet difference. The exhaustive form of the rule lives in
+  // test_scenario.cpp with R24.
+  Scenario alien = sample();
+  alien.source.species = static_cast<ParticleType>(5);
+  REQUIRE_FALSE(nse::sim::validate(alien, data).empty());
+  CHECK_THROWS_AS(write_scenario(alien), std::invalid_argument);
+
   // The sample itself is valid, so it round trips - which is the guarantee.
   REQUIRE(nse::sim::validate(sample(), data).empty());
   REQUIRE(read_scenario(write_scenario(sample()), "<memory>") == sample());
@@ -380,6 +396,62 @@ TEST_CASE("the canonical form is LF-only with one trailing newline",
   // Every byte is ASCII.
   for(unsigned char c : canonical)
     REQUIRE(c <= 0x7f);
+}
+
+TEST_CASE("no line of a canonical file ends in whitespace",
+          "[sim][scenario_io][committed]")
+{
+  // An empty value is written `key =`, not `key = `. The reader trims either
+  // way, so this is not about what the file MEANS - it is about everything
+  // else that touches it. `git apply --whitespace=fix` is what `git am`
+  // does by default, `git diff --check` calls a trailing space an error, and
+  // editors strip them on save; any of those silently rewrites a canonical
+  // file, and the byte-exact guarantee (docs/scenario_format.md 5) then fails
+  // on a file nobody knowingly edited.
+  const std::string canonical = write_scenario(sample());
+  std::size_t start = 0;
+  while(start < canonical.size())
+  {
+    const std::size_t nl = canonical.find('\n', start);
+    REQUIRE(nl != std::string::npos);
+    const std::string line = canonical.substr(start, nl - start);
+    INFO("line: '" << line << "'");
+    REQUIRE_FALSE(line.ends_with(' '));
+    REQUIRE_FALSE(line.ends_with('\t'));
+    start = nl + 1;
+  }
+  // The empty values of the disabled electron tally are what makes that
+  // non-vacuous: sample() leaves its edge list and dose table empty.
+  REQUIRE(canonical.find("edges_MeV =\n") != std::string::npos);
+  REQUIRE(canonical.find("dose_table =\n") != std::string::npos);
+
+  // The older spelling still READS - a file written before this rule, or one
+  // a user padded by hand, is not rejected; writing it back normalises it.
+  std::string padded = canonical;
+  const std::size_t at = padded.find("dose_table =\n");
+  padded.replace(at, std::string("dose_table =\n").size(), "dose_table = \n");
+  REQUIRE(read_scenario(padded, "<padded>") == sample());
+  REQUIRE(write_scenario(read_scenario(padded, "<padded>")) == canonical);
+}
+
+TEST_CASE("examples/cask.nse is a byte-exact fixed point of the writer",
+          "[sim][scenario_io][validation][committed]")
+{
+  // Guarantee 1 of docs/scenario_format.md 5, on the one file that has to keep
+  // meeting it: the committed reference scenario. CI checks the same thing
+  // through `nse_cli print | diff` (G1-D10), which is a check on the CLI as
+  // much as on the writer - this pins the writer itself, so a canonical-form
+  // change fails in the unit suite rather than three jobs later.
+  const std::filesystem::path path =
+      std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse";
+  std::ifstream in(path, std::ios::binary);
+  REQUIRE(in);
+  std::ostringstream buffer;
+  buffer << in.rdbuf();
+  const std::string bytes = buffer.str();
+
+  REQUIRE(write_scenario(read_scenario(bytes, path.string())) == bytes);
+  REQUIRE(bytes.find('\r') == std::string::npos);
 }
 
 TEST_CASE("scenario I/O is locale independent", "[sim][scenario_io][committed]")
@@ -439,6 +511,61 @@ TEST_CASE("the writer imbues the stream it is given, and puts it back",
   // The caller's locale survives the call.
   CHECK(std::use_facet<std::numpunct<char>>(out.getloc()).decimal_point() ==
         ',');
+}
+
+TEST_CASE("the writer puts the caller's locale back on the THROW path too",
+          "[sim][scenario_io]")
+{
+  // Restoring only on the way out through the bottom would be a guard that
+  // works right up to the first time it matters. The scenario below cannot be
+  // written (R24 - an enum the format has no spelling for), so the writer
+  // unwinds from the middle of the document.
+  struct CommaDecimal : std::numpunct<char>
+  {
+    char do_decimal_point() const override { return ','; }
+  };
+  Scenario unwritable = sample();
+  unwritable.source.species = static_cast<ParticleType>(7);
+
+  std::ostringstream out;
+  out.imbue(std::locale(std::locale::classic(), new CommaDecimal));
+  CHECK_THROWS_AS(write_scenario(out, unwritable), std::invalid_argument);
+  CHECK(std::use_facet<std::numpunct<char>>(out.getloc()).decimal_point() ==
+        ',');
+}
+
+TEST_CASE("a scenario the writer refuses does not destroy the target file",
+          "[sim][scenario_io]")
+{
+  // ofstream truncates on open, so serialising THEN opening is the difference
+  // between a refusal and a refusal that empties the file it refused to
+  // replace. The GUI's Save is the caller that makes this matter.
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() /
+      ("nse_write_refusal_" + std::to_string(::rand()) + ".nse");
+  nse::sim::write_scenario_file(path, sample());
+  const std::string before = [&] {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    return buf.str();
+  }();
+  REQUIRE(before == write_scenario(sample()));
+
+  Scenario unwritable = sample();
+  unwritable.source.species = static_cast<ParticleType>(9);
+  CHECK_THROWS_AS(nse::sim::write_scenario_file(path, unwritable),
+                  std::invalid_argument);
+
+  const std::string after = [&] {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    return buf.str();
+  }();
+  CHECK(after == before);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
 }
 
 TEST_CASE("the reader tolerates one trailing CR per line",

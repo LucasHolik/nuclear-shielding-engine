@@ -750,7 +750,10 @@ which is the stage's headline seam:
   locale cannot change a byte and every double round-trips bit-exactly — and the
   reader defines its own decimal grammar and range rule rather than inheriting
   `num_get`'s, which differs between standard libraries, so a `.nse` file means
-  the same thing on every platform we ship.
+  the same thing on every platform we ship. The writer has no placeholder
+  token: a `Scenario` holding a value the format cannot spell is refused, never
+  written as something the reader would reject (`validate()` says so first, in
+  the user's terms — that is what scopes the round-trip guarantee).
 - `report` — the text report and the CSV interchange format (headers, units and
   column order fixed and pinned by golden-string test). It lives here rather than
   in the CLI because the Results panel exports the same bytes in G5.
