@@ -8,10 +8,17 @@
 // disagree, the document is right.
 //
 // The reader is STRICT. An unknown key, an unknown section, a missing required
-// key, a duplicate scalar key, a malformed number, or a version this build does
-// not implement is a hard error carrying the 1-based line number and the
-// offending text. It never guesses and never defaults silently (the Phase 0
-// loader precedent: never extrapolate, hard-error instead).
+// key, a duplicate scalar key, a malformed number, a number no double can hold
+// (too large, or small enough to round away to nothing - both are errors, not
+// silent substitutions), or a version this build does not implement is a hard
+// error carrying the 1-based line number and the offending text. It never
+// guesses and never defaults silently (the Phase 0 loader precedent: never
+// extrapolate, hard-error instead).
+//
+// The number GRAMMAR and that range rule are the format's own, not the host
+// standard library's: num_get's differ between libstdc++ and libc++ in both
+// directions, which made the same file mean two things (docs/scenario_format.md
+// 1.1).
 //
 // SYNTAX is all this layer judges. Whether the radii increase, whether the
 // source sits inside the geometry, whether a dose table covers the bins - those

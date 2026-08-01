@@ -2663,3 +2663,50 @@ that walks the underflow boundary at the ULP. The large-end driver gained a
 case in the process - a saturated NEGATIVE exponent
 (1e-99999999999999999999) must be refused as too SMALL, not too large, which
 is the one way the magnitude scan's sign could have been wrong.
+
+
+P6 ADDENDUM 2 - THE DOC AUDIT BEFORE MERGE, AND TWO DRIFTS IT CAUGHT
+====================================================================
+Asked whether the rest of the documentation was merge-ready. Audited rather
+than answered: every doc in the repo checked against what this branch changed,
+by grep and by reading, not by memory.
+
+TWO DRIFTS FOUND, BOTH INTRODUCED BY P6 ITSELF WITHIN THE HOUR - which is the
+point worth recording. This phase spent its whole length hunting D-C (a
+document promising what the code does not do), and then created two instances
+of it while fixing the thing it found.
+
+  * docs/scenario_format.md's S8 row read "... or a real too large for a
+    double". Written when the large end was the only new error; the small end
+    landed in the addendum and the row was not revisited. Now: "outside the
+    range a double can hold - too large OR small enough to vanish".
+  * engine/include/nse/sim/scenario_io.hpp's opening paragraph enumerates what
+    the reader hard-errors on and said "a malformed number". A number out of
+    range at either end is not malformed - that distinction is the whole of
+    P6-3. The header now names it, and says in one sentence that the grammar
+    and the range rule are the format's rather than the host's, which is the
+    seam's contract and was documented only in the .cpp and the spec.
+
+EVERYTHING ELSE CHECKED AND CLEAN
+  * README.md - the exit-code table already covers the directory case: `1` is
+    "I/O or run failure", which is what a directory now exits with, so the
+    change needed no README edit and P9 inherits a code that already matches
+    the documented table.
+  * examples/README.md - describes the canonical form only, nothing about
+    number grammar.
+  * ARCHITECTURE.md - the scenario_io bullet was updated when P6 landed and
+    says "its own decimal grammar and range rule", which covers both ends.
+  * docs/scenario_format.md 5 and scenario_io.hpp both say THREE things a file
+    cannot express. Still three: the underflow rule adds no fourth, because a
+    Scenario cannot HOLD a value that underflows - a nonzero double is at least
+    4.9e-324 and writes and reads back intact. Checked rather than assumed,
+    since a fourth would have been a round-trip scope change.
+  * docs/physics_and_simulation.typ / .pdf - do not mention the .nse format at
+    all (the one grep hit was the word "sense"), and both last moved in the
+    same commit, so the PDF is in sync and needs no rebuild.
+  * docs/data_format.md - the binary data format, untouched.
+  * No document anywhere quotes a test count, so 415 -> 417 staled nothing.
+  * CLAUDE.md, plan.txt, rough_plan.txt, future_work.txt - nothing about the
+    reader's number rules.
+
+Release 417/417 after the two fixes.

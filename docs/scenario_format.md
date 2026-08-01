@@ -134,7 +134,7 @@ except the three whose subject is the file as a whole rather than a line
 | S5   | a duplicate scalar key within one section instance                            |
 | S6   | a duplicate section (for the non-repeatable sections)                        |
 | S7   | a missing required key (see section 3 — **every** key of a present section is required); reported against the section's header line |
-| S8   | a malformed number, bool, enum, vec3 or list, or a real too large for a double (section 1.1) |
+| S8   | a malformed number, bool, enum, vec3 or list, or a real outside the range a double can hold — too large **or** small enough to vanish (section 1.1) |
 | S9   | an integer that does not fit `uint64_t`, or a negative integer                |
 | S10  | `format_version` absent, not first, or a version this build does not implement |
 | S11  | a missing required section, or no `[shell]` section at all                   |
