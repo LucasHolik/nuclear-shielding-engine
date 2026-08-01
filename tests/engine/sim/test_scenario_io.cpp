@@ -629,9 +629,9 @@ TEST_CASE("S8: a real too large for a double says so, and a subnormal loads",
                 tweak("energy_MeV = 1", std::string("energy_MeV = ") + fits),
                 "<m>")
                 .source.energy_MeV > 0.0);
-  // A zero is a zero however large its exponent, and an exponent no `long`
-  // holds underflows rather than overflowing when it is negative.
-  for(const char *zero : {"0e999999", "0.0e400", "1e-99999999999999999999"})
+  // A zero is a zero however large its exponent: the magnitude scan must not
+  // mistake `0e999999` for something enormous.
+  for(const char *zero : {"0e999999", "0.0e400"})
     REQUIRE(read_scenario(
                 tweak("weight_cutoff = 1e-12",
                       std::string("weight_cutoff = ") + zero),
@@ -647,12 +647,43 @@ TEST_CASE("S8: a real too large for a double says so, and a subnormal loads",
   REQUIRE(read_scenario(
               tweak("weight_cutoff = 1e-12", "weight_cutoff = 1e-320"), "<m>")
               .vr.weight_cutoff > 0.0);
-  // Below the smallest subnormal there is nothing left to round to but zero,
-  // and zero is what every consuming rule then refuses (weight_cutoff is the
-  // one key where 0 is legal, and it means "no floor" - see edge_cases).
-  REQUIRE(read_scenario(
-              tweak("weight_cutoff = 1e-12", "weight_cutoff = 1e-999"), "<m>")
-              .vr.weight_cutoff == 0.0);
+}
+
+TEST_CASE("S8: a real too small for a double is an error, not a silent zero",
+          "[sim][scenario_io][committed]")
+{
+  // The small end mirrors the large one, and for the reason a file gives
+  // itself: a scenario that means zero spells it `0`, so a number that comes
+  // back as zero having been written as something else lost every digit it
+  // had. There is no threshold to argue about here - the boundary is exactly
+  // where the value stops existing.
+  for(const char *gone : {"1e-999", "-1e-999", "1e-324",
+                          "0.00000000000000000001e-400",
+                          "1e-99999999999999999999"})
+    expect_error(tweak("weight_cutoff = 1e-12",
+                       std::string("weight_cutoff = ") + gone),
+                 48, "too small for a double");
+
+  // Ordinary rounding is untouched, and the boundary is exact: half the
+  // smallest subnormal rounds UP to it and loads, one ulp less rounds to zero
+  // and is refused. Both are host-independent, so unlike the hex and subnormal
+  // arms above these fail everywhere if the rule is wrong.
+  REQUIRE(read_scenario(tweak("weight_cutoff = 1e-12",
+                              "weight_cutoff = 2.4703282292062328e-324"),
+                        "<m>")
+              .vr.weight_cutoff == std::numeric_limits<double>::denorm_min());
+  expect_error(tweak("weight_cutoff = 1e-12",
+                     "weight_cutoff = 2.4703282292062327e-324"),
+               48, "too small for a double");
+
+  // A zero is a zero however it is spelled, and however large its exponent -
+  // the rule is about losing digits, and a zero has none to lose.
+  for(const char *zero : {"0", "0.0", "-0", "0e999999", "0.0e400"})
+    REQUIRE(read_scenario(
+                tweak("weight_cutoff = 1e-12",
+                      std::string("weight_cutoff = ") + zero),
+                "<m>")
+                .vr.weight_cutoff == 0.0);
 }
 
 TEST_CASE("S9: an integer that does not fit or carries a sign",
@@ -778,4 +809,25 @@ TEST_CASE("a missing scenario file is a syntax error with line 0",
 {
   REQUIRE_THROWS_AS(nse::sim::read_scenario_file("no/such/file.nse"),
                     ScenarioSyntaxError);
+}
+
+TEST_CASE("a directory is refused as a directory", "[sim][scenario_io]")
+{
+  // A directory OPENS on POSIX and reads as nothing, so it used to arrive at
+  // the parser as an empty document and come back "no 'format_version' line;
+  // this is not a scenario file" - true, and not what the user needs told.
+  // "." is a directory on every platform the suite runs on and needs no
+  // fixture written to disk.
+  try
+  {
+    nse::sim::read_scenario_file(".");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    INFO("message: " << ex.what());
+    CHECK(ex.line() == 0);
+    CHECK_THAT(ex.detail(),
+               Catch::Matchers::ContainsSubstring("is a directory"));
+  }
 }

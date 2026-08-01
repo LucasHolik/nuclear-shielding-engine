@@ -17,6 +17,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -379,19 +380,31 @@ private:
     //   * a magnitude no double can hold is a hard error, like an integer that
     //     does not fit (S9) - it is a number, so saying "expected a number"
     //     tells the user nothing;
-    //   * anything smaller than the smallest subnormal is the correctly
-    //     rounded value, 0, exactly as 0.1 is rounded to the nearest double.
+    //   * so is one too SMALL to hold, for the symmetric reason: a value that
+    //     rounds all the way to zero is not the number that was written, and a
+    //     file that means zero spells it `0`.
     // WHICH of the two a failure was is decided from the TEXT, not from the
     // value the failed conversion happened to leave behind - that value is
     // numeric_limits::max() under one library ([facet.num.get.virtuals]) and
     // strtod's own +-inf under another, and a third could leave anything at
     // all. It needs no guessing: the grammar already passed, so a failure is a
     // range failure, and a number whose leading digit sits at or above 10^308
-    // is the only kind that can be too LARGE (DBL_MAX is 1.79e308). Everything
-    // else that fails underflowed, and underflow keeps the rounded value.
+    // is the only kind that can be too LARGE (DBL_MAX is 1.79e308).
     if(conversion_failed && !scanned.zero && scanned.magnitude >= 308)
       bad("number too large for a double; the largest magnitude a scenario "
           "file can carry is about 1.8e308");
+
+    // The small end needs no threshold of its own, which is why there is no
+    // constant here to argue about: the boundary is where the number stops
+    // existing. A written value with a significant digit that comes back as
+    // exactly zero lost EVERY digit of what it said, and -0.0 == 0.0 catches
+    // the negative side. Ordinary rounding is untouched - 1e-320 is a real
+    // (subnormal) value and loads as itself, exactly as 0.1 loads as the
+    // nearest double to 0.1.
+    if(!scanned.zero && v == 0.0)
+      bad("number too small for a double; it rounds to zero, and a scenario "
+          "file that means zero spells it '0' (the smallest magnitude one can "
+          "carry is about 4.9e-324)");
     return v;
   }
 
@@ -845,10 +858,26 @@ Scenario read_scenario(std::istream &in, const std::string &origin)
 
 Scenario read_scenario_file(const std::filesystem::path &path)
 {
+  // A DIRECTORY opens successfully (POSIX lets it, and libstdc++'s filebuf
+  // does) and then reads as nothing, so without this it arrived at the parser
+  // as an empty document and came back "no 'format_version' line; this is not
+  // a scenario file" - true of a directory, and not what the user needs told.
+  std::error_code ec;
+  if(std::filesystem::is_directory(path, ec))
+    throw ScenarioSyntaxError(path.string(), 0,
+                              "is a directory, not a scenario file");
   std::ifstream in(path, std::ios::binary);
   if(!in)
     throw ScenarioSyntaxError(path.string(), 0, "cannot open scenario file");
-  return read_scenario(in, path.string());
+
+  std::ostringstream buffer;
+  buffer << in.rdbuf();
+  // An I/O error part-way through would otherwise be parsed as though the file
+  // simply ended there. (failbit alone is not it: inserting ZERO characters
+  // sets it, which is just an empty file.)
+  if(in.bad())
+    throw ScenarioSyntaxError(path.string(), 0, "cannot read scenario file");
+  return read_scenario(buffer.str(), path.string());
 }
 
 // --- the writer ------------------------------------------------------------

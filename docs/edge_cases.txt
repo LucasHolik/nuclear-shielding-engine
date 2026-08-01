@@ -1516,26 +1516,34 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P6)
   "expected a number" under libc++ and a subnormal under libstdc++ (measured
   with libc++ 18 on glibc; whether Darwin's own libc sets ERANGE for subnormals
   was NOT measured, so the macOS half of this one is inferred where the hex
-  half above is not - that one is libc++'s grammar and needs no libc at all). The second is worse than it looks: it breaks section 5's
-  reverse round-trip guarantee on that platform for a scenario the guarantee
-  covers. The decided behaviour, now identical on both: the documented decimal
+  half above is not - that one is libc++'s grammar and needs no libc at all).
+  The second is worse than it looks: it breaks section 5's reverse round-trip
+  guarantee on that platform for a scenario the guarantee covers. The decided behaviour, now identical on both: the documented decimal
   grammar and nothing else; a magnitude above about 1.8e308 is a hard error
   naming the range (not "expected a number" - it IS a number, and the integer
-  path already says "does not fit in 64 bits"); anything below the smallest
-  subnormal rounds to 0 like any other rounding. `1e-999` therefore reads as
-  0 with no complaint, which is deliberate, and where that 0 goes was driven
-  key by key over the canonical cask rather than argued: every key for which 0
-  is not a legal value is refused by validate(), naming the key and the value -
-  both radii, importance, energy_MeV, watt_a_MeV, watt_e_max_MeV, both cutoffs,
-  f_max, s_max, roulette_weight, roulette_survival, a tally edge, and
-  weight_cutoff under implicit capture (R22). The keys that DO accept 0 accept
-  it as a documented mode, not as a mistake: watt_b_per_MeV = 0 is the pure
-  Maxwellian (R6), electron_mu_cut = 0 is an ordinary split cosine, a vec3
-  component of 0 is a position or a direction axis, and weight_cutoff = 0 is
-  "no floor", which is inert in analog transport and refused when implicit
-  capture is on. The two electron cuts accept 0 only in the arms where they are
-  inert anyway (kerma with a neutral source); under `coupled` R11/R12 refuse
-  it, because a finite cut must exceed energy_cutoff_MeV.
-  Pinned by two TEST_CASEs in tests/engine/sim/test_scenario_io.cpp;
-  note that on a libstdc++ host the hex and subnormal cases pass with or
-  without the fix, so the mac CI leg is what actually enforces them.
+  path already says "does not fit in 64 bits"), and a magnitude that rounds all
+  the way to zero (below about 4.9e-324) is a hard error for the symmetric
+  reason: it is not the number that was written, it is the total loss of it,
+  and a file that means zero spells it `0`. There is no chosen threshold at
+  either end - both are the point where the value stops existing - and
+  ordinary rounding is untouched in between, subnormals included: 1e-320 loads
+  as the tiny real value it is, exactly as 0.1 loads as the nearest double to
+  0.1. The boundary is exact and was driven at the ulp: half the smallest
+  subnormal rounds UP to it and loads, one ulp less rounds to zero and is
+  refused, identically under both standard libraries.
+    CORRECTED HERE FROM THIS ENTRY'S FIRST VERSION, which had the reader accept
+    an underflow as 0 and documented where those zeros went (13 keys refuse a
+    0, and the four that accept it - watt_b_per_MeV = 0 the pure Maxwellian,
+    electron_mu_cut = 0 an ordinary split cosine, a vec3 component, and
+    weight_cutoff = 0 meaning "no floor" - accept it as a documented mode).
+    That survey stands and is why the old behaviour was defensible; it is not
+    why it was right. The owner's call, and the better rule: if zero is what is
+    meant, zero is what is written, so the reader no longer substitutes one.
+    Refusing costs nothing elsewhere - a nonzero double always prints as at
+    least 4.9e-324, so the writer can never emit a token this rule rejects and
+    section 5's round trip is untouched.
+  Pinned by three TEST_CASEs in tests/engine/sim/test_scenario_io.cpp (the
+  grammar, the large end, the small end); note that on a libstdc++ host the hex
+  and subnormal cases pass with or without the fix, so the mac CI leg is what
+  actually enforces those two - the range cases at both ends fail everywhere if
+  the rule is wrong, because the reader reads the magnitude off the token.
