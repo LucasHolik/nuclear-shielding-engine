@@ -84,12 +84,13 @@ another. A scenario means one thing everywhere.
   exactly, and something below the smallest subnormal (`1e-999`) reads as `0`.
   Every key where `0` is not a legal value refuses it in `validate()`.
 
-This too is the format's decision rather than the host's. `strtod` reports a
-subnormal result as `ERANGE` on both glibc and Darwin, and libc++ forwards
-every `ERANGE` as a stream failure while libstdc++ forwards only overflow — so
-left to the stream, `weight_cutoff = 1e-320` (a value `validate()` accepts and
-the writer emits verbatim) would load on Linux and be unreadable on macOS,
-breaking section 5's round trip on one platform only.
+This too is the format's decision rather than the host's. POSIX leaves it to
+the C library whether a **subnormal** result of `strtod` sets `ERANGE` (it
+"may"), glibc does, and libc++ forwards every `ERANGE` as a stream failure
+where libstdc++ forwards only overflow — so left to the stream,
+`weight_cutoff = 1e-320` (a value `validate()` accepts and the writer emits
+verbatim) loads under one standard library and is unreadable under the other,
+breaking section 5's round trip on whichever platform ships the strict pair.
 
 **Locale independence.** Doubles are written and read through
 `std::istringstream` / `std::ostringstream` imbued with `std::locale::classic()`
