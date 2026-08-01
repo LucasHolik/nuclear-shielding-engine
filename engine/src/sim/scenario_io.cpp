@@ -326,9 +326,10 @@ private:
     // The text is a well-formed real, so a failure here is a MAGNITUDE
     // question - and which magnitudes the host reports is the second half of
     // the same portability problem: libc++ forwards every strtod ERANGE as
-    // failbit, and glibc and Darwin both set ERANGE for a subnormal result, so
-    // `weight_cutoff = 1e-320` is a hard "expected a number" there and a
-    // subnormal here. Decide it once, in our own terms:
+    // failbit, and POSIX leaves it up to the C library whether a SUBNORMAL
+    // result sets ERANGE ("may"), which glibc does. Measured with libc++ on
+    // glibc: `weight_cutoff = 1e-320` is a hard "expected a number" there and a
+    // subnormal under libstdc++. Decide it once, in our own terms:
     //   * a magnitude no double can hold is a hard error, like an integer that
     //     does not fit (S9) - it is a number, so saying "expected a number"
     //     tells the user nothing;
