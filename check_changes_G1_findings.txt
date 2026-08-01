@@ -3012,10 +3012,19 @@ NO FINDINGS IN THE REST, WITH WHAT WAS DRIVEN
 
 THE SUITE, AS THE STANDING RULE ASKS
 ------------------------------------
-  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   422/422 passed    162 s
-  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   422/422 passed    DEBUG_TIME
-                                              (per-history energy audit live)
-  ZERO warnings in our own targets in both.
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   422/422 passed    187 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   422/422 passed   1483 s
+                                              (per-history energy audit live,
+                                               ctest -j2, otherwise idle)
+  ZERO warnings in our own targets in both, and both legs ran against the
+  COMMITTED source: Release was re-run over the committed tree from scratch
+  (three CLI checks included), and an incremental rebuild of the Debug tree
+  afterwards recompiles NOTHING, which is the check that the tree tested and
+  the tree committed are the same one. (1483 s sits beside P6's 1472 s for the
+  same leg; no stronger comparison than "same band" is claimed. Release moved
+  144-187 s across three runs of the identical binary, which is what this
+  container's timing noise looks like and why none of these numbers is
+  evidence of anything but green.)
 
 422 = the 417 P6 closed with, plus the five TEST_CASEs added here (R24, the
 trailing-whitespace rule, the cask fixed point, the writer's throw path, and
