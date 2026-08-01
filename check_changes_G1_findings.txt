@@ -2170,7 +2170,21 @@ P6-2  A SUBNORMAL DOUBLE MADE A SCENARIO'S OWN CANONICAL FILE UNREADABLE ON
               engine forbids one. Today no committed file has one, which is
               why four CI legs are green.
       FIX     The reader decides the range question itself instead of
-              forwarding the host's verdict: after the grammar check a failure
+              forwarding the host's verdict, and decides it from the TEXT:
+              the first version of this fix read the value the failed
+              conversion left behind (numeric_limits::max() under one library,
+              +-inf under another) and called anything with |v| >= 1 an
+              overflow. That works on the two libraries measured here and would
+              have MISREAD 1e999 as 0 on any library that stores 0 instead -
+              i.e. it left the last host dependency in the one function this
+              phase is about, on the one platform in CI that could not be
+              measured here (MSVC). It now reads the magnitude off the token:
+              the grammar has already passed, so a failure is a range failure,
+              and only a number whose leading digit sits at or above 10^308 can
+              be too large. Driven at the boundary through every spelling that
+              makes a magnitude hard to read off - leading zeros, no integer
+              part, an exponent no `long` can hold, a zero with a huge exponent
+              - identically under both standard libraries. Concretely: after the grammar check a failure
               can only be about magnitude, so a magnitude too large is a hard
               error (P6-3) and anything smaller than the smallest subnormal is
               the correctly rounded value. Subnormals therefore load, exactly,
