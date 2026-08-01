@@ -613,6 +613,31 @@ TEST_CASE("S8: a real too large for a double says so, and a subnormal loads",
               "<m>")
               .source.energy_MeV == std::numeric_limits<double>::max());
 
+  // WHICH side of the range a failed conversion was on is read off the TEXT,
+  // not off the value the host's stream left behind (that is
+  // numeric_limits::max() under one standard library and +-inf under another).
+  // So the boundary has to survive every spelling that makes a magnitude hard
+  // to read off - leading zeros, no integer part, an exponent no `long` holds.
+  // These are host-independent and fail everywhere if that scan is wrong.
+  for(const char *big : {"1.7976931348623159e308", "1e309", "0.00000001e320",
+                         ".1e310", "000000001e309", "1e99999999999999999999"})
+    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + big), 19,
+                 "too large for a double");
+  for(const char *fits : {"1e308", "17976931348623157e292", "0.00000001e316",
+                          ".1e309"})
+    REQUIRE(read_scenario(
+                tweak("energy_MeV = 1", std::string("energy_MeV = ") + fits),
+                "<m>")
+                .source.energy_MeV > 0.0);
+  // A zero is a zero however large its exponent, and an exponent no `long`
+  // holds underflows rather than overflowing when it is negative.
+  for(const char *zero : {"0e999999", "0.0e400", "1e-99999999999999999999"})
+    REQUIRE(read_scenario(
+                tweak("weight_cutoff = 1e-12",
+                      std::string("weight_cutoff = ") + zero),
+                "<m>")
+                .vr.weight_cutoff == 0.0);
+
   // Subnormals load, bit-exactly, on every platform.
   const double tiny = std::numeric_limits<double>::denorm_min();
   REQUIRE(read_scenario(tweak("weight_cutoff = 1e-12",
