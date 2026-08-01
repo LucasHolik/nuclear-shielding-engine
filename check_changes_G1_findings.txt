@@ -2049,3 +2049,664 @@ double by a different association and cross-checked against their own sum. One
 defect fixed with a test verified failing when reverted, one composed-invariant
 documented and pinned for G2, one Open/Closed site hardened from a comment into
 a compiler error. P6 may start.
+
+
+P6 - THE FORMAT CONTRACT AND THE READER
+=======================================
+FOUR FINDINGS. Three are one code defect with three distinct failure shapes,
+which is why they are three entries: the reader let the HOST STANDARD LIBRARY
+decide what a `double` in a .nse file is, and that decision differs between
+libstdc++ and libc++ in both directions - a hex float silently accepted on one
+(P6-1), every subnormal refused on the other (P6-2) - while the one arm that
+was wrong on BOTH said "expected a number" about a number (P6-3). The fourth
+is a spec sentence the reader never met (P6-4).
+
+The shape of this phase is different from P3-P5 again. Those were about rules
+and ownership inside our own code; this one is about a boundary to somebody
+else's - `istringstream >> double`, whose grammar and range behaviour the C++
+standard specifies loosely enough that two conforming libraries disagree on
+what a committed file means. Nothing in six review passes could have found it
+by reading, and nothing in CI could have found it either: the suite is green on
+both platforms today because no committed scenario and no test fixture contains
+a hex float or a subnormal. It was found by building the SAME reader source
+against the two standard libraries and diffing the verdicts over 233 inputs.
+
+
+P6-1  A REAL'S GRAMMAR WAS THE HOST STANDARD LIBRARY'S, SO `0x10` MEANT
+      16 MeV ON macOS AND WAS A HARD ERROR ON LINUX
+      CLASS   D-E (portability leakage). The silent half: a file that is legal
+              on neither platform PARSED on one, to a value nobody wrote.
+      WHERE   engine/src/sim/scenario_io.cpp, ValueReader::parse_real - the
+              `std::istringstream in(text); in >> v;` at the end of it.
+              Introduced by C8 (the reader) and untouched by R1-R6.
+      WHAT    docs/scenario_format.md 1.1 declares the `double` type as "a C++
+              `defaultfloat` real, parsed through a stream imbued with
+              std::locale::classic()" - a MECHANISM, not a grammar. So the
+              format's grammar was whatever `num_get` happens to accept, and
+              num_get's float grammar is not the same in every standard
+              library: libc++'s accepts a C99 hex float. Measured, same source,
+              same machine:
+
+                energy_MeV = 0x10     libstdc++: refused   libc++: PARSED as 16
+                energy_MeV = 0x1p3    libstdc++: refused   libc++: PARSED as 8
+                energy_MeV = 0xA      libstdc++: refused   libc++: PARSED as 10
+
+              16 MeV is not 0x10's fault - it is the reader inventing a value
+              from a spelling the format does not have. And the direction of
+              the disagreement is the bad one: the platform that accepts is the
+              one that says nothing.
+      HOW     Driver. The 233-case hostile-input probe was built twice from one
+              source - `g++ -stdlib=libstdc++` and `clang++ -stdlib=libc++`,
+              both against engine/src/sim/scenario_io.cpp - and the two outputs
+              diffed. Reading found nothing here in six passes; the diff found
+              it in one run.
+      REACH   Anyone on macOS today: ci-mac.sh is one of the four supported CI
+              runners, and the app and CLI ship there. A hand-written or
+              generated file with a hex float loads as one thing on a
+              developer's Mac and refuses to load in Linux CI, or the reverse -
+              and the value it loads as is not the value the format defines. In
+              G2-G6 it gets worse rather than better: G5's Save/Load and G3/G4's
+              new keys widen the surface, and a scenario exchanged between two
+              machines is the whole point of the format.
+      FIX     The reader owns the grammar. `decimal_real()` (new, 30 lines in
+              the same anonymous namespace) checks the text against the grammar
+              docs/scenario_format.md 1.1 now SPELLS OUT - optional sign,
+              digits with an optional '.', optional decimal exponent, nothing
+              else - before the stream is constructed. `inf` is still handled
+              before it, since that is a value and not a decimal spelling.
+              TEST: "S8: a real's grammar is the format's, not the host's",
+              which refuses five hex spellings, accepts the eleven forms the
+              grammar admits and refuses ten near-misses ("1e", "e5", ".",
+              "1_000", "1.2.3", ...).
+              VERIFIED FAILING WHEN REVERTED - but only where it can fail. On
+              a libstdc++ host the hex cases pass with or without the fix,
+              because libstdc++ rejects hex anyway; under libc++, with the fix
+              reverted, all five fail (measured with a standalone driver
+              carrying the same assertions, since Catch2 is not built against
+              libc++ here). This is stated rather than glossed: the mac CI leg
+              is what enforces this case, and a future reader that re-delegates
+              its grammar will go red there and nowhere else.
+      DOCS    scenario_format.md 1.1's `double` row is now the grammar itself,
+              with a paragraph saying why it is stated here rather than
+              delegated. docs/edge_cases.txt gains the P6 entry covering both
+              halves.
+
+P6-2  A SUBNORMAL DOUBLE MADE A SCENARIO'S OWN CANONICAL FILE UNREADABLE ON
+      macOS, WHICH IS SECTION 5's GUARANTEE FAILING ON ONE PLATFORM
+      CLASS   D-E (portability leakage), with a D-C tail: the round-trip
+              guarantee is documented without a platform qualifier.
+      WHERE   engine/src/sim/scenario_io.cpp, parse_real again - the
+              `if(in.fail() || ...) bad("expected a number")` line. C8.
+      WHAT    POSIX leaves it to the C library whether a SUBNORMAL result of
+              `strtod` sets ERANGE ("may"); glibc does, and libc++ forwards
+              every ERANGE as a stream failure where libstdc++ forwards only
+              overflow. So, measured with libc++ 18 against glibc:
+
+                weight_cutoff = 1e-308    libstdc++: 9.99999...e-309
+                                          libc++:    HARD ERROR
+                weight_cutoff = 1e-320    libstdc++: 9.99988...e-321
+                                          libc++:    HARD ERROR
+                weight_cutoff = 4.9406564584124654e-324
+                                          libstdc++: DBL_TRUE_MIN
+                                          libc++:    HARD ERROR
+
+              A subnormal is finite, so validate() accepts it (weight_cutoff
+              needs only `>= 0`; roulette_weight, importance, the radii and a
+              disabled tally's edges need only finite and positive), and the
+              writer emits it verbatim at 17 digits. That combination is
+              exactly the scope of the second guarantee in
+              docs/scenario_format.md 5: "for any Scenario s that validate()
+              accepts, read(write(s)) equals s field by field". On a libc++
+              host it does not - write(s) succeeds and read of those very bytes
+              throws. The guarantee has no platform qualifier and should not
+              need one.
+      HOW     Driver, then the same driver under both standard libraries. The
+              first arm was measured directly on the reader
+              (weight_cutoff = 1e-320 through read_scenario), the mechanism
+              confirmed by driving strtod + errno + the stream side by side.
+      REACH   Anyone on macOS whose scenario holds a subnormal - which is
+              reachable from the GUI (G5's Save) and from any tool that
+              computes a value rather than typing it, since nothing in the
+              engine forbids one. Today no committed file has one, which is
+              why four CI legs are green.
+      FIX     The reader decides the range question itself instead of
+              forwarding the host's verdict, and decides it from the TEXT:
+              the first version of this fix read the value the failed
+              conversion left behind (numeric_limits::max() under one library,
+              +-inf under another) and called anything with |v| >= 1 an
+              overflow. That works on the two libraries measured here and would
+              have MISREAD 1e999 as 0 on any library that stores 0 instead -
+              i.e. it left the last host dependency in the one function this
+              phase is about, on the one platform in CI that could not be
+              measured here (MSVC). It now reads the magnitude off the token:
+              the grammar has already passed, so a failure is a range failure,
+              and only a number whose leading digit sits at or above 10^308 can
+              be too large. Driven at the boundary through every spelling that
+              makes a magnitude hard to read off - leading zeros, no integer
+              part, an exponent no `long` can hold, a zero with a huge exponent
+              - identically under both standard libraries. Concretely: after the grammar check a failure
+              can only be about magnitude, so a magnitude too large is a hard
+              error (P6-3) and anything smaller than the smallest subnormal is
+              the correctly rounded value. Subnormals therefore load, exactly,
+              on both. TEST: "S8: a real too large for a double says so, and a
+              subnormal loads" pins DBL_TRUE_MIN and 1e-320 through the reader,
+              and the round-trip case gains arm (b3) - a sample() with
+              weight_cutoff = DBL_TRUE_MIN validates AND survives
+              read(write(s)) bit-exactly, which is the guarantee stated in the
+              guarantee's own terms.
+              VERIFIED FAILING WHEN REVERTED under libc++ (both subnormal
+              assertions fail); on libstdc++ they pass either way, same note as
+              P6-1.
+      DOCS    scenario_format.md 1.1 gains a "Range" paragraph stating the rule
+              and naming the ERANGE divergence as the reason it is ours to
+              state. edge_cases.txt's P6 entry records the measurement.
+
+P6-3  A NUMBER TOO LARGE FOR A DOUBLE WAS REPORTED AS "expected a number"
+      CLASS   D-H (error message quality). The one arm of P6-1/P6-2's defect
+              that was wrong on every platform.
+      WHERE   engine/src/sim/scenario_io.cpp, parse_real. C8.
+      WHAT    `outer_radius_cm = 1e999` produced
+
+                key 'outer_radius_cm': expected a number (got '1e999')
+
+              It IS a number. What is wrong with it is its magnitude, and the
+              reader already knows how to say that for the OTHER numeric type -
+              the integer path says "integer does not fit in 64 bits" (S9). A
+              hard error that misnames the problem is half an error (C3 -> R4),
+              and this is a plausible input rather than a curiosity:
+              scenario_format.md 3.2 explicitly contemplates enormous radii
+              (the volume overflow at r = 1e102 that validate() R23 refuses,
+              found in P3-4), so a user who types 1e400 is the same user that
+              rule was written for.
+      HOW     Driver, on both standard libraries - this one was identical on
+              both, so the 233-case diff did not surface it; the probe's own
+              per-case expectations did.
+      REACH   Everyone, on every platform, today.
+      FIX     "number too large for a double; the largest magnitude a scenario
+              file can carry is about 1.8e308", reached only when the text is a
+              well-formed decimal, so a typo still gets "expected a number".
+              TEST: three assertions in the new range TEST_CASE (1e999, -1e999,
+              1e309) plus DBL_MAX itself accepted, VERIFIED FAILING WHEN
+              REVERTED on libstdc++ (3 assertions) AND under libc++.
+      DOCS    scenario_format.md 2's S8 row now reads "... or a real too large
+              for a double (section 1.1)", since S8's own wording ("a malformed
+              number") did not cover it.
+
+P6-4  THE STRICTNESS TABLE PROMISED A LINE NUMBER FOR EVERY RULE, AND THREE
+      OF THEM CANNOT HAVE ONE
+      CLASS   D-C (documented contract drift).
+      WHERE   docs/scenario_format.md 2, the sentence above the S1-S13 table.
+              C1 (the spec, written first).
+      WHAT    "Each of the following is a hard error carrying the 1-based line
+              number and the offending text". Three do not and cannot: a file
+              with no `format_version` line at all (S10), a missing required
+              section and a file with no [shell] (S11) are properties of the
+              FILE, and the reader correctly reports them with line 0 - which
+              scenario_io.hpp documents ("0 when the problem is the file as a
+              whole") and the spec did not. S7 is a fourth, weaker case: it has
+              a line, but it is the SECTION HEADER's line rather than the
+              offending text's, because the offending text is the absence of a
+              line.
+      HOW     Reading the spec end to end against 233 driven cases: every rule
+              was driven and every reported line recorded, so the four that do
+              not fit the sentence were visible in the probe output rather than
+              inferred.
+      REACH   Nobody at runtime - the code's behaviour is right and the header
+              already said so. It matters because this spec is the CLAIM and
+              the code is the SUSPECT (the C1 discipline the plan states for
+              this phase), so a false sentence here is how a correct reader
+              gets "fixed" later.
+      FIX     The spec, not the code: the sentence now names the three
+              whole-file rules and their line 0, and the S7 row says it is
+              reported against the section's header line. No test - this is a
+              documentation correction, and stating that plainly is the
+              alternative to pretending otherwise.
+      DOCS    As above. Nothing else needed: scenario_io.hpp was already right.
+
+
+EVERY SPEC PROMISE, MAPPED - AND WHAT WAS DRIVEN TO MAP IT
+----------------------------------------------------------
+The plan's first instruction for this phase is to read docs/scenario_format.md
+end to end listing every promise, and only then check each against the reader.
+The list, and where each one is now pinned. "Probe" is the 233-case
+hostile-input driver, built from ONE source against BOTH standard libraries and
+diffed (after the fixes: 233 cases, 0 mismatches, outputs byte-identical on
+libstdc++ and libc++).
+
+  1    LF-terminated lines, ASCII only                    probe (S1 in 7 places)
+  1    trimming; a value runs to end of line              probe + suite
+  1    a text field cannot carry edge whitespace          validate()'s rule,
+                                                          pinned in P7's half
+  1    '#' only at line start; '#' in a value is data     probe
+  1    at most ONE trailing CR stripped per line          probe (CRLF, CR-CR,
+                                                          lone-CR, no final LF)
+  1    non-ASCII anywhere, comments included, is fatal    probe (name, label,
+                                                          preset, dose_table,
+                                                          a key, a comment, a
+                                                          final line with no LF)
+  1.1  bool: exactly true/false                           probe (11 spellings)
+  1.1  int: digits only, no sign, fits u64                probe (15 spellings)
+  1.1  double: the grammar                                P6-1, new TEST_CASE
+  1.1  double: the range                                  P6-2/P6-3, new
+                                                          TEST_CASE
+  1.1  string: the trimmed rest of the line               probe
+  1.1  enum: a fixed set of lowercase identifiers         probe (case, empty,
+                                                          padding)
+  1.1  vec3: exactly three                                probe (10 spellings)
+  1.1  list: zero or more; empty value = empty list       probe (17 spellings)
+  1.1  ints: zero or more                                 probe (22 pairs)
+  1.1  locale independence                                the suite's own
+                                                          comma-decimal case
+                                                          (unchanged by P6)
+  1.1  precision 17 round-trips a binary64                P7's half; the
+                                                          subnormal arm added
+                                                          here exercises it
+  1.1  `inf` legal for exactly three keys, nowhere else   probe: accepted for
+                                                          w_cut/k_cut/s_max,
+                                                          refused for every
+                                                          other real, in lists
+                                                          and in vec3s, and the
+                                                          message names all
+                                                          three
+  1.1  `nan` and -inf legal nowhere                       probe (nan, NaN,
+                                                          -nan, nan(0), -inf,
+                                                          INF, Inf, infinity)
+  2    S1-S13, each with its line and offending text      probe, one hostile
+                                                          file per rule, line
+                                                          number asserted
+  2    the line-number promise itself                     P6-4
+  2    semantics are NOT the reader's business            probe: an unknown
+                                                          preset, Z outside
+                                                          [1,100], histories=0
+                                                          and a 1-edge list all
+                                                          PARSE
+  2    the two compile()-only data-window checks          P4-2/P5 own these
+  3    format_version first, outside any section          probe (13 cases)
+  3    one-shot sections; every listed key required       probe
+  3    sections in ANY order                              order probe: the whole
+                                                          file reversed parses
+                                                          to the same Scenario
+                                                          but for shell order
+  3    [shell] read in FILE order                         order probe, including
+                                                          shells interleaved
+                                                          between [source] and
+                                                          [physics]
+  3.2  at least one [shell]                               probe (line 0)
+  3.3  [shell.material] iff the shell omits `material`    probe (both, neither,
+                                                          empty), and the order
+                                                          probe binds an inline
+                                                          composition to a
+                                                          NON-final shell
+  3.3  elements/fractions are parallel lists              probe (ragged both
+                                                          ways, both empty)
+  3.4  every source key present, typed AND ranged         P3/P4 own the ranges;
+                                                          probe owns the types
+  3.8  `enabled` scopes meaning, not what may be carried  R4/P4-2 own it; the
+                                                          probe confirms the
+                                                          reader takes an empty
+                                                          edge list and an
+                                                          empty dose_table
+  4    catalogue names matched exactly, unknown = a
+       validate() problem                                 probe
+  5    the canonical form and the two guarantees          P7's phase, except
+                                                          arm (b3) added here
+  6    additive keys/sections must fail LOUDLY on an
+       older build, by name and line                      probe: an unknown
+                                                          [tally.mesh] and an
+                                                          unknown key each
+                                                          report their own line
+  7    the worked example                                 audited below
+
+SECTION 7, LINE BY LINE - R6's CORRECTION HOLDS
+-----------------------------------------------
+R6 found a neutron edge in section 7 that no grid this project builds produces,
+and corrected it. The plan asks this phase to re-verify the section rather than
+trust that. Done mechanically: every entry of the snippet was parsed and matched
+against examples/cask.nse in the right section instance (the snippet shows the
+FIRST and the LAST shell), 39 scalars in total, comparing DOUBLES rather than
+spellings.
+
+  * 39 of 39 match. The five that differ as text are the same double:
+    watt_a_MeV 1.025 vs 1.0249999999999999, watt_b_per_MeV 2.926 vs
+    2.9260000000000002, both electron cuts 0.05 vs 0.050000000000000003, and
+    weight_cutoff 1e-12 vs 9.9999999999999998e-13. That is precisely what the
+    section's "abridged for readability ... every double is written at full
+    precision" note covers, and it is the reading R6 applied.
+  * The three neutron edges the snippet shows and all 15 photon edges were
+    re-DERIVED (log-spaced, 1e-8 to 20 in 20 bins; 0.01 to 10 in 14 bins)
+    rather than compared against the file they came from: worst relative
+    deviation 0.0 at every edge. So 2.9177729906913334e-08 is the grid's value,
+    not just the file's.
+  * The prose was checked too: six nested shells (six), Cf-252 Watt parameters
+    (a = 1.025, b = 2.926), kerma coupling, importance splitting outward
+    (1, 1, 2, 4, 8, 16), neutron AND secondary-photon spectra folded to ambient
+    dose (both flux tallies enabled, both with a dose table).
+
+THE UNDERFLOW REACH, DRIVEN RATHER THAN ASSERTED
+------------------------------------------------
+P6-2 leaves one behaviour decided rather than refused: a real below the
+smallest subnormal reads as 0. The first draft of the edge-cases entry said
+"the one key where 0 is legal is weight_cutoff", which a driver immediately
+showed to be wrong - so the entry now says what was measured. Every double key
+of the canonical cask was set to 1e-999 in turn and put through validate():
+thirteen keys refuse the resulting 0 by name and value (both radii, importance,
+energy_MeV, watt_a_MeV, watt_e_max_MeV, both cutoffs, f_max, s_max,
+roulette_weight, roulette_survival, a tally edge, and weight_cutoff under
+implicit capture, which is R22 firing). The keys that accept it accept 0 as a
+documented MODE: watt_b_per_MeV = 0 is the pure Maxwellian (R6's own finding),
+electron_mu_cut = 0 is an ordinary split cosine, a vec3 component of 0 is an
+axis, and the two electron cuts accept it only in the arms where they are inert
+anyway - under `coupled`, R11/R12 refuse a finite cut at or below
+energy_cutoff_MeV. No silent physics change exists in that set.
+
+NO FINDINGS IN THE REST, WITH WHAT WAS DRIVEN
+---------------------------------------------
+* STRICTNESS, re-derived independently: the probe's base file is built line by
+  line in the driver so every expected line number is computed from the
+  construction rather than counted by hand, and it does not share a fixture
+  with test_scenario_io.cpp. All of S1-S13 reproduce, with the line and the
+  offending text the spec promises (subject to P6-4). C8's design correction -
+  the unknown-key sweep BEFORE the missing-key sweep - reproduces: a section
+  carrying `rouletteish` and therefore missing `roulette` reports the key the
+  user typed, at the line they typed it.
+* Duplicate detection: a duplicate scalar key names both lines; a second [vr]
+  is refused naming the first; a second [shell] is accepted (repeatable); two
+  [shell.material] after one [shell], a [shell.material] before any [shell],
+  and one separated from its [shell] by another section are each refused at
+  their own line.
+* Bytes and newlines: CRLF throughout loads; two CRs per line leaves one in the
+  value and fails loudly on the first key it reaches; a lone-CR (classic Mac)
+  file is one enormous line and fails loudly on line 1; no trailing newline
+  loads; trailing blank lines and trailing CRLF blank lines load. A NUL byte is
+  ASCII, so the reader takes it and validate()'s printable-ASCII rule is what
+  refuses it - which is the documented division of labour, not a hole. A 1 MB
+  value and a 20 000-entry edge list both parse.
+* read_scenario_file: a missing path says "cannot open scenario file" with line
+  0; an empty file and an empty stream say "no 'format_version' line; this is
+  not a scenario file" with line 0.
+* HOT PATH (P13's sweep, checked here because this phase owns the file): the
+  reader is not in it. parse_real runs once per key per file load; the new
+  grammar scan is a single pass over a token of at most a few dozen bytes and
+  adds no allocation. Nothing P6 changed is reachable from the flight loop, the
+  crossing block or a cross-section lookup.
+* OPEN/CLOSED: scenario_io.cpp names no Process and gains no branch per kind -
+  the section and key tables are data (kSectionNames, the enum tables), so a
+  new source or tally KIND adds a table row and a section, never a switch here.
+  SRP holds: the reader judges syntax only. The one place that could have drifted
+  is the new grammar check, which is lexical by construction and knows nothing
+  about which key it is reading.
+
+TWO ITEMS HANDED FORWARD - BOTH CLOSED HERE INSTEAD, ON THE OWNER'S CALL
+------------------------------------------------------------------------
+Recorded as handed forward when P6 first closed, then done in this phase after
+all when the owner asked for them. Left in their original wording above the
+closing note, because what they said about ownership is still the right
+reasoning and only the timing changed.
+
+* TO P12, which owns the claim audit, with the line numbers so it cannot be
+  missed: changes_G1.txt:39-41 states "Three portability decisions are stated
+  here and pinned by test later: doubles through classic-locale streams at
+  precision 17, `inf` legal for exactly two keys, LF written and one trailing CR
+  tolerated." Two of those three now need marking. (i) "`inf` legal for exactly
+  TWO keys" was reversed by R5, which made electron_s_max the third - R6
+  corrected that same stale count in scenario_io.hpp and in edge_cases.txt but
+  not here, so the file set still disagrees with itself in the one place P12 is
+  pointed at. (ii) "doubles through classic-locale streams at precision 17" is
+  the portability decision P6-1 and P6-2 found insufficient: the classic locale
+  fixes the decimal SEPARATOR and nothing else, and the grammar and range came
+  from the host. Both are corrections to a stage log rather than to code, which
+  is P12's job, not this phase's - recorded here with the evidence attached.
+* TO P9, which the plan already points at "missing file, unreadable file, a
+  directory": read_scenario_file on a DIRECTORY reports
+  "<path>: no 'format_version' line; this is not a scenario file". std::ifstream
+  opens a directory successfully on Linux and fails at the first read, so the
+  failure surfaces as an empty document rather than as an open error, and
+  scenario_io.hpp's "throws ScenarioSyntaxError with line 0 when the file cannot
+  be read" is met only in letter. It is loud, it has the right line (0) and it
+  names the path, so it is not fixed here: P9 owns the exit-code table
+  (2 vs 3 for this case) and the message follows from that decision, not from
+  the reader's.
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   415/415 passed    244 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   415/415 passed   1472 s
+                                              (per-history energy audit live)
+  ZERO warnings in our own targets in both.
+
+ON THAT DEBUG NUMBER, since P5 left a standing warning about exactly this kind
+of figure: 1471.86 s with `ctest -j2` is TWICE P5's recorded 732 s, and the
+honest account is that it is an upper bound rather than a clean measurement -
+the three CLI checks, two clang++/libc++ builds of the probe, the section-7
+audit and the test-name listing all shared the same four cores while it ran.
+The leg is green, so no further diagnosis was attempted: guessing at a cause for
+a timing difference is the failure mode P5 named ("the environment is slow"
+sounds like a measurement and is not one), and inventing one here would repeat
+it. The Release leg was then re-run against the FINAL committed source on an
+otherwise idle container - 415/415 in 253 s, within noise of the 244 s above,
+which is the closest thing to a controlled comparison this container offers.
+
+415 = P5's 413 plus the two TEST_CASEs added here (the grammar and the range).
+Both new names are ASCII and semicolon-free, checked by listing all 415 through
+--list-tests --reporter json and scanning the bytes rather than by eye, which is
+what CLAUDE.md's two naming rules ask for.
+
+SANITISERS: ASan + UBSan + LSan, Debug, over [scenario_io],[sim],[compile]
+against the FINAL source - 82 cases, 2935 assertions, ALL PASSED, no leak, no
+UB, no bad access. Both P6 drivers were then run under the same sanitisers,
+which matters more than the suite here because they are what actually drives the
+changed function: the 233-case hostile-input probe (0 mismatches) and the
+order/promise probe (all checks passed) each produced ZERO bytes of sanitiser
+output. The probe feeds parse_real a 1 MB value, a 20 000-entry list, NUL bytes,
+lone CRs and truncated numbers, so it exercises the new grammar scan's bounds
+far harder than any committed test does.
+
+The three CLI checks pass by hand against a freshly built nse_cli: `validate`
+exits 0 printing "examples/cask.nse: valid"; `print | cmp -` is byte-identical
+to examples/cask.nse; `run --histories 20 --quiet` exits 0 with 13547 bytes on
+stdout and ZERO bytes on stderr.
+
+NO CASK NUMBER MOVED, and the byte-identical `print` is the proof rather than a
+separate argument: precision-17 defaultfloat round-trips a binary64 exactly, so
+distinct doubles print as distinct bytes. If P6's change had altered ANY double
+read from examples/cask.nse, `print | cmp -` would differ. It does not.
+
+
+CONTAINER CAPABILITY: as in P3-P5 the GUI could not be built here (GLFW's
+configure fails on a missing wayland-scanner), so the NSE_BUILD_APP=ON legs were
+not run. P6 changes nothing under app/. What this container COULD do that
+earlier phases did not use is the thing that found the defect: `apt-get install
+libc++-dev` succeeded, so the same reader source was built against libstdc++ and
+libc++ and the two verdicts diffed. Later phases should reach for that whenever
+a question is "does this depend on the host" - it cost one package and one
+compile.
+
+
+P6 EXIT: MET
+------------
+"Every spec promise mapped to a test or a finding; the strictness probe re-run
+independently rather than trusted." Done: the promise-by-promise map is above,
+every entry landing on a driven case, a test, a finding or the phase that owns
+it; the strictness probe was rebuilt from scratch against the spec with its line
+numbers computed rather than counted, and re-run on two standard libraries; and
+the one thing the plan told this phase to re-verify rather than trust - section
+7 - was audited mechanically at 39 of 39 with both grids re-derived. Three
+defects fixed in one function with tests verified failing when reverted (per
+platform, stated per arm), one spec sentence corrected, two items handed
+forward. P7 may start - and should note that P6 leaves the WRITER's side of
+the same seam untouched: format_double still emits through a stream, which is
+correct for output (a stream cannot invent a hex float on the way out), but
+P7 owns proving it.
+
+
+P6 ADDENDUM - THE TWO HANDED-FORWARD ITEMS, AND A DECISION REVERSED
+===================================================================
+Three changes after P6 first closed, all at the owner's instruction rather than
+from a new defect: the two items P6 had handed to later phases, and one
+behaviour P6 had decided the other way.
+
+P6-5  A DIRECTORY WAS REPORTED AS A FILE THAT IS NOT A SCENARIO
+      CLASS   D-H (error message quality).
+      WHERE   engine/src/sim/scenario_io.cpp, read_scenario_file. C8.
+      WHAT    `nse_cli validate somedir/` printed
+
+                somedir/: no 'format_version' line; this is not a scenario file
+
+              A directory OPENS on POSIX - libstdc++'s filebuf lets it - and
+              then reads as nothing, so it reached the parser as an empty
+              document and got the empty document's message. True of a
+              directory, and not what the user needs told; scenario_io.hpp's
+              "throws with line 0 when the file cannot be read" was met only in
+              letter.
+      HOW     Driver (the P6 order/promise probe drove a directory, an empty
+              file, a missing file and an empty stream side by side, which is
+              what made the two identical messages visible).
+      REACH   Anyone who tab-completes a directory, on any platform. It was
+              handed to P9 because the CLI owns the exit-code table and the
+              message follows from that decision; closing it here does not take
+              that decision away - the exception TYPE is unchanged, so the exit
+              code is whatever P9 decides it should be, and only the sentence
+              improved.
+      FIX     is_directory() before the open, and a bad() check after the slurp
+              so a mid-read I/O error is not parsed as a file that simply ended
+              early. TEST: "a directory is refused as a directory", using "."
+              so no fixture is written to disk. VERIFIED FAILING WHEN REVERTED
+              (the message is the old one, on every platform).
+      DOCS    None needed: the header already promised this behaviour.
+
+P6-6  THE STAGE LOG STILL CARRIED TWO PORTABILITY CLAIMS THAT HAD MOVED
+      CLASS   D-C (documented contract drift).
+      WHERE   changes_G1.txt:39-41, the C1 section. Written at C1, overtaken by
+              R5 and by P6.
+      WHAT    "Three portability decisions ... doubles through classic-locale
+              streams at precision 17, `inf` legal for exactly two keys, LF
+              written and one trailing CR tolerated." `inf` became legal for
+              THREE keys at R5; R6 corrected that count in scenario_io.hpp and
+              edge_cases.txt and missed this line. And "classic-locale streams"
+              turned out to be a decision about the decimal SEPARATOR only -
+              the grammar and the range still came from the host, which is
+              P6-1 and P6-2.
+      HOW     Reading, prompted by P6-1: the phrase "three portability
+              decisions" is exactly the claim P6 had just falsified.
+      REACH   Nobody at runtime. It matters because P12's exit criterion is a
+              file set free of internal contradiction, and this was the one
+              place a reader would go looking.
+      FIX     Corrected in place with a marked CORRECTED BY paragraph, on the
+              precedent of the C3 and C5 corrections already in that file. No
+              test: it is a log. P12's audit is unaffected in scope - one fewer
+              item to find, and the correction is itself auditable.
+      DOCS    changes_G1.txt only.
+
+P6-7  (NOT A DEFECT - A DECISION REVERSED) A REAL THAT UNDERFLOWS NOW THROWS
+      WHERE   engine/src/sim/scenario_io.cpp, parse_real; the small end of
+              P6-2's range rule.
+      WHAT    P6 decided that a value below the smallest subnormal reads as 0,
+              on the grounds that it is the correctly rounded result and that
+              every key where 0 is illegal refuses it downstream - a survey
+              this phase drove key by key and which still stands. The owner's
+              rule is better and simpler: if zero is what is meant, zero is
+              what is written, so the reader must not substitute one. `1e-999`
+              is now a hard error.
+              The cutoff needed no arbitrary constant, which was the open
+              question when the change was asked for. The boundary is where the
+              value stops existing: a token with a significant digit that
+              converts to exactly 0.0 lost every digit it had. Ordinary
+              rounding is untouched - subnormals load as themselves.
+      REACH   No committed file, no test fixture and no writer output contains
+              such a token, so nothing existing changes. A hand-written file
+              carrying one now fails loudly instead of quietly meaning zero.
+      COST    None elsewhere, checked rather than assumed: a nonzero double
+              always prints at 17 digits as at least 4.9e-324, so the writer
+              cannot emit a token this rule rejects, and section 5's round-trip
+              guarantee therefore needs no new validate() rule. (A stricter
+              floor - refusing all subnormals, at DBL_MIN - would NOT have been
+              free: it would need a matching validate() rule across ~20 numeric
+              fields, or the app could save a file it then refuses to open,
+              which is the shape of the bug P6-2 fixed. Offered and declined.)
+      TESTS   "S8: a real too small for a double is an error, not a silent
+              zero": five underflowing spellings including the negative side
+              (-0.0 == 0.0 catches it) and an exponent no `long` can hold; the
+              boundary driven at the ULP - 2.4703282292062328e-324 rounds UP to
+              the smallest subnormal and loads, one ulp less rounds to zero and
+              is refused; and five spellings of zero itself, which must still
+              load (a zero has no digits to lose, however large its exponent).
+              Host-independent, so unlike the hex and subnormal arms these fail
+              everywhere if the rule breaks. VERIFIED FAILING WHEN REVERTED.
+      DOCS    scenario_format.md 1.1's Range bullets rewritten symmetrically;
+              docs/edge_cases.txt's P6 entry corrected in place, keeping the
+              driven survey of where a 0 would have gone, because that is why
+              the old behaviour was defensible and not why it was right.
+
+
+THE SUITE, AFTER THE ADDENDUM
+-----------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   417/417 passed   174 s
+  ZERO warnings in our own targets.
+
+417 = the 415 P6 closed with, plus the two TEST_CASEs added here (the small end
+of the range rule, and the directory). Both names ASCII and semicolon-free.
+Reverting the addendum's source fails both new cases on any platform - neither
+depends on the host, unlike P6-1's and P6-2's arms.
+
+The three CLI checks still pass by hand: `validate` prints
+"examples/cask.nse: valid", `print | cmp -` is byte-identical, `run --histories
+20 --quiet` exits 0 with zero bytes on stderr - so no cask number moved, by the
+same precision-17 argument P6 used. `nse_cli validate .` now prints
+".: is a directory, not a scenario file"; the EXIT CODE is untouched (1, as
+before) because the exception type is unchanged, which is what leaves P9's
+exit-code table its own decision to make.
+
+All four P6 drivers were re-run against the final source under BOTH standard
+libraries: the 233-case probe (identical output on each, 0 mismatches), the
+order/promise probe, the large-end boundary driver and a new small-end driver
+that walks the underflow boundary at the ULP. The large-end driver gained a
+case in the process - a saturated NEGATIVE exponent
+(1e-99999999999999999999) must be refused as too SMALL, not too large, which
+is the one way the magnitude scan's sign could have been wrong.
+
+
+P6 ADDENDUM 2 - THE DOC AUDIT BEFORE MERGE, AND TWO DRIFTS IT CAUGHT
+====================================================================
+Asked whether the rest of the documentation was merge-ready. Audited rather
+than answered: every doc in the repo checked against what this branch changed,
+by grep and by reading, not by memory.
+
+TWO DRIFTS FOUND, BOTH INTRODUCED BY P6 ITSELF WITHIN THE HOUR - which is the
+point worth recording. This phase spent its whole length hunting D-C (a
+document promising what the code does not do), and then created two instances
+of it while fixing the thing it found.
+
+  * docs/scenario_format.md's S8 row read "... or a real too large for a
+    double". Written when the large end was the only new error; the small end
+    landed in the addendum and the row was not revisited. Now: "outside the
+    range a double can hold - too large OR small enough to vanish".
+  * engine/include/nse/sim/scenario_io.hpp's opening paragraph enumerates what
+    the reader hard-errors on and said "a malformed number". A number out of
+    range at either end is not malformed - that distinction is the whole of
+    P6-3. The header now names it, and says in one sentence that the grammar
+    and the range rule are the format's rather than the host's, which is the
+    seam's contract and was documented only in the .cpp and the spec.
+
+EVERYTHING ELSE CHECKED AND CLEAN
+  * README.md - the exit-code table already covers the directory case: `1` is
+    "I/O or run failure", which is what a directory now exits with, so the
+    change needed no README edit and P9 inherits a code that already matches
+    the documented table.
+  * examples/README.md - describes the canonical form only, nothing about
+    number grammar.
+  * ARCHITECTURE.md - the scenario_io bullet was updated when P6 landed and
+    says "its own decimal grammar and range rule", which covers both ends.
+  * docs/scenario_format.md 5 and scenario_io.hpp both say THREE things a file
+    cannot express. Still three: the underflow rule adds no fourth, because a
+    Scenario cannot HOLD a value that underflows - a nonzero double is at least
+    4.9e-324 and writes and reads back intact. Checked rather than assumed,
+    since a fourth would have been a round-trip scope change.
+  * docs/physics_and_simulation.typ / .pdf - do not mention the .nse format at
+    all (the one grep hit was the word "sense"), and both last moved in the
+    same commit, so the PDF is in sync and needs no rebuild.
+  * docs/data_format.md - the binary data format, untouched.
+  * No document anywhere quotes a test count, so 415 -> 417 staled nothing.
+  * CLAUDE.md, plan.txt, rough_plan.txt, future_work.txt - nothing about the
+    reader's number rules.
+
+Release 417/417 after the two fixes.

@@ -17,6 +17,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -44,6 +45,90 @@ std::string_view trim(std::string_view s)
   while(!s.empty() && is_space(s.back()))
     s.remove_suffix(1);
   return s;
+}
+
+// What a scan of a `double` token yields: whether it IS one, and how big it
+// is, both decided from the text alone.
+struct ScannedReal
+{
+  bool valid = false;   // matches the grammar in docs/scenario_format.md 1.1
+  bool zero = true;     // no significant digit, so the value is exactly 0
+  long magnitude = 0;   // decimal exponent of the first significant digit:
+                        // 1.5e3 -> 3, 0.004 -> -3. Meaningless when `zero`.
+};
+
+// The format's own grammar for a `double` (docs/scenario_format.md 1.1): an
+// optional sign, digits with an optional '.', an optional decimal exponent.
+// Written out here rather than left to `istringstream >> double`, because
+// num_get's grammar is neither the same across standard libraries nor stated
+// by the standard in enough detail to rely on: libc++'s accepts a C99 hex
+// float ("0x10" -> 16) where libstdc++'s does not, and a scenario file has to
+// mean one thing on every platform we ship a CI leg for. `inf` is handled
+// before this is reached - it is a value, not a spelling of a decimal.
+//
+// The magnitude comes from the same single pass because the caller needs it
+// for the range question, and needs it from the TEXT: see parse_real.
+ScannedReal scan_real(std::string_view s)
+{
+  ScannedReal out;
+  std::size_t i = 0;
+  if(i < s.size() && (s[i] == '+' || s[i] == '-'))
+    ++i;
+
+  const auto digit_run = [&] {
+    const std::size_t from = i;
+    while(i < s.size() && s[i] >= '0' && s[i] <= '9')
+      ++i;
+    return s.substr(from, i - from);
+  };
+
+  const std::string_view whole = digit_run();
+  std::string_view fraction;
+  if(i < s.size() && s[i] == '.')
+  {
+    ++i;
+    fraction = digit_run();
+  }
+  if(whole.empty() && fraction.empty())
+    return out; // "", "-", ".", ".e3"
+
+  long exponent = 0;
+  if(i < s.size() && (s[i] == 'e' || s[i] == 'E'))
+  {
+    ++i;
+    const bool negative = i < s.size() && s[i] == '-';
+    if(i < s.size() && (s[i] == '+' || s[i] == '-'))
+      ++i;
+    const std::string_view written = digit_run();
+    if(written.empty())
+      return out; // "1e", "1e+"
+    for(const char c : written)
+      if(exponent < 1000000) // saturating: nothing near this is representable
+        exponent = exponent * 10 + (c - '0');
+    if(negative)
+      exponent = -exponent;
+  }
+  if(i != s.size())
+    return out; // trailing anything: "1.0abc", "0x10", "1 0"
+
+  out.valid = true;
+  // The decimal place of the first significant digit: in "123.45" the '1' sits
+  // at 10^2 (length - 1 - index), in "0.004" the '4' sits at 10^-3.
+  for(std::size_t p = 0; p < whole.size(); ++p)
+    if(whole[p] != '0')
+    {
+      out.zero = false;
+      out.magnitude = static_cast<long>(whole.size() - 1 - p) + exponent;
+      return out;
+    }
+  for(std::size_t q = 0; q < fraction.size(); ++q)
+    if(fraction[q] != '0')
+    {
+      out.zero = false;
+      out.magnitude = -static_cast<long>(q + 1) + exponent;
+      return out;
+    }
+  return out; // valid, and exactly zero
 }
 
 // write_scenario(ostream &) promises locale independence in its header; the
@@ -264,12 +349,62 @@ private:
        lowered.find("nan") != std::string::npos)
       bad("not a finite number");
 
+    // The GRAMMAR is ours, checked before the stream ever sees the text
+    // (docs/scenario_format.md 1.1). Delegating it to the host's `num_get`
+    // makes what a scenario file MEANS depend on which standard library the
+    // build used: libc++ accepts a C99 hex float, so `energy_MeV = 0x10`
+    // reads as 16 MeV there and is refused here.
+    const ScannedReal scanned = scan_real(text);
+    if(!scanned.valid)
+      bad("expected a number");
+
     std::istringstream in(text);
     in.imbue(std::locale::classic());
     double v = 0.0;
     in >> v;
-    if(in.fail() || in.peek() != std::char_traits<char>::eof())
-      bad("expected a number");
+    // BEFORE any peek(): at end of input peek() constructs a failed sentry and
+    // sets failbit ITSELF, so the conversion's own verdict has to be taken
+    // first. The previous single condition `in.fail() || in.peek() != eof`
+    // depended on short-circuit evaluation for that; splitting it does not.
+    const bool conversion_failed = in.fail();
+    if(!conversion_failed && in.peek() != std::char_traits<char>::eof())
+      bad("expected a number"); // unreachable via decimal_real, kept as a belt
+
+    // The text is a well-formed real, so a failure here is a MAGNITUDE
+    // question - and which magnitudes the host reports is the second half of
+    // the same portability problem: libc++ forwards every strtod ERANGE as
+    // failbit, and POSIX leaves it up to the C library whether a SUBNORMAL
+    // result sets ERANGE ("may"), which glibc does. Measured with libc++ on
+    // glibc: `weight_cutoff = 1e-320` is a hard "expected a number" there and a
+    // subnormal under libstdc++. Decide it once, in our own terms:
+    //   * a magnitude no double can hold is a hard error, like an integer that
+    //     does not fit (S9) - it is a number, so saying "expected a number"
+    //     tells the user nothing;
+    //   * so is one too SMALL to hold, for the symmetric reason: a value that
+    //     rounds all the way to zero is not the number that was written, and a
+    //     file that means zero spells it `0`.
+    // WHICH of the two a failure was is decided from the TEXT, not from the
+    // value the failed conversion happened to leave behind - that value is
+    // numeric_limits::max() under one library ([facet.num.get.virtuals]) and
+    // strtod's own +-inf under another, and a third could leave anything at
+    // all. It needs no guessing: the grammar already passed, so a failure is a
+    // range failure, and a number whose leading digit sits at or above 10^308
+    // is the only kind that can be too LARGE (DBL_MAX is 1.79e308).
+    if(conversion_failed && !scanned.zero && scanned.magnitude >= 308)
+      bad("number too large for a double; the largest magnitude a scenario "
+          "file can carry is about 1.8e308");
+
+    // The small end needs no threshold of its own, which is why there is no
+    // constant here to argue about: the boundary is where the number stops
+    // existing. A written value with a significant digit that comes back as
+    // exactly zero lost EVERY digit of what it said, and -0.0 == 0.0 catches
+    // the negative side. Ordinary rounding is untouched - 1e-320 is a real
+    // (subnormal) value and loads as itself, exactly as 0.1 loads as the
+    // nearest double to 0.1.
+    if(!scanned.zero && v == 0.0)
+      bad("number too small for a double; it rounds to zero, and a scenario "
+          "file that means zero spells it '0' (the smallest magnitude one can "
+          "carry is about 4.9e-324)");
     return v;
   }
 
@@ -723,10 +858,26 @@ Scenario read_scenario(std::istream &in, const std::string &origin)
 
 Scenario read_scenario_file(const std::filesystem::path &path)
 {
+  // A DIRECTORY opens successfully (POSIX lets it, and libstdc++'s filebuf
+  // does) and then reads as nothing, so without this it arrived at the parser
+  // as an empty document and came back "no 'format_version' line; this is not
+  // a scenario file" - true of a directory, and not what the user needs told.
+  std::error_code ec;
+  if(std::filesystem::is_directory(path, ec))
+    throw ScenarioSyntaxError(path.string(), 0,
+                              "is a directory, not a scenario file");
   std::ifstream in(path, std::ios::binary);
   if(!in)
     throw ScenarioSyntaxError(path.string(), 0, "cannot open scenario file");
-  return read_scenario(in, path.string());
+
+  std::ostringstream buffer;
+  buffer << in.rdbuf();
+  // An I/O error part-way through would otherwise be parsed as though the file
+  // simply ended there. (failbit alone is not it: inserting ZERO characters
+  // sets it, which is just an empty file.)
+  if(in.bad())
+    throw ScenarioSyntaxError(path.string(), 0, "cannot read scenario file");
+  return read_scenario(buffer.str(), path.string());
 }
 
 // --- the writer ------------------------------------------------------------
