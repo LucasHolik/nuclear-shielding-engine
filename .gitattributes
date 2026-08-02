@@ -1,3 +1,12 @@
 # cmd.exe misparses goto labels in LF-only batch files: keep CRLF on every
 # platform, including Linux/macOS checkouts.
 *.bat text eol=crlf
+
+# Scenario files are CANONICAL FORM, and canonical form is LF
+# (docs/scenario_format.md 5). Their bytes are a fixed point that CI compares
+# against `nse_cli print` output, and a committed test additionally requires
+# examples/cask.nse to contain no CR at all. Git for Windows defaults to
+# core.autocrlf=true - as does the GitHub windows-latest runner - so without
+# this line a Windows checkout hands the build a CRLF scenario and turns both
+# of those comparisons red on the one platform they exist to protect.
+*.nse text eol=lf

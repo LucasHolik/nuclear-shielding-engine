@@ -3494,3 +3494,372 @@ deposition tally, a zero-energy audit - are all exercised and all finite, with
 no `nan` or `inf` in any emitted byte. Four defects fixed, each with a test
 verified failing when reverted, plus the one hardening that cannot be reached
 today and says so. P9 may start.
+
+
+P9 - nse_cli AND THE CI WIRING
+==============================
+Five findings. Three are in the CI wiring rather than the tool - and the
+headline one is not in any file the G1 diff touched, which is the point: G1
+added a byte-for-byte comparison of examples/cask.nse on the one platform whose
+default checkout does not produce those bytes. The other two are in nse_cli's
+argument parser and its output stream, both found by driving the flag matrix
+that, before this phase, nothing pinned at all.
+
+The phase also closes the gap that made all five possible: the CLI's contract -
+the exit-code table, the stdout/stderr split, the flag matrix, the byte-exact
+`print` - is now 21 ctest cases (tests/cli/run_cli_case.cmake), driven as
+PROCESSES because main() is not linked into nse_tests. Until now the three CI
+runners exercised the tool on exactly one input, the one it accepts.
+
+
+P9-1  A COMMITTED SCENARIO WAS NOT PINNED TO LF, SO THE BYTE COMPARISON THAT
+      EXISTS FOR WINDOWS WAS RED ON WINDOWS
+      CLASS   D-E (locale / portability leakage - the CRLF arm R2 and R4 named
+              but never drove; also D-C, since three files claim the check
+              works there)
+      WHERE   .gitattributes (the file predates G1; the defect is C9's, which
+              added the comparisons that depend on it) - and it bites
+              tests/engine/sim/test_scenario_io.cpp:437-456,
+              scripts/ci-windows.bat:123-129, and ci.yml's build-test
+              (windows-latest) leg.
+      WHAT    .gitattributes pins `*.bat text eol=crlf` and nothing else. Every
+              other file is left to git's auto-detection, which means
+              core.autocrlf decides. Git for Windows sets core.autocrlf=true by
+              default, as does the GitHub windows-latest runner image, so a
+              Windows checkout of examples/cask.nse arrives with CRLF. The
+              contract of record says it must not: canonical form is LF
+              (docs/scenario_format.md 5), `nse_cli print` writes LF through a
+              deliberately binary-mode stdout (G1-O5, "text-mode stdout would
+              translate every '\n' into CRLF and break that byte comparison"),
+              and the committed test requires `bytes.find('\r') ==
+              std::string::npos` outright.
+      HOW     Driven, not read. A clone of this repo with the Windows default:
+                  git clone --no-local --config core.autocrlf=true file://$PWD
+              gave examples/cask.nse 101 CR bytes (scripts/ci-windows.bat: 163,
+              correctly, from its own eol=crlf rule). Against that checkout:
+                * `nse_cli print | cmp -` differs at char 19, line 1 - which is
+                  `fc /b` failing on Windows;
+                * the reader ACCEPTS the CRLF file and `validate` says "valid",
+                  so nothing fails loudly first;
+                * copying that file over examples/cask.nse and running the
+                  committed case "examples/cask.nse is a byte-exact fixed point
+                  of the writer" gives 1 passed, 1 FAILED.
+              The committed binaries were checked the same way and are safe:
+              git's binary heuristic (NUL bytes) leaves data/processed/*.bin
+              alone - photon.bin and neutron.bin have identical SHA256 in both
+              checkouts.
+      REACH   Any Windows developer, on the first `ctest` after cloning; the
+              windows-latest build-test leg of ci.yml on every tag and manual
+              dispatch; scripts\ci-windows.bat entirely. Not reachable on Linux
+              or macOS, where autocrlf defaults to false - which is why six
+              review passes on Linux never saw it. In G2-G6 it gets worse: G5's
+              Save button writes a .nse the user then commits.
+      FIX     .gitattributes gains `*.nse text eol=lf`, the mirror of the
+              existing `*.bat text eol=crlf`, with the reason written down.
+              VERIFIED by re-running the same autocrlf clone against the fixed
+              HEAD: 101 CR bytes -> 0, while ci-windows.bat keeps its 163. The
+              standing regression is the committed test above, which is exactly
+              what goes red if the attribute is ever dropped; no test in this
+              container can pin the attribute itself, because the failure needs
+              a Windows-style checkout to exist, and that is stated here rather
+              than papered over.
+      DOCS    docs/edge_cases.txt gains the entry, including the measured
+              numbers and the binaries-are-safe check.
+
+
+P9-2  THE THREE CLI CHECKS RAN ON ONE CI LEG, AND THE ONE THEY EXIST FOR WAS
+      NOT IT
+      CLASS   D-C (documented contract drift)
+      WHERE   .github/workflows/ci.yml (C9); the claim is in cli/src/main.cpp:9
+              -11 and changes_G1.txt:264-266.
+      WHAT    main.cpp said nse_cli "builds and RUNS in the NSE_BUILD_APP=OFF
+              CI job, so the exact run path the GUI drives is exercised
+              headlessly on every CI leg", and the stage log said the same
+              ("headless, on every leg"). In ci.yml the CLI step existed in
+              ONE job, engine-headless, which is `runs-on: ubuntu-latest`. The
+              build-test matrix - the only job that runs on macOS and Windows -
+              built nse_cli and never invoked it. So the byte comparison, whose
+              stated purpose is to catch a newline translation, ran only where
+              no newline translation can occur, and `print`'s Windows-only
+              `_setmode(_O_BINARY)` was checked by no CI job at all.
+      HOW     Read against the job list, then confirmed by enumerating: ci.yml
+              has four jobs; three are ubuntu-only; the CLI step appears once.
+              P9-1 is what made it matter - the platform CI was not checking is
+              the platform that was broken.
+      REACH   Every tag build and every workflow_dispatch. ci-linux-docker.sh's
+              header calls the GitHub job "the Windows backstop" for people
+              with no Windows machine - which was true of the build and test
+              and false of the CLI checks, i.e. of the part that was failing.
+      FIX     build-test gains the same three checks, `shell: bash` (Git Bash
+              on the Windows runner) with `set -euo pipefail`, resolving
+              `build/cli/nse_cli` or `build/cli/Release/nse_cli.exe` so one
+              script covers single- and multi-config generators. main.cpp's
+              header now says what is true. VERIFIED here by running the step's
+              body verbatim against a single-config tree (the multi-config arm
+              is unreachable in this container and says so). NOT verified on a
+              Windows runner - this container has none - so the honest status
+              is: the check now exists where it belongs, and the first tag or
+              dispatch is what proves it, exactly as R4's Windows path fix was
+              left.
+      DOCS    ARCHITECTURE.md's target topology now says three OSes and why.
+
+
+P9-3  A FLAG'S VALUE WAS WHATEVER CAME NEXT, SO AN EMPTY ONE DISABLED THE FLAG
+      AND THE NEXT FLAG BECAME A PATH
+      CLASS   D-D (silently inert switch) - the exact shape the stage names as
+              its own rule
+      WHERE   cli/src/main.cpp:129-191 (C9), the `value` lambda in
+              parse_options, plus resolve_data_dir's `flag.empty()` test.
+      WHAT    `value` took argv[i+1] unconditionally. Three consequences, all
+              silent:
+                * `--csv ""` set csv_dir to "", which command_run tests with
+                  `.empty()` to decide whether to write CSVs at all - so the
+                  run happened, no CSV was written, exit 0, nothing said;
+                * `--data-dir ""` hit `if(!flag.empty())` in resolve_data_dir
+                  and fell through to NSE_DATA_DIR and then the compile-time
+                  default, so an explicit --data-dir silently meant "the
+                  default";
+                * `--csv --quiet` took "--quiet" as the directory: it created
+                  a directory literally named "--quiet", wrote five CSVs into
+                  it, AND did not go quiet.
+              The contract of record is this stage's own: "a flag that silently
+              does nothing is worse than one that says so" (the --threads
+              comment, changes_G1.txt:252-256) and R6's `print --data-dir`
+              finding. Also D-C: main.cpp said it resolved the data directory
+              "the same way the app does", and the app tests its --data-dir by
+              POINTER, so `--data-dir ""` means the empty path there and the
+              compile-time default here.
+      HOW     Driven. `--csv ""` -> exit 0, zero files. `--data-dir ""` ->
+              progress line reports the repo's data/. `--csv --quiet` in an
+              empty temp dir -> `ls` shows a directory named `--quiet` and the
+              progress lines print. Each contrasted with the env-var arm:
+              NSE_DATA_DIR="" resolves to "" and fails on "processed/photon.bin
+              open: No such file or directory", i.e. two empty strings with two
+              different meanings.
+      REACH   Anyone who mistypes at a prompt or expands an unset shell
+              variable - `--csv "$OUT"` with OUT unset is the whole bug. In
+              G2-G6, a GUI or script assembling an argv from user fields.
+      FIX     `value` refuses an empty next argument and one beginning with
+              '-', and the refusal NAMES the token: "--csv needs a directory,
+              got '--quiet'" / ", got an empty value". The same naming is
+              extended to a value that is present but unparsable ("--seed needs
+              a non-negative integer, got '0x10'"), which is D-H on the same
+              seam. A path that really begins with '-' stays reachable as
+              './-name'. resolve_data_dir's comment now states the invariant it
+              relies on instead of claiming parity with the app.
+              TESTS: four of the new ctest cases - the empty --csv, the empty
+              --data-dir, the flag-as-value (which additionally asserts NO
+              directory named "--quiet" was created) and the named bad integer.
+              VERIFIED FAILING when reverted: with cli/src/main.cpp restored
+              from HEAD and relinked, cases 440, 441, 442 and 443 fail; with
+              the fix, 21/21 pass.
+      DOCS    docs/edge_cases.txt (including why an empty NSE_DATA_DIR is still
+              the empty path, and that the app's own arm is P10's); README's
+              CLI section.
+
+
+P9-4  THE TOOL'S PRIMARY OUTPUT STREAM WAS NEVER CHECKED, SO A FAILED WRITE
+      EXITED 0
+      CLASS   D-C (documented contract drift), with D-J's shape - the
+              degenerate arm of an operation nobody drives
+      WHERE   cli/src/main.cpp, command_print / command_validate / command_run
+              (C9).
+      WHAT    The exit-code table promises "1 I/O or run failure". write_csv
+              honours it - it checks its ofstream and says which file it could
+              not write. The three commands that write to STDOUT checked
+              nothing: `write_report(std::cout, ...)`, `std::cout <<
+              write_scenario(...)` and the problem list all returned kOk
+              whatever happened, and the final flush is a static destructor
+              that cannot report. So the one stream carrying the tool's actual
+              results was the one stream nobody watched.
+      HOW     Driven against /dev/full, which accepts the open and fails every
+              write: `print > /dev/full`, `run > /dev/full` and `validate >
+              /dev/full` all exited 0 with ZERO bytes on stderr, while `--csv
+              /proc/nope` correctly exited 1 with "nse_cli: cannot write
+              /proc/nope/summary.csv".
+      REACH   A full disk or a quota, in exactly the workflow README documents:
+              `nse_cli run ... > out.txt` reports success over a truncated
+              report, and `nse_cli print f > f.new && mv f.new f` - the
+              canonicalise-in-place idiom the same README recommends before
+              committing - silently destroys the scenario. A CI job redirecting
+              `print` to a file (which is what ci-windows.bat does) would pass
+              on a truncated capture were `fc /b` not there to catch it.
+      FIX     One flush_stdout() helper: flush, and on failure print "nse_cli:
+              cannot write to standard output" and return kFailure. All three
+              commands end through it; in `validate` the I/O failure outranks
+              the verdict, because a truncated problem list read as "valid"
+              would be worse than either code alone. The stream is deliberately
+              left in its failed state so nothing half-writes on the way out.
+              TESTS: two new ctest cases sending stdout to /dev/full and
+              requiring exit 1 plus that message, registered UNIX-only because
+              /dev/full is the only way to reach the path.
+              VERIFIED FAILING when reverted: cases 445 and 446 fail against
+              the pre-fix binary.
+      DOCS    the exit-code table in main.cpp's header, in the usage text and
+              in README now reads "1 the scenario file could not be read or
+              parsed, the run failed, or output could not be written", and says
+              in the user's terms why a SYNTAX error is a 1 and a SEMANTIC one
+              a 3 - see edge_cases.txt for why that split is kept rather than
+              re-cut (ScenarioSyntaxError uses line 0 for both "cannot open"
+              and "no format_version line", so distinguishing them in the CLI
+              would put the reader's I/O rule in two places).
+
+
+P9-5  THE RUNNER WITH THE MOST OPTIONS WAS THE ONE WHOSE --help SHOWED NONE
+      CLASS   D-C (documented contract drift)
+      WHERE   scripts/ci-linux-docker.sh:135 (predates G1 - a78fea9 - but the
+              file is P9's and the sibling runners disagree with it).
+      WHAT    Each shell runner implements --help as `sed -n '<range>p'` over
+              its own header. ci-linux.sh uses 2,41 and ci-mac.sh 2,35, both of
+              which reach past their "# Options:" block. ci-linux-docker.sh
+              used 2,31 - and its "# Options:" is line 33. So the runner with
+              two options nobody else has, --rebuild-image and --amd64, printed
+              neither, nor -c/--clean, nor the "-h, --help  Show this help."
+              line making the promise.
+      HOW     Ran all three --help outputs side by side and diffed the tails.
+      REACH   Anyone running the containerised CI locally, which is the runner
+              the docs point at for "any host".
+      FIX     Range 2,31 -> 2,40, with a comment saying what the boundary is,
+              so the next header edit does not silently re-truncate it.
+              VERIFIED by running it: all four options now print.
+      DOCS    none needed - the help IS the doc, and it now matches the file.
+
+
+WHAT ELSE WAS DRIVEN, AND FOUND CLEAN
+-------------------------------------
+* THE FLAG x SUBCOMMAND MATRIX, exhaustively. --histories, --seed, --csv and
+  --quiet are refused by `validate` and `print` ("unknown option '--quiet'");
+  --data-dir is refused by `print` (R6's fix, still in place) and honoured by
+  both others; --threads is refused everywhere with the G2 message. No
+  combination is accepted and ignored - which was the stage's own stated rule,
+  and after P9-3 it is finally true.
+* EXIT CODES, every documented value reached and asserted: 0 (--version,
+  --help, validate on the cask, a run), 1 (missing file, a directory, a stdout
+  that cannot be written), 2 (no command, unknown command, missing file
+  operand, unknown option, every bad flag value, --threads), 3 (validate and
+  run on a semantically invalid scenario). A scenario-invalid exit IS 3 and not
+  1, checked from both commands.
+* INTEGERS at the edges: `--seed 0` and `--seed 18446744073709551615` both run;
+  -1, 0x10, 1e3, an empty string and 18446744073709551616 (one past UINT64_MAX)
+  are all refused, the last by from_chars' result_out_of_range rather than by
+  the digit filter. `--histories 0` is refused by validate() (R1), not by the
+  parser, which is the right seam.
+* THE STDOUT/STDERR SPLIT, measured by redirecting each independently: a
+  20-history run writes 12 955 bytes to stdout and 158 to stderr, and under
+  --quiet 12 955 and ZERO. `> out.txt` is clean, as documented.
+* ARGUMENT SHAPES: `--` is refused as an unknown option; a flag before the file
+  operand is refused ("unexpected argument"); a trailing extra operand is
+  refused; a repeated flag takes the last value (recorded, not changed - the
+  value is used, not dropped, and refusing repeats would be a new rule rather
+  than the closing of a hole).
+* THE FIVE CI DEFINITIONS, diffed against each other line by line. All five now
+  carry the same three checks with the same semantics: validate, a BYTE
+  comparison of `print` against examples/cask.nse, and a 20-history run with
+  its exit status checked. Four use `diff` under `set -euo pipefail` (R5's
+  fix, present in all of ci-linux.sh, ci-linux-docker.sh, ci-mac.sh and now
+  both ci.yml jobs); ci-windows.bat redirects to %TEMP% and uses `fc /b`,
+  checking `print`'s own errorlevel first, which is the same protection
+  pipefail gives. ci-linux.sh is the only one that factors the block into a
+  function (run_cli_checks); the other three inline it identically.
+* THE WINDOWS PATHS re-derived from the generator's layout rather than
+  believed. No target sets RUNTIME_OUTPUT_DIRECTORY or OUTPUT_NAME anywhere in
+  the project, so a Visual Studio build puts nse_cli at
+  <build>/cli/<Config>/nse_cli.exe and nse_app at <build>/app/<Config>/
+  nse_app.exe. ci-windows.bat's `%DIR_HEADLESS%\cli\Release\nse_cli.exe` (R4's
+  fix) is right, and so is the OTHER binary it names, the by-hand smoke
+  `build-ci\win\app\Release\nse_app.exe` in both its header and its --help.
+  The new ci.yml step derives the same path by probing for the single-config
+  one first.
+* DEPENDENCY INVERSION: cli/CMakeLists.txt links `nse::engine nse_warnings` and
+  nothing else, and cli/ is added from the ROOT CMakeLists outside the
+  NSE_BUILD_APP branch, so it is built in every configuration. Everything in
+  this phase was built and run in the NSE_BUILD_APP=OFF tree, including the 21
+  new ctest cases - if nse_cli ever picked up a GUI dependency they would stop
+  being registered there.
+* P8's STATED PREMISE, re-checked in the phase that owns the file rather than
+  inherited: `grep -rn "locale" cli/` is still empty. nse_cli never calls
+  std::locale::global or imbue, so its unguarded stderr progress line cannot
+  pick up a separator. The engine's own emitters guard themselves (P8), which
+  is why the report and the CSVs are safe regardless.
+* OPEN/CLOSED at this seam: main.cpp names no Process and gains no branch per
+  source or tally kind. Its one switch-like construct is write_csv's dispatch
+  over five fixed file names, which is a list of the report's public emitters,
+  not of physics; adding a Process does not touch this file.
+* THE HOT PATH: nothing this phase changed is reachable from the flight loop,
+  the crossing block or a cross-section lookup. flush_stdout runs three times
+  per process at most; the parser runs once.
+
+
+HANDED FORWARD
+--------------
+* TO P10 (the app boundary): app/src/main.cpp resolves --data-dir and
+  --scenario by POINTER (`if(cli_data_dir != nullptr)`), so an EMPTY
+  `--data-dir ""` is the empty path there while the CLI now refuses it, and
+  `--data-dir` given as the LAST argument fails the `i + 1 < argc` guard and is
+  dropped WITHOUT a message - the P9-3 shape, app-side, in P10's file. The
+  plan's P10 already lists "--scenario and NSE_SCENARIO: precedence, a missing
+  file, a relative path, an empty string"; this is the same sweep for
+  --data-dir.
+* TO P12 (the claim audit): changes_G1.txt:264-266 says the CLI checks run
+  "headless, on every leg", which was false when written and is true now that
+  P9-2 landed - so the claim needs no correction, but the audit should record
+  that it was made true rather than verified. changes_G1.txt also still
+  describes the CI wiring as ".github/workflows/ci.yml and all four scripts/ci-
+  * runners: the engine-headless job now also RUNS the CLI", which after this
+  phase understates ci.yml by one job.
+* TO P13 (the sweeps): the 21 CLI cases are process-level, so they exercise
+  nse_cli under whatever the tree was built with - which makes them free
+  coverage for the sanitiser leg. Running the sanitised tree's ctest with
+  `-R "^cli "` puts ASan/UBSan/LSan over the argument parser, the report writer
+  through a real report, and the CSV path, which is more of nse_cli than the
+  three CI checks reach.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   446/446 passed    258 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   446/446 passed   1585 s
+                                              (per-history energy audit live,
+                                               ctest -j2)
+  ZERO warnings in our own targets in both, and both against the committed
+  source: nse_cli was relinked from the restored file after the revert probe
+  and the suites re-run afterwards.
+
+446 = the 425 P8 closed with, plus 21 new ctest cases. None of the 21 is a
+Catch2 TEST_CASE - they are `add_test` cases driven by
+tests/cli/run_cli_case.cmake, because nse_cli's contract is a PROCESS contract
+and main() is not linked into nse_tests. All 446 names were listed through
+`ctest -N` and scanned byte by byte for CLAUDE.md's two rules: non-ASCII bytes
+0, semicolons 0. The rules apply here for a second reason as well - CMake's own
+list handling splits on `;`, so a semicolon in an add_test name would break the
+same way it breaks Catch2 discovery.
+
+The three CLI checks pass by hand against a freshly built nse_cli: `validate`
+prints "examples/cask.nse: valid" (exit 0), `print | cmp -` is byte-identical
+to examples/cask.nse (exit 0), and `run --histories 20 --quiet` exits 0.
+README's `run --histories 500 --seed 12345 --csv out/` was run as written and
+produced the five CSVs. The new ci.yml step was run body-for-body against a
+single-config tree, including the `[ -x "$CLI" ] ||` fallback line.
+
+NO CASK NUMBER MOVED, and this phase could not have moved one: nothing it
+changed is upstream of a tally. P9-3 turns three previously-accepted argument
+spellings into refusals, P9-4 adds a check on an output stream, P9-5 widens a
+help message, P9-1 is a git attribute and P9-2 a CI job. `nse_cli print
+examples/cask.nse | cmp - examples/cask.nse` is byte-identical and
+examples/cask.nse is untouched in the diff.
+
+
+P9 EXIT: MET
+------------
+"The flag matrix driven with exit codes asserted; the five CI definitions
+proven identical in substance." Both, and the first is now permanent rather
+than a session's worth of shell: every documented exit code is reached from at
+least one case, the whole flag x subcommand matrix was driven, and 21 of those
+drives are committed as ctest cases - where before this phase the exit-code
+table, the stream split and the flag matrix were pinned by nothing at all and
+the CI runners only ever fed the tool the one input it accepts. The five CI
+definitions are identical in substance and now agree on WHERE they run as well
+as on what they check. Five defects fixed; the two in the tool each have a test
+verified failing when reverted, the two in the wiring are verified by running
+them, and the one that needs a Windows checkout to fail says exactly that
+rather than claiming a proof this container cannot give. P10 may start.

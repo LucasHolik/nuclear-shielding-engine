@@ -6,9 +6,11 @@
 //   1. numbers can leave the tool without a screenshot (the CSV export lives
 //      in nse::sim::report, so the Results panel will emit the same bytes);
 //   2. a scenario can be validated and canonicalised without launching a GUI;
-//   3. it builds and RUNS in the NSE_BUILD_APP=OFF CI job, so the exact run
-//      path the GUI drives is exercised headlessly on every CI leg. That is
-//      the answer to "how do you test a GUI phase".
+//   3. it builds and RUNS in CI - in the NSE_BUILD_APP=OFF job, and in the
+//      build-test job on all three OSes - so the exact run path the GUI drives
+//      is exercised headlessly. That is the answer to "how do you test a GUI
+//      phase". The three-OS half matters on its own: `print` is compared byte
+//      for byte, and Windows is the one platform where that can fail.
 //
 // Commands:
 //   nse_cli run FILE [--histories N] [--seed S] [--data-dir P] [--csv DIR]
@@ -16,7 +18,11 @@
 //   nse_cli validate FILE [--data-dir P]
 //   nse_cli print FILE
 //
-// Exit codes: 0 ok, 1 I/O or run failure, 2 usage, 3 scenario invalid.
+// Exit codes: 0 ok, 1 the scenario file could not be read or parsed, the run
+// failed, or output could not be written; 2 usage; 3 scenario invalid. A
+// SYNTAX error is a 1 and a SEMANTIC one a 3, because the reader and
+// validate() are one rule set each with no overlap (scenario_io.hpp) and only
+// the second has a list of problems to print.
 // `run` prints progress to STDERR and results to STDOUT, so
 // `nse_cli run ... > out.txt` is clean.
 
@@ -70,12 +76,15 @@ int usage(std::string_view message = {})
          "\n"
          "  print FILE     re-emit the scenario in canonical form\n"
          "\n"
-         "exit codes: 0 ok, 1 I/O or run failure, 2 usage, 3 scenario invalid\n";
+         "exit codes: 0 ok, 1 unreadable/unparsable scenario, failed run or\n"
+         "            failed output, 2 usage, 3 scenario invalid\n";
   return kUsage;
 }
 
-// Resolve the data directory the same way the app does: --data-dir wins, then
-// NSE_DATA_DIR, then the compile-time default (the repo's data/).
+// Resolve the data directory: --data-dir wins, then NSE_DATA_DIR, then the
+// compile-time default (the repo's data/) - the app's order. `flag` is empty
+// only when --data-dir was not given at all: an empty --data-dir VALUE is
+// refused in parse_options rather than silently meaning "unset".
 std::filesystem::path resolve_data_dir(const std::string &flag)
 {
   if(!flag.empty())
@@ -132,16 +141,45 @@ int parse_options(int argc, char **argv, int first, Options &out,
   for(int i = first; i < argc; ++i)
   {
     const std::string_view arg = argv[i];
+    // Set when a flag's value was present but unusable, so the refusal can
+    // name the token it refused rather than only the flag (D-H).
+    bool saw_offender = false;
+    std::string offender;
+    // The next argument is this flag's VALUE, and it has to look like one.
+    // Taking whatever came next made two flags silently inert, which is the
+    // shape this tool rejects everywhere else (see --threads below):
+    //   * an EMPTY value disabled the flag it was meant to configure -
+    //     `--csv ""` ran, wrote no CSV and said nothing, and `--data-dir ""`
+    //     fell through to the compile-time default;
+    //   * a value starting with '-' is a mistyped flag, not a path -
+    //     `--csv --quiet` made a directory named "--quiet" AND dropped
+    //     --quiet.
+    // A path that really does begin with '-' is still reachable as './-name'.
     const auto value = [&](std::string &slot) {
       if(i + 1 >= argc)
         return false;
-      slot = argv[++i];
+      const std::string_view next = argv[++i];
+      if(next.empty() || next.front() == '-')
+      {
+        saw_offender = true;
+        offender = next;
+        return false;
+      }
+      slot = next;
       return true;
+    };
+    // "<flag> needs <what>", plus the offending token when there was one.
+    const auto needs = [&](std::string_view what) {
+      std::string message = std::string(arg) + " needs " + std::string(what);
+      if(saw_offender)
+        message += offender.empty() ? ", got an empty value"
+                                    : ", got '" + offender + "'";
+      return usage(message);
     };
     if(allow_data_dir && arg == "--data-dir")
     {
       if(!value(out.data_dir))
-        return usage("--data-dir needs a path");
+        return needs("a path");
     }
     else if(arg == "--data-dir")
     {
@@ -151,7 +189,7 @@ int parse_options(int argc, char **argv, int first, Options &out,
     else if(allow_run_flags && arg == "--csv")
     {
       if(!value(out.csv_dir))
-        return usage("--csv needs a directory");
+        return needs("a directory");
     }
     else if(allow_run_flags && arg == "--quiet")
     {
@@ -160,15 +198,27 @@ int parse_options(int argc, char **argv, int first, Options &out,
     else if(allow_run_flags && arg == "--histories")
     {
       std::string text;
-      if(!value(text) || !parse_u64(text, out.histories))
-        return usage("--histories needs a non-negative integer");
+      if(!value(text))
+        return needs("a non-negative integer");
+      if(!parse_u64(text, out.histories))
+      {
+        saw_offender = true;
+        offender = text;
+        return needs("a non-negative integer");
+      }
       out.has_histories = true;
     }
     else if(allow_run_flags && arg == "--seed")
     {
       std::string text;
-      if(!value(text) || !parse_u64(text, out.seed))
-        return usage("--seed needs a non-negative integer");
+      if(!value(text))
+        return needs("a non-negative integer");
+      if(!parse_u64(text, out.seed))
+      {
+        saw_offender = true;
+        offender = text;
+        return needs("a non-negative integer");
+      }
       out.has_seed = true;
     }
     else if(arg == "--threads")
@@ -188,6 +238,23 @@ int parse_options(int argc, char **argv, int first, Options &out,
     }
   }
   return kOk;
+}
+
+// Flush stdout and report whether it took the bytes. Without this a full disk
+// or a failing device is silent: the report or the canonical form is truncated
+// and the process still exits 0, which the exit-code table calls success. The
+// CSV path already checked its stream; this is the same check on the stream
+// that carries the tool's PRIMARY output. Returns kOk or kFailure.
+int flush_stdout()
+{
+  std::cout.flush();
+  if(std::cout)
+    return kOk;
+  // The state is left failed on purpose: every later `std::cout <<` is then a
+  // no-op, so nothing half-writes on the way out and the message below is the
+  // only thing the user sees.
+  std::cerr << "nse_cli: cannot write to standard output\n";
+  return kFailure;
 }
 
 // Read a scenario, printing a syntax error to stderr on failure.
@@ -222,7 +289,7 @@ int command_print(const std::string &path)
   _setmode(_fileno(stdout), _O_BINARY);
 #endif
   std::cout << nse::sim::write_scenario(scenario);
-  return kOk;
+  return flush_stdout();
 }
 
 int command_validate(const Options &options)
@@ -237,6 +304,10 @@ int command_validate(const Options &options)
     std::cout << problem << '\n';
   if(problems.empty())
     std::cout << options.file << ": valid\n";
+  // A failed write outranks the verdict: a truncated problem list read as
+  // "valid" would be worse than either exit code on its own.
+  if(const int io = flush_stdout(); io != kOk)
+    return io;
   return problems.empty() ? kOk : kInvalid;
 }
 
@@ -317,6 +388,8 @@ int command_run(const Options &options)
     std::cerr << "  done in " << result.seconds << " s\n";
 
   nse::sim::write_report(std::cout, *setup, result);
+  if(const int io = flush_stdout(); io != kOk)
+    return io;
 
   if(!options.csv_dir.empty())
   {
