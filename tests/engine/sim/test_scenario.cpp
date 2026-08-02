@@ -1,6 +1,6 @@
 // nse::sim::validate (Phase 9 G1-D6): one test per semantic rule.
 //
-// The rules are numbered R1-R23 in scenario_validate.cpp and their current
+// The rules are numbered R1-R24 in scenario_validate.cpp and their current
 // statement is docs/scenario_format.md's key table; R15 was RETIRED by the G1
 // review's P4 (the two rules that remain say the whole of what it said, and
 // one half of it was wrong), so the numbering has a hole rather than being
@@ -21,6 +21,7 @@
 #include "nse/data/data_set.hpp"
 #include "nse/data/presets.hpp"
 #include "nse/sim/run_setup.hpp"
+#include "nse/sim/scenario_io.hpp"
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
 #include "nse/transport/source.hpp"
@@ -1176,6 +1177,79 @@ TEST_CASE("validate R20: no field carries a non-representable value",
   s = clean();
   s.physics.electrons.k_cut_MeV = nan;
   expect_problem(s, "k_cut");
+}
+
+TEST_CASE("validate R24: an enum value the format cannot spell is refused",
+          "[sim][scenario][scenario_io]")
+{
+  // R20's question, one type-system layer down. The canonical form writes
+  // every key, so an enum value the writer has no name for goes out as a token
+  // no reader accepts - and nothing else here notices, because the rules that
+  // read an enum only ever ask `== <a known value>`.
+  //
+  // The two enums driven here are the two whose out-of-set values are
+  // WELL-DEFINED, which is what makes this reachable rather than theoretical:
+  // ParticleType has a fixed underlying type (uint8_t), so all 256 values are
+  // values of it, and ThermalLaw's three laws sit in a two-bit value range
+  // that holds four. The other five enum fields get the same rule in
+  // scenario_validate.cpp, but a test cannot construct one without undefined
+  // behaviour, so none is written here; their rule earns its keep against the
+  // day an enumerator is ADDED, where -Wswitch makes it a compile error.
+  Scenario s = clean();
+  s.source.species = static_cast<ParticleType>(4);
+  expect_problem(s, "source species is not a value this build knows (4)");
+  // ... and the writer refuses it too, rather than inventing a spelling.
+  CHECK_THROWS_AS(nse::sim::write_scenario(s), std::invalid_argument);
+
+  s = clean();
+  s.shells[0].material.preset.clear();
+  s.shells[0].material.inline_spec = {
+      "mix", nse::data::FractionKind::atom, {{1, 1.0}}, 1.0,
+      static_cast<nse::data::neutron::ThermalLaw>(3)};
+  expect_problem(s, "inline material thermal law is not a value this build "
+                    "knows (3)");
+  CHECK_THROWS_AS(nse::sim::write_scenario(s), std::invalid_argument);
+
+  // The invariant behind the rule, over every value those two fields can hold:
+  // either validate() objects, or the scenario survives the round trip. This
+  // is what keeps the rule and scenario_io.cpp's spelling tables from drifting
+  // apart in either direction - including the direction no `switch` can catch,
+  // a table row missing for an enumerator the rule accepts.
+  // The accepted arms are COUNTED as well as checked: a loop whose body is
+  // skipped every time passes just as quietly as one that works, and this one
+  // would be skipped entirely if clean() ever stopped validating.
+  int accepted = 0;
+  for(int v = 0; v < 256; ++v)
+  {
+    Scenario probe = clean();
+    probe.source.species = static_cast<ParticleType>(v);
+    INFO("species = " << v);
+    if(!validate(probe, repo_data()).empty())
+      continue;
+    ++accepted;
+    REQUIRE(nse::sim::read_scenario(nse::sim::write_scenario(probe),
+                                    "<memory>") == probe);
+  }
+  // photon, electron and positron: a neutron source with `neutrons = false` is
+  // R19's contradiction, so it is the one spellable species clean() refuses.
+  REQUIRE(accepted == 3);
+
+  accepted = 0;
+  for(int v = 0; v < 4; ++v)
+  {
+    Scenario probe = clean();
+    probe.shells[0].material.preset.clear();
+    probe.shells[0].material.inline_spec = {
+        "mix", nse::data::FractionKind::atom, {{1, 1.0}}, 1.0,
+        static_cast<nse::data::neutron::ThermalLaw>(v)};
+    INFO("thermal_law = " << v);
+    if(!validate(probe, repo_data()).empty())
+      continue;
+    ++accepted;
+    REQUIRE(nse::sim::read_scenario(nse::sim::write_scenario(probe),
+                                    "<memory>") == probe);
+  }
+  REQUIRE(accepted == 3); // the three laws, and not the fourth spelling
 }
 
 TEST_CASE("validate: a text field cannot carry surrounding whitespace",

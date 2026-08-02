@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace nse::sim
@@ -71,6 +72,118 @@ std::string edge_space(const std::string &who, const char *field)
 bool finite_or_positive_inf(double v)
 {
   return std::isfinite(v) || (std::isinf(v) && v > 0.0);
+}
+
+// R24: an enum field holding a value the format has no spelling for.
+//
+// The same representability argument as the source doubles and the flux
+// tallies below, one type-system layer down. Nothing stops a Scenario from
+// holding such a value: ParticleType has a fixed underlying type, so all 256
+// bytes are values OF it, and ThermalLaw's three laws occupy a two-bit range
+// that holds four. The writer emits every key always, so one of those is
+// written as a token no reader accepts - and no other rule here notices,
+// because every branch that reads an enum simply falls through its `==` tests
+// (an unknown `coupling` is not `coupled`, so transports_electrons() says no
+// and the whole electron rule set goes quiet).
+//
+// The bigger reach is the one that needs no cast at all: ParticleType is the
+// ENGINE's enum, and the day it gains a species the .nse tables do not, every
+// scenario using it validates clean and saves to a file that can never be
+// opened again. So these are SWITCHES rather than a second copy of
+// scenario_io.cpp's spelling tables - with NSE_WERROR, -Wswitch turns that day
+// into a compile error here, where someone has to decide whether a file can
+// carry the new value. (scenario_io.cpp's name_of() is the runtime backstop
+// for the other order of that mistake: a table row missing for an enumerator
+// this rule was taught to accept.)
+bool spellable(SourceKind v)
+{
+  switch(v)
+  {
+  case SourceKind::point_isotropic:
+  case SourceKind::pencil_beam:
+    return true;
+  }
+  return false;
+}
+
+bool spellable(transport::ParticleType v)
+{
+  switch(v)
+  {
+  case transport::ParticleType::photon:
+  case transport::ParticleType::electron:
+  case transport::ParticleType::positron:
+  case transport::ParticleType::neutron:
+    return true;
+  }
+  return false;
+}
+
+bool spellable(SpectrumKind v)
+{
+  switch(v)
+  {
+  case SpectrumKind::mono:
+  case SpectrumKind::watt:
+    return true;
+  }
+  return false;
+}
+
+bool spellable(CouplingMode v)
+{
+  switch(v)
+  {
+  case CouplingMode::kerma:
+  case CouplingMode::coupled:
+    return true;
+  }
+  return false;
+}
+
+bool spellable(transport::MsModel v)
+{
+  switch(v)
+  {
+  case transport::MsModel::goudsmit_saunderson:
+  case transport::MsModel::highland:
+    return true;
+  }
+  return false;
+}
+
+bool spellable(data::FractionKind v)
+{
+  switch(v)
+  {
+  case data::FractionKind::atom:
+  case data::FractionKind::weight:
+    return true;
+  }
+  return false;
+}
+
+bool spellable(data::neutron::ThermalLaw v)
+{
+  switch(v)
+  {
+  case data::neutron::ThermalLaw::none:
+  case data::neutron::ThermalLaw::h_in_h2o:
+  case data::neutron::ThermalLaw::h_in_ch2:
+    return true;
+  }
+  return false;
+}
+
+// The one message R24 has, everywhere it fires. The numeric value is in it
+// because that is the only thing a caller can act on: the field holds no name.
+template <class E>
+std::string unspellable(const std::string &what, E value)
+{
+  return what + " is not a value this build knows (" +
+         std::to_string(static_cast<long long>(
+             static_cast<std::underlying_type_t<E>>(value))) +
+         "), so the scenario cannot be written to a file.";
 }
 
 // "... because: <the DataSet's reason>", or a bare full stop when the file
@@ -233,6 +346,12 @@ void check_material(const ShellSpec &shell, std::size_t index,
     out.push_back(who + ": inline material name must be non-empty ASCII.");
   else if(has_edge_space(m.name))
     out.push_back(edge_space(who, "inline material name"));
+  // R24, for the composition's own two enums (the rule's comment is above).
+  if(!spellable(m.kind))
+    out.push_back(unspellable(who + ": inline material fraction kind", m.kind));
+  if(!spellable(m.thermal_law))
+    out.push_back(
+        unspellable(who + ": inline material thermal law", m.thermal_law));
   if(m.fractions.empty())
     out.push_back(who + ": inline material has no elements.");
   if(!(m.density_g_cm3 > 0.0) || !std::isfinite(m.density_g_cm3))
@@ -303,6 +422,22 @@ bool transports_electrons(const Scenario &scenario)
 std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
 {
   std::vector<std::string> out;
+
+  // --- R24: the enums, before anything that branches on them -------------
+  // First on purpose. Every rule below reads these fields to decide which
+  // questions to ask, so a value none of them matches does not merely produce
+  // an unwritable file - it quietly narrows the rest of this function.
+  if(!spellable(s.source.kind))
+    out.push_back(unspellable("source kind", s.source.kind));
+  if(!spellable(s.source.species))
+    out.push_back(unspellable("source species", s.source.species));
+  if(!spellable(s.source.spectrum))
+    out.push_back(unspellable("source spectrum", s.source.spectrum));
+  if(!spellable(s.physics.coupling))
+    out.push_back(unspellable("physics coupling", s.physics.coupling));
+  if(!spellable(s.physics.electrons.ms_model))
+    out.push_back(unspellable("electron multiple-scattering model",
+                              s.physics.electrons.ms_model));
 
   // --- R1: identity ------------------------------------------------------
   if(s.name.empty() || !printable_ascii(s.name))

@@ -20,6 +20,9 @@ nse_cli run      examples/cask.nse --histories 500 --csv out/
 ```
 
 The committed file is in **canonical form**: fixed section order, fixed key
-order, every key present, doubles at full precision. `nse_cli print` reproduces
-it byte for byte, which is what CI checks — so hand-edits are fine, but run
-`print` over the result before committing.
+order, every key present, doubles at full precision, and no trailing
+whitespace on any line — an empty value is written `key =`, so that nothing
+which strips trailing spaces (an editor, `git apply --whitespace=fix`) can
+break the byte comparison. `nse_cli print` reproduces the file byte for byte,
+which is what CI checks — so hand-edits are fine, but run `print` over the
+result before committing.
