@@ -15,9 +15,11 @@
 #include <locale>
 #include <ostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -497,13 +499,30 @@ const std::pair<const char *, data::neutron::ThermalLaw> kThermalLaws[] = {
     {"h_in_ch2", data::neutron::ThermalLaw::h_in_ch2},
 };
 
+// The writer's half of the tables above. It takes the KEY as well, because the
+// only interesting thing it can do is fail, and a failure has to say where.
+//
+// There is no placeholder for a value the table does not hold. It used to
+// return "?", which is a spelling no reader accepts, so a Scenario carrying an
+// enum value outside its table - `static_cast<ParticleType>(4)`, or a
+// ParticleType that GAINS a fourth species without a row here - was written to
+// a file that could never be read back, silently, and write_scenario_file
+// truncated the user's existing file to write it. validate()'s R24 refuses
+// such a scenario first, in the user's terms; this is the backstop for a
+// caller who did not ask, and it is loud on purpose.
 template <class T, std::size_t N>
-const char *name_of(const std::pair<const char *, T> (&options)[N], T value)
+const char *name_of(const char *key,
+                    const std::pair<const char *, T> (&options)[N], T value)
 {
   for(const auto &[name, v] : options)
     if(v == value)
       return name;
-  return "?"; // unreachable for values this module produces
+  throw std::invalid_argument(
+      "cannot write scenario: key '" + std::string(key) + "' holds the value " +
+      std::to_string(
+          static_cast<long long>(static_cast<std::underlying_type_t<T>>(value))) +
+      ", which the .nse format has no spelling for (sim::validate() reports "
+      "this before it reaches the writer).");
 }
 
 // --- the parse -------------------------------------------------------------
@@ -889,8 +908,21 @@ void write_scenario(std::ostream &out, const Scenario &s)
   // Sections and keys in the order docs/scenario_format.md section 5 fixes.
   // '\n' rather than std::endl throughout: the writer always emits LF and the
   // caller opened the stream in binary mode.
+  //
+  // An empty value is written `key =`, with NO trailing space, so that no line
+  // of a canonical file ever ends in whitespace. The reader trims, so the two
+  // spellings mean the same thing to it; what differs is everything else that
+  // touches the file. `git apply --whitespace=fix` (what `git am` does by
+  // default) and any editor set to strip trailing whitespace on save silently
+  // rewrite `dose_table = ` to `dose_table =`, and the byte-exact guarantee
+  // (docs/scenario_format.md 5) is then broken by a tool nobody thought of as
+  // editing the file - including on examples/cask.nse, whose two empty values
+  // git's own `diff --check` flags as trailing-whitespace errors.
   const auto kv = [&out](const char *key, const std::string &value) {
-    out << key << " = " << value << '\n';
+    out << key << " =";
+    if(!value.empty())
+      out << ' ' << value;
+    out << '\n';
   };
   const auto kd = [&kv](const char *key, double v) {
     kv(key, format_double(v));
@@ -933,7 +965,7 @@ void write_scenario(std::ostream &out, const Scenario &s)
       const data::MaterialComposition &m = shell.material.inline_spec;
       out << "\n[shell.material]\n";
       kv("name", m.name);
-      kv("fraction_kind", name_of(kFractionKinds, m.kind));
+      kv("fraction_kind", name_of("fraction_kind", kFractionKinds, m.kind));
       std::string elements, fractions;
       for(std::size_t i = 0; i < m.fractions.size(); ++i)
       {
@@ -943,14 +975,14 @@ void write_scenario(std::ostream &out, const Scenario &s)
       kv("elements", elements);
       kv("fractions", fractions);
       kd("density_g_cm3", m.density_g_cm3);
-      kv("thermal_law", name_of(kThermalLaws, m.thermal_law));
+      kv("thermal_law", name_of("thermal_law", kThermalLaws, m.thermal_law));
     }
   }
 
   out << "\n[source]\n";
-  kv("kind", name_of(kSourceKinds, s.source.kind));
-  kv("species", name_of(kSpecies, s.source.species));
-  kv("spectrum", name_of(kSpectra, s.source.spectrum));
+  kv("kind", name_of("kind", kSourceKinds, s.source.kind));
+  kv("species", name_of("species", kSpecies, s.source.species));
+  kv("spectrum", name_of("spectrum", kSpectra, s.source.spectrum));
   kd("energy_MeV", s.source.energy_MeV);
   kd("watt_a_MeV", s.source.watt_a_MeV);
   kd("watt_b_per_MeV", s.source.watt_b_per_MeV);
@@ -961,7 +993,7 @@ void write_scenario(std::ostream &out, const Scenario &s)
   out << "\n[physics]\n";
   const PhysicsSpec &p = s.physics;
   kb("photon_cascade", p.photon_cascade);
-  kv("coupling", name_of(kCouplings, p.coupling));
+  kv("coupling", name_of("coupling", kCouplings, p.coupling));
   kb("neutrons", p.neutrons);
   kd("energy_cutoff_MeV", p.energy_cutoff_MeV);
   kd("production_cutoff_MeV", p.production_cutoff_MeV);
@@ -969,7 +1001,8 @@ void write_scenario(std::ostream &out, const Scenario &s)
   kd("electron_k_cut_MeV", p.electrons.k_cut_MeV);
   kd("electron_f_max", p.electrons.f_max);
   kb("electron_ms", p.electrons.ms);
-  kv("electron_ms_model", name_of(kMsModels, p.electrons.ms_model));
+  kv("electron_ms_model",
+     name_of("electron_ms_model", kMsModels, p.electrons.ms_model));
   kd("electron_s_max", p.electrons.s_max);
   kd("electron_mu_cut", p.electrons.mu_cut);
   kb("electron_exact_boundaries", p.electrons.exact_boundaries);
@@ -1009,10 +1042,15 @@ std::string write_scenario(const Scenario &scenario)
 void write_scenario_file(const std::filesystem::path &path,
                          const Scenario &scenario)
 {
+  // Serialise BEFORE opening. `ofstream` truncates the target the moment it
+  // opens, so writing straight through would empty a user's existing file and
+  // only then discover that the scenario cannot be written at all (name_of
+  // above) - a refusal that destroys what it refused to replace.
+  const std::string text = write_scenario(scenario);
   std::ofstream out(path, std::ios::binary);
   if(!out)
     throw std::runtime_error("cannot write scenario file " + path.string());
-  out << write_scenario(scenario);
+  out << text;
   if(!out)
     throw std::runtime_error("failed writing scenario file " + path.string());
 }

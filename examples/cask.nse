@@ -97,5 +97,5 @@ dose_table = icrp74_neutron
 
 [tally.flux.electron]
 enabled = false
-edges_MeV = 
-dose_table = 
+edges_MeV =
+dose_table =
