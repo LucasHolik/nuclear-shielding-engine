@@ -3077,3 +3077,420 @@ four CI shell scripts; and the writer's error path is driven twice, once by a
 failing streambuf and once by a refusal, with the caller's locale asserted
 restored in both. Three defects fixed, each with a test verified failing when
 reverted, each half of P7-1 separately. P8 may start.
+
+
+P8 - report + classic_locale
+============================
+Four defects. Two of them are the plan's own prediction paying off - "the
+report's degenerate arithmetic" and "every emitter driven under a hostile
+locale" - and one of those two is not a defect in the code at all but in what
+the suite would still catch, which is the class R6 and P2 both had to name
+before it could be found.
+
+The order below is by severity, not by discovery: P8-1 is an out-of-bounds
+READ reachable through a public engine function with no cast and no undefined
+construction anywhere, and it is the only finding in this review so far that
+ASan reports as a memory error rather than an argument.
+
+
+P8-1  A PUBLIC FOLD READ PAST THE END OF THE TALLY FOR A CELL THE RUN DOES
+      NOT HAVE, AND REPORTED THE RESULT AS A DOSE
+      CLASS   D-J (degenerate input past validate()), in its index form
+              rather than its arithmetic one - the caller's own subscript
+              reaching an unchecked container. Adjacent to D-I: same seam,
+              same "who owns this index" question, one indirection down.
+      WHERE   engine/src/sim/report.cpp, fold_cell_dose (the `cell`
+              parameter); contract in engine/include/nse/sim/report.hpp.
+              Introduced by C9, untouched by R1-R6.
+      WHAT    fold_cell_dose takes `std::size_t cell` and hands it straight to
+              TrackLengthTally::region_flux, which is
+              `region_results(region, b).mean() / volumes_[region]` over two
+              std::vectors indexed with operator[]. Nothing between the
+              parameter and those subscripts asks whether the cell exists.
+              For `cell >= flux->regions()` both reads are out of bounds, and
+              the function does not fail: it sets `available = true` and
+              `table` to the scenario's table name BEFORE folding, so the
+              caller receives a DoseResult that is indistinguishable from a
+              real one and carries a number assembled from whatever follows
+              the tally in memory.
+              What report.hpp promised is the reason this matters rather than
+              being merely wrong: "this cannot throw for a scenario that
+              compiled", and it already declines two things (an unknown table,
+              a grid that is not bins+1 edges) rather than throwing. A caller
+              reading that header has been told the function is total. It was
+              total for the two scenario-shaped problems and undefined for the
+              one the caller supplies.
+      HOW     Driver, then a sanitiser. The P8 driver asks every public
+              function what it does with an index past the end - the plan's
+              D-J line says "degenerate input past validate()", and a cell
+              index is the only input to this module that validate() never
+              sees. Release build: `fold_cell_dose(setup, photon, 6)` on the
+              six-cell cask returned available = 1, value = 0. Debug build:
+              available = 1, value = NaN. Neither is a refusal, and the first
+              is worse than the second, because 0 is a dose a shielded
+              detector might really have.
+              CONFIRMED as a memory error, not inferred: the same call under
+              ASan (Debug, -fsanitize=address,undefined) is
+                  ERROR: AddressSanitizer: heap-buffer-overflow
+                  READ of size 8 ... MomentAccumulator::mean()
+                    <- TrackLengthTally::region_flux
+                    <- nse::sim::fold_cell_dose report.cpp:129
+                  24 bytes after 2688-byte region, allocated by
+                    BinnedHistoryAccumulator <- TallySet <- compile()
+      REACH   Anyone who calls it with an index they did not just bound
+              themselves. Today that is: tests/engine/transport/cask_harness
+              .hpp (a constant), test_run_setup.cpp (a literal 1), and
+              report.cpp's own three loops - all of which are bounded, so
+              nothing in the repo hits it and no number in this review moves.
+              The reach is G5, and it is the ordinary case rather than a
+              contrived one: a Results panel folds the dose for the cell the
+              user has SELECTED, and a scenario reload that shortens the shell
+              list leaves that selection past the end. The panel would print a
+              plausible dose for a cell that does not exist.
+      FIX     `if(cell >= flux->regions()) return out;`, placed with the two
+              declines it joins, so the answer to "a cell that is not there"
+              is "no dose" rather than a read. Declining rather than throwing
+              is the right shape for this one specifically because it is the
+              CALLER'S index and not a scenario problem: report.hpp's promise
+              is that a compiled scenario cannot make this throw, and an
+              off-by-one in a panel is not a diagnosis the report can give.
+              TEST "fold_cell_dose declines a cell the run does not have"
+              (test_report.cpp) folds the last cell first - so the case cannot
+              pass by folding nothing at all - then requires available =
+              false, value = 0 and an empty table for cells N and N+1 across
+              all three species.
+              VERIFIED FAILING WHEN REVERTED: 10 of 20 assertions red, with
+              `dose.available` true and `dose.value` NaN in the Debug build
+              the poison was run in.
+      DOCS    report.hpp now names three things it declines rather than two,
+              and says why the third is answered rather than diagnosed.
+              docs/edge_cases.txt has the entry, including both garbage shapes
+              measured. ARCHITECTURE.md's `report` bullet gains the seam-level
+              half-sentence (nothing here throws; the fold answers false).
+
+P8-2  FOUR OF THE SIX LOCALE GUARDS WERE PINNED BY NOTHING, AND THE SUITE WAS
+      GREEN WITH ALL FOUR DELETED
+      CLASS   D-G (a test that pins the wrong thing), on the fix for a
+              defect the same review already found - which is why it is worth
+              a finding rather than a tidy-up.
+      WHERE   tests/engine/sim/test_report.cpp, "CSV values are full precision
+              and locale independent"; the guards it was written to protect
+              are in engine/src/sim/report.cpp (all six public writers). R3.
+      WHAT    R3 found report.cpp's integers escaping the classic locale and
+              fixed it at FUNCTION level - every public writer opens with an
+              ImbueClassic - which is the right fix and is stated as such in
+              report.hpp and in docs/edge_cases.txt. Its test drives four
+              writers under a comma-decimal locale with grouping "\3", and its
+              own comment reasons correctly that write_deposition_csv cannot
+              expose the bug because its only bare integer is a cell index
+              below 1000. The reasoning stops one step short. Under "\3" the
+              smallest integer that groups is 1000, and only TWO of the six
+              writers ever print one that large - write_summary_csv and
+              write_run_summary, both via the history count. The other four
+              print cell and bin indices, which in examples/cask.nse run to 5
+              and 19 and can never group. So four guards had no test at all,
+              including the two CSV writers - the interchange format the
+              guarantee exists for.
+              docs/edge_cases.txt drew the lesson as "a locale test must
+              include a value large enough to group and cover the writer that
+              prints a COUNT", which is the right sentence one writer short:
+              it covers the two that were already covered.
+      HOW     Poison, because reading agrees with the comment. The
+              ImbueClassic was deleted from write_cell_table, write_spectrum,
+              write_spectrum_csv and write_deposition_csv - all four at once -
+              and the FULL suite was rebuilt and run: 100% tests passed, 0
+              failed out of 422, in 220 s. Four deleted guards, zero red
+              tests.
+      REACH   Nobody today - the guards are all present and correct, and the
+              driver confirms the emitted bytes do not move under a hostile
+              locale. The exposure is the next edit: any of those four guards
+              could be removed, by a refactor or by someone who reads the
+              "this one only prints small integers" comment and believes it,
+              and CI would agree. G5 is where it lands, because the Results
+              panel exports these same bytes from a process that may well have
+              imbued a locale globally.
+      FIX     A second case, "every report writer is locale proof, integer
+              columns included", which drives ALL SIX writers (plus
+              write_report) under a locale that groups EVERY digit, over a
+              scenario with eleven cells and the cask's twenty-bin neutron
+              grid. Grouping "\1" is the same threat at a size a unit test can
+              reach: an index of 11 comes out "1.1" and splits a CSV field
+              exactly as "1.234.567" did, so pinning the other four no longer
+              needs a thousand-cell scenario. The case compares the whole
+              emission byte for byte, names the failure mode both ways
+              (asserts "11" present, "1.1" absent, in a CSV column AND in the
+              text report's cell heading), and finally checks that a stream
+              imbued by the CALLER comes back still imbued - the half of RAII
+              that a leak-free guard could still get wrong.
+              VERIFIED FAILING WHEN REVERTED, one guard at a time, all six:
+              each deletion makes the [report] tag red (write_run_summary and
+              write_summary_csv 2 failures each, the other four 1 each). The
+              existing R3 case is kept and refactored onto the shared helper;
+              it still pins the realistic "\3" threat and full precision.
+      DOCS    docs/edge_cases.txt's R3 entry is corrected IN PLACE, on the
+              R4/R6 precedent - the "cover the writer that prints a COUNT"
+              sentence now says why that is one writer short and points at the
+              P8 entry, which carries the 422-green measurement.
+
+P8-3  A RUN OF NO HISTORIES REPORTED A PER-HISTORY RATE IT HAD NOT MEASURED
+      CLASS   D-J (degenerate arithmetic), in the shape where the division by
+              zero was SEEN and the guard chosen makes the output a lie.
+      WHERE   engine/src/sim/report.cpp, write_run_summary. C9.
+      WHAT    `1e3 * seconds / (histories == 0 ? 1 : histories)`. The
+              substitution avoids 0/0 honestly enough, but what it then prints
+              is the entire wall clock labelled "ms/history": measured, a
+              RunResult with histories = 0 and seconds = 0.019 renders
+              "wall clock : 0.0190281 s  (19.0281 ms/history)". A reader has
+              no way to tell that from a real per-history figure, and the line
+              directly above it says "histories  : 0".
+      HOW     Driver, D-J arm: the plan lists "R and FOM with zero score, one
+              history, zero variance" and this is the same question asked of
+              the summary rather than the tally. Four arms were driven
+              (seconds = 0, histories = 0, an all-zero energy audit, and both
+              zeros together); every one is finite and free of nan/inf in both
+              the text summary and the summary CSV, and this was the only one
+              that says something untrue.
+      REACH   Not through a scenario: R1 requires at least one history, so
+              compile() cannot produce this. It needs a hand-assembled
+              RunResult - which is exactly what G2's chunked reduction builds
+              per chunk and what G5's Run button holds before the first run
+              finishes. A zero-history RunResult is the natural INITIAL value
+              of a panel's state.
+      FIX     Omit the annotation when histories is zero, and drop the
+              substitution: no histories, no rate. TEST "a run of no histories
+              reports no per-history rate" requires the wall clock present,
+              "ms/history" absent and the substituted number absent, then
+              requires a four-history result to still print "62.5
+              ms/history" - so the fix cannot be "delete the annotation".
+              VERIFIED FAILING WHEN REVERTED (2 assertions).
+      DOCS    docs/edge_cases.txt entry, including why zero histories is
+              unreachable from a scenario and reachable from G2/G5.
+
+P8-4  THE CSV QUOTED TWO OF THE FOUR BYTES ITS FORMAT RESERVES, AND ITS
+      COMMENT NAMED ONE USER-TEXT COLUMN WHERE THERE ARE TWO
+      CLASS   D-C (a documented contract resting on a distant rule), the P2-2
+              shape exactly - plus a plain factual error in the comment that
+              would have misled the next person to add a column.
+      WHERE   engine/src/sim/report.cpp, csv_field. C9.
+      WHAT    Two halves.
+              (a) The quoting predicate was `find_first_of(",\"")`. RFC 4180
+              reserves CR and LF as well, and the ONLY reason neither can
+              arrive is R2 in scenario_validate.cpp - labels and inline
+              material names must be printable ASCII - three seams away from
+              the writer, plus the fact that a RunSetup exists only downstream
+              of validate(). Unlike the fold's two declines, the failure here
+              is silent: a label with a newline does not throw, it splits one
+              CSV row into two, and a consumer reads a broken file as a good
+              one. That is the case P2-2 exists as a precedent for.
+              (b) The comment said "the values this module writes are numbers,
+              engine-controlled material names, and user-supplied shell
+              labels; only the last can contain a comma or a quote". A shell
+              with an INLINE composition names its own material, from the
+              file: `[shell.material] name = Air, dry` is a legal scenario and
+              that string is the CSV's third column. The CODE was already
+              right - write_deposition_csv passes the material name through
+              csv_field too - so nothing was broken; the comment was, and it
+              is the comment that tells the next person whether a new column
+              needs quoting.
+      HOW     (a) reading, prompted by the plan's "what about a quote, a
+              newline, a leading/trailing space, a non-ASCII byte?", then
+              closed by driving the OTHER side: validate() refuses all four
+              spellings for both columns, which is why (a) is unreachable
+              today and is stated as such rather than claimed as a live bug.
+              (b) driven: a scenario whose first shell carries an inline
+              composition named "Air, dry" compiles and emits
+              `..,"Air, dry",..` - quoted, correctly, by code its own comment
+              said would never need to.
+      REACH   (a) nobody today, by construction. Anyone who relaxes R2 - and
+              the pressure to allow a non-ASCII label in a GUI editor is
+              real - gets a silently malformed interchange file with no error
+              anywhere. (b) whoever adds the next CSV column.
+      FIX     (a) `find_first_of(",\"\n\r")`: the format's whole reserved set,
+              so the property holds by construction rather than by R2 staying
+              as strict as it is. It cannot change a byte of any file the
+              engine can produce today, and the driver confirms it does not.
+              NOT PINNED DIRECTLY BY A TEST, stated rather than implied, for
+              P2-2's reason: no input that reaches csv_field can contain the
+              bytes. What IS pinned is the DEPENDENCY, from the reachable
+              side - "a line break cannot reach a CSV column in the first
+              place" requires validate() to refuse LF, CR, a tab and a
+              non-ASCII byte, in a shell LABEL and in an inline material NAME
+              alike. VERIFIED FAILING WHEN R2 IS RELAXED: with printable_ascii
+              widened to admit 0x09-0x0d the section goes red (3 assertions).
+              (b) the comment is rewritten to name both user-text columns and
+              to say which case makes a material name user text.
+              The old "a shell label containing a comma is quoted" case is
+              subsumed by "a CSV field is quoted for every byte the format
+              reserves", which drives four label spellings (comma, quote,
+              both, neither) plus the inline material name, and checks the
+              round trip the way a CONSUMER would: an independent RFC 4180
+              field splitter, asserting every row has the header's column
+              count and that the field reads back EQUAL to the label. A
+              missing quote shows up as an extra column, which is what the
+              consumer would actually see.
+      DOCS    docs/edge_cases.txt entry covering both halves.
+
+
+NO FINDINGS IN THE REST, WITH WHAT WAS DRIVEN
+---------------------------------------------
+The P8 driver is 1 212 113 checks over the emitters, written from the plan's
+hunt list rather than from test_report.cpp, and it ends at ZERO violations
+after the four fixes. What it covers, and what else was checked:
+
+* EVERY PUBLIC EMITTER IS GUARDED, verified by reading AND by the poison
+  matrix above: write_run_summary, write_cell_table, write_spectrum,
+  write_report, write_spectrum_csv, write_deposition_csv, write_summary_csv.
+  fold_cell_dose is the eighth public function and emits nothing.
+  The DOUBLES are locale-proof twice over - each goes through a classic-imbued
+  ostringstream in number() - so the stress locale isolates exactly the integer
+  path, which is the one that had the defect.
+* THE 1100-CELL, 1100-BIN ARM. The driver builds a scenario with 1100 shells
+  and 1100-bin photon and neutron grids, so cell AND bin indices pass 999 under
+  the REALISTIC "\3" grouping, and asserts the whole emission (eleven calls,
+  every emitter) is byte-identical with and without a globally imbued
+  comma-decimal grouping locale. It is. The committed test uses eleven cells
+  and "\1" instead because a 1100-shell compile does not belong in ctest; the
+  driver is where the realistic-locale version was run.
+* COLUMN COUNT vs HEADER, for every emitter, every row, over every scenario the
+  driver builds - parsed with an independent RFC 4180 splitter, not by counting
+  commas. 1.2 million of the driver's checks are this. Zero mismatches,
+  including the wide scenario, the disabled-deposition arm, the disabled
+  electron tally (header and nothing else, confirmed as exactly one line), the
+  degenerate RunResult arms, and ten label spellings.
+* THE QUOTING ALPHABET, driven over ten labels validate() accepts: `plain`,
+  `a,b`, `a"b`, `a,"b`, `"`, `""`, `a = b`, `#hash`, `[shell]`, and one mixing
+  spaces, a comma and a quote. All ten keep the column count and read back
+  equal. The four validate() REFUSES (LF, CR, tab, non-ASCII) are P8-4.
+* D-J, THE DEGENERATE ARITHMETIC, all driven and all finite:
+    - R with an all-zero cell -> 0, not NaN (MomentAccumulator returns 0 when
+      the mean is 0 and the spread is 0, +inf only when a zero mean has a real
+      spread - which a track-length or deposition tally cannot produce, every
+      score being non-negative, so `inf` never reaches a CSV);
+    - FOM with R = 0 -> 0 (`!(r > 0.0)`), and with seconds = 0 -> 0;
+    - one history -> sample_variance() returns 0 below two counts, so R = 0
+      and FOM = 0 rather than a division by n-1 = 0;
+    - a disabled deposition tally -> the text report omits the deposited line
+      entirely and the CSV is its header alone;
+    - the energy audit with every mean zero -> residual 0;
+    - seconds = 0, histories = 0, and both -> P8-3.
+  NO `nan` AND NO `inf` APPEARS IN ANY EMITTED BYTE in any arm driven. That is
+  asserted, not observed in passing.
+* classic_locale.hpp AS A PRIVATE HEADER, checked as the plan asks rather than
+  assumed: engine/CMakeLists.txt puts src/ on the engine's PRIVATE include path
+  only, so no consumer and no test can include it (the flight_loop.hpp
+  precedent, same mechanism). RAII on the throw path is the destructor, so it
+  restores during unwinding; the committed test additionally pins the ordinary
+  path, which is the half a leak-free guard can still get wrong - a stream the
+  CALLER imbued comes back imbued after write_summary_csv. No global state is
+  touched anywhere: the guard imbues the STREAM, never std::locale::global, so
+  two emitters on two streams cannot interfere. Header-only is ODR-clean - a
+  class definition plus implicitly-inline members, included by exactly two TUs
+  (report.cpp and scenario_io.cpp).
+* P8's STATED NON-FIX, the premise checked rather than carried forward:
+  `grep -rn "locale" cli/ app/` is EMPTY. Neither nse_cli nor nse_app calls
+  std::locale::global or imbue anywhere, so the CLI's unguarded stderr progress
+  line ("running '<name>': N histories, seed S") cannot pick up a separator.
+  The premise holds today. P9 owns the CLI in full and should re-check it there
+  rather than inherit this line; if the CLI ever gains a locale call it becomes
+  a defect, and the progress line prints THREE integers (histories, seed, cell
+  and material counts) any of which can be large.
+* THE GOLDEN HEADERS are still the only copy: the app links nothing from
+  report.hpp today (`grep -rn "csv\|report.hpp" app/src/` is empty), so the
+  "one set for CLI and GUI" claim is a claim about G5, not a thing two files
+  currently disagree about. Column count matches the rows emitted for all
+  three, checked per row rather than per header.
+* OBSERVED AND DELIBERATELY NOT CHANGED: write_spectrum(out, setup, positron)
+  prints the heading "positron spectrum" over the ELECTRON tally, because
+  TallySet::flux maps positron to flux_electron - which is correct (ElectronLoop
+  scores both species into that one tally, transport_loop.hpp N5-D2) but means
+  the heading names one of the two species it is showing. Nothing calls it with
+  positron: write_report asks for photon, neutron and electron, and so does the
+  CLI. Refusing positron would be a behaviour change nobody needs and the
+  mapping is documented at the TallySet seam, so this is recorded rather than
+  touched.
+* ALSO OBSERVED, and left to its owner: RunSetup::cell_material(cell),
+  cell_material_index(cell) and cell_volumes()[cell] have the same unchecked
+  index as P8-1 did, and P5 reviewed that file. They are accessors on an owning
+  bundle - the operator[] convention, where the caller bounds the index - and
+  no header of theirs promises totality, which is precisely what made
+  fold_cell_dose different: it is a REPORT function whose header says it cannot
+  fail. Noted here so P13's sweep has it, not changed in P8.
+* HOT PATH: nothing in this phase's changes is reachable from the flight loop,
+  the crossing block or a cross-section lookup. report.cpp runs once per
+  finished run; the new bounds check is one comparison per dose fold, of which
+  there are cells x species per report.
+* OPEN/CLOSED and SRP at this seam: report.cpp names no Process and gains no
+  branch per source or tally KIND. Its two species switches (species_name,
+  flux_spec) are over ParticleType, which is the engine's own enum and the
+  thing -Wswitch makes a compile error to extend - the P5-3 / P7-1 mechanism.
+  The report still only post-processes: no transport, no physics, no files, the
+  caller supplies the stream.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   425/425 passed    216 s
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   425/425 passed   1265 s
+                                              (per-history energy audit live,
+                                               ctest -j2)
+  ZERO warnings in our own targets in both. Both legs ran against the COMMITTED
+  source, checked the P6/P7 way rather than assumed: after the last edit an
+  incremental rebuild of the Debug tree recompiled NOTHING, and the Release
+  tree was rebuilt (only nse_cli and the two standalone drivers moved, from the
+  report.hpp comment) and its suite re-run from scratch afterwards. An earlier
+  Release run against a mid-edit tree is discarded rather than quoted.
+
+425 = the 422 P7 closed with, plus four new TEST_CASEs, minus one subsumed.
+Added: "every report writer is locale proof, integer columns included", "a CSV
+field is quoted for every byte the format reserves", "fold_cell_dose declines a
+cell the run does not have", "a run of no histories reports no per-history
+rate". Removed: "a shell label containing a comma is quoted", whose single
+assertion is now one of five label arms in the quoting case. All 425 names were
+listed through --list-tests --verbosity high and scanned byte by byte for
+CLAUDE.md's two rules: non-ASCII bytes 0, semicolons 0. `ctest -N` reports 425
+against Catch2's 425 - 1:1, so the suite is fully discovered and every one of
+them RAN.
+
+The three CLI checks pass by hand against a freshly built nse_cli: `validate`
+prints "examples/cask.nse: valid" (exit 0), `print | diff -` and `print | cmp -`
+are both byte-identical to examples/cask.nse (exit 0), and
+`run --histories 20 --quiet` exits 0 with 13 549 bytes on stdout and ZERO on
+stderr. README's `run --histories 500 --csv out/` was also run as written,
+because P8 owns the format those five files carry: five CSVs, exit 0, and the
+three golden headers are byte-for-byte the strings test_report.cpp pins - NO
+COLUMN MOVED in this phase.
+
+SANITISERS: ASan + UBSan + LSan, Debug.
+  * the suite over [report],[sim],[tally] - 109 cases, 3542 assertions, all
+    passed, no leak, no UB, no bad access;
+  * the P8 driver against the same sanitised library - 1 212 113 checks, 0
+    failed, and ZERO bytes of sanitiser output. That matters more than the
+    suite here, because the driver is what drives the changed functions and it
+    is the arm that FOUND P8-1 (the pre-fix run is the heap-buffer-overflow
+    quoted in that entry);
+  * nse_cli built in the same tree: `validate`, `print | cmp -` (byte-identical,
+    zero bytes on stderr) and a 5-history `run --csv` are all clean.
+
+NO CASK NUMBER MOVED, and this phase could not have moved one: nothing it
+changed is upstream of a tally. P8-1 and P8-3 add a refusal and remove an
+annotation on paths no committed run takes; P8-4's quoting set cannot fire on
+any byte the engine can emit today; P8-2 is a test. `nse_cli print
+examples/cask.nse | cmp - examples/cask.nse` is byte-identical and the file is
+untouched in the diff, and the summary CSV of a 500-history cask run carries the
+same six per-cell dose rows it did before.
+
+
+P8 EXIT: MET
+------------
+"Every emitter driven under a hostile locale; every degenerate-arithmetic path
+in the report exercised." Both, and neither by reading: all seven public
+emitters are driven under a globally imbued comma-decimal grouping locale, in
+the committed suite at eleven cells and grouping "\1" and in the driver at 1100
+cells and 1100 bins under the realistic "\3" - and every one of the six guards
+is now individually pinned, checked by deleting them one at a time, where four
+of six were pinned by nothing before. The degenerate paths - R and FOM at zero
+score, one history, zero variance, zero seconds, zero histories, a disabled
+deposition tally, a zero-energy audit - are all exercised and all finite, with
+no `nan` or `inf` in any emitted byte. Four defects fixed, each with a test
+verified failing when reverted, plus the one hardening that cannot be reached
+today and says so. P9 may start.
