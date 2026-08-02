@@ -112,107 +112,116 @@ target_compile_definitions(nse_slab_benchmark PRIVATE
   NSE_TEST_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
 
 # ---------------------------------------------------------------------------
-# nse_cli, driven as a PROCESS (Phase 9 G1 review, P9).
+# EXECUTABLES DRIVEN AS PROCESSES (Phase 9 G1 review, P9 and P10).
 #
 # nse_cli's contract is its exit-code table, its stdout/stderr split and the
-# byte-exactness of `print` - none of which nse_tests can reach, because
-# main() is not linked into it. Before this, the whole table was pinned by
-# nothing: the three CI runners only ever ran the tool on the ONE input it
-# accepts. Each case below is a separate ctest process, driven by
-# cli/run_cli_case.cmake, in its own emptied working directory.
+# byte-exactness of `print`; nse_app's is the argument handling that decides
+# whether it terminates at all. None of it can be asserted from nse_tests,
+# because neither main() is linked into it. Before this, both were pinned by
+# nothing: the CI runners only ever ran nse_cli on the ONE input it accepts,
+# and nse_app only with a well-formed --frames. Each case below is a separate
+# ctest process, driven by process/run_process_case.cmake in its own emptied
+# working directory.
 #
-# nse_cli is built in every configuration (it links nse::engine alone), so
-# these run on the NSE_BUILD_APP=OFF leg too.
+# nse_cli is built in every configuration (it links nse::engine alone), so its
+# cases run on the NSE_BUILD_APP=OFF leg too; the nse_app cases are registered
+# only where nse_app exists, and are chosen so they need no display.
 # ---------------------------------------------------------------------------
-set(NSE_CLI_CASE_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cli/run_cli_case.cmake")
+set(NSE_PROCESS_CASE_SCRIPT
+    "${CMAKE_CURRENT_SOURCE_DIR}/process/run_process_case.cmake")
 
-# nse_add_cli_test(<name> ARGS <arg...> CODE <n> [<check> <value>]...)
-# <check> is any of the EXPECT_*/STDOUT_TO/COMPARE_STDOUT_TO/FORBID_PATH
-# options run_cli_case.cmake documents; they are forwarded verbatim.
-function(nse_add_cli_test name)
-  cmake_parse_arguments(C "" "CODE" "ARGS;CHECKS" ${ARGN})
+# nse_add_process_test(<name> [EXE <target>] ARGS <arg...> CODE <n>
+#                      [CHECKS <KEY=value>...])
+# EXE defaults to nse_cli. <KEY> is any of the EXPECT_*/STDOUT_TO/
+# COMPARE_STDOUT_TO/FORBID_PATH options run_process_case.cmake documents;
+# they are forwarded verbatim.
+function(nse_add_process_test name)
+  cmake_parse_arguments(C "" "CODE;EXE" "ARGS;CHECKS" ${ARGN})
+  if(NOT C_EXE)
+    set(C_EXE nse_cli)
+  endif()
   set(forward "")
   foreach(pair IN LISTS C_CHECKS)
     list(APPEND forward "-D${pair}")
   endforeach()
   add_test(NAME "${name}"
     COMMAND "${CMAKE_COMMAND}"
-      "-DNSE_CLI=$<TARGET_FILE:nse_cli>"
+      "-DNSE_EXE=$<TARGET_FILE:${C_EXE}>"
       "-DNSE_CASK=${CMAKE_SOURCE_DIR}/examples/cask.nse"
       "-DCASE_ARGS=${C_ARGS}"
       "-DEXPECT_CODE=${C_CODE}"
-      "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/cli-cases/${name}"
+      "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/process-cases/${name}"
       ${forward}
-      -P "${NSE_CLI_CASE_SCRIPT}")
+      -P "${NSE_PROCESS_CASE_SCRIPT}")
 endfunction()
 
 # --- the exit-code table, one case per documented status -------------------
-nse_add_cli_test("cli reports its version and exits ok"
+nse_add_process_test("cli reports its version and exits ok"
   ARGS --version CODE 0 CHECKS "EXPECT_STDOUT_HAS=nse_cli " "EXPECT_STDERR_EMPTY=1")
-nse_add_cli_test("cli with no command is a usage error"
+nse_add_process_test("cli with no command is a usage error"
   ARGS CODE 2 CHECKS "EXPECT_STDERR_HAS=usage: nse_cli")
-nse_add_cli_test("cli help is not a usage error"
+nse_add_process_test("cli help is not a usage error"
   ARGS --help CODE 0 CHECKS "EXPECT_STDERR_HAS=usage: nse_cli")
-nse_add_cli_test("cli refuses an unknown command"
+nse_add_process_test("cli refuses an unknown command"
   ARGS bogus CODE 2 CHECKS "EXPECT_STDERR_HAS=unknown command")
-nse_add_cli_test("cli refuses a command with no scenario file"
+nse_add_process_test("cli refuses a command with no scenario file"
   ARGS run CODE 2 CHECKS "EXPECT_STDERR_HAS=needs a scenario file")
-nse_add_cli_test("cli validates the committed reference scenario"
+nse_add_process_test("cli validates the committed reference scenario"
   ARGS validate <CASK> CODE 0
   CHECKS "EXPECT_STDOUT_HAS=: valid" "EXPECT_STDERR_EMPTY=1")
-nse_add_cli_test("cli reports a missing scenario file as unreadable, not invalid"
+nse_add_process_test("cli reports a missing scenario file as unreadable, not invalid"
   ARGS validate no-such-file.nse CODE 1
   CHECKS "EXPECT_STDERR_HAS=cannot open scenario file")
-nse_add_cli_test("cli reports a directory as unreadable, not invalid"
+nse_add_process_test("cli reports a directory as unreadable, not invalid"
   ARGS validate . CODE 1 CHECKS "EXPECT_STDERR_HAS=is a directory")
-nse_add_cli_test("cli reports a semantically invalid scenario as invalid"
+nse_add_process_test("cli reports a semantically invalid scenario as invalid"
   ARGS run <CASK> --histories 0 --quiet CODE 3
   CHECKS "EXPECT_STDERR_HAS=histories must be at least 1")
 
 # --- print: canonical form is a byte-exact fixed point ---------------------
 # The check the CI runners make with `diff` and `fc /b`, run by ctest so a
 # CRLF checkout of examples/cask.nse (Windows, core.autocrlf) fails here too.
-nse_add_cli_test("cli print re-emits the reference scenario byte for byte"
+nse_add_process_test("cli print re-emits the reference scenario byte for byte"
   ARGS print <CASK> CODE 0
   CHECKS "COMPARE_STDOUT_TO=${CMAKE_SOURCE_DIR}/examples/cask.nse"
          "EXPECT_STDERR_EMPTY=1")
 
 # --- the stdout/stderr split, so `> out.txt` is clean ----------------------
-nse_add_cli_test("cli run under --quiet writes nothing to stderr"
+nse_add_process_test("cli run under --quiet writes nothing to stderr"
   ARGS run <CASK> --histories 20 --quiet CODE 0
   CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1")
 
 # --- flags are accepted-and-refused, never silently ignored (D-D) ----------
-nse_add_cli_test("cli refuses --threads until stage G2"
+nse_add_process_test("cli refuses --threads until stage G2"
   ARGS run <CASK> --threads 4 CODE 2
   CHECKS "EXPECT_STDERR_HAS=not supported until stage G2")
-nse_add_cli_test("cli refuses --data-dir for print, which reads no data"
+nse_add_process_test("cli refuses --data-dir for print, which reads no data"
   ARGS print <CASK> --data-dir . CODE 2
   CHECKS "EXPECT_STDERR_HAS=does not apply to 'print'")
-nse_add_cli_test("cli refuses a run-only flag on validate"
+nse_add_process_test("cli refuses a run-only flag on validate"
   ARGS validate <CASK> --quiet CODE 2
   CHECKS "EXPECT_STDERR_HAS=unknown option '--quiet'")
 # An EMPTY flag value is a shell spelling (`--csv ""`) and CMake cannot pass
 # an empty argument to a child process at all, so these two go through
 # /bin/sh - hence UNIX-only, for the same reason as the /dev/full pair below.
 if(UNIX)
-  nse_add_cli_test("cli refuses an empty --csv instead of writing no csv"
+  nse_add_process_test("cli refuses an empty --csv instead of writing no csv"
     ARGS run <CASK> --histories 5 --csv <EMPTY> CODE 2
     CHECKS "USE_SHELL=1"
            "EXPECT_STDERR_HAS=--csv needs a directory, got an empty value")
-  nse_add_cli_test("cli refuses an empty --data-dir instead of using the default"
+  nse_add_process_test("cli refuses an empty --data-dir instead of using the default"
     ARGS run <CASK> --histories 5 --data-dir <EMPTY> CODE 2
     CHECKS "USE_SHELL=1"
            "EXPECT_STDERR_HAS=--data-dir needs a path, got an empty value")
 endif()
-nse_add_cli_test("cli refuses a flag where a flag value belongs"
+nse_add_process_test("cli refuses a flag where a flag value belongs"
   ARGS run <CASK> --histories 5 --csv --quiet CODE 2
   CHECKS "EXPECT_STDERR_HAS=--csv needs a directory, got '--quiet'"
          "FORBID_PATH=--quiet")
-nse_add_cli_test("cli names the token it refused for a bad integer"
+nse_add_process_test("cli names the token it refused for a bad integer"
   ARGS run <CASK> --seed 0x10 CODE 2
   CHECKS "EXPECT_STDERR_HAS=--seed needs a non-negative integer, got '0x10'")
-nse_add_cli_test("cli refuses a negative history count"
+nse_add_process_test("cli refuses a negative history count"
   ARGS run <CASK> --histories -5 CODE 2
   CHECKS "EXPECT_STDERR_HAS=--histories needs a non-negative integer")
 
@@ -220,12 +229,30 @@ nse_add_cli_test("cli refuses a negative history count"
 # /dev/full accepts the open and fails every write - the only way to reach
 # that path from a test, and POSIX-only, so these two cases are Unix-only.
 if(UNIX)
-  nse_add_cli_test("cli print reports a stdout it could not write"
+  nse_add_process_test("cli print reports a stdout it could not write"
     ARGS print <CASK> CODE 1
     CHECKS "STDOUT_TO=/dev/full"
            "EXPECT_STDERR_HAS=cannot write to standard output")
-  nse_add_cli_test("cli run reports a stdout it could not write"
+  nse_add_process_test("cli run reports a stdout it could not write"
     ARGS run <CASK> --histories 5 --quiet CODE 1
     CHECKS "STDOUT_TO=/dev/full"
            "EXPECT_STDERR_HAS=cannot write to standard output")
+endif()
+
+# --- nse_app: the argument handling that decides whether it terminates ------
+# Only where nse_app is built, and only cases that refuse BEFORE the window is
+# opened, so they need no display and run on any machine. --frames is the
+# headless smoke hook, so a value it accepts wrongly is a job that never ends.
+if(TARGET nse_app)
+  nse_add_process_test("app refuses a frame count too large for a long"
+    EXE nse_app ARGS --frames 99999999999999999999 CODE 2
+    CHECKS "EXPECT_STDERR_HAS=usage: ")
+  if(UNIX) # <EMPTY> needs the shell path - see run_process_case.cmake
+    nse_add_process_test("app refuses an empty frame count"
+      EXE nse_app ARGS --frames <EMPTY> CODE 2
+      CHECKS "USE_SHELL=1" "EXPECT_STDERR_HAS=usage: ")
+  endif()
+  nse_add_process_test("app refuses a frame count that is not a number"
+    EXE nse_app ARGS --frames 12abc CODE 2
+    CHECKS "EXPECT_STDERR_HAS=usage: ")
 endif()

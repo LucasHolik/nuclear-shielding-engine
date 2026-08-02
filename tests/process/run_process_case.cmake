@@ -1,32 +1,35 @@
-# run_cli_case.cmake - drive nse_cli as a PROCESS and assert its contract.
+# run_process_case.cmake - drive an executable as a PROCESS and assert its
+# contract: exit status, streams, side effects.
 #
-# The CLI's contract is a process contract: an exit status from the documented
+# nse_cli's contract is a process contract - an exit status from the documented
 # table (0 ok / 1 unreadable-unparsable-or-failed / 2 usage / 3 scenario
 # invalid), results on stdout, diagnostics on stderr, and no side effect it did
-# not announce. None of that can be asserted from nse_tests - main() is not
-# linked there - so these cases run under ctest as separate processes, which is
-# also how a user meets the tool.
+# not announce - and so is the part of nse_app's that decides whether it
+# terminates at all. None of it can be asserted from nse_tests, because neither
+# main() is linked there, so these cases run under ctest as separate processes,
+# which is also how a user meets the tools.
 #
-# Invoked from tests/CMakeLists.txt (nse_add_cli_test) as
-#     cmake -DNSE_CLI=<exe> -DNSE_CASK=<file> -DCASE_ARGS=<;-list>
+# Invoked from tests/CMakeLists.txt (nse_add_process_test) as
+#     cmake -DNSE_EXE=<exe> -DNSE_CASK=<file> -DCASE_ARGS=<;-list>
 #           -DEXPECT_CODE=<n> [-DEXPECT_STDOUT_HAS=<regex>]
 #           [-DEXPECT_STDERR_HAS=<regex>] [-DEXPECT_STDOUT_EMPTY=1]
 #           [-DEXPECT_STDERR_EMPTY=1] [-DEXPECT_STDOUT_NONEMPTY=1]
 #           [-DSTDOUT_TO=<path>] [-DCOMPARE_STDOUT_TO=<file>]
-#           [-DFORBID_PATH=<name>] -DWORKDIR=<dir> -P run_cli_case.cmake
+#           [-DFORBID_PATH=<name>] -DWORKDIR=<dir> -P run_process_case.cmake
 #
 # CASE_ARGS is a CMake list. Two spellings survive the round trip through -D
 # that a bare value would not: <EMPTY> is an empty argument (CMake drops a
 # trailing empty list element, and an empty one is exactly what two of these
-# cases are about) and <CASK> is the committed reference scenario.
+# cases are about) and <CASK> is the committed reference scenario. NSE_CASK is
+# unused by cases that name no scenario, which is every nse_app case.
 
-if(NOT DEFINED NSE_CLI OR NOT DEFINED EXPECT_CODE OR NOT DEFINED WORKDIR)
+if(NOT DEFINED NSE_EXE OR NOT DEFINED EXPECT_CODE OR NOT DEFINED WORKDIR)
   message(FATAL_ERROR
-    "run_cli_case.cmake: NSE_CLI, EXPECT_CODE and WORKDIR are required")
+    "run_process_case.cmake: NSE_EXE, EXPECT_CODE and WORKDIR are required")
 endif()
 
 set(args "")
-set(shell_line "'${NSE_CLI}'")
+set(shell_line "'${NSE_EXE}'")
 set(needs_shell FALSE)
 foreach(arg IN LISTS CASE_ARGS)
   if(arg STREQUAL "<CASK>")
@@ -48,12 +51,12 @@ endforeach()
 # registers exactly those UNIX-only. The quoting is single-quote; no case here
 # contains a single quote.
 if(needs_shell AND NOT USE_SHELL)
-  message(FATAL_ERROR "run_cli_case.cmake: <EMPTY> needs USE_SHELL")
+  message(FATAL_ERROR "run_process_case.cmake: <EMPTY> needs USE_SHELL")
 endif()
 if(USE_SHELL)
   set(invocation COMMAND /bin/sh -c "${shell_line}")
 else()
-  set(invocation COMMAND "${NSE_CLI}" ${args})
+  set(invocation COMMAND "${NSE_EXE}" ${args})
 endif()
 
 # A private, EMPTIED working directory per case, so a case that creates a file
@@ -124,7 +127,7 @@ endif()
 if(NOT failures STREQUAL "")
   string(REPLACE ";" "\n  - " report "${failures}")
   message(FATAL_ERROR
-    "nse_cli case failed:\n  - ${report}\n"
+    "process case failed:\n  - ${report}\n"
     "  command: ${shell_line}\n"
     "  exit   : ${code}\n"
     "  stdout : ${out}\n"
