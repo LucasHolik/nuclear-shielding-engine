@@ -1132,6 +1132,11 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
   write_deposition_csv, whose sole bare integer is a cell index below 1000, so
   no grouping could occur. A locale test must include a value large enough to
   group and cover the writer that prints a COUNT.
+    EXTENDED BY P8, because that last sentence was the right lesson drawn one
+    writer short: covering "the writer that prints a COUNT" leaves the four
+    that print only INDICES unpinned, and all four were. See the P8 entry at
+    the end of this file for the measurement and the case that now pins all
+    six.
 
 * Phase 9 G1 review (an empty `material =` is neither material form): the value
   model spells "inline composition" as an EMPTY preset name, so a shell whose
@@ -1584,3 +1589,64 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
   point of the writer: it satisfies only the weaker
   read(write(read(f))) == write(read(f)) that section 5 already grants
   hand-written files, and running `print` over it makes it canonical again.
+
+* Phase 9 G1 review P8 (an out-of-range cell is answered, not diagnosed):
+  sim::fold_cell_dose takes a raw `std::size_t cell` and feeds it straight to
+  TrackLengthTally::region_flux, which indexes unchecked vectors - so a cell at
+  or past cell_volumes().size() read past the tally's storage and reported
+  `available = true` with a dose folded from whatever followed it in memory
+  (measured: available = 1 with value = 0 in a Release build, and value = NaN
+  in a Debug one - the two shapes a garbage read takes, neither of them a
+  refusal). It now returns `available = false`, joining the two things the
+  function already declines rather than throws on. Declining is the right shape
+  here rather than an exception because `cell` is the CALLER's index, not a
+  scenario problem - a stale selection in a panel, a loop bound off by one -
+  and report.hpp promises the function cannot throw for a scenario that
+  compiled. Reachable today only by asking for a cell that does not exist; the
+  reach that matters is G5, where a Results panel folds the dose for the cell
+  the user has selected and a scenario reload can shorten the list under it.
+
+* Phase 9 G1 review P8 (a run of no histories has no per-history rate): the
+  text summary's "N ms/history" annotation divided the wall clock by
+  `histories == 0 ? 1 : histories`. That avoids the 0/0 but prints the whole
+  wall clock as a per-history figure - a number the run did not measure,
+  formatted exactly like one it did. The annotation is now omitted entirely
+  when `histories` is zero, and the substitution is gone. A RunResult with zero
+  histories cannot come from a scenario (R1 requires at least one history), so
+  this is reachable only through a hand-built RunResult - which is what G2's
+  chunked reduction and G5's Run button both assemble.
+
+* Phase 9 G1 review P8 (a CSV field is quoted for every byte the format
+  reserves, not just the ones reachable today): report.cpp's csv_field quoted
+  on `,` and `"`. RFC 4180 also reserves CR and LF, and the reason neither can
+  arrive is R2 - labels and inline material names must be printable ASCII -
+  which is three seams away from the writer. Were that relaxed, a label with a
+  newline would not throw; it would split one CSV row into two and a consumer
+  would read a broken file as a good one. The quoting set is now the format's
+  full set, so the property holds by construction (the P2-2 precedent), and the
+  pairing is pinned from the reachable side by test_report.cpp's refusal
+  section, which requires validate() to reject a label and an inline material
+  name containing CR, LF, a tab or a non-ASCII byte.
+  Correcting a claim in the same file while widening it: the comment said the
+  material column was engine-controlled and only the label could need quoting.
+  A shell with an INLINE composition names its own material, so both columns
+  are user text. The code was already right - both go through csv_field - and
+  only the comment was wrong, but it was the comment a reader would have
+  trusted when adding a third column.
+
+* Phase 9 G1 review P8 (a locale test proves nothing about a writer whose
+  numbers are too small to group): the fix recorded above - "report.cpp now
+  shares that guard and every public writer opens with it" - was true, and its
+  test pinned two of the six writers. Under the realistic "\3" grouping the
+  smallest integer that groups is 1000, and only write_summary_csv and
+  write_run_summary print one that large (the history count); the other four
+  print cell and bin indices, which in examples/cask.nse run to 5 and 19.
+  MEASURED: with the ImbueClassic deleted from write_cell_table,
+  write_spectrum, write_spectrum_csv AND write_deposition_csv at once, the full
+  suite was 422/422 green. The guards were correct; the coverage was not, which
+  is the more dangerous half - a later edit could have removed any of the four
+  and CI would have agreed. The new case drives all six writers under a locale
+  that groups EVERY digit, over a scenario with eleven cells and a twenty-bin
+  grid, so an index of 11 comes out "1.1" and splits a field exactly as
+  "1.234.567" did. Deleting any one of the six guards now makes it red, checked
+  one at a time.
