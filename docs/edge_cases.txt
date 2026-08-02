@@ -1650,3 +1650,45 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
   grid, so an index of 11 comes out "1.1" and splits a field exactly as
   "1.234.567" did. Deleting any one of the six guards now makes it red, checked
   one at a time.
+
+* Phase 9 G1 review P9 (a flag needs a value that LOOKS like one): nse_cli
+  refuses `--csv`, `--data-dir`, `--histories` and `--seed` when the next
+  argument is empty or begins with `-`, and names the token it refused. Both
+  arms used to be taken as the value: `--csv ""` ran the scenario, wrote no CSV
+  and said nothing, `--data-dir ""` fell through to the compile-time default,
+  and `--csv --quiet` created a directory named "--quiet" while silently
+  dropping --quiet. The refusal is the same call the tool makes on --threads -
+  accepted-and-refused beats ignored. The cost is that a path genuinely
+  beginning with `-` needs the `./-name` spelling, which is the universal
+  convention and is documented in README. An empty NSE_DATA_DIR still means the
+  empty path (relative to the working directory), because an environment
+  variable set to "" is a deliberate setting rather than a typo at the prompt;
+  the app resolves its own `--data-dir` by pointer and so still accepts an
+  empty one - that divergence is app-side and left to P10.
+
+* Phase 9 G1 review P9 (a scenario the reader rejects exits 1, not 3): nse_cli
+  returns 1 for a file it cannot read OR cannot parse, and 3 only for one that
+  parses and then fails validate(). It reads as a split down the middle of "the
+  scenario is unusable", and it is deliberate: syntax and semantics are one
+  rule set each with no overlap (scenario_io.hpp), ScenarioSyntaxError carries
+  no flag distinguishing "cannot open" from "malformed" - line 0 is used for
+  both - and manufacturing one in the CLI would put the reader's I/O rule in
+  two places, which is the defect the no-overlap rule exists to prevent. Only
+  the semantic arm has a LIST of problems to print, which is what exit 3
+  announces. The exit-code table in main.cpp, the usage text and README now say
+  this in the user's terms instead of calling a malformed file an "I/O
+  failure".
+
+* Phase 9 G1 review P9 (committed scenarios are LF on every platform, by
+  attribute): .gitattributes pins `*.nse text eol=lf`, the mirror of the
+  `*.bat text eol=crlf` rule cmd.exe needs. Canonical form is LF
+  (docs/scenario_format.md 5), `nse_cli print` writes LF through a binary-mode
+  stdout on Windows (G1-O5), and both CI and a committed test compare those
+  bytes against the checked-out file - so the checkout has to be LF too. Git
+  for Windows defaults to core.autocrlf=true, as does the GitHub
+  windows-latest runner; MEASURED, a clone of this repo with that setting gave
+  examples/cask.nse 101 CR bytes, which made `nse_cli print | diff` differ at
+  byte 19 and turned the "byte-exact fixed point of the writer" test red. The
+  committed BINARIES need no rule: git's own heuristic classifies
+  data/processed/*.bin as binary on the NUL bytes and leaves them alone
+  (checked - the SHA256 of photon.bin and neutron.bin is identical either way).

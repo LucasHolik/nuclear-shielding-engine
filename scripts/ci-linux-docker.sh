@@ -132,7 +132,11 @@ while [[ $# -gt 0 ]]; do
     --rebuild-image) REBUILD=1 ;;
     --amd64)         PLATFORM_ARGS=(--platform linux/amd64) ;;
     -c|--clean)      CLEAN=1 ;;
-    -h|--help)       sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # Through the Options block (line 40), like the sibling runners - the range
+    # used to stop at 31, which is one line BEFORE "# Options:", so the two
+    # flags only this runner has (--rebuild-image, --amd64) were undiscoverable
+    # from the help that lists itself.
+    -h|--help)       sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     # Job selectors (with friendly aliases).
     build-test|test)          SELECTED+=(build-test) ;;
     engine-headless|headless) SELECTED+=(engine-headless) ;;
