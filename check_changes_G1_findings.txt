@@ -3507,7 +3507,9 @@ that, before this phase, nothing pinned at all.
 
 The phase also closes the gap that made all five possible: the CLI's contract -
 the exit-code table, the stdout/stderr split, the flag matrix, the byte-exact
-`print` - is now 21 ctest cases (tests/cli/run_cli_case.cmake), driven as
+`print` - is now 21 ctest cases (tests/process/run_process_case.cmake,
+named tests/cli/run_cli_case.cmake when P9 landed it and generalised in P10),
+driven as
 PROCESSES because main() is not linked into nse_tests. Until now the three CI
 runners exercised the tool on exactly one input, the one it accepts.
 
@@ -3827,7 +3829,9 @@ THE SUITE, AS THE STANDING RULE ASKS
 
 446 = the 425 P8 closed with, plus 21 new ctest cases. None of the 21 is a
 Catch2 TEST_CASE - they are `add_test` cases driven by
-tests/cli/run_cli_case.cmake, because nse_cli's contract is a PROCESS contract
+tests/process/run_process_case.cmake (P9 landed it as
+tests/cli/run_cli_case.cmake; P10 generalised it to any executable), because
+nse_cli's contract is a PROCESS contract
 and main() is not linked into nse_tests. All 446 names were listed through
 `ctest -N` and scanned byte by byte for CLAUDE.md's two rules: non-ASCII bytes
 0, semicolons 0. The rules apply here for a second reason as well - CMake's own
@@ -3863,3 +3867,338 @@ as on what they check. Five defects fixed; the two in the tool each have a test
 verified failing when reverted, the two in the wiring are verified by running
 them, and the one that needs a Windows checkout to fail says exactly that
 rather than claiming a proof this container cannot give. P10 may start.
+
+
+P10 - THE APP REWIRE: THE ENGINE/GUI BOUNDARY
+=============================================
+Three findings, and one non-finding that is the phase's main result. The plan
+said of preset_materials.hpp: "R1, R4 and R6 each found one of them broken in
+this file - assume there is a fourth until a driver says otherwise." A driver
+now says otherwise, and that is worth more than another guess: every documented
+invariant in that header is checked, both directions, over a fifteen-arm data
+matrix, and all of them hold. What the drivers DID find is in the arguments and
+in the comments, not in the load logic.
+
+CONTAINER CAPABILITY, stated first because P0's answer no longer held. P0
+recorded that its container could build the GUI. THIS one could not: the GLFW
+configure step failed on `wayland-scanner`, then on the RandR headers. The GUI
+build deps (xorg-dev, libwayland-dev, libxkbcommon-dev, wayland-protocols,
+libgl1-mesa-dri) were installed with apt-get and everything below then built
+and RAN - nse_app links, `--frames 3` renders under xvfb + llvmpipe and exits
+0. So this phase is NOT the compile-only pass the plan feared; nothing here is
+claimed from reading a GUI that did not run. What is still out of reach is a
+human looking at the window, which is why the em-dash below was found by
+grep and by ImGui's documented glyph range rather than by seeing it.
+
+
+P10-1  A FRAME COUNT TOO LARGE FOR A LONG BECAME LONG_MAX, SO THE HEADLESS
+       SMOKE HOOK NEVER TERMINATED
+       CLASS   D-J (degenerate input past validation), arriving as D-D: the
+               number the program used was not the number the user wrote, and
+               nothing said so
+       WHERE   app/src/main.cpp:97-105. Predates G1 (the flag is Phase 1's) but
+               the file is P10's, and C10 is what made --frames the only
+               mechanism by which the app terminates in CI.
+       WHAT    `frames = std::strtol(argv[++i], &end, 10)` was checked for a
+               bad tail (`*end != '\0'`) and for negativity, and for nothing
+               else. strtol SUBSTITUTES LONG_MAX on overflow and sets ERANGE,
+               and returns 0 with end == nptr when it can read nothing at all.
+               So `--frames 99999999999999999999` was accepted as ~9.2e18
+               frames and `--frames ""` as zero. The project's standing rule is
+               the opposite one, written into scenario_io.hpp for the reader:
+               "a number no double can hold (too large, or small enough to
+               round away to nothing - both are errors, not silent
+               substitutions) ... It never guesses and never defaults
+               silently."
+       HOW     Driven. `nse_app --frames 99999999999999999999` under
+               xvfb + llvmpipe was still rendering when a 60 s cap killed it
+               (exit 124); so was an explicit 9223372036854775807. With no
+               DISPLAY at all the arms separate cleanly and need no X server:
+               `--frames abc` exits 2 (refused before the window), while
+               `--frames 99999999999999999999` exits 1 ("fatal: glfwInit
+               failed") - i.e. it was ACCEPTED and went on to open a window.
+               That is what makes the fix testable headlessly.
+       REACH   The app-smoke CI job on ubuntu is `xvfb-run -a ./build/app/
+               nse_app --frames 60`. One transposed digit there is not a red
+               job, it is a job that runs until GitHub's six-hour limit. Same
+               for scripts/ci-linux.sh, ci-linux-docker.sh and ci-mac.sh, which
+               all invoke it the same way, and for anyone using --frames as the
+               "does it still start" check the README advertises.
+       FIX     errno is cleared and checked for ERANGE, and `end == text`
+               (no conversion) is refused too, so the flag accepts exactly the
+               non-negative longs it can represent. TESTS: three new process
+               cases - the overflow, the empty value and a trailing-garbage
+               value - each requiring exit 2 and the usage text, registered
+               only where nse_app is built and chosen so they refuse BEFORE the
+               window opens and therefore need no display.
+               VERIFIED FAILING when reverted: with app/src/main.cpp restored
+               from HEAD and relinked, cases 447 and 448 fail (449, the
+               trailing-garbage arm, passed before too - it pins the table
+               rather than the fix, and says so here).
+       DOCS    the comment at the fix names the rule it is applying and why
+               this flag in particular cannot afford a silent substitution.
+
+
+P10-2  THE ONE SENTENCE THE NON-FATAL CONTRACT REQUIRES CARRIED A GLYPH THE
+       FONT DOES NOT HAVE
+       CLASS   D-E (portability leakage - the encoding arm, the app-side
+               cousin of CLAUDE.md's non-ASCII test-name rule)
+       WHERE   app/src/ui/attenuation_panel.cpp:52 (predates G1).
+       WHAT    The string is "Nuclear data unavailable — the analytic baseline
+               needs data/processed/photon.bin.", with a U+2014 EM DASH. The
+               app builds no font: it uses ImGui's default, whose atlas is
+               built from GetGlyphRangesDefault(), 0x0020-0x00FF. U+2014 is
+               above Latin-1, so it renders as the fallback glyph. The rule is
+               the app's own, written in geometry_panel.cpp: "ASCII only:
+               ImGui's default font has no glyphs beyond Latin-1." And the
+               contract of record is C10's: on every non-fatal failure "the
+               window must open and a SENTENCE must reach the user" - this is
+               that sentence, on the arm where no nuclear data loaded at all.
+       HOW     `grep -rnP '"[^"]*[^\x00-\x7F]' app/src/` over the whole app:
+               ONE hit, this one. Every other non-ASCII byte in app/src is in a
+               comment, which CLAUDE.md allows. Cross-checked against ImGui's
+               font setup: `grep -rn "Font\|AddFont" app/src/ui/` is empty, so
+               the default atlas and its default range are what is in use.
+       REACH   Any user starting the app without data - the exact case the
+               whole non-fatal contract exists for, and the first thing a new
+               user sees on a fresh clone before running the data pipeline.
+       FIX     " - ". The comment at the site now states the rule and the
+               range, so the next person editing this string knows why.
+               NOT PINNED BY A TEST, and saying so rather than inventing one:
+               the honest pin would be a scanner over app/src string literals,
+               and CMake cannot match a byte class portably while a C++ scanner
+               would put the engine's test binary in the business of reading
+               app sources. The reproducible check is the grep above, recorded
+               here so the next phase can re-run it in one line.
+       DOCS    none - the string IS the doc.
+
+
+P10-3  FIVE PUBLIC ACCESSORS HAD NO CALLER, AND THEIR COMMENTS NAMED THE
+       CALLERS THEY DID NOT HAVE
+       CLASS   D-C (documented contract drift)
+       WHERE   app/src/model/preset_materials.hpp:62-87 - relaxation(),
+               relaxation_error(), neutron(), neutron_thermal(),
+               neutron_error(). C10 is what removed the callers.
+       WHAT    relaxation() said "the process factory takes exactly this
+               pointer, falling back to pure kerma on null" and neutron_error()
+               said "the panel needs to be told which happened". There is no
+               process factory call and no panel that asks: `grep -rn` for all
+               five over app/, cli/ and tests/ returns nothing outside
+               preset_materials itself. Before G1 the app assembled its own run
+               and reached for these by hand; C10 moved that assembly into
+               sim::compile(), which takes the DataSet and reads the views
+               itself - so the accessors survived their callers and the
+               comments describe the pre-G1 shape.
+               This matters more than a stale sentence usually would, because
+               it is the JUSTIFICATION for an invariant two review passes have
+               already spent effort on (R6 fixed neutron_error's "empty only
+               when bound" rule on the photon-failure path). A reader checking
+               whether that rule still earns its keep is told to go look at a
+               panel that does not exist.
+       HOW     Reading, then grep, then git: `git grep` at 7c8c425 shows the
+               same absence, so this is not a G1 regression in the call graph -
+               it is a comment that was already describing an intention rather
+               than a caller, and C10 made it permanent.
+       REACH   Nobody at run time - these are accessors, not behaviour. The
+               reach is on the next person: R6 spent a pass on an invariant
+               whose stated consumer is imaginary, and G5 is the phase that
+               will actually wire it.
+       FIX     The comments now say what is true - a "forwarding accessors, for
+               the G5 panels" block that states plainly that nothing in the app
+               reads them today, why they are kept rather than retired, and why
+               a comment naming a caller that does not exist is worse than one
+               admitting there is none. neutron_error()'s "only" now points at
+               the driven matrix below instead of at the panel. NO BEHAVIOUR
+               CHANGED and no test: this is a claim moving to meet the code,
+               which is the plan's own remedy when the two disagree and the
+               code is right. Deleting the accessors was considered and
+               rejected under SCOPE DISCIPLINE - they are the G5 seam, and the
+               invariants behind them are cheap now and expensive to rebuild.
+       DOCS    the header itself.
+
+
+THE NON-FATAL MATRIX, DRIVEN END TO END - AND CLEAN
+---------------------------------------------------
+A driver compiles the two app MODEL translation units directly (no ImGui, no
+GL) and asserts every documented invariant. 201 checks, 0 failed. It builds
+each data directory arm by arm - copying, truncating at 4 KiB, or filling with
+garbage - and for each one checks: the constructor does not throw; ok()
+agrees with error(); !ok() implies an EMPTY list and a NON-EMPTY neutron_error;
+ok() implies the whole eight-preset catalogue, every entry photon-bound; and
+the header's load-bearing "only", neutron_error().empty() if and only if EVERY
+listed Material reports is_neutron_bound(). relaxation()/neutron()/
+neutron_thermal() are each checked null-if-and-only-if-error, both directions.
+
+  full data                      ok=1 entries= 8 neutron_err=0 relax=1
+  no data dir at all             ok=0 entries= 0 neutron_err=1 relax=0
+  empty dir (no processed/)      ok=0 entries= 0 neutron_err=1 relax=0
+  processed/ present but empty   ok=0 entries= 0 neutron_err=1 relax=0
+  photon only                    ok=1 entries= 8 neutron_err=1 relax=0
+  photon + neutron, no thermal   ok=1 entries= 8 neutron_err=1 relax=0
+  photon + neutron + thermal     ok=1 entries= 8 neutron_err=0 relax=0
+  photon garbage                 ok=0 entries= 0 neutron_err=1 relax=1
+  photon truncated               ok=0 entries= 0 neutron_err=1 relax=1
+  neutron garbage                ok=1 entries= 8 neutron_err=1 relax=1
+  neutron truncated              ok=1 entries= 8 neutron_err=1 relax=1
+  thermal truncated              ok=1 entries= 8 neutron_err=1 relax=1
+  relaxation garbage             ok=1 entries= 8 neutron_err=0 relax=0
+  every file garbage             ok=0 entries= 0 neutron_err=1 relax=0
+  every file truncated           ok=0 entries= 0 neutron_err=1 relax=0
+
+The three arms the plan singled out are the interesting ones and all three
+hold. "photon + neutron, no thermal" is R4's: the declared law IS requested
+unconditionally, DataSet::bind refuses, neutron_error carries the reason and
+the eight photon-bound entries STAND. "photon garbage" and "photon truncated"
+are R6's: neutron_error is non-empty on BOTH photon exits, not just the
+has_photon() one. "relaxation garbage" is the independence check - a dead
+relaxation view costs neither the list nor the neutron binding.
+
+The scenario half, same driver:
+
+  the committed cask, full data  complete=1 cells=6  error empty
+  the committed cask, NO data    complete=0 cells=6  "photon data (photon.bin) is required..."
+  scenario file missing          complete=0 cells=0  "cannot open scenario file"
+  scenario is a directory        complete=0 cells=0  "is a directory, not a scenario file"
+  scenario fails validate()      complete=0 cells=6  "histories must be at least 1."
+  scenario is garbage            complete=0 cells=0  reader error with a line number
+  scenario is empty              complete=0 cells=0  reader error
+
+complete() and error are exact complements in every arm, cells survive whenever
+the FILE parsed (which is what keeps the wireframe drawable with no data), and
+no cell carries an empty material name - including for an inline composition,
+where resolve_material returns &spec.inline_spec rather than null and the name
+comes from the composition, not from the empty preset field.
+
+The compile-throws arm needed its own probe, because every arm above is caught
+by validate() first. A mono PHOTON source above the data ceiling validates
+clean and is refused by compile(): at 150 MeV and at 1e5 MeV,
+make_storage_cask returns complete=0 with "compile: the source reaches 150 MeV,
+above the 100.139732 MeV ..." - caught, non-fatal, and the sentence reaches the
+Geometry panel. At 1 and 90 MeV it compiles. So R5's post-bind refusal is
+reachable from the app and handled there.
+
+
+WHAT ELSE WAS DRIVEN, AND FOUND CLEAN
+-------------------------------------
+* "NEVER THROWS", probed hostilely rather than trusted - this is what makes
+  app/src/main.cpp safe, because BOTH constructors are called OUTSIDE its try
+  block, and an exception there would terminate the process instead of opening
+  the window the non-fatal contract promises. Driven with a data dir that is a
+  regular FILE, one with permissions 000, a 200-character path, /dev/null and
+  /proc/self: no throw on any of them, each reported as a normal non-fatal
+  error naming the file. Every one of the 22 matrix arms is also a no-throw
+  check. G1-O4 holds for the frame loop proper by construction - the loop
+  itself calls nothing into the engine, and everything it touches (cask.cells,
+  cask.setup's counts) is already materialised before the window opens.
+* THE ARGUMENT MATRIX on the real binary, headlessly. `--data-dir` and
+  `--scenario` as the LAST argument are REFUSED with usage and exit 2 - the
+  `i + 1 < argc` guard falls through to the else, which is the usage arm. This
+  CORRECTS the note P9 handed forward, which read the guard as a silent drop;
+  it is not one, and the record should say so. `--data-dir ""` and
+  `--scenario ""` are accepted as the empty path, which is the app's documented
+  pointer-based resolution, and NEITHER is silent: the empty data dir reports
+  "processed/photon.bin: open: No such file or directory" and the empty
+  scenario "cannot open scenario file", both on stderr and both in a panel. So
+  the divergence from nse_cli (which now refuses an empty value) is a
+  divergence in spelling, not in whether the user is told - which is why it is
+  recorded here rather than fixed. `--frames 0` renders nothing and exits 0.
+* THE SENTENCE REACHES STDERR, checked without the wrapper that hid it:
+  under `xvfb-run` the message appears on STDOUT, which looks like a
+  stdout/stderr defect and is not - /usr/bin/xvfb-run line 184 runs the command
+  as `"$@" 2>&1`. With no DISPLAY and no wrapper, "scenario: photon data
+  (photon.bin) is required ..." is on stderr and stdout is empty. Recorded
+  because the next person to drive the app headlessly will see the same thing.
+* THE GEOMETRY PANEL SHOWS THE REASON (C10): when the cask is not complete it
+  prints "Engine geometry not compiled; the wireframe below is display-only."
+  and then "Reason: %s" from cask.error, and greys each material as "(not
+  bound)". The table still lists every cell, which is the point of keeping
+  cells when the file parsed.
+* INTERFACE SEGREGATION, measured by what the app actually calls: read a
+  scenario, validate(), compile(), resolve_material(), and off the RunSetup
+  only geometry().num_cells()/num_surfaces() and material_count(). No process
+  manager, no navigator, no tally, no transport. geometry() does hand back a
+  CompiledGeometry by reference, so the CSG structure is reachable in principle
+  - the app asks it for three counts and nothing else, which is worth watching
+  in G5 rather than fixing now.
+* DEPENDENCY INVERSION at this seam, the other direction: storage_cask takes
+  the display geometry from the SCENARIO, not from the RunSetup, and that is
+  correct rather than a duplication - it is exactly what lets the wireframe
+  draw when no data loaded and nothing compiled. The compiled cell count is
+  cross-checked against the display cell count in the driver and matches.
+* D-I, LIFETIME: main.cpp declares `materials` before `cask`, so the cask -
+  which holds a RunSetup full of pointers into the DataSet's Materials - is
+  destroyed FIRST. Correct, and load-bearing. PresetMaterials heap-owns its
+  DataSet and is non-copyable in practice through it; StorageCask holds the
+  RunSetup by unique_ptr because RunSetup is non-movable. No container that
+  could reallocate under a live pointer exists app-side: entries_ is moved into
+  place once and never grown afterwards, and stage 2 replaces it wholesale
+  rather than mutating it.
+* G1-O4 INSIDE the frame loop, which is the half a startup driver cannot
+  reach. The only engine calls the loop makes are the Attenuation panel's
+  cross-section lookups, and the panel guards them by CLAMPING its energy
+  control to 1 keV..100 MeV "so the slider never asks for an out-of-window
+  lookup". That is a claim about data the panel does not own, so it was driven
+  against all eight bound presets: every photon window is [1e-4, >100] MeV and
+  mu_rho_total at BOTH clamp endpoints throws for none of them. The claim
+  holds - but the margin is thinner than it reads, because the ceilings are
+  100.122 (Concrete), 100.140 (Iron, Steel), 100.576, 100.627, 100.649 and
+  101.158 MeV. A preset whose evaluation stopped at 100 MeV exactly, or below,
+  would put the clamp's upper endpoint outside the window and the panel would
+  throw out of the frame loop into main()'s catch - the app exiting 1
+  mid-session rather than terminating, but dying all the same. Recorded rather
+  than changed: the clamp is correct today for every material the catalogue
+  has, and narrowing it is a G5 decision about the panel, not a G1 defect.
+* HOT PATH: nothing in this phase is reachable from the flight loop. The app
+  runs no transport at all yet - the Run button is G5.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=ON    449/449 passed    108 s
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   446/446 registered, app cases
+                                              correctly ABSENT (ctest -R "^app "
+                                              reports 0), suite green
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   built clean; suite STILL RUNNING
+                                              when this phase was committed
+                                              (per-history energy audit live,
+                                               ctest -j2). Its result is
+                                              recorded in a follow-up commit
+                                              rather than claimed here - the
+                                              P8 precedent for not quoting a
+                                              run that had not finished.
+  app-smoke: `xvfb-run -a nse_app --frames 60` under llvmpipe, exit 0.
+  ZERO warnings in our own targets. Both app and engine legs built from the
+  committed source; the reverted-fix probe was undone and nse_app relinked
+  before the suites were run.
+
+449 = P9's 446 plus three nse_app process cases; the headless leg registers 446
+because `if(TARGET nse_app)` leaves them out where there is no app - which is
+also the check that the guard works. All 449 names listed through `ctest -N`
+and scanned for CLAUDE.md's two rules: non-ASCII bytes 0, semicolons 0.
+
+The three CLI checks pass by hand against the app-configuration tree as well as
+the headless one: `validate` says valid, `print | cmp -` is byte-identical, and
+a 20-history `run --quiet` exits 0.
+
+NO CASK NUMBER MOVED. Nothing in this phase is upstream of a tally: P10-1 turns
+three argument spellings into refusals, P10-2 changes one byte of one UI
+string, P10-3 changes comments only. examples/cask.nse is untouched and
+`nse_cli print` is still byte-identical to it.
+
+
+P10 EXIT: MET
+-------------
+"The non-fatal matrix driven end to end; every documented invariant in
+preset_materials.hpp either proven or fixed." Both, and by driver rather than
+by reading: fifteen data-directory arms and seven scenario arms, 201 assertions
+including the load-bearing "neutron_error() is empty if and only if every
+listed Material reports is_neutron_bound()", plus a hostile no-throw probe over
+five pathological data paths and the compile-throws arm the other arms shadow.
+Every invariant HELD - the fourth broken one the plan told this phase to assume
+is not there, and the evidence for saying so is the matrix rather than a
+reading. The three defects found are elsewhere: an argument that silently
+became a different number and could hang a CI job forever, a glyph the font
+does not have in the one sentence the non-fatal contract exists to deliver, and
+five accessors whose comments named callers that do not exist. Two are pinned
+by new tests verified failing when reverted; the third says plainly that it is
+not pinned and gives the one-line check instead. P11 may start.

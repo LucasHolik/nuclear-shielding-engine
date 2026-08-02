@@ -49,7 +49,11 @@ void AttenuationPanel::draw(const PresetMaterials &materials)
 
   if(!materials.ok())
   {
-    ImGui::TextWrapped("Nuclear data unavailable — the analytic baseline needs "
+    // ASCII only, like the Geometry panel: ImGui's default font is built with
+    // GetGlyphRangesDefault(), 0x20-0xFF, so anything above Latin-1 renders as
+    // the fallback glyph. This sentence is the ONE the non-fatal contract
+    // requires to reach a user with no data, and it carried an em-dash.
+    ImGui::TextWrapped("Nuclear data unavailable - the analytic baseline needs "
                        "data/processed/photon.bin.");
     ImGui::TextWrapped("Reason: %s", materials.error().c_str());
     ImGui::TextWrapped(
