@@ -777,8 +777,10 @@ Three first-class CMake targets from the root `CMakeLists.txt`:
   translation and Windows is the only platform that can perform one. Its
   process-level contract — the exit-code table, the stdout/stderr split, the
   flag matrix — is pinned by ctest cases driven through
-  `tests/cli/run_cli_case.cmake`; `main()` is not linked into `nse_tests`, so
-  that contract cannot be asserted from inside the Catch2 suite.
+  `tests/process/run_process_case.cmake`; `main()` is not linked into
+  `nse_tests`, so that contract cannot be asserted from inside the Catch2
+  suite. The same harness drives `nse_app`'s argument handling, on the cases
+  that refuse before a window is opened and therefore need no display.
 - `nse_app` — built only when `NSE_BUILD_APP=ON` (default). GUI deps are
   `include()`d **only inside that branch**, so `-DNSE_BUILD_APP=OFF` never even
   downloads them — the structural guarantee that the engine has no GUI
