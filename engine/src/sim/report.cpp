@@ -67,12 +67,24 @@ std::string number(double v, int precision)
 std::string full(double v) { return number(v, 17); }
 std::string brief(double v) { return number(v, 6); }
 
-// A CSV field. The values this module writes are numbers, engine-controlled
-// material names, and user-supplied shell labels; only the last can contain a
-// comma or a quote, so only it can need quoting.
+// A CSV field, quoted when it carries any byte the format reserves: a comma,
+// a quote, or a line break (RFC 4180's rule, not a subset of it).
+//
+// TWO of the columns are user text, not one: a shell's label, and a material's
+// name - which comes from the file too whenever the shell declares an inline
+// composition, and is only engine-controlled for a preset. Both go through
+// here.
+//
+// The line-break half is unreachable today and is here so that it stays that
+// way by construction rather than by a rule three seams away: R2 restricts
+// labels and inline material names to PRINTABLE ASCII, which excludes CR and
+// LF, and a RunSetup only exists downstream of validate(). Were that relaxed,
+// a label with a newline would not throw - it would silently split one CSV row
+// into two, and a consumer would read a broken file as a good one. The pairing
+// is pinned from the other side by the refusal cases in test_report.cpp.
 std::string csv_field(const std::string &text)
 {
-  if(text.find_first_of(",\"") == std::string::npos)
+  if(text.find_first_of(",\"\n\r") == std::string::npos)
     return text;
   std::string quoted = "\"";
   for(char c : text)
@@ -111,6 +123,15 @@ DoseResult fold_cell_dose(const RunSetup &setup, ParticleType species,
   if(table == nullptr)
     return out; // validate() rules this out; a report never throws
 
+  // The third thing this declines rather than throws on, and the only one a
+  // caller reaches: `cell` is a raw index the caller chooses, and every
+  // accessor below indexes an unchecked vector with it. Past the last cell the
+  // reads are out of bounds and the fold returns a plausible-looking dose
+  // built from whatever is next in memory - worse than a crash, because a
+  // number with no error bar looks like a result.
+  if(cell >= flux->regions())
+    return out;
+
   // Same belt and braces, for the other throw site in fold_flux_to_dose. It
   // wants bins+1 edges, and the two agree only because R17 refuses an ENABLED
   // tally with fewer than two edges: TrackLengthTally treats an empty edge
@@ -142,13 +163,15 @@ void write_run_summary(std::ostream &out, const RunSetup &setup,
       << "seed       : " << s.seed << '\n'
       << "histories  : " << result.histories << '\n'
       << "wall clock : " << brief(result.seconds) << " s";
-  if(result.seconds > 0.0)
-    out << "  ("
-        << brief(1e3 * result.seconds / static_cast<double>(
-                                            result.histories == 0
-                                                ? 1
-                                                : result.histories))
-        << " ms/history)";
+  // No histories means no per-history rate. Dividing by a substituted 1 avoids
+  // the 0/0 but prints the whole wall clock as "ms/history", which is a number
+  // the run did not measure; saying nothing is the honest answer.
+  if(result.seconds > 0.0 && result.histories > 0)
+  {
+    const double ms_per_history =
+        1e3 * result.seconds / static_cast<double>(result.histories);
+    out << "  (" << brief(ms_per_history) << " ms/history)";
+  }
   out << "\n\nenergy audit (ensemble means, MeV per history)\n"
       << "  source        : " << brief(result.mean_source_energy) << '\n'
       << "  q released    : " << brief(result.mean_q_released) << '\n'

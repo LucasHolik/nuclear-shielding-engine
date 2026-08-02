@@ -43,9 +43,13 @@ struct DoseResult
 // Fold cell `cell`'s spectrum for `species` with the dose table its TallySpec
 // names. validate() has already guaranteed the table covers every bin, so this
 // cannot throw for a scenario that compiled — and it reports `available =
-// false` rather than throwing on the two things validate() rules out (an
-// unknown table, a grid that is not bins+1 edges), so the guarantee does not
-// rest on a rule three seams away staying as strict as it is today.
+// false` rather than throwing on the three things it declines: an unknown
+// table, a grid that is not bins+1 edges (both ruled out by validate(), so the
+// guarantee does not rest on a rule three seams away staying as strict as it
+// is today), and a `cell` at or past setup.cell_volumes().size(). The last is
+// the caller's own index rather than a scenario problem — a stale selection in
+// a panel, a loop bound off by one — so it is answered, not diagnosed: an
+// out-of-range cell has no dose, and asking for one is not an error.
 DoseResult fold_cell_dose(const RunSetup &setup,
                           transport::ParticleType species, std::size_t cell);
 

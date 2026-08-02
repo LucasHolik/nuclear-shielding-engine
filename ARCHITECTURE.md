@@ -756,7 +756,12 @@ which is the stage's headline seam:
   the user's terms — that is what scopes the round-trip guarantee).
 - `report` — the text report and the CSV interchange format (headers, units and
   column order fixed and pinned by golden-string test). It lives here rather than
-  in the CLI because the Results panel exports the same bytes in G5.
+  in the CLI because the Results panel exports the same bytes in G5. Locale
+  independence is a property of each public writer, not of the lines inside it:
+  every one opens with the private `ImbueClassic` guard, so the integer columns
+  are covered as well as the doubles. Nothing here throws — the dose fold
+  answers `available = false` for the three things it declines, including a cell
+  index the run does not have.
 
 ## Build & target topology
 

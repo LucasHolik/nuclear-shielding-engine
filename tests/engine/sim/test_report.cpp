@@ -9,18 +9,22 @@
 #include "nse/sim/report.hpp"
 
 #include "nse/data/data_set.hpp"
+#include "nse/data/presets.hpp"
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario_io.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using nse::data::DataSet;
@@ -78,6 +82,102 @@ std::size_t count_lines(const std::string &text)
   return n;
 }
 
+std::vector<std::string> split_lines(const std::string &text)
+{
+  std::vector<std::string> out;
+  std::string current;
+  for(char c : text)
+  {
+    if(c == '\n')
+    {
+      out.push_back(current);
+      current.clear();
+    }
+    else
+      current += c;
+  }
+  if(!current.empty())
+    out.push_back(current);
+  return out;
+}
+
+// RFC 4180 field splitting, written here rather than reused from the writer:
+// the point is to read the CSV back the way a CONSUMER would, so a field that
+// the writer failed to quote shows up as an extra column.
+std::vector<std::string> csv_split(const std::string &row)
+{
+  std::vector<std::string> fields;
+  std::string current;
+  bool quoted = false;
+  for(std::size_t i = 0; i < row.size(); ++i)
+  {
+    const char c = row[i];
+    if(c == '"')
+    {
+      if(quoted && i + 1 < row.size() && row[i + 1] == '"')
+      {
+        current += '"';
+        ++i;
+      }
+      else
+        quoted = !quoted;
+    }
+    else if(c == ',' && !quoted)
+    {
+      fields.push_back(current);
+      current.clear();
+    }
+    else
+      current += c;
+  }
+  fields.push_back(current);
+  return fields;
+}
+
+std::size_t csv_columns(const std::string &row)
+{
+  return csv_split(row).size();
+}
+
+std::string unquote_field(const std::string &row, std::size_t index)
+{
+  const std::vector<std::string> fields = csv_split(row);
+  return index < fields.size() ? fields[index] : std::string("<missing>");
+}
+
+// A comma decimal point plus digit grouping - the hostile locale a GUI process
+// can impose globally. `Group` is the grouping string: "\3" is the realistic
+// one (thousands), "\1" groups EVERY digit.
+template <char Group> struct Grouping : std::numpunct<char>
+{
+  char do_decimal_point() const override { return ','; }
+  char do_thousands_sep() const override { return '.'; }
+  std::string do_grouping() const override { return std::string(1, Group); }
+};
+
+// Run `emit` twice - once under the caller's locale, once with `hostile`
+// imbued globally - and hand back both strings. The global locale is always
+// put back, including when emit throws.
+template <class F>
+std::pair<std::string, std::string>
+under_global_locale(const std::locale &hostile, F emit)
+{
+  const std::string before = emit();
+  const std::locale saved = std::locale::global(hostile);
+  std::string during;
+  try
+  {
+    during = emit();
+  }
+  catch(...)
+  {
+    std::locale::global(saved);
+    throw;
+  }
+  std::locale::global(saved);
+  return {before, during};
+}
+
 } // namespace
 
 TEST_CASE("CSV headers are the pinned interchange contract",
@@ -126,17 +226,13 @@ TEST_CASE("CSV values are full precision and locale independent",
 {
   const Run &run = tiny_run();
 
-  // A hostile locale: comma decimal point AND digit grouping. The grouping
+  // A hostile locale: comma decimal point AND thousands grouping. The grouping
   // half is what catches the INTEGER columns - history counts, cell and bin
   // indices - which do not go through the double helpers and so are covered
   // only by each writer's ImbueClassic guard. write_deposition_csv alone does
-  // not exercise it: its one bare integer is a cell index below 1000.
-  struct CommaDecimal : std::numpunct<char>
-  {
-    char do_decimal_point() const override { return ','; }
-    char do_thousands_sep() const override { return '.'; }
-    std::string do_grouping() const override { return "\3"; }
-  };
+  // not exercise it: its one bare integer is a cell index below 1000. (Nor do
+  // three of its neighbours, for the same reason - see "every report writer is
+  // locale proof" below, which is what actually pins their guards.)
 
   // A history count big enough for grouping to bite. Only the REPORTED number
   // changes; re-running the transport would prove nothing extra.
@@ -152,20 +248,8 @@ TEST_CASE("CSV values are full precision and locale independent",
     return out.str();
   };
 
-  const std::string classic_all = emit_all();
-  const std::locale saved = std::locale::global(
-      std::locale(std::locale::classic(), new CommaDecimal));
-  std::string comma_all;
-  try
-  {
-    comma_all = emit_all();
-  }
-  catch(...)
-  {
-    std::locale::global(saved);
-    throw;
-  }
-  std::locale::global(saved);
+  const auto [classic_all, comma_all] = under_global_locale(
+      std::locale(std::locale::classic(), new Grouping<'\3'>), emit_all);
   REQUIRE(comma_all == classic_all);
 
   // Belt and braces: name the failure mode rather than relying on the two
@@ -189,18 +273,201 @@ TEST_CASE("CSV values are full precision and locale independent",
   CHECK(expected.str().size() > 8); // i.e. not the 6-digit brief form
 }
 
-TEST_CASE("a shell label containing a comma is quoted", "[sim][report]")
+TEST_CASE("every report writer is locale proof, integer columns included",
+          "[sim][report][committed]")
 {
+  // The case above pins two of the six emitters' guards. It cannot pin the
+  // other four: their only bare integers are cell and bin indices, and under
+  // the realistic "\3" grouping the smallest index that groups is 1000 - so
+  // pinning them that way would mean a thousand-cell scenario in a unit test.
+  // Grouping EVERY digit is the same threat at a size the cask can reach: an
+  // index of 11 comes out "1.1", which splits a CSV field exactly as
+  // "1.234.567" did. Deleting any one ImbueClassic makes this case red.
   Scenario scenario = nse::sim::read_scenario_file(
       std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
-  scenario.histories = 1;
-  scenario.shells[0].label = "cavity, inner";
+  scenario.histories = 2;
+  // Enough cells for a two-digit cell index; the neutron grid already has 20
+  // bins, so the bin column is two-digit as committed.
+  const nse::sim::ShellSpec outermost = scenario.shells.back();
+  for(int i = 1; i <= 6; ++i)
+  {
+    nse::sim::ShellSpec shell = outermost;
+    shell.label = "spacer " + std::to_string(i);
+    shell.outer_radius_cm = outermost.outer_radius_cm + 10.0 * i;
+    shell.half_height_cm = outermost.half_height_cm + 10.0 * i;
+    scenario.shells.push_back(shell);
+  }
+  REQUIRE(scenario.shells.size() >= 11); // a two-digit index exists
+  REQUIRE(nse::sim::validate(scenario, repo_data()).empty());
   const std::unique_ptr<RunSetup> setup = compile(scenario, repo_data());
+  const RunResult result = make_simulation(*setup).run(scenario.histories);
+  REQUIRE(setup->tallies().flux_neutron()->bins() >= 11);
 
-  std::ostringstream out;
-  nse::sim::write_deposition_csv(out, *setup);
-  CHECK_THAT(out.str(),
-             Catch::Matchers::ContainsSubstring("\"cavity, inner\""));
+  const auto emit_everything = [&] {
+    std::ostringstream out;
+    nse::sim::write_report(out, *setup, result);
+    nse::sim::write_run_summary(out, *setup, result);
+    nse::sim::write_cell_table(out, *setup, result);
+    nse::sim::write_spectrum(out, *setup, ParticleType::photon);
+    nse::sim::write_spectrum(out, *setup, ParticleType::neutron);
+    nse::sim::write_spectrum(out, *setup, ParticleType::electron);
+    nse::sim::write_spectrum_csv(out, *setup, ParticleType::photon);
+    nse::sim::write_spectrum_csv(out, *setup, ParticleType::neutron);
+    nse::sim::write_spectrum_csv(out, *setup, ParticleType::electron);
+    nse::sim::write_deposition_csv(out, *setup);
+    nse::sim::write_summary_csv(out, *setup, result);
+    return out.str();
+  };
+
+  const auto [classic, hostile] = under_global_locale(
+      std::locale(std::locale::classic(), new Grouping<'\1'>), emit_everything);
+  REQUIRE(hostile == classic);
+
+  // Name the failure mode as well as comparing: an index of 11 must reach the
+  // bytes ungrouped, in both a CSV column and the text report's cell heading.
+  CHECK_THAT(classic, Catch::Matchers::ContainsSubstring("\n11,"));
+  CHECK_THAT(classic, Catch::Matchers::ContainsSubstring(",11,"));
+  CHECK_THAT(classic, Catch::Matchers::ContainsSubstring("[11]"));
+  CHECK_THAT(classic, !Catch::Matchers::ContainsSubstring("1.1,"));
+  CHECK_THAT(classic, !Catch::Matchers::ContainsSubstring("[1.1]"));
+
+  // The guard restores what it found: the emitters must not leave a stream
+  // imbued behind them.
+  std::ostringstream probe;
+  const std::locale marked(std::locale::classic(), new Grouping<'\1'>);
+  probe.imbue(marked);
+  nse::sim::write_summary_csv(probe, *setup, result);
+  probe.str("");
+  probe << std::size_t{11};
+  CHECK(probe.str() == "1.1");
+}
+
+TEST_CASE("a CSV field is quoted for every byte the format reserves",
+          "[sim][report]")
+{
+  Scenario base = nse::sim::read_scenario_file(
+      std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
+  base.histories = 1;
+
+  // The two user-text columns, both reachable from a scenario file: a shell's
+  // label, and the name of an INLINE material (only a preset's name is
+  // engine-controlled).
+  SECTION("a label")
+  {
+    const std::string label =
+        GENERATE(std::string("cavity, inner"), std::string("say \"cavity\""),
+                 std::string("\"quoted, and comma'd\""), std::string("plain"));
+    Scenario scenario = base;
+    scenario.shells[0].label = label;
+    REQUIRE(nse::sim::validate(scenario, repo_data()).empty());
+    const std::unique_ptr<RunSetup> setup = compile(scenario, repo_data());
+    std::ostringstream out;
+    nse::sim::write_deposition_csv(out, *setup);
+    const std::vector<std::string> rows = split_lines(out.str());
+    REQUIRE(rows.size() == 1 + setup->cell_volumes().size());
+    // Every row carries exactly the header's column count, whatever the label
+    // holds - which is the property quoting exists to preserve.
+    const std::size_t columns = csv_columns(rows.front());
+    for(std::size_t i = 1; i < rows.size(); ++i)
+      REQUIRE(csv_columns(rows[i]) == columns);
+    CHECK(unquote_field(rows[1], 1) == label);
+  }
+
+  SECTION("an inline material's name")
+  {
+    Scenario scenario = base;
+    nse::data::MaterialComposition air;
+    air.name = "Air, dry (near sea level)";
+    air.kind = nse::data::FractionKind::weight;
+    air.fractions = {{7, 0.755268}, {8, 0.231781}, {18, 0.012827}};
+    air.density_g_cm3 = 0.0012048;
+    scenario.shells[0].material.preset.clear();
+    scenario.shells[0].material.inline_spec = air;
+    REQUIRE(nse::sim::validate(scenario, repo_data()).empty());
+    const std::unique_ptr<RunSetup> setup = compile(scenario, repo_data());
+    std::ostringstream out;
+    nse::sim::write_deposition_csv(out, *setup);
+    const std::vector<std::string> rows = split_lines(out.str());
+    REQUIRE(csv_columns(rows[1]) == csv_columns(rows.front()));
+    CHECK(unquote_field(rows[1], 2) == air.name);
+  }
+
+  // The other half of the pairing, pinned from the side that IS reachable.
+  // csv_field also quotes CR and LF, which no committed input can produce
+  // because R2 restricts both text columns to printable ASCII. If that ever
+  // stops being true this section goes red, which is where the reader should
+  // look before relaxing it - a label with a newline would not throw, it would
+  // silently split one CSV row into two.
+  SECTION("a line break cannot reach a CSV column in the first place")
+  {
+    for(const std::string &label :
+        {std::string("two\nlines"), std::string("carriage\rreturn"),
+         std::string("tab\there"), std::string("caf\xc3\xa9")})
+    {
+      Scenario scenario = base;
+      scenario.shells[0].label = label;
+      CHECK_FALSE(nse::sim::validate(scenario, repo_data()).empty());
+      Scenario inline_named = base;
+      inline_named.shells[0].material.preset.clear();
+      inline_named.shells[0].material.inline_spec.name = label;
+      CHECK_FALSE(nse::sim::validate(inline_named, repo_data()).empty());
+    }
+  }
+}
+
+TEST_CASE("fold_cell_dose declines a cell the run does not have",
+          "[sim][report]")
+{
+  const Run &run = tiny_run();
+  const std::size_t cells = run.setup->cell_volumes().size();
+  REQUIRE(cells > 0);
+
+  // In range, so the case cannot pass by folding nothing at all.
+  const nse::sim::DoseResult last =
+      nse::sim::fold_cell_dose(*run.setup, ParticleType::photon, cells - 1);
+  REQUIRE(last.available);
+
+  // `cell` is the caller's own index - a stale panel selection, a loop bound
+  // off by one - and every accessor it feeds indexes an unchecked vector.
+  // Without the guard these read past the tally's storage and report
+  // `available = true` with a dose assembled from whatever follows it.
+  for(const std::size_t cell : {cells, cells + 1})
+    for(const ParticleType species :
+        {ParticleType::photon, ParticleType::neutron, ParticleType::electron})
+    {
+      const nse::sim::DoseResult dose =
+          nse::sim::fold_cell_dose(*run.setup, species, cell);
+      CHECK_FALSE(dose.available);
+      CHECK(dose.value == 0.0);
+      CHECK(dose.table.empty());
+    }
+}
+
+TEST_CASE("a run of no histories reports no per-history rate", "[sim][report]")
+{
+  const Run &run = tiny_run();
+
+  RunResult none = run.result;
+  none.histories = 0;
+  none.seconds = 0.25;
+  std::ostringstream empty_run;
+  nse::sim::write_run_summary(empty_run, *run.setup, none);
+  CHECK_THAT(empty_run.str(),
+             Catch::Matchers::ContainsSubstring("wall clock : 0.25 s"));
+  // The rate the old code printed here was 1e3 * seconds / 1 - the whole wall
+  // clock, labelled as if one history had taken it.
+  CHECK_THAT(empty_run.str(),
+             !Catch::Matchers::ContainsSubstring("ms/history"));
+  CHECK_THAT(empty_run.str(), !Catch::Matchers::ContainsSubstring("250"));
+
+  // A run that HAS histories still reports one.
+  RunResult some = run.result;
+  some.histories = 4;
+  some.seconds = 0.25;
+  std::ostringstream real_run;
+  nse::sim::write_run_summary(real_run, *run.setup, some);
+  CHECK_THAT(real_run.str(),
+             Catch::Matchers::ContainsSubstring("62.5 ms/history"));
 }
 
 TEST_CASE("the text report names the run and closes the energy books",
