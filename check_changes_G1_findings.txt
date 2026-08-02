@@ -4158,14 +4158,14 @@ THE SUITE, AS THE STANDING RULE ASKS
   Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   446/446 registered, app cases
                                               correctly ABSENT (ctest -R "^app "
                                               reports 0), suite green
-  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   built clean; suite STILL RUNNING
-                                              when this phase was committed
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=OFF   446/446 passed    859 s
                                               (per-history energy audit live,
-                                               ctest -j2). Its result is
-                                              recorded in a follow-up commit
-                                              rather than claimed here - the
-                                              P8 precedent for not quoting a
-                                              run that had not finished.
+                                               ctest -j2). Recorded in a
+                                              follow-up commit: the phase was
+                                              committed while this leg was
+                                              still running, and the P8
+                                              precedent is not to quote a run
+                                              that has not finished.
   app-smoke: `xvfb-run -a nse_app --frames 60` under llvmpipe, exit 0.
   ZERO warnings in our own targets. Both app and engine legs built from the
   committed source; the reverted-fix probe was undone and nse_app relinked
