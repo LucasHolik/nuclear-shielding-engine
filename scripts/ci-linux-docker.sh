@@ -62,11 +62,24 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
 
   [[ "$CLEAN" == "1" ]] && { echo "==> cleaning build dirs"; rm -rf "$DIR_MAIN" "$DIR_HEADLESS" "$DIR_DEBUG"; }
 
+  run_cli_checks() {
+    # nse_cli against the committed reference scenario (Phase 9 G1-D10):
+    # validate, print-idempotence (byte for byte), and a short real run. Run
+    # from BOTH jobs, matching ci.yml - build-test is the only job that exists
+    # on macOS and Windows, and those are the platforms the byte comparison is
+    # there for.
+    echo "::: nse_cli (examples/cask.nse) :::"
+    "$1/cli/nse_cli" validate examples/cask.nse
+    "$1/cli/nse_cli" print examples/cask.nse | diff - examples/cask.nse
+    "$1/cli/nse_cli" run examples/cask.nse --histories 20 --quiet > /dev/null
+  }
+
   run_build_test() {
     echo "::: build-test (Release, -Werror, engine+app+tests) :::"
     cmake -B "$DIR_MAIN" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_MAIN" --config Release --parallel "$N"
     ctest --test-dir "$DIR_MAIN" -C Release --output-on-failure --parallel "$N"
+    run_cli_checks "$DIR_MAIN"
   }
 
   run_engine_headless() {
@@ -74,12 +87,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     cmake -B "$DIR_HEADLESS" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_HEADLESS" --parallel "$N"
     ctest --test-dir "$DIR_HEADLESS" --output-on-failure --parallel "$N"
-    # nse_cli against the committed reference scenario (Phase 9 G1-D10):
-    # validate, print-idempotence (byte for byte), and a short real run.
-    echo "::: nse_cli (examples/cask.nse) :::"
-    "$DIR_HEADLESS/cli/nse_cli" validate examples/cask.nse
-    "$DIR_HEADLESS/cli/nse_cli" print examples/cask.nse | diff - examples/cask.nse
-    "$DIR_HEADLESS/cli/nse_cli" run examples/cask.nse --histories 20 --quiet > /dev/null
+    run_cli_checks "$DIR_HEADLESS"
   }
 
   run_app_smoke() {
@@ -132,7 +140,11 @@ while [[ $# -gt 0 ]]; do
     --rebuild-image) REBUILD=1 ;;
     --amd64)         PLATFORM_ARGS=(--platform linux/amd64) ;;
     -c|--clean)      CLEAN=1 ;;
-    -h|--help)       sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # Through the Options block (line 40), like the sibling runners - the range
+    # used to stop at 31, which is one line BEFORE "# Options:", so the two
+    # flags only this runner has (--rebuild-image, --amd64) were undiscoverable
+    # from the help that lists itself.
+    -h|--help)       sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     # Job selectors (with friendly aliases).
     build-test|test)          SELECTED+=(build-test) ;;
     engine-headless|headless) SELECTED+=(engine-headless) ;;

@@ -1650,3 +1650,115 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
   grid, so an index of 11 comes out "1.1" and splits a field exactly as
   "1.234.567" did. Deleting any one of the six guards now makes it red, checked
   one at a time.
+
+* Phase 9 G1 review P9 (a flag needs a value that LOOKS like one): nse_cli
+  refuses `--csv`, `--data-dir`, `--histories` and `--seed` when the next
+  argument is empty or begins with `-`, and names the token it refused. Both
+  arms used to be taken as the value: `--csv ""` ran the scenario, wrote no CSV
+  and said nothing, `--data-dir ""` fell through to the compile-time default,
+  and `--csv --quiet` created a directory named "--quiet" while silently
+  dropping --quiet. The refusal is the same call the tool makes on --threads -
+  accepted-and-refused beats ignored. The cost is that a path genuinely
+  beginning with `-` needs the `./-name` spelling, which is the universal
+  convention and is documented in README. An empty NSE_DATA_DIR still means the
+  empty path (relative to the working directory), because an environment
+  variable set to "" is a deliberate setting rather than a typo at the prompt;
+  the app resolves its own `--data-dir` by pointer and so still accepts an
+  empty one - that divergence is app-side and left to P10.
+
+* Phase 9 G1 review P9 (a scenario the reader rejects exits 1, not 3): nse_cli
+  returns 1 for a file it cannot read OR cannot parse, and 3 only for one that
+  parses and then fails validate(). It reads as a split down the middle of "the
+  scenario is unusable", and it is deliberate: syntax and semantics are one
+  rule set each with no overlap (scenario_io.hpp), ScenarioSyntaxError carries
+  no flag distinguishing "cannot open" from "malformed" - line 0 is used for
+  both - and manufacturing one in the CLI would put the reader's I/O rule in
+  two places, which is the defect the no-overlap rule exists to prevent. Only
+  the semantic arm has a LIST of problems to print, which is what exit 3
+  announces. The exit-code table in main.cpp, the usage text and README now say
+  this in the user's terms instead of calling a malformed file an "I/O
+  failure".
+
+* Phase 9 G1 review P9 (committed scenarios are LF on every platform, by
+  attribute): .gitattributes pins `*.nse text eol=lf`, the mirror of the
+  `*.bat text eol=crlf` rule cmd.exe needs. Canonical form is LF
+  (docs/scenario_format.md 5), `nse_cli print` writes LF through a binary-mode
+  stdout on Windows (G1-O5), and both CI and a committed test compare those
+  bytes against the checked-out file - so the checkout has to be LF too. Git
+  for Windows defaults to core.autocrlf=true, as does the GitHub
+  windows-latest runner; MEASURED, a clone of this repo with that setting gave
+  examples/cask.nse 101 CR bytes, which made `nse_cli print | diff` differ at
+  byte 19 and turned the "byte-exact fixed point of the writer" test red. The
+  committed BINARIES need no rule: git's own heuristic classifies
+  data/processed/*.bin as binary on the NUL bytes and leaves them alone
+  (checked - the SHA256 of photon.bin and neutron.bin is identical either way).
+
+* Phase 9 G1 review P10 (--frames refuses a number it cannot represent):
+  nse_app's --frames now rejects a value that overflows a long, one it cannot
+  read at all, and one with a trailing tail, instead of taking strtol's
+  substituted LONG_MAX or its 0. It reads as strict for a display flag, and it
+  is deliberate: --frames is the headless smoke hook - the ONE thing that makes
+  the app terminate in CI - so an accepted-but-wrong count is not a red job but
+  a job that runs until GitHub's six-hour limit. MEASURED: before the fix,
+  `nse_app --frames 99999999999999999999` was still rendering when a 60 s cap
+  killed it. The rule is the scenario reader's, applied to argv: a number the
+  type cannot hold is an error, not a silent substitution. `--frames 0` still
+  renders nothing and exits 0, which is a legitimate "does it start" check.
+
+* Phase 9 G1 review P10 (the app's empty flag values are accepted, unlike the
+  CLI's): `nse_app --data-dir ""` and `--scenario ""` are taken as the empty
+  path, where `nse_cli --data-dir ""` is refused (P9-3). The divergence is
+  deliberate and is one of spelling, not of silence: the app is non-fatal by
+  contract, so an unusable path becomes a reported error the user reads -
+  "processed/photon.bin: open: No such file or directory" on stderr and in the
+  Attenuation panel - whereas the CLI's `--csv ""` produced no message at all,
+  which is what made it a defect there. A flag given with NO value at all is
+  refused by both (the app falls through its `i + 1 < argc` guard to usage,
+  exit 2).
+
+* Phase 9 G1 review P10 (app strings are ASCII, and the font is why): the app
+  builds no font, so ImGui's default atlas is in use and its glyph range is
+  GetGlyphRangesDefault(), 0x20-0xFF. Anything above Latin-1 renders as the
+  fallback glyph, which is why geometry_panel.cpp's "ASCII only" note is a rule
+  and not a preference. It had been broken once, by a U+2014 em-dash in the
+  "Nuclear data unavailable" sentence - the one string C10's non-fatal contract
+  requires to reach a user who has no data at all. The check is
+  `grep -rnP '"[^"]*[^\x00-\x7F]' app/src/`, which must return nothing; it is
+  not automated, because a portable byte-class match is beyond CMake and a C++
+  scanner would put the engine's test binary in the business of reading app
+  sources. Comments are exempt (CLAUDE.md), and app/src has several.
+
+* Phase 9 G1 review P10 (xvfb-run merges the app's stderr into stdout): a
+  headless run of nse_app under `xvfb-run` shows the non-fatal "scenario: ..."
+  line on STDOUT, which looks like a stream-split defect and is not -
+  /usr/bin/xvfb-run's last line runs the command as `"$@" 2>&1`. Verified by
+  running with no DISPLAY and no wrapper, where the line is on stderr and
+  stdout is empty. Recorded because every headless probe of this app hits it.
+
+* Phase 9 G1 review P10 (the Attenuation panel's clamp is inside every window,
+  with 0.12% to spare): the panel clamps its energy control to 1 keV..100 MeV
+  so a slider drag can never ask for an out-of-window cross-section, and a
+  lookup outside the window throws - from inside the frame loop, into main()'s
+  catch, exiting the app. MEASURED over all eight bound presets: every photon
+  window is [1e-4, X] MeV with X in {100.122 (Concrete), 100.140 (Iron,
+  Steel), 100.576 (Air, Borated resin), 100.627 (Lead), 100.649 (Aluminium),
+  101.158 (Water)}, and mu_rho_total at both clamp endpoints throws for none.
+  So the guard is correct - but the smallest margin is 122 keV, and a preset
+  whose evaluated data stopped at or below 100 MeV would silently put the
+  clamp's upper endpoint outside the window. Recorded as a standing constraint
+  on the catalogue rather than fixed: any composition added to
+  nse::data::presets must reach at least 100 MeV, or the panel's clamp has to
+  come down with it.
+
+* Phase 9 G1 review P9 addendum (one spelling of the CLI checks per runner,
+  called twice): every CI definition now runs validate / byte-exact print /
+  a 20-history run in BOTH build-test and engine-headless, matching ci.yml.
+  build-test is the only job that exists on macOS and Windows, and the byte
+  comparison is there for those platforms; engine-headless is the
+  NSE_BUILD_APP=OFF proof. The duplication on a Linux box is deliberate - the
+  contract is that each runner reproduces the ci.yml job of the same name, so
+  `scripts\ci-windows.bat build-test` has to reproduce what windows-latest
+  build-test does. Each runner holds ONE definition of the three checks
+  (run_cli_checks in the three shell scripts, a :cli_checks subroutine taking
+  the build tree in the batch file) and calls it from both jobs, because the
+  divergence this replaces was created by editing one copy of five.

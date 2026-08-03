@@ -78,10 +78,15 @@ drives — so a number you see in the GUI is reproducible from a shell.
     --histories 2000 --seed 12345 --csv out/ --quiet
 ```
 
-Exit codes: `0` ok, `1` I/O or run failure, `2` usage, `3` scenario invalid
-(every problem printed, one per line). `--data-dir` overrides the nuclear-data
-directory, as in the app. `--threads` is accepted but rejected until stage G2
-lands threaded runs.
+Exit codes: `0` ok; `1` the scenario file could not be read or parsed, the run
+failed, or the output could not be written; `2` usage; `3` scenario invalid
+(every problem printed, one per line). A *syntax* error is a `1` and a
+*semantic* one a `3` — the reader and `validate()` are one rule set each, and
+only the second has a list of problems to print. `--data-dir` overrides the
+nuclear-data directory, as in the app. `--threads` is accepted but rejected
+until stage G2 lands threaded runs. A flag that needs a value refuses an empty
+one and refuses the next flag as its value, rather than quietly configuring
+nothing (write `./-name` for a path that really starts with `-`).
 
 Editing a scenario by hand is fine — the reader is strict and reports the line
 number of anything it cannot accept — but run `nse_cli print` over the result

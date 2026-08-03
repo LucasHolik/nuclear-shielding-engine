@@ -42,6 +42,28 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure --parallel
+      # The same three CLI checks the engine-headless job runs, here on all
+      # THREE OSes. `print` is compared byte for byte, and Windows is the one
+      # platform where that comparison can fail - text-mode stdout would
+      # translate every LF into CRLF, which is why `print` sets binary mode
+      # (G1-O5), and a CRLF checkout of the scenario would break it from the
+      # other side. Neither is reachable from an ubuntu-only job, so the check
+      # that exists FOR Windows has to run on Windows.
+      - name: CLI (validate, print-idempotence, short run)
+        # pipefail explicitly: GitHub's default shell is `bash -e`, under which
+        # a pipeline reports only its LAST command, so a crash in `print` would
+        # be masked by diff's exit status. `shell: bash` is Git Bash on the
+        # Windows runner, so one script covers all three OSes.
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Multi-config generators (Visual Studio) nest the binary under the
+          # configuration directory; single-config ones do not.
+          CLI=build/cli/nse_cli
+          [ -x "$CLI" ] || CLI=build/cli/Release/nse_cli.exe
+          "$CLI" validate examples/cask.nse
+          "$CLI" print examples/cask.nse | diff - examples/cask.nse
+          "$CLI" run examples/cask.nse --histories 20 --quiet > /dev/null
 
   # Structural Dependency Inversion enforcement: the engine + tests must
   # configure, build, and pass with the GUI dependencies never fetched.
