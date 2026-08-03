@@ -59,8 +59,10 @@ add_executable(nse_tests
   engine/sim/test_run_setup.cpp
   engine/sim/test_scenario_io.cpp
   engine/sim/test_report.cpp
+  cli/test_cli_io.cpp
 )
-target_link_libraries(nse_tests PRIVATE nse::engine nse_warnings Catch2::Catch2WithMain)
+target_link_libraries(nse_tests PRIVATE
+  nse::engine nse_cli_io nse_warnings Catch2::Catch2WithMain)
 
 # The synthetic NSDB builder (nsdb_builder.hpp) lives beside the data tests.
 target_include_directories(nse_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/data)
@@ -136,6 +138,10 @@ set(NSE_PROCESS_CASE_SCRIPT
 # COMPARE_STDOUT_TO/FORBID_PATH options run_process_case.cmake documents;
 # they are forwarded verbatim.
 function(nse_add_process_test name)
+  # Counted so the inventory case below can assert that every one of them
+  # reached ctest, and so a guard that quietly drops cases on one platform
+  # trips the floor instead of shrinking the suite in silence.
+  set_property(GLOBAL APPEND PROPERTY NSE_PROCESS_CASES "${name}")
   cmake_parse_arguments(C "" "CODE;EXE" "ARGS;CHECKS" ${ARGN})
   if(NOT C_EXE)
     set(C_EXE nse_cli)
@@ -201,20 +207,17 @@ nse_add_process_test("cli refuses --data-dir for print, which reads no data"
 nse_add_process_test("cli refuses a run-only flag on validate"
   ARGS validate <CASK> --quiet CODE 2
   CHECKS "EXPECT_STDERR_HAS=unknown option '--quiet'")
-# An EMPTY flag value is a shell spelling (`--csv ""`) and CMake cannot pass
-# an empty argument to a child process at all, so these two go through
-# /bin/sh - hence UNIX-only. This one IS a POSIX condition; the /dev/full pair
-# below is gated on the device instead, because that is a Linux-ism.
-if(UNIX)
-  nse_add_process_test("cli refuses an empty --csv instead of writing no csv"
-    ARGS run <CASK> --histories 5 --csv <EMPTY> CODE 2
-    CHECKS "USE_SHELL=1"
-           "EXPECT_STDERR_HAS=--csv needs a directory, got an empty value")
-  nse_add_process_test("cli refuses an empty --data-dir instead of using the default"
-    ARGS run <CASK> --histories 5 --data-dir <EMPTY> CODE 2
-    CHECKS "USE_SHELL=1"
-           "EXPECT_STDERR_HAS=--data-dir needs a path, got an empty value")
-endif()
+# An EMPTY flag value (`--csv ""`) reaches argv on every platform - see the
+# bracket-literal invocation in run_process_case.cmake. These two used to route
+# through `/bin/sh -c` and were registered UNIX-only for that reason alone,
+# which left Windows unable to prove that `--csv ""` is refused rather than
+# silently taken as the current directory.
+nse_add_process_test("cli refuses an empty --csv instead of writing no csv"
+  ARGS run <CASK> --histories 5 --csv <EMPTY> CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--csv needs a directory, got an empty value")
+nse_add_process_test("cli refuses an empty --data-dir instead of using the default"
+  ARGS run <CASK> --histories 5 --data-dir <EMPTY> CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--data-dir needs a path, got an empty value")
 nse_add_process_test("cli refuses a flag where a flag value belongs"
   ARGS run <CASK> --histories 5 --csv --quiet CODE 2
   CHECKS "EXPECT_STDERR_HAS=--csv needs a directory, got '--quiet'"
@@ -254,12 +257,71 @@ if(TARGET nse_app)
   nse_add_process_test("app refuses a frame count too large for a long"
     EXE nse_app ARGS --frames 99999999999999999999 CODE 2
     CHECKS "EXPECT_STDERR_HAS=usage: ")
-  if(UNIX) # <EMPTY> needs the shell path - see run_process_case.cmake
-    nse_add_process_test("app refuses an empty frame count"
-      EXE nse_app ARGS --frames <EMPTY> CODE 2
-      CHECKS "USE_SHELL=1" "EXPECT_STDERR_HAS=usage: ")
-  endif()
+  nse_add_process_test("app refuses an empty frame count"
+    EXE nse_app ARGS --frames <EMPTY> CODE 2
+    CHECKS "EXPECT_STDERR_HAS=usage: ")
   nse_add_process_test("app refuses a frame count that is not a number"
     EXE nse_app ARGS --frames 12abc CODE 2
     CHECKS "EXPECT_STDERR_HAS=usage: ")
 endif()
+
+# ---------------------------------------------------------------------------
+# THE SUITE DID NOT SILENTLY SHRINK (the anti-vanishing-test check).
+#
+# Both of the macOS failures that prompted this were checks that reported
+# success where they had never run - one skipped itself on any host without a
+# named locale, the other was registered `if(UNIX)` for a device only Linux
+# has. ctest says "100% tests passed" just as loudly over a suite that lost
+# five cases, so the count itself has to be asserted.
+# ---------------------------------------------------------------------------
+
+# A FLOOR, not an expected value: adding cases must never need a bump here,
+# losing them must. The number is the leanest supported configuration -
+# NSE_BUILD_APP=OFF (no nse_app cases) on a host with no /dev/full, i.e. a
+# Windows or macOS engine-headless build. Lower it only alongside a deliberate
+# removal, and say which case went in the commit message.
+set(NSE_PROCESS_CASE_FLOOR 19)
+set(NSE_CATCH_CASE_FLOOR 425)
+
+get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
+list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
+if(NSE_PROCESS_CASE_COUNT LESS NSE_PROCESS_CASE_FLOOR)
+  message(FATAL_ERROR
+    "only ${NSE_PROCESS_CASE_COUNT} process cases registered, floor is "
+    "${NSE_PROCESS_CASE_FLOOR}. A platform guard is dropping cases that are "
+    "meant to run everywhere - see run_process_case.cmake on why <EMPTY> "
+    "needs no shell, and docs/edge_cases.txt on the one gap that is real.")
+endif()
+
+# The other half - that every case nse_tests holds actually reached ctest -
+# can only be seen once the binary exists, so it is a ctest case rather than a
+# configure-time check.
+add_test(NAME "test inventory: nothing vanished between the binary and ctest"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DNSE_TESTS_EXE=$<TARGET_FILE:nse_tests>"
+    "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+    "-DCTEST_EXE=${CMAKE_CTEST_COMMAND}"
+    "-DPROCESS_COUNT=${NSE_PROCESS_CASE_COUNT}"
+    "-DCATCH_FLOOR=${NSE_CATCH_CASE_FLOOR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_inventory.cmake")
+
+# A test that skips itself must SAY so. Catch2's SUCCEED() reports a pass, so
+# `SUCCEED("not supported on this host")` is indistinguishable in every report
+# from a check that ran - which is exactly how the locale assertion in
+# test_run_setup.cpp stayed broken through every Linux CI run since it landed.
+# SKIP() is the spelling that tells the truth; prefer a construction that needs
+# nothing from the host at all (a synthetic std::numpunct facet rather than a
+# named system locale, say).
+file(GLOB_RECURSE nse_test_sources CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+foreach(source IN LISTS nse_test_sources)
+  file(STRINGS "${source}" offending REGEX "SUCCEED[ \t]*\\(")
+  if(offending)
+    string(REPLACE ";" "\n    " offending "${offending}")
+    message(FATAL_ERROR
+      "SUCCEED() in ${source}:\n    ${offending}\n"
+      "  SUCCEED() reports a PASS, so a host-conditional one hides a check "
+      "that never ran. Use SKIP() if the case genuinely cannot run here, or "
+      "remove the host dependency.")
+  endif()
+endforeach()
