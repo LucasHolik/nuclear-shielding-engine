@@ -3757,7 +3757,9 @@ WHAT ELSE WAS DRIVEN, AND FOUND CLEAN
 * THE FIVE CI DEFINITIONS, diffed against each other line by line. All five now
   carry the same three checks with the same semantics: validate, a BYTE
   comparison of `print` against examples/cask.nse, and a 20-history run with
-  its exit status checked. Four use `diff` under `set -euo pipefail` (R5's
+  its exit status checked. [CORRECTED by P9-6: true of WHAT each checks and
+  false of WHERE - this diff was taken BEFORE P9-2 changed one of the five, and
+  was never re-run afterwards.] Four use `diff` under `set -euo pipefail` (R5's
   fix, present in all of ci-linux.sh, ci-linux-docker.sh, ci-mac.sh and now
   both ci.yml jobs); ci-windows.bat redirects to %TEMP% and uses `fc /b`,
   checking `print`'s own errorlevel first, which is the same protection
@@ -3863,7 +3865,12 @@ drives are committed as ctest cases - where before this phase the exit-code
 table, the stream split and the flag matrix were pinned by nothing at all and
 the CI runners only ever fed the tool the one input it accepts. The five CI
 definitions are identical in substance and now agree on WHERE they run as well
-as on what they check. Five defects fixed; the two in the tool each have a test
+as on what they check.
+[CORRECTED - see the P9 ADDENDUM (P9-6). That last sentence was FALSE when
+written: P9-2 added the CLI step to ci.yml's build-test and to no runner's, so
+the phase that existed to prove the five definitions match is what left them
+mismatched. Fixed there; the sentence is true again, but it was not true here.]
+Five defects fixed; the two in the tool each have a test
 verified failing when reverted, the two in the wiring are verified by running
 them, and the one that needs a Windows checkout to fail says exactly that
 rather than claiming a proof this container cannot give. P10 may start.
@@ -4202,3 +4209,78 @@ does not have in the one sentence the non-fatal contract exists to deliver, and
 five accessors whose comments named callers that do not exist. Two are pinned
 by new tests verified failing when reverted; the third says plainly that it is
 not pinned and gives the one-line check instead. P11 may start.
+
+
+P9 ADDENDUM - THE PARITY P9 CLAIMED, BROKEN BY P9 ITSELF
+=========================================================
+Found by a question after both phases had been signed off: "the CI tests inside
+scripts/ are the same as the GitHub ci tests, right?" They were not, and the
+reason is P9-2.
+
+P9-6  THE PHASE THAT EXISTED TO PROVE THE FIVE CI DEFINITIONS MATCH LEFT THEM
+      MISMATCHED
+      CLASS   D-C (documented contract drift), self-inflicted
+      WHERE   .github/workflows/ci.yml build-test vs scripts/ci-linux.sh,
+              ci-linux-docker.sh, ci-mac.sh and ci-windows.bat. Introduced by
+              P9-2, this review's own fix.
+      WHAT    P9-2 correctly moved the three CLI checks onto ci.yml's
+              build-test job, because that is the only job that exists on macOS
+              and Windows and the byte comparison is there for those platforms.
+              It did not make the same move in the four local runners, whose
+              build-test jobs still ran configure/build/ctest and stopped. So
+              after the fix:
+
+                  DEFINITION           build-test        engine-headless
+                  ci.yml               CLI checks x3 OS  CLI checks (ubuntu)
+                  ci-linux.sh          -- none --        CLI checks
+                  ci-linux-docker.sh   -- none --        CLI checks
+                  ci-mac.sh            -- none --        CLI checks
+                  ci-windows.bat       -- none --        CLI checks
+
+              The contract of record is ci.yml's own header: "Every Linux CI
+              job below is reproduced locally - natively by
+              scripts/ci-linux.sh ... with the macOS leg by scripts/ci-mac.sh
+              and the Windows leg by scripts\\ci-windows.bat". After P9-2 no
+              runner reproduced build-test any more. And P9's own EXIT claimed
+              the five "now agree on WHERE they run as well as on what they
+              check", which was false at the moment it was written.
+      HOW     Not by a driver and not by the line-by-line diff P9 says it did -
+              by being ASKED. That is the finding inside the finding: P9's
+              parity check ran BEFORE P9-2 changed one of the five, and was
+              never re-run afterwards. The diff was correct when made and stale
+              when quoted.
+      REACH   Whoever reproduces a red windows-latest or macos-latest
+              build-test leg locally. Under P9-2 those legs can now fail on the
+              CLI step - which is the entire point of P9-2 - and
+              `scripts\\ci-windows.bat build-test` would have built, tested,
+              passed, and reproduced nothing. Worse on Windows specifically,
+              because that is where P9-1's CRLF defect actually bites.
+      FIX     All four runners gain the CLI checks in build-test, called
+              through one definition each rather than a second copy:
+              ci-linux.sh already had run_cli_checks(); ci-linux-docker.sh and
+              ci-mac.sh grow the same function (they had inlined it once);
+              ci-windows.bat grows a `:cli_checks` subroutine taking the build
+              tree as %~1, called from both jobs, replacing the inlined copy.
+              Every runner now has ONE spelling of the three checks and calls
+              it twice, which is also what stops the next divergence.
+              VERIFIED by running them: `scripts/ci-linux.sh build-test` exits
+              0 with 449/449 and the "::: nse_cli (examples/cask.nse) :::"
+              block present, and `scripts/ci-linux.sh engine-headless` exits 0
+              with 446/446 and the same block. bash -n passes on all three
+              shell runners. ci-windows.bat is edited byte-wise to keep its
+              CRLF endings (174 CRLF lines, 0 bare LF) - the .gitattributes
+              rule its own header depends on, and P9-1's sibling.
+              NOT VERIFIED on Windows or macOS, same standing caveat as P9-2.
+      DOCS    the two false sentences in the P9 section are corrected IN PLACE
+              with a pointer here, per the plan's rule that a claim which
+              cannot be reproduced gets corrected in the file rather than
+              quietly dropped.
+
+WHAT THIS SAYS ABOUT THE REVIEW, and it is not comfortable: P9's hunt list
+included "All four runners plus ci.yml carry the SAME three checks with the
+same semantics ... Diff them against each other line by line; R4 and R5 each
+found one runner out of step." The phase did that diff, found them consistent,
+then changed one of the five and signed off on the pre-change reading. R1's
+defect class - a sweep that validates the state before its own edit - reappears
+here in the sweep that was written to catch it. P13's close-out should re-run
+every cross-cutting check AFTER the last edit of the stage, not during it.
