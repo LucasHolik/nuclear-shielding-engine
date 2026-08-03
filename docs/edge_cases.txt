@@ -1749,3 +1749,16 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
   on the catalogue rather than fixed: any composition added to
   nse::data::presets must reach at least 100 MeV, or the panel's clamp has to
   come down with it.
+
+* Phase 9 G1 review P9 addendum (one spelling of the CLI checks per runner,
+  called twice): every CI definition now runs validate / byte-exact print /
+  a 20-history run in BOTH build-test and engine-headless, matching ci.yml.
+  build-test is the only job that exists on macOS and Windows, and the byte
+  comparison is there for those platforms; engine-headless is the
+  NSE_BUILD_APP=OFF proof. The duplication on a Linux box is deliberate - the
+  contract is that each runner reproduces the ci.yml job of the same name, so
+  `scripts\ci-windows.bat build-test` has to reproduce what windows-latest
+  build-test does. Each runner holds ONE definition of the three checks
+  (run_cli_checks in the three shell scripts, a :cli_checks subroutine taking
+  the build tree in the batch file) and calls it from both jobs, because the
+  divergence this replaces was created by editing one copy of five.

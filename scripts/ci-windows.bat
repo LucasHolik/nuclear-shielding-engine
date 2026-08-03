@@ -105,6 +105,8 @@ call cmake --build "%DIR_MAIN%" --config Release --parallel %N%
 if errorlevel 1 exit /b 1
 call ctest --test-dir "%DIR_MAIN%" -C Release --output-on-failure --parallel %N%
 if errorlevel 1 exit /b 1
+call :cli_checks "%DIR_MAIN%"
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :job_engine_headless
@@ -115,19 +117,7 @@ call cmake --build "%DIR_HEADLESS%" --config Release --parallel %N%
 if errorlevel 1 exit /b 1
 call ctest --test-dir "%DIR_HEADLESS%" -C Release --output-on-failure --parallel %N%
 if errorlevel 1 exit /b 1
-rem nse_cli against the committed reference scenario (Phase 9 G1-D10):
-rem validate, print-idempotence (byte for byte - this is where an accidental
-rem locale or CRLF dependence surfaces first, which is exactly why it runs on
-rem Windows), and a short real run.
-echo ::: nse_cli (examples/cask.nse) :::
-call "%DIR_HEADLESS%\cli\Release\nse_cli.exe" validate examples\cask.nse
-if errorlevel 1 exit /b 1
-call "%DIR_HEADLESS%\cli\Release\nse_cli.exe" print examples\cask.nse > "%TEMP%\nse_cask_print.nse"
-if errorlevel 1 exit /b 1
-rem fc /b compares bytes, so a stray CR fails here rather than silently passing.
-call fc /b "%TEMP%\nse_cask_print.nse" examples\cask.nse > nul
-if errorlevel 1 (echo nse_cli print is not byte-identical to examples\cask.nse & exit /b 1)
-call "%DIR_HEADLESS%\cli\Release\nse_cli.exe" run examples\cask.nse --histories 20 --quiet > nul
+call :cli_checks "%DIR_HEADLESS%"
 if errorlevel 1 exit /b 1
 exit /b 0
 
@@ -139,6 +129,27 @@ if errorlevel 1 exit /b 1
 call cmake --build "%DIR_MAIN%" --config Debug --parallel %N%
 if errorlevel 1 exit /b 1
 call ctest --test-dir "%DIR_MAIN%" -C Debug --output-on-failure --parallel %N%
+if errorlevel 1 exit /b 1
+exit /b 0
+
+:cli_checks
+rem nse_cli against the committed reference scenario (Phase 9 G1-D10):
+rem validate, print-idempotence (byte for byte - this is where an accidental
+rem locale or CRLF dependence surfaces first, which is exactly why it runs on
+rem Windows), and a short real run. Called from BOTH build-test and
+rem engine-headless, matching ci.yml: build-test is the windows-latest leg,
+rem and reproducing that leg locally means reproducing its CLI step too.
+rem %~1 is the build tree; the Visual Studio generator nests the binary under
+rem the configuration directory.
+echo ::: nse_cli (examples/cask.nse) :::
+call "%~1\cli\Release\nse_cli.exe" validate examples\cask.nse
+if errorlevel 1 exit /b 1
+call "%~1\cli\Release\nse_cli.exe" print examples\cask.nse > "%TEMP%\nse_cask_print.nse"
+if errorlevel 1 exit /b 1
+rem fc /b compares bytes, so a stray CR fails here rather than silently passing.
+call fc /b "%TEMP%\nse_cask_print.nse" examples\cask.nse > nul
+if errorlevel 1 (echo nse_cli print is not byte-identical to examples\cask.nse & exit /b 1)
+call "%~1\cli\Release\nse_cli.exe" run examples\cask.nse --histories 20 --quiet > nul
 if errorlevel 1 exit /b 1
 exit /b 0
 
