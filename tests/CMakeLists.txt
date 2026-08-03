@@ -203,7 +203,8 @@ nse_add_process_test("cli refuses a run-only flag on validate"
   CHECKS "EXPECT_STDERR_HAS=unknown option '--quiet'")
 # An EMPTY flag value is a shell spelling (`--csv ""`) and CMake cannot pass
 # an empty argument to a child process at all, so these two go through
-# /bin/sh - hence UNIX-only, for the same reason as the /dev/full pair below.
+# /bin/sh - hence UNIX-only. This one IS a POSIX condition; the /dev/full pair
+# below is gated on the device instead, because that is a Linux-ism.
 if(UNIX)
   nse_add_process_test("cli refuses an empty --csv instead of writing no csv"
     ARGS run <CASK> --histories 5 --csv <EMPTY> CODE 2
@@ -226,9 +227,15 @@ nse_add_process_test("cli refuses a negative history count"
   CHECKS "EXPECT_STDERR_HAS=--histories needs a non-negative integer")
 
 # --- a failed write to stdout is an I/O failure, not success ---------------
-# /dev/full accepts the open and fails every write - the only way to reach
-# that path from a test, and POSIX-only, so these two cases are Unix-only.
-if(UNIX)
+# /dev/full accepts the open and fails every write - the only way to reach that
+# path from a test. It is a LINUX device, not a POSIX one, so the guard is the
+# device and not `if(UNIX)`: macOS has no /dev/full, and its /dev is a devfs
+# that will not let one be created either, so under `if(UNIX)` these two did
+# not skip on a Mac - they FAILED. execute_process cannot open the OUTPUT_FILE,
+# nse_cli never runs at all, and RESULT_VARIABLE comes back as "No such file or
+# directory" where an exit code was expected. Where the device is absent the
+# stdout-write-failure path is simply uncovered (docs/edge_cases.txt).
+if(EXISTS "/dev/full")
   nse_add_process_test("cli print reports a stdout it could not write"
     ARGS print <CASK> CODE 1
     CHECKS "STDOUT_TO=/dev/full"
