@@ -765,7 +765,8 @@ which is the stage's headline seam:
 
 ## Build & target topology
 
-Three first-class CMake targets from the root `CMakeLists.txt`:
+Three first-class CMake targets from the root `CMakeLists.txt` (plus one
+support library, `nse_cli_io`):
 
 - `nse_engine` (`nse::engine`) — always built.
 - `nse_cli` — always built (Phase 9 D14). Links `nse::engine` only, so it comes
@@ -781,6 +782,15 @@ Three first-class CMake targets from the root `CMakeLists.txt`:
   `nse_tests`, so that contract cannot be asserted from inside the Catch2
   suite. The same harness drives `nse_app`'s argument handling, on the cases
   that refuse before a window is opened and therefore need no display.
+- `nse_cli_io` — the one piece of `nse_cli` that is NOT behind `main()`: the
+  I/O-failure policy (`cli/src/cli_io.hpp`), linked by both `nse_cli` and
+  `nse_tests`. It exists because "a failed write to the primary output stream
+  is a failure, not a success" was reachable only by redirecting stdout to
+  `/dev/full`, a **Linux** device — so on macOS and Windows the rule had no
+  test at all. Taking an `std::ostream` puts it behind a seam a `std::streambuf`
+  can drive, which needs no device and behaves identically on every platform.
+  The process cases against `/dev/full` remain, and pin the other half: that
+  `main()` actually routes each command's exit through it.
 - `nse_app` — built only when `NSE_BUILD_APP=ON` (default). GUI deps are
   `include()`d **only inside that branch**, so `-DNSE_BUILD_APP=OFF` never even
   downloads them — the structural guarantee that the engine has no GUI
