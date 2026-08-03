@@ -772,7 +772,15 @@ Three first-class CMake targets from the root `CMakeLists.txt`:
   up in the `NSE_BUILD_APP=OFF` configuration too, where CI additionally RUNS it
   against `examples/cask.nse` (validate, byte-exact print-idempotence, a short
   run). That is how a GUI phase gets tested: the exact run path the GUI drives,
-  exercised headlessly on every leg.
+  exercised headlessly. The same three checks run in the `build-test` job on all
+  **three** OSes, because the byte comparison is there to catch a newline
+  translation and Windows is the only platform that can perform one. Its
+  process-level contract — the exit-code table, the stdout/stderr split, the
+  flag matrix — is pinned by ctest cases driven through
+  `tests/process/run_process_case.cmake`; `main()` is not linked into
+  `nse_tests`, so that contract cannot be asserted from inside the Catch2
+  suite. The same harness drives `nse_app`'s argument handling, on the cases
+  that refuse before a window is opened and therefore need no display.
 - `nse_app` — built only when `NSE_BUILD_APP=ON` (default). GUI deps are
   `include()`d **only inside that branch**, so `-DNSE_BUILD_APP=OFF` never even
   downloads them — the structural guarantee that the engine has no GUI
