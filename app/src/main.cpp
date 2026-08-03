@@ -7,6 +7,7 @@
 #include "render/scene_view.hpp"
 #include "ui/ui.hpp"
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -96,9 +97,20 @@ int main(int argc, char **argv)
   {
     if(std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc)
     {
+      const char *text = argv[++i];
       char *end = nullptr;
-      frames = std::strtol(argv[++i], &end, 10);
-      if(end == nullptr || *end != '\0' || frames < 0)
+      errno = 0;
+      frames = std::strtol(text, &end, 10);
+      // ERANGE and "no conversion" too, not just a bad tail. strtol
+      // SUBSTITUTES LONG_MAX for a number too large and returns 0 for a value
+      // it could not read at all, so `--frames 99999999999999999999` used to
+      // be accepted as ~9.2e18 frames and `--frames ""` as zero - neither the
+      // number the user wrote, and nothing said so. This flag IS the headless
+      // smoke hook, the only thing that makes the app terminate, so a silent
+      // substitution here costs a whole CI job to a timeout. Same rule as the
+      // scenario reader's: never guess, hard-error instead.
+      if(end == nullptr || end == text || *end != '\0' || errno == ERANGE ||
+         frames < 0)
       {
         return usage(argv[0]);
       }

@@ -59,9 +59,22 @@ public:
   const std::string &error() const { return error_; }
   const std::vector<Entry> &materials() const { return entries_; }
 
+  // --- forwarding accessors, for the G5 panels -----------------------------
+  //
+  // NOTHING IN THE APP READS THESE TODAY, and saying so is the point: before
+  // G1 the app assembled its own run and asked for each view by hand, and C10
+  // moved that assembly into sim::compile(), which takes the DataSet and reads
+  // the views itself. What is left here is the shape the G5 panels want -
+  // "which of the five libraries do I have, and if not, why not" - answered
+  // once, beside the list they already consume. They are kept rather than
+  // retired because the invariants below are cheap to maintain now and
+  // expensive to reconstruct later; they are documented as unused rather than
+  // as feeding a caller, because a comment naming a caller that does not exist
+  // is how a reader learns to distrust the rest of the file.
+
   // The atomic-relaxation views for the full photon cascade, or nullptr when
-  // relaxation.bin was absent/corrupt — the process factory takes exactly this
-  // pointer, falling back to pure kerma on null.
+  // relaxation.bin was absent/corrupt. A consumer building a photon process
+  // set passes exactly this pointer and gets pure kerma on null.
   const nse::data::RelaxationData *relaxation() const
   {
     return data_->relaxation();
@@ -83,7 +96,8 @@ public:
   // PHOTON stage failed, where nothing is bound at all and this carries that
   // reason rather than staying misleadingly empty. This is NOT just the
   // DataSet's open error: the library can open cleanly and the bind still
-  // fail, and the panel needs to be told which happened.
+  // fail, and the two need telling apart. Both directions of that "only" are
+  // driven, arm by arm, over the fifteen-way data matrix in the P10 findings.
   const std::string &neutron_error() const { return neutron_error_; }
 
 private:
