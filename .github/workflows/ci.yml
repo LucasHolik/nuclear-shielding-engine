@@ -1,6 +1,6 @@
 name: CI
 
-# Every Linux CI job below is reproduced locally — natively by
+# Every CI job below is reproduced locally — natively by
 # `scripts/ci-linux.sh` on a Linux host, or in a container by
 # `scripts/ci-linux-docker.sh` on any host — with the macOS leg by
 # `scripts/ci-mac.sh` on a Mac and the Windows leg by `scripts\ci-windows.bat`
@@ -70,20 +70,25 @@ jobs:
   # This job stays in CI forever — if engine code ever picks up a GUI
   # dependency, it fails here.
   engine-headless:
-    runs-on: ubuntu-latest
+    name: engine-headless (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-headless-${{ hashFiles('cmake/*.cmake') }}
+          key: deps-headless-${{ runner.os }}-${{ hashFiles('cmake/*.cmake') }}
       - name: Configure (no GUI)
         run: cmake -B build -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --config Release --parallel
       - name: Test
-        run: ctest --test-dir build --output-on-failure --parallel
+        run: ctest --test-dir build -C Release --output-on-failure --parallel
       # nse_cli is engine-only (Phase 9 D14), so it builds here too - and
       # RUNNING it against the committed reference scenario is how a GUI phase
       # gets tested: this is the exact run path the GUI drives, headless.
@@ -97,14 +102,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./build/cli/nse_cli validate examples/cask.nse
-          ./build/cli/nse_cli print examples/cask.nse | diff - examples/cask.nse
-          ./build/cli/nse_cli run examples/cask.nse --histories 20 --quiet > /dev/null
+          # Multi-config generators (Visual Studio) nest the binary under the
+          # configuration directory; single-config ones do not.
+          CLI=build/cli/nse_cli
+          [ -x "$CLI" ] || CLI=build/cli/Release/nse_cli.exe
+          "$CLI" validate examples/cask.nse
+          "$CLI" print examples/cask.nse | diff - examples/cask.nse
+          "$CLI" run examples/cask.nse --histories 20 --quiet > /dev/null
 
   # Proves GLFW init, a GL 3.3 core context, ImGui/ImPlot init, our FBO
   # render path, and clean shutdown actually execute (llvmpipe provides
   # 3.3 core on the runner). The app exits non-zero on any KHR_debug
   # GL error.
+  #
+  # The ONE job still ubuntu-only, and deliberately: it needs a real window
+  # server, which is exactly what a hosted runner does not reliably give.
+  # xvfb + llvmpipe supplies one on Linux; the macOS runners have no logged-in
+  # GUI session to attach to, and the Windows runners have no GL 3.3 driver
+  # without shipping ANGLE or Mesa into the job. Both platforms DO get this
+  # covered - by `scripts/ci-mac.sh app-smoke` on a real Mac desktop, which is
+  # the higher-fidelity path anyway (native GL, not llvmpipe). Widening this
+  # one means solving the GL provisioning first, not just adding a matrix.
   app-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -126,13 +144,27 @@ jobs:
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 60
 
   # Debug configuration (assertions on; the per-history energy-conservation
-  # assertion lives in Debug builds from Phase 4 on). Ubuntu only to keep
-  # the matrix cheap.
+  # assertion lives in Debug builds from Phase 4 on).
+  #
+  # On ALL THREE OSes, not ubuntu-only. This is the leg that enables the
+  # energy-conservation audit, and it is also where the NDEBUG-conditional
+  # history counts differ (test_neutron_n5.cpp, test_run_setup.cpp), so a
+  # Debug-only fault on Apple clang or MSVC had nothing anywhere to catch it.
+  # It is also what makes `scripts/ci-mac.sh debug-build` and
+  # `scripts\ci-windows.bat debug-build` true to their name: those runners
+  # already ran this job locally, against a ci.yml that had no such job for
+  # their platform.
   debug-build:
-    runs-on: ubuntu-latest
+    name: debug-build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GLFW build deps
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
@@ -140,10 +172,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-debug-${{ hashFiles('cmake/*.cmake') }}
+          key: deps-debug-${{ runner.os }}-${{ hashFiles('cmake/*.cmake') }}
       - name: Configure (Debug)
         run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --config Debug --parallel
       - name: Test
-        run: ctest --test-dir build --output-on-failure --parallel
+        run: ctest --test-dir build -C Debug --output-on-failure --parallel
