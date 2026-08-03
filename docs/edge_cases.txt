@@ -1762,3 +1762,20 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
   (run_cli_checks in the three shell scripts, a :cli_checks subroutine taking
   the build tree in the batch file) and calls it from both jobs, because the
   divergence this replaces was created by editing one copy of five.
+
+* CI-mac triage (the stdout-write-failure path is uncovered where /dev/full is
+  absent): the two `nse_cli ... > /dev/full` process cases that pin "a failed
+  write to stdout is exit 1, not success" were registered under `if(UNIX)`,
+  on the belief that /dev/full is POSIX. It is not - it is a Linux device.
+  macOS has none, and its /dev is a devfs that will not accept a created file
+  either, so the two cases did not skip there: execute_process could not open
+  the OUTPUT_FILE, nse_cli never ran, and RESULT_VARIABLE came back as "No such
+  file or directory" instead of an exit code, which the case read as the wrong
+  exit status. They are now gated on `EXISTS "/dev/full"`. The consequence is
+  recorded rather than worked around: on macOS and Windows, flush_stdout() in
+  cli/src/main.cpp is not exercised by any automated case. Reaching it needs a
+  descriptor that accepts the open and fails the write, and neither platform
+  offers one a test may rely on. What still catches a truncated stdout there is
+  ci-windows.bat's `fc /b` on the redirected `print` (and the `diff -` in the
+  mac/linux runners' run_cli_checks): those compare bytes, so a short write
+  fails the job even though the exit code is the thing that went unchecked.
