@@ -4263,13 +4263,30 @@ P9-6  THE PHASE THAT EXISTED TO PROVE THE FIVE CI DEFINITIONS MATCH LEFT THEM
               tree as %~1, called from both jobs, replacing the inlined copy.
               Every runner now has ONE spelling of the three checks and calls
               it twice, which is also what stops the next divergence.
-              VERIFIED by running them: `scripts/ci-linux.sh build-test` exits
-              0 with 449/449 and the "::: nse_cli (examples/cask.nse) :::"
-              block present, and `scripts/ci-linux.sh engine-headless` exits 0
-              with 446/446 and the same block. bash -n passes on all three
-              shell runners. ci-windows.bat is edited byte-wise to keep its
-              CRLF endings (174 CRLF lines, 0 bare LF) - the .gitattributes
-              rule its own header depends on, and P9-1's sibling.
+              VERIFIED by running them, two of the four for real:
+                * scripts/ci-linux.sh build-test exits 0 at 449/449 and
+                  engine-headless exits 0 at 446/446, each with the
+                  "::: nse_cli (examples/cask.nse) :::" block present;
+                * scripts/ci-linux-docker.sh's CONTAINER branch, re-entered
+                  natively with NSE_IN_CI_CONTAINER=1, runs both jobs green -
+                  449/449 then 446/446, an nse_cli block after each, exit 0.
+                  That branch is where the whole edit lives (both diff hunks
+                  fall inside lines 58-128, the `if NSE_IN_CI_CONTAINER` block),
+                  so the lines executed ARE the lines changed. The host-side
+                  half could not be exercised: this container has the docker
+                  BINARY on PATH but no daemon, so the script's own
+                  `command -v docker` guard passes and `docker build` then
+                  fails - a check worth copying, since it caught out the first
+                  reading of "docker present" in this session.
+                * ci-mac.sh is NOT executed - the Darwin guard, and no Mac.
+                  Its three job functions diff against ci-linux.sh's, after
+                  normalising the host name, to a single `echo` label. That is
+                  a mechanical reading, not a run, and is labelled as one.
+                * ci-windows.bat is NOT executed - no cmd.exe. Reading only.
+              bash -n passes on all three shell runners. ci-windows.bat is
+              edited byte-wise to keep its CRLF endings (174 CRLF lines, 0 bare
+              LF) - the .gitattributes rule its own header depends on, and
+              P9-1's sibling.
               NOT VERIFIED on Windows or macOS, same standing caveat as P9-2.
       DOCS    the two false sentences in the P9 section are corrected IN PLACE
               with a pointer here, per the plan's rule that a claim which
