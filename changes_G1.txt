@@ -14,7 +14,8 @@ Result: the seam landed and the collapse is real. cask_harness.hpp went 337 ->
 composition, file name or bind order; app/src/model/storage_cask.cpp holds no
 cask. V-P9g is green (round trips both directions, one hard-error test per syntax
 rule WITH its line number, and examples/cask.nse asserted equal to the in-code
-cask field for field). V-P9h is green from C5 onward: after the whole rewire every
+cask field for field). [P12: the line-number half of that was three rules short
+when written - see the claim audit at the foot of this file; it is true now.] V-P9h is green from C5 onward: after the whole rewire every
 cask physics number is BIT-IDENTICAL to its C4 value. The suite grew 311 -> 385
 tests, green in Debug and Release with NSE_BUILD_APP ON and OFF. The app was
 verified under xvfb (60 frames, zero GL errors) with data present, with data
@@ -260,7 +261,16 @@ CI wiring in .github/workflows/ci.yml and all four scripts/ci-* runners: the
 engine-headless job now also RUNS the CLI against the reference scenario -
 validate, print-idempotence compared BYTE FOR BYTE, and a short real run. That is
 the answer to "how do you test a GUI phase" (D15): the exact run path the GUI
-drives, headless, on every leg. `print` puts stdout into binary mode on Windows,
+drives, headless, on every leg.
+
+CORRECTED BY THE G1 REVIEW, P9/P12, on the C3/C5/C1 precedent. "On every leg"
+was the intent and not the fact: engine-headless is a LINUX-ONLY job, so as C9
+landed, the three checks ran on one leg of four and never on macOS or Windows -
+which is precisely where the byte comparison earns its keep, since Windows is
+the only platform that can translate a newline. P9-2 put the same three checks
+in build-test as well, on all three OSes, in ci.yml and in all four runners.
+The sentence is true today; it was made true rather than verified, and the
+paragraph now says which job it started on. `print` puts stdout into binary mode on Windows,
 because text-mode CRLF translation would otherwise mask the very newline bug the
 byte comparison exists to catch (G1-O5); the Windows runner uses `fc /b`.
 
@@ -864,6 +874,16 @@ GATE STATUS
          close that gap is a real option and a deliberate cost - they would be
          libm- and platform-sensitive in the way R2 documents - so it is left
          open for the G6 close-out rather than decided here.
+         THE REVIEW HAS SINCE RECOMMENDED (P11, in
+         check_changes_G1_findings.txt): NO golden numbers. A Monte Carlo
+         answer does not move by one ulp under a libm difference, it moves by
+         O(statistical noise) - so goldens are either locked to one platform or
+         no tighter than the bounds V-N5c already asserts. Pin the run's
+         ASSEMBLY instead (vr.weight_cutoff, production_cutoff and the
+         registered process set, off the RunSetup compiled from
+         examples/cask.nse), which is what V-P9h actually cares about, costs no
+         wall clock and is identical everywhere. Still G6's to act on; it is no
+         longer undecided.
   Suite  385 tests green (was 311) in Debug and Release, NSE_BUILD_APP ON and
          OFF, with NSE_WERROR=ON. The strict Debug per-history energy audit is
          live throughout. (These are the numbers AS THE STAGE LANDED; the
@@ -888,3 +908,120 @@ Stage G1 is DONE against its gate. Carried forward:
   * O5 (do the standalone drivers retire into nse_cli?) stays open per plan:
     cask_convergence now rides the seam and could, but it carries acceptance
     semantics - exit codes, A/B arms - the CLI does not. Revisit at close-out.
+
+
+THE CLAIM AUDIT (THE G1 REVIEW, P12)
+------------------------------------
+This file is the stage's own account of itself, and P12 of the review plan owes
+it an audit: walk its assertions, mark each VERIFIED, CORRECTED or UNPROVEN, and
+correct the false ones in place rather than leave them standing. Four
+corrections are above, at the paragraphs they belong to - C1's portability
+decisions (P6), C5's account of the dose-table move (P2), C9's "on every leg"
+(P9/P12), and the two notes on V-P9g and V-P9h. This is the rest of the walk.
+Every number below was RUN in the P12 session; nothing is carried over from an
+earlier log.
+
+THE LINE-COUNT COLLAPSES - VERIFIED, against the commit the claim describes
+(C10) rather than against today:
+    tests/engine/transport/cask_harness.hpp   337 -> 211   as claimed
+    app/src/model/preset_materials.cpp        145 ->  55   as claimed
+    app/src/model/storage_cask.cpp            100 ->  90   (no number claimed)
+Today those three stand at 279 / 116 / 90: the review passes added back a
+precondition check (P11), the two-stage preset load (R1), and comments. The
+stage's numbers are the stage's.
+
+"preset_materials.cpp HOLDS NO COMPOSITION, FILE NAME OR BIND ORDER" - VERIFIED,
+with one word worth watching. It names no element, no fraction, no density, no
+*.bin and no library. It does run its two binds in an order - photon, commit,
+then neutron onto copies - because R1 restored the two-stage non-fatal contract,
+but that is the app's own STAGING and not the DataSet's bind order, which is one
+call and lives entirely inside nse::data.
+"storage_cask.cpp HOLDS NO CASK" - VERIFIED: a display palette, and a read of
+examples/cask.nse.
+
+"BIT-IDENTICAL" (G1-O2's de-duplication A/B) and "importances off is all-ones" -
+VERIFIED as pinned, by test rather than by prose: "G1-O2: sharing one Material
+between cells changes no number" and "compile: an all-ones importance column is
+inert" are registered cases and green in every leg this phase ran. P5 drove both
+independently; P11 then proved the stronger property they stand in for - the
+whole cask, compiled from the file, is bit-equal to the deleted hand-wiring.
+
+"byte-identical" (nse_cli print) - VERIFIED by running it: `print
+examples/cask.nse | diff -` is empty, exit 0, in the Release and Debug trees
+built here. (P7-3 had to MAKE it true once: the committed file carried two
+trailing spaces, so the fixed point held only until a whitespace-stripping tool
+touched it.)
+
+C4's MEASURED BEFORE/AFTER SET - VERIFIED, and this is the audit's strongest
+single result. `nse_cask_convergence 400 20 0x4E35CA5B` reproduces the "after"
+column EXACTLY, at every printed digit:
+    detector neutron flux    1.006220e-07  (R 0.3499)      as recorded
+    detector gamma flux      2.914164e-07  (R 0.0518)      as recorded
+    detector neutron dose    2.962748e-05 pSv/src          as recorded
+    detector photon  dose    5.843131e-07 pSv/src          as recorded
+    detector TOTAL   dose    3.021179e-05 pSv/src          as recorded
+    resin residual fraction  1.982e-07                     as recorded
+    ensemble energy residual 1.172e-03                     as recorded
+Six review passes and twelve review phases after C4 was written, every cask
+number the stage recorded is still the number the engine produces - which is the
+"no cask number moved" claim of R1-R6 and P0-P11, all at once, measured rather
+than accumulated. The FOM improvement factor is the one figure that does not
+reproduce (4.08-4.24x against 4.24x) and cannot: FOM is 1/(R^2 T) with T a wall
+clock, exactly the caveat the V-P9h entry states. R itself is identical.
+
+PERFORMANCE ("~27-28 ms/history kerma, ~250-300 ms/history coupled") - VERIFIED
+on this container, Release, single core, nothing else running: 28.0 ms/history
+kerma over 400 histories, 264.6 ms/history coupled over 20. The suite wall-clock
+figures in that section describe the 385-test suite and are not comparable to
+today's.
+
+THE SUITE COUNTS AT EACH R - VERIFIED BY REBUILDING. Each commit was checked out
+into a worktree and built headless Release with NSE_WERROR=ON, then counted with
+`ctest -N` and RUN:
+    pre-G1        7c8c425   claims 311   measured 311   311/311 passed
+    G1 as landed  586e7ba   claims 385   measured 385   385/385 passed
+    after R1+R2   4f2ecb0   claims 388   measured 388   388/388 passed
+    after R3      0159d51   claims 392   measured 392   392/392 passed
+    after R4      27b12ad   claims 393   measured 393   393/393 passed
+    after R5      7f071f9   claims 396   measured 396   396/396 passed
+    after R6      632dfa8   claims 396   measured 396   396/396 passed
+Seven for seven, count and colour. Two notes worth keeping. "With NSE_BUILD_APP
+ON and OFF" needs no second measurement at those commits: nothing in
+tests/CMakeLists.txt was conditioned on NSE_BUILD_APP until P9 added the nse_app
+process cases, so both configurations registered the same set by construction.
+That stopped being true at P9 - today the app leg adds exactly three cases - so
+a modern log quotes two numbers where these quote one. And the counts are ctest
+tests, which at each of those commits was 1:1 with the Catch2 case count.
+
+"REVERTED AT ONCE PRODUCES EXACTLY N FAILURES" (R3's six, R4's two, R5's seven)
+- UNPROVEN HERE, deliberately. Reproducing one means reverting four to six fixes
+at a commit that is no longer the working tree, per pass, and the value is in the
+discipline rather than in the number - a discipline every review phase since has
+repeated on its own fixes ("verified failing when reverted" appears in every
+P-phase entry, including this one). What CAN be checked from here is that each
+number is consistent with the case list beside it, and all three are: R3's four
+new cases plus two widened = six; R4's two = two; R5's six fixes with the s_max
+change failing two cases = seven.
+
+"ZERO VIOLATIONS" (R4's sweep, R5's ~250 mutations, R6's ~300 poisonings and 902
+configurations) - VERIFIED AS RUN, CORRECTED AS STATED. Those sweeps did report
+zero, and P5, P6 and P7 re-ran independent ones. But the invariant they are
+quoted against is "validate() accepts => read(write(s)) == s", and they poisoned
+DOUBLES and TEXT FIELDS only. P7's independent sweep added the enums and found
+20 violations across all seven enum fields - a value the format has no spelling
+for, which validate() accepted and the writer emitted as `?`, over the user's
+file. "Zero violations" is therefore true of what was swept and was never true
+of the invariant as written; the lesson is the sweep's coverage, not its result.
+
+"THE APP WAS VERIFIED UNDER xvfb (60 frames, zero GL errors) with data present,
+with data absent, and with an unreadable scenario" - VERIFIED, re-run: all three
+arms render 60 frames and exit 0 with no GL diagnostic, and both failure arms
+print the sentence the non-fatal contract requires.
+
+DEVIATIONS 1-3 - STILL FACTUAL. Deviation 1 (slab_benchmark not rewired) was
+re-checked by P11 against the Scenario type and holds for a second reason its
+comment now gives. Deviation 2 (the semicolon in a TEST_CASE name) is a
+CLAUDE.md rule now, and P12 re-checked the whole suite by listing it: zero
+non-ASCII bytes and zero semicolons across every registered name and tag, with
+Catch2 discovery 1:1 against ctest. Deviation 3 (scripts/format.sh not run over
+the tree) is unchanged and still open.

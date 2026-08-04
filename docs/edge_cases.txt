@@ -146,6 +146,14 @@ engine/src/transport/transport_loop.cpp)
   driver asserts source + vr_delta = deposited + escaped within 1e-9
   (relative) in Debug. The tolerance absorbs accumulated FP rounding over
   thousands of events per history; it is not a physics allowance.
+  CORRECTED IN PLACE (the G1 review, P12): the identity GREW a term at
+  Phase 8 N2 and this entry did not. Every neutron reaction books its Q
+  into StepAudit::q_released, so what the driver asserts today is
+  source + vr_delta + q_released = deposited + escaped (simulation.cpp;
+  the N2 section below records the ledger). Both extra terms are 0 for
+  photon and electron analog transport, which is why the sentence above
+  stayed true of everything it was written about - but this file is the
+  current-state register, and the audit is one identity, not two.
 
 * The deterministic weight floor (weight_cutoff) fires before the
   roulette check and deposits the remainder locally — energy-conserving,
@@ -1042,8 +1050,8 @@ TEST HARNESS
   beside its existing non-ASCII sibling (same seam, different failure mode).
 
 
-PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
----------------------------------------------------------
+PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
+--------------------------------------------------------------
 
 * Phase 9 G1 review (what a .nse file cannot express, so validate() forbids it):
   the reverse round-trip guarantee - read(write(s)) == s field for field - is
