@@ -871,6 +871,23 @@ TEST_CASE("validate R16: the variance-reduction knobs stay in range",
   s.vr.roulette_survival = 1.5;
   expect_problem(s, "survival");
 
+  // The CLOSED end, probed from the ACCEPTING side. The two cases above
+  // BRACKET the interval, which is exactly how a mirrored precondition drifts
+  // unnoticed (R5's electron_f_max, R6's watt_b): neither of them touches 1.0,
+  // so nothing would have failed if the rule tightened to (0, 1). It is the
+  // endpoint transport_loop.hpp's WeightControl comment was reconciled against
+  // (R6 moved the comment, not the rule, because p = 1 is inert - the particle
+  // always survives with its weight unchanged - rather than invalid), and it
+  // is what R22's refusal to accept roulette as a substitute for a weight
+  // floor rests on. 0.999 is here too so this reads as a boundary rather than
+  // a tightening.
+  s = clean();
+  s.vr.roulette = true;
+  s.vr.roulette_survival = 1.0;
+  REQUIRE(validate(s, repo_data()).empty());
+  s.vr.roulette_survival = 0.999;
+  REQUIRE(validate(s, repo_data()).empty());
+
   s = clean();
   s.vr.weight_cutoff = -1.0;
   expect_problem(s, "weight cutoff");

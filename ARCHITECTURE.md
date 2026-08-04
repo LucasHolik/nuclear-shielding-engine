@@ -242,7 +242,7 @@ neutron transport) is marked _(planned)_.
 | `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), the scenario-format contract (`scenario_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
 | `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
 | `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/cli/` covers the CLI policy that is linkable (`nse_cli_io`); `tests/process/` drives `nse_cli`/`nse_app` as processes, for the contracts `main()` owns; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs. The foot of `tests/CMakeLists.txt` asserts the suite's own SIZE, so a case that stops registering on one platform is an error rather than a smaller green run. | Enforces the acceptance criteria that graduate into permanent regressions.                   |
-| `scripts/` + `.github/workflows/ci.yml` | The same four CI jobs in two places — the local runners and the hosted workflow. They must stay in lockstep, job for job and **platform for platform**; see the CI convention in `CLAUDE.md`. The runners are the CI most changes actually see, so a job present in one and absent from the other is a check nobody runs. | Keeps "it passed locally" and "it passed in CI" the same claim. |
+| `scripts/` + `.github/workflows/ci.yml` | The same four CI jobs in two places — the local runners and the hosted workflow. They must stay in lockstep, job for job and **platform for platform**; see the CI convention in `CLAUDE.md`. The runners are the CI most changes actually see, so a job present in one and absent from the other is a check nobody runs — which is why the lockstep is no longer a convention but a ctest case (`tests/process/check_ci_parity.cmake`), reading the job/OS matrix out of both sides and refusing rather than guessing. A deliberate gap is declared at the job in ci.yml. | Keeps "it passed locally" and "it passed in CI" the same claim. |
 | `rough_plan.txt`       | Locked decisions, interaction tables, milestone ladder.                                                                                                                                                                                                        | Project-level source of truth.                                                               |
 | `future_work.txt`      | Known problems and deferred work not scheduled into a phase, with what it would take to close each. Distinct from `docs/edge_cases.txt`, which records behaviour that is correct and staying.                                                                   | The debt register; read it when planning a phase.                                            |
 
@@ -275,6 +275,11 @@ one job:
 - `cross_section_table` — interpolates a single log-log cross-section grid
   (with edge-side handling). **Only** interpolates; no material or transport
   knowledge.
+- `factor_table` — lin-lin interpolation over one momentum-transfer table (the
+  incoherent scattering function S(x,Z) / the coherent form factor F(x,Z)).
+  SRP sibling of `cross_section_table`, and NOT a mode of it: S is
+  legitimately 0 at x = 0, so log space is unusable and the two interpolate
+  differently.
 - `photon_tables` — the photon process taxonomy (photoelectric, incoherent,
   coherent, pair-nuclear, pair-electron) and their table IDs / thresholds,
   plus the per-subshell photoelectric table addressing (ids 100+d).
@@ -679,8 +684,12 @@ dose-code edits (N5-D1). Since Phase 9 G1-D8 the coefficients themselves live in
 `dose_tables` and are addressable **by name** (`icru95_photon`,
 `icrp74_neutron`), because a `TallySpec` names its table as text and both the
 CLI and the GUI fold a dose; the two test fixtures are one-line forwarders, so
-the numbers exist in exactly one place in code. Since Phase 8 N5 the `transport::Tallies` wiring struct
-also carries three optional **per-species track-length slots** (`flux_photon` /
+these are the only coefficients any RUN reads. The suite deliberately keeps a
+SECOND transcription — `tests/engine/tally/test_dose.cpp` re-types both
+reference JSONs and pins all 172 numbers point by point — because forwarding
+alone left the tables comparing themselves (G1 review P2).
+Since Phase 8 N5 the `transport::Tallies` wiring struct also carries three
+optional **per-species track-length slots** (`flux_photon` /
 `flux_neutron` / `flux_electron`): a coupled cask must tally neutron and
 secondary-photon flux apart (they fold with different dose tables), so each loop
 scores its own slot beside the species-blind `flux`. `TrackLengthTally` itself
