@@ -24,10 +24,10 @@
 #
 # Invoked from tests/CMakeLists.txt as
 #     cmake -DNSE_TESTS_EXE=<exe> -DBUILD_DIR=<dir> -DCTEST_EXE=<ctest>
-#           -DPROCESS_COUNT=<n> -DCATCH_FLOOR=<n> [-DCONFIG=<cfg>]
+#           -DNON_CATCH_COUNT=<n> -DCATCH_FLOOR=<n> [-DCONFIG=<cfg>]
 #           -P check_inventory.cmake
 
-foreach(required NSE_TESTS_EXE BUILD_DIR CTEST_EXE PROCESS_COUNT CATCH_FLOOR)
+foreach(required NSE_TESTS_EXE BUILD_DIR CTEST_EXE NON_CATCH_COUNT CATCH_FLOOR)
   if(NOT DEFINED ${required})
     message(FATAL_ERROR "check_inventory.cmake: ${required} is required")
   endif()
@@ -82,8 +82,11 @@ if(NOT registered_out MATCHES "Total Tests: ([0-9]+)[ \t\r\n]*$")
 endif()
 set(registered "${CMAKE_MATCH_1}")
 
-# +1 for this case, which is registered with ctest and is not a Catch2 case.
-math(EXPR expected "${listed} + ${PROCESS_COUNT} + 1")
+# NON_CATCH_COUNT is every ctest test tests/CMakeLists.txt registered itself -
+# the process cases plus the script cases, THIS one included. It is computed
+# there rather than spelled as a literal here, because a literal is exactly
+# what goes stale the day someone adds a case.
+math(EXPR expected "${listed} + ${NON_CATCH_COUNT}")
 
 set(failures "")
 if(listed LESS CATCH_FLOOR)
@@ -94,7 +97,7 @@ endif()
 if(NOT registered EQUAL expected)
   list(APPEND failures
     "ctest registered ${registered} tests, expected ${expected} \
-(${listed} listed by nse_tests + ${PROCESS_COUNT} process cases + this one). \
+(${listed} listed by nse_tests + ${NON_CATCH_COUNT} registered directly). \
 A SHORTFALL is usually catch_discover_tests losing cases to a test name it \
 could not parse - see the TEST_CASE naming rules in CLAUDE.md")
 endif()
@@ -105,4 +108,4 @@ if(NOT failures STREQUAL "")
 endif()
 
 message(STATUS
-  "inventory ok: ${listed} unit + ${PROCESS_COUNT} process = ${registered}")
+  "inventory ok: ${listed} unit + ${NON_CATCH_COUNT} registered = ${registered}")
