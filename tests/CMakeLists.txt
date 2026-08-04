@@ -303,6 +303,7 @@ add_test(NAME "test inventory: nothing vanished between the binary and ctest"
     "-DCTEST_EXE=${CMAKE_CTEST_COMMAND}"
     "-DPROCESS_COUNT=${NSE_PROCESS_CASE_COUNT}"
     "-DCATCH_FLOOR=${NSE_CATCH_CASE_FLOOR}"
+    "-DCONFIG=$<CONFIG>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_inventory.cmake")
 
 # A test that skips itself must SAY so. Catch2's SUCCEED() reports a pass, so
