@@ -34,6 +34,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace nse::cask_test
@@ -45,11 +47,21 @@ namespace neutron = nse::data::neutron;
 
 // The default seed for the cask harness (the V-N5c/e/f value). It is also the
 // seed committed in examples/cask.nse; kept here as a named constant because
-// the tests pass it explicitly.
+// the tests pass it explicitly. check_cask_assumptions() below is what makes
+// the second sentence true rather than merely intended.
 constexpr std::uint64_t kSeed = 0x4E35CA5Bull;
 
-// The outermost air shell, where the acceptance numbers are measured.
+// The two cells the acceptance numbers are measured at: the outermost air
+// shell (every flux, dose and deposition figure) and the borated-resin shell
+// (the N5-D5 lumped-residual fraction).
+//
+// These are indices INTO examples/cask.nse, and that is what the rewire
+// changed about them. The hand-wiring they replaced kept them beside a
+// compile-time shell table, where an index past the end was visible at the
+// point of use; the shells now come from an editable file, and nothing but
+// check_cask_assumptions() ties the two together.
 constexpr std::size_t kDetector = 5;
+constexpr std::size_t kResin = 3;
 
 // The nuclear data, opened once for the whole test binary. Non-movable (bound
 // Materials view its libraries), so it is constructed in place.
@@ -59,11 +71,67 @@ inline const DataSet &cask_data()
   return data;
 }
 
-// The committed reference scenario, parsed once. Callers copy and mutate it.
+// What run_cask() assumes about the committed file, beyond its being a valid
+// scenario. NONE of these is a scenario error - validate() accepts a cask with
+// four shells, a cask with its tallies switched off and a cask whose shells are
+// in another order, and it should: those are legal runs. They are assumptions
+// of THIS harness, and left unchecked each fails in a way that is worse than a
+// message:
+//
+//   * a disabled flux or deposition tally -> TallySet's reader returns null
+//     ("Null when that tally is not part of the spec") and run_cask
+//     dereferences it: SEGV, verified under UBSan/ASan;
+//   * a shorter shell list -> kDetector indexes past the end of the tally's
+//     accumulator vector, which every accessor down to
+//     BinnedHistoryAccumulator::results indexes UNCHECKED: an out-of-bounds
+//     read, verified under ASan;
+//   * a REORDERED shell list -> no fault at all. Cell kResin is simply some
+//     other material and the residual fraction is folded over it, quietly. The
+//     acceptance bounds are one-sided, so nothing goes red.
+//
+// This is the reasoning report.cpp gives for guarding fold_cell_dose's `cell`
+// argument, applied to the caller that chooses the index: "a number with no
+// error bar looks like a result". Checked once, where the file is parsed, and
+// Catch-free so the standalone convergence driver gets it too.
+inline void check_cask_assumptions(const sim::Scenario &s)
+{
+  const auto require = [](bool ok, const char *what) {
+    if(!ok)
+      throw std::runtime_error(
+          std::string("examples/cask.nse is no longer the cask the acceptance "
+                      "harness measures: ") +
+          what + " (tests/engine/transport/cask_harness.hpp)");
+  };
+  const auto material_of = [](const sim::ShellSpec &shell) {
+    const data::MaterialComposition *m = sim::resolve_material(shell.material);
+    return m == nullptr ? std::string() : m->name;
+  };
+
+  require(s.shells.size() == kDetector + 1,
+          "the detector shell is expected to be the last of six");
+  require(material_of(s.shells[kDetector]) == "Air",
+          "shell 5 (the detector shell) is expected to be Air");
+  require(material_of(s.shells[kResin]) == "Borated resin",
+          "shell 3 (the residual-fraction shell) is expected to be the resin");
+  // The three tallies run_cask reads. R17 then guarantees an ENABLED flux
+  // tally has at least two edges, which is what makes `edges.size() - 1` a bin
+  // count rather than an underflow.
+  require(s.tallies.neutron.enabled, "the neutron flux tally is expected on");
+  require(s.tallies.photon.enabled, "the photon flux tally is expected on");
+  require(s.tallies.deposition, "the deposition tally is expected on");
+  require(s.seed == kSeed, "the committed seed is expected to be kSeed");
+}
+
+// The committed reference scenario, parsed once and checked once against the
+// harness's assumptions. Callers copy and mutate it.
 inline const sim::Scenario &cask_scenario()
 {
-  static const sim::Scenario scenario = sim::read_scenario_file(
-      std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
+  static const sim::Scenario scenario = [] {
+    sim::Scenario s = sim::read_scenario_file(
+        std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
+    check_cask_assumptions(s);
+    return s;
+  }();
   return scenario;
 }
 
@@ -201,7 +269,7 @@ inline CaskResult run_cask(std::uint64_t histories, bool coupled,
   out.total_dose = out.neutron_dose + out.photon_dose;
 
   out.resin_residual_fraction =
-      residual_fraction(setup->cell_material(3), flux_n, 3, nedges);
+      residual_fraction(setup->cell_material(kResin), flux_n, kResin, nedges);
   out.detector_deposit = setup->tallies().deposition()->deposited(kDetector);
   out.seconds = r.seconds;
   out.energy_residual = r.energy_balance_residual();
