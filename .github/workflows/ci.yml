@@ -124,6 +124,7 @@ jobs:
   # the higher-fidelity path anyway (native GL, not llvmpipe). Widening this
   # one means solving the GL provisioning first, not just adding a matrix.
   app-smoke:
+    # ci-parity: local-only macos
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

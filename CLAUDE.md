@@ -118,7 +118,21 @@ and do not let it drift from the code.
   indefinitely. Where a job genuinely cannot exist on a platform
   (`app-smoke` needs a real window server, which hosted runners do not give),
   say so **in ci.yml at that job**, so the gap is a recorded decision rather
-  than a silent difference.
+  than a silent difference. This is **enforced**, by the `ci parity` ctest
+  case (`tests/process/check_ci_parity.cmake`): it reads the job/OS matrix out
+  of ci.yml and the default job list out of each runner and requires them to
+  agree, in both directions. A deliberate gap is declared at the job in
+  ci.yml, next to the prose reason:
+
+  ```yaml
+    # ci-parity: local-only macos   # the runner has it, ci.yml does not
+    # ci-parity: ci-only windows    # ci.yml has it, the runner does not
+  ```
+
+  The check refuses rather than guesses: an unrecognised runner script, an
+  unknown `runs-on` label, or a runner whose default job list it cannot find
+  is an error, because a parser that quietly read an empty job set would
+  report parity by having nothing to compare.
 - A test that cannot run somewhere must SAY so. Never `SUCCEED("not supported
   here")` — it reports a pass and is indistinguishable from a check that ran;
   a configure-time scan in `tests/CMakeLists.txt` rejects `SUCCEED` outright.
