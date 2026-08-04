@@ -16,7 +16,10 @@
 // the phase explicitly defers (D11, general CSG editing), so it keeps its
 // hand-wiring - which is also fine by G1-D12: it tests transport against an
 // analytic and an external reference, not run assembly. Revisit when a
-// geometry-kind enum lands.
+// geometry-kind enum lands - and note that the enum alone would not be enough:
+// the numbers below come from two SurfaceTallys (total and uncollided
+// transmission), and TallySpec has no surface-tally slot either. Both would
+// have to move before this driver could.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
