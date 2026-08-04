@@ -4679,3 +4679,362 @@ unchecked assumptions about it, where the failure modes are a segfault, an
 out-of-bounds read, and - the one that matters most - a residual fraction
 quietly measured over lead. Fixed, with a test verified failing when reverted
 and a real file edit shown turning from SEGFAULT into a sentence. P12 may start.
+
+
+P12 - DOCS, BOOKKEEPING AND THE CLAIM AUDIT
+===========================================
+FOUR FINDINGS, all of them a document that had stopped describing the code -
+except the third, which is a TEST that had stopped pinning the thing a comment
+said it pinned. No number moves: the phase's only executable change is two extra
+REQUIREs inside an existing test case. The phase's main deliverable, the audit
+of changes_G1.txt, is IN changes_G1.txt, where a reader of the stage log will
+find it, rather than here.
+
+The shape of the phase is worth stating first, because it is not the shape of
+P1-P11. Every earlier phase drove code and found defects in it; P12 drives
+DOCUMENTS against code, so its findings are D-C by construction. The one that is
+not (P12-3) was found by reading a comment that claimed a test existed, and then
+asking the test.
+
+
+P12-1  THE MAP STILL SAID THE DOSE COEFFICIENTS LIVE IN ONE PLACE, WHICH P2
+       DELIBERATELY STOPPED BEING TRUE
+       CLASS   D-C (documented contract drift), the claim-audit shape.
+       WHERE   ARCHITECTURE.md, the tally-seam paragraph. Written at C11,
+               overtaken by this review's P2.
+       WHAT    C5 moved the committed dose tables into the engine and made the
+               two test fixtures one-line forwarders, and three documents said
+               the same sentence about it: "the numbers exist in exactly one
+               place in code". P2 found that this was the defect and not the
+               feature - forwarding meant every dose assertion in the suite
+               read its expected value from the object under test, and a
+               transposed digit in a runtime coefficient passed 400/400. P2's
+               fix was a SECOND, deliberate transcription of both reference
+               JSONs in test_dose.cpp, pinning all 172 numbers point by point.
+               It corrected dose_tables.hpp and (at P2-4) changes_G1.txt, and
+               left ARCHITECTURE.md saying the opposite of what the suite now
+               does.
+       HOW     Reading, prompted by the phase's own brief - the P12 hunt asks
+               for every new seam to be present in the map, and the dose-table
+               seam is present, with the pre-P2 sentence attached. Confirmed by
+               grepping the phrase across the tree: changes_G1.txt (corrected),
+               plan.txt (a PLAN, describing what was intended, correctly left
+               alone) and ARCHITECTURE.md (not corrected).
+       REACH   Nobody at runtime. It matters because ARCHITECTURE.md is the
+               file CLAUDE.md points a contributor at first, and the sentence
+               argues AGAINST the pin: a reader told the numbers exist once
+               would read test_dose.cpp's second transcription as duplication
+               to remove.
+       FIX     The paragraph now says what dose_tables.hpp says - these are the
+               only coefficients any RUN reads - and names the second
+               transcription and why it exists. No test: it is a map.
+       DOCS    ARCHITECTURE.md is the doc change.
+
+P12-2  THE CURRENT-STATE REGISTER STATED A PER-HISTORY AUDIT IDENTITY THAT HAD
+       LOST A TERM TWO PHASES EARLIER
+       CLASS   D-C (documented contract drift). Not G1's - Phase 8 N2's - but
+               found by the end-to-end read of edge_cases.txt this phase owes.
+       WHERE   docs/edge_cases.txt, the "NAVIGATION AND TRANSPORT" section
+               (seeded 2026-07-11, Phase 5). The code is
+               engine/src/sim/simulation.cpp:118-126.
+       WHAT    The entry says "the per-history energy audit holds in EVERY mode
+               ... the driver asserts source + vr_delta = deposited + escaped".
+               Since Phase 8 N2 the driver asserts
+               source + vr_delta + q_released = deposited + escaped: every
+               neutron reaction books its Q into StepAudit::q_released. The
+               file records that growth 600 lines further down (the N2 ledger
+               entry) and ARCHITECTURE.md carries the grown identity - so
+               edge_cases.txt disagreed with the code, with the rest of the
+               repo, and with ITSELF, which is the one thing a current-state
+               register cannot do. "In EVERY mode" is what makes it wrong
+               rather than merely dated.
+       HOW     Reading it end to end, as the P12 hunt asks, then checking the
+               one absolute claim in it against simulation.cpp.
+       REACH   A reader reasoning about the audit - the project's main
+               correctness gate, live in every Debug run - and more sharply
+               anyone extending it. Both extra terms are 0 for photon and
+               electron analog transport, which is why the sentence stayed true
+               of everything it was originally written about, and why nothing
+               surfaced it for two phases.
+       FIX     Corrected IN PLACE with a marked paragraph (the R4/R6/P6
+               precedent - the history is not erased), giving the identity the
+               code asserts and saying why the old sentence survived. No test:
+               the identity is already asserted per history in Debug, which is
+               how it was checked.
+       DOCS    docs/edge_cases.txt is the doc change. Its final section header
+               also read "THE PHASED BUG HUNT (P0-P7)" while carrying entries
+               from P8, P9 and P10; it now reads "P0 ONWARD", so it cannot go
+               stale again.
+
+P12-3  THE ENDPOINT A COMMENT WAS MOVED OVER WAS PINNED BY NOTHING, AND THE
+       COMMENT SAID IT WAS PINNED
+       CLASS   D-G (a test that pins the wrong thing) sitting on D-A (a
+               mirrored precondition probed from one side only). R5's
+               electron_f_max and R6's watt_b in a third form: not a rule that
+               drifted, but a rule that could drift BACK with nothing to stop
+               it.
+       WHERE   tests/engine/sim/test_scenario.cpp, "validate R16"; the claim is
+               in engine/include/nse/transport/transport_loop.hpp,
+               WeightControl::roulette_survival, where R6 moved it.
+       WHAT    R6 found transport_loop.hpp documenting roulette_survival as
+               "p in (0, 1)" while validate() R16 and docs/scenario_format.md
+               both said (0, 1]. It moved the COMMENT rather than the rule, on
+               the stated grounds that "the rule set and the format spec are
+               the two with a test" - and R22's whole rationale for refusing
+               roulette as a substitute for a weight floor rests on p = 1 being
+               permitted. But R16's case sets 0.0 and 1.5 and requires a
+               problem for each: it BRACKETS the interval and never touches
+               1.0. R22's own case does set roulette_survival = 1.0, but it
+               asserts through expect_problem(), which requires only that the
+               NAMED problem is present - an extra problem about the survival
+               probability would not have failed it. So the one value the three
+               documents had to be reconciled over was asserted by nothing.
+       HOW     Reading the comment, then driving it. The rule was tightened to
+               `< 1.0` - the drift R6 chose not to make - and the whole [sim]
+               tag re-run: 92 cases, ONE failure, and that one is the assertion
+               added by this finding. Before it, the reversal was invisible to
+               the entire suite.
+       REACH   Anyone who reads WeightControl's comment beside R16 and decides
+               they disagree - the same reader R6 was. It fails in the
+               direction that hides: CLOSED, refusing a legal engine mode from
+               `nse_cli validate` with exit 3, which R6 documented as the shape
+               no "validates-then-throws" sweep can find.
+       FIX     R16's case now REQUIRES validate() to accept roulette_survival =
+               1.0 (with roulette on) and 0.999, so the endpoint is probed from
+               the accepting side and the change reads as a boundary rather
+               than a tightening - R5's and R6's own rule, applied to the rule
+               they left behind. VERIFIED FAILING WHEN REVERTED: with R16
+               tightened to `< 1.0` the case fails at that REQUIRE and no other
+               case in [sim] does; restored, all 92 pass. transport_loop.hpp's
+               comment now says which side the test is on instead of implying
+               both.
+               NOT DONE, and said rather than left implied: the engine-side
+               half of "p = 1 is inert" is a comment, not a constructor
+               precondition - WeightControl is a plain struct - so there is
+               nothing to construct that would throw, and R6's trick of
+               building the object inside the test does not apply here. That
+               half is confirmed by READING flight_loop.hpp:319-322
+               (next_double() lies in [0, 1), so `< 1.0` is always true: the
+               particle always survives, and `weight /= 1.0` leaves the weight
+               unchanged). It is a reading, not a driven proof. Note also that
+               p = 1 still CONSUMES one uniform, so "inert" means inert in the
+               particle's state, not in the RNG stream.
+       DOCS    transport_loop.hpp. No edge_cases.txt entry: R6's R22 entry
+               already records the behaviour, and this is a test gap rather
+               than a behaviour.
+
+P12-4  THE README NAMED THREE OF THE FIVE RUNTIME DATA FILES
+       CLASS   D-C (documented contract drift). Phase 8 N1's, found by the
+               README pass.
+       WHERE   README.md, the "Data" section.
+       WHAT    "At runtime the engine memory-maps the preprocessed
+               nuclear-data binaries in data/processed/ (photon.bin,
+               electron.bin, relaxation.bin) and reads their log-log
+               cross-section grids in place." There have been FIVE since Phase
+               8 N1 - neutron.bin and neutron_thermal.bin are 110 MB of this
+               repo and the whole neutron half of the engine - and not all of
+               them are log-log: LinearXsTable exists precisely because the
+               neutron reaction tables are lin-lin. ARCHITECTURE.md's data row
+               lists all five, so the two files disagreed.
+       HOW     Running the README, and listing data/processed/ beside it.
+       REACH   A new contributor sizing the checkout or asking which files a
+               run needs; and the G6 close-out, which has to say what a release
+               contains.
+       FIX     All five named, and "log-log" dropped for the accurate
+               "cross-section grids".
+       DOCS    README.md is the doc change.
+
+
+WHAT ELSE WAS DRIVEN, AND WHAT IT SHOWED
+----------------------------------------
+THE README, COMMAND BY COMMAND, in the order it gives them:
+
+  ./scripts/build.sh                            exit 0, 455/455 in 133 s
+  cmake -B build -DCMAKE_BUILD_TYPE=Release     exit 0    the "equivalent raw
+  cmake --build build --config Release          exit 0    commands", run as
+  ctest --test-dir build -C Release             exit 0, 455/455 in 427 s
+  ./build/app/nse_app                           present at the documented path
+                                                (driven as --frames, below)
+  nse_cli validate examples/cask.nse            "valid", exit 0
+  nse_cli print examples/cask.nse | diff -      empty, exit 0
+  nse_cli run examples/cask.nse --histories 500 exit 0; 269 lines on stdout,
+                                                4 on stderr - the documented
+                                                split
+  nse_cli run ... --histories 2000 --seed 12345 --csv out/ --quiet
+                                                exit 0, ZERO bytes on stderr,
+                                                five CSVs written (summary,
+                                                deposition, three per-species
+                                                spectra) - "summary, per-cell
+                                                deposition, per-species
+                                                spectra", as documented
+  ./build/tests/nse_slab_benchmark              exit 0, 83.6 s,
+                                                T = 0.554118 +/- 0.000351,
+                                                against the README's "~90 s;
+                                                T ~ 0.5541 +/- 0.0004"
+  ./build/tests/nse_cask_convergence 400 20     runs, exits NON-zero because
+                                                R = 0.35 misses the 10% target
+                                                - the documented behaviour
+                                                ("exit non-zero if their
+                                                acceptance target is missed")
+  nse_app --frames 60, --scenario FILE          exit 0 under xvfb
+
+The exit-code paragraph was driven rather than read, and every arm matches: no
+command 2, unknown command 2, missing file 1, a file that is not a scenario 1, a
+scenario that fails validate() 3, --threads 2. The one README command NOT run is
+`./scripts/build.sh --run`, which launches the GUI and does not return; --frames
+covers the same binary.
+
+The Linux prerequisite line was checked rather than assumed. It names four
+packages; GLFW's configure needs wayland-scanner, which is in a FIFTH
+(libwayland-bin) that the README does not name - but libwayland-dev Depends on
+it, so the documented `apt-get install xorg-dev libwayland-dev libxkbcommon-dev
+wayland-protocols` does pull it in and the line is correct as written. Recorded
+because P11's container note lists libwayland-bin explicitly, and a reader could
+otherwise conclude the README is short by one.
+
+CLAUDE.md's TWO TEST-NAMING RULES, BY LISTING RATHER THAN BY TRUSTING. All 429
+Catch2 cases with their tags (`--list-tests --verbosity high`) and all 452 ctest
+names (`ctest -N`): zero non-ASCII bytes and zero semicolons in both. Discovery
+is 1:1 - the 429 Catch2 cases are ctest tests 1-429 and the 23 script/process
+cases follow them - which is the check that matters, because a name that breaks
+CatchAddTests.cmake shows up as a SMALLER green run, not as a failure.
+
+ARCHITECTURE.md, SEAM BY SEAM. Every seam C11 says it added is present and
+current: presets, DataSet, dose_tables, the sim seams (scenario + validate,
+run_setup + scenario_compile, tally_set, scenario_io, report), the cli/ and
+examples/ rows, three first-class targets plus nse_cli_io, and the second
+data-flow diagram. Nothing retired is still listed - checked by extracting every
+identifier the file names and matching it against the tree, then in reverse,
+every public header against the file. Two things came out of the reverse pass,
+neither a contradiction:
+  * `factor_table` (the S(x,Z) / F(x,Z) momentum-transfer interpolator) is the
+    one data-layer sibling the list never had, dating to Phase 2. Not G1's, and
+    an omission rather than a drift - but the list enumerates twenty of its
+    siblings and CLAUDE.md asks for this file to be kept current, so it is one
+    bullet now.
+  * the scripts/ + ci.yml row described the job-for-job lockstep as a
+    CONVENTION with a pointer to CLAUDE.md. It stopped being only a convention
+    when the `ci parity` ctest case landed; the row now says so, because "a
+    rule nothing checks" is the exact failure this repo has already had once.
+
+CLAUDE.md's CI PARAGRAPH said more than ci.yml does. Its parenthetical reason
+for the one declared parity gap read "`app-smoke` needs a real window server,
+which hosted runners do not give" - and ci.yml RUNS app-smoke on ubuntu-latest,
+under xvfb + llvmpipe, which is exactly what its own comment at that job
+explains. The gap is macOS (no logged-in GUI session) and Windows (no GL 3.3
+driver without shipping ANGLE or Mesa), not "hosted runners". The condensed
+version in the policy file would have a reader believe ci.yml has no app-smoke
+at all, which is the reading that lets a real divergence look declared.
+Corrected to say which platform gets what and why. The parity checker was
+already right - it reads the files, not the paragraph - so nothing changes
+mechanically; this is the paragraph a human uses to decide whether a gap is
+legitimate.
+
+edge_cases.txt END TO END - 1796 lines, read for internal contradiction. The G1
+half is in good order and the correction discipline is holding: the R1 `inf`
+entry carries R5's correction in place, the P3 position entry carries R23's, the
+P6 underflow entry carries its own reversal, and the P8 locale entry carries the
+extension that widened it. The one contradiction found is P12-2, and it predates
+G1.
+
+THE V-P9h RECOMMENDATION IS NOW IN THE STAGE LOG rather than only in this file.
+P11 decided against golden cask numbers and said what to pin instead;
+changes_G1.txt still read "left open for the G6 close-out rather than decided
+here", which was true when written and is not now. The GATE STATUS entry carries
+the recommendation, in place.
+
+
+THE DESIGN-PHILOSOPHY CHECKS, AT THIS PHASE
+-------------------------------------------
+Mostly not applicable - this phase edits four documents, one comment and one
+test - so what it can honestly check is whether the DOCUMENTS still describe the
+seams correctly, which is the audit above. Two that do apply:
+
+* OPEN/CLOSED. ARCHITECTURE.md and CLAUDE.md both state the rule ("adding a
+  Process must never require editing TransportLoop", "scenario_compile.cpp is
+  the DESIGNATED place variability concentrates"), and both still match the
+  code: scenario_compile.cpp is the only file naming source/tally KINDS, and
+  P5-3 made one of its two switch sites compiler-enforced. No document in this
+  phase's set claims a looser rule than the code enforces.
+* HOT PATH. Nothing here is in it. The measurement that matters to this phase is
+  the audit's: 28.0 ms/history kerma and 264.6 ms/history coupled, inside the
+  stage's recorded band, with every cask number bit-identical to C4's - so
+  twelve review phases have cost the hot path nothing measurable. The
+  systematic hot-path diff is P13's.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+All four Linux CI jobs, on the final source, via the repo's own runner
+(scripts/ci-linux.sh, no arguments, so every job it defines). Said exactly: two
+markdown paragraphs were re-wrapped after this run and nothing else changed - no
+code, no test, no CMake, no committed data - so the numbers below are the ones
+this tree produces.
+
+  build-test       Release, NSE_WERROR=ON, NSE_BUILD_APP=ON    455/455 passed
+                                                               109 s
+  engine-headless  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   452/452 passed
+                                                               109 s
+  app-smoke        60 frames, xvfb + llvmpipe software GL      exit 0
+  debug-build      Debug, NSE_WERROR=ON, NSE_BUILD_APP=ON      455/455 passed
+                   (the strict per-history energy audit live)  706 s
+  scripts/ci-linux.sh: "all selected jobs passed", exit 0.
+
+10 compiler warnings across the two app-building trees, ALL of them in the
+FetchContent'd ImPlot sources (implot.cpp x3, implot_demo.cpp x2, in each of
+build-ci/linux and build-ci/linux-debug); ZERO in our own targets, which is what
+NSE_WERROR=ON asserts.
+
+The three CLI checks ran inside BOTH build-test and engine-headless (P9-2's
+parity), and by hand afterwards against all three built trees - Release APP=ON,
+Release APP=OFF and Debug:
+  nse_cli validate examples/cask.nse                    "valid", exit 0
+  nse_cli print examples/cask.nse | cmp -               byte-identical, exit 0
+  nse_cli run examples/cask.nse --histories 20 --quiet  exit 0
+
+NO TEST WAS ADDED OR REMOVED. The suite is 455 / 452, exactly as P11 left it,
+because P12-3 extends an existing case rather than adding one - so the process
+floor and the inventory case at the foot of tests/CMakeLists.txt need no edit,
+and the fact that they did not go red is itself the check that nothing stopped
+registering.
+
+NO CASK NUMBER MOVED, and this phase can say that more strongly than most:
+re-measuring them WAS the deliverable. Every figure C4 recorded came back
+identical at every printed digit, from a binary built out of this phase's tree.
+
+CONTAINER NOTE, for P13: as in P11, this container did not start able to build
+the GUI. `apt-get update` then libwayland-bin, wayland-protocols, libwayland-dev,
+libxkbcommon-dev, xorg-dev, libgl1-mesa-dri and xvfb fixed it and all four jobs
+then ran. The historical rebuilds below needed a git worktree and a second build
+tree (about 3 GB); both were removed afterwards.
+
+
+P12 EXIT: MET
+-------------
+"The file set free of internal contradiction; every claim in changes_G1.txt
+marked, and the false ones corrected in place."
+
+Every claim is marked, in changes_G1.txt itself where the reader of a stage log
+will find it. The quantitative ones were re-RUN rather than re-read: seven suite
+counts rebuilt from seven commits (311 / 385 / 388 / 392 / 393 / 396 / 396, all
+matching, all green), three line-count collapses measured off the commits they
+describe, C4's whole before/after table reproduced digit for digit, and the two
+performance figures re-timed. One claim is corrected as stated ("zero
+violations", true of the doubles and text fields swept and never true of the
+invariant as written), three are corrected in place at their paragraphs, and one
+is marked UNPROVEN with the reason (the "reverted at once produces exactly N
+failures" trio, which cannot be re-run from here and is internally consistent).
+
+The file set is free of contradiction now, and it was not when the phase
+started: ARCHITECTURE.md said the dose coefficients live in one place while
+dose_tables.hpp said the suite deliberately keeps two, edge_cases.txt stated a
+per-history identity the code grew a term for two phases ago, README named three
+of five data files, and CLAUDE.md's reason for the one declared CI-parity gap
+described a gap wider than ci.yml's.
+
+The finding worth carrying is not any of those. It is P12-3: R6 reconciled three
+documents over one endpoint and moved the comment on the grounds that the other
+two "are the ones with a test" - and the test bracketed the interval, so the
+endpoint under dispute was pinned by nothing and the reconciliation could have
+silently reversed. A review pass that fixes a documentation drift should ask
+what would catch the drift coming back.
