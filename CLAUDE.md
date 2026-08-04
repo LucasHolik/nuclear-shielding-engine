@@ -160,3 +160,33 @@ and do not let it drift from the code.
 - Docs: rebuild with `typst compile docs/physics_and_simulation.typ`
   (Typst ≥ 0.14; in Claude Code remote sessions use the Python `typst`
   package — the network policy blocks the GitHub release binary).
+
+## Reporting back in chat
+
+The detail belongs in the artefacts — the findings log, the change log, the
+commit message, the code comments. The chat reply is the high-level summary a
+human reads first, so keep it **short, plain and non-technical where it can
+be**. Jargon and file:line belong in the files; the reply says what happened
+and what it means.
+
+After making changes, the reply covers four things and stops:
+
+1. **What was asked** — one line, restated so it is clear what was understood.
+2. **What was done** — the outcome in plain language, not a tour of the diff.
+   Name a defect by what goes wrong for someone, not by its class or its
+   symbol: "reordering two shells silently measured the wrong material" beats
+   "a D-J index defect in run_cask".
+3. **What was NOT done, and why** — anything deliberately left out, deferred
+   to a later phase, or blocked. This is the part most worth keeping: a
+   summary that only lists wins is the failure mode this project already
+   documented once (a stage log that overstates). If a phase or task is
+   partly done, SAY which part.
+4. **Whether a PR / merge is recommended**, in as many words, with the reason.
+   "Yes — suite green in Debug and Release, one self-contained fix" or "not
+   yet, the Debug leg is still running" or "hold, this needs the physics
+   write-up updated first". If a branch was pushed, say so and say whether a
+   pull request should be opened for it. Never open one unasked.
+
+Numbers, when quoted, must be ones that were actually run in that session —
+the standing rule for the findings log applies to the chat too. Say "not
+verified here" rather than rounding a claim up.
