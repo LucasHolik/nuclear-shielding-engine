@@ -1762,3 +1762,35 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0-P7)
   (run_cli_checks in the three shell scripts, a :cli_checks subroutine taking
   the build tree in the batch file) and calls it from both jobs, because the
   divergence this replaces was created by editing one copy of five.
+
+* CI-mac triage (the stdout-write-failure path is uncovered where /dev/full is
+  absent): the two `nse_cli ... > /dev/full` process cases that pin "a failed
+  write to stdout is exit 1, not success" were registered under `if(UNIX)`,
+  on the belief that /dev/full is POSIX. It is not - it is a Linux device.
+  macOS has none, and its /dev is a devfs that will not accept a created file
+  either, so the two cases did not skip there: execute_process could not open
+  the OUTPUT_FILE, nse_cli never ran, and RESULT_VARIABLE came back as "No such
+  file or directory" instead of an exit code, which the case read as the wrong
+  exit status. They are now gated on `EXISTS "/dev/full"`. What remains
+  platform-bound is only the DEVICE, not the rule: the policy those cases were
+  really about moved into cli/src/cli_io.cpp, where a streambuf that refuses to
+  sync exercises it on every platform with no device at all (tests/cli/
+  test_cli_io.cpp). The /dev/full cases stay for the other half - that main()
+  routes each command's exit through that function - so on macOS and Windows
+  what is uncovered is the WIRING, not the verdict. Reaching the wiring needs a
+  descriptor that accepts the open and fails every write, and neither platform
+  offers one a test may rely on. What still catches a truncated stdout there is
+  ci-windows.bat's `fc /b` on the redirected `print` (and the `diff -` in the
+  mac/linux runners' run_cli_checks): those compare bytes, so a short write
+  fails the job even though the exit code is the thing that went unchecked.
+
+* CI-mac triage (an empty argument never needed a shell): the three `<EMPTY>`
+  process cases - `--csv ""`, `--data-dir ""`, `--frames ""` - were routed
+  through `/bin/sh -c` and registered `if(UNIX)`, on the reading that "CMake
+  cannot hand an EMPTY argument to a child process at all". What actually drops
+  an empty argument is unquoted LIST EXPANSION; execute_process passes a
+  literal empty argument through perfectly well. run_process_case.cmake now
+  spells every argument as its own bracket literal in a generated script and
+  include()s it, so the results land in the same scope with no second process,
+  and all three cases run on Windows too. Recorded because the misreading is an
+  easy one to repeat: the constraint is real, it is just a constraint on lists.

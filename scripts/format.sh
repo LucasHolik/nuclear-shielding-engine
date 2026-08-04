@@ -6,7 +6,7 @@
 #     C++     -> clang-format   (.clang-format: LLVM base, 2-space indent)
 #     Python  -> ruff format    (tools/data_pipeline/pyproject.toml: 4-space)
 #
-# C++ is formatted under engine/, app/, and tests/. Python is formatted
+# C++ is formatted under engine/, app/, cli/, and tests/. Python is formatted
 # under tools/data_pipeline/.
 #
 # Usage:
@@ -74,7 +74,7 @@ if [[ "${DO_CPP}" -eq 1 ]]; then
   while IFS= read -r f; do
     cpp_files+=("$f")
   done < <(
-    find engine app tests -type f \
+    find engine app cli tests -type f \
       \( -name '*.cpp' -o -name '*.hpp' -o -name '*.h' -o -name '*.cc' -o -name '*.hh' \) \
       2>/dev/null | sort)
 

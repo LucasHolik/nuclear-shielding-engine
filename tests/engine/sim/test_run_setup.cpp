@@ -614,36 +614,69 @@ TEST_CASE("compile: a data-window refusal names a value that is then accepted",
   {
     // std::to_chars is locale-independent by construction, which is what
     // replaced the classic-locale imbue this helper used to need. Pin it the
-    // way test_report.cpp pins the CSVs: under a global comma-decimal locale.
-    const std::locale previous = std::locale();
-    bool imbued = false;
-    try
+    // way test_report.cpp and test_scenario_io.cpp pin theirs - and note that
+    // BOTH halves of how this was written before were wrong:
+    //
+    //   * it asked for the NAMED locale "de_DE.UTF-8" and treated the
+    //     runtime_error from a host that has not generated it as a pass. The
+    //     Ubuntu CI image carries C, C.utf8 and POSIX and nothing else, so on
+    //     every Linux leg the check did not run - it reported success without
+    //     compiling a single scenario. A synthetic numpunct facet on the
+    //     classic locale needs no host support and cannot skip, which is why
+    //     it is what the other two locale tests here use.
+    //   * it asserted on the whole MESSAGE, `message.find(',') == npos`, which
+    //     can never hold: the sentence itself says "MeV, above the". Only
+    //     macOS - the one host with de_DE.UTF-8 - ever executed that line, and
+    //     there it failed, correctly.
+    //
+    // What "the locale did not reach the numbers" actually means is
+    // byte-identity with the classic-locale rendering, which is the assertion
+    // test_scenario_io.cpp makes about the writer. It is also strictly
+    // stronger: a thousands separator injected into 101.1579 would be caught,
+    // where a comma scan of a comma-bearing sentence catches nothing.
+    struct CommaDecimal : std::numpunct<char>
     {
-      std::locale::global(std::locale("de_DE.UTF-8"));
-      imbued = true;
-    }
-    catch(const std::runtime_error &)
+      char do_decimal_point() const override { return ','; }
+      char do_thousands_sep() const override { return '.'; }
+      std::string do_grouping() const override { return "\3"; }
+    };
+
+    Scenario s = water_shell_scenario();
+    s.source.energy_MeV = std::nextafter(ceiling, 1e300);
+    const auto refusal = [&s]
     {
-      SUCCEED("no comma-decimal locale on this host");
-    }
-    if(imbued)
-    {
-      Scenario s = water_shell_scenario();
-      s.source.energy_MeV = std::nextafter(ceiling, 1e300);
-      std::string message;
       try
       {
         compile(s, repo_data());
       }
       catch(const std::invalid_argument &ex)
       {
-        message = ex.what();
+        return std::string(ex.what());
       }
-      std::locale::global(previous);
-      INFO("message: " << message);
-      REQUIRE(message.find(',') == std::string::npos);
-      REQUIRE(message.find(shortest(ceiling)) != std::string::npos);
+      return std::string();
+    };
+
+    const std::string classic = refusal();
+    const std::locale saved = std::locale::global(
+        std::locale(std::locale::classic(), new CommaDecimal));
+    std::string hostile;
+    try
+    {
+      hostile = refusal();
     }
+    catch(...)
+    {
+      std::locale::global(saved);
+      throw;
+    }
+    std::locale::global(saved);
+
+    INFO("classic: " << classic);
+    INFO("hostile: " << hostile);
+    REQUIRE_FALSE(classic.empty()); // it refused at all, under both
+    REQUIRE(hostile == classic);
+    // And the bound is still spelled the way the user has to type it back.
+    REQUIRE(hostile.find(shortest(ceiling)) != std::string::npos);
   }
 }
 

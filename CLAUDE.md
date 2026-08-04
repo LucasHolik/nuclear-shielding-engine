@@ -102,6 +102,48 @@ and do not let it drift from the code.
 - Build: CMake; deps via FetchContent (GLFW, Dear ImGui, ImPlot — MIT/zlib).
   Engine library and GUI app are separate targets; the engine must build and
   test headless.
+- **CI is one definition in two places, and they move together.**
+  `.github/workflows/ci.yml` and the local runners (`scripts/ci-linux.sh`,
+  `ci-linux-docker.sh`, `ci-mac.sh`, `ci-windows.bat`) describe the same jobs
+  — `build-test`, `engine-headless`, `debug-build` everywhere, plus
+  `app-smoke` on the Linux and macOS runners, which have a window server
+  (`ci-windows.bat` therefore has three). A runner's job must reproduce the
+  ci.yml job of the **same name on the same OS**, including which platforms it
+  runs on. Changing a job means changing it in both. This is not tidiness:
+  the local runners are the only CI most changes ever see, so a job that
+  exists in one place and not the other is a check nobody runs. It has
+  already gone wrong once: the runners ran `debug-build` and
+  `engine-headless` on macOS and Windows while ci.yml had
+  them on ubuntu alone, so a macOS-only failure could sit green in CI
+  indefinitely. Where a job genuinely cannot exist on a platform
+  (`app-smoke` needs a real window server, which hosted runners do not give),
+  say so **in ci.yml at that job**, so the gap is a recorded decision rather
+  than a silent difference. This is **enforced**, by the `ci parity` ctest
+  case (`tests/process/check_ci_parity.cmake`): it reads the job/OS matrix out
+  of ci.yml and the default job list out of each runner and requires them to
+  agree, in both directions. A deliberate gap is declared at the job in
+  ci.yml, next to the prose reason:
+
+  ```yaml
+    # ci-parity: local-only macos   # the runner has it, ci.yml does not
+    # ci-parity: ci-only windows    # ci.yml has it, the runner does not
+  ```
+
+  The check refuses rather than guesses: an unrecognised runner script, an
+  unknown `runs-on` label, or a runner whose default job list it cannot find
+  is an error, because a parser that quietly read an empty job set would
+  report parity by having nothing to compare.
+- A test that cannot run somewhere must SAY so. Never `SUCCEED("not supported
+  here")` — it reports a pass and is indistinguishable from a check that ran;
+  a configure-time scan in `tests/CMakeLists.txt` rejects `SUCCEED` outright.
+  Use Catch2's `SKIP()`, or better, remove the host dependency (a synthetic
+  `std::numpunct` facet rather than a named system locale; a `std::streambuf`
+  that fails rather than `/dev/full`). Platform guards in CMake follow the
+  same rule: gate on the CAPABILITY (`if(EXISTS "/dev/full")`), never on a
+  proxy for it (`if(UNIX)`). The suite's size is itself asserted — see the
+  process-case floor and the inventory case at the foot of
+  `tests/CMakeLists.txt` — so a case that silently stops registering is an
+  error, not a smaller green run.
 - Every tally carries first and second moments — results always ship with
   error bars.
 - Particle statistical `weight` is first-class from day one; every tally
