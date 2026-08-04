@@ -153,9 +153,10 @@ Useful CMake options: `NSE_BUILD_APP` (default ON), `NSE_BUILD_TESTS`
 ## Data
 
 At runtime the engine memory-maps the preprocessed nuclear-data binaries in
-`data/processed/` (`photon.bin`, `electron.bin`, `relaxation.bin`) and reads
-their log-log cross-section grids in place — no parsing or transformation at
-load time. The one and only contract for that binary format is
+`data/processed/` (`photon.bin`, `electron.bin`, `relaxation.bin`, and since
+Phase 8 `neutron.bin` + `neutron_thermal.bin`) and reads their cross-section
+grids in place — no parsing or transformation at load time. The one and only
+contract for that binary format is
 [`docs/data_format.md`](docs/data_format.md); the C++ loader (`nse::data::DataLibrary`,
 `CrossSectionTable`, `Material`) is written against that document alone and
 never sees an evaluated nuclear-data format.
