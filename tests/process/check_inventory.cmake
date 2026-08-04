@@ -24,13 +24,19 @@
 #
 # Invoked from tests/CMakeLists.txt as
 #     cmake -DNSE_TESTS_EXE=<exe> -DBUILD_DIR=<dir> -DCTEST_EXE=<ctest>
-#           -DPROCESS_COUNT=<n> -DCATCH_FLOOR=<n> -P check_inventory.cmake
+#           -DPROCESS_COUNT=<n> -DCATCH_FLOOR=<n> [-DCONFIG=<cfg>]
+#           -P check_inventory.cmake
 
 foreach(required NSE_TESTS_EXE BUILD_DIR CTEST_EXE PROCESS_COUNT CATCH_FLOOR)
   if(NOT DEFINED ${required})
     message(FATAL_ERROR "check_inventory.cmake: ${required} is required")
   endif()
 endforeach()
+# CONFIG may legitimately be empty (single-config, no CMAKE_BUILD_TYPE), so it
+# is defaulted rather than required.
+if(NOT DEFINED CONFIG)
+  set(CONFIG "")
+endif()
 
 # What the test binary says it holds.
 execute_process(COMMAND "${NSE_TESTS_EXE}" --list-tests
@@ -40,22 +46,37 @@ execute_process(COMMAND "${NSE_TESTS_EXE}" --list-tests
 if(NOT code EQUAL 0)
   message(FATAL_ERROR "nse_tests --list-tests failed (${code}): ${listing_err}")
 endif()
-# Catch2 ends the listing with "N test cases" (or "1 test case").
-if(NOT listing MATCHES "([0-9]+) test cases?")
+# Catch2 ends the listing with "N test cases" (or "1 test case"). Anchored to
+# the END of the output on purpose: the listing prints every test NAME first,
+# and string(REGEX MATCH) returns the FIRST match, so an unanchored pattern
+# would read its count out of any case called something like "3 test cases".
+# That would be this file failing in exactly the way it exists to catch.
+if(NOT listing MATCHES "([0-9]+) test cases?[ \t\r\n]*$")
   message(FATAL_ERROR
     "could not read a case count out of --list-tests output:\n${listing}")
 endif()
 set(listed "${CMAKE_MATCH_1}")
 
-# What ctest actually registered.
-execute_process(COMMAND "${CTEST_EXE}" --test-dir "${BUILD_DIR}" -N
+# What ctest actually registered. -C matters on MULTI-CONFIG generators (Visual
+# Studio, Ninja Multi-Config), where the per-configuration test list is included
+# by configuration: listing without one can enumerate a different set than the
+# run this case belongs to. CONFIG is $<CONFIG> from the caller, so it is
+# whichever configuration is being generated, and empty on a single-config
+# generator with no CMAKE_BUILD_TYPE - where -C would be meaningless anyway.
+set(config_arg "")
+if(NOT CONFIG STREQUAL "")
+  set(config_arg -C "${CONFIG}")
+endif()
+execute_process(COMMAND "${CTEST_EXE}" --test-dir "${BUILD_DIR}" ${config_arg} -N
                 OUTPUT_VARIABLE registered_out
                 RESULT_VARIABLE code
                 ERROR_VARIABLE registered_err)
 if(NOT code EQUAL 0)
   message(FATAL_ERROR "ctest -N failed (${code}): ${registered_err}")
 endif()
-if(NOT registered_out MATCHES "Total Tests: ([0-9]+)")
+# Anchored for the same reason the case count is - a test NAME could otherwise
+# supply the number.
+if(NOT registered_out MATCHES "Total Tests: ([0-9]+)[ \t\r\n]*$")
   message(FATAL_ERROR
     "could not read a total out of ctest -N output:\n${registered_out}")
 endif()
