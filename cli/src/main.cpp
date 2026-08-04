@@ -26,6 +26,8 @@
 // `run` prints progress to STDERR and results to STDOUT, so
 // `nse_cli run ... > out.txt` is clean.
 
+#include "cli_io.hpp"
+
 #include "nse/data/data_set.hpp"
 #include "nse/sim/report.hpp"
 #include "nse/sim/run_setup.hpp"
@@ -240,21 +242,16 @@ int parse_options(int argc, char **argv, int first, Options &out,
   return kOk;
 }
 
-// Flush stdout and report whether it took the bytes. Without this a full disk
-// or a failing device is silent: the report or the canonical form is truncated
-// and the process still exits 0, which the exit-code table calls success. The
-// CSV path already checked its stream; this is the same check on the stream
-// that carries the tool's PRIMARY output. Returns kOk or kFailure.
+// Flush stdout and report whether it took the bytes. The CSV path already
+// checked its stream; this is the same check on the stream that carries the
+// tool's PRIMARY output. Returns kOk or kFailure.
+//
+// The policy itself lives in cli_io.cpp so it can be unit-tested on every
+// platform (see the header): what stays here is the mapping onto this tool's
+// exit-code table, which is main.cpp's to own.
 int flush_stdout()
 {
-  std::cout.flush();
-  if(std::cout)
-    return kOk;
-  // The state is left failed on purpose: every later `std::cout <<` is then a
-  // no-op, so nothing half-writes on the way out and the message below is the
-  // only thing the user sees.
-  std::cerr << "nse_cli: cannot write to standard output\n";
-  return kFailure;
+  return nse::cli::flush_or_report(std::cout, std::cerr) ? kOk : kFailure;
 }
 
 // Read a scenario, printing a syntax error to stderr on failure.

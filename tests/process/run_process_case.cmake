@@ -18,46 +18,41 @@
 #           [-DFORBID_PATH=<name>] -DWORKDIR=<dir> -P run_process_case.cmake
 #
 # CASE_ARGS is a CMake list. Two spellings survive the round trip through -D
-# that a bare value would not: <EMPTY> is an empty argument (CMake drops a
-# trailing empty list element, and an empty one is exactly what two of these
-# cases are about) and <CASK> is the committed reference scenario. NSE_CASK is
-# unused by cases that name no scenario, which is every nse_app case.
+# that a bare value would not: <EMPTY> is an empty argument (a CMake list drops
+# an empty element, and an empty one is exactly what three of these cases are
+# about) and <CASK> is the committed reference scenario. NSE_CASK is unused by
+# cases that name no scenario, which is every nse_app case.
 
 if(NOT DEFINED NSE_EXE OR NOT DEFINED EXPECT_CODE OR NOT DEFINED WORKDIR)
   message(FATAL_ERROR
     "run_process_case.cmake: NSE_EXE, EXPECT_CODE and WORKDIR are required")
 endif()
 
-set(args "")
-set(shell_line "'${NSE_EXE}'")
-set(needs_shell FALSE)
+# Every argument becomes its own BRACKET LITERAL in a generated script, which
+# is what lets an EMPTY one reach argv.
+#
+# The difficulty is real but was misdiagnosed: what drops an empty argument is
+# unquoted LIST EXPANSION (`${args}`), not execute_process, which passes a
+# literal empty argument through perfectly well. The three cases that need one
+# used to go through `/bin/sh -c` and were registered UNIX-only for that reason
+# alone, which cost Windows all three. A generated script needs no shell and
+# runs identically on all three platforms.
+#
+# Bracket syntax rather than quotes because it needs no escaping whatsoever -
+# no argument here contains `]==]`, and several contain characters a quoted
+# spelling would have to care about. include() rather than a nested `cmake -P`
+# so the results land in THIS scope: no second process, no temp result files.
+set(literals "")
+set(shown "'${NSE_EXE}'")
 foreach(arg IN LISTS CASE_ARGS)
   if(arg STREQUAL "<CASK>")
     set(arg "${NSE_CASK}")
+  elseif(arg STREQUAL "<EMPTY>")
+    set(arg "")
   endif()
-  if(arg STREQUAL "<EMPTY>")
-    set(needs_shell TRUE)
-    string(APPEND shell_line " ''")
-  else()
-    list(APPEND args "${arg}")
-    string(APPEND shell_line " '${arg}'")
-  endif()
+  string(APPEND literals "\n    [==[${arg}]==]")
+  string(APPEND shown " '${arg}'")
 endforeach()
-
-# CMake cannot hand an EMPTY argument to a child process: unquoted list
-# expansion into execute_process drops empty elements, and there is no quoted
-# spelling that reaches argv. `--csv ""` is a shell spelling to begin with, so
-# the cases that need one go through /bin/sh - which is why tests/CMakeLists.txt
-# registers exactly those UNIX-only. The quoting is single-quote; no case here
-# contains a single quote.
-if(needs_shell AND NOT USE_SHELL)
-  message(FATAL_ERROR "run_process_case.cmake: <EMPTY> needs USE_SHELL")
-endif()
-if(USE_SHELL)
-  set(invocation COMMAND /bin/sh -c "${shell_line}")
-else()
-  set(invocation COMMAND "${NSE_EXE}" ${args})
-endif()
 
 # A private, EMPTIED working directory per case, so a case that creates a file
 # cannot be satisfied - or confused - by what another case left behind.
@@ -75,17 +70,23 @@ set(out "")
 if(DEFINED STDOUT_TO)
   # Also the hook for the "stdout cannot be written" cases: /dev/full accepts
   # the open and fails the write, which is the only way to reach that path.
-  set(capture_out OUTPUT_FILE "${STDOUT_TO}")
+  set(capture_out "OUTPUT_FILE [==[${STDOUT_TO}]==]")
 else()
-  set(capture_out OUTPUT_VARIABLE out)
+  set(capture_out "OUTPUT_VARIABLE out")
 endif()
 
-execute_process(
-  ${invocation}
-  WORKING_DIRECTORY "${WORKDIR}"
+# The generated invocation, beside the working directory rather than inside it,
+# so the case's own directory stays exactly as the case left it. include() runs
+# it in this scope, so `code`, `err` and `out` come straight back.
+set(invocation_script "${WORKDIR}.invoke.cmake")
+file(WRITE "${invocation_script}" "execute_process(
+  COMMAND [==[${NSE_EXE}]==]${literals}
+  WORKING_DIRECTORY [==[${WORKDIR}]==]
   RESULT_VARIABLE code
   ERROR_VARIABLE err
   ${capture_out})
+")
+include("${invocation_script}")
 
 set(failures "")
 
@@ -128,7 +129,7 @@ if(NOT failures STREQUAL "")
   string(REPLACE ";" "\n  - " report "${failures}")
   message(FATAL_ERROR
     "process case failed:\n  - ${report}\n"
-    "  command: ${shell_line}\n"
+    "  command: ${shown}\n"
     "  exit   : ${code}\n"
     "  stdout : ${out}\n"
     "  stderr : ${err}")

@@ -241,7 +241,8 @@ neutron transport) is marked _(planned)_.
 | `data/electron/`       | NIST ESTAR stopping-power/range tables (elements + water) and published electron backscatter coefficients (`backscatter_eta.txt`). **Validation/regression reference only — never the runtime source.**                                                        | Feeds the Phase 7 E1 ESTAR gate and the E3 backscatter gate.                                 |
 | `docs/`                | Physics & algorithms write-up (`physics_and_simulation.typ`/`.pdf`), the binary-format contract (`data_format.md`), the scenario-format contract (`scenario_format.md`), and `edge_cases.txt` (the running list of known edge-case behaviours — append in the same change that introduces one).                     | The design authority the engine data layer is written against.                               |
 | `cmake/`               | One pinned FetchContent module per third-party dep (GLFW, ImGui, ImPlot, Catch2).                                                                                                                                                                              | Dependency pinning; GUI deps declared only under `NSE_BUILD_APP`.                            |
-| `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs.                                                                      | Enforces the acceptance criteria that graduate into permanent regressions.                   |
+| `tests/`               | Catch2 unit tests, offline and headless. Mirrors `engine/`'s layout; `tests/cli/` covers the CLI policy that is linkable (`nse_cli_io`); `tests/process/` drives `nse_cli`/`nse_app` as processes, for the contracts `main()` owns; `tests/references/` holds committed regression anchors (e.g. the G-P buildup fixture) that are never runtime inputs. The foot of `tests/CMakeLists.txt` asserts the suite's own SIZE, so a case that stops registering on one platform is an error rather than a smaller green run. | Enforces the acceptance criteria that graduate into permanent regressions.                   |
+| `scripts/` + `.github/workflows/ci.yml` | The same four CI jobs in two places — the local runners and the hosted workflow. They must stay in lockstep, job for job and **platform for platform**; see the CI convention in `CLAUDE.md`. The runners are the CI most changes actually see, so a job present in one and absent from the other is a check nobody runs. | Keeps "it passed locally" and "it passed in CI" the same claim. |
 | `rough_plan.txt`       | Locked decisions, interaction tables, milestone ladder.                                                                                                                                                                                                        | Project-level source of truth.                                                               |
 | `future_work.txt`      | Known problems and deferred work not scheduled into a phase, with what it would take to close each. Distinct from `docs/edge_cases.txt`, which records behaviour that is correct and staying.                                                                   | The debt register; read it when planning a phase.                                            |
 
@@ -765,7 +766,8 @@ which is the stage's headline seam:
 
 ## Build & target topology
 
-Three first-class CMake targets from the root `CMakeLists.txt`:
+Three first-class CMake targets from the root `CMakeLists.txt` (plus one
+support library, `nse_cli_io`):
 
 - `nse_engine` (`nse::engine`) — always built.
 - `nse_cli` — always built (Phase 9 D14). Links `nse::engine` only, so it comes
@@ -781,6 +783,15 @@ Three first-class CMake targets from the root `CMakeLists.txt`:
   `nse_tests`, so that contract cannot be asserted from inside the Catch2
   suite. The same harness drives `nse_app`'s argument handling, on the cases
   that refuse before a window is opened and therefore need no display.
+- `nse_cli_io` — the one piece of `nse_cli` that is NOT behind `main()`: the
+  I/O-failure policy (`cli/src/cli_io.hpp`), linked by both `nse_cli` and
+  `nse_tests`. It exists because "a failed write to the primary output stream
+  is a failure, not a success" was reachable only by redirecting stdout to
+  `/dev/full`, a **Linux** device — so on macOS and Windows the rule had no
+  test at all. Taking an `std::ostream` puts it behind a seam a `std::streambuf`
+  can drive, which needs no device and behaves identically on every platform.
+  The process cases against `/dev/full` remain, and pin the other half: that
+  `main()` actually routes each command's exit through it.
 - `nse_app` — built only when `NSE_BUILD_APP=ON` (default). GUI deps are
   `include()`d **only inside that branch**, so `-DNSE_BUILD_APP=OFF` never even
   downloads them — the structural guarantee that the engine has no GUI
