@@ -15,24 +15,18 @@
 // V-N5a (the neutron dose table) lives in tests/engine/tally/test_dose.cpp;
 // V-N5d (the external benchmark) in test_neutron_benchmark.cpp.
 
-#include "../tally/flux_to_dose_fixture.hpp"
-#include "../tally/flux_to_dose_neutron_fixture.hpp"
-
-#include "nse/data/data_library.hpp"
+// The dose fold is no longer done here: run_cask() folds through
+// sim::fold_cell_dose with the tables the SCENARIO names, so this file needs
+// neither tally/dose.hpp nor the two flux-to-dose fixtures it used to include.
+// Nothing in the tree holds a second copy of the fold or of the coefficients.
 #include "nse/data/material.hpp"
-#include "nse/data/neutron_data.hpp"
 #include "nse/data/neutron_tables.hpp"
-#include "nse/data/relaxation_data.hpp"
-#include "nse/geometry/csg.hpp"
-#include "nse/geometry/csg_navigator.hpp"
 #include "nse/geometry/slab_geometry.hpp"
 #include "nse/physics/electron_process_manager.hpp"
 #include "nse/physics/neutron_process_manager.hpp"
 #include "nse/physics/process_manager.hpp"
 #include "nse/random/rng.hpp"
 #include "nse/sim/simulation.hpp"
-#include "nse/tally/dose.hpp"
-#include "nse/tally/energy_deposition_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/source.hpp"
 
@@ -40,23 +34,13 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
-#include <filesystem>
 #include <numbers>
 #include <vector>
 
 using namespace nse;
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
-using data::DataLibrary;
 using data::Material;
-using data::NeutronBindOptions;
-using data::NeutronData;
-using data::NeutronThermalData;
-using data::RelaxationData;
-using geometry::Axis;
-using geometry::CsgGeometryBuilder;
-using geometry::CsgNavigator;
-using geometry::Shape;
 using transport::ParticleType;
 namespace neutron = nse::data::neutron;
 
@@ -68,6 +52,64 @@ namespace neutron = nse::data::neutron;
 #include "nse/data/presets.hpp"
 using namespace nse::cask_test;
 
+
+// ===========================================================================
+// The harness's own preconditions on the committed file
+// ===========================================================================
+
+TEST_CASE("the cask harness assumptions hold for examples/cask.nse",
+          "[neutron][cask][validation][committed][harness]")
+{
+  // Every acceptance number below is read out of the committed scenario at a
+  // hard-coded cell index, through a tally pointer that is null when that
+  // tally is off. Those are assumptions about a FILE, not scenario rules -
+  // validate() accepts a four-shell cask and a cask with its tallies switched
+  // off, and should. Unchecked they fail as a null dereference, an
+  // out-of-bounds read, or (a reordered shell list) a silently different
+  // answer, so cask_scenario() checks them once where it parses. This case
+  // states them by name, so a break here reads as "the reference scenario
+  // moved" rather than as a segfault in an acceptance run.
+  const sim::Scenario &s = cask_scenario();
+  REQUIRE_NOTHROW(check_cask_assumptions(s));
+
+  REQUIRE(s.shells.size() == kDetector + 1);
+  REQUIRE(sim::resolve_material(s.shells[kDetector].material) != nullptr);
+  REQUIRE(sim::resolve_material(s.shells[kDetector].material)->name == "Air");
+  REQUIRE(sim::resolve_material(s.shells[kResin].material) != nullptr);
+  REQUIRE(sim::resolve_material(s.shells[kResin].material)->name ==
+          "Borated resin");
+  REQUIRE(s.tallies.neutron.enabled);
+  REQUIRE(s.tallies.photon.enabled);
+  REQUIRE(s.tallies.deposition);
+  REQUIRE(s.seed == kSeed);
+
+  // And each assumption is one the check would actually catch, probed from the
+  // failing side: a mutated copy of the committed scenario per arm, every one
+  // of which validate() still accepts. Without that last requirement these
+  // would be testing validate(), not the harness.
+  const auto refused = [&](sim::Scenario mutated) {
+    REQUIRE(sim::validate(mutated, cask_data()).empty());
+    REQUIRE_THROWS_AS(check_cask_assumptions(mutated), std::runtime_error);
+  };
+  sim::Scenario shorter = s;
+  shorter.shells.resize(4);
+  refused(shorter);
+  sim::Scenario reordered = s;
+  std::swap(reordered.shells[2].material, reordered.shells[kResin].material);
+  refused(reordered);
+  sim::Scenario no_neutron_flux = s;
+  no_neutron_flux.tallies.neutron.enabled = false;
+  refused(no_neutron_flux);
+  sim::Scenario no_photon_flux = s;
+  no_photon_flux.tallies.photon.enabled = false;
+  refused(no_photon_flux);
+  sim::Scenario no_deposition = s;
+  no_deposition.tallies.deposition = false;
+  refused(no_deposition);
+  sim::Scenario other_seed = s;
+  other_seed.seed = kSeed + 1;
+  refused(other_seed);
+}
 
 // ===========================================================================
 // V-N5b — the Watt fission-spectrum sampler

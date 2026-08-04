@@ -4301,3 +4301,381 @@ then changed one of the five and signed off on the pre-change reading. R1's
 defect class - a sweep that validates the state before its own edit - reappears
 here in the sweep that was written to catch it. P13's close-out should re-run
 every cross-cutting check AFTER the last edit of the stage, not during it.
+
+
+P11 - THE HARNESS REWIRE AND THE REFERENCE SCENARIO
+===================================================
+ONE FINDING. The rewire itself is sound: the deleted hand-wiring and the
+scenario-driven harness produce BIT-IDENTICAL numbers once C4 is isolated,
+which is the check V-P9h made as a one-time measurement and which this phase
+re-made independently, from the deleted code rather than from recorded values.
+The defect is not in what the rewire computes but in what it now TRUSTS: the
+acceptance numbers are read out of a text file at hard-coded cell indices,
+through tally pointers that are null when a tally is off, and nothing tied the
+indices or the switches to the file.
+
+
+P11-1  THE HARNESS INDEXES A FILE ANYONE CAN EDIT, AND CHECKS NOTHING BEFORE
+       IT DOES
+       CLASS   D-J (degenerate input past validate()), with a D-I edge - the
+               out-of-range read - and a D-G tail: the silent arm changes an
+               answer without failing anything.
+       WHERE   tests/engine/transport/cask_harness.hpp:52 (kDetector), :183-184
+               (the two flux derefs), :196-200 (the folds), :204 (the literal
+               cell 3), :205 (the deposition deref), all as they stood at
+               b88b29d - Phase 9 G1 C10, the rewire commit.
+       WHAT    run_cask() reads its results out of examples/cask.nse's compiled
+               RunSetup at cell kDetector = 5 and cell 3, through
+               `*setup->tallies().flux_neutron()`,
+               `*setup->tallies().flux_photon()` and
+               `setup->tallies().deposition()->deposited(...)`. Four facts about
+               that file are load-bearing and none of them was checked:
+
+                 * both flux tallies and the deposition tally are ENABLED.
+                   tally_set.hpp says of its readers, in terms: "Null when that
+                   tally is not part of the spec."
+                 * the shell list is at least six long, so cell 5 exists;
+                 * the shell list is in THAT ORDER, so cell 3 is the resin;
+                 * (minor, and the reason it is in the same fix) the committed
+                   seed is kSeed, which cask_harness.hpp:46-48 asserts in a
+                   comment and nothing checked.
+
+               None of these is a scenario ERROR. validate() accepts a
+               four-shell cask, a cask with its tallies off and a cask whose
+               shells are permuted, and it should - they are legal runs. They
+               are assumptions of the HARNESS, so validate() is the wrong place
+               to look for them and the harness was the only place they could
+               live.
+
+               The contract of record is in the same stage, one directory away.
+               C9's fold_cell_dose guards exactly this and says why:
+
+                 "`cell` is a raw index the caller chooses, and every accessor
+                  below indexes an unchecked vector with it. Past the last cell
+                  the reads are out of bounds and the fold returns a
+                  plausible-looking dose built from whatever is next in memory -
+                  worse than a crash, because a number with no error bar looks
+                  like a result."
+
+               fold_cell_dose guards its own argument; run_cask is the caller
+               that chooses it, and took none of the same care. The rewire is
+               what made that matter: the hand-wiring it replaced kept kDetector
+               beside a six-entry `constexpr CaskShell kCask[]` in the same
+               file, where an index past the end was visible at the point of
+               use. C10 moved the shells into an editable file - the same file
+               the app opens at startup and nse_cli runs in CI - and left the
+               indices behind.
+       HOW     By driver, four arms, each a VALID scenario (validate() returned
+               0 problems in every one), built with -fsanitize=address,undefined
+               and running the expressions copied verbatim out of run_cask():
+
+                 arm                what happened
+                 ----------------   ---------------------------------------
+                 photon flux off    UBSan: "reference binding to null pointer
+                                    of type 'const struct TrackLengthTally'",
+                                    then ASan SEGV on address 0x28 inside
+                                    TrackLengthTally::bins()
+                 deposition off     UBSan: "member call on null pointer of type
+                                    'const struct EnergyDepositionTally'", then
+                                    ASan SEGV on 0x0 inside
+                                    BinnedHistoryAccumulator::results
+                 four shells        ASan heap-use-after-free, 8-byte READ, in
+                                    MomentAccumulator::mean() reached from
+                                    region_flux(5, b) - cell 5's slot lands in
+                                    a freed allocation, so the run returns
+                                    whatever was there
+                 shells reordered   NOTHING. Exit 0, no diagnostic: "harness
+                                    measures the residual over cell 3, which is
+                                    now 'Lead'". The acceptance bound on the
+                                    residual fraction is one-sided (< 0.05), so
+                                    a resin figure measured over lead passes.
+
+               Then the same thing without a sanitiser and without a driver, to
+               show it reaches the real suite: one line of examples/cask.nse
+               changed (`[tally.flux.photon] enabled = true` -> `false`, still
+               valid, `nse_cli run` still exits 0) and the committed test binary
+               gives
+
+                 413 - V-N5c: storage cask integral run ... (SEGFAULT)
+
+               after 63 seconds of transport. That is the shape the finding is
+               about: not a wrong answer that a bound catches, but a crash with
+               no sentence, or - worse - a right-looking answer for the wrong
+               cell.
+       REACH   Nobody today: examples/cask.nse has six shells in the right
+               order with its three tallies on, and test_run_setup.cpp's
+               "examples/cask.nse is the cask this file describes" pins the
+               whole VALUE against an in-code cask, so a lone edit to the file
+               goes red there first. What that case does NOT pin is these two
+               indices - it has no idea the harness holds any - so an edit made
+               to BOTH (adding a seventh shell, reordering two, turning a tally
+               off for a quick experiment and forgetting) leaves it green and
+               lands here. In G2-G6 that stops being hypothetical: G5's Run
+               button hands the user this exact file, and the reference scenario
+               is expected to grow.
+       FIX     cask_harness.hpp gains check_cask_assumptions(), called once from
+               cask_scenario() where the file is parsed, throwing a
+               std::runtime_error that names the file, the assumption and the
+               header - Catch-free, so the standalone convergence driver is
+               covered too. The literal 3 becomes a named kResin beside
+               kDetector, both with a comment saying what changed about them
+               when the shells moved into a file.
+
+               THE TEST: "the cask harness assumptions hold for
+               examples/cask.nse" in test_neutron_n5.cpp states each assumption
+               by name against the committed file, then probes each from the
+               FAILING side with a mutated copy - and requires validate() to
+               accept every mutant first, so the case is testing the harness
+               rather than re-testing validate().
+
+               VERIFIED FAILING WHEN REVERTED, both ways round:
+                 * fix reverted (an early `return` in check_cask_assumptions),
+                   file untouched: the new case fails at
+                   REQUIRE_THROWS_AS(check_cask_assumptions(mutated), ...) -
+                   "because no exception was thrown where one was expected",
+                   11 of 12 assertions passing, 1 failing;
+                 * fix reverted AND examples/cask.nse's photon flux tally
+                   disabled: V-N5c SEGFAULTs, as quoted above;
+                 * fix restored, same file edit: V-N5c and the new case both
+                   fail with "examples/cask.nse is no longer the cask the
+                   acceptance harness measures: the photon flux tally is
+                   expected on (tests/engine/transport/cask_harness.hpp)". A
+                   message instead of a signal, which is the whole change.
+       DOCS    No edge_cases.txt entry: this is a bug fixed, not a behaviour to
+               live with. No ARCHITECTURE.md change - no seam moved. The
+               reasoning is in the header comment, next to the constants it is
+               about.
+
+
+WHAT ELSE WAS DRIVEN, AND FOUND SOUND
+-------------------------------------
+THE 337 -> 211 COLLAPSE, RECONCILED BY RUNNING BOTH. The plan asks for the
+deleted block read against examples/cask.nse field by field. It was instead
+COMPILED and RUN: `git show 7c8c425:tests/engine/transport/cask_harness.hpp`
+was restored verbatim into a driver beside the current harness, with exactly
+one substitution - make_material("air") switched to the post-C4 preset
+composition - so that C4, the stage's one declared physics change, is isolated
+and everything else becomes an equality that must hold EXACTLY. It does:
+
+  14 scalar equalities (source energy, both Watt parameters, the ceiling, the
+     seed, roulette weight and survival, the weight cutoff, the transport
+     cutoff, the production cutoff, both electron cuts, f_max, s_max) plus the
+     four boolean/enum electron switches, printed side by side
+  36 energy-grid edges (21 neutron, 15 photon), the old pow()-generated values
+     against the committed digits, compared as doubles - zero differences
+   6 shell triples (radius, half-height, importance) and 6 analytic cell volumes
+  22 run outputs, BIT-EQUAL on every one, over three arms: kerma with the
+     importance map (400 histories, 10 quantities including both fluxes, both
+     peak-bin Rs, both doses, the total, the resin residual fraction, the
+     detector deposition and the ensemble energy residual), kerma without it
+     (400 histories, 5), and coupled (40 histories, 7).
+
+  === 0 difference(s) ===
+
+Three things fall out of that beyond the reconciliation itself. The engine
+DEFAULTS the old code relied on by not setting them - energy_cutoff 1e-3,
+weight_cutoff 1e-12, electron_f_max 0.05, s_max 0.3, ms/exact_boundaries/
+straggling off, ms_model goudsmit_saunderson, NeutronPhysicsOptions'
+production_cutoff 1e-3, make_electron_processes' production_cutoff 1e-3 and
+in_flight_annihilation false - are exactly the values examples/cask.nse spells
+out, so make_config()'s "leaving the engine defaults in place keeps such a run
+identical to a pre-Phase-9 hand-wired one" is measured here rather than
+asserted. G1-O2's material de-duplication (six Materials becoming four) is
+proven end to end rather than by the per-bin A/B alone. And the importances-OFF
+arm is the strongest form of the all-ones claim available: the OLD code spelled
+it as an EMPTY importance column and the new one as a column of ones, and the
+two runs agree bit for bit.
+
+The driver is NOT committed, deliberately. Keeping it would mean keeping a
+second copy of the deleted hand-wiring in the tree forever, which is the exact
+duplication G1 removed; it is a one-time measurement and is recorded as one.
+
+RUN_CASK'S IN-MEMORY MUTATIONS, all four arms, under ASan+UBSan: each arm's
+Scenario is still a scenario and not merely a struct that compiles. Per arm:
+validate() accepts it; read(write(arm)) == arm; write(read(write(arm))) is
+byte-identical, so an arm is a fixed point of the canonical form and not just
+parseable; the importance column compile() wires into WeightControl is the
+arm's, entry by entry, in shell order; the coupling mutation is what decides
+transports_electrons(), whether each of the four bound Materials is
+electron-bound, and whether electron_w_cut is 0.05 or the engine's +inf; and
+histories and seed are the arm's rather than the file's. 48 checks, 0 failures.
+An importance column mutated in memory therefore round-trips through compile()
+the way the file's does, which is what the plan asked.
+
+THE POST-PROCESSING THAT STAYED is unchanged in substance, mechanically rather
+than by eye: the three functions cut out of 7c8c425's harness and out of
+today's differ by ONE BLANK LINE and nothing else (61 vs 62 lines, `diff`
+reporting a single insertion). The bit-equality above is the proof that they
+also see the same inputs.
+
+The dose fold DOES now go through sim::fold_cell_dose with the tables the
+scenario names, and there is genuinely no second copy left: the two test
+fixtures are one-line forwarders to nse::tally::ambient_dose_photon/neutron,
+tally::fold_flux_to_dose has one definition, and test_neutron_n5.cpp's leftover
+includes of both fixtures - dead since C10, and the one thing in the tree still
+suggesting a private copy - are removed in this change, together with seven
+other engine headers, <filesystem> and nine using-declarations the rewire
+orphaned.
+
+D-G ACROSS THE MOVED TESTS: one bound spot-broken per acceptance test, all five
+confirmed RED, so each is still measuring what it was written for.
+  V-N5b   the Watt mean compared to 2 x the analytic mean         FAILED
+  V-N5c   resin residual fraction < 1e-12 instead of < 0.05       FAILED
+  V-N5c FOM  the map's R required to be WORSE, not better         FAILED
+  V-N5e   the partition sum missing its electron term             FAILED
+  V-N5f   the determinism pair run at seed and seed+1             FAILED
+All five restored and re-run green.
+
+DEVIATION 1 (slab_benchmark not rewired) is factually right, and its comment
+understates its own case rather than overstating it. Scenario carries no
+geometry kind at all - the shells are a bare std::vector<ShellSpec> of coaxial
+z-cylinders, and the only enums are SourceKind, SpectrumKind and CouplingMode -
+so a water(5 cm)+iron(3 cm) 1-D stack cannot be expressed, as the comment says.
+It also cannot be tallied: the driver's numbers come from two SurfaceTallys
+(total and uncollided transmission) and TallySpec has photon/neutron/electron
+flux and deposition only. A geometry-kind enum alone would not be enough to
+move it, and the comment now says so.
+
+
+THE DESIGN-PHILOSOPHY CHECKS, AT THIS PHASE
+-------------------------------------------
+* OPEN/CLOSED, the load-bearing one. cask_harness.hpp names no concrete Process
+  and no ProcessManager any more - the old harness named three factories and
+  chose between them on `coupled`. Adding a Process now requires no edit to any
+  file in this phase. That is the collapse doing its job, and it is the
+  strongest single argument for the rewire.
+* SRP: the harness no longer assembles a run. It owns acceptance semantics
+  (three post-processing functions), the CaskResult shape, the four arms - and
+  now, correctly, its own preconditions on the file it reads. The preconditions
+  belong HERE and not in validate(): they are true of this harness's cask, not
+  of scenarios, and validate() rejecting a four-shell cask would be a defect.
+* DEPENDENCY INVERSION: nse_cask_convergence and nse_slab_benchmark link
+  `nse::engine nse_warnings` and nothing else, and the engine-headless leg
+  (NSE_BUILD_APP=OFF) builds both - they are deliberately not ctest cases, so
+  "builds", not "runs". No GUI reaches the tests.
+* INTERFACE SEGREGATION: the harness asks the RunSetup for compile-time facts
+  (cell_material, cell volumes via the TallySet) and reads tallies. It does not
+  touch the navigator, the process managers or the loop config - make_simulation
+  does that for it.
+* HOT PATH: nothing in this phase is inside the flight loop, the crossing block
+  or a cross-section lookup. The new check runs ONCE, at file-parse time, on a
+  function-local static - not per run, not per history, not per step. No
+  timing claim is made here: the ms/history measurement is P13's, and the
+  reconciliation driver's own wall clock is not comparable (its own flags, and
+  two engines' worth of work in one process).
+
+THE V-P9h GAP - A RECOMMENDATION, NOT A CHANGE
+----------------------------------------------
+The plan asks this phase to decide and record whether the review recommends
+committing golden cask numbers now. IT DOES NOT. It recommends pinning the
+run's ASSEMBLY exactly instead of its physics approximately, and leaving the
+work in G6 as the stage log does.
+
+The reason is that a Monte Carlo result does not degrade gracefully under a
+libm difference, and that is what makes goldens a false choice:
+
+  * BIT-EXACT goldens are a portability defect by R2's own finding, and worse
+    here than there. A one-ULP difference in pow or log does not move the answer
+    by one ULP; it changes a sampled branch, and from that point the two random
+    walks are unrelated. The answer moves by O(statistical noise). So bit-exact
+    cask numbers are locked to one libm on one platform, and ci.yml runs three.
+  * GOLDENS WITH A TOLERANCE therefore need a tolerance as wide as the walk
+    divergence - which is the statistical error itself, R ~ 6% converged and
+    ~35% at CI history counts. That is precisely the width of the bounds V-N5c
+    already asserts. It would add a number to maintain and almost no detection.
+
+What V-P9h existed to catch was never a physics regression - it was a REWIRE
+silently changing a run knob, and that has an exact, platform-independent pin:
+assert, off the RunSetup compiled from examples/cask.nse, every input the run
+consumes. test_run_setup.cpp's "compile: the cask scenario reproduces the
+hand-wired geometry" is already two thirds of it (six cells, the volumes, the
+importance column, four de-duplicated materials with the resin's thermal law,
+energy_cutoff, the four VR fields, both electron cuts). What it does not yet
+cover, and what this phase's reconciliation had to establish by running the
+engine twice, is:
+
+  * vr.weight_cutoff, which nothing observes anywhere;
+  * production_cutoff, which reaches THREE process factories and is asserted at
+    none of them;
+  * the process-set composition itself - which processes were registered, with
+    coupling on or off, with or without relaxation.
+
+Pinning those three is a handful of REQUIREs, costs no wall clock, is identical
+on every platform, and fails loudly for the one reason V-P9h cares about. The
+physics is already gated where physics belongs: the per-history V4 audit in
+Debug, the analytic slab, the buildup factors and the OpenMC code-to-code
+benchmark - none of which depends on the cask.
+
+Recorded also: V-P9h itself has now been re-verified once more, in a stronger
+form than the original (the deleted assembly against the current seam, C4
+isolated, bit-for-bit) - but it remains a MEASUREMENT, not a regression test,
+and this phase deliberately did not turn it into one.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=ON    455/455 passed
+  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   452/452 passed (the three nse_app
+                                              process cases correctly absent)
+  app-smoke: 60 frames under xvfb + llvmpipe, exit 0
+  scripts/ci-linux.sh build-test engine-headless app-smoke: "all selected jobs
+  passed", exit 0
+  Debug,   NSE_WERROR=ON, NSE_BUILD_APP=ON    455/455 passed    853 s
+                                              (the strict per-history energy
+                                               audit live throughout)
+  scripts/ci-linux.sh debug-build: "all selected jobs passed", exit 0
+
+The suite grew by exactly ONE case, "the cask harness assumptions hold for
+examples/cask.nse", and nothing was removed - measured rather than counted from
+the source, by stashing the change and re-registering: `ctest -N` reports 451
+on the stashed tree and 452 with it, in the same headless build directory.
+455 is that 452 plus the three nse_app process cases the app leg adds. 5 compiler
+warnings in the whole tree, all 5 in the FetchContent'd ImPlot sources
+(implot.cpp x3, implot_demo.cpp x2) - ZERO in our own targets, which is what
+NSE_WERROR=ON asserts.
+
+The three CLI checks, by hand as well as inside the runner:
+  nse_cli validate examples/cask.nse            -> "valid", exit 0
+  nse_cli print examples/cask.nse | cmp -        -> byte-identical, exit 0
+  nse_cli run examples/cask.nse --histories 20 --quiet -> exit 0
+
+All 452 registered names listed through `ctest -N` and scanned for CLAUDE.md's
+two rules: non-ASCII bytes 0, semicolons 0. The new case's name and its five
+tags are ASCII and semicolon-free.
+
+CONTAINER NOTE, for the next phase: this container did NOT start able to build
+the GUI - GLFW's configure failed first on a missing wayland-scanner and then
+on wayland-client/cursor/egl/xkbcommon - so build-test, app-smoke and
+debug-build could not configure at all. `apt-get update` followed by
+libwayland-bin, wayland-protocols, libwayland-dev, libxkbcommon-dev, xorg-dev,
+libgl1-mesa-dri and xvfb fixed it, and all four Linux jobs then ran. Worth
+recording because P10's findings say the GUI built there without saying what it
+took, and the first apt attempt failed on a stale index (a 404 on a superseded
+.deb) rather than on the network being closed.
+
+NO CASK NUMBER MOVED. The only executable change in this phase runs BEFORE any
+transport - a check over the parsed Scenario - and the only other edits are a
+renamed constant, deleted dead includes and comments. examples/cask.nse is
+untouched (`nse_cli print` is still byte-identical to it), and the
+reconciliation driver above is the direct evidence: every cask quantity on
+three arms is bit-equal to what the pre-G1 hand-wiring produces.
+
+
+P11 EXIT: MET
+-------------
+"The deleted hand-wiring reconciled line for line against cask.nse; a written
+recommendation on the V-P9h gap." Both, and the reconciliation was done by
+running the deleted code rather than reading it: 36 named bit-equality
+comparisons over three arms, 36 grid edges, 6 shell triples and 6 cell volumes,
+at zero differences, with C4 isolated so that everything else HAD to be exact.
+The recommendation is above and is a no to golden numbers, with the reason
+(a Monte Carlo answer moves by O(noise), not O(ulp), under a libm difference,
+so goldens are either platform-locked or no tighter than the bounds already
+there) and a cheaper alternative that catches what V-P9h actually cares about.
+
+The one defect is not in the arithmetic but in the trust: the rewire moved the
+cask into a file and left two cell indices and three tally switches behind as
+unchecked assumptions about it, where the failure modes are a segfault, an
+out-of-bounds read, and - the one that matters most - a residual fraction
+quietly measured over lead. Fixed, with a test verified failing when reverted
+and a real file edit shown turning from SEGFAULT into a sentence. P12 may start.
