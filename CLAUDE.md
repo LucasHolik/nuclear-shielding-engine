@@ -116,7 +116,10 @@ and do not let it drift from the code.
   `engine-headless` on macOS and Windows while ci.yml had
   them on ubuntu alone, so a macOS-only failure could sit green in CI
   indefinitely. Where a job genuinely cannot exist on a platform
-  (`app-smoke` needs a real window server, which hosted runners do not give),
+  (`app-smoke` needs a window server and a GL 3.3 driver: hosted Linux gets
+  both from xvfb + llvmpipe and ci.yml runs it there, hosted macOS and Windows
+  give neither, so the declared gap is macOS alone — the reason is written out
+  at the job),
   say so **in ci.yml at that job**, so the gap is a recorded decision rather
   than a silent difference. This is **enforced**, by the `ci parity` ctest
   case (`tests/process/check_ci_parity.cmake`): it reads the job/OS matrix out

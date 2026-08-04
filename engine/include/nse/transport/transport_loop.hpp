@@ -46,7 +46,11 @@ struct WeightControl
   // and its weight is unchanged), not invalid — which is exactly why R22 does
   // NOT accept "roulette is on" as a substitute for a positive weight_cutoff
   // under implicit capture. This comment said (0, 1); the rule set and the
-  // format spec both said (0, 1], and they are the ones with a test.
+  // format spec both said (0, 1], and they are the ones with a test — which,
+  // when the comment moved, bracketed the interval (0 and 1.5) and so pinned
+  // every value except the endpoint under dispute. p = 1 is now REQUIRED to
+  // validate, from the accepting side (test_scenario.cpp, R16), so tightening
+  // the rule back is a red test rather than a silent reversal.
   double roulette_survival = 0.25;
   // Deterministic floor: when implicit capture shrinks the weight below
   // this, deposit the remaining (negligible) weighted energy locally and
