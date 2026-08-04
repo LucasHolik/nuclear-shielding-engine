@@ -293,15 +293,44 @@ if(NSE_PROCESS_CASE_COUNT LESS NSE_PROCESS_CASE_FLOOR)
     "needs no shell, and docs/edge_cases.txt on the one gap that is real.")
 endif()
 
-# The other half - that every case nse_tests holds actually reached ctest -
-# can only be seen once the binary exists, so it is a ctest case rather than a
-# configure-time check.
+# CMake-script ctest cases that are neither a Catch2 case nor a process case.
+# Counted for the same reason the process cases are: the inventory case below
+# balances the books over EVERY registered test, so one of these appearing
+# without being counted would fail it - which is how the first one of them
+# announced itself.
+function(nse_add_script_test name)
+  set_property(GLOBAL APPEND PROPERTY NSE_SCRIPT_CASES "${name}")
+  add_test(NAME "${name}" COMMAND ${ARGN})
+endfunction()
+
+# That the two definitions of CI still describe the same jobs on the same
+# platforms. A source-level property, so one platform running it is enough -
+# but it is a plain ctest case rather than a configure-time check because it
+# reads scripts/ and .github/, neither of which the build otherwise touches,
+# and a red test is a better report than a refused configure.
+nse_add_script_test("ci parity: ci.yml and the local runners describe the same jobs"
+  "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_ci_parity.cmake")
+
+# The other half of the inventory - that every case nse_tests holds actually
+# reached ctest - can only be seen once the binary exists, so it is a ctest
+# case rather than a configure-time check.
+#
+# Registered LAST, and it counts itself: what it needs is the number of ctest
+# tests that did NOT come from Catch2 discovery, which is only final once
+# every other case is declared. Add further script cases ABOVE this one.
+set_property(GLOBAL APPEND PROPERTY NSE_SCRIPT_CASES
+             "test inventory: nothing vanished between the binary and ctest")
+get_property(nse_script_cases GLOBAL PROPERTY NSE_SCRIPT_CASES)
+list(LENGTH nse_script_cases NSE_SCRIPT_CASE_COUNT)
+math(EXPR NSE_NON_CATCH_CASE_COUNT
+     "${NSE_PROCESS_CASE_COUNT} + ${NSE_SCRIPT_CASE_COUNT}")
 add_test(NAME "test inventory: nothing vanished between the binary and ctest"
   COMMAND "${CMAKE_COMMAND}"
     "-DNSE_TESTS_EXE=$<TARGET_FILE:nse_tests>"
     "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
     "-DCTEST_EXE=${CMAKE_CTEST_COMMAND}"
-    "-DPROCESS_COUNT=${NSE_PROCESS_CASE_COUNT}"
+    "-DNON_CATCH_COUNT=${NSE_NON_CATCH_CASE_COUNT}"
     "-DCATCH_FLOOR=${NSE_CATCH_CASE_FLOOR}"
     "-DCONFIG=$<CONFIG>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_inventory.cmake")
