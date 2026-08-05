@@ -34,11 +34,7 @@ import math
 
 #: 2 pi r_e^2 m_e c^2 N_A in MeV cm^2 / g (per unit A).
 XI_COEFF_MEV_CM2_G = (
-    2.0
-    * math.pi
-    * (2.8179403262e-13) ** 2
-    * 0.51099895
-    * 6.02214076e23
+    2.0 * math.pi * (2.8179403262e-13) ** 2 * 0.51099895 * 6.02214076e23
 )
 
 ELECTRON_MASS_MEV = 0.51099895
