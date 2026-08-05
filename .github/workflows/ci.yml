@@ -144,6 +144,40 @@ jobs:
       - name: Smoke run (60 frames, headless X)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 60
 
+  # The offline data pipeline (tools/data_pipeline) is the only Python we ship,
+  # and it is Phase 0's project gate - the ONE place raw evaluated formats are
+  # ever read (CLAUDE.md). Until its own pytest suite runs somewhere, this job
+  # is the only automated check it has, and it asks two different questions:
+  #   FORMAT  the tree is a fixed point under the PINNED ruff (the version is
+  #           part of the style - see .clang-format's header for the argument
+  #           and tools/data_pipeline/pyproject.toml for ruff's half of it);
+  #   LINT    the rule set that pyproject NAMES, rather than whatever ruff's
+  #           defaults happen to be in the installed version.
+  # scripts/format.sh refuses a ruff of the wrong series, so a green run here
+  # means the pinned one ran.
+  #
+  # Linux only, and that is not a gap in the parity sense: ruff is a static
+  # analyser over committed text, so it gives the same verdict on every OS -
+  # unlike the C++ jobs, where the platform IS the thing under test. Running it
+  # three times would buy nothing but three times the minutes.
+  python-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The pin lives in tools/data_pipeline/pyproject.toml's [dev] extra; this
+      # installs ruff ALONE rather than the extra, because the extra's siblings
+      # drag in the whole pinned scientific stack (numpy/scipy/pandas/openmc)
+      # that only the pipeline's own tests need. Keep the version in step.
+      - name: Install the pinned ruff
+        run: pip install ruff==0.16.1
+      - name: Format check (ruff format --check)
+        run: scripts/format.sh --py --check
+      - name: Lint (ruff check)
+        run: ruff check tools/data_pipeline
+
   # Debug configuration (assertions on; the per-history energy-conservation
   # assertion lives in Debug builds from Phase 4 on).
   #

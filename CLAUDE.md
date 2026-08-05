@@ -106,8 +106,12 @@ and do not let it drift from the code.
   `.github/workflows/ci.yml` and the local runners (`scripts/ci-linux.sh`,
   `ci-linux-docker.sh`, `ci-mac.sh`, `ci-windows.bat`) describe the same jobs
   — `build-test`, `engine-headless`, `debug-build` everywhere, plus
-  `app-smoke` on the Linux and macOS runners, which have a window server
-  (`ci-windows.bat` therefore has three). A runner's job must reproduce the
+  `app-smoke` on the Linux and macOS runners, which have a window server, plus
+  `python-lint` on the Linux ones only (`ci-windows.bat` therefore has three).
+  `python-lint` is Linux-only for a different reason from `app-smoke`'s: ruff
+  is a static analyser over committed text and returns the same verdict on
+  every OS, so the other platforms would buy nothing — where the C++ jobs exist
+  *because* the platform is the thing under test. A runner's job must reproduce the
   ci.yml job of the **same name on the same OS**, including which platforms it
   runs on. Changing a job means changing it in both. This is not tidiness:
   the local runners are the only CI most changes ever see, so a job that

@@ -39,8 +39,9 @@ tree is reformatted once in a commit that does nothing else.
           63 files reformatted; all four CI jobs green afterwards.
   Python  ruff 0.16 (reference 0.16.1), pinned in tools/data_pipeline's [dev]
           extra - ruff is 0.x, so the MINOR is its breaking unit. 4 files of
-          41 reformatted; every file still compiles and the lint findings are
-          unchanged at 20 (see U4 - nothing runs that linter either).
+          41 reformatted; every file still compiles. The linter came with it
+          (see U4): its rule set is now stated in pyproject rather than
+          inherited from ruff's version-dependent defaults, and it runs in CI.
 
 scripts/format.sh reads both versions and REFUSES a mismatch with the install
 line, rather than reformatting the tree to whatever the local box has;
@@ -159,8 +160,25 @@ whoever remembers.
 -------------------------------------------------------------------------------
 U4  RUN THE DATA PIPELINE'S OWN TESTS IN CI (optional, rides with U3)
 -------------------------------------------------------------------------------
-Status:   open, optional in this window
+Status:   HALF DONE - the linter half landed 2026-08-05; the TESTS are the
+          part still open
 Is:       Part B of future_work.txt FW-1, which stays there in full
+
+WHAT LANDED. A `python-lint` job, in ci.yml (ubuntu) and both Linux runners,
+running `ruff format --check` and `ruff check` over tools/data_pipeline. Linux
+only, and deliberately not a parity gap: ruff reads committed text and gives
+the same verdict everywhere, unlike the C++ jobs where the platform IS the
+thing under test. The image the docker runner uses gained python3 + the pinned
+ruff. The 20 findings that linter had never reported are dealt with: 11 fixed
+(a dead assignment, an unused import, four unpacked values nobody read, three
+noqa directives suppressing nothing, three unsorted import blocks), 2 ignored
+with the reason written at the rule, and 9 left for later by NOT selecting
+their families - B008, B023, SIM102, BLE001, each of which needs a judgement
+call about behaviour. That is the honest ordering: enabling a rule whose fixes
+cannot be tested is how a linter becomes a thing people suppress. They go on
+with the tests below.
+
+WHAT IS STILL OPEN - the tests themselves:
 
 tools/data_pipeline holds 17 test files - binary-format round trips, the
 committed-binary checks, the XCOM/ESTAR validation gates, the openmc-isolation
@@ -174,9 +192,9 @@ into a fact. Measured while pinning ruff, so the shape of the job is known: with
 pytest alone, 2 of the 17 test modules collect and 15 fail on `No module named
 numpy`, so the job installs the pinned scientific stack first - the same set
 FW-1 Part A describes, which is the easy direction on Linux and the hard one on
-Windows. Worth including `ruff check` in the same job: the repo has a linter it
-has never run, and it currently reports 20 findings (unused imports, nested
-ifs, a blind except) that nobody has looked at because nothing looks. It is worth doing before anyone attempts the Windows port (FW-1
+Windows. It can extend the python-lint job rather than add a sixth (same OS,
+same parity cost), and when it exists, turn on the four deferred rule families
+above and fix what they flag WITH a suite to prove the fixes. It is worth doing before anyone attempts the Windows port (FW-1
 Part A), because a port with no regression net is how you end up with a
 pipeline that runs everywhere and produces different bytes on each platform -
 which is worse than the problem it set out to solve.
