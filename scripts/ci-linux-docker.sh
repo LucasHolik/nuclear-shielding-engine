@@ -75,6 +75,31 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
 
   [[ "$CLEAN" == "1" ]] && { echo "==> cleaning build dirs"; rm -rf "$DIR_MAIN" "$DIR_HEADLESS" "$DIR_DEBUG"; }
 
+  # CRLF GUARD. A Windows checkout can hand this container carriage-returned
+  # shell scripts, and bash then fails on something it cannot name:
+  #     /usr/bin/env: 'bash\r': No such file or directory
+  # which says nothing about line endings and points at no file. .gitattributes
+  # pins *.sh to LF, but a git attribute only applies when a file is CHECKED
+  # OUT, so a clone made before that pin keeps its CRLF copies indefinitely -
+  # and only for the files no later commit happened to rewrite, which is why
+  # this surfaced in `lint` (it runs format.sh) while every other job passed.
+  # Checked up front rather than where it bites: the alternative is discovering
+  # it after the eight minutes the earlier jobs take.
+  crlf=""
+  for f in scripts/*.sh; do
+    [[ -f "$f" ]] || continue
+    grep -q $'\r' "$f" && crlf="$crlf $f"
+  done
+  if [[ -n "$crlf" ]]; then
+    echo "ci-linux-docker.sh: CRLF line endings in:$crlf" >&2
+    echo "  bash cannot run these. Refresh the working tree once, from the" >&2
+    echo "  repo root, to re-check-out every file under .gitattributes:" >&2
+    echo "      git rm --cached -r . && git reset --hard" >&2
+    echo "  Nothing is committed by that and no content changes: the files are" >&2
+    echo "  already LF in git, it is only your working copy that is not." >&2
+    exit 1
+  fi
+
   run_cli_checks() {
     # nse_cli against the committed reference scenario (Phase 9 G1-D10):
     # validate, print-idempotence (byte for byte), and a short real run. Run
