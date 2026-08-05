@@ -9,12 +9,13 @@
 # C++ is formatted under engine/, app/, cli/, and tests/. Python is formatted
 # under tools/data_pipeline/.
 #
-# THE clang-format MAJOR VERSION IS PINNED (see .clang-format for why and for
-# how to install it). This script REFUSES to run on a different major rather
-# than reformatting the tree to another version's taste - the failure mode that
-# makes a formatting run untrustworthy as a no-op, and so stops it being run.
-# Set CLANG_FORMAT=/path/to/clang-format-22 to point at a specific binary when
-# it is not the one on PATH.
+# BOTH FORMATTER VERSIONS ARE PINNED - clang-format's major (see .clang-format)
+# and ruff's 0.x minor (see tools/data_pipeline/pyproject.toml's [dev] extra),
+# each of which is that tool's breaking unit. This script REFUSES to run on a
+# different one rather than reformatting the tree to another version's taste -
+# the failure mode that makes a formatting run untrustworthy as a no-op, and so
+# stops it being run at all. Set CLANG_FORMAT=/path/to/clang-format-22 or
+# RUFF=/path/to/ruff to point at a specific binary when it is not on PATH.
 #
 # Usage:
 #     scripts/format.sh [options]
@@ -48,7 +49,7 @@ while [[ $# -gt 0 ]]; do
     --cpp)      WANT_CPP=1 ;;
     --py)       WANT_PY=1 ;;
     -h|--help)
-      sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     *)
       echo "format.sh: unknown option '$1' (try --help)" >&2
@@ -137,19 +138,52 @@ fi
 # --- Python (ruff format) ----------------------------------------------------
 if [[ "${DO_PY}" -eq 1 ]]; then
   PY_DIR="tools/data_pipeline"
-  if ! command -v ruff >/dev/null 2>&1; then
-    echo "format.sh: ruff not found." >&2
-    echo "  pip install ruff   (or: pipx install ruff)" >&2
+  # The pinned series, and the exact build the committed formatting was produced
+  # by. ruff is 0.x, so the SERIES is major.minor. Keep both in step with
+  # pyproject.toml's [dev] extra when bumping.
+  RUFF_SERIES=0.16
+  RUFF_REFERENCE=0.16.1
+  RUFF_BIN="${RUFF:-ruff}"
+
+  if ! command -v "${RUFF_BIN}" >/dev/null 2>&1; then
+    echo "format.sh: '${RUFF_BIN}' not found. This repo pins ruff" >&2
+    echo "  ${RUFF_SERIES} (reference build ${RUFF_REFERENCE}):" >&2
+    echo "      pip install ruff==${RUFF_REFERENCE}" >&2
+    echo "  or, with the rest of the pipeline's dev set:" >&2
+    echo "      pip install -e 'tools/data_pipeline[dev]'" >&2
+    echo "  Set RUFF=<path> to choose a binary that is not on PATH." >&2
     exit 1
   fi
+
+  # `ruff --version` prints e.g. "ruff 0.16.1" - take the FIRST dotted number
+  # (a greedy leading `.*` would walk past the dots and capture the patch alone).
+  ruff_version="$("${RUFF_BIN}" --version | sed -n 's/[^0-9]*\([0-9][0-9.]*\).*/\1/p')"
+  ruff_series="$(printf '%s' "${ruff_version}" | cut -d. -f1,2)"
+  if [[ -z "${ruff_version}" ]]; then
+    echo "format.sh: could not read a version out of '${RUFF_BIN} --version':" >&2
+    echo "    $("${RUFF_BIN}" --version)" >&2
+    echo "  Refusing rather than guessing - a formatter of unknown version is" >&2
+    echo "  exactly what the pin exists to stop." >&2
+    exit 1
+  fi
+  if [[ "${ruff_series}" != "${RUFF_SERIES}" ]]; then
+    echo "format.sh: '${RUFF_BIN}' is version ${ruff_version}, but" >&2
+    echo "  tools/data_pipeline is formatted with ruff ${RUFF_SERIES}" >&2
+    echo "  (reference ${RUFF_REFERENCE}). Running it would reformat files" >&2
+    echo "  nobody touched, which is why this is a refusal and not a warning." >&2
+    echo "      pip install ruff==${RUFF_REFERENCE}" >&2
+    echo "  Bumping the pin is deliberate: see pyproject.toml's [dev] extra." >&2
+    exit 1
+  fi
+
   if [[ "${CHECK}" -eq 1 ]]; then
-    echo "==> ruff format --check ${PY_DIR}"
-    if ! ruff format --check "${PY_DIR}"; then
+    echo "==> ${RUFF_BIN} ${ruff_version} format --check ${PY_DIR}"
+    if ! "${RUFF_BIN}" format --check "${PY_DIR}"; then
       status=1
     fi
   else
-    echo "==> ruff format ${PY_DIR}"
-    ruff format "${PY_DIR}"
+    echo "==> ${RUFF_BIN} ${ruff_version} format ${PY_DIR}"
+    "${RUFF_BIN}" format "${PY_DIR}"
   fi
 fi
 
