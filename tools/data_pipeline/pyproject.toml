@@ -23,7 +23,18 @@ dependencies = [
 test = ["pytest>=7"]
 # Formatter/linter for scripts/format.sh. Separate from `test` so CI test runs
 # don't drag in ruff, and so `pip install -e '.[dev]'` sets up a dev box.
-dev = ["ruff>=0.6"]
+#
+# PINNED, for the reason .clang-format's header gives at length: a formatter's
+# version is part of the style. ruff is 0.x, so its MINOR is the breaking unit
+# (0.16 is to ruff what 22 is to clang-format), and its formatting does change
+# between minors. Unpinned, `ruff format` on one box reformats files another box
+# just formatted, and a formatting run that is not trustworthy as a no-op stops
+# being run at all. scripts/format.sh ENFORCES the 0.16 series and refuses
+# another, so this pin cannot quietly stop being true.
+#
+# Bumping it is deliberate: change it here and in scripts/format.sh, reformat
+# tools/data_pipeline in a commit that does NOTHING else, and say so.
+dev = ["ruff==0.16.1"]
 
 [tool.setuptools]
 packages = ["data_pipeline"]
@@ -31,6 +42,7 @@ packages = ["data_pipeline"]
 [tool.ruff]
 # Formatter config for scripts/format.sh (the repo's Python "prettier").
 # C++ uses 2-space indent (.clang-format); Python keeps its PEP-8 4-space norm.
+# The ruff VERSION is pinned in the [dev] extra above, not here.
 target-version = "py310"
 line-length = 88
 indent-width = 4
