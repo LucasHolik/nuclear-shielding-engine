@@ -9,6 +9,12 @@
 # use scripts/ci-linux.sh instead; reach for this one when you want the exact
 # ubuntu:24.04 environment CI uses, or when you are not on Linux at all.
 #
+# THIS FILE IS BASH, so a Windows host invokes it through
+# scripts\ci-linux-docker.bat, which ports the HOST half only (image build,
+# docker run) and then re-enters THIS script inside the container with
+# NSE_IN_CI_CONTAINER=1. The job bodies below are therefore the only copy that
+# exists, on every platform — change them here and both front ends follow.
+#
 # The CI workflow (.github/workflows/ci.yml) has five Linux jobs:
 #     build-test       Release + -Werror, engine + app + tests   (ubuntu leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
@@ -25,13 +31,17 @@
 #   - the Windows jobs -> run natively on a Windows box: scripts\ci-windows.bat
 #     (Neither can run in Docker from here: macOS containers don't exist, and
 #     Windows containers need a Windows host. With no Windows machine handy,
-#     the GitHub workflow_dispatch job remains the Windows backstop.)
+#     the GitHub workflow_dispatch job remains the Windows backstop. Note the
+#     asymmetry: a Windows host CAN run everything in THIS file, via the .bat
+#     above — what it cannot do is host the macOS or the MSVC jobs.)
 #
 # Usage:
 #     scripts/ci-linux-docker.sh [options] [job ...]
 #
-# Jobs (default: all four):  build-test  engine-headless  app-smoke  debug-build
-# ('smoke' / 'headless' / 'debug' / 'test' are accepted as short aliases.)
+# Jobs (default: all five):
+#     build-test  engine-headless  app-smoke  debug-build  lint
+# ('test' / 'headless' / 'smoke' / 'debug' / 'fmt' / 'format' are accepted as
+# short aliases.)
 #
 # Options:
 #     --rebuild-image   Force a rebuild of the local-CI Docker image.
@@ -160,11 +170,17 @@ while [[ $# -gt 0 ]]; do
     --rebuild-image) REBUILD=1 ;;
     --amd64)         PLATFORM_ARGS=(--platform linux/amd64) ;;
     -c|--clean)      CLEAN=1 ;;
-    # Through the Options block (line 40), like the sibling runners - the range
-    # used to stop at 31, which is one line BEFORE "# Options:", so the two
-    # flags only this runner has (--rebuild-image, --amd64) were undiscoverable
-    # from the help that lists itself.
-    -h|--help)       sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # The WHOLE header block, found rather than numbered. A line range is what
+    # this help has already got wrong twice: it once stopped at 31, one line
+    # before "# Options:", hiding the two flags only this runner has; and it
+    # stopped mid-option again the moment the header grew. The rule "print the
+    # comment block, stop at the first line that is not one" cannot drift,
+    # because it is stated in terms of the thing it is describing. (The sibling
+    # runners still use ranges; they are shorter and have not moved.)
+    -h|--help)
+      awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' \
+        "${BASH_SOURCE[0]}"
+      exit 0 ;;
     # Job selectors (with friendly aliases).
     build-test|test)          SELECTED+=(build-test) ;;
     engine-headless|headless) SELECTED+=(engine-headless) ;;

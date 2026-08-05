@@ -104,10 +104,16 @@ and do not let it drift from the code.
   test headless.
 - **CI is one definition in two places, and they move together.**
   `.github/workflows/ci.yml` and the local runners (`scripts/ci-linux.sh`,
-  `ci-linux-docker.sh`, `ci-mac.sh`, `ci-windows.bat`) describe the same jobs
+  `ci-linux-docker.sh`, `ci-linux-docker.bat`, `ci-mac.sh`, `ci-windows.bat`)
+  describe the same jobs
   — `build-test`, `engine-headless`, `debug-build` everywhere, plus
   `app-smoke` on the Linux and macOS runners, which have a window server, plus
-  `lint` on the Linux ones only (`ci-windows.bat` therefore has three). `lint`
+  `lint` on the Linux ones only (`ci-windows.bat` therefore has three).
+  The two `ci-linux-docker` runners are one runner with two front ends: the
+  `.bat` ports only the HOST half (image build, `docker run`) and re-enters the
+  `.sh` inside the container, so the job bodies exist once. They still both
+  carry a default job list, and the parity check reads both — that is the
+  intended redundancy, since a drifting default is exactly what it is for. `lint`
   is the static-check job — formatting for **both** languages under the pinned
   formatters, and ruff's rule set over `tools/data_pipeline` — and it is
   Linux-only for a different reason from `app-smoke`'s: both tools read

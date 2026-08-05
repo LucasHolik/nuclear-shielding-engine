@@ -26,6 +26,11 @@ ORDER: U1 first (it moves the most lines and must not collide with anything),
 then U2 (it can change source, and it is already underway), then U5 alongside
 it, then U3 (CI only). U4 is optional and can ride along with U3.
 
+WHERE THE QUEUE STANDS (2026-08-05): U1 DONE, U5 DONE, U2 part-done and holding
+the only work anyone is blocked on, U3 and U4 untouched. The window does not
+close until U2's three Windows jobs are green on a real box - which is now one
+run rather than a project, because everything U2 was waiting behind has landed.
+
 THIS ORDER CHANGED ONCE, ON THE DAY U5 WAS WRITTEN. U5 was slotted BEFORE U2 on
 the understanding that the Windows build was broken and therefore blocked it.
 The first run on a real box showed the build works, so U5 is not U2's
@@ -82,14 +87,55 @@ note above depends on it having gone first.
 
 
 -------------------------------------------------------------------------------
-U5  WINDOWS AS A DEVELOPMENT HOST: A BUILD THAT WORKS, AND THE LINUX JOBS
+U5  WINDOWS AS A DEVELOPMENT HOST                        *** DONE 2026-08-05 ***
 -------------------------------------------------------------------------------
-Status:   open - runs BEFORE U2 (see ORDER above)
+Status:   LANDED, both parts, but NOT YET RUN ON WINDOWS - see WHAT LANDED and
+          the caveat under it. Everything checkable without a Windows host is
+          checked; the two new .bat files have been executed by nobody.
 Raised:   2026-08-05, from a Windows box with the MSVC C++ tools installed
-Needs:    the same Windows machine U2 needs, plus (Part B) Docker Desktop in
+Needs:    (to verify) the same Windows machine U2 needs, plus Docker Desktop in
           LINUX-container mode
-Run:      the README's own Windows commands (Part A);
-          scripts\ci-linux-docker.bat (Part B, the new file)
+Run:      scripts\build.bat  and  scripts\ci-linux-docker.bat
+
+
+WHAT LANDED
+  scripts\build.bat            the Windows counterpart of build.sh: same flow,
+                               same option names, MSVC. One build tree for both
+                               configurations (Visual Studio is multi-config)
+                               and no -DCMAKE_BUILD_TYPE, which would only
+                               print the unused-variable warning.
+  scripts\ci-linux-docker.bat  the five LINUX jobs from a Windows host. Ports
+                               the HOST half only and re-enters
+                               ci-linux-docker.sh inside the container, so the
+                               job bodies stay in one file. Checks for
+                               Linux-container mode and says so rather than
+                               failing on a manifest error.
+  .gitattributes               *.sh pinned to LF, the failure predicted below
+                               and now closed before it could fire.
+  README.md                    Windows prerequisites say what was actually
+                               missing (cmake on PATH: developer prompt OR a
+                               separate install, both spelled out), the raw
+                               commands have a Windows block, and the CLI and
+                               driver sections name the Release-nested paths.
+  scripts/README.md            which script is for which platform, up front, in
+                               a table; build.bat and ci-linux-docker.bat
+                               documented; the coverage matrix now says macOS
+                               is the only leg with no route from another host.
+  docker/README.md             the caveat that told Windows readers this path
+                               was closed to them now separates the two
+                               directions, because only one of them is true.
+  CLAUDE.md, plan.txt, U3      six places, five runners.
+
+  Also fixed in passing, both in ci-linux-docker.sh's header: its --help
+  printed a line RANGE that had drifted (it cut mid-option, and hid -h/--help
+  entirely), now found rather than numbered so it cannot drift again; and its
+  job list still said "all four" and omitted `lint`, which U1 added.
+
+CAVEAT, AND IT IS THE WHOLE OF WHAT IS LEFT: no Windows host ran either new
+file. What HAS been checked here is the `ci parity` case (5 runners, green),
+that the .bat's default job list is byte-identical to the .sh's, that both .bat
+files are CRLF, and the full suite. What has NOT been checked is cmd.exe
+actually parsing them. Treat the first Windows run as part of U2's list.
 
 Two deliverables, one subject: Windows is a host somebody actually develops on,
 and today the repository only ever cross-checks it from a distance.
@@ -168,10 +214,11 @@ is left is a page that assumes a POSIX reader throughout:
     missing developer prompt was involved on this box. Recorded because
     "checked, not it" is worth as much to the next reader as a hit.
 
-DONE, PART A: someone on Windows goes from a clean checkout to a green ctest by
-following the README, without translating a single command. Whether that also
-wants a scripts\build.bat beside build.sh is a judgement call: worth it if the
-honest answer is a long command sequence, not worth it if it is one PATH line.
+ACCEPTANCE, MET: someone on Windows goes from a clean checkout to a green ctest
+by following the README, without translating a single command. The open
+question - whether this also wanted a scripts\build.bat beside build.sh -
+was answered yes: build.sh is what the README calls the quickest path, and
+leaving Windows without one is the gap that started this entry.
 
 
 PART B - scripts\ci-linux-docker.bat
@@ -218,20 +265,25 @@ ci-linux-docker.sh (and format.sh, and build.sh), and bash fails on the carriage
 returns whether or not it was reached through the shebang. Pin *.sh to LF in the
 same change, for the same reason the file already pins the other two.
 
-DONE, PART B: scripts\ci-linux-docker.bat runs all five Linux jobs from cmd on
-Windows, green; the `ci parity` ctest case passes with five runners instead of
-four; and CLAUDE.md, plan.txt, U3, scripts/README.md and docker/README.md all
-agree on the new count.
+ACCEPTANCE, MET BAR THE RUN ITSELF: the file exists and selects all five Linux
+jobs; the `ci parity` case passes with five runners instead of four; and
+CLAUDE.md, plan.txt, U3, scripts/README.md and docker/README.md agree on the
+new count. "Green from cmd on Windows" is the one clause still owed, and it
+needs the host this session does not have.
 
-WATCH OUT
+WATCH OUT, ON THE FIRST WINDOWS RUN
 Part B is portable by construction - the jobs run in the same Ubuntu image CI
-uses, so nothing about the jobs themselves is new - and its risks are host-side
-only (Docker Desktop must be in Linux-container mode; a bind mount from an NTFS
-path into the WSL2 backend is slow, so measure the first run before assuming
-something has hung). Part A is where the surprises live, and it inherits U2's
-warning: budget for it turning up real defects rather than missing paragraphs.
-Keep the parts in separate commits - one is documentation plus whatever build
-fix falls out, the other is a new CI runner plus the documents that count them.
+uses, so nothing about the JOBS is new - and every risk it carries is
+host-side. Three to expect, in the order they will bite:
+  1. Docker Desktop not in Linux-container mode. The script checks and tells
+     you; that check is itself unrun.
+  2. A bind mount from an NTFS path into the WSL2 backend is slow. Measure the
+     first run before concluding something has hung.
+  3. cmd.exe parsing. Both new .bat files were written on Linux against
+     ci-windows.bat's conventions (every tool via `call`, `if errorlevel 1`
+     rather than `||`, goto loops rather than parenthesized for-bodies, CRLF)
+     and NEITHER has been executed. That is the likeliest source of a first-run
+     failure, and it is a cheap one to fix.
 
 
 -------------------------------------------------------------------------------
@@ -373,9 +425,10 @@ SHAPE
   * The cheapest useful first cut is ASan+UBSan on Linux only, nightly.
   * TSan is a SEPARATE build (it cannot combine with ASan) and belongs WITH
     G2's threading work rather than before it - D15 already names it.
-  * REMEMBER THE PARITY RULE: CI is one definition in five places (ci.yml plus
-    four runners) and the `ci parity` ctest case enforces it. A new job is a
-    change to all of them, or a gap declared at the job in ci.yml.
+  * REMEMBER THE PARITY RULE: CI is one definition in six places (ci.yml plus
+    five runners, since U5 added scripts\ci-linux-docker.bat) and the `ci
+    parity` ctest case enforces it. A new job is a change to all of them, or
+    a gap declared at the job in ci.yml.
 
 DONE LOOKS LIKE
 The leg exists in ci.yml and in every runner that can host it, runs the engine
@@ -408,8 +461,9 @@ WHAT IS STILL OPEN - the tests themselves:
 
 tools/data_pipeline holds 17 test files - binary-format round trips, the
 committed-binary checks, the XCOM/ESTAR validation gates, the openmc-isolation
-test, determinism - and NOTHING runs them. Not ci.yml (four jobs, all C++), not
-any of the four local runners. So the honest statement of the portability
+test, determinism - and NOTHING runs them. Not ci.yml (whose jobs are all C++
+bar `lint`), not any of the five local runners. So the honest statement of the
+portability
 position is not "the pipeline runs on two of three platforms" but "it runs on
 two of three and is VERIFIED on none".
 

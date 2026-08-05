@@ -33,20 +33,42 @@ All platforms: **CMake ≥ 3.24** and a C++20 compiler.
   `sudo apt-get install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols`
   (package names for Debian/Ubuntu; equivalents elsewhere).
 - **macOS**: Xcode command-line tools (`xcode-select --install`).
-- **Windows**: Visual Studio 2022 (Desktop development with C++).
+- **Windows**: Visual Studio 2022 **or newer** with the *Desktop development
+  with C++* workload (that is MSVC — the compiler this project is built and
+  CI-tested with on Windows), **and `cmake` reachable on `PATH`**. The second
+  half is the one that catches people out: Visual Studio *does* ship a CMake,
+  but only puts it on `PATH` inside its own developer prompt. So either
+  - open **"x64 Native Tools Command Prompt for VS"** (or *Developer Command
+    Prompt*, or *Developer PowerShell*) and build from there, **or**
+  - install CMake separately so any shell can see it —
+    `scoop install cmake`, `winget install Kitware.CMake`,
+    `choco install cmake`, `pip install cmake`, or the installer from
+    [cmake.org](https://cmake.org/download/) with "add to PATH" ticked.
+
+  Either route is fine and they are interchangeable; from a plain PowerShell
+  with neither, `cmake` is simply not a command and nothing builds. On
+  Windows on ARM the same applies, with an ARM64 toolchain.
 
 ## Build, test, run
 
 The quickest path is the helper script, which runs the whole
-configure → build → test flow in parallel across all cores:
+configure → build → test flow in parallel across all cores. There is one per
+platform family — `build.sh` is bash (Linux and macOS), `build.bat` is its
+Windows counterpart:
 
 ```sh
 ./scripts/build.sh          # Release: build engine + app + tests, then ctest
 ./scripts/build.sh --run    # ...and launch the GUI afterwards
 ```
 
+```bat
+scripts\build.bat           :: the same, on Windows (MSVC)
+scripts\build.bat --run
+```
+
 See [`scripts/README.md`](scripts/README.md) for all options (`--debug`,
-`--no-app`, `--clean`, `--werror`, `--jobs N`, …). The equivalent raw commands:
+`--no-app`, `--clean`, `--werror`, `--jobs N`, …); both scripts take the same
+ones. The equivalent raw commands:
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release   # configure (fetches pinned deps)
@@ -55,7 +77,22 @@ ctest --test-dir build -C Release           # run the unit tests
 ./build/app/nse_app                         # open the GUI
 ```
 
-On Windows the app lands at `build\app\Release\nse_app.exe`.
+On **Windows** the same four steps, with two differences — Visual Studio is a
+*multi-config* generator, so the configuration is chosen when you build and
+test rather than when you configure, and the binaries nest under it:
+
+```bat
+cmake -B build                              :: configure (fetches pinned deps)
+cmake --build build --config Release        :: build engine + app + tests
+ctest --test-dir build -C Release           :: run the unit tests
+build\app\Release\nse_app.exe               :: open the GUI
+```
+
+Passing `-DCMAKE_BUILD_TYPE=Release` there does no harm, but it also does
+nothing except print *"Manually-specified variables were not used by the
+project"* — `--config` is what selects the configuration. Swap `Release` for
+`Debug` to build both from the one tree, which is why there is no separate
+`build-debug\` on Windows.
 
 `nse_app --frames N` renders exactly N frames and exits (the headless CI
 smoke hook; also handy for quick sanity checks). `nse_app --scenario FILE` opens
@@ -65,6 +102,11 @@ a different scenario; the default is `examples/cask.nse`.
 
 `nse_cli` needs no GUI and no display, and it is the same run path the app
 drives — so a number you see in the GUI is reproducible from a shell.
+
+The commands below are written for a POSIX shell. On Windows the binary is at
+`build\cli\Release\nse_cli.exe` (and the acceptance drivers in the next section
+at `build\tests\Release\*.exe`); everything after the executable name is
+identical.
 
 ```sh
 ./build/cli/nse_cli validate examples/cask.nse   # semantic check, no run
