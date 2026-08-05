@@ -89,9 +89,9 @@ note above depends on it having gone first.
 -------------------------------------------------------------------------------
 U5  WINDOWS AS A DEVELOPMENT HOST                        *** DONE 2026-08-05 ***
 -------------------------------------------------------------------------------
-Status:   LANDED, both parts, but NOT YET RUN ON WINDOWS - see WHAT LANDED and
-          the caveat under it. Everything checkable without a Windows host is
-          checked; the two new .bat files have been executed by nobody.
+Status:   LANDED. ci-linux-docker.bat has since RUN on Windows: four of five
+          jobs green in the container, the fifth caught a real gap in the
+          line-ending fix, now closed. build.bat is still unrun.
 Raised:   2026-08-05, from a Windows box with the MSVC C++ tools installed
 Needs:    (to verify) the same Windows machine U2 needs, plus Docker Desktop in
           LINUX-container mode
@@ -110,8 +110,10 @@ WHAT LANDED
                                job bodies stay in one file. Checks for
                                Linux-container mode and says so rather than
                                failing on a manifest error.
-  .gitattributes               *.sh pinned to LF, the failure predicted below
-                               and now closed before it could fire.
+  .gitattributes               *.sh pinned to LF. This closed the hazard for
+                               every FUTURE checkout but not for existing ones,
+                               which is how it still fired - see FIRST WINDOWS
+                               RUN below, and the guard added for it.
   README.md                    Windows prerequisites say what was actually
                                missing (cmake on PATH: developer prompt OR a
                                separate install, both spelled out), the raw
@@ -131,11 +133,36 @@ WHAT LANDED
   entirely), now found rather than numbered so it cannot drift again; and its
   job list still said "all four" and omitted `lint`, which U1 added.
 
-CAVEAT, AND IT IS THE WHOLE OF WHAT IS LEFT: no Windows host ran either new
-file. What HAS been checked here is the `ci parity` case (5 runners, green),
-that the .bat's default job list is byte-identical to the .sh's, that both .bat
-files are CRLF, and the full suite. What has NOT been checked is cmd.exe
-actually parsing them. Treat the first Windows run as part of U2's list.
+FIRST WINDOWS RUN, SAME DAY: ci-linux-docker.bat WORKS. Reported from the box:
+cmd parsed it, Docker Desktop built the image, and four of the five Linux jobs
+ran green inside the container - 456 tests passed in 509 s. The count is the
+right one: 456 is 453 plus the three nse_app argument cases that register only
+where the app is built (tests/CMakeLists.txt `if(TARGET nse_app)`), and the 453
+figure came from the NSE_BUILD_APP=OFF configuration this session runs. Two
+independent hosts, two configurations, one consistent number.
+
+THE FIFTH JOB, `lint`, FAILED - and on exactly the hazard this entry predicted:
+
+    /usr/bin/env: 'bash\r': No such file or directory
+
+The prediction was right and the FIX WAS INCOMPLETE, which is the part worth
+keeping. .gitattributes now pins *.sh to LF, but a git attribute only applies
+when a file is CHECKED OUT. A clone made before the pin keeps its CRLF copies
+of every .sh that no later commit happened to rewrite - so ci-linux-docker.sh
+itself was fine (this branch had just rewritten it) while format.sh, untouched,
+was still CRLF. `lint` is the only job that runs another shell script, so it
+was the only one that could fail, and it failed after the other four had spent
+eight minutes succeeding.
+
+Two changes came out of it:
+  * A CRLF GUARD at container entry (ci-linux-docker.sh) - it names the files
+    and prints the one-time refresh, before any job starts rather than after
+    the slow ones. Tested here against a deliberately CRLF format.sh.
+  * The refresh itself is documented in docker/README.md and scripts/README.md:
+    `git rm --cached -r . && git reset --hard`, which commits nothing and
+    changes no content, the files being already LF in git.
+
+STILL UNRUN: scripts\build.bat. Nobody has executed it.
 
 Two deliverables, one subject: Windows is a host somebody actually develops on,
 and today the repository only ever cross-checks it from a distance.
