@@ -112,14 +112,42 @@ is left is a page that assumes a POSIX reader throughout:
   * THE QUICKEST PATH IS A BASH SCRIPT. The README calls scripts/build.sh "the
     quickest path". It is bash. On Windows there is no quickest path, only the
     raw cmake commands further down the page.
-  * WHICH SHELL, WHICH CMAKE. Prerequisites say "Visual Studio 2022 (Desktop
-    development with C++)" and stop. Nothing says cmake must be on PATH (VS
-    ships one and does not put it there), nothing says the reliable route is
-    the "x64 Native Tools Command Prompt for VS 2022" rather than a bare cmd or
+  * WHICH SHELL, WHICH CMAKE - AND THIS ONE IS NOW CONFIRMED, NOT SUSPECTED.
+    Prerequisites say "Visual Studio 2022 (Desktop development with C++)" and
+    stop. Nothing says cmake must be on PATH, nothing says the reliable route
+    is the "x64 Native Tools Command Prompt for VS" rather than a bare cmd or
     PowerShell, and nothing names a generator or -A architecture. On Windows on
     ARM - which FW-1 already calls a realistic setup for this project - that
     last one is not cosmetic. VS 2022 is also no longer the only version that
     works: the box that ran this had VS 18, and the README names 2022 alone.
+
+    THE MISSING PREREQUISITE IS CMAKE ON PATH, and the reporting box proved it
+    by accident: its cmake came from scoop, and removing scoop's cmake stops
+    the build dead. Visual Studio DOES ship a cmake, but under its own install
+    tree and on PATH only inside a Developer Command Prompt - so from an
+    ordinary PowerShell, a machine with the C++ tools and nothing else has no
+    `cmake` at all. That is the entire gap, and the README should name the
+    routes rather than assume one: scoop/winget/choco, `pip install cmake`, or
+    the developer prompt.
+
+  * THE COMPILER IS MSVC, AND THAT IS NOT A FREE CHOICE. Recorded because the
+    first reading of the same log got it backwards - "the Microsoft build tools
+    seem to have no effect", on the reasoning that gcc and cmake both came from
+    scoop and removing them broke the build. The log says otherwise, in three
+    places: `Building for: Visual Studio 18 2026`, `The CXX compiler
+    identification is MSVC 19.51`, and every diagnostic in the run being an
+    MSVC code (C4244, C4996, C2220) emitted by MSBuild through .vcxproj files.
+    MSVC compiled all of it; scoop's gcc compiled nothing. What removing BOTH
+    scoop packages actually removed was cmake.
+
+    Why it matters beyond the pedantry: ci.yml's windows-latest leg is MSVC, so
+    a local runner built by MinGW-gcc would no longer reproduce the ci.yml job
+    of the same name - which is exactly what CLAUDE.md's parity rule exists to
+    forbid, and it would be an invisible break rather than a declared gap. It
+    would also silently skip nse_warnings' MSVC branch (/W4 /WX), i.e. the
+    warning class this window has already shown no other platform can see. If
+    MinGW is ever wanted, it is a NEW supported configuration with its own
+    decision, not a substitution for this one.
   * MULTI-CONFIG. CMAKE_BUILD_TYPE does nothing under the Visual Studio
     generator; the configuration is chosen by --build --config and ctest -C.
     The README's block passes -DCMAKE_BUILD_TYPE and then -C Release as well,
@@ -209,10 +237,10 @@ fix falls out, the other is a new CI runner plus the documents that count them.
 -------------------------------------------------------------------------------
 U2  MAKE THE WINDOWS LEG ACTUALLY RUN, ON A REAL WINDOWS BOX
 -------------------------------------------------------------------------------
-Status:   open, and now PARTLY EXECUTED - see FIRST RESULTS below. The build-test
-          job was run on a real Windows box on 2026-08-05 and went red at
-          compile; the cause is fixed on this branch, and everything past the
-          compile is still unverified.
+Status:   open, and now PARTLY EXECUTED - see FIRST RESULTS below. Run on a
+          real Windows box on 2026-08-05: build-test went red at compile, the
+          cause is fixed on this branch, and the test suite is reported green.
+          What is left unproven is the runner's own steps, not the engine's.
 Needs:    a Windows machine (x86-64 or ARM; ARM is the harder and more useful
           arm to prove). Nothing else in the window needs hardware we lack.
 Run:      scripts\\ci-windows.bat        (build-test, engine-headless,
@@ -272,11 +300,27 @@ Windows leg is the only check in the project that would ever have reported
 them. That is precisely the argument for running it, and it landed on the first
 attempt.
 
-STILL UNVERIFIED, and it is most of the list above: no ctest run, so the text
-vs binary mode decision, the `fc /b` byte comparison, the Visual Studio binary
-paths, the LF checkout of examples/cask.nse and every Microsoft-STL number
-grammar question in the bullets above remain exactly as unproven as they were.
-The compile was the gate in front of them, not the thing they needed.
+THEN THE SUITE WAS RUN, AND IT PASSES. Reported from the same box (not
+reproduced in the session that wrote this, which has no Windows host): ctest
+green on Windows. That is worth more than it sounds, because three of the five
+G1 decisions above are pinned BY ctest cases rather than by the runner, so
+green there settles them on MSVC:
+
+  * TEXT vs BINARY MODE and the LF CHECKOUT, both at once. "cli print re-emits
+    the reference scenario byte for byte" (tests/CMakeLists.txt) runs `print`
+    and compares stdout to examples/cask.nse byte for byte - deliberately the
+    same check the runners make with `diff` and `fc /b`, moved into ctest so
+    that a text-mode stdout OR a core.autocrlf checkout fails it. It passed,
+    so binary mode is right and .gitattributes held.
+  * THE THIRD STANDARD LIBRARY. test_scenario_io.cpp's number-grammar and
+    CR-tolerance cases ran under Microsoft's STL and agree with the other two.
+
+STILL UNVERIFIED, now a much shorter list: the runner's OWN steps, which no
+ctest case covers - `fc /b`'s exit conventions and the
+build-ci\win\cli\Release\nse_cli.exe path in :cli_checks - plus the
+engine-headless and debug-build jobs, which have not been reported at all. So
+"the tests pass" and "ci-windows.bat is green" are still two different claims,
+and only the first has evidence.
 
 DONE LOOKS LIKE
 All three Windows jobs green on a real box, with any fix landed and any
