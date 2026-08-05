@@ -5,7 +5,8 @@
 // distributions, one per incident-energy grid point, used for continuum
 // neutron products (uncorrelated energy, id 2000/4000+MT) and for continuous
 // photon-production spectra (id 9000+MT). Per-row ENDF INT code 1 (histogram)
-// or 2 (lin-lin); anything else is a pipeline-guarantee violation -> FormatError.
+// or 2 (lin-lin); anything else is a pipeline-guarantee violation ->
+// FormatError.
 //
 // Photon spectra carry a discrete-line PREFIX (component 10 = per-row count):
 // the first n_discrete entries of a row are lines — component 6 the line
@@ -81,7 +82,8 @@ private:
   std::span<const double> eout_;           // concatenated outgoing (comp 6)
   std::span<const double> pdf_;            // concatenated densities (comp 7)
   std::span<const std::uint64_t> interp_;  // per-row INT code (comp 14)
-  std::span<const std::uint64_t> n_disc_;  // per-row line count (comp 10; may be empty)
+  std::span<const std::uint64_t>
+      n_disc_; // per-row line count (comp 10; may be empty)
 };
 
 } // namespace nse::data

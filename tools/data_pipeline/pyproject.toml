@@ -23,7 +23,18 @@ dependencies = [
 test = ["pytest>=7"]
 # Formatter/linter for scripts/format.sh. Separate from `test` so CI test runs
 # don't drag in ruff, and so `pip install -e '.[dev]'` sets up a dev box.
-dev = ["ruff>=0.6"]
+#
+# PINNED, for the reason .clang-format's header gives at length: a formatter's
+# version is part of the style. ruff is 0.x, so its MINOR is the breaking unit
+# (0.16 is to ruff what 22 is to clang-format), and its formatting does change
+# between minors. Unpinned, `ruff format` on one box reformats files another box
+# just formatted, and a formatting run that is not trustworthy as a no-op stops
+# being run at all. scripts/format.sh ENFORCES the 0.16 series and refuses
+# another, so this pin cannot quietly stop being true.
+#
+# Bumping it is deliberate: change it here and in scripts/format.sh, reformat
+# tools/data_pipeline in a commit that does NOTHING else, and say so.
+dev = ["ruff==0.16.1"]
 
 [tool.setuptools]
 packages = ["data_pipeline"]
@@ -31,9 +42,43 @@ packages = ["data_pipeline"]
 [tool.ruff]
 # Formatter config for scripts/format.sh (the repo's Python "prettier").
 # C++ uses 2-space indent (.clang-format); Python keeps its PEP-8 4-space norm.
+# The ruff VERSION is pinned in the [dev] extra above, not here.
 target-version = "py310"
 line-length = 88
 indent-width = 4
+
+[tool.ruff.lint]
+# THE RULE SET IS STATED, NOT INHERITED. ruff's default selection is a function
+# of its VERSION - 0.16 enables 413 rules where older releases enabled a few
+# dozen - so a CI job that lints with "whatever ruff picks" changes what it
+# enforces every time the pin moves. Named here, a pin bump can only change the
+# formatting, never the rules, and this list is the thing to argue about.
+#
+#   E4/E7/E9  pycodestyle errors (import placement, statement errors, syntax)
+#   F         pyflakes: undefined names, unused imports and variables - the
+#             family that catches real mistakes rather than taste
+#   I         import sorting, so a diff never carries an import reshuffle
+#   RUF       ruff's own checks (unused unpacked values, dead noqa directives)
+select = ["E4", "E7", "E9", "F", "I", "RUF"]
+
+ignore = [
+  # Ambiguous Unicode in docstrings. This project writes prose in Unicode on
+  # purpose (CLAUDE.md restricts ASCII to TEST NAMES, for a CMake/JSON reason
+  # that does not apply here), so an en dash in a docstring is correct.
+  "RUF002",
+  # `(x,) + tuple(...)` vs `(x, *...)`. Pure taste, no defect, and rewriting
+  # windowing code is not worth doing while nothing can run this package's
+  # tests - see up_next.txt U4.
+  "RUF005",
+]
+
+# DELIBERATELY NOT ENABLED YET, and worth revisiting with U4 (when the pipeline's
+# own tests actually run somewhere): B008 (function call in a default argument),
+# B023 (a closure capturing the loop variable - a genuine bug class), SIM102
+# (collapsible ifs) and BLE001 (blind except). Together they flag 9 sites, and
+# every fix is a judgement call about behaviour in a package whose test suite
+# runs on no machine in CI today. Enabling a rule whose fixes cannot be tested
+# is how a linter becomes a thing people suppress.
 
 [tool.ruff.format]
 indent-style = "space"

@@ -177,8 +177,7 @@ bool spellable(data::neutron::ThermalLaw v)
 
 // The one message R24 has, everywhere it fires. The numeric value is in it
 // because that is the only thing a caller can act on: the field holds no name.
-template <class E>
-std::string unspellable(const std::string &what, E value)
+template <class E> std::string unspellable(const std::string &what, E value)
 {
   return what + " is not a value this build knows (" +
          std::to_string(static_cast<long long>(
@@ -282,8 +281,7 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
   // rejected above, so the lookup below cannot misreport one as "unknown".)
   if(spec.dose_table.empty())
     return;
-  const tally::FluxToDoseTable *table =
-      tally::find_dose_table(spec.dose_table);
+  const tally::FluxToDoseTable *table = tally::find_dose_table(spec.dose_table);
   if(table == nullptr)
   {
     std::string known;
@@ -299,8 +297,7 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
     if(mid < table->e_min() || mid > table->e_max())
     {
       out.push_back(label + ": bin " + ordinal(b) + " has midpoint " +
-                    num(mid) +
-                    " MeV, outside the coverage of dose table '" +
+                    num(mid) + " MeV, outside the coverage of dose table '" +
                     spec.dose_table + "' (" + num(table->e_min()) + " to " +
                     num(table->e_max()) + " MeV).");
       return; // one message per tally is enough to act on
@@ -355,8 +352,7 @@ void check_material(const ShellSpec &shell, std::size_t index,
   if(m.fractions.empty())
     out.push_back(who + ": inline material has no elements.");
   if(!(m.density_g_cm3 > 0.0) || !std::isfinite(m.density_g_cm3))
-    out.push_back(who + ": inline material density is " +
-                  num(m.density_g_cm3) +
+    out.push_back(who + ": inline material density is " + num(m.density_g_cm3) +
                   " g/cm^3, must be finite and greater than 0.");
   bool fractions_ok = true;
   for(std::size_t i = 0; i < m.fractions.size(); ++i)
@@ -376,8 +372,8 @@ void check_material(const ShellSpec &shell, std::size_t index,
     for(std::size_t j = 0; j < i; ++j)
       if(m.fractions[j].first == z)
       {
-        out.push_back(who + ": inline material lists Z = " +
-                      std::to_string(z) + " more than once.");
+        out.push_back(who + ": inline material lists Z = " + std::to_string(z) +
+                      " more than once.");
         break;
       }
   }
@@ -646,7 +642,8 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     out.push_back("photon data (photon.bin) is required for every run but did "
                   "not load" +
                   because(data.photon_error()));
-  if(s.source.species == transport::ParticleType::neutron && !data.has_neutron())
+  if(s.source.species == transport::ParticleType::neutron &&
+     !data.has_neutron())
     out.push_back("a neutron source needs neutron data (neutron.bin), which "
                   "did not load" +
                   because(data.neutron_error()));
@@ -705,11 +702,13 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   {
     // R11: the ElectronLoop's own precondition, said first and in the user's
     // terms rather than as a constructor exception.
-    if(std::isfinite(e.w_cut_MeV) && !(e.w_cut_MeV > s.physics.energy_cutoff_MeV))
+    if(std::isfinite(e.w_cut_MeV) &&
+       !(e.w_cut_MeV > s.physics.energy_cutoff_MeV))
       out.push_back("electron w_cut " + num(e.w_cut_MeV) +
                     " MeV must exceed the energy cutoff " +
                     num(s.physics.energy_cutoff_MeV) + " MeV.");
-    if(std::isfinite(e.k_cut_MeV) && !(e.k_cut_MeV > s.physics.energy_cutoff_MeV))
+    if(std::isfinite(e.k_cut_MeV) &&
+       !(e.k_cut_MeV > s.physics.energy_cutoff_MeV))
       out.push_back("electron k_cut " + num(e.k_cut_MeV) +
                     " MeV must exceed the energy cutoff " +
                     num(s.physics.energy_cutoff_MeV) + " MeV.");

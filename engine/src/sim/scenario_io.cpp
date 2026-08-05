@@ -53,10 +53,10 @@ std::string_view trim(std::string_view s)
 // is, both decided from the text alone.
 struct ScannedReal
 {
-  bool valid = false;   // matches the grammar in docs/scenario_format.md 1.1
-  bool zero = true;     // no significant digit, so the value is exactly 0
-  long magnitude = 0;   // decimal exponent of the first significant digit:
-                        // 1.5e3 -> 3, 0.004 -> -3. Meaningless when `zero`.
+  bool valid = false; // matches the grammar in docs/scenario_format.md 1.1
+  bool zero = true;   // no significant digit, so the value is exactly 0
+  long magnitude = 0; // decimal exponent of the first significant digit:
+                      // 1.5e3 -> 3, 0.004 -> -3. Meaningless when `zero`.
 };
 
 // The format's own grammar for a `double` (docs/scenario_format.md 1.1): an
@@ -183,11 +183,16 @@ private:
 };
 
 const char *kSectionNames[] = {
-    "scenario",           "shell",
-    "shell.material",     "source",
-    "physics",            "vr",
-    "tally",              "tally.flux.photon",
-    "tally.flux.neutron", "tally.flux.electron",
+    "scenario",
+    "shell",
+    "shell.material",
+    "source",
+    "physics",
+    "vr",
+    "tally",
+    "tally.flux.photon",
+    "tally.flux.neutron",
+    "tally.flux.electron",
 };
 
 bool known_section(std::string_view name)
@@ -281,8 +286,7 @@ public:
         if(c < '0' || c > '9')
           bad("expected a comma-separated list of decimal integers");
       std::uint64_t v = 0;
-      const auto [ptr, ec] =
-          std::from_chars(p.data(), p.data() + p.size(), v);
+      const auto [ptr, ec] = std::from_chars(p.data(), p.data() + p.size(), v);
       if(ec != std::errc() || ptr != p.data() + p.size() ||
          v > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
         bad("integer out of range");
@@ -342,11 +346,10 @@ private:
     // Reject every other spelling of a non-finite value up front, so the
     // stream never gets the chance to accept "nan", "-inf" or "INF".
     std::string lowered = text;
-    std::transform(lowered.begin(), lowered.end(), lowered.begin(),
-                   [](unsigned char c) {
-                     return static_cast<char>(
-                         c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-                   });
+    std::transform(
+        lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char c) {
+          return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        });
     if(lowered.find("inf") != std::string::npos ||
        lowered.find("nan") != std::string::npos)
       bad("not a finite number");
@@ -519,8 +522,8 @@ const char *name_of(const char *key,
       return name;
   throw std::invalid_argument(
       "cannot write scenario: key '" + std::string(key) + "' holds the value " +
-      std::to_string(
-          static_cast<long long>(static_cast<std::underlying_type_t<T>>(value))) +
+      std::to_string(static_cast<long long>(
+          static_cast<std::underlying_type_t<T>>(value))) +
       ", which the .nse format has no spelling for (sim::validate() reports "
       "this before it reaches the writer).");
 }
@@ -560,8 +563,7 @@ std::vector<RawSection> tokenise(const std::string &text, const Cursor &cursor)
       raw.remove_suffix(1);
     const std::string_view content = trim(raw);
 
-    if(newline == std::string::npos && content.empty() &&
-       start >= text.size())
+    if(newline == std::string::npos && content.empty() && start >= text.size())
       break;
 
     if(!content.empty() && content.front() != '#')
@@ -601,12 +603,11 @@ std::vector<RawSection> tokenise(const std::string &text, const Cursor &cursor)
           const Entry entry{key, value, line_no};
           const std::uint64_t version = ValueReader(cursor, entry).integer();
           if(version != kScenarioFormatVersion)
-            cursor.fail(line_no,
-                        "unsupported format_version " +
-                            std::to_string(version) +
-                            "; this build implements version " +
-                            std::to_string(kScenarioFormatVersion) +
-                            " only");
+            cursor.fail(line_no, "unsupported format_version " +
+                                     std::to_string(version) +
+                                     "; this build implements version " +
+                                     std::to_string(kScenarioFormatVersion) +
+                                     " only");
           version_seen = true;
         }
         else if(sections.empty())
@@ -620,7 +621,8 @@ std::vector<RawSection> tokenise(const std::string &text, const Cursor &cursor)
           for(const Entry &e : sections.back().entries)
             if(e.key == key)
               cursor.fail(line_no, "duplicate key '" + key + "' in section [" +
-                                       sections.back().name + "] (first seen "
+                                       sections.back().name +
+                                       "] (first seen "
                                        "on line " +
                                        std::to_string(e.line) + ")");
           sections.back().entries.push_back({key, value, line_no});
@@ -746,8 +748,7 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
   Scenario out;
 
   {
-    SectionReader r(cursor, *scenario_section,
-                    {"name", "seed", "histories"});
+    SectionReader r(cursor, *scenario_section, {"name", "seed", "histories"});
     out.name = r.require("name").string_value();
     out.seed = r.require("seed").integer();
     out.histories = r.require("histories").integer();
@@ -813,9 +814,9 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
         cursor, *physics_section,
         {"photon_cascade", "coupling", "neutrons", "energy_cutoff_MeV",
          "production_cutoff_MeV", "electron_w_cut_MeV", "electron_k_cut_MeV",
-         "electron_f_max", "electron_ms", "electron_ms_model",
-         "electron_s_max", "electron_mu_cut", "electron_exact_boundaries",
-         "electron_straggling", "electron_in_flight_annihilation"});
+         "electron_f_max", "electron_ms", "electron_ms_model", "electron_s_max",
+         "electron_mu_cut", "electron_exact_boundaries", "electron_straggling",
+         "electron_in_flight_annihilation"});
     PhysicsSpec &p = out.physics;
     p.photon_cascade = r.require("photon_cascade").boolean();
     p.coupling = r.require("coupling").enumeration(kCouplings);
@@ -829,7 +830,8 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
     p.electrons.k_cut_MeV = r.require("electron_k_cut_MeV").real(true);
     p.electrons.f_max = r.require("electron_f_max").real();
     p.electrons.ms = r.require("electron_ms").boolean();
-    p.electrons.ms_model = r.require("electron_ms_model").enumeration(kMsModels);
+    p.electrons.ms_model =
+        r.require("electron_ms_model").enumeration(kMsModels);
     p.electrons.s_max = r.require("electron_s_max").real(true);
     p.electrons.mu_cut = r.require("electron_mu_cut").real();
     p.electrons.exact_boundaries =
@@ -970,7 +972,8 @@ void write_scenario(std::ostream &out, const Scenario &s)
       for(std::size_t i = 0; i < m.fractions.size(); ++i)
       {
         elements += (i == 0 ? "" : ", ") + std::to_string(m.fractions[i].first);
-        fractions += (i == 0 ? "" : ", ") + format_double(m.fractions[i].second);
+        fractions +=
+            (i == 0 ? "" : ", ") + format_double(m.fractions[i].second);
       }
       kv("elements", elements);
       kv("fractions", fractions);

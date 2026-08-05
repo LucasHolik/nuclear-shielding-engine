@@ -121,8 +121,8 @@ TEST_CASE("Omega2: toy element matches the closed form across the w_cut sweep",
                WithinRel(n * kSigmaIon * w_cut * w_cut * w_cut / (3.0 * kWmax),
                          1e-12));
     CHECK(omega2 > prev);
-    CHECK(omega2 <=
-          w_cut * (n * kSigmaIon * w_cut * w_cut / (2.0 * kWmax)) * (1 + 1e-12));
+    CHECK(omega2 <= w_cut * (n * kSigmaIon * w_cut * w_cut / (2.0 * kWmax)) *
+                        (1 + 1e-12));
     prev = omega2;
   }
 }
@@ -189,7 +189,7 @@ TEST_CASE("soft-loss sampler: two-point branch matches both moments exactly "
           "[e5][straggling]")
 {
   random::Rng rng(0xE5E5, 2);
-  const double mean = 0.1, var = 0.09; // mean < 3 sigma: two-point branch
+  const double mean = 0.1, var = 0.09;       // mean < 3 sigma: two-point branch
   const double x_expect = mean + var / mean; // 1.0
   const double p_expect = mean / x_expect;   // 0.1
   const int n = 400000;
@@ -252,9 +252,9 @@ TEST_CASE("Omega2 committed-data spot check: aluminium against the "
 {
   const DataLibrary elib = DataLibrary::open(
       std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" / "electron.bin");
-  const DataLibrary rlib = DataLibrary::open(
-      std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" /
-      "relaxation.bin");
+  const DataLibrary rlib =
+      DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" /
+                        "relaxation.bin");
   const RelaxationData relax(rlib);
   Material al = Material::from_atom_fractions("Al", {{13, 1.0}}, 2.70);
   const double w_cut = 0.01; // MeV, well above the Al K edge (1.56 keV)

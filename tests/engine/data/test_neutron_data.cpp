@@ -258,7 +258,8 @@ TEST_CASE("thermal binding gates the free elastic and rebuilds Sigma_t",
   const DataLibrary tlib = synthetic_thermal();
   const NeutronThermalData thermal(tlib);
 
-  Material water = Material::from_atom_fractions("W", {{1, 2.0}, {8, 1.0}}, 1.0);
+  Material water =
+      Material::from_atom_fractions("W", {{1, 2.0}, {8, 1.0}}, 1.0);
   NeutronBindOptions opts;
   opts.thermal_law = neutron::ThermalLaw::h_in_h2o;
   opts.thermal = &thermal;
@@ -322,10 +323,9 @@ TEST_CASE("thermal binding gates the free elastic and rebuilds Sigma_t",
   // The thermal region is genuinely harder than free elastic (moderation): the
   // bound inelastic xs (~18 b) dwarfs the free elastic it replaced (2 b).
   const double n_h = water.neutron_nuclide_density(ih1);
-  const double free_below =
-      n_h * 2.0 +
-      water.neutron_nuclide_density(1) * 4.0 + // H2
-      water.neutron_nuclide_density(2) * 8.0;  // O16
+  const double free_below = n_h * 2.0 +
+                            water.neutron_nuclide_density(1) * 4.0 + // H2
+                            water.neutron_nuclide_density(2) * 8.0;  // O16
   REQUIRE(water.neutron_sigma_total(1.0e-6) > free_below);
 
   // A material declaring no law is untouched below the (nonexistent) cutoff.

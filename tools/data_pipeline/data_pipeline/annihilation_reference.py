@@ -69,7 +69,10 @@ def p_flight(
     e = np.exp(ln_e)
     f = np.array(
         [
-            ei * n_e * heitler_xs_barns(ei) / stopping_power_mev_cm(binfile, z, a, rho, ei)
+            ei
+            * n_e
+            * heitler_xs_barns(ei)
+            / stopping_power_mev_cm(binfile, z, a, rho, ei)
             for ei in e
         ]
     )
@@ -88,7 +91,9 @@ def main() -> None:
         ("Pb", 82, 207.2, 11.35),
     ):
         for e0 in (0.5, 1.0, 2.0, 5.0):
-            print(f"{name}  E0={e0:5.2f} MeV  P_flight={p_flight(f, z, a, rho, e0):.5f}")
+            print(
+                f"{name}  E0={e0:5.2f} MeV  P_flight={p_flight(f, z, a, rho, e0):.5f}"
+            )
 
 
 if __name__ == "__main__":

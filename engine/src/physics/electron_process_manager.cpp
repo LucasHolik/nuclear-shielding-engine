@@ -25,8 +25,8 @@ ElectronProcessManager::select(const data::Material &mat, double energy,
 
 const ElectronProcess *
 ElectronProcessManager::select(const data::Material &mat, double energy,
-                               transport::ParticleType type,
-                               double sigma_total, random::Rng &rng) const
+                               transport::ParticleType type, double sigma_total,
+                               random::Rng &rng) const
 {
   if(!(sigma_total > 0.0))
     return nullptr;

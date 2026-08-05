@@ -65,8 +65,7 @@ inline constexpr unsigned kScenarioFormatVersion = 1;
 class ScenarioSyntaxError : public std::runtime_error
 {
 public:
-  ScenarioSyntaxError(std::string origin, std::size_t line,
-                      std::string detail);
+  ScenarioSyntaxError(std::string origin, std::size_t line, std::string detail);
 
   // 1-based line number, or 0 when the problem is the file as a whole.
   std::size_t line() const { return line_; }

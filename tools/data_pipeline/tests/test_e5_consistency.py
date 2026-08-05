@@ -26,8 +26,6 @@ moment, self-consistently" into a permanent regression:
 All committed-byte, offline — no openmc, runs in any checkout.
 """
 
-import math
-
 import numpy as np
 import pytest
 
@@ -63,7 +61,6 @@ def _dist_moment_below(eout, pdf, w_cut, power):
     norm = np.trapz(pdf, eout)
     if norm <= 0.0:
         return 0.0
-    w = np.clip(eout, None, w_cut)
     # Insert the cutoff point exactly so the clipped trapezoid is faithful.
     if eout[0] < w_cut < eout[-1]:
         p_cut = np.interp(w_cut, eout, pdf)
@@ -87,9 +84,7 @@ def _atom_moment(binfile, z, energy, w_cut, power):
         spec = ee.RECOIL_SPECTRUM_BASE + d
         if not binfile.has(z, spec):
             continue
-        xe, xv = _strip_zeros(
-            binfile.get(z, tid, COMP_E), binfile.get(z, tid, COMP_V)
-        )
+        xe, xv = _strip_zeros(binfile.get(z, tid, COMP_E), binfile.get(z, tid, COMP_V))
         if not (xe[0] <= energy <= xe[-1]):
             continue
         e_inc = binfile.get(z, spec, COMP_E)

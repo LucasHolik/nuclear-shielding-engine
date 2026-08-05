@@ -118,7 +118,10 @@ inline constexpr int photon_summary_inelastic = 4;  // MT 4 (inelastic)
 // recognised; any other MT reaching here is a data-set violation the caller
 // rejects (never silently lumped).
 inline constexpr bool is_inelastic_mt(int mt) { return mt >= 51 && mt <= 91; }
-inline constexpr bool is_discrete_level_mt(int mt) { return mt >= 51 && mt <= 90; }
+inline constexpr bool is_discrete_level_mt(int mt)
+{
+  return mt >= 51 && mt <= 90;
+}
 inline constexpr bool is_absorption_mt(int mt)
 {
   return mt == 102 || (mt >= 103 && mt <= 107) || (mt >= 600 && mt <= 849);
@@ -140,6 +143,7 @@ inline constexpr std::uint64_t thermal_bound_za = 1001;
 // settable temperature would silently contradict the bound sigma tables).
 inline constexpr double boltzmann_MeV_per_K = 8.617333e-11;
 inline constexpr double thermal_temperature_K = 293.6;
-inline constexpr double thermal_kT = boltzmann_MeV_per_K * thermal_temperature_K;
+inline constexpr double thermal_kT =
+    boltzmann_MeV_per_K * thermal_temperature_K;
 
 } // namespace nse::data::neutron

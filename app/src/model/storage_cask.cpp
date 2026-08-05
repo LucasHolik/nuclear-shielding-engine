@@ -21,8 +21,7 @@ constexpr std::array<float, 3> kPalette[] = {
     {0.45f, 0.80f, 0.45f}, // moderator
     {0.70f, 0.60f, 0.50f}, //
     {0.95f, 0.80f, 0.35f}, // detector / outermost
-    {0.80f, 0.55f, 0.75f},
-    {0.60f, 0.85f, 0.85f},
+    {0.80f, 0.55f, 0.75f}, {0.60f, 0.85f, 0.85f},
 };
 constexpr std::size_t kPaletteSize = std::size(kPalette);
 

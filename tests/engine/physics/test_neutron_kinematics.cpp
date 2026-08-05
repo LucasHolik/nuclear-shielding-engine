@@ -25,8 +25,8 @@ TEST_CASE("neutron elastic alpha: H is 0, heavy nuclei approach 1",
 {
   REQUIRE_THAT(neutron_elastic_alpha(1.0), WithinAbs(0.0, 1e-15));
   // C-12: ((11)/(13))^2 = 0.7160...
-  REQUIRE_THAT(neutron_elastic_alpha(12.0), WithinRel(std::pow(11.0 / 13.0, 2.0),
-                                                      1e-12));
+  REQUIRE_THAT(neutron_elastic_alpha(12.0),
+               WithinRel(std::pow(11.0 / 13.0, 2.0), 1e-12));
   // Pb-208 (AWR ~ 206.19): alpha very close to 1.
   const double a_pb = neutron_elastic_alpha(206.19);
   REQUIRE(a_pb > 0.98);
@@ -94,7 +94,8 @@ TEST_CASE("neutron elastic: energy/angle consistency (lab from CM)",
       REQUIRE(mu_lab <= 1.0 + 1e-12);
       // The CM->lab map is monotone: a larger CM cosine gives a larger lab
       // cosine (forward stays forward).
-      const double mu_lab_more = neutron_elastic_mu_lab(A, std::min(1.0, mu_cm + 0.1));
+      const double mu_lab_more =
+          neutron_elastic_mu_lab(A, std::min(1.0, mu_cm + 0.1));
       REQUIRE(mu_lab_more >= mu_lab - 1e-12);
     }
     // Forward and backward corners map to +/-1 (heavy) or 1/0 (H).
@@ -147,8 +148,7 @@ TEST_CASE("neutron level kinematics reduce to elastic at Q=0",
         const NeutronOutgoing o = neutron_level_outgoing(E, A, 0.0, mu);
         REQUIRE_THAT(o.energy,
                      WithinRel(neutron_elastic_energy_out(E, A, mu), 1e-9));
-        REQUIRE_THAT(o.mu_lab,
-                     WithinAbs(neutron_elastic_mu_lab(A, mu), 1e-9));
+        REQUIRE_THAT(o.mu_lab, WithinAbs(neutron_elastic_mu_lab(A, mu), 1e-9));
       }
     }
   }
@@ -226,8 +226,8 @@ TEST_CASE("free-gas outgoing reduces to the static identities at V_t = 0",
     for(double mu_cm : {-0.9, -0.3, 0.0, 0.4, 0.95})
     {
       const double phi_t = 1.1, phi = 2.7;
-      const FreeGasOutgoing o =
-          free_gas_elastic_outgoing(incident, E, A, kKT, rest, phi_t, mu_cm, phi);
+      const FreeGasOutgoing o = free_gas_elastic_outgoing(
+          incident, E, A, kKT, rest, phi_t, mu_cm, phi);
       REQUIRE_THAT(o.energy,
                    WithinRel(neutron_elastic_energy_out(E, A, mu_cm), 1e-12));
       REQUIRE_THAT(o.direction.dot(incident),
@@ -237,8 +237,9 @@ TEST_CASE("free-gas outgoing reduces to the static identities at V_t = 0",
   }
 }
 
-TEST_CASE("free-gas E_rel reduces to E at V_t = 0 and equals |v_n - V_t|^2 form",
-          "[neutron][kinematics][freegas]")
+TEST_CASE(
+    "free-gas E_rel reduces to E at V_t = 0 and equals |v_n - V_t|^2 form",
+    "[neutron][kinematics][freegas]")
 {
   const double E = 1e-7, A = 12.0;
   REQUIRE_THAT(free_gas_relative_energy(E, A, kKT, {0.0, 0.3}),
@@ -258,7 +259,7 @@ TEST_CASE("free-gas SVT target distribution matches a brute-force reference",
   // the speed from the true Maxwellian x^2 e^{-x^2}, then reject by the same
   // v_rel/(v_n+V) acceptance) sample the SAME v_rel-weighted target density
   // P(x, mu) ~ v_rel x^2 e^{-x^2}. Their low moments must agree.
-  const double A = 1.0;      // AWR; the sampler only sees y = sqrt(A E / kT)
+  const double A = 1.0;       // AWR; the sampler only sees y = sqrt(A E / kT)
   const double E = 2.0 * kKT; // a genuinely thermal neutron energy
   const double y = std::sqrt(A * E / kKT);
 
@@ -277,9 +278,8 @@ TEST_CASE("free-gas SVT target distribution matches a brute-force reference",
   };
 
   Rng rng_svt(0xF00Dull, 1);
-  const auto m_svt = moments([&] {
-    return sample_free_gas_target(E, A, kKT, rng_svt);
-  });
+  const auto m_svt =
+      moments([&] { return sample_free_gas_target(E, A, kKT, rng_svt); });
 
   Rng rng_ref(0xBEEFull, 2);
   const auto m_ref = moments([&] {
@@ -338,6 +338,6 @@ TEST_CASE("free-gas single collision preserves the Maxwellian flux spectrum",
         free_gas_elastic_outgoing(incident, e_in, A, kKT, t, phi_t, mu_cm, phi);
     sum_out += o.energy;
   }
-  REQUIRE_THAT(sum_in / N, WithinRel(2.0 * kKT, 0.01));  // the input is 2 kT
+  REQUIRE_THAT(sum_in / N, WithinRel(2.0 * kKT, 0.01));   // the input is 2 kT
   REQUIRE_THAT(sum_out / N, WithinRel(2.0 * kKT, 0.015)); // and stays there
 }
