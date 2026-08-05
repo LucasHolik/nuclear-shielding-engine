@@ -1,9 +1,29 @@
 # scripts/
 
-Developer helper scripts. Portable across macOS and Linux (POSIX tools, bash
-3.2-safe — runs on Apple's stock `/bin/bash` as well as Linux bash 4/5).
+Developer helper scripts, in two languages by platform:
 
-## `build.sh` — configure, build, and test in one step
+- **`.sh` — Linux and macOS.** POSIX tools, bash 3.2-safe, so they run on
+  Apple's stock `/bin/bash` as well as Linux bash 4/5. They do **not** run on
+  Windows, and nothing here asks you to find a bash for one.
+- **`.bat` — Windows.** `build.bat`, `ci-windows.bat` and `ci-linux-docker.bat`
+  are the Windows counterparts. Between them a Windows box can do everything
+  the `.sh` scripts do except the macOS jobs, which need a Mac.
+
+| Task                        | Linux / macOS         | Windows                  |
+| --------------------------- | --------------------- | ------------------------ |
+| Build + test in one step    | `build.sh`            | `build.bat`              |
+| The Linux CI jobs, natively | `ci-linux.sh`         | —                        |
+| The Linux CI jobs, container| `ci-linux-docker.sh`  | `ci-linux-docker.bat`    |
+| The macOS CI jobs           | `ci-mac.sh` (Mac)     | — (needs a Mac)          |
+| The Windows CI jobs         | —                     | `ci-windows.bat`         |
+| Format the tree             | `format.sh`           | `format.sh` via the container runner's `lint` job |
+
+## `build.sh` — configure, build, and test in one step (Linux and macOS)
+
+> **On Windows use [`build.bat`](#buildbat--configure-build-and-test-in-one-step-windows)**,
+> which does the same job through MSVC. `build.sh` is bash and is not intended
+> to be run on Windows even where a bash exists — the two differ in more than
+> syntax (see the `build.bat` section for why one build tree, not two).
 
 One-shot wrapper around the flow in the top-level README: **configure
 (CMake/FetchContent) → build (parallel) → ctest**. It builds out-of-source
@@ -34,6 +54,44 @@ on macOS).
 | `-v, --verbose`     | Verbose compiler command lines.                                                                |
 
 Exit status is nonzero if any step (configure/build/test) fails.
+
+## `build.bat` — configure, build, and test in one step (Windows)
+
+The Windows counterpart of `build.sh`: same flow (**configure → build →
+ctest**), same option names, MSVC instead of GCC/Clang. Needs **MSVC** ("Desktop
+development with C++") and **`cmake` on `PATH`** — Visual Studio ships a cmake
+but puts it on `PATH` only inside a *Developer Command Prompt*, so from an
+ordinary cmd or PowerShell either open that prompt or install cmake separately
+(`scoop install cmake`, winget, choco, or `pip install cmake`).
+
+```bat
+scripts\build.bat                     :: Release, engine + app + tests, all cores
+scripts\build.bat --debug             :: Debug: assertions on (energy audit)
+scripts\build.bat --no-app            :: engine + tests only; no GUI deps fetched
+scripts\build.bat --clean --werror    :: fresh, warnings-as-errors (matches CI)
+scripts\build.bat --run               :: build, then launch the GUI app
+scripts\build.bat --help              :: full option list
+```
+
+The options are `build.sh`'s, spelled the same way (`-d/--debug`, `-r/--release`,
+`--no-app`, `--no-tests`, `--werror`, `-c/--clean`, `-j/--jobs N`,
+`-b/--build-dir D`, `--run`, `-v/--verbose`, `-h/--help`).
+
+**Two deliberate differences from `build.sh`, both because Visual Studio is a
+multi-config generator:**
+
+- **One build tree, not two.** `build.sh` keeps `build/` and `build-debug/`
+  apart because a single-config generator bakes the configuration into its
+  cache. Visual Studio carries both in one tree and chooses at build/test time,
+  so `--debug` and `--release` share `build\` here and neither invalidates the
+  other.
+- **No `-DCMAKE_BUILD_TYPE`.** It does nothing under this generator and makes
+  every configure print *"Manually-specified variables were not used by the
+  project"*. `ci.yml` does pass it on Windows and is right to — one command line
+  there serves all three OSes — but a Windows-only script has no such excuse.
+
+Binaries nest under the configuration: `build\app\Release\nse_app.exe`,
+`build\cli\Release\nse_cli.exe`.
 
 ## `format.sh` — format all source in place (the repo's "prettier")
 
@@ -104,13 +162,43 @@ usage, the job table, and caveats.
 ./scripts/ci-linux-docker.sh --help
 ```
 
-Cross-platform coverage: **Linux** natively (`ci-linux.sh`) or in a container
-(`ci-linux-docker.sh`), **macOS** with `ci-mac.sh` natively on a Mac, and
-**Windows** with `ci-windows.bat` natively on a Windows machine — the native
-mac/windows scripts exist because neither OS can run in Docker from a Mac
-(macOS containers don't exist; Windows containers need a Windows host). With no
-Windows machine at hand, the GitHub `workflow_dispatch` run remains the Windows
-backstop.
+## `ci-linux-docker.bat` — the same five Linux jobs, from Windows
+
+Same image, same container, same jobs, invoked from `cmd`/PowerShell. Only the
+**host** half is ported: the container half is already bash running inside
+Ubuntu, so the `.bat` builds the image and then re-enters
+`ci-linux-docker.sh` *inside* the container. The job bodies therefore live in
+one file — a second copy is exactly what the CI parity rule exists to prevent.
+
+```bat
+scripts\ci-linux-docker.bat                 :: all five Linux jobs, in CI order
+scripts\ci-linux-docker.bat smoke           :: just the app-smoke GL run
+scripts\ci-linux-docker.bat test headless   :: a subset (aliases accepted)
+scripts\ci-linux-docker.bat --clean         :: fresh configure + re-fetch
+scripts\ci-linux-docker.bat --amd64         :: run as x86_64
+scripts\ci-linux-docker.bat --rebuild-image :: after editing the Dockerfile
+scripts\ci-linux-docker.bat --help
+```
+
+Needs **Docker Desktop in Linux-container mode** (its default); the script
+checks and says so rather than failing with a manifest error. Nothing else has
+to be installed on the host — `app-smoke` gets xvfb and software GL from the
+image, and `lint` gets the two pinned formatters from it, so neither needs a
+display, a GL driver, or a Python environment on Windows.
+
+Cross-platform coverage, in full:
+
+| Jobs        | Linux                                | macOS                | Windows                                     |
+| ----------- | ------------------------------------ | -------------------- | ------------------------------------------- |
+| Linux (5)   | `ci-linux.sh`, `ci-linux-docker.sh`  | `ci-linux-docker.sh` | `ci-linux-docker.bat`                       |
+| macOS (4)   | —                                    | `ci-mac.sh`          | —                                           |
+| Windows (3) | —                                    | —                    | `ci-windows.bat`                            |
+
+The native mac/windows scripts exist because neither OS can be containerised
+from elsewhere: macOS containers don't exist, and Windows containers need a
+Windows host. **macOS is the only leg with no local route from another
+platform** — with no Mac at hand, the GitHub `workflow_dispatch` run is the
+backstop for it.
 
 ## `ci-mac.sh` — run the CI jobs natively on macOS
 

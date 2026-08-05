@@ -11,6 +11,9 @@ ask for it (manual dispatch) or tag a release.
   (`build-essential`, `cmake`, `ninja`, `git`).
 - `../scripts/ci-linux-docker.sh` — host wrapper: builds the image once, then
   runs the jobs in a container with the repo bind-mounted.
+- `../scripts/ci-linux-docker.bat` — the same wrapper for a **Windows** host.
+  It ports the host half only and re-enters the `.sh` inside the container, so
+  the jobs are defined once. Needs Docker Desktop in Linux-container mode.
 
 > Already on Linux and don't need the pinned `ubuntu:24.04` environment?
 > `scripts/ci-linux.sh` runs the same five jobs **natively** on your host —
@@ -28,6 +31,8 @@ scripts/ci-linux-docker.sh --amd64         # run as x86_64 (matches the CI runne
 scripts/ci-linux-docker.sh --rebuild-image # rebuild the image (after editing Dockerfile)
 scripts/ci-linux-docker.sh --help
 ```
+
+On **Windows**, the same flags with `scripts\ci-linux-docker.bat`.
 
 Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 `-DNSE_WERROR=ON`, same headless-X smoke run):
@@ -48,20 +53,24 @@ fetches deps and does a full compile.
 
 ## Caveats
 
-- **Windows cannot run in Docker from a Mac.** Docker on macOS runs Linux
-  containers only (Windows containers require a Windows host), so the MSVC leg
-  (`/W4 /WX`, MSVC C++20 quirks, Windows-only warnings) cannot be built here.
-  On an actual Windows machine, run `scripts\ci-windows.bat` natively —
-  otherwise the GitHub workflow remains the backstop: trigger it manually
-  (`workflow_dispatch`) or by tagging a release before you rely on Windows.
+- **The Windows JOBS cannot run in Docker from a Mac or Linux** — but a
+  Windows HOST can now run these Linux jobs. Two different directions, so keep
+  them apart. Docker on macOS runs Linux containers only (Windows containers
+  require a Windows host), so the MSVC leg (`/W4 /WX`, MSVC C++20 quirks,
+  Windows-only warnings) cannot be built here: for that, run
+  `scripts\ci-windows.bat` natively on an actual Windows machine, or trigger
+  the GitHub workflow (`workflow_dispatch`) as the backstop. In the other
+  direction there is no obstacle at all — `scripts\ci-linux-docker.bat` runs
+  everything on this page from a Windows box, because the container abstracts
+  the host away.
 - **macOS is covered natively by `scripts/ci-mac.sh`, not here.** There are no
   macOS containers (and Docker on a Mac is a Linux VM), so the script runs all
   five jobs directly on the host — deliberately higher fidelity than any
   runner: Apple clang + libc++ + real GL is exactly the combination that has
   caught bugs the Linux jobs are blind to (libc++-only link errors,
   newer-CMake test discovery).
-- **arm64 vs x86_64.** On Apple Silicon the container is arm64 by default; the
-  CI runner is x86_64. Warnings/tests are almost always identical, but for a
+- **arm64 vs x86_64.** On Apple Silicon — and on Windows on ARM — the container
+  is arm64 by default; the CI runner is x86_64. Warnings/tests are almost always identical, but for a
   faithful pre-tag check use `--amd64` (slower — it runs under emulation).
 - **Ubuntu version can drift.** The Dockerfile pins `ubuntu:24.04` to match what
   `ubuntu-latest` resolves to today. When GitHub bumps `ubuntu-latest`, bump the
