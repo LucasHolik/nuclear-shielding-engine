@@ -118,8 +118,9 @@ double TabulatedAESampler::row_sample_eout(std::size_t i, random::Rng &rng,
       }
     }
     const double e_out = std::clamp(x0 + d, x0, x1);
-    // The mu law is that of the nearer bracketing outgoing point (deterministic,
-    // no extra draw): round the fractional position within the segment.
+    // The mu law is that of the nearer bracketing outgoing point
+    // (deterministic, no extra draw): round the fractional position within the
+    // segment.
     const double frac = dx > 0.0 ? (e_out - x0) / dx : 0.0;
     global_point = offsets_[i] + s + (frac >= 0.5 ? 1 : 0);
     if(global_point >= offsets_[i + 1])

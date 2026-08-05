@@ -34,9 +34,8 @@ data::BindRequest bind_request(const Scenario &s, const MaterialComposition &m,
   request.electron = transports_electrons(s);
   if(request.electron)
   {
-    request.thresholds =
-        data::ElectronThresholds{s.physics.electrons.w_cut_MeV,
-                                 s.physics.electrons.k_cut_MeV};
+    request.thresholds = data::ElectronThresholds{
+        s.physics.electrons.w_cut_MeV, s.physics.electrons.k_cut_MeV};
     request.ms = ms;
   }
   if(request.neutron)
@@ -349,9 +348,8 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
   for(std::size_t i = 0; i < scenario.shells.size(); ++i)
   {
     const ShellSpec &shell = scenario.shells[i];
-    ShapeHandle cylinder = Shape::cylinder(Axis::z, {0.0, 0.0, 0.0},
-                                           shell.outer_radius_cm,
-                                           shell.half_height_cm);
+    ShapeHandle cylinder = Shape::cylinder(
+        Axis::z, {0.0, 0.0, 0.0}, shell.outer_radius_cm, shell.half_height_cm);
     builder.add_cell(previous ? Shape::difference_of(cylinder, previous)
                               : cylinder,
                      setup->materials_[setup->cell_material_[i]].get());
@@ -410,8 +408,8 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
 
 Simulation make_simulation(RunSetup &setup)
 {
-  return Simulation(setup.navigator(), setup.photon_processes(),
-                    setup.source(), setup.config(), setup.tallies().view(),
+  return Simulation(setup.navigator(), setup.photon_processes(), setup.source(),
+                    setup.config(), setup.tallies().view(),
                     setup.scenario().seed, setup.electron_processes(),
                     setup.neutron_processes());
 }

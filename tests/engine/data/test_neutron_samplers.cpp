@@ -58,7 +58,8 @@ TEST_CASE("pair table evaluates histogram, lin-lin and log-log")
 {
   const std::vector<double> x = {1.0, 2.0, 4.0};
   const std::vector<double> y = {2.0, 4.0, 8.0}; // y = 2x -> log-log exact
-  for(std::uint64_t code : {std::uint64_t(1), std::uint64_t(2), std::uint64_t(5)})
+  for(std::uint64_t code :
+      {std::uint64_t(1), std::uint64_t(2), std::uint64_t(5)})
   {
     test::NsdbBuilder b;
     b.f64(7, 8000, nse::data::nsdb::comp_e, x);
@@ -236,8 +237,8 @@ TEST_CASE("neutron samplers reject an empty ragged row")
     b.f64(1, 8102, neutron::comp_line_energy, {2.22});
     b.u64(1, 8102, neutron::comp_flags, {0});
     const DataLibrary lib = wrap(b.build());
-    REQUIRE_THROWS_AS(
-        (data::NeutronPhotonProduction(lib, 1, 8102, 9102)), data::FormatError);
+    REQUIRE_THROWS_AS((data::NeutronPhotonProduction(lib, 1, 8102, 9102)),
+                      data::FormatError);
   }
 }
 
@@ -312,8 +313,8 @@ TEST_CASE("tabulated_ae sampler: discrete and tabulated mu rows")
   b.u64(26, 2091, neutron::comp_frame, {neutron::frame_lab});
   b.u64(26, 2091, neutron::comp_mu_offsets, {0, 2});
   b.f64(26, 2091, neutron::comp_mu, {-1.0, 1.0});
-  b.f64(26, 2091, neutron::comp_mu_pdf, {1.0, 1.0});   // equal discrete probs
-  b.u64(26, 2091, neutron::comp_mu_kind, {0});          // discrete cosines
+  b.f64(26, 2091, neutron::comp_mu_pdf, {1.0, 1.0}); // equal discrete probs
+  b.u64(26, 2091, neutron::comp_mu_kind, {0});       // discrete cosines
   const DataLibrary lib = wrap(b.build());
   const data::TabulatedAESampler s(lib, 26, 2091);
 
@@ -417,7 +418,6 @@ TEST_CASE("neutron.bin distributions build and sample in range",
   CHECK(spectra + kalbach + tabae > 0); // the subset carries continuum laws
 }
 
-
 // --- N3-D2: the photon-source resolution reference (committed neutron.bin) --
 
 TEST_CASE("neutron photon-source resolution matches an independent derivation",
@@ -434,11 +434,13 @@ TEST_CASE("neutron photon-source resolution matches an independent derivation",
   // the Material agrees channel by channel; also pin the committed totals.
   long resolved = 0, fallback = 0, none = 0, inel_slots = 0, multi = 0;
   auto lines_present = [&](int z, int mt) {
-    return lib.has(z, neutron::photon_lines_base + mt, nse::data::nsdb::comp_offsets);
+    return lib.has(z, neutron::photon_lines_base + mt,
+                   nse::data::nsdb::comp_offsets);
   };
   for(int el : elements)
   {
-    data::Material m = data::Material::from_atom_fractions("m", {{el, 1.0}}, 1.0);
+    data::Material m =
+        data::Material::from_atom_fractions("m", {{el, 1.0}}, 1.0);
     m.bind_neutron(nd);
     for(std::size_t i = 0; i < m.neutron_nuclide_count(); ++i)
     {
@@ -446,7 +448,8 @@ TEST_CASE("neutron photon-source resolution matches an independent derivation",
       for(std::size_t c = 0; c < m.neutron_nuclide_channel_count(i); ++c)
       {
         const data::Material::NeutronChannelView ch = m.neutron_channel(i, c);
-        const data::Material::NeutronPhotonView pv = m.neutron_photon_source(i, c);
+        const data::Material::NeutronPhotonView pv =
+            m.neutron_photon_source(i, c);
 
         // Independent expectation.
         neutron::NeutronPhotonMode expect = neutron::NeutronPhotonMode::none;

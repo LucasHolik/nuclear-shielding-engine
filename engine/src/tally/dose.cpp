@@ -46,11 +46,10 @@ FluxToDoseTable::FluxToDoseTable(std::vector<double> energies_MeV,
 double FluxToDoseTable::coefficient(double energy_MeV) const
 {
   if(!(energy_MeV >= e_.front() && energy_MeV <= e_.back()))
-    throw std::out_of_range("FluxToDoseTable: energy " +
-                            std::to_string(energy_MeV) +
-                            " MeV outside table coverage [" +
-                            std::to_string(e_.front()) + ", " +
-                            std::to_string(e_.back()) + "]");
+    throw std::out_of_range(
+        "FluxToDoseTable: energy " + std::to_string(energy_MeV) +
+        " MeV outside table coverage [" + std::to_string(e_.front()) + ", " +
+        std::to_string(e_.back()) + "]");
   std::size_t hi = static_cast<std::size_t>(
       std::upper_bound(e_.begin(), e_.end(), energy_MeV) - e_.begin());
   hi = std::min(hi, e_.size() - 1);
@@ -59,8 +58,7 @@ double FluxToDoseTable::coefficient(double energy_MeV) const
     return h_[lo];
   if(energy_MeV == e_[hi])
     return h_[hi];
-  const double t =
-      (std::log(energy_MeV) - ln_e_[lo]) / (ln_e_[hi] - ln_e_[lo]);
+  const double t = (std::log(energy_MeV) - ln_e_[lo]) / (ln_e_[hi] - ln_e_[lo]);
   return std::exp(std::fma(t, ln_h_[hi] - ln_h_[lo], ln_h_[lo]));
 }
 

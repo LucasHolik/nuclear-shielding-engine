@@ -49,11 +49,11 @@ constexpr std::uint64_t kSeed = 0x51ABCDEFull;
 
 // The N2-equivalence configuration (N3-D5 / N4-D6): photon production,
 // inelastic transport, AND free-gas motion OFF, so these V-N2 regressions keep
-// testing the N2 ledger/streams bit-for-bit even though make_neutron_processes()
-// now defaults to the full N3+N4 physics (photon production would push
-// neutron-born photons into the photon loop over these neutron-only-bound
-// materials; free-gas motion would perturb every H-bearing elastic stream). The
-// switches draw no new RNG when off.
+// testing the N2 ledger/streams bit-for-bit even though
+// make_neutron_processes() now defaults to the full N3+N4 physics (photon
+// production would push neutron-born photons into the photon loop over these
+// neutron-only-bound materials; free-gas motion would perturb every H-bearing
+// elastic stream). The switches draw no new RNG when off.
 const physics::NeutronPhysicsOptions kN2Equiv{/*photon_production=*/false,
                                               /*inelastic_transport=*/false,
                                               /*production_cutoff=*/1e-3,
@@ -148,7 +148,8 @@ TEST_CASE("V-N2b: uncollided transmission is Beer-Lambert (boron slab)",
   const double x = 2.0 / sigma_t; // 2 mean free paths
 
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&b, x}});
-  physics::NeutronProcessManager npm = physics::make_neutron_processes(kN2Equiv);
+  physics::NeutronProcessManager npm =
+      physics::make_neutron_processes(kN2Equiv);
   transport::PencilBeam beam(E, {0, 0, 0}, {1, 0, 0},
                              transport::ParticleType::neutron);
   tally::SurfaceTally total, unc;
@@ -291,7 +292,8 @@ TEST_CASE("V-N2e: the Q ledger closes and books capture Q",
   const double sigma_t = b.neutron_sigma_total(E);
   const double x = 5.0 / sigma_t; // thick: almost everything captures
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&b, x}});
-  physics::NeutronProcessManager npm = physics::make_neutron_processes(kN2Equiv);
+  physics::NeutronProcessManager npm =
+      physics::make_neutron_processes(kN2Equiv);
   transport::PencilBeam beam(E, {0, 0, 0}, {1, 0, 0},
                              transport::ParticleType::neutron);
   transport::LoopConfig cfg;
@@ -322,7 +324,8 @@ TEST_CASE("V-N2f: neutron transport is same-seed deterministic",
   const NeutronData nd(lib);
   const Material h2o = bound({{1, 2.0}, {8, 1.0}}, 1.0, nd, "H2O");
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&h2o, 5.0}});
-  physics::NeutronProcessManager npm = physics::make_neutron_processes(kN2Equiv);
+  physics::NeutronProcessManager npm =
+      physics::make_neutron_processes(kN2Equiv);
   transport::PencilBeam beam(1.0, {0, 0, 0}, {1, 0, 0},
                              transport::ParticleType::neutron);
 
@@ -358,7 +361,8 @@ TEST_CASE("V-N2g: neutron variance reduction is compatible with analog",
   const double cell = 3.0; // cm each, 12 cm total
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack(
       {{&h2o, cell}, {&h2o, cell}, {&h2o, cell}, {&h2o, cell}});
-  physics::NeutronProcessManager npm = physics::make_neutron_processes(kN2Equiv);
+  physics::NeutronProcessManager npm =
+      physics::make_neutron_processes(kN2Equiv);
   transport::PencilBeam beam(2.0, {0, 0, 0}, {1, 0, 0},
                              transport::ParticleType::neutron);
 
@@ -376,10 +380,10 @@ TEST_CASE("V-N2g: neutron variance reduction is compatible with analog",
     sim::Simulation simn(geo, physics::make_photon_processes(), beam, cfg,
                          tallies, kSeed, nullptr, &npm);
     const sim::RunResult r = simn.run(30000);
-    const double fom =
-        (total.relative_error() > 0.0 && r.seconds > 0.0)
-            ? 1.0 / (total.relative_error() * total.relative_error() * r.seconds)
-            : 0.0;
+    const double fom = (total.relative_error() > 0.0 && r.seconds > 0.0)
+                           ? 1.0 / (total.relative_error() *
+                                    total.relative_error() * r.seconds)
+                           : 0.0;
     return std::array<double, 3>{total.transmission(), total.relative_error(),
                                  fom};
   };

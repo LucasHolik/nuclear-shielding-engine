@@ -48,13 +48,10 @@ public:
   // nuclide `nuclide` (a material-local index into the Material roster).
   // Mutate `p` (energy / direction / survival), push any secondaries, and
   // return {local deposit, q_released, survived} per the ledger.
-  virtual NeutronSampleResult sample(transport::Particle &p,
-                                     const data::Material &mat,
-                                     std::size_t nuclide,
-                                     const data::Material::NeutronChannelView &ch,
-                                     random::Rng &rng,
-                                     transport::ParticleStack &secondaries)
-      const = 0;
+  virtual NeutronSampleResult
+  sample(transport::Particle &p, const data::Material &mat, std::size_t nuclide,
+         const data::Material::NeutronChannelView &ch, random::Rng &rng,
+         transport::ParticleStack &secondaries) const = 0;
 };
 
 // Elastic scattering (MT=2). Samples the CM cosine from the nuclide's bound
@@ -74,8 +71,7 @@ public:
   explicit ElasticScatterProcess(bool free_gas = true,
                                  double free_gas_threshold_kT = 400.0)
       : free_gas_(free_gas), free_gas_threshold_kT_(free_gas_threshold_kT)
-  {
-  }
+  {}
   bool handles(data::neutron::NeutronChannelClass cls) const override
   {
     return cls == data::neutron::NeutronChannelClass::elastic;
@@ -110,8 +106,7 @@ public:
                              bool serve_inelastic = false)
       : photon_production_(photon_production),
         production_cutoff_(production_cutoff), serve_inelastic_(serve_inelastic)
-  {
-  }
+  {}
   bool handles(data::neutron::NeutronChannelClass cls) const override
   {
     return cls == data::neutron::NeutronChannelClass::absorption ||
@@ -134,11 +129,11 @@ private:
 // exact two-body kinematics (N3-D4) from Q + AWR and its CM angular table, the
 // continuum samples its stored law (Kalbach / tabulated_ae / spectrum+angular /
 // evaporation), CM->lab boosted where the stored frame says so and clamped to
-// E_out <= E_in. The de-excitation budget (a level: E_level = -Q; the continuum:
-// E_in - E_out) is spent on gammas from the resolved photon source (N3-D2), the
-// remainder (recoil + unresolved de-excitation) depositing. NET q_released = 0
-// (a prompt-de-excitation scatter conserves energy). With photons off the whole
-// budget deposits; the neutron still transports.
+// E_out <= E_in. The de-excitation budget (a level: E_level = -Q; the
+// continuum: E_in - E_out) is spent on gammas from the resolved photon source
+// (N3-D2), the remainder (recoil + unresolved de-excitation) depositing. NET
+// q_released = 0 (a prompt-de-excitation scatter conserves energy). With
+// photons off the whole budget deposits; the neutron still transports.
 class InelasticProcess final : public NeutronProcess
 {
 public:
@@ -146,8 +141,7 @@ public:
                             double production_cutoff = 1e-3)
       : photon_production_(photon_production),
         production_cutoff_(production_cutoff)
-  {
-  }
+  {}
   bool handles(data::neutron::NeutronChannelClass cls) const override
   {
     return cls == data::neutron::NeutronChannelClass::inelastic;

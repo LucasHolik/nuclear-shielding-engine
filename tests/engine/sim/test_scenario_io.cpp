@@ -63,11 +63,12 @@ Scenario sample()
   nse::sim::ShellSpec outer;
   outer.label = "custom shield";
   outer.material.preset.clear();
-  outer.material.inline_spec = {"Odd mix",
-                                nse::data::FractionKind::weight,
-                                {{1, 0.1234567890123456}, {8, 0.8765432109876544}},
-                                1.0009999999999999,
-                                nse::data::neutron::ThermalLaw::h_in_h2o};
+  outer.material.inline_spec = {
+      "Odd mix",
+      nse::data::FractionKind::weight,
+      {{1, 0.1234567890123456}, {8, 0.8765432109876544}},
+      1.0009999999999999,
+      nse::data::neutron::ThermalLaw::h_in_h2o};
   outer.outer_radius_cm = 100.0;
   outer.half_height_cm = 150.0;
   outer.importance = 16.0;
@@ -241,8 +242,9 @@ TEST_CASE("scenario round trip: read(write(s)) is field-exact",
   REQUIRE(back.physics.electrons.w_cut_MeV == 0.01);
 }
 
-TEST_CASE("scenario round trip: write(read(f)) is byte-exact on canonical files",
-          "[sim][scenario_io][validation][committed]")
+TEST_CASE(
+    "scenario round trip: write(read(f)) is byte-exact on canonical files",
+    "[sim][scenario_io][validation][committed]")
 {
   const std::string canonical = write_scenario(sample());
   REQUIRE(write_scenario(read_scenario(canonical, "<memory>")) == canonical);
@@ -664,9 +666,10 @@ TEST_CASE("S8: malformed numbers, bools, enums, vectors and lists",
                "expected one of");
   expect_error(tweak("position_cm = 0, 0, 0", "position_cm = 0, 0"), 23,
                "three comma-separated");
-  expect_error(tweak("edges_MeV =\ndose_table =\n\n[tally.flux.neutron]",
-                     "edges_MeV = 1, two\ndose_table =\n\n[tally.flux.neutron]"),
-               55, "expected a number");
+  expect_error(
+      tweak("edges_MeV =\ndose_table =\n\n[tally.flux.neutron]",
+            "edges_MeV = 1, two\ndose_table =\n\n[tally.flux.neutron]"),
+      55, "expected a number");
 
   // `inf` is legal for exactly three keys; `nan` and `-inf` are legal nowhere.
   expect_error(tweak("energy_MeV = 1", "energy_MeV = inf"), 19,
@@ -702,19 +705,19 @@ TEST_CASE("S8: a real's grammar is the format's, not the host's",
   // gives them teeth, which is the point: the assertion is portable, the
   // enforcement is the platform where the behaviour differed.
   for(const char *hex : {"0x10", "0X10", "0x1p3", "-0x1", "0xA"})
-    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + hex), 19,
-                 "expected a number");
+    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + hex),
+                 19, "expected a number");
 
   // Everything the documented grammar DOES admit, on every platform.
-  for(const char *good : {"1", "1.", ".5", "+1", "-1", "1e3", "1E3", "1e+3",
-                          "1.5e-3", "0", "-0"})
+  for(const char *good :
+      {"1", "1.", ".5", "+1", "-1", "1e3", "1E3", "1e+3", "1.5e-3", "0", "-0"})
     REQUIRE_NOTHROW(read_scenario(
         tweak("energy_MeV = 1", std::string("energy_MeV = ") + good), "<m>"));
   // ... and the near-misses it does not.
-  for(const char *bad : {"1e", "1e+", "e5", ".", "-", "1 0", "1_000", "1.0abc",
-                         "1.2.3", "--1"})
-    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + bad), 19,
-                 "expected a number");
+  for(const char *bad :
+      {"1e", "1e+", "e5", ".", "-", "1 0", "1_000", "1.0abc", "1.2.3", "--1"})
+    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + bad),
+                 19, "expected a number");
 }
 
 TEST_CASE("S8: a real too large for a double says so, and a subnormal loads",
@@ -735,10 +738,10 @@ TEST_CASE("S8: a real too large for a double says so, and a subnormal loads",
   expect_error(tweak("energy_MeV = 1", "energy_MeV = 1e309"), 19,
                "too large for a double");
   // DBL_MAX itself is in range.
-  REQUIRE(read_scenario(
-              tweak("energy_MeV = 1", "energy_MeV = 1.7976931348623157e308"),
-              "<m>")
-              .source.energy_MeV == std::numeric_limits<double>::max());
+  REQUIRE(
+      read_scenario(
+          tweak("energy_MeV = 1", "energy_MeV = 1.7976931348623157e308"), "<m>")
+          .source.energy_MeV == std::numeric_limits<double>::max());
 
   // WHICH side of the range a failed conversion was on is read off the TEXT,
   // not off the value the host's stream left behind (that is
@@ -748,21 +751,20 @@ TEST_CASE("S8: a real too large for a double says so, and a subnormal loads",
   // These are host-independent and fail everywhere if that scan is wrong.
   for(const char *big : {"1.7976931348623159e308", "1e309", "0.00000001e320",
                          ".1e310", "000000001e309", "1e99999999999999999999"})
-    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + big), 19,
-                 "too large for a double");
-  for(const char *fits : {"1e308", "17976931348623157e292", "0.00000001e316",
-                          ".1e309"})
-    REQUIRE(read_scenario(
-                tweak("energy_MeV = 1", std::string("energy_MeV = ") + fits),
-                "<m>")
-                .source.energy_MeV > 0.0);
+    expect_error(tweak("energy_MeV = 1", std::string("energy_MeV = ") + big),
+                 19, "too large for a double");
+  for(const char *fits :
+      {"1e308", "17976931348623157e292", "0.00000001e316", ".1e309"})
+    REQUIRE(
+        read_scenario(
+            tweak("energy_MeV = 1", std::string("energy_MeV = ") + fits), "<m>")
+            .source.energy_MeV > 0.0);
   // A zero is a zero however large its exponent: the magnitude scan must not
   // mistake `0e999999` for something enormous.
   for(const char *zero : {"0e999999", "0.0e400"})
-    REQUIRE(read_scenario(
-                tweak("weight_cutoff = 1e-12",
-                      std::string("weight_cutoff = ") + zero),
-                "<m>")
+    REQUIRE(read_scenario(tweak("weight_cutoff = 1e-12",
+                                std::string("weight_cutoff = ") + zero),
+                          "<m>")
                 .vr.weight_cutoff == 0.0);
 
   // Subnormals load, bit-exactly, on every platform.
@@ -784,12 +786,12 @@ TEST_CASE("S8: a real too small for a double is an error, not a silent zero",
   // back as zero having been written as something else lost every digit it
   // had. There is no threshold to argue about here - the boundary is exactly
   // where the value stops existing.
-  for(const char *gone : {"1e-999", "-1e-999", "1e-324",
-                          "0.00000000000000000001e-400",
-                          "1e-99999999999999999999"})
-    expect_error(tweak("weight_cutoff = 1e-12",
-                       std::string("weight_cutoff = ") + gone),
-                 48, "too small for a double");
+  for(const char *gone :
+      {"1e-999", "-1e-999", "1e-324", "0.00000000000000000001e-400",
+       "1e-99999999999999999999"})
+    expect_error(
+        tweak("weight_cutoff = 1e-12", std::string("weight_cutoff = ") + gone),
+        48, "too small for a double");
 
   // Ordinary rounding is untouched, and the boundary is exact: half the
   // smallest subnormal rounds UP to it and loads, one ulp less rounds to zero
@@ -799,17 +801,16 @@ TEST_CASE("S8: a real too small for a double is an error, not a silent zero",
                               "weight_cutoff = 2.4703282292062328e-324"),
                         "<m>")
               .vr.weight_cutoff == std::numeric_limits<double>::denorm_min());
-  expect_error(tweak("weight_cutoff = 1e-12",
-                     "weight_cutoff = 2.4703282292062327e-324"),
-               48, "too small for a double");
+  expect_error(
+      tweak("weight_cutoff = 1e-12", "weight_cutoff = 2.4703282292062327e-324"),
+      48, "too small for a double");
 
   // A zero is a zero however it is spelled, and however large its exponent -
   // the rule is about losing digits, and a zero has none to lose.
   for(const char *zero : {"0", "0.0", "-0", "0e999999", "0.0e400"})
-    REQUIRE(read_scenario(
-                tweak("weight_cutoff = 1e-12",
-                      std::string("weight_cutoff = ") + zero),
-                "<m>")
+    REQUIRE(read_scenario(tweak("weight_cutoff = 1e-12",
+                                std::string("weight_cutoff = ") + zero),
+                          "<m>")
                 .vr.weight_cutoff == 0.0);
 }
 
@@ -864,20 +865,19 @@ TEST_CASE("S12: [shell.material] must immediately follow a [shell]",
           "[sim][scenario_io]")
 {
   std::string text = kMinimal;
-  text += "\n[shell.material]\nname = orphan\nfraction_kind = atom\n"
-          "elements = 1\nfractions = 1\ndensity_g_cm3 = 1\nthermal_law = none\n";
+  text +=
+      "\n[shell.material]\nname = orphan\nfraction_kind = atom\n"
+      "elements = 1\nfractions = 1\ndensity_g_cm3 = 1\nthermal_law = none\n";
   expect_error(text, 68, "immediately follow");
 }
 
-TEST_CASE("S13: a shell names exactly one material form",
-          "[sim][scenario_io]")
+TEST_CASE("S13: a shell names exactly one material form", "[sim][scenario_io]")
 {
   // Both forms at once.
-  const std::string both =
-      tweak("importance = 1\n",
-            "importance = 1\n\n[shell.material]\nname = mix\n"
-            "fraction_kind = atom\nelements = 1\nfractions = 1\n"
-            "density_g_cm3 = 1\nthermal_law = none\n");
+  const std::string both = tweak(
+      "importance = 1\n", "importance = 1\n\n[shell.material]\nname = mix\n"
+                          "fraction_kind = atom\nelements = 1\nfractions = 1\n"
+                          "density_g_cm3 = 1\nthermal_law = none\n");
   expect_error(both, 15, "AND carries an inline");
 
   // Neither form.
@@ -894,20 +894,18 @@ TEST_CASE("S13: a shell names exactly one material form",
 TEST_CASE("inline material: elements and fractions must be parallel",
           "[sim][scenario_io]")
 {
-  const std::string text =
-      tweak("material = Water\n",
-            "") // drop the preset...
+  const std::string text = tweak("material = Water\n",
+                                 "") // drop the preset...
       ;
-  const std::string with_inline =
-      [&] {
-        std::string t = text;
-        const std::size_t at = t.find("importance = 1\n");
-        return t.replace(at, std::string("importance = 1\n").size(),
-                         "importance = 1\n\n[shell.material]\nname = mix\n"
-                         "fraction_kind = atom\nelements = 1, 8\n"
-                         "fractions = 2\ndensity_g_cm3 = 1\n"
-                         "thermal_law = none\n");
-      }();
+  const std::string with_inline = [&] {
+    std::string t = text;
+    const std::size_t at = t.find("importance = 1\n");
+    return t.replace(at, std::string("importance = 1\n").size(),
+                     "importance = 1\n\n[shell.material]\nname = mix\n"
+                     "fraction_kind = atom\nelements = 1, 8\n"
+                     "fractions = 2\ndensity_g_cm3 = 1\n"
+                     "thermal_law = none\n");
+  }();
   expect_error(with_inline, 18, "'elements' has 2");
 }
 
@@ -918,8 +916,7 @@ TEST_CASE("the writer emits both material forms and the reader takes them back",
   // Shell 0 names a preset and carries no inline section; shell 1 is inline
   // and carries no `material` key.
   CHECK_THAT(canonical, Catch::Matchers::ContainsSubstring("material = Air"));
-  CHECK_THAT(canonical,
-             Catch::Matchers::ContainsSubstring("[shell.material]"));
+  CHECK_THAT(canonical, Catch::Matchers::ContainsSubstring("[shell.material]"));
   CHECK_THAT(canonical, Catch::Matchers::ContainsSubstring("name = Odd mix"));
   CHECK_THAT(canonical,
              Catch::Matchers::ContainsSubstring("thermal_law = h_in_h2o"));

@@ -295,8 +295,7 @@ int command_validate(const Options &options)
   if(!load(options.file, scenario))
     return kFailure;
   const nse::data::DataSet data(resolve_data_dir(options.data_dir));
-  const std::vector<std::string> problems =
-      nse::sim::validate(scenario, data);
+  const std::vector<std::string> problems = nse::sim::validate(scenario, data);
   for(const std::string &problem : problems)
     std::cout << problem << '\n';
   if(problems.empty())
@@ -308,7 +307,8 @@ int command_validate(const Options &options)
   return problems.empty() ? kOk : kInvalid;
 }
 
-bool write_csv(const std::filesystem::path &path, const nse::sim::RunSetup &setup,
+bool write_csv(const std::filesystem::path &path,
+               const nse::sim::RunSetup &setup,
                const nse::sim::RunResult &result, const char *which)
 {
   std::ofstream out(path, std::ios::binary);

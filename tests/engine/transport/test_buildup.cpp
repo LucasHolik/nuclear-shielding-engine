@@ -122,8 +122,8 @@ TEST_CASE("V3 cascade re-check: buildup with the full photon cascade",
   // documented geometry-mismatch band.
   const DataLibrary lib = photon_lib();
   const DataLibrary relax_lib =
-      DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) /
-                        "processed" / "relaxation.bin");
+      DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" /
+                        "relaxation.bin");
   const nse::data::RelaxationData relax(relax_lib);
   Material pb = Material::from_atom_fractions("Pb", {{82, 1.0}}, 11.35);
   pb.bind(lib);

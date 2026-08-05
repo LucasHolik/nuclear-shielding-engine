@@ -146,8 +146,7 @@ namespace
 double heitler_antiderivative(double z, double gamma)
 {
   const double gp1 = gamma + 1.0;
-  return -gp1 * gp1 * z + (gamma * (gamma + 4.0) + 1.0) * std::log(z) +
-         1.0 / z;
+  return -gp1 * gp1 * z + (gamma * (gamma + 4.0) + 1.0) * std::log(z) + 1.0 / z;
 }
 
 double heitler_cdf_unnorm(double z, double zeta_min, double gamma)
@@ -197,9 +196,8 @@ double AnnihilationProcess::sample(transport::Particle &p,
   const double k2 = e_tot - k1;
   const double phi = 2.0 * std::numbers::pi * rng.next_double();
   const auto photon_cos = [&](double k) {
-    return p_mom > 0.0
-               ? std::clamp(e_tot / p_mom * (1.0 - m / k), -1.0, 1.0)
-               : 1.0;
+    return p_mom > 0.0 ? std::clamp(e_tot / p_mom * (1.0 - m / k), -1.0, 1.0)
+                       : 1.0;
   };
 
   transport::Particle photon = p;
