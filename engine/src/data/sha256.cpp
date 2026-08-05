@@ -95,7 +95,16 @@ Sha256Digest sha256(std::span<const std::byte> data)
 
   // Final block(s): message tail, 0x80, zero padding, 64-bit bit length.
   std::uint8_t tail[128] = {};
-  std::memcpy(tail, p, remaining);
+  // Guarded, because memcpy is declared nonnull: hashing an EMPTY span gives
+  // p == data.data() == null with remaining == 0, and `memcpy(tail, nullptr,
+  // 0)` is undefined behaviour despite copying nothing (UBSan's
+  // nonnull-attribute check). No caller does that today - DataLibrary hashes
+  // `bytes.subspan(payload_offset, payload_length)`, whose data() points into
+  // a real buffer even when the length is 0 - so this is the property held by
+  // construction rather than a fix for a reachable failure. The sibling shape
+  // in the test builder WAS reachable (P13-1).
+  if(remaining > 0)
+    std::memcpy(tail, p, remaining);
   tail[remaining] = 0x80;
   const std::size_t tail_len = (remaining < 56) ? 64 : 128;
   const std::uint64_t bit_len = std::uint64_t{data.size()} * 8;
