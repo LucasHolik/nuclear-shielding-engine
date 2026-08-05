@@ -63,6 +63,7 @@ while [[ $# -gt 0 ]]; do
     engine-headless|headless) SELECTED+=(engine-headless) ;;
     app-smoke|smoke)          SELECTED+=(app-smoke) ;;
     debug-build|debug)        SELECTED+=(debug-build) ;;
+    python-lint|lint|py)      SELECTED+=(python-lint) ;;
     *) echo "ci-linux.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -70,7 +71,7 @@ done
 
 # Default: run every job, in CI order.
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
-  SELECTED=(build-test engine-headless app-smoke debug-build)
+  SELECTED=(build-test engine-headless app-smoke debug-build python-lint)
 fi
 
 # After --help so the usage is readable anywhere; the jobs are Linux-native.
@@ -146,12 +147,28 @@ run_debug_build() {
   ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
 }
 
+run_python_lint() {
+  echo "::: python-lint (ruff format --check + ruff check, tools/data_pipeline) :::"
+  # The offline data pipeline is the only Python we ship, and until its own
+  # pytest suite runs somewhere (up_next.txt U4) this is the only automated
+  # check it has. Both halves matter and they are different questions: the
+  # FORMAT check keeps the tree a fixed point under the pinned ruff, the LINT
+  # check is the rule set named in tools/data_pipeline/pyproject.toml.
+  # scripts/format.sh refuses a ruff of the wrong series, so a green run here
+  # means the pinned one ran.
+  "${SCRIPT_DIR}/format.sh" --py --check
+  RUFF_BIN="${RUFF:-ruff}"
+  echo "==> ${RUFF_BIN} check tools/data_pipeline"
+  "${RUFF_BIN}" check tools/data_pipeline
+}
+
 for job in "${SELECTED[@]}"; do
   case "$job" in
     build-test)      run_build_test ;;
     engine-headless) run_engine_headless ;;
     app-smoke)       run_app_smoke ;;
     debug-build)     run_debug_build ;;
+    python-lint)     run_python_lint ;;
   esac
 done
 echo "==> all selected jobs passed."
