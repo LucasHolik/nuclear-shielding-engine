@@ -1,4 +1,27 @@
-# .clang-format 
+# .clang-format
+#
+# PINNED TO clang-format 22 (reference build: 22.1.8).
+#
+# The version is part of the style, not an implementation detail: clang-format
+# changes its own defaults and line-breaking heuristics between MAJOR releases,
+# so two versions reading THIS FILE produce different bytes for the same source.
+# Unpinned, a formatting run reformats files nobody touched - which is exactly
+# what happened during Phase 9 G1, where a container's clang-format 18 rewrote
+# ~50 untouched files and the run had to be reverted. A formatting run has to be
+# trustworthy as a no-op, or it never gets run at all and the drift compounds.
+#
+# scripts/format.sh ENFORCES the major version and refuses to run on another
+# one, so this comment cannot quietly stop being true.
+#
+# Getting it, on any platform (the pip wheel is the same binary everywhere -
+# Linux, macOS x86-64/arm64, Windows x86-64/arm64):
+#     pip install clang-format==22.1.8
+# A system clang-format is fine too as long as it is major 22 (Debian/Ubuntu:
+# clang-format-22 from apt.llvm.org; macOS: brew install clang-format).
+#
+# BUMPING IT is a deliberate change, not a side effect: edit the version here
+# and in scripts/format.sh, reformat the whole tree in a commit that does
+# NOTHING else, and say in the message that it is mechanical.
 BasedOnStyle: LLVM
 IndentWidth: 2
 TabWidth: 2
