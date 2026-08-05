@@ -82,14 +82,20 @@ fetches deps and does a full compile.
   a file is *checked out*, so an older clone keeps CRLF copies of every `.sh` no
   later commit happened to rewrite — and bash in the container cannot run those
   (`/usr/bin/env: 'bash\r': No such file or directory`). The runner detects this
-  up front and prints the fix; from the repo root it is
+  up front and prints the fix; from the repo root, in PowerShell:
 
   ```
-  git rm --cached -r . && git reset --hard
+  Remove-Item scripts\*.sh; git checkout -- scripts
   ```
 
-  which commits nothing and changes no content — the files are already LF in
-  git, it is only the working copy that isn't.
+  All five shell scripts live in `scripts/`, so that is the whole of it.
+  Deleting first is what forces the re-checkout: with the file gone git has
+  something to restore, whereas an intact CRLF copy looks *unmodified* to it,
+  its own copy already matching once the CRLF is stripped on read. Nothing is
+  committed and no content changes — the files are already LF in git; only the
+  working copy differs. The whole-tree equivalent,
+  `git rm --cached -r . && git reset --hard`, also works but discards any
+  uncommitted changes, so commit or stash first if you use it.
 - **Third-party deprecation warnings are expected.** ImGui and ImPlot are
   compiled with the toolchain's defaults, not our warning flags
   (`nse_warnings` is applied to our targets only), so GCC's C++20
