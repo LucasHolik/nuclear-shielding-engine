@@ -13,6 +13,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -29,21 +31,40 @@ struct BuilderEntry
 class NsdbBuilder
 {
 public:
-  NsdbBuilder &f64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+  // IDS ARE TAKEN AS `int`, NOT `uint16_t`, DELIBERATELY. The TOC stores z,
+  // table_id and component_id as u16 (docs/data_format.md 2.2), but every id
+  // the engine hands out is an int: DataLibrary's query API takes ints, and so
+  // do all four id headers (photon_tables.hpp, electron_tables.hpp,
+  // neutron_tables.hpp, relaxation_tables.hpp). Taking u16 here made every
+  // call that passed an id helper's RESULT - rather than a constant MSVC could
+  // see fits - a narrowing conversion, which is MSVC C4244 and, under /WX,
+  // 27 errors across 5 files that no GCC or Clang leg can see (-Wconversion is
+  // not in our warning set). Match the reader's type and narrow ONCE, in
+  // u16_field()
+  // below, where the u16 is actually written.
+  NsdbBuilder &f64(int z, int table_id, int comp,
                    std::span<const double> values)
   {
-    BuilderEntry e{z,  table_id,     comp, nse::data::nsdb::dtype_f64,
-                   {}, values.size()};
+    BuilderEntry e{u16_field(z, "z"),
+                   u16_field(table_id, "table_id"),
+                   u16_field(comp, "component_id"),
+                   nse::data::nsdb::dtype_f64,
+                   {},
+                   values.size()};
     e.raw = to_bytes(values);
     entries_.push_back(std::move(e));
     return *this;
   }
 
-  NsdbBuilder &u64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+  NsdbBuilder &u64(int z, int table_id, int comp,
                    std::span<const std::uint64_t> values)
   {
-    BuilderEntry e{z,  table_id,     comp, nse::data::nsdb::dtype_u64,
-                   {}, values.size()};
+    BuilderEntry e{u16_field(z, "z"),
+                   u16_field(table_id, "table_id"),
+                   u16_field(comp, "component_id"),
+                   nse::data::nsdb::dtype_u64,
+                   {},
+                   values.size()};
     e.raw = to_bytes(values);
     entries_.push_back(std::move(e));
     return *this;
@@ -51,13 +72,13 @@ public:
 
   // Brace-list convenience overloads (a braced literal has no type and will not
   // bind to std::span directly): materialise into a temporary and forward.
-  NsdbBuilder &f64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+  NsdbBuilder &f64(int z, int table_id, int comp,
                    std::initializer_list<double> values)
   {
     const std::vector<double> v(values);
     return f64(z, table_id, comp, v);
   }
-  NsdbBuilder &u64(std::uint16_t z, std::uint16_t table_id, std::uint16_t comp,
+  NsdbBuilder &u64(int z, int table_id, int comp,
                    std::initializer_list<std::uint64_t> values)
   {
     const std::vector<std::uint64_t> v(values);
@@ -65,8 +86,7 @@ public:
   }
 
   // A full xs table (components 1-4): E, sigma, ln E, ln sigma.
-  NsdbBuilder &xs_table(std::uint16_t z, std::uint16_t table_id,
-                        std::span<const double> e_grid,
+  NsdbBuilder &xs_table(int z, int table_id, std::span<const double> e_grid,
                         std::span<const double> sigma)
   {
     std::vector<double> ln_e(e_grid.size()), ln_sigma(sigma.size());
@@ -83,7 +103,7 @@ public:
 
   // A ragged spectrum table (components 1, 5, 6, 7): incident grid, offsets,
   // concatenated outgoing grids, concatenated pdfs (docs/data_format.md 2.4).
-  NsdbBuilder &spectrum_table(std::uint16_t z, std::uint16_t table_id,
+  NsdbBuilder &spectrum_table(int z, int table_id,
                               std::span<const double> e_inc,
                               std::span<const std::uint64_t> offsets,
                               std::span<const double> eout,
@@ -99,8 +119,7 @@ public:
 
   // A ragged angular table (kind `angular`, docs 2.7) — identical byte layout
   // to a spectrum table, but the outgoing axis is mu = cos(theta) in [-1, 1].
-  NsdbBuilder &angular_table(std::uint16_t z, std::uint16_t table_id,
-                             std::span<const double> e_inc,
+  NsdbBuilder &angular_table(int z, int table_id, std::span<const double> e_inc,
                              std::span<const std::uint64_t> offsets,
                              std::span<const double> mu,
                              std::span<const double> pdf)
@@ -138,6 +157,19 @@ public:
   }
 
 private:
+  // The one narrowing from the int-typed public API to the u16 the TOC holds.
+  // Checked rather than a bare static_cast: an id that does not fit is a bug in
+  // the test that built it, and silent truncation would produce a VALID file
+  // holding a different table than the one asked for - which is the kind of
+  // wrong that shows up as a mystifying lookup failure much later.
+  static std::uint16_t u16_field(int v, const char *field)
+  {
+    if(v < 0 || v > 0xffff)
+      throw std::out_of_range(std::string("NsdbBuilder: ") + field + " = " +
+                              std::to_string(v) + " does not fit in u16");
+    return static_cast<std::uint16_t>(v);
+  }
+
   // The object bytes of a value array, for an entry's payload - little-endian
   // by the same assumption the reader makes (nsdb.hpp's static_assert), which
   // is what let the old memcpy write them straight out.

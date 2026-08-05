@@ -1802,3 +1802,34 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   include()s it, so the results land in the same scope with no second process,
   and all three cases run on Windows too. Recorded because the misreading is an
   easy one to repeat: the constraint is real, it is just a constraint on lists.
+
+* Windows first-run triage (a configure warning that is cheaper to keep than to
+  silence): every `cmake -B ... -DCMAKE_BUILD_TYPE=<cfg>` on Windows prints
+  "Manually-specified variables were not used by the project:
+  CMAKE_BUILD_TYPE". Visual Studio is a MULTI-CONFIG generator, so the
+  configuration is chosen at build and test time (`--build --config`,
+  `ctest -C`) and the configure-time variable genuinely does nothing there.
+  It is not dead, though: the same command line is what Linux and macOS use,
+  where their single-config generators need exactly that variable, and ci.yml
+  runs one configure step across all three OSes for each job. Removing the flag
+  breaks two platforms; making it conditional turns one command line into
+  three, in ci.yml AND in each runner that has to reproduce it, to remove a
+  cosmetic line of output. So it stays and is written down here instead.
+  Pinned by nothing, deliberately - there is no behaviour to pin, only a
+  message - which is why the reason lives in this file.
+
+* Windows first-run triage (MSVC sees a warning class the other two legs
+  cannot): the first real run of `scripts\ci-windows.bat` failed build-test in
+  the compile, on 27 C4244 narrowing warnings plus one C4996 on std::getenv,
+  all under /W4 and all promoted by the /WX the job applies. None was a defect:
+  the C4244s were test-only, from NsdbBuilder taking table ids as `uint16_t`
+  while every id helper and DataLibrary's own query API hand out `int` (ids are
+  1-11, 101, 201 - nothing was ever truncated), and the C4996 is MSVC
+  deprecating a standard function. Both are FIXED rather than suppressed
+  (tests/engine/data/nsdb_builder.hpp takes `int` and narrows once, checked;
+  the getenv site now uses the same local pragma as app/ and cli/). Recorded
+  because of what it says about coverage: the GCC/Clang equivalent of C4244 is
+  -Wconversion, which is not in `nse_warnings`, so no Linux or macOS leg can
+  report this class at all. The Windows leg is the only place it can surface,
+  which is the argument for having one - and it surfaced 28 of them the first
+  time it ran.
