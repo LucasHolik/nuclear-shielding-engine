@@ -9,7 +9,6 @@ header still matches the manifest, and that a fresh render is byte-stable
 
 from __future__ import annotations
 
-
 import pytest
 
 from data_pipeline import emit_header, manifest

@@ -26,8 +26,6 @@ moment, self-consistently" into a permanent regression:
 All committed-byte, offline — no openmc, runs in any checkout.
 """
 
-import math
-
 import numpy as np
 import pytest
 
@@ -63,7 +61,6 @@ def _dist_moment_below(eout, pdf, w_cut, power):
     norm = np.trapz(pdf, eout)
     if norm <= 0.0:
         return 0.0
-    w = np.clip(eout, None, w_cut)
     # Insert the cutoff point exactly so the clipped trapezoid is faithful.
     if eout[0] < w_cut < eout[-1]:
         p_cut = np.interp(w_cut, eout, pdf)
