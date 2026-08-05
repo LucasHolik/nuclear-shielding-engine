@@ -384,8 +384,10 @@ D16. THREAD-SAFETY AUDIT IS A WORK PACKAGE, NOT AN ASSUMPTION. The run-time
 WORK PACKAGES
 -------------
 
-G1 - SCENARIO SEAM + CLI (no behaviour change except the one deliberate
-     composition merge of G1-D3; DETAILED PLAN in its own section below)
+G1 - SCENARIO SEAM + CLI  ***LANDED 2026-08-05*** (no behaviour change except
+     the one deliberate composition merge of G1-D3; DETAILED PLAN in its own
+     section below, and what actually landed in "STAGE G1 - AS LANDED", which
+     is where a G2 reader should start)
   P9.1  docs/scenario_format.md written first (D3): grammar, key reference,
         ranges, error rules, versioning policy, worked example.
   P9.2  nse::data::presets + nse::data::DataSet (D2). Verify the app and
@@ -453,6 +455,13 @@ G6 - APP: 3D VISUALISATION + CLOSE-OUT
 
 STAGE G1 - DETAILED IMPLEMENTATION PLAN (part 1 of Phase 9)
 ==========================================================
+
+*** THIS SECTION IS THE PLAN AS WRITTEN, AND G1 HAS LANDED. Where it and the
+code disagree, the CODE and docs/scenario_format.md are right and this is the
+record of what was intended - it is kept as written rather than edited to
+match, so it stays evidence of what was planned. Every divergence found is
+listed in "STAGE G1 - AS LANDED" below, and the two biggest are marked in
+place (G1-D6's rule list, and the G1-O# resolutions). ***
 
 G1 is the seam stage: after it, "a run" is a value (Scenario) plus a pure
 function (compile) plus an owning bundle (RunSetup), and the THREE hand-wired
@@ -652,9 +661,8 @@ G1-D6. validate(): PURE, TOTAL, AND THE ONLY RULE SET.
       and R24 (an enum value the format cannot spell) do not appear here at
       all. The CURRENT statement of the rule set is docs/scenario_format.md
       section 3 plus engine/src/sim/scenario_validate.cpp; this list is the
-      plan's, kept as written rather than edited to match, in the same way the
-      G1 change log keeps the stage's own gate numbers. Anything building on
-      these rules in G2-G6 - a GUI editor mirroring them, say - takes them
+      plan's, kept as written rather than edited to match. Anything building
+      on these rules in G2-G6 - a GUI editor mirroring them, say - takes them
       from the spec and the code, not from here.]
       R1  histories >= 1; name is non-empty ASCII.
       R2  at least one shell.
@@ -864,24 +872,211 @@ G1-O1. The air merge (G1-D3) moves cask numbers by an unknown-but-small
        out to have less headroom than the sweep suggests, the bound is
        re-derived from the new run and the change is recorded in the commit
        message - never loosened silently to make a test pass.
+       CLOSED at C4. Every cask number moved at the noise level, no N5 bound
+       needed re-deriving, and the before/after set is in the C4 commit
+       message and docs/edge_cases.txt. The "after" column is reproduced
+       below, under "THE CASK, AS G1 LEAVES IT".
 G1-O2. Material de-duplication (G1-D5 step 1) is asserted to be numerically
        inert on the strength of "no `mutable` in the engine". A test compiles
        the cask with de-duplication forced off and on and requires
        bit-identical RunResult and tallies; if that ever fails, it is a
        shared-state bug worth finding NOW rather than in G2's threading.
+       CLOSED, and it is G2's best inherited evidence: the test exists
+       ("G1-O2: sharing one Material between cells changes no number"), it
+       compares every per-cell and per-bin moment, and it is bit-identical.
+       A shared Material really is shareable, which is half of what the D16
+       audit has to establish for threads.
 G1-O3. Analytic shell volumes (G1-D5 step 4) only exist because the geometry
        is the parametric nested cask. A general CSG tree editor (deferred to
        a later phase, D11) needs a volume source - user-supplied or
        stochastic. Recorded in edge_cases.txt so the limitation is visible
        when that editor is designed, not discovered by a wrong flux.
+       STILL OPEN, as designed, and now with a second edge the review found:
+       strict-increase does not by itself give a shell a usable volume in
+       binary64 (it overflows above r ~ 1e103 and underflows below
+       r ~ 1e-109), so validate() grew R23 to check the volumes themselves.
+       A future volume source inherits that rule, not just the formula.
 G1-O4. compile() throws; the app must never let an exception reach the frame
        loop. The app calls validate() first and wraps compile() in a
        try/catch that surfaces the message in the panel - the same
        defensive posture storage_cask.cpp:91-96 already takes.
+       CLOSED for what exists today, and driven rather than argued (G1
+       review P10): every engine call the app makes is inside a try or
+       provably non-throwing, and the whole non-fatal matrix - no data dir,
+       empty dir, photon only, every file corrupt, unreadable scenario,
+       invalid scenario, compile() throwing - opens the window and puts a
+       sentence in front of the user. G5 adds the Run button, which is the
+       first engine call INSIDE the frame loop; the claim has to be re-made
+       there.
 G1-O5. `nse_cli print` idempotence in CI compares bytes, so any accidental
        locale or newline dependence fails there first. That is deliberate:
        it is the cheapest place for G1-D7's two portability decisions to be
        proven on all three OSes.
+       CLOSED, and it earned its keep twice: it caught two trailing spaces in
+       the committed file (P7-3) and it is why examples/cask.nse is pinned to
+       LF in .gitattributes (P9-1). It runs on every CI leg, on all three
+       OSes, since P9-2. Note the widened contract: the portability decision
+       is now THREE-part - decimal separator, grammar and range - because the
+       host standard library's num_get differs between libstdc++ and libc++
+       in both directions (P6-1, P6-2); the reader states its own grammar.
+
+
+STAGE G1 - AS LANDED (closed 2026-08-05)
+========================================
+
+What this section is: the record that used to live in changes_G1.txt and the
+G1 bug-hunt's findings log. Those files did their job and are gone; what a G2
+reader actually needs is here, and the details they carried are in the commits,
+the tests and docs/edge_cases.txt, which is where they belong.
+
+HOW IT LANDED
+-------------
+C1-C11 as planned above, then SIX review passes (R1-R6) inside the stage, then
+a FOURTEEN-phase bug hunt over the whole stage diff (P0-P13) and a final sweep.
+R1-R6 found 20 defects; the hunt and the sweep found 50 more, each fixed in the
+pass that found it, every one with a test verified failing when the fix was
+reverted except where the commit says otherwise in as many words. WHERE they
+were is the useful part, because it is not where six passes of re-reading had
+looked: the reader (8) and the CLI (6), the two seams with the most hostile
+inputs; the app boundary (3), which every earlier pass had verified by
+COMPILATION only; the report's degenerate arithmetic (4); the data layer,
+validate() and compile() (13). The phases that drove code nobody had driven
+found defects; the phases that re-read code six passes had already read did
+not.
+
+DIVERGENCES FROM THE PLAN ABOVE, ALL DECLARED
+---------------------------------------------
+1. THE RULE SET IS R1-R24, not R1-R20 - see the marked note at G1-D6. R15 was
+   deleted (both halves wrong), R8 and R13 changed at their endpoints, and
+   R21-R24 were added.
+2. slab_benchmark.cpp was NOT rewired onto RunSetup. Its 1-D SlabGeometry stack
+   cannot be expressed in the v1 parametric nested-shell scenario, and a
+   geometry-kind enum is exactly what D11 defers. It keeps its hand-wiring with
+   a comment saying why; cask_convergence.cpp did move. Revisit when a
+   geometry-kind enum lands.
+3. ONE FIX OUTSIDE SCOPE, because it broke the build intermittently: a
+   semicolon in a Catch2 TEST_CASE name breaks catch_discover_tests. The rule
+   is in CLAUDE.md beside its non-ASCII sibling, and both are now checked by
+   listing every registered name.
+4. scripts/format.sh was NOT run over the tree - this container's clang-format
+   reformats ~50 untouched files. Only the stage's own files were formatted.
+   Still open; see future_work.txt.
+
+THE CASK, AS G1 LEAVES IT
+-------------------------
+The one deliberate physics change was C4, the Air merge (G1-D3): the app's and
+the harness's rival Air compositions became NIST dry air. Every cask number
+moved at the noise level. The "after" set, recorded at C4 and reproduced digit
+for digit at two later points in the review from freshly built binaries
+(`nse_cask_convergence 400 20 0x4E35CA5B`):
+
+    detector neutron flux    1.006220361e-07   peak-bin R 0.3499478095
+    detector photon  flux    2.914164247e-07   peak-bin R 0.05175274323
+    detector neutron dose    2.962747893e-05 pSv/src
+    detector photon  dose    5.843130545e-07 pSv/src
+    detector TOTAL   dose    3.021179198e-05 pSv/src
+    resin residual fraction  1.982405158e-07
+    ensemble energy residual 1.171762118e-03
+
+READ THAT AS A RECORD, NOT A GATE. Nothing in the suite pins those values (the
+V-P9h caveat): every N5 gate is a bound or an in-test A/B comparison. The
+review's recommendation, and it stands for G6 to act on, is NOT to commit them
+as golden numbers - a Monte Carlo answer does not move by one ulp under a libm
+difference, it moves by O(statistical noise), so goldens are either locked to
+one platform or no tighter than the bounds V-N5c already asserts. Pin the run's
+ASSEMBLY instead - vr.weight_cutoff, production_cutoff and the registered
+process set, off the RunSetup compiled from examples/cask.nse - which is what
+V-P9h actually cares about, costs no wall clock and is identical everywhere.
+
+PERFORMANCE, measured and never gated (the Phase 6 precedent): ~28 ms/history
+kerma, ~250-300 ms/history coupled, Release, single core. That "unchanged" has
+a control rather than a memory behind it: the pre-G1 commit was built from a
+worktree and alternated with this tree on an idle machine, giving 28.3-28.6 and
+294 against 28.6-29.0 and 293. The hot path is untouched by DIFF as well - the
+whole G1 range changes ONE file under engine/src/{transport,physics,geometry}
+or their headers, and the change is a comment.
+
+GATE RESULT
+-----------
+V-P9g GREEN. Round trips both directions (byte-exact one way, field-exact with
+      bit-exact doubles the other), one hard-error test per syntax rule WITH
+      its line number, and examples/cask.nse asserted equal to the in-code cask
+      field by field and compiled cell by cell against the pre-G1 geometry,
+      materials, volumes and importances.
+V-P9h GREEN, as a one-time measurement, with the caveat above.
+SUITE 456 ctest cases with NSE_BUILD_APP=ON, 453 without, green in Debug and
+      Release with NSE_WERROR=ON, and all four Linux CI jobs green on the
+      closing source. The three CLI checks run on EVERY leg (P9-2) and ci.yml
+      runs them on all three OSes; only the Linux legs were re-run by hand at
+      the close, the standing caveat for every G1 pass - no macOS or Windows
+      host was available to any of them.
+
+WHAT G2 INHERITS
+----------------
+The things worth knowing before P9.7 starts, each already established:
+
+  * ONE ASSEMBLY PATH. compile() is the only place a run is built, and 8192
+    configurations were compiled and run through it in one sweep with zero
+    validated-but-failed runs. A run assembled by compile() is bit-identical to
+    the same run wired by hand - proven for three scenarios including the cask.
+  * DETERMINISM IS ALREADY THE BASELINE. Same scenario, same seed, two
+    independent compile()+run() passes are bit-identical over every moment of
+    every cell and bin (five scenarios, up to 431 numbers, with a negative
+    control that goes red on seed+1). V-P9a extends this to thread counts; it
+    does not have to establish it.
+  * MATERIALS ARE SHAREABLE. G1-O2 above: de-duplication is bit-inert, by test.
+    That plus "no `mutable` anywhere in the engine" is the head start on D16.
+  * TallySet STORES WHAT merge() NEEDS (spec + per-cell volumes); clone_empty()
+    and merge() are deliberately unwritten, and nothing calls them. O9
+    (MomentAccumulator numerics) is now DUE - it is decided at G2.
+  * RunSetup IS NON-MOVABLE AND FULL OF INTERIOR POINTERS: CompiledCell holds
+    `const Material *`, the Watt decorator holds its inner source by reference,
+    and every bound Material views the DataSet. The DataSet must outlive the
+    RunSetup at every call site. Threading adds partials, not copies of this.
+  * THE CROSSING BLOCK DRAWS NO RNG at an importance ratio of exactly 1, so an
+    all-ones importance column is inert - pinned by test, and load-bearing for
+    any per-thread stream argument.
+  * THE PER-HISTORY ENERGY AUDIT is live in every Debug leg and stays strict
+    under threads (V-P9i). It is per-history, so chunking must not weaken it.
+  * CI IS ONE DEFINITION IN FIVE PLACES and the parity is now ENFORCED by a
+    ctest case (tests/process/check_ci_parity.cmake). A new job - the sanitiser
+    leg of future_work.txt FW-2, say - is a change to ci.yml AND four runners,
+    and the case will say so.
+  * THE SUITE'S SIZE IS ASSERTED (a process-case floor and an inventory case at
+    the foot of tests/CMakeLists.txt), so a case that silently stops
+    registering is an error rather than a smaller green run.
+
+WHAT G1 LEFT OPEN, WITH ITS OWNER
+---------------------------------
+  * G6: pin the cask run's ASSEMBLY (above). The numbers themselves are pinned
+    by nothing, and every phase re-measuring them found no movement - evidence
+    that nothing HAS moved, not a guarantee that nothing can.
+  * G6: rough_plan.txt's N5 convergence block is stale by the Air merge's
+    noise-level shift, and is to be re-measured from a fresh cask_convergence
+    run rather than edited to smoke values.
+  * G5: the GUI's frame loop is smoke-tested only (60 frames, xvfb, software
+    GL). No test asserts what a panel DISPLAYS, and G5's Run button is the
+    first engine call inside the frame loop (G1-O4).
+  * G5: app::PresetMaterials is still a thin adapter with five accessors no
+    caller uses yet; they exist for the G5 panels and retire with them.
+  * O5 (do the standalone drivers retire into nse_cli?) stays open per plan.
+  * NOT SCHEDULED, and therefore in future_work.txt rather than here: no
+    sanitiser leg in CI, and the unpinned clang-format.
+
+WHAT THE REVIEW TAUGHT, worth applying to G2's own review
+---------------------------------------------------------
+  * A RULE MIRRORED FROM A PRECONDITION MUST BE PROBED AT ITS ENDPOINT FROM
+    BOTH SIDES. Four defects sat at a boundary a bracketing test never touched.
+  * A CONDITIONAL CHECK AGAINST AN UNCONDITIONAL WRITER IS A ROUND-TRIP HOLE.
+    `enabled` and kind/spectrum scope what a field MEANS, never what a file can
+    CARRY. Missed three times.
+  * A FIX TO A DOCUMENT SHOULD ASK WHAT WOULD CATCH THE DRIFT COMING BACK.
+    Three documents were once reconciled over an endpoint pinned by nothing.
+  * A CHECK THAT DOES NOT RUN EVERYWHERE IS A CHECK THAT WILL BE FALSE
+    SOMEWHERE. CI parity, and the one defect only a sanitiser could see.
+  * DRIVE IT. Every one of the 50 findings was found by running something.
+    "I read it and it looks right" survived six review passes and thirteen
+    phases of counter-examples.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
@@ -969,6 +1164,12 @@ O1. RESOLVED BY SWEEP (2026-07-26, before the plan merged). Question: does
     survives only while there is exactly one summation order (D4(a)) and
     while new A/B tests never straddle two. Re-run the sweep as a checklist
     item when G2 lands, and re-check anything asserting a tight R (D4(a')).
+    NOTE FOR THAT RE-RUN: G1 added bit-exact assertions of its own - the
+    de-duplication A/B, the compiled-vs-hand-wired comparisons, and the
+    scenario round trip's bit-exact doubles. The first two compare two runs
+    made through the same call and are safe by O1's own criterion; the third
+    is about I/O, not summation. The sweep still has to be re-run, not
+    inherited.
 O2. Mesh memory under threading: pool size (threads + slack) x mesh size. A
     64^3 x 20-bin mode-B mesh is ~5M accumulators (~80 MB) PER partial. The
     construction cap (D6) and a pool-aware warning in the GUI are the
@@ -977,6 +1178,10 @@ O3. RunSetup self-reference: WattSpectrumSource holds its inner Source by
     reference, and Materials hold views into DataLibrary. RunSetup is
     non-movable behind unique_ptr; a static_assert plus a test that compiles
     two setups and runs both guards it.
+    CLOSED AT G1, and widened: CompiledCell's `const Material *` is a third
+    interior pointer, and the rule the call sites must keep is that the DataSet
+    outlives the RunSetup. Driven under ASan/UBSan/LSan, including a
+    40-material reallocation stress.
 O4. GUI responsiveness at high history rates (a photon-only slab run is
     ~microseconds per history): snapshot throttling + decimation must be
     measured, not assumed.
@@ -984,6 +1189,8 @@ O5. Do tests/standalone/{cask_convergence,slab_benchmark} retire into nse_cli
     once scenarios exist? They carry acceptance semantics (exit codes, A/B
     arms) the CLI does not. Proposal: keep them, rebuilt on RunSetup;
     revisit at close-out.
+    STILL OPEN. cask_convergence now rides the seam and could retire;
+    slab_benchmark cannot until a geometry-kind enum lands (G1 deviation 2).
 O6. CI runners report small hardware_concurrency and vary by OS - V-P9a must
     use explicit thread counts, and the TSan job (D15) needs its own smaller
     history budget.
@@ -993,7 +1200,12 @@ O7. Dock layout: new panels are invisible to anyone with an existing
 O8. Scenario format versioning: v1 is the only version this phase, but the
     reader's version check and the writer's stamp must exist from day one, or
     the first change breaks every saved file silently.
-O9. MomentAccumulator numerics (raised by D4(a'), decided at G2, Lucas's
+    DONE AT G1, and the additive policy is the part G2-G6 have to keep: adding
+    an optional key or section leaves format_version = 1 because the reader
+    ships with the writer; removing or renaming a key, or changing a value's
+    meaning, bumps it. An old build must fail LOUDLY on a new spelling, which
+    is what the S8 strictness case asserts.
+O9. MomentAccumulator numerics - DUE NOW, at G2 (raised by D4(a'), Lucas's
     call): keep (S1, S2) or move to (count, mean, M2). Keeping it is zero
     churn and leaves the documented convention intact, at the cost that error
     bars on low-variance tallies stay cancellation-sensitive. Moving is the
