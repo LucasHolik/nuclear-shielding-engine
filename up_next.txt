@@ -23,8 +23,15 @@ self-contained commit. The window is not an invitation to sprawl - if an item
 is not on this list, it waits for its stage.
 
 ORDER: U1 first (it moves the most lines and must not collide with anything),
-then U2 (it can change source), then U3 (CI only). U4 is optional and can ride
-along with U3.
+then U5, then U2 (it can change source), then U3 (CI only). U4 is optional and
+can ride along with U3.
+
+U5 IS NUMBERED LAST AND SITS SECOND ON PURPOSE. The numbers are IDENTITIES, not
+positions: plan.txt, future_work.txt and two of the runner scripts already point
+at U3 and U4 by name, so renumbering the file to read in order would break four
+references elsewhere to save one line here. U5 runs BEFORE U2 because it is U2's
+precondition - nobody runs the Windows CI leg on a box where the plain
+documented build does not work.
 
 
 -------------------------------------------------------------------------------
@@ -69,9 +76,126 @@ note above depends on it having gone first.
 
 
 -------------------------------------------------------------------------------
+U5  WINDOWS AS A DEVELOPMENT HOST: A BUILD THAT WORKS, AND THE LINUX JOBS
+-------------------------------------------------------------------------------
+Status:   open - runs BEFORE U2 (see ORDER above)
+Raised:   2026-08-05, from a Windows box with the MSVC C++ tools installed, on
+          which the documented build path does not work
+Needs:    the same Windows machine U2 needs, plus (Part B) Docker Desktop in
+          LINUX-container mode
+Run:      the README's own Windows commands (Part A);
+          scripts\ci-linux-docker.bat (Part B, the new file)
+
+Two deliverables, one subject: Windows is a host somebody actually develops on,
+and today the repository only ever cross-checks it from a distance. Both parts
+are prerequisites for U2 being pleasant rather than archaeological - you cannot
+debug the Windows CI leg on a machine where a plain build does not come up.
+
+
+PART A - A BUILD PATH ON WINDOWS THAT ACTUALLY WORKS, AND SAYS SO
+
+The report is concrete: the MSVC C++ tools are installed and the build does not
+work. The README's Windows story is thin enough that several different things
+could be the cause and each has a different fix, so the FIRST task is to capture
+the exact failure verbatim - command, generator, full error text - because "it
+doesn't work" is at least five distinct bugs. The suspects, in the order they
+are worth checking:
+
+  * THE QUICKEST PATH IS A BASH SCRIPT. The README calls scripts/build.sh "the
+    quickest path". It is bash. On Windows there is no quickest path, only the
+    raw cmake commands further down the page.
+  * WHICH SHELL, WHICH CMAKE. Prerequisites say "Visual Studio 2022 (Desktop
+    development with C++)" and stop. Nothing says cmake must be on PATH (VS
+    ships one and does not put it there), nothing says the reliable route is
+    the "x64 Native Tools Command Prompt for VS 2022" rather than a bare cmd or
+    PowerShell, and nothing names a generator or -A architecture. On Windows on
+    ARM - which FW-1 already calls a realistic setup for this project - that
+    last one is not cosmetic.
+  * MULTI-CONFIG. CMAKE_BUILD_TYPE does nothing under the Visual Studio
+    generator; the configuration is chosen by --build --config and ctest -C.
+    The README's block passes -DCMAKE_BUILD_TYPE and then -C Release as well,
+    which happens to work and teaches the wrong model.
+  * WHERE THE BINARIES ARE. The README gives the Windows path for the app
+    (build\app\Release\nse_app.exe) and for nothing else, so every command in
+    the CLI section and the acceptance-driver section is a POSIX path the
+    Windows reader has to translate unaided.
+  * MAX_PATH. FetchContent nests the pinned deps deep under build/_deps, and
+    long-path failure is a classic MSVC-plus-FetchContent symptom - a plausible
+    cause of "it doesn't work" all on its own.
+
+DONE, PART A: someone on Windows goes from a clean checkout to a green ctest by
+following the README, on the machine that reports it failing today, with the
+real defect FIXED rather than documented around. Whether that also wants a
+scripts\build.bat beside build.sh is a call to make once the failure is known:
+worth it if the answer is a long command sequence, not worth it if the answer
+is one PATH line.
+
+
+PART B - scripts\ci-linux-docker.bat
+
+The container runner is the one runner that is deliberately host-independent -
+docker/README.md opens by saying it works from "any host machine - Mac, Windows,
+or Linux" - and it is a bash script, so the one host in that list which cannot
+invoke it is Windows. Git Bash is not the answer: the host half bind-mounts with
+-v "${REPO_ROOT}:/work" and MSYS rewrites that path on the way through, which is
+a footgun to document rather than a route to recommend.
+
+So a Windows box today can run the three Windows jobs and none of the five Linux
+ones - including `lint`, which is Linux-only precisely BECAUSE its verdict is
+identical everywhere, i.e. the one job a Windows developer has least excuse for
+never running. app-smoke is fine here, for the record: it runs under xvfb and
+software GL INSIDE the container, so it needs nothing from the Windows host.
+
+SHAPE. Port the HOST half only and reuse the container half untouched:
+ci-linux-docker.sh already re-enters itself inside the container
+(NSE_IN_CI_CONTAINER=1), so the .bat needs argument parsing, the image build and
+the docker run, and the job bodies stay in ONE place. A second copy of the job
+bodies is exactly what the parity rule exists to prevent.
+
+WHAT IT COSTS ELSEWHERE - enforced or documented, none of it optional:
+  * THE PARITY CASE PICKS IT UP BY ITSELF. check_ci_parity.cmake GLOBs
+    scripts/ci-*.bat and maps ci-linux* to linux, so the new file is compared
+    against ci.yml's Linux jobs from the moment it exists. Its default job list
+    must therefore be all five, and must be written in the one shape the check
+    reads out of a .bat: set "JOBS=a b c", with EXACTLY ONE matching line in the
+    file (the accumulator lines must start with %JOBS% so they do not match too,
+    the way ci-windows.bat already does it). Get this wrong and the case fails
+    loudly, which is the design.
+  * "CI IS ONE DEFINITION IN FIVE PLACES" BECOMES SIX. That count appears in
+    CLAUDE.md (whose runner list also names the four scripts individually), in
+    plan.txt's G1 record, and in U3 below. They move with this change.
+  * TWO READMEs STOP BEING TRUE. scripts/README.md and docker/README.md both
+    currently tell a Windows reader the container path is not for them and that
+    the GitHub workflow_dispatch run is their only backstop.
+
+KNOWN IN ADVANCE, AND IT WILL BITE ON THE FIRST RUN: .gitattributes pins *.bat
+to CRLF and *.nse to LF and says nothing about *.sh. Git for Windows defaults to
+core.autocrlf=true, so a Windows checkout hands the Linux container a CRLF
+ci-linux-docker.sh (and format.sh, and build.sh), and bash fails on the carriage
+returns whether or not it was reached through the shebang. Pin *.sh to LF in the
+same change, for the same reason the file already pins the other two.
+
+DONE, PART B: scripts\ci-linux-docker.bat runs all five Linux jobs from cmd on
+Windows, green; the `ci parity` ctest case passes with five runners instead of
+four; and CLAUDE.md, plan.txt, U3, scripts/README.md and docker/README.md all
+agree on the new count.
+
+WATCH OUT
+Part B is portable by construction - the jobs run in the same Ubuntu image CI
+uses, so nothing about the jobs themselves is new - and its risks are host-side
+only (Docker Desktop must be in Linux-container mode; a bind mount from an NTFS
+path into the WSL2 backend is slow, so measure the first run before assuming
+something has hung). Part A is where the surprises live, and it inherits U2's
+warning: budget for it turning up real defects rather than missing paragraphs.
+Keep the parts in separate commits - one is documentation plus whatever build
+fix falls out, the other is a new CI runner plus the documents that count them.
+
+
+-------------------------------------------------------------------------------
 U2  MAKE THE WINDOWS LEG ACTUALLY RUN, ON A REAL WINDOWS BOX
 -------------------------------------------------------------------------------
-Status:   open - the highest-value item in this window
+Status:   open - the highest-value item in this window, but U5 Part A goes
+          first: a build that comes up is this item's precondition
 Needs:    a Windows machine (x86-64 or ARM; ARM is the harder and more useful
           arm to prove). Nothing else in the window needs hardware we lack.
 Run:      scripts\\ci-windows.bat        (build-test, engine-headless,
@@ -216,7 +340,9 @@ test or run anything), and it is the hardest item in the repository.
 -------------------------------------------------------------------------------
 WHAT IS DELIBERATELY NOT IN THIS WINDOW
 -------------------------------------------------------------------------------
-  * FW-1 Part A, the pipeline on Windows (above).
+  * FW-1 Part A, the pipeline on Windows (above). Not to be confused with U5:
+    that one is the C++ build and the CI runners on Windows, which block real
+    work today; this one is the offline Python pipeline, which blocks nothing.
   * Pinning the cask run's assembly, and re-measuring rough_plan.txt's stale
     convergence block: both are G6's, and plan.txt's "STAGE G1 - AS LANDED"
     says why.
