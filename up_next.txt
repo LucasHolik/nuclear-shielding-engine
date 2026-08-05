@@ -387,7 +387,36 @@ Windows leg is the only check in the project that would ever have reported
 them. That is precisely the argument for running it, and it landed on the first
 attempt.
 
-THEN THE SUITE WAS RUN, AND IT PASSES. Reported from the same box (not
+THEN THE SUITE RAN, AND FOUND A REAL ENGINE BUG - the one this entry's "THIRD
+STANDARD LIBRARY" bullet was written to look for, found by exactly the
+mechanism predicted. `ctest` failed one case,
+
+    425 Material MS: mu_cut at or above the angular support cut is a
+        FormatError
+
+with a Microsoft STL assertion naming our defect in its own words:
+
+    Expression: assignment value cannot be a reference into the container
+
+restrict_to_cone (engine/src/data/material.cpp) collapsed an empty cone with
+`mu.assign(1, mu.back())`, handing assign a reference INTO the vector it is
+about to overwrite. The sequence-container requirements exclude that - assign
+may destroy the existing elements before reading the value - and MSVC CHECKS
+the precondition, while libstdc++ and libc++ merely happen to survive it for a
+trivial type. Two implementations agreeing proved nothing; the third asserted
+on the first run. FIXED by copying the edge out first.
+
+Worth keeping for how it was nearly mis-diagnosed. The obvious suspect was the
+same test's razor-thin third case (a cone 1e-6 wide, which looks like a
+tolerance waiting to break), and that is exactly the reading that would have
+produced a loosened threshold and a hidden bug. Measuring killed it: the
+margins are 5.0e-07 against a "> 0" test and 1.5e-06 on the other, both about
+ten orders of magnitude clear of double-precision noise, and every branch in
+the test is selected by exact comparison against the literal written into its
+own synthetic library. Nothing there could vary by platform, which is what
+turned the search towards something structural.
+
+THEN THE SUITE WAS RUN. Reported green from the same box at this point (not
 reproduced in the session that wrote this, which has no Windows host): ctest
 green on Windows. That is worth more than it sounds, because three of the five
 G1 decisions above are pinned BY ctest cases rather than by the runner, so
@@ -401,6 +430,15 @@ green there settles them on MSVC:
     so binary mode is right and .gitattributes held.
   * THE THIRD STANDARD LIBRARY. test_scenario_io.cpp's number-grammar and
     CR-tolerance cases ran under Microsoft's STL and agree with the other two.
+
+AND THEN IT WAS RUN AGAIN UNDER ci-windows.bat, WHERE ONE CASE FAILED - the
+mu_cut/assign defect above. The two reports are not in conflict: the green one
+came from the plain `build` tree, the failure from `build-ci\win`, which is the
+tree ci-windows.bat builds with /WX and in BOTH configurations. The Microsoft
+STL assertion that named the defect is a Debug-configuration check, and
+debug-build is a job only the runner runs. So "the tests pass" was true of what
+had been run, and incomplete as a statement about Windows - which is the case
+for running the runner rather than a build.
 
 STILL UNVERIFIED, now a much shorter list: the runner's OWN steps, which no
 ctest case covers - `fc /b`'s exit conventions and the
