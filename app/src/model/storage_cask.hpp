@@ -53,6 +53,10 @@ struct StorageCask
   // The compiled run (geometry, bound materials, tallies, source, config), or
   // null when the scenario could not be loaded or compiled. Non-movable, hence
   // the unique_ptr.
+  //
+  // It holds bound Materials, which are VIEWS into the PresetMaterials' DataSet
+  // (the Phase 2 lifetime rule), so this cask must not outlive the
+  // PresetMaterials it was compiled against — see make_storage_cask below.
   std::unique_ptr<nse::sim::RunSetup> setup;
 
   // Why `setup` is null, in the user's terms. Empty when everything worked.
@@ -64,6 +68,13 @@ struct StorageCask
 // Load `scenario_path` and compile it against `materials`' DataSet. Never
 // throws: on any failure the cask still carries its cells (when the file
 // parsed) and `error` explains the rest.
+//
+// LIFETIME: `materials` must OUTLIVE the returned cask. The compiled RunSetup
+// points into its DataSet's libraries, so destroying (or reloading) the
+// PresetMaterials first dangles every bound Material the cask holds. main.cpp
+// gets this right by declaration order — `materials` before `cask`, so the
+// cask dies first — and a G5 reload path has to keep that order rather than
+// re-seat the PresetMaterials under a live cask.
 StorageCask make_storage_cask(const PresetMaterials &materials,
                               const std::filesystem::path &scenario_path);
 
