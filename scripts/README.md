@@ -186,6 +186,14 @@ to be installed on the host — `app-smoke` gets xvfb and software GL from the
 image, and `lint` gets the two pinned formatters from it, so neither needs a
 display, a GL driver, or a Python environment on Windows.
 
+**One-time fix for a Windows clone older than the `*.sh` line-ending pin.**
+`.gitattributes` keeps shell scripts LF, but a git attribute applies only when a
+file is checked out, so an older clone keeps CRLF copies of any `.sh` no later
+commit rewrote — and bash in the container cannot run those. The runner checks
+before starting any job and prints the remedy; from the repo root it is
+`git rm --cached -r . && git reset --hard`, which commits nothing and changes no
+content (the files are already LF in git; only the working copy differs).
+
 Cross-platform coverage, in full:
 
 | Jobs        | Linux                                | macOS                | Windows                                     |

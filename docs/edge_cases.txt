@@ -1833,3 +1833,35 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   report this class at all. The Windows leg is the only place it can surface,
   which is the argument for having one - and it surfaced 28 of them the first
   time it ran.
+
+* Windows first-run triage (a line-ending pin protects the next checkout, not
+  the current one): .gitattributes pins *.sh to LF so a Windows checkout cannot
+  hand the Linux container a script bash refuses to parse. That is correct and
+  is staying, but it is weaker than it looks and the weakness is inherent to
+  git: an attribute is applied when a file is CHECKED OUT, so a clone that
+  predates the pin keeps its CRLF copies of every file no later commit happened
+  to rewrite. The first container run from Windows demonstrated it exactly -
+  ci-linux-docker.sh had just been rewritten on that branch and was LF, so four
+  jobs ran green; format.sh had not, so `lint` died on
+  `/usr/bin/env: 'bash\r': No such file or directory` after eight minutes. The
+  residue is handled rather than pinned away, because there is nothing to pin:
+  the container entry greps scripts/*.sh for CR before starting any job and
+  prints the one-time refresh (`git rm --cached -r . && git reset --hard`,
+  which commits nothing - the files are already LF in git). Recorded because
+  the general shape recurs: a .gitattributes change is not retroactive, and
+  anything relying on one needs either a guard or a documented refresh.
+
+* Third-party deprecation warnings in the GUI dependencies are expected and are
+  not suppressed. ImGui and ImPlot are compiled as our own wrapper targets
+  (cmake/imgui.cmake, cmake/implot.cmake) but deliberately WITHOUT
+  nse_warnings, which carries -Wall -Wextra and CI's -Werror and is for our
+  code only. They therefore build with the toolchain's defaults, and GCC's
+  C++20 -Wdeprecated-enum-enum-conversion reports upstream's
+  `ImGuiButtonFlags_ | ImGuiButtonFlagsPrivate_` and
+  `ImPlotItemFlags_ | ImPlotLineFlags_` on every Linux build. Not errors, not
+  ours to fix, and they clear whenever the pinned pair is next bumped. The
+  alternative - adding -Wno-deprecated-enum-enum-conversion to those targets -
+  is rejected deliberately: it would be a project-side suppression of an
+  upstream diagnostic, so a REAL problem appearing in the same class later
+  would be silent, and the pins move rarely enough that the log noise is the
+  cheaper of the two.
