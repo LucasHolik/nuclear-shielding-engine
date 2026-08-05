@@ -107,11 +107,13 @@ and do not let it drift from the code.
   `ci-linux-docker.sh`, `ci-mac.sh`, `ci-windows.bat`) describe the same jobs
   — `build-test`, `engine-headless`, `debug-build` everywhere, plus
   `app-smoke` on the Linux and macOS runners, which have a window server, plus
-  `python-lint` on the Linux ones only (`ci-windows.bat` therefore has three).
-  `python-lint` is Linux-only for a different reason from `app-smoke`'s: ruff
-  is a static analyser over committed text and returns the same verdict on
-  every OS, so the other platforms would buy nothing — where the C++ jobs exist
-  *because* the platform is the thing under test. A runner's job must reproduce the
+  `lint` on the Linux ones only (`ci-windows.bat` therefore has three). `lint`
+  is the static-check job — formatting for **both** languages under the pinned
+  formatters, and ruff's rule set over `tools/data_pipeline` — and it is
+  Linux-only for a different reason from `app-smoke`'s: both tools read
+  committed text and return the same verdict on every OS, so the other
+  platforms would buy nothing, where the C++ jobs exist *because* the platform
+  is the thing under test. A runner's job must reproduce the
   ci.yml job of the **same name on the same OS**, including which platforms it
   runs on. Changing a job means changing it in both. This is not tidiness:
   the local runners are the only CI most changes ever see, so a job that

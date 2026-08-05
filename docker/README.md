@@ -13,14 +13,14 @@ ask for it (manual dispatch) or tag a release.
   runs the jobs in a container with the repo bind-mounted.
 
 > Already on Linux and don't need the pinned `ubuntu:24.04` environment?
-> `scripts/ci-linux.sh` runs the same four jobs **natively** on your host —
+> `scripts/ci-linux.sh` runs the same five jobs **natively** on your host —
 > no image build, no container — for a faster gate. Use the container path
 > here when you want CI's exact environment, or when you're not on Linux.
 
 ## Usage
 
 ```sh
-scripts/ci-linux-docker.sh                 # all four Linux jobs, in CI order
+scripts/ci-linux-docker.sh                 # all five Linux jobs, in CI order
 scripts/ci-linux-docker.sh smoke           # just the app-smoke GL run
 scripts/ci-linux-docker.sh test headless   # a subset (aliases accepted)
 scripts/ci-linux-docker.sh --clean         # fresh configure + re-fetch of pinned deps
@@ -38,6 +38,7 @@ Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 | `engine-headless` | `NSE_BUILD_APP=OFF` — GUI deps never fetched. **Dependency-Inversion enforcement**: fails if engine code ever picks up a GUI dependency. |
 | `app-smoke`       | GLFW/GL 3.3/ImGui/FBO path runs and shuts down clean under software GL.                                                                  |
 | `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live.                                                                |
+| `lint`            | Formatting (C++ **and** Python) under the pinned formatters, plus ruff's rule set over `tools/data_pipeline`. The image carries both pins. |
 
 Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
 `build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —
@@ -55,7 +56,7 @@ fetches deps and does a full compile.
   (`workflow_dispatch`) or by tagging a release before you rely on Windows.
 - **macOS is covered natively by `scripts/ci-mac.sh`, not here.** There are no
   macOS containers (and Docker on a Mac is a Linux VM), so the script runs all
-  four jobs directly on the host — deliberately higher fidelity than any
+  five jobs directly on the host — deliberately higher fidelity than any
   runner: Apple clang + libc++ + real GL is exactly the combination that has
   caught bugs the Linux jobs are blind to (libc++-only link errors,
   newer-CMake test discovery).
