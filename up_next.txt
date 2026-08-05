@@ -28,22 +28,36 @@ along with U3.
 
 
 -------------------------------------------------------------------------------
-U1  PIN clang-format AND REFORMAT THE TREE ONCE          *** DONE 2026-08-05 ***
+U1  PIN BOTH FORMATTERS AND REFORMAT ONCE                *** DONE 2026-08-05 ***
 -------------------------------------------------------------------------------
-Was future_work.txt FW-3. Landed in the G1 final-sweep branch: .clang-format
-pins major 22 (reference build 22.1.8) and says why, scripts/format.sh REFUSES
-to run on another major rather than silently reformatting the world, and the
-tree was reformatted once in a commit that did nothing else - 63 files, all
-mechanical.
+Was future_work.txt FW-3. Landed in the G1 final-sweep branch, for BOTH of the
+repo's formatters, on the same principle: a formatter's version is part of the
+style, so it is pinned, the pin is enforced rather than documented, and the
+tree is reformatted once in a commit that does nothing else.
+
+  C++     clang-format major 22 (reference 22.1.8), pinned in .clang-format.
+          63 files reformatted; all four CI jobs green afterwards.
+  Python  ruff 0.16 (reference 0.16.1), pinned in tools/data_pipeline's [dev]
+          extra - ruff is 0.x, so the MINOR is its breaking unit. 4 files of
+          41 reformatted; every file still compiles and the lint findings are
+          unchanged at 20 (see U4 - nothing runs that linter either).
+
+scripts/format.sh reads both versions and REFUSES a mismatch with the install
+line, rather than reformatting the tree to whatever the local box has;
+CLANG_FORMAT=<path> and RUFF=<path> select a binary that is not on PATH.
+
+WHY pip AND NOT brew/apt/scoop/winget. The pin is on the VERSION, not on the
+installation route: a system clang-format 22 or ruff 0.16 satisfies it exactly
+as well. pip is the RECOMMENDED route only because it is the one that gives the
+same build on every platform this project supports - both formatters ship
+wheels for Linux, macOS x86-64 and arm64, and Windows x86-64 and arm64 - while
+the system managers are each a different version on a different schedule
+(Ubuntu 24.04's clang-format is 18, which is precisely the mismatch that made
+G1 revert a formatting run). One install line that works everywhere is also one
+line to put in a CI job later.
 
 Kept here rather than deleted until the branch merges, because the ordering
 note above depends on it having gone first.
-
-RESIDUAL, small: ruff (the Python formatter for tools/data_pipeline) has the
-same unpinned-version defect - pyproject.toml asks for `ruff>=0.6`, and ruff
-changes its formatting between releases too. It bites less often because far
-fewer people touch that directory, and it is worth fixing the same way at the
-same time as U4 rather than on its own.
 
 
 -------------------------------------------------------------------------------
@@ -156,7 +170,13 @@ position is not "the pipeline runs on two of three platforms" but "it runs on
 two of three and is VERIFIED on none".
 
 Adding a pytest job on Linux is a couple of hours and turns "we think it works"
-into a fact. It is worth doing before anyone attempts the Windows port (FW-1
+into a fact. Measured while pinning ruff, so the shape of the job is known: with
+pytest alone, 2 of the 17 test modules collect and 15 fail on `No module named
+numpy`, so the job installs the pinned scientific stack first - the same set
+FW-1 Part A describes, which is the easy direction on Linux and the hard one on
+Windows. Worth including `ruff check` in the same job: the repo has a linter it
+has never run, and it currently reports 20 findings (unused imports, nested
+ifs, a blind except) that nobody has looked at because nothing looks. It is worth doing before anyone attempts the Windows port (FW-1
 Part A), because a port with no regression net is how you end up with a
 pipeline that runs everywhere and produces different bytes on each platform -
 which is worse than the problem it set out to solve.
