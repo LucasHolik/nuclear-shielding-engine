@@ -87,9 +87,7 @@ def _atom_moment(binfile, z, energy, w_cut, power):
         spec = ee.RECOIL_SPECTRUM_BASE + d
         if not binfile.has(z, spec):
             continue
-        xe, xv = _strip_zeros(
-            binfile.get(z, tid, COMP_E), binfile.get(z, tid, COMP_V)
-        )
+        xe, xv = _strip_zeros(binfile.get(z, tid, COMP_E), binfile.get(z, tid, COMP_V))
         if not (xe[0] <= energy <= xe[-1]):
             continue
         e_inc = binfile.get(z, spec, COMP_E)
