@@ -1846,8 +1846,11 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   `/usr/bin/env: 'bash\r': No such file or directory` after eight minutes. The
   residue is handled rather than pinned away, because there is nothing to pin:
   the container entry greps scripts/*.sh for CR before starting any job and
-  prints the one-time refresh (`git rm --cached -r . && git reset --hard`,
-  which commits nothing - the files are already LF in git). Recorded because
+  prints the one-time refresh (`Remove-Item scripts\*.sh; git checkout --
+  scripts`, which commits nothing - the files are already LF in git). Deleting
+  first is load-bearing: an intact CRLF copy looks UNMODIFIED to git, its own
+  copy already matching once the CRLF is stripped on read, so a plain
+  `git checkout --` finds nothing to restore. Recorded because
   the general shape recurs: a .gitattributes change is not retroactive, and
   anything relying on one needs either a guard or a documented refresh.
 

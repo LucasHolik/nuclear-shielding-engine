@@ -89,9 +89,10 @@ note above depends on it having gone first.
 -------------------------------------------------------------------------------
 U5  WINDOWS AS A DEVELOPMENT HOST                        *** DONE 2026-08-05 ***
 -------------------------------------------------------------------------------
-Status:   LANDED. ci-linux-docker.bat has since RUN on Windows: four of five
-          jobs green in the container, the fifth caught a real gap in the
-          line-ending fix, now closed. build.bat is still unrun.
+Status:   LANDED AND EXERCISED. Both new .bat files have since run on a real
+          Windows box: build.bat clean, ci-linux-docker.bat green on four of
+          five jobs, the fifth catching a real gap in the line-ending fix,
+          now closed.
 Raised:   2026-08-05, from a Windows box with the MSVC C++ tools installed
 Needs:    (to verify) the same Windows machine U2 needs, plus Docker Desktop in
           LINUX-container mode
@@ -158,11 +159,18 @@ Two changes came out of it:
   * A CRLF GUARD at container entry (ci-linux-docker.sh) - it names the files
     and prints the one-time refresh, before any job starts rather than after
     the slow ones. Tested here against a deliberately CRLF format.sh.
-  * The refresh itself is documented in docker/README.md and scripts/README.md:
-    `git rm --cached -r . && git reset --hard`, which commits nothing and
-    changes no content, the files being already LF in git.
+  * The refresh is documented in docker/README.md and scripts/README.md:
+    `Remove-Item scripts\*.sh; git checkout -- scripts`. All five shell
+    scripts live in that one directory, so it is the whole job. DELETING
+    FIRST is the part that matters: an intact CRLF copy looks UNMODIFIED to
+    git, whose own copy already matches once the CRLF is stripped on read, so
+    a plain `git checkout --` restores nothing. The whole-tree variant
+    `git rm --cached -r . && git reset --hard` also works but discards
+    uncommitted changes, which is why it is no longer the one offered first.
 
-STILL UNRUN: scripts\build.bat. Nobody has executed it.
+scripts\build.bat RAN CLEAN on the same box, no issues reported, so both new
+files are now exercised. What is still owed is the `lint` job going green after
+the working-tree refresh, and U2's three MSVC jobs.
 
 Two deliverables, one subject: Windows is a host somebody actually develops on,
 and today the repository only ever cross-checks it from a distance.

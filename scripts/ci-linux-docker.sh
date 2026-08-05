@@ -92,11 +92,16 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
   done
   if [[ -n "$crlf" ]]; then
     echo "ci-linux-docker.sh: CRLF line endings in:$crlf" >&2
-    echo "  bash cannot run these. Refresh the working tree once, from the" >&2
-    echo "  repo root, to re-check-out every file under .gitattributes:" >&2
-    echo "      git rm --cached -r . && git reset --hard" >&2
-    echo "  Nothing is committed by that and no content changes: the files are" >&2
-    echo "  already LF in git, it is only your working copy that is not." >&2
+    echo "  bash cannot run these. The checkout predates the *.sh pin in" >&2
+    echo "  .gitattributes, and a git attribute applies only when a file is" >&2
+    echo "  CHECKED OUT, so these kept the CRLF they were cloned with." >&2
+    echo "  Re-check them out once, from the repo root:" >&2
+    echo "      rm -f scripts/*.sh && git checkout -- scripts      (bash)" >&2
+    echo "      Remove-Item scripts\\*.sh; git checkout -- scripts  (PowerShell)" >&2
+    echo "  Nothing is committed and no content changes - the files are already" >&2
+    echo "  LF in git, it is only the working copy that is not. Deleting first" >&2
+    echo "  is what forces the re-checkout: git sees no difference to restore," >&2
+    echo "  because its own copy already matches after the CRLF is stripped." >&2
     exit 1
   fi
 
