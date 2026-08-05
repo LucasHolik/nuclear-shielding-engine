@@ -34,8 +34,16 @@ Windows** (e.g. a Windows VM on an Apple-Silicon Mac) is the worst case: the
 pinned scientific stack (`numpy==1.26.4`, `h5py`, `lxml`, `scipy`, `pandas`)
 has few or no prebuilt `win-arm64` wheels on PyPI, so pip falls back to
 compiling from source — which needs an MSVC toolchain and HDF5 dev libraries
-and generally fails. (Plain x86-64 Windows fares a little better but `openmc`
-+ `h5py` on Windows are still fragile.)
+and generally fails.
+
+Plain **x86-64 Windows fails too**, and this sentence used to guess otherwise
+("fares a little better"). Measured 2026-08-05 on Python 3.12 + MSVC 14.51:
+`pip install` dies compiling `openmc/data/reconstruct.c` with `error C2440:
+cannot convert from '__pyx_t_double_complex' to '_Dcomplex'` — the Cython/MSVC
+complex-number incompatibility (MSVC has no C99 `_Complex`). `h5py` is not
+involved. Because `openmc` is pinned to a **git tag**, pip has no wheel to fall
+back on and must compile it on every platform, so this is not an ARM-wheel
+problem: it hits x86-64 as well. See `future_work.txt` FW-1.
 
 **This blocks nothing.** The pipeline is offline, regeneration-only tooling;
 the engine, tests, and GUI read only the committed `data/processed/*.bin`
