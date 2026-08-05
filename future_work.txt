@@ -170,5 +170,98 @@ the design has to have an answer to.
 
 
 -------------------------------------------------------------------------------
-FW-2  (next entry goes here)
+FW-2  NO SANITISER LEG IN CI, AND THE SUITE HAS ALREADY HIDDEN A DEFECT FROM US
+-------------------------------------------------------------------------------
+Status:   open, not blocking today
+Owner:    unassigned
+Raised:   2026-08-04 (Phase 9 G1 bug hunt, P13)
+See also: CLAUDE.md "CI is one definition in two places", .github/workflows/
+          ci.yml, scripts/ci-*.sh
+
+THE PROBLEM
+-----------
+Nothing in CI runs the suite under AddressSanitizer, UBSan or LeakSanitizer.
+Four jobs run everywhere - build-test, engine-headless, debug-build and
+app-smoke - and all four are ordinary builds. Sanitiser runs happen when a
+human remembers, which in practice means during a review.
+
+That is not hypothetical debt. The G1 review's LAST phase was the first pass to
+run the whole suite under the sanitisers rather than a driver, and it
+immediately found a defect that had been sitting in the tree since Phase 8: a
+zero-length `memcpy` from a null pointer in a test-support header, undefined
+behaviour that no ordinary build can see because it copies nothing. It was
+reached by a case the suite deliberately constructs. Everything else came back
+clean - 452/452, zero diagnostics - which is exactly the point: the run is
+cheap in findings and the one finding was invisible to every other check.
+
+WHY IT WILL BITE
+----------------
+G2 is threading. The chunked reduction, the pooled partials and the ordered
+drain are the first code in this project where a data race is possible at all,
+and TSan/ASan is how a race is found - a bit-identical result under one thread
+count proves nothing about the other. A suite that is already one failure red,
+or that nobody runs under a sanitiser until review time, is a suite whose new
+failure arrives late and expensively.
+
+WHAT IT WOULD TAKE
+------------------
+A fifth job, and the cost is mostly in the plumbing rather than the build:
+CLAUDE.md's parity rule means a new job is a change to ci.yml AND to four local
+runners, and the `ci parity` ctest case enforces it. Sketch:
+  * Debug, NSE_BUILD_APP=OFF, -fsanitize=address,undefined
+    -fno-sanitize-recover=undefined, ASAN_OPTIONS=detect_leaks=1;
+  * the full suite took 2520 s on a 4-core container at G1, against about two
+    minutes for the same suite in Release, so on hosted CI it wants to be
+    nightly or on-demand rather than per-push -
+    which is a scheduling decision worth making deliberately, since a job that
+    only runs nightly is a job whose failures need an owner;
+  * TSan is a SEPARATE build (it cannot combine with ASan) and belongs with
+    G2's threading work; D15 already names it.
+The cheapest useful first step is the ASan+UBSan leg on Linux only, nightly.
+
+WHAT WOULD "DONE" LOOK LIKE
+---------------------------
+A sanitiser leg exists in ci.yml and in every runner that can host it, with the
+declared gaps written at the job the way CLAUDE.md requires; it runs the engine
+suite and nse_cli; and its result is visible to whoever merges, not to whoever
+remembers.
+
+
+-------------------------------------------------------------------------------
+FW-3  clang-format IS NOT VERSION-PINNED, SO "FORMATTED" MEANS "ON WHOSE BOX?"
+-------------------------------------------------------------------------------
+Status:   open, cosmetic but growing
+Owner:    unassigned
+Raised:   2026-07-26 (Phase 9 G1, declared deviation 3)
+See also: scripts/format.sh, .clang-format
+
+THE PROBLEM
+-----------
+scripts/format.sh runs whatever clang-format is on PATH, and .clang-format
+names no version. Running it in a container with a newer clang-format reformats
+around fifty files nobody touched, so the honest move during G1 was to format
+only the stage's own files and revert the rest - which is what happened, and
+which leaves the tree formatted by at least two different versions.
+
+Nothing is broken by this. The cost is that a formatting run cannot be trusted
+as a no-op, so it is never run wholesale, so the drift grows - and a reviewer
+cannot tell a deliberate formatting change from a version artefact.
+
+WHAT IT WOULD TAKE
+------------------
+Pick a version, say so in .clang-format's header comment and in
+scripts/format.sh (refuse to run on a different major version rather than
+silently reformatting), reformat the tree ONCE in a commit that does nothing
+else, and note in the commit message that it is mechanical. Optionally a CI
+check afterwards - but only once the version is pinned, or the check becomes
+the same problem with a red X on it.
+
+WHEN
+----
+Between stages, never inside one: a whole-tree reformat during a stage buries
+that stage's diff, which is the reason G1 declined to do it.
+
+
+-------------------------------------------------------------------------------
+FW-4  (next entry goes here)
 -------------------------------------------------------------------------------
