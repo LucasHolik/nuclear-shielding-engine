@@ -848,6 +848,21 @@ PERFORMANCE (measured, never CI-gated - the Phase 6 precedent)
   compile() itself is dominated by the neutron binds, as it was when they were
   hand-written; de-duplication removes two of six.
 
+  "UNCHANGED BY THE STAGE" NOW HAS A CONTROL (G1 review P13). The figures above
+  and P12's re-measurement both time THIS tree; they cannot by themselves tell a
+  stage that cost nothing from a container that is fast. P13 built the pre-G1
+  commit (7c8c425) and ran the same cask through it, alternating with this
+  tree on an idle machine, three passes each:
+        kerma    28.6 / 28.7 / 29.0 ms/history      pre-G1: 28.3 / 28.2 / 28.6
+        coupled  293.1 ms/history                   pre-G1: 294.0
+  Coupled matches within 0.4%; kerma is 1.4% apart, inside the run-to-run
+  scatter of either build, and the two are not the same problem anyway - C4
+  changed Air, which is two of the cask's six shells (the pre-G1 binary's dose
+  and residual numbers differ accordingly). No regression is measurable, which
+  is what the diff says too: the G1 range touches ONE file under
+  engine/src/transport, engine/src/physics, engine/src/geometry or their
+  headers, and the change is a comment.
+
 
 GATE STATUS
 -----------

@@ -12,7 +12,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -35,8 +34,7 @@ public:
   {
     BuilderEntry e{z,  table_id,     comp, nse::data::nsdb::dtype_f64,
                    {}, values.size()};
-    e.raw.resize(values.size() * sizeof(double));
-    std::memcpy(e.raw.data(), values.data(), e.raw.size());
+    e.raw = to_bytes(values);
     entries_.push_back(std::move(e));
     return *this;
   }
@@ -46,8 +44,7 @@ public:
   {
     BuilderEntry e{z,  table_id,     comp, nse::data::nsdb::dtype_u64,
                    {}, values.size()};
-    e.raw.resize(values.size() * sizeof(std::uint64_t));
-    std::memcpy(e.raw.data(), values.data(), e.raw.size());
+    e.raw = to_bytes(values);
     entries_.push_back(std::move(e));
     return *this;
   }
@@ -141,6 +138,26 @@ public:
   }
 
 private:
+  // The object bytes of a value array, for an entry's payload - little-endian
+  // by the same assumption the reader makes (nsdb.hpp's static_assert), which
+  // is what let the old memcpy write them straight out.
+  //
+  // std::as_bytes rather than a memcpy from values.data(), because an EMPTY
+  // component is a case this builder exists to construct: the ragged-row
+  // corruption tests build a spectrum whose eout/pdf arrays are empty
+  // (offsets {0, 0}), and an empty std::vector's data() is null. memcpy is
+  // declared __attribute__((nonnull)), so `memcpy(dst, nullptr, 0)` is
+  // undefined behaviour even though it copies nothing - UBSan's
+  // nonnull-attribute check fails the "reject an empty ragged row" case on
+  // exactly that. The range copy has no such precondition and needs no
+  // special case for the empty span.
+  template <class T>
+  static std::vector<std::byte> to_bytes(std::span<const T> values)
+  {
+    const std::span<const std::byte> bytes = std::as_bytes(values);
+    return std::vector<std::byte>(bytes.begin(), bytes.end());
+  }
+
   static void put_u16(std::vector<std::byte> &b, std::uint16_t v)
   {
     b.push_back(std::byte(v & 0xff));

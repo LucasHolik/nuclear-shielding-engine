@@ -5038,3 +5038,460 @@ two "are the ones with a test" - and the test bracketed the interval, so the
 endpoint under dispute was pinned by nothing and the reconciliation could have
 silently reversed. A review pass that fixes a documentation drift should ask
 what would catch the drift coming back.
+
+
+P13 - CROSS-CUTTING SWEEPS AND CLOSE-OUT
+========================================
+ONE FINDING, and it came out of the one thing this phase does that no earlier
+phase did: run the whole suite under the sanitisers. Everything else P13 was
+asked to check came back clean, and every claim below was DRIVEN - four
+drivers (reachability, determinism, the configuration sweep, the electron-
+switch sweep), the sanitisers over all of them plus the suite and the CLI, the
+hot path diffed and then re-timed against a PRE-G1 BUILD rather than against a
+remembered band, and the four CI jobs on the final source.
+
+
+P13-1  A ZERO-LENGTH ROW WAS COPIED WITH memcpy, WHICH IS UNDEFINED FROM NULL
+       CLASS   D-J (degenerate input past a guard), with a D-G arm: the case
+               that trips it is a case the suite DELIBERATELY builds, and it
+               passed anyway everywhere the check does not run.
+       WHERE   tests/engine/data/nsdb_builder.hpp:39 and :50 (NsdbBuilder::f64
+               and ::u64). Not G1's - the builder dates to Phase 1 and the
+               empty-row corruption cases to Phase 8 N3.1; found here because
+               P13 is the first pass to run the SUITE under UBSan rather than
+               a driver.
+       WHAT    Both entry writers did
+                   e.raw.resize(values.size() * sizeof(T));
+                   std::memcpy(e.raw.data(), values.data(), e.raw.size());
+               memcpy is declared __attribute__((nonnull)) on both pointers,
+               so `memcpy(dst, nullptr, 0)` is undefined behaviour even though
+               it copies nothing. An EMPTY component is not a corner case for
+               this builder - it is a case the suite exists to construct: the
+               "neutron samplers reject an empty ragged row" test builds a
+               spectrum with offsets {0, 0} and empty eout/pdf arrays, and an
+               empty std::vector's data() is null.
+       HOW     The full suite under ASan + UBSan + LSan, Debug:
+                   451/452 passed, 1 failed
+                   137 - neutron samplers reject an empty ragged row
+                   nsdb_builder.hpp:39:16: runtime error: null pointer passed
+                   as argument 1, which is declared to never be null
+               Nothing else in 452 tests reported anything.
+       REACH   Today: the sanitiser leg, which is the leg a reviewer runs to
+               decide whether a stage is clean - so the cost is that a red
+               sanitiser run stops being evidence. The underlying UB is benign
+               on every compiler this project builds with (glibc memcpy
+               returns immediately at n == 0), but "benign on the compilers we
+               tried" is what the -fno-sanitize-recover discipline exists to
+               stop relying on. In G2 the sanitiser leg is how the threaded
+               reduction will be checked, and a suite that is already one
+               failure red is a suite whose new failure is invisible.
+       FIX     A private to_bytes() over std::as_bytes + a range copy, used by
+               both writers; <cstring> dropped from the header. The range copy
+               has no nonnull precondition and needs no empty special case, so
+               the property holds by construction rather than by a guard
+               someone must remember (the P8-4 precedent).
+               VERIFIED FAILING WHEN REVERTED: with the file stashed and the
+               sanitiser tree rebuilt, "neutron samplers reject an empty
+               ragged row" fails with the same UBSan report; restored, it
+               passes. No non-sanitised test can see this - memcpy of zero
+               bytes does nothing observable - so the check that pins it is
+               the sanitiser run, and this repo has no sanitiser CI leg. Said
+               plainly rather than papered over with a test that would pass
+               either way.
+       PLUS ONE HARDENING, NOT REACHABLE TODAY. engine/src/data/sha256.cpp:98
+               has the same shape - `std::memcpy(tail, p, remaining)` with
+               p == data.data() and remaining == 0 for an empty span. It is
+               ENGINE code, so it is worth saying exactly why it does not fire:
+               the only caller that can reach zero length is DataLibrary's
+               payload hash, which passes bytes.subspan(payload_offset,
+               payload_length) - a pointer into a real buffer, non-null even
+               at length 0 - and the header checks reject a file short enough
+               for that to be untrue. Guarded anyway, with the reason written
+               at the line, because the next caller need not be so lucky.
+       DOCS    None. A fixed bug is not an edge case (CLAUDE.md), and no
+               documented contract changes: the builder still produces the
+               same bytes, and sha256 the same digest.
+
+
+THE HOT PATH - DIFFED FIRST, THEN MEASURED AGAINST PRE-G1
+---------------------------------------------------------
+CLAUDE.md exempts the transport inner loop, cross-section lookup and RNG from
+the SOLID seams and asks the opposite question of them: did a stage made
+entirely of seams put anything INSIDE them? The diff answers it exactly.
+
+    git diff --stat 7c8c425..HEAD -- engine/src/transport engine/src/physics \
+      engine/src/geometry engine/include/nse/{transport,physics,geometry,random} \
+      engine/src/sim/simulation.cpp engine/include/nse/tally/*_tally.hpp \
+      engine/include/nse/data/cross_section_table.hpp
+
+    engine/include/nse/transport/transport_loop.hpp | 12 +++++++++++-
+    1 file changed, 11 insertions(+), 1 deletion(-)
+
+ONE file, and its change is R6's comment on WeightControl::roulette_survival -
+eleven lines of comment, and the field re-emitted unchanged at the same value.
+The flight loop, the crossing block, both species loops, the process managers,
+the navigator, the tallies, Philox and CrossSectionTable are byte-identical to
+pre-G1.
+
+The other direction, because an untouched file can still gain work through a
+header: NOTHING under engine/src/{transport,physics,geometry} or in the
+transport / physics / geometry / data / tally headers includes nse/sim/*,
+data_set.hpp, presets.hpp or dose_tables.hpp. The complete list of engine files
+that can see the new seams is the five sim headers, the five sim TUs, the two
+new data TUs, dose_tables.cpp - and simulation.cpp, which includes only its own
+pre-G1 header (nse/sim/simulation.hpp). The seams are not reachable from the
+loops, so no G1 abstraction can be entered per flight step or per lookup even
+by accident. The two functions G1 added to a hot-path CLASS -
+Material::photon_e_min / photon_e_max - have two callers between them,
+scenario_compile.cpp's 2b window check and test_run_setup.cpp: once per
+compile, never per lookup.
+
+MEASURED, Release, single process, idle machine, the cask through the same
+harness the acceptance tests use - and measured against the PRE-G1 COMMIT
+built from a worktree, because "unchanged" compared with a remembered band
+cannot tell a stage that cost nothing from a container that is slow:
+
+    kerma   400 histories   28.6 / 28.7 / 29.0 ms/history   pre-G1  28.3 / 28.2 / 28.6
+    coupled  20 histories   293.1 ms/history                pre-G1  294.0
+
+Coupled agrees within 0.4%; kerma is 1.4% apart, well inside the scatter of
+either build (an earlier pass on this container, under light load, gave 28.7
+and 30.1 for the same HEAD binary). The two are not the same problem in any
+case: C4 changed the Air composition, which is two of the cask's six shells,
+and the pre-G1 binary's own output says so - neutron dose 3.112e-05 against
+2.963e-05, resin residual 2.825e-07 against 1.982e-07, energy residual
+-1.12e-02 against +1.17e-03. So the honest reading is the one the diff already
+gives: there is no regression to find, and no measurement on this container
+could resolve one below a few percent. The stage log now carries this control
+at its PERFORMANCE section.
+
+The cask numbers came back with the run, every one identical at every printed
+digit to C4's and to P12's re-measurement:
+
+    detector neutron flux    1.006220361e-07   peak-bin R 0.3499478095
+    detector photon  flux    2.914164247e-07   peak-bin R 0.05175274323
+    detector neutron dose    2.962747893e-05 pSv/src
+    detector photon  dose    5.843130545e-07 pSv/src
+    detector TOTAL   dose    3.021179198e-05 pSv/src
+    resin residual fraction  1.982405158e-07
+    ensemble energy residual 1.171762118e-03
+
+
+SANITISERS
+----------
+ASan + UBSan + LSan, Debug, NSE_WERROR=ON, NSE_BUILD_APP=OFF, built with
+-fno-sanitize-recover=undefined so UB fails rather than logs, and run with
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 throughout. Debug
+rather than Release deliberately: the per-history energy-conservation assertion
+is live in this build.
+
+  * THE FULL SUITE, three times. First run: 451/452, the failure being P13-1.
+    After the fix: 452/452, 2658 s. And once more on the exact committed source
+    after the last comment landed: 452/452 passed, 2520 s (ctest -j4), ZERO
+    bytes of sanitiser output.
+  * THE FOUR DRIVERS, rebuilt against the sanitised library and re-run on the
+    final source:
+      p13_reach           75 probes, verdicts identical to the Release run
+      p13_determinism     7 checks, all bit-identical
+      p13_sweep           640 configurations sampled (P13_STRIDE=8), 528 ran
+      p13_electron_sweep  384 sampled, 192 ran, no validated-but-failed run
+    The sweeps are strided under the sanitisers because the whole cross product
+    at ~30x is hours; the FULL product ran in Release (below).
+  * nse_cli FROM THE SAME TREE: `validate` prints "examples/cask.nse: valid";
+    `print | cmp -` is byte-identical with ZERO bytes on stderr; a 5-history
+    `run --quiet` exits 0 with 12 954 bytes on stdout and zero on stderr.
+
+ZERO sanitiser diagnostics in any of them after the fix - no leak, no
+undefined behaviour, no bad access.
+
+
+DETERMINISM
+-----------
+Two claims, five scenarios, and a negative control so the comparison is known
+to bite.
+
+A. THE SAME SCENARIO AND SEED, COMPILED AND RUN TWICE, IS BIT-IDENTICAL. Not
+   the same RunSetup twice - that ACCUMULATES by design (tally_set.hpp) - but
+   two independent compile() + run() passes, compared over every RunResult
+   field and every moment (sum, sample variance, max score) of every cell and
+   bin:
+
+     photon kerma        23 numbers, 15 non-zero
+     pencil beam         32 numbers, 31 non-zero
+     coupled electron    35 numbers, 17 non-zero
+     neutron + Watt      23 numbers, 21 non-zero
+     examples/cask.nse  431 numbers, 225 non-zero
+
+B. A RUN ASSEMBLED BY compile() IS BIT-IDENTICAL TO THE SAME RUN WIRED BY
+   HAND. This is what G1-O2's committed A/B test pins for ONE scenario (the
+   cask: kerma, neutron source, no electron binding). The plan asks for two
+   more, and the two chosen are what the cask does not exercise:
+     * a PENCIL BEAM under kerma with a non-trivial importance column
+       (1 / 2 / 4), implicit capture and roulette on, three shells whose first
+       and third share a composition so de-duplication is live;
+     * a coupled ELECTRON source with multiple scattering (Goudsmit-
+       Saunderson), mu_cut splitting the elastic channel, restricted w_cut /
+       k_cut and straggling - the BINDING-level switches, where the hand-wired
+       arm has to reproduce an MsConfig and an ElectronThresholds as well as a
+       LoopConfig.
+   Both bit-identical, 32 and 35 numbers.
+
+C. THE CLI, TWICE, WITH THE SAME SEED. `run --histories 40 --seed 99 --csv`
+   run twice: deposition.csv and all three spectrum CSVs are byte-identical.
+   summary.csv and the text report differ in exactly two quantities, `seconds`
+   and every FOM - 1/(R^2 T) with T a wall clock - and in nothing else: every
+   flux, every dose, every deposited energy and every R matches byte for byte.
+   That is the V-P9h caveat, visible at the CLI.
+
+THE NEGATIVE CONTROL. A comparison that cannot fail proves nothing, and a
+fingerprint of zeros would compare equal forever (the D-G lesson pointed at a
+driver). With NSE_P13_NEGATIVE=1 the second run of every pair takes seed + 1:
+all seven checks go red, arm B at index 2 (mean_deposited_energy), and the
+non-zero counts above say the vectors are not zeros.
+
+
+THE CONFIGURATION SWEEP, WRITTEN INDEPENDENTLY OF R6'S
+------------------------------------------------------
+Source kind (2) x species (4) x spectrum (2) x coupling (2) x neutrons (2) x
+photon cascade (2) x source energy band (2) x VR switch pair (4) x tally preset
+(5) = 5120 configurations. Every one validated; every accepted one compiled,
+run for two histories and put through ALL SEVEN public report emitters plus
+fold_cell_dose for three species and every cell (including one past the end):
+
+    enumerated                   5120
+    validate refused              640   all of them R19, a neutron source with
+                                        neutron transport off
+    compile refused (data window) 320   a neutron source at 25 and 30 MeV
+                                        against the 20 MeV neutron ceiling
+    compiled and ran             4160
+      of which deposited energy  2640
+      folded doses               3328
+      report bytes emitted   9 901 309
+
+    compile disagreements           0
+    run threw                       0
+    emitter threw                   0
+    non-finite output               0   no `nan` or `inf` token in 9.9 MB
+    energy audit not finite         0
+
+The assertion that matters is the first zero: a scenario validate() ACCEPTS
+must compile, and the only permitted exception is one of compile()'s two
+POST-BIND window refusals, which cannot be validate() rules because they need
+a bind. The driver classifies by message prefix rather than by exception type,
+so a window refusal arriving by another route would count as a disagreement.
+
+The high-energy arm exists to make that classification bite: at 30 MeV mono /
+25 MeV Watt the source is above the neutron ceiling and below the photon one,
+so exactly the neutron-source configurations are refused and nothing else is.
+The four counters under "compiled and ran" are the anti-vacuity check - a
+sweep in which nothing transports and nothing is emitted reports the same
+zeros.
+
+
+THE ELECTRON-SWITCH SWEEP
+-------------------------
+The other half, aimed at the class this review found most often (D-A, a
+mirrored precondition that drifted from its original). A coupled run held fixed
+while the whole Phase 7 switch set varies: ms x ms_model x exact_boundaries x
+straggling x in_flight_annihilation x mu_cut x w_cut x k_cut x f_max x s_max x
+source species (electron / positron / photon) = 3072 configurations.
+
+    enumerated       3072
+    validate refused 1536   768 exact_boundaries without ms; 768 mu_cut with
+                            ms off or with the highland model
+    compiled+ran     1536
+    validated-but-failed runs   0
+
+Every combination validate() accepts compiles, binds, runs and reports. A rule
+one comparison operator away from the ElectronLoop's own - the R5 f_max and R6
+watt_b shape - shows up here as a constructor exception out of a run validate()
+had blessed, and none did.
+
+
+REACHABILITY, THE OTHER DIRECTION
+---------------------------------
+"For every validate() rule, is there a FILE that reaches it?" 75 probes, one
+per message site in scenario_validate.cpp - every push_back, including both
+arms of the rules that have two. Each probe fires its rule in code, then takes
+the file route: write_scenario -> read_scenario -> validate again.
+
+    FILE    53   the message comes back from a file
+    WRITER   7   the writer refuses the scenario
+    READER   9   the reader refuses the bytes
+    LOST     6   the file is accepted and the rule no longer fires
+    MISSED   0   a probe that fails to fire its own rule is a broken probe
+
+The 22 that are NOT file-reachable are not a gap: they are exactly the four
+things scenario_io.hpp says a file cannot express, one verdict per failure
+mode.
+  * WRITER 7 = the R24 enum sites (source kind, species, spectrum, coupling,
+    ms model, inline fraction kind, inline thermal law). The writer refuses
+    with "key 'x' holds the value n, which the .nse format has no spelling
+    for" - loudly, and naming the key, as the header promises.
+  * READER 9 = two non-ASCII sites (scenario name, dose table name), six
+    non-finite ones (radius, position, direction, w_cut, k_cut, a tally edge),
+    each rejected with a line number - and one that is not a representability
+    question at all, below.
+  * LOST 6 = five leading/trailing-whitespace sites (scenario name, shell
+    label, preset name, inline material name, dose table name) and the
+    both-forms shell. These are the two QUIET failure modes the header warns
+    about: the file is legal, and the value comes back trimmed or the inline
+    composition comes back dropped. Which is exactly why they are validate()
+    rules - they exist to stop such a scenario being SAVED, not to diagnose a
+    file.
+
+ONE RULE IS STATED ON BOTH SIDES OF THE SEAM, recorded because the plan asks
+for the opposite ("validate() is semantics only and the reader syntax only,
+with NO overlap"): an empty shell list. The reader refuses a file with no
+[shell] section (S11) and validate() refuses a Scenario with no shells. That is
+the R17/R18 representability split, not an overlap - a FILE cannot carry zero
+shells, an in-code Scenario can (a GUI that deletes the last row), and the two
+rules answer different questions about different objects. Both are needed, both
+are documented, and the reader's half is in docs/scenario_format.md 2. No
+change.
+
+
+THE DESIGN-PHILOSOPHY CHECKS, AT THIS PHASE
+-------------------------------------------
+* HOT PATH EXEMPT - the section above, in the strongest form available: not
+  "nothing was meant to go in" but a diff over every hot-path file plus an
+  include scan showing the new seams are not reachable from them.
+* OPEN/CLOSED. scenario_compile.cpp is still the only TU naming a source or
+  tally KIND, and both of its switch sites are compiler-enforced (P5-3). The
+  sweeps are the behavioural half of the same check: 8192 configurations
+  through one compile(), and no second assembly path anywhere.
+* DEPENDENCY INVERSION. The sanitiser tree and the engine-headless leg are both
+  NSE_BUILD_APP=OFF, and nse_cli links nse::engine alone in both.
+* INTERFACE SEGREGATION. Every driver here reaches the engine through validate
+  / compile / run / read tallies / the report emitters and nothing else - the
+  app's own interface, exercised 8192 times.
+* SRP unchanged: the only code this phase edits is a test builder's private
+  byte copy and one guarded memcpy.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+All four Linux CI jobs on the FINAL source, via the repo's own runner
+(scripts/ci-linux.sh with no arguments, so every job it defines):
+
+  build-test       Release, NSE_WERROR=ON, NSE_BUILD_APP=ON    455/455 passed
+                                                               149 s
+  engine-headless  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   452/452 passed
+                                                               126 s
+  app-smoke        60 frames, xvfb + llvmpipe software GL      exit 0
+  debug-build      Debug, NSE_WERROR=ON, NSE_BUILD_APP=ON      455/455 passed
+                   (the per-history energy audit live)         874 s
+  scripts/ci-linux.sh: "all selected jobs passed", exit 0.
+
+Run TWICE, and these are the second run's numbers: the first pass was green on
+source that then gained one comment (nsdb_builder.hpp's, explaining the byte
+order the copy relies on), and the P6/P7 discipline is that the suite's numbers
+describe the tree that is committed. The first pass reported the same three
+counts and 5 compiler warnings, ALL of them in the FetchContent'd ImPlot
+sources (implot.cpp x3, implot_demo.cpp x2, in the debug tree); the second
+rebuilt nothing in _deps and so reported none. ZERO in our own targets in
+both, which is what NSE_WERROR=ON asserts.
+
+Plus the sanitiser leg above (452/452, ASan + UBSan + LSan, Debug).
+
+THE THREE CLI CHECKS ran inside build-test and engine-headless (P9-2's parity)
+and by hand afterwards against all four trees - Release APP=ON, Release
+APP=OFF, Debug and the sanitiser build:
+  nse_cli validate examples/cask.nse          "valid", exit 0
+  nse_cli print examples/cask.nse | cmp -     byte-identical in all four
+  nse_cli run ... --histories 5 --quiet       exit 0, zero bytes on stderr
+
+NO TEST WAS ADDED OR REMOVED: 455 / 452, exactly as P12 left it. P13-1 is a
+fix inside an existing test's support header, and the case that pins it is that
+same existing case run under UBSan - so the process floor and the inventory
+case at the foot of tests/CMakeLists.txt need no edit, and their staying green
+is itself the check that nothing stopped registering.
+
+NO CASK NUMBER MOVED. Re-measuring them was half this phase's hot-path check,
+and every figure C4 recorded came back identical at every printed digit from a
+binary built out of this phase's tree.
+
+CONTAINER NOTE: as in P11 and P12, this container could not build the GUI until
+`apt-get update` plus libwayland-bin, wayland-protocols, libwayland-dev,
+libxkbcommon-dev, xorg-dev, libgl1-mesa-dri and xvfb. The pre-G1 timing control
+needed a git worktree and a fourth build tree; both were removed afterwards.
+The four P13 drivers live in the session scratchpad, as every earlier phase's
+did.
+
+
+P13 EXIT: MET
+-------------
+"Sanitisers clean, hot path unchanged and measured, an independent
+configuration sweep at zero validated-but-failed runs."
+
+All three, in that order. The sanitisers are clean - after the one failure they
+found was fixed - over the full suite, all four drivers and the CLI. The hot
+path is unchanged by DIFF (one file, one comment) and unchanged by MEASUREMENT
+against a pre-G1 build, with every cask number bit-identical. The two sweeps
+are independent of R6's, total 8192 configurations, and both report zero
+validated-but-failed runs.
+
+
+THE REVIEW, CLOSED
+==================
+Fourteen phases (P0-P13) over the G1 range 7c8c425..HEAD. 47 findings, each
+fixed in the phase that found it, each with a test verified failing when the
+fix was reverted - except where the entry says otherwise in as many words
+(P13-1 is one of those: it says which check pins it and that this repo has no
+CI leg that runs it).
+
+    P0   0   the baseline           P7   3   the writer
+    P1   3   the data layer         P8   4   report + classic_locale
+    P2   4   dose tables            P9   6   nse_cli and the CI wiring
+    P3   4   Scenario + validate 1  P10  3   the app rewire
+    P4   3   validate 2             P11  1   the harness rewire
+    P5   3   compile / RunSetup     P12  4   docs and the claim audit
+    P6   8   the reader             P13  1   the cross-cutting sweeps
+
+WHERE THE DEFECTS WERE, against where six earlier review passes had looked. The
+plan predicted it - "what is left sits where nobody has driven" - and that is
+where they were: the reader (8) and the CLI (6), the two seams with the most
+inputs and the most hostile ones; the app boundary (3), verified by
+COMPILATION only in every pass before P10; the report's degenerate arithmetic
+(4), which needed a driver that asks for the dose of a cell the run does not
+have. The phases that drove code nobody had driven found defects. The phases
+that re-read code six passes had already read did not.
+
+WHAT THIS REVIEW DID NOT DO, and what a later stage still owns:
+
+  * THE CASK NUMBERS ARE STILL PINNED BY NOTHING (V-P9h). P11 recommended
+    AGAINST golden numbers and said what to pin instead - the run's assembly
+    exactly, rather than its physics approximately - and P12 moved that
+    recommendation into the stage log. It stays G6's to act on. Every phase
+    from P0 to P13 has re-measured the cask and found every figure identical,
+    which is evidence that nothing HAS moved, not a guarantee that nothing can.
+  * THERE IS NO SANITISER LEG IN CI, and P13-1 is the argument for one: a
+    defect that only a sanitiser can see sat in the suite from Phase 8 until
+    the first pass that ran one over the whole suite rather than over a driver.
+    Not added here - a new CI job is a change to the CI definition in five
+    places (CLAUDE.md's parity rule) and this is a bug-hunt phase - but it is
+    the recommendation this review closes with.
+  * THE GUI'S FRAME LOOP is still only smoke-tested (60 frames, xvfb, software
+    GL). P10 drove the app's model translation units directly and the
+    non-fatal matrix end to end, but no test asserts what a panel DISPLAYS.
+    That is G5's.
+  * G2-G6 THEMSELVES are untouched, deliberately: threading, TallySet::merge(),
+    the mesh tally, track capture and the GUI panels are scope this review
+    refused every time it met them.
+
+WHAT TO CARRY FORWARD, one sentence each, from the entries that earned them:
+
+  * A RULE MIRRORED FROM A PRECONDITION MUST BE PROBED AT ITS ENDPOINT FROM
+    BOTH SIDES. D-A cost this review four findings and every one of them sat
+    at a boundary a bracketing test never touched.
+  * A CONDITIONAL CHECK AGAINST AN UNCONDITIONAL WRITER IS A ROUND-TRIP HOLE.
+    `enabled` and kind/spectrum scope what a field MEANS, never what a file
+    can CARRY.
+  * A FIX TO A DOCUMENT SHOULD ASK WHAT WOULD CATCH THE DRIFT COMING BACK
+    (P12-3): three documents were reconciled over an endpoint that turned out
+    to be pinned by nothing.
+  * A CHECK THAT DOES NOT RUN EVERYWHERE IS A CHECK THAT WILL BE FALSE
+    SOMEWHERE (P9-6's CI parity, and now P13-1's sanitiser).
+  * DRIVE IT. All 47 findings were found by running something. "I read it and
+    it looks right" survived six review passes and thirteen phases of
+    counter-examples.
