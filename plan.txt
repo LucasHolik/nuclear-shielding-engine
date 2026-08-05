@@ -958,9 +958,10 @@ DIVERGENCES FROM THE PLAN ABOVE, ALL DECLARED
    semicolon in a Catch2 TEST_CASE name breaks catch_discover_tests. The rule
    is in CLAUDE.md beside its non-ASCII sibling, and both are now checked by
    listing every registered name.
-4. scripts/format.sh was NOT run over the tree - this container's clang-format
-   reformats ~50 untouched files. Only the stage's own files were formatted.
-   Still open; see future_work.txt.
+4. scripts/format.sh was NOT run over the tree - the container's clang-format
+   reformatted ~50 untouched files, so only the stage's own files were
+   formatted. CLOSED after the stage, between G1 and G2: the version is pinned
+   and the tree is formatted once through (up_next.txt U1).
 
 THE CASK, AS G1 LEAVES IT
 -------------------------
@@ -1040,8 +1041,8 @@ The things worth knowing before P9.7 starts, each already established:
     under threads (V-P9i). It is per-history, so chunking must not weaken it.
   * CI IS ONE DEFINITION IN FIVE PLACES and the parity is now ENFORCED by a
     ctest case (tests/process/check_ci_parity.cmake). A new job - the sanitiser
-    leg of future_work.txt FW-2, say - is a change to ci.yml AND four runners,
-    and the case will say so.
+    leg of up_next.txt U3, say - is a change to ci.yml AND four runners, and
+    the case will say so.
   * THE SUITE'S SIZE IS ASSERTED (a process-case floor and an inventory case at
     the foot of tests/CMakeLists.txt), so a case that silently stops
     registering is an error rather than a smaller green run.
@@ -1060,8 +1061,11 @@ WHAT G1 LEFT OPEN, WITH ITS OWNER
   * G5: app::PresetMaterials is still a thin adapter with five accessors no
     caller uses yet; they exist for the G5 panels and retire with them.
   * O5 (do the standalone drivers retire into nse_cli?) stays open per plan.
-  * NOT SCHEDULED, and therefore in future_work.txt rather than here: no
-    sanitiser leg in CI, and the unpinned clang-format.
+  * BETWEEN G1 AND G2, and therefore in up_next.txt rather than here: the
+    Windows leg has never been RUN on Windows (G1's Windows decisions are all
+    reasoned and unexecuted), there is no sanitiser leg in CI, and the data
+    pipeline's own tests run nowhere. The clang-format pin was the fourth and
+    is done.
 
 WHAT THE REVIEW TAUGHT, worth applying to G2's own review
 ---------------------------------------------------------
