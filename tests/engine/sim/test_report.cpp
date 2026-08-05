@@ -187,8 +187,9 @@ TEST_CASE("CSV headers are the pinned interchange contract",
 
   std::ostringstream spectrum;
   nse::sim::write_spectrum_csv(spectrum, *run.setup, ParticleType::neutron);
-  REQUIRE(first_line(spectrum.str()) ==
-          "cell,label,bin,e_lo_MeV,e_hi_MeV,flux_per_cm2_per_history,rel_error");
+  REQUIRE(
+      first_line(spectrum.str()) ==
+      "cell,label,bin,e_lo_MeV,e_hi_MeV,flux_per_cm2_per_history,rel_error");
 
   std::ostringstream deposition;
   nse::sim::write_deposition_csv(deposition, *run.setup);
@@ -478,7 +479,8 @@ TEST_CASE("the text report names the run and closes the energy books",
   nse::sim::write_report(out, *run.setup, run.result);
   const std::string text = out.str();
 
-  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("scenario   : Storage cask"));
+  CHECK_THAT(text,
+             Catch::Matchers::ContainsSubstring("scenario   : Storage cask"));
   CHECK_THAT(text, Catch::Matchers::ContainsSubstring("energy audit"));
   CHECK_THAT(text, Catch::Matchers::ContainsSubstring("residual"));
   // Every cell is listed, with its material and volume.

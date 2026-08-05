@@ -170,8 +170,8 @@ TEST_CASE("V-N3a: capture photon energy converges to the evaluated mean",
     const ChannelRef r = find_channel(fe, 26056, 102);
     const auto ch = fe.neutron_channel(r.nuclide, r.channel);
     const double E = 2.53e-8;
-    const double evaluated =
-        evaluated_mean_photon(fe.neutron_photon_source(r.nuclide, r.channel), E);
+    const double evaluated = evaluated_mean_photon(
+        fe.neutron_photon_source(r.nuclide, r.channel), E);
     const double budget = E + ch.q;
     random::Rng rng(kSeed, 12);
     ParticleStack stack;
@@ -192,8 +192,8 @@ TEST_CASE("V-N3a: capture photon energy converges to the evaluated mean",
     const double sampled = emit_sum / N;
     INFO("Fe56 evaluated=" << evaluated << " budget=" << budget
                            << " sampled emitted=" << sampled);
-    REQUIRE(evaluated > 5.0);       // the cascade carries ~S_n as gammas
-    REQUIRE(sampled < evaluated);   // the budget rule biases emission down
+    REQUIRE(evaluated > 5.0);        // the cascade carries ~S_n as gammas
+    REQUIRE(sampled < evaluated);    // the budget rule biases emission down
     REQUIRE(sampled > 0.5 * budget); // gammas still carry most of the budget
     REQUIRE_THAT(sampled, WithinRel(4.806, 0.03)); // pinned stable value
   }
@@ -208,7 +208,8 @@ TEST_CASE("V-N3b: the H capture line and the B-10 0.478 MeV line",
   const double E = 2.53e-8;
 
   // Water: H(n,gamma) is the dominant capture gamma at 2.2246 MeV.
-  Material water = Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
+  Material water =
+      Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
   water.bind_neutron(nd);
   {
     const ChannelRef r = find_channel(water, 1001, 102);
@@ -236,8 +237,8 @@ TEST_CASE("V-N3b: the H capture line and the B-10 0.478 MeV line",
 
   // Borated polyethylene (B, C, H): B-10 (n,alpha1) emits the 0.478 MeV Li-7*
   // line — the borated-resin story the layer exists for.
-  Material resin =
-      Material::from_atom_fractions("BoratedPoly", {{5, 1.0}, {6, 2.0}, {1, 4.0}}, 1.0);
+  Material resin = Material::from_atom_fractions(
+      "BoratedPoly", {{5, 1.0}, {6, 2.0}, {1, 4.0}}, 1.0);
   resin.bind_neutron(nd);
   {
     const ChannelRef r = find_channel(resin, 5010, 801); // (n,alpha1) -> Li7*
@@ -301,7 +302,8 @@ TEST_CASE("V-N3c: Fe inelastic emits de-excitation gammas above baseline",
           ++near;
       }
     }
-    INFO("Fe56 level gammas near " << e_level << ": " << near << " / " << total);
+    INFO("Fe56 level gammas near " << e_level << ": " << near << " / "
+                                   << total);
     REQUIRE(total > 0);
     REQUIRE(static_cast<double>(near) / total > 0.9);
     REQUIRE(surv_e / 20000 < E);
@@ -326,7 +328,8 @@ TEST_CASE("V-N3e: the switches-off configuration reproduces the N2 reference",
 {
   const DataLibrary nlib = open_processed("neutron.bin");
   const NeutronData nd(nlib);
-  Material h2o = Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
+  Material h2o =
+      Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
   h2o.bind_neutron(nd);
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&h2o, 5.0}});
   // Full factory with photon production, inelastic transport, AND free-gas
@@ -354,7 +357,8 @@ TEST_CASE("V-N3e: the switches-off configuration reproduces the N2 reference",
   const auto a = run();
   const auto b = run();
   for(int i = 0; i < 3; ++i)
-    REQUIRE(a[i] == b[i]); // bitwise determinism (pins the switches-off streams)
+    REQUIRE(a[i] ==
+            b[i]); // bitwise determinism (pins the switches-off streams)
   // The energy books close (no q from local absorption here beyond capture Q,
   // which deposits locally); the run transmits and deposits sensibly.
   REQUIRE(a[0] > 0.0);
@@ -459,10 +463,9 @@ TEST_CASE("V-N3f: full coupling is same-seed deterministic",
     transport::Tallies tallies;
     tallies.transmission = &trans;
     tallies.deposition = &dep;
-    const sim::RunResult r =
-        sim::Simulation(geo, pm, src, coupled_config(), tallies, kSeed, &epm,
-                        &npm)
-            .run(400);
+    const sim::RunResult r = sim::Simulation(geo, pm, src, coupled_config(),
+                                             tallies, kSeed, &epm, &npm)
+                                 .run(400);
     return std::array<double, 3>{trans.transmission(), r.mean_deposited_energy,
                                  r.mean_q_released};
   };
@@ -502,7 +505,8 @@ TEST_CASE("V-N3g: implicit capture is compatible with analog on gamma leakage",
     tallies.transmission = &trans;
     transport::LoopConfig cfg = coupled_config();
     cfg.vr.implicit_capture = implicit;
-    const sim::Simulation simn(geo, pm, src, cfg, tallies, kSeed, nullptr, &npm);
+    const sim::Simulation simn(geo, pm, src, cfg, tallies, kSeed, nullptr,
+                               &npm);
     simn.run(20000);
     return std::array<double, 2>{trans.transmission(), trans.relative_error()};
   };

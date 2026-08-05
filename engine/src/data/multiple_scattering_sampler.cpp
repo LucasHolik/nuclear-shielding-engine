@@ -355,8 +355,8 @@ double MultipleScatteringSampler::sample_deflection_cos(double energy,
   if(!ok)
   {
     const double omc = mean_one_minus_cos(energy, path_length); // exact <1-cos>
-    const double theta0 = std::sqrt(std::max(omc, 0.0)); // <1-cos> = θ0²
-    const double u = 1.0 - rng.next_double();            // (0, 1]
+    const double theta0 = std::sqrt(std::max(omc, 0.0));        // <1-cos> = θ0²
+    const double u = 1.0 - rng.next_double();                   // (0, 1]
     const double theta = theta0 * std::sqrt(-2.0 * std::log(u));
     return std::clamp(std::cos(theta), -1.0, 1.0);
   }

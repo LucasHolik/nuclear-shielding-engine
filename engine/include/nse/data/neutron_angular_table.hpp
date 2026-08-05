@@ -72,7 +72,7 @@ private:
   std::span<const std::uint64_t> offsets_; // ragged offsets (comp 5)
   std::span<const double> mu_;             // concatenated mu grids (comp 6)
   std::span<const double> pdf_;            // concatenated densities (comp 7)
-  std::span<const std::uint64_t> interp_;  // per-distribution INT code (comp 14)
+  std::span<const std::uint64_t> interp_; // per-distribution INT code (comp 14)
 };
 
 } // namespace nse::data

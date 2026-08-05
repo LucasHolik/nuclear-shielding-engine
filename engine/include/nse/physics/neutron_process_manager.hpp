@@ -47,8 +47,7 @@ public:
   // treated as terminal absorption (the N2 staged mapping). Set by the factory.
   explicit NeutronProcessManager(bool inelastic_survives = false)
       : inelastic_survives_(inelastic_survives)
-  {
-  }
+  {}
 
   void add(std::unique_ptr<NeutronProcess> process)
   {
@@ -71,24 +70,21 @@ public:
   // Analog collision: draw (nuclide, channel) proportional to N_i sigma_c(E)
   // among ALL channels, and sample it. `sigma_total` is the split total the
   // loop already computed (used as the draw's normalisation).
-  NeutronSampleResult sample_collision(transport::Particle &p,
-                                       const data::Material &mat, double energy,
-                                       double sigma_total, random::Rng &rng,
-                                       transport::ParticleStack &secondaries)
-      const;
+  NeutronSampleResult
+  sample_collision(transport::Particle &p, const data::Material &mat,
+                   double energy, double sigma_total, random::Rng &rng,
+                   transport::ParticleStack &secondaries) const;
   // Implicit capture: draw among SCATTER (elastic) channels / among
   // ABSORPTION (non-elastic) channels, and sample. The `sigma_*` argument is
   // the loop's already-computed partial total.
-  NeutronSampleResult sample_scatter(transport::Particle &p,
-                                     const data::Material &mat, double energy,
-                                     double sigma_scatter, random::Rng &rng,
-                                     transport::ParticleStack &secondaries)
-      const;
-  NeutronSampleResult sample_absorber(transport::Particle &p,
-                                      const data::Material &mat, double energy,
-                                      double sigma_absorption, random::Rng &rng,
-                                      transport::ParticleStack &secondaries)
-      const;
+  NeutronSampleResult
+  sample_scatter(transport::Particle &p, const data::Material &mat,
+                 double energy, double sigma_scatter, random::Rng &rng,
+                 transport::ParticleStack &secondaries) const;
+  NeutronSampleResult
+  sample_absorber(transport::Particle &p, const data::Material &mat,
+                  double energy, double sigma_absorption, random::Rng &rng,
+                  transport::ParticleStack &secondaries) const;
 
 private:
   // The registered process handling class `cls` (first match). Throws
@@ -99,11 +95,10 @@ private:
   // cumulative weight `target`, dispatch it, and return the outcome. Returns
   // a zero-deposit dead outcome only on the impossible empty-roster path.
   template <class Include>
-  NeutronSampleResult sample_walk(transport::Particle &p,
-                                  const data::Material &mat, double energy,
-                                  double sigma_partial, Include include,
-                                  random::Rng &rng,
-                                  transport::ParticleStack &secondaries) const;
+  NeutronSampleResult
+  sample_walk(transport::Particle &p, const data::Material &mat, double energy,
+              double sigma_partial, Include include, random::Rng &rng,
+              transport::ParticleStack &secondaries) const;
 
   // A surviving channel (elastic, or inelastic when transported) sits on the
   // scatter side of the split; everything else is absorption.

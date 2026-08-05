@@ -76,9 +76,8 @@ struct NeutronPhysics
                                    random::Rng &rng,
                                    ParticleStack &secondaries) const
   {
-    const physics::NeutronSampleResult r =
-        npm->sample_absorber(p, mat, energy, sigma_absorption, rng,
-                             secondaries);
+    const physics::NeutronSampleResult r = npm->sample_absorber(
+        p, mat, energy, sigma_absorption, rng, secondaries);
     return {r.energy_deposited, r.q_released, r.survived};
   }
 };

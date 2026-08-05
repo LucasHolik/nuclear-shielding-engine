@@ -54,7 +54,8 @@ const nse::data::DataSet &repo_data()
 {
   // One DataSet for the whole file: opening five mmaps per assertion would
   // dominate the runtime, and validate() only ever reads availability.
-  static const nse::data::DataSet data{std::filesystem::path(NSE_TEST_DATA_DIR)};
+  static const nse::data::DataSet data{
+      std::filesystem::path(NSE_TEST_DATA_DIR)};
   return data;
 }
 
@@ -120,7 +121,8 @@ Scenario clean()
 }
 
 // Does any message mention `needle`?
-bool mentions(const std::vector<std::string> &problems, const std::string &needle)
+bool mentions(const std::vector<std::string> &problems,
+              const std::string &needle)
 {
   for(const std::string &p : problems)
     if(p.find(needle) != std::string::npos)
@@ -147,7 +149,8 @@ void expect_problem(const Scenario &s, const std::string &needle)
 TEST_CASE("validate: a well-formed scenario has no problems", "[sim][scenario]")
 {
   const std::vector<std::string> problems = validate(clean(), repo_data());
-  INFO("problems: " << (problems.empty() ? std::string("<none>") : problems[0]));
+  INFO(
+      "problems: " << (problems.empty() ? std::string("<none>") : problems[0]));
   REQUIRE(problems.empty());
 }
 
@@ -245,8 +248,8 @@ TEST_CASE("validate R23: every shell must have a usable volume",
   const double up = std::numeric_limits<double>::infinity();
   Scenario d = clean();
   d.shells[0] = {"inner", {"Water", {}}, r, r, 1.0};
-  d.shells[1] = {"outer", {"Lead", {}}, std::nextafter(r, up),
-                 std::nextafter(r, up), 1.0};
+  d.shells[1] = {
+      "outer", {"Lead", {}}, std::nextafter(r, up), std::nextafter(r, up), 1.0};
   d.source.position = {0.0, 0.0, 0.0};
   REQUIRE(d.shells[1].outer_radius_cm > d.shells[0].outer_radius_cm);
   REQUIRE(d.shells[1].half_height_cm > d.shells[0].half_height_cm);
@@ -280,9 +283,11 @@ TEST_CASE("validate R5: the material resolves", "[sim][scenario]")
   // The inline form is validated on its own terms.
   s = clean();
   s.shells[0].material.preset.clear();
-  s.shells[0].material.inline_spec = {
-      "mix", nse::data::FractionKind::weight, {{1, 0.5}, {8, 0.5}}, 1.0,
-      nse::data::neutron::ThermalLaw::none};
+  s.shells[0].material.inline_spec = {"mix",
+                                      nse::data::FractionKind::weight,
+                                      {{1, 0.5}, {8, 0.5}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
   REQUIRE(validate(s, repo_data()).empty());
 
   s.shells[0].material.inline_spec.fractions.clear();
@@ -290,9 +295,11 @@ TEST_CASE("validate R5: the material resolves", "[sim][scenario]")
 
   s = clean();
   s.shells[0].material.preset.clear();
-  s.shells[0].material.inline_spec = {
-      "mix", nse::data::FractionKind::atom, {{0, 1.0}}, 1.0,
-      nse::data::neutron::ThermalLaw::none};
+  s.shells[0].material.inline_spec = {"mix",
+                                      nse::data::FractionKind::atom,
+                                      {{0, 1.0}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
   expect_problem(s, "Z = 0");
 
   s.shells[0].material.inline_spec.fractions = {{1, 1.0}, {1, 2.0}};
@@ -315,9 +322,11 @@ TEST_CASE("validate R5: inline fractions must sum to a finite value",
   // Every entry below is finite, positive and writable; the sum is not.
   Scenario s = clean();
   s.shells[0].material.preset.clear();
-  s.shells[0].material.inline_spec = {
-      "overflow", nse::data::FractionKind::atom, {{1, 1e308}, {8, 1e308}}, 1.0,
-      nse::data::neutron::ThermalLaw::none};
+  s.shells[0].material.inline_spec = {"overflow",
+                                      nse::data::FractionKind::atom,
+                                      {{1, 1e308}, {8, 1e308}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
   expect_problem(s, "sum to");
 
   s.shells[0].material.inline_spec.kind = nse::data::FractionKind::weight;
@@ -1136,8 +1145,8 @@ TEST_CASE("validate R18 and fold_flux_to_dose agree on coverage exactly",
 
     // The general property, over a spread of grids that straddle, sit inside
     // and sit wholly outside both tables' coverage.
-    for(const double lo : {1e-12, 1e-9, 1e-6, 1e-3, 1e-2, 0.5, 1.0, 30.0, 50.0,
-                           201.0, 400.0})
+    for(const double lo :
+        {1e-12, 1e-9, 1e-6, 1e-3, 1e-2, 0.5, 1.0, 30.0, 50.0, 201.0, 400.0})
       for(const double span : {1.5, 10.0, 1e3, 1e6})
       {
         const std::vector<double> edges = {lo, lo * span, lo * span * span};
@@ -1221,7 +1230,10 @@ TEST_CASE("validate R24: an enum value the format cannot spell is refused",
   s = clean();
   s.shells[0].material.preset.clear();
   s.shells[0].material.inline_spec = {
-      "mix", nse::data::FractionKind::atom, {{1, 1.0}}, 1.0,
+      "mix",
+      nse::data::FractionKind::atom,
+      {{1, 1.0}},
+      1.0,
       static_cast<nse::data::neutron::ThermalLaw>(3)};
   expect_problem(s, "inline material thermal law is not a value this build "
                     "knows (3)");
@@ -1257,7 +1269,10 @@ TEST_CASE("validate R24: an enum value the format cannot spell is refused",
     Scenario probe = clean();
     probe.shells[0].material.preset.clear();
     probe.shells[0].material.inline_spec = {
-        "mix", nse::data::FractionKind::atom, {{1, 1.0}}, 1.0,
+        "mix",
+        nse::data::FractionKind::atom,
+        {{1, 1.0}},
+        1.0,
         static_cast<nse::data::neutron::ThermalLaw>(v)};
     INFO("thermal_law = " << v);
     if(!validate(probe, repo_data()).empty())
@@ -1293,9 +1308,11 @@ TEST_CASE("validate: a text field cannot carry surrounding whitespace",
 
   s = clean();
   s.shells[0].material.preset.clear();
-  s.shells[0].material.inline_spec = {
-      " mix", nse::data::FractionKind::atom, {{1, 1.0}}, 1.0,
-      nse::data::neutron::ThermalLaw::none};
+  s.shells[0].material.inline_spec = {" mix",
+                                      nse::data::FractionKind::atom,
+                                      {{1, 1.0}},
+                                      1.0,
+                                      nse::data::neutron::ThermalLaw::none};
   expect_problem(s, "whitespace");
 
   s = clean();

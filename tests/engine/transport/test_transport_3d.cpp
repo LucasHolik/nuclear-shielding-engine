@@ -266,8 +266,8 @@ TEST_CASE("storage cask end to end: error-barred flux in the detector shell",
   // usable error bar, now also reported as an absorbed dose (D6a).
   const DataLibrary lib = photon_lib();
   const DataLibrary relax_lib =
-      DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) /
-                        "processed" / "relaxation.bin");
+      DataLibrary::open(std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" /
+                        "relaxation.bin");
   const nse::data::RelaxationData relax(relax_lib);
   Material gas = air();
   Material steel =
@@ -350,8 +350,8 @@ TEST_CASE("storage cask end to end: error-barred flux in the detector shell",
   REQUIRE(dose.deposited(det) > 0.0);
   REQUIRE(std::isfinite(dose.relative_error(det)));
   const double mass_kg = volumes[det] * 1.205e-3 * 1e-3; // rho_air, g -> kg
-  const double gray = tally::dose_gray_per_source_particle(
-      dose.deposited(det), mass_kg);
+  const double gray =
+      tally::dose_gray_per_source_particle(dose.deposited(det), mass_kg);
   INFO("detector dose=" << gray << " Gy/source photon");
   REQUIRE(gray > 0.0);
   REQUIRE(std::isfinite(gray));
