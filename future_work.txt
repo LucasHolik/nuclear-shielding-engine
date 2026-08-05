@@ -8,15 +8,27 @@ and know we still owe.
 
 Distinct from its neighbours, on purpose:
   * rough_plan.txt      - the plan: locked decisions and the milestone ladder.
+  * plan.txt            - the current phase, its stages and their gates.
+  * up_next.txt         - the SCHEDULED between-stages queue. An entry moves
+                          from here to there when it gets a slot, and this file
+                          keeps only what is still unscheduled.
   * docs/edge_cases.txt - behaviours that ARE correct and are staying, with the
                           reason and where they are pinned. Bugs get fixed, not
                           listed there.
   * this file           - things that are genuinely not right yet, with what it
-                          would take to make them right.
+                          would take to make them right, and NO slot yet.
 
-Append entries; do not silently delete them. An entry leaves this file when the
-work lands (and the commit that lands it says so), or when we decide not to do
-it (and the entry says THAT, with the reason).
+Append entries; do not silently delete them, and do not reuse a number. An
+entry leaves this file when the work lands (and the commit that lands it says
+so), when we decide not to do it (and the entry says THAT, with the reason), or
+when it is scheduled into up_next.txt.
+
+WHAT HAS LEFT, so a reference to an old number still resolves:
+  FW-2  no sanitiser leg in CI      -> scheduled, up_next.txt U3 (2026-08-05)
+  FW-3  clang-format not pinned     -> DONE, in the G1 final-sweep branch: the
+                                       version is pinned in .clang-format,
+                                       scripts/format.sh refuses another major,
+                                       and the tree was reformatted once
 
 
 -------------------------------------------------------------------------------
@@ -71,6 +83,8 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
   usefully split the problem in two.
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
+         [SCHEDULED: up_next.txt U4, optional in the G1->G2 window. Part A
+         stays unscheduled and is NOT in that window.]
 
   Found during the G1 review and worth as much attention as Part A.
   tools/data_pipeline/tests/ holds 17 test files - the binary-format round
@@ -167,99 +181,6 @@ end. It is the same class of problem as the pow() portability bug fixed in the
 G1 review (docs/edge_cases.txt): the moment a committed artefact is compared
 against a freshly computed one, "which platform computed it" becomes a question
 the design has to have an answer to.
-
-
--------------------------------------------------------------------------------
-FW-2  NO SANITISER LEG IN CI, AND THE SUITE HAS ALREADY HIDDEN A DEFECT FROM US
--------------------------------------------------------------------------------
-Status:   open, not blocking today
-Owner:    unassigned
-Raised:   2026-08-04 (Phase 9 G1 bug hunt, P13)
-See also: CLAUDE.md "CI is one definition in two places", .github/workflows/
-          ci.yml, scripts/ci-*.sh
-
-THE PROBLEM
------------
-Nothing in CI runs the suite under AddressSanitizer, UBSan or LeakSanitizer.
-Four jobs run everywhere - build-test, engine-headless, debug-build and
-app-smoke - and all four are ordinary builds. Sanitiser runs happen when a
-human remembers, which in practice means during a review.
-
-That is not hypothetical debt. The G1 review's LAST phase was the first pass to
-run the whole suite under the sanitisers rather than a driver, and it
-immediately found a defect that had been sitting in the tree since Phase 8: a
-zero-length `memcpy` from a null pointer in a test-support header, undefined
-behaviour that no ordinary build can see because it copies nothing. It was
-reached by a case the suite deliberately constructs. Everything else came back
-clean - 452/452, zero diagnostics - which is exactly the point: the run is
-cheap in findings and the one finding was invisible to every other check.
-
-WHY IT WILL BITE
-----------------
-G2 is threading. The chunked reduction, the pooled partials and the ordered
-drain are the first code in this project where a data race is possible at all,
-and TSan/ASan is how a race is found - a bit-identical result under one thread
-count proves nothing about the other. A suite that is already one failure red,
-or that nobody runs under a sanitiser until review time, is a suite whose new
-failure arrives late and expensively.
-
-WHAT IT WOULD TAKE
-------------------
-A fifth job, and the cost is mostly in the plumbing rather than the build:
-CLAUDE.md's parity rule means a new job is a change to ci.yml AND to four local
-runners, and the `ci parity` ctest case enforces it. Sketch:
-  * Debug, NSE_BUILD_APP=OFF, -fsanitize=address,undefined
-    -fno-sanitize-recover=undefined, ASAN_OPTIONS=detect_leaks=1;
-  * the full suite took 2520 s on a 4-core container at G1, against about two
-    minutes for the same suite in Release, so on hosted CI it wants to be
-    nightly or on-demand rather than per-push -
-    which is a scheduling decision worth making deliberately, since a job that
-    only runs nightly is a job whose failures need an owner;
-  * TSan is a SEPARATE build (it cannot combine with ASan) and belongs with
-    G2's threading work; D15 already names it.
-The cheapest useful first step is the ASan+UBSan leg on Linux only, nightly.
-
-WHAT WOULD "DONE" LOOK LIKE
----------------------------
-A sanitiser leg exists in ci.yml and in every runner that can host it, with the
-declared gaps written at the job the way CLAUDE.md requires; it runs the engine
-suite and nse_cli; and its result is visible to whoever merges, not to whoever
-remembers.
-
-
--------------------------------------------------------------------------------
-FW-3  clang-format IS NOT VERSION-PINNED, SO "FORMATTED" MEANS "ON WHOSE BOX?"
--------------------------------------------------------------------------------
-Status:   open, cosmetic but growing
-Owner:    unassigned
-Raised:   2026-07-26 (Phase 9 G1, declared deviation 3)
-See also: scripts/format.sh, .clang-format
-
-THE PROBLEM
------------
-scripts/format.sh runs whatever clang-format is on PATH, and .clang-format
-names no version. Running it in a container with a newer clang-format reformats
-around fifty files nobody touched, so the honest move during G1 was to format
-only the stage's own files and revert the rest - which is what happened, and
-which leaves the tree formatted by at least two different versions.
-
-Nothing is broken by this. The cost is that a formatting run cannot be trusted
-as a no-op, so it is never run wholesale, so the drift grows - and a reviewer
-cannot tell a deliberate formatting change from a version artefact.
-
-WHAT IT WOULD TAKE
-------------------
-Pick a version, say so in .clang-format's header comment and in
-scripts/format.sh (refuse to run on a different major version rather than
-silently reformatting), reformat the tree ONCE in a commit that does nothing
-else, and note in the commit message that it is mechanical. Optionally a CI
-check afterwards - but only once the version is pinned, or the check becomes
-the same problem with a red X on it.
-
-WHEN
-----
-Between stages, never inside one: a whole-tree reformat during a stage buries
-that stage's diff, which is the reason G1 declined to do it.
 
 
 -------------------------------------------------------------------------------
