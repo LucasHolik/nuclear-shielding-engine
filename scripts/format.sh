@@ -9,6 +9,13 @@
 # C++ is formatted under engine/, app/, cli/, and tests/. Python is formatted
 # under tools/data_pipeline/.
 #
+# THE clang-format MAJOR VERSION IS PINNED (see .clang-format for why and for
+# how to install it). This script REFUSES to run on a different major rather
+# than reformatting the tree to another version's taste - the failure mode that
+# makes a formatting run untrustworthy as a no-op, and so stops it being run.
+# Set CLANG_FORMAT=/path/to/clang-format-22 to point at a specific binary when
+# it is not the one on PATH.
+#
 # Usage:
 #     scripts/format.sh [options]
 #
@@ -19,7 +26,8 @@
 #         --py       Only run ruff.
 #     -h, --help     Show this help.
 #
-# Exit status is nonzero if a formatter is missing or (--check) files differ.
+# Exit status is nonzero if a formatter is missing, is the wrong version, or
+# (--check) files differ.
 
 set -euo pipefail
 
@@ -40,7 +48,7 @@ while [[ $# -gt 0 ]]; do
     --cpp)      WANT_CPP=1 ;;
     --py)       WANT_PY=1 ;;
     -h|--help)
-      sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     *)
       echo "format.sh: unknown option '$1' (try --help)" >&2
@@ -61,10 +69,43 @@ status=0
 
 # --- C++ (clang-format) ------------------------------------------------------
 if [[ "${DO_CPP}" -eq 1 ]]; then
-  if ! command -v clang-format >/dev/null 2>&1; then
-    echo "format.sh: clang-format not found." >&2
-    echo "  macOS:  brew install clang-format" >&2
-    echo "  Debian: apt-get install clang-format" >&2
+  # The pinned major, and the exact build the committed formatting was produced
+  # by. Keep both in step with .clang-format's header when bumping.
+  CF_MAJOR=22
+  CF_REFERENCE=22.1.8
+  CF="${CLANG_FORMAT:-clang-format}"
+
+  if ! command -v "${CF}" >/dev/null 2>&1; then
+    echo "format.sh: '${CF}' not found. This repo pins clang-format ${CF_MAJOR}" >&2
+    echo "  (reference build ${CF_REFERENCE}); the pip wheel is the same binary" >&2
+    echo "  on every platform:" >&2
+    echo "      pip install clang-format==${CF_REFERENCE}" >&2
+    echo "  A system clang-format-${CF_MAJOR} is equally fine (apt.llvm.org, or" >&2
+    echo "  'brew install clang-format' on macOS). Set CLANG_FORMAT=<path> to" >&2
+    echo "  choose a binary that is not on PATH." >&2
+    exit 1
+  fi
+
+  # `clang-format --version` prints e.g. "Ubuntu clang-format version 18.1.3
+  # (1ubuntu1)" or "clang-format version 22.1.8" - take the first dotted number.
+  cf_version="$("${CF}" --version | sed -n 's/.*version \([0-9][0-9.]*\).*/\1/p')"
+  cf_major="${cf_version%%.*}"
+  if [[ -z "${cf_version}" ]]; then
+    echo "format.sh: could not read a version out of '${CF} --version':" >&2
+    echo "    $("${CF}" --version)" >&2
+    echo "  Refusing rather than guessing - a formatter of unknown version is" >&2
+    echo "  exactly what the pin exists to stop." >&2
+    exit 1
+  fi
+  if [[ "${cf_major}" != "${CF_MAJOR}" ]]; then
+    echo "format.sh: '${CF}' is version ${cf_version}, but this repo is" >&2
+    echo "  formatted with clang-format ${CF_MAJOR} (reference ${CF_REFERENCE})." >&2
+    echo "  Running it would reformat files nobody touched, which is why this" >&2
+    echo "  is a refusal and not a warning (.clang-format explains the rest)." >&2
+    echo "      pip install clang-format==${CF_REFERENCE}" >&2
+    echo "      CLANG_FORMAT=\$(python3 -m site --user-base)/bin/clang-format \\" >&2
+    echo "          scripts/format.sh --cpp" >&2
+    echo "  Bumping the pin is deliberate: see .clang-format's header." >&2
     exit 1
   fi
 
@@ -80,13 +121,13 @@ if [[ "${DO_CPP}" -eq 1 ]]; then
 
   if [[ "${#cpp_files[@]}" -gt 0 ]]; then
     if [[ "${CHECK}" -eq 1 ]]; then
-      echo "==> clang-format --dry-run --Werror (${#cpp_files[@]} files)"
-      if ! clang-format --dry-run --Werror "${cpp_files[@]}"; then
+      echo "==> ${CF} ${cf_version} --dry-run --Werror (${#cpp_files[@]} files)"
+      if ! "${CF}" --dry-run --Werror "${cpp_files[@]}"; then
         status=1
       fi
     else
-      echo "==> clang-format -i (${#cpp_files[@]} files)"
-      clang-format -i "${cpp_files[@]}"
+      echo "==> ${CF} ${cf_version} -i (${#cpp_files[@]} files)"
+      "${CF}" -i "${cpp_files[@]}"
     fi
   else
     echo "==> no C++ files found under engine/ app/ tests/"
