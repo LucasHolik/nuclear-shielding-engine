@@ -136,8 +136,8 @@ inline NeutronOutgoing neutron_cm_to_lab(double energy, double A, double e_cm,
 inline NeutronOutgoing neutron_level_outgoing(double energy, double A, double Q,
                                               double mu_cm)
 {
-  return neutron_cm_to_lab(energy, A,
-                           neutron_level_energy_cm(energy, A, Q), mu_cm);
+  return neutron_cm_to_lab(energy, A, neutron_level_energy_cm(energy, A, Q),
+                           mu_cm);
 }
 
 // Evaporation (ENDF LAW=9) outgoing energy: p(E') proportional to
@@ -227,8 +227,8 @@ inline double free_gas_relative_energy(double energy, double A, double kT,
                                        const FreeGasTarget &t)
 {
   const double y2 = A * energy / kT;
-  const double vrel2 = y2 + t.speed * t.speed -
-                       2.0 * t.speed * std::sqrt(y2) * t.mu;
+  const double vrel2 =
+      y2 + t.speed * t.speed - 2.0 * t.speed * std::sqrt(y2) * t.mu;
   return energy * vrel2 / y2;
 }
 

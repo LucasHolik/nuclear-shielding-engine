@@ -3,16 +3,16 @@
 // PresetMaterials: the app's startup nuclear-data load.
 //
 // Since Phase 9 G1 this is a THIN ADAPTER (G1-D2). The compositions live in the
-// engine (nse::data::presets) and the files, the per-file non-fatal open and the
-// binding live in nse::data::DataSet; this class owns one DataSet, binds the
-// catalogue against it, and presents the narrow list the Attenuation panel
+// engine (nse::data::presets) and the files, the per-file non-fatal open and
+// the binding live in nse::data::DataSet; this class owns one DataSet, binds
+// the catalogue against it, and presents the narrow list the Attenuation panel
 // consumes — a vector of named, bound Materials. It no longer knows any
 // composition, any file name, or any binding order.
 //
 // The non-fatal contract is unchanged and still load-bearing: a missing or
 // corrupt library leaves the corresponding accessor empty with an error string,
-// the window still opens, and the panel shows the reason. That is what keeps the
-// headless --frames smoke run green with or without data present.
+// the window still opens, and the panel shows the reason. That is what keeps
+// the headless --frames smoke run green with or without data present.
 //
 // It is also PER STAGE, not per object. Photon binding and neutron binding are
 // separate passes with separate error strings, because the Attenuation panel

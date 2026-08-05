@@ -125,8 +125,8 @@ TEST_CASE("cascade: Auger transitions push both vacancies",
 
   Rng rng(kSeed, 1);
   std::vector<double> photons;
-  const double dep = sample_vacancy_cascade(relax.element(50), 1, 1e-3, rng,
-                                            photons);
+  const double dep =
+      sample_vacancy_cascade(relax.element(50), 1, 1e-3, rng, photons);
   REQUIRE(photons == std::vector<double>{0.0018, 0.0018});
   // The Auger electron's energy is part of the closing residual.
   REQUIRE_THAT(dep, WithinRel(0.010 - 2 * 0.0018, 1e-12));
@@ -151,8 +151,8 @@ TEST_CASE("cascade: an overdrawing radiative photon deposits locally",
 
   Rng rng(kSeed, 2);
   std::vector<double> photons;
-  const double dep = sample_vacancy_cascade(relax.element(50), 1, 1e-3, rng,
-                                            photons);
+  const double dep =
+      sample_vacancy_cascade(relax.element(50), 1, 1e-3, rng, photons);
   REQUIRE(photons.empty());
   REQUIRE(dep == 0.010);
 }
@@ -218,7 +218,7 @@ TEST_CASE("cascade: K transition frequencies match the EADL probabilities",
     p_total += p;
 
   constexpr int kN = 200000;
-  const double cutoff = 0.05; // MeV: L/M X-rays collapse, K X-rays survive
+  const double cutoff = 0.05;   // MeV: L/M X-rays collapse, K X-rays survive
   std::map<double, int> counts; // keyed by the exact tabulated energy
   std::vector<double> photons;
   Rng rng(kSeed, 42);

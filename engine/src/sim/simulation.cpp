@@ -125,8 +125,7 @@ RunResult Simulation::run(std::uint64_t n_histories) const
     // on top of a sub-eV neutron.
     const double residual = source_energy + hist.vr_delta + hist.q_released -
                             hist.deposited - hist.escaped;
-    const double scale =
-        source_energy + std::abs(hist.q_released) + 1e-30;
+    const double scale = source_energy + std::abs(hist.q_released) + 1e-30;
     assert(std::abs(residual) <= 1e-9 * scale &&
            "per-history energy conservation violated");
     (void)residual;

@@ -60,8 +60,7 @@ struct CollisionOutcome
   bool survived = false;
 };
 
-template <class Physics>
-class FlightLoop
+template <class Physics> class FlightLoop
 {
 public:
   FlightLoop(const geometry::Navigator &nav, Physics physics, LoopConfig cfg,

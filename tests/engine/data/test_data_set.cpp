@@ -215,7 +215,8 @@ TEST_CASE("DataSet: the whole corruption matrix is contained per file",
       for(const char *name : kFiles)
       {
         if(std::string(name) == broken)
-          truncate ? scratch.write_truncated(name) : scratch.write_garbage(name);
+          truncate ? scratch.write_truncated(name)
+                   : scratch.write_garbage(name);
         else
           scratch.copy_from_repo(name);
       }
@@ -474,8 +475,8 @@ TEST_CASE("DataSet: a derived view's failure still names its file",
   // Each file really IS a valid library - otherwise this test would be
   // re-testing the reader's own path-naming and would pass for the wrong
   // reason.
-  for(const char *name : {"neutron.bin", "neutron_thermal.bin",
-                          "relaxation.bin"})
+  for(const char *name :
+      {"neutron.bin", "neutron_thermal.bin", "relaxation.bin"})
   {
     INFO("library " << name);
     REQUIRE_NOTHROW(nse::data::DataLibrary::open(scratch.processed(name)));

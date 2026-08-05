@@ -64,8 +64,8 @@ double WattSpectrumSource::sample_energy(random::Rng &rng) const
     const double c = std::cos(0.5 * std::numbers::pi * u3);
     const double w = -a_ * (std::log(u1) + std::log(u2) * c * c);
     // Shift into the Watt spectrum.
-    const double e = w + 0.25 * a_ * a_ * b_ + (2.0 * u4 - 1.0) *
-                                                   std::sqrt(a_ * a_ * b_ * w);
+    const double e = w + 0.25 * a_ * a_ * b_ +
+                     (2.0 * u4 - 1.0) * std::sqrt(a_ * a_ * b_ * w);
     // A negative draw is possible only from round-off at tiny w; the ceiling
     // guard also rejects it, keeping the returned energy in (0, e_max).
     if(e > 0.0 && e < e_max_)

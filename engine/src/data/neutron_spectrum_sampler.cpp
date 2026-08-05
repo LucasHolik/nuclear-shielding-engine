@@ -61,8 +61,7 @@ std::string NeutronSpectrumSampler::identity() const
          ", table=" + std::to_string(table_id_) + ")";
 }
 
-std::span<const double>
-NeutronSpectrumSampler::row_eout(std::size_t i) const
+std::span<const double> NeutronSpectrumSampler::row_eout(std::size_t i) const
 {
   return eout_.subspan(offsets_[i], offsets_[i + 1] - offsets_[i]);
 }

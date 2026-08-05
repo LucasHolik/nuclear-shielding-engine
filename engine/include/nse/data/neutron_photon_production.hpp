@@ -10,8 +10,8 @@
 // The consuming AbsorptionProcess / InelasticProcess walk the products IN
 // DIRECTORY ORDER (N3-D6): per product, count = floor(Y) + Bernoulli(frac(Y))
 // from the yield; each discrete photon takes its line energy (a primary adds
-// AWR/(AWR+1) E_n, data_format 2.14), each continuous photon samples the 9000+MT
-// spectrum. This class only reads / evaluates yields and hands out the
+// AWR/(AWR+1) E_n, data_format 2.14), each continuous photon samples the
+// 9000+MT spectrum. This class only reads / evaluates yields and hands out the
 // continuous sampler; the budget rule and emission live in the Process.
 //
 // SRP sibling of the other neutron readers; lifetime: spans view the
@@ -59,10 +59,10 @@ private:
 
   int z_, table_id_;
   std::span<const std::uint64_t> offsets_; // per-product yield offsets (comp 5)
-  std::span<const double> x_;               // concatenated yield grids (comp 6)
-  std::span<const double> y_;               // concatenated yields (comp 7)
+  std::span<const double> x_;              // concatenated yield grids (comp 6)
+  std::span<const double> y_;              // concatenated yields (comp 7)
   std::span<const std::uint64_t> interp_;  // per-product INT (comp 14)
-  std::span<const double> line_;            // per-product line energy (comp 19)
+  std::span<const double> line_;           // per-product line energy (comp 19)
   std::span<const std::uint64_t> flags_;   // per-product flags (comp 20)
   std::optional<NeutronSpectrumSampler> continuous_;
 };

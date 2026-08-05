@@ -382,7 +382,8 @@ public:
     neutron::NeutronChannelClass cls = neutron::NeutronChannelClass::residual;
     double q = 0.0;
     const LinearXsTable *xs = nullptr;
-    std::size_t channel = 0; // material-local channel index (for N3 view lookup)
+    std::size_t channel =
+        0; // material-local channel index (for N3 view lookup)
   };
   std::size_t neutron_nuclide_channel_count(std::size_t i) const;
   NeutronChannelView neutron_channel(std::size_t i, std::size_t c) const;
@@ -631,14 +632,15 @@ private:
     std::vector<PairTable> applicability; // per slot when multi-law
     neutron::NeutronPhotonMode photon_mode = neutron::NeutronPhotonMode::none;
     int photon_source_mt = -1; // key into NeutronNuclide::photon_tables
-    // N4 thermal gating (H1 in a material with a bound law). `thermal_gated_free`
-    // marks the free MT=2 channel that answers 0 below the cutoff (replaced by
-    // the thermal channels there). thermal_elastic carries its closed-form xs
-    // tabulated onto the below-cutoff material grid (owned): BOTH the flat
-    // Sigma_t sum and neutron_channel_xs read this one tabulation, so the
-    // N2-D2 walked-sum == flat assert stays exact (N4-D4).
+    // N4 thermal gating (H1 in a material with a bound law).
+    // `thermal_gated_free` marks the free MT=2 channel that answers 0 below the
+    // cutoff (replaced by the thermal channels there). thermal_elastic carries
+    // its closed-form xs tabulated onto the below-cutoff material grid (owned):
+    // BOTH the flat Sigma_t sum and neutron_channel_xs read this one
+    // tabulation, so the N2-D2 walked-sum == flat assert stays exact (N4-D4).
     bool thermal_gated_free = false;
-    std::vector<double> thermal_grid = {};  // below-cutoff abscissae (thermal_el)
+    std::vector<double> thermal_grid =
+        {}; // below-cutoff abscissae (thermal_el)
     std::vector<double> thermal_sigma = {}; // matching closed-form sigma, barns
   };
   struct NeutronNuclide
@@ -661,8 +663,8 @@ private:
   // (N2-D2), bind its MT=2 elastic angular sampler (N2-D5), build the inelastic
   // scatter laws and resolve each channel's photon source (N3-D2). Static
   // because it only fills the passed nuclide; called only by bind_neutron.
-  static void build_neutron_channels(const NeutronData &data,
-                                     std::size_t index, NeutronNuclide &nuc);
+  static void build_neutron_channels(const NeutronData &data, std::size_t index,
+                                     NeutronNuclide &nuc);
   std::vector<NeutronNuclide> neutron_nuclides_;
   std::vector<double> neutron_e_;       // material union grid, MeV
   std::vector<double> neutron_sigma_t_; // macroscopic total, 1/cm

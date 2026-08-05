@@ -163,9 +163,8 @@ NeutronSampleResult ElasticScatterProcess::sample(
   const double e_rel = free_gas_relative_energy(e_in, A, kT, target);
   const double mu_cm = mat.sample_neutron_elastic_mu(nuclide, e_rel, rng);
   const double phi = 2.0 * std::numbers::pi * rng.next_double();
-  const FreeGasOutgoing out =
-      free_gas_elastic_outgoing(p.direction, e_in, A, kT, target, phi_t, mu_cm,
-                                phi);
+  const FreeGasOutgoing out = free_gas_elastic_outgoing(
+      p.direction, e_in, A, kT, target, phi_t, mu_cm, phi);
 
   // Ledger (N4-D2, made concrete): dE = E_out - E_in. Downscatter deposits the
   // recoil (q_released = 0); upscatter draws dE from the thermal bath and books
@@ -200,9 +199,8 @@ NeutronSampleResult AbsorptionProcess::sample(
   // + recoil + unemitted photons) deposits (the D8 kerma logic + D10 rule).
   const double budget = e_in + q;
   const NeutronPhotonView pv = mat.neutron_photon_source(nuclide, ch.channel);
-  const double emitted =
-      emit_photons(pv, e_in, budget, production_cutoff_, photon_production_, p,
-                   rng, secondaries);
+  const double emitted = emit_photons(pv, e_in, budget, production_cutoff_,
+                                      photon_production_, p, rng, secondaries);
   const double deposit = budget - emitted;
   return {deposit > 0.0 ? deposit : 0.0, q, false};
 }
@@ -224,12 +222,14 @@ NeutronSampleResult InelasticProcess::sample(
   {
     double total = 0.0;
     for(std::size_t s = 0; s < n_slots; ++s)
-      total += std::max(0.0, mat.neutron_scatter_applicability(nuclide, c, s, e_in));
+      total +=
+          std::max(0.0, mat.neutron_scatter_applicability(nuclide, c, s, e_in));
     const double target = rng.next_double() * total;
     double acc = 0.0;
     for(std::size_t s = 0; s < n_slots; ++s)
     {
-      acc += std::max(0.0, mat.neutron_scatter_applicability(nuclide, c, s, e_in));
+      acc +=
+          std::max(0.0, mat.neutron_scatter_applicability(nuclide, c, s, e_in));
       if(acc >= target)
       {
         slot = s;
@@ -240,7 +240,8 @@ NeutronSampleResult InelasticProcess::sample(
   const NeutronScatterView law = mat.neutron_scatter_slot(nuclide, c, slot);
 
   // Sample the outgoing (energy, lab cosine). A level uses two-body kinematics
-  // from Q; a continuum samples its stored law and boosts CM->lab where flagged.
+  // from Q; a continuum samples its stored law and boosts CM->lab where
+  // flagged.
   double e_out = 0.0, mu_lab = 0.0;
   if(law.kind == data::neutron::NeutronScatterLawKind::level)
   {
@@ -275,8 +276,8 @@ NeutronSampleResult InelasticProcess::sample(
     else // evaporation
     {
       const double theta = law.evaporation->y(e_in);
-      const double u = law.evaporation->has_scalar() ? law.evaporation->scalar()
-                                                      : 0.0;
+      const double u =
+          law.evaporation->has_scalar() ? law.evaporation->scalar() : 0.0;
       e_raw = sample_evaporation_energy(theta, u, e_in, rng);
       mu_raw = law.angular ? law.angular->sample_mu(e_in, rng)
                            : 2.0 * rng.next_double() - 1.0;
@@ -306,9 +307,8 @@ NeutronSampleResult InelasticProcess::sample(
   // the remainder deposits. NET q_released = 0.
   const double budget = e_in - e_out;
   const NeutronPhotonView pv = mat.neutron_photon_source(nuclide, c);
-  const double emitted =
-      emit_photons(pv, e_in, budget, production_cutoff_, photon_production_, p,
-                   rng, secondaries);
+  const double emitted = emit_photons(pv, e_in, budget, production_cutoff_,
+                                      photon_production_, p, rng, secondaries);
   const double deposit = budget - emitted;
 
   const double phi = 2.0 * std::numbers::pi * rng.next_double();

@@ -247,8 +247,8 @@ TEST_CASE("compile: the cask scenario reproduces the hand-wired geometry",
   double previous = 0.0;
   for(std::size_t i = 0; i < 6; ++i)
   {
-    const double v = std::numbers::pi * kCask[i].r * kCask[i].r * 2.0 *
-                     kCask[i].hh;
+    const double v =
+        std::numbers::pi * kCask[i].r * kCask[i].r * 2.0 * kCask[i].hh;
     REQUIRE(setup->cell_volumes()[i] == v - previous);
     previous = v;
   }
@@ -643,8 +643,7 @@ TEST_CASE("compile: a data-window refusal names a value that is then accepted",
 
     Scenario s = water_shell_scenario();
     s.source.energy_MeV = std::nextafter(ceiling, 1e300);
-    const auto refusal = [&s]
-    {
+    const auto refusal = [&s] {
       try
       {
         compile(s, repo_data());
@@ -935,21 +934,23 @@ TEST_CASE("G1-O2: sharing one Material between cells changes no number",
   {
     auto cylinder = nse::geometry::Shape::cylinder(
         nse::geometry::Axis::z, {0, 0, 0}, kCask[i].r, kCask[i].hh);
-    builder.add_cell(previous ? nse::geometry::Shape::difference_of(cylinder,
-                                                                    previous)
-                              : cylinder,
-                     mats[i].get());
+    builder.add_cell(
+        previous ? nse::geometry::Shape::difference_of(cylinder, previous)
+                 : cylinder,
+        mats[i].get());
     previous = std::move(cylinder);
-    const double v = std::numbers::pi * kCask[i].r * kCask[i].r * 2.0 *
-                     kCask[i].hh;
+    const double v =
+        std::numbers::pi * kCask[i].r * kCask[i].r * 2.0 * kCask[i].hh;
     volumes.push_back(v - previous_volume);
     previous_volume = v;
     importances.push_back(kCask[i].importance);
   }
   const nse::geometry::CsgNavigator nav(builder.compile());
 
-  nse::tally::TrackLengthTally flux_n(volumes, scenario.tallies.neutron.edges_MeV);
-  nse::tally::TrackLengthTally flux_p(volumes, scenario.tallies.photon.edges_MeV);
+  nse::tally::TrackLengthTally flux_n(volumes,
+                                      scenario.tallies.neutron.edges_MeV);
+  nse::tally::TrackLengthTally flux_p(volumes,
+                                      scenario.tallies.photon.edges_MeV);
   nse::tally::EnergyDepositionTally dep(volumes.size());
   nse::transport::Tallies wired;
   wired.flux_neutron = &flux_n;
@@ -1082,9 +1083,9 @@ TEST_CASE("a compiled flux tally has bins+1 edges", "[sim][compile][tally]")
       return; // disabled: fold_cell_dose exits on the null tally first
     const auto &t = setup.scenario().tallies;
     const nse::sim::FluxTallySpec &spec =
-        species == ParticleType::neutron    ? t.neutron
-        : species == ParticleType::photon   ? t.photon
-                                            : t.electron;
+        species == ParticleType::neutron  ? t.neutron
+        : species == ParticleType::photon ? t.photon
+                                          : t.electron;
     INFO("bins " << flux->bins() << ", edges " << spec.edges_MeV.size());
     REQUIRE(spec.edges_MeV.size() == flux->bins() + 1);
     REQUIRE(flux->bins() >= 1);
@@ -1130,8 +1131,7 @@ TEST_CASE("a compiled flux tally has bins+1 edges", "[sim][compile][tally]")
     REQUIRE(setup->tallies().flux_neutron()->bins() == 1);
 
     // ... and it still folds, rather than throwing, at that minimum.
-    REQUIRE_NOTHROW(
-        nse::sim::fold_cell_dose(*setup, ParticleType::neutron, 0));
+    REQUIRE_NOTHROW(nse::sim::fold_cell_dose(*setup, ParticleType::neutron, 0));
   }
 
   SECTION("a disabled tally has no tally at all, so nothing to pair")
