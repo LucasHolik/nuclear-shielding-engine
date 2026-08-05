@@ -1,7 +1,7 @@
 # Local-CI image: reproduces the GitHub Actions `ubuntu-latest` runner closely
 # enough to run every Linux CI job (build-test / engine-headless / app-smoke /
-# debug-build / python-lint) on your own machine, so day-to-day validation
-# costs zero GitHub minutes.
+# debug-build / lint) on your own machine, so day-to-day validation costs zero
+# GitHub minutes.
 #
 # Pinned to 24.04 to match what `ubuntu-latest` resolves to today. When GitHub
 # bumps `ubuntu-latest`, bump this tag to stay faithful.
@@ -14,9 +14,10 @@ FROM ubuntu:24.04
 #     build deps (the "Install Linux GLFW build deps" step).
 #   - xvfb libgl1-mesa-dri : headless X server + software GL (llvmpipe) for the
 #     app-smoke job's "Smoke run (60 frames, headless X)" step.
-#   - python3 / python3-pip : the python-lint job's ruff (installed below at
-#     the pinned version, not from apt - apt's ruff, where it exists at all, is
-#     whatever series that release froze).
+#   - python3 / python3-pip : to install the lint job's two formatters below at
+#     their PINNED versions, rather than from apt - apt's clang-format is
+#     whatever major that Ubuntu release froze (24.04 ships 18, four majors
+#     behind the pin), and that is exactly the drift the pin exists to stop.
 # ca-certificates is needed so CMake FetchContent can clone the pinned deps.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -34,12 +35,16 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
-# ruff at the version tools/data_pipeline/pyproject.toml pins. scripts/format.sh
-# refuses any other series, so an image that drifts fails loudly here rather
-# than reformatting the tree to a different taste. Bump both together.
+# The two formatters the `lint` job runs, at the versions the repo pins:
+# clang-format in .clang-format, ruff in tools/data_pipeline/pyproject.toml.
+# scripts/format.sh refuses any other version, so an image that drifts fails
+# loudly here rather than reformatting the tree to a different taste - keep
+# these two lines in step with those two files.
 # --break-system-packages: Ubuntu 24.04 marks its python3 as externally managed
 # (PEP 668), and this image is a single-purpose CI container, not a workstation.
-RUN pip install --no-cache-dir --break-system-packages ruff==0.16.1
+RUN pip install --no-cache-dir --break-system-packages \
+      clang-format==22.1.8 \
+      ruff==0.16.1
 
 # The repo is bind-mounted here at run time (see scripts/ci-linux-docker.sh); nothing
 # from the source tree is baked into the image, so the image stays valid across

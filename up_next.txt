@@ -41,7 +41,14 @@ tree is reformatted once in a commit that does nothing else.
           extra - ruff is 0.x, so the MINOR is its breaking unit. 4 files of
           41 reformatted; every file still compiles. The linter came with it
           (see U4): its rule set is now stated in pyproject rather than
-          inherited from ruff's version-dependent defaults, and it runs in CI.
+          inherited from ruff's version-dependent defaults.
+
+BOTH PINS ARE NOW ENFORCED BY CI, not only by the script: the `lint` job runs
+`scripts/format.sh --check` over C++ AND Python plus `ruff check`, in ci.yml
+(ubuntu) and both Linux runners, with the pinned pair installed by version. So
+a tree formatted by the wrong clang-format fails in CI rather than being
+noticed by whoever next runs the script - which is what closes the loop this
+entry opened.
 
 scripts/format.sh reads both versions and REFUSES a mismatch with the install
 line, rather than reformatting the tree to whatever the local box has;
@@ -164,12 +171,12 @@ Status:   HALF DONE - the linter half landed 2026-08-05; the TESTS are the
           part still open
 Is:       Part B of future_work.txt FW-1, which stays there in full
 
-WHAT LANDED. A `python-lint` job, in ci.yml (ubuntu) and both Linux runners,
-running `ruff format --check` and `ruff check` over tools/data_pipeline. Linux
-only, and deliberately not a parity gap: ruff reads committed text and gives
-the same verdict everywhere, unlike the C++ jobs where the platform IS the
-thing under test. The image the docker runner uses gained python3 + the pinned
-ruff. The 20 findings that linter had never reported are dealt with: 11 fixed
+WHAT LANDED. A `lint` job, in ci.yml (ubuntu) and both Linux runners, running
+`scripts/format.sh --check` (C++ and Python) and `ruff check` over
+tools/data_pipeline. Linux only, and deliberately not a parity gap: both tools
+read committed text and give the same verdict everywhere, unlike the C++ build
+jobs where the platform IS the thing under test. The image the docker runner
+uses gained python3 and the two pinned formatters. The 20 findings that linter had never reported are dealt with: 11 fixed
 (a dead assignment, an unused import, four unpacked values nobody read, three
 noqa directives suppressing nothing, three unsorted import blocks), 2 ignored
 with the reason written at the rule, and 9 left for later by NOT selecting
@@ -192,7 +199,7 @@ into a fact. Measured while pinning ruff, so the shape of the job is known: with
 pytest alone, 2 of the 17 test modules collect and 15 fail on `No module named
 numpy`, so the job installs the pinned scientific stack first - the same set
 FW-1 Part A describes, which is the easy direction on Linux and the hard one on
-Windows. It can extend the python-lint job rather than add a sixth (same OS,
+Windows. It can extend the `lint` job rather than add a sixth (same OS,
 same parity cost), and when it exists, turn on the four deferred rule families
 above and fix what they flag WITH a suite to prove the fixes. It is worth doing before anyone attempts the Windows port (FW-1
 Part A), because a port with no regression net is how you end up with a

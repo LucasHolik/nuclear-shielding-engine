@@ -10,8 +10,11 @@
 # are structurally blind to (libc++-only link errors, newer-CMake test
 # discovery).
 #
-# Jobs (default: all four — the macOS build-test CI leg plus the three
-# ubuntu-only jobs, all of which run fine natively on a Mac):
+# Jobs (default: all four — the three ci.yml runs on macOS, plus app-smoke,
+# which ci.yml declares as a local-only macOS gap because a hosted Mac runner
+# has no logged-in GUI session. `lint` is NOT here: ci.yml runs it on ubuntu
+# alone, since both formatters read committed text and give the same verdict
+# on every OS):
 #     build-test       Release + -Werror, engine + app + tests  (the macOS CI leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
 #     app-smoke        60-frame windowed GL smoke run (needs a logged-in GUI
