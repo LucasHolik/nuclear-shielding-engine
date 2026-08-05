@@ -9,11 +9,12 @@
 # instead when you want the exact pinned ubuntu:24.04 environment CI uses, or
 # when you are not on Linux at all.
 #
-# Jobs (default: all four — the ubuntu CI leg, run natively):
+# Jobs (default: all five — the ubuntu CI leg, run natively):
 #     build-test       Release + -Werror, engine + app + tests
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
 #     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
+#     lint             formatting (C++ AND Python) + the Python lint rules
 #
 # Build dirs are nested under build-ci/ (build-ci/linux*), matching the
 # gitignored build*/ pattern, so this never clobbers build/ or build-debug/
@@ -24,6 +25,11 @@
 #   - the GLFW build deps for the app (xorg-dev libwayland-dev libxkbcommon-dev
 #     wayland-protocols) — needed only for build-test / app-smoke, not headless
 #   - for app-smoke: xvfb + a software GL driver (libgl1-mesa-dri)
+#   - for lint: the PINNED formatters, which are not system packages - the
+#     versions are the style (see .clang-format and tools/data_pipeline/
+#     pyproject.toml), and the pip wheels are the same binary on every OS:
+#         pip install clang-format==22.1.8 ruff==0.16.1
+#     Set CLANG_FORMAT=<path> / RUFF=<path> if they are not on PATH.
 #   On Debian/Ubuntu:
 #     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
 #       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri
@@ -31,8 +37,9 @@
 # Usage:
 #     scripts/ci-linux.sh [options] [job ...]
 #
-# Jobs (default: all four):  build-test  engine-headless  app-smoke  debug-build
-# ('smoke' / 'headless' / 'debug' / 'test' are accepted as short aliases.)
+# Jobs (default: all five):  build-test  engine-headless  app-smoke
+#                            debug-build  lint
+# ('smoke' / 'headless' / 'debug' / 'test' / 'fmt' are short aliases.)
 #
 # Options:
 #     -c, --clean       Delete the ci build dirs first (fresh configure
@@ -63,6 +70,7 @@ while [[ $# -gt 0 ]]; do
     engine-headless|headless) SELECTED+=(engine-headless) ;;
     app-smoke|smoke)          SELECTED+=(app-smoke) ;;
     debug-build|debug)        SELECTED+=(debug-build) ;;
+    lint|fmt|format)          SELECTED+=(lint) ;;
     *) echo "ci-linux.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -70,7 +78,7 @@ done
 
 # Default: run every job, in CI order.
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
-  SELECTED=(build-test engine-headless app-smoke debug-build)
+  SELECTED=(build-test engine-headless app-smoke debug-build lint)
 fi
 
 # After --help so the usage is readable anywhere; the jobs are Linux-native.
@@ -146,12 +154,32 @@ run_debug_build() {
   ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
 }
 
+run_lint() {
+  echo "::: lint (formatting, C++ and Python, + the Python lint rules) :::"
+  # Two different questions, and the job asks both:
+  #   FORMAT  every C++ and Python file is a fixed point under the PINNED
+  #           formatters. The version is part of the style (.clang-format and
+  #           tools/data_pipeline/pyproject.toml both say why), and format.sh
+  #           REFUSES a wrong one, so a green run here means the pinned pair
+  #           ran - not merely that something ran.
+  #   LINT    the rule set tools/data_pipeline/pyproject.toml NAMES, rather
+  #           than whatever ruff's defaults are in the installed version. The
+  #           data pipeline is Phase 0's project gate and its own pytest suite
+  #           still runs nowhere (up_next.txt U4), so this is the only
+  #           automated check it has.
+  "${SCRIPT_DIR}/format.sh" --check
+  RUFF_BIN="${RUFF:-ruff}"
+  echo "==> ${RUFF_BIN} check tools/data_pipeline"
+  "${RUFF_BIN}" check tools/data_pipeline
+}
+
 for job in "${SELECTED[@]}"; do
   case "$job" in
     build-test)      run_build_test ;;
     engine-headless) run_engine_headless ;;
     app-smoke)       run_app_smoke ;;
     debug-build)     run_debug_build ;;
+    lint)            run_lint ;;
   esac
 done
 echo "==> all selected jobs passed."

@@ -1,0 +1,224 @@
+UP NEXT - THE WORK BETWEEN G1 AND G2
+====================================
+
+Scheduled work that is NOT part of a stage: things to finish in the quiet
+window after Phase 9 stage G1 landed and before stage G2 (threaded runs)
+starts. Each entry says what it is, why HERE rather than later, and what
+"done" looks like.
+
+Distinct from its neighbours, on purpose:
+  * plan.txt          - the phase, its stages and their gates. G2's contents
+                        live there, not here.
+  * future_work.txt   - the register of work we know we owe and have NOT
+                        scheduled. An item moves from there to here when it
+                        gets a slot.
+  * this file         - the current between-stages queue. An entry leaves it
+                        when the work lands, and the commit that lands it says
+                        so. When the queue empties, G2 starts.
+
+WHY A BETWEEN-STAGES WINDOW AT ALL. Two of these touch files all over the tree.
+Inside a stage that is fatal to review: the diff becomes half real work and half
+churn, and nobody can tell them apart. Between stages each lands as its own
+self-contained commit. The window is not an invitation to sprawl - if an item
+is not on this list, it waits for its stage.
+
+ORDER: U1 first (it moves the most lines and must not collide with anything),
+then U2 (it can change source), then U3 (CI only). U4 is optional and can ride
+along with U3.
+
+
+-------------------------------------------------------------------------------
+U1  PIN BOTH FORMATTERS AND REFORMAT ONCE                *** DONE 2026-08-05 ***
+-------------------------------------------------------------------------------
+Was future_work.txt FW-3. Landed in the G1 final-sweep branch, for BOTH of the
+repo's formatters, on the same principle: a formatter's version is part of the
+style, so it is pinned, the pin is enforced rather than documented, and the
+tree is reformatted once in a commit that does nothing else.
+
+  C++     clang-format major 22 (reference 22.1.8), pinned in .clang-format.
+          63 files reformatted; all four CI jobs green afterwards.
+  Python  ruff 0.16 (reference 0.16.1), pinned in tools/data_pipeline's [dev]
+          extra - ruff is 0.x, so the MINOR is its breaking unit. 4 files of
+          41 reformatted; every file still compiles. The linter came with it
+          (see U4): its rule set is now stated in pyproject rather than
+          inherited from ruff's version-dependent defaults.
+
+BOTH PINS ARE NOW ENFORCED BY CI, not only by the script: the `lint` job runs
+`scripts/format.sh --check` over C++ AND Python plus `ruff check`, in ci.yml
+(ubuntu) and both Linux runners, with the pinned pair installed by version. So
+a tree formatted by the wrong clang-format fails in CI rather than being
+noticed by whoever next runs the script - which is what closes the loop this
+entry opened.
+
+scripts/format.sh reads both versions and REFUSES a mismatch with the install
+line, rather than reformatting the tree to whatever the local box has;
+CLANG_FORMAT=<path> and RUFF=<path> select a binary that is not on PATH.
+
+WHY pip AND NOT brew/apt/scoop/winget. The pin is on the VERSION, not on the
+installation route: a system clang-format 22 or ruff 0.16 satisfies it exactly
+as well. pip is the RECOMMENDED route only because it is the one that gives the
+same build on every platform this project supports - both formatters ship
+wheels for Linux, macOS x86-64 and arm64, and Windows x86-64 and arm64 - while
+the system managers are each a different version on a different schedule
+(Ubuntu 24.04's clang-format is 18, which is precisely the mismatch that made
+G1 revert a formatting run). One install line that works everywhere is also one
+line to put in a CI job later.
+
+Kept here rather than deleted until the branch merges, because the ordering
+note above depends on it having gone first.
+
+
+-------------------------------------------------------------------------------
+U2  MAKE THE WINDOWS LEG ACTUALLY RUN, ON A REAL WINDOWS BOX
+-------------------------------------------------------------------------------
+Status:   open - the highest-value item in this window
+Needs:    a Windows machine (x86-64 or ARM; ARM is the harder and more useful
+          arm to prove). Nothing else in the window needs hardware we lack.
+Run:      scripts\\ci-windows.bat        (build-test, engine-headless,
+                                          debug-build; app-smoke is not a
+                                          Windows job - see ci.yml's declared
+                                          gap and CLAUDE.md's parity rule)
+
+WHY NOW, NOT LATER
+G1 made a set of decisions ABOUT Windows that were reasoned carefully and then
+NEVER EXECUTED on Windows, because no session in the whole stage had a Windows
+host. They are all still unverified, and they are all cheap to check today and
+expensive to untangle after G2 stacks threading on top:
+
+  * TEXT vs BINARY MODE. Windows translates \\n to \\r\\n on a text-mode write,
+    so `nse_cli print` sets binary mode explicitly (G1-O5, G1-D10). If that is
+    wrong, print's output is not the bytes the file holds and the CI byte
+    comparison fails - which is the point of having it.
+  * WHERE THE BINARY LANDS. Visual Studio is a multi-config generator:
+    binaries go to cli\\Release\\nse_cli.exe, not cli\\nse_cli. The runner
+    accounts for it; a review pass fixed the path once, unverified since.
+  * THE BYTE COMPARISON ITSELF. Linux runs `diff`, Windows runs `fc /b` -
+    different tool, different exit conventions, same job.
+  * LINE ENDINGS ON CHECKOUT. Git for Windows defaults to converting the tree
+    to CRLF, which would corrupt examples/cask.nse and break the byte
+    comparison; .gitattributes pins scenario files to LF and .bat files to
+    CRLF (cmd.exe misparses LF-only batch files). Never tested by an actual
+    Windows checkout.
+  * THE THIRD STANDARD LIBRARY. The G1 review found libstdc++ and libc++
+    disagreeing about hex floats and subnormals in BOTH directions, and
+    hardened the .nse reader to define its own number grammar and range rather
+    than inherit the host's. Microsoft's STL is the third implementation and
+    has never run those cases.
+
+DONE LOOKS LIKE
+All three Windows jobs green on a real box, with any fix landed and any
+genuinely platform-specific behaviour written into docs/edge_cases.txt. If a
+job cannot exist on Windows, it is declared at the job in ci.yml the way
+CLAUDE.md requires - a gap that is written down is a decision; one that is not
+is a check nobody runs.
+
+WATCH OUT
+This is the item that can surprise you. Budget for it turning up real defects -
+that is it earning its keep, not a reason to stop. Keep any fix in its own
+commit, separate from the reformat above.
+
+
+-------------------------------------------------------------------------------
+U3  A SANITISER LEG IN CI
+-------------------------------------------------------------------------------
+Status:   open
+Was:      future_work.txt FW-2, moved here because G2 is what makes it urgent
+
+WHAT AND WHY
+Nothing in CI runs the suite under AddressSanitizer, UBSan or LeakSanitizer.
+All four jobs are ordinary builds, so a sanitiser run happens when a human
+remembers - which in practice means during a review. That is not hypothetical
+debt: the LAST phase of the G1 bug hunt was the first pass to run the whole
+suite (rather than a driver) under the sanitisers, and it immediately found
+undefined behaviour that had been sitting in the tree since Phase 8 - a
+zero-length copy from a null pointer, harmless on today's compilers and
+invisible to every ordinary build. Everything else came back clean, which is
+the argument rather than against it: cheap in findings, and the one finding was
+unreachable by any other check.
+
+G2 IS THE REASON IT IS HERE. Threading is the first code in this project where
+a data race is possible at all. A bit-identical result at one thread count
+proves nothing about another; sanitisers are how a race is found. A suite
+nobody runs under one until review time is a suite whose first race arrives
+late.
+
+SHAPE
+  * Debug, NSE_BUILD_APP=OFF, -fsanitize=address,undefined with
+    -fno-sanitize-recover=undefined (so UB FAILS rather than logs),
+    ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1.
+  * Cost, measured during the G1 review on a 4-core container: 2520 s for the
+    full suite, against ~120 s for the same suite in Release. That says
+    NIGHTLY or on-demand, not per-push - and a nightly job needs an owner who
+    notices when it goes red, which is a decision to make deliberately rather
+    than discover.
+  * The cheapest useful first cut is ASan+UBSan on Linux only, nightly.
+  * TSan is a SEPARATE build (it cannot combine with ASan) and belongs WITH
+    G2's threading work rather than before it - D15 already names it.
+  * REMEMBER THE PARITY RULE: CI is one definition in five places (ci.yml plus
+    four runners) and the `ci parity` ctest case enforces it. A new job is a
+    change to all of them, or a gap declared at the job in ci.yml.
+
+DONE LOOKS LIKE
+The leg exists in ci.yml and in every runner that can host it, runs the engine
+suite and nse_cli, and its result is visible to whoever merges rather than to
+whoever remembers.
+
+
+-------------------------------------------------------------------------------
+U4  RUN THE DATA PIPELINE'S OWN TESTS IN CI (optional, rides with U3)
+-------------------------------------------------------------------------------
+Status:   HALF DONE - the linter half landed 2026-08-05; the TESTS are the
+          part still open
+Is:       Part B of future_work.txt FW-1, which stays there in full
+
+WHAT LANDED. A `lint` job, in ci.yml (ubuntu) and both Linux runners, running
+`scripts/format.sh --check` (C++ and Python) and `ruff check` over
+tools/data_pipeline. Linux only, and deliberately not a parity gap: both tools
+read committed text and give the same verdict everywhere, unlike the C++ build
+jobs where the platform IS the thing under test. The image the docker runner
+uses gained python3 and the two pinned formatters. The 20 findings that linter had never reported are dealt with: 11 fixed
+(a dead assignment, an unused import, four unpacked values nobody read, three
+noqa directives suppressing nothing, three unsorted import blocks), 2 ignored
+with the reason written at the rule, and 9 left for later by NOT selecting
+their families - B008, B023, SIM102, BLE001, each of which needs a judgement
+call about behaviour. That is the honest ordering: enabling a rule whose fixes
+cannot be tested is how a linter becomes a thing people suppress. They go on
+with the tests below.
+
+WHAT IS STILL OPEN - the tests themselves:
+
+tools/data_pipeline holds 17 test files - binary-format round trips, the
+committed-binary checks, the XCOM/ESTAR validation gates, the openmc-isolation
+test, determinism - and NOTHING runs them. Not ci.yml (four jobs, all C++), not
+any of the four local runners. So the honest statement of the portability
+position is not "the pipeline runs on two of three platforms" but "it runs on
+two of three and is VERIFIED on none".
+
+Adding a pytest job on Linux is a couple of hours and turns "we think it works"
+into a fact. Measured while pinning ruff, so the shape of the job is known: with
+pytest alone, 2 of the 17 test modules collect and 15 fail on `No module named
+numpy`, so the job installs the pinned scientific stack first - the same set
+FW-1 Part A describes, which is the easy direction on Linux and the hard one on
+Windows. It can extend the `lint` job rather than add a sixth (same OS,
+same parity cost), and when it exists, turn on the four deferred rule families
+above and fix what they flag WITH a suite to prove the fixes. It is worth doing before anyone attempts the Windows port (FW-1
+Part A), because a port with no regression net is how you end up with a
+pipeline that runs everywhere and produces different bytes on each platform -
+which is worse than the problem it set out to solve.
+
+IN THIS WINDOW ONLY IF U3 IS BEING DONE ANYWAY: both are CI plumbing and both
+pay the same parity cost, so doing them together is most of one job's work
+rather than two. FW-1 Part A - making the pipeline INSTALL on Windows - is
+explicitly NOT in this window: it blocks nothing (no Python is needed to build,
+test or run anything), and it is the hardest item in the repository.
+
+
+-------------------------------------------------------------------------------
+WHAT IS DELIBERATELY NOT IN THIS WINDOW
+-------------------------------------------------------------------------------
+  * FW-1 Part A, the pipeline on Windows (above).
+  * Pinning the cask run's assembly, and re-measuring rough_plan.txt's stale
+    convergence block: both are G6's, and plan.txt's "STAGE G1 - AS LANDED"
+    says why.
+  * Anything a G2-G6 stage owns. The window is for work that has no stage, not
+    for starting the next one early.

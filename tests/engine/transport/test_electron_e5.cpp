@@ -233,8 +233,7 @@ TEST_CASE("E5 config: exact boundaries without MS is a hard error",
   geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&mat, 1.0}});
   transport::LoopConfig lc;
   lc.electron_exact_boundaries = true; // electron_ms left false
-  CHECK_THROWS_AS(transport::ElectronLoop(geo, lc, {}),
-                  std::invalid_argument);
+  CHECK_THROWS_AS(transport::ElectronLoop(geo, lc, {}), std::invalid_argument);
 }
 
 TEST_CASE("E5 exact boundaries: no-straddle proof on an instrumented layered "
@@ -373,8 +372,8 @@ TEST_CASE("E5 straggling: books exact per history, mean preserved, variance "
       s2 += a.deposited * a.deposited;
     }
     const double mean = s1 / static_cast<double>(n_hist);
-    return std::pair<double, double>(
-        mean, s2 / static_cast<double>(n_hist) - mean * mean);
+    return std::pair<double, double>(mean, s2 / static_cast<double>(n_hist) -
+                                               mean * mean);
   };
 
   const auto [m_two, v_two] = moments(0.05, 40000);
@@ -491,9 +490,9 @@ TEST_CASE("E5 annihilation: sampled photon-energy split follows the Heitler "
     // bracket the total-xs table pins (sigma * (gamma+1)(gamma^2-1) in
     // pi r_e^2 units) — the differential and the total cannot drift apart.
     const double norm = simpson(pdf, zeta_min, 0.5);
-    const double bracket = (gamma * (gamma + 4.0) + 1.0) *
-                               std::log(gamma + root) -
-                           (gamma + 3.0) * root;
+    const double bracket =
+        (gamma * (gamma + 4.0) + 1.0) * std::log(gamma + root) -
+        (gamma + 3.0) * root;
     CHECK_THAT(norm, WithinRel(bracket, 1e-6));
 
     const double mean_ref =
@@ -579,8 +578,7 @@ TEST_CASE("E5 annihilation: transported in-flight fraction matches the CSDA "
     mat.bind_electron(elib); // pure CSDA (+inf thresholds): the analytic
                              // integral is exact for this transport mode
     const double thick = 10.0 * mat.electron_csda_range(e0);
-    geometry::SlabGeometry geo =
-        geometry::SlabGeometry::stack({{&mat, thick}});
+    geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&mat, thick}});
     const physics::ElectronProcessManager epm =
         physics::make_electron_processes(nullptr, 1e-3, true);
     transport::LoopConfig lc;
@@ -618,15 +616,15 @@ TEST_CASE("E5 annihilation: transported in-flight fraction matches the CSDA "
     {
       const double ln_e = ln_lo + (ln_hi - ln_lo) * i / nq;
       const double e = std::exp(ln_e);
-      const double f =
-          e * mat.electron_sigma_annihilation(e) / mat.electron_stopping_power(e);
+      const double f = e * mat.electron_sigma_annihilation(e) /
+                       mat.electron_stopping_power(e);
       if(i > 0)
         integral += 0.5 * (f + prev) * (ln_hi - ln_lo) / nq;
       prev = f;
     }
     const double p_int = 1.0 - std::exp(-integral);
-    const double sigma_stat = std::sqrt(p_int * (1.0 - p_int) /
-                                        static_cast<double>(n_hist));
+    const double sigma_stat =
+        std::sqrt(p_int * (1.0 - p_int) / static_cast<double>(n_hist));
     // Self-consistency: statistical agreement plus a small allowance for the
     // step-start free-path sampling (bounded by f_max = 5%).
     CHECK_THAT(p_mc, WithinAbs(p_int, 0.06 * p_int + 4.0 * sigma_stat));
@@ -700,8 +698,7 @@ TEST_CASE("E5 w_cut invariance: the per-history deposited distribution is "
     Material water =
         Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
     water.bind_electron(elib, ElectronThresholds{w_cut, kKcut}, &relax);
-    geometry::SlabGeometry geo =
-        geometry::SlabGeometry::stack({{&water, 0.2}});
+    geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&water, 0.2}});
     const physics::ElectronProcessManager epm =
         physics::make_electron_processes(&relax, 1e-3);
     transport::LoopConfig lc;
@@ -728,8 +725,8 @@ TEST_CASE("E5 w_cut invariance: the per-history deposited distribution is "
       while(!stack.empty())
       {
         Particle q = stack.pop();
-        const transport::StepAudit a =
-            q.type == ParticleType::photon ? ploop.transport(q, rng, stack)
+        const transport::StepAudit a = q.type == ParticleType::photon
+                                           ? ploop.transport(q, rng, stack)
                                            : eloop.transport(q, rng, stack);
         hist.deposited += a.deposited;
         hist.escaped += a.escaped;
@@ -817,8 +814,8 @@ TEST_CASE("E5 layered media: exact-vs-legacy interface A/B conserves and is "
   ms.mu_cut = 0.9;
   al.bind_electron(elib, ElectronThresholds{0.01, 0.01}, &relax, &ms);
   au.bind_electron(elib, ElectronThresholds{0.01, 0.01}, &relax, &ms);
-  geometry::SlabGeometry geo = geometry::SlabGeometry::stack(
-      {{&al, 0.08}, {&au, 0.01}, {&al, 0.08}});
+  geometry::SlabGeometry geo =
+      geometry::SlabGeometry::stack({{&al, 0.08}, {&au, 0.01}, {&al, 0.08}});
   const physics::ElectronProcessManager epm =
       physics::make_electron_processes(&relax, 1e-3);
   physics::ProcessManager pm;

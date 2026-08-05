@@ -17,10 +17,10 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt
 
-from . import binfmt, extract_photon, manifest, validate_xcom  # noqa: E402
-from .cli import find_repo_root  # noqa: E402
+from . import binfmt, extract_photon, manifest, validate_xcom
+from .cli import find_repo_root
 
 N_A = validate_xcom.N_AVOGADRO
 

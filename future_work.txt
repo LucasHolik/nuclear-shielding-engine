@@ -8,15 +8,27 @@ and know we still owe.
 
 Distinct from its neighbours, on purpose:
   * rough_plan.txt      - the plan: locked decisions and the milestone ladder.
+  * plan.txt            - the current phase, its stages and their gates.
+  * up_next.txt         - the SCHEDULED between-stages queue. An entry moves
+                          from here to there when it gets a slot, and this file
+                          keeps only what is still unscheduled.
   * docs/edge_cases.txt - behaviours that ARE correct and are staying, with the
                           reason and where they are pinned. Bugs get fixed, not
                           listed there.
   * this file           - things that are genuinely not right yet, with what it
-                          would take to make them right.
+                          would take to make them right, and NO slot yet.
 
-Append entries; do not silently delete them. An entry leaves this file when the
-work lands (and the commit that lands it says so), or when we decide not to do
-it (and the entry says THAT, with the reason).
+Append entries; do not silently delete them, and do not reuse a number. An
+entry leaves this file when the work lands (and the commit that lands it says
+so), when we decide not to do it (and the entry says THAT, with the reason), or
+when it is scheduled into up_next.txt.
+
+WHAT HAS LEFT, so a reference to an old number still resolves:
+  FW-2  no sanitiser leg in CI      -> scheduled, up_next.txt U3 (2026-08-05)
+  FW-3  clang-format not pinned     -> DONE, in the G1 final-sweep branch: the
+                                       version is pinned in .clang-format,
+                                       scripts/format.sh refuses another major,
+                                       and the tree was reformatted once
 
 
 -------------------------------------------------------------------------------
@@ -71,6 +83,8 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
   usefully split the problem in two.
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
+         [SCHEDULED: up_next.txt U4, optional in the G1->G2 window. Part A
+         stays unscheduled and is NOT in that window.]
 
   Found during the G1 review and worth as much attention as Part A.
   tools/data_pipeline/tests/ holds 17 test files - the binary-format round
@@ -170,5 +184,5 @@ the design has to have an answer to.
 
 
 -------------------------------------------------------------------------------
-FW-2  (next entry goes here)
+FW-4  (next entry goes here)
 -------------------------------------------------------------------------------

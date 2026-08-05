@@ -117,8 +117,8 @@ TEST_CASE("single-point coverage evaluates at the grid top", "[neutron][data]")
 
   REQUIRE(t.size() == 1);
   REQUIRE(t.e_threshold() == 20.0);
-  REQUIRE(t.at(20.0) == 7.0);   // the single covered point
-  REQUIRE(t.at(1.0) == 0.0);    // below coverage: omission convention
+  REQUIRE(t.at(20.0) == 7.0); // the single covered point
+  REQUIRE(t.at(1.0) == 0.0);  // below coverage: omission convention
   REQUIRE_THROWS_AS(t.at(20.000001), RangeError);
 }
 

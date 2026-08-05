@@ -112,7 +112,7 @@ private:
 // 1/MeV. Named here so the cask preset and the sampler gate share one source
 // of truth; the gate validates the sampler AT these values, so correctness is
 // independent of the literature question.
-inline constexpr double kCf252WattA = 1.025;  // MeV
-inline constexpr double kCf252WattB = 2.926;  // 1/MeV
+inline constexpr double kCf252WattA = 1.025; // MeV
+inline constexpr double kCf252WattB = 2.926; // 1/MeV
 
 } // namespace nse::transport

@@ -64,7 +64,8 @@ double PairTable::y(double x) const
   const double t = (x - x0) / (x1 - x0);
   if(interp_ == kLogLog && x0 > 0.0 && x1 > 0.0 && y0 > 0.0 && y1 > 0.0)
   {
-    const double lt = (std::log(x) - std::log(x0)) / (std::log(x1) - std::log(x0));
+    const double lt =
+        (std::log(x) - std::log(x0)) / (std::log(x1) - std::log(x0));
     return std::exp(std::fma(lt, std::log(y1) - std::log(y0), std::log(y0)));
   }
   return std::fma(t, y1 - y0, y0); // lin-lin (and the log-log zero fallback)

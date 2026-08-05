@@ -662,7 +662,7 @@ class BinFile:
         self.arrays: dict[tuple[int, int, int], np.ndarray] = {}
         prev_key = None
         for i in range(toc_count):
-            (z, table_id, component_id, dtype, count, offset, reserved) = (
+            (z, table_id, component_id, dtype, count, offset, _reserved) = (
                 _TOC_STRUCT.unpack_from(blob, toc_offset + i * TOC_ENTRY_SIZE)
             )
             key = (z, table_id, component_id)

@@ -46,9 +46,9 @@ inline constexpr std::uint64_t kMaxSubshellDesignator = 39;
 constexpr const char *subshell_name(std::uint64_t designator)
 {
   constexpr const char *names[] = {
-      "?",  "K",  "L1", "L2", "L3", "M1", "M2", "M3",  "M4",  "M5",
-      "N1", "N2", "N3", "N4", "N5", "N6", "N7", "O1",  "O2",  "O3",
-      "O4", "O5", "O6", "O7", "O8", "O9", "P1", "P2",  "P3",  "P4",
+      "?",  "K",  "L1", "L2", "L3", "M1",  "M2",  "M3", "M4", "M5",
+      "N1", "N2", "N3", "N4", "N5", "N6",  "N7",  "O1", "O2", "O3",
+      "O4", "O5", "O6", "O7", "O8", "O9",  "P1",  "P2", "P3", "P4",
       "P5", "P6", "P7", "P8", "P9", "P10", "P11", "Q1", "Q2", "Q3"};
   return designator <= kMaxSubshellDesignator ? names[designator] : "?";
 }

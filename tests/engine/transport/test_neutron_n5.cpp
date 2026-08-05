@@ -52,7 +52,6 @@ namespace neutron = nse::data::neutron;
 #include "nse/data/presets.hpp"
 using namespace nse::cask_test;
 
-
 // ===========================================================================
 // The harness's own preconditions on the committed file
 // ===========================================================================
@@ -250,8 +249,7 @@ TEST_CASE("V-N5e: species flux slots partition the blind flux",
   // The cask's resin, from the one preset catalogue, triple-bound through the
   // one DataSet (Phase 9 G1-D1/D2 - the harness's make_material() and per-file
   // library accessors are gone).
-  Material resin =
-      data::make_material(*data::find_preset("Borated resin"));
+  Material resin = data::make_material(*data::find_preset("Borated resin"));
   data::BindRequest request;
   request.photon = true;
   request.neutron = true;
@@ -345,7 +343,8 @@ TEST_CASE("V-N5e: species flux slots partition the blind flux",
 // histories) and are recorded in rough_plan.txt; CI keeps the bounded smoke.
 #ifdef NDEBUG
 constexpr std::uint64_t kCaskAccept = 2000; // Release: the flux/dose smoke
-constexpr std::uint64_t kCaskCoupled = 150; // Release: the coupled V4 cross-check
+constexpr std::uint64_t kCaskCoupled =
+    150; // Release: the coupled V4 cross-check
 constexpr std::uint64_t kCaskFom = 1000;
 constexpr std::uint64_t kCaskDet = 100;
 #else
@@ -366,14 +365,12 @@ TEST_CASE("V-N5c: storage cask integral run, error-barred total dose",
   // Arm 1 (kerma): electron coupling OFF - the cheap cask-scale path.
   const CaskResult kerma = run_cask(kCaskAccept, /*coupled=*/false,
                                     /*importances_on=*/true, kSeed);
-  INFO("KERMA arm: n_flux=" << kerma.neutron_flux << " R=" << kerma.neutron_re
-                            << " g_flux=" << kerma.photon_flux
-                            << " Rg=" << kerma.photon_re << " n_dose="
-                            << kerma.neutron_dose << " g_dose="
-                            << kerma.photon_dose << " total=" << kerma.total_dose
-                            << " resin_residual="
-                            << kerma.resin_residual_fraction
-                            << " t=" << kerma.seconds << "s");
+  INFO("KERMA arm: n_flux="
+       << kerma.neutron_flux << " R=" << kerma.neutron_re
+       << " g_flux=" << kerma.photon_flux << " Rg=" << kerma.photon_re
+       << " n_dose=" << kerma.neutron_dose << " g_dose=" << kerma.photon_dose
+       << " total=" << kerma.total_dose << " resin_residual="
+       << kerma.resin_residual_fraction << " t=" << kerma.seconds << "s");
 
   // Recorded numbers are SANE (the N5.3 gate): positive detector fluxes, a
   // finite positive folded TOTAL dose with both species contributing.
@@ -417,10 +414,9 @@ TEST_CASE("V-N5c: storage cask integral run, error-barred total dose",
   // fewer histories: it is the ledger/coupling gate, not a statistics run.
   const CaskResult coupled = run_cask(kCaskCoupled, /*coupled=*/true,
                                       /*importances_on=*/true, kSeed);
-  INFO("COUPLED arm: n_dose=" << coupled.neutron_dose << " g_dose="
-                              << coupled.photon_dose
-                              << " total=" << coupled.total_dose
-                              << " t=" << coupled.seconds << "s");
+  INFO("COUPLED arm: n_dose="
+       << coupled.neutron_dose << " g_dose=" << coupled.photon_dose
+       << " total=" << coupled.total_dose << " t=" << coupled.seconds << "s");
   REQUIRE(coupled.total_dose > 0.0);
   REQUIRE(std::isfinite(coupled.total_dose));
   REQUIRE(coupled.neutron_dose > 0.0);
@@ -443,10 +439,10 @@ TEST_CASE("V-N5c: storage cask integral run, error-barred total dose",
 TEST_CASE("V-N5c FOM: the importance map improves the neutron FOM",
           "[neutron][cask][validation][committed]")
 {
-  const CaskResult with = run_cask(kCaskFom, false, /*importances_on=*/true,
-                                   kSeed);
-  const CaskResult without = run_cask(kCaskFom, false, /*importances_on=*/false,
-                                      kSeed);
+  const CaskResult with =
+      run_cask(kCaskFom, false, /*importances_on=*/true, kSeed);
+  const CaskResult without =
+      run_cask(kCaskFom, false, /*importances_on=*/false, kSeed);
   auto fom = [](const CaskResult &r) {
     return r.neutron_re > 0.0 && r.seconds > 0.0
                ? 1.0 / (r.neutron_re * r.neutron_re * r.seconds)

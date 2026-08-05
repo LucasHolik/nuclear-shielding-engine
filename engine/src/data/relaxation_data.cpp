@@ -114,7 +114,8 @@ RelaxationData::RelaxationData(const DataLibrary &lib)
       el.transitions_[i] = tv;
     }
 
-    index_[static_cast<std::size_t>(z)] = static_cast<int>(elements_.size()) + 1;
+    index_[static_cast<std::size_t>(z)] =
+        static_cast<int>(elements_.size()) + 1;
     elements_.push_back(std::move(el));
   }
 }

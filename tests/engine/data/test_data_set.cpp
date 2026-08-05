@@ -215,7 +215,8 @@ TEST_CASE("DataSet: the whole corruption matrix is contained per file",
       for(const char *name : kFiles)
       {
         if(std::string(name) == broken)
-          truncate ? scratch.write_truncated(name) : scratch.write_garbage(name);
+          truncate ? scratch.write_truncated(name)
+                   : scratch.write_garbage(name);
         else
           scratch.copy_from_repo(name);
       }
@@ -474,8 +475,8 @@ TEST_CASE("DataSet: a derived view's failure still names its file",
   // Each file really IS a valid library - otherwise this test would be
   // re-testing the reader's own path-naming and would pass for the wrong
   // reason.
-  for(const char *name : {"neutron.bin", "neutron_thermal.bin",
-                          "relaxation.bin"})
+  for(const char *name :
+      {"neutron.bin", "neutron_thermal.bin", "relaxation.bin"})
   {
     INFO("library " << name);
     REQUIRE_NOTHROW(nse::data::DataLibrary::open(scratch.processed(name)));
@@ -515,12 +516,11 @@ TEST_CASE("DataSet::bind applies photon, neutron and electron in one call",
   // NOT an ordering test, despite what this case used to be called: the three
   // bindings write disjoint state, so photon -> neutron -> electron is not
   // observable from outside a bound Material and no assertion here can pin it.
-  // The order is load-bearing only in the sense that it is the Phase 8 cask
-  // harness's, kept verbatim so nothing shifts under a material that used to
-  // be assembled by hand; it is pinned by review against that harness (git
-  // 7c8c425:tests/engine/transport/cask_harness.hpp) and by the comment in
-  // DataSet::bind, not by this case. What this case does assert is that one
-  // call satisfies all three requests, including both indirect ones.
+  // The order is the Phase 8 cask harness's, kept verbatim so a material that
+  // used to be assembled by hand is assembled the same way here (git
+  // 7c8c425:tests/engine/transport/cask_harness.hpp). The case below pins the
+  // "not observable" half; what THIS case asserts is that one call satisfies
+  // all three requests, including both indirect ones.
   const DataSet data(repo_data_dir());
 
   // The cask's resin: triple-bound with its declared thermal law and the
@@ -547,6 +547,103 @@ TEST_CASE("DataSet::bind applies photon, neutron and electron in one call",
   REQUIRE_NOTHROW(data.bind(lead, plain));
   CHECK(lead.is_neutron_bound());
   CHECK(lead.neutron_thermal_law() == neutron::ThermalLaw::none);
+}
+
+TEST_CASE("DataSet::bind's order is not observable from outside the Material",
+          "[data][data_set]")
+{
+  // The other half of the case above, and the reason DataSet::bind's comment
+  // may call its order provenance rather than a data dependency: bind the same
+  // composition through the seam's fixed order and by hand in the REVERSED
+  // one, and require every number the three halves expose to agree bit for
+  // bit. A binding that starts reading state another binding wrote turns this
+  // red, which is the point at which that comment stops being true.
+  //
+  // The resin is the material that exercises all three: multi-element, a
+  // declared S(alpha,beta) law, restricted thresholds so the electron binding
+  // reads relaxation data too, and an MsConfig so it builds scattering tables
+  // as well - the largest piece of state any of the three writes.
+  const DataSet data(repo_data_dir());
+  const auto &resin_comp = *find_preset("Borated resin");
+  const ElectronThresholds cuts{0.05, 0.05};
+  const nse::data::MsConfig ms{};
+
+  // Every scalar a bound Material answers, flattened. Kept small enough to
+  // stay cheap and wide enough to span the three bindings' state.
+  const auto fingerprint = [](const Material &m) {
+    std::vector<double> f;
+    for(double e : {1e-3, 0.1, 1.0, 6.0, 20.0})
+    {
+      f.push_back(m.mu_rho_total(e));
+      f.push_back(m.mu_rho_total_without_coherent(e));
+      for(nse::data::PhotonProcess p : nse::data::all_photon_processes)
+        f.push_back(m.mu_rho(p, e));
+      f.push_back(m.neutron_sigma_total(e));
+      f.push_back(m.electron_stopping_power(e));
+      f.push_back(m.electron_csda_range(e));
+      f.push_back(m.electron_restricted_range(e));
+      f.push_back(m.electron_sigma_hard_ionisation(e));
+      f.push_back(m.electron_sigma_hard_bremsstrahlung(e));
+      f.push_back(m.electron_soft_loss_variance(e));
+    }
+    for(double e : {1e-8, 1e-6, 0.1, 14.0})
+      f.push_back(m.neutron_sigma_total(e));
+    f.push_back(m.neutron_thermal_cutoff());
+    f.push_back(m.neutron_thermal_debye_waller());
+    f.push_back(m.radiation_length());
+    f.push_back(m.electron_sigma_transport(1.0));
+    f.push_back(m.electron_transport_mfp(1.0));
+    for(std::size_t i = 0; i < m.hard_ion_channel_count(); ++i)
+    {
+      f.push_back(m.hard_ion_channel_binding(i));
+      f.push_back(m.hard_ion_channel_xs(i, 1.0));
+    }
+    for(std::size_t i = 0; i < m.hard_brems_channel_count(); ++i)
+      f.push_back(m.hard_brems_channel_xs(i, 1.0));
+    return f;
+  };
+
+  Material through_seam = make_material(resin_comp);
+  BindRequest req;
+  req.neutron = true;
+  req.electron = true;
+  req.thresholds = cuts;
+  req.ms = &ms;
+  req.thermal_law = resin_comp.thermal_law;
+  REQUIRE_NOTHROW(data.bind(through_seam, req));
+
+  Material reversed = make_material(resin_comp);
+  nse::data::NeutronBindOptions options;
+  options.thermal_law = resin_comp.thermal_law;
+  options.thermal = data.neutron_thermal();
+  reversed.bind_electron(*data.electron(), cuts, data.relaxation(), &ms);
+  reversed.bind_neutron(*data.neutron(), options);
+  reversed.bind(*data.photon());
+
+  const std::vector<double> want = fingerprint(through_seam);
+  const std::vector<double> got = fingerprint(reversed);
+  REQUIRE(got.size() == want.size());
+  REQUIRE(want.size() > 60); // a fingerprint that shrank would compare equal
+  std::size_t differing = 0;
+  for(std::size_t i = 0; i < want.size(); ++i)
+    if(std::memcmp(&want[i], &got[i], sizeof(double)) != 0)
+      ++differing;
+  CHECK(differing == 0);
+
+  // NEGATIVE CONTROL: the comparison has to be able to fail. Change something
+  // the bindings genuinely read - the Class II cut, then the declared law -
+  // and require the same fingerprint to move.
+  Material other_cuts = make_material(resin_comp);
+  BindRequest wider = req;
+  wider.thresholds = ElectronThresholds{0.2, 0.2};
+  REQUIRE_NOTHROW(data.bind(other_cuts, wider));
+  CHECK(fingerprint(other_cuts) != want);
+
+  Material no_law = make_material(resin_comp);
+  BindRequest lawless = req;
+  lawless.thermal_law = neutron::ThermalLaw::none;
+  REQUIRE_NOTHROW(data.bind(no_law, lawless));
+  CHECK(fingerprint(no_law) != want);
 }
 
 TEST_CASE("DataSet: a declared thermal law needs the thermal library",

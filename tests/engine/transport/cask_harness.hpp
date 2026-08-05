@@ -6,10 +6,11 @@
 // What used to be here: ~110 lines of hand-wiring - a hard-coded shell table, a
 // make_material() switch, per-file DataLibrary accessors, and the
 // materials -> binds -> CSG -> volumes -> tallies -> source -> LoopConfig ->
-// three managers -> Simulation block. All of it is gone. The cask now comes from
-// ONE committed file, examples/cask.nse, which the app opens at startup and
-// nse_cli runs in CI; run_cask() loads it, MUTATES the in-memory Scenario for
-// its arms (coupling on/off, importances on/off, histories, seed) and compiles.
+// three managers -> Simulation block. All of it is gone. The cask now comes
+// from ONE committed file, examples/cask.nse, which the app opens at startup
+// and nse_cli runs in CI; run_cask() loads it, MUTATES the in-memory Scenario
+// for its arms (coupling on/off, importances on/off, histories, seed) and
+// compiles.
 //
 // What stays: CaskResult and the acceptance POST-PROCESSING - peak-bin relative
 // error, integrated flux, and the flux-weighted lumped-residual fraction. Those
@@ -159,8 +160,8 @@ inline double peak_bin_rel_error(const tally::TrackLengthTally &t,
   return best_re;
 }
 
-inline double integrated_flux(const tally::TrackLengthTally &t, std::size_t cell,
-                              std::size_t nbins)
+inline double integrated_flux(const tally::TrackLengthTally &t,
+                              std::size_t cell, std::size_t nbins)
 {
   double s = 0.0;
   for(std::size_t b = 0; b < nbins; ++b)
@@ -171,7 +172,8 @@ inline double integrated_flux(const tally::TrackLengthTally &t, std::size_t cell
 // The flux-weighted lumped-residual fraction over a cell (N5-D5): pure
 // post-processing over the existing per-cell neutron spectrum and the channel
 // roster - no new tally, no per-step counter.
-//   f_res = sum_bins phi * Sigma_residual(E_mid) / sum_bins phi * Sigma_t(E_mid)
+//   f_res = sum_bins phi * Sigma_residual(E_mid) / sum_bins phi *
+//   Sigma_t(E_mid)
 inline double residual_fraction(const Material &mat,
                                 const tally::TrackLengthTally &flux_n,
                                 std::size_t cell,
@@ -242,8 +244,7 @@ inline CaskResult run_cask(std::uint64_t histories, bool coupled,
       cask_arm(histories, coupled, importances_on, seed);
   const std::unique_ptr<sim::RunSetup> setup =
       sim::compile(scenario, cask_data());
-  const sim::RunResult r =
-      sim::make_simulation(*setup).run(scenario.histories);
+  const sim::RunResult r = sim::make_simulation(*setup).run(scenario.histories);
 
   const std::vector<double> &nedges = scenario.tallies.neutron.edges_MeV;
   const std::vector<double> &pedges = scenario.tallies.photon.edges_MeV;

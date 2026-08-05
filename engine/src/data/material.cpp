@@ -388,8 +388,7 @@ double heitler_annihilation_xs_barns(double kinetic_MeV)
                              core::kClassicalElectronRadiusCm *
                              core::kClassicalElectronRadiusCm / core::kBarnCm2;
   return pi_re2_barn / (g + 1.0) *
-         ((g * (g + 4.0) + 1.0) / g2m1 * std::log(g + root) -
-          (g + 3.0) / root);
+         ((g * (g + 4.0) + 1.0) / g2m1 * std::log(g + root) - (g + 3.0) / root);
 }
 
 } // namespace
@@ -1239,8 +1238,7 @@ double thermal_elastic_sigma(double sigma_b, double W, double energy)
   if(!(a > 0.0))
     return sigma_b; // E or W -> 0: the (1 - e^{-a})/a -> 1 limit
   // Series near a = 0 to avoid catastrophic cancellation in (1 - e^{-a}).
-  const double factor =
-      a < 1e-8 ? 1.0 - 0.5 * a : (1.0 - std::exp(-a)) / a;
+  const double factor = a < 1e-8 ? 1.0 - 0.5 * a : (1.0 - std::exp(-a)) / a;
   return sigma_b * factor;
 }
 } // namespace
@@ -1426,7 +1424,8 @@ void Material::bind_neutron(const NeutronData &data,
     std::vector<double> te_tab(below.size(), 0.0);
     if(thermal_has_elastic)
       for(std::size_t k = 0; k < below.size(); ++k)
-        te_tab[k] = thermal_elastic_sigma(thermal_sigma_b, thermal_dw, below[k]);
+        te_tab[k] =
+            thermal_elastic_sigma(thermal_sigma_b, thermal_dw, below[k]);
 
     // Gate the free elastic off below the cutoff and append the thermal
     // channels to H1. (Set the gate BEFORE the push_back that may reallocate
@@ -1568,10 +1567,15 @@ void Material::build_neutron_channels(const NeutronData &data,
     {
       // The D8 lump: kill + deposit E_n, Q booked 0. The residual table
       // carries no Q component by construction.
-      nuc.channels.push_back(NeutronChannel{
-          0, neutron::NeutronChannelClass::residual, 0.0,
-          data.xs(index, neutron::table_residual), {}, {},
-          neutron::NeutronPhotonMode::none, -1});
+      nuc.channels.push_back(
+          NeutronChannel{0,
+                         neutron::NeutronChannelClass::residual,
+                         0.0,
+                         data.xs(index, neutron::table_residual),
+                         {},
+                         {},
+                         neutron::NeutronPhotonMode::none,
+                         -1});
       continue;
     }
     if(table_id <= neutron::xs_base || table_id >= neutron::dist_base[0])
@@ -1589,23 +1593,29 @@ void Material::build_neutron_channels(const NeutronData &data,
       cls = neutron::NeutronChannelClass::absorption;
     else
       throw FormatError("Material neutron binding: nuclide index " +
-                        std::to_string(index) + " carries an out-of-set "
-                        "reaction MT=" + std::to_string(mt));
+                        std::to_string(index) +
+                        " carries an out-of-set "
+                        "reaction MT=" +
+                        std::to_string(mt));
 
     LinearXsTable xs = data.xs(index, table_id);
-    nuc.channels.push_back(
-        NeutronChannel{mt, cls, xs.has_q() ? xs.q_value() : 0.0, xs, {}, {},
-                       neutron::NeutronPhotonMode::none, -1});
+    nuc.channels.push_back(NeutronChannel{mt,
+                                          cls,
+                                          xs.has_q() ? xs.q_value() : 0.0,
+                                          xs,
+                                          {},
+                                          {},
+                                          neutron::NeutronPhotonMode::none,
+                                          -1});
   }
 
   // Every neutron nuclide scatters elastically; a bound elastic channel with
   // no CM angular table is a hard error, never a silent isotropic fallback
   // (N2-D5). Build the sampler from the 3000+2 slot-0 angular table.
-  const bool has_elastic =
-      std::any_of(nuc.channels.begin(), nuc.channels.end(),
-                  [](const NeutronChannel &c) {
-                    return c.cls == neutron::NeutronChannelClass::elastic;
-                  });
+  const bool has_elastic = std::any_of(
+      nuc.channels.begin(), nuc.channels.end(), [](const NeutronChannel &c) {
+        return c.cls == neutron::NeutronChannelClass::elastic;
+      });
   if(has_elastic)
   {
     nuc.elastic_angular.emplace(lib, static_cast<int>(index),
@@ -1646,8 +1656,7 @@ void Material::build_neutron_channels(const NeutronData &data,
         s.spectrum.emplace(lib, z, dist_tid);
         s.frame_cm = s.spectrum->frame_cm();
         break;
-      case neutron::NeutronScatterLawKind::evaporation:
-      {
+      case neutron::NeutronScatterLawKind::evaporation: {
         s.evaporation.emplace(lib, z, dist_tid);
         const auto fr = lib.u64(z, dist_tid, neutron::comp_frame);
         s.frame_cm = fr.size() == 1 && fr[0] == neutron::frame_cm;
@@ -1693,7 +1702,8 @@ void Material::build_neutron_channels(const NeutronData &data,
 
     // Photon-source resolution (N3-D2 precedence): own 8000+MT, else the
     // narrowest covering summary (8000+4 for inelastic, else 8000+3 for any
-    // non-elastic channel), else the discrete-level E_level fallback, else null.
+    // non-elastic channel), else the discrete-level E_level fallback, else
+    // null.
     int resolve_mt = -1;
     if(ch.cls == neutron::NeutronChannelClass::absorption ||
        ch.cls == neutron::NeutronChannelClass::inelastic)
@@ -1716,9 +1726,9 @@ void Material::build_neutron_channels(const NeutronData &data,
     {
       ch.photon_mode = neutron::NeutronPhotonMode::resolved;
       ch.photon_source_mt = resolve_mt;
-      nuc.photon_tables.try_emplace(
-          resolve_mt, lib, z, neutron::photon_lines_base + resolve_mt,
-          neutron::photon_spectrum_base + resolve_mt);
+      nuc.photon_tables.try_emplace(resolve_mt, lib, z,
+                                    neutron::photon_lines_base + resolve_mt,
+                                    neutron::photon_spectrum_base + resolve_mt);
     }
     else if(neutron::is_discrete_level_mt(ch.mt))
     {
@@ -1733,11 +1743,10 @@ std::size_t Material::neutron_nuclide_channel_count(std::size_t i) const
 }
 
 Material::NeutronChannelView Material::neutron_channel(std::size_t i,
-                                                      std::size_t c) const
+                                                       std::size_t c) const
 {
   const NeutronChannel &ch = neutron_nuclides_.at(i).channels.at(c);
-  return NeutronChannelView{ch.mt, ch.cls, ch.q,
-                            ch.xs ? &*ch.xs : nullptr, c};
+  return NeutronChannelView{ch.mt, ch.cls, ch.q, ch.xs ? &*ch.xs : nullptr, c};
 }
 
 namespace
@@ -1845,8 +1854,8 @@ double Material::neutron_scatter_applicability(std::size_t i, std::size_t c,
   return ch.applicability.at(slot).y(energy);
 }
 
-Material::NeutronPhotonView
-Material::neutron_photon_source(std::size_t i, std::size_t c) const
+Material::NeutronPhotonView Material::neutron_photon_source(std::size_t i,
+                                                            std::size_t c) const
 {
   const NeutronNuclide &nuc = neutron_nuclides_.at(i);
   const NeutronChannel &ch = nuc.channels.at(c);

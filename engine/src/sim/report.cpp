@@ -199,15 +199,15 @@ void write_cell_table(std::ostream &out, const RunSetup &setup,
       out << "      deposited : " << brief(dep->deposited(cell))
           << " MeV/history  (R = " << brief(dep->relative_error(cell))
           << ", FOM = "
-          << brief(dep->results(cell).figure_of_merit(result.seconds))
-          << ")\n";
+          << brief(dep->results(cell).figure_of_merit(result.seconds)) << ")\n";
     for(ParticleType species : kSpecies)
     {
       const tally::TrackLengthTally *flux = setup.tallies().flux(species);
       if(flux == nullptr)
         continue;
-      out << "      " << species_name(species) << " flux : "
-          << brief(integrated_flux(*flux, cell)) << " /cm^2/history\n";
+      out << "      " << species_name(species)
+          << " flux : " << brief(integrated_flux(*flux, cell))
+          << " /cm^2/history\n";
       const DoseResult dose = fold_cell_dose(setup, species, cell);
       if(dose.available)
         out << "      " << species_name(species)
@@ -232,8 +232,8 @@ void write_spectrum(std::ostream &out, const RunSetup &setup,
     out << "  [" << cell << "] " << cell_label(setup, cell) << '\n';
     for(std::size_t b = 0; b < flux->bins(); ++b)
       out << "      " << brief(spec.edges_MeV[b]) << " - "
-          << brief(spec.edges_MeV[b + 1]) << " MeV : "
-          << brief(flux->region_flux(cell, b))
+          << brief(spec.edges_MeV[b + 1])
+          << " MeV : " << brief(flux->region_flux(cell, b))
           << "  (R = " << brief(flux->region_relative_error(cell, b)) << ")\n";
   }
 }
@@ -265,8 +265,9 @@ void write_spectrum_csv(std::ostream &out, const RunSetup &setup,
   for(std::size_t cell = 0; cell < flux->regions(); ++cell)
     for(std::size_t b = 0; b < flux->bins(); ++b)
       out << cell << ',' << csv_field(cell_label(setup, cell)) << ',' << b
-          << ',' << full(spec.edges_MeV[b]) << ',' << full(spec.edges_MeV[b + 1])
-          << ',' << full(flux->region_flux(cell, b)) << ','
+          << ',' << full(spec.edges_MeV[b]) << ','
+          << full(spec.edges_MeV[b + 1]) << ','
+          << full(flux->region_flux(cell, b)) << ','
           << full(flux->region_relative_error(cell, b)) << '\n';
 }
 
@@ -297,8 +298,8 @@ void write_summary_csv(std::ostream &out, const RunSetup &setup,
       << "mean_deposited_energy_MeV," << full(result.mean_deposited_energy)
       << '\n'
       << "mean_escaped_energy_MeV," << full(result.mean_escaped_energy) << '\n'
-      << "energy_balance_residual_MeV," << full(result.energy_balance_residual())
-      << '\n';
+      << "energy_balance_residual_MeV,"
+      << full(result.energy_balance_residual()) << '\n';
   // Folded doses, one row per (cell, species) that has one - the numbers a
   // shielding run exists to produce, in the same file as the audit.
   const ParticleType kSpecies[] = {ParticleType::photon, ParticleType::neutron,
