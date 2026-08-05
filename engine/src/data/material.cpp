@@ -674,7 +674,16 @@ void restrict_to_cone(std::vector<double> &mu, std::vector<double> &pdf,
     // cuts every id 11 row at 0.999999, so any mu_cut in [0.999999, 1)
     // lands here). Collapse to a massless law so the caller's soft-cone
     // mass check throws the informative FormatError.
-    mu.assign(1, mu.back());
+    //
+    // COPY THE EDGE OUT FIRST. `mu.assign(1, mu.back())` passes a reference
+    // INTO the vector being assigned, which the sequence-container
+    // requirements exclude: the value must not be a reference into the
+    // container, because assign is free to destroy the existing elements
+    // before reading it. libstdc++ and libc++ happen to survive it for a
+    // trivial type; nothing guarantees that, and the guarantee is what a
+    // third standard library is entitled to differ on.
+    const double edge = mu.back();
+    mu.assign(1, edge);
     pdf.assign(1, 0.0);
     return;
   }
