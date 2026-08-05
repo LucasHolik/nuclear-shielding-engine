@@ -2,25 +2,25 @@
 
 [![CI](https://github.com/LucasHolik/nuclear-shielding-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/LucasHolik/nuclear-shielding-engine/actions/workflows/ci.yml)
 
-A Monte Carlo nuclear shielding simulator with an interactive GUI: a
-universal multi-particle transport harness (photons first, then
-electrons/positrons, then neutrons) with CSG geometry, tallies with
-statistical uncertainties, and variance reduction.
+A Monte Carlo nuclear shielding simulator with an interactive GUI: a universal
+multi-particle transport harness (photons first, then electrons/positrons, then
+neutrons) with CSG geometry, tallies with statistical uncertainties, and
+variance reduction.
 
 - `rough_plan.txt` — locked decisions and the milestone ladder.
 - `docs/physics_and_simulation.pdf` — full physics and algorithms write-up.
 - Internal units: **MeV** (energy), **cm** (length).
 
-The project is three separate CMake targets: `nse_engine` (`nse::engine`), a
-pure C++ static library with **no GUI dependencies**; `nse_cli`, a headless
-command-line front end linking the engine alone; and `nse_app`, the GLFW/Dear
-ImGui/ImPlot GUI. The GUI dependencies are pinned via CMake FetchContent — no
-system installs are needed beyond a compiler, CMake, and (on Linux) the
-X11/Wayland dev packages below.
+The project builds three CMake targets: `nse_engine` (`nse::engine`), a pure C++
+static library with **no GUI dependencies**; `nse_cli`, a headless command-line
+front end linking the engine alone; and `nse_app`, the GLFW/Dear ImGui/ImPlot
+GUI. Third-party dependencies are pinned via CMake FetchContent, so no system
+installs are required beyond a compiler, CMake, and the Linux X11/Wayland
+development packages listed below.
 
 A **run is a value**: a `.nse` scenario file describes one completely (geometry,
 materials, source, physics switches, variance reduction, tallies, seed, history
-count), and the CLI, the GUI and the unit tests all go through the same
+count), and the CLI, the GUI and the unit tests share a single
 `Scenario → validate → compile → run` path. The format is specified in
 [`docs/scenario_format.md`](docs/scenario_format.md); `examples/cask.nse` is the
 reference scenario.
@@ -29,46 +29,42 @@ reference scenario.
 
 All platforms: **CMake ≥ 3.24** and a C++20 compiler.
 
-- **Linux**: GCC ≥ 12 or Clang ≥ 15, plus the GLFW build deps:
+- **Linux** — GCC ≥ 12 or Clang ≥ 15, plus the GLFW build dependencies:
   `sudo apt-get install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols`
-  (package names for Debian/Ubuntu; equivalents elsewhere).
-- **macOS**: Xcode command-line tools (`xcode-select --install`).
-- **Windows**: Visual Studio 2022 **or newer** with the *Desktop development
-  with C++* workload (that is MSVC — the compiler this project is built and
-  CI-tested with on Windows), **and `cmake` reachable on `PATH`**. The second
-  half is the one that catches people out: Visual Studio *does* ship a CMake,
-  but only puts it on `PATH` inside its own developer prompt. So either
-  - open **"x64 Native Tools Command Prompt for VS"** (or *Developer Command
-    Prompt*, or *Developer PowerShell*) and build from there, **or**
-  - install CMake separately so any shell can see it —
+  (Debian/Ubuntu package names; equivalents elsewhere).
+- **macOS** — Xcode command-line tools (`xcode-select --install`).
+- **Windows** — Visual Studio 2022 or newer with the *Desktop development with
+  C++* workload (MSVC, the compiler CI uses on this platform), **and `cmake` on
+  `PATH`**. Visual Studio installs CMake but exposes it only inside its own
+  developer prompts, so use either route:
+  - build from the **x64 Native Tools Command Prompt for VS** (or the Developer
+    Command Prompt or Developer PowerShell); or
+  - install CMake independently, making it visible to any shell:
     `scoop install cmake`, `winget install Kitware.CMake`,
-    `choco install cmake`, `pip install cmake`, or the installer from
-    [cmake.org](https://cmake.org/download/) with "add to PATH" ticked.
+    `choco install cmake`, `pip install cmake`, or the
+    [cmake.org](https://cmake.org/download/) installer with *Add to PATH*
+    selected.
 
-  Either route is fine and they are interchangeable; from a plain PowerShell
-  with neither, `cmake` is simply not a command and nothing builds. On
-  Windows on ARM the same applies, with an ARM64 toolchain.
+  The routes are equivalent. Windows on ARM requires an ARM64 toolchain.
 
 ## Build, test, run
 
-The quickest path is the helper script, which runs the whole
-configure → build → test flow in parallel across all cores. There is one per
-platform family — `build.sh` is bash (Linux and macOS), `build.bat` is its
-Windows counterpart:
+`scripts/build.sh` (Linux and macOS) and `scripts\build.bat` (Windows) run the
+whole configure → build → test sequence in parallel across all cores:
 
 ```sh
-./scripts/build.sh          # Release: build engine + app + tests, then ctest
+./scripts/build.sh          # Release: engine + app + tests, then ctest
 ./scripts/build.sh --run    # ...and launch the GUI afterwards
 ```
 
 ```bat
-scripts\build.bat           :: the same, on Windows (MSVC)
+scripts\build.bat
 scripts\build.bat --run
 ```
 
-See [`scripts/README.md`](scripts/README.md) for all options (`--debug`,
-`--no-app`, `--clean`, `--werror`, `--jobs N`, …); both scripts take the same
-ones. The equivalent raw commands:
+Both accept the same options (`--debug`, `--no-app`, `--clean`, `--werror`,
+`--jobs N`, …), documented in [`scripts/README.md`](scripts/README.md). The
+equivalent explicit commands:
 
 ```sh
 cmake -B build -DCMAKE_BUILD_TYPE=Release   # configure (fetches pinned deps)
@@ -77,9 +73,10 @@ ctest --test-dir build -C Release           # run the unit tests
 ./build/app/nse_app                         # open the GUI
 ```
 
-On **Windows** the same four steps, with two differences — Visual Studio is a
-*multi-config* generator, so the configuration is chosen when you build and
-test rather than when you configure, and the binaries nest under it:
+On Windows, Visual Studio is a *multi-config* generator: the configuration is
+selected when building and testing rather than when configuring, and binaries
+are nested beneath it. `-DCMAKE_BUILD_TYPE` is therefore inert (CMake reports it
+as an unused variable), and one build tree serves both configurations.
 
 ```bat
 cmake -B build                              :: configure (fetches pinned deps)
@@ -88,25 +85,16 @@ ctest --test-dir build -C Release           :: run the unit tests
 build\app\Release\nse_app.exe               :: open the GUI
 ```
 
-Passing `-DCMAKE_BUILD_TYPE=Release` there does no harm, but it also does
-nothing except print *"Manually-specified variables were not used by the
-project"* — `--config` is what selects the configuration. Swap `Release` for
-`Debug` to build both from the one tree, which is why there is no separate
-`build-debug\` on Windows.
-
-`nse_app --frames N` renders exactly N frames and exits (the headless CI
-smoke hook; also handy for quick sanity checks). `nse_app --scenario FILE` opens
-a different scenario; the default is `examples/cask.nse`.
+`nse_app --frames N` renders exactly N frames and exits — the headless CI
+smoke hook, and a quick sanity check. `nse_app --scenario FILE` selects a
+scenario; the default is `examples/cask.nse`.
 
 ## Running a scenario from the command line
 
-`nse_cli` needs no GUI and no display, and it is the same run path the app
-drives — so a number you see in the GUI is reproducible from a shell.
-
-The commands below are written for a POSIX shell. On Windows the binary is at
-`build\cli\Release\nse_cli.exe` (and the acceptance drivers in the next section
-at `build\tests\Release\*.exe`); everything after the executable name is
-identical.
+`nse_cli` requires no GUI and no display, and drives the same run path as the
+app, so any figure reported by the GUI is reproducible from a shell. The
+examples below use POSIX paths; on Windows the executable is
+`build\cli\Release\nse_cli.exe` and the arguments are unchanged.
 
 ```sh
 ./build/cli/nse_cli validate examples/cask.nse   # semantic check, no run
@@ -120,32 +108,34 @@ identical.
     --histories 2000 --seed 12345 --csv out/ --quiet
 ```
 
-Exit codes: `0` ok; `1` the scenario file could not be read or parsed, the run
-failed, or the output could not be written; `2` usage; `3` scenario invalid
-(every problem printed, one per line). A *syntax* error is a `1` and a
-*semantic* one a `3` — the reader and `validate()` are one rule set each, and
-only the second has a list of problems to print. `--data-dir` overrides the
-nuclear-data directory, as in the app. `--threads` is accepted but rejected
-until stage G2 lands threaded runs. A flag that needs a value refuses an empty
-one and refuses the next flag as its value, rather than quietly configuring
-nothing (write `./-name` for a path that really starts with `-`).
+Exit codes: `0` success; `1` the scenario could not be read or parsed, the run
+failed, or the output could not be written; `2` usage; `3` scenario invalid,
+with every problem printed one per line. A *syntax* error yields `1` and a
+*semantic* one `3`: the reader and `validate()` are separate rule sets, and only
+the latter accumulates a list of problems.
 
-Editing a scenario by hand is fine — the reader is strict and reports the line
-number of anything it cannot accept — but run `nse_cli print` over the result
-before committing, because the committed files are in canonical form and CI
-compares them byte for byte.
+`--data-dir` overrides the nuclear-data directory, as in the app. `--threads` is
+accepted but rejected until stage G2 introduces threaded runs. An option
+requiring a value rejects both an empty value and a following option used as
+one, rather than silently configuring nothing; write `./-name` for a path that
+genuinely begins with `-`.
 
-## Standalone acceptance drivers (out of the test suite)
+Scenarios may be edited by hand — the reader is strict and reports the line
+number of anything it rejects — but run `nse_cli print` over the result before
+committing, as the committed files are in canonical form and CI compares them
+byte for byte.
 
-Two Phase 8 neutron acceptance runs are too expensive for CI (a full-cask
-Watt history is heavy-tailed, tens of ms each), so their `ctest` regressions
-run a bounded smoke while the *converged* runs live in separate executables.
-They build alongside the tests (any `NSE_BUILD_TESTS=ON` build) but are **not**
-registered with `ctest`; run them by hand. Both exit non-zero if their
-acceptance target is missed, so they double as manual gates. The cask driver
-reuses the V-N5c harness (`tests/engine/transport/cask_harness.hpp`), which since
-Phase 9 G1 builds its cask from `examples/cask.nse` — the same file the CLI and
-the app read.
+## Standalone acceptance drivers (outside the test suite)
+
+Two Phase 8 neutron acceptance runs are too expensive for CI, a full-cask Watt
+history being heavy-tailed at tens of milliseconds each. Their `ctest`
+regressions therefore run a bounded smoke while the *converged* runs live in
+separate executables. These build alongside the tests in any
+`NSE_BUILD_TESTS=ON` configuration but are **not** registered with `ctest`, and
+are run by hand. Both exit non-zero if their acceptance target is missed, so
+they also serve as manual gates. The cask driver reuses the V-N5c harness
+(`tests/engine/transport/cask_harness.hpp`), which since Phase 9 G1 builds its
+cask from `examples/cask.nse` — the file the CLI and the app also read.
 
 ```sh
 # Storage-cask acceptance: drives the detector-shell neutron flux to R < 10%
@@ -161,68 +151,70 @@ the app read.
 ```
 
 The external reference for V-N5d is regenerated by `python
-tests/references/openmc_slab_transmission.py` (needs OpenMC 0.15.x with the
-pinned ENDF/B-VIII.0 HDF5 library on `OPENMC_CROSS_SECTIONS`); see
+tests/references/openmc_slab_transmission.py`, which requires OpenMC 0.15.x with
+the pinned ENDF/B-VIII.0 HDF5 library on `OPENMC_CROSS_SECTIONS`; see
 [`tests/references/neutron_slab_transmission.provenance.md`](tests/references/neutron_slab_transmission.provenance.md).
-The committed `V-N5d` / `V-N5c` `ctest` cases pin the CI-scale smoke and the
-statistical-compatibility gate; these drivers are only for the converged
-numbers.
+The committed `V-N5d` and `V-N5c` `ctest` cases pin the CI-scale smoke and the
+statistical-compatibility gate; these drivers supply only the converged numbers.
 
 ## Headless / engine-only mode
 
 ```sh
-./scripts/build.sh --no-app   # or, the raw commands:
+./scripts/build.sh --no-app   # or, the explicit commands:
 
 cmake -B build -DNSE_BUILD_APP=OFF
 cmake --build build
 ctest --test-dir build
 ```
 
-With `NSE_BUILD_APP=OFF` the GUI dependencies are never even downloaded;
-only Catch2 is fetched, for the tests (`NSE_BUILD_TESTS=OFF` disables that
-too). `nse_cli` is built here too — it links the engine alone — and CI
-additionally *runs* it against `examples/cask.nse` in this job (validate,
-byte-exact print-idempotence, a short run), so the exact run path the GUI drives
-is exercised without a display. CI runs this configuration as its own job, which
-is what structurally guarantees the engine stays free of GUI dependencies. If a
-sandbox blocks GitHub downloads entirely, point FetchContent at local mirrors with
-`-DFETCHCONTENT_SOURCE_DIR_<DEP>=/path/to/checkout` (DEP one of `GLFW`,
-`IMGUI`, `IMPLOT`, `CATCH2`).
+With `NSE_BUILD_APP=OFF` the GUI dependencies are never downloaded; only Catch2
+is fetched, for the tests, and `NSE_BUILD_TESTS=OFF` disables that as well.
+`nse_cli` is still built, as it links the engine alone, and CI additionally
+*runs* it against `examples/cask.nse` in this job — validation, byte-exact
+print idempotence, and a short run — exercising the GUI's run path without a
+display. CI runs this configuration as a separate job, which is what
+structurally guarantees the engine remains free of GUI dependencies. Where a
+sandbox blocks GitHub downloads entirely, point FetchContent at local mirrors
+with `-DFETCHCONTENT_SOURCE_DIR_<DEP>=/path/to/checkout`, `<DEP>` being `GLFW`,
+`IMGUI`, `IMPLOT` or `CATCH2`.
 
-Useful CMake options: `NSE_BUILD_APP` (default ON), `NSE_BUILD_TESTS`
-(default ON), `NSE_WERROR` (warnings-as-errors, ON in CI, default OFF).
+CMake options: `NSE_BUILD_APP` (default ON), `NSE_BUILD_TESTS` (default ON),
+`NSE_WERROR` (warnings as errors; ON in CI, default OFF).
 
 ## Data
 
 At runtime the engine memory-maps the preprocessed nuclear-data binaries in
 `data/processed/` (`photon.bin`, `electron.bin`, `relaxation.bin`, and since
-Phase 8 `neutron.bin` + `neutron_thermal.bin`) and reads their cross-section
-grids in place — no parsing or transformation at load time. The one and only
-contract for that binary format is
-[`docs/data_format.md`](docs/data_format.md); the C++ loader (`nse::data::DataLibrary`,
-`CrossSectionTable`, `Material`) is written against that document alone and
-never sees an evaluated nuclear-data format.
+Phase 8 `neutron.bin` and `neutron_thermal.bin`) and reads their cross-section
+grids in place, with no parsing or transformation at load time. The sole
+contract for that binary format is [`docs/data_format.md`](docs/data_format.md);
+the C++ loader (`nse::data::DataLibrary`, `CrossSectionTable`, `Material`) is
+written against that document alone and never sees an evaluated nuclear-data
+format.
 
 The binaries are a **regenerable cache**, committed for convenience and
-validated on every open (payload SHA-256). They — and the generated
-`engine/include/nse/data/atomic_weights.hpp` — are produced by the offline
-Python pipeline; regenerate with the commands in
+validated on every open by payload SHA-256. They, and the generated
+`engine/include/nse/data/atomic_weights.hpp`, are produced by the offline Python
+pipeline; regenerate them with the commands in
 [`tools/data_pipeline/README.md`](tools/data_pipeline/README.md) (`fetch` →
-`build` → `emit-header` → `validate`). The C++ suite re-runs the Phase 0 XCOM
-acceptance gate against these bytes through the full loader/interpolation/mixture
-stack, so a stale or mismatched binary fails `ctest`.
+`build` → `emit-header` → `validate`). The C++ suite re-runs the Phase 0
+XCOM acceptance gate against these bytes through the full
+loader/interpolation/mixture stack, so a stale or mismatched binary fails
+`ctest`.
 
 ## Repository layout
 
 - `engine/` — the `nse::engine` library (public headers under
   `engine/include/nse/`).
 - `cli/` — the `nse_cli` headless front end (engine-only).
-- `app/` — the GUI app: platform (GLFW/GL context), UI panels
-  (ImGui/ImPlot), and our own 3D scene renderer.
+- `app/` — the GUI application: platform layer (GLFW/GL context), UI panels
+  (ImGui/ImPlot), and the 3D scene renderer.
 - `examples/` — committed `.nse` scenarios; `cask.nse` is the reference one,
   shared by the tests, the CLI and the app.
 - `cmake/` — one pinned FetchContent module per third-party dependency.
 - `tests/` — Catch2 unit tests (offline, headless).
+- `scripts/` — build and local-CI runners; see
+  [`scripts/README.md`](scripts/README.md) for which apply to which platform.
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).
 - `data/photon/` — NIST XCOM reference data (validation reference only).
 - `data/electron/` — NIST ESTAR reference data (validation reference only).
