@@ -190,9 +190,13 @@ display, a GL driver, or a Python environment on Windows.
 `.gitattributes` keeps shell scripts LF, but a git attribute applies only when a
 file is checked out, so an older clone keeps CRLF copies of any `.sh` no later
 commit rewrote — and bash in the container cannot run those. The runner checks
-before starting any job and prints the remedy; from the repo root it is
-`git rm --cached -r . && git reset --hard`, which commits nothing and changes no
-content (the files are already LF in git; only the working copy differs).
+before starting any job and prints the remedy: from the repo root,
+`Remove-Item scripts\*.sh; git checkout -- scripts` (all five shell scripts
+live there). Deleting first is what forces the re-checkout — an intact CRLF
+copy looks unmodified to git. Nothing is committed and no content changes; the
+files are already LF in git, only the working copy differs. The whole-tree
+variant `git rm --cached -r . && git reset --hard` also works but discards
+uncommitted changes.
 
 Cross-platform coverage, in full:
 
