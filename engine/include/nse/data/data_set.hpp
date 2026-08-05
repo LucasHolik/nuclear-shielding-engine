@@ -13,8 +13,11 @@
 // SRP: it owns files and binding, not compositions (nse::data::presets) and not
 // run assembly (nse::sim::compile). Binding POLICY is unchanged from the code
 // it replaces — photon, then neutron (+ the declared thermal law), then
-// electron, the cask harness's order — so nothing shifts underneath a bound
-// Material.
+// electron, the cask harness's order — so a material that used to be assembled
+// by hand is assembled the same way here. That order is provenance rather than
+// a data dependency: the three bindings write disjoint state, and no order is
+// observable from outside a bound Material (pinned by test, and by the comment
+// at the binding itself).
 //
 // Lifetime: a bound Material holds views into these libraries (the Phase 2
 // rule). DataSet is therefore NON-COPYABLE and NON-MOVABLE, and callers hold

@@ -5495,3 +5495,261 @@ WHAT TO CARRY FORWARD, one sentence each, from the entries that earned them:
   * DRIVE IT. All 47 findings were found by running something. "I read it and
     it looks right" survived six review passes and thirteen phases of
     counter-examples.
+
+
+FINAL SWEEP - THE ITEMS THE PHASES HANDED TO EACH OTHER
+=======================================================
+P13 closed the review, so this pass does not re-open it. It asks the one
+question fourteen phases could not ask of themselves: a phase that finds
+something OUTSIDE its own files hands it to the phase that owns them, and
+nothing in the plan checks that the receiving phase picked it up. NINE such
+hand-offs were made across P1-P13, and they were read here one at a time
+against what the receiving phase actually did.
+
+FIVE WERE TAKEN UP: P2's note on the stage log's account of C5 (corrected in
+changes_G1.txt by P12); P6's two, closed in its own addendum on the owner's
+call; P9's three, one of which P10 CORRECTED rather than merely answered (the
+guard it read as a silent drop is a refusal), one which P12's audit records,
+and one - put the CLI's process cases under the sanitisers - which P13 covers
+by running the whole suite there.
+
+FOUR WERE NOT. Three are the same shape: a document that outlived what it
+describes, in a file whose owning phase had already finished when the finding
+arrived. They are FS-1 to FS-3 below. The fourth needed a verdict rather than
+a change, and gets one at the foot of this section.
+
+Each is fixed here, not listed. That is the plan's own rule (section 1) and the
+three are exactly the class it names in D-C.
+
+
+FS-1  A BIND ORDER CALLED "load-bearing" THAT NOTHING COULD OBSERVE, AND THAT
+      NOTHING WOULD CATCH IF IT EVER BECAME LOAD-BEARING
+      CLASS   D-C (documented contract drift), with the D-G arm P12-3 named:
+              the corrected reading was written into a TEST COMMENT that
+              asserts nothing, so both readings were pinned by prose.
+      WHERE   engine/src/data/data_set.cpp:170 (C3) and the same claim in
+              engine/include/nse/data/data_set.hpp:14-17. P1 found it, drove
+              it as far as reading the three bind implementations, and handed
+              the wording to P12 ("rewording it is P12's call, not P1's",
+              findings:447-455). P12's audit covered ARCHITECTURE.md,
+              edge_cases.txt, README.md, CLAUDE.md, transport_loop.hpp and the
+              stage log; this comment was not among them.
+      WHAT    The comment read "Order is load-bearing: photon, then neutron
+              (+ thermal law), then electron", and the header "so nothing
+              shifts underneath a bound Material". Both say a data
+              dependency. There is none: the three bindings write disjoint
+              members and each reads only composition state the factory
+              wrote, so the order is PROVENANCE - the Phase 8 cask harness's
+              order, kept so a material that used to be assembled by hand is
+              assembled the same way. Meanwhile the test file already said the
+              opposite ("NOT an ordering test ... not observable ... no
+              assertion here can pin it", test_data_set.cpp:515), so the two
+              files disagreed about what the seam guarantees, which is the
+              R6/P12 failure mode exactly.
+      HOW     Driven, because P1's was a reading. A scratch driver bound each
+              of the EIGHT presets under three request arms (photon;
+              photon+neutron with the declared thermal law; all three with
+              restricted thresholds and an MsConfig) in ALL SIX permutations
+              of the three bindings, and compared every scalar the three
+              halves expose - photon mu/rho per process, neutron sigma_total
+              and every channel, electron stopping power, ranges, hard-channel
+              cross sections, MS transport - bit for bit against the seam's
+              own fixed order.
+                  144 permutation comparisons, up to 909 numbers each
+                  0 differing numbers, in every one
+              With the negative control the D-G lesson asks for: the same
+              fingerprint over Water bound with a wider Class II cut moves 27
+              numbers, and with the thermal law dropped 186. The comparison
+              bites.
+      REACH   Nobody's run is wrong today - this is a claim, not a defect in
+              the physics. The cost is forward and it is the cost P12-3 named:
+              a comment that says "load-bearing" tells the next person the
+              order encodes a dependency, so a G2 threading pass that wants to
+              bind in parallel, or a G5 reload that re-binds one half, reads a
+              constraint that does not exist - while the constraint that DOES
+              matter (that no binding may start reading another's state) was
+              written nowhere that runs.
+      FIX     Both comments now say what is true: the order is the harness's,
+              kept because it is free, and it is not observable - with the
+              measurement named. The half that matters is now a CASE rather
+              than a sentence: "DataSet::bind's order is not observable from
+              outside the Material" (tests/engine/data/test_data_set.cpp)
+              binds the cask's resin through the seam and by hand in the
+              REVERSED order, with the thermal law, restricted thresholds and
+              an MsConfig, and requires every number to agree bit for bit -
+              plus the two negative controls in-case, so a fingerprint that
+              stopped measuring anything would fail its own test.
+              VERIFIED FAILING WHEN REVERTED, in the form that matters here:
+              there is no fix to revert, so the probe introduces the defect
+              the case exists to catch - one line in Material::bind (the
+              photon one) clearing the MS state the electron binding built.
+              The new case goes red; "DataSet::bind applies photon, neutron
+              and electron in one call", the case that stands next to it,
+              stays GREEN, which is the point - nothing else in 455 tests can
+              see it. Line removed and the tree rebuilt clean afterwards.
+      DOCS    The two comments above. No edge_cases entry: nothing about the
+              code's behaviour changed, and a comment that has stopped being
+              true is a defect to fix rather than an edge case to register.
+
+FS-2  THE APP'S CASK HELD POINTERS INTO A DataSet ITS HEADER NEVER MENTIONED
+      CLASS   D-I (resource / lifetime), stated as a documentation defect
+              because the code is correct and only the contract was silent.
+      WHERE   app/src/model/storage_cask.hpp:64-68 (C10). P5 found it and
+              handed it to P10 in as many words - "P10's remit is exactly 'who
+              owns the DataSet and the RunSetup app-side'; this is the
+              sentence it should add while it is there" (findings:2032-2039).
+              P10 drove the lifetime question thoroughly and recorded the
+              answer in the findings log; the sentence never reached the
+              header.
+      WHAT    make_storage_cask() returns a StorageCask owning a
+              unique_ptr<RunSetup> compiled against `materials`' DataSet. The
+              RunSetup holds bound Materials, which are VIEWS into that
+              DataSet's libraries (the Phase 2 rule, stated in data_set.hpp
+              and in run_setup.hpp). Destroying or re-seating the
+              PresetMaterials while the cask lives dangles every one of them.
+              The header said only "Never throws".
+      HOW     Reading, and it is honest to say so: the code is right, so no
+              driver can fail. P10's own driver established the fact this
+              sentence records (main.cpp declares `materials` before `cask`,
+              so the cask is destroyed first).
+      REACH   Nobody today - main.cpp is the only caller and it is correct.
+              G5 is the reach: a Run button that reloads data, or a Save/Load
+              that rebuilds the cask, is written against this header, and the
+              order it must not break is the one the header did not state.
+      FIX     A LIFETIME paragraph on make_storage_cask() and a cross-
+              reference on the `setup` member. NOT PINNED BY A TEST, said
+              plainly: pinning it needs a use-after-free, and the sanitisers
+              only see the ORDER main.cpp already gets right. The check that
+              would catch a G5 regression is ASan over the app, which this
+              repo has no CI leg for (P13's standing recommendation).
+      DOCS    The header itself.
+
+FS-3  THE PLAN'S RULE LIST HAD DRIFTED FROM THE RULES IN FOUR PLACES
+      CLASS   D-C.
+      WHERE   plan.txt, G1-D6 (the R1-R20 list). P4 found it, listed three
+              divergences, followed the precedent of leaving plan text alone
+              and handed the decision on - "Whether plan.txt should be
+              reconciled or explicitly marked historical is P12's call, with
+              this as the fourth data point" (findings:1634-1641). P12's audit
+              covered ARCHITECTURE.md, edge_cases.txt, README.md, CLAUDE.md
+              and changes_G1.txt. Not plan.txt.
+      WHAT    G1-D6 states the validate() rule set as R1-R20, and G1 landed
+              R1-R24. Four entries no longer describe the code: R8 says Watt
+              `b > 0` where the rule is `b >= 0` (R6 - b = 0 is the pure
+              Maxwellian, and the mirrored rule was TIGHTER than the
+              constructor it mirrors); R13 says `0 < f_max <= 1` where the
+              rule is the OPEN interval (R5); R15 is gone entirely (P4-1 -
+              both halves wrong, one duplicating R9's message and one refusing
+              a legal engine mode); and R21, R22, R23 and R24 are absent from
+              the list. Verified here against scenario_validate.cpp and
+              docs/scenario_format.md 3, which agree with each other.
+      REACH   G2-G6 read this file - it is the Phase 9 plan, and G5's editor
+              is the obvious consumer of a rule list. A GUI that mirrors
+              `0 < f_max <= 1` from here reproduces exactly the R5 defect this
+              review spent a phase on.
+      FIX     The list is marked HISTORICAL in place, with the four
+              divergences named and a pointer to the two documents that are
+              current (docs/scenario_format.md 3 + scenario_validate.cpp).
+              Marked rather than edited, for the reason the stage log keeps
+              its own gate numbers: the plan is what was planned, and a plan
+              silently rewritten to match the code stops being evidence of
+              anything. Not pinned by a test - no test reads plan.txt - which
+              is the argument for the marking rather than for a reconciliation
+              that would drift again.
+      DOCS    plan.txt, at the list.
+
+
+THE ONE HAND-OFF THAT NEEDED NO CHANGE
+--------------------------------------
+P8 left RunSetup::cell_material(cell), cell_material_index(cell) and
+cell_volumes()[cell] to P13 ("the same unchecked index as P8-1 did ... Noted
+here so P13's sweep has it", findings:3411-3417), and P13 did not record a
+verdict. Checked here: run_setup.hpp's comments over all three are descriptive
+("Per-cell volumes in cm^3 ...", "The DISTINCT bound materials ... and which
+one each cell uses") and none of them promises totality, which is precisely
+what made fold_cell_dose different - it is a REPORT function whose header says
+it cannot fail. They are accessors on an owning bundle under the operator[]
+convention, where the caller bounds the index. P8's reading stands and nothing
+changes; recorded so the hand-off is closed rather than open.
+
+
+WHAT ELSE THIS SWEEP CHECKED, AND FOUND CLEAN
+---------------------------------------------
+* EVERY PHASE'S EXIT CRITERION is recorded MET, P0 through P13, each with what
+  was driven to earn it. No phase closed on a reading where its exit asked for
+  a driver.
+* THE FIXES ARE ALL IN THE TREE. Every phase landed through its own PR, so a
+  merge could in principle have dropped one. The suite is the check for the
+  pinned ones (455 / 452, unchanged from P12 and P13 before this sweep's one
+  new case); the four that say plainly they are pinned by nothing but a
+  reading were inspected directly and are present - P13-1's to_bytes() and the
+  sha256 guard, P10-3's five corrected comments, P12's four document fixes.
+* NO TODO, FIXME, XXX OR HACK anywhere under engine/, cli/, app/, tests/ or
+  examples/.
+* THE CLAIM AUDIT in changes_G1.txt still holds: its four in-place corrections
+  are there, the V-P9h entry carries P11's recommendation, and the PERFORMANCE
+  section carries P13's pre-G1 control. Nothing in it was found overstated
+  here.
+* DEVIATION 3 (scripts/format.sh not run over the tree) is still open and
+  still declared. Out of scope for a bug hunt, and running it now would put a
+  whole-tree reformat on top of a stage that is about to merge.
+
+
+THE SUITE, AS THE STANDING RULE ASKS
+------------------------------------
+All four Linux CI jobs on the final source, via the repo's own runner
+(scripts/ci-linux.sh with no arguments):
+
+  build-test       Release, NSE_WERROR=ON, NSE_BUILD_APP=ON    456/456 passed
+                                                               108 s
+  engine-headless  Release, NSE_WERROR=ON, NSE_BUILD_APP=OFF   453/453 passed
+                                                               121 s
+  app-smoke        60 frames, xvfb + llvmpipe software GL      exit 0
+  debug-build      Debug, NSE_WERROR=ON, NSE_BUILD_APP=ON      456/456 passed
+                   (the per-history energy audit live)         664 s
+  scripts/ci-linux.sh: "all selected jobs passed", exit 0.
+
+ZERO compiler warnings in the whole run, in our targets and in the
+FetchContent'd sources alike - nothing under _deps rebuilt.
+
+456 / 453 = P13's 455 / 452 plus FS-1's one case. It is a Catch2 case, so the
+process floor and the inventory case at the foot of tests/CMakeLists.txt need
+no edit (the Catch2 number is a FLOOR); both stayed green, which is the check
+that nothing stopped registering. All 456 names listed through `ctest -N` and
+scanned BYTE by byte for CLAUDE.md's two rules (not with a grep bracket
+expression - P2's methodology note): zero non-ASCII bytes, zero semicolons.
+
+The three CLI checks ran inside build-test and engine-headless (P9-2's parity)
+and by hand afterwards against all THREE trees - Release APP=ON, Release
+APP=OFF and Debug:
+  nse_cli validate examples/cask.nse          "valid", exit 0
+  nse_cli print examples/cask.nse | cmp -     byte-identical in all three
+  nse_cli run ... --histories 20 --quiet      exit 0, ZERO bytes on stderr,
+                                              13549 / 13549 / 13548 on stdout
+
+The Release and Debug reports were diffed against each other as well: 10 lines
+of 269 differ and every one of them is a wall clock or a FOM (1/(R^2 T)), the
+V-P9h caveat again. Every flux, dose, deposited energy and R is byte-identical
+between the two builds - which is also where the CLI stdout byte counts above
+come from.
+
+NO CASK NUMBER MOVED, and nothing in this sweep could move one: two comments,
+one header paragraph, one plan annotation and one new test case. Nothing it
+touches is upstream of a tally, and `nse_cli print` is still byte-identical to
+examples/cask.nse.
+
+CONTAINER NOTE: as in P11, P12 and P13, the GUI could not be built until
+apt-get brought in libwayland-bin, wayland-protocols, libwayland-dev,
+libxkbcommon-dev, xorg-dev, libgl1-mesa-dri and xvfb. The permutation driver
+lives in the session scratchpad, as every earlier phase's did.
+
+
+THE SWEEP'S VERDICT ON G1
+-------------------------
+G1 IS COMPLETE. The stage met its gate (V-P9g and V-P9h, changes_G1.txt), the
+review met all fourteen of its exit criteria, the 47 findings are fixed and in
+the tree, and the three hand-offs that fell between phases are closed above.
+What remains open is what P13 listed as belonging to later stages and nothing
+else: the cask numbers pinned by nothing (G6, with P11's recommendation on
+what to pin instead), no sanitiser leg in CI (P13's closing recommendation),
+the GUI's frame loop smoke-tested only (G5), Deviation 3, and G2-G6 themselves.

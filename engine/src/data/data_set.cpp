@@ -167,9 +167,20 @@ void DataSet::bind(Material &mat, const BindRequest &request) const
       missing("atomic relaxation", "relaxation.bin", relaxation_error_);
   }
 
-  // Order is load-bearing: photon, then neutron (+ thermal law), then
-  // electron. Lifted verbatim from the Phase 8 cask harness so no binding
-  // shifts under a material that used to be assembled by hand.
+  // Order: photon, then neutron (+ thermal law), then electron. Lifted
+  // verbatim from the Phase 8 cask harness, so a material that used to be
+  // assembled by hand is assembled the same way here.
+  //
+  // PROVENANCE, NOT A DATA DEPENDENCY. The three bindings write disjoint state
+  // and each reads only composition state the factory wrote, so no order is
+  // observable from outside a bound Material today - measured, not read: all
+  // six permutations of the three bindings, over every preset and every
+  // request arm, give bit-identical answers to every scalar the three halves
+  // expose ("DataSet::bind's order is not observable from outside the
+  // Material", tests/engine/data/test_data_set.cpp). Keeping the harness's
+  // order is free and it is what the pre-Phase-9 runs did, so it stays; the
+  // case is what catches a future binding that starts reading another's state,
+  // which is the point at which this comment would have to change.
   if(request.photon)
     mat.bind(*photon_);
 

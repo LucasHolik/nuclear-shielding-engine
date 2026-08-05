@@ -641,6 +641,21 @@ G1-D6. validate(): PURE, TOTAL, AND THE ONLY RULE SET.
     ("shell 3: outer radius 40 cm is not greater than shell 2's 45 cm").
     SYNTAX errors belong to the reader (line numbers, G1-D7); validate() is
     SEMANTICS only. The rule set, each with its own test (V-P9g):
+      [AS PLANNED, AND NOW HISTORICAL IN FOUR PLACES. G1 landed R1-R24, and
+      the review passes moved four of the rules below: R8 reads b >= 0 (R6 -
+      b = 0 is a legal Watt spectrum), R13 reads 0 < f_max < 1 (R5 - the
+      ElectronLoop's own precondition is the OPEN interval), R15 is GONE (P4 -
+      both its halves were wrong, one duplicating R9's message and one
+      refusing a legal engine mode; what replaced it is a relaxation rule on
+      the photon cascade), and R21 (the mixed elastic split), R22 (implicit
+      capture needs a weight floor), R23 (every shell has a positive volume)
+      and R24 (an enum value the format cannot spell) do not appear here at
+      all. The CURRENT statement of the rule set is docs/scenario_format.md
+      section 3 plus engine/src/sim/scenario_validate.cpp; this list is the
+      plan's, kept as written rather than edited to match, in the same way the
+      G1 change log keeps the stage's own gate numbers. Anything building on
+      these rules in G2-G6 - a GUI editor mirroring them, say - takes them
+      from the spec and the code, not from here.]
       R1  histories >= 1; name is non-empty ASCII.
       R2  at least one shell.
       R3  radii and half heights both strictly increasing, all > 0.
