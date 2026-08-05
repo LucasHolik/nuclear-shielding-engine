@@ -217,8 +217,8 @@ TEST_CASE("every preset material binds and Sigma_t is the nuclide sum",
       for(std::size_t i = 0; i < p.material.neutron_nuclide_count(); ++i)
       {
         const double density = p.material.neutron_nuclide_density(i);
-        for(std::size_t c = 0;
-            c < p.material.neutron_nuclide_channel_count(i); ++c)
+        for(std::size_t c = 0; c < p.material.neutron_nuclide_channel_count(i);
+            ++c)
           expected += density * p.material.neutron_channel_xs(i, c, e);
       }
       INFO(p.material.name() << " at " << e << " MeV");

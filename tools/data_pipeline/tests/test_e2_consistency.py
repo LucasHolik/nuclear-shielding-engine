@@ -23,9 +23,8 @@ All committed-byte, offline — no openmc, so it runs in any checkout.
 import numpy as np
 import pytest
 
-from data_pipeline import binfmt
+from data_pipeline import binfmt, moller
 from data_pipeline import extract_electron as ee
-from data_pipeline import moller
 
 COMP_E = binfmt.COMP_E
 COMP_V = binfmt.COMP_VALUE

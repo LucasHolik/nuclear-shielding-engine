@@ -34,7 +34,8 @@ NeutronPhotonProduction::NeutronPhotonProduction(const DataLibrary &lib, int z,
   if(offsets_.size() != n + 1 || offsets_.front() != 0 ||
      offsets_.back() != x_.size() || y_.size() != x_.size() ||
      interp_.size() != n || line_.size() != n)
-    throw FormatError(identity() + ": photon directory components inconsistent");
+    throw FormatError(identity() +
+                      ": photon directory components inconsistent");
   bool needs_spectrum = false;
   for(std::size_t p = 0; p < n; ++p)
   {
@@ -42,7 +43,8 @@ NeutronPhotonProduction::NeutronPhotonProduction(const DataLibrary &lib, int z,
       throw FormatError(identity() + ": non-monotone product offsets");
     if(offsets_[p] == offsets_[p + 1])
       throw FormatError(identity() + ": empty product yield row");
-    if(interp_[p] != kHistogram && interp_[p] != kLinLin && interp_[p] != kLogLog)
+    if(interp_[p] != kHistogram && interp_[p] != kLinLin &&
+       interp_[p] != kLogLog)
       throw FormatError(identity() + ": unsupported yield INT code");
     if(flags_[p] & neutron::flag_continuous)
       needs_spectrum = true;
@@ -57,13 +59,11 @@ std::string NeutronPhotonProduction::identity() const
          ", table=" + std::to_string(table_id_) + ")";
 }
 
-std::span<const double>
-NeutronPhotonProduction::product_x(std::size_t p) const
+std::span<const double> NeutronPhotonProduction::product_x(std::size_t p) const
 {
   return x_.subspan(offsets_[p], offsets_[p + 1] - offsets_[p]);
 }
-std::span<const double>
-NeutronPhotonProduction::product_y(std::size_t p) const
+std::span<const double> NeutronPhotonProduction::product_y(std::size_t p) const
 {
   return y_.subspan(offsets_[p], offsets_[p + 1] - offsets_[p]);
 }

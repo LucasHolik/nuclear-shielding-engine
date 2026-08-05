@@ -101,7 +101,8 @@ NeutronSampleResult NeutronProcessManager::sample_walk(
       any = true;
       last_i = i;
       last_c = c;
-      acc += density * mat.neutron_channel_xs(i, c, energy); // N4-D3 (see above)
+      acc +=
+          density * mat.neutron_channel_xs(i, c, energy); // N4-D3 (see above)
       if(acc >= target)
         return handler(ch.cls)->sample(p, mat, i, ch, rng, secondaries);
     }

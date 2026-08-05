@@ -9,8 +9,13 @@ import json
 import numpy as np
 import pytest
 
-from data_pipeline import binfmt, extract_electron, extract_photon, window
-from data_pipeline import extract_relaxation
+from data_pipeline import (
+    binfmt,
+    extract_electron,
+    extract_photon,
+    extract_relaxation,
+    window,
+)
 
 PB_K_EDGE_MEV = 0.088011  # EADL2017 Pb K-shell binding energy
 
@@ -223,12 +228,12 @@ def test_electron_stopping_spot_values(electron):
     """Order-of-magnitude anchors through the committed bytes (exact
     agreement is the ESTAR gate's job): Al collision stopping at 1 MeV
     ~ 1.47 MeV cm2/g, radiative ~ 1.4% of it."""
-    e, s, ln_e, ln_s = electron.xs(13, extract_electron.TABLE_COLLISION_STOPPING)
+    _e, _s, ln_e, ln_s = electron.xs(13, extract_electron.TABLE_COLLISION_STOPPING)
     a_al = 26.981538408
     to_mass = 6.02214076e23 * 1e-24 / a_al
     s_col = np.exp(np.interp(np.log(1.0), ln_e, ln_s)) * to_mass
     assert s_col == pytest.approx(1.465, rel=0.03)  # ESTAR: 1.465
-    e, s, ln_e, ln_s = electron.xs(13, extract_electron.TABLE_RADIATIVE_STOPPING)
+    _e, _s, ln_e, ln_s = electron.xs(13, extract_electron.TABLE_RADIATIVE_STOPPING)
     s_rad = np.exp(np.interp(np.log(1.0), ln_e, ln_s)) * to_mass
     assert s_rad == pytest.approx(2.119e-2, rel=0.05)  # ESTAR: 2.119e-2
 

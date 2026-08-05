@@ -1,15 +1,17 @@
 // V-N4 validation (Phase 8 N4.5/N4.6): thermal fidelity - free-gas target
 // motion and the bound S(alpha,beta) laws. Committed-binary CI regressions
 // (data absence FAILS, never skips) plus a synthetic absorption-free toy
-// nuclide for the equilibrium spectrum gates. ASCII test names only (CLAUDE.md).
+// nuclide for the equilibrium spectrum gates. ASCII test names only
+// (CLAUDE.md).
 //
 //   N4.5  ThermalScatterProcess: closed-form elastic mu + inelastic ledger
 //   V-N4a infinite-medium Maxwellian flux spectrum (the thermalisation gate)
 //   V-N4b the ledger at equilibrium (V4 closes; the bath exchange is booked)
-//   V-N4c water thermal spectrum: S(alpha,beta) vs free-gas A/B (self-reference)
-//   V-N4d cask borated-resin thermal capture with/without S(a,b) and free gas
-//   V-N4e the N4-equivalence configuration reproduces N3 bit-for-bit (pinned)
-//   V-N4f same-seed determinism with the full thermal physics live
+//   V-N4c water thermal spectrum: S(alpha,beta) vs free-gas A/B
+//   (self-reference) V-N4d cask borated-resin thermal capture with/without
+//   S(a,b) and free gas V-N4e the N4-equivalence configuration reproduces N3
+//   bit-for-bit (pinned) V-N4f same-seed determinism with the full thermal
+//   physics live
 
 #include "nsdb_builder.hpp"
 #include "nse/data/data_library.hpp"
@@ -245,7 +247,8 @@ TEST_CASE("V-N4a: free gas relaxes an infinite medium to the Maxwellian flux",
   mod.bind_neutron(nd);
 
   const double thickness = 30.0; // ~40 mfp (bounded random-walk runtime)
-  geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&mod, thickness}});
+  geometry::SlabGeometry geo =
+      geometry::SlabGeometry::stack({{&mod, thickness}});
   transport::PointIsotropic src(5.0e-7, {thickness / 2, 0, 0},
                                 ParticleType::neutron);
 
@@ -271,8 +274,8 @@ TEST_CASE("V-N4a: free gas relaxes an infinite medium to the Maxwellian flux",
   // (E e^{-E/kT} integrated per bin) to a few percent. Both use the same bin
   // midpoints, so binning bias cancels and only the SHAPE is compared.
   const auto bin_model = [&](double a, double bb) {
-    return kKT * ((a + kKT) * std::exp(-a / kKT) -
-                  (bb + kKT) * std::exp(-bb / kKT));
+    return kKT *
+           ((a + kKT) * std::exp(-a / kKT) - (bb + kKT) * std::exp(-bb / kKT));
   };
   double sim_num = 0.0, sim_den = 0.0, mod_num = 0.0, mod_den = 0.0;
   for(int i = 0; i < bins; ++i)
@@ -460,7 +463,8 @@ TEST_CASE("V-N4d: borated resin thermal capture across the thermal switches",
     REQUIRE(d > 2.0); // capture Q deposited on top of the source kinetic energy
     REQUIRE(d < 6.0);
   }
-  REQUIRE_THAT(d_full, WithinRel(d_static, 0.1)); // configs agree (strong capture)
+  REQUIRE_THAT(d_full,
+               WithinRel(d_static, 0.1)); // configs agree (strong capture)
 }
 
 // --- V-N4e / V-N4f: the equivalence + determinism regressions -------------
@@ -517,8 +521,7 @@ TEST_CASE("V-N4f: full thermal physics is same-seed deterministic",
     opts.thermal_law = neutron::ThermalLaw::h_in_h2o;
     opts.thermal = &thermal_data();
     water.bind_neutron(nd, opts);
-    geometry::SlabGeometry geo =
-        geometry::SlabGeometry::stack({{&water, 6.0}});
+    geometry::SlabGeometry geo = geometry::SlabGeometry::stack({{&water, 6.0}});
     transport::PencilBeam src(1.0e-3, {0.01, 0, 0}, {1, 0, 0},
                               ParticleType::neutron);
     physics::NeutronPhysicsOptions popts;

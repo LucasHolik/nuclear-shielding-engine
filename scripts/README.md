@@ -52,24 +52,39 @@ Runs both formatters from their committed configs, so a plain
 ./scripts/format.sh --help
 ```
 
-`--check` is the CI/pre-push gate — it reports unformatted files without editing.
-The formatters aren't fetched by the build; install them once.
-`clang-format`: `brew install clang-format` (or `apt-get install clang-format`).
-`ruff`: `pipx install ruff` (global, reusable), or get it with the pipeline's
-dev extra — `pip install -e 'tools/data_pipeline[dev]'`.
+`--check` is the CI/pre-push gate — it reports unformatted files without editing,
+and it is what the `lint` job runs.
+
+**Both formatter versions are PINNED**, because a formatter's version is part of
+the style: two clang-format majors reading one `.clang-format` produce different
+bytes. `format.sh` refuses a wrong one rather than reformatting the tree to it.
+The versions live with the styles they belong to (`.clang-format`,
+`tools/data_pipeline/pyproject.toml`), and the pip wheels are the same binary on
+every OS — including Windows on ARM, where the system package managers are the
+problem:
+
+```sh
+pip install clang-format==22.1.8 ruff==0.16.1
+```
+
+A system `clang-format` 22 or `ruff` 0.16 does just as well; the pin is on the
+version, not the install route. `CLANG_FORMAT=<path>` and `RUFF=<path>` pick a
+binary that isn't on `PATH`.
 
 ## `ci-linux.sh` — run the Linux CI jobs natively on Linux
 
-Runs the four `ubuntu-latest` CI jobs (`build-test`, `engine-headless`,
-`app-smoke`, `debug-build`) **directly on a Linux host** — no Docker, no image
+Runs the five `ubuntu-latest` CI jobs (`build-test`, `engine-headless`,
+`app-smoke`, `debug-build`, `lint`) **directly on a Linux host** — no Docker, no image
 build, no bind-mount — so it's the fastest way to gate a push when you're
 already on Linux. Build dirs are `build-ci/linux*`, separate from your dev
 trees. The `app-smoke` job is headless (xvfb + software GL), so it works over
 SSH or in a TTY; it needs `xvfb` and `libgl1-mesa-dri` installed (the script's
-`--help` prints the full apt line).
+`--help` prints the full apt line). The `lint` job needs the two pinned
+formatters above — the container runner carries them in the image instead, which
+is the one job where a native run can differ from CI by version.
 
 ```sh
-./scripts/ci-linux.sh             # all four Linux jobs, natively
+./scripts/ci-linux.sh             # all five Linux jobs, natively
 ./scripts/ci-linux.sh test debug  # a subset (aliases accepted)
 ./scripts/ci-linux.sh --clean     # hermetic: fresh configure + re-fetch
 ./scripts/ci-linux.sh --help
@@ -77,14 +92,14 @@ SSH or in a TTY; it needs `xvfb` and `libgl1-mesa-dri` installed (the script's
 
 ## `ci-linux-docker.sh` — run the Linux CI jobs in a Docker container
 
-Reproduces the same four jobs inside one Ubuntu container, so you can gate a
+Reproduces the same five jobs inside one Ubuntu container, so you can gate a
 push from **any** host — Mac, Windows, or Linux — in CI's exact pinned
 `ubuntu:24.04` environment. Slower to start than `ci-linux.sh` (it builds an
 image the first time) but host-independent. See **`../docker/README.md`** for
 usage, the job table, and caveats.
 
 ```sh
-./scripts/ci-linux-docker.sh          # all four Linux jobs
+./scripts/ci-linux-docker.sh          # all five Linux jobs
 ./scripts/ci-linux-docker.sh smoke    # just one (aliases accepted)
 ./scripts/ci-linux-docker.sh --help
 ```
@@ -102,10 +117,11 @@ backstop.
 No Docker involved — and deliberately so: there are no macOS containers, and
 native is higher fidelity anyway (Apple clang + libc++ + real GL is exactly the
 combination that has caught bugs the Linux jobs are structurally blind to:
-libc++-only link errors, newer-CMake test discovery). Runs the macOS CI leg
-plus the three ubuntu-only jobs, all natively: `build-test` (Release +
-`-Werror`), `engine-headless`, `app-smoke` (a real window opens for 60 frames —
-needs a logged-in GUI session), and `debug-build`. Build dirs are
+libc++-only link errors, newer-CMake test discovery). Runs all four macOS jobs
+natively: `build-test` (Release + `-Werror`), `engine-headless`, `debug-build`
+— the three ci.yml runs on macOS — plus `app-smoke` (a real window opens for 60
+frames, so it needs a logged-in GUI session), which ci.yml declares as a
+local-only macOS gap. `lint` is ubuntu-only and so is not here. Build dirs are
 `build-ci/mac*`, separate from your dev trees.
 
 ```sh

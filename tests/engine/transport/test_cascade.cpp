@@ -226,10 +226,17 @@ TEST_CASE("D5: select_absorber picks absorbers with the right frequencies",
     REQUIRE(sel->is_absorbing());
     switch(sel->kind())
     {
-    case data::PhotonProcess::photoelectric: ++pe_count; break;
-    case data::PhotonProcess::pair_nuclear: ++pair_n; break;
-    case data::PhotonProcess::pair_electron: ++pair_e; break;
-    default: FAIL("scattering process selected as absorber");
+    case data::PhotonProcess::photoelectric:
+      ++pe_count;
+      break;
+    case data::PhotonProcess::pair_nuclear:
+      ++pair_n;
+      break;
+    case data::PhotonProcess::pair_electron:
+      ++pair_e;
+      break;
+    default:
+      FAIL("scattering process selected as absorber");
     }
   }
   const auto sig = pm.sigmas(pb, E);
@@ -312,8 +319,7 @@ TEST_CASE("511 keV annihilation line in the lead flux spectrum",
   physics::ProcessManager pm = physics::make_photon_processes(&s.relax);
   transport::PencilBeam beam(2.0, {0, 0, 0}, {1, 0, 0});
 
-  const std::vector<double> edges = {0.485, 0.495, 0.505, 0.515, 0.525,
-                                     0.535};
+  const std::vector<double> edges = {0.485, 0.495, 0.505, 0.515, 0.525, 0.535};
   tally::TrackLengthTally flux(x /* unit-area slab volume */, edges);
   transport::LoopConfig cfg; // analog
   transport::Tallies tallies;
@@ -353,7 +359,8 @@ TEST_CASE("Pb K X-ray cluster from ~100 keV photons",
     return std::pair{flux.flux(0), flux.results(0).std_error() / x};
   };
 
-  const auto [on, se_on] = window_flux(physics::make_photon_processes(&s.relax));
+  const auto [on, se_on] =
+      window_flux(physics::make_photon_processes(&s.relax));
   const auto [off, se_off] = window_flux(physics::make_photon_processes());
   INFO("K-window flux: cascade on=" << on << " off=" << off);
   REQUIRE(on > 0.0);
@@ -386,7 +393,8 @@ TEST_CASE("A/B: cascade leaves a thin low-Z slab unchanged",
     return std::pair{t.transmission(), t.results().std_error()};
   };
 
-  const auto [on, se_on] = transmission(physics::make_photon_processes(&s.relax));
+  const auto [on, se_on] =
+      transmission(physics::make_photon_processes(&s.relax));
   const auto [off, se_off] = transmission(physics::make_photon_processes());
   INFO("on=" << on << " off=" << off);
   const double combined = std::sqrt(se_on * se_on + se_off * se_off);

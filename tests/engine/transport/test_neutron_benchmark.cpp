@@ -6,8 +6,9 @@
 // compatibility with an independent OpenMC 0.15.3 run of the identical slab on
 // the SAME ENDF/B-VIII.0 library neutron.bin was extracted from (a code-to-code
 // external reference). The analytic uncollided leg stays a self-contained
-// permanent physics anchor. See tests/references/neutron_slab_transmission.{json,
-// provenance.md} and openmc_slab_transmission.py.
+// permanent physics anchor. See
+// tests/references/neutron_slab_transmission.{json, provenance.md} and
+// openmc_slab_transmission.py.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
@@ -44,8 +45,9 @@ DataLibrary open_processed(const char *name)
 }
 } // namespace
 
-TEST_CASE("V-N5d: layered-slab neutron transmission (O2, rule-3 self-reference)",
-          "[neutron][benchmark][validation][committed]")
+TEST_CASE(
+    "V-N5d: layered-slab neutron transmission (O2, rule-3 self-reference)",
+    "[neutron][benchmark][validation][committed]")
 {
   // A 1D slab stack along +x: water (t_w) then iron (t_fe), a monoenergetic
   // fast-neutron pencil beam on the -x face (SlabGeometry, the V-N2b sibling).
@@ -113,9 +115,10 @@ TEST_CASE("V-N5d: layered-slab neutron transmission (O2, rule-3 self-reference)"
   // verified in-session). See neutron_slab_transmission.{json,provenance.md}
   // and openmc_slab_transmission.py. The comparison isolates transport/sampling
   // between two independent codes over identical pointwise data.
-  const double t_ref = 0.55368;      // OpenMC forward transmission (4e6 particles)
-  const double se_ref = 0.00027;     // its 1-sigma
-  const double se_eng = t_tot * transmission.relative_error(); // this run's 1-sigma
+  const double t_ref = 0.55368;  // OpenMC forward transmission (4e6 particles)
+  const double se_ref = 0.00027; // its 1-sigma
+  const double se_eng =
+      t_tot * transmission.relative_error(); // this run's 1-sigma
   const double combined = std::sqrt(se_eng * se_eng + se_ref * se_ref);
   INFO("engine T=" << t_tot << " +/- " << se_eng << " vs OpenMC " << t_ref
                    << " +/- " << se_ref << "  (delta="

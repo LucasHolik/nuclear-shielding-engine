@@ -37,8 +37,7 @@ namespace nse::transport
 namespace detail
 {
 struct NeutronPhysics;
-template <class Physics>
-class FlightLoop;
+template <class Physics> class FlightLoop;
 } // namespace detail
 
 class NeutronLoop

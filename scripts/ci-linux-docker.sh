@@ -9,13 +9,16 @@
 # use scripts/ci-linux.sh instead; reach for this one when you want the exact
 # ubuntu:24.04 environment CI uses, or when you are not on Linux at all.
 #
-# The CI workflow (.github/workflows/ci.yml) has four Linux jobs:
+# The CI workflow (.github/workflows/ci.yml) has five Linux jobs:
 #     build-test       Release + -Werror, engine + app + tests   (ubuntu leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
 #     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
-# This script reproduces all four inside one Ubuntu container, so you can gate
-# every push locally instead of burning GitHub minutes.
+#     lint             formatting (C++ AND Python) + the Python lint rules
+# This script reproduces all five inside one Ubuntu container, so you can gate
+# every push locally instead of burning GitHub minutes. The container carries
+# the PINNED formatters, so the lint job needs nothing installed on the host -
+# which is the one job where a native run can differ from CI by version.
 #
 # What it does NOT cover (see docker/README.md "Caveats"):
 #   - the macOS jobs   -> run natively on a Mac:         scripts/ci-mac.sh
@@ -111,12 +114,29 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
   }
 
+  run_lint() {
+    echo "::: lint (formatting, C++ and Python, + the Python lint rules) :::"
+    # Two different questions, and the job asks both:
+    #   FORMAT  every C++ and Python file is a fixed point under the PINNED
+    #           formatters (.clang-format and tools/data_pipeline/pyproject.toml
+    #           each say why the version is part of the style). format.sh
+    #           REFUSES a wrong one, so green here means the pinned pair ran.
+    #   LINT    the rule set pyproject NAMES, not ruff's version-dependent
+    #           defaults. The data pipeline is Phase 0's project gate and its
+    #           own pytest suite runs nowhere yet (up_next.txt U4), so this is
+    #           the only automated check it has.
+    scripts/format.sh --check
+    echo "==> ruff check tools/data_pipeline"
+    ruff check tools/data_pipeline
+  }
+
   for job in $JOBS; do
     case "$job" in
       build-test)      run_build_test ;;
       engine-headless) run_engine_headless ;;
       app-smoke)       run_app_smoke ;;
       debug-build)     run_debug_build ;;
+      lint)            run_lint ;;
       *) echo "ci-linux-docker.sh: unknown job '$job'" >&2; exit 2 ;;
     esac
   done
@@ -150,6 +170,7 @@ while [[ $# -gt 0 ]]; do
     engine-headless|headless) SELECTED+=(engine-headless) ;;
     app-smoke|smoke)          SELECTED+=(app-smoke) ;;
     debug-build|debug)        SELECTED+=(debug-build) ;;
+    lint|fmt|format)          SELECTED+=(lint) ;;
     *) echo "ci-linux-docker.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -157,7 +178,7 @@ done
 
 # Default: run every job, in CI order.
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
-  SELECTED=(build-test engine-headless app-smoke debug-build)
+  SELECTED=(build-test engine-headless app-smoke debug-build lint)
 fi
 
 command -v docker >/dev/null 2>&1 || { echo "ci-linux-docker.sh: docker not found on PATH" >&2; exit 1; }

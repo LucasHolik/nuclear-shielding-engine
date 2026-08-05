@@ -118,9 +118,7 @@ def extract(
 
         for mt, (e_inc_ev, dists) in sorted(data.get("angular", {}).items()):
             if mt == 525:  # elastic angular distributions f(mu|E)
-                entries += _angular_entries(
-                    z, TABLE_ELASTIC_ANGULAR, e_inc_ev, dists
-                )
+                entries += _angular_entries(z, TABLE_ELASTIC_ANGULAR, e_inc_ev, dists)
 
         # Derived stopping cross sections (docs/data_format.md 2.5), eV*barns
         # from stopping.py, converted and windowed here like everything else.

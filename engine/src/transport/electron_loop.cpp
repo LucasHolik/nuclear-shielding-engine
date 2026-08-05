@@ -340,8 +340,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     // replaced by the moment-matched sample — mean unchanged, variance
     // Omega2 * traversed — and the audit books the SAMPLED loss, so V4
     // closes per history by construction. No draw when the switch is off.
-    double e_new =
-        mat.electron_energy_at_restricted_range(r_here - traversed);
+    double e_new = mat.electron_energy_at_restricted_range(r_here - traversed);
     if(cfg_.electron_straggling && e_new < p.energy && traversed > 0.0)
     {
       const double mean_loss = p.energy - e_new;
@@ -384,8 +383,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     // bump up the final sub-move (traversed inside `cell` by construction)
     // separates that benign face-grazing from a genuine straddle.
     assert((!exact || crossed || nav_.find_cell(p.position) == cell ||
-            nav_.find_cell(p.position - p.direction * kBoundaryBump) ==
-                cell) &&
+            nav_.find_cell(p.position - p.direction * kBoundaryBump) == cell) &&
            "E5 exact-boundary mode: a completed step landed outside its "
            "cell");
 

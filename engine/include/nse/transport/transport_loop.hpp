@@ -38,9 +38,9 @@ namespace nse::transport
 // per-process or loop edits.
 struct WeightControl
 {
-  bool implicit_capture = false;   // survival biasing (docs @eq:implicit)
-  bool roulette = false;           // Russian roulette below roulette_weight
-  double roulette_weight = 1e-4;   // w_min
+  bool implicit_capture = false; // survival biasing (docs @eq:implicit)
+  bool roulette = false;         // Russian roulette below roulette_weight
+  double roulette_weight = 1e-4; // w_min
   // Survival probability p in (0, 1]. The closed end is deliberate and is what
   // sim::validate() R16 accepts: p = 1 is inert (the particle always survives
   // and its weight is unchanged), not invalid — which is exactly why R22 does
@@ -196,8 +196,7 @@ struct StepAudit
 namespace detail
 {
 struct PhotonPhysics;
-template <class Physics>
-class FlightLoop;
+template <class Physics> class FlightLoop;
 } // namespace detail
 
 class TransportLoop
