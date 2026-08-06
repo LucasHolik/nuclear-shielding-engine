@@ -229,7 +229,7 @@ is the backstop.
 
 The whole suite plus `nse_cli` under ASan + UBSan — a **separate CI leg** with
 its own workflow (`.github/workflows/sanitisers.yml`) and its own nightly
-cadence, because at ~40 minutes against the `ci-*` gate's ~2 it cannot live
+cadence, because at ~50 minutes measured against the `ci-*` gate's ~2 it cannot live
 inside that gate without killing it. See
 **[`sanitiser/README.md`](sanitiser/README.md)** for the job, the flags, why
 TSan is not in it, and who owns the nightly when it goes red.
