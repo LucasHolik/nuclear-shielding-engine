@@ -17,9 +17,10 @@
 #     sanitiser  .github/workflows/sanitisers.yml <-> scripts/sanitiser/*.{sh,bat}
 #
 # They are separate legs because they run on different cadences: the main leg
-# is the gate before a push, the sanitiser leg is a nightly that costs ~40
-# minutes (up_next.txt U3, and sanitisers.yml's own header). Merging them would
-# put a 40-minute job in a 2-minute gate, which is how a gate stops being run.
+# is the gate before a push, the sanitiser leg is a nightly that costs ~17
+# minutes on current hardware and ~50 on a 4-core box (up_next.txt U3, and
+# sanitisers.yml's own header). Merging them would put a job of tens of minutes
+# in a 2-minute gate, which is how a gate stops being run.
 # Adding a leg is adding a declaration - not editing the parser below.
 #
 # A DELIBERATE gap is still allowed, but it has to be DECLARED, in the
@@ -352,6 +353,28 @@ foreach(leg IN LISTS legs)
       get_filename_component(src_base "${src}" NAME)
       read_lines("${src}" src_lines)
       foreach(line IN LISTS src_lines)
+        # A COMMENT DOES NOT CONFIGURE ANYTHING. Every half of a leg discusses
+        # its compiler in prose directly beside the command that sets it, so
+        # without this a half that DROPS -DCMAKE_CXX_COMPILER from its real
+        # configure still reads as naming one, purely on the strength of a
+        # sentence about it. The two halves then build with different compilers
+        # and the check reports parity - the exact drift this section exists to
+        # catch. Skipped BEFORE the match rather than filtered after it.
+        #
+        # All three comment syntaxes this check can meet, because the file set
+        # is a workflow plus every runner in the leg: `#` for YAML and bash,
+        # `rem` for cmd. The .bat is exempt from having to name a compiler (it
+        # configures nothing), which is exactly why a `rem` naming one must not
+        # count - it would satisfy `runner_named` on behalf of the .sh that had
+        # quietly stopped naming it.
+        #
+        # ONE regex, not an OR chain, per the note at the default-job-list parse
+        # below: CMake leaves CMAKE_MATCH_n from the LAST branch it evaluated
+        # rather than the one that matched. Nothing here reads a capture, but
+        # the next `if` does, and the habit is what keeps that true.
+        if(line MATCHES "^[ \t]*(#|[Rr][Ee][Mm][ \t])")
+          continue()
+        endif()
         if(line MATCHES "-DCMAKE_CXX_COMPILER=([^ \t]+)")
           set(token "${CMAKE_MATCH_1}")
           # Substring, not regex: the runner spells it "${CXX:-clang++}" so an
@@ -379,9 +402,17 @@ different claims")
 image ships")
     endif()
     if(NOT runner_named)
+      # Rendered to text FIRST, because the patterns are a LIST. Interpolated
+      # raw, its `;` separators survive into the string, list(APPEND) splits
+      # that one failure back into two elements, and the report below - which
+      # turns `;` into a bullet - prints them as two findings whose second half
+      # ("scripts/sanitiser/*.bat names -DCMAKE_CXX_COMPILER") asserts the
+      # opposite of what is wrong. Same trap read_lines() guards against, from
+      # the other direction.
+      string(REPLACE ";" ", " runner_patterns "${leg_runners_${leg}}")
       list(APPEND failures
         "leg '${leg}' is declared a ${want} build, but no runner under \
-${leg_runners_${leg}} names -DCMAKE_CXX_COMPILER, so a local run would not \
+${runner_patterns} names -DCMAKE_CXX_COMPILER, so a local run would not \
 reproduce the hosted one")
     endif()
   endif()

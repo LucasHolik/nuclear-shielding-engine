@@ -111,9 +111,14 @@ jobs:
       # over gcc on x86-64 and builds clean under -Werror.
       # docs/edge_cases.txt carries the full measurement.
       #
-      # The runner names the same compiler. They must agree - the `ci parity`
-      # case compares JOBS, not compilers, so this is prose and a CMake warning
-      # rather than an enforced check. ubuntu-latest ships clang, so no install.
+      # The runner names the same compiler, and that agreement is ENFORCED: the
+      # `ci parity` case declares this leg a clang build (leg_compiler_sanitiser
+      # in tests/process/check_ci_parity.cmake) and requires every file in it
+      # that configures to name that compiler - so moving this line to g++, or
+      # dropping it, fails the case rather than drifting. Moving BOTH halves
+      # together fails too, the declaration being in the checker. The CMake
+      # warning on gcc + aarch64 remains the backstop for a hand-run configure,
+      # which no CI check can see. ubuntu-latest ships clang, so no install.
       - name: Configure (Debug, no GUI, clang, ASan+UBSan)
         run: >
           cmake -B build -DCMAKE_CXX_COMPILER=clang++

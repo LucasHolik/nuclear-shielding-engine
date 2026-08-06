@@ -268,3 +268,71 @@ has already documented once.
   taken as the more specific, and the tension is written down rather than
   silently resolved. If a red mark on the pull request is what is actually
   wanted, that is a different decision with a different cost.
+
+  A NUMBER THIS FILE CANNOT RECONCILE, left for whoever has the run logs.
+  docs/edge_cases.txt says the gcc/aarch64 discovery run was "still 300 tests
+  short after four hours"; six other places - CMakeLists.txt, CLAUDE.md,
+  scripts/sanitiser/README.md, sanitise-linux.sh, this file, and edge_cases.txt
+  itself forty lines later - say 150, for what reads as the same M5 / gcc /
+  four-hour comparison. They may be two different runs. Not silently changed to
+  agree: the standing rule is that a quoted number is one that was actually
+  measured, and picking the majority figure would be inventing which run each
+  sentence meant.
+
+
+-------------------------------------------------------------------------------
+9. POST-MERGE REVIEW OF THIS BRANCH (2026-08-06)
+-------------------------------------------------------------------------------
+A read of every change above against the code, with the parity checker probed
+by MUTATION rather than by reading, on the same principle section 5 used. Three
+defects, all in the new work, all fixed on claude/u3-changes-review-5lk779.
+The suite and the leg itself were unaffected - these are defects in the CHECK
+and in what the files CLAIM, not in the engine.
+
+  A COMMENT COUNTED AS CONFIGURING, so the compiler check could be satisfied by
+  prose. Section 2b matched -DCMAKE_CXX_COMPILER on ANY line, comments included,
+  and both halves of this leg discuss the compiler at length directly above the
+  command that sets it. Deleting the flag from the real configure - in the
+  workflow's `run:` or the runner's cmake line - while leaving any sentence that
+  mentions it left `workflow_named`/`runner_named` true and the check reporting
+  parity, with the hosted half on the image's default gcc and the local half on
+  clang. That is precisely the drift 9cbce41 added the section to prevent.
+  Demonstrated both ways before the fix and refused both ways after it. Comment
+  lines are now skipped before the match, for all three syntaxes the check can
+  meet (`#` for YAML and bash, `rem` for cmd) - the .bat matters because it is
+  EXEMPT from naming a compiler, so a `rem` there could have vouched for a .sh
+  that had stopped naming one.
+
+  ONE FAILURE PRINTED AS TWO, THE SECOND OF THEM FALSE. The `runner_named`
+  message interpolated ${leg_runners_${leg}}, which is a LIST; its `;`
+  separators survived into the string, list(APPEND) split that single failure
+  into two elements, and the final report - which turns `;` into a bullet -
+  rendered the tail as its own finding reading "scripts/sanitiser/*.bat names
+  -DCMAKE_CXX_COMPILER", the opposite of what was wrong. The same `;` trap
+  read_lines() already guards against on the way in. Joined to text before use.
+
+  THE WORKFLOW STILL DENIED THE CHECK THAT NOW EXISTS. sanitisers.yml said the
+  compiler agreement was "prose and a CMake warning rather than an enforced
+  check". True when it was written; 9cbce41 made it enforced and updated
+  CLAUDE.md, scripts/sanitiser/README.md and up_next.txt but not the workflow,
+  so the one file a reader is most likely to edit told them the guard-rail was
+  not there. Rewritten to say what the check does.
+
+  STALE COST FIGURES, from the same commit that changed the quoted figure.
+  50402d8 moved the project to "~17 min on current hardware, ~50 on 4 cores" and
+  missed three sentences still saying "40 minutes": check_ci_parity.cmake's
+  header, docs/edge_cases.txt, and up_next.txt's U3 entry. Corrected.
+
+VERIFIED HERE, on a 4-core x86-64 container:
+  the parity case green on the real tree, and ELEVEN mutation probes each
+  refused - compiler moved in either half, moved in both together, dropped from
+  either half, dropped-from-.sh-while-.bat-comments-it, a job dropped from a
+  runner, a job renamed in a workflow, a main-leg job dropped, an undeclared
+  third workflow, an unrecognised runner in a leg directory, and a second
+  default job list.
+  The runner's PREFLIGHT, on a box that genuinely had clang without
+  libclang-rt-dev: it exits 1 naming the package, without reaching cmake.
+  The leg itself CONFIGURES AND BUILDS CLEAN under clang + NSE_WERROR=ON +
+  NSE_SANITIZE=ON. The full sanitised ctest run was still going when this was
+  written and is NOT claimed here - section 5's 453/453 remains the maintainer's
+  measurement, not one reproduced in this session.

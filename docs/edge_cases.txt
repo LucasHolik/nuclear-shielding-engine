@@ -1916,10 +1916,10 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   ACCEPTABLE, and handled by NAMING it rather than gating on it:
   scripts/sanitiser/sanitise-linux.sh reads /proc/sys/vm/mmap_rnd_bits before
   configuring and WARNS, with `sudo sysctl -w vm.mmap_rnd_bits=28`, so the
-  40-minute job does not first fail inscrutably. A warning and not a refusal
-  because newer sanitiser runtimes cope with 32 bits - refusing would block
-  hosts on which the leg runs fine, to prevent a failure that already prints
-  something once you know what it means. The same text is in
+  tens-of-minutes job does not first fail inscrutably. A warning and not a
+  refusal because newer sanitiser runtimes cope with 32 bits - refusing would
+  block hosts on which the leg runs fine, to prevent a failure that already
+  prints something once you know what it means. The same text is in
   scripts/sanitiser/README.md, which is where someone who did not run the
   script will look.
 
