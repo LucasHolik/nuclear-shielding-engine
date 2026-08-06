@@ -8,12 +8,25 @@ ask for it (manual dispatch) or tag a release.
 - `Dockerfile` — an `ubuntu:24.04` image with the exact apt deps the
   `ubuntu-latest` CI jobs install (GLFW build deps, plus `xvfb` +
   `libgl1-mesa-dri` for the software-GL smoke run) and the toolchain
-  (`build-essential`, `cmake`, `ninja`, `git`).
+  (`build-essential`, `cmake`, `ninja`, `git`). It also carries **`clang`**,
+  which only the sanitiser leg uses — the five jobs above are gcc builds. That
+  is not a spare: gcc's ASan runtime costs ~189x on allocation-heavy code on
+  aarch64 against clang's ~3x, which is the difference between a 50-minute leg
+  and an unusable one from an Apple-Silicon host.
 - `../scripts/ci-linux-docker.sh` — host wrapper: builds the image once, then
   runs the jobs in a container with the repo bind-mounted.
 - `../scripts/ci-linux-docker.bat` — the same wrapper for a **Windows** host.
   It ports the host half only and re-enters the `.sh` inside the container, so
   the jobs are defined once. Needs Docker Desktop in Linux-container mode.
+- `../scripts/sanitiser/sanitise-linux.sh --docker` (and
+  `../scripts/sanitiser/sanitise-linux-docker.bat` from a Windows host) — a
+  **second CI leg**
+  (ASan+UBSan, nightly) reusing this same image rather than adding one of its
+  own — the image carries `clang` for it, which is the leg's one requirement
+  beyond what the gcc jobs already need. It builds the image under the same name
+  and runs a container with `--cap-add=SYS_PTRACE`, which is what LeakSanitizer
+  needs to walk the process at exit. See
+  [`../scripts/sanitiser/README.md`](../scripts/sanitiser/README.md).
 
 > Already on Linux and don't need the pinned `ubuntu:24.04` environment?
 > `scripts/ci-linux.sh` runs the same five jobs **natively** on your host —
@@ -96,7 +109,11 @@ fetches deps and does a full compile.
   Remove-Item scripts\*.sh; git checkout -- scripts
   ```
 
-  All five shell scripts live in `scripts/`, so that is the whole of it.
+  That is the whole of what **this** runner needs: the five scripts it can
+  invoke all sit directly in `scripts/`. Use `Remove-Item -Recurse scripts\*.sh`
+  to sweep `scripts/sanitiser/` as well — though that one cannot be affected:
+  the `*.sh` pin predates every file in it, and a git attribute applies at
+  checkout, so those have never been checked out without it.
   Deleting first is what forces the re-checkout: with the file gone git has
   something to restore, whereas an intact CRLF copy looks *unmodified* to it,
   its own copy already matching once the CRLF is stripped on read. Nothing is
