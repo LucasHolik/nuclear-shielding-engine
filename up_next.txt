@@ -33,10 +33,32 @@ leg) and U4 (the pipeline's own tests) are untouched and are what remains
 before G2. Both are CI plumbing on Linux and neither needs hardware we lack, so
 nothing in the queue is now blocked on anything but time.
 
-One item is still outstanding but belongs to U5 rather than to the window's
-gate: scripts\ci-linux-docker.bat has not yet been reported on ARM Windows. It
-runs the LINUX jobs in a container, so it tests the host half and the image,
-not the engine - a failure there would be a runner fix, not a physics one.
+ONE CHECK IS DECLARED UNDONE RATHER THAN PENDING: ci-linux-docker.bat on ARM
+Windows. It cannot be run on the hardware available - Docker Desktop needs
+WSL2 or Hyper-V, those need nested virtualisation inside the guest, and the
+Windows-on-ARM VM on an Apple-Silicon Mac does not provide it. Written down
+rather than left looking like something still in flight, because the two read
+identically in a queue and only one of them is ever going to change.
+
+WHAT IT WOULD HAVE ADDED, which is close to nothing, and this is the reason it
+is not worth chasing:
+  * The script has NO host-architecture logic at all - checked, not assumed:
+    its only architecture flag, --amd64, selects the CONTAINER platform, and
+    nothing in it reads the host's. So "the .bat on ARM Windows" and "the .bat
+    on x86-64 Windows" differ in nothing the script itself does, and the second
+    has passed.
+  * The arm64 side of the CONTAINER is reachable without Windows at all: on the
+    Apple-Silicon Mac, ci-linux-docker.sh builds the same image, arm64 by
+    default (docker/README.md).
+  So the slice that is genuinely uncovered is cmd.exe on ARM parsing a file
+  that cmd.exe on x86-64 already parsed - the same OS component, on a file
+  format that has no architecture dependence.
+
+The failure mode is documented where someone will hit it: the runner's
+"docker not found" message now says a Windows VM may not be able to install
+Docker at all and points at the host OS, and docker/README.md carries the same
+caveat. The Windows JOBS are unaffected either way - ci-windows.bat is native
+MSVC and needs no Docker.
 
 THIS ORDER CHANGED ONCE, ON THE DAY U5 WAS WRITTEN. U5 was slotted BEFORE U2 on
 the understanding that the Windows build was broken and therefore blocked it.
@@ -96,10 +118,12 @@ note above depends on it having gone first.
 -------------------------------------------------------------------------------
 U5  WINDOWS AS A DEVELOPMENT HOST                        *** DONE 2026-08-05 ***
 -------------------------------------------------------------------------------
-Status:   LANDED AND EXERCISED. Both new .bat files have since run on a real
-          Windows box: build.bat clean, ci-linux-docker.bat green on four of
-          five jobs, the fifth catching a real gap in the line-ending fix,
-          now closed.
+Status:   LANDED AND EXERCISED. Both new .bat files have run on a real Windows
+          box: build.bat clean, ci-linux-docker.bat green on four of five jobs,
+          the fifth catching a real gap in the line-ending fix, now closed.
+          One check is DECLARED UNDONE rather than pending - the container
+          runner on ARM Windows, which the available hardware cannot host. The
+          reason, and why it costs nothing, are under WHERE THE QUEUE STANDS.
 Raised:   2026-08-05, from a Windows box with the MSVC C++ tools installed
 Needs:    (to verify) the same Windows machine U2 needs, plus Docker Desktop in
           LINUX-container mode
