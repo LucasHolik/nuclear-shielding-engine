@@ -79,6 +79,23 @@ set(leg_runners_sanitiser "scripts/sanitiser/*.sh" "scripts/sanitiser/*.bat")
 set(leg_os_rules_sanitiser
     "^sanitise-linux=linux" "^sanitise-mac=macos" "^sanitise-windows=windows")
 
+# Optional per leg: the leg's two halves must configure with the SAME compiler.
+#
+# Job names and OSes are not the only thing that can drift between a workflow
+# and the runners reproducing it. The sanitiser leg is the one place in this
+# project that names a compiler at all - it is a clang build everywhere, because
+# gcc's ASan runtime costs ~189x on aarch64 (docs/edge_cases.txt) - and it names
+# it TWICE, once per half. If those two disagreed, "it passed locally" and "it
+# passed in CI" would stop being the same claim, which is the whole point of the
+# rule; and here they would not even take the same TIME. Nothing above catches
+# that, because the job name would still match.
+#
+# Declared per leg rather than globally: the `main` leg deliberately uses each
+# platform's own compiler and names none, so demanding a compiler there would be
+# wrong. A leg that sets this must name the compiler in every half; a leg that
+# does not is not checked.
+set(leg_compiler_sanitiser "clang++")
+
 # --- helpers ----------------------------------------------------------------
 
 # Read a file as a list of lines, keeping literal semicolons intact - a line
@@ -318,6 +335,56 @@ foreach(leg IN LISTS legs)
     list(APPEND runners_for_${os} "${base}")
   endforeach()
   list(REMOVE_DUPLICATES runner_oses)
+
+  # --- 2b. the leg's compiler, where it declares one ------------------------
+  #
+  # Only legs that set leg_compiler_<leg> are checked, and only the files that
+  # actually configure are required to name it: sanitise-linux-docker.bat
+  # invokes no cmake at all - it runs the .sh inside the container - so
+  # demanding a compiler there would be demanding a second copy of the very
+  # thing the .bat exists to avoid duplicating.
+  if(DEFINED leg_compiler_${leg})
+    set(want "${leg_compiler_${leg}}")
+    set(workflow_named FALSE)
+    set(runner_named FALSE)
+    set(sources "${REPO}/${workflow}" ${runners})
+    foreach(src IN LISTS sources)
+      get_filename_component(src_base "${src}" NAME)
+      read_lines("${src}" src_lines)
+      foreach(line IN LISTS src_lines)
+        if(line MATCHES "-DCMAKE_CXX_COMPILER=([^ \t]+)")
+          set(token "${CMAKE_MATCH_1}")
+          # Substring, not regex: the runner spells it "${CXX:-clang++}" so an
+          # override stays possible, and `+` is a regex metacharacter anyway.
+          string(FIND "${token}" "${want}" pos)
+          if(pos EQUAL -1)
+            list(APPEND failures
+              "leg '${leg}' is declared a ${want} build, but ${src_base} \
+configures with -DCMAKE_CXX_COMPILER=${token}. Both halves of a leg compile the \
+same job: if they disagree then 'it passed locally' and 'it passed in CI' are \
+different claims")
+          endif()
+          if(src STREQUAL "${REPO}/${workflow}")
+            set(workflow_named TRUE)
+          else()
+            set(runner_named TRUE)
+          endif()
+        endif()
+      endforeach()
+    endforeach()
+    if(NOT workflow_named)
+      list(APPEND failures
+        "leg '${leg}' is declared a ${want} build, but ${workflow} names no \
+-DCMAKE_CXX_COMPILER at all, so the hosted half would use whatever the runner \
+image ships")
+    endif()
+    if(NOT runner_named)
+      list(APPEND failures
+        "leg '${leg}' is declared a ${want} build, but no runner under \
+${leg_runners_${leg}} names -DCMAKE_CXX_COMPILER, so a local run would not \
+reproduce the hosted one")
+    endif()
+  endif()
 
   # Every OS the workflow builds on must have a runner, or the rule is vacuous
   # there.
