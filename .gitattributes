@@ -10,3 +10,13 @@
 # this line a Windows checkout hands the build a CRLF scenario and turns both
 # of those comparisons red on the one platform they exist to protect.
 *.nse text eol=lf
+
+# Shell scripts are LF on every platform, for the mirror-image reason to the
+# .bat rule above: bash treats a trailing CR as part of the token, so a CRLF
+# script fails on its own syntax. It was harmless while no Windows checkout
+# ever RAN one - and stopped being harmless with scripts\ci-linux-docker.bat,
+# which bind-mounts this tree into a Linux container and runs
+# scripts/ci-linux-docker.sh inside it. With Git for Windows defaulting to
+# core.autocrlf=true, a Windows checkout would hand bash a CRLF script and the
+# container would die on line 1 of a file nobody had touched.
+*.sh text eol=lf
