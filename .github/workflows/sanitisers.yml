@@ -1,0 +1,145 @@
+name: Sanitisers
+
+# The sanitiser leg: the whole suite under AddressSanitizer +
+# UndefinedBehaviorSanitizer. Reproduced locally by
+# `scripts/sanitiser/sanitise-linux.sh` (natively on Linux, or `--docker` from
+# any host), and the `ci parity` ctest case holds the two definitions to the
+# same jobs on the same platforms — exactly as it does for ci.yml and the
+# scripts/ci-* runners.
+#
+# WHY THIS IS A SEPARATE WORKFLOW AND A SEPARATE RUNNER DIRECTORY, rather than
+# a sixth job in ci.yml. Two reasons, and they point the same way:
+#
+#   COST, measured on three machines: ~1000 s (~17 min) on an Apple M5 with 10
+#   container cores, and ~50 min on a 4-core x86-64 box (2816 s of ctest; 2520 s
+#   for the same suite during the G1 review), against ~120 s for the whole suite
+#   in Release. The scripts/ci-* runners are
+#   the gate people actually run before pushing — for most changes they are the
+#   only CI that ever runs — and a job of tens of minutes dropped into a 2-minute gate
+#   does not get run. It gets skipped by hand, every time, and then "the local
+#   runners reproduce CI" is no longer true. Keeping the fast gate fast is what
+#   keeps it honest.
+#
+#   CADENCE. ci.yml fires on workflow_dispatch and on version tags; this leg
+#   wants a nightly. A `schedule:` on ci.yml would fire all twelve of its jobs
+#   every night to get one, and gating them apart with `if:` would make one
+#   workflow describe two different things.
+#
+# The separation costs nothing in enforcement: check_ci_parity.cmake reads a
+# LIST of legs, this is one of them, and a workflow under .github/workflows/
+# that is not a declared leg is an error there rather than a silence.
+#
+# WHO NOTICES WHEN IT GOES RED — decided here rather than discovered later,
+# because a nightly job nobody reads is worse than no nightly job. GitHub sends
+# scheduled-workflow failure notifications to the user who most recently
+# EDITED the cron schedule, so ownership follows this file: whoever changes the
+# line below owns the red builds after it. Two consequences of `schedule:`
+# worth knowing before you rely on it — it runs only on the default branch, so
+# a break on a feature branch waits for the merge; and GitHub disables
+# scheduled workflows in a repository with 60 days of no activity, and emails
+# before it does.
+on:
+  schedule:
+    # 03:00 UTC nightly — off-peak, so the job is not queued behind a working
+    # day, and far from any tag push.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  # ONE job, and TSan is deliberately not a second one. TSan cannot combine
+  # with ASan (they claim the same shadow memory), so it is a separate build —
+  # and it has nothing to find until stage G2 introduces the first thread in
+  # the project. plan.txt D15 owns it; it arrives with the code it is for.
+  #
+  # LINUX ONLY, and NO gap to declare. Every runner for this leg runs THIS job:
+  # `sanitise-linux.sh` natively or with --docker, and
+  # `sanitise-linux-docker.bat` from a Windows host. All three are Linux
+  # runners in the parity check's sense, because the OS that matters is the
+  # one the JOB runs on, not the one the developer is sitting at — the same
+  # reading that makes `ci-linux-docker.bat` a Linux runner.
+  #
+  # There is no NATIVE macOS or Windows sanitiser job, and that is a decision:
+  #   macOS/arm64   has no LeakSanitizer. Confirmed on an M-series Mac, not
+  #                 assumed: `ASAN_OPTIONS=detect_leaks=1` aborts with
+  #                 "detect_leaks is not supported on this platform". A job
+  #                 there would report a pass for a check that never ran.
+  #   Windows/MSVC  has AddressSanitizer but no UBSan at all, so it could only
+  #                 ever be half of this job wearing its whole name. The root
+  #                 CMakeLists refuses -DNSE_SANITIZE=ON there and says why.
+  # The one thing a native macOS leg WOULD add is libc++'s container
+  # annotations: a read past a vector's size but inside its capacity is caught
+  # there and is NOT caught by this job, because libstdc++ leaves those
+  # annotations off unless _GLIBCXX_SANITIZE_VECTOR is defined (measured on
+  # gcc 13, both ways). That is a real hole in this leg and it is OPEN — the
+  # fix belongs on Linux, where it is one define, rather than in a macOS runner
+  # nobody would run nightly.
+  asan-ubsan:
+    runs-on: ubuntu-latest
+    # The hosted runner is nearer the 4-core figure than the M5 one, and a cold
+    # first run rebuilds the pinned deps too. 120 minutes is generous — a
+    # sanitiser leg that times out reports nothing at all, which is the one
+    # outcome worse than red.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      # Its own cache key: these deps are built with -fsanitize and must never
+      # be handed to an ordinary job, nor take one of theirs.
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-sanitise-${{ hashFiles('cmake/*.cmake') }}
+      # NSE_BUILD_APP=OFF for two reasons: the GUI's driver stack is not ours to
+      # sanitise (software GL leaks by design and would bury the report), and it
+      # holds the leg to the code a G2 race could ever reach. The flags
+      # themselves are behind NSE_SANITIZE in the root CMakeLists, so this line
+      # and the runner's cannot drift into sanitising different things.
+      #
+      # CLANG, and this leg is the only thing in the project that is not built
+      # with its platform's usual compiler. Every other job keeps gcc / Apple
+      # clang / MSVC because for those the compiler IS the thing under test;
+      # this one looks for memory errors and UB in our source, which are the
+      # same defects under either. ASan is LLVM's own project and gcc carries a
+      # port of it.
+      #
+      # The reason is measured: on aarch64 (an Apple-Silicon Mac running this
+      # leg in the container) gcc's ASan runtime is pathological on
+      # allocation-heavy code, which a Monte Carlo suite entirely is. Same
+      # machine, same flags, one allocation-churn benchmark: 0.21 s unsanitised,
+      # 39.98 s under gcc (189x), 0.65 s under clang (3.0x) - and the real suite
+      # ran 37-60x slower there than on a slower x86-64 box. clang costs ~8%
+      # over gcc on x86-64 and builds clean under -Werror.
+      # docs/edge_cases.txt carries the full measurement.
+      #
+      # The runner names the same compiler. They must agree - the `ci parity`
+      # case compares JOBS, not compilers, so this is prose and a CMake warning
+      # rather than an enforced check. ubuntu-latest ships clang, so no install.
+      - name: Configure (Debug, no GUI, clang, ASan+UBSan)
+        run: >
+          cmake -B build -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_BUILD_TYPE=Debug -DNSE_BUILD_APP=OFF
+          -DNSE_WERROR=ON -DNSE_SANITIZE=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test (whole suite)
+        env:
+          # detect_leaks is the Linux default and is stated rather than assumed;
+          # halt_on_error is ASan's counterpart to the build's
+          # -fno-sanitize-recover=undefined; print_stacktrace is what makes a
+          # UBSan report say how the line was reached, not just which line.
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1"
+        run: ctest --test-dir build --output-on-failure --parallel
+      # The suite covers nse_cli_io; it does not cover the EXECUTABLE. These
+      # three are the only place this leg sees the CLI's own main(), argument
+      # handling and file I/O — the same three checks the ci-* jobs make.
+      - name: CLI (validate, print-idempotence, short run)
+        shell: bash
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1"
+        run: |
+          set -euo pipefail
+          build/cli/nse_cli validate examples/cask.nse
+          build/cli/nse_cli print examples/cask.nse | diff - examples/cask.nse
+          build/cli/nse_cli run examples/cask.nse --histories 20 --quiet > /dev/null

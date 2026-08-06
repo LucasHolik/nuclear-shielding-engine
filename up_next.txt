@@ -27,11 +27,15 @@ then U2 (it can change source), then U5 alongside it, then U3 (CI only). U4 is
 optional and can ride along with U3. As executed: U1, then U2 and U5 together
 (they shared a machine and a feedback loop), leaving U3 and U4.
 
-WHERE THE QUEUE STANDS (2026-08-05): U1, U2 and U5 all DONE - the entire
-Windows half of this window is closed, on both architectures. U3 (a sanitiser
-leg) and U4 (the pipeline's own tests) are untouched and are what remains
-before G2. Both are CI plumbing on Linux and neither needs hardware we lack, so
-nothing in the queue is now blocked on anything but time.
+WHERE THE QUEUE STANDS (2026-08-06): U1, U2, U5 and U3 all DONE. The Windows
+half of this window closed on 08-05 on both architectures; the sanitiser leg
+landed on 08-06, as its OWN leg rather than a sixth ci.yml job - see U3 for
+why, and for the one part of it still unexercised - the hosted nightly, which
+cannot fire until this is on the default branch. U4 (the
+data pipeline's own tests) is the ONLY entry left, and it is untouched: it was
+optional and was not asked for alongside U3. It is CI plumbing on Linux and
+needs no hardware we lack, so the queue is blocked on nothing but time. When U4
+lands, G2 starts.
 
 ONE CHECK IS DECLARED UNDONE RATHER THAN PENDING: ci-linux-docker.bat on ARM
 Windows. It cannot be run on the hardware available - Docker Desktop needs
@@ -519,10 +523,217 @@ the reformat above.
 
 
 -------------------------------------------------------------------------------
-U3  A SANITISER LEG IN CI
+U3  A SANITISER LEG IN CI                                *** DONE 2026-08-06 ***
 -------------------------------------------------------------------------------
-Status:   open
+Status:   DONE, and RUN. The leg exists in a workflow and in a runner, both
+          halves held to the parity rule by the same ctest case, and the whole
+          suite plus nse_cli has been through it once on this branch - see
+          FIRST RUN below for the numbers and what they do and do not settle.
 Was:      future_work.txt FW-2, moved here because G2 is what makes it urgent
+
+
+WHAT LANDED, AND THE ONE DECISION THAT CHANGED
+
+The SHAPE below said "the leg exists in ci.yml and in every runner that can
+host it". It landed as a SEPARATE LEG instead - its own workflow, its own
+runner directory - and the reasoning is worth keeping because it is the same
+reasoning the parity rule is made of, pointed one step further.
+
+  A 40-MINUTE JOB CANNOT LIVE IN A 2-MINUTE GATE. The scripts/ci-* runners are
+  the CI most changes ever see; that is the whole argument for the parity rule.
+  Put asan-ubsan in their default job list and one of two things happens, and
+  neither is the one intended: either people run it and stop running the gate,
+  or - far likelier - they name jobs by hand to skip it, and "the local runners
+  reproduce CI" quietly becomes false. The rule would still PASS, on a gate
+  nobody runs.
+  CADENCE ALSO FORCED IT. ci.yml fires on workflow_dispatch and on version
+  tags. This leg wants a nightly, and a `schedule:` on ci.yml fires all twelve
+  of its jobs to get one.
+
+  SO: .github/workflows/sanitisers.yml  <->  scripts/sanitiser/sanitise-linux.sh
+
+  AND THE ENFORCEMENT CAME WITH IT, which is the part that makes the split
+  honest rather than a way round the rule. check_ci_parity.cmake no longer
+  hardcodes one pair; it reads a declared LIST of legs (`main`, `sanitiser`)
+  and does the same comparison inside each. A workflow under .github/workflows/
+  belonging to no leg is now an ERROR there - because the quiet way to lose
+  this check altogether was always to add a third workflow and tell nothing
+  about it. Adding a leg is adding a declaration, never editing the parser.
+
+  THE FLAGS ARE IN ONE PLACE, root CMakeLists.txt behind -DNSE_SANITIZE=ON,
+  and neither the workflow nor the runner spells -fsanitize out. Same argument
+  one level down: two files each naming their own flags could agree on the job
+  name while sanitising different things. It refuses under MSVC rather than
+  building something weaker - MSVC has ASan and no UBSan at all.
+
+  Files: .github/workflows/sanitisers.yml, scripts/sanitiser/sanitise-linux.sh,
+  scripts/sanitiser/README.md, CMakeLists.txt (NSE_SANITIZE),
+  tests/process/check_ci_parity.cmake (legs), tests/CMakeLists.txt (the case's
+  name), CLAUDE.md, ARCHITECTURE.md, README.md, scripts/README.md,
+  docker/README.md, docs/edge_cases.txt, plan.txt, future_work.txt.
+
+FIRST RUN, 2026-08-06, on a 4-core Linux box: GREEN. Debug + NSE_BUILD_APP=OFF
++ -fsanitize=address,undefined, the whole 453-case ctest suite and then the
+three nse_cli checks.
+
+    453/453 passed, 0 failed
+    ctest      2816 s          (G1's measurement was 2520 s on 4 cores; the
+                                two agree, and the docs now quote both)
+    end to end 50 min 27 s     configure + build + suite + CLI
+
+CONFIRMED ON THE MAINTAINER'S OWN HARDWARE, 2026-08-06, after the clang switch
+and the image fix: GREEN from Windows (sanitise-linux-docker.bat) and from an
+Apple M5 Mac (sanitise-linux.sh --docker), which is both container front ends
+exercised for the first time. The M5 ran it in ~1000 s - 17 minutes - so the
+REFERENCE FIGURE IS NOW 17 MIN ON CURRENT HARDWARE, with the 4-core 50 minutes
+kept as the floor rather than the headline. Every quoted cost moved with it:
+the two runners, both READMEs, sanitisers.yml, CLAUDE.md, ARCHITECTURE.md,
+plan.txt and CMakeLists.
+    nse_cli    validate clean, print byte-identical to examples/cask.nse,
+               a 20-history run clean - re-run independently afterwards
+               against the same sanitised binaries, because the runner had
+               been edited while it was running and a bash script edited
+               mid-run cannot be trusted to have executed its own tail.
+
+NOT ONE ASan OR UBSan REPORT, which is the expected result and is still worth
+having: the G1 review's sanitiser pass was cheap in findings too, and its one
+finding - a zero-length copy from a null pointer, sitting in the tree since
+Phase 8 - was unreachable by every other check in the project. This run is the
+baseline the G2 threading work gets compared against.
+
+WHAT IS PROVEN AND WHAT IS NOT, stated apart on purpose:
+  PROVEN   the runner's native path, end to end, on Linux, green; the parity
+           case with two legs; and that the parity case REFUSES each way it can be
+           broken - eight mutations were run against copies of the tree (a job
+           dropped from a runner, a job renamed in a workflow, an undeclared
+           third workflow, an unrecognised runner in the leg directory, a leg
+           with no runners, a second default job list) and every one was
+           refused, with the baseline still passing. That last set caught a
+           REAL defect in the rewrite: the runner globs were relative, so
+           file(GLOB) resolved them against the working directory and the check
+           was grading whatever tree it was standing in rather than the one
+           under test. It would have passed here forever and failed nowhere.
+  RUN LATER, BY THE MAINTAINER, AND GREEN: both container front ends -
+           sanitise-linux-docker.bat from Windows and sanitise-linux.sh
+           --docker from an Apple M5 Mac. Neither could be executed in the
+           session that wrote them, and both are now exercised on real
+           hardware. Getting there took two rounds: the first clang image was
+           missing libclang-rt-dev and failed at link on BOTH hosts. The M5
+           run took ~1000 s, which is where the 17-minute reference figure
+           comes from.
+  NOT RUN  the hosted nightly. It cannot run until this is on the default
+           branch - `schedule:` only fires there.
+
+WHAT IS DELIBERATELY NOT THERE
+  * NO NATIVE sanitise-mac.sh and NO NATIVE Windows job. Both are decisions
+    with a measurement behind them rather than a shrug:
+      macOS/arm64   has no LeakSanitizer. CONFIRMED on an M-series Mac during
+                    this window, not assumed - ASAN_OPTIONS=detect_leaks=1
+                    aborts with "detect_leaks is not supported on this
+                    platform". A job there would report a pass for a check
+                    that never ran, which is the SUCCEED() failure mode this
+                    project already bans.
+      Windows/MSVC  has AddressSanitizer but no UBSan at all, so it could only
+                    be half this job wearing its whole name.
+    Both platforms reach the leg through the CONTAINER instead, which is the
+    same job in the same image: --docker from a Mac, and
+    sanitise-linux-docker.bat from Windows - added 2026-08-06 on request,
+    after the first draft had declared the Windows route closed. That
+    declaration was wrong, and cheaply so: the .bat ports the host half only,
+    the way ci-linux-docker.bat does, so it costs no second copy of the job.
+    It was UNEXERCISED when written (no Windows host, no Docker daemon) and
+    has since been RUN GREEN on a real Windows box - as has the Mac --docker
+    path. U5's record was the reason to say so plainly rather than count it,
+    and the caution was earned: the first attempt on both hosts failed, on a
+    missing package in the image rather than on the .bat itself.
+
+  * THE LEG IS A CLANG BUILD, decided 2026-08-06 after the maintainer ran the
+    container front ends. It is the ONLY thing in the project not built with
+    its platform's usual compiler, and the reason is measured rather than
+    tasteful: on aarch64, gcc's ASan runtime costs 189x on allocation-heavy
+    code against clang's 3.0x. The comparison needs no extrapolation now that
+    both have been run on the SAME M5: under gcc the leg was still 150 tests
+    short after FOUR HOURS, where clang finishes it in about 17 minutes. Every other job keeps gcc / Apple
+    clang / MSVC, because there the compiler IS the thing under test; this leg
+    tests our SOURCE for memory errors and UB, which are the same defects under
+    either. Verified before landing: the tree builds clean under clang with
+    -Werror, and the full suite passed 453/453 with no findings in 3038 s
+    against gcc's 2816 s on the same box - about 8%. docs/edge_cases.txt has
+    the account, including the three hypotheses (emulation, memory, the bind
+    mount) that were measured and CLEARED before the right one was found by
+    bisecting on workload shape.
+    NOT PINNED, deliberately and unlike the formatters: a formatter's version
+    IS the style, a compiler's version is not, and no other compiler here is
+    pinned. The container's ubuntu:24.04 pin fixes it in practice anyway.
+    THE SOFT SPOT IS NOW CLOSED, and it was worth closing rather than
+    documenting. Both halves of the leg name the compiler, and the `ci parity`
+    case ENFORCES that they agree: a leg may declare leg_compiler_<leg>, and
+    where it does, every file in that leg which configures must name it, the
+    workflow and at least one runner must name it at all, and a mismatch fails.
+    Moving BOTH halves consistently also fails, because the declaration lives
+    in the checker - so changing the leg's compiler is a decision, not a drift.
+    The `main` leg declares none, deliberately: it uses each platform's own
+    compiler. sanitise-linux-docker.bat is exempt because it invokes no cmake.
+    Proven by five mutations (runner to g++, workflow to g++, dropped from
+    either half, both switched together), all refused, and the eight earlier
+    parity mutations re-run unbroken. The CMakeLists warning stays as the
+    backstop for a hand-run configure, which no CI check can see.
+
+    THE FIRST CLANG IMAGE WAS BROKEN, on both hosts and both architectures, and
+    the failure is worth keeping because it was self-inflicted in an avoidable
+    way. The Dockerfile installed `clang` and nothing else, so the whole tree
+    compiled and then died at the FIRST LINK:
+        cannot find .../libclang_rt.asan-<arch>.a
+    The compiler-rt sanitiser runtimes are in libclang-rt-dev, which is NOT a
+    dependency of clang - it arrives only as a Recommends of the metapackage,
+    and the Dockerfile installs with --no-install-recommends. The same link
+    error had already happened in the session that wrote the change, was fixed
+    there with an ad-hoc apt install, and was then not carried into the image:
+    a fix applied to the test bench and not to the artefact. Two changes came
+    out of it - libclang-rt-dev named explicitly in the Dockerfile (unversioned,
+    so it tracks clang across an ubuntu bump), and a PREFLIGHT in the runner
+    that compiles and LINKS a trivial sanitised binary before configuring, so
+    the next occurrence costs a second rather than 70% of a build. Tested both
+    ways: it passes where the runtime is installed and exits 1 without reaching
+    cmake where it is not.
+
+  * ONE GAP IS OPEN AND MEASURED, not deferred by assumption. libstdc++ leaves
+    ASan's CONTAINER ANNOTATIONS off unless _GLIBCXX_SANITIZE_VECTOR is
+    defined, so a read past a vector's size but inside its capacity is NOT
+    caught by this leg. Measured on gcc 13 both ways: silent and exit 0 by
+    default, "container-overflow" with the define. libc++ has them on by
+    default, which is the one thing a native macOS leg would genuinely add -
+    and the fix is one define on Linux rather than a nightly nobody runs. Not
+    taken in this change because it was not what was asked for and because it
+    would have landed mid-way through the maintainer's own runs of the two
+    container front ends, where a second variable is exactly what you do not
+    want. It is the obvious next thing.
+  * NO TSan, per the SHAPE below and D15. It cannot combine with ASan, and it
+    has nothing to find until G2 introduces the first thread.
+  * U4 IS STILL OPEN. The note below says U4 could ride along with U3 because
+    both are CI plumbing paying the same parity cost. It did not: U3 was asked
+    for, U4 was not, and the pipeline's pytest suite still runs nowhere.
+
+ON "VISIBLE TO WHOEVER MERGES RATHER THAN WHOEVER REMEMBERS" - the DONE LOOKS
+LIKE clause below, and the one place this entry argues with itself. Read
+literally it wants the result on the merge, which means per-push, which the
+SHAPE two paragraphs above rules out on cost in the same breath. The reading
+taken is the SHAPE's, because it is the more specific of the two: nightly plus
+workflow_dispatch, so anyone can demand a run against a branch before merging
+it and nobody has to remember to run one by hand. What makes that "visible"
+rather than "available" is the next paragraph - a named owner who is told when
+it breaks. If the wanted thing really is a red X on the pull request itself,
+that is a DIFFERENT decision with a different cost, and it should be taken
+knowingly rather than inherited from a sentence.
+
+WHO OWNS THE NIGHTLY WHEN IT GOES RED - the decision the SHAPE below said to
+make deliberately rather than discover. GitHub sends scheduled-workflow failure
+notifications to whoever most recently EDITED the cron line, so ownership
+follows the file: change that line and you own the red builds after it. Written
+at the schedule in sanitisers.yml and in scripts/sanitiser/README.md, along
+with the two properties of `schedule:` that surprise people - it runs only on
+the default branch, and GitHub disables it after 60 days of repository
+inactivity.
 
 WHAT AND WHY
 Nothing in CI runs the suite under AddressSanitizer, UBSan or LeakSanitizer.
@@ -610,7 +821,15 @@ which is worse than the problem it set out to solve.
 
 IN THIS WINDOW ONLY IF U3 IS BEING DONE ANYWAY: both are CI plumbing and both
 pay the same parity cost, so doing them together is most of one job's work
-rather than two. FW-1 Part A - making the pipeline INSTALL on Windows - is
+rather than two.
+  THAT RIDE WAS NOT TAKEN. U3 landed on 2026-08-06 without U4, because U3 was
+  what was asked for. The saving it describes is smaller now anyway, and for a
+  reason U3 discovered rather than assumed: U3 went in as a SEPARATE leg with
+  its own workflow, so it paid its parity cost in check_ci_parity.cmake's leg
+  list rather than by adding a job to ci.yml and five runners. U4 is a pytest
+  step on the EXISTING `lint` job, on one OS, which is the cheapest shape a job
+  can have here - it was never the expensive half.
+FW-1 Part A - making the pipeline INSTALL on Windows - is
 explicitly NOT in this window: it blocks nothing (no Python is needed to build,
 test or run anything), and it is the hardest item in the repository.
 
