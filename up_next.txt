@@ -539,8 +539,9 @@ host it". It landed as a SEPARATE LEG instead - its own workflow, its own
 runner directory - and the reasoning is worth keeping because it is the same
 reasoning the parity rule is made of, pointed one step further.
 
-  A 40-MINUTE JOB CANNOT LIVE IN A 2-MINUTE GATE. The scripts/ci-* runners are
-  the CI most changes ever see; that is the whole argument for the parity rule.
+  A JOB OF TENS OF MINUTES CANNOT LIVE IN A 2-MINUTE GATE. The scripts/ci-*
+  runners are the CI most changes ever see; that is the whole argument for the
+  parity rule.
   Put asan-ubsan in their default job list and one of two things happens, and
   neither is the one intended: either people run it and stop running the gate,
   or - far likelier - they name jobs by hand to skip it, and "the local runners
