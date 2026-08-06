@@ -14,6 +14,13 @@ ask for it (manual dispatch) or tag a release.
 - `../scripts/ci-linux-docker.bat` — the same wrapper for a **Windows** host.
   It ports the host half only and re-enters the `.sh` inside the container, so
   the jobs are defined once. Needs Docker Desktop in Linux-container mode.
+- `../scripts/sanitiser/sanitise-linux.sh --docker` — a **second CI leg**
+  (ASan+UBSan, nightly) reusing this same image rather than adding one of its
+  own: `build-essential` already carries `libasan`/`libubsan`, so the
+  `Dockerfile` needs nothing for it. It builds the image under the same name
+  and runs a container with `--cap-add=SYS_PTRACE`, which is what LeakSanitizer
+  needs to walk the process at exit. See
+  [`../scripts/sanitiser/README.md`](../scripts/sanitiser/README.md).
 
 > Already on Linux and don't need the pinned `ubuntu:24.04` environment?
 > `scripts/ci-linux.sh` runs the same five jobs **natively** on your host —
@@ -96,7 +103,11 @@ fetches deps and does a full compile.
   Remove-Item scripts\*.sh; git checkout -- scripts
   ```
 
-  All five shell scripts live in `scripts/`, so that is the whole of it.
+  That is the whole of what this runner needs: the five scripts it can invoke
+  all sit directly in `scripts/`. It does **not** reach `scripts/sanitiser/` —
+  the sanitiser leg is a different leg with a different runner, and no Windows
+  host invokes it (see `../scripts/sanitiser/README.md`). Add `-Recurse` if you
+  want the subdirectory swept too.
   Deleting first is what forces the re-checkout: with the file gone git has
   something to restore, whereas an intact CRLF copy looks *unmodified* to it,
   its own copy already matching once the CRLF is stripped on read. Nothing is
