@@ -10,10 +10,12 @@ name: Sanitisers
 # WHY THIS IS A SEPARATE WORKFLOW AND A SEPARATE RUNNER DIRECTORY, rather than
 # a sixth job in ci.yml. Two reasons, and they point the same way:
 #
-#   COST. The full suite under ASan+UBSan measured 2520 s on a 4-core box,
-#   against ~120 s for the same suite in Release. The scripts/ci-* runners are
+#   COST, measured twice on 4 cores: 2520 s for the suite during the G1 review,
+#   and 2816 s on the run that landed this leg (50 min end to end with the
+#   configure and the build), against ~120 s for the same suite in Release. The
+#   scripts/ci-* runners are
 #   the gate people actually run before pushing — for most changes they are the
-#   only CI that ever runs — and a 40-minute job dropped into a 2-minute gate
+#   only CI that ever runs — and a 50-minute job dropped into a 2-minute gate
 #   does not get run. It gets skipped by hand, every time, and then "the local
 #   runners reproduce CI" is no longer true. Keeping the fast gate fast is what
 #   keeps it honest.
