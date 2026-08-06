@@ -1868,3 +1868,29 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   upstream diagnostic, so a REAL problem appearing in the same class later
   would be silent, and the pins move rarely enough that the log noise is the
   cheaper of the two.
+
+* Windows on ARM has no OpenGL, so the GUI does not open there (the engine and
+  CLI are unaffected, by construction). Observed on Windows-on-ARM running in a
+  VM on an Apple-Silicon Mac:
+
+      [glfw] error 65542: WGL: The driver does not appear to support OpenGL
+      fatal: glfwCreateWindow failed (OpenGL 3.3 core)
+
+  65542 is 0x10006, GLFW_API_UNAVAILABLE - "no usable OpenGL found", which is a
+  DIFFERENT failure from a driver whose OpenGL is merely older than we ask for
+  (that is GLFW_VERSION_UNAVAILABLE). The distinction matters because it says
+  the cause is a missing driver rather than a version negotiation we could
+  loosen: dropping the request to 3.0 would fail identically. Two independent
+  reasons stack here and neither is ours - Windows on ARM ships no vendor
+  OpenGL ICD, and a virtualised GPU exposes Direct3D rather than OpenGL - so
+  the observation does not separate "ARM Windows" from "a VM", and does not
+  need to.
+  ACCEPTABLE, and already a recorded decision rather than a new one: ci.yml
+  declares app-smoke a non-Windows job for exactly this reason, and the split
+  that makes it survivable is the Dependency-Inversion rule the engine-headless
+  job enforces on every push - nse_cli, the tests and both acceptance drivers
+  need no display and no GL, so a machine that cannot run the GUI can still
+  build, test and run everything the physics lives in. The supported remedy
+  where it IS wanted is Microsoft's OpenCL and OpenGL Compatibility Pack, which
+  maps OpenGL 3.3 onto Direct3D 12; it needs the (virtual) GPU to expose D3D 12,
+  which is the part a VM may not.

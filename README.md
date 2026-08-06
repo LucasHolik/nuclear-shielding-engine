@@ -47,6 +47,26 @@ All platforms: **CMake ≥ 3.24** and a C++20 compiler.
 
   The routes are equivalent. Windows on ARM requires an ARM64 toolchain.
 
+The **GUI additionally needs an OpenGL 3.3 core driver** at run time. Nothing
+else does: the engine, `nse_cli` and the whole test suite are display-free by
+construction, and `NSE_BUILD_APP=OFF` does not even fetch the GUI dependencies.
+Where a 3.3 context cannot be created, `nse_app` reports it and exits rather
+than degrading:
+
+```
+[glfw] error 65542: WGL: The driver does not appear to support OpenGL
+fatal: glfwCreateWindow failed (OpenGL 3.3 core)
+```
+
+That error (`GLFW_API_UNAVAILABLE`) means no usable OpenGL was found at all,
+which is distinct from a driver whose OpenGL is merely older than 3.3 — that
+reports `GLFW_VERSION_UNAVAILABLE` instead. It is expected on **Windows on ARM**
+and in **virtual machines**, neither of which generally ships an OpenGL driver:
+Microsoft's
+[OpenCL and OpenGL Compatibility Pack](https://apps.microsoft.com/detail/9nqpsl29bfff)
+supplies OpenGL 3.3 by mapping it onto Direct3D 12, and is the supported remedy
+where the (virtual) GPU exposes D3D 12.
+
 ## Build, test, run
 
 `scripts/build.sh` (Linux and macOS) and `scripts\build.bat` (Windows) run the
