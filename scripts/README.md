@@ -20,7 +20,7 @@ in its own directory: **[`sanitiser/`](sanitiser/README.md)**.
 | The Linux CI jobs, container| `ci-linux-docker.sh`  | `ci-linux-docker.bat`    |
 | The macOS CI jobs           | `ci-mac.sh` (Mac)     | — (needs a Mac)          |
 | The Windows CI jobs         | —                     | `ci-windows.bat`         |
-| The sanitiser leg (ASan+UBSan) | `sanitiser/sanitise-linux.sh` (add `--docker` on a Mac) | — (see `sanitiser/README.md`) |
+| The sanitiser leg (ASan+UBSan) | `sanitiser/sanitise-linux.sh` (add `--docker` on a Mac) | `sanitiser/sanitise-linux-docker.bat` |
 | Format the tree             | `format.sh`           | `format.sh` via the container runner's `lint` job |
 
 ## `build.sh` — configure, build, and test in one step (Linux and macOS)
@@ -201,7 +201,8 @@ commit rewrote — and bash in the container cannot run those. The runner checks
 before starting any job and prints the remedy: from the repo root,
 `Remove-Item scripts\*.sh; git checkout -- scripts` (the five scripts this
 runner can invoke all sit directly in `scripts/`; add `-Recurse` to sweep
-`sanitiser/` too, which no Windows host invokes). Deleting first is what forces the re-checkout — an intact CRLF
+`sanitiser/` too, though nothing there can be affected — the `*.sh` pin
+predates every file in it). Deleting first is what forces the re-checkout — an intact CRLF
 copy looks unmodified to git. Nothing is committed and no content changes; the
 files are already LF in git, only the working copy differs. The whole-tree
 variant `git rm --cached -r . && git reset --hard` also works but discards
@@ -214,16 +215,15 @@ Cross-platform coverage, in full:
 | Linux (5)      | `ci-linux.sh`, `ci-linux-docker.sh`  | `ci-linux-docker.sh`             | `ci-linux-docker.bat`          |
 | macOS (4)      | —                                    | `ci-mac.sh`                      | —                              |
 | Windows (3)    | —                                    | —                                | `ci-windows.bat`               |
-| Sanitiser (1)  | `sanitiser/sanitise-linux.sh`        | `sanitiser/sanitise-linux.sh --docker` | —                        |
+| Sanitiser (1)  | `sanitiser/sanitise-linux.sh`        | `sanitiser/sanitise-linux.sh --docker` | `sanitiser/sanitise-linux-docker.bat` |
 
 The native mac/windows scripts exist because neither OS can be containerised
 from elsewhere: macOS containers don't exist, and Windows containers need a
 Windows host. **macOS is the only leg with no local route from another
 platform** — with no Mac at hand, the GitHub `workflow_dispatch` run is the
-backstop for it. The sanitiser row is the mirror image: Windows is the one host
-with no local route to *it*, for a reason written out in
-[`sanitiser/README.md`](sanitiser/README.md), and there the nightly hosted run
-is the backstop.
+backstop for it. The sanitiser row reaches every host, by the same split as the
+Linux row: one bash runner that also does the container, plus a `.bat` front end
+for Windows.
 
 ## `sanitiser/sanitise-linux.sh` — the sanitiser leg
 
@@ -238,6 +238,10 @@ TSan is not in it, and who owns the nightly when it goes red.
 ./scripts/sanitiser/sanitise-linux.sh            # natively on Linux
 ./scripts/sanitiser/sanitise-linux.sh --docker   # in the local-CI image, from a Mac
 ./scripts/sanitiser/sanitise-linux.sh --help
+```
+
+```bat
+scripts\sanitiser\sanitise-linux-docker.bat      :: the same, from Windows
 ```
 
 ## `ci-mac.sh` — run the CI jobs natively on macOS

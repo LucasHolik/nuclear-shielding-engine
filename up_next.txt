@@ -611,18 +611,37 @@ WHAT IS PROVEN AND WHAT IS NOT, stated apart on purpose:
            branch - `schedule:` only fires there.
 
 WHAT IS DELIBERATELY NOT THERE
-  * NO sanitise-mac.sh and NO sanitise-windows.bat. A Mac runs the leg with
-    --docker, in the same image; a second runner would be a second copy of a
-    job body for no new coverage, and a NATIVE one would not be the same check
-    (macOS/arm64 has no LeakSanitizer). Windows has NO local route at all and
-    scripts/sanitiser/README.md says so plainly rather than implying one: the
-    --docker path is bash, and Git Bash is not the way round it because MSYS
-    rewrites the bind-mount path - the same footgun that made
-    ci-linux-docker.bat a .bat. A sanitise-docker.bat would close it and was
-    not written, for the reason U5 earned the hard way: it could not be
-    executed here, and ci-linux-docker.bat FAILED on first contact with a real
-    Windows box. The nightly is Windows' backstop for this leg, as it is for
-    lint.
+  * NO NATIVE sanitise-mac.sh and NO NATIVE Windows job. Both are decisions
+    with a measurement behind them rather than a shrug:
+      macOS/arm64   has no LeakSanitizer. CONFIRMED on an M-series Mac during
+                    this window, not assumed - ASAN_OPTIONS=detect_leaks=1
+                    aborts with "detect_leaks is not supported on this
+                    platform". A job there would report a pass for a check
+                    that never ran, which is the SUCCEED() failure mode this
+                    project already bans.
+      Windows/MSVC  has AddressSanitizer but no UBSan at all, so it could only
+                    be half this job wearing its whole name.
+    Both platforms reach the leg through the CONTAINER instead, which is the
+    same job in the same image: --docker from a Mac, and
+    sanitise-linux-docker.bat from Windows - added 2026-08-06 on request,
+    after the first draft had declared the Windows route closed. That
+    declaration was wrong, and cheaply so: the .bat ports the host half only,
+    the way ci-linux-docker.bat does, so it costs no second copy of the job.
+    IT IS UNEXERCISED HERE (no Windows host, no Docker daemon) and is being
+    run by the maintainer; U5's record is the reason to say that plainly
+    rather than count it.
+
+  * ONE GAP IS OPEN AND MEASURED, not deferred by assumption. libstdc++ leaves
+    ASan's CONTAINER ANNOTATIONS off unless _GLIBCXX_SANITIZE_VECTOR is
+    defined, so a read past a vector's size but inside its capacity is NOT
+    caught by this leg. Measured on gcc 13 both ways: silent and exit 0 by
+    default, "container-overflow" with the define. libc++ has them on by
+    default, which is the one thing a native macOS leg would genuinely add -
+    and the fix is one define on Linux rather than a nightly nobody runs. Not
+    taken in this change because it was not what was asked for and because it
+    would have landed mid-way through the maintainer's own runs of the two
+    container front ends, where a second variable is exactly what you do not
+    want. It is the obvious next thing.
   * NO TSan, per the SHAPE below and D15. It cannot combine with ASan, and it
     has nothing to find until G2 introduces the first thread.
   * U4 IS STILL OPEN. The note below says U4 could ride along with U3 because

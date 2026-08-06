@@ -173,8 +173,10 @@ and do not let it drift from the code.
   sanitising different things. Both pass `-DNSE_SANITIZE=ON` instead, and the
   root `CMakeLists.txt` says what that means. It is Linux-only and refuses
   under MSVC rather than building something weaker (MSVC has ASan but no
-  UBSan); a non-Linux host runs the leg through
-  `scripts/sanitiser/sanitise-linux.sh --docker`. TSan is a separate build (it
+  UBSan); a non-Linux host runs the leg in the container, through
+  `scripts/sanitiser/sanitise-linux.sh --docker` on a Mac or
+  `scripts\sanitiser\sanitise-linux-docker.bat` on Windows — two front ends
+  over one job body, the same shape as the `ci-linux-docker` pair. TSan is a separate build (it
   cannot combine with ASan) and belongs with the threading it is for — `plan.txt`
   D15, stage G2 — not in this leg.
 - A test that cannot run somewhere must SAY so. Never `SUCCEED("not supported
