@@ -23,9 +23,10 @@ rem     asan-ubsan   Debug + NSE_BUILD_APP=OFF, -fsanitize=address,undefined
 rem                  with -fno-sanitize-recover=undefined, over the whole ctest
 rem                  suite and then nse_cli against the reference scenario.
 rem
-rem THIS IS THE SLOW LEG. Measured at ~50 minutes on 4 cores, against ~2 for
-rem the whole ci-linux-docker.bat gate, and a bind mount from an NTFS path into
-rem the WSL2 backend is slower still. Measure the first run before concluding
+rem THIS IS THE SLOW LEG. Measured at ~17 minutes on 10 recent cores and ~50 on
+rem 4, against ~2 for the whole ci-linux-docker.bat gate, and a bind mount from
+rem an NTFS path into the WSL2 backend is slower still. Measure the first run
+rem before concluding
 rem something has hung. That cost is exactly why the sanitiser leg is separate
 rem from ci.yml and the ci-* runners rather than a sixth job in them.
 rem
@@ -44,7 +45,7 @@ rem           -h, --help       show this help
 rem
 rem The option set is sanitise-linux.sh's minus --docker, which is implicit
 rem here. Neither front end offers --amd64: under emulation this leg would run
-rem for hours rather than ~50 minutes, and the two front ends of one leg are
+rem for hours rather than tens of minutes, and the two front ends of one leg are
 rem kept to one option set on purpose.
 rem
 rem Exit status is the job's status, matching a red CI.
@@ -156,7 +157,7 @@ set "PASS_ARGS=%JOBS%"
 if "%CLEAN%"=="1" set "PASS_ARGS=--clean %JOBS%"
 
 echo ==^> running in container: %JOBS%
-echo ==^> this is the slow leg - budget ~50 min, longer over a bind mount
+echo ==^> the slow leg - ~17 min on 10 recent cores, ~50 on 4, more over a mount
 rem SYS_PTRACE: LeakSanitizer stops the process and walks its threads through
 rem ptrace at exit. Docker's default seccomp profile allows that on current
 rem versions; this makes the leak check not depend on the host's Docker being
@@ -191,7 +192,8 @@ echo Options:  --rebuild-image  rebuild the image (after editing the Dockerfile)
 echo           -c, --clean      fresh configure + re-fetch of the pinned deps
 echo           -h, --help       show this help
 echo.
-echo THE SLOW LEG: ~50 minutes on 4 cores, longer over a bind mount. Measure
+echo THE SLOW LEG: ~17 min on 10 recent cores, ~50 on 4; longer over a bind
+echo mount. Measure
 echo the first run before concluding it has hung.
 echo.
 echo Build dir: build-ci\sanitise-docker. A LINUX and SANITISED object tree

@@ -10,12 +10,12 @@ name: Sanitisers
 # WHY THIS IS A SEPARATE WORKFLOW AND A SEPARATE RUNNER DIRECTORY, rather than
 # a sixth job in ci.yml. Two reasons, and they point the same way:
 #
-#   COST, measured twice on 4 cores: 2520 s for the suite during the G1 review,
-#   and 2816 s on the run that landed this leg (50 min end to end with the
-#   configure and the build), against ~120 s for the same suite in Release. The
-#   scripts/ci-* runners are
+#   COST, measured on three machines: ~1000 s (~17 min) on an Apple M5 with 10
+#   container cores, and ~50 min on a 4-core x86-64 box (2816 s of ctest; 2520 s
+#   for the same suite during the G1 review), against ~120 s for the whole suite
+#   in Release. The scripts/ci-* runners are
 #   the gate people actually run before pushing — for most changes they are the
-#   only CI that ever runs — and a 50-minute job dropped into a 2-minute gate
+#   only CI that ever runs — and a job of tens of minutes dropped into a 2-minute gate
 #   does not get run. It gets skipped by hand, every time, and then "the local
 #   runners reproduce CI" is no longer true. Keeping the fast gate fast is what
 #   keeps it honest.
@@ -75,8 +75,8 @@ jobs:
   # nobody would run nightly.
   asan-ubsan:
     runs-on: ubuntu-latest
-    # The measured 2520 s is on 4 cores with a warm dep cache; a cold first run
-    # rebuilds the pinned deps too. 120 minutes is generous on purpose — a
+    # The hosted runner is nearer the 4-core figure than the M5 one, and a cold
+    # first run rebuilds the pinned deps too. 120 minutes is generous — a
     # sanitiser leg that times out reports nothing at all, which is the one
     # outcome worse than red.
     timeout-minutes: 120

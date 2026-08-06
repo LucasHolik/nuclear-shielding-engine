@@ -1958,3 +1958,9 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   NSE_SANITIZE combination, so a hand-run configure is told rather than left to
   discover it over an afternoon. No upstream bug report was found for this, so
   it rests on the measurements above rather than on a known defect.
+  THE FINAL COMPARISON NEEDS NO EXTRAPOLATION, both halves having been run on
+  the same M5: under gcc the leg was still 150 tests short after FOUR HOURS;
+  under clang it completes in ~1000 s, about 17 minutes. That 17 is now the
+  reference figure quoted throughout the repository, with the 4-core ~50
+  minutes kept as the floor - a leg whose advertised cost is measured on the
+  slowest machine anyone used is a leg people over-estimate and skip.

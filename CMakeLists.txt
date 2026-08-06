@@ -49,7 +49,8 @@ if(NSE_SANITIZE)
   #     gcc  ASan+UBSan    39.98 s     189x
   #     clang ASan+UBSan    0.65 s       3.0x
   #
-  # End to end that turned a ~50 minute leg into an estimated 30+ hours. It is
+  # Both were run on the same M5: under gcc the leg was still 150 tests short
+  # after FOUR HOURS, where clang finishes it in about 17 minutes. It is
   # not the ASan tunables (malloc_context_size and detect_leaks change nothing),
   # not the bind mount, not memory, and not emulation - all measured and
   # cleared. scripts/sanitiser/ therefore builds this leg with clang on every
@@ -59,8 +60,9 @@ if(NSE_SANITIZE)
     message(WARNING
       "NSE_SANITIZE=ON with GCC on ${CMAKE_SYSTEM_PROCESSOR}: gcc's "
       "AddressSanitizer runtime is ~189x on allocation-heavy code here "
-      "(clang is ~3x), which turns the sanitiser suite from ~50 minutes into "
-      "tens of hours. Configure with -DCMAKE_CXX_COMPILER=clang++, or use "
+      "(clang is ~3x), which turns a ~17 minute sanitiser suite into one that "
+      "was still 150 tests short after four hours. Configure with "
+      "-DCMAKE_CXX_COMPILER=clang++, or use "
       "scripts/sanitiser/sanitise-linux.sh, which does. See "
       "docs/edge_cases.txt for the measurement.")
   endif()
