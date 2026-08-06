@@ -61,11 +61,13 @@ fatal: glfwCreateWindow failed (OpenGL 3.3 core)
 That error (`GLFW_API_UNAVAILABLE`) means no usable OpenGL was found at all,
 which is distinct from a driver whose OpenGL is merely older than 3.3 — that
 reports `GLFW_VERSION_UNAVAILABLE` instead. It is expected on **Windows on ARM**
-and in **virtual machines**, neither of which generally ships an OpenGL driver:
-Microsoft's
-[OpenCL and OpenGL Compatibility Pack](https://apps.microsoft.com/detail/9nqpsl29bfff)
-supplies OpenGL 3.3 by mapping it onto Direct3D 12, and is the supported remedy
-where the (virtual) GPU exposes D3D 12.
+and in **virtual machines**, neither of which generally ships an OpenGL driver.
+The remedy is Microsoft's
+[OpenCL and OpenGL Compatibility Pack](https://apps.microsoft.com/detail/9nqpsl29bfff),
+which supplies OpenGL 3.3 by mapping it onto Direct3D 12; installing it is
+confirmed to run the GUI on Windows on ARM inside a virtual machine. `nse_app`
+names it in the failure message rather than leaving the numeric code to be
+decoded.
 
 ## Build, test, run
 
