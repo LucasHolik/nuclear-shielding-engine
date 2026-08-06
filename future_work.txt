@@ -75,12 +75,43 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
   Note what those pin comments say: every pin exists to stay compatible with
   openmc 0.13.3. openmc is the root of the constraint, not numpy or scipy.
 
-  x86-64 Windows is UNVERIFIED. Nobody has actually tried it. The pipeline
-  README currently asserts it "fares a little better but openmc + h5py on
-  Windows are still fragile" - that sentence is an expectation, not a test
-  result, and should be treated as such until someone runs it. Establishing
-  whether plain x86-64 Windows works is the cheapest first step here and would
-  usefully split the problem in two.
+  x86-64 Windows is NO LONGER UNVERIFIED, as of 2026-08-05. It was tried, and
+  it FAILS - so the "cheapest first step" this paragraph used to ask for has
+  been taken, and the answer is no.
+
+  The run: Windows x86-64, Python 3.12 in a conda env, MSVC 14.51 (Visual
+  Studio 18). `pip install` gets as far as building openmc from source and dies
+  compiling openmc/data/reconstruct.c - the Cython-generated resonance
+  reconstruction module - with 12 instances of
+
+      error C2440: cannot convert from '__pyx_t_double_complex' to '_Dcomplex'
+
+  on calls to cexp/cabs/creal/cimag. That is the well-known Cython-plus-MSVC
+  complex-number incompatibility: MSVC does not implement C99 `_Complex` and
+  offers the opaque `_Dcomplex` struct instead, which Cython's generated
+  complex arithmetic does not speak. The sibling extension openmc/data/_endf.c
+  compiled fine (one benign C4244), so this is one module, not the whole
+  package.
+
+  TWO THINGS THIS CHANGES, both worth more than the bare fact:
+
+  1. THE README'S GUESS WAS WRONG ABOUT WHICH DEPENDENCY HURTS. It says openmc
+     + h5py are "fragile"; h5py never appears in this failure at all. The
+     blocker is openmc's OWN Cython extension, and it is unconditional: the pin
+     is a git tag, so pip has no wheel to fall back on and MUST compile it on
+     every platform. Linux and macOS survive that because their compilers do
+     C99 complex; MSVC is the odd one out, on x86-64 as much as on ARM. So this
+     is not really an ARM-wheel problem after all - the win-arm64 wheel story
+     is a SECOND problem stacked on top of a first one that hits plain x86-64.
+  2. PATH (c) BELOW IS DEMOTED. Dropping h5py was listed as removing "most of
+     the pain by itself". On this evidence it removes none of it on Windows -
+     reconstruct.c would still fail. The paths that survive the finding are (b)
+     move off the pinned openmc tag to a version that ships Windows wheels, and
+     (d) containerise. (a) is unaffected and still first.
+
+  Ironic detail worth keeping: resonance reconstruction is a thing CLAUDE.md
+  forbids us from doing ourselves (we consume pre-processed libraries). We are
+  blocked on compiling a module we have no intention of calling.
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
          [SCHEDULED: up_next.txt U4, optional in the G1->G2 window. Part A

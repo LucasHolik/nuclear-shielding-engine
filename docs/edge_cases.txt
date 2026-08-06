@@ -1802,3 +1802,99 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   include()s it, so the results land in the same scope with no second process,
   and all three cases run on Windows too. Recorded because the misreading is an
   easy one to repeat: the constraint is real, it is just a constraint on lists.
+
+* Windows first-run triage (a configure warning that is cheaper to keep than to
+  silence): every `cmake -B ... -DCMAKE_BUILD_TYPE=<cfg>` on Windows prints
+  "Manually-specified variables were not used by the project:
+  CMAKE_BUILD_TYPE". Visual Studio is a MULTI-CONFIG generator, so the
+  configuration is chosen at build and test time (`--build --config`,
+  `ctest -C`) and the configure-time variable genuinely does nothing there.
+  It is not dead, though: the same command line is what Linux and macOS use,
+  where their single-config generators need exactly that variable, and ci.yml
+  runs one configure step across all three OSes for each job. Removing the flag
+  breaks two platforms; making it conditional turns one command line into
+  three, in ci.yml AND in each runner that has to reproduce it, to remove a
+  cosmetic line of output. So it stays and is written down here instead.
+  Pinned by nothing, deliberately - there is no behaviour to pin, only a
+  message - which is why the reason lives in this file.
+
+* Windows first-run triage (MSVC sees a warning class the other two legs
+  cannot): the first real run of `scripts\ci-windows.bat` failed build-test in
+  the compile, on 27 C4244 narrowing warnings plus one C4996 on std::getenv,
+  all under /W4 and all promoted by the /WX the job applies. None was a defect:
+  the C4244s were test-only, from NsdbBuilder taking table ids as `uint16_t`
+  while every id helper and DataLibrary's own query API hand out `int` (ids are
+  1-11, 101, 201 - nothing was ever truncated), and the C4996 is MSVC
+  deprecating a standard function. Both are FIXED rather than suppressed
+  (tests/engine/data/nsdb_builder.hpp takes `int` and narrows once, checked;
+  the getenv site now uses the same local pragma as app/ and cli/). Recorded
+  because of what it says about coverage: the GCC/Clang equivalent of C4244 is
+  -Wconversion, which is not in `nse_warnings`, so no Linux or macOS leg can
+  report this class at all. The Windows leg is the only place it can surface,
+  which is the argument for having one - and it surfaced 28 of them the first
+  time it ran.
+
+* Windows first-run triage (a line-ending pin protects the next checkout, not
+  the current one): .gitattributes pins *.sh to LF so a Windows checkout cannot
+  hand the Linux container a script bash refuses to parse. That is correct and
+  is staying, but it is weaker than it looks and the weakness is inherent to
+  git: an attribute is applied when a file is CHECKED OUT, so a clone that
+  predates the pin keeps its CRLF copies of every file no later commit happened
+  to rewrite. The first container run from Windows demonstrated it exactly -
+  ci-linux-docker.sh had just been rewritten on that branch and was LF, so four
+  jobs ran green; format.sh had not, so `lint` died on
+  `/usr/bin/env: 'bash\r': No such file or directory` after eight minutes. The
+  residue is handled rather than pinned away, because there is nothing to pin:
+  the container entry greps scripts/*.sh for CR before starting any job and
+  prints the one-time refresh (`Remove-Item scripts\*.sh; git checkout --
+  scripts`, which commits nothing - the files are already LF in git). Deleting
+  first is load-bearing: an intact CRLF copy looks UNMODIFIED to git, its own
+  copy already matching once the CRLF is stripped on read, so a plain
+  `git checkout --` finds nothing to restore. Recorded because
+  the general shape recurs: a .gitattributes change is not retroactive, and
+  anything relying on one needs either a guard or a documented refresh.
+
+* Third-party deprecation warnings in the GUI dependencies are expected and are
+  not suppressed. ImGui and ImPlot are compiled as our own wrapper targets
+  (cmake/imgui.cmake, cmake/implot.cmake) but deliberately WITHOUT
+  nse_warnings, which carries -Wall -Wextra and CI's -Werror and is for our
+  code only. They therefore build with the toolchain's defaults, and GCC's
+  C++20 -Wdeprecated-enum-enum-conversion reports upstream's
+  `ImGuiButtonFlags_ | ImGuiButtonFlagsPrivate_` and
+  `ImPlotItemFlags_ | ImPlotLineFlags_` on every Linux build. Not errors, not
+  ours to fix, and they clear whenever the pinned pair is next bumped. The
+  alternative - adding -Wno-deprecated-enum-enum-conversion to those targets -
+  is rejected deliberately: it would be a project-side suppression of an
+  upstream diagnostic, so a REAL problem appearing in the same class later
+  would be silent, and the pins move rarely enough that the log noise is the
+  cheaper of the two.
+
+* Windows on ARM has no OpenGL, so the GUI does not open there (the engine and
+  CLI are unaffected, by construction). Observed on Windows-on-ARM running in a
+  VM on an Apple-Silicon Mac:
+
+      [glfw] error 65542: WGL: The driver does not appear to support OpenGL
+      fatal: glfwCreateWindow failed (OpenGL 3.3 core)
+
+  65542 is 0x10006, GLFW_API_UNAVAILABLE - "no usable OpenGL found", which is a
+  DIFFERENT failure from a driver whose OpenGL is merely older than we ask for
+  (that is GLFW_VERSION_UNAVAILABLE). The distinction matters because it says
+  the cause is a missing driver rather than a version negotiation we could
+  loosen: dropping the request to 3.0 would fail identically. Two independent
+  reasons stack here and neither is ours - Windows on ARM ships no vendor
+  OpenGL ICD, and a virtualised GPU exposes Direct3D rather than OpenGL - so
+  the observation does not separate "ARM Windows" from "a VM", and does not
+  need to.
+  ACCEPTABLE, and already a recorded decision rather than a new one: ci.yml
+  declares app-smoke a non-Windows job for exactly this reason, and the split
+  that makes it survivable is the Dependency-Inversion rule the engine-headless
+  job enforces on every push - nse_cli, the tests and both acceptance drivers
+  need no display and no GL, so a machine that cannot run the GUI can still
+  build, test and run everything the physics lives in. The supported remedy
+  where it IS wanted is Microsoft's OpenCL and OpenGL Compatibility Pack, which
+  maps OpenGL 3.3 onto Direct3D 12; it needs the (virtual) GPU to expose D3D 12,
+  which is the part a VM may not - and on the machine that reported this it
+  does: installing the pack ran the GUI on Windows on ARM inside a VM on an
+  Apple-Silicon Mac. nse_app now names the pack in the failure itself, gated on
+  the GLFW code so that a window which failed for some OTHER reason does not
+  collect a driver hint that has nothing to do with it.

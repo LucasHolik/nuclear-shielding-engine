@@ -446,7 +446,19 @@ TEST_CASE("W5: 1 MeV depth dose in water - totals exact, tail sane, shape "
   // (straight lines, no straggling — the documented staging error); what
   // is pinned here is OUR E1 curve. Regenerate with
   // NSE_WRITE_REFERENCES=1 (then commit the file and re-run).
-  if(std::getenv("NSE_WRITE_REFERENCES") != nullptr)
+  // std::getenv is the portable read-only lookup; MSVC deprecates it in favour
+  // of _dupenv_s and (under /WX) errors on C4996. Silenced just here, the same
+  // way app/src/main.cpp and cli/src/main.cpp do, rather than by defining
+  // _CRT_SECURE_NO_WARNINGS across the build.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+  const char *const write_references = std::getenv("NSE_WRITE_REFERENCES");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+  if(write_references != nullptr)
   {
     std::ofstream out(reference_path());
     REQUIRE(out.good());
