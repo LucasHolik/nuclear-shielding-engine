@@ -303,12 +303,15 @@ function(nse_add_script_test name)
   add_test(NAME "${name}" COMMAND ${ARGN})
 endfunction()
 
-# That the two definitions of CI still describe the same jobs on the same
-# platforms. A source-level property, so one platform running it is enough -
-# but it is a plain ctest case rather than a configure-time check because it
-# reads scripts/ and .github/, neither of which the build otherwise touches,
-# and a red test is a better report than a refused configure.
-nse_add_script_test("ci parity: ci.yml and the local runners describe the same jobs"
+# That every workflow and the runners reproducing it still describe the same
+# jobs on the same platforms. TWO legs now - ci.yml with scripts/ci-*, and
+# sanitisers.yml with scripts/sanitiser/* - and a workflow belonging to neither
+# is itself an error there, so a third CI definition cannot appear unwatched.
+# A source-level property, so one platform running it is enough - but it is a
+# plain ctest case rather than a configure-time check because it reads
+# scripts/ and .github/, neither of which the build otherwise touches, and a
+# red test is a better report than a refused configure.
+nse_add_script_test("ci parity: every workflow and its local runners describe the same jobs"
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_ci_parity.cmake")
 

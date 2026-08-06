@@ -148,6 +148,55 @@ and do not let it drift from the code.
   unknown `runs-on` label, or a runner whose default job list it cannot find
   is an error, because a parser that quietly read an empty job set would
   report parity by having nothing to compare.
+- **There is more than one such pair, and the check knows about all of them.**
+  `check_ci_parity.cmake` holds a declared list of **legs**, each a workflow
+  plus the runners that reproduce it:
+
+  | Leg         | Workflow                            | Runners                       | Cadence               |
+  | ----------- | ----------------------------------- | ----------------------------- | --------------------- |
+  | `main`      | `.github/workflows/ci.yml`          | `scripts/ci-*.{sh,bat}`       | before a push; on tags |
+  | `sanitiser` | `.github/workflows/sanitisers.yml`  | `scripts/sanitiser/*.{sh,bat}` | nightly; on demand    |
+
+  Everything above applies **within** a leg — same jobs, same OSes, gaps
+  declared at the job. What separates them is **cadence, and it is deliberate**:
+  the sanitiser leg is ~17 minutes on current hardware and ~50 on a 4-core box,
+  against the main leg's ~2, and a job of tens of minutes
+  dropped into the gate people run before pushing does not get run, it gets
+  skipped by hand until "the runners reproduce CI" quietly stops being true.
+  Keeping the fast gate fast is what keeps it honest. Adding a leg means adding
+  a **declaration**, never editing the parser — and a workflow under
+  `.github/workflows/` that belongs to no leg is an **error**, because the quiet
+  way to lose this check entirely is to add a third workflow and tell nothing
+  about it.
+- **The sanitiser flags are one definition in one place**, for the reason one
+  line up: the leg is defined in two files, so if each spelled
+  `-fsanitize=...` out then the two could agree on the job name while
+  sanitising different things. Both pass `-DNSE_SANITIZE=ON` instead, and the
+  root `CMakeLists.txt` says what that means.
+  **That leg is also the one thing in the project built with a compiler its
+  platform would not otherwise use: clang, on every host.** Everywhere else the
+  compiler is kept because the compiler IS the thing under test (MSVC's
+  `/W4 /WX`, Apple clang's libc++); a sanitiser leg tests our SOURCE for memory
+  errors and UB, which are the same defects under either. The reason is
+  measured: gcc's ASan runtime on **aarch64** costs ~189x on allocation-heavy
+  code against clang's ~3x, which makes the leg unusable from an Apple-Silicon
+  host: on one M5, gcc was still 150 tests short after four hours where clang
+  takes ~17 minutes. On x86-64 gcc is a normal 4.1x, so
+  it is one runtime on one architecture. `docs/edge_cases.txt` carries the
+  measurement; the root `CMakeLists.txt` warns on the bad combination. The
+  clang version is **not** pinned — a compiler's version does not define the
+  right answer the way a formatter's does, and no other compiler here is
+  pinned either. The two halves naming the same compiler is **enforced**, not
+  merely written down: a leg may declare `leg_compiler_<leg>` in
+  `check_ci_parity.cmake`, and then every file in that leg which configures
+  must name it. The `main` leg declares none, deliberately. It is Linux-only and refuses
+  under MSVC rather than building something weaker (MSVC has ASan but no
+  UBSan); a non-Linux host runs the leg in the container, through
+  `scripts/sanitiser/sanitise-linux.sh --docker` on a Mac or
+  `scripts\sanitiser\sanitise-linux-docker.bat` on Windows — two front ends
+  over one job body, the same shape as the `ci-linux-docker` pair. TSan is a separate build (it
+  cannot combine with ASan) and belongs with the threading it is for — `plan.txt`
+  D15, stage G2 — not in this leg.
 - A test that cannot run somewhere must SAY so. Never `SUCCEED("not supported
   here")` — it reports a pass and is indistinguishable from a check that ran;
   a configure-time scan in `tests/CMakeLists.txt` rejects `SUCCEED` outright.

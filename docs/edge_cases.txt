@@ -1898,3 +1898,69 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   Apple-Silicon Mac. nse_app now names the pack in the failure itself, gated on
   the GLFW code so that a window which failed for some OTHER reason does not
   collect a driver hint that has nothing to do with it.
+
+* THE SANITISER LEG DEPENDS ON A HOST KERNEL SETTING NOTHING IN THIS REPO CAN
+  SET. AddressSanitizer maps a large fixed shadow region at startup, and a
+  kernel configured with more than 28 bits of mmap randomisation can already
+  have something there. Every sanitised binary then dies before main():
+
+      ==N==ERROR: AddressSanitizer: failed to allocate 0x... bytes
+      Shadow memory range interleaves with an existing memory mapping
+
+  which names no file, no test and no remedy, and looks exactly like a broken
+  build. vm.mmap_rnd_bits is a boot-time sysctl, so it is the HOST's - a
+  container inherits it, and rebuilding the image changes nothing. Ubuntu 24.04
+  shipped 32 for a period, which is why this is worth writing down rather than
+  treating as exotic; the box the leg was first run on had 28 and did not hit
+  it.
+  ACCEPTABLE, and handled by NAMING it rather than gating on it:
+  scripts/sanitiser/sanitise-linux.sh reads /proc/sys/vm/mmap_rnd_bits before
+  configuring and WARNS, with `sudo sysctl -w vm.mmap_rnd_bits=28`, so the
+  40-minute job does not first fail inscrutably. A warning and not a refusal
+  because newer sanitiser runtimes cope with 32 bits - refusing would block
+  hosts on which the leg runs fine, to prevent a failure that already prints
+  something once you know what it means. The same text is in
+  scripts/sanitiser/README.md, which is where someone who did not run the
+  script will look.
+
+* GCC's ADDRESSSANITIZER RUNTIME IS PATHOLOGICAL ON AARCH64 FOR
+  ALLOCATION-HEAVY CODE, which a Monte Carlo transport suite entirely is. Found
+  by running the sanitiser leg from an Apple-Silicon Mac in the local-CI
+  container, where it was still 300 tests short after four hours against ~50
+  minutes on a slower 4-core x86-64 box. Individual tests, same container image
+  and same flags, were 37-60x slower:
+
+      V5: repeating a run reproduces results       10.5 s  ->   388 s
+      V5 with splitting: bit-identical in any order 46.2 s  ->  2784 s
+      V-N4c: bound water hardens the spectrum       93.4 s  ->  3437 s
+
+  Localised by bisecting on WORKLOAD SHAPE rather than by guessing, after three
+  wrong hypotheses (emulation, memory pressure, the bind mount) had each been
+  measured and cleared. One allocation-churn benchmark on that machine settled
+  it - the same box being FASTER than the x86-64 reference at everything else:
+
+      no sanitiser                        0.21 s   (x86-64 reference 0.51 s)
+      gcc   -fsanitize=address,undefined 39.98 s   189x
+      clang -fsanitize=address,undefined  0.65 s     3.0x
+
+  The cause is the ASan RUNTIME, not the machine: pure compute under ASan was
+  6x FASTER than the reference box, mmap random reads 3x faster, memory never
+  above 1.4 of 7.75 GiB with zero swap, and the container native arm64 with no
+  emulation. It is not the ASan options either - detect_leaks and
+  malloc_context_size change nothing - and UBSan alone is free (0.53 s against a
+  0.51 s baseline). On x86-64 gcc costs a normal 4.1x, so this is one runtime on
+  one architecture rather than a verdict on gcc.
+  ACCEPTABLE, because it is designed around rather than lived with: the
+  sanitiser leg builds with CLANG on every host (both halves of the leg say so),
+  which costs ~8% over gcc on x86-64 - 3038 s against 2816 s for the full suite
+  on one box - and builds the tree clean under -Werror with 453/453 passing and
+  no sanitiser findings. The root CMakeLists WARNS on the gcc + aarch64 +
+  NSE_SANITIZE combination, so a hand-run configure is told rather than left to
+  discover it over an afternoon. No upstream bug report was found for this, so
+  it rests on the measurements above rather than on a known defect.
+  THE FINAL COMPARISON NEEDS NO EXTRAPOLATION, both halves having been run on
+  the same M5: under gcc the leg was still 150 tests short after FOUR HOURS;
+  under clang it completes in ~1000 s, about 17 minutes. That 17 is now the
+  reference figure quoted throughout the repository, with the 4-core ~50
+  minutes kept as the floor - a leg whose advertised cost is measured on the
+  slowest machine anyone used is a leg people over-estimate and skip.
