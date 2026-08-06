@@ -30,15 +30,46 @@
 # not in this file and not in the workflow, so the two cannot drift into
 # sanitising different things while agreeing on the job name.
 #
+# THIS LEG IS A CLANG BUILD, and it is the ONLY thing in the project that is.
+# Every other job keeps its platform's compiler, because for those the compiler
+# IS the thing under test - MSVC's /W4 /WX, Apple clang's libc++, the third
+# standard library that caught the restrict_to_cone bug. This leg is the
+# opposite: it looks for memory errors and UB in OUR SOURCE, and a use-after-
+# free is one under either compiler. ASan is LLVM's own project; gcc carries a
+# periodically-merged port of it.
+#
+# The reason it is not gcc is measured, not aesthetic. On aarch64 - an
+# Apple-Silicon Mac running this leg in the container - gcc's ASan runtime is
+# PATHOLOGICAL on allocation-heavy code, which is exactly what a Monte Carlo
+# transport suite is. One allocation-churn benchmark, same machine, same flags:
+#
+#     no sanitiser        0.21 s
+#     gcc  ASan+UBSan    39.98 s     189x
+#     clang ASan+UBSan    0.65 s       3.0x
+#
+# The whole suite showed the same thing end to end: individual tests ran 37-60x
+# slower under gcc/aarch64 than on a slower x86-64 box, turning a ~50 minute leg
+# into an estimated 30+ hours. It is not the tunables - malloc_context_size and
+# detect_leaks make no difference - and not the bind mount, the memory, or
+# emulation, all of which were measured and cleared. On x86-64 gcc is fine
+# (4.1x), so this is not gcc being bad; it is one runtime on one architecture.
+#
+# clang costs ~8% over gcc on x86-64 (3038 s against 2816 s for the full suite
+# on the same 4-core box) and builds the tree clean under -Werror. Both halves
+# of the leg name the compiler, and they must agree; the root CMakeLists warns
+# if it sees the gcc + aarch64 + sanitisers combination, so a hand-run configure
+# is told rather than left to discover it. CXX overrides the choice.
+#
 # Build dir is build-ci/sanitise (build-ci/sanitise-docker under --docker),
 # matching the gitignored build*/ pattern, so this never clobbers build/ or
 # build-debug/. Kept separate from the ci-* trees too: a sanitised object file
 # must never be linked into an ordinary one.
 #
 # Prerequisites (native):
-#   - a C++20 toolchain + CMake, and the sanitiser runtimes that ship with it
-#     (gcc: libasan/libubsan, which build-essential already pulls in; clang:
-#     compiler-rt). No GUI deps and no display - the leg is NSE_BUILD_APP=OFF.
+#   - clang and its compiler-rt sanitiser runtimes, plus CMake. On Debian and
+#     Ubuntu the `clang` package pulls the runtimes in; if you get link errors
+#     naming libclang_rt.asan, install libclang-rt-<version>-dev. No GUI deps
+#     and no display - the leg is NSE_BUILD_APP=OFF.
 #
 # Usage:
 #     scripts/sanitiser/sanitise-linux.sh [options] [job ...]
@@ -208,12 +239,19 @@ run_cli_checks() {
 }
 
 run_asan_ubsan() {
-  echo "::: asan-ubsan (Debug, no GUI, -fsanitize=address,undefined) :::"
+  echo "::: asan-ubsan (Debug, no GUI, clang, -fsanitize=address,undefined) :::"
   echo "::: this is the slow leg - budget ~50 min on 4 cores :::"
+  command -v "${CXX:-clang++}" >/dev/null 2>&1 || {
+    echo "sanitise-linux.sh: ${CXX:-clang++} not found - this leg is a CLANG" >&2
+    echo "  build (see the header for why). Install it, or set CXX to another" >&2
+    echo "  clang. On Debian/Ubuntu: sudo apt-get install -y clang" >&2
+    exit 1
+  }
   # NSE_BUILD_APP=OFF for two reasons, not one: the GUI's driver stack is not
   # ours to sanitise (a software GL driver leaks by design and would bury the
   # report), and it keeps the leg to the code a race in G2 could ever reach.
   cmake -B "$BUILD_DIR" \
+    -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
     -DCMAKE_BUILD_TYPE=Debug \
     -DNSE_BUILD_APP=OFF \
     -DNSE_WERROR=ON \

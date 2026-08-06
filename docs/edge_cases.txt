@@ -1922,3 +1922,39 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   something once you know what it means. The same text is in
   scripts/sanitiser/README.md, which is where someone who did not run the
   script will look.
+
+* GCC's ADDRESSSANITIZER RUNTIME IS PATHOLOGICAL ON AARCH64 FOR
+  ALLOCATION-HEAVY CODE, which a Monte Carlo transport suite entirely is. Found
+  by running the sanitiser leg from an Apple-Silicon Mac in the local-CI
+  container, where it was still 300 tests short after four hours against ~50
+  minutes on a slower 4-core x86-64 box. Individual tests, same container image
+  and same flags, were 37-60x slower:
+
+      V5: repeating a run reproduces results       10.5 s  ->   388 s
+      V5 with splitting: bit-identical in any order 46.2 s  ->  2784 s
+      V-N4c: bound water hardens the spectrum       93.4 s  ->  3437 s
+
+  Localised by bisecting on WORKLOAD SHAPE rather than by guessing, after three
+  wrong hypotheses (emulation, memory pressure, the bind mount) had each been
+  measured and cleared. One allocation-churn benchmark on that machine settled
+  it - the same box being FASTER than the x86-64 reference at everything else:
+
+      no sanitiser                        0.21 s   (x86-64 reference 0.51 s)
+      gcc   -fsanitize=address,undefined 39.98 s   189x
+      clang -fsanitize=address,undefined  0.65 s     3.0x
+
+  The cause is the ASan RUNTIME, not the machine: pure compute under ASan was
+  6x FASTER than the reference box, mmap random reads 3x faster, memory never
+  above 1.4 of 7.75 GiB with zero swap, and the container native arm64 with no
+  emulation. It is not the ASan options either - detect_leaks and
+  malloc_context_size change nothing - and UBSan alone is free (0.53 s against a
+  0.51 s baseline). On x86-64 gcc costs a normal 4.1x, so this is one runtime on
+  one architecture rather than a verdict on gcc.
+  ACCEPTABLE, because it is designed around rather than lived with: the
+  sanitiser leg builds with CLANG on every host (both halves of the leg say so),
+  which costs ~8% over gcc on x86-64 - 3038 s against 2816 s for the full suite
+  on one box - and builds the tree clean under -Werror with 453/453 passing and
+  no sanitiser findings. The root CMakeLists WARNS on the gcc + aarch64 +
+  NSE_SANITIZE combination, so a hand-run configure is told rather than left to
+  discover it over an afternoon. No upstream bug report was found for this, so
+  it rests on the measurements above rather than on a known defect.
