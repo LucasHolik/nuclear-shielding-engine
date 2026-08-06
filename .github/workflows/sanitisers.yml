@@ -1,0 +1,108 @@
+name: Sanitisers
+
+# The sanitiser leg: the whole suite under AddressSanitizer +
+# UndefinedBehaviorSanitizer. Reproduced locally by
+# `scripts/sanitiser/sanitise-linux.sh` (natively on Linux, or `--docker` from
+# any host), and the `ci parity` ctest case holds the two definitions to the
+# same jobs on the same platforms — exactly as it does for ci.yml and the
+# scripts/ci-* runners.
+#
+# WHY THIS IS A SEPARATE WORKFLOW AND A SEPARATE RUNNER DIRECTORY, rather than
+# a sixth job in ci.yml. Two reasons, and they point the same way:
+#
+#   COST. The full suite under ASan+UBSan measured 2520 s on a 4-core box,
+#   against ~120 s for the same suite in Release. The scripts/ci-* runners are
+#   the gate people actually run before pushing — for most changes they are the
+#   only CI that ever runs — and a 40-minute job dropped into a 2-minute gate
+#   does not get run. It gets skipped by hand, every time, and then "the local
+#   runners reproduce CI" is no longer true. Keeping the fast gate fast is what
+#   keeps it honest.
+#
+#   CADENCE. ci.yml fires on workflow_dispatch and on version tags; this leg
+#   wants a nightly. A `schedule:` on ci.yml would fire all twelve of its jobs
+#   every night to get one, and gating them apart with `if:` would make one
+#   workflow describe two different things.
+#
+# The separation costs nothing in enforcement: check_ci_parity.cmake reads a
+# LIST of legs, this is one of them, and a workflow under .github/workflows/
+# that is not a declared leg is an error there rather than a silence.
+#
+# WHO NOTICES WHEN IT GOES RED — decided here rather than discovered later,
+# because a nightly job nobody reads is worse than no nightly job. GitHub sends
+# scheduled-workflow failure notifications to the user who most recently
+# EDITED the cron schedule, so ownership follows this file: whoever changes the
+# line below owns the red builds after it. Two consequences of `schedule:`
+# worth knowing before you rely on it — it runs only on the default branch, so
+# a break on a feature branch waits for the merge; and GitHub disables
+# scheduled workflows in a repository with 60 days of no activity, and emails
+# before it does.
+on:
+  schedule:
+    # 03:00 UTC nightly — off-peak, so the job is not queued behind a working
+    # day, and far from any tag push.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  # ONE job, and TSan is deliberately not a second one. TSan cannot combine
+  # with ASan (they claim the same shadow memory), so it is a separate build —
+  # and it has nothing to find until stage G2 introduces the first thread in
+  # the project. plan.txt D15 owns it; it arrives with the code it is for.
+  #
+  # LINUX ONLY, and NO gap to declare, because there is no macOS or Windows
+  # runner for this leg to be out of step with. That is a decision, not an
+  # omission: `scripts/sanitiser/sanitise-linux.sh --docker` runs this exact
+  # job from a Mac or a Windows host in this same Ubuntu image, so a
+  # `sanitise-mac.sh` would be a second copy of a job body for no new coverage.
+  # A NATIVE leg on those platforms would not even be the same check — macOS on
+  # arm64 has no LeakSanitizer, and MSVC has no UBSan at all (the root
+  # CMakeLists refuses -DNSE_SANITIZE=ON there, and says why).
+  asan-ubsan:
+    runs-on: ubuntu-latest
+    # The measured 2520 s is on 4 cores with a warm dep cache; a cold first run
+    # rebuilds the pinned deps too. 120 minutes is generous on purpose — a
+    # sanitiser leg that times out reports nothing at all, which is the one
+    # outcome worse than red.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      # Its own cache key: these deps are built with -fsanitize and must never
+      # be handed to an ordinary job, nor take one of theirs.
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-sanitise-${{ hashFiles('cmake/*.cmake') }}
+      # NSE_BUILD_APP=OFF for two reasons: the GUI's driver stack is not ours to
+      # sanitise (software GL leaks by design and would bury the report), and it
+      # holds the leg to the code a G2 race could ever reach. The flags
+      # themselves are behind NSE_SANITIZE in the root CMakeLists, so this line
+      # and the runner's cannot drift into sanitising different things.
+      - name: Configure (Debug, no GUI, ASan+UBSan)
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DNSE_BUILD_APP=OFF
+          -DNSE_WERROR=ON -DNSE_SANITIZE=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test (whole suite)
+        env:
+          # detect_leaks is the Linux default and is stated rather than assumed;
+          # halt_on_error is ASan's counterpart to the build's
+          # -fno-sanitize-recover=undefined; print_stacktrace is what makes a
+          # UBSan report say how the line was reached, not just which line.
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1"
+        run: ctest --test-dir build --output-on-failure --parallel
+      # The suite covers nse_cli_io; it does not cover the EXECUTABLE. These
+      # three are the only place this leg sees the CLI's own main(), argument
+      # handling and file I/O — the same three checks the ci-* jobs make.
+      - name: CLI (validate, print-idempotence, short run)
+        shell: bash
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:halt_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1"
+        run: |
+          set -euo pipefail
+          build/cli/nse_cli validate examples/cask.nse
+          build/cli/nse_cli print examples/cask.nse | diff - examples/cask.nse
+          build/cli/nse_cli run examples/cask.nse --histories 20 --quiet > /dev/null

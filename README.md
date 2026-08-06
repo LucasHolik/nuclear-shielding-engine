@@ -235,8 +235,9 @@ loader/interpolation/mixture stack, so a stale or mismatched binary fails
   shared by the tests, the CLI and the app.
 - `cmake/` — one pinned FetchContent module per third-party dependency.
 - `tests/` — Catch2 unit tests (offline, headless).
-- `scripts/` — build and local-CI runners; see
-  [`scripts/README.md`](scripts/README.md) for which apply to which platform.
+- `scripts/` — build and local-CI runners, including `scripts/sanitiser/` for
+  the ASan+UBSan leg; see [`scripts/README.md`](scripts/README.md) for which
+  apply to which platform.
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).
 - `data/photon/` — NIST XCOM reference data (validation reference only).
 - `data/electron/` — NIST ESTAR reference data (validation reference only).

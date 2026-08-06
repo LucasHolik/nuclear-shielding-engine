@@ -12,6 +12,41 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(NSE_BUILD_APP "Build the GUI application (pulls in GLFW/ImGui/ImPlot)" ON)
 option(NSE_BUILD_TESTS "Build the engine unit tests" ON)
 option(NSE_WERROR "Treat warnings as errors (ON in CI)" OFF)
+option(NSE_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
+
+# The sanitiser flag set lives HERE and nowhere else. It is the same argument
+# the CI-parity rule makes about jobs, one level down: the sanitiser leg is
+# defined in two places (.github/workflows/sanitisers.yml and
+# scripts/sanitiser/sanitise-linux.sh), and if each spelled the flags out then
+# a leg could be "the same job" in both while sanitising different things.
+# Both say -DNSE_SANITIZE=ON instead, so there is one answer to what that means.
+#
+# GLOBAL, not on nse_warnings, and deliberately: ASan's runtime has to be
+# linked into every executable, and instrumenting the FetchContent'd code too
+# is what makes container-overflow reporting work across a Catch2 or GLFW
+# boundary. add_compile_options/add_link_options at this point in the file
+# reach every add_subdirectory below, including the ones FetchContent makes.
+if(NSE_SANITIZE)
+  if(MSVC)
+    # Not a gap to paper over: MSVC ships /fsanitize=address but has no UBSan
+    # at all, so an "MSVC sanitiser build" would be a different check wearing
+    # the same name. The leg is Linux-only and says so (sanitisers.yml).
+    message(FATAL_ERROR
+      "NSE_SANITIZE=ON is not supported with MSVC: it has AddressSanitizer but "
+      "no UndefinedBehaviorSanitizer, so this option cannot mean here what it "
+      "means everywhere else. Run the sanitiser leg on Linux "
+      "(scripts/sanitiser/sanitise-linux.sh).")
+  endif()
+  # -fno-sanitize-recover=undefined is what makes UB FAIL rather than log: by
+  # default UBSan prints and carries on, so a red run needs no reading.
+  # -fno-omit-frame-pointer is for the stack traces, which are the whole
+  # report; Debug already supplies -g.
+  add_compile_options(
+    -fsanitize=address,undefined
+    -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
 
 # Warning flags for OUR targets only — never applied to FetchContent'd
 # third-party code, which is consumed via SYSTEM includes.
