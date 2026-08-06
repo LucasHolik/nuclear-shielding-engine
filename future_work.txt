@@ -24,7 +24,11 @@ so), when we decide not to do it (and the entry says THAT, with the reason), or
 when it is scheduled into up_next.txt.
 
 WHAT HAS LEFT, so a reference to an old number still resolves:
-  FW-2  no sanitiser leg in CI      -> scheduled, up_next.txt U3 (2026-08-05)
+  FW-2  no sanitiser leg in CI      -> DONE, as up_next.txt U3 (2026-08-06):
+                                       .github/workflows/sanitisers.yml plus
+                                       scripts/sanitiser/, a SEPARATE leg from
+                                       ci.yml on a nightly cadence, held to the
+                                       parity rule by the same ctest case
   FW-3  clang-format not pinned     -> DONE, in the G1 final-sweep branch: the
                                        version is pinned in .clang-format,
                                        scripts/format.sh refuses another major,

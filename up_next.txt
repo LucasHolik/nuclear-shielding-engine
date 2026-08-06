@@ -27,11 +27,14 @@ then U2 (it can change source), then U5 alongside it, then U3 (CI only). U4 is
 optional and can ride along with U3. As executed: U1, then U2 and U5 together
 (they shared a machine and a feedback loop), leaving U3 and U4.
 
-WHERE THE QUEUE STANDS (2026-08-05): U1, U2 and U5 all DONE - the entire
-Windows half of this window is closed, on both architectures. U3 (a sanitiser
-leg) and U4 (the pipeline's own tests) are untouched and are what remains
-before G2. Both are CI plumbing on Linux and neither needs hardware we lack, so
-nothing in the queue is now blocked on anything but time.
+WHERE THE QUEUE STANDS (2026-08-06): U1, U2, U5 and U3 all DONE. The Windows
+half of this window closed on 08-05 on both architectures; the sanitiser leg
+landed on 08-06, as its OWN leg rather than a sixth ci.yml job - see U3 for
+why, and for the two parts of it that are written down as unexercised. U4 (the
+data pipeline's own tests) is the ONLY entry left, and it is untouched: it was
+optional and was not asked for alongside U3. It is CI plumbing on Linux and
+needs no hardware we lack, so the queue is blocked on nothing but time. When U4
+lands, G2 starts.
 
 ONE CHECK IS DECLARED UNDONE RATHER THAN PENDING: ci-linux-docker.bat on ARM
 Windows. It cannot be run on the hardware available - Docker Desktop needs
@@ -519,10 +522,105 @@ the reformat above.
 
 
 -------------------------------------------------------------------------------
-U3  A SANITISER LEG IN CI
+U3  A SANITISER LEG IN CI                                *** DONE 2026-08-06 ***
 -------------------------------------------------------------------------------
-Status:   open
+Status:   DONE, and RUN. The leg exists in a workflow and in a runner, both
+          halves held to the parity rule by the same ctest case, and the whole
+          suite plus nse_cli has been through it once on this branch - see
+          FIRST RUN below for the numbers and what they do and do not settle.
 Was:      future_work.txt FW-2, moved here because G2 is what makes it urgent
+
+
+WHAT LANDED, AND THE ONE DECISION THAT CHANGED
+
+The SHAPE below said "the leg exists in ci.yml and in every runner that can
+host it". It landed as a SEPARATE LEG instead - its own workflow, its own
+runner directory - and the reasoning is worth keeping because it is the same
+reasoning the parity rule is made of, pointed one step further.
+
+  A 40-MINUTE JOB CANNOT LIVE IN A 2-MINUTE GATE. The scripts/ci-* runners are
+  the CI most changes ever see; that is the whole argument for the parity rule.
+  Put asan-ubsan in their default job list and one of two things happens, and
+  neither is the one intended: either people run it and stop running the gate,
+  or - far likelier - they name jobs by hand to skip it, and "the local runners
+  reproduce CI" quietly becomes false. The rule would still PASS, on a gate
+  nobody runs.
+  CADENCE ALSO FORCED IT. ci.yml fires on workflow_dispatch and on version
+  tags. This leg wants a nightly, and a `schedule:` on ci.yml fires all twelve
+  of its jobs to get one.
+
+  SO: .github/workflows/sanitisers.yml  <->  scripts/sanitiser/sanitise-linux.sh
+
+  AND THE ENFORCEMENT CAME WITH IT, which is the part that makes the split
+  honest rather than a way round the rule. check_ci_parity.cmake no longer
+  hardcodes one pair; it reads a declared LIST of legs (`main`, `sanitiser`)
+  and does the same comparison inside each. A workflow under .github/workflows/
+  belonging to no leg is now an ERROR there - because the quiet way to lose
+  this check altogether was always to add a third workflow and tell nothing
+  about it. Adding a leg is adding a declaration, never editing the parser.
+
+  THE FLAGS ARE IN ONE PLACE, root CMakeLists.txt behind -DNSE_SANITIZE=ON,
+  and neither the workflow nor the runner spells -fsanitize out. Same argument
+  one level down: two files each naming their own flags could agree on the job
+  name while sanitising different things. It refuses under MSVC rather than
+  building something weaker - MSVC has ASan and no UBSan at all.
+
+  Files: .github/workflows/sanitisers.yml, scripts/sanitiser/sanitise-linux.sh,
+  scripts/sanitiser/README.md, CMakeLists.txt (NSE_SANITIZE),
+  tests/process/check_ci_parity.cmake (legs), tests/CMakeLists.txt (the case's
+  name), CLAUDE.md, ARCHITECTURE.md, README.md, scripts/README.md,
+  docker/README.md, docs/edge_cases.txt, plan.txt, future_work.txt.
+
+FIRST RUN, 2026-08-06, on a 4-core Linux box - see the run record in the commit
+message. Debug + NSE_BUILD_APP=OFF + -fsanitize=address,undefined, the whole
+453-case ctest suite and then the three nse_cli checks.
+
+WHAT IS PROVEN AND WHAT IS NOT, stated apart on purpose:
+  PROVEN   the runner's native path, end to end, on Linux; the parity case with
+           two legs; and that the parity case REFUSES each way it can be
+           broken - eight mutations were run against copies of the tree (a job
+           dropped from a runner, a job renamed in a workflow, an undeclared
+           third workflow, an unrecognised runner in the leg directory, a leg
+           with no runners, a second default job list) and every one was
+           refused, with the baseline still passing. That last set caught a
+           REAL defect in the rewrite: the runner globs were relative, so
+           file(GLOB) resolved them against the working directory and the check
+           was grading whatever tree it was standing in rather than the one
+           under test. It would have passed here forever and failed nowhere.
+  NOT RUN  the --docker path. There is no Docker daemon in the session that
+           wrote this. It is ~20 lines mirroring ci-linux-docker.sh's proven
+           host half, on the same image, but it is UNEXERCISED and is written
+           down as such rather than counted.
+  NOT RUN  the hosted nightly. It cannot run until this is on the default
+           branch - `schedule:` only fires there.
+
+WHAT IS DELIBERATELY NOT THERE
+  * NO sanitise-mac.sh and NO sanitise-windows.bat. A Mac runs the leg with
+    --docker, in the same image; a second runner would be a second copy of a
+    job body for no new coverage, and a NATIVE one would not be the same check
+    (macOS/arm64 has no LeakSanitizer). Windows has NO local route at all and
+    scripts/sanitiser/README.md says so plainly rather than implying one: the
+    --docker path is bash, and Git Bash is not the way round it because MSYS
+    rewrites the bind-mount path - the same footgun that made
+    ci-linux-docker.bat a .bat. A sanitise-docker.bat would close it and was
+    not written, for the reason U5 earned the hard way: it could not be
+    executed here, and ci-linux-docker.bat FAILED on first contact with a real
+    Windows box. The nightly is Windows' backstop for this leg, as it is for
+    lint.
+  * NO TSan, per the SHAPE below and D15. It cannot combine with ASan, and it
+    has nothing to find until G2 introduces the first thread.
+  * U4 IS STILL OPEN. The note below says U4 could ride along with U3 because
+    both are CI plumbing paying the same parity cost. It did not: U3 was asked
+    for, U4 was not, and the pipeline's pytest suite still runs nowhere.
+
+WHO OWNS THE NIGHTLY WHEN IT GOES RED - the decision the SHAPE below said to
+make deliberately rather than discover. GitHub sends scheduled-workflow failure
+notifications to whoever most recently EDITED the cron line, so ownership
+follows the file: change that line and you own the red builds after it. Written
+at the schedule in sanitisers.yml and in scripts/sanitiser/README.md, along
+with the two properties of `schedule:` that surprise people - it runs only on
+the default branch, and GitHub disables it after 60 days of repository
+inactivity.
 
 WHAT AND WHY
 Nothing in CI runs the suite under AddressSanitizer, UBSan or LeakSanitizer.
@@ -610,7 +708,15 @@ which is worse than the problem it set out to solve.
 
 IN THIS WINDOW ONLY IF U3 IS BEING DONE ANYWAY: both are CI plumbing and both
 pay the same parity cost, so doing them together is most of one job's work
-rather than two. FW-1 Part A - making the pipeline INSTALL on Windows - is
+rather than two.
+  THAT RIDE WAS NOT TAKEN. U3 landed on 2026-08-06 without U4, because U3 was
+  what was asked for. The saving it describes is smaller now anyway, and for a
+  reason U3 discovered rather than assumed: U3 went in as a SEPARATE leg with
+  its own workflow, so it paid its parity cost in check_ci_parity.cmake's leg
+  list rather than by adding a job to ci.yml and five runners. U4 is a pytest
+  step on the EXISTING `lint` job, on one OS, which is the cheapest shape a job
+  can have here - it was never the expensive half.
+FW-1 Part A - making the pipeline INSTALL on Windows - is
 explicitly NOT in this window: it blocks nothing (no Python is needed to build,
 test or run anything), and it is the hardest item in the repository.
 

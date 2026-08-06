@@ -148,6 +148,35 @@ and do not let it drift from the code.
   unknown `runs-on` label, or a runner whose default job list it cannot find
   is an error, because a parser that quietly read an empty job set would
   report parity by having nothing to compare.
+- **There is more than one such pair, and the check knows about all of them.**
+  `check_ci_parity.cmake` holds a declared list of **legs**, each a workflow
+  plus the runners that reproduce it:
+
+  | Leg         | Workflow                            | Runners                       | Cadence               |
+  | ----------- | ----------------------------------- | ----------------------------- | --------------------- |
+  | `main`      | `.github/workflows/ci.yml`          | `scripts/ci-*.{sh,bat}`       | before a push; on tags |
+  | `sanitiser` | `.github/workflows/sanitisers.yml`  | `scripts/sanitiser/*.{sh,bat}` | nightly; on demand    |
+
+  Everything above applies **within** a leg — same jobs, same OSes, gaps
+  declared at the job. What separates them is **cadence, and it is deliberate**:
+  the sanitiser leg is ~40 minutes against the main leg's ~2, and a 40-minute
+  job dropped into the gate people run before pushing does not get run, it gets
+  skipped by hand until "the runners reproduce CI" quietly stops being true.
+  Keeping the fast gate fast is what keeps it honest. Adding a leg means adding
+  a **declaration**, never editing the parser — and a workflow under
+  `.github/workflows/` that belongs to no leg is an **error**, because the quiet
+  way to lose this check entirely is to add a third workflow and tell nothing
+  about it.
+- **The sanitiser flags are one definition in one place**, for the reason one
+  line up: the leg is defined in two files, so if each spelled
+  `-fsanitize=...` out then the two could agree on the job name while
+  sanitising different things. Both pass `-DNSE_SANITIZE=ON` instead, and the
+  root `CMakeLists.txt` says what that means. It is Linux-only and refuses
+  under MSVC rather than building something weaker (MSVC has ASan but no
+  UBSan); a non-Linux host runs the leg through
+  `scripts/sanitiser/sanitise-linux.sh --docker`. TSan is a separate build (it
+  cannot combine with ASan) and belongs with the threading it is for — `plan.txt`
+  D15, stage G2 — not in this leg.
 - A test that cannot run somewhere must SAY so. Never `SUCCEED("not supported
   here")` — it reports a pass and is indistinguishable from a check that ran;
   a configure-time scan in `tests/CMakeLists.txt` rejects `SUCCEED` outright.

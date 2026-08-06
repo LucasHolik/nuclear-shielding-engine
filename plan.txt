@@ -1040,10 +1040,17 @@ The things worth knowing before P9.7 starts, each already established:
   * THE PER-HISTORY ENERGY AUDIT is live in every Debug leg and stays strict
     under threads (V-P9i). It is per-history, so chunking must not weaken it.
   * CI IS ONE DEFINITION IN SIX PLACES and the parity is now ENFORCED by a
-    ctest case (tests/process/check_ci_parity.cmake). A new job - the sanitiser
-    leg of up_next.txt U3, say - is a change to ci.yml AND five runners, and
-    the case will say so. (Five as of the G1->G2 window, which added
-    scripts\ci-linux-docker.bat; it was four when G1 landed.)
+    ctest case (tests/process/check_ci_parity.cmake). A new job in that leg is
+    a change to ci.yml AND five runners, and the case will say so. (Five as of
+    the G1->G2 window, which added scripts\ci-linux-docker.bat; it was four
+    when G1 landed.)
+    THAT LEG IS NOW ONE OF TWO. up_next.txt U3 landed as a SEPARATE leg -
+    .github/workflows/sanitisers.yml with scripts/sanitiser/ - rather than as
+    a sixth job here, because at ~40 minutes it cannot sit inside the gate
+    people run before a push without being skipped by hand. The parity case
+    reads a declared LIST of legs and refuses a workflow belonging to none, so
+    the separation costs nothing in enforcement. TSan is still D15's and still
+    arrives with the threading it is for, not before it.
   * THE SUITE'S SIZE IS ASSERTED (a process-case floor and an inventory case at
     the foot of tests/CMakeLists.txt), so a case that silently stops
     registering is an error rather than a smaller green run.

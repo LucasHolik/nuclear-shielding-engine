@@ -1,27 +1,46 @@
-# check_ci_parity.cmake - ci.yml and the local runners describe the same jobs.
+# check_ci_parity.cmake - every CI workflow and its local runners describe the
+# same jobs.
 #
 # THE RULE (CLAUDE.md, "CI is one definition in two places"): a runner's job
-# must reproduce the ci.yml job of the same name ON THE SAME OS, including
+# must reproduce the workflow job of the same name ON THE SAME OS, including
 # which platforms it runs on. The local runners are the only CI most changes
 # ever see, so a job present in one place and absent from the other is a check
 # nobody runs. That is not hypothetical - `debug-build` and `engine-headless`
 # ran on macOS and Windows in the runners while ci.yml had them on ubuntu
 # alone, which is how a macOS-only failure sat green in CI.
 #
-# A DELIBERATE gap is still allowed, but it has to be DECLARED, in ci.yml, at
-# the job it is about:
+# LEGS. There is more than one pair of files to hold to that rule, so the pairs
+# are DECLARED below rather than hardcoded, and everything after the
+# declarations is a loop:
+#
+#     main       .github/workflows/ci.yml       <-> scripts/ci-*.{sh,bat}
+#     sanitiser  .github/workflows/sanitisers.yml <-> scripts/sanitiser/*.{sh,bat}
+#
+# They are separate legs because they run on different cadences: the main leg
+# is the gate before a push, the sanitiser leg is a nightly that costs ~40
+# minutes (up_next.txt U3, and sanitisers.yml's own header). Merging them would
+# put a 40-minute job in a 2-minute gate, which is how a gate stops being run.
+# Adding a leg is adding a declaration - not editing the parser below.
+#
+# A DELIBERATE gap is still allowed, but it has to be DECLARED, in the
+# workflow, at the job it is about:
 #
 #     # ci-parity: local-only macos
 #     # ci-parity: ci-only windows
 #
-# `local-only <os>...` - that OS's runner has this job and ci.yml does not.
-# `ci-only <os>...`    - ci.yml runs this job on that OS and the runner does
-#                        not. Put the REASON in an ordinary comment beside it.
+# `local-only <os>...` - that OS's runner has this job and the workflow does
+#                        not.
+# `ci-only <os>...`    - the workflow runs this job on that OS and the runner
+#                        does not. Put the REASON in an ordinary comment
+#                        beside it.
 #
-# EVERY parse below fails loudly rather than defaulting. A checker that reads
-# an empty job set out of a file it did not understand would report parity by
+# EVERY parse below fails loudly rather than defaulting. A checker that read an
+# empty job set out of a file it did not understand would report parity by
 # finding nothing to compare - the exact failure shape this file exists to
-# prevent.
+# prevent. That extends to the legs themselves: a workflow under
+# .github/workflows/ that belongs to no declared leg is an ERROR, because the
+# quiet way to lose this check entirely is to add a third workflow and never
+# tell anything about it.
 #
 # Invoked from tests/CMakeLists.txt as
 #     cmake -DREPO=<source dir> -P check_ci_parity.cmake
@@ -33,6 +52,27 @@ cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED REPO)
   message(FATAL_ERROR "check_ci_parity.cmake: REPO is required")
 endif()
+
+# --- the legs ---------------------------------------------------------------
+#
+# Each leg is a workflow, the glob(s) that find its runners, and the rules that
+# read an OS out of a runner's filename. The runner globs are deliberately
+# WIDE (every .sh/.bat in the sanitiser directory, not just the ones named
+# today) so that a new runner is either recognised by a name rule or refused -
+# a narrow glob would skip an unrecognised file in silence, which is the same
+# hole as an unrecognised workflow.
+set(legs main sanitiser)
+
+set(leg_workflow_main ".github/workflows/ci.yml")
+set(leg_runners_main "scripts/ci-*.sh" "scripts/ci-*.bat")
+set(leg_os_rules_main "^ci-linux=linux" "^ci-mac=macos" "^ci-windows=windows")
+
+set(leg_workflow_sanitiser ".github/workflows/sanitisers.yml")
+set(leg_runners_sanitiser "scripts/sanitiser/*.sh" "scripts/sanitiser/*.bat")
+set(leg_os_rules_sanitiser
+    "^sanitise-linux=linux" "^sanitise-mac=macos" "^sanitise-windows=windows")
+
+# --- helpers ----------------------------------------------------------------
 
 # Read a file as a list of lines, keeping literal semicolons intact - a line
 # with a `;` would otherwise split into two and quietly shift every match.
@@ -47,7 +87,7 @@ function(read_lines path out_var)
 endfunction()
 
 # GitHub's runner labels, as the OS names used throughout this file.
-function(os_of_label label out_var)
+function(os_of_label label workflow out_var)
   if(label MATCHES "^ubuntu")
     set(${out_var} "linux" PARENT_SCOPE)
   elseif(label MATCHES "^macos")
@@ -56,45 +96,75 @@ function(os_of_label label out_var)
     set(${out_var} "windows" PARENT_SCOPE)
   else()
     message(FATAL_ERROR
-      "ci.yml names runner label '${label}', which this check does not know. "
-      "Teach os_of_label() in tests/process/check_ci_parity.cmake about it.")
+      "${workflow} names runner label '${label}', which this check does not "
+      "know. Teach os_of_label() in tests/process/check_ci_parity.cmake "
+      "about it.")
   endif()
 endfunction()
 
-# --- 1. ci.yml: every job, and the OSes it runs on -------------------------
-set(ci_yml "${REPO}/.github/workflows/ci.yml")
-read_lines("${ci_yml}" ci_lines)
+# --- 0. every workflow belongs to a leg -------------------------------------
+#
+# Discovered by GLOB, so a third workflow cannot appear without this check
+# either covering it or refusing. Declared first, before any parsing, because
+# it is the one failure that would otherwise look like success.
+set(declared_workflows "")
+foreach(leg IN LISTS legs)
+  if(NOT DEFINED leg_workflow_${leg})
+    message(FATAL_ERROR "check_ci_parity.cmake: leg '${leg}' declares no workflow")
+  endif()
+  list(APPEND declared_workflows "${REPO}/${leg_workflow_${leg}}")
+endforeach()
 
-set(ci_jobs "")             # job names, in file order
-set(in_jobs FALSE)
-set(job "")                 # the job currently being read
-set(matrix_os "")           # `os: [...]` seen inside it
-set(runs_on "")             # `runs-on:` seen inside it
+file(GLOB workflow_files "${REPO}/.github/workflows/*.yml"
+                         "${REPO}/.github/workflows/*.yaml")
+if(workflow_files STREQUAL "")
+  message(FATAL_ERROR "no workflows found under ${REPO}/.github/workflows")
+endif()
+foreach(wf IN LISTS workflow_files)
+  if(NOT wf IN_LIST declared_workflows)
+    get_filename_component(base "${wf}" NAME)
+    message(FATAL_ERROR
+      ".github/workflows/${base} is a workflow no leg in "
+      "tests/process/check_ci_parity.cmake declares, so nothing checks that it "
+      "has local runners at all. Add it as a leg beside `main` and "
+      "`sanitiser`, with the runners that reproduce it.")
+  endif()
+endforeach()
+
+# --- the per-leg comparison -------------------------------------------------
+#
+# Everything from here is per leg. Names are prefixed with the leg so two legs
+# cannot see each other's jobs - the parse is a macro, which has no scope of
+# its own, and two legs may legitimately hold jobs of the same name.
+
+set(failures "")
+set(total_jobs 0)
+set(total_runners 0)
 
 # Close off the job just read: work out its OS set and record it.
 macro(finish_job)
   if(NOT job STREQUAL "")
     if(runs_on STREQUAL "")
-      message(FATAL_ERROR "ci.yml job '${job}' has no runs-on")
+      message(FATAL_ERROR "${workflow} job '${job}' has no runs-on")
     endif()
     set(labels "")
     if(runs_on MATCHES "matrix\\.os")
       if(matrix_os STREQUAL "")
         message(FATAL_ERROR
-          "ci.yml job '${job}' says runs-on: ${runs_on} but declares no "
+          "${workflow} job '${job}' says runs-on: ${runs_on} but declares no "
           "matrix os: [...] list")
       endif()
       string(REPLACE "," ";" labels "${matrix_os}")
     else()
       set(labels "${runs_on}")
     endif()
-    set(job_os_${job} "")
+    set(${leg}_job_os_${job} "")
     foreach(label IN LISTS labels)
       string(STRIP "${label}" label)
-      os_of_label("${label}" os)
-      list(APPEND job_os_${job} "${os}")
+      os_of_label("${label}" "${workflow}" os)
+      list(APPEND ${leg}_job_os_${job} "${os}")
     endforeach()
-    list(REMOVE_DUPLICATES job_os_${job})
+    list(REMOVE_DUPLICATES ${leg}_job_os_${job})
     list(APPEND ci_jobs "${job}")
   endif()
   set(job "")
@@ -102,165 +172,212 @@ macro(finish_job)
   set(runs_on "")
 endmacro()
 
-foreach(line IN LISTS ci_lines)
-  if(line MATCHES "^jobs:")
-    set(in_jobs TRUE)
-  elseif(in_jobs)
-    if(line MATCHES "^  ([A-Za-z][A-Za-z0-9_-]*):[ \t]*$")
-      # A new job header at two-space indent closes the previous one. Read the
-      # name out FIRST: finish_job() runs regexes of its own, and CMAKE_MATCH_1
-      # is global - reading it after the macro would hand every job but the
-      # first a name left over from inside the macro.
-      set(next_job "${CMAKE_MATCH_1}")
-      finish_job()
-      set(job "${next_job}")
-    elseif(line MATCHES "^[^ \t#]")
-      # Back to column zero: out of `jobs:` entirely.
-      finish_job()
-      set(in_jobs FALSE)
-    elseif(NOT job STREQUAL "")
-      if(line MATCHES "^[ \t]+os:[ \t]*\\[([^]]*)\\]")
-        set(matrix_os "${CMAKE_MATCH_1}")
-      elseif(line MATCHES "^[ \t]+runs-on:[ \t]*(.+)$")
-        set(runs_on "${CMAKE_MATCH_1}")
-      elseif(line MATCHES "#[ \t]*ci-parity:[ \t]*(local-only|ci-only)[ \t]+(.+)$")
-        set(kind "${CMAKE_MATCH_1}")
-        string(STRIP "${CMAKE_MATCH_2}" declared)
-        string(REPLACE " " ";" declared "${declared}")
-        foreach(os IN LISTS declared)
-          list(APPEND ${kind}_${job} "${os}")
-        endforeach()
+foreach(leg IN LISTS legs)
+  set(workflow "${leg_workflow_${leg}}")
+
+  # --- 1. the workflow: every job, and the OSes it runs on ------------------
+  read_lines("${REPO}/${workflow}" ci_lines)
+
+  set(ci_jobs "")           # job names, in file order
+  set(in_jobs FALSE)
+  set(job "")               # the job currently being read
+  set(matrix_os "")         # `os: [...]` seen inside it
+  set(runs_on "")           # `runs-on:` seen inside it
+
+  foreach(line IN LISTS ci_lines)
+    if(line MATCHES "^jobs:")
+      set(in_jobs TRUE)
+    elseif(in_jobs)
+      if(line MATCHES "^  ([A-Za-z][A-Za-z0-9_-]*):[ \t]*$")
+        # A new job header at two-space indent closes the previous one. Read
+        # the name out FIRST: finish_job() runs regexes of its own, and
+        # CMAKE_MATCH_1 is global - reading it after the macro would hand every
+        # job but the first a name left over from inside the macro.
+        set(next_job "${CMAKE_MATCH_1}")
+        finish_job()
+        set(job "${next_job}")
+      elseif(line MATCHES "^[^ \t#]")
+        # Back to column zero: out of `jobs:` entirely.
+        finish_job()
+        set(in_jobs FALSE)
+      elseif(NOT job STREQUAL "")
+        if(line MATCHES "^[ \t]+os:[ \t]*\\[([^]]*)\\]")
+          set(matrix_os "${CMAKE_MATCH_1}")
+        elseif(line MATCHES "^[ \t]+runs-on:[ \t]*(.+)$")
+          set(runs_on "${CMAKE_MATCH_1}")
+        elseif(line MATCHES "#[ \t]*ci-parity:[ \t]*(local-only|ci-only)[ \t]+(.+)$")
+          set(kind "${CMAKE_MATCH_1}")
+          string(STRIP "${CMAKE_MATCH_2}" declared)
+          string(REPLACE " " ";" declared "${declared}")
+          foreach(os IN LISTS declared)
+            list(APPEND ${leg}_${kind}_${job} "${os}")
+          endforeach()
+        endif()
       endif()
     endif()
-  endif()
-endforeach()
-finish_job()
-
-if(ci_jobs STREQUAL "")
-  message(FATAL_ERROR
-    "no jobs parsed out of ${ci_yml} - the parser and the file have diverged")
-endif()
-
-# --- 2. the runners: which OS each is for, and the jobs it runs by default --
-#
-# Discovered by GLOB rather than listed, so a NEW runner cannot be added
-# without this check either recognising it or refusing.
-file(GLOB runners "${REPO}/scripts/ci-*.sh" "${REPO}/scripts/ci-*.bat")
-if(runners STREQUAL "")
-  message(FATAL_ERROR "no scripts/ci-* runners found under ${REPO}")
-endif()
-
-set(runner_oses "")
-foreach(runner IN LISTS runners)
-  get_filename_component(base "${runner}" NAME)
-  if(base MATCHES "^ci-linux")
-    set(os "linux")
-  elseif(base MATCHES "^ci-mac")
-    set(os "macos")
-  elseif(base MATCHES "^ci-windows")
-    set(os "windows")
-  else()
-    message(FATAL_ERROR
-      "scripts/${base} is a CI runner this check does not recognise. Add it "
-      "to the name mapping in tests/process/check_ci_parity.cmake.")
-  endif()
-
-  # The DEFAULT job list - the one spelling in each runner that names every
-  # job it runs with no arguments. Three shapes, one per script language:
-  #     SELECTED=(a b c)     bash array   (ci-linux*.sh)
-  #     SELECTED="a b c"     bash string  (ci-mac.sh, /bin/bash 3.2)
-  #     set "JOBS=a b c"     cmd          (ci-windows.bat)
-  # The leading [a-z] is what keeps the EMPTY initialisers and the `$SELECTED`
-  # / `%JOBS%` accumulator lines out; exactly one line may match, so a runner
-  # that grows a second default is an error rather than a coin toss.
-  # One regex per branch, never `if(A MATCHES x OR A MATCHES y)`: CMake leaves
-  # CMAKE_MATCH_1 from the LAST regex it evaluated, not the one that matched,
-  # so an OR chain silently captures the empty string.
-  read_lines("${runner}" runner_lines)
-  set(found "")
-  foreach(line IN LISTS runner_lines)
-    set(hit "")
-    if(line MATCHES "SELECTED=\\(([a-z][a-z0-9 -]*)\\)")
-      set(hit "${CMAKE_MATCH_1}")
-    elseif(line MATCHES "SELECTED=\"([a-z][a-z0-9 -]*)\"")
-      set(hit "${CMAKE_MATCH_1}")
-    elseif(line MATCHES "set \"JOBS=([a-z][a-z0-9 -]*)\"")
-      set(hit "${CMAKE_MATCH_1}")
-    endif()
-    if(NOT hit STREQUAL "")
-      list(APPEND found "${hit}")
-    endif()
   endforeach()
-  list(LENGTH found n)
-  if(NOT n EQUAL 1)
-    message(FATAL_ERROR
-      "found ${n} default job lists in scripts/${base}, expected exactly 1 "
-      "(matched: ${found}). The runner and the parser in "
-      "tests/process/check_ci_parity.cmake have diverged.")
-  endif()
-  string(REPLACE " " ";" jobs "${found}")
-  list(REMOVE_DUPLICATES jobs)
-  set(runner_jobs_${os}_${base} "${jobs}")
-  list(APPEND runner_oses "${os}")
-  list(APPEND runners_for_${os} "${base}")
-endforeach()
-list(REMOVE_DUPLICATES runner_oses)
+  finish_job()
 
-# Every OS ci.yml builds on must have a runner, or the rule is vacuous there.
-foreach(name IN LISTS ci_jobs)
-  foreach(os IN LISTS job_os_${name})
-    if(NOT os IN_LIST runner_oses)
+  if(ci_jobs STREQUAL "")
+    message(FATAL_ERROR
+      "no jobs parsed out of ${workflow} - the parser and the file have "
+      "diverged")
+  endif()
+  list(LENGTH ci_jobs n)
+  math(EXPR total_jobs "${total_jobs} + ${n}")
+
+  # --- 2. the runners: which OS each is for, and its default job list -------
+  # Anchored to REPO, every one of them. file(GLOB) resolves a RELATIVE pattern
+  # against the working directory, which in script mode is wherever ctest
+  # happened to be - so a bare "scripts/ci-*.sh" reads whatever tree you are
+  # standing in rather than the one under test, and the check silently grades
+  # the wrong repository.
+  set(patterns "")
+  foreach(pattern IN LISTS leg_runners_${leg})
+    list(APPEND patterns "${REPO}/${pattern}")
+  endforeach()
+  file(GLOB runners ${patterns})
+  if(runners STREQUAL "")
+    message(FATAL_ERROR
+      "leg '${leg}' has no runners: nothing matches ${patterns}, so "
+      "${workflow} is reproduced by nothing")
+  endif()
+  list(LENGTH runners n)
+  math(EXPR total_runners "${total_runners} + ${n}")
+
+  set(runner_oses "")
+  foreach(runner IN LISTS runners)
+    get_filename_component(base "${runner}" NAME)
+    set(os "")
+    foreach(rule IN LISTS leg_os_rules_${leg})
+      if(rule MATCHES "^([^=]+)=(.+)$")
+        # Both captures read out BEFORE the next regex runs: CMAKE_MATCH_n is
+        # global, so `if(base MATCHES "${CMAKE_MATCH_1}")` overwrites the very
+        # groups this rule is made of, and CMAKE_MATCH_2 would come back empty.
+        set(rule_regex "${CMAKE_MATCH_1}")
+        set(rule_os "${CMAKE_MATCH_2}")
+        if(base MATCHES "${rule_regex}")
+          set(os "${rule_os}")
+          break()
+        endif()
+      else()
+        message(FATAL_ERROR
+          "leg '${leg}' has a malformed name rule '${rule}' (want <regex>=<os>)")
+      endif()
+    endforeach()
+    if(os STREQUAL "")
       message(FATAL_ERROR
-        "ci.yml runs jobs on ${os} but scripts/ has no runner for it")
+        "${runner} is a CI runner this check does not recognise. Add it to "
+        "leg_os_rules_${leg} in tests/process/check_ci_parity.cmake.")
     endif()
-  endforeach()
-endforeach()
 
-# --- 3. compare, per OS, per runner ----------------------------------------
-set(failures "")
-foreach(os IN LISTS runner_oses)
-  # What ci.yml says should run on this OS.
-  set(expected "")
+    # The DEFAULT job list - the one spelling in each runner that names every
+    # job it runs with no arguments. Three shapes, one per script language:
+    #     SELECTED=(a b c)     bash array   (ci-linux*.sh, sanitise-linux.sh)
+    #     SELECTED="a b c"     bash string  (ci-mac.sh, /bin/bash 3.2)
+    #     set "JOBS=a b c"     cmd          (ci-windows.bat)
+    # The leading [a-z] is what keeps the EMPTY initialisers and the $SELECTED
+    # / %JOBS% accumulator lines out; exactly one line may match, so a runner
+    # that grows a second default is an error rather than a coin toss.
+    # One regex per branch, never `if(A MATCHES x OR A MATCHES y)`: CMake
+    # leaves CMAKE_MATCH_1 from the LAST regex it evaluated, not the one that
+    # matched, so an OR chain silently captures the empty string.
+    read_lines("${runner}" runner_lines)
+    set(found "")
+    foreach(line IN LISTS runner_lines)
+      set(hit "")
+      if(line MATCHES "SELECTED=\\(([a-z][a-z0-9 -]*)\\)")
+        set(hit "${CMAKE_MATCH_1}")
+      elseif(line MATCHES "SELECTED=\"([a-z][a-z0-9 -]*)\"")
+        set(hit "${CMAKE_MATCH_1}")
+      elseif(line MATCHES "set \"JOBS=([a-z][a-z0-9 -]*)\"")
+        set(hit "${CMAKE_MATCH_1}")
+      endif()
+      if(NOT hit STREQUAL "")
+        list(APPEND found "${hit}")
+      endif()
+    endforeach()
+    list(LENGTH found n)
+    if(NOT n EQUAL 1)
+      message(FATAL_ERROR
+        "found ${n} default job lists in ${runner}, expected exactly 1 "
+        "(matched: ${found}). The runner and the parser in "
+        "tests/process/check_ci_parity.cmake have diverged.")
+    endif()
+    string(REPLACE " " ";" jobs "${found}")
+    list(REMOVE_DUPLICATES jobs)
+    set(runner_jobs_${os}_${base} "${jobs}")
+    list(APPEND runner_oses "${os}")
+    list(APPEND runners_for_${os} "${base}")
+  endforeach()
+  list(REMOVE_DUPLICATES runner_oses)
+
+  # Every OS the workflow builds on must have a runner, or the rule is vacuous
+  # there.
   foreach(name IN LISTS ci_jobs)
-    if(os IN_LIST job_os_${name})
-      list(APPEND expected "${name}")
-    endif()
+    foreach(os IN LISTS ${leg}_job_os_${name})
+      if(NOT os IN_LIST runner_oses)
+        message(FATAL_ERROR
+          "${workflow} runs jobs on ${os} but this leg has no runner for it")
+      endif()
+    endforeach()
   endforeach()
 
-  foreach(base IN LISTS runners_for_${os})
-    set(actual "${runner_jobs_${os}_${base}}")
-    foreach(name IN LISTS expected)
-      if(NOT name IN_LIST actual)
-        if(os IN_LIST ci-only_${name})
-          continue() # declared
-        endif()
-        list(APPEND failures
-          "ci.yml runs '${name}' on ${os}, but scripts/${base} does not. Add \
-it there, or declare the gap in ci.yml at that job with '# ci-parity: ci-only \
-${os}'")
+  # --- 3. compare, per OS, per runner --------------------------------------
+  foreach(os IN LISTS runner_oses)
+    # What the workflow says should run on this OS.
+    set(expected "")
+    foreach(name IN LISTS ci_jobs)
+      if(os IN_LIST ${leg}_job_os_${name})
+        list(APPEND expected "${name}")
       endif()
     endforeach()
-    foreach(name IN LISTS actual)
-      if(NOT name IN_LIST expected)
-        if(os IN_LIST local-only_${name})
-          continue() # declared
+
+    foreach(base IN LISTS runners_for_${os})
+      set(actual "${runner_jobs_${os}_${base}}")
+      foreach(name IN LISTS expected)
+        if(NOT name IN_LIST actual)
+          if(os IN_LIST ${leg}_ci-only_${name})
+            continue() # declared
+          endif()
+          list(APPEND failures
+            "${workflow} runs '${name}' on ${os}, but ${base} does not. Add it \
+there, or declare the gap in ${workflow} at that job with '# ci-parity: \
+ci-only ${os}'")
         endif()
-        list(APPEND failures
-          "scripts/${base} runs '${name}', but ci.yml does not run it on \
-${os}. Add ${os} to that job in ci.yml, or declare the gap there with \
+      endforeach()
+      foreach(name IN LISTS actual)
+        if(NOT name IN_LIST expected)
+          if(os IN_LIST ${leg}_local-only_${name})
+            continue() # declared
+          endif()
+          list(APPEND failures
+            "${base} runs '${name}', but ${workflow} does not run it on ${os}. \
+Add ${os} to that job in ${workflow}, or declare the gap there with \
 '# ci-parity: local-only ${os}'")
-      endif()
+        endif()
+      endforeach()
     endforeach()
+  endforeach()
+
+  # Per-leg state that the next leg must not inherit. The job/OS sets are
+  # already leg-prefixed; these are not, because they are keyed by OS and
+  # runner name, which two legs can share.
+  foreach(os IN LISTS runner_oses)
+    foreach(base IN LISTS runners_for_${os})
+      unset(runner_jobs_${os}_${base})
+    endforeach()
+    unset(runners_for_${os})
   endforeach()
 endforeach()
 
 if(NOT failures STREQUAL "")
   string(REPLACE ";" "\n  - " report "${failures}")
   message(FATAL_ERROR
-    "CI parity check failed - ci.yml and scripts/ci-* disagree:\n  - ${report}")
+    "CI parity check failed - a workflow and its runners disagree:\n  - ${report}")
 endif()
 
-list(LENGTH ci_jobs n_jobs)
-list(LENGTH runners n_runners)
+list(LENGTH legs n_legs)
 message(STATUS
-  "ci parity ok: ${n_jobs} jobs in ci.yml agree with ${n_runners} runners")
+  "ci parity ok: ${n_legs} legs, ${total_jobs} workflow jobs agreeing with "
+  "${total_runners} runners")
