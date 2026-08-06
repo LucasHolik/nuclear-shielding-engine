@@ -51,14 +51,28 @@ jobs:
   # and it has nothing to find until stage G2 introduces the first thread in
   # the project. plan.txt D15 owns it; it arrives with the code it is for.
   #
-  # LINUX ONLY, and NO gap to declare, because there is no macOS or Windows
-  # runner for this leg to be out of step with. That is a decision, not an
-  # omission: `scripts/sanitiser/sanitise-linux.sh --docker` runs this exact
-  # job from a Mac or a Windows host in this same Ubuntu image, so a
-  # `sanitise-mac.sh` would be a second copy of a job body for no new coverage.
-  # A NATIVE leg on those platforms would not even be the same check — macOS on
-  # arm64 has no LeakSanitizer, and MSVC has no UBSan at all (the root
-  # CMakeLists refuses -DNSE_SANITIZE=ON there, and says why).
+  # LINUX ONLY, and NO gap to declare. Every runner for this leg runs THIS job:
+  # `sanitise-linux.sh` natively or with --docker, and
+  # `sanitise-linux-docker.bat` from a Windows host. All three are Linux
+  # runners in the parity check's sense, because the OS that matters is the
+  # one the JOB runs on, not the one the developer is sitting at — the same
+  # reading that makes `ci-linux-docker.bat` a Linux runner.
+  #
+  # There is no NATIVE macOS or Windows sanitiser job, and that is a decision:
+  #   macOS/arm64   has no LeakSanitizer. Confirmed on an M-series Mac, not
+  #                 assumed: `ASAN_OPTIONS=detect_leaks=1` aborts with
+  #                 "detect_leaks is not supported on this platform". A job
+  #                 there would report a pass for a check that never ran.
+  #   Windows/MSVC  has AddressSanitizer but no UBSan at all, so it could only
+  #                 ever be half of this job wearing its whole name. The root
+  #                 CMakeLists refuses -DNSE_SANITIZE=ON there and says why.
+  # The one thing a native macOS leg WOULD add is libc++'s container
+  # annotations: a read past a vector's size but inside its capacity is caught
+  # there and is NOT caught by this job, because libstdc++ leaves those
+  # annotations off unless _GLIBCXX_SANITIZE_VECTOR is defined (measured on
+  # gcc 13, both ways). That is a real hole in this leg and it is OPEN — the
+  # fix belongs on Linux, where it is one define, rather than in a macOS runner
+  # nobody would run nightly.
   asan-ubsan:
     runs-on: ubuntu-latest
     # The measured 2520 s is on 4 cores with a warm dep cache; a cold first run

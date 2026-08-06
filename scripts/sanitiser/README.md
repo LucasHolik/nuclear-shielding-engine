@@ -73,16 +73,28 @@ That is a decision, not an omission, and it is written out at the job in
   The root `CMakeLists.txt` refuses `-DNSE_SANITIZE=ON` under MSVC rather than
   quietly building something weaker.
 
-**A Windows host has no local route to this leg, and that is stated rather than
-implied.** `--docker` is bash, and Git Bash is not the way round it: the host
-half bind-mounts with `-v "${REPO_ROOT}:/work"` and MSYS rewrites that path on
-the way through — the same footgun that made `ci-linux-docker.bat` a `.bat`
-rather than a documented Git Bash invocation. A `sanitise-docker.bat` would
-close it, and it is deliberately **not** written here: it could not be executed
-in the session that added this leg (no Windows host, no Docker daemon), and
-`ci-linux-docker.bat` is on record as having failed on first contact with a
-real Windows box. Until someone writes and *runs* one, the nightly hosted job
-is Windows' backstop for this leg — which is what it is for the `lint` job too.
+**A Windows host runs it through `sanitise-linux-docker.bat`**, the same way it
+runs the main leg through `ci-linux-docker.bat`, and for the same reason that
+one is a `.bat`: `--docker` is bash, and Git Bash is not the way round it —
+the host half bind-mounts with `-v "${REPO_ROOT}:/work"` and MSYS rewrites that
+path on the way through.
+
+```bat
+scripts\sanitiser\sanitise-linux-docker.bat            :: the leg, in the container
+scripts\sanitiser\sanitise-linux-docker.bat --clean    :: fresh configure + re-fetch
+scripts\sanitiser\sanitise-linux-docker.bat --help
+```
+
+It ports the **host half only** — image build, `docker run` — and runs
+`sanitise-linux.sh` inside the container, so the job body stays in one file.
+Its option set is that script's minus `--docker`, which is implicit. Neither
+front end offers `--amd64`: under emulation this leg would run for hours rather
+than ~50 minutes.
+
+The build directory is `build-ci\sanitise-docker`, deliberately not the native
+path's — a CMake cache holds absolute paths and an absolute compiler, and the
+same directory cannot be `/work/...` under the container's gcc one minute and
+`C:\...` the next.
 
 ## Who notices when the nightly goes red
 
