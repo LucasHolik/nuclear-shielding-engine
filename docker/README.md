@@ -14,7 +14,9 @@ ask for it (manual dispatch) or tag a release.
 - `../scripts/ci-linux-docker.bat` — the same wrapper for a **Windows** host.
   It ports the host half only and re-enters the `.sh` inside the container, so
   the jobs are defined once. Needs Docker Desktop in Linux-container mode.
-- `../scripts/sanitiser/sanitise-linux.sh --docker` — a **second CI leg**
+- `../scripts/sanitiser/sanitise-linux.sh --docker` (and
+  `../scripts/sanitiser/sanitise-linux-docker.bat` from a Windows host) — a
+  **second CI leg**
   (ASan+UBSan, nightly) reusing this same image rather than adding one of its
   own: `build-essential` already carries `libasan`/`libubsan`, so the
   `Dockerfile` needs nothing for it. It builds the image under the same name
@@ -103,11 +105,11 @@ fetches deps and does a full compile.
   Remove-Item scripts\*.sh; git checkout -- scripts
   ```
 
-  That is the whole of what this runner needs: the five scripts it can invoke
-  all sit directly in `scripts/`. It does **not** reach `scripts/sanitiser/` —
-  the sanitiser leg is a different leg with a different runner, and no Windows
-  host invokes it (see `../scripts/sanitiser/README.md`). Add `-Recurse` if you
-  want the subdirectory swept too.
+  That is the whole of what **this** runner needs: the five scripts it can
+  invoke all sit directly in `scripts/`. Use `Remove-Item -Recurse scripts\*.sh`
+  to sweep `scripts/sanitiser/` as well — though that one cannot be affected:
+  the `*.sh` pin predates every file in it, and a git attribute applies at
+  checkout, so those have never been checked out without it.
   Deleting first is what forces the re-checkout: with the file gone git has
   something to restore, whereas an intact CRLF copy looks *unmodified* to it,
   its own copy already matching once the CRLF is stripped on read. Nothing is
