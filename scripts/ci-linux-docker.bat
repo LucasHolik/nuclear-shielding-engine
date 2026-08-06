@@ -108,6 +108,14 @@ where docker >nul 2>nul
 if errorlevel 1 (
   echo ci-linux-docker.bat: docker not found on PATH. 1>&2
   echo Install Docker Desktop and make sure it is running. 1>&2
+  echo. 1>&2
+  echo If this Windows is itself a VIRTUAL MACHINE, Docker Desktop may not 1>&2
+  echo be installable at all: it needs WSL2 or Hyper-V, which need hardware 1>&2
+  echo virtualisation inside the guest ^(nested virtualisation^), and not 1>&2
+  echo every hypervisor offers it. Run the Linux jobs from the HOST OS 1>&2
+  echo instead - they are the same jobs in the same image, and this script 1>&2
+  echo adds nothing to them but a front end. The Windows jobs are 1>&2
+  echo unaffected: scripts\ci-windows.bat needs no Docker. 1>&2
   exit /b 1
 )
 
