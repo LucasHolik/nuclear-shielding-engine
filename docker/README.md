@@ -63,6 +63,14 @@ fetches deps and does a full compile.
   direction there is no obstacle at all — `scripts\ci-linux-docker.bat` runs
   everything on this page from a Windows box, because the container abstracts
   the host away.
+- **Docker Desktop may be unavailable inside a Windows VM.** It needs WSL2 or
+  Hyper-V, which need hardware virtualisation *inside the guest* — nested
+  virtualisation — and not every hypervisor provides it. A Windows-on-ARM guest
+  on an Apple-Silicon Mac is a case in point: Docker cannot be installed there,
+  so `ci-linux-docker.bat` cannot run. Nothing is lost by it. Run the Linux jobs
+  from the host OS instead (`scripts/ci-linux-docker.sh` on the Mac builds the
+  same image, arm64 by default), and note that the Windows jobs never needed
+  Docker at all — `scripts\ci-windows.bat` is native MSVC.
 - **macOS is covered natively by `scripts/ci-mac.sh`, not here.** There are no
   macOS containers (and Docker on a Mac is a Linux VM), so the script runs all
   five jobs directly on the host — deliberately higher fidelity than any

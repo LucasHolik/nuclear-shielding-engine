@@ -181,7 +181,10 @@ scripts\ci-linux-docker.bat --help
 ```
 
 Needs **Docker Desktop in Linux-container mode** (its default); the script
-checks and says so rather than failing with a manifest error. Nothing else has
+checks and says so rather than failing with a manifest error. Note that Docker
+Desktop cannot always be installed inside a **Windows VM** — it needs WSL2 or
+Hyper-V, hence nested virtualisation — in which case run the Linux jobs from the
+host OS instead; see `../docker/README.md`. The Windows jobs need no Docker. Nothing else has
 to be installed on the host — `app-smoke` gets xvfb and software GL from the
 image, and `lint` gets the two pinned formatters from it, so neither needs a
 display, a GL driver, or a Python environment on Windows.
