@@ -1046,7 +1046,7 @@ The things worth knowing before P9.7 starts, each already established:
     when G1 landed.)
     THAT LEG IS NOW ONE OF TWO. up_next.txt U3 landed as a SEPARATE leg -
     .github/workflows/sanitisers.yml with scripts/sanitiser/ - rather than as
-    a sixth job here, because at ~40 minutes it cannot sit inside the gate
+    a sixth job here, because at ~50 minutes measured it cannot sit inside the gate
     people run before a push without being skipped by hand. The parity case
     reads a declared LIST of legs and refuses a workflow belonging to none, so
     the separation costs nothing in enforcement. TSan is still D15's and still

@@ -52,6 +52,13 @@ cmake_minimum_required(VERSION 3.24)
 if(NOT DEFINED REPO)
   message(FATAL_ERROR "check_ci_parity.cmake: REPO is required")
 endif()
+# Normalised to an absolute path before anything is built out of it. file(GLOB)
+# always returns absolute paths, so a relative REPO would leave the DECLARED
+# workflow paths relative, the leg-coverage check below would match none of
+# them, and the report would be "ci.yml belongs to no leg" - a confident,
+# specific and entirely wrong answer. ctest passes CMAKE_SOURCE_DIR, which is
+# absolute; a human running this by hand may well pass ".".
+get_filename_component(REPO "${REPO}" ABSOLUTE)
 
 # --- the legs ---------------------------------------------------------------
 #

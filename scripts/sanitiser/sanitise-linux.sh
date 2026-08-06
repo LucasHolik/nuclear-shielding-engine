@@ -7,9 +7,11 @@
 # describe the same jobs and the `ci parity` ctest case holds them to it.
 #
 # WHY THIS IS ITS OWN LEG, and not a sixth job in ci.yml and the ci-* runners.
-# Cost: the full suite under ASan+UBSan measured 2520 s on a 4-core box against
-# ~120 s for the same suite in Release. The ci-* runners are the gate people
-# actually run before a push, and a 40-minute job dropped into a 2-minute gate
+# Cost, measured twice on 4 cores: 2520 s for the suite during the G1 review,
+# and 2816 s here on the run that landed this leg - 50 min end to end once the
+# configure and the build are counted. Against ~120 s for the same suite in
+# Release. The ci-* runners are the gate people
+# actually run before a push, and a 50-minute job dropped into a 2-minute gate
 # is not run - it is skipped by hand, every time, until "the runners reproduce
 # CI" quietly stops being true. Different cadence, different leg: this one is
 # NIGHTLY and on demand, and it is separated so that both halves can stay
@@ -158,7 +160,7 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   exit 2
 fi
 
-# ASLR ENTROPY vs ASan's SHADOW MAPPING, checked before the 40 minutes rather
+# ASLR ENTROPY vs ASan's SHADOW MAPPING, checked before the 50 minutes rather
 # than after them. A kernel configured with more than 28 bits of mmap
 # randomisation (Ubuntu 24.04 shipped 32 for a while, and it is a boot-time
 # sysctl, so a container inherits its HOST's value) puts mappings where ASan
@@ -207,7 +209,7 @@ run_cli_checks() {
 
 run_asan_ubsan() {
   echo "::: asan-ubsan (Debug, no GUI, -fsanitize=address,undefined) :::"
-  echo "::: this is the slow leg - budget ~40 min on 4 cores :::"
+  echo "::: this is the slow leg - budget ~50 min on 4 cores :::"
   # NSE_BUILD_APP=OFF for two reasons, not one: the GUI's driver stack is not
   # ours to sanitise (a software GL driver leaks by design and would bury the
   # report), and it keeps the leg to the code a race in G2 could ever reach.

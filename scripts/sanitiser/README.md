@@ -15,11 +15,12 @@ ctest case holds the two halves to the same jobs on the same platforms.
 
 ## Why it is a separate leg, and not a sixth job in `ci.yml`
 
-**Cost.** Measured during the G1 review on a 4-core container: **2520 s** for
-the full suite under the sanitisers, against **~120 s** for the same suite in
-Release. The `scripts/ci-*` runners are the gate people actually run before
-pushing — for most changes they are the only CI that ever runs — and a
-40-minute job dropped into a 2-minute gate does not get run. It gets skipped by
+**Cost**, measured twice on 4 cores: **2520 s** for the suite during the G1
+review, and **2816 s** on the run that landed this leg — **50 min end to end**
+once the configure and the build are counted. Against **~120 s** for the same
+suite in Release. The `scripts/ci-*` runners are the gate people actually run
+before pushing — for most changes they are the only CI that ever runs — and a
+50-minute job dropped into a 2-minute gate does not get run. It gets skipped by
 hand, every time, and then *"the local runners reproduce CI"* stops being true.
 
 **Cadence.** `ci.yml` fires on `workflow_dispatch` and on version tags; this leg
@@ -104,7 +105,7 @@ That is the host kernel's ASLR entropy, not your change: more than 28 bits of
 `vm.mmap_rnd_bits` puts ordinary mappings where ASan wants its shadow. It is a
 boot-time sysctl, so **a container inherits its host's value** and rebuilding
 the image will not help. The runner checks and names the remedy before spending
-the 40 minutes:
+the 50 minutes:
 
 ```sh
 sudo sysctl -w vm.mmap_rnd_bits=28

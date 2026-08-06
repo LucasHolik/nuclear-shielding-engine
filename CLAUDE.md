@@ -159,8 +159,8 @@ and do not let it drift from the code.
 
   Everything above applies **within** a leg — same jobs, same OSes, gaps
   declared at the job. What separates them is **cadence, and it is deliberate**:
-  the sanitiser leg is ~40 minutes against the main leg's ~2, and a 40-minute
-  job dropped into the gate people run before pushing does not get run, it gets
+  the sanitiser leg is ~50 minutes measured against the main leg's ~2, and a
+  50-minute job dropped into the gate people run before pushing does not get run, it gets
   skipped by hand until "the runners reproduce CI" quietly stops being true.
   Keeping the fast gate fast is what keeps it honest. Adding a leg means adding
   a **declaration**, never editing the parser — and a workflow under
