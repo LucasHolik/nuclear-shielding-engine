@@ -648,11 +648,37 @@ WHAT IS DELIBERATELY NOT THERE
     NOT PINNED, deliberately and unlike the formatters: a formatter's version
     IS the style, a compiler's version is not, and no other compiler here is
     pinned. The container's ubuntu:24.04 pin fixes it in practice anyway.
-    THE ONE SOFT SPOT: both halves of the leg name the compiler and nothing
-    ENFORCES that they agree - the parity case compares jobs, not compilers.
-    Covered by prose in both files plus a CMakeLists warning on the gcc +
-    aarch64 + NSE_SANITIZE combination, tested both ways (it fires for gcc,
-    stays silent for clang). A real check would be better if this ever drifts.
+    THE SOFT SPOT IS NOW CLOSED, and it was worth closing rather than
+    documenting. Both halves of the leg name the compiler, and the `ci parity`
+    case ENFORCES that they agree: a leg may declare leg_compiler_<leg>, and
+    where it does, every file in that leg which configures must name it, the
+    workflow and at least one runner must name it at all, and a mismatch fails.
+    Moving BOTH halves consistently also fails, because the declaration lives
+    in the checker - so changing the leg's compiler is a decision, not a drift.
+    The `main` leg declares none, deliberately: it uses each platform's own
+    compiler. sanitise-linux-docker.bat is exempt because it invokes no cmake.
+    Proven by five mutations (runner to g++, workflow to g++, dropped from
+    either half, both switched together), all refused, and the eight earlier
+    parity mutations re-run unbroken. The CMakeLists warning stays as the
+    backstop for a hand-run configure, which no CI check can see.
+
+    THE FIRST CLANG IMAGE WAS BROKEN, on both hosts and both architectures, and
+    the failure is worth keeping because it was self-inflicted in an avoidable
+    way. The Dockerfile installed `clang` and nothing else, so the whole tree
+    compiled and then died at the FIRST LINK:
+        cannot find .../libclang_rt.asan-<arch>.a
+    The compiler-rt sanitiser runtimes are in libclang-rt-dev, which is NOT a
+    dependency of clang - it arrives only as a Recommends of the metapackage,
+    and the Dockerfile installs with --no-install-recommends. The same link
+    error had already happened in the session that wrote the change, was fixed
+    there with an ad-hoc apt install, and was then not carried into the image:
+    a fix applied to the test bench and not to the artefact. Two changes came
+    out of it - libclang-rt-dev named explicitly in the Dockerfile (unversioned,
+    so it tracks clang across an ubuntu bump), and a PREFLIGHT in the runner
+    that compiles and LINKS a trivial sanitised binary before configuring, so
+    the next occurrence costs a second rather than 70% of a build. Tested both
+    ways: it passes where the runtime is installed and exits 1 without reaching
+    cmake where it is not.
 
   * ONE GAP IS OPEN AND MEASURED, not deferred by assumption. libstdc++ leaves
     ASan's CONTAINER ANNOTATIONS off unless _GLIBCXX_SANITIZE_VECTOR is

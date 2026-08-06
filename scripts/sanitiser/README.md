@@ -89,10 +89,21 @@ newer one simply finds more. gcc, Apple clang and MSVC are all unpinned here
 too. The container pins `ubuntu:24.04`, so everyone using it gets the same
 clang in practice.
 
-**Both halves of the leg name the compiler**, and they must agree. The `ci
-parity` case compares *jobs*, not compilers, so that agreement rests on prose
-plus a `CMakeLists.txt` warning that fires on the gcc + aarch64 + sanitisers
-combination — a hand-run configure gets told rather than losing an afternoon.
+**Both halves of the leg name the compiler, and the `ci parity` case now
+enforces it.** A leg may declare a compiler (`leg_compiler_<leg>` in
+`check_ci_parity.cmake`); where it does, every file in that leg which configures
+must name it, the workflow and at least one runner must name it at all, and a
+mismatch fails the test. So a runner quietly moved to `g++` is caught, and so is
+moving *both* halves consistently — changing the leg's compiler means editing
+the declaration too, which makes it a decision rather than a drift. The `main`
+leg declares none, because it deliberately uses each platform's own compiler.
+
+`sanitise-linux-docker.bat` is exempt and correctly so: it invokes no `cmake`,
+it runs `sanitise-linux.sh` in the container, so requiring a compiler there
+would require the second copy of the job the `.bat` exists to avoid.
+
+The `CMakeLists.txt` warning on gcc + aarch64 + sanitisers stays as the backstop
+for a hand-run configure, which no CI check can see.
 
 ## TSan is not here
 

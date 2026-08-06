@@ -241,12 +241,37 @@ run_cli_checks() {
 run_asan_ubsan() {
   echo "::: asan-ubsan (Debug, no GUI, clang, -fsanitize=address,undefined) :::"
   echo "::: this is the slow leg - budget ~50 min on 4 cores :::"
-  command -v "${CXX:-clang++}" >/dev/null 2>&1 || {
-    echo "sanitise-linux.sh: ${CXX:-clang++} not found - this leg is a CLANG" >&2
-    echo "  build (see the header for why). Install it, or set CXX to another" >&2
-    echo "  clang. On Debian/Ubuntu: sudo apt-get install -y clang" >&2
+  # PREFLIGHT: the compiler must exist AND its sanitiser runtime must LINK.
+  # Checking only that clang++ is on PATH is not enough, and that is not a
+  # hypothetical: libclang-rt-dev carries the compiler-rt runtimes and is not a
+  # dependency of `clang`, so a box with clang installed compiles the entire
+  # tree - minutes of it - and then dies at the first link with
+  #     cannot find .../libclang_rt.asan-<arch>.a
+  # This is one trivial compile-and-link, under a second, and it happens before
+  # the configure rather than 70% into the build.
+  local cxx="${CXX:-clang++}"
+  command -v "$cxx" >/dev/null 2>&1 || {
+    echo "sanitise-linux.sh: $cxx not found - this leg is a CLANG build (see" >&2
+    echo "  the header for why). On Debian/Ubuntu:" >&2
+    echo "      sudo apt-get install -y clang libclang-rt-dev" >&2
+    echo "  Or set CXX to another clang." >&2
     exit 1
   }
+  local probe; probe="$(mktemp -d)"
+  echo 'int main() { return 0; }' > "$probe/p.cpp"
+  if ! "$cxx" -fsanitize=address,undefined "$probe/p.cpp" -o "$probe/p" 2>"$probe/err"; then
+    echo "sanitise-linux.sh: $cxx cannot link a sanitised binary." >&2
+    sed 's/^/      /' "$probe/err" >&2
+    echo "  If that names libclang_rt.asan, the COMPILER is installed but its" >&2
+    echo "  sanitiser RUNTIME is not - they are separate packages, and the" >&2
+    echo "  runtime is only a Recommends of clang. On Debian/Ubuntu:" >&2
+    echo "      sudo apt-get install -y libclang-rt-dev" >&2
+    echo "  In the container this is the image's job: rebuild it with" >&2
+    echo "  --rebuild-image after pulling, since docker/Dockerfile carries it." >&2
+    rm -rf "$probe"
+    exit 1
+  fi
+  rm -rf "$probe"
   # NSE_BUILD_APP=OFF for two reasons, not one: the GUI's driver stack is not
   # ours to sanitise (a software GL driver leaks by design and would bury the
   # report), and it keeps the leg to the code a race in G2 could ever reach.
