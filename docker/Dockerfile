@@ -14,13 +14,20 @@ FROM ubuntu:24.04
 #     build deps (the "Install Linux GLFW build deps" step).
 #   - xvfb libgl1-mesa-dri : headless X server + software GL (llvmpipe) for the
 #     app-smoke job's "Smoke run (60 frames, headless X)" step.
-#   - clang : the SANITISER leg only (scripts/sanitiser/), which is a clang
-#     build on every host. The five ci.yml jobs above still use gcc, so this
-#     adds a compiler the main leg never invokes - paid for because gcc's ASan
-#     runtime on aarch64 is ~189x on allocation-heavy code against clang's ~3x,
-#     which makes the leg unusable from an Apple-Silicon host. The `clang`
-#     package pulls its compiler-rt runtimes with it. See
+#   - clang + libclang-rt-dev : the SANITISER leg only (scripts/sanitiser/),
+#     which is a clang build on every host. The five ci.yml jobs above still use
+#     gcc, so this adds a compiler the main leg never invokes - paid for because
+#     gcc's ASan runtime on aarch64 is ~189x on allocation-heavy code against
+#     clang's ~3x, which makes the leg unusable from an Apple-Silicon host. See
 #     ../scripts/sanitiser/README.md and ../docs/edge_cases.txt.
+#     BOTH PACKAGES ARE REQUIRED, and the second is the one that is easy to
+#     miss: libclang-rt-dev carries the compiler-rt sanitiser runtimes
+#     (libclang_rt.asan*.a) and is NOT a dependency of `clang` - it arrives only
+#     as a Recommends of the metapackage, which the --no-install-recommends
+#     above deliberately drops. Without it the image compiles the whole tree and
+#     then fails at LINK with "cannot find .../libclang_rt.asan-<arch>.a", which
+#     is what it did on the first attempt, on x86-64 and aarch64 alike. Named
+#     unversioned so it tracks the `clang` above across an ubuntu bump.
 #   - python3 / python3-pip : to install the lint job's two formatters below at
 #     their PINNED versions, rather than from apt - apt's clang-format is
 #     whatever major that Ubuntu release froze (24.04 ships 18, four majors
@@ -41,6 +48,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       python3 \
       python3-pip \
       clang \
+      libclang-rt-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # The two formatters the `lint` job runs, at the versions the repo pins:

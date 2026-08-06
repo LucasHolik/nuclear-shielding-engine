@@ -184,7 +184,10 @@ and do not let it drift from the code.
   measurement; the root `CMakeLists.txt` warns on the bad combination. The
   clang version is **not** pinned — a compiler's version does not define the
   right answer the way a formatter's does, and no other compiler here is
-  pinned either. It is Linux-only and refuses
+  pinned either. The two halves naming the same compiler is **enforced**, not
+  merely written down: a leg may declare `leg_compiler_<leg>` in
+  `check_ci_parity.cmake`, and then every file in that leg which configures
+  must name it. The `main` leg declares none, deliberately. It is Linux-only and refuses
   under MSVC rather than building something weaker (MSVC has ASan but no
   UBSan); a non-Linux host runs the leg in the container, through
   `scripts/sanitiser/sanitise-linux.sh --docker` on a Mac or
