@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdio>
 #include <stdexcept>
+#include <string>
 
 namespace nse::app
 {
@@ -17,9 +18,27 @@ namespace
 
 std::atomic<int> g_gl_error_count{0};
 
+// The last code GLFW reported, kept so a failed window can say WHY rather
+// than only that it failed. glfwCreateWindow returns a bare null pointer;
+// the reason arrives here and nowhere else.
+std::atomic<int> g_last_glfw_error{GLFW_NO_ERROR};
+
 void glfw_error_callback(int error, const char *description)
 {
+  g_last_glfw_error.store(error, std::memory_order_relaxed);
   std::fprintf(stderr, "[glfw] error %d: %s\n", error, description);
+}
+
+// Did the window fail for want of a usable OpenGL, as opposed to anything
+// else glfwCreateWindow can refuse for? Three codes mean "the GL you asked
+// for is not obtainable here": no OpenGL at all (API_UNAVAILABLE), an
+// OpenGL older than the 3.3 core we request (VERSION_UNAVAILABLE), and no
+// matching pixel format (FORMAT_UNAVAILABLE). A PLATFORM_ERROR is a
+// different problem and must not collect a driver hint.
+bool failed_for_want_of_gl(int code)
+{
+  return code == GLFW_API_UNAVAILABLE || code == GLFW_VERSION_UNAVAILABLE ||
+         code == GLFW_FORMAT_UNAVAILABLE;
 }
 
 void APIENTRY gl_debug_callback(GLenum /*source*/, GLenum type, GLuint id,
@@ -57,8 +76,30 @@ Window::Window(int width, int height, const char *title)
   window_ = glfwCreateWindow(width, height, title, nullptr, nullptr);
   if(!window_)
   {
+    const int code = g_last_glfw_error.load(std::memory_order_relaxed);
     glfwTerminate();
-    throw std::runtime_error("glfwCreateWindow failed (OpenGL 3.3 core)");
+    std::string msg = "glfwCreateWindow failed (OpenGL 3.3 core)";
+    if(failed_for_want_of_gl(code))
+    {
+      // Say what to DO. The [glfw] line above this one carries a numeric
+      // code and a driver-worded description, which together identify the
+      // cause exactly and suggest no remedy at all; someone meeting it has
+      // no reason to know that Windows on ARM ships no vendor OpenGL, that
+      // a virtualised GPU exposes Direct3D instead, or that Microsoft
+      // publishes a mapping layer for precisely this. Confirmed to fix it
+      // on Windows on ARM in a VM (docs/edge_cases.txt).
+      msg += ": no usable OpenGL driver was found.";
+#if defined(_WIN32)
+      msg += "\n  On Windows on ARM, and inside virtual machines, there is "
+             "usually no\n  OpenGL driver at all. Installing Microsoft's "
+             "\"OpenCL and OpenGL\n  Compatibility Pack\" from the Microsoft "
+             "Store supplies OpenGL 3.3 on\n  top of Direct3D 12 and resolves "
+             "this.";
+#endif
+      msg += "\n  Only the GUI needs OpenGL: nse_cli, the test suite and the "
+             "acceptance\n  drivers run with no display and no GL driver.";
+    }
+    throw std::runtime_error(msg);
   }
   glfwMakeContextCurrent(window_);
   glfwSwapInterval(1); // vsync

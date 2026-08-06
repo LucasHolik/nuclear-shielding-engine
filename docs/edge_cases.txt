@@ -1893,4 +1893,8 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   build, test and run everything the physics lives in. The supported remedy
   where it IS wanted is Microsoft's OpenCL and OpenGL Compatibility Pack, which
   maps OpenGL 3.3 onto Direct3D 12; it needs the (virtual) GPU to expose D3D 12,
-  which is the part a VM may not.
+  which is the part a VM may not - and on the machine that reported this it
+  does: installing the pack ran the GUI on Windows on ARM inside a VM on an
+  Apple-Silicon Mac. nse_app now names the pack in the failure itself, gated on
+  the GLFW code so that a window which failed for some OTHER reason does not
+  collect a driver hint that has nothing to do with it.
