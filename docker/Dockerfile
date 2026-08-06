@@ -14,6 +14,13 @@ FROM ubuntu:24.04
 #     build deps (the "Install Linux GLFW build deps" step).
 #   - xvfb libgl1-mesa-dri : headless X server + software GL (llvmpipe) for the
 #     app-smoke job's "Smoke run (60 frames, headless X)" step.
+#   - clang : the SANITISER leg only (scripts/sanitiser/), which is a clang
+#     build on every host. The five ci.yml jobs above still use gcc, so this
+#     adds a compiler the main leg never invokes - paid for because gcc's ASan
+#     runtime on aarch64 is ~189x on allocation-heavy code against clang's ~3x,
+#     which makes the leg unusable from an Apple-Silicon host. The `clang`
+#     package pulls its compiler-rt runtimes with it. See
+#     ../scripts/sanitiser/README.md and ../docs/edge_cases.txt.
 #   - python3 / python3-pip : to install the lint job's two formatters below at
 #     their PINNED versions, rather than from apt - apt's clang-format is
 #     whatever major that Ubuntu release froze (24.04 ships 18, four majors
@@ -33,6 +40,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       libgl1-mesa-dri \
       python3 \
       python3-pip \
+      clang \
     && rm -rf /var/lib/apt/lists/*
 
 # The two formatters the `lint` job runs, at the versions the repo pins:

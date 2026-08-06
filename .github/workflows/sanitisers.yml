@@ -94,9 +94,30 @@ jobs:
       # holds the leg to the code a G2 race could ever reach. The flags
       # themselves are behind NSE_SANITIZE in the root CMakeLists, so this line
       # and the runner's cannot drift into sanitising different things.
-      - name: Configure (Debug, no GUI, ASan+UBSan)
+      #
+      # CLANG, and this leg is the only thing in the project that is not built
+      # with its platform's usual compiler. Every other job keeps gcc / Apple
+      # clang / MSVC because for those the compiler IS the thing under test;
+      # this one looks for memory errors and UB in our source, which are the
+      # same defects under either. ASan is LLVM's own project and gcc carries a
+      # port of it.
+      #
+      # The reason is measured: on aarch64 (an Apple-Silicon Mac running this
+      # leg in the container) gcc's ASan runtime is pathological on
+      # allocation-heavy code, which a Monte Carlo suite entirely is. Same
+      # machine, same flags, one allocation-churn benchmark: 0.21 s unsanitised,
+      # 39.98 s under gcc (189x), 0.65 s under clang (3.0x) - and the real suite
+      # ran 37-60x slower there than on a slower x86-64 box. clang costs ~8%
+      # over gcc on x86-64 and builds clean under -Werror.
+      # docs/edge_cases.txt carries the full measurement.
+      #
+      # The runner names the same compiler. They must agree - the `ci parity`
+      # case compares JOBS, not compilers, so this is prose and a CMake warning
+      # rather than an enforced check. ubuntu-latest ships clang, so no install.
+      - name: Configure (Debug, no GUI, clang, ASan+UBSan)
         run: >
-          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DNSE_BUILD_APP=OFF
+          cmake -B build -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_BUILD_TYPE=Debug -DNSE_BUILD_APP=OFF
           -DNSE_WERROR=ON -DNSE_SANITIZE=ON
       - name: Build
         run: cmake --build build --parallel

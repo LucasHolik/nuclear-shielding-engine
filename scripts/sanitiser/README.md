@@ -7,7 +7,7 @@ exactly as `scripts/ci-*` is the local half of `ci.yml`, and the `ci parity`
 ctest case holds the two halves to the same jobs on the same platforms.
 
 ```sh
-./scripts/sanitiser/sanitise-linux.sh            # the leg, natively on Linux
+./scripts/sanitiser/sanitise-linux.sh            # the leg, natively on Linux (clang)
 ./scripts/sanitiser/sanitise-linux.sh --docker   # the leg, from any host
 ./scripts/sanitiser/sanitise-linux.sh --clean    # hermetic: fresh configure
 ./scripts/sanitiser/sanitise-linux.sh --help
@@ -51,6 +51,49 @@ in the workflow and not in the runner. That is the parity argument one level
 down: with the flags spelled out in two files, a leg could be "the same job" in
 both while sanitising different things.
 
+## This leg is built with clang, and it is the only thing here that is
+
+Every other job keeps its platform's compiler — gcc on Linux, Apple clang on
+macOS, MSVC on Windows — because for those **the compiler is the thing under
+test**: MSVC's `/W4 /WX`, Apple clang's libc++, the third standard library that
+caught the `restrict_to_cone` bug. This leg is the opposite. It looks for memory
+errors and undefined behaviour **in our source**, and a use-after-free is one
+under either compiler. ASan is LLVM's own project; gcc carries a
+periodically-merged port of it.
+
+The reason is measured, not aesthetic. On **aarch64** — an Apple-Silicon Mac
+running this leg in the container — gcc's ASan runtime is pathological on
+allocation-heavy code, which a Monte Carlo transport suite entirely is:
+
+| Allocation-churn benchmark, one machine, same flags | Time | Overhead |
+| --- | --- | --- |
+| no sanitiser | 0.21 s | — |
+| **gcc** `-fsanitize=address,undefined` | 39.98 s | **189x** |
+| **clang** `-fsanitize=address,undefined` | 0.65 s | 3.0x |
+
+End to end that turned a ~50 minute leg into an estimated 30+ hours. It is not
+the ASan options (`detect_leaks`, `malloc_context_size` change nothing), and not
+emulation, memory or the bind mount — all measured and cleared; that same
+machine is *faster* than the x86-64 reference at everything else. On x86-64 gcc
+costs a normal 4.1x, so this is one runtime on one architecture, not a verdict
+on gcc. `../../docs/edge_cases.txt` has the full account.
+
+clang costs ~8% over gcc on x86-64 (3038 s against 2816 s for the full suite on
+one 4-core box), builds the tree clean under `-Werror`, and passed 453/453 with
+no findings. `CXX=<path>` overrides the choice.
+
+**The version is deliberately not pinned**, unlike the formatters. A formatter's
+version *is* the style — two clang-format majors produce different bytes from
+one config — whereas a compiler version does not define the right answer, and a
+newer one simply finds more. gcc, Apple clang and MSVC are all unpinned here
+too. The container pins `ubuntu:24.04`, so everyone using it gets the same
+clang in practice.
+
+**Both halves of the leg name the compiler**, and they must agree. The `ci
+parity` case compares *jobs*, not compilers, so that agreement rests on prose
+plus a `CMakeLists.txt` warning that fires on the gcc + aarch64 + sanitisers
+combination — a hand-run configure gets told rather than losing an afternoon.
+
 ## TSan is not here
 
 ThreadSanitizer cannot combine with ASan — they claim the same shadow memory —
@@ -64,10 +107,9 @@ That is a decision, not an omission, and it is written out at the job in
 `sanitisers.yml` too:
 
 - `--docker` runs this exact job from a **Mac**, in the same `ubuntu:24.04`
-  image [`scripts/ci-linux-docker.sh`](../ci-linux-docker.sh) builds
-  (`build-essential` already carries `libasan`/`libubsan`, so the `Dockerfile`
-  needed no change). A per-platform runner would be a second copy of a job body
-  for no new coverage.
+  image [`scripts/ci-linux-docker.sh`](../ci-linux-docker.sh) builds — which
+  gained `clang` for this leg, and nothing else. A per-platform runner would be
+  a second copy of a job body for no new coverage.
 - A **native** leg on those platforms would not even be the same check: macOS on
   arm64 has no LeakSanitizer, and MSVC has AddressSanitizer but no UBSan at all.
   The root `CMakeLists.txt` refuses `-DNSE_SANITIZE=ON` under MSVC rather than
@@ -93,8 +135,8 @@ than ~50 minutes.
 
 The build directory is `build-ci\sanitise-docker`, deliberately not the native
 path's — a CMake cache holds absolute paths and an absolute compiler, and the
-same directory cannot be `/work/...` under the container's gcc one minute and
-`C:\...` the next.
+same directory cannot be `/work/...` under the container's clang one minute and
+a host path the next.
 
 ## Who notices when the nightly goes red
 
