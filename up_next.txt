@@ -23,13 +23,20 @@ self-contained commit. The window is not an invitation to sprawl - if an item
 is not on this list, it waits for its stage.
 
 ORDER: U1 first (it moves the most lines and must not collide with anything),
-then U2 (it can change source, and it is already underway), then U5 alongside
-it, then U3 (CI only). U4 is optional and can ride along with U3.
+then U2 (it can change source), then U5 alongside it, then U3 (CI only). U4 is
+optional and can ride along with U3. As executed: U1, then U2 and U5 together
+(they shared a machine and a feedback loop), leaving U3 and U4.
 
-WHERE THE QUEUE STANDS (2026-08-05): U1 DONE, U5 DONE, U2 part-done and holding
-the only work anyone is blocked on, U3 and U4 untouched. The window does not
-close until U2's three Windows jobs are green on a real box - which is now one
-run rather than a project, because everything U2 was waiting behind has landed.
+WHERE THE QUEUE STANDS (2026-08-05): U1, U2 and U5 all DONE - the entire
+Windows half of this window is closed, on both architectures. U3 (a sanitiser
+leg) and U4 (the pipeline's own tests) are untouched and are what remains
+before G2. Both are CI plumbing on Linux and neither needs hardware we lack, so
+nothing in the queue is now blocked on anything but time.
+
+One item is still outstanding but belongs to U5 rather than to the window's
+gate: scripts\ci-linux-docker.bat has not yet been reported on ARM Windows. It
+runs the LINUX jobs in a container, so it tests the host half and the image,
+not the engine - a failure there would be a runner fix, not a physics one.
 
 THIS ORDER CHANGED ONCE, ON THE DAY U5 WAS WRITTEN. U5 was slotted BEFORE U2 on
 the understanding that the Windows build was broken and therefore blocked it.
@@ -322,12 +329,12 @@ host-side. Three to expect, in the order they will bite:
 
 
 -------------------------------------------------------------------------------
-U2  MAKE THE WINDOWS LEG ACTUALLY RUN, ON A REAL WINDOWS BOX
+U2  MAKE THE WINDOWS LEG ACTUALLY RUN                    *** DONE 2026-08-05 ***
 -------------------------------------------------------------------------------
-Status:   open, and now PARTLY EXECUTED - see FIRST RESULTS below. Run on a
-          real Windows box on 2026-08-05: build-test went red at compile, the
-          cause is fixed on this branch, and the test suite is reported green.
-          What is left unproven is the runner's own steps, not the engine's.
+Status:   DONE. scripts\ci-windows.bat passes all three jobs on a real Windows
+          box, on BOTH architectures - x86-64 and ARM. Every G1 Windows
+          decision below has now been executed rather than reasoned about, and
+          the two defects the run exposed are fixed on this branch.
 Needs:    a Windows machine (x86-64 or ARM; ARM is the harder and more useful
           arm to prove). Nothing else in the window needs hardware we lack.
 Run:      scripts\\ci-windows.bat        (build-test, engine-headless,
@@ -440,13 +447,14 @@ debug-build is a job only the runner runs. So "the tests pass" was true of what
 had been run, and incomplete as a statement about Windows - which is the case
 for running the runner rather than a build.
 
-AND THEN ci-windows.bat PASSED ON x86-64, all three jobs - which is this
-entry's gate, on one of the two architectures. That retires the rest of the
-list above at a stroke, because those steps are the runner's own: `fc /b`'s
-exit conventions and the Release-nested nse_cli path in :cli_checks only run
-there, and both engine-headless and debug-build are runner jobs. The ARM run
-was still in flight when this was written; U2 does not close until it is
-reported.
+AND THEN ci-windows.bat PASSED - all three jobs, on x86-64 AND on ARM. That is
+this entry's gate, met on both architectures, and it retires the whole
+unverified list above at a stroke: those steps are the runner's own, so `fc /b`
+exit conventions and the Release-nested nse_cli path in :cli_checks are proven
+by the run itself, and engine-headless and debug-build are runner jobs that
+have now run. ARM mattered more than x86-64 here and the entry said so in
+advance - it is the configuration nothing else in the project covers, and the
+one a hosted CI runner cannot give us.
 
 FOUND ALONGSIDE, not by a job: the GUI does not open on Windows on ARM, because
 neither ARM Windows nor a virtualised GPU ships an OpenGL driver. Not a defect
@@ -458,12 +466,25 @@ failure message rather than leaving a numeric GLFW code to be decoded (gated on
 the code, so a window that failed for another reason gets no driver hint).
 docs/edge_cases.txt carries it.
 
-DONE LOOKS LIKE
+DONE LOOKS LIKE - AND ALL OF IT IS MET
 All three Windows jobs green on a real box, with any fix landed and any
 genuinely platform-specific behaviour written into docs/edge_cases.txt. If a
 job cannot exist on Windows, it is declared at the job in ci.yml the way
 CLAUDE.md requires - a gap that is written down is a decision; one that is not
 is a check nobody runs.
+
+  Three jobs green    x86-64 and ARM, scripts\ci-windows.bat.
+  Fixes landed        the 27 C4244s and the C4996 (test code, MSVC-only
+                      warning classes), and the self-referencing
+                      vector::assign in restrict_to_cone - a real engine
+                      defect that only a third standard library could catch.
+  Behaviours written  docs/edge_cases.txt gained four entries: the benign
+                      CMAKE_BUILD_TYPE warning, the MSVC-only warning class,
+                      the *.sh line-ending residue, and the absence of an
+                      OpenGL driver on ARM Windows.
+  Declared gaps       unchanged - app-smoke was already declared a
+                      non-Windows job in ci.yml, and the ARM GUI finding is
+                      the first hardware confirmation of the reason.
 
 WATCH OUT
 This is the item that can surprise you. Budget for it turning up real defects -
