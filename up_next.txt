@@ -30,7 +30,8 @@ optional and can ride along with U3. As executed: U1, then U2 and U5 together
 WHERE THE QUEUE STANDS (2026-08-06): U1, U2, U5 and U3 all DONE. The Windows
 half of this window closed on 08-05 on both architectures; the sanitiser leg
 landed on 08-06, as its OWN leg rather than a sixth ci.yml job - see U3 for
-why, and for the two parts of it that are written down as unexercised. U4 (the
+why, and for the one part of it still unexercised - the hosted nightly, which
+cannot fire until this is on the default branch. U4 (the
 data pipeline's own tests) is the ONLY entry left, and it is untouched: it was
 optional and was not asked for alongside U3. It is CI plumbing on Linux and
 needs no hardware we lack, so the queue is blocked on nothing but time. When U4
@@ -579,6 +580,15 @@ three nse_cli checks.
     ctest      2816 s          (G1's measurement was 2520 s on 4 cores; the
                                 two agree, and the docs now quote both)
     end to end 50 min 27 s     configure + build + suite + CLI
+
+CONFIRMED ON THE MAINTAINER'S OWN HARDWARE, 2026-08-06, after the clang switch
+and the image fix: GREEN from Windows (sanitise-linux-docker.bat) and from an
+Apple M5 Mac (sanitise-linux.sh --docker), which is both container front ends
+exercised for the first time. The M5 ran it in ~1000 s - 17 minutes - so the
+REFERENCE FIGURE IS NOW 17 MIN ON CURRENT HARDWARE, with the 4-core 50 minutes
+kept as the floor rather than the headline. Every quoted cost moved with it:
+the two runners, both READMEs, sanitisers.yml, CLAUDE.md, ARCHITECTURE.md,
+plan.txt and CMakeLists.
     nse_cli    validate clean, print byte-identical to examples/cask.nse,
                a 20-history run clean - re-run independently afterwards
                against the same sanitised binaries, because the runner had
@@ -603,10 +613,14 @@ WHAT IS PROVEN AND WHAT IS NOT, stated apart on purpose:
            file(GLOB) resolved them against the working directory and the check
            was grading whatever tree it was standing in rather than the one
            under test. It would have passed here forever and failed nowhere.
-  NOT RUN  the --docker path. There is no Docker daemon in the session that
-           wrote this. It is ~20 lines mirroring ci-linux-docker.sh's proven
-           host half, on the same image, but it is UNEXERCISED and is written
-           down as such rather than counted.
+  RUN LATER, BY THE MAINTAINER, AND GREEN: both container front ends -
+           sanitise-linux-docker.bat from Windows and sanitise-linux.sh
+           --docker from an Apple M5 Mac. Neither could be executed in the
+           session that wrote them, and both are now exercised on real
+           hardware. Getting there took two rounds: the first clang image was
+           missing libclang-rt-dev and failed at link on BOTH hosts. The M5
+           run took ~1000 s, which is where the 17-minute reference figure
+           comes from.
   NOT RUN  the hosted nightly. It cannot run until this is on the default
            branch - `schedule:` only fires there.
 
@@ -627,16 +641,19 @@ WHAT IS DELIBERATELY NOT THERE
     after the first draft had declared the Windows route closed. That
     declaration was wrong, and cheaply so: the .bat ports the host half only,
     the way ci-linux-docker.bat does, so it costs no second copy of the job.
-    IT IS UNEXERCISED HERE (no Windows host, no Docker daemon) and is being
-    run by the maintainer; U5's record is the reason to say that plainly
-    rather than count it.
+    It was UNEXERCISED when written (no Windows host, no Docker daemon) and
+    has since been RUN GREEN on a real Windows box - as has the Mac --docker
+    path. U5's record was the reason to say so plainly rather than count it,
+    and the caution was earned: the first attempt on both hosts failed, on a
+    missing package in the image rather than on the .bat itself.
 
   * THE LEG IS A CLANG BUILD, decided 2026-08-06 after the maintainer ran the
     container front ends. It is the ONLY thing in the project not built with
     its platform's usual compiler, and the reason is measured rather than
     tasteful: on aarch64, gcc's ASan runtime costs 189x on allocation-heavy
-    code against clang's 3.0x, which turned a ~50 minute leg into an estimated
-    30+ hours from an Apple-Silicon host. Every other job keeps gcc / Apple
+    code against clang's 3.0x. The comparison needs no extrapolation now that
+    both have been run on the SAME M5: under gcc the leg was still 150 tests
+    short after FOUR HOURS, where clang finishes it in about 17 minutes. Every other job keeps gcc / Apple
     clang / MSVC, because there the compiler IS the thing under test; this leg
     tests our SOURCE for memory errors and UB, which are the same defects under
     either. Verified before landing: the tree builds clean under clang with

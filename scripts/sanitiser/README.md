@@ -15,12 +15,19 @@ ctest case holds the two halves to the same jobs on the same platforms.
 
 ## Why it is a separate leg, and not a sixth job in `ci.yml`
 
-**Cost**, measured twice on 4 cores: **2520 s** for the suite during the G1
-review, and **2816 s** on the run that landed this leg — **50 min end to end**
-once the configure and the build are counted. Against **~120 s** for the same
-suite in Release. The `scripts/ci-*` runners are the gate people actually run
-before pushing — for most changes they are the only CI that ever runs — and a
-50-minute job dropped into a 2-minute gate does not get run. It gets skipped by
+**Cost**, measured on three machines:
+
+| Machine | Time |
+| --- | --- |
+| Apple M5, 10 container cores | **~1000 s (~17 min)** |
+| 4-core x86-64 | ~50 min (2816 s of ctest) |
+| 4-core x86-64, G1 review | 2520 s for the suite |
+
+against **~120 s** for the whole suite in Release. Expect the 17 on current
+hardware and treat the 50 as the floor. The `scripts/ci-*` runners are the gate
+people actually run before pushing — for most changes they are the only CI that
+ever runs — and a job of tens of minutes dropped into a 2-minute gate does not
+get run. It gets skipped by
 hand, every time, and then *"the local runners reproduce CI"* stops being true.
 
 **Cadence.** `ci.yml` fires on `workflow_dispatch` and on version tags; this leg
@@ -71,7 +78,9 @@ allocation-heavy code, which a Monte Carlo transport suite entirely is:
 | **gcc** `-fsanitize=address,undefined` | 39.98 s | **189x** |
 | **clang** `-fsanitize=address,undefined` | 0.65 s | 3.0x |
 
-End to end that turned a ~50 minute leg into an estimated 30+ hours. It is not
+The clearest statement needs no extrapolation, because both were run on the
+same M5: under gcc the leg was still **150 tests short after four hours**; under
+clang it finishes in about **17 minutes**. It is not
 the ASan options (`detect_leaks`, `malloc_context_size` change nothing), and not
 emulation, memory or the bind mount — all measured and cleared; that same
 machine is *faster* than the x86-64 reference at everything else. On x86-64 gcc
@@ -142,7 +151,7 @@ It ports the **host half only** — image build, `docker run` — and runs
 `sanitise-linux.sh` inside the container, so the job body stays in one file.
 Its option set is that script's minus `--docker`, which is implicit. Neither
 front end offers `--amd64`: under emulation this leg would run for hours rather
-than ~50 minutes.
+than the ~17 minutes it takes natively.
 
 The build directory is `build-ci\sanitise-docker`, deliberately not the native
 path's — a CMake cache holds absolute paths and an absolute compiler, and the
@@ -170,7 +179,7 @@ That is the host kernel's ASLR entropy, not your change: more than 28 bits of
 `vm.mmap_rnd_bits` puts ordinary mappings where ASan wants its shadow. It is a
 boot-time sysctl, so **a container inherits its host's value** and rebuilding
 the image will not help. The runner checks and names the remedy before spending
-the 50 minutes:
+the whole run:
 
 ```sh
 sudo sysctl -w vm.mmap_rnd_bits=28
