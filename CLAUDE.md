@@ -159,8 +159,9 @@ and do not let it drift from the code.
 
   Everything above applies **within** a leg — same jobs, same OSes, gaps
   declared at the job. What separates them is **cadence, and it is deliberate**:
-  the sanitiser leg is ~50 minutes measured against the main leg's ~2, and a
-  50-minute job dropped into the gate people run before pushing does not get run, it gets
+  the sanitiser leg is ~17 minutes on current hardware and ~50 on a 4-core box,
+  against the main leg's ~2, and a job of tens of minutes
+  dropped into the gate people run before pushing does not get run, it gets
   skipped by hand until "the runners reproduce CI" quietly stops being true.
   Keeping the fast gate fast is what keeps it honest. Adding a leg means adding
   a **declaration**, never editing the parser — and a workflow under
@@ -179,7 +180,8 @@ and do not let it drift from the code.
   errors and UB, which are the same defects under either. The reason is
   measured: gcc's ASan runtime on **aarch64** costs ~189x on allocation-heavy
   code against clang's ~3x, which makes the leg unusable from an Apple-Silicon
-  host (~50 minutes becomes tens of hours). On x86-64 gcc is a normal 4.1x, so
+  host: on one M5, gcc was still 150 tests short after four hours where clang
+  takes ~17 minutes. On x86-64 gcc is a normal 4.1x, so
   it is one runtime on one architecture. `docs/edge_cases.txt` carries the
   measurement; the root `CMakeLists.txt` warns on the bad combination. The
   clang version is **not** pinned — a compiler's version does not define the

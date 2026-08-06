@@ -7,11 +7,12 @@
 # describe the same jobs and the `ci parity` ctest case holds them to it.
 #
 # WHY THIS IS ITS OWN LEG, and not a sixth job in ci.yml and the ci-* runners.
-# Cost, measured twice on 4 cores: 2520 s for the suite during the G1 review,
-# and 2816 s here on the run that landed this leg - 50 min end to end once the
-# configure and the build are counted. Against ~120 s for the same suite in
-# Release. The ci-* runners are the gate people
-# actually run before a push, and a 50-minute job dropped into a 2-minute gate
+# Cost, measured on three machines: ~1000 s (~17 min) on an Apple M5 with 10
+# container cores, and ~50 min on a 4-core x86-64 box (2816 s of ctest; 2520 s
+# for the same suite during the G1 review). Against ~120 s for the whole suite
+# in Release. Quote the 17 for what to expect on current hardware and the 50 for
+# the floor. The ci-* runners are the gate people
+# actually run before a push, and a job of tens of minutes dropped into a 2-minute gate
 # is not run - it is skipped by hand, every time, until "the runners reproduce
 # CI" quietly stops being true. Different cadence, different leg: this one is
 # NIGHTLY and on demand, and it is separated so that both halves can stay
@@ -48,8 +49,10 @@
 #     clang ASan+UBSan    0.65 s       3.0x
 #
 # The whole suite showed the same thing end to end: individual tests ran 37-60x
-# slower under gcc/aarch64 than on a slower x86-64 box, turning a ~50 minute leg
-# into an estimated 30+ hours. It is not the tunables - malloc_context_size and
+# slower under gcc/aarch64 than on a slower x86-64 box. The clearest statement
+# of it needs no extrapolation, because both were run on the SAME M5: under gcc
+# the leg was still 150 tests short after FOUR HOURS; under clang it finishes in
+# about 17 minutes. It is not the tunables - malloc_context_size and
 # detect_leaks make no difference - and not the bind mount, the memory, or
 # emulation, all of which were measured and cleared. On x86-64 gcc is fine
 # (4.1x), so this is not gcc being bad; it is one runtime on one architecture.
@@ -66,10 +69,15 @@
 # must never be linked into an ordinary one.
 #
 # Prerequisites (native):
-#   - clang and its compiler-rt sanitiser runtimes, plus CMake. On Debian and
-#     Ubuntu the `clang` package pulls the runtimes in; if you get link errors
-#     naming libclang_rt.asan, install libclang-rt-<version>-dev. No GUI deps
-#     and no display - the leg is NSE_BUILD_APP=OFF.
+#   - clang AND its compiler-rt sanitiser runtimes, plus CMake. They are
+#     SEPARATE packages and the second is easy to miss - libclang-rt-dev is not
+#     a dependency of clang, only a Recommends, so a box with clang alone
+#     compiles the whole tree and then fails at the first link. That is not
+#     hypothetical: it is exactly how the first clang image shipped broken.
+#         sudo apt-get install -y clang libclang-rt-dev
+#     The preflight below checks by LINKING, so you learn this in a second
+#     rather than 70% into a build. No GUI deps and no display - the leg is
+#     NSE_BUILD_APP=OFF.
 #
 # Usage:
 #     scripts/sanitiser/sanitise-linux.sh [options] [job ...]
@@ -94,15 +102,18 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." >/dev/null 2>&1 && pwd)"
 
 # Deliberately the SAME image scripts/ci-linux-docker.sh builds, from the same
-# docker/Dockerfile: the sanitiser leg needs nothing that image does not already
-# carry (build-essential brings libasan/libubsan), so a second image would be a
-# second gigabyte and a second thing to keep in step. Nothing enforces this name
+# docker/Dockerfile, which carries clang and libclang-rt-dev for this leg and
+# nothing else it does not already need - so a second image would be a second
+# gigabyte and a second thing to keep in step. Nothing enforces this name
 # matching the other runner's - if you change it there, change it here.
+# A Dockerfile change needs --rebuild-image: neither front end rebuilds a
+# cached image on its own, which is how the broken first clang image survived
+# a `git pull`.
 IMAGE="nse-ci-linux-docker"
 
 # Native and container runs must NOT share a build tree. A CMake cache holds
 # absolute paths and an absolute compiler, and the same directory is /work/...
-# with the container's gcc one minute and /home/... with the host's the next -
+# under the container's clang one minute and /home/... under the host's the next -
 # which reconfigures the world at best and links two toolchains' object files
 # at worst. ci-linux-docker.sh keeps the same split for the same reason. The
 # host half sets the variable below when it re-enters this script inside the
@@ -191,7 +202,7 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   exit 2
 fi
 
-# ASLR ENTROPY vs ASan's SHADOW MAPPING, checked before the 50 minutes rather
+# ASLR ENTROPY vs ASan's SHADOW MAPPING, checked before the whole run rather
 # than after them. A kernel configured with more than 28 bits of mmap
 # randomisation (Ubuntu 24.04 shipped 32 for a while, and it is a boot-time
 # sysctl, so a container inherits its HOST's value) puts mappings where ASan
@@ -240,7 +251,7 @@ run_cli_checks() {
 
 run_asan_ubsan() {
   echo "::: asan-ubsan (Debug, no GUI, clang, -fsanitize=address,undefined) :::"
-  echo "::: this is the slow leg - budget ~50 min on 4 cores :::"
+  echo "::: the slow leg - ~17 min on 10 recent cores, ~50 min on 4 :::"
   # PREFLIGHT: the compiler must exist AND its sanitiser runtime must LINK.
   # Checking only that clang++ is on PATH is not enough, and that is not a
   # hypothetical: libclang-rt-dev carries the compiler-rt runtimes and is not a
