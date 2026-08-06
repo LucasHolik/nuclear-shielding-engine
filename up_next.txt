@@ -631,6 +631,29 @@ WHAT IS DELIBERATELY NOT THERE
     run by the maintainer; U5's record is the reason to say that plainly
     rather than count it.
 
+  * THE LEG IS A CLANG BUILD, decided 2026-08-06 after the maintainer ran the
+    container front ends. It is the ONLY thing in the project not built with
+    its platform's usual compiler, and the reason is measured rather than
+    tasteful: on aarch64, gcc's ASan runtime costs 189x on allocation-heavy
+    code against clang's 3.0x, which turned a ~50 minute leg into an estimated
+    30+ hours from an Apple-Silicon host. Every other job keeps gcc / Apple
+    clang / MSVC, because there the compiler IS the thing under test; this leg
+    tests our SOURCE for memory errors and UB, which are the same defects under
+    either. Verified before landing: the tree builds clean under clang with
+    -Werror, and the full suite passed 453/453 with no findings in 3038 s
+    against gcc's 2816 s on the same box - about 8%. docs/edge_cases.txt has
+    the account, including the three hypotheses (emulation, memory, the bind
+    mount) that were measured and CLEARED before the right one was found by
+    bisecting on workload shape.
+    NOT PINNED, deliberately and unlike the formatters: a formatter's version
+    IS the style, a compiler's version is not, and no other compiler here is
+    pinned. The container's ubuntu:24.04 pin fixes it in practice anyway.
+    THE ONE SOFT SPOT: both halves of the leg name the compiler and nothing
+    ENFORCES that they agree - the parity case compares jobs, not compilers.
+    Covered by prose in both files plus a CMakeLists warning on the gcc +
+    aarch64 + NSE_SANITIZE combination, tested both ways (it fires for gcc,
+    stays silent for clang). A real check would be better if this ever drifts.
+
   * ONE GAP IS OPEN AND MEASURED, not deferred by assumption. libstdc++ leaves
     ASan's CONTAINER ANNOTATIONS off unless _GLIBCXX_SANITIZE_VECTOR is
     defined, so a read past a vector's size but inside its capacity is NOT

@@ -171,7 +171,20 @@ and do not let it drift from the code.
   line up: the leg is defined in two files, so if each spelled
   `-fsanitize=...` out then the two could agree on the job name while
   sanitising different things. Both pass `-DNSE_SANITIZE=ON` instead, and the
-  root `CMakeLists.txt` says what that means. It is Linux-only and refuses
+  root `CMakeLists.txt` says what that means.
+  **That leg is also the one thing in the project built with a compiler its
+  platform would not otherwise use: clang, on every host.** Everywhere else the
+  compiler is kept because the compiler IS the thing under test (MSVC's
+  `/W4 /WX`, Apple clang's libc++); a sanitiser leg tests our SOURCE for memory
+  errors and UB, which are the same defects under either. The reason is
+  measured: gcc's ASan runtime on **aarch64** costs ~189x on allocation-heavy
+  code against clang's ~3x, which makes the leg unusable from an Apple-Silicon
+  host (~50 minutes becomes tens of hours). On x86-64 gcc is a normal 4.1x, so
+  it is one runtime on one architecture. `docs/edge_cases.txt` carries the
+  measurement; the root `CMakeLists.txt` warns on the bad combination. The
+  clang version is **not** pinned — a compiler's version does not define the
+  right answer the way a formatter's does, and no other compiler here is
+  pinned either. It is Linux-only and refuses
   under MSVC rather than building something weaker (MSVC has ASan but no
   UBSan); a non-Linux host runs the leg in the container, through
   `scripts/sanitiser/sanitise-linux.sh --docker` on a Mac or

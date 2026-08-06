@@ -37,6 +37,33 @@ if(NSE_SANITIZE)
       "means everywhere else. Run the sanitiser leg on Linux "
       "(scripts/sanitiser/sanitise-linux.sh).")
   endif()
+  # GCC's ASan RUNTIME ON AARCH64 IS PATHOLOGICAL ON ALLOCATION-HEAVY CODE,
+  # which a Monte Carlo transport suite entirely is. Warned about rather than
+  # refused, because it is a performance cliff and not a wrong answer - and
+  # because on x86-64 gcc is perfectly good (4.1x), so this is one runtime on
+  # one architecture, not a verdict on gcc. Measured on an Apple-Silicon Mac
+  # running the leg in the local-CI container, one allocation-churn benchmark,
+  # same machine and flags throughout:
+  #
+  #     no sanitiser        0.21 s
+  #     gcc  ASan+UBSan    39.98 s     189x
+  #     clang ASan+UBSan    0.65 s       3.0x
+  #
+  # End to end that turned a ~50 minute leg into an estimated 30+ hours. It is
+  # not the ASan tunables (malloc_context_size and detect_leaks change nothing),
+  # not the bind mount, not memory, and not emulation - all measured and
+  # cleared. scripts/sanitiser/ therefore builds this leg with clang on every
+  # host; docs/edge_cases.txt has the full account.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+     AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)")
+    message(WARNING
+      "NSE_SANITIZE=ON with GCC on ${CMAKE_SYSTEM_PROCESSOR}: gcc's "
+      "AddressSanitizer runtime is ~189x on allocation-heavy code here "
+      "(clang is ~3x), which turns the sanitiser suite from ~50 minutes into "
+      "tens of hours. Configure with -DCMAKE_CXX_COMPILER=clang++, or use "
+      "scripts/sanitiser/sanitise-linux.sh, which does. See "
+      "docs/edge_cases.txt for the measurement.")
+  endif()
   # -fno-sanitize-recover=undefined is what makes UB FAIL rather than log: by
   # default UBSan prints and carries on, so a red run needs no reading.
   # -fno-omit-frame-pointer is for the stack traces, which are the whole

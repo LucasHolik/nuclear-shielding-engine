@@ -30,7 +30,8 @@ rem something has hung. That cost is exactly why the sanitiser leg is separate
 rem from ci.yml and the ci-* runners rather than a sixth job in them.
 rem
 rem Nothing needs installing on the Windows host - no compiler, no sanitiser
-rem runtime, no Python. build-essential in the image carries libasan/libubsan.
+rem runtime, no Python. The image carries clang and its sanitiser runtimes;
+rem this leg is a clang build on every host (see sanitise-linux.sh's header).
 rem
 rem Usage:
 rem     scripts\sanitiser\sanitise-linux-docker.bat [options] [job ...]
