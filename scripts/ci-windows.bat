@@ -46,6 +46,20 @@ set "DIR_MAIN=build-ci\win"
 set "DIR_HEADLESS=build-ci\win-headless"
 set "N=%NUMBER_OF_PROCESSORS%"
 
+rem NO -DCMAKE_BUILD_TYPE ANYWHERE BELOW, and that is a deliberate
+rem divergence from ci.yml's command line rather than an omission. Under the
+rem Visual Studio generator the configuration comes from `--build --config`
+rem and `ctest -C`; the configure-time variable is read by nobody, so every
+rem configure printed "Manually-specified variables were not used by the
+rem project: CMAKE_BUILD_TYPE" for no gain. ci.yml still passes it and is
+rem still right to: one command line there serves ubuntu, macos and windows,
+rem and the two that need it outnumber the one that does not. This file has
+rem no such excuse - it is Windows-only, and it already assumes multi-config
+rem throughout (Release-nested binary paths, one tree shared by Debug and
+rem Release), so the variable could only ever be inert here. Do not "restore
+rem parity" by adding it back: the jobs are the parity unit, not the
+rem characters, and nothing about what gets built differs.
+
 set "JOBS="
 set "CLEAN=0"
 
@@ -99,7 +113,7 @@ exit /b 2
 
 :job_build_test
 echo ::: build-test (Release, /WX, engine+app+tests - the Windows CI leg) :::
-call cmake -B "%DIR_MAIN%" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+call cmake -B "%DIR_MAIN%" -DNSE_WERROR=ON
 if errorlevel 1 exit /b 1
 call cmake --build "%DIR_MAIN%" --config Release --parallel %N%
 if errorlevel 1 exit /b 1
@@ -111,7 +125,7 @@ exit /b 0
 
 :job_engine_headless
 echo ::: engine-headless (NSE_BUILD_APP=OFF - GUI deps never fetched) :::
-call cmake -B "%DIR_HEADLESS%" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
+call cmake -B "%DIR_HEADLESS%" -DNSE_BUILD_APP=OFF -DNSE_WERROR=ON
 if errorlevel 1 exit /b 1
 call cmake --build "%DIR_HEADLESS%" --config Release --parallel %N%
 if errorlevel 1 exit /b 1
@@ -124,7 +138,7 @@ exit /b 0
 :job_debug_build
 echo ::: debug-build (Debug, /WX - energy-conservation assertion) :::
 rem Multi-config generator: Debug shares the build-test tree, no reconfigure.
-call cmake -B "%DIR_MAIN%" -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
+call cmake -B "%DIR_MAIN%" -DNSE_WERROR=ON
 if errorlevel 1 exit /b 1
 call cmake --build "%DIR_MAIN%" --config Debug --parallel %N%
 if errorlevel 1 exit /b 1
