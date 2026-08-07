@@ -332,7 +332,18 @@ VERIFIED HERE, on a 4-core x86-64 container:
   default job list.
   The runner's PREFLIGHT, on a box that genuinely had clang without
   libclang-rt-dev: it exits 1 naming the package, without reaching cmake.
-  The leg itself CONFIGURES AND BUILDS CLEAN under clang + NSE_WERROR=ON +
-  NSE_SANITIZE=ON. The full sanitised ctest run was still going when this was
-  written and is NOT claimed here - section 5's 453/453 remains the maintainer's
-  measurement, not one reproduced in this session.
+  THE WHOLE LEG, end to end, by running scripts/sanitiser/sanitise-linux.sh
+  natively: it configures and builds clean under clang + NSE_WERROR=ON +
+  NSE_SANITIZE=ON, and then
+
+      453/453 passed, 0 failed, 0 sanitiser findings, ctest 3349 s (~56 min)
+
+  followed by the three nse_cli checks (validate, print-idempotence byte for
+  byte, and a 20-history run), all clean. Section 5's result is therefore
+  REPRODUCED rather than taken on trust - independently, on a different machine,
+  by a different person, five commits later. The 3349 s sits just above the
+  3038 s section 3 measured for clang on a 4-core box, which is the expected
+  shape for a slower container and not a regression. The single slowest case is
+  test 420 (importance map / FOM on a deep problem) at 1220 s, better than a
+  third of the run on its own - worth knowing for anyone tempted to read a stall
+  into a quiet terminal.
