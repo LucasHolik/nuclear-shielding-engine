@@ -62,6 +62,28 @@ on:
     tags:
       - "v*"
 
+# HOW MANY CONCURRENT COMPILES, stated once rather than left to the build tool.
+#
+# `cmake --build --parallel` with NO number hands the Makefile generator a bare
+# `-j`, and a bare `-j` is UNBOUNDED: make starts every compile the dependency
+# graph allows at once, which for this tree is dozens. It is not the same
+# spelling as ctest's `--parallel`, which without a number means one test per
+# processor and is bounded already - which is why the test steps below still
+# use it and the build steps no longer do.
+#
+# Unbounded was survivable on the x86-64 Linux runner and is NOT on
+# `ubuntu-24.04-arm`: the app-smoke build there died twice, in two independent
+# runs, with every compile reporting `Terminated` in the same second and the
+# job ending "The runner has received a shutdown signal" / exit 143. Nothing
+# failed to compile - that is the runner itself being killed, which is what
+# running out of memory looks like from inside the job.
+#
+# 4 costs nothing on a machine that was never going to run more: every hosted
+# runner in the matrices below is 4-core (macos-latest is 3). Raise it only
+# alongside a runner that has the cores AND the memory to feed them.
+env:
+  NSE_BUILD_JOBS: 4
+
 jobs:
   # NOT A CHECK, which is why it has no local counterpart to be out of step
   # with: it turns the two dropdowns above into the `exclude:` every job below
@@ -217,7 +239,7 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel ${{ env.NSE_BUILD_JOBS }}
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure --parallel
       # The same three CLI checks the engine-headless job runs, here on all
@@ -267,7 +289,7 @@ jobs:
       - name: Configure (no GUI)
         run: cmake -B build -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel ${{ env.NSE_BUILD_JOBS }}
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure --parallel
       # nse_cli is engine-only (Phase 9 D14), so it builds here too - and
@@ -338,7 +360,7 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel ${{ env.NSE_BUILD_JOBS }}
       - name: Smoke run (60 frames, headless X)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 60
 
@@ -427,7 +449,7 @@ jobs:
       - name: Configure (Debug)
         run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
       - name: Build
-        run: cmake --build build --config Debug --parallel
+        run: cmake --build build --config Debug --parallel ${{ env.NSE_BUILD_JOBS }}
       - name: Test
         run: ctest --test-dir build -C Debug --output-on-failure --parallel
 

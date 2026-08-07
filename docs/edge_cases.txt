@@ -2011,3 +2011,35 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   silently, because the failure would have looked like a flaky arm64 job rather
   than a cache-key bug, and the next new runner label is the next chance to
   make it.
+
+* `cmake --build --parallel` WITH NO NUMBER IS UNBOUNDED, AND THE ARM64 LINUX
+  RUNNER DIES OF IT. The flag reads like "use the sensible default"; for the
+  Makefile generator it hands make a bare `-j`, which starts every compile the
+  dependency graph allows at once. For this tree that is dozens - the engine,
+  the Catch2 suite, and (in the jobs that build the app) ImGui/ImPlot/GLFW.
+  ctest's identically spelled `--parallel` is NOT the same: with no number it
+  means one test per processor, which is bounded, which is why the test steps
+  never showed this and the build steps did.
+  Found by adding `ubuntu-24.04-arm` to ci.yml. The x86-64 Linux runner absorbs
+  the unbounded build; the arm64 one does not. TWO independent runs of
+  `app-smoke` there ended the same way, mid-build:
+
+      gmake[2]: *** [.../implot_items.cpp.o] Terminated
+      gmake[2]: *** [.../presets.cpp.o] Terminated
+      ##[error]The runner has received a shutdown signal.
+      ##[error]Process completed with exit code 143.
+
+  Nothing failed to COMPILE - there is no diagnostic anywhere in either log.
+  Every job is signalled at once and the runner itself goes away, which is what
+  running out of memory looks like from inside a hosted job. The same build on
+  `ubuntu-latest` passed both times, so it is the machine and not the source.
+  ACCEPTABLE because it is bounded rather than hoped about: ci.yml sets
+  NSE_BUILD_JOBS once at the top and every `cmake --build` names it. 4 costs
+  nothing on runners that are 4-core anyway (macos-latest is 3) - the bare `-j`
+  was never buying parallelism those machines could use, only memory they could
+  not. The number is one line, deliberately, so a bigger runner is a one-line
+  change and not a hunt through six job bodies.
+  NOT diagnosed to a byte count: no runner-side memory figure was captured, so
+  "out of memory" rests on the signal pattern and on the x86-64/arm64
+  difference rather than on a measured peak RSS. If it recurs at 4, that is the
+  measurement to take before lowering the number again.
