@@ -235,7 +235,7 @@ desk has:
 
 | `jobs`                                                                | `platforms`                                                                       |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `all`, or one of `build-test` `engine-headless` `app-smoke` `debug-build` `lint` | `all`, or `linux` `linux-x64` `linux-arm64` `macos` `windows` `windows-x64` `windows-arm64` |
+| `all`, or one of `build-test` `engine-headless` `app-smoke` `debug-build` `lint` | `all`, or `linux-all` `linux-x64` `linux-arm64` `macos` `windows-all` `windows-x64` `windows-arm64` |
 
 `jobs` is the same selection the scripts here have always taken as arguments
 (`./scripts/ci-linux.sh lint`). `platforms` is the one axis they **cannot**
@@ -245,7 +245,7 @@ x86-64 runners. Some useful pairs:
 
 | You have                        | Dispatch                                    |
 | ------------------------------- | ------------------------------------------- |
-| A Mac and a Windows box, no Linux | `jobs: all`, `platforms: linux`            |
+| A Mac and a Windows box, no Linux | `jobs: all`, `platforms: linux-all`        |
 | Any machine, a formatting doubt   | `jobs: lint` (~30 s, one runner)           |
 | No Windows-on-ARM machine         | `jobs: build-test`, `platforms: windows-arm64` |
 | A tag to cut                      | nothing — a tag push sends no inputs and gets the full sweep |
