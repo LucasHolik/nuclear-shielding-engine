@@ -40,7 +40,7 @@ scripts/ci-linux-docker.sh                 # all five Linux jobs, in CI order
 scripts/ci-linux-docker.sh smoke           # just the app-smoke GL run
 scripts/ci-linux-docker.sh test headless   # a subset (aliases accepted)
 scripts/ci-linux-docker.sh --clean         # fresh configure + re-fetch of pinned deps
-scripts/ci-linux-docker.sh --amd64         # run as x86_64 (matches the CI runner arch)
+scripts/ci-linux-docker.sh --amd64         # run as x86_64 (the other Linux CI arch)
 scripts/ci-linux-docker.sh --rebuild-image # rebuild the image (after editing Dockerfile)
 scripts/ci-linux-docker.sh --help
 ```
@@ -91,8 +91,13 @@ fetches deps and does a full compile.
   caught bugs the Linux jobs are blind to (libc++-only link errors,
   newer-CMake test discovery).
 - **arm64 vs x86_64.** On Apple Silicon — and on Windows on ARM — the container
-  is arm64 by default; the CI runner is x86_64. Warnings/tests are almost always identical, but for a
-  faithful pre-tag check use `--amd64` (slower — it runs under emulation).
+  is arm64 by default. Both architectures are hosted CI runners now
+  (`ubuntu-24.04-arm` and `ubuntu-latest`), so the default container reproduces
+  the arm64 Linux jobs natively and `--amd64` reproduces the x86-64 ones under
+  emulation (slower, and the reason it is not the default). Warnings and tests
+  are almost always identical between the two — almost: AArch64 is where a
+  non-ASCII test name broke `catch_discover_tests`, which is exactly why both
+  are in CI rather than one.
 - **Ubuntu version can drift.** The Dockerfile pins `ubuntu:24.04` to match what
   `ubuntu-latest` resolves to today. When GitHub bumps `ubuntu-latest`, bump the
   `FROM` tag to stay in sync.
