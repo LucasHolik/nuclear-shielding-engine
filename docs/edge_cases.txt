@@ -1964,3 +1964,42 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   reference figure quoted throughout the repository, with the 4-core ~50
   minutes kept as the floor - a leg whose advertised cost is measured on the
   slowest machine anyone used is a leg people over-estimate and skip.
+
+
+CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
+-------------------------------------------------------------
+
+* A NARROWED DISPATCH CAN NAME A JOB/PLATFORM PAIR THAT DOES NOT EXIST, and the
+  run then has nothing to do. ci.yml's two workflow_dispatch dropdowns are
+  independent - any of five jobs against any of seven platform selectors - but
+  the jobs are not all on all platforms: app-smoke is Linux-only (it needs a
+  window server, and the reason is written out at the job) and lint is x86-64
+  Linux only (its two tools read committed text and give the same verdict
+  everywhere, so a second architecture buys nothing). `app-smoke` +
+  `windows-x64`, or `lint` + `linux-arm64`, therefore select nothing at all.
+  GitHub's answer to a job whose `if:` is false is to mark it SKIPPED, and a
+  run every one of whose jobs skipped reports SUCCESS.
+  ACCEPTABLE, because it is refused rather than lived with: the `verdict` job
+  fails when every job was skipped, and says which jobs are Linux-only so the
+  next attempt is an informed one. This is the suite's ban on
+  SUCCEED("not supported here") applied one level up - a check that did not run
+  must not be indistinguishable from one that passed - and it is the reason
+  `verdict` exists at all, since GitHub offers no way to say "this dispatch
+  must have run something". The neighbouring case, a platform word that matches
+  no runner label (one added to the dropdown but not to the table beside it),
+  is refused earlier and separately, in `plan`.
+
+* THE SAME OS ON TWO ARCHITECTURES SHARES A CACHE KEY UNLESS THE KEY SAYS
+  OTHERWISE. `actions/cache` keys here were `deps-${{ runner.os }}-...`, which
+  was exact while each OS had one runner; adding `ubuntu-24.04-arm` and
+  `windows-11-arm` made `runner.os` ambiguous, and the arm64 job would have
+  restored - and then the x86-64 job re-restored - the same `build/_deps` tree
+  of the other architecture's configured, partly built dependencies. Not a
+  hypothetical class of failure: FetchContent caches configured CMake trees
+  with absolute paths and compiled objects in them, so the second job to run
+  either rebuilds everything anyway or fails confusingly.
+  ACCEPTABLE because it never happens: every key in ci.yml now carries
+  `runner.arch` beside `runner.os`. Worth recording rather than fixing
+  silently, because the failure would have looked like a flaky arm64 job rather
+  than a cache-key bug, and the next new runner label is the next chance to
+  make it.
