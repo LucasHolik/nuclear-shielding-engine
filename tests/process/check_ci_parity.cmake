@@ -18,10 +18,10 @@
 #
 # They are separate legs because they run on different cadences: the main leg
 # is the gate before a push, the sanitiser leg is a nightly that costs ~17
-# minutes on current hardware and ~50 on a 4-core box (up_next.txt U3, and
-# sanitisers.yml's own header). Merging them would put a job of tens of minutes
-# in a 2-minute gate, which is how a gate stops being run.
-# Adding a leg is adding a declaration - not editing the parser below.
+# minutes on current hardware and ~50 on a 4-core box (sanitisers.yml's own
+# header carries the measurement). Merging them would put a job of tens of
+# minutes in a 2-minute gate, which is how a gate stops being run. Adding a leg
+# is adding a declaration - not editing the parser below.
 #
 # A DELIBERATE gap is still allowed, but it has to be DECLARED, in the
 # workflow, at the job it is about:

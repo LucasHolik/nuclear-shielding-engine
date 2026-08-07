@@ -163,7 +163,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     #           REFUSES a wrong one, so green here means the pinned pair ran.
     #   LINT    the rule set pyproject NAMES, not ruff's version-dependent
     #           defaults. The data pipeline is Phase 0's project gate and its
-    #           own pytest suite runs nowhere yet (up_next.txt U4), so this is
+    #           own pytest suite runs nowhere yet (future_work.txt FW-1 Part B), so this is
     #           the only automated check it has.
     scripts/format.sh --check
     echo "==> ruff check tools/data_pipeline"

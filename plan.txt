@@ -961,7 +961,7 @@ DIVERGENCES FROM THE PLAN ABOVE, ALL DECLARED
 4. scripts/format.sh was NOT run over the tree - the container's clang-format
    reformatted ~50 untouched files, so only the stage's own files were
    formatted. CLOSED after the stage, between G1 and G2: the version is pinned
-   and the tree is formatted once through (up_next.txt U1).
+   and the tree is formatted once through.
 
 THE CASK, AS G1 LEAVES IT
 -------------------------
@@ -1044,7 +1044,7 @@ The things worth knowing before P9.7 starts, each already established:
     a change to ci.yml AND five runners, and the case will say so. (Five as of
     the G1->G2 window, which added scripts\ci-linux-docker.bat; it was four
     when G1 landed.)
-    THAT LEG IS NOW ONE OF TWO. up_next.txt U3 landed as a SEPARATE leg -
+    THAT LEG IS NOW ONE OF TWO. The sanitiser leg landed SEPARATELY -
     .github/workflows/sanitisers.yml with scripts/sanitiser/ - rather than as
     a sixth job here, because at ~17 min on current hardware (~50 on 4 cores)
     it cannot sit inside the gate
@@ -1070,7 +1070,7 @@ WHAT G1 LEFT OPEN, WITH ITS OWNER
   * G5: app::PresetMaterials is still a thin adapter with five accessors no
     caller uses yet; they exist for the G5 panels and retire with them.
   * O5 (do the standalone drivers retire into nse_cli?) stays open per plan.
-  * BETWEEN G1 AND G2, and therefore in up_next.txt rather than here: the
+  * BETWEEN G1 AND G2, and therefore not this phase's work: the
     Windows leg has never been RUN on Windows (G1's Windows decisions are all
     reasoned and unexecuted), there is no sanitiser leg in CI, and the data
     pipeline's own tests run nowhere. The clang-format pin was the fourth and
