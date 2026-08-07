@@ -446,7 +446,12 @@ jobs:
     # ci-parity: ci-only linux
     name: verdict (something actually ran)
     needs: [plan, build-test, engine-headless, app-smoke, debug-build, lint]
-    if: always()
+    # `!cancelled()` rather than `always()`: this has to run when every job it
+    # needs was SKIPPED, which neither the default condition nor `success()`
+    # would do, but it must NOT run when a human cancelled the run - `always()`
+    # would then start a runner to report a failure over a cancellation, which
+    # is both a wasted runner and a wrong colour.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - shell: bash
