@@ -175,7 +175,10 @@ jobs:
             echo "### Selection"
             echo
             echo "- jobs: \`$want_jobs\`"
-            echo "- platforms: \`$want_platforms\` ->\`$selected\`"
+            echo "- platforms: \`$want_platforms\`"
+            # Unquoted on purpose: word splitting is what strips the fence and
+            # collapses the separators back to one space apiece.
+            echo "- runners: \`$(echo $selected)\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Phase 1 acceptance: the project builds and tests on all 3 OSes.
@@ -434,7 +437,8 @@ jobs:
   # skipped and the run reporting SUCCESS. A green tick against a run that
   # tested nothing is the worst outcome available here, and it is the one the
   # dropdowns made reachable, so it is refused: if nothing ran, this fails and
-  # says which pair was empty.
+  # names the jobs whose platform coverage is narrower than the dropdown, which
+  # is the only way a pair comes out empty.
   #
   # Nothing for a local runner to reproduce - it is the dispatch UI's problem,
   # and a runner given a job it does not have already exits 2 by itself.
