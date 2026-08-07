@@ -9,22 +9,25 @@ and know we still owe.
 Distinct from its neighbours, on purpose:
   * rough_plan.txt      - the plan: locked decisions and the milestone ladder.
   * plan.txt            - the current phase, its stages and their gates.
-  * up_next.txt         - the SCHEDULED between-stages queue. An entry moves
-                          from here to there when it gets a slot, and this file
-                          keeps only what is still unscheduled.
   * docs/edge_cases.txt - behaviours that ARE correct and are staying, with the
                           reason and where they are pinned. Bugs get fixed, not
                           listed there.
   * this file           - things that are genuinely not right yet, with what it
-                          would take to make them right, and NO slot yet.
+                          would take to make them right.
+
+There was a fourth, up_next.txt, holding the SCHEDULED between-stages queue;
+entries moved from here to there when they got a slot. It was retired once its
+queue emptied, so this file is now the register for scheduled and unscheduled
+debt alike, and an entry says its own status rather than deferring to a
+neighbour. Commits before 2026-08-07 refer to its entries by number (U1-U5);
+the only one that had not landed is FW-1 Part B below, which was its U4.
 
 Append entries; do not silently delete them, and do not reuse a number. An
 entry leaves this file when the work lands (and the commit that lands it says
-so), when we decide not to do it (and the entry says THAT, with the reason), or
-when it is scheduled into up_next.txt.
+so), or when we decide not to do it (and the entry says THAT, with the reason).
 
 WHAT HAS LEFT, so a reference to an old number still resolves:
-  FW-2  no sanitiser leg in CI      -> DONE, as up_next.txt U3 (2026-08-06):
+  FW-2  no sanitiser leg in CI      -> DONE 2026-08-06:
                                        .github/workflows/sanitisers.yml plus
                                        scripts/sanitiser/, a SEPARATE leg from
                                        ci.yml on a nightly cadence, held to the
@@ -118,8 +121,11 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
   blocked on compiling a module we have no intention of calling.
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
-         [SCHEDULED: up_next.txt U4, optional in the G1->G2 window. Part A
-         stays unscheduled and is NOT in that window.]
+         [OPEN, and the nearest thing to scheduled that this file now has. It
+         was carried as U4 in the retired up_next.txt queue - optional in the
+         G1->G2 window, riding with the sanitiser leg, which landed without it
+         because it was not asked for. Part A stays unscheduled and was never
+         in that window. Nothing else is queued ahead of this before G2.]
 
   Found during the G1 review and worth as much attention as Part A.
   tools/data_pipeline/tests/ holds 17 test files - the binary-format round
