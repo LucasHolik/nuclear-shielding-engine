@@ -1898,6 +1898,14 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   Apple-Silicon Mac. nse_app now names the pack in the failure itself, gated on
   the GLFW code so that a window which failed for some OTHER reason does not
   collect a driver hint that has nothing to do with it.
+  BUILDING the GUI there is a different question from RUNNING it, and the
+  answer is yes: `windows-11-arm` is a build-test / engine-headless /
+  debug-build runner in ci.yml, and the first hosted run of it configured,
+  compiled the app included under MSVC /WX, passed all 453 tests and passed the
+  three CLI checks (07:30-07:43, 2026-08-07). Linking against opengl32 needs the
+  import library, not a driver. So the Windows-on-ARM gap is exactly one job
+  wide - app-smoke, which ci.yml already runs on Linux alone - and the rest of
+  the platform is ordinary CI coverage rather than a hole.
 
 * THE SANITISER LEG DEPENDS ON A HOST KERNEL SETTING NOTHING IN THIS REPO CAN
   SET. AddressSanitizer maps a large fixed shadow region at startup, and a
