@@ -165,7 +165,7 @@ run_lint() {
   #   LINT    the rule set tools/data_pipeline/pyproject.toml NAMES, rather
   #           than whatever ruff's defaults are in the installed version. The
   #           data pipeline is Phase 0's project gate and its own pytest suite
-  #           still runs nowhere (up_next.txt U4), so this is the only
+  #           still runs nowhere (future_work.txt FW-1 Part B), so this is the only
   #           automated check it has.
   "${SCRIPT_DIR}/format.sh" --check
   RUFF_BIN="${RUFF:-ruff}"

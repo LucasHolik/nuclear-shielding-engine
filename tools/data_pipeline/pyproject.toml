@@ -68,7 +68,7 @@ ignore = [
   "RUF002",
   # `(x,) + tuple(...)` vs `(x, *...)`. Pure taste, no defect, and rewriting
   # windowing code is not worth doing while nothing can run this package's
-  # tests - see up_next.txt U4.
+  # tests - see future_work.txt FW-1 Part B.
   "RUF005",
 ]
 
