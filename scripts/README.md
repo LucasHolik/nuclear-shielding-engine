@@ -136,8 +136,10 @@ binary that isn't on `PATH`.
 
 ## `ci-linux.sh` — run the Linux CI jobs natively on Linux
 
-Runs the five `ubuntu-latest` CI jobs (`build-test`, `engine-headless`,
-`app-smoke`, `debug-build`, `lint`) **directly on a Linux host** — no Docker, no image
+Runs the five Linux CI jobs (`build-test`, `engine-headless`,
+`app-smoke`, `debug-build`, `lint`) **directly on a Linux host**, on that host's
+own architecture — CI runs the Linux leg on both, `ubuntu-latest` (x86-64) and
+`ubuntu-24.04-arm`, and a native runner can only ever be one of them — no Docker, no image
 build, no bind-mount — so it's the fastest way to gate a push when you're
 already on Linux. Build dirs are `build-ci/linux*`, separate from your dev
 trees. The `app-smoke` job is headless (xvfb + software GL), so it works over
@@ -224,6 +226,34 @@ platform** — with no Mac at hand, the GitHub `workflow_dispatch` run is the
 backstop for it. The sanitiser row reaches every host, by the same split as the
 Linux row: one bash runner that also does the container, plus a `.bat` front end
 for Windows.
+
+### When the platform you need isn't the one in front of you
+
+That backstop is no longer all-or-nothing. `ci.yml`'s **Run workflow** button
+takes two dropdowns, so a hosted run can be narrowed to exactly the gap your
+desk has:
+
+| `jobs`                                                                | `platforms`                                                                       |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `all`, or one of `build-test` `engine-headless` `app-smoke` `debug-build` `lint` | `all`, or `linux` `linux-x64` `linux-arm64` `macos` `windows` `windows-x64` `windows-arm64` |
+
+`jobs` is the same selection the scripts here have always taken as arguments
+(`./scripts/ci-linux.sh lint`). `platforms` is the one axis they **cannot**
+offer — a local runner runs on the machine it was started on — and it is why
+`ubuntu-24.04-arm` and `windows-11-arm` are now in the matrices alongside the
+x86-64 runners. Some useful pairs:
+
+| You have                        | Dispatch                                    |
+| ------------------------------- | ------------------------------------------- |
+| A Mac and a Windows box, no Linux | `jobs: all`, `platforms: linux`            |
+| Any machine, a formatting doubt   | `jobs: lint` (~30 s, one runner)           |
+| No Windows-on-ARM machine         | `jobs: build-test`, `platforms: windows-arm64` |
+| A tag to cut                      | nothing — a tag push sends no inputs and gets the full sweep |
+
+A pair that doesn't exist (`app-smoke` on `windows-x64`; `lint` on
+`linux-arm64` — both jobs are Linux-only, and `lint` is x86-64 Linux only)
+**fails** at the `verdict` job rather than reporting a green tick for a run
+that tested nothing.
 
 ## `sanitiser/sanitise-linux.sh` — the sanitiser leg
 

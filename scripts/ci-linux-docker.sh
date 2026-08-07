@@ -45,8 +45,12 @@
 #
 # Options:
 #     --rebuild-image   Force a rebuild of the local-CI Docker image.
-#     --amd64           Run the container as linux/amd64 (matches the x86_64 CI
-#                       runner via emulation) instead of the host's native arch.
+#     --amd64           Run the container as linux/amd64 instead of the host's
+#                       native arch. BOTH are hosted CI runners now
+#                       (ubuntu-latest and ubuntu-24.04-arm), so on an
+#                       Apple-Silicon host the default already reproduces the
+#                       arm64 Linux jobs and this reproduces the x86-64 ones,
+#                       under emulation and so slower.
 #     -c, --clean       Delete the container build dirs first (fresh configure
 #                       + re-fetch of the pinned deps). Slower but hermetic.
 #     -h, --help        Show this help.
