@@ -46,16 +46,21 @@ on:
           - debug-build
           - lint
       platforms:
-        description: "Platform to run it on (or all). Hosted macOS is arm64 only."
+        # `-all` is in the name because the option is PLURAL and nothing else
+        # said so: `linux` and `linux-all` are the same length, and only one of
+        # them tells you it is two runners rather than a third alternative to
+        # the two beside it. `macos` has no `-all` sibling because hosted macOS
+        # is arm64 alone, so there is nothing there to pick between.
+        description: "Platform. `-all` means both architectures; hosted macOS is arm64 only."
         type: choice
         default: all
         options:
           - all
-          - linux
+          - linux-all
           - linux-x64
           - linux-arm64
           - macos
-          - windows
+          - windows-all
           - windows-x64
           - windows-arm64
   push:
@@ -150,11 +155,11 @@ jobs:
           # would be a second spelling of `macos`. It costs nothing to accept
           # and it records which architecture `macos` actually means.
           declare -A WORDS=(
-            [ubuntu-latest]="linux linux-x64"
-            [ubuntu-24.04-arm]="linux linux-arm64"
+            [ubuntu-latest]="linux-all linux-x64"
+            [ubuntu-24.04-arm]="linux-all linux-arm64"
             [macos-latest]="macos macos-arm64"
-            [windows-latest]="windows windows-x64"
-            [windows-11-arm]="windows windows-arm64"
+            [windows-latest]="windows-all windows-x64"
+            [windows-11-arm]="windows-all windows-arm64"
           )
           ORDER="ubuntu-latest ubuntu-24.04-arm macos-latest windows-latest windows-11-arm"
 
