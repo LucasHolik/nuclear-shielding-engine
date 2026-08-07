@@ -9,20 +9,192 @@ name: CI
 #   - manually (workflow_dispatch), when you want the cross-platform backstop
 #     — chiefly Windows, when no Windows machine is at hand; and
 #   - on version tags, so releases still get a full 3-OS sign-off.
+#
+# A MANUAL RUN CAN BE NARROWED, along two axes, because the whole point of this
+# workflow is to cover what the machine in front of you cannot. The local
+# runners have taken a job list as arguments since they were written
+# (`scripts/ci-linux.sh lint`); the two dropdowns below are the same idea for
+# the hosted half, so "just the lint" or "just debug-build, just on macOS" is
+# one dispatch rather than the whole 3-OS sweep.
+#
+#   jobs        one job, or `all`. The same five names the runners take.
+#   platforms   one platform or platform family, or `all`. This is the axis the
+#               runners CANNOT have: a local runner runs on the machine it is
+#               started on, so choosing an OS *and an architecture* is something
+#               only the hosted half can offer.
+#
+# The selection can only ever SUBTRACT. Every job below still declares, as a
+# literal list, every platform it runs on; the dropdown feeds the matrix's
+# `exclude:` and nothing else. So the `ci parity` ctest case keeps reading the
+# same job/OS matrix out of this file that it always did, and a narrowed run
+# cannot quietly widen coverage past what is written here.
+#
+# A tag push sends no inputs at all, so both axes fall back to `all` and a
+# release still gets the full sweep.
 on:
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Job to run (or all)"
+        type: choice
+        default: all
+        options:
+          - all
+          - build-test
+          - engine-headless
+          - app-smoke
+          - debug-build
+          - lint
+      platforms:
+        description: "Platform to run it on (or all). Hosted macOS is arm64 only."
+        type: choice
+        default: all
+        options:
+          - all
+          - linux
+          - linux-x64
+          - linux-arm64
+          - macos
+          - windows
+          - windows-x64
+          - windows-arm64
   push:
     tags:
       - "v*"
 
 jobs:
+  # NOT A CHECK, which is why it has no local counterpart to be out of step
+  # with: it turns the two dropdowns above into the `exclude:` every job below
+  # applies, and the job names those jobs test their own `if:` against. The
+  # local equivalent already exists and is the runners' argument parsing
+  # (`scripts/ci-linux.sh lint`) — there is nothing here for a runner to
+  # reproduce, and adding a `plan` job to one would be adding a job that checks
+  # nothing.
+  #
+  # It fails rather than defaults, on both axes. A selector that matched no
+  # runner label would exclude every platform from every matrix, and the run
+  # would come back GREEN having tested nothing — the same "reports a pass for
+  # a check that never ran" failure this project refuses elsewhere (no
+  # `SUCCEED("not supported here")`, no parser that reads an empty job set).
+  # The `verdict` job at the foot of this file closes the same hole from the
+  # other end.
+  plan:
+    # ci-parity: ci-only linux
+    name: plan (resolve the selection)
+    runs-on: ubuntu-latest
+    outputs:
+      # `all`, or the single job name chosen. Normalised here so the five `if:`
+      # conditions below do not each have to spell out the empty-input case a
+      # tag push produces.
+      jobs: ${{ steps.plan.outputs.jobs }}
+      # The runner labels that survived, space separated and space fenced, for
+      # the platform clauses on the two single-family jobs.
+      selected: ${{ steps.plan.outputs.selected }}
+      # The labels that did not, as a matrix `exclude:` list.
+      exclude: ${{ steps.plan.outputs.exclude }}
+    steps:
+      - id: plan
+        shell: bash
+        # Through the environment, not interpolated into the script text.
+        # Both are `choice` inputs so GitHub already limits them to the option
+        # lists above, but a workflow that only stays safe because of what the
+        # UI happens to allow is one refactor away from not being.
+        env:
+          WANT_JOBS: ${{ inputs.jobs }}
+          WANT_PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          set -euo pipefail
+
+          want_jobs="${WANT_JOBS:-all}"           # a tag push sends no inputs
+          want_platforms="${WANT_PLATFORMS:-all}"
+
+          # The five job names, kept here as well as in the dropdown so that a
+          # name added to one and not the other is caught. It cannot catch a
+          # name added to BOTH and to no job's `if:` below — `verdict` can, and
+          # does.
+          case "$want_jobs" in
+            all|build-test|engine-headless|app-smoke|debug-build|lint) ;;
+            *) echo "plan: '$want_jobs' is not a job in this workflow" >&2; exit 1 ;;
+          esac
+
+          # The universe of runner labels, and the selector words each answers
+          # to. GitHub's hosted labels do not say their architecture in any
+          # regular way (`ubuntu-latest` and `windows-latest` are x86-64,
+          # `macos-latest` is arm64), so the mapping is written out rather than
+          # derived.
+          #
+          # `macos-arm64` is a word here but not an option in the dropdown:
+          # every modern Mac is arm64 and GitHub's `macos-latest` is too, so it
+          # would be a second spelling of `macos`. It costs nothing to accept
+          # and it records which architecture `macos` actually means.
+          declare -A WORDS=(
+            [ubuntu-latest]="linux linux-x64"
+            [ubuntu-24.04-arm]="linux linux-arm64"
+            [macos-latest]="macos macos-arm64"
+            [windows-latest]="windows windows-x64"
+            [windows-11-arm]="windows windows-arm64"
+          )
+          ORDER="ubuntu-latest ubuntu-24.04-arm macos-latest windows-latest windows-11-arm"
+
+          selected=""
+          exclude=""
+          for label in $ORDER; do
+            keep=0
+            if [ "$want_platforms" = all ]; then
+              keep=1
+            else
+              for word in ${WORDS[$label]}; do
+                if [ "$word" = "$want_platforms" ]; then keep=1; fi
+              done
+            fi
+            if [ "$keep" = 1 ]; then
+              selected="$selected$label "
+            else
+              exclude="$exclude,{\"os\":\"$label\"}"
+            fi
+          done
+          # Tested for emptiness BEFORE the fence goes on, so the test is
+          # `-z` and not a comparison against some number of spaces.
+          if [ -z "$selected" ]; then
+            echo "plan: '$want_platforms' matches no runner label. Add it to" >&2
+            echo "      WORDS above, or drop it from the platforms dropdown." >&2
+            exit 1
+          fi
+
+          # Space fenced at both ends: the platform clauses below match on it
+          # with `contains()`, which is a substring test, so a label wants to
+          # be surrounded by separators rather than sitting at an end.
+          selected=" $selected"
+          exclude="[${exclude#,}]"
+
+          echo "jobs=$want_jobs"          >> "$GITHUB_OUTPUT"
+          echo "selected=$selected"       >> "$GITHUB_OUTPUT"
+          echo "exclude=$exclude"         >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Selection"
+            echo
+            echo "- jobs: \`$want_jobs\`"
+            echo "- platforms: \`$want_platforms\` ->\`$selected\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Phase 1 acceptance: the project builds and tests on all 3 OSes.
+  #
+  # BOTH ARCHITECTURES on Linux and Windows. Not decoration: the arm64 leg is
+  # the one that caught the `catch_discover_tests` JSON break (CLAUDE.md's
+  # ASCII rule for TEST_CASE names), which parses fine on x86-64 and fails on
+  # AArch64 because `char` signedness differs. macOS is arm64 alone because
+  # every modern Mac is.
   build-test:
     name: build-test (${{ matrix.os }})
+    needs: plan
+    if: ${{ needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'build-test' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+        # The dropdown SUBTRACTS from the list above and can do nothing else.
+        exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,11 +203,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+      # runner.arch is in the key, not just runner.os. Without it the x86-64
+      # and arm64 runners of one OS share a cache entry and hand each other
+      # object files for the wrong architecture.
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-${{ runner.os }}-release-${{ hashFiles('cmake/*.cmake') }}
+          key: deps-${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('cmake/*.cmake') }}
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
@@ -71,10 +246,13 @@ jobs:
   # dependency, it fails here.
   engine-headless:
     name: engine-headless (${{ matrix.os }})
+    needs: plan
+    if: ${{ needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'engine-headless' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+        exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +260,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-headless-${{ runner.os }}-${{ hashFiles('cmake/*.cmake') }}
+          key: deps-headless-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/*.cmake') }}
       - name: Configure (no GUI)
         run: cmake -B build -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
@@ -115,7 +293,7 @@ jobs:
   # 3.3 core on the runner). The app exits non-zero on any KHR_debug
   # GL error.
   #
-  # The ONE job still ubuntu-only, and deliberately: it needs a real window
+  # The ONE job still Linux-only, and deliberately: it needs a real window
   # server, which is exactly what a hosted runner does not reliably give.
   # xvfb + llvmpipe supplies one on Linux; the macOS runners have no logged-in
   # GUI session to attach to, and the Windows runners have no GL 3.3 driver
@@ -123,9 +301,26 @@ jobs:
   # covered - by `scripts/ci-mac.sh app-smoke` on a real Mac desktop, which is
   # the higher-fidelity path anyway (native GL, not llvmpipe). Widening this
   # one means solving the GL provisioning first, not just adding a matrix.
+  #
+  # Linux-only is not the same as x86-64-only, though, and llvmpipe is a
+  # software rasteriser on both: this runs on the arm64 Linux runner too.
   app-smoke:
     # ci-parity: local-only macos
-    runs-on: ubuntu-latest
+    name: app-smoke (${{ matrix.os }})
+    needs: plan
+    # The platform clause is here and not only in `exclude:` because this job's
+    # matrix is a single family. Selecting `windows-x64` would otherwise leave
+    # it with an empty matrix, and a job with nothing to run is a shape worth
+    # stating outright rather than leaning on.
+    if: >-
+      ${{ (needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'app-smoke')
+          && contains(needs.plan.outputs.selected, 'ubuntu') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux GLFW build deps + xvfb + software GL
@@ -136,7 +331,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-smoke-${{ hashFiles('cmake/*.cmake') }}
+          key: deps-smoke-${{ runner.arch }}-${{ hashFiles('cmake/*.cmake') }}
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
@@ -160,11 +355,20 @@ jobs:
   #           ever read (CLAUDE.md) - and its own pytest suite still runs
   #           nowhere, so this is the only automated check it has.
   #
-  # Linux only, and NOT a parity gap: both tools are static analysers over
+  # ONE PLATFORM, and NOT a parity gap: both tools are static analysers over
   # committed text and give the same verdict on every OS - unlike the C++ build
-  # jobs, where the platform IS the thing under test. Running this three times
-  # would buy nothing but three times the minutes.
+  # jobs, where the platform IS the thing under test. That argument rules out
+  # the second architecture for the same reason it rules out the other two
+  # OSes, so this job has no matrix at all: clang-format and ruff read bytes,
+  # and bytes do not have an endianness problem here.
   lint:
+    needs: plan
+    # `ubuntu-latest` is spelled out rather than `ubuntu`, because this job runs
+    # on that label alone: asking for `linux-arm64` should not get you an
+    # x86-64 lint run wearing the arm64 request's name.
+    if: >-
+      ${{ (needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'lint')
+          && contains(needs.plan.outputs.selected, 'ubuntu-latest') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -197,10 +401,13 @@ jobs:
   # their platform.
   debug-build:
     name: debug-build (${{ matrix.os }})
+    needs: plan
+    if: ${{ needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'debug-build' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+        exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -213,10 +420,54 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-debug-${{ runner.os }}-${{ hashFiles('cmake/*.cmake') }}
+          key: deps-debug-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/*.cmake') }}
       - name: Configure (Debug)
         run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DNSE_WERROR=ON
       - name: Build
         run: cmake --build build --config Debug --parallel
       - name: Test
         run: ctest --test-dir build -C Debug --output-on-failure --parallel
+
+  # NOT A CHECK either, and the other half of `plan`'s job. A narrowed dispatch
+  # asks for a job/platform PAIR, and a pair that does not exist - `app-smoke`
+  # on `windows-x64`, `lint` on `linux-arm64` - would otherwise leave every job
+  # skipped and the run reporting SUCCESS. A green tick against a run that
+  # tested nothing is the worst outcome available here, and it is the one the
+  # dropdowns made reachable, so it is refused: if nothing ran, this fails and
+  # says which pair was empty.
+  #
+  # Nothing for a local runner to reproduce - it is the dispatch UI's problem,
+  # and a runner given a job it does not have already exits 2 by itself.
+  verdict:
+    # ci-parity: ci-only linux
+    name: verdict (something actually ran)
+    needs: [plan, build-test, engine-headless, app-smoke, debug-build, lint]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - shell: bash
+        env:
+          RESULTS: >-
+            build-test=${{ needs.build-test.result }}
+            engine-headless=${{ needs.engine-headless.result }}
+            app-smoke=${{ needs.app-smoke.result }}
+            debug-build=${{ needs.debug-build.result }}
+            lint=${{ needs.lint.result }}
+          PLAN: ${{ needs.plan.result }}
+        run: |
+          set -euo pipefail
+          echo "job results: $RESULTS"
+          if [ "$PLAN" != success ]; then
+            echo "verdict: the selection did not resolve; see the plan job." >&2
+            exit 1
+          fi
+          case "$RESULTS" in
+            *=success*|*=failure*|*=cancelled*) ;;
+            *)
+              echo "verdict: every job was skipped - this run tested NOTHING." >&2
+              echo "         The job and platform chosen do not intersect:" >&2
+              echo "         app-smoke and lint are Linux-only, and lint is" >&2
+              echo "         x86-64 Linux only. Pick a pair that exists." >&2
+              exit 1
+              ;;
+          esac
