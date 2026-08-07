@@ -1898,6 +1898,14 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   Apple-Silicon Mac. nse_app now names the pack in the failure itself, gated on
   the GLFW code so that a window which failed for some OTHER reason does not
   collect a driver hint that has nothing to do with it.
+  BUILDING the GUI there is a different question from RUNNING it, and the
+  answer is yes: `windows-11-arm` is a build-test / engine-headless /
+  debug-build runner in ci.yml, and the first hosted run of it configured,
+  compiled the app included under MSVC /WX, passed all 453 tests and passed the
+  three CLI checks (07:30-07:43, 2026-08-07). Linking against opengl32 needs the
+  import library, not a driver. So the Windows-on-ARM gap is exactly one job
+  wide - app-smoke, which ci.yml already runs on Linux alone - and the rest of
+  the platform is ordinary CI coverage rather than a hole.
 
 * THE SANITISER LEG DEPENDS ON A HOST KERNEL SETTING NOTHING IN THIS REPO CAN
   SET. AddressSanitizer maps a large fixed shadow region at startup, and a
@@ -1964,3 +1972,74 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   reference figure quoted throughout the repository, with the 4-core ~50
   minutes kept as the floor - a leg whose advertised cost is measured on the
   slowest machine anyone used is a leg people over-estimate and skip.
+
+
+CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
+-------------------------------------------------------------
+
+* A NARROWED DISPATCH CAN NAME A JOB/PLATFORM PAIR THAT DOES NOT EXIST, and the
+  run then has nothing to do. ci.yml's two workflow_dispatch dropdowns are
+  independent - any of five jobs against any of seven platform selectors - but
+  the jobs are not all on all platforms: app-smoke is Linux-only (it needs a
+  window server, and the reason is written out at the job) and lint is x86-64
+  Linux only (its two tools read committed text and give the same verdict
+  everywhere, so a second architecture buys nothing). `app-smoke` +
+  `windows-x64`, or `lint` + `linux-arm64`, therefore select nothing at all.
+  GitHub's answer to a job whose `if:` is false is to mark it SKIPPED, and a
+  run every one of whose jobs skipped reports SUCCESS.
+  ACCEPTABLE, because it is refused rather than lived with: the `verdict` job
+  fails when every job was skipped, and says which jobs are Linux-only so the
+  next attempt is an informed one. This is the suite's ban on
+  SUCCEED("not supported here") applied one level up - a check that did not run
+  must not be indistinguishable from one that passed - and it is the reason
+  `verdict` exists at all, since GitHub offers no way to say "this dispatch
+  must have run something". The neighbouring case, a platform word that matches
+  no runner label (one added to the dropdown but not to the table beside it),
+  is refused earlier and separately, in `plan`.
+
+* THE SAME OS ON TWO ARCHITECTURES SHARES A CACHE KEY UNLESS THE KEY SAYS
+  OTHERWISE. `actions/cache` keys here were `deps-${{ runner.os }}-...`, which
+  was exact while each OS had one runner; adding `ubuntu-24.04-arm` and
+  `windows-11-arm` made `runner.os` ambiguous, and the arm64 job would have
+  restored - and then the x86-64 job re-restored - the same `build/_deps` tree
+  of the other architecture's configured, partly built dependencies. Not a
+  hypothetical class of failure: FetchContent caches configured CMake trees
+  with absolute paths and compiled objects in them, so the second job to run
+  either rebuilds everything anyway or fails confusingly.
+  ACCEPTABLE because it never happens: every key in ci.yml now carries
+  `runner.arch` beside `runner.os`. Worth recording rather than fixing
+  silently, because the failure would have looked like a flaky arm64 job rather
+  than a cache-key bug, and the next new runner label is the next chance to
+  make it.
+
+* `cmake --build --parallel` WITH NO NUMBER IS UNBOUNDED, AND THE ARM64 LINUX
+  RUNNER DIES OF IT. The flag reads like "use the sensible default"; for the
+  Makefile generator it hands make a bare `-j`, which starts every compile the
+  dependency graph allows at once. For this tree that is dozens - the engine,
+  the Catch2 suite, and (in the jobs that build the app) ImGui/ImPlot/GLFW.
+  ctest's identically spelled `--parallel` is NOT the same: with no number it
+  means one test per processor, which is bounded, which is why the test steps
+  never showed this and the build steps did.
+  Found by adding `ubuntu-24.04-arm` to ci.yml. The x86-64 Linux runner absorbs
+  the unbounded build; the arm64 one does not. TWO independent runs of
+  `app-smoke` there ended the same way, mid-build:
+
+      gmake[2]: *** [.../implot_items.cpp.o] Terminated
+      gmake[2]: *** [.../presets.cpp.o] Terminated
+      ##[error]The runner has received a shutdown signal.
+      ##[error]Process completed with exit code 143.
+
+  Nothing failed to COMPILE - there is no diagnostic anywhere in either log.
+  Every job is signalled at once and the runner itself goes away, which is what
+  running out of memory looks like from inside a hosted job. The same build on
+  `ubuntu-latest` passed both times, so it is the machine and not the source.
+  ACCEPTABLE because it is bounded rather than hoped about: ci.yml sets
+  NSE_BUILD_JOBS once at the top and every `cmake --build` names it. 4 costs
+  nothing on runners that are 4-core anyway (macos-latest is 3) - the bare `-j`
+  was never buying parallelism those machines could use, only memory they could
+  not. The number is one line, deliberately, so a bigger runner is a one-line
+  change and not a hunt through six job bodies.
+  NOT diagnosed to a byte count: no runner-side memory figure was captured, so
+  "out of memory" rests on the signal pattern and on the x86-64/arm64
+  difference rather than on a measured peak RSS. If it recurs at 4, that is the
+  measurement to take before lowering the number again.
