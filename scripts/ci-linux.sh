@@ -2,9 +2,9 @@
 #
 # ci-linux.sh — run the Linux CI jobs natively (no Docker) on a Linux host.
 #
-# The native sibling of ci-linux-docker.sh: the same four ubuntu-latest CI
-# jobs, but run directly on the host toolchain instead of inside an Ubuntu
-# image. Use this when you are already on Linux and want the fastest gate —
+# The native sibling of ci-linux-docker.sh: the same five Linux CI jobs (on
+# THIS box's architecture), run directly on the host toolchain rather than in an
+# Ubuntu image. Use this when you are already on Linux and want a fast gate —
 # no image build, no container, no bind-mount. Reach for ci-linux-docker.sh
 # instead when you want the exact pinned ubuntu:24.04 environment CI uses, or
 # when you are not on Linux at all.

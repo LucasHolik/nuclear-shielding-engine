@@ -148,6 +148,42 @@ and do not let it drift from the code.
   unknown `runs-on` label, or a runner whose default job list it cannot find
   is an error, because a parser that quietly read an empty job set would
   report parity by having nothing to compare.
+- **A hosted run can be narrowed; a local one already is.** "Run the CI" and
+  "run the lint" should not cost the same three OSes, so ci.yml's
+  `workflow_dispatch` takes two dropdowns: **`jobs`** (one of the five names, or
+  `all`) and **`platforms`** (one platform or family, or `all`). `jobs` is
+  simply what the runners have taken as arguments since they were written
+  (`scripts/ci-linux.sh lint`), offered to the hosted half. `platforms` is the
+  axis the runners **cannot** have — a local runner runs on the machine it was
+  started on, so choosing an OS *and an architecture* is only meaningful
+  hosted. The selection **only ever subtracts**: every job still spells out, as
+  a literal list, every platform it runs on, and the dropdowns feed the matrix
+  `exclude:` and nothing else. That is what keeps the parity check reading the
+  same job/OS matrix out of ci.yml it always did, and what stops a narrowed run
+  widening coverage past what the file says. Two jobs serve only this, and both
+  are declared `ci-only linux` at the job because neither is a check and
+  neither has anything a runner could reproduce: **`plan`** resolves the
+  dropdowns and **refuses** a selector matching no runner label rather than
+  excluding everything, and **`verdict`** fails when every job was skipped —
+  a job/platform pair that does not exist (`app-smoke` on `windows-x64`, `lint`
+  on `linux-arm64`) would otherwise report SUCCESS for a run that tested
+  nothing, which is the same sin as `SUCCEED("not supported here")` one level
+  up. A tag push sends no inputs at all, so a release still gets the full sweep.
+- **Both architectures, where the platform is the thing under test.**
+  `build-test`, `engine-headless` and `debug-build` run on `ubuntu-latest` +
+  `ubuntu-24.04-arm` and `windows-latest` + `windows-11-arm`; `app-smoke` runs
+  on both Linux runners (llvmpipe is a software rasteriser either way); macOS is
+  arm64 alone, because every modern Mac is, and `lint` is one platform for the
+  reason it is one OS — clang-format and ruff read committed text and return the
+  same verdict everywhere. AArch64 is not decoration here: it is the
+  architecture that broke `catch_discover_tests` on a non-ASCII test name (the
+  ASCII rule above), which parses fine on x86-64 — a class of defect a
+  single-architecture matrix is structurally blind to. Parity stays per **OS**,
+  not per architecture, and deliberately: a local runner cannot choose its
+  architecture, so a per-architecture rule would be one no runner could ever
+  satisfy. Cache keys carry `runner.arch` for the same reason they carry
+  `runner.os` — without it the two runners of one OS hand each other the wrong
+  architecture's `_deps` tree.
 - **There is more than one such pair, and the check knows about all of them.**
   `check_ci_parity.cmake` holds a declared list of **legs**, each a workflow
   plus the runners that reproduce it:

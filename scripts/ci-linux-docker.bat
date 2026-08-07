@@ -37,8 +37,10 @@ rem Jobs:     build-test  engine-headless  app-smoke  debug-build  lint
 rem           (aliases: test  headless  smoke  debug  fmt/format)
 rem Options:  --rebuild-image  rebuild the local-CI image (after editing
 rem                            docker/Dockerfile)
-rem           --amd64          run as linux/amd64, matching the x86_64 CI
-rem                            runner, instead of the host's native arch
+rem           --amd64          run as linux/amd64 instead of the host's native
+rem                            arch. Both are hosted CI runners now, so on an
+rem                            ARM host the default reproduces the arm64 Linux
+rem                            jobs and this reproduces the x86-64 ones
 rem           -c, --clean      delete the container build dirs first (fresh
 rem                            configure + re-fetch of the pinned deps)
 rem           -h, --help       show this help
@@ -173,7 +175,7 @@ echo Jobs:     build-test  engine-headless  app-smoke  debug-build  lint
 echo           (default: all five, in CI order)
 echo Aliases:  test        headless         smoke      debug        fmt/format
 echo Options:  --rebuild-image  rebuild the image (after editing the Dockerfile)
-echo           --amd64          run as linux/amd64 (matches the CI runner arch)
+echo           --amd64          run as linux/amd64 (the other Linux CI arch)
 echo           -c, --clean      fresh configure + re-fetch of the pinned deps
 echo           -h, --help       show this help
 echo.
