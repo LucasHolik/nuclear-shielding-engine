@@ -77,6 +77,42 @@ if(NSE_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+# HOW MANY FILES AT ONCE — on the one toolchain where the number the build
+# was invoked with does not answer that.
+#
+# Nobody in this project passes -G, so Windows gets the Visual Studio
+# generator, and there `cmake --build --parallel N` becomes MSBuild's `/m:N`,
+# which runs N PROJECTS at once and says nothing about the files inside one.
+# The tree is two big projects of ours — nse_engine (42 TUs) and nse_tests
+# (59) — and one bigger one that is not (Catch2, 105); ours are serialised
+# against each other by dependency. So without /MP the bulk of a Windows build
+# compiles ONE FILE AT A TIME, however many cores the machine has and however
+# large a number the runner script passed it. Every runner does pass one
+# (`%NUMBER_OF_PROCESSORS%`, `nproc`), which is exactly what makes this hard to
+# see: the command line looks right and the build is serial anyway.
+#
+# MSVC-only because it is an MSVC-only problem: Make and Ninja take -jN as
+# per-file already, so Linux and macOS need nothing here.
+#
+# GLOBAL rather than on nse_warnings, for the reason the sanitiser block above
+# gives at more length: nse_warnings deliberately stops at our own targets, and
+# Catch2 is the single largest compile in the tree, so hanging this there would
+# leave the biggest piece serial. /MP is a scheduling flag, not a warning, and
+# carries none of the reason warnings stop where they do.
+#
+# BOUNDED AT 4, matching ci.yml's NSE_BUILD_JOBS and bounded for the same
+# reason it is bounded there: a bare /MP takes a process per core, and an
+# unbounded compile fan-out has already killed a hosted runner on memory once
+# (ci.yml says so, at that job). Note the two numbers MULTIPLY — MSBuild runs
+# /m:N projects and each runs cl /MP4 — so the ceiling is N*4 compilers, not 4.
+# That is survivable on the 4-core runners this matrix uses, because the
+# dependency graph lets only a couple of projects overlap; it is nevertheless
+# the first number to revisit if a Windows leg ever dies the way the arm64
+# Linux one did.
+if(MSVC)
+  add_compile_options(/MP4)
+endif()
+
 # Warning flags for OUR targets only — never applied to FetchContent'd
 # third-party code, which is consumed via SYSTEM includes.
 add_library(nse_warnings INTERFACE)
