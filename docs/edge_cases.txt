@@ -219,10 +219,21 @@ TALLIES (engine/include/nse/tally/)
   different shapes, and this one is the difference between "a chunk silently
   lost one history's scores" and an exception naming the tally. Cost is one
   predictable store on a line the score just wrote.
-  CONSEQUENCE WORTH KNOWING: score() marks the history open even when the bin
-  index is out of range and nothing is buffered. That is intentional - the
+  CONSEQUENCE WORTH KNOWING: score() marks the history open even when the
+  score lands out of range and nothing is buffered. That is intentional - the
   flag means "a score arrived during this history", and out-of-range scoring
   is a normal event (energy leaving the tallied regions), not an error.
+  THE FLUX TALLY DID NOT DO THIS WHEN THE FLAG LANDED, and the two binned
+  tallies disagreed about the very case this paragraph uses as its example.
+  EnergyDepositionTally passes an out-of-range region straight to the buffer,
+  which flags it; TrackLengthTally returned early on both an untallied region
+  and an energy outside the edges, so a history whose every segment missed the
+  tallied range left the tally looking clean and a merge or a clear would have
+  dropped it from N without a word. Fixed at G2a review by routing both cases
+  to an out-of-range BIN instead of returning: "out of range is ignored" now
+  has one home, the buffer, and both tallies reach it the same way. Pinned by
+  "an ignored score still opens the history, in both binned tallies" in
+  test_tallies.cpp.
 
 * TWO TALLY SLOTS POINTING AT ONE OBJECT WERE ALWAYS WRONG, and are now
   refused (Phase 9 G2-D4). commit_tallies() commits each non-null slot once
@@ -233,6 +244,14 @@ TALLIES (engine/include/nse/tally/)
   std::invalid_argument on aliased slots, because a partial cannot clone one
   object into two without double-merging it. Naming a landmine that had been
   sitting unlabelled, rather than fixing a live bug.
+  THE SAME RULE POINTING THE OTHER WAY, added at G2a review: a master wiring
+  that points at the PARTIAL's own tallies is refused too. It passes every
+  other check by construction - the slots line up and the shapes match,
+  because they are the same objects - and then merges each accumulator with
+  itself, which under Chan's formula is not an error but an answer: the
+  history count doubles and the second moment with it. Checked across all
+  slot pairs, not index by index, because folding the partial's flux into its
+  own flux_photon is the same fault.
 
 * MERGING IS NOT ASSOCIATIVE, and nothing claims it is. Chan's combination in
   floating point is order-dependent in its last ulps, like every other

@@ -66,17 +66,27 @@ public:
   // tallies ignore `region`; per-cell tallies drop segments in regions
   // beyond the volume list. Segments whose energy falls outside the bin
   // edges are ignored (out of the tallied spectrum).
+  //
+  // AN IGNORED SEGMENT STILL OPENS THE HISTORY, which is why the two
+  // out-of-range cases are routed to an out-of-range BIN rather than returned
+  // early (G2-D5). `dirty()` means "a score arrived during this history", and
+  // that must not depend on where the score happened to land - a flight
+  // through an untallied cell is a normal event, not a non-event. Routing it
+  // also keeps "out of range is ignored" in ONE place, the buffer, which is
+  // where EnergyDepositionTally's out-of-range regions already decide it.
   void score(std::size_t region, double weight, double length_cm,
              double energy_MeV)
   {
     if(!per_region_)
       region = 0;
-    else if(region >= volumes_.size())
-      return;
-    const std::size_t b = bin_of(energy_MeV);
-    if(b == kNoBin)
-      return;
-    scores_.score(region * bins() + b, weight * length_cm);
+    std::size_t flat = kNoBin; // an index the buffer ignores
+    if(region < volumes_.size())
+    {
+      const std::size_t b = bin_of(energy_MeV);
+      if(b != kNoBin)
+        flat = region * bins() + b;
+    }
+    scores_.score(flat, weight * length_cm);
   }
 
   // Whole-geometry convenience (the pre-Phase-5 signature).

@@ -275,6 +275,47 @@ TEST_CASE("a partial refuses aliased slots", "[sim][chunk][tally]")
   REQUIRE_THROWS_AS(partial.merge_into(aliased, audit), std::invalid_argument);
 }
 
+TEST_CASE("a partial refuses to be folded into itself", "[sim][chunk][tally]")
+{
+  // The aliasing rule wearing its other hat, and the one direction the
+  // constructor cannot check: a MASTER that points at the partial's own
+  // tallies. It satisfies every other rule by construction - the slots line
+  // up and the shapes match, because they are the same objects - and then
+  // merges each accumulator with itself. Chan's formula on two copies of one
+  // accumulator is not an error, it is an ANSWER: the history count doubles
+  // and the second moment with it, and nothing downstream can tell.
+  Wiring master;
+  ChunkPartial partial(master.view());
+  const Tallies pv = partial.view();
+  AuditMoments audit;
+  for(std::uint64_t h = 0; h < 4; ++h)
+    run_history(pv, partial.audit(), h);
+  const std::uint64_t before = pv.transmission->results().count();
+  const double m2_before = pv.flux->region_results(0, 0).m2();
+
+  REQUIRE_THROWS_AS(partial.merge_into(pv, audit), std::invalid_argument);
+
+  // Refused BEFORE anything moved, like every other refusal here.
+  REQUIRE(pv.transmission->results().count() == before);
+  REQUIRE(pv.flux->region_results(0, 0).m2() == m2_before);
+
+  // A master sharing just ONE object with the partial is the same fault, and
+  // so is one where the shared object sits in a different slot - folding the
+  // partial's flux into the partial's flux_photon corrupts both sides.
+  Tallies one_shared = master.view();
+  one_shared.flux = pv.flux;
+  REQUIRE_THROWS_AS(partial.merge_into(one_shared, audit),
+                    std::invalid_argument);
+  Tallies crossed = master.view();
+  crossed.flux_photon = pv.flux;
+  REQUIRE_THROWS_AS(partial.merge_into(crossed, audit), std::invalid_argument);
+
+  // ...and the genuine master still folds, so the check has not simply
+  // refused everything.
+  REQUIRE_NOTHROW(partial.merge_into(master.view(), master.audit));
+  REQUIRE(master.transmission.results().count() == before);
+}
+
 TEST_CASE("merging refuses a wiring it was not cloned from",
           "[sim][chunk][tally]")
 {
