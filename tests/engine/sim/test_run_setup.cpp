@@ -67,6 +67,20 @@ const DataSet &repo_data()
   return data;
 }
 
+// Two accumulators hold the SAME state, bit for bit. Compares what is
+// STORED - (count, mean, M2, max) - and not a summary derived from it: with
+// the Welford form (G2-D2) a comparison of means alone would pass a check
+// that had lost the whole spread, which is the half of the accumulator the
+// last-ulp arguments are actually about.
+void require_same_moments(const nse::tally::MomentAccumulator &a,
+                          const nse::tally::MomentAccumulator &b)
+{
+  REQUIRE(a.count() == b.count());
+  REQUIRE(a.mean() == b.mean());
+  REQUIRE(a.m2() == b.m2());
+  REQUIRE(a.max_score() == b.max_score());
+}
+
 // The Phase 8 cask, as a Scenario. Dimensions, materials, importances, source
 // and VR settings are exactly the pre-G1 harness's (cask_harness.hpp before
 // the rewire); this is the reference the structural assertions compare to.
@@ -796,11 +810,15 @@ TEST_CASE("compile: the electron switches are inert under kerma with a "
   for(std::size_t cell = 0; cell < base.shells.size(); ++cell)
   {
     INFO("cell " << cell);
-    REQUIRE(a->tallies().deposition()->results(cell).sum() ==
-            b->tallies().deposition()->results(cell).sum());
+    require_same_moments(a->tallies().deposition()->results(cell),
+                         b->tallies().deposition()->results(cell));
     for(std::size_t bin = 0; bin < a->tallies().flux_photon()->bins(); ++bin)
-      REQUIRE(a->tallies().flux_photon()->region_results(cell, bin).sum() ==
-              b->tallies().flux_photon()->region_results(cell, bin).sum());
+    {
+      INFO("bin " << bin);
+      require_same_moments(
+          a->tallies().flux_photon()->region_results(cell, bin),
+          b->tallies().flux_photon()->region_results(cell, bin));
+    }
   }
 }
 
@@ -996,25 +1014,18 @@ TEST_CASE("G1-O2: sharing one Material between cells changes no number",
   for(std::size_t cell = 0; cell < volumes.size(); ++cell)
   {
     INFO("cell " << cell);
-    REQUIRE(cd.results(cell).sum() == dep.results(cell).sum());
-    REQUIRE(cd.results(cell).sample_variance() ==
-            dep.results(cell).sample_variance());
-    REQUIRE(cd.results(cell).max_score() == dep.results(cell).max_score());
+    require_same_moments(cd.results(cell), dep.results(cell));
     for(std::size_t b = 0; b < flux_n.bins(); ++b)
     {
       INFO("neutron bin " << b);
-      REQUIRE(cn.region_results(cell, b).sum() ==
-              flux_n.region_results(cell, b).sum());
-      REQUIRE(cn.region_results(cell, b).sample_variance() ==
-              flux_n.region_results(cell, b).sample_variance());
+      require_same_moments(cn.region_results(cell, b),
+                           flux_n.region_results(cell, b));
     }
     for(std::size_t b = 0; b < flux_p.bins(); ++b)
     {
       INFO("photon bin " << b);
-      REQUIRE(cp.region_results(cell, b).sum() ==
-              flux_p.region_results(cell, b).sum());
-      REQUIRE(cp.region_results(cell, b).sample_variance() ==
-              flux_p.region_results(cell, b).sample_variance());
+      require_same_moments(cp.region_results(cell, b),
+                           flux_p.region_results(cell, b));
     }
   }
 }
@@ -1054,8 +1065,12 @@ TEST_CASE("compile: an all-ones importance column is inert", "[sim][compile]")
   REQUIRE(with_ones.mean_escaped_energy == without.mean_escaped_energy);
   for(std::size_t cell = 0; cell < s.shells.size(); ++cell)
     for(std::size_t b = 0; b < setup->tallies().flux_photon()->bins(); ++b)
-      REQUIRE(setup->tallies().flux_photon()->region_results(cell, b).sum() ==
-              other->tallies().flux_photon()->region_results(cell, b).sum());
+    {
+      INFO("cell " << cell << " bin " << b);
+      require_same_moments(
+          setup->tallies().flux_photon()->region_results(cell, b),
+          other->tallies().flux_photon()->region_results(cell, b));
+    }
 }
 
 TEST_CASE("a compiled flux tally has bins+1 edges", "[sim][compile][tally]")

@@ -1977,6 +1977,75 @@ by driving it rather than by reading it:
     when a finding is printed.
 
 
+C2 (P9.8) - MomentAccumulator -> WELFORD/CHAN
+.............................................
+
+Landed as G2-D2 specifies: the stored state is (count, mean, M2, max), add()
+is Welford's recurrence, merge() is Chan's parallel-axis combination, clear()
+returns a freshly constructed accumulator, m2() is a reader, and `sum()` is
+GONE. moment_accumulator.hpp's convention block and the write-up's statistics
+section (@eq:stats's #impl note, plus the new @eq:welford and @eq:chan) were
+rewritten in the same commit as the code, per the standing rule. The PDF was
+rebuilt.
+
+THE 13 `sum()` CALL SITES, all in two test files, moved as follows. Twelve in
+test_run_setup.cpp were A/B comparisons of two runs, and they did not become
+`mean() * count()`: they became a `require_same_moments()` helper comparing
+(count, mean, M2, max) - what is STORED - which is strictly stronger than what
+they asserted before and is the same rule V-P9a will follow. The thirteenth,
+test_importance_splitting.cpp's overdone-VR tripwire, became the same
+inequality against `mean() * count()`, which is what it meant.
+
+THE O1 SWEEP, RE-RUN ON THIS SOURCE (not inherited - O1's own note says so).
+Nineteen files carry a bit-exactness claim. Every one of them either (a)
+compares two runs made INSIDE one test through the SAME call - V5 ordering and
+repeat-run determinism, the importance-map A/B, MS-off, mu_cut-off, the E5
+default, N3-vs-N4 thermal-off, N5's all-null arm, the G1 de-duplication and
+compiled-vs-hand-wired comparisons - so a uniform change to the accumulator
+moves both arms identically; or (b) is about something the accumulator does
+not touch: an RNG stream, a scenario round trip's doubles, an XCOM unit
+conversion, a flux-to-dose grid hit, a geometry endpoint. NO test compares a
+variance, standard error, R or FOM against a frozen constant, at any
+tolerance. The residual risk O1 names is unchanged and is the design's, not
+the suite's: it survives while there is exactly ONE summation order.
+
+THE CASK SMOKE, BEFORE AND AFTER (`nse_cask_convergence 400 20 0x4E35CA5B`,
+Release, this container). EVERY PHYSICS NUMBER IS DIGIT-FOR-DIGIT IDENTICAL at
+the six significant figures the driver prints - detector neutron and photon
+flux, both peak-bin R's, both doses, the total, the resin residual fraction,
+the ensemble energy residual, and the coupled arm's three doses:
+
+    detector neutron flux    1.006220e-07  (R = 0.3499)   both arms
+    detector capture-gamma   2.914164e-07  (R = 0.0518)   both arms
+    detector TOTAL dose      3.021179e-05 pSv/src          both arms
+    resin residual fraction  1.982e-07                     both arms
+    ensemble energy residual 1.172e-03                     both arms
+
+The only lines that moved are the wall clock (9.7 s -> 10.0 s) and the FOM
+derived from it (8.4422e-01 -> 8.2046e-01, a ratio of 1.029 against the wall
+clock's 1.031 - R is identical to four digits, so the FOM moved because T
+did). That is machine noise on a shared container, not the accumulator: the
+change cannot move a FOM without moving the R it is computed from. Every N5
+bound is green and NONE was re-derived or loosened.
+
+THE PROPERTY IS PINNED BY A TEST, not by the measurement that chose it. "the
+accumulator's precision does not depend on the data's shape" runs the
+accumulator over x_k = 1 + k*2^-32 for k = -1000..1000, a sample whose
+variance is exact in binary (the offsets are multiples of the ulp, so no
+reference implementation's rounding enters). Driven, not asserted: the old
+(S1, S2) route computes 5.457e-15 against the exact 1.810e-14, a relative
+error of 0.70 - no correct digits - where Welford is exact to the last bit.
+Also pinned: merging two halves reproduces the single pass, an unequal 3/5
+split reproduces a hand-computable M2 (the only case where the parallel-axis
+term does any work), and the four degenerate merges (empty into populated,
+populated into empty, empty into empty, singleton + singleton) plus
+clear-then-reuse being bit-identical to a fresh accumulator.
+
+SUITE: 459 ctest cases, green in Debug and Release with NSE_WERROR=ON,
+NSE_BUILD_APP=OFF. (Six new Catch2 cases over C1's 454, one of them with four
+sections.)
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
