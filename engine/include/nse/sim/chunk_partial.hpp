@@ -98,6 +98,12 @@ public:
   // master must be the same wiring this partial was built from - the same
   // slots present and the same shapes - and neither side may have an open
   // history (G2-D5), which the tallies themselves enforce.
+  //
+  // The master must also be a DIFFERENT set of objects from this partial's
+  // own. A wiring pointing back at these tallies satisfies every other rule
+  // by construction and then merges each accumulator with itself, doubling
+  // its history count in silence, so it is refused (std::invalid_argument)
+  // alongside the aliased-slot case it is a variant of.
   void merge_into(const transport::Tallies &master, AuditMoments &audit) const;
 
   // Empty again, ready for the next chunk. Cleared rather than destroyed, so

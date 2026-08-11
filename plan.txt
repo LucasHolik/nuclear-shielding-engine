@@ -1976,6 +1976,34 @@ by driving it rather than by reading it:
     and `]` are substituted out to tokens for the whole scan and put back only
     when a finding is printed.
 
+A THIRD HAZARD OF THE SAME FAMILY, AND A FOURTH GAP, both found at the G2a
+review pass (commit R, not to be confused with G2b's C4) and both fixed there:
+  * stripping `/* ... */` in one whole-file regex deletes the NEWLINES inside
+    the comment, so a multi-line block comment renumbered every finding below
+    it - a construct on line 12 was reported at line 8, measured. Comments are
+    now stripped LINE BY LINE in state. The engine carries no multi-line block
+    comment today, so this was latent rather than live;
+  * the scan searched for `static`, so it could not see item 3 of this audit
+    at all. A namespace-scope object - `std::vector<double> cdf;` written
+    above a sampler instead of inside it - is shared by every worker with no
+    keyword to search for, and the guard passed one silently. It now has a
+    second trigger on COLUMN 0, which is what stands in for "not in a class
+    and not in a function body" in a clang-formatted tree; the two scopes that
+    excludes are per-object and per-call, and the shared case of each is
+    spelled `static`. Fixing it exposed a live classifier defect: the
+    declaration reader cut at the first `{`, so a braced DEFAULT ARGUMENT
+    (`f(const Options &o = {})`, two of them in neutron_process_manager.hpp)
+    truncated the parameter list and the function was classified as an object.
+    The cut is now at the first terminator at paren depth zero.
+THE GUARD NOW HAS A GUARD, which is the durable half of both:
+tests/process/check_thread_safety_selftest.cmake, the ctest case "thread
+safety: the scan itself still refuses what it claims to". It copies the real
+engine tree, proves the copy clean, writes seven constructs into it and
+requires each to be reported AT ITS FILE AND LINE and nothing else to be, then
+requires ordinary code to pass. Reverting either fix above turns it red on
+exactly that construct - checked in both directions. A record of an injection
+that happened once is not a check; this is the same injections, repeatable.
+
 
 C2 (P9.8) - MomentAccumulator -> WELFORD/CHAN
 .............................................
