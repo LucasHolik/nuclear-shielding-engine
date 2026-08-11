@@ -180,7 +180,14 @@ D4. THREADING CONTRACT: BIT-EXACT INDEPENDENT OF THREAD COUNT (decided by
           `var < 0 ? 0` guard in moment_accumulator.hpp:58 is that
           cancellation already showing). R, the FOM and the error bars are
           therefore the sensitive outputs of this change, not the fluxes.
-          O9 asks whether the accumulator's numerics should move with it.
+          O9 asked whether the accumulator's numerics should move with it, and
+          the answer is YES - it moves to Welford/Chan at P9.8 (O9, resolved
+          2026-08-11). That does not undo this paragraph, it BOUNDS it: the
+          sensitivity described here is a property of the (S1,S2) form, so
+          once P9.8 lands, regrouping moves an error bar at the eps*sqrt(N)
+          floor rather than at eps*sqrt(N)*(xbar/sigma)^2. Measured on a
+          spread/mean = 1e-3 tally, the regrouping shift is 5e-8 under the
+          current form and 1e-14 under the replacement.
       (b) the reduction is the ONLY synchronisation point, so it doubles as
           the progress/snapshot cadence (D5) and gives cancellation an exact
           prefix semantics (V-P9d): cancelling after k whole chunks yields a
@@ -273,17 +280,27 @@ D8. TallySet (nse::sim): the owning bundle that makes D4, D5 and D6
     possible - it owns the tally objects a run scores into, exposes a
     `transport::Tallies view()`, and provides `clone_empty()` and
     `merge(const TallySet&)`. Merging is delegated all the way down:
-    TallySet -> each tally -> BinnedHistoryAccumulator -> MomentAccumulator
-    (sum += sum, sum_sq += sum_sq, count += count, max = max). Two invariants
-    the tests pin: merge is exactly associative in the order used (D4), and
-    merging a partial with an UNCOMMITTED history in its buffer is a hard
-    error (a chunk always ends on a history boundary).
-    OPEN, decide at G2 (O9): whether MomentAccumulator keeps its documented
-    MCNP-style (S1, S2) form or moves to the (count, mean, M2) Welford/Chan
-    form - which is both numerically stable against D4(a')'s cancellation and
-    the natural parallel-merge formulation this decision needs anyway. Not
-    settled here: it rewrites a documented convention (the header spells out
-    the S1/S2 formulas) and shifts every existing error bar in its last ulps.
+    TallySet -> each tally -> BinnedHistoryAccumulator -> MomentAccumulator.
+    Two invariants the tests pin: merge is exactly associative in the order
+    used (D4), and merging a partial with an UNCOMMITTED history in its buffer
+    is a hard error (a chunk always ends on a history boundary).
+    THE LEAF MERGE IS NO LONGER THE FOUR ADDITIONS THIS DECISION FIRST
+    ASSUMED. O9 is resolved (2026-08-11, Lucas): MomentAccumulator moves to
+    the (count, mean, M2) Welford/Chan form, so the bottom of that chain is
+      delta = mean_B - mean_A;  N = N_A + N_B;
+      M2 = M2_A + M2_B + delta^2 * N_A*N_B/N;  mean = mean_A + delta*N_B/N;
+      max = max(max_A, max_B)
+    rather than sum += sum, sum_sq += sum_sq. Two consequences worth carrying
+    into P9.8. First, the leaf merge now DIVIDES, so an empty partial
+    (N_B = 0) is a case the code must handle rather than a no-op that falls
+    out of addition - the chunked reduction can produce one at N < C, and the
+    test for it is not optional. Second, Welford's merge is a DIFFERENT
+    formula from its own sequential update, where (S1,S2)'s merge was the same
+    additions merely reassociated: chunked Welford therefore differs from
+    sequential Welford by more than regrouping. That is still exactly
+    deterministic given a fixed merge order, so D4's guarantee and V-P9a are
+    untouched - but any test that assumes "chunked == sequential, modulo
+    associativity" is assuming something that was true of the old form only.
 
 D9. GUI ARCHITECTURE. The app holds a Scenario, calls validate() live,
     compile() on Apply, drives AsyncRun, and reads published snapshots. ImGui
@@ -407,9 +424,16 @@ G1 - SCENARIO SEAM + CLI  ***LANDED 2026-08-05*** (no behaviour change except
 
 G2 - THREADED RUNS, PROGRESS, CANCELLATION
   P9.7  D16 thread-safety audit + recorded findings.
-  P9.8  merge() down the tally stack (MomentAccumulator ->
-        BinnedHistoryAccumulator -> each tally -> TallySet), with the
-        associativity and uncommitted-buffer tests.
+  P9.8  MomentAccumulator moves to the (count, mean, M2) Welford/Chan form
+        (O9, resolved), and merge() lands down the tally stack in the same
+        package (MomentAccumulator -> BinnedHistoryAccumulator -> each tally
+        -> TallySet), with the associativity, empty-partial and
+        uncommitted-buffer tests. One package, not two: the merge formula IS
+        the accumulator's form, so splitting them means writing the merge
+        twice. The header's convention block and the write-up's statistics
+        section are rewritten in the same commit as the code, and the O1
+        bit-exactness sweep is re-run here - it is now ~18 files carrying
+        bit-exactness claims, against the 11 the sweep originally covered.
   P9.9  RunOptions / RunProgress / RunObserver; Simulation::run(n, opts) with
         the fixed-chunk partition, pooled partials, ordered drain, atomic
         chunk counter, cancel polling (D4, D5).
@@ -1029,7 +1053,10 @@ The things worth knowing before P9.7 starts, each already established:
     That plus "no `mutable` anywhere in the engine" is the head start on D16.
   * TallySet STORES WHAT merge() NEEDS (spec + per-cell volumes); clone_empty()
     and merge() are deliberately unwritten, and nothing calls them. O9
-    (MomentAccumulator numerics) is now DUE - it is decided at G2.
+    (MomentAccumulator numerics) was the decision G1 handed forward, and it is
+    now RESOLVED (2026-08-11): the accumulator moves to Welford/Chan at P9.8.
+    See O9 for the measurements it was decided on and D8 for what that changes
+    about the leaf merge.
   * RunSetup IS NON-MOVABLE AND FULL OF INTERIOR POINTERS: CompiledCell holds
     `const Material *`, the Watt decorator holds its inner source by reference,
     and every bound Material views the DataSet. The DataSet must outlive the
@@ -1097,9 +1124,14 @@ VALIDATION GATES (V-P9a - V-P9j)
 
 V-P9a  THREAD-COUNT INVARIANCE. The same scenario run with threads = 1, 2, 3,
        8 and chunk = 64 gives BIT-IDENTICAL tally moments (every bin, every
-       voxel, every region: mean, sum, sum_sq, max, count) and identical
-       RunResult fields except `seconds`. Explicit thread counts, never
-       hardware_concurrency (CI runners vary - O6). Extends V5.
+       voxel, every region) and identical RunResult fields except `seconds`.
+       Explicit thread counts, never hardware_concurrency (CI runners vary -
+       O6). Extends V5.
+       COMPARE THE STORED STATE, NOT A DERIVED SUMMARY, AND NAME IT AFTER THE
+       FORM IT IS COMPARING: with O9 resolved that is (count, mean, M2, max),
+       where before the resolution it would have been (count, sum, sum_sq,
+       max). Comparing mean() alone would pass a gate that had lost the whole
+       spread, which is the half of the accumulator D4(a') says is sensitive.
 V-P9b  MESH vs ANALYTIC. Uncollided point source in a homogeneous sphere: the
        response-off mesh's voxel flux matches exp(-mu r)/(4 pi r^2) at voxel
        centres within the volume-averaging error (analytic per-voxel bound,
@@ -1187,6 +1219,20 @@ O2. Mesh memory under threading: pool size (threads + slack) x mesh size. A
     64^3 x 20-bin mode-B mesh is ~5M accumulators (~80 MB) PER partial. The
     construction cap (D6) and a pool-aware warning in the GUI are the
     mitigation; measure before choosing the default mesh resolution.
+    AND MESH TIME, WHICH IS THE SAME SIZE PROBLEM WEARING A DIFFERENT HAT
+    (found while measuring O9, 2026-08-11, so recorded here rather than lost).
+    BinnedHistoryAccumulator::commit() sweeps EVERY bin once per history,
+    touched or not (binned_history_accumulator.hpp:39-46) - which is free at
+    the cask's ~210 accumulators and is not free at 5M. At the measured
+    ~2-2.6 ns per update, committing one history against a 64^3 x 20-bin mesh
+    is ~10-14 ms, against a ~28 ms cask history: the commit would cost as much
+    as the transport. This is NOT an artefact of O9's decision - it is within
+    ~35% either form, so it is a commit() problem first and an accumulator
+    problem a distant second. G3 therefore needs a SPARSE commit (the history
+    walks a handful of voxels out of millions, so the touched set is tiny and
+    already known to the DDA walk) before a mesh of that size is usable at
+    all. Sizing it is G3's, not G2's; it is written down here so P9.11 starts
+    from a measurement instead of discovering it in a profile.
 O3. RunSetup self-reference: WattSpectrumSource holds its inner Source by
     reference, and Materials hold views into DataLibrary. RunSetup is
     non-movable behind unique_ptr; a static_assert plus a test that compiles
@@ -1218,11 +1264,76 @@ O8. Scenario format versioning: v1 is the only version this phase, but the
     ships with the writer; removing or renaming a key, or changing a value's
     meaning, bumps it. An old build must fail LOUDLY on a new spelling, which
     is what the S8 strictness case asserts.
-O9. MomentAccumulator numerics - DUE NOW, at G2 (raised by D4(a'), Lucas's
-    call): keep (S1, S2) or move to (count, mean, M2). Keeping it is zero
-    churn and leaves the documented convention intact, at the cost that error
-    bars on low-variance tallies stay cancellation-sensitive. Moving is the
-    stable form AND the natural merge form, at the cost of rewriting the
-    convention in the header, the write-up's statistics section, and the last
-    ulps of every existing error bar. Whichever way it goes, V-P9a compares
-    sum_sq as well as sum, so the choice is pinned by test either way.
+O9. MomentAccumulator numerics - RESOLVED 2026-08-11 (decided by Lucas):
+    MOVE TO THE (count, mean, M2) WELFORD/CHAN FORM. The reason chosen, in
+    his words, is that the SHAPE OF THE DATA SHOULD NOT BE A FACTOR IN
+    PRECISION - which is exactly what separates the two forms, and it is a
+    property, not a number. Implemented at P9.8, which is where merge() is
+    written anyway; both halves of the change land together rather than
+    writing the merge twice.
+
+    WHAT THE TWO FORMS ARE. Both compute the same M2 = sum_k (x_k - xbar)^2,
+    and differ only in the route:
+      * (S1, S2) expands the square first, so M2 arrives as S2 - S1^2/N -
+        an answer of size N*sigma^2 obtained by subtracting two quantities of
+        size N*xbar^2. The ratio of operand size to answer size, (xbar/sigma)^2,
+        is a conditioning penalty the form INFLICTS on itself: M2 is perfectly
+        well conditioned, and only this route makes it look otherwise;
+      * Welford accumulates M2 directly (delta = x - mean; mean += delta/n;
+        M2 += delta*(x - mean)), so every operation is on the scale of the
+        DEVIATIONS and nothing large is ever subtracted from anything large.
+        Merging is Chan's parallel-axis combination,
+          M2 = M2_A + M2_B + delta^2 * N_A*N_B/N,  delta = mean_B - mean_A,
+        the correction being exactly the two partials' means each sitting off
+        the combined mean.
+
+    MEASURED BEFORE DECIDING (this container, 2026-08-11; the error law
+    predicted and then checked, not asserted). Relative error of the computed
+    variance against exact rational arithmetic goes as eps*sqrt(N)*(xbar/sigma)^2
+    for (S1,S2) and eps*sqrt(N) for Welford. Swept over ten orders of magnitude
+    at N = 2e5, measured against predicted:
+
+      spread/mean    (S1,S2)      Welford
+        1e-1          8e-13        1e-14
+        1e-3          2e-8         2e-14
+        1e-6          6e-2         1e-11
+
+    The Welford column is flat at the eps*sqrt(N) floor throughout; the (S1,S2)
+    column tracks (xbar/sigma)^2 exactly as the algebra says. On this engine's
+    OWN tallies the current form is fine - a deep-penetration tally has
+    sigma > xbar, which puts the factor below one, and both forms land at ~1e-15
+    - and that is the point of the decision rather than an argument against it:
+    the current form's accuracy is a function of the tally you happen to write,
+    and the replacement's is not.
+
+    COSTS, ACCEPTED, both measured rather than estimated:
+      (a) SPEED. Welford's add() is 1.36x the cost of (S1,S2)'s (2.64 ns vs
+          1.94 ns per update, g++ -O2 -march=native here) - a division and a
+          serial dependency against two independent adds. add() is called from
+          commit() once per history PER BIN, so at the cask's ~210 accumulators
+          it is ~0.15 us against a ~28 ms history: one part in 1e5. It only
+          grows teeth at G3's mesh sizes, and see the note added to O2 for why
+          that is a commit() problem before it is an accumulator one.
+      (b) CHURN. The documented convention is rewritten in moment_accumulator
+          .hpp's header block and in the write-up's statistics section (@eq:stats
+          and the #impl note that says every tally carries sum x_k and sum x_k^2).
+          Both are updated in the same commit as the code, per the standing rule.
+      (c) EVERY EXISTING ERROR BAR MOVES in its last ulps, on top of D4(a)'s
+          shift. Same reasoning as D4(a) and the same containment: it happens
+          ONCE, everywhere, at P9.8, and no committed test pins an error bar at
+          bit precision (the O1 sweep's finding, which P9.8 re-runs).
+    NOT A ROUTE, and ruled out by measurement rather than taste: keeping
+    (S1,S2) and making the accumulation compensated (Kahan/Neumaier). With S1
+    and S2 both PERFECT - computed in exact rational arithmetic and rounded once
+    - the final subtraction alone still leaves 1e-4 relative error at
+    spread/mean = 1e-6. The loss is in the formula, not in the adding, so no
+    summation trick reaches it.
+    Blast radius, for P9.8 to size against: 7 files use MomentAccumulator
+    (the four tally headers, binned_history_accumulator.hpp, simulation.cpp,
+    test_tallies.cpp), and 14 call sites outside it touch sum()/max_score(),
+    all but two in tests/engine/sim/test_run_setup.cpp. `sum()` is part of the
+    public reader surface and those call sites decide whether it survives the
+    change or is replaced by mean()*count().
+    V-P9a compares the stored moments as well as the means, so the new form is
+    pinned by the thread-invariance gate either way - note that the FIELDS it
+    compares change with the form, and the gate's wording is updated with it.
