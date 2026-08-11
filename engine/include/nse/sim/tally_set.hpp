@@ -12,25 +12,34 @@
 // reduce (the tallies do), and it does not know what a Scenario is beyond the
 // TallySpec it was handed.
 //
-// Stage G2 grows clone_empty() and merge() here — the chunked reduction needs
-// a private TallySet per chunk and an ordered merge into the master (D4). The
-// spec and volumes are stored for exactly that reason, so both are a few lines
-// when they land. They are deliberately NOT written now: nothing merges yet,
-// and an untested merge is worse than no merge.
+// A PROMISE THIS HEADER USED TO MAKE, WITHDRAWN (G2-D4). It said stage G2
+// would grow clone_empty() and merge() HERE, for a private TallySet per
+// chunk. G2 does neither, and the reason is that a TallySet
+// is the wrong level: Simulation scores through `transport::Tallies` - seven
+// pointers to caller-owned objects - and half the suite hands it hand-wired
+// locals rather than a TallySet at all. A TallySet-shaped partial would leave
+// those runs on the old sequential summation order, which is two summation
+// orders in one engine. The partial is one level DOWN, over the wired slots
+// (sim/chunk_partial.hpp), and clone_empty()/merge()/clear() landed on the
+// TALLY TYPES, each of which knows its own regions, edges, volumes and mode.
+// TallySet gets none of it and needs none of it.
+// The spec and per-cell volumes are still stored, and still earn their keep:
+// they are what a TallySet is built FROM, and what the report reads.
 //
 // A TallySet ACCUMULATES, and it is never cleared. Running the same RunSetup
 // twice therefore scores into these same objects a second time — and because
 // run(n) is deterministic from history 0 (the per-history substream rule),
 // the second pass transports the SAME n histories: the means do not move and
 // the relative error falls by 1/sqrt(passes) on no new information. Nothing
-// in the engine, the CLI or the app does this today; G2's clone_empty() and
-// G5's Run button are the two that will want to, and one of them has to say
-// what a second run means. Measured and written up in docs/edge_cases.txt,
+// in the engine, the CLI or the app does this today; G5's Run button is the one
+// that will want to, and it is the one that has to say what a second run
+// means. Measured and written up in docs/edge_cases.txt,
 // pinned by test in tests/engine/sim/test_run_setup.cpp.
 //
 // Non-copyable AND non-movable: view() hands out raw pointers into this
 // object, so relocating one would dangle every wired loop. G2's partial pool
-// holds unique_ptr<TallySet>.
+// holds unique_ptr<ChunkPartial> for the same reason - view() there hands out
+// interior pointers too.
 
 #include "nse/sim/scenario.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"

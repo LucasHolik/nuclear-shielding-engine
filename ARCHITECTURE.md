@@ -668,7 +668,19 @@ type-aware (in-flight annihilation is positron-only).
 `MomentAccumulator` is the one home of the statistics (mean, variance, std
 error, relative error, FOM, largest-score diagnostic), and
 `BinnedHistoryAccumulator` the one home of the per-history buffer/commit
-machinery every binned tally composes. `SurfaceTally`, `TrackLengthTally`
+machinery every binned tally composes. Since Phase 9 G2a the accumulator stores
+`(count, mean, M2, max)` — Welford, merged by Chan's parallel-axis identity —
+rather than `(sum x, sum x²)`, so its accuracy no longer depends on the tally's
+spread-to-mean ratio (plan O9); there is deliberately no `sum()`.
+The same stage made the tallies a MERGE CHAIN:
+`MomentAccumulator → BinnedHistoryAccumulator → each tally → sim::ChunkPartial`,
+each link carrying `clone_empty()` / `merge()` / `clear()`. The shape lives with
+the tally that knows it (regions, edges, volumes, mode), so the reduction above
+never learns what a mode or an edge grid is. The buffered tallies also carry a
+`dirty()` flag — set on score, cleared on commit, maintained in Release as well
+as Debug — because "a history is open" cannot be read off the buffer: a history
+that scored nothing is legal and leaves all zeros. Merging or clearing a dirty
+tally is a hard error rather than the silent loss of exactly one history. `SurfaceTally`, `TrackLengthTally`
 (energy-binnable, and since Phase 5 optionally binned per cell — "flux in
 the detector shell" — with the whole-geometry mode's semantics unchanged),
 and `EnergyDepositionTally` each score through `weight` and commit once per
@@ -751,9 +763,25 @@ which is the stage's headline seam:
   union/intersection of the bound evaluations, so it exists only after a bind,
   and `validate()` asks the `DataSet` for availability and never for physics.
 - `tally_set` — the owning bundle of the tally objects a run scores into, handing
-  out the `transport::Tallies` view. `clone_empty()` / `merge()` land in G2 (the
-  chunked reduction needs them); the spec and volumes are already stored so both
-  are a few lines there.
+  out the `transport::Tallies` view. It gets NO `clone_empty()` / `merge()`, and
+  the reversal is deliberate (G2-D4): `Simulation` scores through the wiring
+  struct and half the suite hands it hand-wired locals, so a TallySet-shaped
+  chunk partial would leave those runs on a second summation order. The partial
+  is one level down — see `chunk_partial` — and the spec and volumes stay for
+  what they always did, building the set and feeding the report.
+- `chunk_partial` — one worker's PRIVATE copy of the wired slots, and the
+  ordered fold back into the master (G2-D4). `ChunkPartial` clones one empty
+  tally per non-null slot of a `transport::Tallies`, hands out its own `view()`
+  for the loops to score through, and `merge_into()`s the master in the caller's
+  order; a merged partial is `clear()`ed and re-used rather than reallocated.
+  It refuses aliased slots (two slots on one object are already double-committed
+  today), refuses a wiring it was not cloned from, and refuses to fold or clear a
+  partial with an OPEN history (G2-D5) — each all-or-nothing, so a refusal leaves
+  the master untouched. A `static_assert` on `sizeof(transport::Tallies)` breaks
+  the build when a slot is added, because an uncloned slot would read zero at
+  every thread count and no cross-thread comparison could see it. G3's mesh slot
+  and G4's recorder are members added HERE, not a rework of the reduction.
+  Nothing calls it yet: the chunked reduction is G2b.
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
   (line numbers, unknown keys); semantics belong to `validate()`. Doubles go
   through classic-locale streams at 17 digits, so a process-wide comma-decimal
