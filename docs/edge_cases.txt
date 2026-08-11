@@ -177,6 +177,47 @@ TALLIES (engine/include/nse/tally/)
 * EnergyDepositionTally ignores out-of-range regions by design (energy
   escaping to vacuum is not deposited anywhere).
 
+* EVERY ERROR BAR IN THE PROJECT MOVED IN ITS LAST ULPS at Phase 9 G2a
+  (2026-08-11), once, everywhere at once. MomentAccumulator stopped storing
+  (sum x, sum x^2) and started storing (count, mean, M2) — Welford, merged by
+  Chan (plan O9 / G2-D2). The physics is untouched: identical per-history
+  scores drawn from identical substreams, added up by a different route. What
+  moved is the last few digits of any variance, standard error, R or FOM;
+  fluxes and doses are means and move only at the 1e-16 level, if at all.
+  MEASURED BEFORE COMMITTING: the CI-sized cask smoke
+  (`nse_cask_convergence 400 20 0x4E35CA5B`) is digit-for-digit unchanged at
+  the six significant figures it prints, including the peak-bin R and the FOM
+  A/B, and every N5 bound stayed green without being re-derived.
+  ACCEPTABLE, and it is why the change was affordable at all: no committed
+  test pins an error bar to a frozen constant at bit precision. Every
+  bit-exact assertion in the suite compares two runs made INSIDE one test
+  through the SAME call, so a uniform change to the accumulator moves both
+  arms identically (the O1 sweep, re-run on this source at G2a-C2).
+  THE PROPERTY BOUGHT, which is what the change was for: accuracy no longer
+  depends on the SHAPE of the tally. The old route obtained an answer of size
+  N*sigma^2 by subtracting two quantities of size N*mean^2, a conditioning
+  penalty of (mean/sigma)^2. On a sample with spread/mean ~ 1e-7 that leaves
+  no correct digits — measured here at 70% relative error against an exactly
+  known variance, where the new form is exact to the last bit. Deep-penetration
+  tallies have sigma > mean and were never in trouble, which is the point: the
+  old form's accuracy was a property of the tally you happened to write.
+  Pinned by "the accumulator's precision does not depend on the data's shape"
+  in test_tallies.cpp, over a sample whose variance is exact in binary.
+
+* THERE IS NO sum(). A total is spelled mean() * count() at the call site,
+  deliberately: a derived sum() looks exactly like stored state where it is
+  read, so a test comparing two runs' sum() would pass while the spread it was
+  meant to pin had gone. The comparison helper the suite uses compares what is
+  STORED — (count, mean, M2, max).
+
+* MERGING IS NOT ASSOCIATIVE, and nothing claims it is. Chan's combination in
+  floating point is order-dependent in its last ulps, like every other
+  floating-point sum. What the reduction promises instead is that the master
+  is the LEFT FOLD of the partials in ascending chunk index, and that the
+  partial sequence is a pure function of (histories, chunk size) — so results
+  are identical at any thread count because the ORDER is fixed. A test named
+  "merge is associative" would be asserting something false about doubles.
+
 
 PHOTON CASCADE (Phase 6, 2026-07-12; engine/src/physics/relaxation.cpp,
 engine/src/physics/process.cpp, engine/src/transport/transport_loop.cpp)
