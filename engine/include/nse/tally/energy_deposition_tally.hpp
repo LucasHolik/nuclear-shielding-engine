@@ -8,6 +8,7 @@
 #include "nse/tally/binned_history_accumulator.hpp"
 
 #include <cstddef>
+#include <stdexcept>
 
 namespace nse::tally
 {
@@ -27,6 +28,31 @@ public:
   }
 
   void commit() { bins_.commit(); }
+
+  // Is a history OPEN — scored into but not yet committed (G2-D5)?
+  bool dirty() const { return bins_.dirty(); }
+
+  // --- the merge chain (G2-D4) ---------------------------------------------
+
+  EnergyDepositionTally clone_empty() const
+  {
+    return EnergyDepositionTally(bins_.size());
+  }
+
+  bool same_shape_as(const EnergyDepositionTally &other) const
+  {
+    return other.regions() == regions();
+  }
+
+  void merge(const EnergyDepositionTally &other)
+  {
+    if(!same_shape_as(other))
+      throw std::invalid_argument(
+          "EnergyDepositionTally::merge: region counts differ");
+    bins_.merge(other.bins_);
+  }
+
+  void clear() { bins_.clear(); }
 
   // Mean weighted energy deposited per history in a region.
   double deposited(std::size_t region) const

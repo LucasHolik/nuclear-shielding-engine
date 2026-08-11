@@ -2046,6 +2046,117 @@ NSE_BUILD_APP=OFF. (Six new Catch2 cases over C1's 454, one of them with four
 sections.)
 
 
+C3 (P9.8) - THE MERGE CHAIN, AND ChunkPartial
+.............................................
+
+clone_empty() / merge() / clear() landed on BinnedHistoryAccumulator (with the
+G2-D5 dirty flag), SurfaceTally, TrackLengthTally and EnergyDepositionTally,
+and `ChunkPartial` over `transport::Tallies` landed in engine/{include,src}/
+nse/sim/. Nothing calls any of it - same resting state G1 shipped TallySet in,
+and why C3's tests drive the merge directly rather than through a run.
+
+THE PROMISE IN tally_set.hpp IS CORRECTED HERE, in the commit that decides not
+to keep it: the header said G2 would grow clone_empty()/merge() on TallySet,
+and now says why it does not and where the partial went instead.
+ARCHITECTURE.md gains `chunk_partial` as a seam and the merge chain in the
+tally section, in the same change as the code.
+
+TWO DIVERGENCES FROM G2-D4, both declared:
+ 1. `merge_into` TAKES A SECOND PARAMETER. The plan's signature is
+    `merge_into(const transport::Tallies &master) const`, but the four audit
+    accumulators (source / deposited / escaped / q_released) are NOT in the
+    wiring struct - Simulation keeps them as locals - so a one-parameter
+    merge_into could not fold them anywhere. They are grouped as an
+    `AuditMoments` struct and the signature is
+    `merge_into(const transport::Tallies &, AuditMoments &)`. The alternative
+    considered and rejected was leaving the audit to a second call by the
+    caller, which is exactly the "forgot one" failure the sizeof static_assert
+    exists to prevent for slots. ONE call folds a whole chunk.
+ 2. THE REFUSALS ARE ALL-OR-NOTHING, which the plan does not ask for. Checking
+    each slot as it merged would leave a master with a chunk folded into three
+    of its seven tallies on the fourth's refusal - a state no caller can
+    unwind and no later result looks wrong from. So merge_into validates every
+    slot (present-or-absent, same shape, no open history) BEFORE it merges any,
+    and clear() does the same. This needed one small addition to the public
+    tally surface: `same_shape_as()` on the two binned tallies, which merge()
+    then uses as well, so the shape rule has one definition.
+
+GUARDS, as specified: the `sizeof(transport::Tallies) == 7 * sizeof(void *)`
+static_assert beside the partial (an uncloned slot would read zero at every
+thread count, so V-P9a could not see it), and aliased slots refused - at BOTH
+doors, construction and the fold, because a merge_into handed a different
+wiring than the partial was cloned from would otherwise walk straight past the
+constructor's check. The aliasing refusal names a landmine that was already
+there:
+commit_tallies() commits each non-null slot once per history, so ONE object in
+two slots is already committed twice per history today and its N is inflated.
+edge_cases.txt records it.
+
+TESTS (10 cases, ~1000 assertions, tests/engine/sim/test_chunk_partial.cpp):
+the slots cloned and pointing at the partial's OWN objects, a partial over a
+partly-wired master, aliased slots refused (both a flux pair and a surface
+pair), a wiring with a slot missing refused, a shape mismatch refused, energy
+edges differing IN THEIR LAST BIT refused, an open history refused on both
+merge and clear with the master left untouched, a history that scores nothing
+still counting toward N, clear-then-reuse bit-identical to a fresh clone, an
+empty partial folding as a no-op, the first fold into an empty master being a
+bit-exact copy, the fold being a pure function of the partial sequence with
+the FILL order scrambled, and the chunked fold agreeing with the unchunked
+pass to rounding (1e-12 on means, 1e-10 on M2) rather than bit-for-bit -
+because it is not bit-for-bit and no test should say it is.
+THE ORDER IS PINNED AS LOAD-BEARING, not assumed: the same partials folded in
+DESCENDING index order are required to differ in at least one M2. If that ever
+stopped being true, every "bit-identical across thread counts" claim in the
+project would be resting on nothing.
+
+DRIVEN, not read. Two injected defects, each verified to turn the suite red
+and then reverted: dropping ONE slot (flux_electron) from merge_into, and
+never setting the dirty flag in score(). Both were caught by a single case
+each, at the right assertion.
+
+AND C1'S GUARD EARNED ITS KEEP INSIDE ITS OWN STAGE, which is the part worth
+recording. chunk_partial.cpp's slot-name table went in as a function-local
+`static const char *const kNames[]`, and the thread-safety scan turned the
+suite red on it two commits after the scan landed. It was made `constexpr`
+rather than allowlisted - the table needs no runtime initialisation at all -
+so the allowlist is still the same five objects the audit found. The drift the
+scan was written for is "a static added to a file nobody re-reads"; the first
+one it caught was mine.
+
+SUITE: 469 ctest cases with NSE_BUILD_APP=OFF and 472 with it ON, green in
+Debug and Release with NSE_WERROR=ON.
+
+
+G2a GATE RESULT
+...............
+
+GREEN, every item:
+  * the full suite in all FOUR configurations - Debug and Release x
+    NSE_BUILD_APP ON and OFF - with NSE_WERROR=ON. 472 / 469 / 472 / 469;
+  * the merge-algebra tests green, and driven (the injected defects above);
+  * the O1 sweep re-run on this source and its result in C2's commit message;
+  * the cask smoke before/after in C2's message, every N5 bound green and none
+    re-derived;
+  * moment_accumulator.hpp's convention block and the write-up's statistics
+    section rewritten in the same commit as the code, PDF rebuilt;
+  * the D16 findings recorded above and the drift scan green;
+  * lint green under the PINNED formatters (clang-format 22.1.8 over 201 files,
+    ruff 0.16.1 over tools/data_pipeline);
+  * the 60-frame headless app smoke exits 0 - G2a's app diff is empty, as
+    G2-D15 says it must be.
+
+THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
+or Windows host was available, so those platforms' jobs are reasoned and
+unexecuted for this stage too.
+
+WHAT G2b INHERITS: tallies that can be cloned, merged and cleared, a partial
+that clones the wired slots and refuses the three wirings it must not fold, an
+accumulator whose precision no longer depends on the tally, and a scan that
+will speak up the next time a `static` appears in the engine. Nothing calls the
+reduction yet - C4 is the first caller, and it is the last commit in the stage
+with no threads in it.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 

@@ -88,6 +88,42 @@ public:
   // Close the current history for every (region, energy) bin.
   void commit() { scores_.commit(); }
 
+  // Is a history OPEN — scored into but not yet committed (G2-D5)?
+  bool dirty() const { return scores_.dirty(); }
+
+  // --- the merge chain (G2-D4) ---------------------------------------------
+
+  // A tally of the SAME SHAPE with no histories in it: same mode, same
+  // volumes, same edges. The shape lives here rather than in the reduction,
+  // which is the point - a chunk partial asks each tally to clone itself and
+  // never learns what a mode or an edge grid is.
+  TrackLengthTally clone_empty() const
+  {
+    return per_region_ ? TrackLengthTally(volumes_, edges_)
+                       : TrackLengthTally(volumes_.front(), edges_);
+  }
+
+  // Same mode, same volumes, same edges — compared EXACTLY. A volume or an
+  // edge that differs in its last bit is a different tally, and merging the
+  // two would produce a flux nobody could attribute to a geometry.
+  bool same_shape_as(const TrackLengthTally &other) const
+  {
+    return other.per_region_ == per_region_ && other.volumes_ == volumes_ &&
+           other.edges_ == edges_;
+  }
+
+  // Fold another tally's histories into this one.
+  void merge(const TrackLengthTally &other)
+  {
+    if(!same_shape_as(other))
+      throw std::invalid_argument(
+          "TrackLengthTally::merge: the two tallies have different shapes "
+          "(mode, volumes or energy edges)");
+    scores_.merge(other.scores_);
+  }
+
+  void clear() { scores_.clear(); }
+
   // Flux in energy bin b of region 0 (the whole geometry in
   // whole-geometry mode) — the pre-Phase-5 accessors, semantics unchanged.
   double flux(std::size_t b = 0) const { return region_flux(0, b); }
