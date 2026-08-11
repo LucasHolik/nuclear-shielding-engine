@@ -345,8 +345,12 @@ TEST_CASE("importance map is unbiased and lifts the FOM on a deep problem",
   REQUIRE(fom_m > 1.5 * fom_b);
 
   // The docs' overdone-VR tripwire: no single history dominates the score.
+  // The comparison is against the TOTAL scored weight, which is what the
+  // accumulator's mean times its history count is (there is no sum() -
+  // moment_accumulator.hpp says why).
   const auto &acc = t_map.results();
-  REQUIRE(acc.max_score() < 0.02 * acc.sum());
+  REQUIRE(acc.max_score() <
+          0.02 * acc.mean() * static_cast<double>(acc.count()));
 }
 
 #endif // NSE_TEST_DATA_DIR
