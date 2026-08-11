@@ -12,6 +12,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <stdexcept>
+#include <vector>
 
 using namespace nse::tally;
 using Catch::Matchers::WithinAbs;
@@ -197,6 +199,80 @@ TEST_CASE("the degenerate merges are code, not luck", "[tally][moments][merge]")
     REQUIRE_THAT(a.mean(), WithinRel(4.0, 1e-15));
     REQUIRE_THAT(a.m2(), WithinRel(2.0, 1e-14));
     REQUIRE(a.max_score() == 5.0);
+  }
+}
+
+TEST_CASE("an ignored score still opens the history, in both binned tallies",
+          "[tally][commit][merge]")
+{
+  // G2-D5. `dirty()` means "a score arrived during this history", and it must
+  // not depend on WHERE the score landed: a flight through a cell nobody
+  // tallies, or at an energy outside the bin edges, is an ordinary event and
+  // not a non-event. The two binned tallies have to agree about it, because
+  // the reduction asks them the same question - and they did not: the
+  // deposition tally flagged an out-of-range region and the flux tally
+  // silently dropped it, so a flux tally whose history happened to land
+  // entirely outside the tallied range would let a merge or a clear through
+  // and lose that history from N.
+  const std::vector<double> volumes = {2.0, 3.0};
+  const std::vector<double> edges = {0.1, 1.0, 5.0};
+
+  SECTION("a segment in an untallied region")
+  {
+    TrackLengthTally flux(volumes, edges);
+    flux.score(9, 1.0, 2.0, 0.5);
+    REQUIRE(flux.dirty());
+
+    EnergyDepositionTally dep(2);
+    dep.score(9, 1.0, 2.0);
+    REQUIRE(dep.dirty()); // the tally that always agreed
+
+    // Nothing was buffered by either, which is the whole difficulty: the
+    // open history cannot be read back off the buffer.
+    flux.commit();
+    dep.commit();
+    REQUIRE(flux.region_results(0, 0).count() == 1);
+    REQUIRE(flux.region_results(0, 0).mean() == 0.0);
+    REQUIRE(dep.results(0).mean() == 0.0);
+  }
+
+  SECTION("a segment outside the energy edges")
+  {
+    TrackLengthTally flux(volumes, edges);
+    flux.score(0, 1.0, 2.0, 50.0); // above the top edge
+    REQUIRE(flux.dirty());
+    TrackLengthTally soft(volumes, edges);
+    soft.score(0, 1.0, 2.0, 0.001); // below the bottom edge
+    REQUIRE(soft.dirty());
+  }
+
+  SECTION("and the open history is refused by merge and by clear")
+  {
+    // The consequence that makes it worth a flag at all: the refusal is what
+    // stands between a dropped history and a silently wrong N.
+    TrackLengthTally flux(volumes, edges);
+    TrackLengthTally master(volumes, edges);
+    flux.score(9, 1.0, 2.0, 0.5);
+    REQUIRE_THROWS_AS(master.merge(flux), std::logic_error);
+    REQUIRE_THROWS_AS(flux.clear(), std::logic_error);
+    flux.commit();
+    REQUIRE_NOTHROW(master.merge(flux));
+    REQUIRE(master.region_results(0, 0).count() == 1);
+  }
+
+  SECTION("a whole-geometry tally ignores the region but not the energy")
+  {
+    // Whole-geometry mode drops the region argument by design, so only the
+    // energy can put a score out of range there.
+    TrackLengthTally whole(4.0, edges);
+    whole.score(9, 1.0, 2.0, 0.5); // region ignored, energy in range
+    REQUIRE(whole.dirty());
+    whole.commit();
+    REQUIRE(whole.results(0).mean() == 2.0);
+
+    TrackLengthTally other(4.0, edges);
+    other.score(0, 1.0, 2.0, 50.0);
+    REQUIRE(other.dirty());
   }
 }
 

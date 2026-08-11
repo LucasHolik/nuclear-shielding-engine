@@ -96,6 +96,32 @@ void require_no_aliases(const transport::Tallies &t, const char *who)
   }
 }
 
+// THE MASTER MUST NOT BE THIS PARTIAL, which is the aliasing rule wearing its
+// other hat. A wiring pointing at the partial's OWN tallies passes every other
+// check by construction - the slots line up and the shapes match, because they
+// are the same objects - and then merges each accumulator into ITSELF, which
+// doubles its history count and its M2 in silence. Refused at the same door,
+// and across ALL slot pairs rather than index by index: folding the partial's
+// flux into the partial's flux_photon corrupts both sides just as thoroughly.
+void require_disjoint(const std::array<const void *, 7> &mine,
+                      const std::array<const void *, 7> &theirs)
+{
+  for(std::size_t i = 0; i < mine.size(); ++i)
+  {
+    if(mine[i] == nullptr)
+      continue;
+    for(std::size_t j = 0; j < theirs.size(); ++j)
+      if(theirs[j] == mine[i])
+        throw std::invalid_argument(
+            std::string("ChunkPartial::merge_into: master slot '") +
+            slot_name(j) + "' points at this partial's own '" + slot_name(i) +
+            "' tally. A partial cannot be folded into itself - each "
+            "accumulator would be merged with itself, doubling its history "
+            "count and its second moment without any of the shape or "
+            "open-history checks noticing.");
+  }
+}
+
 } // namespace
 
 ChunkPartial::ChunkPartial(const transport::Tallies &master)
@@ -137,6 +163,14 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
 {
   require_no_aliases(master, "ChunkPartial::merge_into");
   const std::array<const void *, 7> slots = slot_pointers(master);
+  require_disjoint({transmission_ ? &*transmission_ : nullptr,
+                    uncollided_ ? &*uncollided_ : nullptr,
+                    flux_ ? &*flux_ : nullptr,
+                    deposition_ ? &*deposition_ : nullptr,
+                    flux_photon_ ? &*flux_photon_ : nullptr,
+                    flux_neutron_ ? &*flux_neutron_ : nullptr,
+                    flux_electron_ ? &*flux_electron_ : nullptr},
+                   slots);
   require_same_slot(transmission_.has_value(), slots[0], 0);
   require_same_slot(uncollided_.has_value(), slots[1], 1);
   require_same_slot(flux_.has_value(), slots[2], 2);

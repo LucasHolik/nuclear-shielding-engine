@@ -10,10 +10,15 @@ the stage closes, as G1's was.
 
 Branch:  claude/part-g2a-implementation-i7xf7c
 Base:    b85844c (Merge pull request #81 — the G2 plan)
-Commits: three, one per planned commit, suite green at each
+Commits: three planned, one per planned commit, suite green at each, plus a
+         fourth from the stage review (see "R - THE REVIEW PASS")
            4f21b57  C1 (P9.7)  the D16 thread-safety audit + its guard
            fde2f46  C2 (P9.8)  MomentAccumulator -> Welford/Chan, sum() deleted
            3a6fc2e  C3 (P9.8)  the merge chain + ChunkPartial
+           R          the review pass: six defects in C1-C3, and what now
+                      drives them. Deliberately NOT "C4" - that is G2b's
+                      first commit. No hash: a commit cannot cite its own,
+                      and this file lands in it.
 Date:    2026-08-11
 Plan:    plan.txt, "G2a - THE ARITHMETIC (C1-C3; P9.7 and P9.8)"
 
@@ -37,8 +42,8 @@ simulation until G5). Verified rather than assumed: the 60-frame headless
 smoke still exits 0.
 
 
-DIFF AT A GLANCE
-----------------
+DIFF AT A GLANCE (C1-C3; R's own diff is listed at R)
+-----------------------------------------------------
 
     ARCHITECTURE.md                                 |   36 +-
     docs/edge_cases.txt                             |   65 +
@@ -53,7 +58,7 @@ DIFF AT A GLANCE
     engine/include/nse/tally/surface_tally.hpp      |   46 +-
     engine/include/nse/tally/track_length_tally.hpp |   36 +
     engine/src/sim/chunk_partial.cpp                |  218 +   NEW
-    plan.txt                                        | 1186 +
+    plan.txt                                        |  311 +
     tests/CMakeLists.txt                            |   13 +
     tests/engine/sim/test_chunk_partial.cpp         |  543 +   NEW
     tests/engine/sim/test_run_setup.cpp             |   51 +-
@@ -448,11 +453,110 @@ attribute to a geometry. Pinned by a test that nudges one edge by
 std::nextafter.
 
 
+R — THE REVIEW PASS: SIX DEFECTS IN C1-C3, AND WHAT NOW DRIVES THEM
+===================================================================
+
+NOT a work-package commit and deliberately not numbered: C4 is G2b's first
+commit (plan.txt, "G2b - THE REDUCTION AND THE THREADS (C4-C6)"), and G1 had
+a C4 of its own. This is a fourth commit on the same branch that fixes what
+the stage review found in the three above it.
+
+The stage was reviewed against its own claims rather than read. Six things
+came back: four defects, a pair of numbers in THIS FILE that were never run,
+and one cosmetic wrap.
+
+WHAT WENT WRONG, and in each case what it would have cost someone:
+
+1. THE FLUX TALLY DID NOT OPEN ITS HISTORY on a score that landed out of
+   range, so the two binned tallies disagreed about the case C3 above uses as
+   its EXAMPLE of the rule. A segment through a cell nobody tallies, or at an
+   energy outside the edges, returned early and never set the flag; the
+   deposition tally flagged the same event. The cost: a history whose every
+   segment missed the tallied range leaves the flux tally looking clean, so
+   the very refusal G2-D5 exists for would not fire and that history would
+   vanish from N - a mean and an error bar quietly computed over one history
+   too few. FIXED by routing both cases to an out-of-range BIN rather than
+   returning, so "out of range is ignored" has ONE home (the buffer) and both
+   tallies arrive at it the same way, which is what C3 claimed already.
+
+2. THE THREAD-SAFETY SCAN COULD NOT SEE A NAMESPACE-SCOPE GLOBAL. It searched
+   for `static`, and `std::vector<double> cdf;` written above a sampler
+   instead of inside it has none - while being shared by every worker exactly
+   as a `static` would be. C1's own sweep lists "no namespace-scope mutable
+   globals" as item 2 of the six it checked, so the guard did not keep a
+   promise the audit had made. FIXED: a second trigger on COLUMN 0, which is
+   what stands in for "not in a class and not in a function body" in a
+   clang-formatted tree - the two scopes it excludes are per-object and
+   per-call, and their shared cases are spelled `static`.
+
+3. THE SAME SCAN REPORTED THE WRONG LINE below a multi-line block comment.
+   Stripping `/* ... */` in one whole-file regex deletes the NEWLINES inside
+   it, so a five-line comment renumbered everything under it - a construct on
+   line 12 was reported at line 8, measured. This is the THIRD instance of the
+   one failure that file already guards against twice (the `@` sentinel for
+   dropped empty elements, the bracket substitution for `x];y;z`), and the
+   engine has no multi-line block comment today, so it was latent rather than
+   live. FIXED by stripping comments line by line in state, which removes the
+   same text and keeps the count exact.
+
+4. A PARTIAL COULD BE FOLDED INTO ITSELF. C3 refuses aliased slots at both
+   doors on the argument that a fold handed the wrong wiring walks past the
+   constructor; a master pointing at the PARTIAL's own tallies walks past
+   both. It satisfies every other check by construction and then merges each
+   accumulator with itself, which under Chan is not an error but an answer:
+   measured at N=2, mean 2, M2 2 going in and N=4, M2 4 coming out. Nothing
+   does this today. FIXED at the same door, across all slot pairs.
+
+5. TWO NUMBERS IN THIS FILE WERE NOT RUN. plan.txt's row in DIFF AT A GLANCE
+   said 1186 lines; it is 311, and every other row in that table was exact.
+   And "879 Catch2 cases in the binary" - there were 445. Both are corrected
+   in place above. The standing rule is that a quoted number is one that was
+   run, and this was the stage's own breach of it - which is the reason the
+   rule is worth having: the file that records the measurements is the last
+   place an unchecked number should appear.
+
+6. COSMETIC, and listed rather than fixed silently so the count is honest: a
+   108-character run-on line in ARCHITECTURE.md's new paragraph, in a file
+   whose prose wraps at 80. Rewrapped.
+
+ONE THING THE SCAN WORK EXPOSED, and it was live rather than latent: the
+declaration reader cut a chunk at the first `{`, so a DEFAULT ARGUMENT spelled
+with braces (`f(const Options &o = {})`) truncated the parameter list and the
+function was then classified as a shared object. Two real declarations in
+neutron_process_manager.hpp are that shape, and they only surfaced because the
+new column-0 trigger reached them. The cut is now at the first terminator at
+paren depth ZERO.
+
+WHAT THE REVIEW SAYS ABOUT C1-C3, since a corrections list read alone is a
+distortion: the arithmetic, the merge chain and the refusals were re-derived
+and stand. The cask smoke reproduces C2's recorded set digit for digit here,
+independently (below). Every one of the six is a GUARD that was weaker than
+its own documentation, or a number in the prose - none is a wrong answer.
+
+    R  diff:
+        ARCHITECTURE.md                                  |   5 +-
+        changes_G2a.txt                                  | (this section)
+        docs/edge_cases.txt                              |  23 +-
+        engine/include/nse/sim/chunk_partial.hpp         |   6 +
+        engine/include/nse/tally/track_length_tally.hpp  |  22 +-
+        engine/src/sim/chunk_partial.cpp                 |  34 +
+        plan.txt                                         |  28 +
+        tests/CMakeLists.txt                             |  16 +
+        tests/engine/sim/test_chunk_partial.cpp          |  41 +
+        tests/engine/tally/test_tallies.cpp              |  76 +
+        tests/process/check_thread_safety.cmake          | 233 +-
+        tests/process/check_thread_safety_selftest.cmake | 312 +   NEW
+
+    Still nothing under engine/src/{transport,physics,geometry}, nothing under
+    app/ or cli/. The scope fence holds through the review too.
+
+
 TESTS ADDED
 ===========
 
-Suite: 453 ctest cases at the branch base -> 469 with NSE_BUILD_APP=OFF and
-472 with it ON. 879 Catch2 cases in the binary.
+Suite: 453 ctest cases at the branch base -> 469 after C1-C3 with
+NSE_BUILD_APP=OFF -> 472 after R. 447 Catch2 cases in the binary (445 after
+C3, plus R's two).
 
 tests/process/check_thread_safety.cmake (C1)
     1 ctest script case: "thread safety: the engine declares no shared mutable
@@ -470,7 +574,7 @@ tests/engine/tally/test_tallies.cpp (C2), 6 new Catch2 cases:
     clear leaves a freshly constructed accumulator
 
 tests/engine/sim/test_chunk_partial.cpp (C3), 10 new Catch2 cases,
-1001 assertions:
+1001 assertions AT C3 (1008 in 11 cases once R adds its own, below):
     a chunk partial clones the wired slots and scores into its own
     a partial clones only the slots that are wired
     a partial refuses aliased slots            (constructor AND fold)
@@ -484,7 +588,29 @@ tests/engine/sim/test_chunk_partial.cpp (C3), 10 new Catch2 cases,
     the fold is a left fold in chunk order, and execution order is free
     a folded run agrees with the unchunked one to rounding
 
-TWO TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
+tests/engine/tally/test_tallies.cpp (R), 1 new Catch2 case, 14 assertions:
+    an ignored score still opens the history, in both binned tallies
+                                                   (4 sections)
+        - a segment in an untallied region
+        - a segment outside the energy edges
+        - and the open history is refused by merge and by clear
+        - a whole-geometry tally ignores the region but not the energy
+
+tests/engine/sim/test_chunk_partial.cpp (R), 1 new Catch2 case,
+7 assertions:
+    a partial refuses to be folded into itself     (the whole master, one
+        shared slot, and a slot shared ACROSS indices - then the genuine
+        master still folds, so the check has not simply refused everything)
+
+tests/process/check_thread_safety_selftest.cmake (R)
+    1 ctest script case: "thread safety: the scan itself still refuses what
+    it claims to". THE GUARD'S OWN GUARD, and the durable half of defects 2
+    and 3. It copies the REAL engine tree, proves the copy clean, writes
+    seven constructs into it and requires each to be reported AT THE FILE AND
+    LINE it lives at and nothing else to be, then requires a file of ordinary
+    code to pass. ~9 s.
+
+THREE TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
 
   * "a folded run agrees with the unchunked one TO ROUNDING" (1e-12 on means,
     1e-10 on M2) — NOT bit-for-bit, because it is not bit-for-bit and no test
@@ -499,6 +625,17 @@ TWO TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
     true, every "bit-identical across thread counts" claim in the project
     would be resting on nothing. The count, which is an integer, is asserted
     order-blind in the same case.
+
+  * THE SELF-TEST'S FIXTURE IS THE REAL ENGINE TREE, copied, not a synthetic
+    directory — and that is the choice, not an accident of convenience. A
+    synthetic fixture would trip the scan's source-count floor and leave its
+    allowlist matching nothing, so it would need test-only dials to weaken
+    both; a checker with a "just for the self-test" switch is one switch away
+    from being off for real. Copying the tree satisfies both naturally, so
+    the scan runs in its PRODUCTION configuration. It also buys a baseline
+    case (the unmodified copy must be clean, so a later finding belongs to
+    the construct injected and not to the fixture) and a finding COUNT
+    assertion, which is what catches an injection that masks something else.
 
 
 DRIVING — INJECTED DEFECTS, EACH VERIFIED RED THEN REVERTED
@@ -520,11 +657,36 @@ running something").
 The C1 scan also caught a REAL construct it was not aimed at — C3's own
 slot-name table — two commits after it landed.
 
+THE REVIEW PASS WAS DRIVEN THE SAME WAY, and this time in BOTH directions:
+each defect was first reproduced on the unfixed code, then the fix was
+reverted against the new test to confirm the test is what holds it.
+
+  R   flux tally: out-of-range region/energy, before the fix    -> dirty=0,
+      against dirty=1 for the SAME event on the deposition tally, and a
+      clear() accepted on the open history
+  R   the same, fix reverted                                    -> 4 assertions red
+  R   namespace-scope buffer injected into the engine, before   -> scan CLEAN
+      the fix (the defect itself)
+  R   static behind a 5-line block comment, before the fix      -> reported at
+      line 8, construct on line 12
+  R   self-test with the column-0 trigger disabled              -> red, naming
+      namespace_scope_global.cpp:6 and nothing else
+  R   self-test with the whole-file comment regex restored      -> red, naming
+      block_comment_lines.cpp:10 and nothing else
+  R   partial folded into itself, before the fix     -> N 2 -> 4, M2 2 -> 4,
+      accepted in silence
+  R   the same, fix reverted                         -> the first
+      REQUIRE_THROWS_AS red
+
+Note the shape of the two scan entries: the injection that proves a defect is
+one where the checker says CLEAN or says the wrong LINE. Neither shows up as
+a failing test, which is exactly why the scan needed a scan.
+
 
 GATE RESULT (G2a)
 =================
 
-GREEN, every item the plan lists:
+AFTER C1-C3. GREEN, every item the plan lists:
 
   * full suite in ALL FOUR configurations, NSE_WERROR=ON:
         Release, NSE_BUILD_APP=OFF   469/469
@@ -542,11 +704,37 @@ GREEN, every item the plan lists:
     files, ruff 0.16.1 format --check and ruff check over tools/data_pipeline;
   * 60-frame headless app smoke (xvfb + llvmpipe) exits 0.
 
+AFTER R, re-run in full on a different container:
+
+  * Release, NSE_BUILD_APP=OFF   472/472   (469 + R's 2 Catch2 + 1 script)
+  * Debug,   NSE_BUILD_APP=OFF   472/472
+  * 447 Catch2 cases in the binary;
+  * the cask smoke `nse_cask_convergence 400 20 0x4E35CA5B` reproduces C2's
+    recorded set DIGIT FOR DIGIT at the six figures printed — detector neutron
+    flux and its R, capture-gamma flux and its R, all five doses, both
+    residuals, the coupled arm and the −6.69 % delta. Run twice, before and
+    after R's tally change, which is the one that touches the hot path. Only
+    the wall clock and the FOM it feeds moved, for the reason C2 already
+    gives: R is identical to four digits in both arms and FOM = 1/(R²T), so
+    what moved was T.
+  * lint green under the PINNED formatters, both of them: clang-format 22.1.8
+    over 201 files, and ruff 0.16.1 `format --check` over 42 files plus
+    `ruff check`, over tools/data_pipeline. WORTH KNOWING FOR THE NEXT
+    SESSION: both are installed in these containers as PYTHON PACKAGES and
+    neither is first on PATH, so format.sh's version refusal fires until
+    CLANG_FORMAT and RUFF are pointed at them. That is the refusal working as
+    designed, not a missing formatter — this stage's reviewer first recorded
+    "lint could not be checked here" and was wrong.
+  * NOT re-run after R: the NSE_BUILD_APP=ON legs and the 60-frame app smoke.
+    R changes nothing under app/, and its three new cases are two Catch2 cases
+    in files the app build also compiles plus one source scan — but that is a
+    reasoned expectation, not a run, and it is recorded as one.
+
 THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
 or Windows host was available, so those platforms' jobs are reasoned and
 unexecuted for this stage too. CI parity is unaffected — G2a adds no CI job
-(the `ci parity` case is green), and the one new ctest case is a source scan
-that is platform-independent by construction.
+(the `ci parity` case is green), and both new ctest cases are source scans
+that are platform-independent by construction.
 
 
 WHAT G2b INHERITS
@@ -562,10 +750,16 @@ WHAT G2b INHERITS
   * AN ACCUMULATOR WHOSE PRECISION DOES NOT DEPEND ON THE TALLY, so the
     remaining last-ulp sensitivity in G2b is grouping alone (C4's shift), with
     the accumulator's shift already spent and measured.
-  * A SCAN THAT WILL SPEAK UP the next time a `static` appears in the engine —
-    which is the shape the first threading defect is most likely to take.
+  * A SCAN THAT WILL SPEAK UP the next time shared writable state appears in
+    the engine — in EITHER of its two spellings now, a `static` inside a
+    function or an object at namespace scope, which is the shape the first
+    threading defect is most likely to take. And a self-test under it, so
+    "the scan is green" keeps meaning "the scan ran".
   * THE NEGATIVE AUDIT RESULT, which is the licence for the worker's design:
     Tallies is the only writable object in the run graph.
+  * A dirty() FLAG THAT MEANS WHAT IT SAYS in both binned tallies, so G2b's
+    reduction can rely on the open-history refusal rather than on which tally
+    a chunk's scores happened to land in.
 
 STILL OPEN FOR G2b/G2c, unchanged by this stage: everything in the G2b and G2c
 work packages, plus G2-O1 (the SECOND last-ulp shift, C4's grouping), G2-O2

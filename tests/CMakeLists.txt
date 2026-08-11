@@ -328,6 +328,22 @@ nse_add_script_test("thread safety: the engine declares no shared mutable state"
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_thread_safety.cmake")
 
+# ...and that the scan above still refuses what it claims to refuse. A checker
+# that has quietly stopped checking reports exactly what a clean tree reports,
+# which is the failure this whole family of cases exists to prevent - so the
+# checker gets one too. It drives a COPY of the real engine tree with
+# constructs written into it, and asserts each is reported at the file and
+# LINE it lives at, that nothing else is, and that ordinary code still passes.
+# Two real defects are pinned here: a namespace-scope global was invisible to
+# the scan (live - the audit swept for those by hand and the guard could not),
+# and a multi-line block comment shifted every line number below it (latent -
+# the engine has no such comment today, and would have been reported four
+# lines out the day it grew one).
+nse_add_script_test("thread safety: the scan itself still refuses what it claims to"
+  "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/thread_safety_selftest"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_thread_safety_selftest.cmake")
+
 # The other half of the inventory - that every case nse_tests holds actually
 # reached ctest - can only be seen once the binary exists, so it is a ctest
 # case rather than a configure-time check.

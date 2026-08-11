@@ -4,28 +4,49 @@
 # several worker threads over ONE Navigator, ONE ProcessManager, ONE Source and
 # ONE set of bound Materials. Every worker's private state is handed to it by
 # the caller - its Rng, its ParticleStack, its ChunkPartial's tallies - so the
-# shared graph must hold nothing writable. Two constructs would quietly break
-# that, and neither announces itself in a review:
+# shared graph must hold nothing writable. THREE constructs would quietly break
+# that, and none of them announces itself in a review:
 #
 #   * a `mutable` member, which lets a const method (and every transport call
 #     is one) write to a shared object;
 #   * a function-local `static` that is neither `const` nor `thread_local`,
-#     which is one object shared by every thread that calls the function.
+#     which is one object shared by every thread that calls the function;
+#   * a NAMESPACE-SCOPE object that is not `const`, which is the same hazard
+#     with no keyword on it at all. `std::vector<double> cdf;` written above a
+#     sampler instead of inside it is shared by every worker exactly as a
+#     `static` would be, and the first version of this scan could not see it -
+#     it searched for `static`, and this spelling has none. The audit swept
+#     for these by hand and found none (plan.txt, D16 item 3); a sweep the
+#     guard cannot repeat is a sweep that stops being true.
 #
 # The D16 audit (recorded in plan.txt, "STAGE G2 - AS LANDED") found the engine
-# already clean: no `mutable` anywhere, and every function-local `static` either
-# `constexpr`, `const` or `thread_local`. THIS FILE IS THE GUARD THAT KEEPS IT
-# so - the drift it is aimed at is a single scratch `static` added to a sampler
-# two phases from now, in a file nobody re-reads. A sweep proves a moment; a
-# check proves every commit after it.
+# already clean: no `mutable` anywhere, no mutable namespace-scope globals, and
+# every function-local `static` either `constexpr`, `const` or `thread_local`.
+# THIS FILE IS THE GUARD THAT KEEPS IT so - the drift it is aimed at is a single
+# scratch buffer added to a sampler two phases from now, in a file nobody
+# re-reads. A sweep proves a moment; a check proves every commit after it.
 #
 # WHAT IT ACCEPTS, and it refuses everything else:
 #
-#   static constexpr ...   a compile-time constant. Not state.
-#   static <fn>(...)       a static member/internal-linkage FUNCTION - it has
-#                          a parameter list, so it holds nothing.
+#   constexpr ...          a compile-time constant. Not state.
+#   <fn>(...)              a member/internal-linkage/free FUNCTION - it has a
+#                          parameter list, so it holds nothing.
+#   a namespace-scope
+#   `const` object         read-only, and initialised before main, so before
+#                          any worker exists. A function-local `static const`
+#                          is NOT accepted silently: it is initialised on first
+#                          call, i.e. by whichever worker gets there first, and
+#                          rests on the magic-static guarantee - a thing worth
+#                          naming per object.
 #   an ALLOWLISTED object  named below, file and identifier, with the reason
 #                          it is safe written beside it.
+#
+# HOW IT KNOWS IT IS AT NAMESPACE SCOPE, since it does not parse C++: COLUMN 0.
+# The tree is clang-formatted, namespaces are not indented and everything
+# nested is, and `format.sh --check` in the lint job is what keeps that true.
+# The two scopes column 0 excludes are exactly the two that need no watching -
+# a class member is per-object, a function local is per-call, and the shared
+# case of each is spelled `static`.
 #
 # It REFUSES RATHER THAN GUESSES (the check_ci_parity precedent): a `static`
 # whose declaration it cannot classify is an error, not a pass. A checker that
@@ -105,11 +126,20 @@ magic-static guarantee and read-only thereafter"
 # them - which is a checker that reports the wrong place, the one failure mode
 # worse than reporting nothing. The sentinel makes every line non-empty; it is
 # stripped on the way out.
+#
+# BLOCK COMMENTS ARE STRIPPED LINE BY LINE, IN STATE, and that is the third
+# instance of the same failure rather than a stylistic preference. Replacing a
+# `/* ... */` across the whole file in one regex deletes the NEWLINES inside it
+# too, so a five-line comment silently renumbers everything below it and the
+# checker reports a finding four lines above where it lives. Walking the lines
+# and carrying an "inside a block comment" flag removes the same text and keeps
+# the line count exact.
+#
+# The order is strings, then block comments, then `//`. Strings go first so
+# that neither a `//` in a URL nor a `/*` inside a string literal is read as
+# the comment it is only quoting.
 function(read_stripped_lines path out_var)
   file(READ "${path}" content)
-  # Block comments first: a /* */ can span lines, and stripping line comments
-  # first would leave its opener behind.
-  string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" " " content "${content}")
   string(REPLACE ";" " @SEMI@ " content "${content}")
   string(REPLACE "[" "@LBRK@" content "${content}")
   string(REPLACE "]" "@RBRK@" content "${content}")
@@ -117,11 +147,29 @@ function(read_stripped_lines path out_var)
   string(REPLACE "\n" ";@" content "${content}")
   set(content "@${content}")
   set(out "")
+  set(in_block FALSE)
   foreach(line IN LISTS content)
-    # String literals, then // to end of line. Strings go first so a `//`
-    # inside one (a URL in a message) does not truncate the line early.
-    string(REGEX REPLACE "\"[^\"]*\"" "\"\"" line "${line}")
-    string(REGEX REPLACE "//.*$" "" line "${line}")
+    if(in_block)
+      # Inside a /* ... */. Everything up to and including a `*/` is comment;
+      # if there is none, the whole line is.
+      if(line MATCHES "\\*/(.*)$")
+        set(line "@${CMAKE_MATCH_1}")
+        set(in_block FALSE)
+      else()
+        set(line "@")
+      endif()
+    endif()
+    if(NOT in_block)
+      string(REGEX REPLACE "\"[^\"]*\"" "\"\"" line "${line}")
+      # Closed block comments on this line, however many.
+      string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" " " line "${line}")
+      # An opener with no closer runs to the end of the line and beyond.
+      if(line MATCHES "^(.*)/\\*")
+        set(line "${CMAKE_MATCH_1}")
+        set(in_block TRUE)
+      endif()
+      string(REGEX REPLACE "//.*$" "" line "${line}")
+    endif()
     list(APPEND out "${line}")
   endforeach()
   set(${out_var} "${out}" PARENT_SCOPE)
@@ -140,6 +188,50 @@ macro(as_source var)
   string(REPLACE "@LBRK@" "[" ${var} "${${var}}")
   string(REPLACE "@RBRK@" "]" ${var} "${${var}}")
 endmacro()
+
+# Cut `text` at its first terminator AT PAREN DEPTH ZERO, and say whether one
+# was found.
+#
+# `;` always ends a declaration. `{` ends it only OUTSIDE parentheses, and that
+# distinction is load-bearing rather than pedantic: inside them a `{` is a
+# default argument (`f(const Options &o = {})`) or a braced initialiser, and
+# cutting there truncates the parameter list - which is the one thing that
+# tells a function from an object, so the function is then reported as shared
+# mutable state. Two real declarations in the engine are exactly that shape.
+function(cut_at_terminator text out_text out_complete)
+  # `;` is safe to reconstitute here: this is a plain string, never a list,
+  # for the same reason `findings` is one.
+  string(REPLACE " @SEMI@ " ";" scan "${text}")
+  string(REPLACE "@SEMI@" ";" scan "${scan}")
+  set(head "")
+  set(depth 0)
+  set(complete FALSE)
+  set(guard 0)
+  while(scan MATCHES "^([^(){};]*)([(){};])(.*)$")
+    set(before "${CMAKE_MATCH_1}")
+    set(ch "${CMAKE_MATCH_2}")
+    set(scan "${CMAKE_MATCH_3}")
+    math(EXPR guard "${guard} + 1")
+    if(guard GREATER 400)
+      break()
+    endif()
+    if(ch STREQUAL "(")
+      math(EXPR depth "${depth} + 1")
+    elseif(ch STREQUAL ")")
+      math(EXPR depth "${depth} - 1")
+    elseif(depth EQUAL 0)
+      string(APPEND head "${before}")
+      set(complete TRUE)
+      break()
+    endif()
+    string(APPEND head "${before}${ch}")
+  endwhile()
+  if(NOT complete)
+    string(APPEND head "${scan}")
+  endif()
+  set(${out_text} "${head}" PARENT_SCOPE)
+  set(${out_complete} "${complete}" PARENT_SCOPE)
+endfunction()
 
 # Does `text` contain `word` as a whole identifier? CMake's regex has no \b.
 function(has_word text word out_var)
@@ -209,14 +301,37 @@ thread_local, hoist it to bind time, or give the worker its own copy (G2-D4's \
 ChunkPartial is the pattern).")
     endif()
 
-    # --- `static`: classified, and an unclassifiable one is an error. ---
+    # --- what declares itself here? TWO TRIGGERS, ONE CLASSIFIER. -------
+    #
+    # `static` is the function-local hazard: one object shared by every
+    # thread that calls the function.
+    #
+    # COLUMN 0 is the namespace-scope one, and it is the spelling the first
+    # version of this scan could not see at all. `std::vector<double> cdf;`
+    # written beside a sampler rather than inside it is shared by every
+    # worker exactly as a `static` would be, and carries no keyword to
+    # search for. Column 0 is what stands in for "not inside a class and not
+    # inside a function body": the tree is clang-formatted, namespaces are
+    # not indented and everything nested is, and `format.sh --check` in the
+    # lint job is what keeps that true. The two scopes it excludes need no
+    # watching - a class member is per-object and a function local is
+    # per-call, and the shared cases of both are spelled `static`.
     has_word("${line}" "static" is_static)
-    if(NOT is_static)
+    set(at_namespace_scope FALSE)
+    # Column 0, and not one of the openers that declares a TYPE, a scope or
+    # an assertion rather than an object. `static_assert` is here because it
+    # is the one construct whose arguments look like an object's.
+    if(line MATCHES "^[A-Za-z_]" AND NOT line MATCHES
+       "^(namespace|class|struct|union|enum|template|typedef|using|friend|public|private|protected|static_assert)([^A-Za-z0-9_]|$)")
+      set(at_namespace_scope TRUE)
+    endif()
+    if(NOT is_static AND NOT at_namespace_scope)
       continue()
     endif()
 
-    # Accumulate the whole declaration: from this line to the first `;` or
-    # `{`, so a parameter list broken over four lines is still one chunk.
+    # Accumulate the whole declaration: from this line to its first top-level
+    # terminator, so a parameter list broken over four lines is still one
+    # chunk. Everything after the terminator belongs to the next declaration.
     set(chunk "")
     set(complete FALSE)
     set(j ${i})
@@ -226,31 +341,45 @@ ChunkPartial is the pattern).")
       string(APPEND chunk " ${more}")
       math(EXPR j "${j} + 1")
       math(EXPR scanned "${scanned} + 1")
-      if(chunk MATCHES "(@SEMI@|{)")
-        set(complete TRUE)
-        break()
+      if(chunk MATCHES "(@SEMI@|{|})")
+        cut_at_terminator("${chunk}" cut complete)
+        if(complete)
+          set(chunk "${cut}")
+          break()
+        endif()
       endif()
     endwhile()
-    # Trim at the terminator, then tidy: everything after it belongs to the
-    # next declaration.
-    string(REGEX REPLACE "(@SEMI@|{).*$" "" chunk "${chunk}")
     string(REGEX REPLACE "[ \t]+" " " chunk "${chunk}")
     string(REGEX REPLACE "^ | $" "" chunk "${chunk}")
     set(shown "${chunk}")
     as_source(shown)
 
     if(NOT complete)
-      add_finding("${rel}:${lineno}: a `static` whose declaration does not end \
-within 24 lines: ${shown} ... This checker refuses what it cannot read rather \
-than passing it (see the header).")
+      add_finding("${rel}:${lineno}: a declaration that does not end within 24 \
+lines: ${shown} ... This checker refuses what it cannot read rather than \
+passing it (see the header).")
       continue()
     endif()
 
-    # Everything from `static` onward; the specifiers that follow it decide
-    # what this is.
-    string(REGEX REPLACE "^.*(^|[^A-Za-z0-9_])static([^A-Za-z0-9_])" "\\2"
-           decl "${chunk}")
+    # Everything from `static` onward if there is one, otherwise the whole
+    # declaration; the specifiers that lead it decide what this is.
+    if(is_static)
+      set(what "static")
+      string(REGEX REPLACE "^.*(^|[^A-Za-z0-9_])static([^A-Za-z0-9_])" "\\2"
+             decl "${chunk}")
+    else()
+      set(what "namespace-scope")
+      set(decl "${chunk}")
+    endif()
     string(REGEX REPLACE "^ +" "" decl "${decl}")
+
+    # `inline` decides nothing by itself and must not be read as if it did:
+    # `inline constexpr` is a constant, and `inline std::vector<double> g` is
+    # a C++17 variable every translation unit shares. Peel it and ask again.
+    while(decl MATCHES "^inline([^A-Za-z0-9_]|$)")
+      string(REGEX REPLACE "^inline" "" decl "${decl}")
+      string(REGEX REPLACE "^ +" "" decl "${decl}")
+    endwhile()
 
     # constexpr => a compile-time constant, not state. Accepted silently.
     if(decl MATCHES "^constexpr([^A-Za-z0-9_]|$)")
@@ -259,17 +388,23 @@ than passing it (see the header).")
 
     set(kind "")
     if(decl MATCHES "^const([^A-Za-z0-9_]|$)")
+      # A NAMESPACE-SCOPE const is accepted silently, a function-local
+      # `static const` is not, and the difference is real rather than
+      # tidiness: the function-local one is initialised ON FIRST CALL, which
+      # under threads means by whichever worker arrives first, and its safety
+      # rests on the C++11 magic-static guarantee - something worth naming
+      # per object. A namespace-scope const is initialised before main, and
+      # so before any worker exists. Neither is writable afterwards.
+      if(NOT is_static)
+        continue()
+      endif()
       set(kind "static const object")
     elseif(decl MATCHES "^thread_local([^A-Za-z0-9_]|$)")
-      set(kind "static thread_local object")
-    elseif(decl MATCHES "^inline([^A-Za-z0-9_]|$)")
-      # `static inline` on a data member is a definition; on a function it is
-      # a linkage hint. Not used in this tree, so it is not classified here.
-      set(kind "static inline declaration")
+      set(kind "${what} thread_local object")
     else()
-      # No specifier. Either a static FUNCTION - which holds nothing - or a
-      # bare mutable static object, which is the hazard. The parameter list
-      # is what separates them: a function's arguments are DECLARATIONS
+      # No specifier. Either a FUNCTION - which holds nothing - or a bare
+      # mutable object, which is the hazard. The parameter list is what
+      # separates them: a function's arguments are DECLARATIONS
       # (`const Vec3 &min`, `double a`), an object's constructor arguments
       # are expressions.
       set(params "")
@@ -280,7 +415,15 @@ than passing it (see the header).")
           continue() # a parameter list: this is a function
         endif()
       endif()
-      set(kind "static object with no const/constexpr/thread_local")
+      # A namespace-scope line with no parentheses at all and no type in
+      # front of a name is a wrapped declarator, not a declaration - the
+      # return type of a function whose name clang-format put on the next
+      # line. The chunk that STARTS at the name will be classified on its
+      # own, so there is nothing lost by passing this one.
+      if(NOT is_static AND NOT decl MATCHES "[A-Za-z0-9_>&*] +[&*]*[A-Za-z_]")
+        continue()
+      endif()
+      set(kind "${what} object with no const/constexpr/thread_local")
     endif()
 
     # An object. Name it, then ask the allowlist. The declarator is whatever
@@ -292,7 +435,7 @@ than passing it (see the header).")
       set(name "${CMAKE_MATCH_1}")
     endif()
     if(name STREQUAL "")
-      add_finding("${rel}:${lineno}: a `static` object whose name this checker \
+      add_finding("${rel}:${lineno}: a ${what} object whose name this checker \
 could not read: ${shown}")
       continue()
     endif()
