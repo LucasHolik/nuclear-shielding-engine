@@ -390,11 +390,48 @@ $ "FOM" = 1/(R^2 T), $ <eq:fom>
 variance-reduction technique is worthwhile exactly when it raises the FOM.
 
 #impl[
-  Every tally in the engine carries $sum x_k$ and $sum x_k^2$ from day one,
-  so every result ships with an error bar. A Monte Carlo number without an
+  Every tally in the engine carries first and second moments from day one, so
+  every result ships with an error bar. A Monte Carlo number without an
   uncertainty is not a result, and validation against XCOM or Geant4 is
   meaningless without it. Tallies are per-thread and reduced at the end of
   a run.
+
+  *The stored state is $(N, hat(x), M_2)$, not $(sum x_k, sum x_k^2)$.* The
+  two routes compute the same $M_2 = sum_k (x_k - hat(x))^2$ and differ only
+  in how they get there. Expanding the square first obtains an answer of size
+  $N sigma^2$ by subtracting two quantities of size $N hat(x)^2$, so its
+  accuracy carries a conditioning penalty of $(hat(x)\/sigma)^2$ — a factor
+  the *shape of the tally* decides, not the algorithm. Welford's recurrence
+
+  $ N <- N + 1, quad
+    d = x - hat(x), quad
+    hat(x) <- hat(x) + d/N, quad
+    M_2 <- M_2 + d (x - hat(x)) $ <eq:welford>
+
+  works on the scale of the deviations throughout and never subtracts one
+  large quantity from another, so the relative error of the variance sits at
+  the $epsilon sqrt(N)$ floor whatever that ratio is. Measured over ten orders
+  of magnitude of $sigma\/hat(x)$ before it was adopted: the expanded form
+  tracks $(hat(x)\/sigma)^2$ exactly as the algebra predicts and has no
+  correct digits left at $sigma\/hat(x) tilde 10^(-6)$, while Welford is flat.
+  On this engine's own tallies both forms are fine — a deep-penetration tally
+  has $sigma > hat(x)$, which puts the factor below one — and that is the
+  point of the choice rather than an argument against it: the accuracy of one
+  form depends on the tally you happen to write, and the other's does not.
+
+  Two accumulators over *disjoint* history sets combine by Chan's
+  parallel-axis identity, which is what lets a run be split into chunks and
+  folded back together:
+
+  $ N = N_A + N_B, quad d = hat(x)_B - hat(x)_A, quad
+    M_2 = M_(2,A) + M_(2,B) + d^2 (N_A N_B)/N, quad
+    hat(x) = hat(x)_A + d N_B/N. $ <eq:chan>
+
+  Neither this nor floating-point addition is associative, and the engine
+  claims no such thing: the master tally is the *left fold* of the chunk
+  partials in ascending chunk index, and results are identical at any thread
+  count because that order is fixed — not because of any algebraic property
+  of the merge.
 
   *Phase 4 measurement (logged, not assumed).* For the 1-D slab transmission
   and deposition tallies, implicit capture + roulette is unbiased and lowers
