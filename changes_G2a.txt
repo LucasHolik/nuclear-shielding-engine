@@ -1,0 +1,574 @@
+CHANGES — PHASE 9, STAGE G2a (THE ARITHMETIC)
+=============================================
+
+What this file is: the working record of stage G2a, written as it landed, on
+the model of the changes_G1.txt this project kept for stage G1. It is raw
+material for the stage review, not documentation — the durable version of
+anything here belongs in ARCHITECTURE.md, docs/edge_cases.txt, the headers, or
+plan.txt's "STAGE G2 - AS LANDED", and is already there. Retire this file when
+the stage closes, as G1's was.
+
+Branch:  claude/part-g2a-implementation-i7xf7c
+Base:    b85844c (Merge pull request #81 — the G2 plan)
+Commits: three, one per planned commit, suite green at each
+           4f21b57  C1 (P9.7)  the D16 thread-safety audit + its guard
+           fde2f46  C2 (P9.8)  MomentAccumulator -> Welford/Chan, sum() deleted
+           3a6fc2e  C3 (P9.8)  the merge chain + ChunkPartial
+Date:    2026-08-11
+Plan:    plan.txt, "G2a - THE ARITHMETIC (C1-C3; P9.7 and P9.8)"
+
+
+WHAT G2a IS, AND WHAT IT DELIBERATELY IS NOT
+--------------------------------------------
+
+IS: the audit that gates the threads, the accumulator's new form, and the
+merge chain above it. No threads, no new run entry point, nothing concurrent
+anywhere in the diff — so nothing in this part can be blamed on threading and
+nothing in G2b can be blamed on the statistics.
+
+IS NOT: `run(n, opts)`, the chunked reduction, the partial pool, cancellation,
+the observer, AsyncRun, `--threads` / `--chunk`, the TSan job. Those are G2b
+and G2c. NOTHING IN THE ENGINE CALLS THE MERGE CODE YET — the same resting
+state G1 shipped TallySet in, and the reason C3's tests drive the merge
+directly rather than through a run.
+
+The app diff is EMPTY, which G2-D15 says it must be (the app runs no
+simulation until G5). Verified rather than assumed: the 60-frame headless
+smoke still exits 0.
+
+
+DIFF AT A GLANCE
+----------------
+
+    ARCHITECTURE.md                                 |   36 +-
+    docs/edge_cases.txt                             |   65 +
+    docs/physics_and_simulation.typ                 |   41 +-
+    docs/physics_and_simulation.pdf                 | (rebuilt)
+    engine/CMakeLists.txt                           |    1 +
+    engine/include/nse/sim/chunk_partial.hpp        |  133 +   NEW
+    engine/include/nse/sim/tally_set.hpp            |   27 +-
+    engine/include/nse/tally/binned_history_accumulator.hpp | 67 +
+    engine/include/nse/tally/energy_deposition_tally.hpp    | 26 +
+    engine/include/nse/tally/moment_accumulator.hpp |  105 +-
+    engine/include/nse/tally/surface_tally.hpp      |   46 +-
+    engine/include/nse/tally/track_length_tally.hpp |   36 +
+    engine/src/sim/chunk_partial.cpp                |  218 +   NEW
+    plan.txt                                        | 1186 +
+    tests/CMakeLists.txt                            |   13 +
+    tests/engine/sim/test_chunk_partial.cpp         |  543 +   NEW
+    tests/engine/sim/test_run_setup.cpp             |   51 +-
+    tests/engine/tally/test_tallies.cpp             |  180 +
+    tests/engine/transport/test_importance_splitting.cpp |  6 +-
+    tests/process/check_thread_safety.cmake         |  352 +   NEW
+
+Nothing under engine/src/{transport,physics,geometry} changed. Nothing under
+app/ or cli/ changed. That is the scope fence holding.
+
+
+C1 (4f21b57) — THE D16 THREAD-SAFETY AUDIT, AND ITS GUARD (P9.7)
+================================================================
+
+Landed FIRST on purpose: D16 exists so the audit gates the threads rather than
+being written after them.
+
+THE SWEEP — WHAT WAS LOOKED FOR AND WHAT WAS FOUND
+--------------------------------------------------
+Over engine/include + engine/src, 111 files at the time (113 after C3).
+
+  1. `mutable`                       ZERO. The only textual hit is the sentence
+                                     "the engine has no mutable state" in a
+                                     comment in scenario_compile.cpp — which is
+                                     exactly why the guard strips comments.
+  2. namespace-scope mutable globals ZERO.
+  3. `const_cast`                    ZERO.
+  4. process-global state            NONE touched: no std::locale::global, no
+                                     setlocale, no getenv, no C rand/srand.
+                                     The one locale interaction is
+                                     src/sim/classic_locale.hpp's ImbueClassic,
+                                     which imbues ONE ostream for a scope and
+                                     restores it, on the report/writer path,
+                                     not the run path.
+  5. `static`                        Three kinds, all accounted for:
+       (a) `static constexpr` compile-time constants — kBoundaryBump,
+           kMaxVoidHops, kOutside, the 8-point Gauss-Legendre nodes/weights,
+           kMaxZ, npos. Not state.
+       (b) static MEMBER FUNCTIONS — the CSG shape factories,
+           MappedFile::map/read/from_buffer, DataLibrary::open/from_file,
+           Material::from_atom_fractions / from_weight_fractions and its
+           private build helpers, SlabGeometry::stack,
+           KalbachSampler::sample_mu,
+           MultipleScatteringSampler::single_scatter_moments. Functions hold
+           nothing.
+       (c) FIVE OBJECTS — the engine's entire non-const static surface:
+             engine/src/physics/process.cpp            `photons`
+             engine/src/physics/electron_process.cpp   `photons`
+             engine/src/data/multiple_scattering_sampler.cpp  `cdf`
+                 static thread_local scratch buffers. Per-thread by
+                 construction, cleared/assign()ed before every use.
+             engine/src/data/presets.cpp               `entries`
+             engine/src/tally/dose_tables.cpp          `table` (x2)
+                 function-local `static const` tables, built once under the
+                 C++11 magic-static guarantee and read-only after, handed out
+                 as const references.
+
+THE OBJECT GRAPH, OBJECT BY OBJECT
+----------------------------------
+The property that makes each safe is the same one every time: everything a
+transport call reaches is reached through a `const` path.
+
+  Navigator (CsgNavigator, SlabGeometry) — find_cell / distance_to_boundary
+      are const virtuals; the loops hold `const Navigator &`. No caching, no
+      lazily-built acceleration structure; the CSG tree is built at
+      construction.
+  Material — every transport-time entry point is const. The four non-const
+      methods (bind, bind_electron, bind_neutron, the private build_* helpers)
+      are all BIND-TIME, before a run exists. G1 already proved sharing one
+      bound Material between cells is bit-inert.
+  DataLibrary / MappedFile — MappedFile owns an OS mapping released in its
+      destructor; `void *map_base_` is the only non-const pointer member in the
+      engine outside the tallies and nothing writes through it after
+      construction. DataLibrary hands out std::span<const double>.
+  ProcessManager / ElectronProcessManager / NeutronProcessManager and every
+      Process — Process::sample() is const, as are the managers' sigmas/sample
+      entry points; they are handed to the loops as const & / const *.
+  The samplers (multiple-scattering, soft-loss, Kalbach, neutron spectrum,
+      tabulated A/E, relaxation) — all sampling methods const. The one scratch
+      buffer among them is 5(c)'s `cdf`.
+  Source — emit() is const. WattSpectrumSource holds its inner Source by const
+      reference (G1-O3's interior-pointer rule, unchanged).
+  LoopConfig — a VALUE, copied into each loop, so nothing is shared even in
+      principle.
+  Tallies — THE ONE WRITABLE THING, deliberately: seven raw non-const pointers
+      written on every scoring segment.
+
+THE RESULT THAT MATTERS IS THE NEGATIVE ONE. Nothing was found and nothing was
+fixed — but "Tallies is the ONLY writable object in the graph" is what makes
+G2-D4's partial SUFFICIENT. There is no second writable thing hiding behind
+the physics that a worker would also have to clone. G2b's worker is "its own
+Rng, its own ParticleStack, its own tallies, everything else shared and const"
+as STATED, not as hoped.
+
+WHAT THE SWEEP DOES NOT PROVE, said plainly (G2-D1(c)): not the absence of a
+race. It proves the absence of the two constructs that make one easy. The
+evidence for no race is V-P9a (bit-identical results across thread counts) and
+TSan — both arrive with the threads, in G2b and G2c.
+
+THE GUARD — tests/process/check_thread_safety.cmake
+---------------------------------------------------
+Registered as the ctest case "thread safety: the engine declares no shared
+mutable state", on the `ci parity` idiom: a cmake -P scan of the SOURCE, so one
+platform running it is enough, and a red test rather than a refused configure.
+
+  ACCEPTS   `static constexpr` (a compile-time constant is not state), and
+            static FUNCTIONS, recognised by having a parameter list — a
+            function's arguments are declarations (`const Vec3 &min`,
+            `double a`), an object's constructor arguments are expressions.
+  REFUSES   any `mutable`, and any other `static` object not on the allowlist.
+  REFUSES   anything it CANNOT CLASSIFY. A checker that shrugged at a
+            construct it did not understand would report "clean" for exactly
+            the novel spelling a future defect arrives in.
+  ALLOWLIST the five objects above, each with the reason it is safe written
+            beside it — and checked IN BOTH DIRECTIONS: an entry matching
+            nothing in the tree is a failure too, so the list cannot rot into
+            a record of things that used to be true.
+  STRIPS    comments and string literals before matching. The tree already
+            says "the engine has no mutable state" in a comment and discusses
+            neutrons scattering off "static targets" in a dozen more; a scan
+            that fired on writing ABOUT the rule would be switched off inside
+            a week.
+
+DRIVEN, NOT READ. Verified red on five injected constructs, each reported at
+the right file and line, then green again with them removed:
+    mutable double cache_ = 0.0;              -> caught
+    static int calls = 0;                     -> caught
+    static std::vector<double> shared;        -> caught
+    static MomentAccumulator seeded(1.0, 2.0);-> caught
+    static const int table[3] = {1, 2, 3};    -> caught (not allowlisted)
+
+TWO CMAKE HAZARDS FOUND BY DRIVING IT, both fixed and both written into the
+scan's header. Each makes a checker report "clean" over a file it silently
+stopped reading, which is worse than a checker that fails:
+
+  * A CMAKE LIST DROPS EMPTY ELEMENTS. Blank and comment-only source lines
+    vanish, and every line number after them shifts — a checker that reports
+    the WRONG PLACE. Fixed: each line carries a leading `@` sentinel so no
+    element is ever empty; it is stripped on the way out.
+  * CMAKE'S LIST SPLITTING STOPS HONOURING `;` AFTER AN UNMATCHED `]`.
+    `x];y;z` is ONE element. The real line
+        const double u = 1.0 - rng.next_double();   // (0, 1]
+    in multiple_scattering_sampler.cpp therefore swallowed the fifty lines
+    after it — including the `static thread_local cdf` the allowlist was
+    written to match. The scan came back CLEAN over a file it had stopped
+    reading at line 358. Fixed: `;`, `[` and `]` are substituted out to tokens
+    for the whole scan and put back only when a finding is printed.
+
+AND IT EARNED ITS KEEP INSIDE ITS OWN STAGE. C3's slot-name table went in as a
+function-local `static const char *const kNames[]`; the scan turned the suite
+red on it two commits after landing. It became `constexpr` rather than being
+allowlisted, so the allowlist is still exactly the five objects the audit
+found. The drift the scan was written for is "a static added to a file nobody
+re-reads"; the first one it caught was this stage's own.
+
+
+C2 (fde2f46) — MomentAccumulator -> WELFORD/CHAN, sum() DELETED (P9.8)
+======================================================================
+
+NUMBER-MOVING COMMIT ONE, alone in its commit by design so a surprise has
+exactly one candidate. EVERY ERROR BAR IN THE PROJECT MOVED IN ITS LAST ULPS,
+once, everywhere at once.
+
+THE CHANGE
+----------
+Stored state was (sum x, sum x^2, max, count). It is now (count, mean, M2,
+max):
+
+    add(x)     ++N;  d = x - mean;  mean += d/N;  M2 += d*(x - mean)
+    merge(B)   N = N_A + N_B;  d = mean_B - mean_A
+               M2 = M2_A + M2_B + d^2 * N_A*N_B/N
+               mean = mean_A + d*N_B/N;   max = max(max_A, max_B)
+    clear()    back to a freshly constructed accumulator
+
+Readers keep their meanings (mean, sample_variance, variance_of_mean,
+std_error, relative_error, figure_of_merit, count, max_score) and gain m2().
+The `var < 0 ? 0` clamp STAYS: under Welford each M2 increment is non-negative
+in exact arithmetic so it should never fire, which is why it stays — a clamp
+that never fires costs one predictable branch and a clamp that does fire is a
+bug report.
+
+THE DEGENERATE MERGES ARE CODE, NOT LUCK. merge with N_B = 0 returns
+unchanged; merge INTO an empty accumulator copies (the general formula divides
+by the combined N, and the chunked reduction really does produce empty
+partials — a pool instance that never ran, a cancelled run's untouched slot).
+Both have their own test; so does merging two empties.
+
+WHY, AND IT IS A PROPERTY RATHER THAN A NUMBER (plan O9, decided by Lucas):
+the shape of the data should not be a factor in precision. Expanding the
+square first obtains an answer of size N*sigma^2 by subtracting two quantities
+of size N*mean^2 — a conditioning penalty of (mean/sigma)^2 that the FORM
+inflicts on itself. Welford works on the scale of the deviations throughout.
+
+sum() IS REMOVED rather than kept as mean()*count(). A derived sum() looks
+exactly like stored state at a call site while being a different number in its
+last ulps, so a test comparing two runs' sum() would pass while the spread it
+was meant to pin had gone.
+
+THE 13 CALL SITES (recounted; all in two test files, none in engine/, cli/ or
+app/):
+  * tests/engine/sim/test_run_setup.cpp x12 — all A/B comparisons of two runs.
+    They did NOT become mean()*count(). They became a `require_same_moments()`
+    helper comparing (count, mean, M2, max) — what is STORED. That is strictly
+    stronger than what they asserted before and is the rule V-P9a will follow.
+  * tests/engine/transport/test_importance_splitting.cpp:349 — the overdone-VR
+    tripwire `max_score() < 0.02 * sum()` became the same inequality against
+    `mean() * count()`, which is what it meant.
+
+DOCS IN THE SAME COMMIT (the standing rule)
+-------------------------------------------
+  * moment_accumulator.hpp's convention block rewritten: the stored form, the
+    error-law argument, Chan's merge, why there is no sum(), and the statement
+    that merge is NOT associative and that thread-count invariance comes from
+    the fold ORDER being fixed.
+  * docs/physics_and_simulation.typ — the #impl note under @eq:stats claimed
+    "every tally carries sum x_k and sum x_k^2". Replaced, with two new
+    equations (@eq:welford, @eq:chan) and the paragraph on the left fold. PDF
+    rebuilt with the Python `typst` package (0.15.0), per CLAUDE.md.
+  * docs/edge_cases.txt — three entries: the one-time last-ulp shift, the
+    absence of sum(), and merge not being associative.
+
+THE O1 SWEEP, RE-RUN ON THIS SOURCE (not inherited — O1's own note says so)
+--------------------------------------------------------------------------
+Nineteen files carry a bit-exactness claim. Every one of them is either:
+
+  (a) TWO RUNS MADE INSIDE ONE TEST THROUGH THE SAME CALL — so a uniform
+      change to the accumulator moves both arms identically. V5 ordering and
+      repeat-run determinism (test_determinism), the importance-map A/B
+      (test_importance_splitting), MS-off (test_electron_multiple_scattering),
+      mu_cut-off (test_electron_mixed_elastic), the E5 factory default
+      (test_electron_e5), thermal-off reproducing N3 (test_neutron_n4), N5's
+      all-null arm (test_neutron_n5), same-seed 3-D (test_transport_3d),
+      shuffled-order electrons (test_electron_transport), and G1's own
+      de-duplication and compiled-vs-hand-wired A/Bs (test_run_setup); or
+
+  (b) ABOUT SOMETHING THE ACCUMULATOR DOES NOT TOUCH — an RNG stream
+      (test_rng), an adapter's mu against Material's (test_attenuation), a
+      scenario round trip's doubles (test_scenario_io, test_scenario), an XCOM
+      unit conversion (test_xcom_regression), a flux-to-dose grid hit
+      (test_dose).
+
+NO TEST compares a variance, standard error, R or FOM against a frozen
+constant, at any tolerance. Checked directly as well as by category: a grep
+for every WithinRel/WithinAbs at 1e-13 or tighter returns only closed-form
+physics and geometry identities.
+
+RESIDUAL RISK IS UNCHANGED AND IS THE DESIGN'S, NOT THE SUITE'S: this survives
+while there is exactly ONE summation order (D4(a)).
+
+THE CASK SMOKE, BEFORE AND AFTER
+--------------------------------
+`nse_cask_convergence 400 20 0x4E35CA5B`, Release, this container, built from
+the commit before and the commit after. EVERY PHYSICS NUMBER IS DIGIT-FOR-DIGIT
+IDENTICAL at the six significant figures the driver prints:
+
+    detector neutron flux       1.006220e-07   (R = 0.3499)
+    detector capture-gamma flux 2.914164e-07   (R = 0.0518)
+    detector neutron dose       2.962748e-05 pSv/src
+    detector photon  dose       5.843131e-07 pSv/src
+    detector TOTAL   dose       3.021179e-05 pSv/src
+    resin residual fraction     1.982e-07
+    ensemble energy residual    1.172e-03
+    coupled arm TOTAL dose      2.819079e-05 pSv/src
+    kerma-vs-coupled delta      -6.69 %
+
+The ONLY lines that moved:
+
+    wall clock (kerma)   9.7 s  -> 10.0 s     ratio 1.031
+    FOM (map on)         8.4422e-01 -> 8.2046e-01   ratio 1.029
+    FOM (map off)        1.9698e-01 -> 2.0124e-01
+
+R is identical to four digits in both arms, and FOM = 1/(R^2 T) — so the FOM
+moved because T did. That is a shared container's noise, not the arithmetic:
+this change cannot move a FOM without moving the R it is computed from. Every
+N5 bound is green and NONE was re-derived or loosened.
+
+These reproduce G1's recorded "after the Air merge" set digit for digit at the
+six figures printed, which is also a check that the branch base is what it
+should be.
+
+THE PROPERTY IS PINNED BY A TEST, not by the measurement that chose it
+----------------------------------------------------------------------
+"the accumulator's precision does not depend on the data's shape" runs the
+accumulator over
+
+    x_k = 1 + k * 2^-32,   k = -1000 .. 1000
+
+— a sample whose variance is EXACT IN BINARY (the offsets are multiples of the
+ulp, the mean is exactly 1, and sum (x_k - 1)^2 = 2^-64 * 667667000), so no
+reference implementation's rounding enters the comparison. Spread/mean is
+~1.3e-7, and the two forms on this sample, measured here:
+
+    exact       1.80971502974219822e-14
+    (S1, S2)    5.45696821063756954e-15    relative error 6.985e-01
+    Welford     1.80971502974219822e-14    relative error 0.000e+00
+
+The old route has NO correct digits; the new one is exact to the last bit. The
+test is therefore discriminating rather than decorative.
+
+
+C3 (3a6fc2e) — THE MERGE CHAIN AND ChunkPartial (P9.8)
+======================================================
+
+THE CHAIN
+---------
+    MomentAccumulator -> BinnedHistoryAccumulator -> each tally -> ChunkPartial
+
+clone_empty() / merge() / clear() on BinnedHistoryAccumulator, SurfaceTally,
+TrackLengthTally and EnergyDepositionTally, and `sim::ChunkPartial` over
+`transport::Tallies`. The SHAPE lives with the tally that knows it (regions,
+edges, volumes, mode), so the reduction above never learns what a mode or an
+edge grid is.
+
+WHY THE PARTIAL IS OVER THE WIRING STRUCT AND NOT TallySet (G2-D4) — the
+decision the whole reduction turns on. Simulation scores through seven
+pointers to caller-owned objects, and half the suite hands it hand-wired
+locals on purpose (G1-D12). A TallySet-shaped partial would leave those runs
+on the old sequential summation order — two summation orders in one engine,
+which test_run_setup.cpp's hand-wired-vs-compiled bit-exact A/B would turn red
+the day it landed, for reasons with nothing to do with physics.
+
+THE PROMISE IN tally_set.hpp IS CORRECTED HERE, in the commit that decides not
+to keep it — the header said G2 would grow clone_empty()/merge() there, and
+now says why it does not and where the partial went instead. Two other stale
+sentences in the same header were corrected with it (G5's Run button, and the
+pool holding unique_ptr<ChunkPartial> rather than unique_ptr<TallySet>).
+
+THE DIRTY FLAG (G2-D5)
+----------------------
+`dirty_` on BinnedHistoryAccumulator and SurfaceTally: set in score(), cleared
+in commit(), exposed as dirty(). merge() and clear() THROW on a dirty tally.
+
+"A history is open" cannot be read off the buffer — a history that scored
+nothing is legal and leaves all zeros, indistinguishable from a committed one.
+Maintained in RELEASE as well as Debug, deliberately: a flag that existed only
+in Debug would make the two builds different shapes, and this one is the
+difference between "a chunk silently lost one history's scores" (wrong by
+exactly one history's worth, forever) and an exception naming the tally.
+
+One consequence worth knowing, and it is intentional: score() marks the
+history open even when the bin index is out of range and nothing is buffered.
+The flag means "a score arrived during this history", and out-of-range scoring
+is a normal event (energy leaving the tallied regions), not an error.
+Recorded in edge_cases.txt.
+
+THE GUARDS
+----------
+  * static_assert(sizeof(transport::Tallies) == 7 * sizeof(void *)) beside the
+    partial. Adding a slot BREAKS THE BUILD until the partial clones it. An
+    uncloned slot reads ZERO at every thread count, so V-P9a — which compares
+    thread counts against each other — would pass happily; the only thing that
+    would catch it is a test asserting that particular tally is non-zero, and
+    a new slot's first day is precisely when no such test exists yet.
+  * ALIASED SLOTS REFUSED (std::invalid_argument), at BOTH DOORS: construction
+    AND the fold. The second door is not belt-and-braces — a merge_into handed
+    a different wiring than the partial was cloned from would otherwise walk
+    straight past the constructor's check and merge one object twice.
+    This names a landmine that was ALREADY THERE: commit_tallies() commits each
+    non-null slot once per history, so one object wired into two slots is
+    committed TWICE per history today, its N inflated, its mean halved and its
+    error bar meaningless. Nothing in the tree does it and nothing ever
+    detected it. Recorded in edge_cases.txt.
+
+TWO DECLARED DIVERGENCES FROM G2-D4
+-----------------------------------
+1. merge_into TAKES A SECOND PARAMETER. The plan's signature is
+   `merge_into(const transport::Tallies &master) const`. The four audit
+   accumulators (source / deposited / escaped / q_released) are NOT in the
+   wiring struct — Simulation keeps them as locals — so a one-parameter
+   merge_into could not fold them anywhere. They are grouped as an
+   `AuditMoments` struct and the signature is
+   `merge_into(const transport::Tallies &, AuditMoments &)`.
+   REJECTED ALTERNATIVE: leave the audit to a second call by the caller. That
+   is exactly the "forgot one" failure the sizeof static_assert exists to
+   prevent for slots. ONE call folds a whole chunk.
+   Consequence the plan already names: RunResult's four means become
+   merge-order products too, not sequential sums.
+
+2. THE REFUSALS ARE ALL-OR-NOTHING, which the plan does not ask for. Checking
+   each slot as it merged would leave the master holding a chunk folded into
+   three of its seven tallies when the fourth refused — a state no caller can
+   unwind and no later result looks wrong from. merge_into validates EVERY slot
+   (aliasing, present-or-absent, same shape, no open history) before it merges
+   ANY, and clear() does the same.
+   This needed one small addition to the public tally surface:
+   `same_shape_as()` on the two binned tallies, which merge() then uses as
+   well — so the shape rule has ONE definition rather than two.
+
+SHAPE EQUALITY IS EXACT. A volume or an energy edge that differs in its last
+bit is a different tally, and merging the two would produce a flux nobody could
+attribute to a geometry. Pinned by a test that nudges one edge by
+std::nextafter.
+
+
+TESTS ADDED
+===========
+
+Suite: 453 ctest cases at the branch base -> 469 with NSE_BUILD_APP=OFF and
+472 with it ON. 879 Catch2 cases in the binary.
+
+tests/process/check_thread_safety.cmake (C1)
+    1 ctest script case: "thread safety: the engine declares no shared mutable
+    state".
+
+tests/engine/tally/test_tallies.cpp (C2), 6 new Catch2 cases:
+    the accumulator's precision does not depend on the data's shape
+    merging two halves reproduces a single pass over both
+    merging unequal partials is exact for a two-point sample
+    the degenerate merges are code, not luck        (4 sections)
+        - merging an empty partial changes nothing, bit for bit
+        - merging INTO an empty partial copies, bit for bit
+        - merging two empties leaves an empty
+        - two singletons merge to the pair
+    clear leaves a freshly constructed accumulator
+
+tests/engine/sim/test_chunk_partial.cpp (C3), 10 new Catch2 cases,
+1001 assertions:
+    a chunk partial clones the wired slots and scores into its own
+    a partial clones only the slots that are wired
+    a partial refuses aliased slots            (constructor AND fold)
+    merging refuses a wiring it was not cloned from     (4 sections:
+        missing slot / different region count / edges differing in their last
+        bit / the refusal leaves the master untouched)
+    merging or clearing an open history is refused
+    a history that scores nothing is still a history
+    clear leaves a partial indistinguishable from a fresh clone
+    an empty partial folds as a no-op, and a fold into an empty master copies
+    the fold is a left fold in chunk order, and execution order is free
+    a folded run agrees with the unchunked one to rounding
+
+TWO TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
+
+  * "a folded run agrees with the unchunked one TO ROUNDING" (1e-12 on means,
+    1e-10 on M2) — NOT bit-for-bit, because it is not bit-for-bit and no test
+    should say it is. Floating-point addition is not associative and neither
+    is Chan's combination. A test named "merge is associative" would be
+    asserting something false about doubles and would eventually be "fixed" by
+    loosening it, which is the booby trap D4(a) already refused once.
+
+  * THE ORDER IS PINNED AS LOAD-BEARING, not assumed. In "the fold is a left
+    fold in chunk order", the same partials folded in DESCENDING index order
+    are REQUIRED to differ in at least one M2. If that ever stopped being
+    true, every "bit-identical across thread counts" claim in the project
+    would be resting on nothing. The count, which is an integer, is asserted
+    order-blind in the same case.
+
+
+DRIVING — INJECTED DEFECTS, EACH VERIFIED RED THEN REVERTED
+===========================================================
+
+G1's lesson applied ("DRIVE IT. Every one of the 50 findings was found by
+running something").
+
+  C1  mutable member injected into surface_tally.hpp        -> scan red, right line
+  C1  static int counter injected                           -> scan red, right line
+  C1  static std::vector injected                           -> scan red, right line
+  C1  static Foo f(1, 2) injected                           -> scan red, right line
+  C1  static const table injected                           -> scan red, right line
+  C2  the (S1,S2) route computed side by side against the
+      new one on the exact-variance sample                  -> 0.70 vs 0.00 rel err
+  C3  flux_electron dropped from merge_into                 -> 1 case red
+  C3  dirty_ never set in score()                           -> 1 case red
+
+The C1 scan also caught a REAL construct it was not aimed at — C3's own
+slot-name table — two commits after it landed.
+
+
+GATE RESULT (G2a)
+=================
+
+GREEN, every item the plan lists:
+
+  * full suite in ALL FOUR configurations, NSE_WERROR=ON:
+        Release, NSE_BUILD_APP=OFF   469/469
+        Release, NSE_BUILD_APP=ON    472/472
+        Debug,   NSE_BUILD_APP=OFF   469/469
+        Debug,   NSE_BUILD_APP=ON    472/472
+  * merge-algebra tests green, and driven;
+  * O1 sweep re-run on this source, result in C2's commit message;
+  * cask smoke before/after in C2's commit message, every N5 bound green and
+    none re-derived or loosened;
+  * moment_accumulator.hpp's convention block and the write-up's statistics
+    section rewritten in the SAME COMMIT as the code; PDF rebuilt;
+  * D16 findings recorded in plan.txt "STAGE G2 - AS LANDED"; drift scan green;
+  * lint green under the PINNED formatters — clang-format 22.1.8 over 201
+    files, ruff 0.16.1 format --check and ruff check over tools/data_pipeline;
+  * 60-frame headless app smoke (xvfb + llvmpipe) exits 0.
+
+THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
+or Windows host was available, so those platforms' jobs are reasoned and
+unexecuted for this stage too. CI parity is unaffected — G2a adds no CI job
+(the `ci parity` case is green), and the one new ctest case is a source scan
+that is platform-independent by construction.
+
+
+WHAT G2b INHERITS
+=================
+
+  * TALLIES THAT MERGE. clone_empty() / merge() / clear() all the way down,
+    with the degenerate cases (empty, singleton, mismatched, dirty) already
+    decided and tested rather than discovered inside a reduction.
+  * A PARTIAL THAT IS ALREADY THE FORWARD-LOOKING SHAPE. G3's mesh slot and
+    G4's recorder are members ADDED to ChunkPartial, not a rework of the pool,
+    the drain or the back-pressure — and the sizeof static_assert makes
+    "adding a slot" a build break rather than a silent zero.
+  * AN ACCUMULATOR WHOSE PRECISION DOES NOT DEPEND ON THE TALLY, so the
+    remaining last-ulp sensitivity in G2b is grouping alone (C4's shift), with
+    the accumulator's shift already spent and measured.
+  * A SCAN THAT WILL SPEAK UP the next time a `static` appears in the engine —
+    which is the shape the first threading defect is most likely to take.
+  * THE NEGATIVE AUDIT RESULT, which is the licence for the worker's design:
+    Tallies is the only writable object in the run graph.
+
+STILL OPEN FOR G2b/G2c, unchanged by this stage: everything in the G2b and G2c
+work packages, plus G2-O1 (the SECOND last-ulp shift, C4's grouping), G2-O2
+(TSan's cost and blind spot), G2-O3 (merge cost at G3's mesh sizes — C9
+measures the cask figure), G2-O5 (per-chunk loop construction — measured at
+C9, not assumed), and G2-O7 (the observer's cadence is not deterministic).
