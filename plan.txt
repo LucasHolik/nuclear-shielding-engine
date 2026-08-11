@@ -1846,6 +1846,137 @@ G2-O8. O5 (do the standalone drivers retire into nse_cli?) STAYS OPEN, and G2
        the CLI. Revisit at close-out (G6), per plan.
 
 
+STAGE G2 - AS LANDED
+====================
+
+Written as each part closes and consolidated at G2c, on G1's model. Numbers
+here were RUN, in the session that recorded them.
+
+
+G2a - AS LANDED (in progress)
+-----------------------------
+
+C1 (P9.7) - THE D16 THREAD-SAFETY AUDIT
+.......................................
+
+The sweep, run over engine/include + engine/src on the G2a source (111 files).
+RESULT: the engine holds nothing writable that two workers would share. Below
+is the whole of it, INCLUDING the objects that were fine, because an audit
+whose output is "looks clean" is not an audit (G2-D1(a)).
+
+1. `mutable`: ZERO occurrences in engine/include or engine/src. The one
+   textual hit is the sentence "the engine has no mutable state" in a comment
+   in engine/src/sim/scenario_compile.cpp - which is exactly why the scan
+   strips comments before it matches (G2-D1(b), and it is the reason written
+   into the scan's header).
+2. STATICS: every `static` in the engine is one of three things.
+     (a) `static constexpr` - compile-time constants (kBoundaryBump,
+         kMaxVoidHops, kOutside, the Gauss-Legendre nodes/weights, kMaxZ,
+         npos). Not state.
+     (b) `static` MEMBER FUNCTIONS - the factory/helper surface (CSG shape
+         factories, MappedFile::map/read/from_buffer, DataLibrary::open/
+         from_file, Material's from_*_fractions and its private build
+         helpers, SlabGeometry::stack, KalbachSampler::sample_mu,
+         MultipleScatteringSampler::single_scatter_moments). Functions hold
+         nothing.
+     (c) FIVE OBJECTS, and only five - the engine's entire non-const static
+         surface:
+           engine/src/physics/process.cpp `photons`
+           engine/src/physics/electron_process.cpp `photons`
+                 static thread_local scratch for the relaxation cascade's
+                 fluorescence photons, cleared before every use. Per thread,
+                 so safe by construction rather than by argument.
+           engine/src/data/multiple_scattering_sampler.cpp `cdf`
+                 static thread_local scratch for the elastic inverse-CDF
+                 draw, assign()ed to full size before every use. Same.
+           engine/src/data/presets.cpp `entries`
+           engine/src/tally/dose_tables.cpp `table` (photon and neutron)
+                 function-local `static const` tables, built once under the
+                 C++11 magic-static guarantee and read-only thereafter, handed
+                 out as const references. Safe for concurrent READERS, and the
+                 initialisation race is the one the language already closes.
+   All five are the allowlist in tests/process/check_thread_safety.cmake, each
+   with its reason beside it.
+3. NO NAMESPACE-SCOPE MUTABLE GLOBALS anywhere in the engine, and no
+   `const_cast`. Nothing touches process-global state either - no
+   `std::locale::global`, no `setlocale`, no `getenv`, no C `rand`. The one
+   locale interaction is sim/classic_locale.hpp's ImbueClassic, which imbues
+   ONE OSTREAM for a scope and restores it, and is on the report/writer path,
+   not the run path.
+4. THE OBJECT GRAPH A RUN TOUCHES, object by object, and the property that
+   makes each safe is the same one every time: everything reachable from a
+   transport call is reached through a `const` path, and C++ const on a member
+   forbids the write.
+     * Navigator (CsgNavigator, SlabGeometry): `find_cell` and
+       `distance_to_boundary` are const virtuals. The loops hold
+       `const Navigator &`. No caching, no lazily-built acceleration
+       structure - the CSG tree is built at construction.
+     * Material: every transport-time entry point (sigma_macro, mu_rho, the
+       sample_* family, the neutron channel lookups) is const. The FOUR
+       non-const methods are `bind`, `bind_electron`, `bind_neutron` and the
+       private `build_*` helpers - all bind-time, all before a run exists.
+       DataSet drives them once, and G1's de-duplication already proved
+       sharing one bound Material between cells is bit-inert.
+     * DataLibrary / MappedFile: MappedFile owns an OS mapping and releases it
+       in its destructor - `void *map_base_` is the only non-const pointer
+       member in the engine outside the tallies, and nothing writes through it
+       after construction. DataLibrary hands out `std::span<const double>`.
+     * ProcessManager / ElectronProcessManager / NeutronProcessManager and
+       every Process: `Process::sample()` is const, as are the managers'
+       sigmas/sample entry points. The managers own their processes by
+       unique_ptr and are handed to the loops as `const &` / `const *`.
+     * The samplers (multiple-scattering, soft-loss, Kalbach, neutron
+       spectrum, tabulated A/E, relaxation): all sampling methods const. The
+       one scratch buffer among them is (2c)'s `cdf`.
+     * Source: `emit()` is const. WattSpectrumSource holds its inner Source by
+       const reference (G1-O3's interior-pointer rule, unchanged here).
+     * LoopConfig: a value, COPIED into each loop - so a worker's loop has its
+       own, and nothing is shared even in principle.
+     * Tallies: THE ONE WRITABLE THING, and deliberately so - seven raw
+       non-const pointers, written on every scoring segment. This is not a
+       finding, it is the whole subject of G2-D4: the worker does not share
+       them, it gets a ChunkPartial's own objects through `view()`. The audit's
+       contribution here is the NEGATIVE result that Tallies is the ONLY such
+       object, so cloning the wired slots is sufficient - there is no second
+       writable thing hiding behind the physics that a partial would have to
+       clone as well.
+   NOTHING WAS FOUND, AND SO NOTHING WAS FIXED. That is a real result and not
+   an empty one: it is what makes G2b's worker "its own Rng, its own
+   ParticleStack, its own tallies, everything else shared and const" true as
+   stated rather than as hoped.
+5. WHAT THE SWEEP DOES NOT PROVE, said plainly (G2-D1(c)): not the absence of
+   a race. It proves the absence of the two CONSTRUCTS that make one easy. The
+   evidence that there is no race is V-P9a (bit-identical results across
+   thread counts) and TSan, and both arrive with the threads, in G2b and G2c.
+
+THE GUARD: tests/process/check_thread_safety.cmake, registered as the ctest
+case "thread safety: the engine declares no shared mutable state". It scans
+comment- and string-stripped text for `mutable` and for statics, accepts
+`static constexpr` and static member functions, and REFUSES everything else
+that is not on the allowlist - including a declaration it cannot classify. Its
+allowlist is checked in both directions: an entry matching nothing in the tree
+is a failure too, so the list cannot rot into a record of things that used to
+be true. Driven, not assumed: it was verified to go red on an injected
+`mutable` member, an injected `static int` counter, an injected
+`static std::vector`, an injected `static Foo f(1, 2)` and an injected
+`static const` table, each reported at the right file and line, then verified
+green again with them removed.
+
+TWO CMAKE HAZARDS ARE PINNED IN THE SCAN, because both produce a checker that
+reports "clean" over a file it silently stopped reading, and both were found
+by driving it rather than by reading it:
+  * a CMake list drops empty elements, so blank and comment-only source lines
+    vanish and every line number after them shifts. Each line carries a
+    leading `@` sentinel so no element is ever empty;
+  * CMake's list splitting stops honouring `;` after an unmatched `]`:
+    `x];y;z` is ONE element. A line ending `// (0, 1]` (which is real, in
+    multiple_scattering_sampler.cpp) therefore swallowed the fifty lines after
+    it, including the `static thread_local cdf` those lines contain - the scan
+    came back clean over a file it had stopped reading at line 358. `;`, `[`
+    and `]` are substituted out to tokens for the whole scan and put back only
+    when a finding is printed.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 

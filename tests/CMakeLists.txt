@@ -315,6 +315,18 @@ nse_add_script_test("ci parity: every workflow and its local runners describe th
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_ci_parity.cmake")
 
+# That the engine still holds nothing writable that two worker threads share
+# (plan.txt D16 / G2-D1(b)). The D16 audit found the engine clean; this is the
+# guard that keeps it so, because the drift it is aimed at - one scratch
+# `static` added to a sampler two phases from now - is invisible in a review
+# and produces a race no test result names. Same shape and same reasons as the
+# parity case above: it reads the SOURCE rather than the build, so one platform
+# running it is enough, and it refuses a construct it cannot classify rather
+# than passing it.
+nse_add_script_test("thread safety: the engine declares no shared mutable state"
+  "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_thread_safety.cmake")
+
 # The other half of the inventory - that every case nse_tests holds actually
 # reached ctest - can only be seen once the binary exists, so it is a ctest
 # case rather than a configure-time check.
