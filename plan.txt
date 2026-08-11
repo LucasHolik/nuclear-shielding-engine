@@ -212,7 +212,11 @@ D5. PROGRESS, CANCELLATION, AND SNAPSHOTS (Interface Segregation).
                                                    const TallySet&) = 0; };
     on_progress is called ONLY at a chunk merge, only from the merging
     thread, and the TallySet reference is valid only for the call's duration
-    (the GUI copies what its panels show, under its own lock). RunProgress
+    (the GUI copies what its panels show, under its own lock). [THE SECOND
+    PARAMETER IS REFINED AT G2-D7 to `const transport::Tallies &`: Simulation
+    scores through the wiring struct and has no TallySet to pass, and making
+    one mandatory would fork the summation order - see G2-D4. Everything else
+    in this paragraph stands.] RunProgress
     carries histories done/requested, chunks done, elapsed seconds, rate, and
     the running energy-audit means. `cancel` is polled between chunk
     dispatches; RunResult grows `cancelled` and `histories_requested`.
@@ -284,6 +288,21 @@ D8. TallySet (nse::sim): the owning bundle that makes D4, D5 and D6
     Two invariants the tests pin: merge is exactly associative in the order
     used (D4), and merging a partial with an UNCOMMITTED history in its buffer
     is a hard error (a chunk always ends on a history boundary).
+    [TWO CORRECTIONS FROM THE G2 PLAN, both marked here rather than edited in.
+    FIRST INVARIANT WITHDRAWN AT G2-D3: floating-point merge is not
+    associative and Chan's combination is not either, so that sentence
+    asserted something false about doubles. What the reduction needs, and what
+    the tests pin instead, is that the master is the LEFT FOLD of the partials
+    in ascending chunk index - which is what D4's guarantee actually rests on.
+    The second invariant stands, and G2-D5 says how it is made checkable.
+    AND THE CHAIN DOES NOT START AT TallySet (G2-D4): `Simulation` scores
+    through `transport::Tallies`, a struct of pointers to caller-owned
+    objects, and the physics suite hands it locals - so the partial is a
+    structural clone of the WIRED SLOTS, and clone_empty()/merge() land on the
+    tally types with a `ChunkPartial` on top. TallySet gets neither. Reading
+    it the other way would leave hand-wired runs summing differently from
+    compiled ones, which a committed bit-exact A/B test would catch on day
+    one.]
     THE LEAF MERGE IS NO LONGER THE FOUR ADDITIONS THIS DECISION FIRST
     ASSUMED. O9 is resolved (2026-08-11, Lucas): MomentAccumulator moves to
     the (count, mean, M2) Welford/Chan form, so the bottom of that chain is
@@ -422,8 +441,15 @@ G1 - SCENARIO SEAM + CLI  ***LANDED 2026-08-05*** (no behaviour change except
   Gate: V-P9g, V-P9h; full suite green; every physics number unchanged
         downstream of the G1-D3 commit.
 
-G2 - THREADED RUNS, PROGRESS, CANCELLATION
-  P9.7  D16 thread-safety audit + recorded findings.
+G2 - THREADED RUNS, PROGRESS, CANCELLATION (DETAILED PLAN in its own section
+     below, "STAGE G2 - DETAILED IMPLEMENTATION PLAN", which is where an
+     implementer should start; it refines two things written here and at D8 /
+     V-P9d, each marked in place. It lands in THREE PARTS, one branch and one
+     review each, split at the risk boundaries: G2a the arithmetic (P9.7,
+     P9.8), G2b the reduction and the threads (P9.9, P9.10), G2c the
+     consumers, the nightly thread checker and close-out (D14, D15). Each
+     part has its own gate; the ones below are the stage's.)
+  P9.7  D16 thread-safety audit + recorded findings.   [G2a]
   P9.8  MomentAccumulator moves to the (count, mean, M2) Welford/Chan form
         (O9, resolved), and merge() lands down the tally stack in the same
         package (MomentAccumulator -> BinnedHistoryAccumulator -> each tally
@@ -434,10 +460,12 @@ G2 - THREADED RUNS, PROGRESS, CANCELLATION
         section are rewritten in the same commit as the code, and the O1
         bit-exactness sweep is re-run here - it is now ~18 files carrying
         bit-exactness claims, against the 11 the sweep originally covered.
+        [G2a]
   P9.9  RunOptions / RunProgress / RunObserver; Simulation::run(n, opts) with
         the fixed-chunk partition, pooled partials, ordered drain, atomic
-        chunk counter, cancel polling (D4, D5).
+        chunk counter, cancel polling (D4, D5).   [G2b]
   P9.10 sim::AsyncRun + its headless tests (start/cancel/join/exception).
+        [G2b]
   Gate: V-P9a, V-P9d, V-P9i; the Debug per-history V4 audit still strict
         under threads.
 
@@ -1052,7 +1080,12 @@ The things worth knowing before P9.7 starts, each already established:
   * MATERIALS ARE SHAREABLE. G1-O2 above: de-duplication is bit-inert, by test.
     That plus "no `mutable` anywhere in the engine" is the head start on D16.
   * TallySet STORES WHAT merge() NEEDS (spec + per-cell volumes); clone_empty()
-    and merge() are deliberately unwritten, and nothing calls them. O9
+    and merge() are deliberately unwritten, and nothing calls them. [AND THEY
+    STAY UNWRITTEN - G2-D4 puts the partial one level DOWN, on the
+    `transport::Tallies` slots, because Simulation scores through that struct
+    and the physics suite hands it hand-wired locals. The inheritance is still
+    real, just not the one this line expected: what G2 uses is that the tally
+    OBJECTS know their own shape.] O9
     (MomentAccumulator numerics) was the decision G1 handed forward, and it is
     now RESOLVED (2026-08-11): the accumulator moves to Welford/Chan at P9.8.
     See O9 for the measurements it was decided on and D8 for what that changes
@@ -1119,6 +1152,700 @@ WHAT THE REVIEW TAUGHT, worth applying to G2's own review
     phases of counter-examples.
 
 
+STAGE G2 - DETAILED IMPLEMENTATION PLAN (part 2 of Phase 9)
+===========================================================
+
+G2 is the stage where a run stops being a loop and becomes a REDUCTION. After
+it, `Simulation::run` partitions histories into fixed-size chunks, transports
+each chunk into a private set of accumulators, and folds the completed
+partials into the master in ascending chunk index order - on one thread or on
+sixty-four, with the same bits out either way. Threads are the visible half;
+the invisible half is that the ONE summation order now has to be written down
+in code, because from here on every later stage (mesh voxels, track partials,
+a GUI progress read) hangs off it.
+
+No mesh tally, no track recorder, no GUI, no new physics. G3-G6 are kept out
+so this stage's diff reads as "the same histories, added up in a stated order,
+possibly at the same time".
+
+G2 LANDS IN THREE PARTS - G2a the arithmetic, G2b the reduction and the
+threads, G2c the surface and close-out - one branch and one review each. The
+boundaries are the RISK boundaries rather than an even division of effort, and
+the reasoning, together with what may not be moved across them, is under "G2
+IN THREE PARTS" below the decisions.
+
+What G2 costs up front, and it is worth saying plainly at the top: EVERY
+ERROR BAR IN THE PROJECT MOVES IN ITS LAST ULPS, TWICE - once when the
+accumulator changes form (O9 / P9.8) and once when the reduction changes
+grouping (D4(a) / P9.9). Both are one-time, both are everywhere at once, both
+are measured before they are committed, and no committed test pins a number at
+bit precision that is not an in-test A/B through the same call (the O1 sweep,
+re-run here). The physics is untouched: identical per-history scores drawn
+from identical substreams, added up differently.
+
+Ground truth established by reading the code before planning (cited so the
+work packages can be checked against it):
+  * the whole change of shape is ONE function. `Simulation::run`
+    (engine/src/sim/simulation.cpp:53-144) constructs its three loops, walks
+    k = 0..n, and commits tallies per history; the four audit
+    MomentAccumulators and the Debug per-history assert (simulation.cpp:126
+    -131) live in the same body. Nothing under engine/src/{transport,physics,
+    geometry} needs to change for chunking - and if it turns out to, that is
+    the D16 audit having found something, not the design working;
+  * the loops are ALREADY logically const and hold nothing per-particle:
+    `FlightLoop` carries `nav_ / phys_ / cfg_ / tallies_`
+    (engine/src/transport/flight_loop.hpp:387-390) and `ElectronLoop` the same
+    shape (electron_loop.hpp:115+); `transport()` is const. Every piece of
+    mutable per-history state is ALREADY supplied by the caller - the `Rng`,
+    the `ParticleStack`, and the `Tallies` pointer struct. That is why a
+    worker needs its own loops and its own stack and nothing else;
+  * the engine's entire non-const static surface is FIVE objects: three
+    `static thread_local` scratch buffers (physics/process.cpp:188,
+    physics/electron_process.cpp:88, data/multiple_scattering_sampler.cpp:364)
+    and two function-local `static const` tables (data/presets.cpp:50,
+    tally/dose_tables.cpp:12 and :28). `mutable` appears nowhere in
+    engine/include or engine/src. That is the D16 audit's HEAD START, not its
+    result - the audit is P9.7 and it is driven, not asserted (G2-D1);
+  * `MomentAccumulator` stores (sum_, sum_sq_, max_score_, count_)
+    (tally/moment_accumulator.hpp:90-94) and `BinnedHistoryAccumulator::commit`
+    sweeps every bin per history (binned_history_accumulator.hpp:39-46) - the
+    two things O9 and O2 respectively have already measured;
+  * `sum()` is read 13 times, in TWO test files - 12 in
+    tests/engine/sim/test_run_setup.cpp and one in
+    test_importance_splitting.cpp:349 - and `max_score()` 4 times in three
+    (the same two plus test_tallies.cpp:34). Nothing in engine/, cli/ or app/
+    reads either. Counted at planning time, and it is a RECOUNT: O9's blast
+    -radius note says 14 call sites touching `sum()`/`max_score()`, which is
+    close but not the number either accessor actually has, and only `sum()` is
+    being removed;
+  * THE THING THAT SCORES IS NOT THE THING THAT OWNS. `Simulation` takes a
+    `transport::Tallies` BY VALUE - seven raw pointers to tally objects the
+    CALLER owns (simulation.hpp:63-70) - and knows nothing of `TallySet`.
+    Compiled runs pass `RunSetup`'s TallySet view; the physics suite passes
+    hand-wired locals (test_buildup.cpp:70 and a dozen more), and both go
+    through the same `run()`. One committed test - test_run_setup.cpp's
+    de-duplication A/B - asserts that a HAND-WIRED run and a compiled run
+    agree BIT FOR BIT, per cell and per bin. That single test is what forces
+    G2-D4's shape: a reduction whose private state is a TallySet would have to
+    leave hand-wired runs on the old summation order, and that test straddles
+    the two;
+  * `TallySet` stores its spec and volume column and forbids copy AND move
+    (sim/tally_set.hpp:47-60), and its header PROMISES that G2 grows it
+    `clone_empty()` and `merge()`. G2-D4 does not keep that promise, and the
+    comment is corrected rather than left standing;
+  * `nse_cli` already ACCEPTS AND REFUSES `--threads` (cli/src/main.cpp:226
+    -231), so the flag arriving is one branch plus its process case, not a new
+    argument-parsing story;
+  * the sanitiser leg declares TSan a G2 arrival at its one job
+    (.github/workflows/sanitisers.yml), the parity case reads a DECLARED list
+    of legs plus a per-leg compiler (tests/process/check_ci_parity.cmake), and
+    the suite's own size is asserted at the foot of tests/CMakeLists.txt - so
+    "add a job" and "add tests" both have a check that will speak up.
+
+
+G2 DESIGN DECISIONS (G2-D1 - G2-D15)
+------------------------------------
+
+G2-D1. THE D16 AUDIT IS DRIVEN, AND IT LEAVES A GUARD BEHIND (P9.7).
+    Three parts, because no one of them is evidence on its own:
+      (a) THE SWEEP. Every `mutable`, every `static` that is not
+          `thread_local` or `const`, every lazily-populated member, and every
+          non-const reference or pointer reachable from the object graph a run
+          touches - Navigator, Material, DataLibrary/MappedFile, the three
+          process/sampler families, Source, LoopConfig, Tallies. The result is
+          RECORDED in this plan's "STAGE G2 - AS LANDED" section, item by item,
+          including the ones that were fine. An audit whose output is "looks
+          clean" is not an audit;
+      (b) THE GUARD. A ctest script case (the `ci parity` idiom -
+          tests/process/, a cmake -P scan over engine/include + engine/src)
+          that refuses a NEW `mutable` member or a new non-const,
+          non-thread_local function-local `static`, against a declared
+          allowlist naming the five objects above and why each is safe. It
+          REFUSES rather than guesses: a construct it cannot classify is an
+          error, on the check_ci_parity precedent - but it matches on
+          COMMENT-STRIPPED text, because the tree already contains the
+          sentence "the engine has no mutable state" in a comment
+          (scenario_compile.cpp:188) and a scan that fired on prose about the
+          rule would be turned off within a week. This is the G1 review's
+          lesson applied - "a fix to a document should ask what would catch the
+          drift coming back" - and the drift here is a single `static` added to
+          a sampler two phases from now;
+      (c) THE DRIVERS. TSan (G2-D14) and V-P9a. Neither the sweep nor the scan
+          proves the ABSENCE of a race; the bit-exact thread-count gate is the
+          routine signal, and TSan is the one that can see a benign-looking
+          write nobody's arithmetic depends on.
+    Anything the sweep finds becomes thread_local or is hoisted to bind time.
+    Never a lock on the hot path (D16), and never a "it is only written to the
+    same value" argument - that is a data race in the standard's terms and
+    TSan will say so.
+
+G2-D2. THE ACCUMULATOR'S NEW SHAPE, AND `sum()` IS DELETED (O9, resolved).
+    MomentAccumulator becomes (count_, mean_, m2_, max_score_):
+      add(x):   ++n; delta = x - mean; mean += delta/n; m2 += delta*(x - mean);
+                max = max(max, x)
+      merge(B): N = N_A + N_B; delta = mean_B - mean_A;
+                m2 = m2_A + m2_B + delta^2 * N_A*N_B/N;
+                mean = mean_A + delta*N_B/N;  max = max(max_A, max_B)
+    Readers keep their meanings (mean, sample_variance = m2/(n-1),
+    variance_of_mean, std_error, relative_error, figure_of_merit, count,
+    max_score) and gain `m2()`. `sum()` is REMOVED rather than kept as
+    `mean()*count()`. The reason is not purity: the whole point of V-P9a is to
+    compare the STORED STATE, and a derived `sum()` looks exactly like stored
+    state at a call site while being a different number in its last ulps. A
+    test comparing two runs' `sum()` would pass while the spread it was meant
+    to pin had gone. The 13 `sum()` call sites (two test files - the recount is
+    in the ground truth above) move to `mean()` / `count()` / `m2()`;
+    test_importance_splitting.cpp:349's `max_score() < 0.02 * sum()` becomes
+    the same inequality against `mean() * count()`, which is what it meant.
+    THE EMPTY AND SINGLETON CASES ARE CODE, NOT LUCK: merge with N_B = 0
+    returns unchanged, merge INTO an empty accumulator copies (the formula
+    divides by N, and the chunked reduction really can produce an empty
+    partial - a pool instance that never ran, a cancelled run's untouched
+    slot). Both have their own test; so does merging two empties.
+    The `var < 0 ? 0` clamp STAYS. Under Welford each m2 increment is
+    non-negative in exact arithmetic, so it should never fire - which is why
+    it stays: a clamp that never fires costs one predictable branch and a
+    clamp that does fire is a bug report.
+
+G2-D3. THE MERGE IS A LEFT FOLD IN CHUNK ORDER - AND D8'S "EXACTLY
+    ASSOCIATIVE" IS WITHDRAWN. Floating-point merge is not associative and
+    Chan's combination is not associative either; claiming it is would have
+    put an untestable sentence in the spec. What the reduction actually needs,
+    and what the tests pin, is weaker and sufficient: the master is the LEFT
+    FOLD of the partial sequence in ascending chunk index, and that sequence is
+    a pure function of (N, C). Bit-exactness across thread counts follows from
+    the ORDER being fixed, not from any algebraic property of merge. Two
+    tests: (i) the threaded fold equals a single-threaded fold of the same
+    partials built and merged by hand in index order; (ii) V-P9a. A test named
+    "merge is associative" would be asserting something false about doubles and
+    would eventually be "fixed" by loosening it to a tolerance, which is the
+    booby trap D4(a) already refused once.
+
+G2-D4. THE PRIVATE STATE IS A `ChunkPartial` OVER `transport::Tallies`, NOT
+    OVER `TallySet` - AND THAT IS THE DECISION THE WHOLE REDUCTION TURNS ON.
+    D8 assumed the partial would be a TallySet clone. It cannot be, and the
+    reason is in the ground truth above: `Simulation` scores through the
+    WIRING STRUCT, seven pointers to caller-owned objects, and half the suite
+    hands it locals rather than a TallySet. A TallySet-shaped partial leaves
+    exactly two ways out, and both are refused:
+      * chunk only when a TallySet is present, and hand-wired runs keep the
+        sequential order - two summation orders, which D4(a) rejected in the
+        abstract and which test_run_setup.cpp's hand-wired-vs-compiled A/B
+        would turn red the day it landed, for reasons with nothing to do with
+        physics. That test is the concrete form of D4(a)'s warning, already
+        committed;
+      * change `Simulation`'s constructor so every caller supplies a TallySet
+        - a rewrite of every physics test's wiring, to make them depend on a
+        product concept G1-D12 deliberately kept out of them.
+    So the partial is a STRUCTURAL CLONE OF THE WIRED SLOTS:
+      class ChunkPartial {                    // non-copyable, non-movable:
+        std::optional<tally::SurfaceTally> transmission, uncollided;
+        std::optional<tally::TrackLengthTally> flux, flux_photon,
+                                               flux_neutron, flux_electron;
+        std::optional<tally::EnergyDepositionTally> deposition;
+        tally::MomentAccumulator source, deposited, escaped, q_released;
+      public:
+        explicit ChunkPartial(const transport::Tallies &master);
+        transport::Tallies view();            // points at its OWN objects
+        void merge_into(const transport::Tallies &master) const;
+        void clear();
+      };
+    One slot in the partial per non-null slot in the master, cloned EMPTY from
+    the master's own shape - so `clone_empty()` and `merge()` land on the TALLY
+    TYPES (each knows its own regions, edges, volumes and mode) and the chain
+    D8 describes reads MomentAccumulator -> BinnedHistoryAccumulator -> each
+    tally -> ChunkPartial. `TallySet` gets neither, and the promise in
+    tally_set.hpp is corrected in the commit that decides not to keep it.
+    THE STRUCT IS STILL THE FORWARD-LOOKING PART: G3's mesh slots and G4's
+    recorder are members added here, not a rework of the pool, the drain or
+    the back-pressure. TWO GUARDS so that growth cannot go quietly wrong:
+      * a static_assert on `sizeof(transport::Tallies)` beside the partial, so
+        adding a slot to the wiring struct BREAKS THE BUILD until the partial
+        clones it. An unmerged slot reads ZERO at every thread count, so
+        V-P9a - which compares thread counts against each other - passes
+        happily; the only thing that would catch it is a test asserting that
+        particular tally is non-zero, and a new slot's first day is precisely
+        when no such test exists yet;
+      * ALIASED SLOTS ARE REFUSED (std::invalid_argument at construction). Two
+        non-null slots pointing at ONE tally object cannot be cloned into two
+        without double-merging it. It is not a hypothetical fixed here: such a
+        run is ALREADY wrong today, because commit_tallies() would commit that
+        object twice per history and inflate its N. Refusing names a landmine
+        that has been sitting unlabelled.
+    POOLED AND CLEARED, not allocated per chunk: cloning allocates the whole
+    moment array, which is nothing at the cask's ~210 accumulators and is
+    80 MB at G3's mesh sizes (O2). The pool holds `workers + slack` instances
+    (slack = 2, the one tunable), each held by `unique_ptr` because view()
+    hands out interior pointers; a merged partial is CLEARED and returned
+    rather than destroyed, so `clear()` lands down the same chain as merge().
+    The audit accumulators are ordinary MomentAccumulators and inherit
+    merge()/clear() for free - with the consequence that is easy to miss:
+    RunResult's four means are merge-order products too, not sequential sums.
+
+G2-D5. A DIRTY FLAG ON THE PER-HISTORY BUFFER, AND MERGING A DIRTY PARTIAL IS
+    A HARD ERROR (D8's second invariant, made checkable). "Uncommitted history
+    in the buffer" cannot be detected by looking at the buffer: a history that
+    scored nothing is legal and leaves all zeros, indistinguishable from a
+    committed one. So `BinnedHistoryAccumulator` (and `SurfaceTally`) carry a
+    `dirty_` bool, set in score(), cleared in commit(); merge() and clear()
+    throw on a dirty source. Cost: one predictable store on a line the score
+    just wrote, on a path that already does a bounds check and a float add -
+    measured with the rest of P9.9's numbers, expected in the noise. It is
+    maintained in Release as well as Debug, deliberately: a flag that exists
+    only in Debug makes the two builds different shapes, and this one is the
+    difference between "a chunk lost a history's scores" (silent, wrong by
+    exactly one history's worth) and an exception naming the tally.
+
+G2-D6. ONE WORKER BODY; `threads` SPAWNS `threads - 1`. The calling thread is
+    worker 0 and runs the same function the spawned ones do, so threads = 1
+    creates no thread at all and yet takes no separate path. This is D4(a)'s
+    "one order, forever" argument one level down: a special-cased sequential
+    path would be a second implementation of the reduction, and the first
+    divergence between them would look exactly like a physics bug.
+    `threads = 0` means `hardware_concurrency()` (floored at 1); workers are
+    capped at the chunk count, because a worker with no chunk to claim is a
+    thread created to do nothing. `chunk = 0` is std::invalid_argument.
+    `n = 0` is a legal run: zero chunks, RunResult{histories = 0}, no
+    partials, and it has a test - the degenerate input is where a reduction
+    written for the general case falls over.
+
+G2-D7. THE MERGE IS A SERIALISED CRITICAL SECTION, NOT A DEDICATED THREAD.
+    D4 says "one merging thread"; this plan reads that as ITS INTENT - the
+    merge is serialised and ordered - and implements it as a mutex plus an
+    ordered pending set rather than a thread that exists only to fold. A
+    dedicated merger would idle through every chunk and add a hand-off; the
+    determinism comes from the ORDER, and the order is a `next_to_merge`
+    counter, not a thread identity.
+    The mechanics: an atomic `next_chunk` counter hands out claims (so the
+    claimed set is always a PREFIX - G2-D8 depends on this); a worker that
+    finishes chunk c takes the merge mutex, parks its partial at index c, and
+    then drains from `next_to_merge` for as long as the front is present,
+    merging and releasing partials back to the pool as it goes. Back-pressure
+    is the POOL, stated as one invariant rather than as a second number:
+    in-flight + pending <= pool size, so with pool = workers + slack at most
+    `slack` completed-but-unmerged partials can exist and a worker that finds
+    none free waits on a condition variable rather than allocating. That is
+    what makes the memory bound in D4(c) a bound rather than a hope, and it
+    is also the knob that trades memory against merge stall: slack = 2 is the
+    start, and C9 measures whether a heavy-tailed chunk cost wants more.
+    Execution order is free and load-balances that heavy tail; merge order is
+    not.
+    THE OBSERVER IS CALLED FROM INSIDE THIS CRITICAL SECTION, by whichever
+    worker holds the lock, never concurrently with a merge or with itself.
+    D5 gives it `(const RunProgress &, const TallySet &)`; the second
+    parameter becomes `const transport::Tallies &` for G2-D4's reason - a
+    Simulation has no TallySet to hand over. The GUI is not worse off: those
+    pointers ARE its TallySet's objects (that is what `view()` returns), so it
+    reads them through the same typed accessors. Refined at D5, marked in
+    place. The contract with the observer: valid for the call's duration only,
+    read-only in fact if not in type, must not call back into the run, and may
+    throw - a throwing observer is a run failure by G2-D9's rules, since the
+    alternative is swallowing it while holding the merge lock.
+
+G2-D8. CANCELLATION IS A PREFIX OF CLAIMED CHUNKS, AND V-P9d'S WORDING IS
+    REFINED ACCORDINGLY. `cancel` is polled before each CLAIM, never inside a
+    chunk. Because claims are ascending from one atomic counter, the claimed
+    set is always {0..m-1}; every claimed chunk runs to completion and merges,
+    so a cancelled run's master is the left fold of a PREFIX. Exactly which m
+    a cancel lands on is a race, and it is not supposed to be otherwise.
+    V-P9d as written ("cancelling after k whole chunks yields a result
+    bit-identical to a complete run of k*chunk histories") is therefore not
+    directly assertable above one thread - m is not knowable in advance. The
+    gate's MEANING is kept and its wording sharpened: a cancelled run reports
+    `cancelled = true`, `histories_requested = N` and `histories` = the count
+    it actually completed, and THAT run is bit-identical to an uncancelled run
+    of exactly `histories` histories. The test cancels, reads the count back,
+    and runs the comparison arm at it. At threads = 1 the stronger literal
+    form is also asserted, because there m IS deterministic - and the test
+    says how: at one thread there is no second thread to raise the flag, so it
+    is raised FROM THE OBSERVER, which runs at a merge and therefore lands
+    exactly between two claims. That is the mechanism a GUI's Stop button will
+    not use (it has a UI thread), so both are tested: observer-driven at one
+    thread, foreign-thread-driven above it.
+
+G2-D9. AN EXCEPTION IS A RUN-LEVEL FAILURE, AND WHICH ONE IS CHOSEN BY CHUNK
+    INDEX. The loops can still throw mid-flight (a data::RangeError that
+    compile()'s post-bind refusals do not cover, a std::logic_error from a
+    species with no loop). A worker catches, records `(chunk index,
+    exception_ptr)`, sets the stop flag, and exits; the other workers stop
+    claiming; run() joins and rethrows the exception with the LOWEST CHUNK
+    INDEX. Lowest-index rather than first-in-time, because a run that throws
+    should throw the SAME thing at 1 thread and at 8 - the same argument as
+    the results themselves, applied to failures, and it costs one comparison.
+    A throwing run has NO results: run() throws, and the master tallies are
+    left holding however many chunks had merged. Said out loud in the header
+    and pinned by a test, because "the exception propagated and the tallies
+    are half a run" is a trap for a GUI that catches and then draws.
+
+G2-D10. RunResult CARRIES THE PARAMETERS THAT SHAPED IT, AND THE SUMMARY CSV
+    IS A DELIBERATE CONTRACT CHANGE. New fields: `histories_requested`,
+    `cancelled`, `chunk`, `threads`. `chunk` is there because it SELECTS THE
+    SUMMATION ORDER (G2-D3) - a report that does not carry it cannot be
+    reproduced from its own contents - and `threads` because it explains
+    `seconds` (G2-D11) and nothing else. write_summary_csv() gains the rows;
+    that is an interchange-format change, so the golden-string test moves in
+    the same commit and the change is named in the commit message. The human
+    report gains one line. `write_spectrum_csv` and `write_deposition_csv` are
+    UNTOUCHED - which is what makes them the byte-comparison instrument in
+    G2-D13.
+
+G2-D11. `seconds` IS WALL CLOCK, AND FOM IS THEREFORE NOT COMPARABLE ACROSS
+    THREAD COUNTS. The reduction measures the whole run's elapsed wall time,
+    not summed CPU. FOM = 1/(R^2 T) then improves ~linearly with threads while
+    R is unchanged by construction (V-P9a), so an 8-thread FOM is ~8x a
+    1-thread FOM for the identical sample. That is the RIGHT definition -
+    FOM's job is to compare variance-reduction settings at fixed cost to the
+    user - but it makes a cross-thread-count FOM comparison meaningless, and
+    the two places FOM is quoted (the report, and any future VR A/B) have to
+    hold thread count fixed. edge_cases.txt entry; the report prints
+    `threads` beside it for exactly this reason.
+
+G2-D12. AsyncRun OWNS ITS CANCEL FLAG, AND JOINS IN ITS DESTRUCTOR.
+      class AsyncRun {                       // engine-side, std-only (D5)
+        void start(RunSetup &, uint64_t n, RunOptions);  // throws if running
+        void request_cancel();
+        bool running() const;
+        RunResult wait();                    // joins; rethrows the worker's
+        ~AsyncRun();                         // request_cancel() + join
+      };
+    `RunOptions::cancel` set by the caller is REFUSED (std::invalid_argument):
+    AsyncRun supplies its own flag, and two cancel sources behind one method
+    is a lie about who can stop the run - the "accepted-and-refused beats
+    ignored" call this project has now made three times. The observer pointer
+    is the caller's and must outlive the run; so must the RunSetup, which is
+    held by reference and is non-movable anyway. The destructor never throws
+    and never detaches. Tests are headless and cover start/wait, cancel/wait,
+    double start, wait without start, exception propagation through wait(),
+    and destruction while running - the last under ASan, since it is the one
+    whose failure mode is a use-after-free rather than a wrong number.
+
+G2-D13. THE CLI GETS `--threads` AND `--chunk`, AND CI GETS A CROSS-THREAD
+    -COUNT BYTE COMPARISON. `nse_cli run` grows `--threads N` (0 =
+    hardware_concurrency) and `--chunk C`, and prints throttled progress to
+    STDERR (D14's shape, unchanged: results on stdout, progress on stderr,
+    `--quiet` suppresses it). `--chunk` is exposed rather than hidden
+    precisely because it changes the answer's last ulps: an input that moves
+    the output belongs on the command line where it can be recorded, not
+    buried as a constant. Both are documented in `nse_cli`'s usage as "changes
+    the arithmetic's grouping, never the physics".
+    The CI check this buys is the cheap one worth having: run the committed
+    example at `--threads 1` and `--threads 4` with `--csv`, and diff
+    `deposition.csv` and the `<species>_spectrum.csv` files byte for byte.
+    `summary.csv` is EXCLUDED and the exclusion is the point rather than an
+    oversight: it carries `seconds`, the FOM derived from it, and now
+    `threads` (G2-D10), all three of which differ BY DESIGN between the arms -
+    comparing it would produce a red check that looks exactly like a
+    determinism failure and is not one.
+    That is V-P9a at the process level, on all three OSes and both
+    architectures, for a few hundred histories. It goes into the
+    engine-headless job beside G1's three existing CLI checks, which means
+    ci.yml AND five runners in the same commit (the parity case will say so if
+    not).
+
+G2-D14. TSAN IS A SECOND JOB IN THE SANITISER LEG, NOT A THIRD LEG (D15's
+    "NEW CI job (proposed)", decided). sanitisers.yml already says TSan is a
+    separate build that "arrives with the code it is for", and its cadence
+    argument is the same one that put the ASan job there: this is a nightly,
+    not a pre-push gate. So: a `tsan` job in .github/workflows/sanitisers.yml
+    and the matching job in scripts/sanitiser/sanitise-linux.sh (plus the
+    docker front end), declared to the parity case, built with the leg's
+    declared compiler (clang - the declaration is `leg_compiler_sanitiser`,
+    and it applies to every file in the leg that configures).
+    The flags live in the root CMakeLists behind a new
+    `NSE_SANITIZE_THREAD` option, for the reason NSE_SANITIZE exists: two
+    files must not each spell `-fsanitize=thread` and drift. `NSE_SANITIZE`
+    and `NSE_SANITIZE_THREAD` together are a hard configure error (they claim
+    the same shadow memory), which is the honest version of "TSan is a
+    separate build".
+    SCOPE, NAMED RATHER THAN IMPLIED: the job runs the threading/reduction
+    tests plus a short threaded `nse_cli run`, not the whole suite - the whole
+    suite under TSan buys little (single-threaded tests have no interleavings)
+    and costs the nightly's budget twice over. The job is NAMED for what it
+    runs, and its ctest selection is by TAG (`[threads]`), so a case that
+    stops being tagged drops out visibly rather than silently. No
+    `SUCCEED("not supported here")` anywhere near it.
+
+G2-D15. WHAT G2 DOES NOT TOUCH (scope fence; each has its own stage):
+    `transport::Tallies`' slot list and MeshTally (G3); TrackRecorder /
+    Instrumentation and the loops' constructor signatures (G4) - G2 leaves the
+    room for both in ChunkPartial (G2-D4) and adds neither; every app panel and
+    the app's use of the engine (G5-G6) - and note that the app DOES NOT RUN A
+    SIMULATION AT ALL today (it reads examples/cask.nse, validates and
+    compiles it, and stops there - grep: no `make_simulation`, no `run(` under
+    app/), so G2's app diff is EMPTY, not "unchanged behaviour". G5's Run
+    button is the first engine call inside the frame loop, which is what
+    G1-O4 already says has to be re-argued there; the RNG, the substream rule
+    and every physics file. The physics
+    unit tests keep their hand-wiring and their single-threaded `run(n)` calls
+    on purpose (G1-D12's argument, unchanged): they test processes and loops,
+    not the reduction.
+
+
+G2 IN THREE PARTS (G2a - G2c)
+-----------------------------
+
+WHY IT IS SPLIT AT ALL. Nothing forces it: the suite is green at every commit
+either way, and one long branch would build and pass. The split is about what
+a REVIEW can attribute. G2 carries two deliberate movements of every error bar
+in the project (the accumulator's form, then the grouping), the first use of
+threads in the codebase, a change to an exported interchange format, and a
+change to a CI leg. Reviewed together, the cask smoke moves twice inside one
+diff and no reader can say which change moved it - which is the precise
+failure D4(a) and this stage's commit ordering exist to prevent. Split, each
+part has ONE kind of risk and ONE way of being driven, and G1's lesson applies
+to the split itself: the phases that DROVE something found defects, and each
+part below is driven differently.
+
+WHERE THE BOUNDARIES ARE, and they are not negotiable in these three places:
+  * C4 AND C5 STAY TOGETHER (both in G2b). C5's entire claim is "this commit
+    moves no number"; the only thing that claim can be checked against is C4's
+    numbers, in the same review. And C4 alone would leave the engine paying
+    the second last-ulp shift with none of the benefit;
+  * C1 COMES BEFORE C5, and lands in G2a. D16 exists so the audit gates the
+    threads rather than being written after them;
+  * C8 COMES AFTER C5. A thread checker has nothing to find until there are
+    threads, and a CLI flag cannot be exposed before the engine honours it -
+    which is what puts both in G2c.
+Everything else is ordering, not structure. Inside a part the commit
+granularity below does not change, and the suite is green at every commit.
+
+WHAT EACH PART LEAVES BEHIND, said explicitly because two of the three end in
+an intermediate state that has to be a legitimate resting place:
+  * after G2a the tallies can be cloned, cleared and merged and NOTHING calls
+    any of it. That is the same resting state G1 shipped TallySet in
+    deliberately, and it is why C3's tests are written against the merge
+    directly rather than through a run;
+  * after G2b the engine can run threaded and nothing shipped uses it: the CLI
+    still calls `run(n)` and takes the single-threaded delegation, and the app
+    runs no simulation at all until G5;
+  * after G2c the stage is closed and G3 can start. G3 extends G2b's partial
+    pool, so it starts from a finished reduction rather than a moving one.
+
+
+G2 WORK PACKAGES, IN COMMIT ORDER
+---------------------------------
+
+Each numbered item is one commit; the suite is green at every one. The two
+number-moving commits (C2, C4) are deliberately separated from everything
+else, so that "a number moved" always has one candidate.
+
+
+G2a - THE ARITHMETIC (C1-C3; P9.7 and P9.8)
+...........................................
+
+The audit, the accumulator's new form, and the merge chain above it. No
+threads, no new run entry point, nothing concurrent anywhere in the diff -
+so nothing in this part can be blamed on threading, and nothing in G2b can be
+blamed on the statistics.
+DRIVEN BY NUMBERS: the O9 error-law sweep re-run on this build, the left-fold
+pinning, the degenerate merges (empty, singleton, mismatched, dirty), and the
+cask smoke before and after.
+
+C1 (P9.7)  THE D16 AUDIT (G2-D1): the sweep, its findings recorded in the
+           stage log, anything found fixed here, and the ctest scan case with
+           its declared allowlist. No behaviour change; the scan is the only
+           new artefact. Landing FIRST is the point - D16 exists so the audit
+           is not written after the threads it was supposed to gate.
+C2 (P9.8)  MomentAccumulator -> Welford/Chan (G2-D2) WITH its merge(),
+           clear() and m2(); `sum()` deleted and its 13 call sites moved; the
+           header's convention block and the write-up's statistics section
+           (@eq:stats and the #impl note claiming every tally stores sum x_k
+           and sum x_k^2) rewritten in this same commit, per the standing
+           rule. THE O1 SWEEP IS RE-RUN HERE, over the ~18 files now carrying
+           bit-exactness claims, and its result is written into the commit
+           message. This is number-moving commit one: cask smoke before/after
+           in the message, edge_cases.txt entry.
+C3 (P9.8)  clone_empty()/merge()/clear() down the rest of the stack (G2-D4,
+           G2-D5): BinnedHistoryAccumulator (+ the dirty flag),
+           TrackLengthTally, EnergyDepositionTally, SurfaceTally, and
+           `ChunkPartial` over `transport::Tallies` with its shape checks,
+           its aliased-slot refusal and its sizeof static_assert. TallySet
+           gets nothing, and the comment in tally_set.hpp promising it
+           clone_empty()/merge() is corrected here, in the commit that decides
+           not to keep the promise. Tests: the left-fold pinning (G2-D3),
+           empty and singleton partials, shape mismatch refused, aliased slots
+           refused, dirty-buffer merge refused, clear-then-reuse identical to
+           a fresh clone, and a partial built from a hand-wired Tallies
+           carrying every slot. Nothing calls any of it yet - same discipline
+           as G1's C7.
+           (C2 and C3 are one PACKAGE in two commits, which is not the split
+           P9.8 forbids: the merge FORMULA lands with the form that defines
+           it, in C2. C3 is the chain above the leaf. Both are in this part
+           for the same reason.)
+
+G2a GATE: the full suite green in Debug and Release, NSE_BUILD_APP ON and OFF,
+     NSE_WERROR=ON; the merge-algebra tests green; the O1 sweep re-run and its
+     result written into C2's commit message; the cask smoke before/after in
+     that message with every N5 bound green and NONE re-derived (or re-derived
+     from the run and said so); moment_accumulator.hpp's convention block and
+     the write-up's statistics section rewritten in the same commit as the
+     code; the D16 findings recorded and the drift scan green.
+
+
+G2b - THE REDUCTION AND THE THREADS (C4-C6; P9.9 and P9.10)
+...........................................................
+
+The chunked reduction at one thread, then the workers on top of it, then the
+background-run facade. This is the part that must not be subdivided further
+(see the boundary rule above).
+DRIVEN BY THREAD COUNTS: V-P9a at 1/2/3/8 with an explicit chunk, the
+cancellation prefix at one thread and above it, the Debug per-history audit
+with workers live, and the AsyncRun lifetime cases under the sanitiser leg -
+the one set whose failure mode is a use-after-free rather than a wrong number.
+
+C4 (P9.9)  RunOptions / RunProgress / RunObserver and `run(n, opts)` with the
+           chunked reduction, the partial pool, the ordered drain, cancel
+           polling and observer throttling - AT ONE THREAD, spawning nothing
+           (G2-D6). `run(n)` delegates. RunResult grows its four fields
+           (G2-D10) and the report/CSV move with it. This is number-moving
+           commit two, and it is deliberately NOT the threading commit: the
+           whole last-ulp shift of D4(a) is here, with nothing concurrent in
+           the diff. V-P9d's threads = 1 form is asserted here.
+C5 (P9.9)  THREADS: workers, the atomic claim counter, back-pressure,
+           exception capture by chunk index (G2-D9). By construction this
+           commit moves NO number - V-P9a is the assertion that it did not,
+           at 1/2/3/8 threads and chunk 64, comparing (count, mean, m2, max)
+           per bin and per cell plus every RunResult field but `seconds`. The
+           Debug per-history audit runs inside the worker unchanged (V-P9i).
+C6 (P9.10) sim::AsyncRun (G2-D12) + its headless tests.
+
+G2b GATE: V-P9a green (bit-identical (count, mean, m2, max) per bin and per
+     cell, every RunResult field but `seconds`, explicit thread counts, with a
+     negative control that goes red on seed + 1); V-P9d green in the refined
+     form and in its literal form at threads = 1; V-P9i green with threads > 1;
+     C4's cask smoke before/after in its commit message on the same terms as
+     C2's; the AsyncRun cases green under ASan as well as ordinarily; the full
+     suite green in Debug and Release, app ON and OFF. One scope check the
+     review runs deliberately: outside engine/include/nse/sim, engine/src/sim
+     and tests/, this part changes NOTHING. The tally headers were G2a's; the
+     CLI, the app, the workflows, the runners and the write-up are G2c's; a
+     diff reaching any of them here means the parts have leaked.
+
+
+G2c - THE SURFACE AND CLOSE-OUT (C7-C10; D14 and D15)
+.....................................................
+
+The consumers, the nightly thread checker, the measurements and the
+documentation. Last, because a thread checker has nothing to find until G2b
+and a flag cannot be exposed before the engine honours it.
+DRIVEN BY PROCESSES: `nse_cli` run as a process on all three OSes and both
+architectures (which is what makes the cross-thread-count byte comparison
+worth having), and the sanitiser leg's nightly.
+
+C7 (D14)   `nse_cli --threads` / `--chunk` + stderr progress (G2-D13), the
+           usage text, the process cases for the new flags, and the
+           cross-thread-count CSV byte comparison wired into ci.yml AND the
+           five runners.
+C8 (D15)   The TSan job (G2-D14): NSE_SANITIZE_THREAD in the root
+           CMakeLists with the mutual-exclusion error, the `tsan` job in
+           sanitisers.yml, the runner half, the parity declarations, and the
+           `[threads]` tagging of the cases it selects.
+C9         Measurement, recorded and not gated (the Phase 6 precedent):
+           thread scaling on the cask kerma arm at 1/2/4/8 threads, the merge
+           cost per chunk at the cask's tally size, the per-chunk loop
+           construction cost (G2-D4's one deliberate per-chunk allocation),
+           and the dirty flag's cost on the scoring path (G2-D5). Numbers into
+           the stage log; anything surprising into edge_cases.txt.
+C10        Bookkeeping in the same stage: ARCHITECTURE.md (the reduction and
+           AsyncRun as engine/GUI-boundary seams, the tally merge chain, the
+           TSan job in the sanitiser leg), docs/edge_cases.txt (the two
+           last-ulp shifts, wall-clock FOM, non-deterministic observer
+           cadence, `--chunk` changing the arithmetic), README (the new CLI
+           flags and the sanitiser leg's second job). The write-up's
+           Monte Carlo chapter gets the chunked-reduction determinism note;
+           its statistics section was already rewritten in C2.
+
+G2c GATE: the CLI's new flags have process cases (accepted, refused, and the
+     values they refuse); the cross-thread-count CSV byte comparison is green
+     on every leg it runs on; the TSan job is green on its selection and the
+     short threaded CLI run, and the `ci parity` case accepts BOTH halves of
+     every job touched, on the same platforms; the measured numbers are
+     recorded and nothing gates on them; ARCHITECTURE.md, edge_cases.txt, the
+     write-up and README are updated in the same commits as what they
+     describe.
+
+
+G2 STAGE GATE
+-------------
+
+G2 is done when all three part gates above are green AND, re-checked at the
+close rather than inherited from the part that first claimed it:
+  * V-P9a, V-P9d and V-P9i are green on the CLOSING source, not only on the
+    commit that introduced them - G2c changes the CLI and the CMake around
+    them, and a gate re-run at the end is what catches a change to the build
+    that quietly changed a run;
+  * the full suite passes in Debug and Release, NSE_BUILD_APP ON and OFF, with
+    NSE_WERROR=ON;
+  * the two number-moving commits (C2, C4) each carry their before/after cask
+    smoke numbers, and every N5 bound is green WITHOUT being re-derived - or,
+    if one must be, it is re-derived from the run and said so in the message
+    (never loosened to make a test pass);
+  * the app still opens, runs its startup compile, and draws the cask with the
+    data files present AND absent - unchanged, since G2 does not touch it;
+  * ARCHITECTURE.md, the write-up and edge_cases.txt describe what is actually
+    in the tree, and the three parts' stage logs are consolidated into one
+    "STAGE G2 - AS LANDED" section, on G1's model: how it landed, the
+    divergences from this plan declared, what G3 inherits.
+
+
+G2 RISKS / OPEN QUESTIONS
+-------------------------
+
+G2-O1. TWO LAST-ULP SHIFTS, ONE STAGE: C2's accumulator form and C4's
+       grouping. Mitigation is G1-O1's, twice over: measure the cask
+       smoke before committing each, keep them in separate commits so a
+       surprise has one candidate, and re-derive rather than loosen any bound
+       that turns out to have less headroom than the O1 sweep suggests. The
+       sensitive outputs are R, the FOM and the error bars, NOT the fluxes
+       (D4(a')) - and after C2 the sensitivity is at the eps*sqrt(N) floor
+       rather than eps*sqrt(N)*(xbar/sigma)^2, which is the bound O9 bought.
+G2-O2. TSAN'S COST AND ITS BLIND SPOT. A Monte Carlo suite under TSan is slow
+       and the leg is already ~17-50 minutes; the selection (G2-D14) keeps it
+       affordable but means TSan sees only the tests that ARE threaded. A race
+       in a code path no threaded test exercises is invisible to it - which is
+       an argument for the threading tests covering the coupled cask arm (all
+       three loops, secondaries, VR) and not only a photon slab. Sizing is
+       C8's, and the history budget has to be small enough that the nightly
+       still finishes.
+G2-O3. MERGE COST AT G3'S SIZES. The merge is O(tally size) per chunk: free at
+       the cask's ~210 accumulators, and at a 64^3 x 20-bin mesh it is 5M
+       merges per 1024 histories on top of the commit problem O2 already
+       records. C9 measures the cask figure so G3 starts from a number; the
+       mesh sizing stays G3's, and the answer there may be a larger chunk for
+       mesh runs (which is legal - the order is a function of (N, C), and C is
+       a run parameter) rather than a faster merge.
+G2-O4. POOL MEMORY IS (workers + 2) x TALLY SIZE. Trivial today, 80 MB per
+       instance at G3's mesh (O2). The bound is enforced by back-pressure
+       (G2-D7) rather than by hope, but the GUI will still need the
+       pool-aware warning O2 asks for, and that is G5's.
+G2-O5. PER-CHUNK LOOP CONSTRUCTION. A worker builds its three loops per chunk
+       (they hold the partial's Tallies pointers). At 1024 histories x ~28 ms
+       that is unmeasurable; at a photon-only slab's microseconds per history a
+       chunk is ~1 ms and three small allocations still ought to be noise.
+       MEASURED at C9, not assumed. If it is not noise, the fix is a smaller
+       API change than it looks (rebinding the Tallies view on an existing
+       loop) but it touches the hot-path seam, so it is not done speculatively.
+G2-O6. CI RUNNERS ARE SMALL AND CTEST ALREADY RUNS TESTS IN PARALLEL. A test
+       asking for 8 threads on a 2-core runner is correct but slow, and eight
+       such tests at once are slower still. History budgets in the threading
+       tests are kept small deliberately, and the gate is correctness, never
+       speed - no test asserts a scaling factor (C9's numbers are recorded,
+       not gated).
+G2-O7. THE OBSERVER'S CADENCE IS NOT DETERMINISTIC, AND SOMETHING WILL
+       EVENTUALLY WANT IT TO BE. How many progress callbacks a run makes, and
+       what each carries, depends on timing; only the FINAL callback's numbers
+       are pinned. That is fine for a progress bar and wrong for anything that
+       tries to reconstruct a run from its callbacks. Written into the header
+       so G5 does not discover it, and the test asserts the invariants that ARE
+       deterministic: monotone `histories_done`, ascending chunk counts, and a
+       final callback whose numbers equal the RunResult's.
+G2-O8. O5 (do the standalone drivers retire into nse_cli?) STAYS OPEN, and G2
+       moves it slightly: `cask_convergence` gains an obvious reason to become
+       `nse_cli run --threads`, since the thing it had that the CLI lacked -
+       a long run in reasonable wall time - is exactly what this stage gives
+       the CLI. Revisit at close-out (G6), per plan.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
@@ -1144,6 +1871,11 @@ V-P9c  MESH CROSS-MODE IDENTITY. Same seed, same scenario: mode A with a
 V-P9d  CANCELLATION PREFIX. Cancelling after k whole chunks yields tallies
        bit-identical to an uncancelled run of k*chunk histories, and
        RunResult reports cancelled = true with the exact completed count.
+       REFINED AT G2-D8, because above one thread k is a race and cannot be
+       chosen in advance: the assertable form is that a cancelled run is
+       bit-identical to an uncancelled run of exactly the `histories` count it
+       REPORTS, with cancelled = true and histories_requested = N. The literal
+       form above is still asserted at threads = 1, where k is deterministic.
 V-P9e  TRACK FIDELITY. Recorder off = bit-for-bit and RNG-draw-identical
        (pinned by draw_index). Recorder on: the recorded polyline for a
        chosen history equals the positions a single-threaded replay of that
