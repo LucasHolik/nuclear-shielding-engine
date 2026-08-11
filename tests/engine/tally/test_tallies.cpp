@@ -44,6 +44,186 @@ TEST_CASE("A constant tally has zero error", "[tally][moments]")
   REQUIRE(a.relative_error() == 0.0);
 }
 
+// ===========================================================================
+// The Welford/Chan form (plan O9, G2-D2)
+// ===========================================================================
+
+namespace
+{
+// A sample whose variance is known EXACTLY in binary: x_k = 1 + k*2^-32 for
+// k = -1000..1000. Every value is exactly representable (the offsets are
+// multiples of the ulp), the mean is exactly 1, and
+//   sum (x_k - 1)^2 = 2^-64 * 2 * sum_{k=1}^{1000} k^2 = 2^-64 * 667667000,
+// so the unbiased sample variance is 2^-64 * 667667000 / 2000, exactly. That
+// is what makes this a test of the ACCUMULATOR rather than of a reference
+// implementation with its own rounding.
+constexpr int kTightHalfWidth = 1000;
+constexpr double kTightStep = 1.0 / 4294967296.0; // 2^-32, exact
+constexpr double kTightMean = 1.0;
+
+double tight_sample(int k)
+{
+  return kTightMean + static_cast<double>(k) * kTightStep;
+}
+
+double tight_sample_variance()
+{
+  // 2 * sum_{k=1}^{1000} k^2 = 667667000, exact in double.
+  const double sum_k2 = 667667000.0;
+  const double n = 2.0 * kTightHalfWidth + 1.0;
+  return sum_k2 * kTightStep * kTightStep / (n - 1.0);
+}
+} // namespace
+
+TEST_CASE("the accumulator's precision does not depend on the data's shape",
+          "[tally][moments][welford]")
+{
+  // THE REASON THE FORM WAS CHOSEN (plan O9): a spread-to-mean ratio of
+  // ~1e-7 is exactly where expanding the square first falls over - it would
+  // obtain an answer of size N*sigma^2 by subtracting two quantities of size
+  // N*mean^2, a conditioning penalty of (mean/sigma)^2 ~ 5e13 that leaves NO
+  // correct digits at all. Accumulating the deviations directly is flat at
+  // the eps*sqrt(N) floor instead, and this case is the property under test,
+  // not a number someone recorded.
+  MomentAccumulator a;
+  for(int k = -kTightHalfWidth; k <= kTightHalfWidth; ++k)
+    a.add(tight_sample(k));
+
+  REQUIRE(a.count() == 2 * kTightHalfWidth + 1);
+  REQUIRE_THAT(a.mean(), WithinRel(kTightMean, 1e-15));
+  REQUIRE_THAT(a.sample_variance(), WithinRel(tight_sample_variance(), 1e-10));
+  REQUIRE(a.max_score() == tight_sample(kTightHalfWidth));
+}
+
+TEST_CASE("merging two halves reproduces a single pass over both",
+          "[tally][moments][merge]")
+{
+  // Chan's combination, on the same ill-conditioned sample: the merged pair
+  // has to land on the same variance as the straight-through pass, to well
+  // inside the accuracy either one has. This is the leaf of the chain the
+  // chunked reduction folds (G2-D3) - the arithmetic that makes a partial
+  // worth having.
+  MomentAccumulator whole, first, second;
+  for(int k = -kTightHalfWidth; k <= kTightHalfWidth; ++k)
+  {
+    whole.add(tight_sample(k));
+    if(k < 0)
+      first.add(tight_sample(k));
+    else
+      second.add(tight_sample(k));
+  }
+  first.merge(second);
+
+  REQUIRE(first.count() == whole.count());
+  REQUIRE(first.max_score() == whole.max_score());
+  REQUIRE_THAT(first.mean(), WithinRel(whole.mean(), 1e-14));
+  REQUIRE_THAT(first.m2(), WithinRel(whole.m2(), 1e-10));
+  REQUIRE_THAT(first.sample_variance(),
+               WithinRel(tight_sample_variance(), 1e-10));
+}
+
+TEST_CASE("merging unequal partials is exact for a two-point sample",
+          "[tally][moments][merge]")
+{
+  // The parallel-axis correction, checked against arithmetic small enough to
+  // do by hand: {2, 4, 4, 4, 5, 5, 7, 9} has mean 5 and M2 = 32. Split 3/5
+  // so the two partials have different counts AND different means, which is
+  // the only case where the delta^2 * N_A*N_B/N term does any work.
+  const double all[] = {2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0};
+  MomentAccumulator a, b;
+  for(int i = 0; i < 3; ++i)
+    a.add(all[i]);
+  for(int i = 3; i < 8; ++i)
+    b.add(all[i]);
+  a.merge(b);
+
+  REQUIRE(a.count() == 8);
+  REQUIRE_THAT(a.mean(), WithinRel(5.0, 1e-15));
+  REQUIRE_THAT(a.m2(), WithinRel(32.0, 1e-14));
+  REQUIRE_THAT(a.sample_variance(), WithinRel(32.0 / 7.0, 1e-14));
+  REQUIRE(a.max_score() == 9.0);
+}
+
+TEST_CASE("the degenerate merges are code, not luck", "[tally][moments][merge]")
+{
+  // The chunked reduction really does produce empty partials (a pool instance
+  // that never ran, a cancelled run's untouched slot), and the general
+  // formula divides by the combined count - so each of these is a branch that
+  // exists on purpose.
+  MomentAccumulator populated;
+  for(double x : {1.0, 2.0, 6.0})
+    populated.add(x);
+
+  SECTION("merging an empty partial changes nothing, bit for bit")
+  {
+    MomentAccumulator a = populated;
+    a.merge(MomentAccumulator{});
+    REQUIRE(a.count() == populated.count());
+    REQUIRE(a.mean() == populated.mean());
+    REQUIRE(a.m2() == populated.m2());
+    REQUIRE(a.max_score() == populated.max_score());
+  }
+
+  SECTION("merging INTO an empty partial copies, bit for bit")
+  {
+    MomentAccumulator a;
+    a.merge(populated);
+    REQUIRE(a.count() == populated.count());
+    REQUIRE(a.mean() == populated.mean());
+    REQUIRE(a.m2() == populated.m2());
+    REQUIRE(a.max_score() == populated.max_score());
+  }
+
+  SECTION("merging two empties leaves an empty")
+  {
+    MomentAccumulator a, b;
+    a.merge(b);
+    REQUIRE(a.count() == 0);
+    REQUIRE(a.mean() == 0.0);
+    REQUIRE(a.m2() == 0.0);
+    REQUIRE(a.sample_variance() == 0.0);
+    REQUIRE(a.relative_error() == 0.0);
+  }
+
+  SECTION("two singletons merge to the pair")
+  {
+    MomentAccumulator a, b;
+    a.add(3.0);
+    b.add(5.0);
+    // A single history has no spread to report, and it must not invent one.
+    REQUIRE(a.sample_variance() == 0.0);
+    a.merge(b);
+    REQUIRE(a.count() == 2);
+    REQUIRE_THAT(a.mean(), WithinRel(4.0, 1e-15));
+    REQUIRE_THAT(a.m2(), WithinRel(2.0, 1e-14));
+    REQUIRE(a.max_score() == 5.0);
+  }
+}
+
+TEST_CASE("clear leaves a freshly constructed accumulator",
+          "[tally][moments][merge]")
+{
+  // The reduction CLEARS a merged partial and returns it to the pool rather
+  // than destroying it, so re-use after clear() has to be indistinguishable
+  // from a new one - otherwise a run's answer would depend on which pool slot
+  // a chunk happened to get.
+  MomentAccumulator reused;
+  for(double x : {7.0, 1.0, -3.0, 11.0})
+    reused.add(x);
+  reused.clear();
+
+  MomentAccumulator fresh;
+  for(double x : {2.0, 4.0, 4.0, 4.0, 5.0})
+  {
+    reused.add(x);
+    fresh.add(x);
+  }
+  REQUIRE(reused.count() == fresh.count());
+  REQUIRE(reused.mean() == fresh.mean());
+  REQUIRE(reused.m2() == fresh.m2());
+  REQUIRE(reused.max_score() == fresh.max_score());
+}
+
 TEST_CASE("SurfaceTally per-history commit vs per-event scoring",
           "[tally][surface][commit]")
 {
