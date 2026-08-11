@@ -38,6 +38,7 @@ add_library(nse_engine STATIC
   src/geometry/csg.cpp
   src/geometry/csg_navigator.cpp
   src/sim/simulation.cpp
+  src/sim/chunk_partial.cpp
   src/sim/scenario_validate.cpp
   src/sim/scenario_compile.cpp
   src/sim/tally_set.cpp

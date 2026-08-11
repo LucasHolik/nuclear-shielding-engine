@@ -210,6 +210,30 @@ TALLIES (engine/include/nse/tally/)
   meant to pin had gone. The comparison helper the suite uses compares what is
   STORED — (count, mean, M2, max).
 
+* "A HISTORY IS OPEN" IS A FLAG, NOT AN INSPECTION (Phase 9 G2-D5). A history
+  that scored nothing is legal and leaves the buffer all zeros, which is
+  indistinguishable from a committed one - so the buffered tallies carry a
+  `dirty` bool, set in score() and cleared in commit(), and merging or
+  clearing a dirty tally throws. It is maintained in RELEASE as well as Debug,
+  deliberately: a flag that existed only in Debug would make the two builds
+  different shapes, and this one is the difference between "a chunk silently
+  lost one history's scores" and an exception naming the tally. Cost is one
+  predictable store on a line the score just wrote.
+  CONSEQUENCE WORTH KNOWING: score() marks the history open even when the bin
+  index is out of range and nothing is buffered. That is intentional - the
+  flag means "a score arrived during this history", and out-of-range scoring
+  is a normal event (energy leaving the tallied regions), not an error.
+
+* TWO TALLY SLOTS POINTING AT ONE OBJECT WERE ALWAYS WRONG, and are now
+  refused (Phase 9 G2-D4). commit_tallies() commits each non-null slot once
+  per history, so an object wired into two slots is committed TWICE per
+  history and its history count is inflated - its mean is halved and its
+  error bar is meaningless. Nothing in the tree does this, and nothing ever
+  detected it either. ChunkPartial's constructor now throws
+  std::invalid_argument on aliased slots, because a partial cannot clone one
+  object into two without double-merging it. Naming a landmine that had been
+  sitting unlabelled, rather than fixing a live bug.
+
 * MERGING IS NOT ASSOCIATIVE, and nothing claims it is. Chan's combination in
   floating point is order-dependent in its last ulps, like every other
   floating-point sum. What the reduction promises instead is that the master
