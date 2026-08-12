@@ -53,8 +53,9 @@ simulation until G5). Verified rather than assumed: the 60-frame headless
 smoke still exits 0.
 
 
-DIFF AT A GLANCE (C1-C3; R's own diff is listed at R)
------------------------------------------------------
+DIFF AT A GLANCE (C1-C3 only; R, R2 and R3 each list their own at their
+section, because what a review pass touched is part of what it found)
+-----------------------------------------------------------------------
 
     ARCHITECTURE.md                                 |   36 +-
     docs/edge_cases.txt                             |   65 +
@@ -947,6 +948,39 @@ reverted against the new test to confirm the test is what holds it.
 Note the shape of the two scan entries: the injection that proves a defect is
 one where the checker says CLEAN or says the wrong LINE. Neither shows up as
 a failing test, which is exactly why the scan needed a scan.
+
+R2 AND R3 WERE DRIVEN THE SAME WAY. Each pass's own section carries the
+detail; the whole list belongs here, because a driving log that stops two
+passes short is the same kind of half-record as a stage log that only lists
+wins.
+
+  R2  the three call-initialiser spellings, injected into a copy
+      of the real engine tree, before the fix                   -> scan CLEAN
+  R2  `const double *g_current = nullptr;`, likewise            -> scan CLEAN
+  R2  `double squared(double);`, likewise      -> scan RED, the false positive
+  R2  all four after the fix                   -> reported at the right file
+      and line, and the forward declaration accepted
+  R2  `p.merge_into(master, p.audit())` before the fix -> accepted in silence
+  R2  the same, fix reverted                           -> REQUIRE_THROWS_AS red
+  R2  the self-test's count reader, before its fix     -> "expected exactly 11
+      findings, got 0" over a report that named all 11
+
+  R3  A SHARED LAZILY-CACHED LOOKUP injected into ProcessManager::sigmas -
+      the exact construct D16 says the engine does not contain - and this is
+      the one that matters, because it is the first injection in the stage
+      that a TRANSPORT RESULT could see:
+          transmission mean  0.85810626518665023  (four threads)
+                             0.85798132659782012  (one thread)
+      The sequential arm was UNAFFECTED - single-threaded, that cache is
+      correct - so only the threaded comparison could catch it, which is the
+      whole argument for the case existing. The thread-safety scan reported
+      the same two statics independently, from the other direction.
+  R3  Simulation's aliased-slot check removed  -> "a run refuses the aliased
+      wiring the partial refuses" red
+  R3  require_not_self emptied                 -> "a tally refuses to be
+      merged with itself" red at the first assertion
+  R3  the ambiguous verdict is asserted by TEXT in the self-test, so losing
+      the message fails even where the finding COUNT would not move
 
 
 GATE RESULT (G2a)
