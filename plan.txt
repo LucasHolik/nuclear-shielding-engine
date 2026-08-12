@@ -2036,7 +2036,9 @@ blind to the three likeliest spellings of the very drift it exists to catch:
 THE GUARD NOW HAS A GUARD, which is the durable half of all of them:
 tests/process/check_thread_safety_selftest.cmake, the ctest case "thread
 safety: the scan itself still refuses what it claims to". It copies the real
-engine tree, proves the copy clean, writes eleven constructs into it and
+engine tree, proves the copy clean, writes constructs into it (eleven when it
+landed, thirteen after R3, fifteen after R4 - the count is asserted, so it
+moves with the list rather than drifting from it) and
 requires each to be reported AT ITS FILE AND LINE and nothing else to be, then
 requires ordinary code to pass - including the unnamed parameters, an
 `operator==` (whose `==` is not an initialiser), a const built by a call and a
@@ -2304,6 +2306,62 @@ SUITE AFTER R3: 475 ctest cases with NSE_BUILD_APP=OFF (472 + three Catch2
 cases), green in Debug and Release with NSE_WERROR=ON, lint green under the
 pinned formatters. The threaded case costs ~0.3 s in Release and ~3 s in
 Debug. The NSE_BUILD_APP=ON legs and the app smoke were again NOT re-run.
+
+
+R4 - TWO SPELLINGS THE GUARD COULD NOT SEE (AN EIGHTH GAP AND A NINTH)
+......................................................................
+
+The third review pass, and the third in a row whose whole finding list is the
+thread-safety guard rather than the arithmetic. THE ENGINE DIFF IS EMPTY. Both
+gaps are in the same place - the namespace-scope trigger, which is column 0
+plus "starts with a letter, and not with a keyword that opens a type or a
+scope" - and both came back CLEAN when injected into a copy of the real tree:
+
+  * AN OBJECT DECLARED BEHIND A TAG KEYWORD. `struct Counter g_elaborated;`
+    declares an object shared by every worker exactly as
+    `Counter g_elaborated;` does, but `struct`/`class`/`union`/`enum` were on
+    the skip list as things that declare a TYPE. The tag bought it a free
+    pass. Fixed by PEELING the tag and asking again, which needs no name
+    lookup: a definition, a forward declaration and a base clause have nothing
+    left after the type's own name (`class CrossSectionTable final`,
+    `class FormatError : public std::runtime_error`, `struct Tallies`,
+    `enum class Kind : std::uint8_t` - all real lines in this tree), while an
+    object declaration has its declarator. Six such shapes are now in the
+    self-test's must-ACCEPT file, because a fix that started reporting every
+    class in the engine would be worse than the miss it closed.
+  * A QUALIFIED NAME. `::std::vector<double> g;` was invisible because the
+    trigger asked for a LETTER at column 0. A leading `::` now counts. No line
+    in engine/ begins with a colon at all, so nothing else is disturbed.
+
+AND ONE IN THE FIX ITSELF, which is the more useful finding of the three:
+`string(REGEX REPLACE)` IS GLOBAL AND CMAKE RE-ANCHORS `^` AT EACH RESTART, so
+peeling the type name with `^<identifier> *` peeled the declarator behind it
+too and left nothing to find. The first version of the fix therefore reported
+CLEAN over the very construct it had just been taught to see. The self-test
+caught it, one pass after being written for exactly that. This is the FOURTH
+instance in that one file of a CMake string operation quietly eating what the
+scan was about to read - after the dropped empty elements, the `x];y;z` split
+and the block comment's newlines - and it is written down beside the peel. The
+peel is a MATCH now.
+
+NEITHER CONSTRUCT IS IN THE TREE: the scan is green over the real engine both
+before and after the fix, so no number was ever wrong. Same status as R2's
+items 1 and 3.
+
+DRIVEN IN BOTH DIRECTIONS: both spellings CLEAN before the fix and reported at
+the right file and line after it; four ordinary globals injected beside them
+were caught either way, which places the miss in the trigger and not in the
+classifier; and the fix reverted against the self-test turns it red naming
+tagged_and_qualified.cpp:8 and :9 and nothing else.
+
+SUITE AFTER R4: still 475 ctest cases with NSE_BUILD_APP=OFF (R4 adds no case,
+it strengthens one), green in Debug and Release with NSE_WERROR=ON, and the
+cask smoke reproduces C2's recorded set digit for digit a fifth time. Lint does
+not apply - R4 changes no C++ and no Python. The NSE_BUILD_APP=ON legs were
+attempted for the first time in the stage and could NOT run: GLFW's build needs
+`wayland-scanner`, absent from the container, so the app configuration fails
+before compiling anything. Those legs stay unexecuted for the whole stage, now
+with a reason on the record rather than an expectation.
 
 
 G2a GATE RESULT

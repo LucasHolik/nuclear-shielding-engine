@@ -247,6 +247,26 @@ double sized()
 } // namespace nse::selftest
 ")
 
+# THE SPELLING BEHIND A TAG KEYWORD, and the same miss from the other side.
+# `struct Counter g_elaborated;` declares an OBJECT, shared by every worker
+# exactly as `Counter g_elaborated;` would be - and the column-0 trigger used
+# to skip every line opening `struct`/`class`/`union`/`enum` as a type, so the
+# tag bought it a free pass. `::std::vector<double> g;` was invisible for the
+# mirror reason: the trigger asked for a LETTER at column 0, and a qualified
+# name starts with a colon. Both came back CLEAN before the fix.
+file(WRITE "${injected}/tagged_and_qualified.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+struct Counter
+{
+  int n = 0;
+};
+struct Counter g_elaborated;
+::std::vector<double> g_qualified;
+} // namespace nse::selftest
+")
+
 # LINE ACCOUNTING ACROSS A MULTI-LINE BLOCK COMMENT. The construct is on line
 # 10 and the scan has to say 10 - stripping the comment must not take its
 # newlines with it.
@@ -279,6 +299,8 @@ set(expected
   "engine/src/selftest/const_pointer.cpp:3"
   "engine/src/selftest/ambiguous_parameter.cpp:4"
   "engine/src/selftest/ambiguous_parameter.cpp:7"
+  "engine/src/selftest/tagged_and_qualified.cpp:8"
+  "engine/src/selftest/tagged_and_qualified.cpp:9"
   "engine/src/selftest/block_comment_lines.cpp:10"
 )
 
@@ -398,6 +420,34 @@ bool operator==(const Options &a, const Options &b)
 {
   return a.n == b.n;
 }
+
+// TAG KEYWORDS THAT REALLY DO DECLARE A TYPE AND NO OBJECT - a definition, a
+// base clause, a `final` one, a forward declaration, an `enum class` with an
+// underlying type. Each has NOTHING left once the tag and the type's own name
+// are peeled, which is exactly what separates them from an elaborated object
+// declaration. This is the half that decides whether the fix for that miss was
+// a rule or a guess.
+struct Plain
+{
+  int n = 0;
+};
+class Sealed final
+{
+  int n = 0;
+};
+class Derived final : public Sealed
+{
+};
+enum class Kind : int
+{
+  kOne
+};
+struct Forward;
+union Value
+{
+  int i;
+  double d;
+};
 } // namespace nse::selftest
 ")
 
