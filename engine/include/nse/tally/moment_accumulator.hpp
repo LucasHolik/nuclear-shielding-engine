@@ -55,9 +55,35 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
+#include <string>
 
 namespace nse::tally
 {
+
+// NOTHING IN THE MERGE CHAIN MAY BE MERGED WITH ITSELF, and this is the ONE
+// definition of that refusal - every link calls it and names itself, so the
+// rule has one meaning and one exception type wherever you meet it.
+//
+// Chan's combination on two copies of one accumulator is not an error, it is
+// an ANSWER: the history count doubles, the second moment with it, and nothing
+// downstream can tell. The chunked reduction refuses it at its own door
+// (ChunkPartial), which is the only door a caller reaches today - this is the
+// same rule sitting on the objects themselves, so it holds for a caller that
+// arrives another way, and holds whatever the tally's shape is. An empty
+// tally merged with itself must refuse just as loudly as a full one: a guard
+// that fires only when there is something to corrupt is a guard you cannot
+// rely on.
+inline void require_not_self(const void *lhs, const void *rhs, const char *who)
+{
+  if(lhs != rhs)
+    return;
+  throw std::invalid_argument(
+      std::string(who) +
+      ": merging with itself. Every accumulator would be combined with a copy "
+      "of itself, doubling its history count and its second moment in silence "
+      "- merge a DISJOINT set of histories in, or nothing at all.");
+}
 
 class MomentAccumulator
 {
@@ -74,9 +100,10 @@ public:
       max_score_ = x;
   }
 
-  // Fold `other`'s histories into this one (Chan). `other` is a DISJOINT set
-  // of histories — merging an accumulator into itself is meaningless and is
-  // not what any caller does.
+  // Fold `other`'s histories into this one (Chan). `other` must be a DISJOINT
+  // set of histories: merging an accumulator into itself is refused, BEFORE
+  // the empty-partial branches below, so that the refusal does not depend on
+  // how much state there happened to be to corrupt.
   //
   // The degenerate cases are code, not luck. The chunked reduction really can
   // produce an empty partial (a pool instance that never ran, a cancelled
@@ -84,6 +111,7 @@ public:
   // count.
   void merge(const MomentAccumulator &other)
   {
+    require_not_self(this, &other, "MomentAccumulator::merge");
     if(other.count_ == 0)
       return; // nothing to fold, including empty-into-empty
     if(count_ == 0)

@@ -10,26 +10,11 @@ namespace nse::sim
 namespace
 {
 
-// The wiring struct as a flat list, in ONE place, so the aliasing check and
-// the slot-by-slot walks below cannot disagree about what the slots are. The
-// static_assert in the header is what makes "seven" a checked claim rather
-// than a remembered one.
-std::array<const void *, 7> slot_pointers(const transport::Tallies &t)
-{
-  return {t.transmission, t.uncollided,   t.flux,         t.deposition,
-          t.flux_photon,  t.flux_neutron, t.flux_electron};
-}
-
-const char *slot_name(std::size_t i)
-{
-  // constexpr rather than `static const`: no runtime initialisation at all,
-  // so there is nothing for the thread-safety scan to weigh up. It caught
-  // this line as a `static const` first, which is the guard doing its job.
-  static constexpr const char *kNames[] = {
-      "transmission", "uncollided",   "flux",         "deposition",
-      "flux_photon",  "flux_neutron", "flux_electron"};
-  return kNames[i];
-}
+// The flat slot list and the slot names live with the struct they describe
+// (transport_loop.hpp), so nothing here can disagree with the run path about
+// what the slots are. Short local names for readability only.
+using transport::tally_slot_name;
+using transport::tally_slots;
 
 // Both sides must have the same slot present-or-absent, or the fold is going
 // somewhere other than where it was cloned from.
@@ -39,7 +24,7 @@ void require_same_slot(bool partial_has, const void *master_slot,
   if(partial_has == (master_slot != nullptr))
     return;
   throw std::invalid_argument(
-      std::string("ChunkPartial::merge_into: slot '") + slot_name(index) +
+      std::string("ChunkPartial::merge_into: slot '") + tally_slot_name(index) +
       "' is present on one side and not the other - this partial was cloned "
       "from a different wiring");
 }
@@ -51,11 +36,13 @@ void require_mergeable(const Tally *master, const Tally &partial,
 {
   if(!master->same_shape_as(partial))
     throw std::invalid_argument(
-        std::string("ChunkPartial::merge_into: slot '") + slot_name(index) +
+        std::string("ChunkPartial::merge_into: slot '") +
+        tally_slot_name(index) +
         "' has a different shape in the master than in the partial");
   if(master->dirty() || partial.dirty())
     throw std::logic_error(
-        std::string("ChunkPartial::merge_into: slot '") + slot_name(index) +
+        std::string("ChunkPartial::merge_into: slot '") +
+        tally_slot_name(index) +
         "' still has an open history (scored but not committed) - merging it "
         "would drop exactly one history's scores");
 }
@@ -66,34 +53,10 @@ void require_mergeable(const tally::SurfaceTally *master,
 {
   if(master->dirty() || partial.dirty())
     throw std::logic_error(
-        std::string("ChunkPartial::merge_into: slot '") + slot_name(index) +
+        std::string("ChunkPartial::merge_into: slot '") +
+        tally_slot_name(index) +
         "' still has an open history (scored but not committed) - merging it "
         "would drop exactly one history's scores");
-}
-
-// TWO SLOTS MUST NEVER POINT AT ONE OBJECT. Such a wiring cannot be cloned
-// into two tallies without merging that object twice - and it is already wrong
-// before any of this: commit_tallies() commits each non-null slot once per
-// history, so an object in two slots is committed TWICE per history and its
-// history count is inflated. Checked at BOTH doors (construction and the
-// fold), because a merge_into handed a different wiring than the partial was
-// built from would otherwise slip past the constructor's check.
-void require_no_aliases(const transport::Tallies &t, const char *who)
-{
-  const std::array<const void *, 7> slots = slot_pointers(t);
-  for(std::size_t i = 0; i < slots.size(); ++i)
-  {
-    if(slots[i] == nullptr)
-      continue;
-    for(std::size_t j = i + 1; j < slots.size(); ++j)
-      if(slots[j] == slots[i])
-        throw std::invalid_argument(
-            std::string(who) + ": tally slots '" + slot_name(i) + "' and '" +
-            slot_name(j) +
-            "' point at the same object. One object scored through two slots "
-            "is already committed twice per history, which inflates its "
-            "history count - wire each slot to its own tally.");
-  }
 }
 
 // THE MASTER MUST NOT BE THIS PARTIAL, which is the aliasing rule wearing its
@@ -114,7 +77,8 @@ void require_disjoint(const std::array<const void *, 7> &mine,
       if(theirs[j] == mine[i])
         throw std::invalid_argument(
             std::string("ChunkPartial::merge_into: master slot '") +
-            slot_name(j) + "' points at this partial's own '" + slot_name(i) +
+            tally_slot_name(j) + "' points at this partial's own '" +
+            tally_slot_name(i) +
             "' tally. A partial cannot be folded into itself - each "
             "accumulator would be merged with itself, doubling its history "
             "count and its second moment without any of the shape or "
@@ -127,7 +91,7 @@ void require_disjoint(const std::array<const void *, 7> &mine,
 ChunkPartial::ChunkPartial(const transport::Tallies &master)
 {
   // Aliased slots first, before anything is cloned.
-  require_no_aliases(master, "ChunkPartial");
+  transport::require_distinct_tally_slots(master, "ChunkPartial");
 
   if(master.transmission)
     transmission_.emplace(master.transmission->clone_empty());
@@ -161,8 +125,20 @@ transport::Tallies ChunkPartial::view()
 void ChunkPartial::merge_into(const transport::Tallies &master,
                               AuditMoments &audit) const
 {
-  require_no_aliases(master, "ChunkPartial::merge_into");
-  const std::array<const void *, 7> slots = slot_pointers(master);
+  transport::require_distinct_tally_slots(master, "ChunkPartial::merge_into");
+  // The audit is the eighth thing folded and it is NOT in the wiring struct,
+  // so the slot checks below cannot see it. Handed its own audit back, a
+  // partial would merge each of the four energy books with itself for exactly
+  // the reason the tallies are refused just below - and, being last, it would
+  // do so after every slot had already folded correctly, which is the version
+  // of this fault nobody would go looking for.
+  if(&audit == &audit_)
+    throw std::invalid_argument(
+        "ChunkPartial::merge_into: the master audit IS this partial's own. "
+        "Each of the four energy books would be merged with itself, doubling "
+        "its history count and its second moment - fold into the run's audit, "
+        "not the partial's.");
+  const std::array<const void *, 7> slots = tally_slots(master);
   require_disjoint({transmission_ ? &*transmission_ : nullptr,
                     uncollided_ ? &*uncollided_ : nullptr,
                     flux_ ? &*flux_ : nullptr,

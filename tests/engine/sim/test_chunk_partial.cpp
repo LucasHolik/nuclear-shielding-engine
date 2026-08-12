@@ -20,9 +20,14 @@
 
 #include "nse/sim/chunk_partial.hpp"
 
+#include "nse/data/material.hpp"
+#include "nse/geometry/slab_geometry.hpp"
+#include "nse/physics/process_manager.hpp"
+#include "nse/sim/simulation.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
 #include "nse/tally/surface_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
+#include "nse/transport/source.hpp"
 #include "nse/transport/transport_loop.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -275,6 +280,77 @@ TEST_CASE("a partial refuses aliased slots", "[sim][chunk][tally]")
   REQUIRE_THROWS_AS(partial.merge_into(aliased, audit), std::invalid_argument);
 }
 
+TEST_CASE("a run refuses the aliased wiring the partial refuses",
+          "[sim][chunk][tally]")
+{
+  // ONE RULE, BOTH DOORS. The partial cannot clone one object into two slots,
+  // and a RUN wired that way was always wrong for a different reason -
+  // commit_tallies() commits each non-null slot once per history, so the
+  // shared object is committed twice, its history count inflated and its mean
+  // halved under an error bar that says nothing is wrong. Until now nothing
+  // detected it; the refusal lives with the wiring struct and is checked where
+  // a run is BUILT, before any history transports.
+  //
+  // Nothing is transported here, so no data library is needed - the point is
+  // that the constructor never lets the run exist.
+  nse::data::Material lead =
+      nse::data::Material::from_atom_fractions("Pb", {{82, 1.0}}, 11.35);
+  const nse::geometry::SlabGeometry geo =
+      nse::geometry::SlabGeometry::stack({{&lead, 1.0}});
+  const nse::physics::ProcessManager pm = nse::physics::make_photon_processes();
+  const nse::transport::PencilBeam beam(1.0, {0, 0, 0}, {1, 0, 0});
+  const nse::transport::LoopConfig cfg;
+
+  TrackLengthTally shared{kVolumes, kEdges};
+  Tallies aliased;
+  aliased.flux = &shared;
+  aliased.flux_photon = &shared;
+  REQUIRE_THROWS_AS(nse::sim::Simulation(geo, pm, beam, cfg, aliased, 1234),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(ChunkPartial(aliased), std::invalid_argument);
+
+  // The same two tallies, distinct, build a run and a partial happily.
+  TrackLengthTally other{kVolumes, kEdges};
+  Tallies fine = aliased;
+  fine.flux_photon = &other;
+  REQUIRE_NOTHROW(nse::sim::Simulation(geo, pm, beam, cfg, fine, 1234));
+  REQUIRE_NOTHROW(ChunkPartial(fine));
+}
+
+TEST_CASE("a tally refuses to be merged with itself", "[sim][chunk][tally]")
+{
+  // The refusal on the OBJECTS, not only at the reduction's door. Chan's
+  // combination of an accumulator with a copy of itself is not an error but an
+  // answer - the history count doubles and the second moment with it - so
+  // every link in the chain names the rule, and refuses whatever its shape or
+  // its emptiness.
+  MomentAccumulator acc;
+  acc.add(2.0);
+  REQUIRE_THROWS_AS(acc.merge(acc), std::invalid_argument);
+
+  SurfaceTally surface;
+  surface.score(1.0);
+  surface.commit();
+  REQUIRE_THROWS_AS(surface.merge(surface), std::invalid_argument);
+
+  TrackLengthTally flux{kVolumes, kEdges};
+  REQUIRE_THROWS_AS(flux.merge(flux), std::invalid_argument);
+
+  EnergyDepositionTally deposition{kCells};
+  REQUIRE_THROWS_AS(deposition.merge(deposition), std::invalid_argument);
+
+  // Empty refuses exactly as loudly as full: a guard that fires only when
+  // there is something to corrupt is one nobody can rely on.
+  MomentAccumulator empty;
+  REQUIRE_THROWS_AS(empty.merge(empty), std::invalid_argument);
+  EnergyDepositionTally no_regions{0};
+  REQUIRE_THROWS_AS(no_regions.merge(no_regions), std::invalid_argument);
+
+  // And the audit books, which the reduction folds alongside the slots.
+  AuditMoments audit;
+  REQUIRE_THROWS_AS(audit.merge(audit), std::invalid_argument);
+}
+
 TEST_CASE("a partial refuses to be folded into itself", "[sim][chunk][tally]")
 {
   // The aliasing rule wearing its other hat, and the one direction the
@@ -309,6 +385,19 @@ TEST_CASE("a partial refuses to be folded into itself", "[sim][chunk][tally]")
   Tallies crossed = master.view();
   crossed.flux_photon = pv.flux;
   REQUIRE_THROWS_AS(partial.merge_into(crossed, audit), std::invalid_argument);
+
+  // THE AUDIT IS THE SAME FAULT WHERE THE SLOT CHECKS CANNOT REACH: it is not
+  // one of the seven wired slots, and it folds LAST - so a partial handed its
+  // own audit passes every check above and then doubles the four energy books
+  // on the way out, with all seven tallies already correctly merged.
+  const std::uint64_t audit_before = partial.audit().source.count();
+  const double audit_m2 = partial.audit().source.m2();
+  Wiring elsewhere;
+  REQUIRE_THROWS_AS(partial.merge_into(elsewhere.view(), partial.audit()),
+                    std::invalid_argument);
+  REQUIRE(partial.audit().source.count() == audit_before);
+  REQUIRE(partial.audit().source.m2() == audit_m2);
+  REQUIRE(elsewhere.transmission.results().count() == 0);
 
   // ...and the genuine master still folds, so the check has not simply
   // refused everything.

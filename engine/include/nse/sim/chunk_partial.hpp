@@ -56,6 +56,7 @@ struct AuditMoments
 
   void merge(const AuditMoments &other)
   {
+    tally::require_not_self(this, &other, "AuditMoments::merge");
     source.merge(other.source);
     deposited.merge(other.deposited);
     escaped.merge(other.escaped);
@@ -103,7 +104,10 @@ public:
   // own. A wiring pointing back at these tallies satisfies every other rule
   // by construction and then merges each accumulator with itself, doubling
   // its history count in silence, so it is refused (std::invalid_argument)
-  // alongside the aliased-slot case it is a variant of.
+  // alongside the aliased-slot case it is a variant of. `audit` is checked the
+  // same way and separately, because it is not one of the wired slots: it
+  // folds LAST, so a partial handed its own audit would pass every slot check
+  // and then double the four energy books on the way out.
   void merge_into(const transport::Tallies &master, AuditMoments &audit) const;
 
   // Empty again, ready for the next chunk. Cleared rather than destroyed, so
