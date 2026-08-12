@@ -65,8 +65,16 @@ function(run_scan out_failed out_report)
 endfunction()
 
 # A finding count, read back off the report the scan prints.
+#
+# THE WHITESPACE IS A CHARACTER CLASS AND NOT A SPACE, which is not fussiness:
+# `message(FATAL_ERROR)` REWRAPS its text, so the count and the word it belongs
+# to land on the same line only while the sentence before them is short enough.
+# It stopped matching the moment the count reached two digits, and a reader
+# that fails to match returns 0 - a count assertion that had quietly become
+# "the scan reported nothing", which is the exact shape of failure this file
+# exists to catch one level down.
 function(finding_count report out_var)
-  if(report MATCHES "([0-9]+) finding\\(s\\)")
+  if(report MATCHES "([0-9]+)[ \t\r\n]+finding\\(s\\)")
     set(${out_var} "${CMAKE_MATCH_1}" PARENT_SCOPE)
   else()
     set(${out_var} 0 PARENT_SCOPE)
@@ -185,6 +193,42 @@ void fill() { g_scratch.clear(); }
 } // namespace nse::selftest
 ")
 
+# THE SPELLING WITH A CALL IN THE INITIALISER, in all three of its forms. Each
+# of these was WAVED THROUGH: the classifier told a function from an object by
+# looking for a parameter list anywhere in the declaration, and the `()` of a
+# no-argument call in an initialiser is one. A shared scratch buffer built by a
+# helper is the likeliest shape of all - `= build()`, `= make()`, `= T()`.
+file(WRITE "${injected}/call_initialiser.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+std::vector<double> build();
+std::vector<double> g_made = build();
+double from_static()
+{
+  static std::vector<double> table = build();
+  return table.front();
+}
+double from_auto()
+{
+  static auto cache = std::vector<double>();
+  return cache.empty() ? 0.0 : cache.front();
+}
+} // namespace nse::selftest
+")
+
+# A NAMESPACE-SCOPE POINTER whose const binds to the POINTEE. `const double *p`
+# is a writable pointer that every worker shares; only `T *const p` and a
+# non-pointer `const T v` are read-only. The scan accepted the first as a
+# namespace-scope const, because the declaration begins with the word.
+file(WRITE "${injected}/const_pointer.cpp"
+"namespace nse::selftest
+{
+const double *g_current = nullptr;
+void point(const double *p) { g_current = p; }
+} // namespace nse::selftest
+")
+
 # LINE ACCOUNTING ACROSS A MULTI-LINE BLOCK COMMENT. The construct is on line
 # 10 and the scan has to say 10 - stripping the comment must not take its
 # newlines with it.
@@ -211,6 +255,10 @@ set(expected
   "engine/src/selftest/static_object.cpp:10"
   "engine/src/selftest/static_const_table.cpp:5"
   "engine/src/selftest/namespace_scope_global.cpp:6"
+  "engine/src/selftest/call_initialiser.cpp:5"
+  "engine/src/selftest/call_initialiser.cpp:8"
+  "engine/src/selftest/call_initialiser.cpp:13"
+  "engine/src/selftest/const_pointer.cpp:3"
   "engine/src/selftest/block_comment_lines.cpp:10"
 )
 
@@ -256,7 +304,8 @@ file(REMOVE_RECURSE "${injected}")
 file(MAKE_DIRECTORY "${injected}")
 
 file(WRITE "${injected}/accepted.cpp"
-"#include <vector>
+"#include <cstddef>
+#include <vector>
 namespace nse::selftest
 {
 struct Options
@@ -269,8 +318,19 @@ constexpr double kConstant = 2.5;
 inline constexpr int kInlineConstant = 3;
 
 // A namespace-scope const object: read-only, and initialised before main -
-// so before any worker exists.
+// so before any worker exists. Including one built by a CALL, whose `()` is
+// not a parameter list, and one whose const reaches the pointers.
 const std::vector<double> kTable = {1.0, 2.0};
+const std::vector<double> kBuilt = std::vector<double>(2, 1.0);
+const char *const kNames[] = {\"first\", \"second\"};
+
+// Declarations whose parameters have no NAMES. A type keyword cannot be an
+// expression, so these are parameter lists and not constructor arguments -
+// the reading that had an ordinary forward declaration reported as shared
+// mutable state.
+double squared(double);
+void reset(int, std::size_t);
+const char *label(unsigned);
 
 // A static FUNCTION holds nothing: its arguments are declarations.
 static double helper(double a, double b)
@@ -294,6 +354,14 @@ also_wrapped(const Options &options = {})
 {
   return wrapped(options);
 }
+
+// An `==` at the top level of a declaration is NOT an initialiser, and the
+// splitter that finds the initialiser has to step over it - cutting here would
+// leave `bool operator` as the declarator and call it an object.
+bool operator==(const Options &a, const Options &b)
+{
+  return a.n == b.n;
+}
 } // namespace nse::selftest
 ")
 
@@ -301,9 +369,11 @@ run_scan(failed report)
 if(failed)
   message(FATAL_ERROR
     "self-test: the scan refused ordinary code it has to accept - constants, "
-    "a namespace-scope const, a static function, a braced default argument "
-    "or a wrapped return type. A checker that cries wolf gets switched off, "
-    "and then nothing is watched.\n${report}")
+    "a namespace-scope const (including one built by a call and one whose "
+    "const reaches the pointers), a static function, unnamed parameters, an "
+    "operator==, a braced default argument or a wrapped return type. A "
+    "checker that cries wolf gets switched off, and then nothing is "
+    "watched.\n${report}")
 endif()
 
 file(REMOVE_RECURSE "${fixture}")

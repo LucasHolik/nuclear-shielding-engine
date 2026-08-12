@@ -778,7 +778,8 @@ which is the stage's headline seam:
   for the loops to score through, and `merge_into()`s the master in the caller's
   order; a merged partial is `clear()`ed and re-used rather than reallocated.
   It refuses aliased slots (two slots on one object are already double-committed
-  today), refuses a wiring it was not cloned from, and refuses to fold or clear a
+  today), refuses a wiring it was not cloned from, refuses a master — or an
+  audit — that is the partial's own, and refuses to fold or clear a
   partial with an OPEN history (G2-D5) — each all-or-nothing, so a refusal leaves
   the master untouched. A `static_assert` on `sizeof(transport::Tallies)` breaks
   the build when a slot is added, because an uncloned slot would read zero at
