@@ -18,11 +18,14 @@ Commits: three planned, one per planned commit, suite green at each, plus two
            e10550e  R          the first review pass: six defects in C1-C3
            ef0b317  R2         the second review pass: four defects, every one
                       of them in a GUARD rather than in the arithmetic
-           R3         the four residuals R2 left open, closed - each on a
-                      decision recorded at it. Deliberately NOT "C4" - that is
-                      G2b's first commit. No hash: a commit cannot cite its
-                      own, and this file lands in it.
-Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2, R3)
+           0c9101a  R3         the four residuals R2 left open, closed - each
+                      on a decision recorded at it. Deliberately NOT "C4" -
+                      that is G2b's first commit.
+           R4         the third review pass: two namespace-scope spellings the
+                      guard could not see, and one defect in the fix for them.
+                      No hash: a commit cannot cite its own, and this file
+                      lands in it.
+Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2, R3, R4)
 Plan:    plan.txt, "G2a - THE ARITHMETIC (C1-C3; P9.7 and P9.8)"
 
 
@@ -784,13 +787,99 @@ plan already puts them.
     single-threaded.
 
 
+R4 - THE THIRD REVIEW PASS: TWO SPELLINGS THE SCAN COULD NOT SEE
+================================================================
+
+Not a work package and, like R, R2 and R3, deliberately not numbered. The stage
+was read against its own claims a third time. THE ENGINE DIFF IS EMPTY: nothing
+under engine/ changed at all, the arithmetic and the merge chain were
+re-derived once more and stand, and the cask smoke was RUN here rather than
+reasoned about (below). Both findings are in the thread-safety guard, which
+makes it three consecutive passes whose entire list is a guard weaker than its
+own documentation - and that is now less a coincidence than a description of
+where this stage's risk lives.
+
+BOTH ARE THE SAME MISS FROM TWO SIDES. The scan's namespace-scope trigger is
+column 0 PLUS "the line starts with a letter, and not with one of the keywords
+that open a type or a scope". Two ordinary declarations walk straight through
+that, and both came back CLEAN when injected into a copy of the real tree:
+
+1. AN OBJECT DECLARED BEHIND A TAG KEYWORD.
+       struct Counter g_elaborated;
+   `struct`, `class`, `union` and `enum` were on the skip list as things that
+   declare a TYPE - which they usually do, but an elaborated-type-specifier
+   declares an OBJECT, shared by every worker exactly as
+   `Counter g_elaborated;` is. The tag bought it a free pass. The cost is the
+   guard's own: a scratch buffer added to a sampler two phases from now needs
+   only to be spelled with its tag in front to be invisible, and nothing about
+   that spelling looks unusual enough to notice in review.
+   FIXED, and not with another heuristic - the tag is PEELED and the same
+   question asked again, which needs no name lookup to answer. A definition, a
+   forward declaration and a base clause all have NOTHING left after the type's
+   own name (`class CrossSectionTable final`, `class FormatError : public
+   std::runtime_error`, `struct Tallies`, `enum class Kind : std::uint8_t`);
+   an object declaration has its declarator sitting there. The must-ACCEPT half
+   of the self-test now carries one of each of those shapes, because a fix that
+   started reporting every class in the engine would be the worse defect.
+
+2. A QUALIFIED NAME. `::std::vector<double> g_qualified;` is the same shared
+   object as `std::vector<double> g_qualified;` and was invisible for the
+   mirror reason: the trigger asked for a LETTER at column 0 and a qualified
+   name starts with a colon. FIXED: a leading `::` counts as column 0. Nothing
+   else in a clang-formatted tree begins a line with one - measured, no line in
+   engine/ starts with a colon at all.
+
+AND ONE IN THE FIX, which is worth more than either of them: `string(REGEX
+REPLACE)` IS GLOBAL, AND CMAKE RE-ANCHORS `^` AT EACH RESTART. Peeling the
+type's own name with a replace of `^<identifier> *` therefore peeled the
+DECLARATOR behind it as well, leaving nothing to find - so the first version of
+the fix reported CLEAN over the exact construct it had just been taught to see,
+and the self-test caught it. That is the fourth instance in this one file of a
+CMake string operation quietly eating what the scan was about to read (the
+dropped empty elements, the `x];y;z` split, the block comment's newlines), and
+it is written into the file beside the peel. The peel is a MATCH now, not a
+replace.
+
+NEITHER CONSTRUCT EXISTS IN THE TREE, so no number was ever wrong - the scan is
+green over the real engine before the fix and after it, at 113 sources. This is
+the same status R2's items 1 and 3 had.
+
+DRIVEN IN BOTH DIRECTIONS, as every pass here has been:
+
+  R4  `struct Counter g_elaborated;` injected into a copy of the real tree,
+      before the fix                                       -> scan CLEAN
+  R4  `::std::vector<double> g_qualified;`, likewise       -> scan CLEAN
+  R4  four ordinary declarations injected beside them (extern, two declarators
+      on one line, an array bound, an `inline` global)     -> all four reported
+      at the right line, which is what says the two misses were the trigger's
+      and not the classifier's
+  R4  the same two after the fix        -> reported at the right file and line
+  R4  the peel written as a REGEX REPLACE -> scan CLEAN again over
+      `struct Counter g_elaborated;`, and the self-test red naming it
+  R4  the fix reverted against the new self-test -> red, naming
+      tagged_and_qualified.cpp:8 and :9 and nothing else
+
+    R4 diff:
+        ARCHITECTURE.md                                  |   5 +-
+        changes_G2a.txt                                  | (this section)
+        plan.txt                                         |  60 +-
+        tests/process/check_thread_safety.cmake          |  61 +-
+        tests/process/check_thread_safety_selftest.cmake |  50 +
+
+    NOTHING under engine/, nothing under app/ or cli/, and no new ctest case:
+    the two constructs join the self-test's injected set (15 now, not 13) and
+    the must-accept file gains the six type-declaration shapes that must keep
+    passing.
+
+
 TESTS ADDED
 ===========
 
 Suite: 453 ctest cases at the branch base -> 469 after C1-C3 with
 NSE_BUILD_APP=OFF -> 472 after R -> still 472 after R2, which adds no case and
-strengthens two -> 475 after R3. 450 Catch2 cases in the binary (445 after C3,
-plus R's two and R3's three).
+strengthens two -> 475 after R3, and still 475 after R4, which strengthens one.
+450 Catch2 cases in the binary (445 after C3, plus R's two and R3's three);
+counted from `--list-tests` at R4, not carried forward.
 
 tests/process/check_thread_safety.cmake (C1)
     1 ctest script case: "thread safety: the engine declares no shared mutable
@@ -877,6 +966,15 @@ tests/process/check_thread_safety_selftest.cmake (R3), no new ctest case:
     would not notice the message going wrong, and the message is the whole
     point of that verdict.
 
+tests/process/check_thread_safety_selftest.cmake (R4), no new ctest case:
+    two more injected constructs (15 now, not 13) - an object declared behind
+    a tag keyword and a qualified name at column 0 - and six shapes added to
+    the must-ACCEPT file that the fix for the first one MUST keep passing: a
+    plain definition, a `final` class, a base clause, an `enum class` with an
+    underlying type, a forward declaration and a union. The accept half is not
+    decoration here: the fix widens what the scan looks at, and a scan that
+    started reporting every class in the engine would be worse than the miss.
+
 THREE TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
 
   * "a folded run agrees with the unchunked one TO ROUNDING" (1e-12 on means,
@@ -949,10 +1047,9 @@ Note the shape of the two scan entries: the injection that proves a defect is
 one where the checker says CLEAN or says the wrong LINE. Neither shows up as
 a failing test, which is exactly why the scan needed a scan.
 
-R2 AND R3 WERE DRIVEN THE SAME WAY. Each pass's own section carries the
-detail; the whole list belongs here, because a driving log that stops two
-passes short is the same kind of half-record as a stage log that only lists
-wins.
+R2, R3 AND R4 WERE DRIVEN THE SAME WAY. Each pass's own section carries the
+detail; the whole list belongs here, because a driving log that stops a pass
+short is the same kind of half-record as a stage log that only lists wins.
 
   R2  the three call-initialiser spellings, injected into a copy
       of the real engine tree, before the fix                   -> scan CLEAN
@@ -981,6 +1078,19 @@ wins.
       merged with itself" red at the first assertion
   R3  the ambiguous verdict is asserted by TEXT in the self-test, so losing
       the message fails even where the finding COUNT would not move
+
+  R4  `struct Counter g_elaborated;` and `::std::vector<double> g_qualified;`
+      injected into a copy of the real tree, before the fix   -> scan CLEAN,
+      both - while four ordinary globals injected beside them were all
+      reported at the right line, which is what places the miss in the
+      TRIGGER rather than in the classifier
+  R4  the same two, after the fix          -> right file, right line
+  R4  the peel written the obvious way, as a `string(REGEX REPLACE)` -> scan
+      CLEAN AGAIN over the construct it had just been taught to see, because
+      the replace is global and `^` re-anchors. The self-test is what caught
+      it, one pass after being written.
+  R4  the fix reverted against the self-test -> red, naming
+      tagged_and_qualified.cpp:8 and :9 and nothing else
 
 
 GATE RESULT (G2a)
@@ -1068,6 +1178,36 @@ AFTER R3:
   * NOT re-run after R3, and for the third time recorded as an expectation
     rather than a result: the NSE_BUILD_APP=ON legs and the 60-frame app
     smoke. R3 changes nothing under app/.
+
+AFTER R4, on a fourth container, and the whole point of the pass is that the
+numbers below were RUN here rather than carried forward from R3's section:
+
+  * Release, NSE_BUILD_APP=OFF   475/475   (no case added; R4 strengthens one)
+  * Debug,   NSE_BUILD_APP=OFF   475/475
+  * 450 Catch2 cases in the binary, from `--list-tests`.
+  * the thread-safety scan green over the real tree BOTH BEFORE AND AFTER the
+    fix, at 113 sources - which is how R4 knows neither construct is in the
+    engine today - and the self-test green at 15 injected constructs.
+  * the cask smoke `nse_cask_convergence 400 20 0x4E35CA5B` reproduces C2's
+    recorded set DIGIT FOR DIGIT a FIFTH time: neutron flux 1.006220e-07 at
+    R = 0.3499, capture-gamma 2.914164e-07 at R = 0.0518, all five doses,
+    both residuals (1.982e-07, 1.172e-03), the coupled arm's 2.819079e-05 and
+    the -6.69 % delta. Only the wall clock (11.4 s) and the FOM it feeds
+    (7.1592e-01) moved, for the reason C2 gives. Run even though R4's diff is
+    entirely in the guards, because "the diff cannot have moved a number" is
+    the sentence this project has already had to correct twice.
+  * lint: NOT re-run, and it does not apply - R4 changes no C++ and no Python.
+    format.sh reads those two languages only, and the pinned formatters
+    (clang-format 22.1.8, ruff 0.16.1) are not installed in this container;
+    the system clang-format 18.1.3 and ruff 0.15.8 are exactly what the
+    version refusal exists to reject, and were not used.
+  * NOT run, and this time with a reason rather than an expectation: the
+    NSE_BUILD_APP=ON legs and the 60-frame app smoke. R, R2 and R3 each
+    recorded these as reasoned-but-unexecuted; R4 tried, and the app
+    configuration FAILS in this container before it compiles anything -
+    GLFW's build needs `wayland-scanner`, which is not installed. So the
+    ON legs remain unexecuted for the whole stage, and the reason is now on
+    the record rather than the intention.
 
 THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
 or Windows host was available, so those platforms' jobs are reasoned and

@@ -55,6 +55,20 @@
 # a class member is per-object, a function local is per-call, and the shared
 # case of each is spelled `static`.
 #
+# WHAT COLUMN 0 SKIPS, and the two spellings it used to skip WRONGLY. A line
+# opening `namespace`, `template`, `typedef`, `using`, `friend`, an access
+# specifier or `static_assert` declares a scope, an alias or an assertion, and
+# no object. `struct`/`class`/`union`/`enum` were on that list too, which was a
+# guess rather than a rule: `struct Counter g_elaborated;` declares an object
+# shared by every worker exactly as `Counter g_elaborated;` does, and the tag
+# was buying it a free pass. The tag is now peeled and the question asked
+# again - a definition, a forward declaration and a base clause have nothing
+# left after the type's own name, an object declaration has its declarator -
+# so no name lookup is needed to tell them apart. A leading `::` counts as
+# column 0 for the same reason: `::std::vector<double> cdf;` is the same shared
+# object as `std::vector<double> cdf;`, and it was invisible because the
+# trigger asked for a letter.
+#
 # It REFUSES RATHER THAN GUESSES (the check_ci_parity precedent): a `static`
 # whose declaration it cannot classify is an error, not a pass. A checker that
 # shrugged at a construct it did not understand would report "clean" for
@@ -384,12 +398,51 @@ ChunkPartial is the pattern).")
     # per-call, and the shared cases of both are spelled `static`.
     has_word("${line}" "static" is_static)
     set(at_namespace_scope FALSE)
-    # Column 0, and not one of the openers that declares a TYPE, a scope or
+    # Column 0, and not one of the openers that declares a SCOPE, an alias or
     # an assertion rather than an object. `static_assert` is here because it
-    # is the one construct whose arguments look like an object's.
-    if(line MATCHES "^[A-Za-z_]" AND NOT line MATCHES
-       "^(namespace|class|struct|union|enum|template|typedef|using|friend|public|private|protected|static_assert)([^A-Za-z0-9_]|$)")
+    # is the one construct whose arguments look like an object's. A LEADING
+    # `::` counts as column 0: `::std::vector<double> cdf;` is the same object
+    # as `std::vector<double> cdf;` and nothing else in a clang-formatted tree
+    # begins a line with one.
+    if(line MATCHES "^(::)?[A-Za-z_]" AND NOT line MATCHES
+       "^(namespace|template|typedef|using|friend|public|private|protected|static_assert)([^A-Za-z0-9_]|$)")
       set(at_namespace_scope TRUE)
+    endif()
+
+    # A TAG KEYWORD AT COLUMN 0 IS USUALLY A TYPE - but not always, and
+    # skipping every line that opens with one is what let
+    # `struct Counter g_elaborated;` through. An elaborated-type-specifier
+    # declares an OBJECT, shared by every worker exactly as
+    # `Counter g_elaborated;` would be, while carrying a keyword that used to
+    # buy it a free pass. So the tag is PEELED and the question asked again,
+    # which needs no name lookup to answer: a definition, a forward
+    # declaration and a base clause all have NOTHING left after the type's own
+    # name, and an object declaration has its declarator sitting there.
+    #
+    # PEELED WITH A MATCH AND NOT A REPLACE, which is a fourth instance of this
+    # file's recurring hazard rather than a preference: `string(REGEX REPLACE)`
+    # is GLOBAL, and CMake re-anchors `^` at each restart offset, so replacing
+    # `^<identifier> *` peels the type name AND the declarator behind it and
+    # leaves nothing to find. It reported clean over the very construct it had
+    # just been taught to see.
+    if(line MATCHES "^(struct|class|union|enum)([^A-Za-z0-9_]|$)")
+      set(at_namespace_scope FALSE)
+      set(tail "${line}")
+      if(tail MATCHES "^(struct|class|union|enum) +(.*)$")
+        set(tail "${CMAKE_MATCH_2}")
+      endif()
+      if(tail MATCHES "^(class|struct) +(.*)$") # `enum class Kind`
+        set(tail "${CMAKE_MATCH_2}")
+      endif()
+      if(tail MATCHES "^[A-Za-z_][A-Za-z0-9_]* *(.*)$") # the type's own name
+        set(tail "${CMAKE_MATCH_1}")
+      endif()
+      if(tail MATCHES "^final( +|$)(.*)$")
+        set(tail "${CMAKE_MATCH_2}")
+      endif()
+      if(tail MATCHES "^[A-Za-z_*&]")
+        set(at_namespace_scope TRUE)
+      endif()
     endif()
     if(NOT is_static AND NOT at_namespace_scope)
       continue()
