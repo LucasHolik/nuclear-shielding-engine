@@ -2037,7 +2037,8 @@ THE GUARD NOW HAS A GUARD, which is the durable half of all of them:
 tests/process/check_thread_safety_selftest.cmake, the ctest case "thread
 safety: the scan itself still refuses what it claims to". It copies the real
 engine tree, proves the copy clean, writes constructs into it (eleven when it
-landed, thirteen after R3, fifteen after R4 - the count is asserted, so it
+landed, thirteen after R3, fifteen after R4, sixteen after R5 - the count is
+asserted, so it
 moves with the list rather than drifting from it) and
 requires each to be reported AT ITS FILE AND LINE and nothing else to be, then
 requires ordinary code to pass - including the unnamed parameters, an
@@ -2362,6 +2363,71 @@ attempted for the first time in the stage and could NOT run: GLFW's build needs
 `wayland-scanner`, absent from the container, so the app configuration fails
 before compiling anything. Those legs stay unexecuted for the whole stage, now
 with a reason on the record rather than an expectation.
+
+
+R5 - THE SENTINEL STRIP ATE MORE THAN THE SENTINEL (A TENTH GAP)
+................................................................
+
+The fourth review pass, and the fourth in a row whose whole finding list is the
+thread-safety guard rather than the arithmetic. THE ENGINE DIFF IS EMPTY again.
+ONE gap, and it is the FIFTH instance of the CMake string hazard R4's note
+enumerates four of - this time in `line_at`, the macro EVERY line in the tree
+passes through:
+
+    string(REGEX REPLACE "^@" "" ${out_var} "${${out_var}}")
+
+`string(REGEX REPLACE)` is global and CMake re-anchors `^` at each restart, so
+that strips every leading `@`, not the one sentinel. A line that OPENS WITH `[`
+reaches the macro as `@LBRK@...`, the brackets having been substituted out for
+the whole scan, so the strip ate the bracket token's `@` too and the classifier
+read a line whose first word was `LBRK`.
+
+UNLIKE R2's AND R4's MISSES, THIS ONE IS LIVE: three `[[noreturn]]` helpers in
+the engine are that shape today (data_set.cpp:76, data_library.cpp:29,
+mapped_file.cpp:27). The strip dates from C1 and so does the mangling; it has
+only reached those lines since R added the column-0 trigger, which is what made
+the scan look at a line carrying no `static`. No result was ever wrong - all
+three are functions and the parameter list still classified them - but two
+things that depend on the text being the text were:
+
+  * an object behind an attribute is reported UNDER THE WRONG NAME.
+    `[[maybe_unused]] std::vector<double> g_attributed;` came back as an object
+    called `LBRK`, quoting source nobody wrote, and unanswerable by the
+    allowlist the verdict points at, since the allowlist matches on identifier;
+  * A FALSE POSITIVE ON A CONSTANT, the more serious half:
+    `[[maybe_unused]] constexpr int k = 7;` was reported as un-allowlisted
+    shared mutable state, because what the classifier sees begins `LBRK@` and
+    not `constexpr`. A checker that cries wolf over a compile-time constant is
+    the self-test's own reason for having a must-ACCEPT half.
+
+FIXED IN BOTH HALVES. Peeling exactly one `@` with a MATCH closes the mangling
+but would leave an attributed object starting with `@` rather than a letter, so
+the column-0 trigger would stop seeing it at all - a garbled report traded for
+a blind spot. `line_at` therefore peels the sentinel and then any LEADING
+ATTRIBUTE: an attribute declares nothing, what follows it does, and asking the
+same question of what follows needs no name lookup. Third construct the
+namespace-scope trigger has learned to see through, after R4's tag keyword and
+qualified name.
+
+DRIVEN IN BOTH DIRECTIONS: both spellings reported wrongly before the fix (one
+under the name `LBRK`, one a false positive) and correctly after it; the scan
+green over the real engine before and after, at 113 sources; the fix reverted
+against the new self-test turns it red on the NAME assertion rather than the
+line one, which is this defect's whole shape - the line was never wrong.
+
+SUITE AFTER R5: still 475 ctest cases with NSE_BUILD_APP=OFF (R5 adds no case,
+it strengthens one), 450 Catch2 cases, green in Debug and Release with
+NSE_WERROR=ON, and the cask smoke reproduces C2's recorded set digit for digit
+a sixth time. Lint does not apply - R5 changes no C++ and no Python. The
+NSE_BUILD_APP=ON legs remain unexecuted, for R4's recorded reason.
+
+ONE THING LOOKED AT AND DELIBERATELY NOT CHANGED, recorded so the next pass
+does not re-derive it: `BinnedHistoryAccumulator::clone_empty()` has no caller
+and no test. Both binned tallies clone by CONSTRUCTING a fresh tally of their
+own shape - which is correct, the shape is theirs - so the accumulator's own
+clone_empty() is a link in the chain that nothing walks, while its header and
+ARCHITECTURE.md describe it as one. Deleting a seam's public method is the
+stage owner's call, not a review's.
 
 
 G2a GATE RESULT
