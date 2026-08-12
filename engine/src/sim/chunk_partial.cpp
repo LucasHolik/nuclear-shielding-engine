@@ -162,6 +162,18 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
                               AuditMoments &audit) const
 {
   require_no_aliases(master, "ChunkPartial::merge_into");
+  // The audit is the eighth thing folded and it is NOT in the wiring struct,
+  // so the slot checks below cannot see it. Handed its own audit back, a
+  // partial would merge each of the four energy books with itself for exactly
+  // the reason the tallies are refused just below - and, being last, it would
+  // do so after every slot had already folded correctly, which is the version
+  // of this fault nobody would go looking for.
+  if(&audit == &audit_)
+    throw std::invalid_argument(
+        "ChunkPartial::merge_into: the master audit IS this partial's own. "
+        "Each of the four energy books would be merged with itself, doubling "
+        "its history count and its second moment - fold into the run's audit, "
+        "not the partial's.");
   const std::array<const void *, 7> slots = slot_pointers(master);
   require_disjoint({transmission_ ? &*transmission_ : nullptr,
                     uncollided_ ? &*uncollided_ : nullptr,
