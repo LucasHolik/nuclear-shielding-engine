@@ -67,7 +67,10 @@
 # so no name lookup is needed to tell them apart. A leading `::` counts as
 # column 0 for the same reason: `::std::vector<double> cdf;` is the same shared
 # object as `std::vector<double> cdf;`, and it was invisible because the
-# trigger asked for a letter.
+# trigger asked for a letter. A LEADING ATTRIBUTE is peeled off in `line_at`
+# for the third version of that reason - `[[maybe_unused]] std::vector<double>
+# cdf;` starts with neither a letter nor a colon, an attribute declares
+# nothing, and what follows it is the declaration to classify.
 #
 # It REFUSES RATHER THAN GUESSES (the check_ci_parity precedent): a `static`
 # whose declaration it cannot classify is an error, not a pass. A checker that
@@ -196,10 +199,35 @@ function(read_stripped_lines path out_var)
   set(${out_var} "${out}" PARENT_SCOPE)
 endfunction()
 
-# One line, sentinel removed.
+# One line, sentinel removed - and a LEADING ATTRIBUTE with it.
+#
+# EXACTLY ONE `@` COMES OFF, WITH A MATCH AND NOT A REPLACE, and that is the
+# FIFTH instance of this file's recurring hazard rather than a preference:
+# `string(REGEX REPLACE)` is global and CMake re-anchors `^` at each restart, so
+# `^@` strips EVERY leading `@`, not the one sentinel. A source line that opens
+# with `[` reaches here as `@LBRK@...`, so the sentinel strip was eating the
+# bracket token's own `@` too and handing the classifier `LBRK@...` - a line
+# whose first token is a word this file invented. It is the same defect the
+# type-name peel below carries a note about, one function earlier and on every
+# line in the tree.
+#
+# AND THE ATTRIBUTE IS PEELED, because taking the `@` off alone would trade a
+# garbled report for a blind spot: `[[maybe_unused]] std::vector<double> g;`
+# would then start with `@` rather than a letter, and the column-0 trigger would
+# never fire on it at all. An attribute declares nothing - what follows it does
+# - so peel it and ask the same question. Three `[[noreturn]]` helpers in the
+# engine are this shape today (data_set.cpp, data_library.cpp, mapped_file.cpp)
+# and all three are FUNCTIONS, which is why no number was ever wrong; an
+# attribute in front of an OBJECT is one keyword away, and `[[maybe_unused]]`
+# in front of a `constexpr` would have been reported as shared mutable state.
 macro(line_at lines index out_var)
   list(GET ${lines} ${index} ${out_var})
-  string(REGEX REPLACE "^@" "" ${out_var} "${${out_var}}")
+  if(${out_var} MATCHES "^@(.*)$")
+    set(${out_var} "${CMAKE_MATCH_1}")
+  endif()
+  while(${out_var} MATCHES "^@LBRK@@LBRK@[^@]*@RBRK@@RBRK@ *(.*)$")
+    set(${out_var} "${CMAKE_MATCH_1}")
+  endwhile()
 endmacro()
 
 # Put the substituted characters back, for a finding a human has to read.
