@@ -2038,7 +2038,7 @@ tests/process/check_thread_safety_selftest.cmake, the ctest case "thread
 safety: the scan itself still refuses what it claims to". It copies the real
 engine tree, proves the copy clean, writes constructs into it (eleven when it
 landed, thirteen after R3, fifteen after R4, sixteen after R5, seventeen after
-R6 - the count is asserted, so it
+R6, nineteen after R7 - the count is asserted, so it
 moves with the list rather than drifting from it) and
 requires each to be reported AT ITS FILE AND LINE and nothing else to be, then
 requires ordinary code to pass - including the unnamed parameters, an
@@ -2490,6 +2490,74 @@ recorded reason. The cask smoke was NOT re-run and this is recorded as an
 expectation rather than a result: R6's diff is entirely inside a cmake source
 scan that nothing links, so unlike R4's and R5's diffs it cannot reach a
 number even in principle.
+
+
+R7 - THE SCAN STOPPED READING AND CALLED IT CLEAN (A FOURTEENTH GAP TO A
+SEVENTEENTH)
+........................................................................
+
+The sixth review pass, AIMED AT ONE FILE ON PURPOSE. Six passes have now found
+fourteen defects and every one since R has been in check_thread_safety.cmake,
+so reviewing the stage evenly was giving the arithmetic attention it has not
+needed since C2 and the guard less than it plainly does. THE ENGINE DIFF IS
+EMPTY for the third pass running. Four gaps, three of them false positives on
+ordinary C++ and one of a different kind entirely.
+
+  * A `/*` INSIDE A LINE COMMENT SILENCED THE REST OF THE FILE, and this is
+    the serious one - not a mis-report but a scan that stops reading. The
+    reader tested for an unclosed `/*` and only THEN stripped `//`, which is
+    the precedence backwards: in `// a comment that opens a /* ...` the `/*`
+    opens nothing, but the block test saw it first and put the reader into
+    "inside a block comment" for every line below. Measured over a file
+    carrying a shared static vector, a static counter and a `mutable` member
+    under such a comment: CLEAN, none of the three named. THIRD TIME A CMAKE
+    TEXT OPERATION HAS DONE THIS HERE (the `x];y;z` split at C1, the block
+    comment's deleted newlines at R) and the widest of the three - one comment
+    silences every line under it, with no symptom. FIXED by WALKING the line:
+    whichever of `//` and `/*` comes first applies, and a lone `/` is stepped
+    over. No precedence left to get wrong.
+  * `alignas(...)` WAS NOT PEELED, and both halves of R5's attribute defect
+    came back on it - it is the same idea spelled the other way and was left
+    out. A `constexpr` behind one was reported as shared mutable state (R5's
+    "more serious half", word for word), and a genuinely shared object behind
+    one was reported under the name `alignas`, because the name reader cuts at
+    the first `(`. FIXED by peeling it beside `inline`, with the argument
+    WALKED rather than matched, since `alignas(alignof(double))` nests.
+  * `inline namespace` WAS READ AS A SHARED OBJECT named after itself. The
+    skip list is a list of words a line STARTS with, and one specifier in
+    front of `namespace` walked past it. The file already says `inline`
+    "decides nothing by itself"; the trigger never asked. FIXED by peeling it
+    before the question - the same sentence, one step earlier.
+  * A MUTABLE LAMBDA WAS REPORTED AS A MUTABLE MEMBER, and it is the most
+    ordinary construct anything here has tripped over. `[acc](double x)
+    mutable` is the OPPOSITE of the hazard: a closure is per-call state no two
+    threads share. The check was a bare word search with no classification.
+    FIXED BY POSITION, which needs no name lookup: a lambda's `mutable`
+    follows the parameter list's `)`, a member's leads its declaration, and
+    BOTH signals are required so a member cannot be laundered by a stray paren.
+
+DRIVEN IN BOTH DIRECTIONS: all four reproduced on a copy of the real tree
+before the fix (three reported, one silent) and correct after it; a comment
+torture file of eight statics interleaved with every comment shape the reader
+must separate lands all eight at their exact lines; five `mutable` members in
+the shapes that might have escaped the new rule are all still reported; and
+each fix reverted against the self-test turns it red on the assertion that
+belongs to it - the comment walk on a MISSING LINE, the alignas peel on the
+NAME assertion, the other two on the must-ACCEPT run.
+
+SUITE AFTER R7: still 475 ctest cases with NSE_BUILD_APP=OFF (R7 adds no case,
+it strengthens one - 19 injected constructs now, not 17), green in Debug and
+Release with NSE_WERROR=ON, the scan green over the real engine before and
+after at 113 sources. Lint does not apply and the cask smoke was not run, for
+R6's reason: nothing in this diff is compiled, linked or read by the engine.
+
+WHAT SIX PASSES OF THIS SAY, recorded because it is a fact about the stage
+rather than about any one defect: no wrong ANSWER has been found since R -
+not in the arithmetic, the merge chain, the refusals or the threaded case -
+and the engine has not been touched since R3. The guard is not bad; it is the
+only thing here still being written, and it is a text classifier for C++
+implemented in CMake string operations. G2b should expect to keep paying that
+rate, or to stop paying it by other means.
 
 
 G2a GATE RESULT

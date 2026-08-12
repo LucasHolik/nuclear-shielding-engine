@@ -291,6 +291,42 @@ namespace nse::selftest
 } // namespace nse::selftest
 ")
 
+# A `/*` INSIDE A LINE COMMENT OPENS NOTHING, and getting that precedence
+# backwards did not mis-report anything - it silenced the REST OF THE FILE.
+# The reader tested for an unclosed `/*` before it stripped `//`, so the `/*`
+# below put it into "inside a block comment" and everything under it went
+# unread, with the scan reporting CLEAN. This is the widest-blast-radius
+# version of the one failure this whole file guards against: one comment
+# anywhere silences every line below it.
+file(WRITE "${injected}/line_comment_star.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+// a comment that opens a /* and never closes it
+void fill()
+{
+  static std::vector<double> g_after_line_comment;
+  g_after_line_comment.clear();
+}
+} // namespace nse::selftest
+")
+
+# AN OBJECT BEHIND `alignas(...)`, which is the spelling `[[...]]` left out.
+# R5 taught `line_at` to peel a leading attribute; `alignas` is the other way
+# of writing the same idea and was not peeled, so BOTH halves of R5's defect
+# came back on it: a compile-time constant behind an `alignas` was reported as
+# shared mutable state (see the must-ACCEPT file), and a genuinely shared
+# object behind one was reported UNDER THE NAME `alignas` - the name reader
+# cuts at the first `(`. The NAME is asserted below for R5's reason: the line
+# was right all along, so a line-only assertion passes over this.
+file(WRITE "${injected}/aligned.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+alignas(64) std::vector<double> g_aligned;
+} // namespace nse::selftest
+")
+
 # LINE ACCOUNTING ACROSS A MULTI-LINE BLOCK COMMENT. The construct is on line
 # 10 and the scan has to say 10 - stripping the comment must not take its
 # newlines with it.
@@ -327,6 +363,8 @@ set(expected
   "engine/src/selftest/tagged_and_qualified.cpp:9"
   "engine/src/selftest/tagged_and_qualified.cpp:13"
   "engine/src/selftest/attributed.cpp:4"
+  "engine/src/selftest/line_comment_star.cpp:7"
+  "engine/src/selftest/aligned.cpp:4"
   "engine/src/selftest/block_comment_lines.cpp:10"
 )
 
@@ -375,6 +413,17 @@ if(NOT report MATCHES "`g_attributed`")
     "self-test: the object behind an attribute was reported, but not under its "
     "own name - the leading `[` is being read as part of the declaration "
     "again.\n${report}")
+endif()
+
+# AND THE SAME ASSERTION FOR `alignas`, for exactly the same reason: the
+# object behind one was reported at the RIGHT LINE all along, as an object
+# called `alignas`, because the name reader cuts at the first `(`. A line-only
+# assertion passes over that, which is what makes this one worth spelling out.
+if(NOT report MATCHES "`g_aligned`")
+  message(FATAL_ERROR
+    "self-test: the object behind an `alignas(...)` was reported, but not "
+    "under its own name - the alignment specifier is being read as part of "
+    "the declaration again.\n${report}")
 endif()
 
 # And NOTHING ELSE. A miscount means either an injection produced two findings
@@ -518,6 +567,37 @@ struct Statics
   static const char *name();
   static const double *coefficients(int n);
 };
+
+// `alignas(...)` DECLARES NOTHING, exactly as `[[...]]` does. An alignment
+// says nothing about who may write the object, so it must not decide the
+// verdict - a `constexpr` behind one was reported as shared mutable state.
+// The nested spelling is here because the argument can itself hold
+// parentheses, which a non-walking peel would stop inside.
+alignas(64) constexpr double kAlignedConstant[2] = {1.0, 2.0};
+alignas(alignof(double)) constexpr int kNestedAlignment = 3;
+alignas(64) inline constexpr int kAlignedInline = 4;
+
+// `inline namespace` OPENS A SCOPE AND DECLARES NO OBJECT. The skip list is a
+// list of words a line STARTS with, and one specifier in front of `namespace`
+// was enough to hide it - the namespace was reported as a shared object named
+// after itself.
+inline namespace v2
+{
+constexpr int kVersion = 2;
+} // namespace v2
+
+// A LAMBDA-DECLARATOR's `mutable` is the OPPOSITE of the hazard: it says the
+// closure's own copy may be written, and a closure is per-call state no two
+// threads share. It was reported as a shared mutable member, under advice
+// that means nothing for a lambda.
+inline double running_total(const std::vector<double> &in)
+{
+  double acc = 0.0;
+  auto add = [acc](double x) mutable { return acc += x; };
+  for(double x : in)
+    acc = add(x);
+  return acc;
+}
 } // namespace nse::selftest
 ")
 
@@ -528,7 +608,8 @@ if(failed)
     "a namespace-scope const (including one built by a call and one whose "
     "const reaches the pointers), a static function (including one whose "
     "RETURN type is const), a constant whose specifiers are written in the "
-    "other order, unnamed parameters, an operator==, a braced default "
+    "other order, a constant behind an `alignas`, an `inline namespace`, a "
+    "mutable LAMBDA, unnamed parameters, an operator==, a braced default "
     "argument or a wrapped return type. A checker that cries wolf gets "
     "switched off, and then nothing is watched.\n${report}")
 endif()
