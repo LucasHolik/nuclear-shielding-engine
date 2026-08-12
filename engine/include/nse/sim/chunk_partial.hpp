@@ -56,6 +56,7 @@ struct AuditMoments
 
   void merge(const AuditMoments &other)
   {
+    tally::require_not_self(this, &other, "AuditMoments::merge");
     source.merge(other.source);
     deposited.merge(other.deposited);
     escaped.merge(other.escaped);

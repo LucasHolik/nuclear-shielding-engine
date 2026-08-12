@@ -46,6 +46,7 @@ public:
 
   void merge(const EnergyDepositionTally &other)
   {
+    require_not_self(this, &other, "EnergyDepositionTally::merge");
     if(!same_shape_as(other))
       throw std::invalid_argument(
           "EnergyDepositionTally::merge: region counts differ");

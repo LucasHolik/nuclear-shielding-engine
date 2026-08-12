@@ -16,11 +16,13 @@ Commits: three planned, one per planned commit, suite green at each, plus two
            fde2f46  C2 (P9.8)  MomentAccumulator -> Welford/Chan, sum() deleted
            3a6fc2e  C3 (P9.8)  the merge chain + ChunkPartial
            e10550e  R          the first review pass: six defects in C1-C3
-           R2         the second review pass: four defects, every one of them
-                      in a GUARD rather than in the arithmetic. Deliberately
-                      NOT "C4" - that is G2b's first commit. No hash: a commit
-                      cannot cite its own, and this file lands in it.
-Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2)
+           ef0b317  R2         the second review pass: four defects, every one
+                      of them in a GUARD rather than in the arithmetic
+           R3         the four residuals R2 left open, closed - each on a
+                      decision recorded at it. Deliberately NOT "C4" - that is
+                      G2b's first commit. No hash: a commit cannot cite its
+                      own, and this file lands in it.
+Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2, R3)
 Plan:    plan.txt, "G2a - THE ARITHMETIC (C1-C3; P9.7 and P9.8)"
 
 
@@ -28,9 +30,17 @@ WHAT G2a IS, AND WHAT IT DELIBERATELY IS NOT
 --------------------------------------------
 
 IS: the audit that gates the threads, the accumulator's new form, and the
-merge chain above it. No threads, no new run entry point, nothing concurrent
-anywhere in the diff — so nothing in this part can be blamed on threading and
-nothing in G2b can be blamed on the statistics.
+merge chain above it. No threads in the ENGINE, no new run entry point — so
+nothing in this part can be blamed on threading and nothing in G2b can be
+blamed on the statistics.
+
+ONE EXCEPTION, ADDED AT R3 AND ON THE RECORD: a TEST starts threads. C1-C3 and
+R had nothing concurrent in the diff at all, which read well until it was
+noticed that the audit's whole result — nothing a run reaches is writable —
+had therefore never been executed, only reviewed. Four threads over one const
+graph now run in tests/engine/sim/test_shared_graph_threads.cpp. The engine
+itself is untouched and still single-threaded; Threads::Threads is linked into
+nse_tests alone.
 
 IS NOT: `run(n, opts)`, the chunked reduction, the partial pool, cancellation,
 the observer, AsyncRun, `--threads` / `--chunk`, the TSan job. Those are G2b
@@ -85,7 +95,12 @@ Over engine/include + engine/src, 111 files at the time (113 after C3).
                                      "the engine has no mutable state" in a
                                      comment in scenario_compile.cpp — which is
                                      exactly why the guard strips comments.
-  2. namespace-scope mutable globals ZERO.
+  2. namespace-scope mutable globals ZERO — WRONG, and corrected at R2:
+                                     scenario_io.cpp's `const char
+                                     *kSectionNames[]` is an array of writable
+                                     POINTERS. Read-only in practice, so no
+                                     number was ever wrong; the claim was.
+                                     Now `constexpr const char *const`.
   3. `const_cast`                    ZERO.
   4. process-global state            NONE touched: no std::locale::global, no
                                      setlocale, no getenv, no C rand/srand.
@@ -663,13 +678,118 @@ about where this stage's risk actually lives.
     `const`, which changes no number.
 
 
+R3 — THE FOUR RESIDUALS R2 LEFT OPEN, CLOSED
+============================================
+
+R2's report listed four things as open rather than fixed, three of them
+because closing them was a decision to be taken rather than a bug to be
+squashed. All four are closed here, and each decision is recorded.
+
+1. AN ALIASED WIRING IS NOW REFUSED WHERE A RUN IS BUILT. Two slots pointing
+   at one tally double-commit it every history — its mean halved, its error
+   bar confident and meaningless — and until now only the chunk partial said
+   so, which nothing in the engine calls yet. The rule became ONE function
+   beside the struct it constrains (`require_distinct_tally_slots` in
+   transport_loop.hpp, along with the flat slot list and the slot names
+   chunk_partial.cpp used to keep privately), and Simulation's CONSTRUCTOR
+   calls it. So the run cannot be built at all.
+   WHY THERE AND NOT IN compile(): half the suite hand-wires its Tallies and
+   never passes through compile(), and the hand-wired callers are exactly the
+   ones that can make the mistake. WHY NOT A DEBUG ASSERT: it would make the
+   two builds different shapes, which this project already refused once, for
+   the dirty flag, on the same argument.
+
+2. EVERY merge() IN THE CHAIN NOW REFUSES ITSELF. One shared
+   `tally::require_not_self`, called by MomentAccumulator,
+   BinnedHistoryAccumulator, both binned tallies, SurfaceTally and
+   AuditMoments, each naming itself in the message. Checked BEFORE the empty
+   and shape branches on purpose: an empty tally has to refuse as loudly as a
+   full one, or the guard's behaviour depends on how much state there happened
+   to be to corrupt — and a zero-region tally would have looped over nothing
+   and returned as if it had worked.
+
+3. THE SCAN'S UNDECIDABLE CASE IS NOW REFUSED AS UNDECIDABLE. `Foo f(Bar);` is
+   a declaration if Bar names a type and an object if it names a variable;
+   only name lookup separates them and this scan does not do name lookup. It
+   stays refused — the two possible mistakes are not symmetric, and reading an
+   object as a function is the one that goes quiet over exactly what the scan
+   exists for — but the verdict now says that is what it is and names the
+   one-word fix, instead of telling the author of a forward declaration that
+   they have shared mutable state. The self-test asserts the verdict's TEXT as
+   well as its line, so losing the message fails even though the count would
+   not move.
+
+4. THE SHARED GRAPH IS NOW ACTUALLY RUN FROM SEVERAL THREADS AT ONCE.
+   tests/engine/sim/test_shared_graph_threads.cpp: four threads transport the
+   same histories over ONE Navigator, ONE ProcessManager, ONE bound Material
+   and ONE Source into four ChunkPartials, released together off a spin
+   barrier so they overlap for their whole length, and every partial must come
+   out bit-identical to a sequential run — RunResult's four audit means
+   included.
+   WHAT IT IS NOT, said plainly: not proof of the absence of a race. A race
+   can be lost a million times before it is won. V-P9a (bit-identical ACROSS
+   thread counts, over disjoint ranges) and TSan remain the gates and still
+   arrive with the reduction. What it changes is that D16's negative result —
+   "nothing a run reaches is writable" — has stopped being a claim that
+   nothing has ever tried to break.
+   IT INVENTS NONE OF G2b: no pool, no chunk offsets, no run entry point, no
+   cancellation. Every thread calls the same `run(n)` the engine has had since
+   Phase 4, which is why it can exist in a stage whose diff is otherwise free
+   of concurrency. Threads::Threads is linked into nse_tests only — the engine
+   is untouched and still single-threaded.
+
+DRIVEN, AND THE FIRST ONE IS THE ONE THAT MATTERS:
+
+  R3  a shared lazily-cached lookup injected into ProcessManager::sigmas -
+      the exact construct D16 says the engine does not contain - made the
+      threaded arms disagree with the sequential reference at the THIRD
+      significant figure:
+          transmission mean   0.85810626518665023  (threads)
+                              0.85798132659782012  (sequential)
+      and the thread-safety scan independently reported the same two statics.
+      Both reverted, both green. The sequential arm was unaffected, which is
+      the point: single-threaded, that cache is correct.
+  R3  Simulation's check removed   -> "a run refuses the aliased wiring" red
+  R3  require_not_self emptied     -> "a tally refuses to be merged with
+                                       itself" red at the first assertion
+
+WHAT IS STILL NOT CLOSED, and cannot be here: the absence of a race, for the
+reason in item 4. That is V-P9a and TSan, in G2b and G2c, exactly where the
+plan already puts them.
+
+    R3 diff:
+        ARCHITECTURE.md                                  |  19 +-
+        changes_G2a.txt                                  | (this section)
+        docs/edge_cases.txt                              |  20 +-
+        engine/include/nse/sim/chunk_partial.hpp         |   1 +
+        engine/include/nse/sim/simulation.hpp            |  13 +-
+        engine/include/nse/tally/binned_history_accumulator.hpp |  5 +
+        engine/include/nse/tally/energy_deposition_tally.hpp    |  1 +
+        engine/include/nse/tally/moment_accumulator.hpp  |  34 +-
+        engine/include/nse/tally/surface_tally.hpp       |   1 +
+        engine/include/nse/tally/track_length_tally.hpp  |   1 +
+        engine/include/nse/transport/transport_loop.hpp  |  55 +
+        engine/src/sim/chunk_partial.cpp                 |  70 +-
+        plan.txt                                         |  62 +
+        tests/CMakeLists.txt                             |   8 +-
+        tests/engine/sim/test_chunk_partial.cpp          |  76 +
+        tests/engine/sim/test_shared_graph_threads.cpp   | 210 +   NEW
+        tests/process/check_thread_safety.cmake          |  23 +
+        tests/process/check_thread_safety_selftest.cmake |  36 +
+
+    The scope fence moves ONCE, deliberately and on the record: a test now
+    starts threads. Nothing under engine/src/{transport,physics,geometry}
+    changed, nothing under app/ or cli/ changed, and the engine remains
+    single-threaded.
+
+
 TESTS ADDED
 ===========
 
 Suite: 453 ctest cases at the branch base -> 469 after C1-C3 with
-NSE_BUILD_APP=OFF -> 472 after R, and STILL 472 after R2, which adds no case
-and strengthens two. 447 Catch2 cases in the binary (445 after C3, plus R's
-two).
+NSE_BUILD_APP=OFF -> 472 after R -> still 472 after R2, which adds no case and
+strengthens two -> 475 after R3. 450 Catch2 cases in the binary (445 after C3,
+plus R's two and R3's three).
 
 tests/process/check_thread_safety.cmake (C1)
     1 ctest script case: "thread safety: the engine declares no shared mutable
@@ -735,6 +855,26 @@ tests/engine/sim/test_chunk_partial.cpp (R2), no new Catch2 case,
     the AUDIT half of the same refusal - a partial handed its own audit,
     refused, with the audit's own moments and an untouched master checked
     after it.
+
+tests/engine/sim/test_chunk_partial.cpp (R3), 2 new Catch2 cases:
+    a run refuses the aliased wiring the partial refuses   (one rule, both
+        doors - and no data library needed, because the point is that the
+        constructor never lets the run exist)
+    a tally refuses to be merged with itself               (every link in the
+        chain, plus an EMPTY accumulator and a zero-region tally, which are
+        the shapes a guard placed later would have missed)
+
+tests/engine/sim/test_shared_graph_threads.cpp (R3), 1 new Catch2 case,
+106 assertions:
+    the shared object graph carries no writable state, under threads
+        Four threads, one const graph, four partials, all bit-identical to a
+        sequential run. ~0.3 s Release, ~3 s Debug.
+
+tests/process/check_thread_safety_selftest.cmake (R3), no new ctest case:
+    two more injected constructs (13 now, not 11) for the undecidable
+    parameter, plus two assertions on the VERDICT TEXT - the count alone
+    would not notice the message going wrong, and the message is the whole
+    point of that verdict.
 
 THREE TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
 
@@ -879,6 +1019,22 @@ AFTER R2, re-run in full on a third container:
     under app/ and adds no case, so this is a reasoned expectation and is
     recorded as one, not as a run.
 
+AFTER R3:
+
+  * Release, NSE_BUILD_APP=OFF   475/475
+  * Debug,   NSE_BUILD_APP=OFF   475/475   (472 + R3's three Catch2 cases)
+  * the cask smoke reproduces the recorded set DIGIT FOR DIGIT a fourth time -
+    1.006220e-07 at R = 0.3499, 2.914164e-07 at R = 0.0518, all five doses,
+    both residuals, 2.819079e-05 on the coupled arm, −6.69 %. Worth running
+    here rather than reasoning about, because R3 edits transport_loop.hpp,
+    which every loop includes, and Simulation's constructor, which every run
+    passes through. Only the wall clock and the FOM it feeds moved.
+  * lint green under the PINNED formatters, both, over 202 files now.
+  * the thread-safety scan and its self-test green (13 injected constructs).
+  * NOT re-run after R3, and for the third time recorded as an expectation
+    rather than a result: the NSE_BUILD_APP=ON legs and the 60-frame app
+    smoke. R3 changes nothing under app/.
+
 THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
 or Windows host was available, so those platforms' jobs are reasoned and
 unexecuted for this stage too. CI parity is unaffected — G2a adds no CI job
@@ -905,6 +1061,12 @@ WHAT G2b INHERITS
     CALL, which is the shape the first threading defect is most likely to
     take. And a self-test under it, so "the scan is green" keeps meaning "the
     scan ran".
+  * ONE RUN OF THE SHARED GRAPH UNDER REAL THREADS, so D16's negative result
+    is something that has been tried rather than only read. It is not V-P9a
+    and does not replace it: same histories on every thread, not disjoint
+    ranges, and no chunking. G2b's job is unchanged.
+  * AN ALIASED WIRING THAT CANNOT BE BUILT INTO A RUN, so the reduction never
+    has to wonder whether a master it was handed is one.
   * THE NEGATIVE AUDIT RESULT, which is the licence for the worker's design:
     Tallies is the only writable object in the run graph.
   * A dirty() FLAG THAT MEANS WHAT IT SAYS in both binned tallies, so G2b's
