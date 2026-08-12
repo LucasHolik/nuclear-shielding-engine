@@ -522,6 +522,29 @@ binds to the pointee, not to the pointer)")
         if(params MATCHES "^ *${word}( *, *${word})* *$")
           continue() # a parameter list of unnamed fundamental types
         endif()
+        # AND WHAT IS LEFT IS GENUINELY UNDECIDABLE HERE. `Foo f(Bar);` is a
+        # function declaration if Bar names a type and an object if it names a
+        # variable, and C++ itself only tells them apart by NAME LOOKUP, which
+        # this scan does not do. It is still refused - the two mistakes are not
+        # symmetric, and reading an object as a function is the one that goes
+        # quiet over exactly what the scan is for - but it is refused as what
+        # it is, with the one-word fix named, rather than accused of being
+        # shared mutable state on the strength of a guess.
+        set(ident "(const +)?[A-Za-z_][A-Za-z0-9_:]*( *< *[A-Za-z0-9_:, ]* *>)?\
+( *[&*]+)?")
+        if(params MATCHES "^ *${ident}( *, *${ident})* *$")
+          set(shown_params "${params}")
+          as_source(shown_params)
+          add_finding("${rel}:${lineno}: this checker cannot tell a \
+declaration from a constructor call: ${shown} -- `${shown_params}` is a bare name, \
+which is a PARAMETER if it names a type and an ARGUMENT if it names a \
+variable, and only name lookup decides. If it is a function, NAME THE \
+PARAMETER and this reads as a declaration. If it is an object, it is one \
+object shared by every worker thread: make it `static thread_local` or \
+`static const`, or add it to the allowlist in \
+tests/process/check_thread_safety.cmake WITH the reason it is safe.")
+          continue()
+        endif()
       endif()
       # A namespace-scope line with no parentheses at all and no type in
       # front of a name is a wrapped declarator, not a declaration - the

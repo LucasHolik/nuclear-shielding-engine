@@ -2244,6 +2244,68 @@ and the FOM it feeds moved. The NSE_BUILD_APP=ON legs and the app smoke were
 NOT re-run, which is a reasoned expectation and recorded as one.
 
 
+R3 - THE FOUR RESIDUALS CLOSED
+..............................
+
+R2 ended with four things listed as open rather than fixed. All four are now
+closed, each on a decision recorded here.
+
+ 1. THE ALIASED WIRING IS REFUSED IN THE RUN PATH, not only at the partial.
+    The rule is now ONE function beside the struct it constrains -
+    transport::require_distinct_tally_slots, in transport_loop.hpp, along with
+    the flat slot list and the slot names that chunk_partial.cpp used to keep
+    its own copy of - and Simulation's CONSTRUCTOR calls it. Chosen over
+    compile()/validate(), which half the suite bypasses by hand-wiring its
+    Tallies, and over a Debug-only assert, which would make the two builds
+    different shapes for the reason the dirty flag already refused. A run
+    wired that way now cannot be BUILT: it throws before a history transports,
+    in both builds, for every caller. Cost is one seven-slot walk per run.
+ 2. EVERY merge() IN THE CHAIN REFUSES `this == &other`, naming the layer that
+    was asked, through one shared tally::require_not_self. Before the empty
+    and shape branches, deliberately: an empty tally must refuse as loudly as
+    a full one, or the guard depends on how much state there happened to be to
+    corrupt. ChunkPartial's door stays where it is - this is the same rule on
+    the objects, for a caller that arrives another way.
+ 3. THE SCAN'S UNDECIDABLE CASE IS REFUSED AS UNDECIDABLE. `Foo f(Bar);` is a
+    declaration if Bar names a type and an object if it names a variable, and
+    only NAME LOOKUP decides - which this scan does not do and will not. It is
+    still refused, because the two mistakes are not symmetric (reading an
+    object as a function is the one that goes quiet over exactly what the scan
+    is for), but the verdict now says what it is and names the one-word fix
+    instead of telling the author of a forward declaration to make it
+    thread_local. The self-test asserts the verdict TEXT, not just the line.
+ 4. THE SHARED GRAPH IS NOW RUN FROM SEVERAL THREADS AT ONCE
+    (tests/engine/sim/test_shared_graph_threads.cpp). Four threads transport
+    the same histories over one Navigator, one ProcessManager, one bound
+    Material and one Source into four ChunkPartials, released together off a
+    spin barrier so they overlap for their whole length; every partial must
+    come out bit-identical to a sequential run, RunResult's audit means
+    included. This does NOT prove the absence of a race and does not pretend
+    to - V-P9a (across thread counts, over DISJOINT ranges) and TSan remain
+    the gates. What it does is stop the D16 result being a claim nothing has
+    ever tried to break. It invents no pool, no chunk offsets and no run entry
+    point: every thread calls the same run(n) the engine has had since Phase 4,
+    which is why it can exist in a stage whose diff is otherwise concurrency-
+    free. Threads::Threads is linked into nse_tests only; the engine is
+    unchanged and still single-threaded.
+
+DRIVEN, all four:
+  R3  a shared lazily-cached lookup injected into ProcessManager::sigmas -
+      the exact construct D16 says the engine has none of - made the threaded
+      arms disagree with the sequential reference at the third significant
+      figure (0.858106 vs 0.857981 on the transmission mean), and the scan
+      reported the same two statics independently. Reverted, both green.
+  R3  Simulation's check removed          -> the aliased-wiring case red
+  R3  require_not_self emptied            -> the self-merge case red
+  R3  the ambiguous verdict is asserted by TEXT in the self-test, so losing
+      the message fails even though the finding count would not move.
+
+SUITE AFTER R3: 475 ctest cases with NSE_BUILD_APP=OFF (472 + three Catch2
+cases), green in Debug and Release with NSE_WERROR=ON, lint green under the
+pinned formatters. The threaded case costs ~0.3 s in Release and ~3 s in
+Debug. The NSE_BUILD_APP=ON legs and the app smoke were again NOT re-run.
+
+
 G2a GATE RESULT
 ...............
 

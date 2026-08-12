@@ -240,10 +240,16 @@ TALLIES (engine/include/nse/tally/)
   per history, so an object wired into two slots is committed TWICE per
   history and its history count is inflated - its mean is halved and its
   error bar is meaningless. Nothing in the tree does this, and nothing ever
-  detected it either. ChunkPartial's constructor now throws
-  std::invalid_argument on aliased slots, because a partial cannot clone one
-  object into two without double-merging it. Naming a landmine that had been
-  sitting unlabelled, rather than fixing a live bug.
+  detected it either. ChunkPartial's constructor throws std::invalid_argument
+  on aliased slots, because a partial cannot clone one object into two without
+  double-merging it.
+  AND SO DOES A RUN, from the second G2a review on: the rule is one function
+  beside the wiring struct it constrains (transport::require_distinct_tally_
+  slots) and Simulation's CONSTRUCTOR calls it, so a run wired that way cannot
+  be built - in Release as well as Debug, and for hand-wired callers as much as
+  compiled ones, since it is the hand-wired ones that can make the mistake. It
+  was labelled as a landmine for one stage before it was closed, which is
+  recorded here because the labelling is what made the closing obvious.
   THE SAME RULE POINTING THE OTHER WAY, added at G2a review: a master wiring
   that points at the PARTIAL's own tallies is refused too. It passes every
   other check by construction - the slots line up and the shapes match,
@@ -251,7 +257,11 @@ TALLIES (engine/include/nse/tally/)
   itself, which under Chan's formula is not an error but an answer: the
   history count doubles and the second moment with it. Checked across all
   slot pairs, not index by index, because folding the partial's flux into its
-  own flux_photon is the same fault.
+  own flux_photon is the same fault. The rule also sits on the OBJECTS, not
+  only at the reduction's door: every merge() in the chain refuses `this ==
+  &other` and names itself, and refuses it whatever the tally's shape or
+  emptiness - a guard that fires only when there is something to corrupt is
+  one nobody can rely on.
   AND THE AUDIT IS CHECKED SEPARATELY, because the slot checks cannot see it:
   the four per-history energy books are not part of the wiring struct, and
   they fold LAST. A partial handed its own audit therefore passed every check

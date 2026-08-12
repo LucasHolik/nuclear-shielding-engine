@@ -25,8 +25,12 @@
 #include "nse/transport/particle.hpp"
 #include "nse/transport/particle_stack.hpp"
 
+#include <array>
+#include <cstddef>
 #include <limits>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace nse::transport
@@ -162,6 +166,57 @@ struct Tallies
   tally::TrackLengthTally *flux_neutron = nullptr;
   tally::TrackLengthTally *flux_electron = nullptr;
 };
+
+// THE SLOTS AS A FLAT LIST, AND THEIR NAMES, IN ONE PLACE - beside the struct
+// they describe, so nothing that walks the wiring can disagree with anything
+// else about what the slots are or what they are called. `sizeof(Tallies)` is
+// asserted against this count in sim/chunk_partial.hpp, which is what makes
+// "seven" a checked claim rather than a remembered one.
+inline std::array<const void *, 7> tally_slots(const Tallies &t)
+{
+  return {t.transmission, t.uncollided,   t.flux,         t.deposition,
+          t.flux_photon,  t.flux_neutron, t.flux_electron};
+}
+
+inline const char *tally_slot_name(std::size_t i)
+{
+  static constexpr const char *const kNames[] = {
+      "transmission", "uncollided",   "flux",         "deposition",
+      "flux_photon",  "flux_neutron", "flux_electron"};
+  return kNames[i];
+}
+
+// TWO SLOTS MUST NEVER POINT AT ONE OBJECT, and this is the ONE definition of
+// that rule - the run path and the chunked reduction both call it.
+//
+// Such a wiring is wrong before any threading enters: commit_tallies() commits
+// each non-null slot once per history, so one object in two slots is committed
+// TWICE per history, its history count inflated, its mean halved and its error
+// bar meaningless. Nothing in the tree does it and, until stage G2, nothing
+// ever detected it - the run simply produced a wrong number with a confident
+// uncertainty on it. It is also unclonable: a chunk partial cannot make two
+// private tallies out of one shared object without merging it twice.
+//
+// Checked where a run is BUILT (Simulation's constructor) and at both of the
+// partial's doors, because a wiring can reach the fold without ever passing
+// through a Simulation.
+inline void require_distinct_tally_slots(const Tallies &t, const char *who)
+{
+  const std::array<const void *, 7> slots = tally_slots(t);
+  for(std::size_t i = 0; i < slots.size(); ++i)
+  {
+    if(slots[i] == nullptr)
+      continue;
+    for(std::size_t j = i + 1; j < slots.size(); ++j)
+      if(slots[j] == slots[i])
+        throw std::invalid_argument(
+            std::string(who) + ": tally slots '" + tally_slot_name(i) +
+            "' and '" + tally_slot_name(j) +
+            "' point at the same object. One object scored through two slots "
+            "is committed twice per history, which inflates its history count "
+            "- wire each slot to its own tally.");
+  }
+}
 
 // Weighted energy bookkeeping for one transported particle.
 struct StepAudit

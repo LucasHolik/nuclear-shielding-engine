@@ -229,6 +229,24 @@ void point(const double *p) { g_current = p; }
 } // namespace nse::selftest
 ")
 
+# THE UNDECIDABLE ONE, which must still be REFUSED and must say what it is.
+# `Foo f(Bar);` is a declaration if Bar names a type and an object if it names
+# a variable, and only name lookup tells them apart. Both spellings below are
+# reported, and the report has to name the one-word fix rather than accuse a
+# forward declaration of being shared mutable state.
+file(WRITE "${injected}/ambiguous_parameter.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+double squared(Scalar);
+double sized()
+{
+  static std::vector<double> buf(kSize);
+  return buf.front();
+}
+} // namespace nse::selftest
+")
+
 # LINE ACCOUNTING ACROSS A MULTI-LINE BLOCK COMMENT. The construct is on line
 # 10 and the scan has to say 10 - stripping the comment must not take its
 # newlines with it.
@@ -259,6 +277,8 @@ set(expected
   "engine/src/selftest/call_initialiser.cpp:8"
   "engine/src/selftest/call_initialiser.cpp:13"
   "engine/src/selftest/const_pointer.cpp:3"
+  "engine/src/selftest/ambiguous_parameter.cpp:4"
+  "engine/src/selftest/ambiguous_parameter.cpp:7"
   "engine/src/selftest/block_comment_lines.cpp:10"
 )
 
@@ -279,6 +299,22 @@ if(NOT missing STREQUAL "")
   message(FATAL_ERROR
     "self-test: the scan did not report these at the file and line they live "
     "at:${missing}\n\nWhat it did report:\n${report}")
+endif()
+
+# The undecidable pair must be refused AS UNDECIDABLE. Reporting them at the
+# right line is not enough: the whole point of that verdict is the advice it
+# carries, and a checker that tells the author of a forward declaration to
+# make it `thread_local` sends them somewhere there is nothing to fix.
+if(NOT report MATCHES "ambiguous_parameter.cpp:4: this checker cannot tell")
+  message(FATAL_ERROR
+    "self-test: the ambiguous declaration was refused, but not as ambiguous - "
+    "so the report is giving advice for the wrong one of its two "
+    "readings.\n${report}")
+endif()
+if(NOT report MATCHES "NAME THE PARAMETER")
+  message(FATAL_ERROR
+    "self-test: the ambiguous verdict no longer names the one-word fix.\n"
+    "${report}")
 endif()
 
 # And NOTHING ELSE. A miscount means either an injection produced two findings

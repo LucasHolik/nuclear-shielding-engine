@@ -58,12 +58,18 @@ add_executable(nse_tests
   engine/sim/test_scenario.cpp
   engine/sim/test_run_setup.cpp
   engine/sim/test_chunk_partial.cpp
+  engine/sim/test_shared_graph_threads.cpp
   engine/sim/test_scenario_io.cpp
   engine/sim/test_report.cpp
   cli/test_cli_io.cpp
 )
+# Threads::Threads is for the TESTS, not the engine: the engine is still
+# single-threaded (the pool is stage G2b). One case runs the shared const
+# object graph from several std::threads at once, which is the only thing that
+# can put the D16 audit's negative result under load rather than under review.
+find_package(Threads REQUIRED)
 target_link_libraries(nse_tests PRIVATE
-  nse::engine nse_cli_io nse_warnings Catch2::Catch2WithMain)
+  nse::engine nse_cli_io nse_warnings Catch2::Catch2WithMain Threads::Threads)
 
 # The synthetic NSDB builder (nsdb_builder.hpp) lives beside the data tests.
 target_include_directories(nse_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/data)
