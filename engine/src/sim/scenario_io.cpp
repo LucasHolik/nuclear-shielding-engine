@@ -182,7 +182,11 @@ private:
   std::string origin_;
 };
 
-const char *kSectionNames[] = {
+// `const char *const`, not `const char *`: the const has to reach the POINTERS
+// and not just the characters, or this is an array of writable pointers at
+// namespace scope - one object every worker thread shares (D16). Same spelling
+// as chunk_partial.cpp's slot-name table, and for the same reason.
+constexpr const char *const kSectionNames[] = {
     "scenario",
     "shell",
     "shell.material",

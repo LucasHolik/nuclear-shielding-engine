@@ -252,6 +252,12 @@ TALLIES (engine/include/nse/tally/)
   history count doubles and the second moment with it. Checked across all
   slot pairs, not index by index, because folding the partial's flux into its
   own flux_photon is the same fault.
+  AND THE AUDIT IS CHECKED SEPARATELY, because the slot checks cannot see it:
+  the four per-history energy books are not part of the wiring struct, and
+  they fold LAST. A partial handed its own audit therefore passed every check
+  there was, merged all seven tallies correctly, and doubled the four books on
+  the way out - the version of the fault that leaves the tallies looking
+  right. Refused at the same door, at the second G2a review pass.
 
 * MERGING IS NOT ASSOCIATIVE, and nothing claims it is. Chan's combination in
   floating point is order-dependent in its last ulps, like every other

@@ -310,6 +310,19 @@ TEST_CASE("a partial refuses to be folded into itself", "[sim][chunk][tally]")
   crossed.flux_photon = pv.flux;
   REQUIRE_THROWS_AS(partial.merge_into(crossed, audit), std::invalid_argument);
 
+  // THE AUDIT IS THE SAME FAULT WHERE THE SLOT CHECKS CANNOT REACH: it is not
+  // one of the seven wired slots, and it folds LAST - so a partial handed its
+  // own audit passes every check above and then doubles the four energy books
+  // on the way out, with all seven tallies already correctly merged.
+  const std::uint64_t audit_before = partial.audit().source.count();
+  const double audit_m2 = partial.audit().source.m2();
+  Wiring elsewhere;
+  REQUIRE_THROWS_AS(partial.merge_into(elsewhere.view(), partial.audit()),
+                    std::invalid_argument);
+  REQUIRE(partial.audit().source.count() == audit_before);
+  REQUIRE(partial.audit().source.m2() == audit_m2);
+  REQUIRE(elsewhere.transmission.results().count() == 0);
+
   // ...and the genuine master still folds, so the check has not simply
   // refused everything.
   REQUIRE_NOTHROW(partial.merge_into(master.view(), master.audit));
