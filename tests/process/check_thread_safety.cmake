@@ -30,14 +30,21 @@
 #
 #   constexpr ...          a compile-time constant. Not state.
 #   <fn>(...)              a member/internal-linkage/free FUNCTION - it has a
-#                          parameter list, so it holds nothing.
+#                          parameter list, so it holds nothing. The parameter
+#                          list is read off the DECLARATOR (everything before
+#                          any `=`), because the parentheses in
+#                          `static std::vector<double> b = build();` are a CALL
+#                          and not a parameter list.
 #   a namespace-scope
 #   `const` object         read-only, and initialised before main, so before
-#                          any worker exists. A function-local `static const`
-#                          is NOT accepted silently: it is initialised on first
-#                          call, i.e. by whichever worker gets there first, and
-#                          rests on the magic-static guarantee - a thing worth
-#                          naming per object.
+#                          any worker exists - PROVIDED the const reaches the
+#                          object rather than a pointee: `const T *p` is a
+#                          writable pointer and is refused, `T *const p` and
+#                          `const T v` are not. A function-local `static const`
+#                          is NOT accepted silently either: it is initialised on
+#                          first call, i.e. by whichever worker gets there
+#                          first, and rests on the magic-static guarantee - a
+#                          thing worth naming per object.
 #   an ALLOWLISTED object  named below, file and identifier, with the reason
 #                          it is safe written beside it.
 #
@@ -233,6 +240,65 @@ function(cut_at_terminator text out_text out_complete)
   set(${out_complete} "${complete}" PARENT_SCOPE)
 endfunction()
 
+# Cut `text` at its INITIALISER - the first `=` at paren depth ZERO - and hand
+# back the DECLARATOR half alone.
+#
+# AN INITIALISER SETTLES WHAT THE PARENTHESES ARE, and that is the whole reason
+# this exists. The classifier below tells a function from an object by its
+# PARAMETER LIST, and read `static std::vector<double> buf = build_table();` as
+# a function because it contains a `()` - a CALL in the initialiser, not a
+# parameter list. Every spelling of that shape was waved through: a
+# function-local `static` initialised from a no-argument call, a namespace-scope
+# `std::vector<double> g = make();`, a `static auto x = std::vector<double>();`.
+# All three are exactly the shared scratch buffer this scan exists to refuse.
+#
+# Depth matters for the mirror image of `cut_at_terminator`'s reason: INSIDE
+# parentheses an `=` is a default argument (`f(const Options &o = {})`), which
+# any function may have. `==`, `>=`, `+=` and `operator=` are not initialisers
+# either, and are stepped over.
+function(strip_initialiser text out_head)
+  set(head "")
+  set(scan "${text}")
+  set(depth 0)
+  set(found FALSE)
+  set(guard 0)
+  while(scan MATCHES "^([^()=]*)([()=])(.*)$")
+    set(before "${CMAKE_MATCH_1}")
+    set(ch "${CMAKE_MATCH_2}")
+    set(rest "${CMAKE_MATCH_3}")
+    set(scan "${rest}")
+    math(EXPR guard "${guard} + 1")
+    if(guard GREATER 400)
+      break()
+    endif()
+    if(ch STREQUAL "(")
+      math(EXPR depth "${depth} + 1")
+    elseif(ch STREQUAL ")")
+      math(EXPR depth "${depth} - 1")
+    elseif(depth EQUAL 0)
+      set(is_init TRUE)
+      set(prev "${head}${before}")
+      if(prev MATCHES "[=!<>+*/%^&|-]$" OR prev MATCHES "operator *$")
+        set(is_init FALSE) # `==`, `>=`, `+=`, `operator=`
+      endif()
+      if(rest MATCHES "^=")
+        set(is_init FALSE) # the first half of `==`
+      endif()
+      if(is_init)
+        string(APPEND head "${before}")
+        set(found TRUE)
+        break()
+      endif()
+    endif()
+    string(APPEND head "${before}${ch}")
+  endwhile()
+  if(NOT found)
+    string(APPEND head "${scan}")
+  endif()
+  string(REGEX REPLACE "^ +| +$" "" head "${head}")
+  set(${out_head} "${head}" PARENT_SCOPE)
+endfunction()
+
 # Does `text` contain `word` as a whole identifier? CMake's regex has no \b.
 function(has_word text word out_var)
   if(text MATCHES "(^|[^A-Za-z0-9_])${word}([^A-Za-z0-9_]|$)")
@@ -386,8 +452,16 @@ passing it (see the header).")
       continue()
     endif()
 
+    # THE DECLARATOR IS EVERYTHING BEFORE THE INITIALISER, and every question
+    # below is asked of that half alone. An initialiser is arbitrary
+    # EXPRESSION text - it holds calls, arithmetic and braces that look like
+    # nothing in particular - and reading a parameter list out of it is how a
+    # `static std::vector<double> buf = build_table();` came to be classified
+    # as a function.
+    strip_initialiser("${decl}" head)
+
     set(kind "")
-    if(decl MATCHES "^const([^A-Za-z0-9_]|$)")
+    if(head MATCHES "^const([^A-Za-z0-9_]|$)")
       # A NAMESPACE-SCOPE const is accepted silently, a function-local
       # `static const` is not, and the difference is real rather than
       # tidiness: the function-local one is initialised ON FIRST CALL, which
@@ -396,23 +470,80 @@ passing it (see the header).")
       # per object. A namespace-scope const is initialised before main, and
       # so before any worker exists. Neither is writable afterwards.
       if(NOT is_static)
-        continue()
+        # ...but CONST ON WHAT? `const double *p` is a WRITABLE pointer to a
+        # const double, and the pointer is the shared thing a worker can move.
+        # The const has to reach the object itself - no pointer declarator at
+        # all, or a `* const` one. Asked only of a declarator with no
+        # parentheses in it, so that a FUNCTION returning `const T *` (which
+        # holds nothing, whatever its return type) is never dragged in.
+        # The `*` has to be in the DECLARATOR and not in a template argument:
+        # `const std::pair<const char *, Kind> kTable[]` is a const array, and
+        # the only pointer in it belongs to the element TYPE. Peel the
+        # innermost `<...>` until none is left, then ask.
+        set(declarator "${head}")
+        while(declarator MATCHES "<[^<>]*>")
+          string(REGEX REPLACE "<[^<>]*>" " " declarator "${declarator}")
+        endwhile()
+        if(head MATCHES "\\(" OR NOT declarator MATCHES "\\*" OR
+           declarator MATCHES "\\* *const([^A-Za-z0-9_]|$)")
+          continue()
+        endif()
+        set(kind "namespace-scope POINTER that is itself writable (the const \
+binds to the pointee, not to the pointer)")
+      else()
+        set(kind "static const object")
       endif()
-      set(kind "static const object")
-    elseif(decl MATCHES "^thread_local([^A-Za-z0-9_]|$)")
+    elseif(head MATCHES "^thread_local([^A-Za-z0-9_]|$)")
       set(kind "${what} thread_local object")
     else()
       # No specifier. Either a FUNCTION - which holds nothing - or a bare
       # mutable object, which is the hazard. The parameter list is what
       # separates them: a function's arguments are DECLARATIONS
-      # (`const Vec3 &min`, `double a`), an object's constructor arguments
-      # are expressions.
+      # (`const Vec3 &min`, `double a`, or a bare type with no name at all),
+      # an object's constructor arguments are expressions.
       set(params "")
-      if(decl MATCHES "\\((.*)\\)")
+      if(head MATCHES "\\((.*)\\)")
         set(params "${CMAKE_MATCH_1}")
         if(params STREQUAL "" OR params MATCHES
            "[A-Za-z0-9_>] +[&*]*[A-Za-z_]|[A-Za-z0-9_>][&*] *[A-Za-z_]")
           continue() # a parameter list: this is a function
+        endif()
+        # UNNAMED PARAMETERS OF FUNDAMENTAL TYPE have no space in them to find
+        # a declarator by - `f(double)`, `g(int, std::size_t)` - and were read
+        # as constructor arguments, so an ordinary forward declaration was
+        # reported as shared mutable state. This is not a heuristic: a type
+        # KEYWORD cannot be an expression, so a parameter position holding one
+        # is a parameter declaration and C++ has no second reading. A bare
+        # IDENTIFIER (`buf(kSize)`) deliberately stays an expression - that
+        # one really is ambiguous, and the object reading is the dangerous one.
+        set(word "(const +)?(unsigned +|signed +|long +|short +)*\
+(void|bool|char|wchar_t|char8_t|char16_t|char32_t|short|int|long|float|double\
+|auto|(std::)?[A-Za-z_][A-Za-z0-9_]*_t)( *[&*]+)?")
+        if(params MATCHES "^ *${word}( *, *${word})* *$")
+          continue() # a parameter list of unnamed fundamental types
+        endif()
+        # AND WHAT IS LEFT IS GENUINELY UNDECIDABLE HERE. `Foo f(Bar);` is a
+        # function declaration if Bar names a type and an object if it names a
+        # variable, and C++ itself only tells them apart by NAME LOOKUP, which
+        # this scan does not do. It is still refused - the two mistakes are not
+        # symmetric, and reading an object as a function is the one that goes
+        # quiet over exactly what the scan is for - but it is refused as what
+        # it is, with the one-word fix named, rather than accused of being
+        # shared mutable state on the strength of a guess.
+        set(ident "(const +)?[A-Za-z_][A-Za-z0-9_:]*( *< *[A-Za-z0-9_:, ]* *>)?\
+( *[&*]+)?")
+        if(params MATCHES "^ *${ident}( *, *${ident})* *$")
+          set(shown_params "${params}")
+          as_source(shown_params)
+          add_finding("${rel}:${lineno}: this checker cannot tell a \
+declaration from a constructor call: ${shown} -- `${shown_params}` is a bare name, \
+which is a PARAMETER if it names a type and an ARGUMENT if it names a \
+variable, and only name lookup decides. If it is a function, NAME THE \
+PARAMETER and this reads as a declaration. If it is an object, it is one \
+object shared by every worker thread: make it `static thread_local` or \
+`static const`, or add it to the allowlist in \
+tests/process/check_thread_safety.cmake WITH the reason it is safe.")
+          continue()
         endif()
       endif()
       # A namespace-scope line with no parentheses at all and no type in
@@ -420,15 +551,16 @@ passing it (see the header).")
       # return type of a function whose name clang-format put on the next
       # line. The chunk that STARTS at the name will be classified on its
       # own, so there is nothing lost by passing this one.
-      if(NOT is_static AND NOT decl MATCHES "[A-Za-z0-9_>&*] +[&*]*[A-Za-z_]")
+      if(NOT is_static AND NOT head MATCHES "[A-Za-z0-9_>&*] +[&*]*[A-Za-z_]")
         continue()
       endif()
       set(kind "${what} object with no const/constexpr/thread_local")
     endif()
 
     # An object. Name it, then ask the allowlist. The declarator is whatever
-    # precedes the initialiser, the constructor arguments or an array bound.
-    string(REGEX REPLACE "[(=].*$" "" name_part "${decl}")
+    # precedes the constructor arguments or an array bound (the initialiser is
+    # already off).
+    string(REGEX REPLACE "\\(.*$" "" name_part "${head}")
     string(REGEX REPLACE "@LBRK@.*$" "" name_part "${name_part}")
     set(name "")
     if(name_part MATCHES "([A-Za-z_][A-Za-z0-9_]*)[^A-Za-z0-9_]*$")
