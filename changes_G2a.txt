@@ -21,11 +21,14 @@ Commits: three planned, one per planned commit, suite green at each, plus two
            0c9101a  R3         the four residuals R2 left open, closed - each
                       on a decision recorded at it. Deliberately NOT "C4" -
                       that is G2b's first commit.
-           R4         the third review pass: two namespace-scope spellings the
-                      guard could not see, and one defect in the fix for them.
-                      No hash: a commit cannot cite its own, and this file
-                      lands in it.
-Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2, R3, R4)
+           c9cd577  R4         the third review pass: two namespace-scope
+                      spellings the guard could not see, and one defect in the
+                      fix for them.
+           R5         the fourth review pass: ONE defect, in the guard again -
+                      the sentinel strip was a global replace and ate more than
+                      the sentinel. No hash: a commit cannot cite its own, and
+                      this file lands in it.
+Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2, R3, R4, R5)
 Plan:    plan.txt, "G2a - THE ARITHMETIC (C1-C3; P9.7 and P9.8)"
 
 
@@ -872,14 +875,114 @@ DRIVEN IN BOTH DIRECTIONS, as every pass here has been:
     passing.
 
 
+R5 - THE FOURTH REVIEW PASS: THE SENTINEL STRIP ATE MORE THAN THE SENTINEL
+==========================================================================
+
+Not a work package and, like R, R2, R3 and R4, deliberately not numbered. The
+stage was read against its own claims a fourth time. THE ENGINE DIFF IS AGAIN
+EMPTY: nothing under engine/, app/ or cli/ changed, the arithmetic and the
+merge chain were re-derived once more and stand, and the cask smoke was RUN
+here rather than reasoned about (below). ONE defect, and it is in the
+thread-safety guard - four consecutive passes now whose entire finding list is
+that one file, which has stopped being a coincidence and is simply a
+description of where this stage's risk lives.
+
+THE DEFECT: `line_at` STRIPPED EVERY LEADING `@`, NOT THE ONE SENTINEL, and it
+is the FIFTH instance of the hazard R4's own note enumerates four of. The macro
+every line in the tree passes through read
+
+    string(REGEX REPLACE "^@" "" ${out_var} "${${out_var}}")
+
+and `string(REGEX REPLACE)` is GLOBAL with `^` re-anchored at each restart -
+the exact mechanism R4 wrote up one function later, for the type-name peel. A
+source line that OPENS WITH `[` arrives here as `@LBRK@...`, because the
+brackets are substituted out for the whole scan, so the strip took the bracket
+token's own `@` along with the sentinel and handed the classifier a line whose
+first word was `LBRK`, a token this file invented.
+
+IT IS LIVE, NOT LATENT, which is the difference from R2's and R4's misses.
+Three `[[noreturn]]` helpers are that shape in the engine today -
+data_set.cpp:76, data_library.cpp:29, mapped_file.cpp:27. The strip dates from
+C1 and so does the mangling; it has only REACHED those lines since R added the
+column-0 trigger, which is what made the scan look at a line carrying no
+`static` at all. No RESULT was ever wrong, because all three are functions and
+the parameter list still classified them correctly; what was wrong is
+everything that depends on the text being the text. Two costs, both measured
+here:
+
+  * AN OBJECT BEHIND AN ATTRIBUTE IS REPORTED UNDER THE WRONG NAME.
+    `[[maybe_unused]] std::vector<double> g_attributed;` came back as
+        namespace-scope object ... `LBRK` is not on the allowlist
+        -- LBRK@[maybe_unused]] std::vector<double> g_attributed --
+    so the finding names an identifier that does not exist, quotes source
+    nobody wrote, and cannot be answered by the allowlist it points the reader
+    at, because the allowlist matches on the identifier.
+  * A FALSE POSITIVE ON A CONSTANT, which is the more serious half.
+    `[[maybe_unused]] constexpr int kAttributedConstant = 7;` was reported as
+    un-allowlisted shared mutable state, because the declaration the classifier
+    sees begins `LBRK@...` and not the word `constexpr`. A checker that cries
+    wolf over a compile-time constant is the self-test's own stated reason for
+    having a must-ACCEPT half at all.
+
+FIXED IN BOTH HALVES, and the second half is the point. Peeling exactly one `@`
+- with a MATCH and not a replace, as R4 established - closes the mangling, but
+alone it would leave `[[maybe_unused]] std::vector<double> g;` starting with
+`@` rather than a letter, so the column-0 trigger would never fire on it: a
+garbled report traded for a blind spot. So `line_at` peels the SENTINEL and
+then any LEADING ATTRIBUTE. An attribute declares nothing, what follows it
+does, and asking the same question of what follows needs no name lookup. This
+is the third construct the namespace-scope trigger has had to learn to see
+through, after R4's tag keyword and qualified name.
+
+DRIVEN IN BOTH DIRECTIONS, as every pass here has been:
+
+  R5  `[[maybe_unused]] std::vector<double> g_attributed;` injected into a copy
+      of the real tree, before the fix    -> reported at the right line, as an
+      object named `LBRK`, quoting `LBRK@[maybe_unused]] std::vector<double>
+      g_attributed`
+  R5  `[[maybe_unused]] constexpr int kAttributedConstant = 7;`, likewise
+                                          -> REPORTED: a false positive on a
+      compile-time constant
+  R5  both after the fix                  -> the object reported at the right
+      file and line under its own name, the constant accepted
+  R5  the fix reverted against the new self-test -> red, and red on the NAME
+      assertion rather than the line one, which is the whole shape of this
+      defect: the line was right all along
+  R5  the scan over the real engine, before the fix and after it -> green both
+      times, at 113 sources
+
+WHAT THE FOURTH REVIEW SAYS ABOUT EVERYTHING ABOVE IT, since a corrections list
+read alone is a distortion: no wrong answer was found - not in the arithmetic,
+the merge chain, the refusals or the threaded case. The one thing outside the
+guard worth writing down is not a defect and was deliberately NOT changed:
+`BinnedHistoryAccumulator::clone_empty()` has NO CALLER anywhere in the tree
+and no test. The two binned tallies clone by CONSTRUCTING a fresh tally of
+their own shape, which is right, because the shape is theirs. Its header,
+ARCHITECTURE.md and this file all describe it as a link in the chain; it is a
+link nothing walks. Left in place rather than deleted at review: removing a
+seam's public method is the stage owner's call, not a reviewer's.
+
+    R5 diff:
+        changes_G2a.txt                                  | (this section)
+        plan.txt                                         |  68 +-
+        tests/process/check_thread_safety.cmake          |  34 +-
+        tests/process/check_thread_safety_selftest.cmake |  36 +
+
+    NOTHING under engine/, nothing under app/ or cli/, and no new ctest case:
+    the attributed object joins the self-test's injected set (16 now, not 15),
+    its must-ACCEPT file gains the three attributed shapes the fix has to keep
+    passing, and the injected object's NAME is asserted alongside its line -
+    without which this defect passes, because the line was never wrong.
+
+
 TESTS ADDED
 ===========
 
 Suite: 453 ctest cases at the branch base -> 469 after C1-C3 with
 NSE_BUILD_APP=OFF -> 472 after R -> still 472 after R2, which adds no case and
-strengthens two -> 475 after R3, and still 475 after R4, which strengthens one.
-450 Catch2 cases in the binary (445 after C3, plus R's two and R3's three);
-counted from `--list-tests` at R4, not carried forward.
+strengthens two -> 475 after R3, and still 475 after R4 and R5, each of which
+strengthens one. 450 Catch2 cases in the binary (445 after C3, plus R's two and
+R3's three); counted from `--list-tests` at R5, not carried forward.
 
 tests/process/check_thread_safety.cmake (C1)
     1 ctest script case: "thread safety: the engine declares no shared mutable
@@ -975,6 +1078,15 @@ tests/process/check_thread_safety_selftest.cmake (R4), no new ctest case:
     decoration here: the fix widens what the scan looks at, and a scan that
     started reporting every class in the engine would be worse than the miss.
 
+tests/process/check_thread_safety_selftest.cmake (R5), no new ctest case:
+    one more injected construct (16 now, not 15) - an object behind a
+    `[[maybe_unused]]` - plus an assertion on its NAME, which is what the case
+    turns on: this defect reported the object at the RIGHT LINE all along and
+    called it `LBRK`, so a line-only assertion passes over it. The must-ACCEPT
+    file gains the three shapes the fix has to keep passing: an attributed
+    function declaration, an attributed `constexpr` (a false positive before
+    the fix) and an attributed namespace-scope `const`.
+
 THREE TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
 
   * "a folded run agrees with the unchunked one TO ROUNDING" (1e-12 on means,
@@ -1047,7 +1159,7 @@ Note the shape of the two scan entries: the injection that proves a defect is
 one where the checker says CLEAN or says the wrong LINE. Neither shows up as
 a failing test, which is exactly why the scan needed a scan.
 
-R2, R3 AND R4 WERE DRIVEN THE SAME WAY. Each pass's own section carries the
+R2, R3, R4 AND R5 WERE DRIVEN THE SAME WAY. Each pass's own section carries the
 detail; the whole list belongs here, because a driving log that stops a pass
 short is the same kind of half-record as a stage log that only lists wins.
 
@@ -1091,6 +1203,17 @@ short is the same kind of half-record as a stage log that only lists wins.
       it, one pass after being written.
   R4  the fix reverted against the self-test -> red, naming
       tagged_and_qualified.cpp:8 and :9 and nothing else
+
+  R5  `[[maybe_unused]] std::vector<double> g_attributed;` injected into a copy
+      of the real tree, before the fix -> reported at the RIGHT LINE and under
+      the WRONG NAME, as an object called `LBRK`, quoting source nobody wrote.
+      This is the one injection in the stage whose damage a line assertion
+      cannot see, which is why the self-test now asserts the identifier too.
+  R5  `[[maybe_unused]] constexpr int kAttributedConstant = 7;`, likewise ->
+      REPORTED: the scan calling a compile-time constant shared mutable state.
+  R5  both after the fix -> right file, right line, right name, constant
+      accepted
+  R5  the fix reverted against the new self-test -> red on the NAME assertion
 
 
 GATE RESULT (G2a)
@@ -1208,6 +1331,31 @@ numbers below were RUN here rather than carried forward from R3's section:
     GLFW's build needs `wayland-scanner`, which is not installed. So the
     ON legs remain unexecuted for the whole stage, and the reason is now on
     the record rather than the intention.
+
+AFTER R5, on a fifth container, and again with the numbers RUN here rather
+than carried forward:
+
+  * Release, NSE_BUILD_APP=OFF   475/475   (no case added; R5 strengthens one)
+  * Debug,   NSE_BUILD_APP=OFF   475/475
+  * 450 Catch2 cases in the binary, from `--list-tests`.
+  * the thread-safety scan green over the real tree BOTH BEFORE AND AFTER the
+    fix, at 113 sources, and the self-test green at 16 injected constructs.
+    The two script cases were re-run in both build types after the edit, since
+    they read the scan out of the SOURCE tree and a full rebuild would not have
+    touched them.
+  * the cask smoke `nse_cask_convergence 400 20 0x4E35CA5B` reproduces C2's
+    recorded set DIGIT FOR DIGIT a SIXTH time: neutron flux 1.006220e-07 at
+    R = 0.3499, capture-gamma 2.914164e-07 at R = 0.0518, all five doses, both
+    residuals (1.982e-07, 1.172e-03), the coupled arm's 2.819079e-05 and the
+    -6.69 % delta. Only the wall clock (11.9 s) and the FOM it feeds
+    (6.8454e-01) moved, for the reason C2 gives. Run even though R5's diff is
+    entirely in the guards, on R4's argument.
+  * lint: NOT re-run, and it does not apply - R5 changes no C++ and no Python,
+    and format.sh reads those two languages only. The pinned formatters are
+    not installed in this container either, exactly as at R4.
+  * NOT run, for R4's recorded reason rather than an expectation: the
+    NSE_BUILD_APP=ON legs and the 60-frame app smoke. They remain unexecuted
+    for the whole stage.
 
 THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
 or Windows host was available, so those platforms' jobs are reasoned and
