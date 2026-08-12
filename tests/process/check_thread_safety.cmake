@@ -94,7 +94,19 @@
 # already carries the sentence "the engine has no mutable state" in a comment
 # (engine/src/sim/scenario_compile.cpp), and prose about neutrons scattering
 # off "static targets" in a dozen more. A scan that fired on writing ABOUT the
-# rule would be switched off inside a week.
+# rule would be switched off inside a week. WHICH COMMENT IS WHICH IS SETTLED
+# BY A WALK rather than by an order of regexes: a `/*` inside a `//` opens
+# nothing, and deciding otherwise did not mis-report a line - it stopped the
+# reader dead and reported the rest of the file clean. See read_stripped_lines.
+#
+# TWO MORE THINGS DECLARE NOTHING and are peeled wherever they lead: `alignas
+# (...)`, the other spelling of `[[...]]`, and `inline` in front of the skip
+# list, which is what `inline namespace` is. Both were read as declarations of
+# their own - one as an object literally named `alignas`.
+#
+# AND `mutable` HAS TWO READINGS. On a member it is the hazard; on a LAMBDA
+# (`[acc](double x) mutable`) it is per-call state no two threads share. They
+# are told apart by position, at the `mutable` check itself.
 #
 # Invoked from tests/CMakeLists.txt as
 #     cmake -DREPO=<source dir> -P check_thread_safety.cmake
@@ -200,12 +212,51 @@ function(read_stripped_lines path out_var)
       string(REGEX REPLACE "\"[^\"]*\"" "\"\"" line "${line}")
       # Closed block comments on this line, however many.
       string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" " " line "${line}")
-      # An opener with no closer runs to the end of the line and beyond.
-      if(line MATCHES "^(.*)/\\*")
-        set(line "${CMAKE_MATCH_1}")
-        set(in_block TRUE)
-      endif()
-      string(REGEX REPLACE "//.*$" "" line "${line}")
+      # WHAT IS LEFT IS DECIDED BY WHICHEVER OPENER COMES FIRST, and that is a
+      # WALK rather than two ordered regexes. Testing for an unclosed `/*` and
+      # only then stripping `//` gets the precedence backwards: in
+      #     // a comment that opens a /* and never closes it
+      # the `/*` is INSIDE a line comment and opens nothing, but the block test
+      # ran first, saw it, and put the reader into "inside a block comment" for
+      # the whole REST OF THE FILE. Everything below went unread and the scan
+      # reported CLEAN - measured, over a shared static buffer, a static
+      # counter and a `mutable` member, none of which was reported. That is the
+      # third time a CMake text operation has made this file stop reading and
+      # call it clean (the `x];y;z` split and the block comment's newlines were
+      # the other two), and the one with the widest blast radius: one such
+      # comment silences every line below it, to the end of the file.
+      #
+      # Walking left to right settles it with no precedence to get wrong -
+      # whichever of `//` and `/*` is reached first is the one that applies,
+      # and a lone `/` (a division, a `/=`) is neither and is stepped over.
+      set(kept "")
+      set(rest "${line}")
+      set(guard 0)
+      while(rest MATCHES "^([^/]*)/(.*)$")
+        set(before "${CMAKE_MATCH_1}")
+        set(after "${CMAKE_MATCH_2}")
+        math(EXPR guard "${guard} + 1")
+        if(guard GREATER 400)
+          break() # keep what is left rather than drop it
+        endif()
+        if(after MATCHES "^/")
+          string(APPEND kept "${before}") # `//`: nothing after it is code
+          set(rest "")
+          break()
+        endif()
+        if(after MATCHES "^\\*")
+          string(APPEND kept "${before}") # `/*` with no closer on this line
+          set(rest "")
+          set(in_block TRUE)
+          break()
+        endif()
+        string(APPEND kept "${before}/") # a lone `/`, not a comment
+        set(rest "${after}")
+      endwhile()
+      # The sentinel is inside `kept` (it leads the line and cannot be a `/`),
+      # so this never produces an empty element - which the list would drop,
+      # taking every line number below it with it.
+      set(line "${kept}${rest}")
     endif()
     list(APPEND out "${line}")
   endforeach()
@@ -395,6 +446,52 @@ function(is_function_declarator head out_var)
   endif()
 endfunction()
 
+# Peel any leading `alignas(...)`, however its argument is spelled.
+#
+# `alignas` DECLARES NOTHING - it is the other spelling of the idea `[[...]]`
+# already stands for, and it was the one left out when `line_at` learned to
+# peel attributes. Both halves of that omission are the ones R5 wrote up for
+# the attribute:
+#   * `alignas(64) constexpr double kTable[2]` was reported as un-allowlisted
+#     shared mutable state, because the declaration the classifier saw began
+#     `alignas` and not `constexpr` - a false positive on a compile-time
+#     constant;
+#   * `alignas(64) double g_scratch[8]` IS shared state, but the name reader
+#     cuts at the first `(` and so reported it as an object called `alignas` -
+#     an identifier that does not exist, and one the allowlist the verdict
+#     points at could never match, because the allowlist matches on identifier.
+#
+# THE ARGUMENT IS WALKED, NOT MATCHED. `alignas(alignof(double))` nests, and a
+# regex for `\\([^()]*\\)` would stop at the inner `)` and leave a stray one
+# behind. Unbalanced text is left ALONE rather than half-peeled - this file
+# refuses what it cannot read rather than guessing at it.
+function(peel_alignas text out_var)
+  set(scan "${text}")
+  set(guard 0)
+  while(scan MATCHES "^alignas *\\((.*)$")
+    set(rest "${CMAKE_MATCH_1}")
+    set(depth 1)
+    while(depth GREATER 0 AND rest MATCHES "^[^()]*([()])(.*)$")
+      if("${CMAKE_MATCH_1}" STREQUAL "(")
+        math(EXPR depth "${depth} + 1")
+      else()
+        math(EXPR depth "${depth} - 1")
+      endif()
+      set(rest "${CMAKE_MATCH_2}")
+      math(EXPR guard "${guard} + 1")
+      if(guard GREATER 400)
+        break()
+      endif()
+    endwhile()
+    if(NOT depth EQUAL 0 OR guard GREATER 400)
+      break() # unbalanced: leave it as it stands
+    endif()
+    string(REGEX REPLACE "^ +" "" rest "${rest}")
+    set(scan "${rest}")
+  endwhile()
+  set(${out_var} "${scan}" PARENT_SCOPE)
+endfunction()
+
 # Does `text` contain `word` as a whole identifier? CMake's regex has no \b.
 function(has_word text word out_var)
   if(text MATCHES "(^|[^A-Za-z0-9_])${word}([^A-Za-z0-9_]|$)")
@@ -455,7 +552,29 @@ foreach(source IN LISTS sources)
     math(EXPR lineno "${i} + 1")
 
     # --- `mutable`: refused outright, no allowlist. ---------------------
+    #
+    # WITH ONE READING EXCLUDED, AND IT IS A RULE RATHER THAN AN EXEMPTION.
+    # `mutable` is two different things in C++: a decl-specifier on a MEMBER,
+    # which is the hazard (a const method can write it, and every transport
+    # call is a const method on a shared object), and a LAMBDA-DECLARATOR,
+    # which is the opposite - `[acc](double x) mutable { ... }` says the
+    # closure's own copy may be written, and a closure is per-call state that
+    # no two threads share. The second was being reported as the first, under
+    # advice ("hoist it to bind time, give the worker its own copy") that means
+    # nothing for a lambda - and a mutable lambda is a more ordinary thing to
+    # write than anything else this scan has had to learn to see through.
+    #
+    # The two are told apart by POSITION, which needs no name lookup: a
+    # lambda's `mutable` follows the parameter list's `)`, and a member's
+    # leads its declaration. BOTH signals are required - an introducer `[`
+    # earlier on the line AND a `)` immediately before the keyword - so a
+    # member cannot be laundered by a stray paren. Two declarations on one line
+    # do not do it either: the `;` between them survives as `@SEMI@` and breaks
+    # the adjacency.
     has_word("${line}" "mutable" is_mutable)
+    if(is_mutable AND line MATCHES "@LBRK@.*\\) *mutable([^A-Za-z0-9_]|$)")
+      set(is_mutable FALSE)
+    endif()
     if(is_mutable)
       add_finding("${rel}:${lineno}: `mutable` member. A const method can write \
 it, and every transport call is a const method on a SHARED object. Make it \
@@ -486,7 +605,19 @@ ChunkPartial is the pattern).")
     # `::` counts as column 0: `::std::vector<double> cdf;` is the same object
     # as `std::vector<double> cdf;` and nothing else in a clang-formatted tree
     # begins a line with one.
-    if(line MATCHES "^(::)?[A-Za-z_]" AND NOT line MATCHES
+    #
+    # `inline` IS PEELED BEFORE THE QUESTION IS ASKED, which the specifier peel
+    # further down already says of it ("decides nothing by itself") and this
+    # test did not. `inline namespace v2` opens a SCOPE and declares no object,
+    # but the skip list is a list of things a line STARTS with, and this line
+    # starts with `inline` - so the namespace was classified as a shared
+    # mutable object called `v2`. It is the only skip-list opener a specifier
+    # can precede, and one word in front of it was enough to hide it.
+    set(opener "${line}")
+    while(opener MATCHES "^inline +(.*)$")
+      set(opener "${CMAKE_MATCH_1}")
+    endwhile()
+    if(opener MATCHES "^(::)?[A-Za-z_]" AND NOT opener MATCHES
        "^(namespace|template|typedef|using|friend|public|private|protected|static_assert)([^A-Za-z0-9_]|$)")
       set(at_namespace_scope TRUE)
     endif()
@@ -592,12 +723,26 @@ passing it (see the header).")
     endif()
     string(REGEX REPLACE "^ +" "" decl "${decl}")
 
-    # `inline` decides nothing by itself and must not be read as if it did:
-    # `inline constexpr` is a constant, and `inline std::vector<double> g` is
-    # a C++17 variable every translation unit shares. Peel it and ask again.
-    while(decl MATCHES "^inline([^A-Za-z0-9_]|$)")
-      string(REGEX REPLACE "^inline" "" decl "${decl}")
-      string(REGEX REPLACE "^ +" "" decl "${decl}")
+    # `inline` and `alignas(...)` decide nothing by themselves and must not be
+    # read as if they did: `inline constexpr` is a constant, `inline
+    # std::vector<double> g` is a C++17 variable every translation unit shares,
+    # and an alignment says nothing at all about who may write the object.
+    # Peel them - in either order and however many - and ask again. The loop
+    # ends when a pass changes nothing, so an `alignas` this file declines to
+    # peel (an unbalanced one) cannot spin here.
+    set(peeling TRUE)
+    while(peeling)
+      set(before_peel "${decl}")
+      while(decl MATCHES "^inline([^A-Za-z0-9_]|$)")
+        string(REGEX REPLACE "^inline" "" decl "${decl}")
+        string(REGEX REPLACE "^ +" "" decl "${decl}")
+      endwhile()
+      if(decl MATCHES "^alignas *\\(")
+        peel_alignas("${decl}" decl)
+      endif()
+      if(decl STREQUAL "${before_peel}")
+        set(peeling FALSE)
+      endif()
     endwhile()
 
     # constexpr => a compile-time constant, not state. Accepted silently.
