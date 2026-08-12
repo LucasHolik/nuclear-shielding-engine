@@ -1,0 +1,312 @@
+# check_thread_safety_selftest.cmake - the guard's own guard.
+#
+# WHY THIS EXISTS. check_thread_safety.cmake is a checker, and a checker that
+# has quietly stopped checking reports exactly what a clean tree reports. Its
+# whole family in this repo exists because of that failure mode - a test that
+# passes without running - and it has already happened to this very file twice:
+# once when CMake's list splitting stopped honouring `;` after an unmatched `]`
+# and the scan came back clean over a file it had abandoned at line 358, and
+# once when a whole-file regex deleted the newlines inside a block comment and
+# every finding below one was reported four lines above where it lived. Both
+# were found by DRIVING it. This file is that driving, made repeatable: the
+# change log for stage G2a records five constructs injected by hand, and a
+# record of an injection that happened once is not a check.
+#
+# HOW, and the choice matters. The fixture is a COPY OF THE REAL ENGINE TREE
+# with constructs written into it, not a synthetic directory. That buys three
+# things a hand-built fixture would not:
+#   * the source-count floor and the allowlist are satisfied naturally, so the
+#     scan runs in its real configuration with no test-only dials to weaken it
+#     (a checker with a "just for the self-test" switch is one switch away from
+#     being off in production);
+#   * the BASELINE case proves the copy is clean, so any finding in the cases
+#     after it belongs to the construct injected and not to the fixture;
+#   * an injection that suppressed an unrelated real finding would show up as
+#     a miscount.
+#
+# Invoked from tests/CMakeLists.txt as
+#     cmake -DREPO=<source dir> -DWORK=<scratch dir> -P <this file>
+
+cmake_minimum_required(VERSION 3.24)
+
+if(NOT DEFINED REPO OR NOT DEFINED WORK)
+  message(FATAL_ERROR
+    "check_thread_safety_selftest.cmake: REPO and WORK are both required")
+endif()
+get_filename_component(REPO "${REPO}" ABSOLUTE)
+get_filename_component(WORK "${WORK}" ABSOLUTE)
+
+set(scan "${CMAKE_CURRENT_LIST_DIR}/check_thread_safety.cmake")
+if(NOT EXISTS "${scan}")
+  message(FATAL_ERROR
+    "check_thread_safety_selftest.cmake: the scan it drives is missing: "
+    "${scan}")
+endif()
+
+set(fixture "${WORK}/tree")
+set(injected "${fixture}/engine/src/selftest")
+
+# ---------------------------------------------------------------------------
+# Run the scan over the fixture. Returns the combined report and whether it
+# refused.
+# ---------------------------------------------------------------------------
+function(run_scan out_failed out_report)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DREPO=${fixture}" -P "${scan}"
+    RESULT_VARIABLE rc
+    OUTPUT_VARIABLE out
+    ERROR_VARIABLE err)
+  if(rc EQUAL 0)
+    set(${out_failed} FALSE PARENT_SCOPE)
+  else()
+    set(${out_failed} TRUE PARENT_SCOPE)
+  endif()
+  set(${out_report} "${out}${err}" PARENT_SCOPE)
+endfunction()
+
+# A finding count, read back off the report the scan prints.
+function(finding_count report out_var)
+  if(report MATCHES "([0-9]+) finding\\(s\\)")
+    set(${out_var} "${CMAKE_MATCH_1}" PARENT_SCOPE)
+  else()
+    set(${out_var} 0 PARENT_SCOPE)
+  endif()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# The fixture: the real engine tree, copied.
+# ---------------------------------------------------------------------------
+file(REMOVE_RECURSE "${fixture}")
+file(MAKE_DIRECTORY "${fixture}")
+file(COPY "${REPO}/engine" DESTINATION "${fixture}")
+
+# --- CASE 1: the baseline. -------------------------------------------------
+# The copy must be clean, or nothing after this proves anything.
+run_scan(failed report)
+if(failed)
+  message(FATAL_ERROR
+    "self-test baseline: the scan refuses an UNMODIFIED copy of the engine "
+    "tree, so every case below would be measuring the fixture rather than "
+    "the construct it injects.\n${report}")
+endif()
+
+# ---------------------------------------------------------------------------
+# CASE 2: every construct that MUST be caught, one per file, in one run.
+#
+# Each entry is <file>|<line it must be reported at>. The line numbers are
+# part of the assertion and not decoration: a checker that finds the right
+# construct and names the wrong place is the failure this file was written
+# for the second time.
+# ---------------------------------------------------------------------------
+file(MAKE_DIRECTORY "${injected}")
+
+# A `mutable` member - a const method can write it, and every transport call
+# is a const method on a shared object.
+file(WRITE "${injected}/mutable_member.cpp"
+"namespace nse::selftest
+{
+class Thing
+{
+  double value() const { return cache_ = 1.0; }
+  mutable double cache_ = 0.0;
+};
+} // namespace nse::selftest
+")
+
+# A function-local static counter: one object, every thread.
+file(WRITE "${injected}/static_counter.cpp"
+"namespace nse::selftest
+{
+int count_calls()
+{
+  static int calls = 0;
+  return ++calls;
+}
+} // namespace nse::selftest
+")
+
+# The same hazard wearing a container.
+file(WRITE "${injected}/static_buffer.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+void fill()
+{
+  static std::vector<double> shared;
+  shared.clear();
+}
+} // namespace nse::selftest
+")
+
+# A static OBJECT whose constructor arguments could be mistaken for a
+# parameter list - the case the parameter-list heuristic has to get right.
+file(WRITE "${injected}/static_object.cpp"
+"namespace nse::selftest
+{
+struct Seeded
+{
+  Seeded(double a, double b) : x(a + b) {}
+  double x;
+};
+double seeded_value()
+{
+  static Seeded seeded(1.0, 2.0);
+  return seeded.x;
+}
+} // namespace nse::selftest
+")
+
+# A function-local `static const` table: safe on its own terms, but it is
+# initialised on FIRST CALL and rests on the magic-static guarantee, so it
+# must be named in the allowlist rather than waved through.
+file(WRITE "${injected}/static_const_table.cpp"
+"namespace nse::selftest
+{
+int lookup(int i)
+{
+  static const int table[3] = {1, 2, 3};
+  return table[i];
+}
+} // namespace nse::selftest
+")
+
+# THE SPELLING WITH NO KEYWORD (the gap this self-test was added with): a
+# namespace-scope object in an anonymous namespace is shared by every worker
+# exactly as a `static` is, and carries no `static` to search for.
+file(WRITE "${injected}/namespace_scope_global.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+namespace
+{
+std::vector<double> g_scratch;
+} // namespace
+void fill() { g_scratch.clear(); }
+} // namespace nse::selftest
+")
+
+# LINE ACCOUNTING ACROSS A MULTI-LINE BLOCK COMMENT. The construct is on line
+# 10 and the scan has to say 10 - stripping the comment must not take its
+# newlines with it.
+file(WRITE "${injected}/block_comment_lines.cpp"
+"namespace nse::selftest
+{
+/* an ordinary block comment
+   that runs to several lines
+   the way a header note does
+   before the code it describes
+*/
+int count_calls()
+{
+  static int calls = 0;
+  return ++calls;
+}
+} // namespace nse::selftest
+")
+
+set(expected
+  "engine/src/selftest/mutable_member.cpp:6"
+  "engine/src/selftest/static_counter.cpp:5"
+  "engine/src/selftest/static_buffer.cpp:6"
+  "engine/src/selftest/static_object.cpp:10"
+  "engine/src/selftest/static_const_table.cpp:5"
+  "engine/src/selftest/namespace_scope_global.cpp:6"
+  "engine/src/selftest/block_comment_lines.cpp:10"
+)
+
+run_scan(failed report)
+if(NOT failed)
+  message(FATAL_ERROR
+    "self-test: the scan passed a tree holding every construct it exists to "
+    "refuse. It is not checking anything.\n${report}")
+endif()
+
+set(missing "")
+foreach(want IN LISTS expected)
+  if(NOT report MATCHES "${want}:")
+    string(APPEND missing "\n  ${want}")
+  endif()
+endforeach()
+if(NOT missing STREQUAL "")
+  message(FATAL_ERROR
+    "self-test: the scan did not report these at the file and line they live "
+    "at:${missing}\n\nWhat it did report:\n${report}")
+endif()
+
+# And NOTHING ELSE. A miscount means either an injection produced two findings
+# or the fixture grew one of its own - both of which make the assertions above
+# weaker than they read.
+list(LENGTH expected want_count)
+finding_count("${report}" got_count)
+if(NOT got_count EQUAL want_count)
+  message(FATAL_ERROR
+    "self-test: expected exactly ${want_count} findings, got ${got_count}. "
+    "Every injected construct must produce exactly one, or the count is "
+    "hiding an extra.\n${report}")
+endif()
+
+# ---------------------------------------------------------------------------
+# CASE 3: every construct that MUST be accepted.
+#
+# The other half, and the half that decides whether the scan survives: a
+# checker that cries wolf over ordinary code gets switched off, and then the
+# constructs above go unwatched too.
+# ---------------------------------------------------------------------------
+file(REMOVE_RECURSE "${injected}")
+file(MAKE_DIRECTORY "${injected}")
+
+file(WRITE "${injected}/accepted.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+struct Options
+{
+  int n = 0;
+};
+
+// Compile-time constants are not state, with or without `inline`.
+constexpr double kConstant = 2.5;
+inline constexpr int kInlineConstant = 3;
+
+// A namespace-scope const object: read-only, and initialised before main -
+// so before any worker exists.
+const std::vector<double> kTable = {1.0, 2.0};
+
+// A static FUNCTION holds nothing: its arguments are declarations.
+static double helper(double a, double b)
+{
+  return a + b;
+}
+
+// A DEFAULT ARGUMENT spelled with braces. The declaration does not end at
+// that `{` - it is inside the parentheses - and a checker that cut there
+// would lose the parameter list and call this shared mutable state.
+double wrapped(const Options &options = {})
+{
+  return helper(kConstant, kTable.front()) +
+         static_cast<double>(options.n) * kInlineConstant;
+}
+
+// The same, with clang-format's wrapped return type putting the declarator
+// on its own line at column 0.
+double
+also_wrapped(const Options &options = {})
+{
+  return wrapped(options);
+}
+} // namespace nse::selftest
+")
+
+run_scan(failed report)
+if(failed)
+  message(FATAL_ERROR
+    "self-test: the scan refused ordinary code it has to accept - constants, "
+    "a namespace-scope const, a static function, a braced default argument "
+    "or a wrapped return type. A checker that cries wolf gets switched off, "
+    "and then nothing is watched.\n${report}")
+endif()
+
+file(REMOVE_RECURSE "${fixture}")
+message(STATUS
+  "thread-safety self-test: baseline clean, ${want_count} constructs refused "
+  "at the right file and line, and ordinary code accepted.")

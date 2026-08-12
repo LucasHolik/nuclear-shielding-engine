@@ -680,7 +680,10 @@ never learns what a mode or an edge grid is. The buffered tallies also carry a
 `dirty()` flag — set on score, cleared on commit, maintained in Release as well
 as Debug — because "a history is open" cannot be read off the buffer: a history
 that scored nothing is legal and leaves all zeros. Merging or clearing a dirty
-tally is a hard error rather than the silent loss of exactly one history. `SurfaceTally`, `TrackLengthTally`
+tally is a hard error rather than the silent loss of exactly one history, and a
+score that lands out of range still opens the history, in both binned tallies
+alike.
+`SurfaceTally`, `TrackLengthTally`
 (energy-binnable, and since Phase 5 optionally binned per cell — "flux in
 the detector shell" — with the whole-geometry mode's semantics unchanged),
 and `EnergyDepositionTally` each score through `weight` and commit once per
