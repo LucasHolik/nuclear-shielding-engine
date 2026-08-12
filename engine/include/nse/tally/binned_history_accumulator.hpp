@@ -84,6 +84,11 @@ public:
   // amount nothing downstream could notice.
   void merge(const BinnedHistoryAccumulator &other)
   {
+    // Named here rather than left to the accumulators below, so the refusal
+    // does not depend on there being a bin to refuse in: a zero-bin
+    // accumulator merged with itself would otherwise loop over nothing and
+    // return as if it had worked.
+    require_not_self(this, &other, "BinnedHistoryAccumulator::merge");
     if(other.acc_.size() != acc_.size())
       throw std::invalid_argument(
           "BinnedHistoryAccumulator::merge: bin counts differ");

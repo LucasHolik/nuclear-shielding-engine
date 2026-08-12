@@ -1897,8 +1897,15 @@ whose output is "looks clean" is not an audit (G2-D1(a)).
                  initialisation race is the one the language already closes.
    All five are the allowlist in tests/process/check_thread_safety.cmake, each
    with its reason beside it.
-3. NO NAMESPACE-SCOPE MUTABLE GLOBALS anywhere in the engine, and no
-   `const_cast`. Nothing touches process-global state either - no
+3. NAMESPACE-SCOPE GLOBALS: ONE, and this line said "none" until the second
+   G2a review pass (R2) found it. `const char *kSectionNames[]` in
+   engine/src/sim/scenario_io.cpp is an array of WRITABLE POINTERS - the const
+   binds to the characters, not to the pointers - so it is a namespace-scope
+   object every worker shares and could in principle repoint. It is only ever
+   read, so nothing was ever wrong at runtime; what was wrong is this claim.
+   Now `constexpr const char *const`, the same spelling chunk_partial.cpp's
+   slot-name table uses, and the guard now refuses the old one. No
+   `const_cast` anywhere. Nothing touches process-global state either - no
    `std::locale::global`, no `setlocale`, no `getenv`, no C `rand`. The one
    locale interaction is sim/classic_locale.hpp's ImbueClassic, which imbues
    ONE OSTREAM for a scope and restores it, and is on the report/writer path,
@@ -1995,14 +2002,53 @@ review pass (commit R, not to be confused with G2b's C4) and both fixed there:
     (`f(const Options &o = {})`, two of them in neutron_process_manager.hpp)
     truncated the parameter list and the function was classified as an object.
     The cut is now at the first terminator at paren depth zero.
-THE GUARD NOW HAS A GUARD, which is the durable half of both:
+A FIFTH GAP, A SIXTH AND A SEVENTH, found at the SECOND G2a review pass (R2)
+by driving the scan over constructs it had never been shown, and all fixed
+there. Each is the same failure as the two above - the checker reporting clean
+- reached by a different route, and between them they meant the guard was
+blind to the three likeliest spellings of the very drift it exists to catch:
+  * A CALL IN THE INITIALISER READ AS A PARAMETER LIST. The classifier told a
+    function from an object by looking for a parameter list anywhere in the
+    declaration, and `= build()` contains one. So `static std::vector<double>
+    table = build_table();`, `std::vector<double> g = make();` at namespace
+    scope, and `static auto cache = std::vector<double>();` were ALL waved
+    through as functions - measured, on a copy of the tree. A shared scratch
+    buffer built by a helper is the likeliest shape of all, and the column-0
+    trigger added at R closed only the half of it with no initialiser. The
+    declaration is now cut at its first `=` at paren depth ZERO (depth for the
+    mirror image of the `{` reason: inside parentheses an `=` is a default
+    argument) and every question is asked of the DECLARATOR half alone.
+  * CONST ON THE POINTEE READ AS CONST ON THE OBJECT. Any declaration
+    beginning with the word `const` was accepted as read-only, but
+    `const double *p` is a WRITABLE pointer to a const double - shared, and
+    repointable by any worker. Now refused unless the const reaches the object
+    itself (`T *const p`, or no pointer declarator at all), asked of the
+    declarator with template arguments peeled off so that a const array of
+    `std::pair<const char *, Kind>` is not mistaken for one. This is the check
+    that found item 3 above.
+  * AND THE MIRROR IMAGE, a FALSE POSITIVE: `double squared(double);` - an
+    ordinary forward declaration with UNNAMED parameters - was reported as
+    shared mutable state, because the heuristic looks for a declarator's space
+    (`const Vec3 &min`) and a bare type keyword has none. Now recognised, and
+    not as a heuristic: a type keyword cannot be an expression, so C++ has no
+    second reading of it. A bare identifier (`buf(kSize)`) deliberately stays
+    ambiguous and is still read as an object, which is the safe direction.
+THE GUARD NOW HAS A GUARD, which is the durable half of all of them:
 tests/process/check_thread_safety_selftest.cmake, the ctest case "thread
 safety: the scan itself still refuses what it claims to". It copies the real
-engine tree, proves the copy clean, writes seven constructs into it and
+engine tree, proves the copy clean, writes eleven constructs into it and
 requires each to be reported AT ITS FILE AND LINE and nothing else to be, then
-requires ordinary code to pass. Reverting either fix above turns it red on
-exactly that construct - checked in both directions. A record of an injection
-that happened once is not a check; this is the same injections, repeatable.
+requires ordinary code to pass - including the unnamed parameters, an
+`operator==` (whose `==` is not an initialiser), a const built by a call and a
+`const char *const` table. Reverting any fix above turns it red on exactly
+that construct - checked in both directions. A record of an injection that
+happened once is not a check; this is the same injections, repeatable.
+ITS OWN COUNT ASSERTION WAS BROKEN TOO, and by the fix: the reader that pulls
+the finding count out of the report matched a literal space, and
+`message(FATAL_ERROR)` rewraps its text, so the number and the word parted
+company the moment the count reached two digits. It read 0 and the case failed
+loudly rather than quietly, but a count assertion that cannot see the count is
+the same species of defect one level up. It now matches whitespace.
 
 
 C2 (P9.8) - MomentAccumulator -> WELFORD/CHAN
@@ -2153,6 +2199,111 @@ one it caught was mine.
 
 SUITE: 469 ctest cases with NSE_BUILD_APP=OFF and 472 with it ON, green in
 Debug and Release with NSE_WERROR=ON.
+
+
+R2 - THE SECOND REVIEW PASS
+...........................
+
+A fourth and a fifth commit on the same branch, not work packages and
+deliberately not numbered (C4 is G2b's first commit). The stage was reviewed
+against its own claims a second time. FOUR defects, and all four are in the
+GUARDS rather than in the arithmetic: the accumulator, the merge chain and the
+refusals were re-derived again and stand.
+
+ 1. THE THREAD-SAFETY SCAN COULD NOT SEE THREE OF THE LIKELIEST SPELLINGS of
+    the drift it exists to catch - a static or a namespace-scope object whose
+    initialiser is a CALL - and refused an ordinary forward declaration with
+    unnamed parameters. Both written up under C1 above, with the fix.
+ 2. THE AUDIT WAS THE ONE THING A PARTIAL COULD STILL FOLD INTO ITSELF. R
+    refused a master wiring pointing at the partial's own tallies, across all
+    slot pairs; the four energy books are NOT in the wiring struct, so no slot
+    check could see them, and they fold LAST - so `p.merge_into(master,
+    p.audit())` passed every check, merged all seven tallies correctly, and
+    then merged each of the four books with itself on the way out. Refused
+    now, at the same door and for the same reason. Nothing does it today.
+ 3. ITEM 3 OF THE D16 AUDIT WAS NOT TRUE. `const char *kSectionNames[]` in
+    scenario_io.cpp is an array of writable pointers at namespace scope. Read
+    only, so nothing was wrong at runtime - but "no namespace-scope mutable
+    globals" was a claim, the hand sweep missed it and so did the guard. Fixed
+    at the source (`constexpr const char *const`) and at the guard, which now
+    refuses the spelling.
+ 4. THE SELF-TEST'S OWN COUNT ASSERTION could not read a two-digit count, for
+    the reason recorded under C1.
+
+Driven in both directions, as R was: every defect first reproduced on the
+unfixed code (the three scan gaps and the const pointer measured on a copy of
+the real tree, where the scan came back CLEAN over all four; the audit fold
+accepted in silence with all seven tallies already correctly merged), then
+each fix reverted against its new test to confirm the test is what holds it.
+
+SUITE AFTER R2: still 472 ctest cases with NSE_BUILD_APP=OFF - R2 adds no
+CASE, it strengthens two that already existed - green in Debug and Release
+with NSE_WERROR=ON, and lint green under the pinned formatters. The cask smoke
+reproduces C2's recorded set digit for digit a third time; only the wall clock
+and the FOM it feeds moved. The NSE_BUILD_APP=ON legs and the app smoke were
+NOT re-run, which is a reasoned expectation and recorded as one.
+
+
+R3 - THE FOUR RESIDUALS CLOSED
+..............................
+
+R2 ended with four things listed as open rather than fixed. All four are now
+closed, each on a decision recorded here.
+
+ 1. THE ALIASED WIRING IS REFUSED IN THE RUN PATH, not only at the partial.
+    The rule is now ONE function beside the struct it constrains -
+    transport::require_distinct_tally_slots, in transport_loop.hpp, along with
+    the flat slot list and the slot names that chunk_partial.cpp used to keep
+    its own copy of - and Simulation's CONSTRUCTOR calls it. Chosen over
+    compile()/validate(), which half the suite bypasses by hand-wiring its
+    Tallies, and over a Debug-only assert, which would make the two builds
+    different shapes for the reason the dirty flag already refused. A run
+    wired that way now cannot be BUILT: it throws before a history transports,
+    in both builds, for every caller. Cost is one seven-slot walk per run.
+ 2. EVERY merge() IN THE CHAIN REFUSES `this == &other`, naming the layer that
+    was asked, through one shared tally::require_not_self. Before the empty
+    and shape branches, deliberately: an empty tally must refuse as loudly as
+    a full one, or the guard depends on how much state there happened to be to
+    corrupt. ChunkPartial's door stays where it is - this is the same rule on
+    the objects, for a caller that arrives another way.
+ 3. THE SCAN'S UNDECIDABLE CASE IS REFUSED AS UNDECIDABLE. `Foo f(Bar);` is a
+    declaration if Bar names a type and an object if it names a variable, and
+    only NAME LOOKUP decides - which this scan does not do and will not. It is
+    still refused, because the two mistakes are not symmetric (reading an
+    object as a function is the one that goes quiet over exactly what the scan
+    is for), but the verdict now says what it is and names the one-word fix
+    instead of telling the author of a forward declaration to make it
+    thread_local. The self-test asserts the verdict TEXT, not just the line.
+ 4. THE SHARED GRAPH IS NOW RUN FROM SEVERAL THREADS AT ONCE
+    (tests/engine/sim/test_shared_graph_threads.cpp). Four threads transport
+    the same histories over one Navigator, one ProcessManager, one bound
+    Material and one Source into four ChunkPartials, released together off a
+    spin barrier so they overlap for their whole length; every partial must
+    come out bit-identical to a sequential run, RunResult's audit means
+    included. This does NOT prove the absence of a race and does not pretend
+    to - V-P9a (across thread counts, over DISJOINT ranges) and TSan remain
+    the gates. What it does is stop the D16 result being a claim nothing has
+    ever tried to break. It invents no pool, no chunk offsets and no run entry
+    point: every thread calls the same run(n) the engine has had since Phase 4,
+    which is why it can exist in a stage whose diff is otherwise concurrency-
+    free. Threads::Threads is linked into nse_tests only; the engine is
+    unchanged and still single-threaded.
+
+DRIVEN, all four:
+  R3  a shared lazily-cached lookup injected into ProcessManager::sigmas -
+      the exact construct D16 says the engine has none of - made the threaded
+      arms disagree with the sequential reference at the third significant
+      figure (0.858106 vs 0.857981 on the transmission mean), and the scan
+      reported the same two statics independently. Reverted, both green.
+  R3  Simulation's check removed          -> the aliased-wiring case red
+  R3  require_not_self emptied            -> the self-merge case red
+  R3  the ambiguous verdict is asserted by TEXT in the self-test, so losing
+      the message fails even though the finding count would not move.
+
+SUITE AFTER R3: 475 ctest cases with NSE_BUILD_APP=OFF (472 + three Catch2
+cases), green in Debug and Release with NSE_WERROR=ON, lint green under the
+pinned formatters. The threaded case costs ~0.3 s in Release and ~3 s in
+Debug. The NSE_BUILD_APP=ON legs and the app smoke were again NOT re-run.
 
 
 G2a GATE RESULT

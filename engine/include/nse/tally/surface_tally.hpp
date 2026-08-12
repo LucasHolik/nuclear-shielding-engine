@@ -54,6 +54,7 @@ public:
 
   void merge(const SurfaceTally &other)
   {
+    require_not_self(this, &other, "SurfaceTally::merge");
     require_clean("merge");
     other.require_clean("merge (source)");
     acc_.merge(other.acc_);

@@ -777,10 +777,15 @@ which is the stage's headline seam:
   tally per non-null slot of a `transport::Tallies`, hands out its own `view()`
   for the loops to score through, and `merge_into()`s the master in the caller's
   order; a merged partial is `clear()`ed and re-used rather than reallocated.
-  It refuses aliased slots (two slots on one object are already double-committed
-  today), refuses a wiring it was not cloned from, and refuses to fold or clear a
+  It refuses aliased slots (the rule itself lives beside `transport::Tallies`,
+  and `Simulation`'s constructor calls the same function — two slots on one
+  object are double-committed per history, so such a run cannot be built at
+  all), refuses a wiring it was not cloned from, refuses a master — or an
+  audit — that is the partial's own, and refuses to fold or clear a
   partial with an OPEN history (G2-D5) — each all-or-nothing, so a refusal leaves
-  the master untouched. A `static_assert` on `sizeof(transport::Tallies)` breaks
+  the master untouched. Every `merge()` in the chain below it refuses to be
+  merged with itself, naming the layer that was asked. A `static_assert` on
+  `sizeof(transport::Tallies)` breaks
   the build when a slot is added, because an uncloned slot would read zero at
   every thread count and no cross-thread comparison could see it. G3's mesh slot
   and G4's recorder are members added HERE, not a rework of the reduction.
@@ -838,9 +843,13 @@ support library, `nse_cli_io`):
   dependency. CI runs the engine-only configuration as its own job to keep that
   true.
 
-Tests build under `NSE_BUILD_TESTS=ON` (default) and pull in Catch2 only.
-`NSE_WERROR` gates warnings-as-errors (ON in CI). Full build/test/run commands
-live in `README.md`.
+Tests build under `NSE_BUILD_TESTS=ON` (default) and pull in Catch2 — plus
+`Threads::Threads`, which is for the TESTS and not the engine: the engine is
+still single-threaded (the pool is stage G2b), and one case runs the shared
+const object graph from several `std::thread`s at once, because the D16
+audit's central claim — that nothing a run reaches is writable — can
+otherwise only be reviewed, never executed. `NSE_WERROR` gates warnings-as-errors (ON in CI).
+Full build/test/run commands live in `README.md`.
 
 ## Data flow (end to end)
 

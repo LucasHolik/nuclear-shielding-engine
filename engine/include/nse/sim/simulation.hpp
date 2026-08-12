@@ -60,6 +60,15 @@ public:
   // the NeutronLoop; nullptr means neutron primaries are a hard error (no loop
   // for them). Independent of `epm` — a run may transport photons, electrons
   // and neutrons together, each through its own loop.
+  //
+  // REFUSES A WIRING WITH TWO SLOTS ON ONE TALLY (std::invalid_argument), here
+  // rather than deeper in, because this is where a run is BUILT and nothing
+  // has been transported yet. Such a run commits that object twice per history
+  // and reports a mean half what it should be under a confident error bar, and
+  // nothing downstream can tell - see require_distinct_tally_slots for the
+  // whole argument. Checked in Release as well as Debug and for every caller,
+  // compiled or hand-wired, because it is the hand-wired ones that can make
+  // the mistake.
   Simulation(const geometry::Navigator &nav, const physics::ProcessManager &pm,
              const transport::Source &source, transport::LoopConfig cfg,
              transport::Tallies tallies, std::uint64_t run_seed,
@@ -67,7 +76,9 @@ public:
              const physics::NeutronProcessManager *npm = nullptr)
       : nav_(nav), pm_(pm), source_(source), cfg_(cfg), tallies_(tallies),
         run_seed_(run_seed), epm_(epm), npm_(npm)
-  {}
+  {
+    transport::require_distinct_tally_slots(tallies_, "Simulation");
+  }
 
   // Run `n_histories`, committing tallies per history and reducing.
   RunResult run(std::uint64_t n_histories) const;
