@@ -848,8 +848,9 @@ Tests build under `NSE_BUILD_TESTS=ON` (default) and pull in Catch2 — plus
 still single-threaded (the pool is stage G2b), and one case runs the shared
 const object graph from several `std::thread`s at once, because the D16
 audit's central claim — that nothing a run reaches is writable — can
-otherwise only be reviewed, never executed. `NSE_WERROR` gates warnings-as-errors (ON in CI).
-Full build/test/run commands live in `README.md`.
+otherwise only be reviewed, never executed. `NSE_WERROR` gates
+warnings-as-errors (ON in CI). Full build/test/run commands live in
+`README.md`.
 
 ## Data flow (end to end)
 
