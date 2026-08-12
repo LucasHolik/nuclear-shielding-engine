@@ -267,6 +267,20 @@ struct Counter g_elaborated;
 } // namespace nse::selftest
 ")
 
+# THE SPELLING BEHIND AN ATTRIBUTE. `[[maybe_unused]] std::vector<double> g;`
+# starts with neither a letter nor a `::`, so the column-0 trigger could not see
+# it - and worse, the sentinel strip was a global `string(REGEX REPLACE "^@")`,
+# which ate the `@` of the `@LBRK@` token the `[` had become and left the
+# classifier reading a line whose first word was `LBRK`. Both halves are fixed
+# in `line_at`; this pins the object being found, under its own name.
+file(WRITE "${injected}/attributed.cpp"
+"#include <vector>
+namespace nse::selftest
+{
+[[maybe_unused]] std::vector<double> g_attributed;
+} // namespace nse::selftest
+")
+
 # LINE ACCOUNTING ACROSS A MULTI-LINE BLOCK COMMENT. The construct is on line
 # 10 and the scan has to say 10 - stripping the comment must not take its
 # newlines with it.
@@ -301,6 +315,7 @@ set(expected
   "engine/src/selftest/ambiguous_parameter.cpp:7"
   "engine/src/selftest/tagged_and_qualified.cpp:8"
   "engine/src/selftest/tagged_and_qualified.cpp:9"
+  "engine/src/selftest/attributed.cpp:4"
   "engine/src/selftest/block_comment_lines.cpp:10"
 )
 
@@ -337,6 +352,18 @@ if(NOT report MATCHES "NAME THE PARAMETER")
   message(FATAL_ERROR
     "self-test: the ambiguous verdict no longer names the one-word fix.\n"
     "${report}")
+endif()
+
+# AND THE ATTRIBUTED OBJECT MUST BE NAMED, not merely located. The line alone
+# would not have caught the defect this case exists for: it was reported at the
+# right line all along, as an object called `LBRK` - the token a `[` becomes in
+# this scan - because the sentinel strip was a global replace and took the
+# bracket token's `@` with it. So the identifier is asserted too.
+if(NOT report MATCHES "`g_attributed`")
+  message(FATAL_ERROR
+    "self-test: the object behind an attribute was reported, but not under its "
+    "own name - the leading `[` is being read as part of the declaration "
+    "again.\n${report}")
 endif()
 
 # And NOTHING ELSE. A miscount means either an injection produced two findings
@@ -448,6 +475,15 @@ union Value
   int i;
   double d;
 };
+
+// ATTRIBUTES IN FRONT OF THINGS THAT ARE NOT STATE. Peeling a leading
+// attribute widens what the scan looks at, so the half that must keep passing
+// is here: a declaration whose attribute used to hide it from the trigger
+// entirely, and a constant that the broken sentinel strip would have reported
+// as an un-allowlisted object because `LBRK@...` is not the word `constexpr`.
+[[nodiscard]] double attributed(double);
+[[maybe_unused]] constexpr int kAttributedConstant = 7;
+[[maybe_unused]] const std::vector<double> kAttributedTable = {1.0};
 } // namespace nse::selftest
 ")
 
