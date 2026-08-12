@@ -125,6 +125,7 @@ public:
   // Fold another tally's histories into this one.
   void merge(const TrackLengthTally &other)
   {
+    require_not_self(this, &other, "TrackLengthTally::merge");
     if(!same_shape_as(other))
       throw std::invalid_argument(
           "TrackLengthTally::merge: the two tallies have different shapes "
