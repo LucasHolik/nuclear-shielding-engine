@@ -2037,8 +2037,8 @@ THE GUARD NOW HAS A GUARD, which is the durable half of all of them:
 tests/process/check_thread_safety_selftest.cmake, the ctest case "thread
 safety: the scan itself still refuses what it claims to". It copies the real
 engine tree, proves the copy clean, writes constructs into it (eleven when it
-landed, thirteen after R3, fifteen after R4, sixteen after R5 - the count is
-asserted, so it
+landed, thirteen after R3, fifteen after R4, sixteen after R5, seventeen after
+R6 - the count is asserted, so it
 moves with the list rather than drifting from it) and
 requires each to be reported AT ITS FILE AND LINE and nothing else to be, then
 requires ordinary code to pass - including the unnamed parameters, an
@@ -2428,6 +2428,68 @@ own shape - which is correct, the shape is theirs - so the accumulator's own
 clone_empty() is a link in the chain that nothing walks, while its header and
 ARCHITECTURE.md describe it as one. Deleting a seam's public method is the
 stage owner's call, not a review's.
+
+
+R6 - THE CLASSIFIER READ ONLY THE SPECIFIERS IT WAS GIVEN (AN ELEVENTH GAP,
+A TWELFTH AND A THIRTEENTH)
+...........................................................................
+
+The fifth review pass, and the fifth in a row whose whole finding list is the
+thread-safety guard. THE ENGINE DIFF IS EMPTY again. Three gaps, and unlike
+every pass before it TWO OF THEM ARE FALSE POSITIVES ON ORDINARY C++ rather
+than misses - which is the half the self-test's must-ACCEPT side exists for,
+on the standing argument that a checker which cries wolf gets switched off and
+takes the real constructs with it.
+
+  * THE SPECIFIERS IN FRONT OF `static` WERE THROWN AWAY. The declaration was
+    cut AT the keyword and read from there on, so `constexpr static int kN =
+    1;` reached the classifier as `int kN` and was reported as un-allowlisted
+    shared mutable state. C++ places no order on declaration specifiers: this
+    is not an exotic spelling but the other of two ways to write the same
+    constant, and `const static` and `thread_local static` read the same way -
+    reported under the verdict "object with no const/constexpr/thread_local",
+    whose advice ("make it `static const`") is for a declaration that already
+    was one. FIXED by REMOVING the keyword rather than cutting at it, so every
+    remaining specifier keeps its meaning wherever it was written. The two
+    refusable spellings stay refused, which is the rule, and now carry the
+    kind that names them.
+  * A `static` FUNCTION WITH A CONST RETURN TYPE WAS READ AS AN OBJECT.
+    `static const char *name();` begins with the same word a `static const`
+    table does, and that branch decided on the first word and never reached
+    the parameter list - the only thing that separates the two, as the rest of
+    the file already says. The namespace-scope half has excluded functions
+    since R2; the static half never did. Latent (no such declaration in the
+    engine today) but the engine is full of static member functions, and the
+    first to return a const type would have turned the suite red for nothing.
+    FIXED by asking the parameter list, through ONE definition of that
+    question (`is_function_declarator`) now shared with the no-specifier
+    branch that owned the logic, rather than a second copy to drift from it.
+  * AND A MISS, WHICH IS R4's TWO FIXES MEETING IN THE MIDDLE.
+    `struct selftest::Counter g;` came back clean before R4 and after it: the
+    tag peel read the type's own name as a single UNQUALIFIED identifier, so
+    `selftest` came off and `::Counter g` was left, and a tail starting with a
+    colon is not a declarator. R4 closed the tag and the qualified name
+    separately; their combination is the case neither closed. FIXED by peeling
+    a qualified name, with `::` spelled out rather than folded into the
+    identifier's character class - `enum class Kind: std::uint8_t` without the
+    customary space would otherwise have its underlying TYPE read as a
+    declarator, which is the same over-reach in the other direction.
+
+DRIVEN IN BOTH DIRECTIONS: all five constructs injected into a copy of the real
+tree reproduced their defect before the fix (four reported, one clean) and
+behaved after it; each fix reverted against the self-test turns it red on its
+own half - the two false positives on the must-ACCEPT run, the miss on the
+missing line. The scan is green over the real engine before and after, at 113
+sources.
+
+SUITE AFTER R6: still 475 ctest cases with NSE_BUILD_APP=OFF (R6 adds no case,
+it strengthens one - 17 injected constructs now, not 16), 450 Catch2 cases,
+green in Debug and Release with NSE_WERROR=ON. Lint does not apply - R6 changes
+no C++ and no Python. The NSE_BUILD_APP=ON legs remain unexecuted, for R4's
+recorded reason. The cask smoke was NOT re-run and this is recorded as an
+expectation rather than a result: R6's diff is entirely inside a cmake source
+scan that nothing links, so unlike R4's and R5's diffs it cannot reach a
+number even in principle.
 
 
 G2a GATE RESULT

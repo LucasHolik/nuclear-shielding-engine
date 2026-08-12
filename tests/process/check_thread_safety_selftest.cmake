@@ -254,6 +254,12 @@ double sized()
 # tag bought it a free pass. `::std::vector<double> g;` was invisible for the
 # mirror reason: the trigger asked for a LETTER at column 0, and a qualified
 # name starts with a colon. Both came back CLEAN before the fix.
+#
+# AND THE TWO OF THEM AT ONCE, which came back clean after it: the tag peel
+# read the type's own name as a single unqualified identifier, so
+# `struct selftest::Counter g;` lost `selftest` and was left holding
+# `::Counter g` - a tail starting with a colon, which is not a declarator, so
+# the line was passed over. The same shared object as the other two.
 file(WRITE "${injected}/tagged_and_qualified.cpp"
 "#include <vector>
 namespace nse::selftest
@@ -265,6 +271,10 @@ struct Counter
 struct Counter g_elaborated;
 ::std::vector<double> g_qualified;
 } // namespace nse::selftest
+namespace nse
+{
+struct selftest::Counter g_qualified_tag;
+} // namespace nse
 ")
 
 # THE SPELLING BEHIND AN ATTRIBUTE. `[[maybe_unused]] std::vector<double> g;`
@@ -315,6 +325,7 @@ set(expected
   "engine/src/selftest/ambiguous_parameter.cpp:7"
   "engine/src/selftest/tagged_and_qualified.cpp:8"
   "engine/src/selftest/tagged_and_qualified.cpp:9"
+  "engine/src/selftest/tagged_and_qualified.cpp:13"
   "engine/src/selftest/attributed.cpp:4"
   "engine/src/selftest/block_comment_lines.cpp:10"
 )
@@ -484,6 +495,29 @@ union Value
 [[nodiscard]] double attributed(double);
 [[maybe_unused]] constexpr int kAttributedConstant = 7;
 [[maybe_unused]] const std::vector<double> kAttributedTable = {1.0};
+
+// DECLARATION SPECIFIERS IN THE OTHER ORDER. C++ lets them be written either
+// way, and the classifier used to keep only what FOLLOWED `static` - so this
+// constant reached it as `int kReordered`, with neither `constexpr` nor
+// `const` left to see, and was reported as un-allowlisted shared mutable
+// state under advice (\"make it `static const`\") for a declaration that
+// already was one.
+inline double reordered()
+{
+  constexpr static int kReordered = 7;
+  return kReordered;
+}
+
+// A static member FUNCTION whose RETURN TYPE begins with `const`. That word
+// belongs to the return type and says nothing about whether the declaration
+// is an object - only the parameter list does, and this branch used to decide
+// on the first word alone and never reach it.
+struct Statics
+{
+  static const std::vector<double> &instance();
+  static const char *name();
+  static const double *coefficients(int n);
+};
 } // namespace nse::selftest
 ")
 
@@ -492,10 +526,11 @@ if(failed)
   message(FATAL_ERROR
     "self-test: the scan refused ordinary code it has to accept - constants, "
     "a namespace-scope const (including one built by a call and one whose "
-    "const reaches the pointers), a static function, unnamed parameters, an "
-    "operator==, a braced default argument or a wrapped return type. A "
-    "checker that cries wolf gets switched off, and then nothing is "
-    "watched.\n${report}")
+    "const reaches the pointers), a static function (including one whose "
+    "RETURN type is const), a constant whose specifiers are written in the "
+    "other order, unnamed parameters, an operator==, a braced default "
+    "argument or a wrapped return type. A checker that cries wolf gets "
+    "switched off, and then nothing is watched.\n${report}")
 endif()
 
 file(REMOVE_RECURSE "${fixture}")
