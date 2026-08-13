@@ -34,7 +34,11 @@
 #                          list is read off the DECLARATOR (everything before
 #                          any `=`), because the parentheses in
 #                          `static std::vector<double> b = build();` are a CALL
-#                          and not a parameter list.
+#                          and not a parameter list. It is the ONLY thing that
+#                          separates a function from an object, so it is asked
+#                          of a `static const` declaration too: the `const` in
+#                          `static const char *name();` belongs to the RETURN
+#                          TYPE and settles nothing.
 #   a namespace-scope
 #   `const` object         read-only, and initialised before main, so before
 #                          any worker exists - PROVIDED the const reaches the
@@ -47,6 +51,12 @@
 #                          thing worth naming per object.
 #   an ALLOWLISTED object  named below, file and identifier, with the reason
 #                          it is safe written beside it.
+#
+# THE SPECIFIERS ARE READ WHEREVER THE AUTHOR PUT THEM, because C++ places no
+# order on them. `static` is REMOVED from the declaration rather than cut from
+# it: keeping only what FOLLOWED the keyword threw away a `constexpr static`
+# constant's `constexpr` and reported the constant as shared mutable state,
+# under advice for a declaration it already was.
 #
 # HOW IT KNOWS IT IS AT NAMESPACE SCOPE, since it does not parse C++: COLUMN 0.
 # The tree is clang-formatted, namespaces are not indented and everything
@@ -64,7 +74,10 @@
 # was buying it a free pass. The tag is now peeled and the question asked
 # again - a definition, a forward declaration and a base clause have nothing
 # left after the type's own name, an object declaration has its declarator -
-# so no name lookup is needed to tell them apart. A leading `::` counts as
+# so no name lookup is needed to tell them apart. That name may be QUALIFIED:
+# peeling only an unqualified identifier left `struct selftest::Counter g;`
+# holding `::Counter g`, and a tail starting with a colon is not a declarator,
+# so the object went unseen. A leading `::` counts as
 # column 0 for the same reason: `::std::vector<double> cdf;` is the same shared
 # object as `std::vector<double> cdf;`, and it was invisible because the
 # trigger asked for a letter. A LEADING ATTRIBUTE is peeled off in `line_at`
@@ -81,7 +94,19 @@
 # already carries the sentence "the engine has no mutable state" in a comment
 # (engine/src/sim/scenario_compile.cpp), and prose about neutrons scattering
 # off "static targets" in a dozen more. A scan that fired on writing ABOUT the
-# rule would be switched off inside a week.
+# rule would be switched off inside a week. WHICH COMMENT IS WHICH IS SETTLED
+# BY A WALK rather than by an order of regexes: a `/*` inside a `//` opens
+# nothing, and deciding otherwise did not mis-report a line - it stopped the
+# reader dead and reported the rest of the file clean. See read_stripped_lines.
+#
+# TWO MORE THINGS DECLARE NOTHING and are peeled wherever they lead: `alignas
+# (...)`, the other spelling of `[[...]]`, and `inline` in front of the skip
+# list, which is what `inline namespace` is. Both were read as declarations of
+# their own - one as an object literally named `alignas`.
+#
+# AND `mutable` HAS TWO READINGS. On a member it is the hazard; on a LAMBDA
+# (`[acc](double x) mutable`) it is per-call state no two threads share. They
+# are told apart by position, at the `mutable` check itself.
 #
 # Invoked from tests/CMakeLists.txt as
 #     cmake -DREPO=<source dir> -P check_thread_safety.cmake
@@ -187,12 +212,51 @@ function(read_stripped_lines path out_var)
       string(REGEX REPLACE "\"[^\"]*\"" "\"\"" line "${line}")
       # Closed block comments on this line, however many.
       string(REGEX REPLACE "/\\*([^*]|\\*+[^*/])*\\*+/" " " line "${line}")
-      # An opener with no closer runs to the end of the line and beyond.
-      if(line MATCHES "^(.*)/\\*")
-        set(line "${CMAKE_MATCH_1}")
-        set(in_block TRUE)
-      endif()
-      string(REGEX REPLACE "//.*$" "" line "${line}")
+      # WHAT IS LEFT IS DECIDED BY WHICHEVER OPENER COMES FIRST, and that is a
+      # WALK rather than two ordered regexes. Testing for an unclosed `/*` and
+      # only then stripping `//` gets the precedence backwards: in
+      #     // a comment that opens a /* and never closes it
+      # the `/*` is INSIDE a line comment and opens nothing, but the block test
+      # ran first, saw it, and put the reader into "inside a block comment" for
+      # the whole REST OF THE FILE. Everything below went unread and the scan
+      # reported CLEAN - measured, over a shared static buffer, a static
+      # counter and a `mutable` member, none of which was reported. That is the
+      # third time a CMake text operation has made this file stop reading and
+      # call it clean (the `x];y;z` split and the block comment's newlines were
+      # the other two), and the one with the widest blast radius: one such
+      # comment silences every line below it, to the end of the file.
+      #
+      # Walking left to right settles it with no precedence to get wrong -
+      # whichever of `//` and `/*` is reached first is the one that applies,
+      # and a lone `/` (a division, a `/=`) is neither and is stepped over.
+      set(kept "")
+      set(rest "${line}")
+      set(guard 0)
+      while(rest MATCHES "^([^/]*)/(.*)$")
+        set(before "${CMAKE_MATCH_1}")
+        set(after "${CMAKE_MATCH_2}")
+        math(EXPR guard "${guard} + 1")
+        if(guard GREATER 400)
+          break() # keep what is left rather than drop it
+        endif()
+        if(after MATCHES "^/")
+          string(APPEND kept "${before}") # `//`: nothing after it is code
+          set(rest "")
+          break()
+        endif()
+        if(after MATCHES "^\\*")
+          string(APPEND kept "${before}") # `/*` with no closer on this line
+          set(rest "")
+          set(in_block TRUE)
+          break()
+        endif()
+        string(APPEND kept "${before}/") # a lone `/`, not a comment
+        set(rest "${after}")
+      endwhile()
+      # The sentinel is inside `kept` (it leads the line and cannot be a `/`),
+      # so this never produces an empty element - which the list would drop,
+      # taking every line number below it with it.
+      set(line "${kept}${rest}")
     endif()
     list(APPEND out "${line}")
   endforeach()
@@ -341,6 +405,93 @@ function(strip_initialiser text out_head)
   set(${out_head} "${head}" PARENT_SCOPE)
 endfunction()
 
+# Is this declarator a FUNCTION's rather than an object's? The parameter list
+# is what separates them: a function's arguments are DECLARATIONS
+# (`const Vec3 &min`, `double a`, or a bare type keyword carrying no name at
+# all), an object's constructor arguments are expressions.
+#
+# ONE DEFINITION, because the question is asked in two places. A declaration
+# carrying no specifier is the obvious one. The other is a `static` whose
+# declaration begins with `const`: that used to be classified as an object on
+# the strength of the first word alone, so an ordinary static member function
+# with a const return type - `static const char *name();` - was reported as
+# shared mutable state. The word `const` there belongs to the RETURN TYPE and
+# says nothing about which of the two this is; only the parameter list does.
+#
+# Only the POSITIVE readings answer TRUE. `Foo f(Bar);` is undecidable without
+# name lookup and stays FALSE, so the caller that can say so reports it as
+# undecidable - reading an object as a function is the mistake that goes quiet.
+function(is_function_declarator head out_var)
+  set(${out_var} FALSE PARENT_SCOPE)
+  if(NOT head MATCHES "\\((.*)\\)")
+    return()
+  endif()
+  set(params "${CMAKE_MATCH_1}")
+  # An empty list, or one whose entries carry a declarator's space.
+  if(params STREQUAL "" OR params MATCHES
+     "[A-Za-z0-9_>] +[&*]*[A-Za-z_]|[A-Za-z0-9_>][&*] *[A-Za-z_]")
+    set(${out_var} TRUE PARENT_SCOPE)
+    return()
+  endif()
+  # UNNAMED PARAMETERS OF FUNDAMENTAL TYPE have no space in them to find a
+  # declarator by - `f(double)`, `g(int, std::size_t)`. This is not a
+  # heuristic: a type KEYWORD cannot be an expression, so a parameter position
+  # holding one is a parameter declaration and C++ has no second reading. A
+  # bare IDENTIFIER (`buf(kSize)`) deliberately stays an expression.
+  set(word "(const +)?(unsigned +|signed +|long +|short +)*\
+(void|bool|char|wchar_t|char8_t|char16_t|char32_t|short|int|long|float|double\
+|auto|(std::)?[A-Za-z_][A-Za-z0-9_]*_t)( *[&*]+)?")
+  if(params MATCHES "^ *${word}( *, *${word})* *$")
+    set(${out_var} TRUE PARENT_SCOPE)
+  endif()
+endfunction()
+
+# Peel any leading `alignas(...)`, however its argument is spelled.
+#
+# `alignas` DECLARES NOTHING - it is the other spelling of the idea `[[...]]`
+# already stands for, and it was the one left out when `line_at` learned to
+# peel attributes. Both halves of that omission are the ones R5 wrote up for
+# the attribute:
+#   * `alignas(64) constexpr double kTable[2]` was reported as un-allowlisted
+#     shared mutable state, because the declaration the classifier saw began
+#     `alignas` and not `constexpr` - a false positive on a compile-time
+#     constant;
+#   * `alignas(64) double g_scratch[8]` IS shared state, but the name reader
+#     cuts at the first `(` and so reported it as an object called `alignas` -
+#     an identifier that does not exist, and one the allowlist the verdict
+#     points at could never match, because the allowlist matches on identifier.
+#
+# THE ARGUMENT IS WALKED, NOT MATCHED. `alignas(alignof(double))` nests, and a
+# regex for `\\([^()]*\\)` would stop at the inner `)` and leave a stray one
+# behind. Unbalanced text is left ALONE rather than half-peeled - this file
+# refuses what it cannot read rather than guessing at it.
+function(peel_alignas text out_var)
+  set(scan "${text}")
+  set(guard 0)
+  while(scan MATCHES "^alignas *\\((.*)$")
+    set(rest "${CMAKE_MATCH_1}")
+    set(depth 1)
+    while(depth GREATER 0 AND rest MATCHES "^[^()]*([()])(.*)$")
+      if("${CMAKE_MATCH_1}" STREQUAL "(")
+        math(EXPR depth "${depth} + 1")
+      else()
+        math(EXPR depth "${depth} - 1")
+      endif()
+      set(rest "${CMAKE_MATCH_2}")
+      math(EXPR guard "${guard} + 1")
+      if(guard GREATER 400)
+        break()
+      endif()
+    endwhile()
+    if(NOT depth EQUAL 0 OR guard GREATER 400)
+      break() # unbalanced: leave it as it stands
+    endif()
+    string(REGEX REPLACE "^ +" "" rest "${rest}")
+    set(scan "${rest}")
+  endwhile()
+  set(${out_var} "${scan}" PARENT_SCOPE)
+endfunction()
+
 # Does `text` contain `word` as a whole identifier? CMake's regex has no \b.
 function(has_word text word out_var)
   if(text MATCHES "(^|[^A-Za-z0-9_])${word}([^A-Za-z0-9_]|$)")
@@ -401,7 +552,29 @@ foreach(source IN LISTS sources)
     math(EXPR lineno "${i} + 1")
 
     # --- `mutable`: refused outright, no allowlist. ---------------------
+    #
+    # WITH ONE READING EXCLUDED, AND IT IS A RULE RATHER THAN AN EXEMPTION.
+    # `mutable` is two different things in C++: a decl-specifier on a MEMBER,
+    # which is the hazard (a const method can write it, and every transport
+    # call is a const method on a shared object), and a LAMBDA-DECLARATOR,
+    # which is the opposite - `[acc](double x) mutable { ... }` says the
+    # closure's own copy may be written, and a closure is per-call state that
+    # no two threads share. The second was being reported as the first, under
+    # advice ("hoist it to bind time, give the worker its own copy") that means
+    # nothing for a lambda - and a mutable lambda is a more ordinary thing to
+    # write than anything else this scan has had to learn to see through.
+    #
+    # The two are told apart by POSITION, which needs no name lookup: a
+    # lambda's `mutable` follows the parameter list's `)`, and a member's
+    # leads its declaration. BOTH signals are required - an introducer `[`
+    # earlier on the line AND a `)` immediately before the keyword - so a
+    # member cannot be laundered by a stray paren. Two declarations on one line
+    # do not do it either: the `;` between them survives as `@SEMI@` and breaks
+    # the adjacency.
     has_word("${line}" "mutable" is_mutable)
+    if(is_mutable AND line MATCHES "@LBRK@.*\\) *mutable([^A-Za-z0-9_]|$)")
+      set(is_mutable FALSE)
+    endif()
     if(is_mutable)
       add_finding("${rel}:${lineno}: `mutable` member. A const method can write \
 it, and every transport call is a const method on a SHARED object. Make it \
@@ -432,7 +605,19 @@ ChunkPartial is the pattern).")
     # `::` counts as column 0: `::std::vector<double> cdf;` is the same object
     # as `std::vector<double> cdf;` and nothing else in a clang-formatted tree
     # begins a line with one.
-    if(line MATCHES "^(::)?[A-Za-z_]" AND NOT line MATCHES
+    #
+    # `inline` IS PEELED BEFORE THE QUESTION IS ASKED, which the specifier peel
+    # further down already says of it ("decides nothing by itself") and this
+    # test did not. `inline namespace v2` opens a SCOPE and declares no object,
+    # but the skip list is a list of things a line STARTS with, and this line
+    # starts with `inline` - so the namespace was classified as a shared
+    # mutable object called `v2`. It is the only skip-list opener a specifier
+    # can precede, and one word in front of it was enough to hide it.
+    set(opener "${line}")
+    while(opener MATCHES "^inline +(.*)$")
+      set(opener "${CMAKE_MATCH_1}")
+    endwhile()
+    if(opener MATCHES "^(::)?[A-Za-z_]" AND NOT opener MATCHES
        "^(namespace|template|typedef|using|friend|public|private|protected|static_assert)([^A-Za-z0-9_]|$)")
       set(at_namespace_scope TRUE)
     endif()
@@ -462,8 +647,16 @@ ChunkPartial is the pattern).")
       if(tail MATCHES "^(class|struct) +(.*)$") # `enum class Kind`
         set(tail "${CMAKE_MATCH_2}")
       endif()
-      if(tail MATCHES "^[A-Za-z_][A-Za-z0-9_]* *(.*)$") # the type's own name
-        set(tail "${CMAKE_MATCH_1}")
+      # The type's own name, WHICH MAY BE QUALIFIED. `struct probe::Counter g;`
+      # is the same shared object as `struct Counter g;` and slipped through
+      # the unqualified peel: `probe` came off, `::Counter g` was left, and a
+      # tail starting with a colon is not a declarator. The `::` is spelled out
+      # rather than folded into the identifier's character class, because
+      # `enum class Kind: std::uint8_t` written without the customary space
+      # would then peel `Kind:` and read the underlying TYPE as a declarator.
+      set(qualified "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*")
+      if(tail MATCHES "${qualified} *(.*)$")
+        set(tail "${CMAKE_MATCH_2}")
       endif()
       if(tail MATCHES "^final( +|$)(.*)$")
         set(tail "${CMAKE_MATCH_2}")
@@ -508,24 +701,48 @@ passing it (see the header).")
       continue()
     endif()
 
-    # Everything from `static` onward if there is one, otherwise the whole
-    # declaration; the specifiers that lead it decide what this is.
+    # The declaration with the `static` KEYWORD REMOVED, not the declaration
+    # from `static` onward - the specifiers that lead it are what decide what
+    # this is, and C++ lets them be written in any order.
+    #
+    # Cutting at `static` threw away everything in front of it, so a constant
+    # spelled `constexpr static int kN = 1;` arrived at the classifier as
+    # `int kN` and was reported as un-allowlisted shared mutable state, with
+    # advice ("make it `static const`") for a declaration that already was one.
+    # `const static` and `thread_local static` read the same way and came out
+    # under a verdict that named neither. Only the keyword comes out now, so
+    # the remaining specifiers keep their meaning wherever they were written.
     if(is_static)
       set(what "static")
-      string(REGEX REPLACE "^.*(^|[^A-Za-z0-9_])static([^A-Za-z0-9_])" "\\2"
+      string(REGEX REPLACE "(^|[^A-Za-z0-9_])static([^A-Za-z0-9_]|$)" "\\1\\2"
              decl "${chunk}")
+      string(REGEX REPLACE " +" " " decl "${decl}")
     else()
       set(what "namespace-scope")
       set(decl "${chunk}")
     endif()
     string(REGEX REPLACE "^ +" "" decl "${decl}")
 
-    # `inline` decides nothing by itself and must not be read as if it did:
-    # `inline constexpr` is a constant, and `inline std::vector<double> g` is
-    # a C++17 variable every translation unit shares. Peel it and ask again.
-    while(decl MATCHES "^inline([^A-Za-z0-9_]|$)")
-      string(REGEX REPLACE "^inline" "" decl "${decl}")
-      string(REGEX REPLACE "^ +" "" decl "${decl}")
+    # `inline` and `alignas(...)` decide nothing by themselves and must not be
+    # read as if they did: `inline constexpr` is a constant, `inline
+    # std::vector<double> g` is a C++17 variable every translation unit shares,
+    # and an alignment says nothing at all about who may write the object.
+    # Peel them - in either order and however many - and ask again. The loop
+    # ends when a pass changes nothing, so an `alignas` this file declines to
+    # peel (an unbalanced one) cannot spin here.
+    set(peeling TRUE)
+    while(peeling)
+      set(before_peel "${decl}")
+      while(decl MATCHES "^inline([^A-Za-z0-9_]|$)")
+        string(REGEX REPLACE "^inline" "" decl "${decl}")
+        string(REGEX REPLACE "^ +" "" decl "${decl}")
+      endwhile()
+      if(decl MATCHES "^alignas *\\(")
+        peel_alignas("${decl}" decl)
+      endif()
+      if(decl STREQUAL "${before_peel}")
+        set(peeling FALSE)
+      endif()
     endwhile()
 
     # constexpr => a compile-time constant, not state. Accepted silently.
@@ -572,6 +789,18 @@ passing it (see the header).")
         set(kind "namespace-scope POINTER that is itself writable (the const \
 binds to the pointee, not to the pointer)")
       else()
+        # ...but a `static` beginning with `const` is not necessarily an
+        # object at all: a static member FUNCTION with a const return type
+        # begins with the same word and holds nothing. `static const char
+        # *name();` was reported as shared mutable state, because this branch
+        # decided on the first word and never reached the parameter list -
+        # while the namespace-scope half above has excluded functions (its
+        # `head MATCHES "\\("`) since R2. Ask the parameter list, the one
+        # definition of that question.
+        is_function_declarator("${head}" is_function)
+        if(is_function)
+          continue()
+        endif()
         set(kind "static const object")
       endif()
     elseif(head MATCHES "^thread_local([^A-Za-z0-9_]|$)")
@@ -579,30 +808,14 @@ binds to the pointee, not to the pointer)")
     else()
       # No specifier. Either a FUNCTION - which holds nothing - or a bare
       # mutable object, which is the hazard. The parameter list is what
-      # separates them: a function's arguments are DECLARATIONS
-      # (`const Vec3 &min`, `double a`, or a bare type with no name at all),
-      # an object's constructor arguments are expressions.
-      set(params "")
+      # separates them, and is_function_declarator is where that question is
+      # answered for this branch and for the `static const` one alike.
+      is_function_declarator("${head}" is_function)
+      if(is_function)
+        continue()
+      endif()
       if(head MATCHES "\\((.*)\\)")
         set(params "${CMAKE_MATCH_1}")
-        if(params STREQUAL "" OR params MATCHES
-           "[A-Za-z0-9_>] +[&*]*[A-Za-z_]|[A-Za-z0-9_>][&*] *[A-Za-z_]")
-          continue() # a parameter list: this is a function
-        endif()
-        # UNNAMED PARAMETERS OF FUNDAMENTAL TYPE have no space in them to find
-        # a declarator by - `f(double)`, `g(int, std::size_t)` - and were read
-        # as constructor arguments, so an ordinary forward declaration was
-        # reported as shared mutable state. This is not a heuristic: a type
-        # KEYWORD cannot be an expression, so a parameter position holding one
-        # is a parameter declaration and C++ has no second reading. A bare
-        # IDENTIFIER (`buf(kSize)`) deliberately stays an expression - that
-        # one really is ambiguous, and the object reading is the dangerous one.
-        set(word "(const +)?(unsigned +|signed +|long +|short +)*\
-(void|bool|char|wchar_t|char8_t|char16_t|char32_t|short|int|long|float|double\
-|auto|(std::)?[A-Za-z_][A-Za-z0-9_]*_t)( *[&*]+)?")
-        if(params MATCHES "^ *${word}( *, *${word})* *$")
-          continue() # a parameter list of unnamed fundamental types
-        endif()
         # AND WHAT IS LEFT IS GENUINELY UNDECIDABLE HERE. `Foo f(Bar);` is a
         # function declaration if Bar names a type and an object if it names a
         # variable, and C++ itself only tells them apart by NAME LOOKUP, which

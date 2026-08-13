@@ -24,11 +24,18 @@ Commits: three planned, one per planned commit, suite green at each, plus two
            c9cd577  R4         the third review pass: two namespace-scope
                       spellings the guard could not see, and one defect in the
                       fix for them.
-           R5         the fourth review pass: ONE defect, in the guard again -
-                      the sentinel strip was a global replace and ate more than
-                      the sentinel. No hash: a commit cannot cite its own, and
-                      this file lands in it.
-Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2, R3, R4, R5)
+           ae59e60  R5         the fourth review pass: ONE defect, in the guard
+                      again - the sentinel strip was a global replace and ate
+                      more than the sentinel.
+           ebbe272  R6         the fifth review pass: THREE defects, all in the
+                      guard, two of them false positives on ordinary C++ and
+                      one a miss.
+           R7         the sixth review pass, aimed at the guard ALONE because
+                      that is where every finding since R has been: FOUR
+                      defects, one of which silenced the scan over the rest of
+                      a file. No hash: a commit cannot cite its own, and this
+                      file lands in it.
+Date:    2026-08-11 (C1-C3, R), 2026-08-12 (R2, R3, R4, R5, R6, R7)
 Plan:    plan.txt, "G2a - THE ARITHMETIC (C1-C3; P9.7 and P9.8)"
 
 
@@ -968,6 +975,242 @@ seam's public method is the stage owner's call, not a reviewer's.
         tests/process/check_thread_safety.cmake          |  34 +-
         tests/process/check_thread_safety_selftest.cmake |  36 +
 
+
+R6 - THE FIFTH REVIEW PASS: THE CLASSIFIER READ THE SPECIFIERS IT WAS GIVEN
+==========================================================================
+
+Not a work package and, like R through R5, deliberately not numbered. The stage
+was read against its own claims a fifth time. THE ENGINE DIFF IS AGAIN EMPTY:
+nothing under engine/, app/ or cli/ changed. The arithmetic (Welford/Chan), the
+merge chain, the refusals and the threaded case were re-derived once more and
+stand; the suite is green in Debug and Release at 475 cases, 450 Catch2 cases,
+and the scan is green over the real tree at 113 sources before the fix and
+after it.
+
+THREE defects, all of them in the thread-safety guard - five consecutive passes
+now whose entire finding list is that one file. TWO ARE FALSE POSITIVES ON
+ORDINARY C++, which the file's own doctrine calls the worse half ("a checker
+that cries wolf over ordinary code gets switched off, and then the constructs
+above go unwatched too"), and one is a miss.
+
+1. THE CLASSIFIER THREW AWAY EVERY SPECIFIER WRITTEN BEFORE `static`. The
+   declaration was cut AT the keyword and read from there on, so
+   `constexpr static int kN = 1;` arrived as `int kN` - with neither
+   `constexpr` nor anything else left to see - and was reported as
+   un-allowlisted shared mutable state. C++ places no order on declaration
+   specifiers, so this is not an exotic spelling but the other of two ways to
+   write the same constant. `const static` and `thread_local static` read the
+   same way, and came out under the verdict "object with no
+   const/constexpr/thread_local" with advice - "make it `static const`" - for
+   a declaration that already was one. The cost is the guard's own: the way a
+   checker stops being run is by being wrong about code its reader knows is
+   fine. FIXED by REMOVING the `static` keyword from the declaration instead
+   of cutting at it, so every remaining specifier keeps its meaning wherever
+   the author put it. Verified here: `constexpr static` is now accepted, and
+   `const static` / `thread_local static` are still refused - correctly, and
+   under their true verdicts ("static const object", "static thread_local
+   object"), which are the ones whose advice a reader can act on.
+
+2. A `static` FUNCTION WHOSE RETURN TYPE BEGINS WITH `const` WAS READ AS AN
+   OBJECT. `static const char *name();` and `static const std::vector<double>
+   &instance();` - ordinary static member accessors - were reported as shared
+   mutable state, because that branch decided on the FIRST WORD and never
+   reached the parameter list. The `const` there belongs to the return type
+   and settles nothing about which of the two the declaration is; the
+   parameter list is the only thing that does, which is what the rest of this
+   file already says. The namespace-scope half of the same branch has excluded
+   functions since R2 (its `head MATCHES "\\("`); the static half never did.
+   Neither spelling exists in the engine today, so no number was ever wrong -
+   the same status R2's and R4's misses had - but the engine is full of static
+   member functions (the CSG shape factories, MappedFile::map,
+   DataLibrary::open, Material::from_atom_fractions) and the first one to
+   return a const type would have turned the suite red for nothing.
+   FIXED by asking the parameter list, and by giving that question ONE
+   definition: `is_function_declarator`, now called by this branch and by the
+   no-specifier branch that already owned the logic, rather than a second copy
+   of the regexes to drift from the first.
+
+3. AND THE MISS: AN OBJECT BEHIND A TAG KEYWORD AND A QUALIFIED TYPE NAME.
+   `struct selftest::Counter g;` is the same shared object as R4's
+   `struct Counter g;`, and it came back CLEAN after R4's fix as well as
+   before it: the tag peel read the type's own name as a single unqualified
+   identifier, so `selftest` came off and `::Counter g` was left - a tail
+   starting with a colon, which is not a declarator, so the line was passed
+   over. R4 closed the tag and the qualified name separately; their
+   combination is the case neither closed. FIXED by peeling a qualified name,
+   with the `::` spelled out rather than folded into the identifier's
+   character class - `enum class Kind: std::uint8_t` written without the
+   customary space would otherwise peel `Kind:` and read the underlying TYPE
+   as a declarator, which is the same class of over-reach the fix is for.
+
+DRIVEN IN BOTH DIRECTIONS, as every pass here has been:
+
+  R6  `constexpr static int kOne = 1;` injected into a copy of the real tree,
+      before the fix -> REPORTED: a compile-time constant called shared
+      mutable state
+  R6  `static const std::vector<double> &instance();`, `static const char
+      *name();` and `static const double *coefficients(int n);`, likewise
+                     -> REPORTED, all three: static member functions called
+      shared mutable state
+  R6  `struct probe::Counter g_qualified_tag;`, likewise  -> scan CLEAN
+  R6  all five after the fix -> the three functions and the constant accepted,
+      the object reported at the right file and line under its own name
+  R6  `const static int kTwo = 2;` and `thread_local static std::vector<double>
+      scratch;` -> still refused after the fix, which is the rule, and now
+      under the KIND that names what they are
+  R6  each of the three fixes reverted against the self-test -> red, and each
+      on the half that belongs to it: the two false positives on the
+      must-ACCEPT run, the miss on the missing line
+      tagged_and_qualified.cpp:13
+  R6  the scan over the real engine, before the fix and after it -> green both
+      times, at 113 sources
+
+WHAT THE FIFTH REVIEW SAYS ABOUT EVERYTHING ABOVE IT, since a corrections list
+read alone is a distortion: no wrong answer was found, in the arithmetic, the
+merge chain, the refusals or the threaded case, and no engine file needed
+touching. The one thing outside the guard worth writing down is unchanged from
+R5 and still deliberately not acted on: `clone_empty()` on
+`BinnedHistoryAccumulator` has no caller and no test. It was re-checked here,
+by grep over the whole tree, and the finding is the same one - removing a
+seam's public method is the stage owner's call, not a reviewer's.
+
+    R6 diff:
+        changes_G2a.txt                                  | (this section)
+        plan.txt                                         |  75 +
+        tests/process/check_thread_safety.cmake          |  90 +-
+        tests/process/check_thread_safety_selftest.cmake |  49 +-
+
+    NOTHING under engine/, nothing under app/ or cli/, and no new ctest case:
+    the qualified tag joins the self-test's injected set (17 now, not 16) and
+    the must-ACCEPT file gains the reordered constant and the three static
+    const-returning function declarations the fix has to keep passing.
+
+
+R7 - THE SIXTH REVIEW PASS: THE SCAN STOPPED READING AND CALLED IT CLEAN
+=======================================================================
+
+Not a work package and, like R through R6, deliberately not numbered. THIS PASS
+WAS AIMED AT ONE FILE ON PURPOSE - tests/process/check_thread_safety.cmake -
+because six passes have now found ten defects and every one since R has been in
+it. Reviewing the stage evenly was giving the arithmetic attention it has not
+needed since C2 and the guard less than it plainly does. THE ENGINE DIFF IS
+EMPTY for the third pass running.
+
+FOUR defects. Three are false positives on ordinary C++; the fourth is the
+serious one and is not a mis-report at all.
+
+1. A `/*` INSIDE A LINE COMMENT SILENCED THE REST OF THE FILE. The comment
+   reader tested for an unclosed `/*` and only THEN stripped `//`, which gets
+   the precedence exactly backwards. In
+
+       // a comment that opens a /* and never closes it
+
+   the `/*` is inside a line comment and opens nothing - but the block test ran
+   first, saw it, and put the reader into "inside a block comment" for every
+   line below. MEASURED: over a file carrying a shared `static std::vector`, a
+   `static int` counter and a `mutable` member below such a comment, the scan
+   reported CLEAN and named none of the three.
+   THIS IS THE THIRD TIME A CMAKE TEXT OPERATION HAS MADE THIS FILE STOP
+   READING AND CALL IT CLEAN - the `x];y;z` list split at C1 and the block
+   comment's deleted newlines at R were the other two - and it has the widest
+   blast radius of the three: one comment anywhere silences every line under
+   it, in that file, with no symptom. It is latent (no such comment exists in
+   the engine today, which is why the scan was green) and it is one comment
+   away in a codebase whose own guards are documented in prose ABOUT block
+   comments. FIXED by WALKING the line left to right: whichever of `//` and
+   `/*` is reached first is the one that applies, and a lone `/` - a division,
+   a `/=` - is neither and is stepped over. No precedence left to get wrong.
+
+2. `alignas(...)` WAS NOT PEELED, and both halves of R5's attribute defect came
+   back on it. R5 taught `line_at` to see through a leading `[[...]]`;
+   `alignas` is the other spelling of the same idea - a specifier that declares
+   nothing - and was left out. So:
+     * `alignas(64) constexpr double kTable[2]` was reported as un-allowlisted
+       shared mutable state, because what the classifier saw began `alignas`
+       and not `constexpr`: a FALSE POSITIVE ON A COMPILE-TIME CONSTANT, word
+       for word R5's "more serious half";
+     * `alignas(64) double g_scratch[8]` IS shared state, but the name reader
+       cuts at the first `(`, so it was reported as an object called
+       `alignas` - an identifier that does not exist, which the allowlist the
+       verdict points at could never match.
+   FIXED by peeling it beside `inline`, in the specifier peel where "declares
+   nothing" is already decided. THE ARGUMENT IS WALKED, NOT MATCHED, because
+   `alignas(alignof(double))` nests and a `\([^()]*\)` would stop at the inner
+   `)`; unbalanced text is left alone rather than half-peeled.
+
+3. `inline namespace` WAS READ AS A SHARED OBJECT. The skip list is a list of
+   words a line STARTS with, and one specifier in front of `namespace` was
+   enough to walk past it - so `inline namespace v2` was reported as a shared
+   mutable object named `v2`. The file already says of that keyword that it
+   "decides nothing by itself", in the specifier peel further down; the trigger
+   simply never asked. FIXED by peeling `inline` before the question, which is
+   the same sentence applied one step earlier. It is the only skip-list opener
+   a specifier can precede.
+
+4. A MUTABLE LAMBDA WAS REPORTED AS A MUTABLE MEMBER, and this is the most
+   ordinary construct anything in this file has tripped over.
+   `auto add = [acc](double x) mutable { ... };` is the OPPOSITE of the hazard:
+   it says the closure's own copy may be written, and a closure is per-call
+   state that no two threads share. The `mutable` check was a bare word search
+   with no classification at all, so it fired, under advice ("hoist it to bind
+   time, give the worker its own copy") that means nothing for a lambda.
+   FIXED BY POSITION, WHICH IS A RULE AND NOT A GUESS: a lambda's `mutable`
+   follows the parameter list's `)`, a member's leads its declaration. BOTH
+   signals are required - an introducer `[` earlier on the line AND a `)`
+   immediately before the keyword - so a member cannot be laundered by a stray
+   paren, and two declarations on one line do not do it either, because the
+   `;` between them survives as `@SEMI@` and breaks the adjacency. Verified
+   against a class carrying five `mutable` members in the shapes that might
+   have escaped (an array, a vector, one on a line after a function taking an
+   array parameter, and one sharing a line with such a function): all five
+   still reported, the lambda not.
+
+DRIVEN IN BOTH DIRECTIONS, as every pass here has been:
+
+  R7  a `//` comment holding an unclosed `/*`, above a shared static buffer, a
+      static counter and a mutable member, injected into a copy of the real
+      tree -> scan CLEAN, all three unreported. This is the pass's finding.
+  R7  `alignas(64) constexpr double kAligned[2]` -> REPORTED, a compile-time
+      constant called shared mutable state
+  R7  `alignas(64) std::vector<double> g_aligned;` -> reported at the RIGHT
+      LINE under the name `alignas`
+  R7  `inline namespace v2` -> REPORTED as an object named `v2`
+  R7  a mutable lambda -> REPORTED as a `mutable` member
+  R7  all of them after the fix -> the three ordinary constructs accepted, and
+      the two genuinely shared objects reported at the right file and line,
+      each under its own name
+  R7  a COMMENT TORTURE file - eight statics interleaved with an unclosed `//`
+      opener, a multi-line block, a one-liner, a trailing opener, a reopen on
+      a closing line, a division, and a URL inside a string literal - all eight
+      reported at their exact lines, all four decoys inside the block comments
+      ignored, before and after
+  R7  each of the four fixes reverted against the self-test -> red, and each on
+      the assertion that belongs to it: the comment walk on the MISSING LINE,
+      the alignas peel on the NAME assertion (the line was right all along -
+      R5's shape exactly, which is why the name is asserted), the other two on
+      the must-ACCEPT run
+
+WHAT THE SIXTH REVIEW SAYS, since a corrections list read alone is a
+distortion: still no wrong answer anywhere in the arithmetic, the merge chain,
+the refusals or the threaded case - nine review findings running have been the
+guard, and the engine has not been touched since R3. The honest reading is not
+that the guard is bad but that it is the only thing in this stage still being
+written: it is a text classifier for C++ implemented in CMake string
+operations, and the defect rate in it is what that costs.
+
+    R7 diff:
+        changes_G2a.txt                                  | (this section)
+        plan.txt                                         |  80 +
+        tests/process/check_thread_safety.cmake          | 135 +-
+        tests/process/check_thread_safety_selftest.cmake |  85 +-
+
+    NOTHING under engine/, nothing under app/ or cli/, and no new ctest case:
+    two constructs join the self-test's injected set (19 now, not 17) - the
+    static under a line comment holding an unclosed `/*`, and the object behind
+    an `alignas` whose NAME is asserted alongside its line - and the
+    must-ACCEPT file gains an aligned constant (plain, nested and inline), an
+    `inline namespace` and a mutable lambda.
+
     NOTHING under engine/, nothing under app/ or cli/, and no new ctest case:
     the attributed object joins the self-test's injected set (16 now, not 15),
     its must-ACCEPT file gains the three attributed shapes the fix has to keep
@@ -980,9 +1223,10 @@ TESTS ADDED
 
 Suite: 453 ctest cases at the branch base -> 469 after C1-C3 with
 NSE_BUILD_APP=OFF -> 472 after R -> still 472 after R2, which adds no case and
-strengthens two -> 475 after R3, and still 475 after R4 and R5, each of which
-strengthens one. 450 Catch2 cases in the binary (445 after C3, plus R's two and
-R3's three); counted from `--list-tests` at R5, not carried forward.
+strengthens two -> 475 after R3, and still 475 after R4, R5, R6 and R7, each
+of which strengthens one rather than adding one. 450 Catch2 cases in the binary
+(445 after C3, plus R's two and R3's three); counted from `--list-tests` at R6
+and unchanged since, R7 adding no C++.
 
 tests/process/check_thread_safety.cmake (C1)
     1 ctest script case: "thread safety: the engine declares no shared mutable
@@ -1087,6 +1331,28 @@ tests/process/check_thread_safety_selftest.cmake (R5), no new ctest case:
     function declaration, an attributed `constexpr` (a false positive before
     the fix) and an attributed namespace-scope `const`.
 
+tests/process/check_thread_safety_selftest.cmake (R7), no new ctest case:
+    two more injected constructs (19 now, not 17). THE FIRST IS THE ONE THAT
+    MATTERS: a static buffer under a line comment holding an unclosed `/*`,
+    which the scan reported CLEAN over - so the assertion that catches it is a
+    MISSING LINE rather than a wrong one, the only shape in the set whose
+    failure is silence. The second is an object behind an `alignas`, with its
+    NAME asserted beside its line for R5's reason: it was reported at the right
+    line all along, as an object called `alignas`. The must-ACCEPT file gains
+    an aligned constant in three spellings (plain, nested `alignof`, and with
+    `inline`), an `inline namespace`, and a mutable LAMBDA - the last being
+    the most ordinary construct this scan has ever cried wolf over.
+
+tests/process/check_thread_safety_selftest.cmake (R6), no new ctest case:
+    one more injected construct (17 now, not 16) - an object declared behind a
+    tag keyword AND a qualified type name, the combination R4's two fixes left
+    open between them. THE WEIGHT OF THIS PASS IS IN THE ACCEPT HALF, which is
+    the half two of the three defects live in: it gains a constant whose
+    specifiers are written in the other order (`constexpr static`) and three
+    static member function declarations whose RETURN TYPE begins with `const`.
+    All four were reported as shared mutable state before the fix, and a
+    checker that says that about ordinary code is one nobody keeps running.
+
 THREE TEST DESIGN CHOICES WORTH DEFENDING AT REVIEW:
 
   * "a folded run agrees with the unchunked one TO ROUNDING" (1e-12 on means,
@@ -1159,7 +1425,7 @@ Note the shape of the two scan entries: the injection that proves a defect is
 one where the checker says CLEAN or says the wrong LINE. Neither shows up as
 a failing test, which is exactly why the scan needed a scan.
 
-R2, R3, R4 AND R5 WERE DRIVEN THE SAME WAY. Each pass's own section carries the
+R2 THROUGH R7 WERE DRIVEN THE SAME WAY. Each pass's own section carries the
 detail; the whole list belongs here, because a driving log that stops a pass
 short is the same kind of half-record as a stage log that only lists wins.
 
@@ -1214,6 +1480,47 @@ short is the same kind of half-record as a stage log that only lists wins.
   R5  both after the fix -> right file, right line, right name, constant
       accepted
   R5  the fix reverted against the new self-test -> red on the NAME assertion
+
+  R6  `constexpr static int kOne = 1;` injected into a copy of the real tree,
+      before the fix -> REPORTED, and this is the pass's shape: a compile-time
+      constant accused of being shared mutable state, because the classifier
+      cut the declaration AT `static` and never saw the word in front of it.
+  R6  three static member functions whose return type begins with `const`,
+      likewise -> REPORTED, all three. The same branch, deciding on the first
+      word and never reaching the parameter list that separates the two.
+  R6  `struct probe::Counter g_qualified_tag;`, likewise -> scan CLEAN, which
+      is the miss half: R4 closed the tag and the qualified name separately
+      and their combination fell between the two fixes.
+  R6  all five after the fix -> the four accepted, the object reported at the
+      right file and line under its own name
+  R6  `const static` and `thread_local static` after the fix -> still refused,
+      which is the rule, and now under a KIND that names what they are rather
+      than "object with no const/constexpr/thread_local"
+  R6  each fix reverted against the self-test -> red, each on its own half:
+      the two false positives on the must-ACCEPT run, the miss on the missing
+      line tagged_and_qualified.cpp:13
+
+  R7  a `//` comment holding an unclosed `/*`, injected above a shared static
+      buffer, a static counter and a mutable member -> scan CLEAN, none of the
+      three reported. The scan had stopped reading the file at that comment and
+      said so by saying nothing, which is the third time a CMake text operation
+      has done exactly that here and the first with a whole file below it.
+  R7  `alignas(64) constexpr double kAligned[2]` -> REPORTED: a compile-time
+      constant called shared mutable state, R5's defect on the other spelling.
+  R7  `alignas(64) std::vector<double> g_aligned;` -> reported at the RIGHT
+      line under the name `alignas`, an identifier that does not exist.
+  R7  `inline namespace v2` -> REPORTED as a shared object named `v2`.
+  R7  a mutable LAMBDA -> REPORTED as a `mutable` member.
+  R7  all of them after the fix -> the three ordinary constructs accepted, the
+      two shared objects reported at the right file and line under their own
+      names, and five `mutable` members in the shapes that might have escaped
+      the new rule all still reported.
+  R7  a comment torture file, eight statics interleaved with every comment
+      shape the reader has to separate -> all eight at their exact lines, all
+      four decoys ignored, the URL in a string literal opening nothing.
+  R7  each of the four fixes reverted against the self-test -> red, each on the
+      assertion that belongs to it: the comment walk on a MISSING LINE, the
+      alignas peel on the NAME assertion, the other two on the must-ACCEPT run.
 
 
 GATE RESULT (G2a)
@@ -1356,6 +1663,47 @@ than carried forward:
   * NOT run, for R4's recorded reason rather than an expectation: the
     NSE_BUILD_APP=ON legs and the 60-frame app smoke. They remain unexecuted
     for the whole stage.
+
+AFTER R6, on a sixth container, and again with the numbers RUN here rather than
+carried forward:
+
+  * Release, NSE_BUILD_APP=OFF   475/475   (no case added; R6 strengthens one)
+  * Debug,   NSE_BUILD_APP=OFF   475/475
+  * 450 Catch2 cases in the binary, from `--list-tests`.
+  * the thread-safety scan green over the real tree BOTH BEFORE AND AFTER the
+    fix, at 113 sources - which is how R6 knows none of the three constructs
+    is in the engine today - and the self-test green at 17 injected constructs,
+    9.5 s measured here. Both script cases were re-run in BOTH build types
+    after the edit, on R5's reason: they read the scan out of the SOURCE tree,
+    so a rebuild would not have touched them.
+  * lint: NOT re-run, and it does not apply - R6 changes no C++ and no Python,
+    and format.sh reads those two languages only. The pinned formatters are not
+    installed in this container either, exactly as at R4 and R5.
+  * the cask smoke: NOT run, and this time with a REASON rather than an
+    expectation, which is a change from R4's and R5's status. R6's whole diff
+    is inside a cmake source scan and two prose files; nothing it touches is
+    compiled, linked or read by the engine, so unlike R4's and R5's diffs it
+    cannot reach a physics number even in principle. R4 and R5 ran it because
+    "the diff cannot have moved a number" is a sentence this project has had
+    to correct twice - but both of those diffs were at least IN the build.
+  * NOT run, for R4's recorded reason: the NSE_BUILD_APP=ON legs and the
+    60-frame app smoke. They remain unexecuted for the whole stage.
+
+AFTER R7, and with the numbers RUN here:
+
+  * Release, NSE_BUILD_APP=OFF   475/475   (no case added; R7 strengthens one)
+  * Debug,   NSE_BUILD_APP=OFF   475/475
+  * the thread-safety scan green over the real tree BOTH BEFORE AND AFTER the
+    fix, at 113 sources - which is how R7 knows none of the four constructs is
+    in the engine today - and the self-test green at 19 injected constructs.
+    Both script cases re-run in both build types after the edit, on R5's
+    reason: they read the scan out of the SOURCE tree.
+  * lint: NOT re-run, and it does not apply - R7 changes no C++ and no Python.
+  * the cask smoke: NOT run, for R6's recorded reason rather than an
+    expectation - R7's diff is a cmake source scan and two prose files, none of
+    which is compiled, linked or read by the engine.
+  * NOT run, for R4's recorded reason: the NSE_BUILD_APP=ON legs and the
+    60-frame app smoke. They remain unexecuted for the whole stage.
 
 THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
 or Windows host was available, so those platforms' jobs are reasoned and
