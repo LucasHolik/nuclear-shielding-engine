@@ -2038,7 +2038,7 @@ tests/process/check_thread_safety_selftest.cmake, the ctest case "thread
 safety: the scan itself still refuses what it claims to". It copies the real
 engine tree, proves the copy clean, writes constructs into it (eleven when it
 landed, thirteen after R3, fifteen after R4, sixteen after R5, seventeen after
-R6, nineteen after R7 - the count is asserted, so it
+R6, nineteen after R7, twenty-three after R8 - the count is asserted, so it
 moves with the list rather than drifting from it) and
 requires each to be reported AT ITS FILE AND LINE and nothing else to be, then
 requires ordinary code to pass - including the unnamed parameters, an
@@ -2558,6 +2558,96 @@ and the engine has not been touched since R3. The guard is not bad; it is the
 only thing here still being written, and it is a text classifier for C++
 implemented in CMake string operations. G2b should expect to keep paying that
 rate, or to stop paying it by other means.
+
+
+R8 - A TYPE WITH PARENTHESES IN IT WAS READ AS A FUNCTION (AN EIGHTEENTH GAP
+TO A TWENTY-FIRST)
+........................................................................
+
+The seventh review pass, aimed at the same one file for R7's reason. THE
+ENGINE DIFF IS EMPTY for the fourth pass running. FOUR gaps, and unlike R6's
+and R7's they are all MISSES rather than false positives - the scan passing a
+shared object in silence, which is the failure mode it exists to prevent.
+
+They are one root cause seen four ways: EVERY QUESTION THIS FILE ASKS ABOUT
+PARENTHESES WAS ASKED OF TEXT THAT STILL HELD THE TYPE'S OWN.
+
+  * A TYPE CARRYING A PARAMETER LIST WAS READ AS A DECLARATION CARRYING ONE.
+    `std::function<void(int)> g_hook;` - the plainest spelling of a shared
+    callback slot there is - has a `(int)` inside its TYPE, and the parameter
+    list is the ONE thing that separates a function from an object here. So
+    the object was classified as a function and passed in silence, at
+    namespace scope and as a function-local `static` alike, and so was
+    `std::vector<std::function<double(double)>> g_hooks;`. FIXED by peeling
+    the template arguments before the question is asked - which the const
+    branch already did, for the mirror reason (the `*` in
+    `const std::pair<const char *, Kind> kTable[]` belongs to the ELEMENT
+    type), so this is that peel given ONE definition rather than a second copy
+    to drift from the first.
+  * A POINTER TO A FUNCTION IS AN OBJECT, and it is the one object whose
+    parameter list is REAL: `double (*g_fn)(double a) = nullptr;` holds
+    `double a`, a declaration by every test in the file. At namespace scope it
+    was passed over entirely - by the wrapped-declarator branch, which looks
+    for a `type name` pair and cannot find one, because this declaration keeps
+    its name INSIDE the parentheses. As a `static` with an UNNAMED parameter
+    it was reported, under the name `double` - a type keyword, an identifier
+    the allowlist the verdict points at could never match, which is R5's
+    `LBRK` and R7's `alignas` a third time; with the parameter NAMED, the
+    better spelling, it was silent instead. FIXED by SHAPE and not by name
+    lookup: `(*name)(` is a
+    declarator followed by the pointee's parameters and no function
+    declaration has that, the trailing `(` being what keeps an ordinary member
+    initialiser (`lib_(&lib)`, two in the engine today) out of it - measured
+    rather than reasoned: written without the trailing `(`, the scan reports
+    neutron_data.cpp:21 and :88 as shared objects named `lib`. The name is
+    read from inside the group.
+  * THE CONST HAS TO REACH THE OUTERMOST POINTER. R2 closed
+    `const double *p`; `const double *const *p` carries a `* const` and was
+    accepted by a test that asked whether one appeared ANYWHERE - but that
+    const binds to the INNER pointer, and the outer one, which is the object,
+    is exactly what a worker can move. FIXED by asking what follows the LAST
+    `*`, with a MATCH and not a replace, and in two `if`s rather than one
+    because `${CMAKE_MATCH_1}` in the same condition is expanded before the
+    command runs and would carry the previous match.
+  * AND A VERDICT THAT SENT THE READER NOWHERE. With the first fix in place
+    `std::function<void(int)> g_hook;` was refused - but as UNDECIDABLE,
+    quoting `int` and advising the author to name a parameter that is not
+    theirs to name. Nothing about that declaration is ambiguous. Refusing for
+    the wrong reason is not as bad as passing, but it is R6's species of wrong
+    and it is closed the same way: that question is asked of the peeled
+    declarator too.
+
+ONE DECLARED CONSEQUENCE, because it is a behaviour change and not only a fix:
+`void (*const kHandler)(int) = nullptr;` - a CONST pointer to a function - was
+passed before (as a function) and is refused now (as an object whose
+declaration carries no const/constexpr/thread_local SPECIFIER). That is
+consistent with what the file already did to `double *const p`, it is one
+`constexpr` or one allowlist entry away, and it errs toward refusing, which is
+this file's stated doctrine. No such declaration exists in the engine.
+
+NONE OF THE FOUR CONSTRUCTS EXISTS IN THE TREE - no `std::function` and no
+function-pointer declarator anywhere under engine/ - so no number was ever
+wrong. Same status as R2's, R4's, R6's and R7's misses.
+
+DRIVEN IN BOTH DIRECTIONS: seven such constructs, in one file injected into a
+copy of the real tree, left the scan CLEAN before the fix - not one of the
+seven named - and all seven are reported at the right file, line and name
+after it. The same function pointer written with its parameter UNNAMED was
+reported before the fix, under the name `double`, which is the shape of the
+defect exactly: a function pointer's parameter list is real, so the better the
+declaration is written the more completely the scan missed it. Ordinary code
+carrying the same shapes (functions taking and returning a `std::function`, a
+namespace-scope const one, a `constexpr` function pointer, two static member
+functions) is accepted before and after; and the four injected into the
+self-test turn it red on a MISSING LINE against the unfixed scan - the shape
+of failure that is silence.
+
+SUITE AFTER R8: still 475 ctest cases with NSE_BUILD_APP=OFF (R8 adds no case,
+it strengthens one - 23 injected constructs now, not 19), green in BOTH Debug
+(475/475, 2564 s) and Release (475/475) with NSE_WERROR=ON, and the scan green
+over the real engine before and after at 113 sources. Lint does not apply and
+the cask smoke was not run, for R6's reason: nothing in this diff is compiled,
+linked or read by the engine.
 
 
 G2a GATE RESULT
