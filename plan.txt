@@ -1856,6 +1856,35 @@ here were RUN, in the session that recorded them.
 G2a - AS LANDED (in progress)
 -----------------------------
 
+HOW IT LANDED
+.............
+C1-C3 as planned above, then EIGHT review passes on the same branch (R, and
+R2-R8, none of them numbered as work packages - C4 is G2b's first commit).
+WHERE the findings were is the useful part, because it is not where the stage
+expected them. R found four defects spread across the tallies, the merge
+chain's self-fold and the new scan; R2 and R3 closed the last of the
+arithmetic-side ones (the audit books folding into themselves, the aliased
+wiring in the run path, the merge-with-itself rule on the objects). From R4
+on, EVERY finding of every pass was in one file -
+tests/process/check_thread_safety.cmake - and by R8 that file had had
+TWENTY-ONE gaps closed in it. None of the twenty-one was ever a wrong number:
+each was a construct the scan could not classify, and none of those constructs
+existed in the engine.
+
+THE READING TO CARRY INTO G2b, because the shape of that list is the finding.
+The stage's ARITHMETIC has now survived eight independent re-derivations with
+nothing found in it since R, and the engine has not been touched since R3.
+The guard has not converged: its per-pass defect count is 3, 4, 4 over the
+last three passes, and R8's four came out of the first probe aimed at it. That
+is structural rather than a run of bad luck - the file is a C++ declaration
+classifier implemented in CMake string operations, with no parser, so each
+pass meets another spelling of C++ it was never taught. G2b should either
+accept it as the best-effort tripwire it is (its misses are latent, and the
+gates that actually decide the threading question are V-P9a and TSan) or
+replace the mechanism - a clang AST query, in the lint job, using the clang
+the sanitiser leg already requires. What it should NOT do is buy a ninth pass
+of the same kind and read the result as convergence.
+
 C1 (P9.7) - THE D16 THREAD-SAFETY AUDIT
 .......................................
 
@@ -2653,7 +2682,7 @@ linked or read by the engine.
 G2a GATE RESULT
 ...............
 
-GREEN, every item:
+AT C1-C3, GREEN on every item the plan lists:
   * the full suite in all FOUR configurations - Debug and Release x
     NSE_BUILD_APP ON and OFF - with NSE_WERROR=ON. 472 / 469 / 472 / 469;
   * the merge-algebra tests green, and driven (the injected defects above);
@@ -2668,16 +2697,68 @@ GREEN, every item:
   * the 60-frame headless app smoke exits 0 - G2a's app diff is empty, as
     G2-D15 says it must be.
 
+AFTER THE EIGHT REVIEW PASSES, which is the state the stage actually closes
+in. Each pass's own section above carries what it ran; the standing totals:
+  * 475 ctest cases with NSE_BUILD_APP=OFF, green in Debug and Release with
+    NSE_WERROR=ON, re-run in full at every pass. (469 at C1-C3, 472 after R,
+    475 from R3; R4-R8 each strengthen a case rather than add one.)
+  * the thread-safety scan green over the real engine at 113 sources, and its
+    self-test green at 23 injected constructs.
+  * the cask smoke reproduces C2's recorded set DIGIT FOR DIGIT at every pass
+    that could move a number - six times in all, through R5. R6, R7 and R8
+    did not run it, and with a reason rather than an expectation: their diffs
+    are a cmake source scan and prose, none of it compiled, linked or read by
+    the engine.
+  * lint green under the pinned formatters through R2. R4-R8 change no C++ and
+    no Python, and format.sh reads those two languages only, so it does not
+    apply rather than having been skipped.
+
+WHAT WAS NOT RUN, and this is the part worth carrying rather than the wins.
+THE NSE_BUILD_APP=ON LEGS AND THE 60-FRAME APP SMOKE HAVE NOT BEEN EXECUTED
+SINCE C1-C3. R, R2 and R3 each recorded them as a reasoned expectation; R4
+tried and found the app configuration FAILS in these containers before it
+compiles anything, because GLFW's build needs `wayland-scanner`, which is not
+installed. So for R onwards those two legs are unexecuted, and the reason is
+the container rather than a judgement that they were unnecessary. Every pass
+from R onwards changed nothing under app/, which is why this is a small risk
+and not a large one - but it is a real gap and not a green tick.
+
 THE STANDING CAVEAT, unchanged from G1: only the LINUX legs were run. No macOS
 or Windows host was available, so those platforms' jobs are reasoned and
-unexecuted for this stage too.
+unexecuted for this stage too. CI parity is unaffected - G2a adds no CI job,
+the `ci parity` case is green, and both new ctest cases are source scans that
+are platform-independent by construction.
 
-WHAT G2b INHERITS: tallies that can be cloned, merged and cleared, a partial
-that clones the wired slots and refuses the three wirings it must not fold, an
-accumulator whose precision no longer depends on the tally, and a scan that
-will speak up the next time a `static` appears in the engine. Nothing calls the
-reduction yet - C4 is the first caller, and it is the last commit in the stage
-with no threads in it.
+WHAT G2b INHERITS
+.................
+  * TALLIES THAT MERGE - clone_empty() / merge() / clear() all the way down,
+    with the degenerate cases (empty, singleton, mismatched shape, open
+    history) decided and tested rather than discovered inside a reduction.
+  * A PARTIAL ALREADY IN THE FORWARD-LOOKING SHAPE. G3's mesh slot and G4's
+    recorder are members ADDED to ChunkPartial, not a rework of the pool, the
+    drain or the back-pressure - and the sizeof static_assert makes "adding a
+    slot" a build break rather than a silent zero at every thread count.
+  * AN ACCUMULATOR WHOSE PRECISION DOES NOT DEPEND ON THE TALLY, so the
+    remaining last-ulp sensitivity in G2b is grouping alone (C4's shift), the
+    accumulator's own shift being already spent and measured.
+  * A dirty() FLAG THAT MEANS WHAT IT SAYS in both binned tallies, so the
+    reduction can rely on the open-history refusal rather than on which tally
+    a chunk's scores happened to land in.
+  * AN ALIASED WIRING THAT CANNOT BE BUILT INTO A RUN, so the reduction never
+    has to wonder whether a master it was handed is one - and every merge() in
+    the chain refuses to be merged with itself, whatever its shape.
+  * THE NEGATIVE AUDIT RESULT, which is the licence for the worker's design:
+    Tallies is the only writable object in the run graph. With ONE RUN OF THAT
+    GRAPH UNDER REAL THREADS behind it (R3), so it is a claim something has
+    tried to break rather than only read. That is NOT V-P9a and does not
+    replace it: same histories on every thread, not disjoint ranges, and no
+    chunking.
+  * A SCAN THAT WILL SPEAK UP the next time shared writable state appears -
+    with the caveat recorded under HOW IT LANDED above, which is the honest
+    version of this line.
+
+Nothing calls the reduction yet - C4 is the first caller, and it is the last
+commit in the stage with no threads in it.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
