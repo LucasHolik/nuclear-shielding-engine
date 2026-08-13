@@ -327,6 +327,37 @@ alignas(64) std::vector<double> g_aligned;
 } // namespace nse::selftest
 ")
 
+# A TYPE WITH PARENTHESES IN IT. `std::function<void(int)>` carries a
+# parameter list inside the TYPE, and the classifier read it as the
+# declaration's own - so a shared callback slot, at namespace scope and as a
+# function-local `static` alike, was called a function and waved through in
+# silence. `double (*g_fn)(double a)` is the same miss wearing the other hat:
+# a POINTER to a function is an object, and the parameters it names really ARE
+# declarations, so every test in the scan answered "function" - the better the
+# declaration was written, the more completely it was missed. Its NAME is
+# asserted too, for `alignas`'s reason: the name reader cuts at the first `(`,
+# and this is the one shape whose name lives inside the parentheses, so the
+# unnamed-parameter spelling came back as an object called `double`.
+#
+# And the const one indirection out: `const double *const *p` carries a
+# `* const` and is STILL a writable shared pointer, because that const binds to
+# the INNER pointer. R2 closed `const double *p`; this is the same sentence one
+# star further out.
+file(WRITE "${injected}/parenthesised_type.cpp"
+"#include <functional>
+namespace nse::selftest
+{
+std::function<void(int)> g_hook;
+double (*g_fn)(double a) = nullptr;
+const double *const *g_indirect = nullptr;
+double from_static()
+{
+  static std::function<double(double)> s_hook;
+  return s_hook(1.0);
+}
+} // namespace nse::selftest
+")
+
 # LINE ACCOUNTING ACROSS A MULTI-LINE BLOCK COMMENT. The construct is on line
 # 10 and the scan has to say 10 - stripping the comment must not take its
 # newlines with it.
@@ -365,6 +396,10 @@ set(expected
   "engine/src/selftest/attributed.cpp:4"
   "engine/src/selftest/line_comment_star.cpp:7"
   "engine/src/selftest/aligned.cpp:4"
+  "engine/src/selftest/parenthesised_type.cpp:4"
+  "engine/src/selftest/parenthesised_type.cpp:5"
+  "engine/src/selftest/parenthesised_type.cpp:6"
+  "engine/src/selftest/parenthesised_type.cpp:9"
   "engine/src/selftest/block_comment_lines.cpp:10"
 )
 
@@ -426,6 +461,20 @@ if(NOT report MATCHES "`g_aligned`")
     "the declaration again.\n${report}")
 endif()
 
+# AND THE TWO WHOSE TYPE HOLDS PARENTHESES, for the same reason a third time.
+# `std::function<void(int)> g_hook` cut at the first `(` is an object called
+# `void`, and `double (*g_fn)(double)` cut there is one called `double` - both
+# type keywords, neither an identifier the allowlist the verdict points at
+# could ever match. The line was never the thing that was wrong here.
+foreach(want_name "g_hook" "g_fn")
+  if(NOT report MATCHES "`${want_name}`")
+    message(FATAL_ERROR
+      "self-test: the object whose TYPE carries parentheses was reported, but "
+      "not under its own name (`${want_name}`) - the type's own parameter "
+      "list is being read as the declaration's again.\n${report}")
+  endif()
+endforeach()
+
 # And NOTHING ELSE. A miscount means either an injection produced two findings
 # or the fixture grew one of its own - both of which make the assertions above
 # weaker than they read.
@@ -450,6 +499,7 @@ file(MAKE_DIRECTORY "${injected}")
 
 file(WRITE "${injected}/accepted.cpp"
 "#include <cstddef>
+#include <functional>
 #include <vector>
 namespace nse::selftest
 {
@@ -566,7 +616,19 @@ struct Statics
   static const std::vector<double> &instance();
   static const char *name();
   static const double *coefficients(int n);
+  static std::function<void(int)> hook();
 };
+
+// ORDINARY CODE WHOSE TYPES CARRY PARENTHESES. Peeling a template argument
+// list before asking about a parameter list widens what the scan calls an
+// object, so the half that must keep passing is here: functions that take and
+// return a `std::function`, a namespace-scope const one, and a compile-time
+// constant function POINTER - the shape whose declarator lives inside the
+// parentheses, which must still be read as the constant it is.
+void register_hook(std::function<void(int)> h);
+std::function<void(int)> make_hook();
+const std::function<void(int)> kHook = nullptr;
+constexpr double (*kSampler)(double) = nullptr;
 
 // `alignas(...)` DECLARES NOTHING, exactly as `[[...]]` does. An alignment
 // says nothing about who may write the object, so it must not decide the

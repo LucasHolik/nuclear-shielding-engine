@@ -269,6 +269,25 @@ TALLIES (engine/include/nse/tally/)
   the way out - the version of the fault that leaves the tallies looking
   right. Refused at the same door, at the second G2a review pass.
 
+* THE THREAD-SAFETY SCAN REFUSES A CONST POINTER TO A FUNCTION (Phase 9 G2a
+  review R8). `void (*const kHandler)(int) = nullptr;` at namespace scope is
+  read-only shared state and is perfectly safe, and the scan reports it
+  anyway, as "an object with no const/constexpr/thread_local". The reason is
+  that the scan classifies on the declaration's leading SPECIFIER, and this
+  declaration's `const` is inside the declarator rather than in front of the
+  type - so what it says is literally true and its advice is actionable.
+  ACCEPTABLE for three reasons rather than one: the scan already does exactly
+  this to `double *const p`, so it is consistent rather than a new special
+  case; the fix is one word (`constexpr`, which the scan accepts) or one
+  allowlist entry with the reason written beside it; and it errs toward
+  refusing, which is this file's doctrine for anything it cannot separate
+  without name lookup. It arrived with the fix that stopped a POINTER TO A
+  FUNCTION being classified as a function - `double (*g_fn)(double a)` holds a
+  real parameter list, which is what made the shared hook slot invisible - and
+  buying that back would mean teaching the scan that a function pointee is not
+  writable, a rule with more edges than the false positive has cost. No such
+  declaration exists in the engine.
+
 * MERGING IS NOT ASSOCIATIVE, and nothing claims it is. Chan's combination in
   floating point is order-dependent in its last ulps, like every other
   floating-point sum. What the reduction promises instead is that the master
