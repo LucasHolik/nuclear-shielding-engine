@@ -44,13 +44,29 @@
 #                          any worker exists - PROVIDED the const reaches the
 #                          object rather than a pointee: `const T *p` is a
 #                          writable pointer and is refused, `T *const p` and
-#                          `const T v` are not. A function-local `static const`
-#                          is NOT accepted silently either: it is initialised on
-#                          first call, i.e. by whichever worker gets there
-#                          first, and rests on the magic-static guarantee - a
-#                          thing worth naming per object.
+#                          `const T v` are not, and `const T *const *p` is
+#                          refused too, because that const reaches the INNER
+#                          pointer and the outer one is the object. A
+#                          function-local `static const` is NOT accepted
+#                          silently either: it is initialised on first call,
+#                          i.e. by whichever worker gets there first, and rests
+#                          on the magic-static guarantee - a thing worth naming
+#                          per object.
 #   an ALLOWLISTED object  named below, file and identifier, with the reason
 #                          it is safe written beside it.
+#
+# EVERY QUESTION ABOUT PARENTHESES IS ASKED WITH THE TEMPLATE ARGUMENTS GONE,
+# because a template argument list belongs to the TYPE and not to the
+# declarator. `std::function<void(int)> g_hook;` carries a parameter list
+# inside its own type: read as the declaration's, it made a shared callback
+# slot look like a function and the scan passed it in silence - the same
+# failure the initialiser cut (`= build()`) closed, one bracket further in.
+# And the mirror of it: a POINTER TO A FUNCTION is an object whose parameter
+# list is real (`double (*g_fn)(double a)`), so it is told from a function by
+# SHAPE - `(*name)(` is a declarator followed by the pointee's parameters, and
+# no function declaration has that. Its NAME lives inside those parentheses,
+# which is the one shape where cutting at the first `(` names a type keyword
+# instead of the object.
 #
 # THE SPECIFIERS ARE READ WHEREVER THE AUTHOR PUT THEM, because C++ places no
 # order on them. `static` is REMOVED from the declaration rather than cut from
@@ -405,6 +421,58 @@ function(strip_initialiser text out_head)
   set(${out_head} "${head}" PARENT_SCOPE)
 endfunction()
 
+# Peel the TEMPLATE ARGUMENTS off a declarator, innermost first.
+#
+# A TEMPLATE ARGUMENT LIST BELONGS TO THE TYPE, NOT TO THE DECLARATOR, and
+# every question below that looks for parentheses has to be asked with it gone.
+# `std::function<void(int)> g_hook;` carries a parameter list INSIDE ITS TYPE:
+# the classifier read that `(int)` as the declaration's own, called a shared
+# callback slot a function, and passed it in silence - the same failure the
+# initialiser cut (`= build()`) was written for, one bracket further in. The
+# const branch below already peeled for the mirror reason (the `*` in
+# `const std::pair<const char *, Kind> kTable[]` belongs to the ELEMENT type),
+# so this is that peel given ONE definition rather than a second copy to drift
+# from the first.
+#
+# Innermost-first, because a nest (`std::vector<std::function<double(double)>>`)
+# is only removable from the inside: `<[^<>]*>` is the one shape that cannot
+# straddle a bracket it does not own.
+function(strip_template_arguments text out_var)
+  set(bare "${text}")
+  set(guard 0)
+  while(bare MATCHES "<[^<>]*>")
+    string(REGEX REPLACE "<[^<>]*>" " " bare "${bare}")
+    math(EXPR guard "${guard} + 1")
+    if(guard GREATER 40)
+      break() # leave it as it stands rather than loop
+    endif()
+  endwhile()
+  set(${out_var} "${bare}" PARENT_SCOPE)
+endfunction()
+
+# The identifier a POINTER DECLARATOR carries INSIDE its parentheses, or "".
+#
+# `double (*g_fn)(double)` declares an OBJECT - a pointer to a function - and
+# its name is not where every other declaration keeps it. The name reader cuts
+# at the first `(`, so this one was reported as an object called `double`: a
+# type keyword, an identifier that cannot be allowlisted because it is not the
+# object's name. That is the wrong-name failure `alignas` and `LBRK` produced
+# before it, in the one shape where the name is genuinely on the inside.
+#
+# The group has to hold NOTHING BUT the pointer punctuation, an optional
+# `const` and a name, so an ordinary member initialiser (`lib_(&lib)`, two of
+# them in the engine today) and a dereference in an expression are not read as
+# declarators. Asked of the template-peeled text for strip_template_arguments'
+# reason.
+function(pointer_declarator_name head out_var)
+  strip_template_arguments("${head}" bare)
+  if(bare MATCHES "\\( *[*&]+ *(const +)?([A-Za-z_][A-Za-z0-9_]*) *\\)")
+    set(${out_var} "${CMAKE_MATCH_2}" PARENT_SCOPE)
+  else()
+    set(${out_var} "" PARENT_SCOPE)
+  endif()
+endfunction()
+
 # Is this declarator a FUNCTION's rather than an object's? The parameter list
 # is what separates them: a function's arguments are DECLARATIONS
 # (`const Vec3 &min`, `double a`, or a bare type keyword carrying no name at
@@ -423,6 +491,18 @@ endfunction()
 # undecidable - reading an object as a function is the mistake that goes quiet.
 function(is_function_declarator head out_var)
   set(${out_var} FALSE PARENT_SCOPE)
+  strip_template_arguments("${head}" head)
+  # A POINTER TO A FUNCTION IS AN OBJECT, and it is the one object that carries
+  # a real parameter list of its own: `double (*g_fn)(double a)` has `double a`
+  # sitting in it, which is a declaration by every test below, so the shared
+  # hook slot was read as a function and waved through. The two are told apart
+  # by SHAPE and not by name lookup - `(*name)(` is a declarator followed by the
+  # pointee's parameters, and no function declaration has that. The trailing
+  # `(` is required so that a member initialiser holding a dereference
+  # (`ref_(*p)`) is not caught by it.
+  if(head MATCHES "\\( *[*&]+ *(const +)?[A-Za-z_][A-Za-z0-9_]* *\\) *\\(")
+    return()
+  endif()
   if(NOT head MATCHES "\\((.*)\\)")
     return()
   endif()
@@ -771,19 +851,34 @@ passing it (see the header).")
         # ...but CONST ON WHAT? `const double *p` is a WRITABLE pointer to a
         # const double, and the pointer is the shared thing a worker can move.
         # The const has to reach the object itself - no pointer declarator at
-        # all, or a `* const` one. Asked only of a declarator with no
-        # parentheses in it, so that a FUNCTION returning `const T *` (which
-        # holds nothing, whatever its return type) is never dragged in.
-        # The `*` has to be in the DECLARATOR and not in a template argument:
-        # `const std::pair<const char *, Kind> kTable[]` is a const array, and
-        # the only pointer in it belongs to the element TYPE. Peel the
-        # innermost `<...>` until none is left, then ask.
-        set(declarator "${head}")
-        while(declarator MATCHES "<[^<>]*>")
-          string(REGEX REPLACE "<[^<>]*>" " " declarator "${declarator}")
-        endwhile()
-        if(head MATCHES "\\(" OR NOT declarator MATCHES "\\*" OR
-           declarator MATCHES "\\* *const([^A-Za-z0-9_]|$)")
+        # all, or a `* const` one. The `*` has to be in the DECLARATOR and not
+        # in a template argument: `const std::pair<const char *, Kind>
+        # kTable[]` is a const array, and the only pointer in it belongs to the
+        # element TYPE.
+        strip_template_arguments("${head}" declarator)
+        # A FUNCTION returning `const T *` holds nothing, whatever its return
+        # type, so a declarator with parentheses is not this branch's business.
+        # ASKED OF THE PEELED TEXT: the `(int)` in
+        # `const std::function<void(int)> *g_hook = nullptr;` belongs to the
+        # TYPE, and asking the raw declaration let a writable shared pointer
+        # off as a function.
+        if(declarator MATCHES "\\(" OR NOT declarator MATCHES "\\*")
+          continue()
+        endif()
+        # AND IT HAS TO REACH THE OUTERMOST POINTER. `const double *const *p`
+        # carries a `* const` and is STILL a writable shared pointer - the
+        # const binds to the inner pointer, and the outer one, which is the
+        # object itself, is the thing a worker can move. So the question is
+        # what follows the LAST `*`, not whether a `* const` appears anywhere.
+        # A MATCH and not a replace, for this file's usual reason - and in TWO
+        # `if`s and not one, because `${CMAKE_MATCH_1}` in the same condition
+        # would be expanded before the command runs and would carry the
+        # PREVIOUS match's text.
+        set(after_last_star "")
+        if(declarator MATCHES "\\*([^*]*)$")
+          set(after_last_star "${CMAKE_MATCH_1}")
+        endif()
+        if(after_last_star MATCHES "^ *const([^A-Za-z0-9_]|$)")
           continue()
         endif()
         set(kind "namespace-scope POINTER that is itself writable (the const \
@@ -814,7 +909,14 @@ binds to the pointee, not to the pointer)")
       if(is_function)
         continue()
       endif()
-      if(head MATCHES "\\((.*)\\)")
+      # Asked of the TEMPLATE-PEELED declarator, like every other question
+      # about parentheses here: `std::function<void(int)> g_hook;` is not
+      # ambiguous in the least, and reading its type's `(int)` as a parameter
+      # list refused it under a verdict telling the author to name a parameter
+      # that is not theirs to name. Refusing for the wrong reason is not as bad
+      # as passing, but it is the same species of wrong as R6's.
+      strip_template_arguments("${head}" bare)
+      if(bare MATCHES "\\((.*)\\)")
         set(params "${CMAKE_MATCH_1}")
         # AND WHAT IS LEFT IS GENUINELY UNDECIDABLE HERE. `Foo f(Bar);` is a
         # function declaration if Bar names a type and an object if it names a
@@ -845,7 +947,15 @@ tests/process/check_thread_safety.cmake WITH the reason it is safe.")
       # return type of a function whose name clang-format put on the next
       # line. The chunk that STARTS at the name will be classified on its
       # own, so there is nothing lost by passing this one.
-      if(NOT is_static AND NOT head MATCHES "[A-Za-z0-9_>&*] +[&*]*[A-Za-z_]")
+      #
+      # UNLESS THE NAME IS INSIDE A POINTER DECLARATOR, which is where this
+      # pass went wrong: `double (*g_fn)(double) = nullptr;` has no `type name`
+      # pair to find, because its name sits in the parentheses - so a shared
+      # function-pointer hook at namespace scope was passed over as a wrapped
+      # return type, and no later chunk ever started at it.
+      pointer_declarator_name("${head}" ptr_name)
+      if(NOT is_static AND ptr_name STREQUAL "" AND
+         NOT head MATCHES "[A-Za-z0-9_>&*] +[&*]*[A-Za-z_]")
         continue()
       endif()
       set(kind "${what} object with no const/constexpr/thread_local")
@@ -853,8 +963,16 @@ tests/process/check_thread_safety.cmake WITH the reason it is safe.")
 
     # An object. Name it, then ask the allowlist. The declarator is whatever
     # precedes the constructor arguments or an array bound (the initialiser is
-    # already off).
-    string(REGEX REPLACE "\\(.*$" "" name_part "${head}")
+    # already off) - read off the TEMPLATE-PEELED text, or
+    # `std::function<void(int)> g_hook` is cut at the type's own `(` and named
+    # `void`.
+    pointer_declarator_name("${head}" ptr_name)
+    strip_template_arguments("${head}" name_part)
+    if(NOT ptr_name STREQUAL "")
+      set(name_part "${ptr_name}")
+    else()
+      string(REGEX REPLACE "\\(.*$" "" name_part "${name_part}")
+    endif()
     string(REGEX REPLACE "@LBRK@.*$" "" name_part "${name_part}")
     set(name "")
     if(name_part MATCHES "([A-Za-z_][A-Za-z0-9_]*)[^A-Za-z0-9_]*$")
