@@ -53,7 +53,12 @@ per object), a thread_local (safe by construction, but the count of them is
 worth knowing), and any shared object that is not const at all, which is the
 hazard itself. A `mutable` member is refused outright and cannot be allowlisted.
 
-IT REFUSES RATHER THAN GUESSES, on the check_ci_parity precedent, in four places
+An entry names a FILE and an IDENTIFIER, and that pair has to identify one
+object: an entry matching two of them (two functions in one file, a `static`
+called `cache` in each) is refused rather than applied to both, because its
+reason can only have been written about one.
+
+IT REFUSES RATHER THAN GUESSES, on the check_ci_parity precedent, in five places
 that all report the same kind of failure - the checker not knowing something:
   * a translation unit that does not compile is an error, not a clean scan. A
     broken parse yields a partial AST, and a partial AST is exactly what
@@ -62,7 +67,13 @@ that all report the same kind of failure - the checker not knowing something:
   * a preprocessor-skipped region that is not declared in the rules file is an
     error. The AST holds what the compiler compiled on THIS host, so an inactive
     `#if` branch is not in it at all - see [unscanned] in the rules file;
-  * a variable whose scope the checker cannot classify is an error.
+  * a variable whose scope the checker cannot classify is an error;
+  * a DECLARATION the checker cannot classify is an error. libclang models most
+    of C++ but not all of it: a variable template and a structured binding come
+    back as a bare "unexposed" declaration carrying a name and no type, so the
+    const question cannot be put to them. At a scope the workers share, that is
+    refused; at function scope, where clang still reports storage duration, a
+    per-call one is an ordinary local and only a `static` one is refused.
 
 Usage:
     scripts/lint/check_thread_safety.py [--repo DIR] [--rules FILE] [--jobs N]
@@ -339,7 +350,18 @@ CLASS_SCOPES = {
 NAMESPACE_SCOPES = {
     ci.CursorKind.TRANSLATION_UNIT,
     ci.CursorKind.NAMESPACE,
-    ci.CursorKind.UNEXPOSED_DECL,  # `extern "C" { ... }`
+    # `extern "C" { ... }`. It has its own cursor kind, and leaving it out was a
+    # defect with two faces: an `extern "C"` global was refused for the wrong
+    # reason ("scope this checker could not classify", which sends the reader
+    # hunting for something exotic), and an `extern "C"` CONST global - a
+    # read-only object initialised before main, which this file's own rules
+    # accept - was refused too.
+    ci.CursorKind.LINKAGE_SPEC,
+    # A declaration context libclang does not model. Nothing observed here today
+    # reports one as its semantic parent, but a variable inside one would be
+    # shared, and "namespace" and "class" are treated alike below - so this is
+    # the reading that cannot turn an unmodelled context into a wrong answer.
+    ci.CursorKind.UNEXPOSED_DECL,
 }
 ARRAY_KINDS = {
     ci.TypeKind.CONSTANTARRAY,
@@ -456,6 +478,32 @@ def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
                 "Safe by construction - one per thread - but every one of them is "
                 "named in the rules file so the count is known and the reason is "
                 "written down."
+            ),
+        )
+
+    # A DECLARATION LIBCLANG DOES NOT MODEL, and the reason this branch is here
+    # rather than nowhere: a variable template and a structured binding are both
+    # exposed as a bare UNEXPOSED_DECL with no type, so the const test below
+    # cannot be asked of them - and a checker that walked past them reported
+    # `template <typename T> std::vector<T> g_pool;` at namespace scope as a
+    # clean tree. That is the exact failure this file exists to refuse, and it
+    # is refused the same way as an unclassifiable scope.
+    #
+    # It sits AFTER constexpr and thread_local because those two questions can
+    # be answered for such a declaration - the tokens are the declaration's own
+    # (`template < typename T > constexpr T kPi`), and clang reports storage
+    # duration for the decomposition of a structured binding - and BEFORE the
+    # const tests, which cannot be.
+    if cursor.kind == ci.CursorKind.UNEXPOSED_DECL:
+        return (
+            "a declaration this checker cannot classify",
+            (
+                "libclang exposes no model for it - a variable template and a "
+                "structured binding are the two shapes that land here - so the "
+                "checker cannot ask whether the object is const, and it is at a "
+                "scope every worker shares. Give it a shape that can be read (a "
+                "plain `constexpr` object, or `static thread_local` scratch), or "
+                "allowlist it with the reason it is safe."
             ),
         )
 
@@ -595,16 +643,43 @@ def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
     # cursor with no file at all (the unit itself, a builtin) is still walked,
     # because that is where the engine's own declarations hang from.
     def walk(cursor: ci.Cursor) -> None:
-        for child in cursor.get_children():
+        children = list(cursor.get_children())
+
+        # ONE CONSTRUCT, ONE FINDING, and a structured binding is the shape that
+        # needs saying so. `auto [a, b] = f();` is exposed three times at the
+        # same level: the decomposition `[a, b]`, and `a` and `b` again as
+        # SIBLINGS of it as well as its children. They carry the same name at
+        # the same line and column either way, so the sibling copies are exactly
+        # identifiable - and dropping them leaves the decomposition, which is
+        # the whole declaration and the thing a reader would fix.
+        subordinate: set[tuple[int, int, str]] = set()
+        for child in children:
+            if child.kind != ci.CursorKind.UNEXPOSED_DECL:
+                continue
+            for sub in child.get_children():
+                if sub.kind == ci.CursorKind.UNEXPOSED_DECL:
+                    where = sub.location
+                    subordinate.add((where.line, where.column, sub.spelling))
+
+        for child in children:
             location = child.location
             in_engine = None
             if location.file is not None:
                 in_engine = _relative(repo, location.file.name)
                 if in_engine is None:
                     continue
+            unmodelled = child.kind == ci.CursorKind.UNEXPOSED_DECL
+            if unmodelled:
+                # An unnamed one is a scope, not a declaration: walk into it.
+                if not child.spelling:
+                    walk(child)
+                    continue
+                if (location.line, location.column, child.spelling) in subordinate:
+                    continue
             if in_engine is not None and child.kind in (
                 ci.CursorKind.VAR_DECL,
                 ci.CursorKind.FIELD_DECL,
+                ci.CursorKind.UNEXPOSED_DECL,
             ):
                 answer = verdict(child)
                 if answer is not None:
@@ -636,6 +711,11 @@ def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
                             message=f"{kind} `{child.spelling}` -- {advice}",
                         )
                     )
+                    if unmodelled:
+                        # Reported as a whole, so its parts are not reported
+                        # again: the names inside `[a, b]` are that same
+                        # declaration, one level down.
+                        continue
             walk(child)
 
     walk(tu.cursor)
@@ -765,17 +845,32 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
 
     # 1. The declarations themselves, against the allowlist.
     used: set[tuple[str, str]] = set()
+    # Every object each entry excused, so an entry that turns out to excuse more
+    # than one of them can say which - see the ambiguity check below.
+    excused: dict[tuple[str, str], list[int]] = {}
     seen: set[tuple[str, int, int, str]] = set()
     for finding in sorted(set(findings)):
         key = (finding.path, finding.line, finding.column, finding.name)
         if key in seen:
             continue  # one header, many translation units
         seen.add(key)
-        if "`mutable` member" not in finding.message:
-            entry = (finding.path, finding.name)
+        entry = (finding.path, finding.name)
+        if "`mutable` member" in finding.message:
+            # A `mutable` member is refused outright. If somebody tried to
+            # allowlist one anyway, SAY THAT: marking the entry used is what
+            # stops it also being reported as matching nothing in the tree,
+            # which was false and sent the reader to delete the wrong thing.
             if entry in rules.allowlist:
                 used.add(entry)
-                continue
+                report.append(
+                    f"{finding.path} :: {finding.name}: a `mutable` member "
+                    "cannot be allowlisted - the entry does not excuse it. "
+                    "Remove the entry and fix the member."
+                )
+        elif entry in rules.allowlist:
+            used.add(entry)
+            excused.setdefault(entry, []).append(finding.line)
+            continue
         report.append(f"{finding.path}:{finding.line}: {finding.message}")
 
     # 2. Allowlist entries that no longer match anything.
@@ -786,6 +881,22 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
             "construct, or update it - an allowlist nobody prunes stops "
             "describing the code it excuses."
         )
+
+    # 2b. AN ENTRY NAMES A FILE AND AN IDENTIFIER, which is not always one
+    # object: two functions in one file may each hold a `static` called
+    # `cache`, and a single entry then excused BOTH while its reason described
+    # at most one - the second object silently inherited an excuse nobody wrote
+    # for it. There is no right guess between them, so the ambiguity is refused.
+    for (path, name), lines in sorted(excused.items()):
+        if len(lines) > 1:
+            where = ", ".join(f"line {number}" for number in sorted(lines))
+            report.append(
+                f"{path} :: {name}: this allowlist entry matches "
+                f"{len(lines)} different objects ({where}), so its reason "
+                "describes at most one of them and the rest are excused by "
+                "accident. Give them distinct names, or split them across "
+                "files, so each entry answers for one object."
+            )
 
     # 3. Regions the preprocessor skipped, against their declarations.
     declared = set(rules.unscanned)

@@ -9,7 +9,7 @@ namespace nse::tally
 // Table A.5.1a). Keep the two in sync.
 const FluxToDoseTable &ambient_dose_photon()
 {
-  static const FluxToDoseTable table(
+  static const FluxToDoseTable photon_table(
       {1.0e-2, 1.5e-2, 2.0e-2, 3.0e-2, 4.0e-2, 5.0e-2, 6.0e-2, 7.0e-2,
        8.0e-2, 1.0e-1, 1.5e-1, 2.0e-1, 3.0e-1, 4.0e-1, 5.0e-1, 6.0e-1,
        8.0e-1, 1.0e0,  1.5e0,  2.0e0,  3.0e0,  4.0e0,  5.0e0,  6.0e0,
@@ -18,14 +18,14 @@ const FluxToDoseTable &ambient_dose_photon()
        4.43e-1, 5.19e-1, 7.48e-1, 9.98e-1, 1.50e0,  2.00e0,  2.46e0,  2.91e0,
        3.73e0,  4.49e0,  6.13e0,  7.54e0,  9.98e0,  1.21e1,  1.42e1,  1.61e1,
        1.99e1,  2.37e1,  3.33e1,  4.32e1,  6.41e1,  8.63e1,  1.09e2});
-  return table;
+  return photon_table;
 }
 
 // The C++ mirror of tests/references/flux_to_dose_neutron_ambient.json (ICRP
 // Publication 74 Table A.42, transcribed from PNNL-19273). Keep in sync.
 const FluxToDoseTable &ambient_dose_neutron()
 {
-  static const FluxToDoseTable table(
+  static const FluxToDoseTable neutron_table(
       {1.00e-9, 1.00e-8, 2.53e-8, 1.00e-7, 2.00e-7, 5.00e-7, 1.00e-6, 2.00e-6,
        5.00e-6, 1.00e-5, 2.00e-5, 5.00e-5, 1.00e-4, 2.00e-4, 5.00e-4, 1.00e-3,
        2.00e-3, 5.00e-3, 1.00e-2, 2.00e-2, 3.00e-2, 5.00e-2, 7.00e-2, 1.00e-1,
@@ -38,7 +38,7 @@ const FluxToDoseTable &ambient_dose_neutron()
        60.0, 88.0, 132,  170,  233,  322,  375,  400,  416,  425,  420,
        412,  408,  405,  400,  405,  409,  420,  440,  480,  520,  540,
        555,  570,  600,  515,  400,  330,  285,  260,  245,  250,  260});
-  return table;
+  return neutron_table;
 }
 
 namespace
