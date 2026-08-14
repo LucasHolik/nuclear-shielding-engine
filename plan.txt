@@ -2781,8 +2781,14 @@ are deleted, and with them their two ctest cases - the suite is 473 where it was
 static or thread storage duration and every `mutable` member, asked of the AST:
 constexpr and const-before-main are accepted, everything else shared needs an
 allowlist entry with a reason, and a `mutable` member is refused outright and
-cannot be allowlisted. The allowlist is the same five objects, moved to the
-rules file, still checked in both directions.
+cannot be allowlisted. The allowlist is the same objects, moved to the rules
+file, still checked in both directions - SIX of them under six entries, and the
+count is worth a sentence because it was carried as five for as long as the
+list existed. dose_tables.cpp held two function-local statics both called
+`table`, and one entry excused both: an entry names a file and an identifier,
+which is not always one object. The C0 review made that ambiguity an error
+rather than a silent excuse, and the two tables are now photon_table and
+neutron_table with a reason each.
 
 WHY THE AST SETTLES WHAT THE TEXT COULD NOT, in one line each, because these are
 the twenty-one gaps in the shape they now take:
