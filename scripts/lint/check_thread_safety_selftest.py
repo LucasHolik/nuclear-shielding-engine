@@ -664,6 +664,70 @@ def scenario_broken_tree(report: Report, tmp: Path) -> None:
     )
 
 
+def scenario_symlinks(report: Report, tmp: Path) -> None:
+    """A symlink must not turn into a silently unscanned file.
+
+    Found by review rather than by failure, which is why it is here. The
+    coverage test compares the paths clang reports against the paths the glob
+    found, and those were once spelled by two different pieces of code: one
+    resolved symlinks and one did not. Two shapes, opposite failures:
+      * the whole repository reached THROUGH a symlink - every file looks
+        uncovered, and the checker refuses a tree that is perfectly fine;
+      * a header symlinked INTO the tree from outside - the tempting reading is
+        that it is not really in the roots, and dropping it would leave a file
+        nobody checked and nobody mentioned.
+    """
+    linked_root = tmp / "symlink-target"
+    build_tree(linked_root, with_hazards=False)
+    (linked_root / "engine/src/probe/allowed.cpp").write_text(
+        "#include <vector>\n"
+        "namespace probe {\n"
+        "std::vector<double> &pool() {\n"
+        "  static std::vector<double> shared_pool;\n"
+        "  return shared_pool;\n"
+        "}\n"
+        "} // namespace probe\n",
+        encoding="utf-8",
+    )
+    rules = tmp / "symlink-rules.txt"
+    write_rules(
+        rules,
+        allowlist=[
+            "engine/src/probe/allowed.cpp|shared_pool|the test's one allowed object"
+        ],
+        unscanned=[],
+    )
+    link = tmp / "symlink-view"
+    link.symlink_to(linked_root, target_is_directory=True)
+    code, output = run_checker(link, rules)
+    report.check(
+        code == 0,
+        "a repository reached through a symlink must scan normally",
+        output.strip()[:400],
+    )
+
+    outside = tmp / "outside"
+    outside.mkdir()
+    (outside / "elsewhere.hpp").write_text(
+        "#pragma once\nnamespace probe { constexpr int kElsewhere = 1; }\n",
+        encoding="utf-8",
+    )
+    (linked_root / "engine/include/probe/elsewhere.hpp").symlink_to(
+        outside / "elsewhere.hpp"
+    )
+    code, output = run_checker(linked_root, rules)
+    report.check(
+        code == 1 and "resolves outside the repository" in output,
+        "a source symlinked in from outside must be refused, not skipped",
+        output.strip()[:400],
+    )
+    report.check(
+        "elsewhere.hpp" in output,
+        "and the refusal must name the file",
+        output.strip()[:400],
+    )
+
+
 def scenario_malformed_rules(report: Report, tmp: Path) -> None:
     root = tmp / "hazards"  # already built
     rules = tmp / "malformed-rules.txt"
@@ -728,6 +792,7 @@ def main(argv: list[str]) -> int:
         scenario_clean(report, tmp)
         scenario_skipped_region(report, tmp)
         scenario_broken_tree(report, tmp)
+        scenario_symlinks(report, tmp)
         scenario_malformed_rules(report, tmp)
         if not options.no_real_tree:
             scenario_real_tree(report, tmp)
