@@ -23,7 +23,8 @@ engine/src/physics/process.cpp|photons|thread_local scratch buffer for the relax
 engine/src/physics/electron_process.cpp|photons|thread_local scratch buffer, the electron-side twin of the above - one per thread, cleared before every use
 engine/src/data/multiple_scattering_sampler.cpp|cdf|thread_local scratch buffer for the elastic-scattering inverse-CDF draw - one per thread, assign()ed to its full size before every use
 engine/src/data/presets.cpp|entries|function-local static CONST catalogue, initialised once on first call under the C++11 magic-static guarantee and read-only thereafter - handed out as a const reference
-engine/src/tally/dose_tables.cpp|table|function-local static CONST flux-to-dose table (photon and neutron, one each), initialised once under the magic-static guarantee and read-only thereafter
+engine/src/tally/dose_tables.cpp|photon_table|function-local static CONST photon flux-to-dose table, initialised once under the magic-static guarantee and read-only thereafter
+engine/src/tally/dose_tables.cpp|neutron_table|function-local static CONST neutron flux-to-dose table, the neutron twin of the above - same guarantee, read-only thereafter
 
 # ---------------------------------------------------------------------------
 # [unscanned] - source regions the compiler did not compile, and so the checker

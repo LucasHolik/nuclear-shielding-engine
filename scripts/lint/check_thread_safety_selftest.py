@@ -80,6 +80,26 @@ alignas(64) double g_aligned[8];                   // EXPECT[shared object] lead
 inline std::vector<double> g_inline;               // EXPECT[shared object] C++17 inline variable
 thread_local int g_tls = 0;                        // EXPECT[thread_local object] safe, but NAMED
 
+// DECLARATIONS LIBCLANG DOES NOT MODEL. Both come back as a bare "unexposed"
+// declaration with a name and no type, so the const test cannot be put to
+// them - and the checker walked straight past both until it was taught to
+// refuse what it cannot classify. Each is shared mutable state at namespace
+// scope, and a tree holding one reported clean.
+template <typename T> std::vector<T> g_var_template;  // EXPECT[cannot classify]
+struct Split { int a; int b; };
+inline Split split_them() { return Split{1, 2}; }
+auto [g_bound_a, g_bound_b] = split_them();        // EXPECT[cannot classify]
+
+// `extern "C"` is a scope of its own, and reading it as one is what tells the
+// two apart: the first is shared state, the second is a const object
+// initialised before main, which is accepted. Both were once refused together
+// as "a scope this checker could not classify".
+extern "C"
+{
+  int g_c_linkage;                                 // EXPECT[shared object] inside extern "C"
+  const int kCLinkage = 3;
+}
+
 struct Bar
 {
 };
@@ -150,6 +170,18 @@ const std::vector<double> kSharedTable = {1.0, 2.0};
 // positive). Asking the type settles it: the object is const.
 void (*const kHandler)(int) = nullptr;
 
+// A CONSTEXPR VARIABLE TEMPLATE. libclang models no type for it, so the const
+// test cannot be asked - but the tokens are the declaration's own and they
+// carry `constexpr`, which is the same question the checker already answers
+// that way. A compile-time constant is not state, template or not.
+template <typename T> constexpr T kScale = T(2);
+
+// An `extern "C"` const object: read-only, initialised before main.
+extern "C"
+{
+  const int kAcceptedLinkage = 5;
+}
+
 // Declarations whose parentheses are a parameter list, in the shapes that used
 // to be read as objects.
 double integrate(const std::vector<double> &xs);
@@ -182,6 +214,7 @@ private:
 ACCEPTED_CPP = """\
 #include "probe/accepted.hpp"
 
+#include <utility>
 #include <vector>
 
 namespace probe
@@ -222,12 +255,23 @@ double integrate(const std::vector<double> &xs)
   return sum + kSharedTable[0] + kAlignedConst[0] + kInlineConst;
 }
 
+// A PER-CALL STRUCTURED BINDING - the shape the real engine already uses in six
+// places. libclang models no type for it either, but it does report storage
+// duration, and a per-call local is not shared by anything. Refusing every
+// unmodelled declaration outright would have turned all six red.
+double first_of(const std::vector<double> &xs)
+{
+  auto [lo, hi] = std::pair<double, double>{xs.empty() ? 0.0 : xs[0], 1.0};
+  return lo * hi * kScale<double>;
+}
+
 } // namespace probe
 """
 
 HAZARDS_CPP = """\
 #include "probe/hazards.hpp"
 
+#include <utility>
 #include <vector>
 
 namespace probe
@@ -258,6 +302,17 @@ double macro_user()
 {
   NSE_TEST_CACHE(hidden_cache);                    // EXPECT[function-local static]
   return hidden_cache;
+}
+
+// A STATIC STRUCTURED BINDING. The per-call twin in accepted.cpp is silent, so
+// what separates them is the storage duration clang reports for the
+// decomposition - not the shape of the declaration, which is identical.
+// Reported ONCE, as the whole `[...]`: the names inside it are that same
+// declaration seen a second time, and libclang hands them over twice over.
+double static_binding_user()
+{
+  static auto [lo, hi] = std::pair<double, double>{1.0, 2.0};  // EXPECT[cannot classify]
+  return lo + hi;
 }
 
 // A static inside a LAMBDA body.
@@ -294,7 +349,9 @@ const int Holder::kShared = 7;
 
 double use_them(double x)
 {
-  return scratch_user(x) + macro_user() + lambda_user(x) + header_counter();
+  return scratch_user(x) + macro_user() + lambda_user(x) + header_counter()
+         + static_binding_user() + g_var_template<double>.size() + g_bound_a
+         + g_c_linkage + kCLinkage;
 }
 
 } // namespace probe
@@ -508,9 +565,9 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
         "\n      ".join(wrong),
     )
     report.check(
-        len(expected) >= 24,
+        len(expected) >= 28,
         "the injected set has been thinned out",
-        f"only {len(expected)} markers, and the floor is 24",
+        f"only {len(expected)} markers, and the floor is 28",
     )
     # The one that cannot be checked by line number alone: a header included by
     # two units must be reported once, not twice.
@@ -591,6 +648,85 @@ def scenario_clean(report: Report, tmp: Path) -> None:
         "shared_pool" in output,
         "and the object it stopped excusing must be reported",
         output.strip(),
+    )
+
+    # AN ENTRY NAMES A FILE AND AN IDENTIFIER, WHICH NEED NOT BE ONE OBJECT. A
+    # second function with a static of the same name used to be excused in
+    # silence by the reason written for the first, which is how an allowlist
+    # stops describing the code it excuses. The real tree had exactly this
+    # shape - two `table`s in dose_tables.cpp under one entry.
+    (root / "engine/src/probe/allowed.cpp").write_text(
+        "#include <vector>\n"
+        "namespace probe {\n"
+        "std::vector<double> &pool() {\n"
+        "  static std::vector<double> shared_pool;\n"
+        "  return shared_pool;\n"
+        "}\n"
+        "std::vector<double> &other_pool() {\n"
+        "  static std::vector<double> shared_pool;\n"
+        "  return shared_pool;\n"
+        "}\n"
+        "} // namespace probe\n",
+        encoding="utf-8",
+    )
+    write_rules(
+        rules,
+        allowlist=[
+            "engine/src/probe/allowed.cpp|shared_pool|one reason, and now two objects"
+        ],
+        unscanned=[],
+    )
+    code, output = run_checker(root, rules)
+    report.check(
+        code == 1 and "matches 2 different objects" in output,
+        "one allowlist entry must not excuse two objects in silence",
+        output.strip(),
+    )
+
+
+def scenario_mutable_is_not_allowlistable(report: Report, tmp: Path) -> None:
+    """Trying to allowlist a `mutable` member is refused, and SAID so.
+
+    It was already refused - the member is reported either way - but the entry
+    was then reported as matching nothing in the tree, which is false and tells
+    the reader to delete the construct along with it. The one instruction that
+    does not work on the one member that cannot be allowlisted.
+    """
+    root = tmp / "mutable"
+    build_tree(root, with_hazards=False)
+    (root / "engine/include/probe/holder.hpp").write_text(
+        "#pragma once\n"
+        "namespace probe {\n"
+        "class Holder {\n"
+        "public:\n"
+        "  double get() const { return cache_; }\n"
+        "private:\n"
+        "  mutable double cache_ = 0.0;\n"
+        "};\n"
+        "} // namespace probe\n",
+        encoding="utf-8",
+    )
+    (root / "engine/src/probe/holder.cpp").write_text(
+        '#include "probe/holder.hpp"\n'
+        "namespace probe { double get_it(const Holder &h) { return h.get(); } }\n",
+        encoding="utf-8",
+    )
+    rules = tmp / "mutable-rules.txt"
+    write_rules(
+        rules,
+        allowlist=["engine/include/probe/holder.hpp|cache_|somebody tried"],
+        unscanned=[],
+    )
+    code, output = run_checker(root, rules)
+    report.check(
+        code == 1 and "cannot be allowlisted" in output,
+        "an allowlist entry for a `mutable` member must be refused as such",
+        output.strip()[:400],
+    )
+    report.check(
+        "matches nothing in the tree" not in output,
+        "and must not also be reported as matching nothing - it matches",
+        output.strip()[:400],
     )
 
 
@@ -790,6 +926,7 @@ def main(argv: list[str]) -> int:
         tmp = Path(text)
         scenario_hazards(report, tmp)
         scenario_clean(report, tmp)
+        scenario_mutable_is_not_allowlistable(report, tmp)
         scenario_skipped_region(report, tmp)
         scenario_broken_tree(report, tmp)
         scenario_symlinks(report, tmp)
