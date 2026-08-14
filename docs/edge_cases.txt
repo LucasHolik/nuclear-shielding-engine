@@ -269,24 +269,39 @@ TALLIES (engine/include/nse/tally/)
   the way out - the version of the fault that leaves the tallies looking
   right. Refused at the same door, at the second G2a review pass.
 
-* THE THREAD-SAFETY SCAN REFUSES A CONST POINTER TO A FUNCTION (Phase 9 G2a
-  review R8). `void (*const kHandler)(int) = nullptr;` at namespace scope is
-  read-only shared state and is perfectly safe, and the scan reports it
-  anyway, as "an object with no const/constexpr/thread_local". The reason is
-  that the scan classifies on the declaration's leading SPECIFIER, and this
-  declaration's `const` is inside the declarator rather than in front of the
-  type - so what it says is literally true and its advice is actionable.
-  ACCEPTABLE for three reasons rather than one: the scan already does exactly
-  this to `double *const p`, so it is consistent rather than a new special
-  case; the fix is one word (`constexpr`, which the scan accepts) or one
-  allowlist entry with the reason written beside it; and it errs toward
-  refusing, which is this file's doctrine for anything it cannot separate
-  without name lookup. It arrived with the fix that stopped a POINTER TO A
-  FUNCTION being classified as a function - `double (*g_fn)(double a)` holds a
-  real parameter list, which is what made the shared hook slot invisible - and
-  buying that back would mean teaching the scan that a function pointee is not
-  writable, a rule with more edges than the false positive has cost. No such
-  declaration exists in the engine.
+* THE THREAD-SAFETY SCAN REFUSED A CONST POINTER TO A FUNCTION (Phase 9 G2a
+  review R8) - RETIRED at G2b, along with the scan itself. It was a false
+  positive on `void (*const kHandler)(int) = nullptr;`, whose `const` sits
+  inside the declarator where a text scan reading leading specifiers could not
+  see it. The replacement asks clang for the object's TYPE, which is
+  const-qualified, so the shape is simply accepted; it is in the checker's
+  self-test as an accepted construct, which is where a retired edge case
+  belongs.
+
+* THE THREAD-SAFETY CHECK SEES ONE PLATFORM'S CODE, AND SAYS WHICH LINES IT DID
+  NOT SEE (Phase 9 G2b). It reads clang's AST rather than the source text, so a
+  declaration inside an inactive `#if` branch is not merely unparsed - it is not
+  in the AST at all. Three regions of engine/src/data/mapped_file.cpp are the
+  whole of that today (the Windows halves of its include block, `release()` and
+  `map()`), and they are DECLARED, line range and reason, under [unscanned] in
+  scripts/lint/thread_safety_rules.txt. Acceptable because the gap cannot grow
+  quietly: the checker reports every preprocessor-skipped region it meets, an
+  undeclared one is an error, and a declaration that no longer matches a real
+  skipped region is an error too - so a new `#if` fails the check until somebody
+  writes down what they put behind it. The Windows branch was read by hand at
+  the D16 audit and declares only function locals; its POSIX twin, which IS
+  scanned, is the same shape.
+
+* AND IT RUNS ON LINUX ONLY, which is a REDUCTION in reach and is recorded as
+  one (Phase 9 G2b). The text scan it replaced was a ctest case and ran wherever
+  ctest ran - three OSes, no dependencies. The AST checker needs libclang and a
+  clang installation, which have no business in the engine's build, so it lives
+  in the lint job beside the formatters. What is lost is not coverage of code
+  but coverage of HOSTS: the engine's sources are the same bytes everywhere, and
+  the one construct whose visibility genuinely differs by platform is the
+  `#if defined(_WIN32)` branch above - which the text scan could read and this
+  one cannot, and which is why that entry exists rather than being folded into
+  this one.
 
 * MERGING IS NOT ASSOCIATIVE, and nothing claims it is. Chan's combination in
   floating point is order-dependent in its last ulps, like every other

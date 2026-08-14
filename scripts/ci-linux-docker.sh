@@ -159,7 +159,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
   }
 
   run_lint() {
-    echo "::: lint (formatting, C++ and Python, + the Python lint rules) :::"
+    echo "::: lint (formatting, the Python lint rules, and thread safety) :::"
     # Two different questions, and the job asks both:
     #   FORMAT  every C++ and Python file is a fixed point under the PINNED
     #           formatters (.clang-format and tools/data_pipeline/pyproject.toml
@@ -169,9 +169,18 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     #           defaults. The data pipeline is Phase 0's project gate and its
     #           own pytest suite runs nowhere yet (future_work.txt FW-1 Part B), so this is
     #           the only automated check it has.
+    #   THREADS the engine still declares no shared mutable state (plan.txt D16
+    #           / G2-D1(b)), asked of clang's AST rather than of the source
+    #           text. The image carries libclang and clang for it (see
+    #           docker/Dockerfile), which is also what the sanitiser leg builds
+    #           with.
     scripts/format.sh --check
-    echo "==> ruff check tools/data_pipeline"
-    ruff check tools/data_pipeline
+    echo "==> ruff check tools/data_pipeline scripts/lint"
+    ruff check tools/data_pipeline scripts/lint
+    echo "==> thread safety (engine AST scan)"
+    scripts/lint/check_thread_safety.py
+    echo "==> thread safety (the checker's own self-test)"
+    scripts/lint/check_thread_safety_selftest.py
   }
 
   for job in $JOBS; do

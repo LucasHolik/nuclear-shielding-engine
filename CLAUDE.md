@@ -115,11 +115,21 @@ and do not let it drift from the code.
   carry a default job list, and the parity check reads both — that is the
   intended redundancy, since a drifting default is exactly what it is for. `lint`
   is the static-check job — formatting for **both** languages under the pinned
-  formatters, and ruff's rule set over `tools/data_pipeline` — and it is
-  Linux-only for a different reason from `app-smoke`'s: both tools read
-  committed text and return the same verdict on every OS, so the other
+  formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and
+  the **thread-safety check** (`scripts/lint/check_thread_safety.py`, plus the
+  self-test that drives it) — and it is
+  Linux-only for a different reason from `app-smoke`'s: these tools read
+  committed source and return the same verdict on every OS, so the other
   platforms would buy nothing, where the C++ jobs exist *because* the platform
-  is the thing under test. A runner's job must reproduce the
+  is the thing under test. The thread-safety check is the one that qualifies
+  that sentence, and the qualification is written down rather than glossed: it
+  reads clang's **AST**, so it sees what the compiler compiled on THIS host, and
+  an inactive `#if` branch is invisible to it. Every preprocessor-skipped region
+  in the engine is therefore declared in `scripts/lint/thread_safety_rules.txt`
+  with the reason it is not scanned, an undeclared one is an error, and
+  `docs/edge_cases.txt` carries both halves. It needs libclang and a clang
+  installation, which is why it is a lint step and not a ctest case — that
+  dependency has no business in the engine's build. A runner's job must reproduce the
   ci.yml job of the **same name on the same OS**, including which platforms it
   runs on. Changing a job means changing it in both. This is not tidiness:
   the local runners are the only CI most changes ever see, so a job that
@@ -174,8 +184,9 @@ and do not let it drift from the code.
   `ubuntu-24.04-arm` and `windows-latest` + `windows-11-arm`; `app-smoke` runs
   on both Linux runners (llvmpipe is a software rasteriser either way); macOS is
   arm64 alone, because every modern Mac is, and `lint` is one platform for the
-  reason it is one OS — clang-format and ruff read committed text and return the
-  same verdict everywhere. AArch64 is not decoration here: it is the
+  reason it is one OS — clang-format, ruff and the thread-safety check read
+  committed source and return the same verdict on every machine of a given
+  platform. AArch64 is not decoration here: it is the
   architecture that broke `catch_discover_tests` on a non-ASCII test name (the
   ASCII rule above), which parses fine on x86-64 — a class of defect a
   single-architecture matrix is structurally blind to. Parity stays per **OS**,
