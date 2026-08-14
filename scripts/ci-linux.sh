@@ -30,9 +30,15 @@
 #     pyproject.toml), and the pip wheels are the same binary on every OS:
 #         pip install clang-format==22.1.8 ruff==0.16.1
 #     Set CLANG_FORMAT=<path> / RUFF=<path> if they are not on PATH.
+#   - for lint's thread-safety check: libclang's Python bindings AND a clang
+#     installation. The wheel ships the library but not the builtin headers
+#     (stddef.h and friends), which is what the clang binary is asked for:
+#         pip install libclang==18.1.1 && sudo apt-get install -y clang
+#     Set CLANG=<path> to point at a clang, or NSE_CLANG_RESOURCE_DIR=<dir> to
+#     name its resource directory outright.
 #   On Debian/Ubuntu:
 #     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
-#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri
+#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang
 #
 # Usage:
 #     scripts/ci-linux.sh [options] [job ...]
@@ -155,7 +161,7 @@ run_debug_build() {
 }
 
 run_lint() {
-  echo "::: lint (formatting, C++ and Python, + the Python lint rules) :::"
+  echo "::: lint (formatting, the Python lint rules, and thread safety) :::"
   # Two different questions, and the job asks both:
   #   FORMAT  every C++ and Python file is a fixed point under the PINNED
   #           formatters. The version is part of the style (.clang-format and
@@ -167,10 +173,21 @@ run_lint() {
   #           data pipeline is Phase 0's project gate and its own pytest suite
   #           still runs nowhere (future_work.txt FW-1 Part B), so this is the only
   #           automated check it has.
+  #   THREADS the engine still declares no shared mutable state (plan.txt D16 /
+  #           G2-D1(b)). This one is not a formatter and not a text scan: it
+  #           puts the question to clang's AST, so it needs libclang and a
+  #           clang installation. It lives here rather than in ctest because
+  #           that dependency has no business in the build - and because the
+  #           text scan it replaced spent five review passes learning C++
+  #           declaration syntax and never finished.
   "${SCRIPT_DIR}/format.sh" --check
   RUFF_BIN="${RUFF:-ruff}"
-  echo "==> ${RUFF_BIN} check tools/data_pipeline"
-  "${RUFF_BIN}" check tools/data_pipeline
+  echo "==> ${RUFF_BIN} check tools/data_pipeline scripts/lint"
+  "${RUFF_BIN}" check tools/data_pipeline scripts/lint
+  echo "==> thread safety (engine AST scan)"
+  "${SCRIPT_DIR}/lint/check_thread_safety.py"
+  echo "==> thread safety (the checker's own self-test)"
+  "${SCRIPT_DIR}/lint/check_thread_safety_selftest.py"
 }
 
 for job in "${SELECTED[@]}"; do
