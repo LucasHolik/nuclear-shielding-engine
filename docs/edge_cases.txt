@@ -2177,3 +2177,35 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   "out of memory" rests on the signal pattern and on the x86-64/arm64
   difference rather than on a measured peak RSS. If it recurs at 4, that is the
   measurement to take before lowering the number again.
+
+* LIBCLANG DOES NOT MODEL ALL OF C++, AND THE THREAD-SAFETY CHECK REFUSES WHAT
+  IT CANNOT READ (Phase 9 G2b). Two declaration shapes come back from libclang
+  18 as a bare "unexposed" cursor carrying a name and NO TYPE: a variable
+  template (`template <typename T> std::vector<T> g_pool;`) and a structured
+  binding (`auto [a, b] = f();`). The const test the checker leans on everywhere
+  else is a question about the type, so it cannot be put to either of them.
+  They are therefore REFUSED at any scope the workers share, the same way an
+  unclassifiable scope is, and allowlisted with a reason if they are in fact
+  safe. Two things soften it and both are exact rather than guessed: `constexpr`
+  is read off the declaration's own tokens (the machinery that already answers
+  that question, macro guard included), so a `constexpr` variable template is
+  accepted as the compile-time constant it is; and clang DOES report storage
+  duration for a structured binding's decomposition, so a per-call `auto [a, b]`
+  is an ordinary local and only a `static` one is refused. That second point is
+  not hypothetical - the engine uses per-call structured bindings in six places
+  today, and a checker that refused the shape outright would have turned all six
+  red. ACCEPTABLE because the direction of the refusal is the safe one: a
+  `const` (but not `constexpr`) variable template needs an allowlist entry it
+  arguably should not, which costs one line and a reason, where the alternative
+  cost was the one actually paid before this - a namespace-scope
+  `template <typename T> std::vector<T>` reported the tree CLEAN.
+
+* AND A STRUCTURED BINDING IS EXPOSED THREE TIMES, SO IT IS REPORTED ONCE. At
+  namespace scope libclang hands over `[a, b]`, the decomposition, plus `a` and
+  `b` again as SIBLINGS of it as well as its children - one declaration, five
+  cursors. The sibling copies carry the same name at the same line and column as
+  the children, which is what makes them exactly identifiable, so they are
+  dropped and the decomposition is reported as the whole declaration. Same rule
+  as the static data member declared in a header and defined in a .cpp: one
+  object, one finding, one allowlist entry - a reader who is told twice fixes it
+  twice.
