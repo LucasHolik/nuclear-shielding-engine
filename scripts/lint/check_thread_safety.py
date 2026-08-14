@@ -296,6 +296,26 @@ def resource_dir() -> str:
     return out.stdout.strip()
 
 
+def resource_dir_major(directory: str) -> int:
+    """The clang major version the builtin headers belong to, or 0.
+
+    Not a gate, a DIAGNOSIS. The library comes from a pinned wheel and the
+    headers come from whatever clang the host installed, so the two majors can
+    differ - and when they differ enough to matter, what the user sees is a wall
+    of errors from inside <cstddef> that say nothing about why. Refusing the
+    mismatch outright would be worse: most of the time it is harmless, and a
+    check that will not run is not safer than one that runs. So it is recorded
+    and mentioned in the failure report if the parses do fail.
+
+    The path is `.../lib/clang/<major>` on every clang that has this flag.
+    """
+    for part in reversed(Path(directory).parts):
+        head, _, _ = part.partition(".")
+        if head.isdigit():
+            return int(head)
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Classification. Every question below is answered by the AST rather than by
 # looking at the text, which is the whole point of the rewrite.
@@ -482,13 +502,29 @@ class TuResult:
 
 
 def _relative(repo: Path, path: str) -> str | None:
-    """`path` as a repo-relative POSIX path, or None if it is outside the roots."""
+    """`path` as a repo-relative POSIX path, or None if it is outside the roots.
+
+    THE ONE DEFINITION OF A FILE'S NAME, and it has to be: the paths clang
+    reports and the paths the glob found are compared against each other to
+    decide which engine files were covered, so if the two were spelled by two
+    different bits of code they would disagree the first time the repository sat
+    behind a SYMLINK - every file would look uncovered, get re-parsed on its own,
+    and still not match. `realpath` on both sides is what makes them the same
+    string. (The check is Linux-only today, where /tmp is usually real; a macOS
+    /tmp is a symlink to /private/tmp, which is exactly the shape of that fault.)
+
+    The root test is a PATH-BOUNDARY test rather than a string prefix, so a
+    future `engine/includes/` or `engine/src_generated/` is outside the scan
+    roots instead of silently inside them.
+    """
     try:
         rel = Path(os.path.realpath(path)).relative_to(repo)
     except ValueError:
         return None
     text = rel.as_posix()
-    return text if text.startswith(SCAN_ROOTS) else None
+    if any(text == root or text.startswith(root + "/") for root in SCAN_ROOTS):
+        return text
+    return None
 
 
 def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
@@ -668,9 +704,27 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
         for item in payload:
             absorb(scan_translation_unit(item))
 
-    uncovered = sorted(
-        {Path(s).relative_to(repo).as_posix() for s in sources} - covered
-    )
+    # Named through _relative for the reason written on it: the coverage
+    # comparison only means something if both sides spell a file the same way.
+    #
+    # A source the glob found and _relative cannot name is a SYMLINK OUT OF THE
+    # TREE, and it is an error rather than a file quietly dropped from the set.
+    # Dropping it is the tempting reading - it is not "in" the roots once
+    # resolved - and it would mean a header symlinked in from elsewhere was
+    # never checked and never mentioned, which is the exact failure this whole
+    # file is built to refuse.
+    all_sources: set[str] = set()
+    for source in sources:
+        name = _relative(repo, source)
+        if name is None:
+            errors.append(
+                f"{source}: this file is under a scan root but resolves outside "
+                "the repository (a symlink?), so the checker cannot name it and "
+                "will not pretend to have scanned it."
+            )
+        else:
+            all_sources.add(name)
+    uncovered = sorted(all_sources - covered)
     standalone = len(uncovered)
     if uncovered and not errors:
         payload = [(str(repo), str(repo / rel), resource) for rel in uncovered]
@@ -696,6 +750,15 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
         )
         for error in sorted(set(errors))[:40]:
             print(f"  {error}")
+        headers_major = resource_dir_major(resource)
+        if headers_major and major and headers_major != major:
+            print(
+                f"\n  LIKELY CAUSE: libclang is {major} and the builtin headers "
+                f"in {resource} belong to clang {headers_major}. The library "
+                "comes from the pinned wheel and the headers from the host's "
+                "clang, so install a matching one, set CLANG=<path> to it, or "
+                "point NSE_CLANG_RESOURCE_DIR at its resource directory."
+            )
         return 1
 
     report: list[str] = []
@@ -785,7 +848,7 @@ def main(argv: list[str]) -> int:
     )
     options = parser.parse_args(argv)
 
-    repo = Path(options.repo).resolve()
+    repo = Path(os.path.realpath(options.repo))
     rules_path = Path(options.rules).resolve()
     if not rules_path.is_file():
         die(f"check_thread_safety.py: no rules file at {rules_path}")
