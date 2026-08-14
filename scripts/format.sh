@@ -7,7 +7,7 @@
 #     Python  -> ruff format    (tools/data_pipeline/pyproject.toml: 4-space)
 #
 # C++ is formatted under engine/, app/, cli/, and tests/. Python is formatted
-# under tools/data_pipeline/.
+# under tools/data_pipeline/ and scripts/lint/.
 #
 # BOTH FORMATTER VERSIONS ARE PINNED - clang-format's major (see .clang-format)
 # and ruff's 0.x minor (see tools/data_pipeline/pyproject.toml's [dev] extra),
@@ -137,7 +137,14 @@ fi
 
 # --- Python (ruff format) ----------------------------------------------------
 if [[ "${DO_PY}" -eq 1 ]]; then
-  PY_DIR="tools/data_pipeline"
+  # TWO PYTHON TREES NOW, and the second one is not the pipeline: the lint
+  # job's thread-safety checker lives in scripts/lint/ (see
+  # check_thread_safety.py). It is formatted and linted under the same pinned
+  # ruff for the same reason everything else is - a tool nobody formats is a
+  # tool whose diffs are noise - and it uses tools/data_pipeline's ruff settings
+  # by proximity to nothing, i.e. ruff's defaults, which is what a standalone
+  # script wants.
+  PY_DIRS=("tools/data_pipeline" "scripts/lint")
   # The pinned series, and the exact build the committed formatting was produced
   # by. ruff is 0.x, so the SERIES is major.minor. Keep both in step with
   # pyproject.toml's [dev] extra when bumping.
@@ -177,13 +184,13 @@ if [[ "${DO_PY}" -eq 1 ]]; then
   fi
 
   if [[ "${CHECK}" -eq 1 ]]; then
-    echo "==> ${RUFF_BIN} ${ruff_version} format --check ${PY_DIR}"
-    if ! "${RUFF_BIN}" format --check "${PY_DIR}"; then
+    echo "==> ${RUFF_BIN} ${ruff_version} format --check ${PY_DIRS[*]}"
+    if ! "${RUFF_BIN}" format --check "${PY_DIRS[@]}"; then
       status=1
     fi
   else
-    echo "==> ${RUFF_BIN} ${ruff_version} format ${PY_DIR}"
-    "${RUFF_BIN}" format "${PY_DIR}"
+    echo "==> ${RUFF_BIN} ${ruff_version} format ${PY_DIRS[*]}"
+    "${RUFF_BIN}" format "${PY_DIRS[@]}"
   fi
 fi
 

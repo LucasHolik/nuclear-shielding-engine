@@ -1,0 +1,50 @@
+# thread_safety_rules.txt - the declared exceptions to the D16 rule.
+#
+# Read by scripts/lint/check_thread_safety.py. Two sections, both checked in
+# BOTH DIRECTIONS: an entry that matches nothing in the tree is an error, just
+# as an unmatched construct is. A list nobody prunes stops describing the code
+# it excuses, and the case worth catching is the one where a construct was
+# renamed or moved and its entry now excuses a name that no longer exists while
+# the real one goes unwatched.
+#
+# Blank lines and `#` comments are ignored. No field may contain a `|`.
+
+# ---------------------------------------------------------------------------
+# [allowlist] - shared objects that are allowed to exist, and why each is safe.
+#
+#   <path relative to the repo root>|<identifier>|<why it is safe>
+#
+# This is the whole of the engine's shared-object surface as the D16 audit
+# found it (plan.txt, "STAGE G2 - AS LANDED", C1). Adding an entry is a
+# deliberate act with a reason attached.
+# ---------------------------------------------------------------------------
+[allowlist]
+engine/src/physics/process.cpp|photons|thread_local scratch buffer for the relaxation cascade's fluorescence photons - one per thread, cleared before every use, never read across a call
+engine/src/physics/electron_process.cpp|photons|thread_local scratch buffer, the electron-side twin of the above - one per thread, cleared before every use
+engine/src/data/multiple_scattering_sampler.cpp|cdf|thread_local scratch buffer for the elastic-scattering inverse-CDF draw - one per thread, assign()ed to its full size before every use
+engine/src/data/presets.cpp|entries|function-local static CONST catalogue, initialised once on first call under the C++11 magic-static guarantee and read-only thereafter - handed out as a const reference
+engine/src/tally/dose_tables.cpp|table|function-local static CONST flux-to-dose table (photon and neutron, one each), initialised once under the magic-static guarantee and read-only thereafter
+
+# ---------------------------------------------------------------------------
+# [unscanned] - source regions the compiler did not compile, and so the checker
+# did not see.
+#
+#   <path relative to the repo root>|<first line>-<last line>|<why it is not scanned>
+#
+# THIS SECTION IS WHAT MAKES THE CHECKER'S REACH HONEST. It reads an AST, so it
+# sees exactly what the compiler compiled on THIS host and nothing else: a
+# declaration inside an inactive `#if` branch is not in the AST at all, and a
+# checker that quietly ignored that would report "clean" over code it never
+# looked at - the exact failure this whole family of checks exists to prevent.
+# So every preprocessor-skipped region in an engine source must be declared
+# here, with what is inside it and who has looked. An undeclared one is an
+# error, which means the blind spot cannot GROW without somebody writing down
+# what they added to it.
+#
+# The line numbers are the `#if` / `#else` line and the matching `#endif` line,
+# as the compiler reports them.
+# ---------------------------------------------------------------------------
+[unscanned]
+engine/src/data/mapped_file.cpp|9-13|the Windows half of the include block (windows.h and its two lead-in defines). Not compilable on a POSIX host, so no AST covers it. It declares no object - three preprocessor directives and an include
+engine/src/data/mapped_file.cpp|65-67|the Windows half of MappedFile::release - a single UnmapViewOfFile call on a member. No declaration of any kind
+engine/src/data/mapped_file.cpp|108-157|the Windows half of MappedFile::map. Reviewed by hand at the D16 audit (plan.txt C1, item 4): it declares only function locals - HANDLE, LARGE_INTEGER, void * - and writes only the MappedFile it returns. The POSIX twin below it IS scanned, and the two are the same shape

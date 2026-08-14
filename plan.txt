@@ -1884,6 +1884,8 @@ gates that actually decide the threading question are V-P9a and TSan) or
 replace the mechanism - a clang AST query, in the lint job, using the clang
 the sanitiser leg already requires. What it should NOT do is buy a ninth pass
 of the same kind and read the result as convergence.
+[ANSWERED AT G2b-C0, before C4: REPLACED. See "G2b-C0 - THE GUARD, REPLACED
+BEFORE THE REDUCTION IS WRITTEN" at the foot of this stage log.]
 
 C1 (P9.7) - THE D16 THREAD-SAFETY AUDIT
 .......................................
@@ -2755,10 +2757,77 @@ WHAT G2b INHERITS
     chunking.
   * A SCAN THAT WILL SPEAK UP the next time shared writable state appears -
     with the caveat recorded under HOW IT LANDED above, which is the honest
-    version of this line.
+    version of this line. [SUPERSEDED AT G2b-C0, below: the scan was replaced
+    rather than accepted, and what G2b actually inherits is the AST checker.]
 
 Nothing calls the reduction yet - C4 is the first caller, and it is the last
 commit in the stage with no threads in it.
+
+
+G2b-C0 - THE GUARD, REPLACED BEFORE THE REDUCTION IS WRITTEN
+............................................................
+
+G2a's closing note left G2b a choice about tests/process/check_thread_safety
+.cmake: accept it as the best-effort tripwire it is, or replace the mechanism
+with a clang AST query in the lint job. DECIDED (by Lucas, before C4): REPLACE
+IT, on the argument that a guard which has not converged is not a guard you can
+lean on while writing the first threaded code in the project.
+
+WHAT LANDED. scripts/lint/check_thread_safety.py, ~500 lines of Python over
+libclang, plus scripts/lint/thread_safety_rules.txt (the declarations) and
+scripts/lint/check_thread_safety_selftest.py (the driver). The two cmake files
+are deleted, and with them their two ctest cases - the suite is 473 where it was
+475. THE RULE IS UNCHANGED; only who answers it changed. Every variable with
+static or thread storage duration and every `mutable` member, asked of the AST:
+constexpr and const-before-main are accepted, everything else shared needs an
+allowlist entry with a reason, and a `mutable` member is refused outright and
+cannot be allowlisted. The allowlist is the same five objects, moved to the
+rules file, still checked in both directions.
+
+WHY THE AST SETTLES WHAT THE TEXT COULD NOT, in one line each, because these are
+the twenty-one gaps in the shape they now take:
+  * `const double *p` is a non-const pointer because clang says the TYPE is not
+    const-qualified - not because a regex found a `*` outside a template
+    argument;
+  * a mutable LAMBDA is not a FieldDecl, so it cannot be reported as one;
+  * `Foo f(Bar);` versus `Foo f(g_seed);` - the vexing parse the text scan could
+    only REFUSE - is decided by name lookup, which is what a compiler is;
+  * a `static` produced by a MACRO is an ordinary VarDecl. No text scan can see
+    that one at all, and the self-test now carries it.
+
+WHAT IT COST, both of them recorded in docs/edge_cases.txt rather than glossed:
+  (a) THE CHECK IS LINUX-ONLY NOW. It was a ctest case and ran on three OSes; it
+      needs libclang and a clang installation, which do not belong in the
+      engine's build, so it runs in the lint job beside the formatters. What is
+      lost is coverage of HOSTS, not of code - with one exception, which is (b);
+  (b) AN AST IS ONE PLATFORM'S. An inactive `#if` branch is not in it. So the
+      checker reports every preprocessor-skipped region it meets and REFUSES any
+      that is not declared in the rules file with a reason - three regions of
+      mapped_file.cpp (the Windows halves of its includes, release() and map())
+      are the whole of it today. The gap cannot grow silently: a new `#if` fails
+      the check until somebody writes down what is behind it. This is the one
+      thing the text scan could read and this one cannot.
+
+DRIVEN, IN BOTH DIRECTIONS, AND THEN THE DRIVER WAS DRIVEN. 24 constructs
+injected into a synthetic engine tree, each carrying the VERDICT it must be
+reported under, and the comparison is set equality - so a miss, a false positive
+and a right-line-wrong-answer are three failures rather than one. Around 20
+constructs that must NOT be reported sit in the same tree, nearly every one a
+false positive the text scan produced at some point. Then 8 MUTATIONS of the
+checker (stop reporting mutable members, accept every function-local static,
+ignore parse errors, stop reporting undeclared skipped regions, drop the
+canonical-declaration de-duplication, never notice a stale allowlist entry,
+accept a thread_local silently, stop walking into function bodies): 7 were
+caught immediately and the eighth was NOT - disabling the thread_local branch
+still reported the right lines, under the wrong verdict, because the test only
+compared locations. That is why the markers carry verdicts, and with them all 8
+are caught. The real tree is in it too: one static injected into
+engine/src/geometry/csg_navigator.cpp is reported at its line, by name.
+
+MEASURED HERE: 20 s over the real engine (113 sources, 43 translation units,
+4 jobs), 26 s for the self-test including the real-tree scenario. The engine
+comes back clean, which is the same verdict the text scan gave - the point of
+the change is what happens to the NEXT construct, not this one.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
