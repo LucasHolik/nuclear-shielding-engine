@@ -14,8 +14,11 @@ FROM ubuntu:24.04
 #     build deps (the "Install Linux GLFW build deps" step).
 #   - xvfb libgl1-mesa-dri : headless X server + software GL (llvmpipe) for the
 #     app-smoke job's "Smoke run (60 frames, headless X)" step.
-#   - clang + libclang-rt-dev : the SANITISER leg only (scripts/sanitiser/),
-#     which is a clang build on every host. The five ci.yml jobs above still use
+#   - clang + libclang-rt-dev : the SANITISER leg (scripts/sanitiser/) and, for
+#     `clang` alone, the lint job's thread-safety check, which borrows the
+#     builtin headers (stddef.h and friends) that the libclang wheel does not
+#     ship. The sanitiser half is the expensive one, and it is a clang build on
+#     every host. The five ci.yml jobs above still use
 #     gcc, so this adds a compiler the main leg never invokes - paid for because
 #     gcc's ASan runtime on aarch64 is ~189x on allocation-heavy code against
 #     clang's ~3x, which makes the leg unusable from an Apple-Silicon host. See
@@ -58,9 +61,16 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 # these two lines in step with those two files.
 # --break-system-packages: Ubuntu 24.04 marks its python3 as externally managed
 # (PEP 668), and this image is a single-purpose CI container, not a workstation.
+#
+# libclang is the third of them and the odd one out: not a formatter, but the
+# bindings the lint job's thread-safety check puts its question to (see
+# scripts/lint/check_thread_safety.py). It reads clang's AST rather than the
+# source text, and it borrows builtin headers from the `clang` installed above -
+# the wheel ships the library and not stddef.h.
 RUN pip install --no-cache-dir --break-system-packages \
       clang-format==22.1.8 \
-      ruff==0.16.1
+      ruff==0.16.1 \
+      libclang==18.1.1
 
 # The repo is bind-mounted here at run time (see scripts/ci-linux-docker.sh); nothing
 # from the source tree is baked into the image, so the image stays valid across

@@ -21,28 +21,29 @@ name: Sanitisers
 #   keeps it honest.
 #
 #   CADENCE. ci.yml fires on workflow_dispatch and on version tags; this leg
-#   wants a nightly. A `schedule:` on ci.yml would fire all twelve of its jobs
-#   every night to get one, and gating them apart with `if:` would make one
-#   workflow describe two different things.
+#   is dispatched on its own occasions (see the trigger note below — it was a
+#   nightly until G2b). One workflow per cadence keeps each file describing
+#   one thing; gating jobs apart inside ci.yml with `if:` would not.
 #
 # The separation costs nothing in enforcement: check_ci_parity.cmake reads a
 # LIST of legs, this is one of them, and a workflow under .github/workflows/
 # that is not a declared leg is an error there rather than a silence.
 #
-# WHO NOTICES WHEN IT GOES RED — decided here rather than discovered later,
-# because a nightly job nobody reads is worse than no nightly job. GitHub sends
-# scheduled-workflow failure notifications to the user who most recently
-# EDITED the cron schedule, so ownership follows this file: whoever changes the
-# line below owns the red builds after it. Two consequences of `schedule:`
-# worth knowing before you rely on it — it runs only on the default branch, so
-# a break on a feature branch waits for the merge; and GitHub disables
-# scheduled workflows in a repository with 60 days of no activity, and emails
-# before it does.
+# MANUAL ONLY, and the nightly it replaced is a recorded decision, not a
+# default nobody chose. This leg ran on a 03:00 UTC cron until stage G2b;
+# hosted runs are now dispatch-only across BOTH workflows (decided by Lucas,
+# G2b), so nothing on GitHub runs without a human starting it, and the
+# sanitiser cadence is whoever runs it — before a merge that touches memory
+# handling, before a release, or `scripts/sanitiser/sanitise-linux.sh`
+# locally, which is the same job byte for byte. What the cron bought and this
+# gives up: a red that arrives the morning after the commit that caused it,
+# with one day's suspects, instead of surfacing whenever the next manual run
+# happens to be. If drift is noticed here, the cron to restore is
+# `0 3 * * *` — off-peak, far from any tag push — and GitHub's `schedule:`
+# has two properties worth re-reading first (it runs only on the default
+# branch, and it is disabled after 60 days of repo inactivity; ownership of
+# failure mail follows whoever last edited the cron line).
 on:
-  schedule:
-    # 03:00 UTC nightly — off-peak, so the job is not queued behind a working
-    # day, and far from any tag push.
-    - cron: "0 3 * * *"
   workflow_dispatch:
 
 jobs:
