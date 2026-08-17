@@ -642,6 +642,24 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
         f"{len(wrong)} construct(s) reported under the wrong verdict",
         "\n      ".join(wrong),
     )
+    # THE ONE PAIR SUBSTRING MATCHING CANNOT TELL APART: `function-local
+    # static` is a prefix of `function-local static const object`, so the
+    # check above would pass a checker that called every function-local
+    # static a const one. The distinction is advisory (both need an allowlist
+    # entry), but a verdict that misdescribes the object is still a wrong
+    # answer, so the plain flavour is pinned from the other side.
+    mislabelled = [
+        f"{p}:{n}"
+        for (p, n), verdict in sorted(expected.items())
+        if verdict == "function-local static"
+        and (p, n) in actual
+        and "const object" in " ".join(actual[(p, n)])
+    ]
+    report.check(
+        not mislabelled,
+        "a non-const function-local static must not be reported as a const one",
+        "\n      ".join(mislabelled),
+    )
     # ONE CONSTRUCT, ONE FINDING - asserted rather than assumed. Every marked
     # line here carries exactly one construct, so any line reported twice is a
     # de-duplication that stopped working: a structured binding handed over as
@@ -1087,7 +1105,7 @@ def scenario_symlinks(report: Report, tmp: Path) -> None:
     )
     code, output = run_checker(linked_root, rules)
     report.check(
-        code == 2 and "resolves outside the repository" in output,
+        code == 2 and "resolves outside the scan roots" in output,
         "a source symlinked in from outside must be refused, not skipped",
         output.strip()[:400],
     )
@@ -1095,6 +1113,77 @@ def scenario_symlinks(report: Report, tmp: Path) -> None:
         "elsewhere.hpp" in output,
         "and the refusal must name the file",
         output.strip()[:400],
+    )
+
+    # THE DIRECTORY TWIN of that file symlink, and the silent one: pathlib's
+    # `**` does not follow a directory symlink, so nothing behind it was ever
+    # globbed - not scanned, and not reported as unscanned - and the walk
+    # pruned its cursors with the system headers. Refused at enumeration now,
+    # before any parse runs.
+    (linked_root / "engine/include/probe/elsewhere.hpp").unlink()
+    (linked_root / "engine/include/probe/linked").symlink_to(
+        outside, target_is_directory=True
+    )
+    code, output = run_checker(linked_root, rules)
+    report.check(
+        code == 2 and "directory symlink under a scan root" in output,
+        "a directory symlink under a scan root must be refused, not skipped",
+        output.strip()[:400],
+    )
+
+
+def scenario_reach(report: Report, tmp: Path) -> None:
+    """What the engine COMPILES is what gets scanned - not what the glob met.
+
+    Two holes with the same silent-clean shape, both found by driving the
+    checker rather than by an engine failure:
+      * an engine unit including a REPOSITORY file outside the scan roots (a
+        `../../app/` reach-around, or one day a generated header). The walk
+        pruned it with the system headers, so a shared `inline int` in it was
+        never looked at and the tree reported clean;
+      * a C++ source under the roots with a suffix the glob did not enumerate
+        (.inl and its relatives), included by nothing - never globbed, never
+        parsed, never reported missing. An INCLUDED fragment was always
+        scanned, whatever its suffix; the orphan is the hole.
+    """
+    root = tmp / "reach"
+    build_tree(root, with_hazards=False)
+    outside = root / "app"
+    outside.mkdir()
+    (outside / "leak.hpp").write_text(
+        "#pragma once\nnamespace probe { inline int g_leaked = 0; }\n",
+        encoding="utf-8",
+    )
+    (root / "engine/src/probe/leak_user.cpp").write_text(
+        '#include "../../../app/leak.hpp"\n'
+        "namespace probe { int use_leak() { return ++g_leaked; } }\n",
+        encoding="utf-8",
+    )
+    rules = tmp / "reach-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+    code, output = run_checker(root, rules)
+    report.check(
+        code == 2 and "OUTSIDE the scan roots" in output,
+        "compiling a repository file outside the scan roots must be refused",
+        f"exit {code}: {output.strip()[:400]}",
+    )
+    report.check(
+        "leak.hpp" in output and "leak_user.cpp" in output,
+        "and the refusal must name the file and its includer",
+        output.strip()[:400],
+    )
+
+    (root / "engine/src/probe/leak_user.cpp").unlink()
+    (root / "engine/src/probe/orphan.inl").write_text(
+        "namespace probe { inline int g_orphan = 0; }\n", encoding="utf-8"
+    )
+    code, output = run_checker(root, rules)
+    report.check(
+        code == 1 and "g_orphan" in output,
+        "a shared object in an orphan .inl must be found, not skipped by suffix",
+        f"exit {code}: {output.strip()[:400]}",
     )
 
 
@@ -1166,6 +1255,7 @@ def main(argv: list[str]) -> int:
         scenario_environment(report, tmp)
         scenario_internal_failures(report, tmp)
         scenario_symlinks(report, tmp)
+        scenario_reach(report, tmp)
         scenario_malformed_rules(report, tmp)
         if not options.no_real_tree:
             scenario_real_tree(report, tmp)
