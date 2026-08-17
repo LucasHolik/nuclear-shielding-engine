@@ -37,6 +37,8 @@ Exit status is 0 when every scenario behaved, 1 otherwise.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import os
 import re
 import shutil
@@ -79,6 +81,29 @@ struct Counter g_elaborated;                       // EXPECT[shared object] elab
 alignas(64) double g_aligned[8];                   // EXPECT[shared object] leading alignas
 inline std::vector<double> g_inline;               // EXPECT[shared object] C++17 inline variable
 thread_local int g_tls = 0;                        // EXPECT[thread_local object] safe, but NAMED
+std::vector<double> &g_ref_mut = g_bare;           // EXPECT[shared object] a reference to a NON-const
+
+// AN ANONYMOUS UNION INJECTS ITS MEMBERS INTO THE SCOPE AROUND IT, so both of
+// these are namespace-scope variables with static storage duration - the
+// language requires the `static`, which is what settles their storage without
+// a keyword the AST carries. libclang models them as FIELDS, and a checker that
+// asked only `is this field mutable?` walked past shared mutable state at
+// namespace scope. The twin inside a named class is in accepted.hpp, where it
+// really is a member.
+static union
+{
+  int g_slot;                                      // EXPECT[shared object] injected by an anonymous union
+  double g_slot_alt;                               // EXPECT[shared object] the union's other arm
+};
+
+// The same shape inside a FUNCTION, where it cannot be decided: the `static`
+// sits on the union and libclang reports no storage class for the field, so a
+// per-call one and a shared one are the same cursor. Refused, not guessed.
+inline int anon_local()
+{
+  static union { int cached; };                    // EXPECT[anonymous union] storage unreadable
+  return ++cached;
+}
 
 // DECLARATIONS LIBCLANG DOES NOT MODEL. Both come back as a bare "unexposed"
 // declaration with a name and no type, so the const test cannot be put to
@@ -151,6 +176,7 @@ ACCEPTED_HPP = """\
 #pragma once
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 namespace probe
@@ -164,6 +190,32 @@ const char *const kNames[] = {"a", "b"};
 alignas(64) constexpr double kAlignedConst[2] = {1.0, 2.0};
 inline constexpr int kInlineConst = 4;
 const std::vector<double> kSharedTable = {1.0, 2.0};
+
+// CONST THAT ARRIVES THROUGH A TYPE ALIAS. libclang's const test is
+// QualType::isLocalConstQualified - it does not look through sugar - so all
+// three of these reported themselves unqualified and were refused as shared
+// mutable state until the question was put to the CANONICAL type. The array is
+// the awkward one twice over: canonicalising HOISTS the element's const onto
+// the array, which is the opposite of how it is written.
+using ConstRow = const double[3];
+ConstRow kAliasRow = {1.0, 2.0, 3.0};
+typedef const int ConstInt;
+ConstInt kAliasScalar = 7;
+const std::pair<const char *, int> kConstPairTable[] = {{"a", 1}, {"b", 2}};
+
+// A REFERENCE TO A CONST OBJECT. Same trap as `const double *p` - the const is
+// on the pointee, not the object - and the OPPOSITE conclusion, because a
+// reference cannot be rebound. The writable twin is in hazards.hpp.
+const std::vector<double> &kTableRef = kSharedTable;
+
+// AN UNNAMED STRUCT THAT DECLARES AN OBJECT is not an anonymous record: `depth`
+// is a member of kAnonConst, not a name in this namespace. clang_Cursor_is-
+// Anonymous is true of both shapes and cannot tell them apart, which is why the
+// checker asks clang_Cursor_isAnonymousRecordDecl instead.
+const struct
+{
+  int depth;
+} kAnonConst = {1};
 // A CONST POINTER TO A FUNCTION. The text scan reported this one and could not
 // help it - its `const` is inside the declarator, and the scan classified on
 // the leading specifier (docs/edge_cases.txt carried it as an accepted false
@@ -206,6 +258,14 @@ public:
 private:
   static const int kShared;   // a class static const: initialised before main
   double per_object_ = 0.0;
+  // An anonymous union inside a NAMED class. Its members are injected into the
+  // class, not into any shared scope, so they are ordinary members and only
+  // `mutable` would matter. The namespace-scope twin is in hazards.hpp.
+  union
+  {
+    int tag_;
+    double weight_;
+  };
 };
 
 } // namespace probe
@@ -483,7 +543,10 @@ def expected_markers(root: Path) -> dict[tuple[str, int], str]:
 
 
 def run_checker(
-    repo: Path, rules: Path, extra: list[str] | None = None
+    repo: Path,
+    rules: Path,
+    extra: list[str] | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     command = [
         sys.executable,
@@ -496,20 +559,35 @@ def run_checker(
         str(min(8, os.cpu_count() or 1)),
         *(extra or []),
     ]
-    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, **(env or {})},
+    )
     return done.returncode, done.stdout + done.stderr
 
 
 REPORT_LINE = re.compile(r"^\s{2,}(\S+?):(\d+)(?::|-)")
 
 
-def reported_lines(output: str) -> dict[tuple[str, int], str]:
-    """(path, line) -> the whole reported message, so a verdict can be read."""
-    found: dict[tuple[str, int], str] = {}
+def reported_lines(output: str) -> dict[tuple[str, int], list[str]]:
+    """(path, line) -> EVERY message reported there, so the count can be asserted.
+
+    A LIST AND NOT A STRING, and the difference is a whole assertion. Keyed to a
+    single message, a second finding at the same line silently overwrote the
+    first - so "ONE CONSTRUCT, ONE FINDING", which is why the structured-binding
+    de-duplication exists at all, was not actually pinned by the test that
+    looked like it was pinning it. A mutation that reported `[lo, hi]` and then
+    `lo` and `hi` as well would have passed. Counting is what catches it.
+    """
+    found: dict[tuple[str, int], list[str]] = {}
     for line in output.splitlines():
         match = REPORT_LINE.match(line)
         if match:
-            found[(match.group(1), int(match.group(2)))] = line.strip()
+            key = (match.group(1), int(match.group(2)))
+            found.setdefault(key, []).append(line.strip())
     return found
 
 
@@ -555,19 +633,34 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
         "\n      ".join(f"{p}:{n}" for p, n in extra),
     )
     wrong = [
-        f"{p}:{n} wanted `{verdict}`, got: {actual[(p, n)][:110]}"
+        f"{p}:{n} wanted `{verdict}`, got: {actual[(p, n)][0][:110]}"
         for (p, n), verdict in sorted(expected.items())
-        if (p, n) in actual and verdict not in actual[(p, n)]
+        if (p, n) in actual and verdict not in " ".join(actual[(p, n)])
     ]
     report.check(
         not wrong,
         f"{len(wrong)} construct(s) reported under the wrong verdict",
         "\n      ".join(wrong),
     )
+    # ONE CONSTRUCT, ONE FINDING - asserted rather than assumed. Every marked
+    # line here carries exactly one construct, so any line reported twice is a
+    # de-duplication that stopped working: a structured binding handed over as
+    # its decomposition AND its two names, or a static data member reported at
+    # its declaration and again at its definition.
+    doubled = [
+        f"{p}:{n} reported {len(messages)} times"
+        for (p, n), messages in sorted(actual.items())
+        if len(messages) > 1
+    ]
     report.check(
-        len(expected) >= 28,
+        not doubled,
+        f"{len(doubled)} line(s) reported more than once for one construct",
+        "\n      ".join(doubled),
+    )
+    report.check(
+        len(expected) >= 32,
         "the injected set has been thinned out",
-        f"only {len(expected)} markers, and the floor is 28",
+        f"only {len(expected)} markers, and the floor is 32",
     )
     # The one that cannot be checked by line number alone: a header included by
     # two units must be reported once, not twice.
@@ -772,7 +865,12 @@ def scenario_skipped_region(report: Report, tmp: Path) -> None:
 
 
 def scenario_broken_tree(report: Report, tmp: Path) -> None:
-    """A tree that does not compile is a failure, never a clean scan."""
+    """A tree that does not compile is a failure, never a clean scan.
+
+    AND IT IS EXIT 2, NOT EXIT 1. "The checker could not read the tree" is not
+    the same claim as "the tree has findings", and the exit code is the only
+    part of the verdict a CI job reads. This one used to be exit 1.
+    """
     root = tmp / "broken"
     build_tree(root, with_hazards=False)
     (root / "engine/src/probe/broken.cpp").write_text(
@@ -785,8 +883,8 @@ def scenario_broken_tree(report: Report, tmp: Path) -> None:
     )
     code, output = run_checker(root, rules)
     report.check(
-        code == 1 and "did not compile" in output,
-        "a tree that does not compile must be refused, not reported clean",
+        code == 2 and "could not scan the whole tree" in output,
+        "a tree that does not compile must be refused as a CHECKER failure",
         output.strip(),
     )
 
@@ -798,6 +896,142 @@ def scenario_broken_tree(report: Report, tmp: Path) -> None:
         "a missing scan root must be refused",
         output.strip(),
     )
+
+
+def scenario_environment(report: Report, tmp: Path) -> None:
+    """A CHECKER that cannot run says so with exit 2 - never with a finding.
+
+    The distinction the checker's own opening comment calls the important one,
+    and the place it did not hold. A `-resource-dir` pointing somewhere wrong
+    produced `'stddef.h' file not found` from inside <cstddef> for every
+    translation unit, printed "the tree did not compile" over the top of it, and
+    exited 1 - which is the code that says the ENGINE is at fault. Reproduced
+    here against a tree that is known good, so a wrong answer cannot be blamed
+    on the tree.
+    """
+    root = tmp / "environment"
+    build_tree(root, with_hazards=False)
+    rules = tmp / "environment-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+    # The same tree, first with the environment the host actually has: whatever
+    # this scenario reports afterwards is the environment and not the tree.
+    code, output = run_checker(root, rules)
+    report.check(
+        code == 1 and "matches no skipped region" in output,
+        "the control tree must be readable, or this scenario proves nothing",
+        output.strip()[:300],
+    )
+
+    missing = tmp / "no-such-resource-dir"
+    code, output = run_checker(
+        root, rules, env={"NSE_CLANG_RESOURCE_DIR": str(missing)}
+    )
+    report.check(
+        code == 2,
+        "a resource directory that does not exist must be exit 2, not a finding",
+        f"exit {code}: {output.strip()[:300]}",
+    )
+    report.check(
+        "does not exist" in output and "stddef.h" not in output,
+        "and it must be refused where it is CHOSEN, before any parse runs",
+        output.strip()[:300],
+    )
+
+    empty = tmp / "empty-resource-dir"
+    empty.mkdir()
+    code, output = run_checker(root, rules, env={"NSE_CLANG_RESOURCE_DIR": str(empty)})
+    report.check(
+        code == 2 and "could not scan the whole tree" in output,
+        "a resource directory that exists but is not one must still be exit 2",
+        f"exit {code}: {output.strip()[:300]}",
+    )
+
+    code, output = run_checker(root, rules, env={"CLANG": "definitely-not-a-clang"})
+    report.check(
+        code == 2 and "not on PATH" in output,
+        "a missing clang installation must be exit 2",
+        f"exit {code}: {output.strip()[:300]}",
+    )
+
+
+def scenario_internal_failures(report: Report, tmp: Path) -> None:
+    """The two refusals the CLI has no way to provoke, driven in process.
+
+    Both are cases where the checker is the thing that is wrong, and both used
+    to be indistinguishable from a verdict about the engine.
+    """
+    sys.path.insert(0, str(HERE))
+    import check_thread_safety as checker
+
+    # A CRASH IN A WORKER. Anything scan_translation_unit lets escape comes out
+    # of imap_unordered in the parent and ends the process on a traceback -
+    # which exits 1, the findings code, for a bug in the checker. This payload
+    # makes the worker raise before it reaches clang at all.
+    # Caught here rather than left to propagate: an escaping exception is the
+    # very defect under test, and this test reporting it is worth more than
+    # this test dying of it.
+    try:
+        result = checker.scan_translation_unit((None, "engine/src/nothing.cpp", None))
+    except Exception as escaped:  # noqa: BLE001 - the failure being asserted
+        report.check(False, "a crash inside a worker must not escape", repr(escaped))
+    else:
+        report.check(
+            bool(result.errors),
+            "a crash inside a worker must come back as a reported error",
+            f"errors={result.errors} findings={result.findings}",
+        )
+        report.check(
+            not result.findings and "the CHECKER failed" in "".join(result.errors),
+            "and it must name the checker as the culprit, not the engine",
+            f"errors={result.errors} findings={result.findings}",
+        )
+
+    # THE VERSION GATE, INCLUDING THE CASE THAT USED TO TURN IT OFF. The parser
+    # returns 0 for a string it cannot read, and the gate was written
+    # `if major and major < MINIMUM`, so 0 skipped the only version check in the
+    # file. Both halves are asserted: what the parser reads, and that an
+    # unreadable answer is refused rather than waved through.
+    reads = {
+        "clang version 18.1.1": 18,
+        "Ubuntu clang version 14.0.0-1ubuntu1.1": 14,
+        "Homebrew clang version 21.1.0 (git.example)": 21,
+        "clang version trunk": 0,
+        "": 0,
+    }
+    misread = [
+        f"{text!r} -> {checker.major_from_version_text(text)}, wanted {want}"
+        for text, want in reads.items()
+        if checker.major_from_version_text(text) != want
+    ]
+    report.check(
+        not misread,
+        f"{len(misread)} version string(s) read wrongly",
+        "\n      ".join(misread),
+    )
+
+    root = tmp / "clean"  # already built, and known to scan
+    rules = tmp / "version-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+    for label, fake in (("unreadable", ("clang version trunk", 0)), ("old", ("v9", 9))):
+        original = checker.clang_version
+        checker.clang_version = lambda fake=fake: fake
+        said = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(said):
+                code = checker.run(root, checker.read_rules(rules), 1)
+        except SystemExit as refused:
+            code = refused.code
+        finally:
+            checker.clang_version = original
+        report.check(
+            code == 2 and "libclang" in said.getvalue(),
+            f"a libclang whose version is {label} must be exit 2, and say so",
+            f"exit {code}: {said.getvalue().strip()[:200]}",
+        )
 
 
 def scenario_symlinks(report: Report, tmp: Path) -> None:
@@ -853,7 +1087,7 @@ def scenario_symlinks(report: Report, tmp: Path) -> None:
     )
     code, output = run_checker(linked_root, rules)
     report.check(
-        code == 1 and "resolves outside the repository" in output,
+        code == 2 and "resolves outside the repository" in output,
         "a source symlinked in from outside must be refused, not skipped",
         output.strip()[:400],
     )
@@ -929,6 +1163,8 @@ def main(argv: list[str]) -> int:
         scenario_mutable_is_not_allowlistable(report, tmp)
         scenario_skipped_region(report, tmp)
         scenario_broken_tree(report, tmp)
+        scenario_environment(report, tmp)
+        scenario_internal_failures(report, tmp)
         scenario_symlinks(report, tmp)
         scenario_malformed_rules(report, tmp)
         if not options.no_real_tree:
