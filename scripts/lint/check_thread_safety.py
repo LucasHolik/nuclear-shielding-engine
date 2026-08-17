@@ -78,12 +78,21 @@ object: an entry matching two of them (two functions in one file, a `static`
 called `cache` in each) is refused rather than applied to both, because its
 reason can only have been written about one.
 
-IT REFUSES RATHER THAN GUESSES, on the check_ci_parity precedent, in six places
-that all report the same kind of failure - the checker not knowing something:
+IT REFUSES RATHER THAN GUESSES, on the check_ci_parity precedent, in seven
+places that all report the same kind of failure - the checker not knowing
+something:
   * a translation unit that does not compile is an error, not a clean scan. A
     broken parse yields a partial AST, and a partial AST is exactly what
     "nothing found" looks like;
   * an engine source that no translation unit ever covered is an error;
+  * an include that reaches a REPOSITORY file outside the scan roots is an
+    error. The walk prunes everything outside the roots, which is right for
+    <vector> and a silent blind spot for `#include "../../app/state.hpp"` -
+    the workers share whatever such a file declares, so it is refused rather
+    than pruned. So is an include whose spelled path sits under a root but
+    resolves outside the repository (a directory symlink), and so is a
+    directory symlink met at enumeration - the file-symlink refusal's two
+    silent twins;
   * a preprocessor-skipped region that is not declared in the rules file is an
     error. The AST holds what the compiler compiled on THIS host, so an inactive
     `#if` branch is not in it at all - see [unscanned] in the rules file;
@@ -163,7 +172,29 @@ except ImportError:  # pragma: no cover - exercised by hand, not by the suite
 # The engine's own layout. Both roots are checked to exist below: a root that
 # moved without this file moving with it would scan NOTHING and report clean.
 SCAN_ROOTS = ("engine/include", "engine/src")
-SOURCE_SUFFIXES = (".hpp", ".cpp", ".h", ".cc")
+# EVERY conventional C++ suffix, not just the two the engine uses today
+# (.hpp/.cpp). The glob is what decides which files EXIST as far as coverage is
+# concerned, so a suffix missing here is a file class that can sit under the
+# roots, included by nothing, and never be seen - a `scratch.inl` with a static
+# in it would have been exactly that. A fragment that is included IS scanned
+# regardless of suffix (the walk tests roots, not suffixes); this list is what
+# catches the orphan.
+SOURCE_SUFFIXES = (
+    ".hpp",
+    ".cpp",
+    ".h",
+    ".cc",
+    ".hh",
+    ".hxx",
+    ".cxx",
+    ".inl",
+    ".ipp",
+    ".tpp",
+    ".tcc",
+)
+# The suffixes that are translation units in their own right; everything else
+# is covered by being included, or parsed standalone when nothing includes it.
+UNIT_SUFFIXES = (".cpp", ".cc", ".cxx")
 
 # Far below the ~113 files the engine has today; it only has to be above "the
 # glob broke".
@@ -786,6 +817,57 @@ def _relative(repo: Path, path: str) -> str | None:
     return None
 
 
+@functools.cache
+def _foreign_include(repo: Path, name: str) -> str | None:
+    """Why this out-of-root include is a blind spot, or None for a system header.
+
+    The walk prunes every cursor outside the scan roots, which is what makes a
+    scan affordable - a translation unit's AST is mostly <vector> - and also
+    what made two shapes of engine code invisible, both found by driving the
+    checker rather than by an engine failure:
+
+      * A REPOSITORY FILE OUTSIDE THE ROOTS, compiled into an engine unit all
+        the same (`#include "../../app/state.hpp"`, or a generated header).
+        Its state is the engine's state - the workers share whatever it
+        declares - and it was pruned with the system headers. Anything under
+        the repo but outside the roots is refused: the engine has no business
+        compiling such a file, and the day it legitimately does, SCAN_ROOTS is
+        the thing to extend.
+      * A DIRECTORY SYMLINK UNDER A ROOT pointing out of the repository. The
+        included file's SPELLED path sits under a scan root, so it looks like
+        engine code, but its real path is outside the repo, so _relative
+        cannot name it and the glob (which does not follow directory symlinks)
+        never met it. The file-symlink twin of this is already refused at
+        enumeration; this is the same refusal for the shape enumeration
+        cannot see. The lexical test uses normpath, not realpath - the whole
+        point is to compare the path as spelled against where it resolved.
+
+    Memoised for the same reason _relative is: the same <cstddef> is included
+    by every unit, and one realpath answer per distinct name is plenty.
+    """
+    resolved = Path(os.path.realpath(name))
+    if resolved.is_relative_to(repo):
+        return (
+            f"{name}, a repository file OUTSIDE the scan roots "
+            f"({', '.join(SCAN_ROOTS)}). It is compiled into the engine, so "
+            "its declarations are shared by every worker, but nothing outside "
+            "the roots is scanned - move it under them, or extend SCAN_ROOTS "
+            "in check_thread_safety.py, so it is checked rather than pruned."
+        )
+    lexical = Path(os.path.normpath(name))
+    try:
+        rel_lex = lexical.relative_to(repo).as_posix()
+    except ValueError:
+        return None
+    if any(rel_lex == root or rel_lex.startswith(root + "/") for root in SCAN_ROOTS):
+        return (
+            f"{name}, which sits under a scan root but resolves outside the "
+            "repository (a directory symlink?), so the checker cannot name it "
+            "and will not pretend to have scanned it."
+        )
+    return None
+
+
 def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
     """One unit, and it NEVER RAISES.
 
@@ -849,9 +931,18 @@ def _scan_translation_unit(args: tuple[str, str, str], result: TuResult) -> None
     for inclusion in tu.get_includes():
         if inclusion.include is None:
             continue
-        rel = _relative(repo, inclusion.include.name)
+        name = inclusion.include.name
+        rel = _relative(repo, name)
         if rel is not None:
             result.covered.add(rel)
+            continue
+        # AN INCLUDE THE ROOTS DO NOT NAME, and the walk will prune everything
+        # in it exactly as it prunes <vector> - which is right for a system
+        # header and a silent blind spot for anything else. Two shapes are
+        # refused rather than pruned; see _foreign_include.
+        problem = _foreign_include(repo, name)
+        if problem is not None:
+            result.errors.append(f"{source} includes {problem}")
 
     ranges = ci.conf.lib.clang_getAllSkippedRanges(tu)
     try:
@@ -966,8 +1057,27 @@ def enumerate_sources(repo: Path) -> list[str]:
                 "without this file moving with it would scan NOTHING and report "
                 "clean."
             )
-        for suffix in SOURCE_SUFFIXES:
-            sources.extend(str(p) for p in directory.rglob(f"*{suffix}"))
+        # os.walk rather than rglob, for one property rglob does not have: it
+        # hands over the DIRECTORIES, so a directory that is a symlink can be
+        # refused. Neither traversal follows such a link, which means whatever
+        # sits behind it would never be globbed, never parsed, and never
+        # reported missing - the silent shape of the file-symlink case that IS
+        # refused below, and it gets the same answer. (A symlinked FILE is
+        # still enumerated here and refused by name at the coverage check.)
+        for dirpath, dirnames, filenames in os.walk(directory):
+            for child in dirnames:
+                if (Path(dirpath) / child).is_symlink():
+                    die(
+                        f"check_thread_safety.py: {Path(dirpath) / child} is a "
+                        "directory symlink under a scan root.\n"
+                        "  The glob does not follow it, so anything behind it "
+                        "would be invisible - not scanned, and not reported as "
+                        "unscanned. Make it a real directory, or move the "
+                        "files under the roots."
+                    )
+            for filename in filenames:
+                if filename.endswith(SOURCE_SUFFIXES):
+                    sources.append(str(Path(dirpath) / filename))
     sources.sort()
     if len(sources) < SOURCE_FLOOR:
         die(
@@ -1007,7 +1117,7 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
     # something includes them - which is also how their coverage is PROVEN
     # rather than assumed. Any engine file no unit pulled in is parsed on its
     # own afterwards, and a file that cannot be covered either way is an error.
-    units = [s for s in sources if s.endswith((".cpp", ".cc"))]
+    units = [s for s in sources if s.endswith(UNIT_SUFFIXES)]
     findings: list[Finding] = []
     errors: list[str] = []
     covered: set[str] = set()
@@ -1043,7 +1153,7 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
         if name is None:
             errors.append(
                 f"{source}: this file is under a scan root but resolves outside "
-                "the repository (a symlink?), so the checker cannot name it and "
+                "the scan roots (a symlink?), so the checker cannot name it and "
                 "will not pretend to have scanned it."
             )
         else:
