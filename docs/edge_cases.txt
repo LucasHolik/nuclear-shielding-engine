@@ -269,24 +269,39 @@ TALLIES (engine/include/nse/tally/)
   the way out - the version of the fault that leaves the tallies looking
   right. Refused at the same door, at the second G2a review pass.
 
-* THE THREAD-SAFETY SCAN REFUSES A CONST POINTER TO A FUNCTION (Phase 9 G2a
-  review R8). `void (*const kHandler)(int) = nullptr;` at namespace scope is
-  read-only shared state and is perfectly safe, and the scan reports it
-  anyway, as "an object with no const/constexpr/thread_local". The reason is
-  that the scan classifies on the declaration's leading SPECIFIER, and this
-  declaration's `const` is inside the declarator rather than in front of the
-  type - so what it says is literally true and its advice is actionable.
-  ACCEPTABLE for three reasons rather than one: the scan already does exactly
-  this to `double *const p`, so it is consistent rather than a new special
-  case; the fix is one word (`constexpr`, which the scan accepts) or one
-  allowlist entry with the reason written beside it; and it errs toward
-  refusing, which is this file's doctrine for anything it cannot separate
-  without name lookup. It arrived with the fix that stopped a POINTER TO A
-  FUNCTION being classified as a function - `double (*g_fn)(double a)` holds a
-  real parameter list, which is what made the shared hook slot invisible - and
-  buying that back would mean teaching the scan that a function pointee is not
-  writable, a rule with more edges than the false positive has cost. No such
-  declaration exists in the engine.
+* THE THREAD-SAFETY SCAN REFUSED A CONST POINTER TO A FUNCTION (Phase 9 G2a
+  review R8) - RETIRED at G2b, along with the scan itself. It was a false
+  positive on `void (*const kHandler)(int) = nullptr;`, whose `const` sits
+  inside the declarator where a text scan reading leading specifiers could not
+  see it. The replacement asks clang for the object's TYPE, which is
+  const-qualified, so the shape is simply accepted; it is in the checker's
+  self-test as an accepted construct, which is where a retired edge case
+  belongs.
+
+* THE THREAD-SAFETY CHECK SEES ONE PLATFORM'S CODE, AND SAYS WHICH LINES IT DID
+  NOT SEE (Phase 9 G2b). It reads clang's AST rather than the source text, so a
+  declaration inside an inactive `#if` branch is not merely unparsed - it is not
+  in the AST at all. Three regions of engine/src/data/mapped_file.cpp are the
+  whole of that today (the Windows halves of its include block, `release()` and
+  `map()`), and they are DECLARED, line range and reason, under [unscanned] in
+  scripts/lint/thread_safety_rules.txt. Acceptable because the gap cannot grow
+  quietly: the checker reports every preprocessor-skipped region it meets, an
+  undeclared one is an error, and a declaration that no longer matches a real
+  skipped region is an error too - so a new `#if` fails the check until somebody
+  writes down what they put behind it. The Windows branch was read by hand at
+  the D16 audit and declares only function locals; its POSIX twin, which IS
+  scanned, is the same shape.
+
+* AND IT RUNS ON LINUX ONLY, which is a REDUCTION in reach and is recorded as
+  one (Phase 9 G2b). The text scan it replaced was a ctest case and ran wherever
+  ctest ran - three OSes, no dependencies. The AST checker needs libclang and a
+  clang installation, which have no business in the engine's build, so it lives
+  in the lint job beside the formatters. What is lost is not coverage of code
+  but coverage of HOSTS: the engine's sources are the same bytes everywhere, and
+  the one construct whose visibility genuinely differs by platform is the
+  `#if defined(_WIN32)` branch above - which the text scan could read and this
+  one cannot, and which is why that entry exists rather than being folded into
+  this one.
 
 * MERGING IS NOT ASSOCIATIVE, and nothing claims it is. Chan's combination in
   floating point is order-dependent in its last ulps, like every other
@@ -2162,3 +2177,88 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   "out of memory" rests on the signal pattern and on the x86-64/arm64
   difference rather than on a measured peak RSS. If it recurs at 4, that is the
   measurement to take before lowering the number again.
+
+* LIBCLANG DOES NOT MODEL ALL OF C++, AND THE THREAD-SAFETY CHECK REFUSES WHAT
+  IT CANNOT READ (Phase 9 G2b). Two declaration shapes come back from libclang
+  18 as a bare "unexposed" cursor carrying a name and NO TYPE: a variable
+  template (`template <typename T> std::vector<T> g_pool;`) and a structured
+  binding (`auto [a, b] = f();`). The const test the checker leans on everywhere
+  else is a question about the type, so it cannot be put to either of them.
+  They are therefore REFUSED at any scope the workers share, the same way an
+  unclassifiable scope is, and allowlisted with a reason if they are in fact
+  safe. Two things soften it and both are exact rather than guessed: `constexpr`
+  is read off the declaration's own tokens (the machinery that already answers
+  that question, macro guard included), so a `constexpr` variable template is
+  accepted as the compile-time constant it is; and clang DOES report storage
+  duration for a structured binding's decomposition, so a per-call `auto [a, b]`
+  is an ordinary local and only a `static` one is refused. That second point is
+  not hypothetical - the engine uses per-call structured bindings in six places
+  today, and a checker that refused the shape outright would have turned all six
+  red. ACCEPTABLE because the direction of the refusal is the safe one: a
+  `const` (but not `constexpr`) variable template needs an allowlist entry it
+  arguably should not, which costs one line and a reason, where the alternative
+  cost was the one actually paid before this - a namespace-scope
+  `template <typename T> std::vector<T>` reported the tree CLEAN.
+
+* AND A STRUCTURED BINDING IS EXPOSED THREE TIMES, SO IT IS REPORTED ONCE. At
+  namespace scope libclang hands over `[a, b]`, the decomposition, plus `a` and
+  `b` again as SIBLINGS of it as well as its children - one declaration, five
+  cursors. The sibling copies carry the same name at the same line and column as
+  the children, which is what makes them exactly identifiable, so they are
+  dropped and the decomposition is reported as the whole declaration. Same rule
+  as the static data member declared in a header and defined in a .cpp: one
+  object, one finding, one allowlist entry - a reader who is told twice fixes it
+  twice.
+
+* THE THREAD-SAFETY CHECK ASKS ABOUT MEMBERS, NOT THROUGH THEM (Phase 9 G2b).
+  It looks at every variable with static or thread storage duration and at every
+  `mutable` data member, and at no other member - and the reason is NOT that
+  ordinary members are unshared. There is one Navigator, so all of its members
+  are shared; what makes them safe is that a const method cannot write them, and
+  every transport call is a const method. That holds for the member itself and
+  NOT through it: inside a const method a `double *scratch_` is `double *const`,
+  so `*scratch_ = x;` compiles and writes state every worker shares, and a
+  reference member is the same. A checker that reported those would have to ask
+  which const methods write through which members, which is a whole-call-graph
+  question rather than a question about a declaration. ACCEPTABLE because the
+  alternative is worse in the specific way this checker was written to escape: a
+  partial version - flag every non-const pointer member, say - would fire on
+  every legitimately-borrowed pointer in the engine and be suppressed into
+  uselessness within a phase, which is what "best-effort tripwire" means. So it
+  is a STATED limit, written at the top of check_thread_safety.py where the
+  false claim used to be, rather than a gap the file's own prose denied. The
+  hazard it leaves uncovered is real, and the thing that catches it is TSan
+  (plan.txt D15, stage G2) plus review, not this check.
+
+* A DEFEATED INCLUDE GUARD READS AS A PREPROCESSOR-SKIPPED REGION (Phase 9 G2b).
+  clang's multiple-include optimisation only recognises a guard that is the
+  FIRST thing in a header. Put anything before it - a declaration, not a comment
+  - and a second `#include` of that header in one translation unit re-lexes the
+  file and skips the guarded body, which clang_getAllSkippedRanges reports like
+  any other skipped region. The thread-safety check therefore refuses it and
+  asks for an [unscanned] declaration, over a region the FIRST inclusion
+  compiled and the checker scanned. NOT FIXED BY SUPPRESSION, and that was
+  considered: the tempting rule is "ignore skipped regions in a file this unit
+  included more than once", but a properly-guarded header included twice records
+  its genuine inactive `#if` exactly once and would be silenced by the same
+  rule - trading a confusing message for a wrong answer, in the direction this
+  check never goes. ACCEPTABLE because the message now names both causes and
+  says which to check first, and because the engine's 70 headers are `#pragma
+  once` to a file, so the shape cannot arise without somebody first writing a
+  header unlike every other one.
+
+* AND THE THREAD-SAFETY CHECK REFUSES AN ANONYMOUS UNION INSIDE A FUNCTION
+  (Phase 9 G2b). An anonymous union injects its members into the scope around
+  it, so `static union { int slot; };` at namespace scope declares `slot` as a
+  shared variable - libclang models it as a FIELD_DECL, which is how it went
+  unseen until G2b-C0a. Three scopes, three answers: at namespace scope the
+  language requires the `static`, so the storage duration is settled and the
+  ordinary const question is asked; inside a named class the members really are
+  members and only `mutable` matters; inside a FUNCTION it is refused outright,
+  because the `static` that separates a per-call union from a shared one sits on
+  the UNION and libclang reports no storage class for the field. That last one
+  is a refusal of a construct that may well be innocent. ACCEPTABLE because it
+  is the safe direction and the escape is one word - name the union, or declare
+  a plain variable - where the alternative is a coin flip between "per-call
+  local" and "shared mutable state at every worker". The engine contains no
+  anonymous unions at all today.

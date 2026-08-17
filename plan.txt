@@ -1546,7 +1546,9 @@ G2-D14. TSAN IS A SECOND JOB IN THE SANITISER LEG, NOT A THIRD LEG (D15's
     "NEW CI job (proposed)", decided). sanitisers.yml already says TSan is a
     separate build that "arrives with the code it is for", and its cadence
     argument is the same one that put the ASan job there: this is a nightly,
-    not a pre-push gate. So: a `tsan` job in .github/workflows/sanitisers.yml
+    not a pre-push gate. [REVISED AT G2b-C0c: the leg is on demand now, not
+    nightly - the argument stands unchanged, because it was always about
+    cost (minutes do not belong in the pre-push gate), not about the clock.] So: a `tsan` job in .github/workflows/sanitisers.yml
     and the matching job in scripts/sanitiser/sanitise-linux.sh (plus the
     docker front end), declared to the parity case, built with the leg's
     declared compiler (clang - the declaration is `leg_compiler_sanitiser`,
@@ -1884,6 +1886,8 @@ gates that actually decide the threading question are V-P9a and TSan) or
 replace the mechanism - a clang AST query, in the lint job, using the clang
 the sanitiser leg already requires. What it should NOT do is buy a ninth pass
 of the same kind and read the result as convergence.
+[ANSWERED AT G2b-C0, before C4: REPLACED. See "G2b-C0 - THE GUARD, REPLACED
+BEFORE THE REDUCTION IS WRITTEN" at the foot of this stage log.]
 
 C1 (P9.7) - THE D16 THREAD-SAFETY AUDIT
 .......................................
@@ -2755,10 +2759,300 @@ WHAT G2b INHERITS
     chunking.
   * A SCAN THAT WILL SPEAK UP the next time shared writable state appears -
     with the caveat recorded under HOW IT LANDED above, which is the honest
-    version of this line.
+    version of this line. [SUPERSEDED AT G2b-C0, below: the scan was replaced
+    rather than accepted, and what G2b actually inherits is the AST checker.]
 
 Nothing calls the reduction yet - C4 is the first caller, and it is the last
 commit in the stage with no threads in it.
+
+
+G2b-C0 - THE GUARD, REPLACED BEFORE THE REDUCTION IS WRITTEN
+............................................................
+
+G2a's closing note left G2b a choice about tests/process/check_thread_safety
+.cmake: accept it as the best-effort tripwire it is, or replace the mechanism
+with a clang AST query in the lint job. DECIDED (by Lucas, before C4): REPLACE
+IT, on the argument that a guard which has not converged is not a guard you can
+lean on while writing the first threaded code in the project.
+
+WHAT LANDED. scripts/lint/check_thread_safety.py, ~500 lines of Python over
+libclang, plus scripts/lint/thread_safety_rules.txt (the declarations) and
+scripts/lint/check_thread_safety_selftest.py (the driver). The two cmake files
+are deleted, and with them their two ctest cases - the suite is 473 where it was
+475. THE RULE IS UNCHANGED; only who answers it changed. Every variable with
+static or thread storage duration and every `mutable` member, asked of the AST:
+constexpr and const-before-main are accepted, everything else shared needs an
+allowlist entry with a reason, and a `mutable` member is refused outright and
+cannot be allowlisted. The allowlist is the same objects, moved to the rules
+file, still checked in both directions - SIX of them under six entries, and the
+count is worth a sentence because it was carried as five for as long as the
+list existed. dose_tables.cpp held two function-local statics both called
+`table`, and one entry excused both: an entry names a file and an identifier,
+which is not always one object. The C0 review made that ambiguity an error
+rather than a silent excuse, and the two tables are now photon_table and
+neutron_table with a reason each.
+
+WHY THE AST SETTLES WHAT THE TEXT COULD NOT, in one line each, because these are
+the twenty-one gaps in the shape they now take:
+  * `const double *p` is a non-const pointer because clang says the TYPE is not
+    const-qualified - not because a regex found a `*` outside a template
+    argument;
+  * a mutable LAMBDA is not a FieldDecl, so it cannot be reported as one;
+  * `Foo f(Bar);` versus `Foo f(g_seed);` - the vexing parse the text scan could
+    only REFUSE - is decided by name lookup, which is what a compiler is;
+  * a `static` produced by a MACRO is an ordinary VarDecl. No text scan can see
+    that one at all, and the self-test now carries it.
+
+WHAT IT COST, both of them recorded in docs/edge_cases.txt rather than glossed:
+  (a) THE CHECK IS LINUX-ONLY NOW. It was a ctest case and ran on three OSes; it
+      needs libclang and a clang installation, which do not belong in the
+      engine's build, so it runs in the lint job beside the formatters. What is
+      lost is coverage of HOSTS, not of code - with one exception, which is (b);
+  (b) AN AST IS ONE PLATFORM'S. An inactive `#if` branch is not in it. So the
+      checker reports every preprocessor-skipped region it meets and REFUSES any
+      that is not declared in the rules file with a reason - three regions of
+      mapped_file.cpp (the Windows halves of its includes, release() and map())
+      are the whole of it today. The gap cannot grow silently: a new `#if` fails
+      the check until somebody writes down what is behind it. This is the one
+      thing the text scan could read and this one cannot.
+
+DRIVEN, IN BOTH DIRECTIONS, AND THEN THE DRIVER WAS DRIVEN. 24 constructs
+injected into a synthetic engine tree, each carrying the VERDICT it must be
+reported under, and the comparison is set equality - so a miss, a false positive
+and a right-line-wrong-answer are three failures rather than one. Around 20
+constructs that must NOT be reported sit in the same tree, nearly every one a
+false positive the text scan produced at some point. Then 8 MUTATIONS of the
+checker (stop reporting mutable members, accept every function-local static,
+ignore parse errors, stop reporting undeclared skipped regions, drop the
+canonical-declaration de-duplication, never notice a stale allowlist entry,
+accept a thread_local silently, stop walking into function bodies): 7 were
+caught immediately and the eighth was NOT - disabling the thread_local branch
+still reported the right lines, under the wrong verdict, because the test only
+compared locations. That is why the markers carry verdicts, and with them all 8
+are caught. The real tree is in it too: one static injected into
+engine/src/geometry/csg_navigator.cpp is reported at its line, by name.
+
+MEASURED HERE: 20 s over the real engine (113 sources, 43 translation units,
+4 jobs), 26 s for the self-test including the real-tree scenario. The engine
+comes back clean, which is the same verdict the text scan gave - the point of
+the change is what happens to the NEXT construct, not this one.
+
+
+G2b-C0a - THE GUARD REVIEWED AGAINST ITS OWN RULES
+..................................................
+
+A REVIEW PASS OVER check_thread_safety.py ITSELF, asked for before C4 because
+the checker is what the threaded work will be leaned on. The method was the
+one its own self-test uses rather than a re-read: synthetic engine trees
+built in a temporary directory, one construct per question, the checker run
+over each. ELEVEN DEFECTS, all fixed here, and the engine's verdict is
+unchanged and byte-identical to the run before them - none of these was ever
+a claim about the engine, and a fix that altered what the engine is told
+would have been a twelfth defect.
+
+FIRST, WHAT WAS RIGHT, because it is the reason the rewrite was worth doing:
+eleven constructs in shapes the text scan never managed - statics inside
+instantiated function templates and inside member functions of class
+templates, a `mutable` member of a class template, namespace-scope lambdas,
+default member initialisers, local classes, nested and try/catch blocks, an
+if-init, a static structured binding - were every one reported, at their
+line, under the right verdict, before anything below was touched.
+
+FOUR WAYS A BROKEN CHECKER COULD NOT BE TOLD FROM A RED ENGINE. The file's
+own opening says this is the distinction that matters ("EXIT 2 IS 'THE
+CHECKER COULD NOT RUN'"), and it did not hold in four places. A parse
+failure, a file no unit covered and a source that could not be named were
+all exit 1; a crash inside a worker escaped imap_unordered and ended the
+process on a traceback, which is also exit 1. Worse than a mislabel, because
+THE CHECKER'S PARSE FLAGS ARE NOT THE BUILD'S - `-x c++ -std=c++20
+-I engine/include -I engine/src` and nothing else, no CMake definitions, no
+generated headers - so a tree that builds perfectly can fail here and be
+reported as the culprit. The way it is actually met is a wrong
+`-resource-dir`, which nothing validated: `NSE_CLANG_RESOURCE_DIR=/nonexistent
+scripts/lint/check_thread_safety.py` printed "the tree did not compile" over a
+wall of `'stddef.h' file not found` and exited 1, against an engine that was
+clean. NOW: every way the checker fails to READ the tree is exit 2 under a
+heading that says so, on stderr where die() already wrote, ending with the
+flags it parsed with. The resource directory is checked where it is CHOSEN
+rather than handed to forty parses. scan_translation_unit catches everything
+and turns it into a reported error - the one place in this file a bare
+`except Exception` is right, because what escapes it is a checker bug wearing
+an engine finding's exit code. And the version gate no longer switches itself
+off: it was written `if major and major < MINIMUM`, so a version string that
+could not be read (major 0) skipped the only version check in the file.
+
+THREE CLASSIFICATION DEFECTS, ONE OF THEM A FALSE NEGATIVE.
+  * A CONST OBJECT BEHIND A TYPE ALIAS WAS REFUSED. libclang's const test is
+    QualType::isLocalConstQualified and does not look through sugar, so
+    `typedef const int cint; cint kX = 7;` reported itself unqualified. Safe
+    in direction - nothing was ever wrongly accepted - but it refused
+    ordinary read-only C++ while advising the author to write the `const`
+    they had written. The question is now put to the CANONICAL type.
+  * A NAMESPACE-SCOPE REFERENCE TO A CONST OBJECT WAS REFUSED. The `const
+    double *p` trap with the opposite conclusion: a pointer can be moved, a
+    reference cannot be rebound. References are now unwrapped beside arrays;
+    a reference to a NON-const is still refused, and a pointer still is not
+    unwrapped at all.
+  * MEMBERS OF AN ANONYMOUS UNION AT NAMESPACE SCOPE WERE INVISIBLE - the one
+    false negative, and so the only item here that is the failure the whole
+    file exists to refuse. `static union { int slot; };` declares `slot` as a
+    shared variable; libclang models it as a FIELD_DECL, and every field that
+    was not `mutable` was passed over. They are now classified by the scope
+    their names are injected INTO, which needed a second hand-bound libclang
+    entry point: clang_Cursor_isAnonymous is true both of a record that
+    injects its members and of an unnamed one that merely declares an object,
+    and only clang_Cursor_isAnonymousRecordDecl separates them. A missing
+    symbol is exit 2, not a weaker question asked in its place.
+
+AND THE FIRST ATTEMPT AT THE CONST FIX WAS WRONG, WHICH IS THE PART WORTH
+KEEPING. Canonicalising an array HOISTS the element's qualifiers onto the
+array, so `const T[2]` canonicalises to a const array of unqualified T -
+exactly inverting the shape the array unwrap was written for. Unwrapping
+first and asking last reported seven `const Foo kTable[]` definitions in
+scenario_io.cpp as shared mutable state. Asking at every level on the way
+down is right under both spellings. This is the one point at which the work
+could have shipped a checker that was WORSE than the one it reviewed, and
+what caught it was running the thing against the real engine rather than
+against the self-test.
+
+THE SELF-TEST'S OWN BLIND SPOT, closed before the rest, because everything
+after it is only as good as the test that pins it. reported_lines() keyed a
+dict on (path, line), so a second finding at one line overwrote the first -
+which means "ONE CONSTRUCT, ONE FINDING", the whole reason the
+structured-binding de-duplication exists, was NOT asserted by the assertion
+that appeared to assert it. A mutation reporting `[lo, hi]` and then `lo` and
+`hi` as well would have passed. It collects a list now and the count is
+checked.
+
+TWO THINGS STATED RATHER THAN BUILT, both in docs/edge_cases.txt.
+  * A DEFEATED INCLUDE GUARD reads as a preprocessor-skipped region: a guard
+    that is not the first thing in a header defeats clang's multiple-include
+    optimisation, so a second `#include` of it in one unit is reported as a
+    blind spot even though the first was scanned. THE SUPPRESSION WAS
+    CONSIDERED AND REJECTED - a properly-guarded header included twice
+    records its genuine inactive `#if` exactly once and the same rule would
+    silence that too, trading a confusing message for a wrong answer. The
+    message now names both causes and says which to check first.
+  * ORDINARY MEMBERS, and the docstring's reason for skipping them, which was
+    false. "Not shared" is wrong - there is one Navigator - and the true
+    reason is that a const method cannot write them. That does not hold
+    through indirection: a `double *scratch_` is `double *const` inside a
+    const method, so `*scratch_ = x;` compiles. Finding those asks which
+    const methods write through which members, which needs the call graph;
+    a half-built version would be the best-effort tripwire this file was
+    written to replace. It is a declared limit, and what covers it is TSan
+    (D15, stage G2) and review, not this check.
+
+DRIVEN THE WAY THE CHECKER WAS. The self-test is 38 assertions where it was
+27: five new constructs in the synthetic tree, six new accepted ones, a
+scenario for the environment refusals driven against a tree KNOWN to scan so
+a wrong answer cannot be blamed on the tree, and two in-process ones for the
+failures a CLI cannot provoke - a worker crash, and a libclang whose version
+cannot be read. THEN 11 MUTATIONS, all 11 caught: the const test stops
+canonicalising (5 failures), injected union members ignored again (1),
+references not unwrapped (5), pointers unwrapped LIKE references (1), checker
+failures exit 1 again (3), the resource directory accepted unchecked (1),
+worker crashes escape again (1), structured-binding parts reported too (1),
+the version gate back to `if major and major <` (1), the anonymous test
+loosened to is_anonymous (5), and the canonical const asked only at the
+bottom (6). Two had to be rewritten before they meant anything - `if major ==
+0` alone and `if not is_injecting_record` alone are both no-ops against the
+code as it now stands, which is a fact about the fix being belt-and-braces
+rather than about the test.
+
+MEASURED HERE, one 4-core box, default job count: the real tree 12.8 / 12.8 /
+13.4 s with the path memoisation and 22.4 / 21.9 / 22.0 s without it -
+_relative() was resolving a realpath per CURSOR VISITED, and that is the
+measurement rather than an assertion that it got faster. Self-test 21 s
+including the real-tree scenario. Byte-identical output across repeated runs
+and between --jobs 1 and --jobs 4, and identical to the pre-change run.
+
+NOT TOUCHED: no job moved, no runner changed, no ci.yml change, so the `ci
+parity` case is unaffected - all of this is inside a file the `lint` job
+already ran. The rules file is unchanged and the engine's six allowlist
+entries stay six.
+
+
+G2b-C0b - THE GUARD'S REACH, CLOSED AT THE EDGES
+................................................
+
+A SECOND ADVERSARIAL PASS, asked for as "is this bulletproof", and aimed where
+C0a was not: not at classification - every probe there came back right,
+including atomics, constinit, dependent-type statics of class templates,
+mutable members of named unions and extern declarations - but at REACH, the
+question of which files the checker's verdict is even ABOUT. Three holes, all
+three the silent-clean shape the file's own docstring swears to refuse, all
+three confirmed by driving the checker over synthetic trees before touching
+anything, and all three absent from the real engine today (70 .hpp, 43 .cpp,
+no symlinks, no `..` includes) - so the engine's verdict is unchanged and
+byte-identical, and what changed is what the NEXT tree gets away with.
+
+  * AN ENGINE UNIT COMPILING A REPOSITORY FILE OUTSIDE THE SCAN ROOTS. The
+    walk prunes every cursor outside engine/include + engine/src, which is
+    what makes the scan affordable (<vector> is most of any AST) - and it
+    pruned `#include "../../app/leak.hpp"` by the same test. A shared
+    `inline int` in such a file is compiled into the engine and shared by
+    every worker, and the tree reported CLEAN over it. Now refused at the
+    include, naming the file and its includer: inside the repo but outside
+    the roots is never a system header, so there is nothing to guess.
+  * A DIRECTORY SYMLINK UNDER A SCAN ROOT. pathlib's `**` does not follow
+    them, so nothing behind one was globbed, parsed, or reported missing -
+    the silent twin of the file-symlink case C0 already refused, reached by
+    the same review question. Refused at enumeration now (os.walk instead of
+    rglob, so the directories themselves are seen), and refused a second way
+    at the include when the spelled path sits under a root but resolves
+    outside the repository.
+  * AN ORPHAN SOURCE WITH AN UNENUMERATED SUFFIX. The glob knew four
+    suffixes; a `scratch.inl` under the roots that nothing includes was in no
+    glob and no coverage set, so it could hold a static forever. An INCLUDED
+    fragment was always scanned regardless of suffix - the walk tests roots,
+    not suffixes - so the orphan was the whole hole. SOURCE_SUFFIXES now
+    carries the conventional C++ set (.hh .hxx .cxx .inl .ipp .tpp .tcc
+    beside the four), and an orphan of any of them is parsed standalone like
+    any uncovered header.
+
+ONE TEST NIT CLOSED IN THE SAME PASS: the self-test's verdict markers match by
+substring, and `function-local static` is a prefix of `function-local static
+const object` - so a checker that called every function-local static a const
+one would have passed the wrong-verdict check. The distinction is advisory
+(both flavours need an allowlist entry), but a verdict that misdescribes the
+object is a wrong answer, and the plain flavour is now pinned from the other
+side.
+
+DRIVEN THE WAY C0a WAS. Self-test 43 assertions where it was 38: a reach
+scenario (both include holes, the orphan), the directory-symlink case beside
+the file one, the flavour pin. THEN 4 MUTATIONS, all 4 caught by exactly the
+assertion written for each: the out-of-root include refusal disabled, the
+suffix list shrunk back to four, the directory-symlink refusal disabled, the
+const flavour collapsed. The real tree scans in the same ~12 s (the include
+audit is memoised beside _relative, one realpath per distinct name per
+worker), and the three original probe trees now exit 2 / 2 / 1 where all
+three said clean.
+
+WHAT REMAINS STATED RATHER THAN BUILT, unchanged from C0a: writes THROUGH
+members from const methods (TSan's job), and declarations inside system
+headers, which were never the rule's subject - D16 is about what the ENGINE
+declares.
+
+
+G2b-C0c - HOSTED CI GOES MANUAL-ONLY
+....................................
+
+DECIDED (by Lucas): nothing on GitHub runs without a human starting it. ci.yml
+already fired only on workflow_dispatch and on v* tags - both human acts - so
+the one change is the sanitiser leg's 03:00 UTC cron, removed. Its cadence is
+now whoever dispatches it (before a memory-touching merge, before a release,
+or the identical local runner any day); what the cron bought and this gives
+up is a red with one day's suspects instead of a suspect window as wide as
+the gap between runs, and that trade is written at the trigger in
+sanitisers.yml with the cron line to restore if drift is ever noticed there.
+The tag trigger STAYS: a release sweep on a v* push is a manual act with a
+recorded reason, and removing it would take the 3-OS sign-off out of the one
+moment it is for. D14's "this is a nightly" cadence argument for the future
+TSan job is annotated in place - it was about cost, and it survives the
+clock's removal. No job moved and no runner changed, so `ci parity` reads the
+same matrix it did: re-run here after the edit, green, 2 legs, 8 workflow
+jobs, 7 runners.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
