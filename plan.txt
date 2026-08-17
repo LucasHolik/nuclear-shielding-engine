@@ -1546,7 +1546,9 @@ G2-D14. TSAN IS A SECOND JOB IN THE SANITISER LEG, NOT A THIRD LEG (D15's
     "NEW CI job (proposed)", decided). sanitisers.yml already says TSan is a
     separate build that "arrives with the code it is for", and its cadence
     argument is the same one that put the ASan job there: this is a nightly,
-    not a pre-push gate. So: a `tsan` job in .github/workflows/sanitisers.yml
+    not a pre-push gate. [REVISED AT G2b-C0c: the leg is on demand now, not
+    nightly - the argument stands unchanged, because it was always about
+    cost (minutes do not belong in the pre-push gate), not about the clock.] So: a `tsan` job in .github/workflows/sanitisers.yml
     and the matching job in scripts/sanitiser/sanitise-linux.sh (plus the
     docker front end), declared to the parity case, built with the leg's
     declared compiler (clang - the declaration is `leg_compiler_sanitiser`,
@@ -3031,6 +3033,26 @@ WHAT REMAINS STATED RATHER THAN BUILT, unchanged from C0a: writes THROUGH
 members from const methods (TSan's job), and declarations inside system
 headers, which were never the rule's subject - D16 is about what the ENGINE
 declares.
+
+
+G2b-C0c - HOSTED CI GOES MANUAL-ONLY
+....................................
+
+DECIDED (by Lucas): nothing on GitHub runs without a human starting it. ci.yml
+already fired only on workflow_dispatch and on v* tags - both human acts - so
+the one change is the sanitiser leg's 03:00 UTC cron, removed. Its cadence is
+now whoever dispatches it (before a memory-touching merge, before a release,
+or the identical local runner any day); what the cron bought and this gives
+up is a red with one day's suspects instead of a suspect window as wide as
+the gap between runs, and that trade is written at the trigger in
+sanitisers.yml with the cron line to restore if drift is ever noticed there.
+The tag trigger STAYS: a release sweep on a v* push is a manual act with a
+recorded reason, and removing it would take the 3-OS sign-off out of the one
+moment it is for. D14's "this is a nightly" cadence argument for the future
+TSan job is annotated in place - it was about cost, and it survives the
+clock's removal. No job moved and no runner changed, so `ci parity` reads the
+same matrix it did: re-run here after the edit, green, 2 legs, 8 workflow
+jobs, 7 runners.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
