@@ -202,7 +202,7 @@ and do not let it drift from the code.
   | Leg         | Workflow                            | Runners                       | Cadence               |
   | ----------- | ----------------------------------- | ----------------------------- | --------------------- |
   | `main`      | `.github/workflows/ci.yml`          | `scripts/ci-*.{sh,bat}`       | before a push; on tags |
-  | `sanitiser` | `.github/workflows/sanitisers.yml`  | `scripts/sanitiser/*.{sh,bat}` | nightly; on demand    |
+  | `sanitiser` | `.github/workflows/sanitisers.yml`  | `scripts/sanitiser/*.{sh,bat}` | on demand             |
 
   Everything above applies **within** a leg — same jobs, same OSes, gaps
   declared at the job. What separates them is **cadence, and it is deliberate**:
