@@ -30,9 +30,10 @@ ever runs — and a job of tens of minutes dropped into a 2-minute gate does not
 get run. It gets skipped by
 hand, every time, and then *"the local runners reproduce CI"* stops being true.
 
-**Cadence.** `ci.yml` fires on `workflow_dispatch` and on version tags; this leg
-wants a nightly. A `schedule:` on `ci.yml` would fire all twelve of its jobs
-every night to get one.
+**Cadence.** `ci.yml` fires on `workflow_dispatch` and on version tags; this
+leg is dispatched on its own occasions — it ran as a nightly until G2b, when
+hosted runs became manual-only across both workflows. One workflow per cadence
+keeps each file describing one thing.
 
 Separating them costs nothing in enforcement: `check_ci_parity.cmake` reads a
 **list of legs**, this is one of them, and a workflow under `.github/workflows/`
@@ -158,15 +159,19 @@ path's — a CMake cache holds absolute paths and an absolute compiler, and the
 same directory cannot be `/work/...` under the container's clang one minute and
 a host path the next.
 
-## Who notices when the nightly goes red
+## Who notices when it goes red
 
-Decided deliberately, because a nightly nobody reads is worse than no nightly.
-GitHub sends scheduled-workflow failure notifications to whoever most recently
-**edited the cron schedule**, so ownership follows the file: change that line
-and you own the red builds after it. Two properties of `schedule:` worth
-knowing — it runs only on the default branch, so a break on a feature branch
-waits for the merge; and GitHub disables scheduled workflows in a repository
-after 60 days of no activity (it emails first).
+Whoever dispatched it — the leg is manual-only since G2b, so every hosted run
+has a human waiting on it, and there is no unattended red to route. What the
+retired nightly bought and manual-only gives up: a failure that arrived the
+morning after the commit that caused it, with one day's suspects. Run this leg
+before a merge that touches memory handling and before a release, so the
+suspect window stays small. If the cron is ever restored (`0 3 * * *`,
+declared in sanitisers.yml), two properties of `schedule:` are worth
+re-reading first: it runs only on the default branch, so a break on a feature
+branch waits for the merge; GitHub disables scheduled workflows after 60 days
+of repo inactivity (it emails first); and failure mail goes to whoever last
+edited the cron line.
 
 ## If every sanitised binary dies at startup
 
