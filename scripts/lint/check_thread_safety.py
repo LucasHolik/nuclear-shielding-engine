@@ -28,21 +28,41 @@ with static storage duration.
 
 WHAT IT LOOKS AT. Every variable in engine/include and engine/src with STATIC or
 THREAD storage duration (namespace scope, class static, function-local static,
-thread_local), and every `mutable` non-static data member. Per-call locals and
-ordinary members are not shared and are not looked at - except `mutable`, which
-is the one member a const method may write, and every transport call is a const
-method on a shared object.
+thread_local), and every `mutable` non-static data member. Per-call locals are
+nobody's but the caller's, so they are not looked at.
+
+ORDINARY DATA MEMBERS ARE LOOKED AT ONLY FOR `mutable`, AND THE REASON IS NOT
+THAT THEY ARE UNSHARED - there is one Navigator, so every one of its members is
+shared. It is that a const method cannot WRITE them, and every transport call is
+a const method on a shared object; `mutable` is the one member that escapes
+that, which is why it is refused outright. THAT REASONING HAS ONE HOLE AND IT IS
+DECLARED RATHER THAN CLOSED: const applies to the member, not through it. A
+`double *scratch_` is `double *const` inside a const method, so `*scratch_ = x;`
+compiles and writes state every worker shares, and the same goes for a reference
+member. Finding those is a different question from classifying a declaration -
+it asks which const methods write through which members, which needs the call
+graph to be worth anything - and a half-built version of it would be exactly the
+best-effort tripwire this file was written to replace. So it is a stated limit,
+carried in docs/edge_cases.txt, and not a thing this checker quietly implies it
+covers.
 
 WHAT IT ACCEPTS, and it refuses everything else:
 
   constexpr              a compile-time constant. Not state.
   a const object
   initialised before
-  main                   namespace scope or class static, const-qualified (the
-                         const reaching the OBJECT: `const double *p` is a
-                         writable pointer and is refused, `double *const p` is
-                         not). Read-only, and initialised before any worker
-                         exists.
+  main                   namespace scope or class static, const-qualified.
+                         Read-only, and initialised before any worker exists.
+                         The question is put to the CANONICAL type, so an alias
+                         that carries the const (`using Row = const double[3]`)
+                         counts as the const it is; arrays and references are
+                         unwrapped first, because an array's const sits on the
+                         element and a reference cannot be rebound, so both are
+                         const objects when what they reach is const. A POINTER
+                         is not unwrapped and must not be: `const double *p` is
+                         a writable pointer to a const double, and the pointer
+                         is the shared thing a worker can move. `double *const
+                         p` is accepted.
   an allowlisted object  named in thread_safety_rules.txt, file and identifier,
                          with the reason it is safe written beside it.
 
@@ -58,7 +78,7 @@ object: an entry matching two of them (two functions in one file, a `static`
 called `cache` in each) is refused rather than applied to both, because its
 reason can only have been written about one.
 
-IT REFUSES RATHER THAN GUESSES, on the check_ci_parity precedent, in five places
+IT REFUSES RATHER THAN GUESSES, on the check_ci_parity precedent, in six places
 that all report the same kind of failure - the checker not knowing something:
   * a translation unit that does not compile is an error, not a clean scan. A
     broken parse yields a partial AST, and a partial AST is exactly what
@@ -73,25 +93,45 @@ that all report the same kind of failure - the checker not knowing something:
     back as a bare "unexposed" declaration carrying a name and no type, so the
     const question cannot be put to them. At a scope the workers share, that is
     refused; at function scope, where clang still reports storage duration, a
-    per-call one is an ordinary local and only a `static` one is refused.
+    per-call one is an ordinary local and only a `static` one is refused;
+  * a member of an ANONYMOUS union or struct, at a scope where the checker
+    cannot decide what it is, is an error. Such a record injects its members
+    into the enclosing scope, so the name is a variable and not a member -
+    `static union { int slot; };` at namespace scope declares `slot` - and
+    libclang models it as a field, which is how it went unseen. At namespace
+    scope the language settles the storage duration (the union must be
+    `static`), so the ordinary const question is asked; inside a named class it
+    really is a member; inside a FUNCTION the `static` sits on the union and no
+    storage class is reported for the field, so a per-call one cannot be told
+    from a shared one and it is refused.
 
 Usage:
     scripts/lint/check_thread_safety.py [--repo DIR] [--rules FILE] [--jobs N]
 
-Exit status is 0 when the tree is clean, 1 on findings, 2 on a usage or
-environment problem (no libclang, no clang resource directory, a malformed
-rules file).
+EXIT STATUS, AND THE TWO KINDS OF FAILURE IT KEEPS APART. 0 when the tree is
+clean. 1 when the TREE has findings. 2 whenever the CHECKER could not run over
+the tree: no libclang, a libclang too old or of unreadable version, no usable
+clang resource directory, a malformed rules file, a translation unit that would
+not parse, an engine source nothing covered, a source the checker cannot name,
+or an unexpected failure inside the checker itself. The last four were once
+exit 1, which announced a fault in the engine for what was a broken check -
+and the way that is met in practice is a `-resource-dir` pointing somewhere
+wrong, which produces a wall of errors from inside <cstddef> over an engine that
+is perfectly fine.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import functools
 import multiprocessing
 import os
 import shutil
 import subprocess
 import sys
+import textwrap
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -146,12 +186,22 @@ CXX_STANDARD = "c++20"
 
 
 # ---------------------------------------------------------------------------
-# clang_getAllSkippedRanges is not in the Python bindings, so it is bound here.
+# TWO ENTRY POINTS THE PYTHON BINDINGS DO NOT REGISTER, bound by hand.
 #
-# CXSourceRangeList is {unsigned count; CXSourceRange *ranges;}, and cindex's
-# own SourceRange has the layout of CXSourceRange - so the element type is
-# cindex's, and every range that comes back is an ordinary SourceRange with
-# working .start/.end accessors rather than something this file has to decode.
+# clang_getAllSkippedRanges reports the preprocessor-skipped regions; without it
+# the [unscanned] half of the rules file could not exist. CXSourceRangeList is
+# {unsigned count; CXSourceRange *ranges;}, and cindex's own SourceRange has the
+# layout of CXSourceRange - so the element type is cindex's, and every range
+# that comes back is an ordinary SourceRange with working .start/.end accessors
+# rather than something this file has to decode.
+#
+# clang_Cursor_isAnonymousRecordDecl answers the one question that separates a
+# record which INJECTS its members into the enclosing scope from one that merely
+# has no name: `static union { int slot; };` declares `slot` in the namespace,
+# where `struct { int x; } g_var;` declares a member of g_var. cindex exposes
+# only clang_Cursor_isAnonymous, which is true of BOTH and so cannot be used for
+# this - the difference matters because in the first case the field is a shared
+# variable and in the second it is not.
 # ---------------------------------------------------------------------------
 class _SourceRangeList(ctypes.Structure):
     _fields_ = [
@@ -160,12 +210,35 @@ class _SourceRangeList(ctypes.Structure):
     ]
 
 
-def _bind_skipped_ranges() -> None:
+def bind_libclang_extras() -> None:
+    """Bind both, or refuse. Idempotent, and called once per process.
+
+    A missing symbol is an ENVIRONMENT failure and gets exit 2: a checker that
+    fell back to a weaker question here would answer the anonymous-record case
+    wrongly in silence, which is the one direction this file never takes.
+    """
     lib = ci.conf.lib
-    lib.clang_getAllSkippedRanges.restype = ctypes.POINTER(_SourceRangeList)
-    lib.clang_getAllSkippedRanges.argtypes = [ctypes.c_void_p]
-    lib.clang_disposeSourceRangeList.argtypes = [ctypes.POINTER(_SourceRangeList)]
-    lib.clang_disposeSourceRangeList.restype = None
+    try:
+        lib.clang_getAllSkippedRanges.restype = ctypes.POINTER(_SourceRangeList)
+        lib.clang_getAllSkippedRanges.argtypes = [ctypes.c_void_p]
+        lib.clang_disposeSourceRangeList.argtypes = [ctypes.POINTER(_SourceRangeList)]
+        lib.clang_disposeSourceRangeList.restype = None
+        lib.clang_Cursor_isAnonymousRecordDecl.argtypes = [ci.Cursor]
+        lib.clang_Cursor_isAnonymousRecordDecl.restype = ctypes.c_uint
+    except AttributeError as missing:
+        die(
+            f"check_thread_safety.py: this libclang is missing {missing}.\n"
+            "  The check needs it and will not answer a weaker question in its "
+            "place. Install the version CI uses:\n"
+            "      pip install libclang==18.1.1"
+        )
+
+
+def is_injecting_record(cursor: ci.Cursor | None) -> bool:
+    """Does this record put its members into the scope AROUND it?"""
+    if cursor is None:
+        return False
+    return bool(ci.conf.lib.clang_Cursor_isAnonymousRecordDecl(cursor))
 
 
 @dataclass(frozen=True, order=True)
@@ -261,13 +334,22 @@ def clang_version() -> tuple[str, int]:
     lib.clang_getClangVersion.restype = ci._CXString
     lib.clang_getClangVersion.errcheck = ci._CXString.from_result
     text = str(lib.clang_getClangVersion()).strip()
-    major = 0
+    return text, major_from_version_text(text)
+
+
+def major_from_version_text(text: str) -> int:
+    """The leading number of the first dotted token, or 0 if there is none.
+
+    Separated from the call so it can be driven with the strings a version line
+    actually takes ("Ubuntu clang version 14.0.0-1ubuntu1.1") without a libclang
+    of that version to hand. 0 means UNREADABLE, and the caller refuses on it -
+    it is not a low version number.
+    """
     for token in text.replace("(", " ").replace(")", " ").split():
         head, dot, _ = token.partition(".")
         if dot and head.isdigit():
-            major = int(head)
-            break
-    return text, major
+            return int(head)
+    return 0
 
 
 def resource_dir() -> str:
@@ -283,7 +365,7 @@ def resource_dir() -> str:
     """
     override = os.environ.get("NSE_CLANG_RESOURCE_DIR")
     if override:
-        return override
+        return _usable_resource_dir(override, "NSE_CLANG_RESOURCE_DIR")
     binary = os.environ.get("CLANG", "clang")
     found = shutil.which(binary)
     if found is None:
@@ -304,7 +386,36 @@ def resource_dir() -> str:
         )
     except subprocess.CalledProcessError as exc:  # pragma: no cover
         die(f"check_thread_safety.py: `{found} -print-resource-dir` failed: {exc}")
-    return out.stdout.strip()
+    return _usable_resource_dir(out.stdout.strip(), f"`{found} -print-resource-dir`")
+
+
+def _usable_resource_dir(directory: str, source: str) -> str:
+    """The directory, or exit 2 - CHECKED AT THE POINT IT IS CHOSEN.
+
+    Handed on unchecked, a wrong or empty `-resource-dir` reaches every parse
+    and comes back as `'stddef.h' file not found` from inside <cstddef>, over
+    dozens of translation units, under a heading about the tree. That is an
+    environment failure wearing a finding's clothes, and one is_dir() here is
+    the difference between it and a message that names what to fix.
+    """
+    if not directory:
+        die(
+            f"check_thread_safety.py: {source} gave an empty resource "
+            "directory.\n"
+            "  The libclang wheel ships no builtin headers, so this check "
+            "cannot parse anything without one. Set NSE_CLANG_RESOURCE_DIR to "
+            "a clang resource directory, or CLANG to a clang that reports one."
+        )
+    if not Path(directory).is_dir():
+        die(
+            f"check_thread_safety.py: {source} named a resource directory that "
+            f"does not exist: {directory}\n"
+            "  Every parse would fail inside the first standard header, which "
+            "reads exactly like an engine full of broken code. Point "
+            "NSE_CLANG_RESOURCE_DIR at a real one, or CLANG at the clang it "
+            "belongs to."
+        )
+    return directory
 
 
 def resource_dir_major(directory: str) -> int:
@@ -369,6 +480,10 @@ ARRAY_KINDS = {
     ci.TypeKind.VARIABLEARRAY,
     ci.TypeKind.DEPENDENTSIZEDARRAY,
 }
+REFERENCE_KINDS = {
+    ci.TypeKind.LVALUEREFERENCE,
+    ci.TypeKind.RVALUEREFERENCE,
+}
 
 
 def object_type_is_const(cursor: ci.Cursor) -> bool:
@@ -376,16 +491,47 @@ def object_type_is_const(cursor: ci.Cursor) -> bool:
 
     `const double *p` is a writable pointer to a const double, and the pointer
     is the shared thing a worker can move; clang answers that directly - the
-    type `const double *` is not const-qualified. Arrays are the one shape where
-    the qualifier sits on the ELEMENT (`const int t[3]` has an array type that
-    reports itself unqualified), so they are unwrapped first.
+    type `const double *` is not const-qualified. A POINTER IS THEREFORE NEVER
+    UNWRAPPED. Two shapes are, because for them the answer is the opposite:
+
+      * AN ARRAY carries the qualifier on its ELEMENT, so as written,
+        `const int t[3]` has an array type that reports itself unqualified;
+      * A REFERENCE cannot be rebound. `const std::vector<double> &kRef` is the
+        same read-only thing as the object it names - the pointer's escape
+        route does not exist - and the object it binds to is classified on its
+        own account anyway. A reference to a NON-const is still refused, which
+        is what the unwrap has to preserve.
+
+    SO THE TEST IS ASKED AT EVERY LEVEL, not only at the bottom, and that is not
+    belt-and-braces: canonicalising an array HOISTS the element's qualifiers
+    onto the array itself, so the canonical form of `const T[2]` is a const
+    array of unqualified T - the mirror image of the shape the unwrap was
+    written for. Unwrapping first and asking last therefore rejected every
+    `const Foo kTable[] = {...}` in the engine, seven of them in scenario_io.cpp
+    alone. Asking on the way down is right under both spellings.
+
+    AND THE QUESTION IS PUT TO THE CANONICAL TYPE, because libclang's const test
+    is QualType::isLocalConstQualified: it does not look through sugar, so
+    `typedef const int cint; cint kX = 7;` reports itself unqualified and was
+    refused as shared mutable state. The direction of that was safe - local
+    const implies canonical const, so nothing was ever wrongly accepted - but it
+    refused ordinary read-only C++ while advising the author to write the
+    `const` they had already written. The array unwrap was a partial workaround
+    for this same root cause and did not help a typedef'd array; canonicalising
+    settles both, and the unwrap keeps its own reason (an array's const still
+    sits on the element after canonicalisation).
     """
-    t = cursor.type
-    seen = 0
-    while t.kind in ARRAY_KINDS and seen < 16:
-        t = t.get_array_element_type()
-        seen += 1
-    return t.is_const_qualified()
+    t = cursor.type.get_canonical()
+    for _ in range(16):
+        if t.is_const_qualified():
+            return True
+        if t.kind in REFERENCE_KINDS:
+            t = t.get_pointee().get_canonical()
+        elif t.kind in ARRAY_KINDS:
+            t = t.get_array_element_type().get_canonical()
+        else:
+            return False
+    return False
 
 
 def declaration_keywords(cursor: ci.Cursor) -> tuple[set[str], bool]:
@@ -417,17 +563,94 @@ def declaration_keywords(cursor: ci.Cursor) -> tuple[set[str], bool]:
     return words, saw_name
 
 
+def scope_kind(kind: ci.CursorKind) -> str:
+    """One declaration context, named. The only place these sets are read."""
+    if kind in NAMESPACE_SCOPES:
+        return "namespace"
+    if kind in CLASS_SCOPES:
+        return "class"
+    if kind in FUNCTION_SCOPES:
+        return "function"
+    return "unknown"
+
+
 def scope_of(cursor: ci.Cursor) -> str:
     parent = cursor.semantic_parent
     if parent is None:
         return "namespace"
-    if parent.kind in NAMESPACE_SCOPES:
-        return "namespace"
-    if parent.kind in CLASS_SCOPES:
-        return "class"
-    if parent.kind in FUNCTION_SCOPES:
-        return "function"
+    return scope_kind(parent.kind)
+
+
+def injected_into(cursor: ci.Cursor) -> str:
+    """For a field of an anonymous record: the scope its NAME actually lands in.
+
+    An anonymous union or struct has no object of its own, so its members are
+    names in the scope around it - and that scope can be a namespace, where they
+    are shared variables. Nesting is allowed (an anonymous struct inside an
+    anonymous union), so the walk climbs until it leaves the anonymous records
+    behind and classifies whatever owns them.
+    """
+    node = cursor.semantic_parent
+    for _ in range(16):
+        if node is None:
+            return "namespace"
+        if not is_injecting_record(node):
+            return scope_kind(node.kind)
+        node = node.semantic_parent
     return "unknown"
+
+
+SHARED_OBJECT_VERDICT = (
+    "shared object with no const/constexpr/thread_local",
+    (
+        "One object shared by every worker thread. If it is per-thread "
+        "scratch, make it `static thread_local`; if it is a table, make it "
+        "`constexpr` or `const`; if it is neither, it does not belong in a "
+        "shared engine."
+    ),
+)
+
+
+def field_verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
+    """(kind, advice) for a non-static data member, or None when it is fine.
+
+    Two questions, and only two. `mutable` is the member a const method may
+    write, and it is refused outright. Everything else here is about a field
+    that is not really a member at all - see injected_into.
+    """
+    if cursor.is_mutable_field():
+        return (
+            "`mutable` member",
+            (
+                "A const method can write it, and every transport call is a "
+                "const method on a SHARED object. Make it thread_local, hoist "
+                "it to bind time, or give the worker its own copy (G2-D4's "
+                "ChunkPartial is the pattern). This one is not allowlistable."
+            ),
+        )
+    if not is_injecting_record(cursor.semantic_parent):
+        return None  # an ordinary member of a named object
+
+    where = injected_into(cursor)
+    if where == "class":
+        return None  # still an ordinary member, of the class around the union
+    if where == "namespace":
+        # A namespace-scope anonymous union MUST be `static` - the language says
+        # so - which settles the storage duration without reading a keyword the
+        # AST does not carry. So this is a namespace-scope object like any
+        # other, and gets the same const question.
+        return None if object_type_is_const(cursor) else SHARED_OBJECT_VERDICT
+    return (
+        "a member of an anonymous union the checker cannot place",
+        (
+            "An anonymous union injects its members into the enclosing scope, "
+            "so this name is a variable and not a member - but the `static` "
+            "that would tell a per-call one from a shared one sits on the "
+            "UNION, and libclang reports no storage class for the field. Give "
+            "the union a name, or declare a plain variable, so the question "
+            "can be asked at all."
+        ),
+    )
 
 
 def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
@@ -437,17 +660,7 @@ def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
     finding of its own.
     """
     if cursor.kind == ci.CursorKind.FIELD_DECL:
-        if cursor.is_mutable_field():
-            return (
-                "`mutable` member",
-                (
-                    "A const method can write it, and every transport call is a "
-                    "const method on a SHARED object. Make it thread_local, hoist "
-                    "it to bind time, or give the worker its own copy (G2-D4's "
-                    "ChunkPartial is the pattern). This one is not allowlistable."
-                ),
-            )
-        return None
+        return field_verdict(cursor)
 
     scope = scope_of(cursor)
     is_static = cursor.storage_class == ci.StorageClass.STATIC
@@ -510,15 +723,7 @@ def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
     if scope in ("namespace", "class"):
         if object_type_is_const(cursor):
             return None  # read-only, and initialised before any worker exists
-        return (
-            "shared object with no const/constexpr/thread_local",
-            (
-                "One object shared by every worker thread. If it is per-thread "
-                "scratch, make it `static thread_local`; if it is a table, make it "
-                "`constexpr` or `const`; if it is neither, it does not belong in a "
-                "shared engine."
-            ),
-        )
+        return SHARED_OBJECT_VERDICT
 
     # A function-local static, const or not.
     which = (
@@ -549,6 +754,7 @@ class TuResult:
     errors: list[str]
 
 
+@functools.cache
 def _relative(repo: Path, path: str) -> str | None:
     """`path` as a repo-relative POSIX path, or None if it is outside the roots.
 
@@ -564,6 +770,11 @@ def _relative(repo: Path, path: str) -> str | None:
     The root test is a PATH-BOUNDARY test rather than a string prefix, so a
     future `engine/includes/` or `engine/src_generated/` is outside the scan
     roots instead of silently inside them.
+
+    MEMOISED because it is asked once per CURSOR VISITED - a realpath is several
+    stat calls, and over a whole run the answer takes a few thousand distinct
+    values at most. The cache is per process, so each pool worker builds its
+    own; the function is pure, so that costs nothing but the first lookup.
     """
     try:
         rel = Path(os.path.realpath(path)).relative_to(repo)
@@ -576,10 +787,31 @@ def _relative(repo: Path, path: str) -> str | None:
 
 
 def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
+    """One unit, and it NEVER RAISES.
+
+    Anything this function lets escape comes out of pool.imap_unordered in the
+    parent, ends the process on a traceback, and exits 1 - the findings code -
+    so a bug in the checker would report itself as a fault in the engine. The
+    catch is deliberately total for that reason: every failure becomes an
+    error on the result, and every error is exit 2.
+    """
+    result = TuResult(findings=[], covered=set(), skipped=set(), errors=[])
+    try:
+        _scan_translation_unit(args, result)
+    except Exception:  # noqa: BLE001 - see the docstring: nothing may escape
+        result.errors.append(
+            f"{args[1]}: the CHECKER failed on this file, which is a bug in "
+            "check_thread_safety.py and not a finding about the engine:\n"
+            + textwrap.indent(traceback.format_exc().rstrip(), "      ")
+        )
+    return result
+
+
+def _scan_translation_unit(args: tuple[str, str, str], result: TuResult) -> None:
     repo_text, source, resource = args
     repo = Path(repo_text)
     index = ci.Index.create()
-    _bind_skipped_ranges()
+    bind_libclang_extras()
     flags = [
         "-x",
         "c++",
@@ -593,7 +825,6 @@ def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
         # noise here that nobody will read.
         "-w",
     ]
-    result = TuResult(findings=[], covered=set(), skipped=set(), errors=[])
     try:
         tu = index.parse(
             source,
@@ -602,7 +833,7 @@ def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
         )
     except ci.TranslationUnitLoadError as exc:
         result.errors.append(f"{source}: clang could not parse this at all: {exc}")
-        return result
+        return
 
     for diagnostic in tu.diagnostics:
         if diagnostic.severity >= ci.Diagnostic.Error:
@@ -610,7 +841,7 @@ def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
     if result.errors:
         # A partial AST is indistinguishable from a clean one, so nothing else
         # this unit says is worth reading.
-        return result
+        return
 
     own = _relative(repo, source)
     if own is not None:
@@ -719,7 +950,6 @@ def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
             walk(child)
 
     walk(tu.cursor)
-    return result
 
 
 # ---------------------------------------------------------------------------
@@ -749,8 +979,22 @@ def enumerate_sources(repo: Path) -> list[str]:
 
 
 def run(repo: Path, rules: Rules, jobs: int) -> int:
+    bind_libclang_extras()
     version, major = clang_version()
-    if major and major < MINIMUM_CLANG_MAJOR:
+    if major == 0:
+        # REFUSING RATHER THAN GUESSING, and in the same shape format.sh refuses
+        # a formatter whose version it cannot read. The gate below was written
+        # `if major and major < ...`, so an unreadable version silently turned
+        # the only version check in the file off - the one direction a check
+        # must never fail in.
+        die(
+            "check_thread_safety.py: could not read a major version out of "
+            f"libclang's own version string: {version!r}\n"
+            f"  This check needs libclang >= {MINIMUM_CLANG_MAJOR} and will not "
+            "assume it has one. Install the version CI uses:\n"
+            "      pip install libclang==18.1.1"
+        )
+    if major < MINIMUM_CLANG_MAJOR:
         die(
             f"check_thread_safety.py: libclang {major} is too old (need "
             f">= {MINIMUM_CLANG_MAJOR}, for thread-storage and skipped-region "
@@ -823,13 +1067,25 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
             )
 
     if errors:
-        print("check_thread_safety.py: the tree did not compile for the checker.")
+        # EXIT 2, NOT 1, AND THE HEADING SAYS WHOSE FAULT IT IS. Everything in
+        # this bucket - a unit that would not parse, a file nothing covered, a
+        # source that cannot be named, a crash inside the checker - means the
+        # checker did not see the tree, which is not the same claim as "the
+        # tree is bad". It reads to stderr for the same reason die() does.
+        out = sys.stderr
+        print(
+            "check_thread_safety.py: the checker could not scan the whole tree.",
+            file=out,
+        )
         print(
             "  A partial AST is indistinguishable from a clean one, so this is "
-            "a failure and not a warning.\n"
+            "a failure and not a warning - and it is exit 2, `the checker "
+            "could not run`, rather than exit 1, which would blame the "
+            "engine.\n",
+            file=out,
         )
         for error in sorted(set(errors))[:40]:
-            print(f"  {error}")
+            print(f"  {error}", file=out)
         headers_major = resource_dir_major(resource)
         if headers_major and major and headers_major != major:
             print(
@@ -837,9 +1093,18 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
                 f"in {resource} belong to clang {headers_major}. The library "
                 "comes from the pinned wheel and the headers from the host's "
                 "clang, so install a matching one, set CLANG=<path> to it, or "
-                "point NSE_CLANG_RESOURCE_DIR at its resource directory."
+                "point NSE_CLANG_RESOURCE_DIR at its resource directory.",
+                file=out,
             )
-        return 1
+        print(
+            "\n  AND NOTE WHAT THIS PARSES WITH: `-x c++ -std=" + CXX_STANDARD + " "
+            "-I engine/include -I engine/src` and nothing else - none of the "
+            "build's definitions, generated headers or third-party include "
+            "paths. A tree that builds under CMake can still fail here, and "
+            "when it does the fault is in this checker's environment.",
+            file=out,
+        )
+        return 2
 
     report: list[str] = []
 
@@ -906,7 +1171,15 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
             f"{path}:{first}-{last}: this region was skipped by the "
             "preprocessor, so no AST covers it and nothing in it was checked. "
             "Declare it under [unscanned] in the rules file, with what is "
-            "inside it and who has read it - or make it compile on this host."
+            "inside it and who has read it - or make it compile on this host. "
+            "BUT CHECK WHICH OF TWO THINGS THIS IS FIRST: if the region is the "
+            "whole body of a header, the cause is a RE-INCLUSION, not an "
+            "inactive `#if`. An include guard that is not the first thing in "
+            "the file defeats clang's multiple-include optimisation, so the "
+            "second `#include` of that header in one unit is reported here "
+            "even though the first was compiled and scanned. Move the guard to "
+            "the top of the file, or use `#pragma once` as the rest of the "
+            "engine does, rather than declaring a blind spot that is not one."
         )
     for path, first, last in sorted(declared - actual):
         report.append(
