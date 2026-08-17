@@ -2209,3 +2209,56 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   as the static data member declared in a header and defined in a .cpp: one
   object, one finding, one allowlist entry - a reader who is told twice fixes it
   twice.
+
+* THE THREAD-SAFETY CHECK ASKS ABOUT MEMBERS, NOT THROUGH THEM (Phase 9 G2b).
+  It looks at every variable with static or thread storage duration and at every
+  `mutable` data member, and at no other member - and the reason is NOT that
+  ordinary members are unshared. There is one Navigator, so all of its members
+  are shared; what makes them safe is that a const method cannot write them, and
+  every transport call is a const method. That holds for the member itself and
+  NOT through it: inside a const method a `double *scratch_` is `double *const`,
+  so `*scratch_ = x;` compiles and writes state every worker shares, and a
+  reference member is the same. A checker that reported those would have to ask
+  which const methods write through which members, which is a whole-call-graph
+  question rather than a question about a declaration. ACCEPTABLE because the
+  alternative is worse in the specific way this checker was written to escape: a
+  partial version - flag every non-const pointer member, say - would fire on
+  every legitimately-borrowed pointer in the engine and be suppressed into
+  uselessness within a phase, which is what "best-effort tripwire" means. So it
+  is a STATED limit, written at the top of check_thread_safety.py where the
+  false claim used to be, rather than a gap the file's own prose denied. The
+  hazard it leaves uncovered is real, and the thing that catches it is TSan
+  (plan.txt D15, stage G2) plus review, not this check.
+
+* A DEFEATED INCLUDE GUARD READS AS A PREPROCESSOR-SKIPPED REGION (Phase 9 G2b).
+  clang's multiple-include optimisation only recognises a guard that is the
+  FIRST thing in a header. Put anything before it - a declaration, not a comment
+  - and a second `#include` of that header in one translation unit re-lexes the
+  file and skips the guarded body, which clang_getAllSkippedRanges reports like
+  any other skipped region. The thread-safety check therefore refuses it and
+  asks for an [unscanned] declaration, over a region the FIRST inclusion
+  compiled and the checker scanned. NOT FIXED BY SUPPRESSION, and that was
+  considered: the tempting rule is "ignore skipped regions in a file this unit
+  included more than once", but a properly-guarded header included twice records
+  its genuine inactive `#if` exactly once and would be silenced by the same
+  rule - trading a confusing message for a wrong answer, in the direction this
+  check never goes. ACCEPTABLE because the message now names both causes and
+  says which to check first, and because the engine's 70 headers are `#pragma
+  once` to a file, so the shape cannot arise without somebody first writing a
+  header unlike every other one.
+
+* AND THE THREAD-SAFETY CHECK REFUSES AN ANONYMOUS UNION INSIDE A FUNCTION
+  (Phase 9 G2b). An anonymous union injects its members into the scope around
+  it, so `static union { int slot; };` at namespace scope declares `slot` as a
+  shared variable - libclang models it as a FIELD_DECL, which is how it went
+  unseen until G2b-C0a. Three scopes, three answers: at namespace scope the
+  language requires the `static`, so the storage duration is settled and the
+  ordinary const question is asked; inside a named class the members really are
+  members and only `mutable` matters; inside a FUNCTION it is refused outright,
+  because the `static` that separates a per-call union from a shared one sits on
+  the UNION and libclang reports no storage class for the field. That last one
+  is a refusal of a construct that may well be innocent. ACCEPTABLE because it
+  is the safe direction and the escape is one word - name the union, or declare
+  a plain variable - where the alternative is a coin flip between "per-call
+  local" and "shared mutable state at every worker". The engine contains no
+  anonymous unions at all today.

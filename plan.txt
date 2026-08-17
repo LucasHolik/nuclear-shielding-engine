@@ -3029,6 +3029,97 @@ change, per the standing convention; 1, 2 and 3 are bugs and get fixed, not
 listed.
 
 
+G2b-C0a - AS LANDED
+...................
+
+ALL ELEVEN, in the order the plan set. The engine's verdict is unchanged -
+113 sources, 43 translation units, nothing uncovered, clean - which is the
+point: none of these was a claim about the engine, and a fix that changed
+what the engine is told would have been a twelfth defect.
+
+THE FOUR THAT KEEP A BROKEN CHECKER APART FROM A RED ENGINE (4-7). Exit 2 is
+now every way the checker fails to READ the tree - a unit that will not
+parse, a file nothing covered, a source it cannot name, a crash inside
+itself - where the first three were exit 1 and the fourth was a traceback
+that also exits 1. The heading changed with the code: "the checker could not
+scan the whole tree", to stderr where die() already wrote, and it ends by
+naming the flags it parses with, because `-x c++ -std=c++20 -I engine/include
+-I engine/src` is NOT the build's command line and a tree that builds under
+CMake can still fail here. The resource directory is checked where it is
+CHOSEN rather than handed to forty parses that each fail inside <cstddef>,
+and the version gate no longer switches itself off: `if major and major <
+MINIMUM` let an unreadable version through, and it is now two refusals, one
+for unreadable and one for old. scan_translation_unit catches everything and
+turns it into a reported error, which is the one place in this file a bare
+`except Exception` is right - what escapes it is a checker bug wearing an
+engine finding's exit code.
+
+THE THREE CLASSIFICATION DEFECTS (1-3), AND ONE OF THEM BIT BACK. The const
+question is now put to the CANONICAL type, so an alias carrying the const is
+the const it is, and references are unwrapped beside arrays - a reference
+cannot be rebound, which is what separates it from the pointer it otherwise
+resembles. THE FIRST ATTEMPT AT THAT WAS WRONG AND THE REAL TREE CAUGHT IT
+IMMEDIATELY: canonicalising an array HOISTS the element's qualifiers onto the
+array, so `const T[2]` canonicalises to a const array of unqualified T -
+exactly inverting the shape the array unwrap was written for - and unwrapping
+first, asking last, reported seven `const Foo kTable[]` definitions in
+scenario_io.cpp as shared mutable state. Asking at every level on the way
+down is right under both spellings. Worth recording as the one place this
+work could have shipped a checker that was WORSE, and what stopped it was
+running the thing against the engine rather than against the self-test.
+Anonymous-record members are now classified by the scope their names are
+injected INTO, which needed a second hand-bound libclang entry point:
+clang_Cursor_isAnonymous is true both of a record that injects its members
+and of an unnamed one that merely declares an object, and only
+clang_Cursor_isAnonymousRecordDecl separates them. A missing symbol is exit
+2 rather than a weaker question asked in its place.
+
+THE SELF-TEST'S OWN BLIND SPOT (11), CLOSED FIRST OF THE REST, because
+everything after it is only as good as the test that pins it.
+reported_lines() keyed a dict on (path, line), so a second finding at one
+line overwrote the first and "one construct, one finding" was not actually
+asserted by the assertion that looked like it. It collects a list now and the
+count is checked. 8 and 9 landed as the plan said - a message naming both
+causes, and a docstring that states the limit instead of denying it - and
+the suppression 8 offered as the cheap option was CONSIDERED AND REJECTED on
+inspection: a properly-guarded header included twice records its genuine
+inactive `#if` once, and the suppression would silence that too. Trading a
+confusing message for a wrong answer is not a trade this file makes.
+docs/edge_cases.txt carries all three.
+
+DRIVEN THE SAME WAY THE CHECKER WAS. The self-test is 38 assertions where it
+was 27: five new constructs in the synthetic tree (a reference to a non-const,
+two members of a namespace-scope anonymous union, one inside a function), six
+new accepted ones (const through three kinds of alias, a const reference, an
+anonymous union inside a named class, an unnamed struct declaring an object),
+a scenario for the environment refusals driven against a tree KNOWN to scan
+so a wrong answer cannot be blamed on the tree, and two in-process ones for
+the failures a CLI cannot provoke - a worker crash, and a libclang whose
+version cannot be read. THEN 11 MUTATIONS, and all 11 are caught: the const
+test stops canonicalising (5 failures), injected union members ignored again
+(1), references not unwrapped (5), pointers unwrapped LIKE references (1),
+checker failures exit 1 again (3), the resource directory accepted unchecked
+(1), worker crashes escape again (1), the structured-binding parts reported
+too (1), the version gate back to `if major and major <` (1), the anonymous
+test loosened to is_anonymous (5), and the canonical const asked only at the
+bottom (6). Two of those mutations had to be rewritten before they meant
+anything - `if major == 0` alone and `if not is_injecting_record` alone are
+both no-ops against the code as it now stands, which is a fact about the fix
+being belt-and-braces rather than about the test.
+
+MEASURED HERE, all on one 4-core box at the default job count: the real tree
+12.8 / 12.8 / 13.4 s with the path memoisation and 22.4 / 21.9 / 22.0 s
+without it, which is item 10 paid for rather than asserted - _relative() was
+resolving a realpath per CURSOR VISITED. The self-test is 21 s including the
+real-tree scenario. Byte-identical output across repeated runs and between
+--jobs 1 and --jobs 4, as before.
+
+WHAT IS STILL NOT CHECKED, and it is item 9 rather than an oversight: a const
+method that writes through a pointer or reference MEMBER. That is the D16
+hazard and this checker does not see it; what sees it is TSan (D15, stage G2)
+and review. The file says so now, and so does docs/edge_cases.txt.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
