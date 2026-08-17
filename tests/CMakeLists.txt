@@ -322,33 +322,17 @@ nse_add_script_test("ci parity: every workflow and its local runners describe th
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_ci_parity.cmake")
 
-# That the engine still holds nothing writable that two worker threads share
-# (plan.txt D16 / G2-D1(b)). The D16 audit found the engine clean; this is the
-# guard that keeps it so, because the drift it is aimed at - one scratch
-# `static` added to a sampler two phases from now - is invisible in a review
-# and produces a race no test result names. Same shape and same reasons as the
-# parity case above: it reads the SOURCE rather than the build, so one platform
-# running it is enough, and it refuses a construct it cannot classify rather
-# than passing it.
-nse_add_script_test("thread safety: the engine declares no shared mutable state"
-  "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_thread_safety.cmake")
-
-# ...and that the scan above still refuses what it claims to refuse. A checker
-# that has quietly stopped checking reports exactly what a clean tree reports,
-# which is the failure this whole family of cases exists to prevent - so the
-# checker gets one too. It drives a COPY of the real engine tree with
-# constructs written into it, and asserts each is reported at the file and
-# LINE it lives at, that nothing else is, and that ordinary code still passes.
-# Two real defects are pinned here: a namespace-scope global was invisible to
-# the scan (live - the audit swept for those by hand and the guard could not),
-# and a multi-line block comment shifted every line number below it (latent -
-# the engine has no such comment today, and would have been reported four
-# lines out the day it grew one).
-nse_add_script_test("thread safety: the scan itself still refuses what it claims to"
-  "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
-    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/thread_safety_selftest"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_thread_safety_selftest.cmake")
+# THE THREAD-SAFETY GUARD IS NOT HERE ANY MORE, and where it went is worth a
+# note rather than a silent absence. It was two ctest cases (a cmake -P scan of
+# the engine's source text, and a self-test driving it); it is now
+# scripts/lint/check_thread_safety.py, an AST query put to clang, run in the
+# LINT job beside the formatters. The reason is in plan.txt ("THE READING TO
+# CARRY INTO G2b"): the text scan never reported a wrong number about the
+# engine, but it never converged either - five review passes closed twenty-one
+# gaps in it, every one a spelling of C++ its string operations had not been
+# taught, and the only thing that answers those correctly by construction is a
+# compiler. What this costs is honest and recorded: the check now runs on Linux
+# only, like the formatters, instead of everywhere ctest runs.
 
 # The other half of the inventory - that every case nse_tests holds actually
 # reached ctest - can only be seen once the binary exists, so it is a ctest

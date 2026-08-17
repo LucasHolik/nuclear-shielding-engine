@@ -17,7 +17,7 @@
 #     sanitiser  .github/workflows/sanitisers.yml <-> scripts/sanitiser/*.{sh,bat}
 #
 # They are separate legs because they run on different cadences: the main leg
-# is the gate before a push, the sanitiser leg is a nightly that costs ~17
+# is the gate before a push, the sanitiser leg an on-demand run that costs ~17
 # minutes on current hardware and ~50 on a 4-core box (sanitisers.yml's own
 # header carries the measurement). Merging them would put a job of tens of
 # minutes in a 2-minute gate, which is how a gate stops being run. Adding a leg
