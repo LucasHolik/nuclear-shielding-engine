@@ -2971,6 +2971,68 @@ already ran. The rules file is unchanged and the engine's six allowlist
 entries stay six.
 
 
+G2b-C0b - THE GUARD'S REACH, CLOSED AT THE EDGES
+................................................
+
+A SECOND ADVERSARIAL PASS, asked for as "is this bulletproof", and aimed where
+C0a was not: not at classification - every probe there came back right,
+including atomics, constinit, dependent-type statics of class templates,
+mutable members of named unions and extern declarations - but at REACH, the
+question of which files the checker's verdict is even ABOUT. Three holes, all
+three the silent-clean shape the file's own docstring swears to refuse, all
+three confirmed by driving the checker over synthetic trees before touching
+anything, and all three absent from the real engine today (70 .hpp, 43 .cpp,
+no symlinks, no `..` includes) - so the engine's verdict is unchanged and
+byte-identical, and what changed is what the NEXT tree gets away with.
+
+  * AN ENGINE UNIT COMPILING A REPOSITORY FILE OUTSIDE THE SCAN ROOTS. The
+    walk prunes every cursor outside engine/include + engine/src, which is
+    what makes the scan affordable (<vector> is most of any AST) - and it
+    pruned `#include "../../app/leak.hpp"` by the same test. A shared
+    `inline int` in such a file is compiled into the engine and shared by
+    every worker, and the tree reported CLEAN over it. Now refused at the
+    include, naming the file and its includer: inside the repo but outside
+    the roots is never a system header, so there is nothing to guess.
+  * A DIRECTORY SYMLINK UNDER A SCAN ROOT. pathlib's `**` does not follow
+    them, so nothing behind one was globbed, parsed, or reported missing -
+    the silent twin of the file-symlink case C0 already refused, reached by
+    the same review question. Refused at enumeration now (os.walk instead of
+    rglob, so the directories themselves are seen), and refused a second way
+    at the include when the spelled path sits under a root but resolves
+    outside the repository.
+  * AN ORPHAN SOURCE WITH AN UNENUMERATED SUFFIX. The glob knew four
+    suffixes; a `scratch.inl` under the roots that nothing includes was in no
+    glob and no coverage set, so it could hold a static forever. An INCLUDED
+    fragment was always scanned regardless of suffix - the walk tests roots,
+    not suffixes - so the orphan was the whole hole. SOURCE_SUFFIXES now
+    carries the conventional C++ set (.hh .hxx .cxx .inl .ipp .tpp .tcc
+    beside the four), and an orphan of any of them is parsed standalone like
+    any uncovered header.
+
+ONE TEST NIT CLOSED IN THE SAME PASS: the self-test's verdict markers match by
+substring, and `function-local static` is a prefix of `function-local static
+const object` - so a checker that called every function-local static a const
+one would have passed the wrong-verdict check. The distinction is advisory
+(both flavours need an allowlist entry), but a verdict that misdescribes the
+object is a wrong answer, and the plain flavour is now pinned from the other
+side.
+
+DRIVEN THE WAY C0a WAS. Self-test 43 assertions where it was 38: a reach
+scenario (both include holes, the orphan), the directory-symlink case beside
+the file one, the flavour pin. THEN 4 MUTATIONS, all 4 caught by exactly the
+assertion written for each: the out-of-root include refusal disabled, the
+suffix list shrunk back to four, the directory-symlink refusal disabled, the
+const flavour collapsed. The real tree scans in the same ~12 s (the include
+audit is memoised beside _relative, one realpath per distinct name per
+worker), and the three original probe trees now exit 2 / 2 / 1 where all
+three said clean.
+
+WHAT REMAINS STATED RATHER THAN BUILT, unchanged from C0a: writes THROUGH
+members from const methods (TSan's job), and declarations inside system
+headers, which were never the rule's subject - D16 is about what the ENGINE
+declares.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
