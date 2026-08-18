@@ -2276,22 +2276,32 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   scan. The exit code is the same either way (2), and the self-test asserts
   both splits, which is where the asymmetry would otherwise go unnoticed.
 
-* TWO OF THE CHECKER'S CODES ARE DECLARED UNDRIVABLE, IN WRITING (Phase 9
-  G2b-C0d). Every code check_thread_safety can emit is named in a table that
-  says which test driver provokes it, and the two drivers assert their halves
-  of that table in both directions - a code owed and not seen is a failure, and
-  so is a code seen that the table does not name. Two codes are declared as
-  driven by neither: `libclang-missing`, which is raised at import before
-  argparse has seen the command line and can only be provoked by uninstalling
-  the bindings the tests need in order to run at all; and `unclassifiable-
-  scope`, the refusal for a declaration context libclang models as none of
-  namespace, class or function, which no C++20 spelling has been found to
-  reach (G2b-C0a probed for one). ACCEPTABLE because the exemptions are
-  DECLARED with their reasons, in the same shape the rules file's [unscanned]
-  regions are: the gap cannot grow quietly, since a new code fails both drivers
-  until somebody decides where it is tested or writes down why it cannot be.
-  `unclassifiable-scope` is kept rather than deleted for the reason the whole
-  file exists - the day a construct reaches it, refusing beats guessing.
+* TWO OF THE CHECKER'S CODES ARE DRIVEN FROM OUTSIDE THE LANGUAGE THEY GUARD
+  (Phase 9 G2b-C0e; this entry replaces C0d's, which declared both undrivable).
+  Every code check_thread_safety can emit is named in a table saying which test
+  driver provokes it, and both drivers assert their halves in both directions.
+  NOTHING IS EXEMPT NOW, and what took the place of the two exemptions is odder
+  than a gap:
+    - `unclassifiable-scope`, the refusal for a declaration context libclang
+      models as none of namespace, class or function, is reached by a `static`
+      inside an OBJECTIVE-C METHOD BODY, parsed as objective-c++ by the unit
+      driver. The old reason - no C++20 spelling reaches it - is still true and
+      stays true; what was wrong was the conclusion that the code could not
+      therefore be driven. So the row asserts a refusal for a construct the
+      engine cannot contain, which is exactly what the branch is for: a context
+      libclang models and this checker does not.
+    - `libclang-missing` is provoked by shadowing clang.cindex on a
+      subprocess's PYTHONPATH, and the string is still never emitted anywhere -
+      the refusal is prose and SystemExit(2), raised at import before argparse
+      has read the command line, so there is no Result to carry a code and
+      `--format json` gets the text message too. The scenario pins the exit
+      code and the stream split, and the driver records the code by hand.
+  ACCEPTABLE, and worth writing down rather than glossing, because both are
+  claims a reader would otherwise have to re-derive: the first row can never
+  fire over engine code, and the second is a roster member its own test cannot
+  read. The alternative for the first - deleting the branch, since no C++
+  reaches it - is the one this whole file refuses: the day a construct does,
+  refusing beats guessing.
 
 * AND ONE GUARD IN THE RULES PARSER CANNOT BE MADE TO FAIL (Phase 9 G2b-C0d).
   An [unscanned] entry's line range is refused twice: once for having no `-` in

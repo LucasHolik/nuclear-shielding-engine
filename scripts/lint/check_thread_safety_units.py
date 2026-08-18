@@ -62,12 +62,19 @@ class Case:
     `code` is None for a construct that must NOT be reported - half this table
     is that half, and it is the harder half to get right: nearly every accepted
     row below is a FALSE POSITIVE some revision of this checker produced.
+
+    `language` is what the snippet is parsed AS, and it exists for one row: the
+    only known spelling that reaches `unclassifiable-scope` is Objective-C++,
+    and a table whose parser hard-codes `-x c++` cannot ask about it. It
+    defaults to c++ rather than being spelled on every row, which is the whole
+    argument for a default - one row uses it.
     """
 
     name: str
     code: str | None
     source: str
     note: str
+    language: str = "c++"
 
 
 # ---------------------------------------------------------------------------
@@ -455,6 +462,28 @@ DECLARATIONS: list[Case] = [
         "type is the CONCRETE element type (INT), not the AUTO of the "
         "decomposition it belongs to",
     ),
+    # --- a declaration context this checker does not model -------------------
+    Case(
+        "counter",
+        "unclassifiable-scope",
+        "@interface Probe\n- (int) tick;\n@end\n"
+        "@implementation Probe\n"
+        "- (int) tick { static int counter = 0; return ++counter; }\n"
+        "@end\n",
+        "A `static` INSIDE AN OBJECTIVE-C METHOD BODY. libclang models the "
+        "method as OBJC_INSTANCE_METHOD_DECL, which is none of namespace, "
+        "class or function, so the checker refuses rather than guessing - and "
+        "that is the whole point of the branch: it exists for a declaration "
+        "context libclang models and this checker does not. THE CONSTRUCT "
+        "CANNOT REACH THE ENGINE (nothing here is Objective-C, and the scan "
+        "parses `-x c++`), and the row is still worth having: what it pins is "
+        "that an unknown context is REFUSED, which is the direction that "
+        "cannot report clean over code it did not understand. The roster "
+        "called this code undrivable until it was driven; its stated reason "
+        "was that no C++20 spelling reaches it, which is still true - what "
+        "was wrong was concluding the code could not be driven at all",
+        language="objective-c++",
+    ),
     Case(
         "cached",
         "anonymous-union-member",
@@ -546,17 +575,22 @@ class Report:
             self.failures.append(f"{what}\n      {detail}" if detail else what)
 
 
-def parse_snippet(source: str) -> ci.TranslationUnit:
+def parse_snippet(source: str, language: str = "c++") -> ci.TranslationUnit:
     """One snippet, in memory, with no headers and nothing on disk.
 
     `unsaved_files` is what keeps this honest: the file never exists, so a row
     cannot accidentally pick up something a previous row left behind.
+
+    The LANGUAGE is a parameter for the one row that needs it (see Case), and
+    the file name follows it: clang decides nothing from the name here - `-x`
+    does - but a `.mm` for Objective-C++ keeps a failure legible.
     """
+    name = "probe.mm" if language == "objective-c++" else "probe.cpp"
     index = ci.Index.create()
     return index.parse(
-        "probe.cpp",
-        args=["-x", "c++", "-std=c++20", "-w"],
-        unsaved_files=[("probe.cpp", source)],
+        name,
+        args=["-x", language, "-std=c++20", "-w"],
+        unsaved_files=[(name, source)],
     )
 
 
@@ -585,7 +619,7 @@ def run_declarations(report: Report) -> float:
     """Every row of the classification table. Returns the seconds it took."""
     started = time.perf_counter()
     for case in DECLARATIONS:
-        tu = parse_snippet(case.source)
+        tu = parse_snippet(case.source, case.language)
         # A SNIPPET THAT DOES NOT COMPILE IS A ROW THAT TESTS NOTHING: a
         # partial AST is exactly what an empty one looks like, which is the
         # same argument the checker itself makes about a broken translation
