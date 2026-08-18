@@ -172,7 +172,10 @@ run_lint() {
   #           than whatever ruff's defaults are in the installed version. The
   #           data pipeline is Phase 0's project gate and its own pytest suite
   #           still runs nowhere (future_work.txt FW-1 Part B), so this is the only
-  #           automated check it has.
+  #           automated check it has. scripts/lint is linted under the SAME
+  #           rule set, which it gets from scripts/lint/.ruff.toml extending
+  #           that pyproject - ruff searches upward, and nothing above this
+  #           directory configures it.
   #   THREADS the engine still declares no shared mutable state (plan.txt D16 /
   #           G2-D1(b)). This one is not a formatter and not a text scan: it
   #           puts the question to clang's AST, so it needs libclang and a

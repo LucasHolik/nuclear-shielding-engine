@@ -141,9 +141,12 @@ if [[ "${DO_PY}" -eq 1 ]]; then
   # job's thread-safety checker lives in scripts/lint/ (see
   # check_thread_safety.py). It is formatted and linted under the same pinned
   # ruff for the same reason everything else is - a tool nobody formats is a
-  # tool whose diffs are noise - and it uses tools/data_pipeline's ruff settings
-  # by proximity to nothing, i.e. ruff's defaults, which is what a standalone
-  # script wants.
+  # tool whose diffs are noise - and it now says so in a file of its own:
+  # scripts/lint/.ruff.toml EXTENDS tools/data_pipeline/pyproject.toml, because
+  # ruff searches UPWARD for a configuration and the pipeline's is not an
+  # ancestor of this directory. Without it, this tree was formatted and linted
+  # under whatever the installed ruff defaults to - a rule set that changes
+  # release to release, which is the one thing the pin exists to stop.
   PY_DIRS=("tools/data_pipeline" "scripts/lint")
   # The pinned series, and the exact build the committed formatting was produced
   # by. ruff is 0.x, so the SERIES is major.minor. Keep both in step with
