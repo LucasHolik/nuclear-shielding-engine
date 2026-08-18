@@ -114,8 +114,23 @@ something:
     storage class is reported for the field, so a per-call one cannot be told
     from a shared one and it is refused.
 
+WHAT IT SAYS, AND WHAT OF THAT IS AN INTERFACE. A run produces a `Result`: a
+status, a list of `Entry` values and what was scanned. THE HUMAN REPORT IS
+DRAWN FROM IT rather than being it, and `--format json` renders the same object
+for anything that wants to read it - this checker's own tests first.
+
+Every entry carries a CODE, and the code is the stable part. The English beside
+it is prose and this project rewords prose until it is right, so a test that
+matched on the words could not tell a better sentence from a broken check - and
+once did not: `function-local static` is a PREFIX of `function-local static
+const object`, so a checker that called every function-local static a const one
+passed the verdict comparison. Codes do not have prefixes. The full set is
+CODES below, one per way this file already refuses something, and the tests
+assert that every one of them is reached by something.
+
 Usage:
     scripts/lint/check_thread_safety.py [--repo DIR] [--rules FILE] [--jobs N]
+                                        [--format text|json]
 
 EXIT STATUS, AND THE TWO KINDS OF FAILURE IT KEEPS APART. 0 when the tree is
 clean. 1 when the TREE has findings. 2 whenever the CHECKER could not run over
@@ -134,6 +149,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import functools
+import json
 import multiprocessing
 import os
 import shutil
@@ -141,7 +157,7 @@ import subprocess
 import sys
 import textwrap
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -149,25 +165,43 @@ from pathlib import Path
 # keeping them apart is what lets a caller tell a red engine from a broken
 # check. A missing libclang, a missing scan root and a malformed rules file are
 # all the second kind, and none of them may ever be mistaken for a clean scan.
-# Defined before the import it reports on, which is the whole reason it is here
-# rather than beside the constants below.
-def die(message: str) -> None:
-    print(message, file=sys.stderr)
-    raise SystemExit(2)
+#
+# RAISED RATHER THAN PRINTED, so that ONE place decides how a refusal is
+# rendered - the command, which is the only thing that knows whether the caller
+# asked for text or for JSON. A refusal that printed to stderr on its own would
+# be invisible to `--format json`, which is the one consumer that cannot go
+# looking for prose. Defined before the import it reports on, which is the whole
+# reason it is here rather than beside the constants below.
+class Refusal(Exception):
+    """The checker cannot run. Carries the code and the sentence to print."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def die(code: str, message: str) -> None:
+    raise Refusal(code, message)
 
 
 try:
     import clang.cindex as ci
 except ImportError:  # pragma: no cover - exercised by hand, not by the suite
-    die(
+    # The one refusal that cannot be rendered as JSON: it happens at import,
+    # before argparse has been anywhere near the command line, so there is no
+    # asked-for format to honour yet.
+    print(
         "check_thread_safety.py: the `libclang` Python package is not "
         "installed.\n"
         "  This check reads clang's AST rather than the source text, so it "
         "needs the bindings and a libclang to go with them:\n"
         "      pip install libclang==18.1.1\n"
         "  The version is the one CI installs (see .github/workflows/ci.yml "
-        "and docker/Dockerfile); any libclang >= 16 will do locally."
+        "and docker/Dockerfile); any libclang >= 16 will do locally.",
+        file=sys.stderr,
     )
+    raise SystemExit(2) from None
 
 # The engine's own layout. Both roots are checked to exist below: a root that
 # moved without this file moving with it would scan NOTHING and report clean.
@@ -197,7 +231,8 @@ SOURCE_SUFFIXES = (
 UNIT_SUFFIXES = (".cpp", ".cc", ".cxx")
 
 # Far below the ~113 files the engine has today; it only has to be above "the
-# glob broke".
+# glob broke". A PARAMETER rather than a constant read at its use site, so a
+# test can build a five-file tree and still exercise the floor honestly.
 SOURCE_FLOOR = 40
 
 # The feature floor rather than a pin, and the difference is deliberate. A
@@ -214,6 +249,143 @@ MINIMUM_CLANG_MAJOR = 16
 # 20). Kept in step with it by hand - a mismatch here shows up as a parse error,
 # which is a hard failure rather than a silent difference.
 CXX_STANDARD = "c++20"
+
+
+# ---------------------------------------------------------------------------
+# THE CODES. This is the interface; everything else on an entry is prose.
+#
+# One code per way this file refuses something, and the grouping is the same
+# one the exit status draws: what the TREE did (exit 1) and what stopped the
+# CHECKER (exit 2). A code is added when a new refusal is, and never reused for
+# a second meaning - a test that pins `stale-skip` is pinning one behaviour.
+# ---------------------------------------------------------------------------
+# What a declaration is, when it is not simply fine. `verdict()` returns one of
+# these or None, and that function is the whole classifier: no filesystem, no
+# subprocess, one cursor in, one code out.
+DECLARATION_CODES = (
+    "shared-mutable",
+    "thread-local",
+    "function-local-static",
+    "function-local-static-const",
+    "mutable-member",
+    "unclassifiable-decl",
+    "unclassifiable-scope",
+    "anonymous-union-member",
+)
+# What the rules file says about what was found (exit 1, like the above).
+RULES_VERDICT_CODES = (
+    "mutable-not-allowlistable",
+    "allowlist-unused",
+    "allowlist-ambiguous",
+    "undeclared-skip",
+    "stale-skip",
+)
+# The checker could not see the tree (exit 2), found while scanning it.
+SCAN_ERROR_CODES = (
+    "parse-error",
+    "foreign-include",
+    "unnamable-source",
+    "uncovered-source",
+    "checker-crash",
+)
+# The checker could not start (exit 2), refused before or around the scan.
+REFUSAL_CODES = (
+    "libclang-missing",
+    "libclang-incomplete",
+    "libclang-unreadable-version",
+    "libclang-too-old",
+    "clang-not-found",
+    "resource-dir-failed",
+    "resource-dir-empty",
+    "resource-dir-missing",
+    "missing-scan-root",
+    "directory-symlink",
+    "source-floor",
+    "rules-missing",
+    "rules-unknown-section",
+    "rules-orphan-entry",
+    "rules-field-count",
+    "rules-empty-field",
+    "rules-line-range",
+    "rules-duplicate",
+    "rules-empty",
+)
+CODES = frozenset(
+    DECLARATION_CODES + RULES_VERDICT_CODES + SCAN_ERROR_CODES + REFUSAL_CODES
+)
+
+
+@dataclass(frozen=True, order=True)
+class Entry:
+    """One thing the checker has to say, in the form a test reads it.
+
+    `code` is the interface. `path`/`line`/`column`/`name` locate it. `last` is
+    the far end of a line RANGE (a skipped region) and 0 otherwise, `lines`
+    every line one allowlist entry excused, and `detail` the single varying
+    scrap a message needs (a compiler diagnostic, a traceback, an include
+    name). The English is not here at all: it is rendered from the code, which
+    is what lets it be reworded without breaking anything.
+    """
+
+    code: str
+    path: str = ""
+    line: int = 0
+    column: int = 0
+    last: int = 0
+    name: str = ""
+    detail: str = ""
+    lines: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, order=True)
+class Finding:
+    """One declaration that needs an answer, ordered so a report is stable."""
+
+    path: str
+    line: int
+    column: int
+    name: str
+    code: str
+
+
+@dataclass(frozen=True, order=True)
+class SkippedRegion:
+    path: str
+    first: int
+    last: int
+
+
+@dataclass
+class Rules:
+    """The declared exceptions, as read from thread_safety_rules.txt."""
+
+    # (path, identifier) -> reason
+    allowlist: dict[tuple[str, str], str]
+    # (path, first, last) -> reason
+    unscanned: dict[tuple[str, int, int], str]
+
+
+@dataclass
+class Result:
+    """What one run of the checker concluded. The report is drawn from this.
+
+    `status` is "clean", "findings" or "error", and the exit code follows from
+    it - so a caller that reads the object never has to parse a sentence to
+    learn what happened.
+    """
+
+    status: str
+    entries: list[Entry] = field(default_factory=list)
+    sources: int = 0
+    units: int = 0
+    standalone: int = 0
+    clang_version: str = ""
+    clang_major: int = 0
+    resource_dir: str = ""
+
+    @property
+    def exit_code(self) -> int:
+        return {"clean": 0, "findings": 1, "error": 2}[self.status]
 
 
 # ---------------------------------------------------------------------------
@@ -258,10 +430,11 @@ def bind_libclang_extras() -> None:
         lib.clang_Cursor_isAnonymousRecordDecl.restype = ctypes.c_uint
     except AttributeError as missing:
         die(
+            "libclang-incomplete",
             f"check_thread_safety.py: this libclang is missing {missing}.\n"
             "  The check needs it and will not answer a weaker question in its "
             "place. Install the version CI uses:\n"
-            "      pip install libclang==18.1.1"
+            "      pip install libclang==18.1.1",
         )
 
 
@@ -272,34 +445,6 @@ def is_injecting_record(cursor: ci.Cursor | None) -> bool:
     return bool(ci.conf.lib.clang_Cursor_isAnonymousRecordDecl(cursor))
 
 
-@dataclass(frozen=True, order=True)
-class Finding:
-    """One thing wrong, ordered so a report is stable across runs."""
-
-    path: str
-    line: int
-    column: int
-    name: str
-    message: str
-
-
-@dataclass(frozen=True, order=True)
-class SkippedRegion:
-    path: str
-    first: int
-    last: int
-
-
-@dataclass
-class Rules:
-    """The declared exceptions, as read from thread_safety_rules.txt."""
-
-    # (path, identifier) -> reason
-    allowlist: dict[tuple[str, str], str]
-    # (path, first, last) -> reason
-    unscanned: dict[tuple[str, int, int], str]
-
-
 # ---------------------------------------------------------------------------
 # The rules file.
 # ---------------------------------------------------------------------------
@@ -308,8 +453,8 @@ def read_rules(path: Path) -> Rules:
     unscanned: dict[tuple[str, int, int], str] = {}
     section = None
 
-    def refuse(lineno: int, why: str) -> None:
-        die(f"{path}:{lineno}: {why}")
+    def refuse(lineno: int, code: str, why: str) -> None:
+        die(code, f"{path}:{lineno}: {why}")
 
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
@@ -318,35 +463,58 @@ def read_rules(path: Path) -> Rules:
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1]
             if section not in ("allowlist", "unscanned"):
-                refuse(lineno, f"unknown section [{section}]")
+                refuse(lineno, "rules-unknown-section", f"unknown section [{section}]")
             continue
         if section is None:
-            refuse(lineno, "an entry before any [section] header")
+            refuse(lineno, "rules-orphan-entry", "an entry before any [section] header")
         fields = line.split("|")
         if len(fields) != 3:
-            refuse(lineno, f"want three |-separated fields, got {len(fields)}: {line}")
+            refuse(
+                lineno,
+                "rules-field-count",
+                f"want three |-separated fields, got {len(fields)}: {line}",
+            )
         first, second, reason = (f.strip() for f in fields)
         if not first or not second or not reason:
-            refuse(lineno, f"an empty field: {line}")
+            refuse(lineno, "rules-empty-field", f"an empty field: {line}")
         if section == "allowlist":
             key = (first, second)
             if key in allowlist:
-                refuse(lineno, f"duplicate allowlist entry for {first} :: {second}")
+                refuse(
+                    lineno,
+                    "rules-duplicate",
+                    f"duplicate allowlist entry for {first} :: {second}",
+                )
             allowlist[key] = reason
         else:
             if "-" not in second:
-                refuse(lineno, f"want <first>-<last> line numbers, got `{second}`")
+                refuse(
+                    lineno,
+                    "rules-line-range",
+                    f"want <first>-<last> line numbers, got `{second}`",
+                )
             lo, _, hi = second.partition("-")
             try:
                 span = (first, int(lo), int(hi))
             except ValueError:
-                refuse(lineno, f"line numbers are not numbers: `{second}`")
+                refuse(
+                    lineno,
+                    "rules-line-range",
+                    f"line numbers are not numbers: `{second}`",
+                )
             if span in unscanned:
-                refuse(lineno, f"duplicate unscanned entry for {first} {second}")
+                refuse(
+                    lineno,
+                    "rules-duplicate",
+                    f"duplicate unscanned entry for {first} {second}",
+                )
             unscanned[span] = reason
 
     if not allowlist and not unscanned:
-        die(f"{path}: no entries at all - is this the right rules file?")
+        die(
+            "rules-empty",
+            f"{path}: no entries at all - is this the right rules file?",
+        )
     return Rules(allowlist=allowlist, unscanned=unscanned)
 
 
@@ -401,12 +569,13 @@ def resource_dir() -> str:
     found = shutil.which(binary)
     if found is None:
         die(
+            "clang-not-found",
             f"check_thread_safety.py: `{binary}` is not on PATH.\n"
             "  The libclang wheel ships no builtin headers, so this check needs "
             "a clang installation to borrow them from:\n"
             "      sudo apt-get install -y clang        (Debian/Ubuntu)\n"
             "  Set CLANG=<path> to point at one, or NSE_CLANG_RESOURCE_DIR=<dir> "
-            "to name the directory directly."
+            "to name the directory directly.",
         )
     try:
         out = subprocess.run(
@@ -416,7 +585,10 @@ def resource_dir() -> str:
             text=True,
         )
     except subprocess.CalledProcessError as exc:  # pragma: no cover
-        die(f"check_thread_safety.py: `{found} -print-resource-dir` failed: {exc}")
+        die(
+            "resource-dir-failed",
+            f"check_thread_safety.py: `{found} -print-resource-dir` failed: {exc}",
+        )
     return _usable_resource_dir(out.stdout.strip(), f"`{found} -print-resource-dir`")
 
 
@@ -431,20 +603,22 @@ def _usable_resource_dir(directory: str, source: str) -> str:
     """
     if not directory:
         die(
+            "resource-dir-empty",
             f"check_thread_safety.py: {source} gave an empty resource "
             "directory.\n"
             "  The libclang wheel ships no builtin headers, so this check "
             "cannot parse anything without one. Set NSE_CLANG_RESOURCE_DIR to "
-            "a clang resource directory, or CLANG to a clang that reports one."
+            "a clang resource directory, or CLANG to a clang that reports one.",
         )
     if not Path(directory).is_dir():
         die(
+            "resource-dir-missing",
             f"check_thread_safety.py: {source} named a resource directory that "
             f"does not exist: {directory}\n"
             "  Every parse would fail inside the first standard header, which "
             "reads exactly like an engine full of broken code. Point "
             "NSE_CLANG_RESOURCE_DIR at a real one, or CLANG at the clang it "
-            "belongs to."
+            "belongs to.",
         )
     return directory
 
@@ -631,34 +805,15 @@ def injected_into(cursor: ci.Cursor) -> str:
     return "unknown"
 
 
-SHARED_OBJECT_VERDICT = (
-    "shared object with no const/constexpr/thread_local",
-    (
-        "One object shared by every worker thread. If it is per-thread "
-        "scratch, make it `static thread_local`; if it is a table, make it "
-        "`constexpr` or `const`; if it is neither, it does not belong in a "
-        "shared engine."
-    ),
-)
-
-
-def field_verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
-    """(kind, advice) for a non-static data member, or None when it is fine.
+def field_verdict(cursor: ci.Cursor) -> str | None:
+    """The code for a non-static data member, or None when it is fine.
 
     Two questions, and only two. `mutable` is the member a const method may
     write, and it is refused outright. Everything else here is about a field
     that is not really a member at all - see injected_into.
     """
     if cursor.is_mutable_field():
-        return (
-            "`mutable` member",
-            (
-                "A const method can write it, and every transport call is a "
-                "const method on a SHARED object. Make it thread_local, hoist "
-                "it to bind time, or give the worker its own copy (G2-D4's "
-                "ChunkPartial is the pattern). This one is not allowlistable."
-            ),
-        )
+        return "mutable-member"
     if not is_injecting_record(cursor.semantic_parent):
         return None  # an ordinary member of a named object
 
@@ -670,25 +825,20 @@ def field_verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
         # so - which settles the storage duration without reading a keyword the
         # AST does not carry. So this is a namespace-scope object like any
         # other, and gets the same const question.
-        return None if object_type_is_const(cursor) else SHARED_OBJECT_VERDICT
-    return (
-        "a member of an anonymous union the checker cannot place",
-        (
-            "An anonymous union injects its members into the enclosing scope, "
-            "so this name is a variable and not a member - but the `static` "
-            "that would tell a per-call one from a shared one sits on the "
-            "UNION, and libclang reports no storage class for the field. Give "
-            "the union a name, or declare a plain variable, so the question "
-            "can be asked at all."
-        ),
-    )
+        return None if object_type_is_const(cursor) else "shared-mutable"
+    return "anonymous-union-member"
 
 
-def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
-    """(kind, advice) when this declaration needs an allowlist entry, else None.
+def verdict(cursor: ci.Cursor) -> str | None:
+    """THE CLASSIFIER: one cursor in, one code out, None when it is fine.
+
+    This is the function every review pass has landed in, and the reason the
+    codes exist: it can be called on one declaration, in process, with no
+    filesystem and no subprocess behind it - which is what makes the answers
+    ENUMERABLE (check_thread_safety_units.py is that enumeration).
 
     Raises nothing and guesses nothing: an unclassifiable scope comes back as a
-    finding of its own.
+    code of its own.
     """
     if cursor.kind == ci.CursorKind.FIELD_DECL:
         return field_verdict(cursor)
@@ -698,14 +848,7 @@ def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
     is_thread_local = cursor.tls_kind != ci.TLSKind.NONE
 
     if scope == "unknown":
-        return (
-            "a variable whose scope this checker could not classify",
-            (
-                "It is neither at namespace scope, nor a class static, nor a "
-                "function local, and a checker that shrugged here would be "
-                "reporting clean for a construct it did not understand."
-            ),
-        )
+        return "unclassifiable-scope"
 
     # Per-call state: a plain local. Nothing shares it.
     if scope == "function" and not is_static and not is_thread_local:
@@ -716,14 +859,7 @@ def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
         return None  # a compile-time constant is not state
 
     if is_thread_local:
-        return (
-            "thread_local object",
-            (
-                "Safe by construction - one per thread - but every one of them is "
-                "named in the rules file so the count is known and the reason is "
-                "written down."
-            ),
-        )
+        return "thread-local"
 
     # A DECLARATION LIBCLANG DOES NOT MODEL, and the reason this branch is here
     # rather than nowhere: a variable template and a structured binding are both
@@ -739,38 +875,18 @@ def verdict(cursor: ci.Cursor) -> tuple[str, str] | None:
     # duration for the decomposition of a structured binding - and BEFORE the
     # const tests, which cannot be.
     if cursor.kind == ci.CursorKind.UNEXPOSED_DECL:
-        return (
-            "a declaration this checker cannot classify",
-            (
-                "libclang exposes no model for it - a variable template and a "
-                "structured binding are the two shapes that land here - so the "
-                "checker cannot ask whether the object is const, and it is at a "
-                "scope every worker shares. Give it a shape that can be read (a "
-                "plain `constexpr` object, or `static thread_local` scratch), or "
-                "allowlist it with the reason it is safe."
-            ),
-        )
+        return "unclassifiable-decl"
 
     if scope in ("namespace", "class"):
         if object_type_is_const(cursor):
             return None  # read-only, and initialised before any worker exists
-        return SHARED_OBJECT_VERDICT
+        return "shared-mutable"
 
     # A function-local static, const or not.
-    which = (
-        "function-local static const object"
-        if object_type_is_const(cursor)
-        else "function-local static"
-    )
     return (
-        which,
-        (
-            "Initialised on FIRST CALL - under threads, by whichever worker gets "
-            "there first - so its safety rests on the C++11 magic-static "
-            "guarantee, which is worth naming per object. If it is per-thread "
-            "scratch, make it `static thread_local`; if it is a constant, make it "
-            "`constexpr`; otherwise allowlist it with the reason it is safe."
-        ),
+        "function-local-static-const"
+        if object_type_is_const(cursor)
+        else "function-local-static"
     )
 
 
@@ -782,7 +898,7 @@ class TuResult:
     findings: list[Finding]
     covered: set[str]
     skipped: set[SkippedRegion]
-    errors: list[str]
+    errors: list[Entry]
 
 
 @functools.cache
@@ -819,12 +935,11 @@ def _relative(repo: Path, path: str) -> str | None:
 
 @functools.cache
 def _foreign_include(repo: Path, name: str) -> str | None:
-    """Why this out-of-root include is a blind spot, or None for a system header.
+    """Which blind spot this out-of-root include is, or None for a system header.
 
-    The walk prunes every cursor outside the scan roots, which is what makes a
-    scan affordable - a translation unit's AST is mostly <vector> - and also
-    what made two shapes of engine code invisible, both found by driving the
-    checker rather than by an engine failure:
+    Returns the DETAIL the `foreign-include` entry carries - "outside-roots" or
+    "resolves-outside" - rather than a sentence, because the sentence is the
+    report's business and these two are not the same fault:
 
       * A REPOSITORY FILE OUTSIDE THE ROOTS, compiled into an engine unit all
         the same (`#include "../../app/state.hpp"`, or a generated header).
@@ -842,29 +957,22 @@ def _foreign_include(repo: Path, name: str) -> str | None:
         cannot see. The lexical test uses normpath, not realpath - the whole
         point is to compare the path as spelled against where it resolved.
 
-    Memoised for the same reason _relative is: the same <cstddef> is included
-    by every unit, and one realpath answer per distinct name is plenty.
+    The walk prunes every cursor outside the scan roots, which is what makes a
+    scan affordable - a translation unit's AST is mostly <vector> - and also
+    what made both of these invisible. Memoised for the same reason _relative
+    is: the same <cstddef> is included by every unit, and one realpath answer
+    per distinct name is plenty.
     """
     resolved = Path(os.path.realpath(name))
     if resolved.is_relative_to(repo):
-        return (
-            f"{name}, a repository file OUTSIDE the scan roots "
-            f"({', '.join(SCAN_ROOTS)}). It is compiled into the engine, so "
-            "its declarations are shared by every worker, but nothing outside "
-            "the roots is scanned - move it under them, or extend SCAN_ROOTS "
-            "in check_thread_safety.py, so it is checked rather than pruned."
-        )
+        return "outside-roots"
     lexical = Path(os.path.normpath(name))
     try:
         rel_lex = lexical.relative_to(repo).as_posix()
     except ValueError:
         return None
     if any(rel_lex == root or rel_lex.startswith(root + "/") for root in SCAN_ROOTS):
-        return (
-            f"{name}, which sits under a scan root but resolves outside the "
-            "repository (a directory symlink?), so the checker cannot name it "
-            "and will not pretend to have scanned it."
-        )
+        return "resolves-outside"
     return None
 
 
@@ -882,9 +990,11 @@ def scan_translation_unit(args: tuple[str, str, str]) -> TuResult:
         _scan_translation_unit(args, result)
     except Exception:  # noqa: BLE001 - see the docstring: nothing may escape
         result.errors.append(
-            f"{args[1]}: the CHECKER failed on this file, which is a bug in "
-            "check_thread_safety.py and not a finding about the engine:\n"
-            + textwrap.indent(traceback.format_exc().rstrip(), "      ")
+            Entry(
+                code="checker-crash",
+                path=str(args[1]),
+                detail=textwrap.indent(traceback.format_exc().rstrip(), "      "),
+            )
         )
     return result
 
@@ -914,12 +1024,24 @@ def _scan_translation_unit(args: tuple[str, str, str], result: TuResult) -> None
             options=ci.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
         )
     except ci.TranslationUnitLoadError as exc:
-        result.errors.append(f"{source}: clang could not parse this at all: {exc}")
+        result.errors.append(
+            Entry(
+                code="parse-error",
+                path=source,
+                detail=f"{source}: clang could not parse this at all: {exc}",
+            )
+        )
         return
 
     for diagnostic in tu.diagnostics:
         if diagnostic.severity >= ci.Diagnostic.Error:
-            result.errors.append(f"{diagnostic.location}: {diagnostic.spelling}")
+            result.errors.append(
+                Entry(
+                    code="parse-error",
+                    path=source,
+                    detail=f"{diagnostic.location}: {diagnostic.spelling}",
+                )
+            )
     if result.errors:
         # A partial AST is indistinguishable from a clean one, so nothing else
         # this unit says is worth reading.
@@ -942,7 +1064,14 @@ def _scan_translation_unit(args: tuple[str, str, str], result: TuResult) -> None
         # refused rather than pruned; see _foreign_include.
         problem = _foreign_include(repo, name)
         if problem is not None:
-            result.errors.append(f"{source} includes {problem}")
+            result.errors.append(
+                Entry(
+                    code="foreign-include",
+                    path=source,
+                    name=name,
+                    detail=problem,
+                )
+            )
 
     ranges = ci.conf.lib.clang_getAllSkippedRanges(tu)
     try:
@@ -1003,9 +1132,8 @@ def _scan_translation_unit(args: tuple[str, str, str], result: TuResult) -> None
                 ci.CursorKind.FIELD_DECL,
                 ci.CursorKind.UNEXPOSED_DECL,
             ):
-                answer = verdict(child)
-                if answer is not None:
-                    kind, advice = answer
+                code = verdict(child)
+                if code is not None:
                     # REPORTED AT THE CANONICAL DECLARATION, not at whichever
                     # one this unit happened to reach. A static data member is
                     # declared in a header and defined in a .cpp - two cursors,
@@ -1030,7 +1158,7 @@ def _scan_translation_unit(args: tuple[str, str, str], result: TuResult) -> None
                             line=site.line,
                             column=site.column,
                             name=child.spelling,
-                            message=f"{kind} `{child.spelling}` -- {advice}",
+                            code=code,
                         )
                     )
                     if unmodelled:
@@ -1046,16 +1174,17 @@ def _scan_translation_unit(args: tuple[str, str, str], result: TuResult) -> None
 # ---------------------------------------------------------------------------
 # The scan.
 # ---------------------------------------------------------------------------
-def enumerate_sources(repo: Path) -> list[str]:
+def enumerate_sources(repo: Path, floor: int = SOURCE_FLOOR) -> list[str]:
     sources: list[str] = []
     for root in SCAN_ROOTS:
         directory = repo / root
         if not directory.is_dir():
             die(
+                "missing-scan-root",
                 f"check_thread_safety.py: no such directory: {root}\n"
                 "  The scan roots are declared in this file. A root that moved "
                 "without this file moving with it would scan NOTHING and report "
-                "clean."
+                "clean.",
             )
         # os.walk rather than rglob, for one property rglob does not have: it
         # hands over the DIRECTORIES, so a directory that is a symlink can be
@@ -1068,27 +1197,30 @@ def enumerate_sources(repo: Path) -> list[str]:
             for child in dirnames:
                 if (Path(dirpath) / child).is_symlink():
                     die(
+                        "directory-symlink",
                         f"check_thread_safety.py: {Path(dirpath) / child} is a "
                         "directory symlink under a scan root.\n"
                         "  The glob does not follow it, so anything behind it "
                         "would be invisible - not scanned, and not reported as "
                         "unscanned. Make it a real directory, or move the "
-                        "files under the roots."
+                        "files under the roots.",
                     )
             for filename in filenames:
                 if filename.endswith(SOURCE_SUFFIXES):
                     sources.append(str(Path(dirpath) / filename))
     sources.sort()
-    if len(sources) < SOURCE_FLOOR:
+    if len(sources) < floor:
         die(
+            "source-floor",
             f"check_thread_safety.py: only {len(sources)} engine sources found "
-            f"(floor {SOURCE_FLOOR}) - the glob is not seeing the tree, so a "
-            "clean result would mean nothing."
+            f"(floor {floor}) - the glob is not seeing the tree, so a "
+            "clean result would mean nothing.",
         )
     return sources
 
 
-def run(repo: Path, rules: Rules, jobs: int) -> int:
+def run(repo: Path, rules: Rules, jobs: int) -> Result:
+    """Scan the tree and say what it found. Rendering is somebody else's job."""
     bind_libclang_extras()
     version, major = clang_version()
     if major == 0:
@@ -1098,17 +1230,19 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
         # the only version check in the file off - the one direction a check
         # must never fail in.
         die(
+            "libclang-unreadable-version",
             "check_thread_safety.py: could not read a major version out of "
             f"libclang's own version string: {version!r}\n"
             f"  This check needs libclang >= {MINIMUM_CLANG_MAJOR} and will not "
             "assume it has one. Install the version CI uses:\n"
-            "      pip install libclang==18.1.1"
+            "      pip install libclang==18.1.1",
         )
     if major < MINIMUM_CLANG_MAJOR:
         die(
+            "libclang-too-old",
             f"check_thread_safety.py: libclang {major} is too old (need "
             f">= {MINIMUM_CLANG_MAJOR}, for thread-storage and skipped-region "
-            f"reporting): {version}"
+            f"reporting): {version}",
         )
     sources = enumerate_sources(repo)
     resource = resource_dir()
@@ -1119,7 +1253,7 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
     # own afterwards, and a file that cannot be covered either way is an error.
     units = [s for s in sources if s.endswith(UNIT_SUFFIXES)]
     findings: list[Finding] = []
-    errors: list[str] = []
+    errors: list[Entry] = []
     covered: set[str] = set()
     skipped: set[SkippedRegion] = set()
 
@@ -1151,11 +1285,7 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
     for source in sources:
         name = _relative(repo, source)
         if name is None:
-            errors.append(
-                f"{source}: this file is under a scan root but resolves outside "
-                "the scan roots (a symlink?), so the checker cannot name it and "
-                "will not pretend to have scanned it."
-            )
+            errors.append(Entry(code="unnamable-source", path=source))
         else:
             all_sources.add(name)
     uncovered = sorted(all_sources - covered)
@@ -1171,52 +1301,40 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
                 absorb(scan_translation_unit(item))
         still_uncovered = sorted(set(uncovered) - covered)
         for rel in still_uncovered:
-            errors.append(
-                f"{rel}: no translation unit covered this file and it does not "
-                "compile on its own, so nothing in it was scanned."
-            )
+            errors.append(Entry(code="uncovered-source", path=rel))
 
+    scanned = Result(
+        status="error" if errors else "clean",
+        sources=len(sources),
+        units=len(units),
+        standalone=standalone,
+        clang_version=version,
+        clang_major=major,
+        resource_dir=resource,
+    )
     if errors:
-        # EXIT 2, NOT 1, AND THE HEADING SAYS WHOSE FAULT IT IS. Everything in
-        # this bucket - a unit that would not parse, a file nothing covered, a
-        # source that cannot be named, a crash inside the checker - means the
-        # checker did not see the tree, which is not the same claim as "the
-        # tree is bad". It reads to stderr for the same reason die() does.
-        out = sys.stderr
-        print(
-            "check_thread_safety.py: the checker could not scan the whole tree.",
-            file=out,
-        )
-        print(
-            "  A partial AST is indistinguishable from a clean one, so this is "
-            "a failure and not a warning - and it is exit 2, `the checker "
-            "could not run`, rather than exit 1, which would blame the "
-            "engine.\n",
-            file=out,
-        )
-        for error in sorted(set(errors))[:40]:
-            print(f"  {error}", file=out)
-        headers_major = resource_dir_major(resource)
-        if headers_major and major and headers_major != major:
-            print(
-                f"\n  LIKELY CAUSE: libclang is {major} and the builtin headers "
-                f"in {resource} belong to clang {headers_major}. The library "
-                "comes from the pinned wheel and the headers from the host's "
-                "clang, so install a matching one, set CLANG=<path> to it, or "
-                "point NSE_CLANG_RESOURCE_DIR at its resource directory.",
-                file=out,
-            )
-        print(
-            "\n  AND NOTE WHAT THIS PARSES WITH: `-x c++ -std=" + CXX_STANDARD + " "
-            "-I engine/include -I engine/src` and nothing else - none of the "
-            "build's definitions, generated headers or third-party include "
-            "paths. A tree that builds under CMake can still fail here, and "
-            "when it does the fault is in this checker's environment.",
-            file=out,
-        )
-        return 2
+        # EXIT 2, NOT 1. Everything in this bucket - a unit that would not
+        # parse, a file nothing covered, a source that cannot be named, a crash
+        # inside the checker - means the checker did not see the tree, which is
+        # not the same claim as "the tree is bad".
+        scanned.entries = errors
+        return scanned
 
-    report: list[str] = []
+    scanned.entries = judge(findings, skipped, rules)
+    scanned.status = "findings" if scanned.entries else "clean"
+    return scanned
+
+
+def judge(
+    findings: list[Finding], skipped: set[SkippedRegion], rules: Rules
+) -> list[Entry]:
+    """The findings, against the rules file. The order here is the report's.
+
+    Separated from the scan because it is the one part of the verdict that has
+    no clang in it at all: a list of findings, a set of regions and the rules,
+    in; the entries a reader will see, out.
+    """
+    entries: list[Entry] = []
 
     # 1. The declarations themselves, against the allowlist.
     used: set[tuple[str, str]] = set()
@@ -1230,32 +1348,41 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
             continue  # one header, many translation units
         seen.add(key)
         entry = (finding.path, finding.name)
-        if "`mutable` member" in finding.message:
+        if finding.code == "mutable-member":
             # A `mutable` member is refused outright. If somebody tried to
             # allowlist one anyway, SAY THAT: marking the entry used is what
             # stops it also being reported as matching nothing in the tree,
             # which was false and sent the reader to delete the wrong thing.
+            #
+            # ASKED OF THE CODE, not of the message. This was a substring test
+            # against the rendered English until the codes existed, which meant
+            # rewording one sentence could silently turn the check off.
             if entry in rules.allowlist:
                 used.add(entry)
-                report.append(
-                    f"{finding.path} :: {finding.name}: a `mutable` member "
-                    "cannot be allowlisted - the entry does not excuse it. "
-                    "Remove the entry and fix the member."
+                entries.append(
+                    Entry(
+                        code="mutable-not-allowlistable",
+                        path=finding.path,
+                        name=finding.name,
+                    )
                 )
         elif entry in rules.allowlist:
             used.add(entry)
             excused.setdefault(entry, []).append(finding.line)
             continue
-        report.append(f"{finding.path}:{finding.line}: {finding.message}")
+        entries.append(
+            Entry(
+                code=finding.code,
+                path=finding.path,
+                line=finding.line,
+                column=finding.column,
+                name=finding.name,
+            )
+        )
 
     # 2. Allowlist entries that no longer match anything.
     for path, name in sorted(set(rules.allowlist) - used):
-        report.append(
-            f"{path} :: {name}: allowlist entry matches nothing in the tree. It "
-            "was renamed, moved or removed. Delete the entry along with the "
-            "construct, or update it - an allowlist nobody prunes stops "
-            "describing the code it excuses."
-        )
+        entries.append(Entry(code="allowlist-unused", path=path, name=name))
 
     # 2b. AN ENTRY NAMES A FILE AND AN IDENTIFIER, which is not always one
     # object: two functions in one file may each hold a `static` called
@@ -1264,22 +1391,127 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
     # for it. There is no right guess between them, so the ambiguity is refused.
     for (path, name), lines in sorted(excused.items()):
         if len(lines) > 1:
-            where = ", ".join(f"line {number}" for number in sorted(lines))
-            report.append(
-                f"{path} :: {name}: this allowlist entry matches "
-                f"{len(lines)} different objects ({where}), so its reason "
-                "describes at most one of them and the rest are excused by "
-                "accident. Give them distinct names, or split them across "
-                "files, so each entry answers for one object."
+            entries.append(
+                Entry(
+                    code="allowlist-ambiguous",
+                    path=path,
+                    name=name,
+                    lines=tuple(sorted(lines)),
+                )
             )
 
     # 3. Regions the preprocessor skipped, against their declarations.
     declared = set(rules.unscanned)
     actual = {(r.path, r.first, r.last) for r in skipped}
     for path, first, last in sorted(actual - declared):
-        report.append(
-            f"{path}:{first}-{last}: this region was skipped by the "
-            "preprocessor, so no AST covers it and nothing in it was checked. "
+        entries.append(Entry(code="undeclared-skip", path=path, line=first, last=last))
+    for path, first, last in sorted(declared - actual):
+        entries.append(Entry(code="stale-skip", path=path, line=first, last=last))
+    return entries
+
+
+# ---------------------------------------------------------------------------
+# The rendering. EVERY SENTENCE THE CHECKER SAYS IS BELOW THIS LINE, and none
+# of it is asserted on by anything: a test that matched the words could not
+# tell a reworded message from a broken check, so the tests read `code` and
+# this file is free to say it better tomorrow.
+# ---------------------------------------------------------------------------
+SHARED_OBJECT_ADVICE = (
+    "One object shared by every worker thread. If it is per-thread "
+    "scratch, make it `static thread_local`; if it is a table, make it "
+    "`constexpr` or `const`; if it is neither, it does not belong in a "
+    "shared engine."
+)
+MAGIC_STATIC_ADVICE = (
+    "Initialised on FIRST CALL - under threads, by whichever worker gets "
+    "there first - so its safety rests on the C++11 magic-static "
+    "guarantee, which is worth naming per object. If it is per-thread "
+    "scratch, make it `static thread_local`; if it is a constant, make it "
+    "`constexpr`; otherwise allowlist it with the reason it is safe."
+)
+# code -> (what the construct IS, what to do about it). The first half is the
+# phrase a reader scans for; the second is the advice.
+DECLARATION_PROSE: dict[str, tuple[str, str]] = {
+    "shared-mutable": (
+        "shared object with no const/constexpr/thread_local",
+        SHARED_OBJECT_ADVICE,
+    ),
+    "thread-local": (
+        "thread_local object",
+        "Safe by construction - one per thread - but every one of them is "
+        "named in the rules file so the count is known and the reason is "
+        "written down.",
+    ),
+    "function-local-static": ("function-local static", MAGIC_STATIC_ADVICE),
+    "function-local-static-const": (
+        "function-local static const object",
+        MAGIC_STATIC_ADVICE,
+    ),
+    "mutable-member": (
+        "`mutable` member",
+        "A const method can write it, and every transport call is a "
+        "const method on a SHARED object. Make it thread_local, hoist "
+        "it to bind time, or give the worker its own copy (G2-D4's "
+        "ChunkPartial is the pattern). This one is not allowlistable.",
+    ),
+    "unclassifiable-decl": (
+        "a declaration this checker cannot classify",
+        "libclang exposes no model for it - a variable template and a "
+        "structured binding are the two shapes that land here - so the "
+        "checker cannot ask whether the object is const, and it is at a "
+        "scope every worker shares. Give it a shape that can be read (a "
+        "plain `constexpr` object, or `static thread_local` scratch), or "
+        "allowlist it with the reason it is safe.",
+    ),
+    "unclassifiable-scope": (
+        "a variable whose scope this checker could not classify",
+        "It is neither at namespace scope, nor a class static, nor a "
+        "function local, and a checker that shrugged here would be "
+        "reporting clean for a construct it did not understand.",
+    ),
+    "anonymous-union-member": (
+        "a member of an anonymous union the checker cannot place",
+        "An anonymous union injects its members into the enclosing scope, "
+        "so this name is a variable and not a member - but the `static` "
+        "that would tell a per-call one from a shared one sits on the "
+        "UNION, and libclang reports no storage class for the field. Give "
+        "the union a name, or declare a plain variable, so the question "
+        "can be asked at all.",
+    ),
+}
+
+
+def render_entry(entry: Entry) -> str:
+    """One entry as one line of the human report."""
+    if entry.code in DECLARATION_PROSE:
+        kind, advice = DECLARATION_PROSE[entry.code]
+        return f"{entry.path}:{entry.line}: {kind} `{entry.name}` -- {advice}"
+    if entry.code == "mutable-not-allowlistable":
+        return (
+            f"{entry.path} :: {entry.name}: a `mutable` member "
+            "cannot be allowlisted - the entry does not excuse it. "
+            "Remove the entry and fix the member."
+        )
+    if entry.code == "allowlist-unused":
+        return (
+            f"{entry.path} :: {entry.name}: allowlist entry matches nothing in "
+            "the tree. It was renamed, moved or removed. Delete the entry along "
+            "with the construct, or update it - an allowlist nobody prunes stops "
+            "describing the code it excuses."
+        )
+    if entry.code == "allowlist-ambiguous":
+        where = ", ".join(f"line {number}" for number in entry.lines)
+        return (
+            f"{entry.path} :: {entry.name}: this allowlist entry matches "
+            f"{len(entry.lines)} different objects ({where}), so its reason "
+            "describes at most one of them and the rest are excused by "
+            "accident. Give them distinct names, or split them across "
+            "files, so each entry answers for one object."
+        )
+    if entry.code == "undeclared-skip":
+        return (
+            f"{entry.path}:{entry.line}-{entry.last}: this region was skipped by "
+            "the preprocessor, so no AST covers it and nothing in it was checked. "
             "Declare it under [unscanned] in the rules file, with what is "
             "inside it and who has read it - or make it compile on this host. "
             "BUT CHECK WHICH OF TWO THINGS THIS IS FIRST: if the region is the "
@@ -1291,34 +1523,179 @@ def run(repo: Path, rules: Rules, jobs: int) -> int:
             "the top of the file, or use `#pragma once` as the rest of the "
             "engine does, rather than declaring a blind spot that is not one."
         )
-    for path, first, last in sorted(declared - actual):
-        report.append(
-            f"{path}:{first}-{last}: [unscanned] entry matches no skipped "
-            "region. The `#if` moved, changed shape or went away; a declared "
-            "blind spot that is not where it says it is describes nothing."
+    if entry.code == "stale-skip":
+        return (
+            f"{entry.path}:{entry.line}-{entry.last}: [unscanned] entry matches "
+            "no skipped region. The `#if` moved, changed shape or went away; a "
+            "declared blind spot that is not where it says it is describes "
+            "nothing."
         )
+    if entry.code == "parse-error":
+        return entry.detail
+    if entry.code == "foreign-include":
+        if entry.detail == "outside-roots":
+            return (
+                f"{entry.path} includes {entry.name}, a repository file OUTSIDE "
+                f"the scan roots ({', '.join(SCAN_ROOTS)}). It is compiled into "
+                "the engine, so its declarations are shared by every worker, but "
+                "nothing outside the roots is scanned - move it under them, or "
+                "extend SCAN_ROOTS in check_thread_safety.py, so it is checked "
+                "rather than pruned."
+            )
+        return (
+            f"{entry.path} includes {entry.name}, which sits under a scan root "
+            "but resolves outside the repository (a directory symlink?), so the "
+            "checker cannot name it and will not pretend to have scanned it."
+        )
+    if entry.code == "unnamable-source":
+        return (
+            f"{entry.path}: this file is under a scan root but resolves outside "
+            "the scan roots (a symlink?), so the checker cannot name it and "
+            "will not pretend to have scanned it."
+        )
+    if entry.code == "uncovered-source":
+        return (
+            f"{entry.path}: no translation unit covered this file and it does "
+            "not compile on its own, so nothing in it was scanned."
+        )
+    if entry.code == "checker-crash":
+        return (
+            f"{entry.path}: the CHECKER failed on this file, which is a bug in "
+            "check_thread_safety.py and not a finding about the engine:\n"
+            + entry.detail
+        )
+    # An entry with no rendering is a code somebody added without teaching this
+    # function about it, and printing its repr is better than printing nothing.
+    return f"{entry.code}: {entry}"  # pragma: no cover
 
-    # How the tree was covered, said in the verdict either way: `units` is the
-    # .cpp files, `standalone` the headers no unit included, which are parsed on
-    # their own. A number that drifts upward is a header nothing uses.
-    reach = f"{len(sources)} engine sources ({len(units)} translation units"
-    reach += f", {standalone} parsed standalone)" if standalone else ")"
 
-    if report:
+def reach_line(result: Result) -> str:
+    """How the tree was covered, said in the verdict either way.
+
+    `units` is the .cpp files, `standalone` the headers no unit included, which
+    are parsed on their own. A number that drifts upward is a header nothing
+    uses.
+    """
+    reach = f"{result.sources} engine sources ({result.units} translation units"
+    return reach + (
+        f", {result.standalone} parsed standalone)" if result.standalone else ")"
+    )
+
+
+def render_text(result: Result, out=None, err=None) -> None:
+    """The human report. Both streams, exactly as a reader expects to find them."""
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
+
+    if result.status == "error":
+        # IT READS TO STDERR, and the heading says whose fault it is: this is
+        # exit 2, `the checker could not run`, rather than exit 1, which would
+        # blame the engine.
+        print(
+            "check_thread_safety.py: the checker could not scan the whole tree.",
+            file=err,
+        )
+        print(
+            "  A partial AST is indistinguishable from a clean one, so this is "
+            "a failure and not a warning - and it is exit 2, `the checker "
+            "could not run`, rather than exit 1, which would blame the "
+            "engine.\n",
+            file=err,
+        )
+        # Capped, because forty copies of one broken include tell a reader
+        # nothing the first one did not. The RESULT carries them all; this is
+        # the rendering's choice, and `--format json` does not make it.
+        for line in sorted({render_entry(entry) for entry in result.entries})[:40]:
+            print(f"  {line}", file=err)
+        headers_major = resource_dir_major(result.resource_dir)
+        if headers_major and result.clang_major and headers_major != result.clang_major:
+            print(
+                f"\n  LIKELY CAUSE: libclang is {result.clang_major} and the "
+                f"builtin headers in {result.resource_dir} belong to clang "
+                f"{headers_major}. The library comes from the pinned wheel and "
+                "the headers from the host's clang, so install a matching one, "
+                "set CLANG=<path> to it, or point NSE_CLANG_RESOURCE_DIR at its "
+                "resource directory.",
+                file=err,
+            )
+        print(
+            "\n  AND NOTE WHAT THIS PARSES WITH: `-x c++ -std=" + CXX_STANDARD + " "
+            "-I engine/include -I engine/src` and nothing else - none of the "
+            "build's definitions, generated headers or third-party include "
+            "paths. A tree that builds under CMake can still fail here, and "
+            "when it does the fault is in this checker's environment.",
+            file=err,
+        )
+        return
+
+    if result.status == "findings":
         print(
             "the engine grew shared mutable state (plan.txt D16 / G2-D1) - "
-            f"{len(report)} finding(s):\n"
+            f"{len(result.entries)} finding(s):\n",
+            file=out,
         )
-        for line in report:
-            print(f"  {line}")
-        print(f"\nScanned {reach} with {version}.")
-        return 1
+        for entry in result.entries:
+            print(f"  {render_entry(entry)}", file=out)
+        print(f"\nScanned {reach_line(result)} with {result.clang_version}.", file=out)
+        return
 
     print(
-        f"thread-safety check: {reach}, no mutable members and no "
-        f"un-allowlisted shared state. [{version}]"
+        f"thread-safety check: {reach_line(result)}, no mutable members and no "
+        f"un-allowlisted shared state. [{result.clang_version}]",
+        file=out,
     )
-    return 0
+
+
+def as_dict(result: Result) -> dict:
+    """The same object, in the shape `--format json` prints.
+
+    Every entry carries its rendered `message` as well as its code, because a
+    consumer wants something to show a human - but the message is prose and the
+    code is the interface, which is why the tests read one and not the other.
+    """
+    return {
+        "format": 1,
+        "status": result.status,
+        "exit": result.exit_code,
+        "scan": {
+            "sources": result.sources,
+            "units": result.units,
+            "standalone": result.standalone,
+            "clang_version": result.clang_version,
+            "clang_major": result.clang_major,
+            "resource_dir": result.resource_dir,
+        },
+        "entries": [
+            {
+                "code": entry.code,
+                "path": entry.path,
+                "line": entry.line,
+                "column": entry.column,
+                "last": entry.last,
+                "name": entry.name,
+                "lines": list(entry.lines),
+                "detail": entry.detail,
+                "message": render_entry(entry),
+            }
+            for entry in result.entries
+        ],
+    }
+
+
+def render_json(result: Result, out=None) -> None:
+    """To STDOUT even for a refusal - the one consumer that cannot read prose."""
+    print(
+        json.dumps(as_dict(result), indent=2, sort_keys=False),
+        file=sys.stdout if out is None else out,
+    )
+
+
+def render(result: Result, form: str) -> int:
+    if form == "json":
+        render_json(result)
+    else:
+        render_text(result)
+    return result.exit_code
 
 
 def main(argv: list[str]) -> int:
@@ -1340,13 +1717,38 @@ def main(argv: list[str]) -> int:
         default=min(8, os.cpu_count() or 1),
         help="parse this many translation units at once",
     )
+    parser.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="the human report (default) or the same result object as JSON",
+    )
     options = parser.parse_args(argv)
 
-    repo = Path(os.path.realpath(options.repo))
-    rules_path = Path(options.rules).resolve()
-    if not rules_path.is_file():
-        die(f"check_thread_safety.py: no rules file at {rules_path}")
-    return run(repo, read_rules(rules_path), max(1, options.jobs))
+    try:
+        repo = Path(os.path.realpath(options.repo))
+        rules_path = Path(options.rules).resolve()
+        if not rules_path.is_file():
+            die(
+                "rules-missing",
+                f"check_thread_safety.py: no rules file at {rules_path}",
+            )
+        result = run(repo, read_rules(rules_path), max(1, options.jobs))
+    except Refusal as refused:
+        # THE ONE PLACE A REFUSAL IS RENDERED, so that `--format json` gets one
+        # too. In text it is the same sentence on the same stream it has always
+        # been printed on.
+        if options.format == "json":
+            render_json(
+                Result(
+                    status="error",
+                    entries=[Entry(code=refused.code, detail=refused.message)],
+                )
+            )
+        else:
+            print(refused.message, file=sys.stderr)
+        return 2
+    return render(result, options.format)
 
 
 if __name__ == "__main__":
