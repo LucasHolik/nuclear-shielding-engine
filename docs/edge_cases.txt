@@ -2262,3 +2262,48 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   a plain variable - where the alternative is a coin flip between "per-call
   local" and "shared mutable state at every worker". The engine contains no
   anonymous unions at all today.
+
+* A REFUSAL GOES TO STDERR IN TEXT AND TO STDOUT IN JSON (Phase 9 G2b-C0d).
+  The thread-safety checker prints its human report to stdout and everything
+  that means "the checker could not run" to stderr, which is what lets a shell
+  pipeline read a verdict without catching an environment failure in it. Under
+  `--format json` there is only one stream: the document goes to STDOUT
+  whatever it says, refusals included. ACCEPTABLE, and deliberate rather than
+  an oversight, because the two renderings answer to different readers - a
+  person reading a terminal wants the failure out of the way of the answer,
+  where a program asked for JSON has no way to guess which stream this run
+  chose, and a refusal it cannot find is a refusal it will report as a clean
+  scan. The exit code is the same either way (2), and the self-test asserts
+  both splits, which is where the asymmetry would otherwise go unnoticed.
+
+* TWO OF THE CHECKER'S CODES ARE DECLARED UNDRIVABLE, IN WRITING (Phase 9
+  G2b-C0d). Every code check_thread_safety can emit is named in a table that
+  says which test driver provokes it, and the two drivers assert their halves
+  of that table in both directions - a code owed and not seen is a failure, and
+  so is a code seen that the table does not name. Two codes are declared as
+  driven by neither: `libclang-missing`, which is raised at import before
+  argparse has seen the command line and can only be provoked by uninstalling
+  the bindings the tests need in order to run at all; and `unclassifiable-
+  scope`, the refusal for a declaration context libclang models as none of
+  namespace, class or function, which no C++20 spelling has been found to
+  reach (G2b-C0a probed for one). ACCEPTABLE because the exemptions are
+  DECLARED with their reasons, in the same shape the rules file's [unscanned]
+  regions are: the gap cannot grow quietly, since a new code fails both drivers
+  until somebody decides where it is tested or writes down why it cannot be.
+  `unclassifiable-scope` is kept rather than deleted for the reason the whole
+  file exists - the day a construct reaches it, refusing beats guessing.
+
+* AND ONE GUARD IN THE RULES PARSER CANNOT BE MADE TO FAIL (Phase 9 G2b-C0d).
+  An [unscanned] entry's line range is refused twice: once for having no `-` in
+  it, and once for either half not being a number. Both refusals carry the same
+  code, `rules-line-range`, and every input that reaches the first also fails
+  the second - `3to9` partitions to `("3to9", "", "")`, and `int("3to9")`
+  raises. So disabling the first guard changes the SENTENCE a reader gets and
+  nothing a test can see, and the mutation run that drives every other guard
+  reports this one as uncaught. ACCEPTABLE, and recorded rather than fixed:
+  the two messages say different things to a human ("want <first>-<last> line
+  numbers" versus "line numbers are not numbers"), which is worth keeping, and
+  the alternative - giving the first guard a code of its own so a test can pin
+  it - would split one failure into two interface members to serve a test
+  rather than a reader. The code IS driven; it is the redundancy inside it that
+  is not.

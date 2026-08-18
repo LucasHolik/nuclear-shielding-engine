@@ -187,6 +187,11 @@ run_lint() {
   RUFF_BIN="${RUFF:-ruff}"
   echo "==> ${RUFF_BIN} check tools/data_pipeline scripts/lint"
   "${RUFF_BIN}" check tools/data_pipeline scripts/lint
+  # Cheapest first: the classifier's table is in-process and takes well under a
+  # second, so a broken classifier is known before anything reads a verdict
+  # about the engine.
+  echo "==> thread safety (the classifier's own table)"
+  "${SCRIPT_DIR}/lint/check_thread_safety_units.py"
   echo "==> thread safety (engine AST scan)"
   "${SCRIPT_DIR}/lint/check_thread_safety.py"
   echo "==> thread safety (the checker's own self-test)"
