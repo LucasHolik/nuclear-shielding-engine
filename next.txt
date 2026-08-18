@@ -24,9 +24,12 @@ So the cheapest question the checker exists to answer -
 
 - is asked by writing a synthetic engine tree to a temporary directory, filling
 it to clear the 40-source floor, and running the whole program over it in a
-subprocess. Every one of the self-test's 43 assertions does that. The question
-that should cost a millisecond costs a process and a tree, which is why it does
-not get asked often, which is why it keeps being answered wrongly:
+subprocess. The self-test's 43 assertions are read out of 24 such runs, and
+each run parses five translation units whose fixtures include <vector>,
+<functional> and <utility> - so the standard library, not the filler, is the
+cost. The question that should take a millisecond takes a process and a tree,
+which is why it does not get asked often, which is why it keeps being answered
+wrongly:
 
   * C0a put ten defects and one weak assertion on the board, three of them
     outright classification errors (const through a type alias, a namespace-
@@ -62,6 +65,40 @@ by the same work:
     asks the NAMED rule set of one directory and whatever the installed ruff
     defaults to of the other - a rule set that differs release to release.
     One command, two directories, two unrelated checks.
+
+
+WHAT THE EXISTING TESTS ALREADY DO, SO NOBODY WEAKENS THEM
+-----------------------------------------------------------
+
+None of the above says the self-test is broken, and this section exists so
+that the restructure does not "simplify" away a property it was not paying
+attention to. What is on main is stronger than the count of assertions
+suggests:
+
+  * IT IS TWO-SIDED. Every hazard carries an `EXPECT[...]` marker and must be
+    reported at its own line - and any line reported that carries NO marker is
+    a failure. So the ACCEPTED fixtures are not decoration: every constexpr,
+    const table, aliased const, const reference, const function pointer and
+    variable template in them is an implicit must-not-report assertion,
+    enforced by the same check. False positives are covered as well as false
+    negatives, which is the harder half to get right.
+  * IT IS MUTATION-VERIFIED. C0a disabled each of eleven fixed guards in turn
+    and confirmed exactly one assertion caught each; C0b did the same for
+    four. That is what makes an assertion count mean something.
+  * IT HAS FLOORS. The marker set may not fall below 32, the engine's source
+    count may not fall below 40, and `SUCCEED` is rejected at configure time
+    elsewhere in the project for the same reason: a check that quietly stops
+    checking must fail, not shrink.
+
+THE GAP IS NOT SOUNDNESS, IT IS SAMPLE SIZE. Thirty-four marked hazards and
+about twenty-five accepted constructs is a sample of C++ declaration space,
+not a sweep of it, and the evidence that the sample is too small is empirical
+rather than theoretical: C0a found three real classification defects and C0b
+three reach holes, and NONE of them was caught by these tests - all six were
+found by hand-driving new probe trees during review. The sample stays small
+because each new construct costs a tree and a subprocess to ask about, so
+nobody adds twenty at a sitting. That is the whole argument of this file,
+and it is an argument about COST, not about correctness.
 
 
 WHERE TO CUT - THE SEAMS
@@ -138,10 +175,10 @@ neither is reachable without it.
    five review passes have each been rebuilding by hand.
 
 
-STAGING - FOUR COMMITS, IN THIS ORDER
--------------------------------------
+STAGING - FOUR COMMITS AND AN OPTIONAL FIFTH, IN THIS ORDER
+-----------------------------------------------------------
 
-The order matters and the split into four matters. A single commit that moves
+The order matters and the split matters. A single commit that moves
 every line and changes the tests at the same time is a commit nobody can
 review, which is how the branch below went stale before anyone read it.
 
@@ -170,6 +207,32 @@ review, which is how the branch below went stale before anyone read it.
       No job moves and no OS changes, so `ci parity` must come back green
       reading the same job/OS matrix it reads today.
 
+  D5  THE REACH CHECKS THAT NEED NO PARSE, BROUGHT IN-PROCESS. Optional, and
+      last, because it is the only stage whose value is not yet measured.
+      The scenarios are not uniformly expensive, and it is worth being exact
+      about which part of each one costs anything:
+
+        NEITHER A PARSE NOR A PROCESS - the include audit (a repository path
+        question), the path naming, the rules-file parser, the version gate,
+        the resource-directory validation. These are functions of strings and
+        paths, and after D3 they are importable. They become units.
+        A TREE ON DISK BUT NO PARSE - enumeration, the file- and directory-
+        symlink refusals, the source floor. Cheap once the floor is a
+        parameter rather than a constant; the tree is 40-odd empty files.
+        A REAL PARSE, BUT A SMALL ONE - coverage (which files a unit pulls
+        in) and skipped regions (which need the real preprocessor). These
+        need clang and cannot be faked, but they do NOT need the ACCEPTED
+        fixtures' <vector>.
+        GENUINELY A PROCESS - that exit 0/1/2 reaches the shell, that the
+        stdout/stderr split is what it claims, that an exception inside a
+        pool worker becomes a reported error rather than a traceback, and
+        argparse. This residue is small and it stays a subprocess, because
+        the process boundary IS what it is asserting.
+
+      Measure before doing this one. If the scenarios are already fast enough
+      once D4 has taken the classification load off them, D5 is not worth the
+      churn and should be dropped rather than done for symmetry.
+
 
 HOW IT IS PROVEN - BEHAVIOUR DOES NOT CHANGE
 --------------------------------------------
@@ -190,14 +253,16 @@ engine result", and it is defended by capture and diff, not by assertion:
     same for four. That practice is what makes a count of assertions mean
     anything, and it applies to the new units too: a unit row that cannot be
     made to fail is a row that is not testing.
-  * PIN THE CANONICALISATION TRAP FROM BOTH SIDES. C0a's recommended one-line
-    fix for const-through-an-alias was wrong as written, and the real tree
-    caught it: canonicalising BEFORE the array unwrap hoists the element's
-    const onto the array and off the element, which turned seven const tables
-    in scenario_io.cpp into false positives. The current code has this right.
-    The unit table must hold both `using Row = const double[3]` and
-    `const char *const kNames[]` so that a future simplification cannot
-    quietly re-break it in the direction that reports clean code as dirty.
+  * CARRY THE ACCEPTED SIDE ACROSS, DO NOT REINVENT IT. The self-test already
+    pins the canonicalisation trap from both sides - `const char *const
+    kNames[]`, `using ConstRow = const double[3]`, `typedef const int
+    ConstInt`, `const std::vector<double> &kTableRef` all sit in the ACCEPTED
+    fixtures, and the scenario's `extra` assertion fails if any of them is
+    ever reported. That is the direction C0a's recommended one-line fix broke
+    (canonicalising BEFORE the array unwrap hoists the element's const onto
+    the array, which turned seven const tables in scenario_io.cpp into false
+    positives), and it is already covered. The unit table inherits those rows;
+    it does not get to drop one on the way.
 
 
 WHAT THIS DOES NOT DO
@@ -211,12 +276,12 @@ WHAT THIS DOES NOT DO
   * It does not change the engine's verdict. If it does, that is a defect in
     the restructure and not a finding about the engine.
   * It does not touch any C++ or CMake file.
-  * It does not replace the self-test's subprocess scenarios, and this is a
-    decision rather than an omission: the units test the CLASSIFIER, the
-    scenarios test REACH AND EXIT CODES, and reach is a property of the whole
-    program that cannot be asked of a function. All three of C0b's holes were
-    reach. The units are added BESIDE the scenarios; the scenario count may
-    not fall.
+  * It does not replace the self-test's subprocess scenarios. The units test
+    the CLASSIFIER; the scenarios test REACH AND EXIT CODES, and all three of
+    C0b's holes were reach. The units are added BESIDE the scenarios, and the
+    scenario count may not fall. But see D5: most of those scenarios do not
+    need a subprocess either, and saying they do would be the same overclaim
+    this file is written against.
   * It does not add a plugin seam - see above.
 
 
