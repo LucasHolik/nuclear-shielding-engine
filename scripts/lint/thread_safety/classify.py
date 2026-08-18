@@ -25,6 +25,11 @@ WHAT IT ACCEPTS (returns None for), and it refuses everything else:
                          a writable pointer to a const double, and the pointer
                          is the shared thing a worker can move.
   a per-call local       nobody's but the caller's.
+  a declaration that
+  is not an object       a class template argument deduction guide is exposed
+                         as an unmodelled declaration with a name, like a
+                         variable template - but its TYPE is a function type,
+                         and it declares no storage at all.
 
 The allowlist is not consulted here: whether an object has a written reason to
 be excused is `report`'s question, asked of a code this module produced.
@@ -75,6 +80,13 @@ ARRAY_KINDS = {
 REFERENCE_KINDS = {
     ci.TypeKind.LVALUEREFERENCE,
     ci.TypeKind.RVALUEREFERENCE,
+}
+# A DECLARATION OF ONE OF THESE TYPES IS NOT AN OBJECT AT ALL, which is the only
+# question that separates a deduction guide from the two unmodelled declarations
+# beside it - see `verdict`.
+FUNCTION_TYPE_KINDS = {
+    ci.TypeKind.FUNCTIONPROTO,
+    ci.TypeKind.FUNCTIONNOPROTO,
 }
 
 
@@ -263,7 +275,25 @@ def verdict(cursor: ci.Cursor) -> str | None:
     # (`template < typename T > constexpr T kPi`), and clang reports storage
     # duration for the decomposition of a structured binding - and BEFORE the
     # const tests, which cannot be.
+    #
+    # FOUR SHAPES LAND ON THIS ONE CURSOR KIND AND ONE OF THEM IS NOT AN OBJECT.
+    # A CLASS TEMPLATE ARGUMENT DEDUCTION GUIDE - `S(int) -> S<int>;` - is
+    # exposed as a bare unexposed declaration carrying a name, exactly like the
+    # two above, and was refused as shared mutable state: a finding advising the
+    # author to make an object const, for a declaration that declares no object
+    # and has no storage of any kind. The TYPE tells them apart, which is an
+    # exact question rather than a sniff at the name: a deduction guide's cursor
+    # has a FUNCTION type, a variable template's type is INVALID, a structured
+    # binding's decomposition is AUTO, and the names inside that decomposition
+    # carry the concrete element type (INT for `auto [a, b] = P{1, 2};`). Only
+    # the guide is a function, and nothing else in reach is BOTH an unexposed
+    # declaration and function-typed - an explicit instantiation and an
+    # `extern template` are records or functions, a friend function is a
+    # FRIEND_DECL, and an `extern "C"` function is a FUNCTION_DECL - so the test
+    # cannot accept anything the checker means to refuse.
     if cursor.kind == ci.CursorKind.UNEXPOSED_DECL:
+        if cursor.type.kind in FUNCTION_TYPE_KINDS:
+            return None  # not an object: a deduction guide declares no state
         return "unclassifiable-decl"
 
     if scope in ("namespace", "class"):
