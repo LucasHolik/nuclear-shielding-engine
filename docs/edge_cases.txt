@@ -2337,6 +2337,24 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   constructor - so the accepted side of the pair is pinned inside a named
   class, where it compiles.)
 
+* TWO TESTS IN THE SCAN'S WALK GUARD ONE PROPERTY, AND NEITHER CAN BE MISSED
+  ALONE (Phase 9 G2b-C0e). A cursor outside the scan roots is stepped over with
+  its whole subtree, and separately, a cursor is only classified when the walk
+  could name its file. Turn either off and nothing changes: the first prunes
+  before the second is reached, and the second refuses what the first would
+  have let through. Turn BOTH off and the checker classifies declarations
+  inside <vector> - the self-test reports 23 failures. So the mutation harness
+  carries all three rows: two declared uncaught with this reason, and one that
+  disables the pair together and is caught. ACCEPTABLE, and the same shape as
+  the rules parser's line-range twin below, with one difference worth naming:
+  this redundancy is not free, because the FIRST test is also what makes a scan
+  affordable - one synthetic translation unit costs 0.4 s pruned and 1.5 s not,
+  for the same 34 findings, and a translation unit's AST is mostly standard
+  library. The pair is kept for that reason rather than in spite of it: one is
+  a cost guard that happens to be sufficient, the other a correctness guard
+  that happens to be redundant, and the day the walk is rearranged the
+  surviving one is the one that must not be dropped.
+
 * AND ONE GUARD IN THE RULES PARSER CANNOT BE MADE TO FAIL (Phase 9 G2b-C0d).
   An [unscanned] entry's line range is refused twice: once for having no `-` in
   it, and once for either half not being a number. Both refusals carry the same
