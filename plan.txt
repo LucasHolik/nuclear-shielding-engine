@@ -3213,6 +3213,162 @@ if it had, that would be a defect in the restructure and not a finding about
 the engine. It touches no C++ and no CMake file.
 
 
+G2b-C0e - THE TESTS THAT WERE NOT THERE, AND THE TWO DEFECTS BEHIND THEM
+........................................................................
+
+next.txt asked one question - what does the thread-safety checker DO that
+nothing checks? - and answered it with measurement rather than with reading,
+because reading is what left the gaps. Seven stages, E1 to E7, all seven
+landed; the plan is folded in here as C0d's was, and next.txt is gone.
+
+TWO WRONG ANSWERS FELL OUT OF LOOKING, AND THEY CAME FIRST (E1).
+  (a) A DEDUCTION GUIDE WAS SHARED MUTABLE STATE. libclang exposes
+      `S(int) -> S<int>;` as a bare unexposed declaration carrying a name - the
+      same shape as a variable template - so the classifier refused it as
+      `unclassifiable-decl`, and any engine file that ever declared one got a
+      finding telling the author to make an object const that is not an object.
+      Driven both ways with a guide added to version.hpp: exit 1 with exactly
+      that finding before, exit 0 after. The discriminator is the TYPE, which is
+      an exact question rather than a sniff at the name: FOUR shapes land on
+      that one cursor kind and only the guide is function-typed - a variable
+      template's type is INVALID, a structured binding's decomposition AUTO, and
+      the names inside it carry the concrete element type. All four are unit
+      rows now.
+  (b) A RULES FILE THAT IS NOT VALID UTF-8 CRASHED WITH A TRACEBACK AND EXIT 1 -
+      the FINDINGS code, for a broken rules file, which is the exact fault this
+      package's own docstring swears off. Under `--format json` it was worse:
+      the traceback went to stderr and stdout stayed empty, so the one consumer
+      that cannot go looking for prose got nothing at all. Refused now under a
+      code of its own, `rules-unreadable`, because a file that is absent and a
+      file that will not decode are two mistakes with two fixes. The OSError arm
+      ships covered by the same `except` and untested by design: provoking it
+      needs a process that is not root or a named system path, and the
+      conventions forbid the second.
+
+THE ROSTER'S TWO EXEMPTIONS RETIRED (E2), and they had to - a roster that
+excuses a code on a false premise is worse than one with a gap, because it says
+the gap was examined. `unclassifiable-scope` is reached by a `static` inside an
+OBJECTIVE-C METHOD BODY, parsed as objective-c++ in about 3 ms; its stated
+reason, "no C++20 spelling reaches it", is still true and stays true, and what
+died is the conclusion that the code could not therefore be driven.
+`libclang-missing` is reached by shadowing clang.cindex on a subprocess's
+PYTHONPATH - impossible for the TEST process, trivial for a child. WHAT THAT
+SECOND ROW ASSERTS IS NARROWER THAN A CODE, and it says so: nothing anywhere
+emits the string, because the refusal is prose and SystemExit(2) raised before
+argparse exists, so the assertion is the exit code and the stream split. Two
+knobs the staging had not named came with these: a bytes payload for the rules
+table and a language for the declaration table, one field each.
+
+THE FAILURE REPORT A HUMAN READS (E3). Every error scenario asked for
+`--format json`, so render_text's ERROR branch - 36 lines of it - was run by
+nothing: the heading, the entry lines, the 40-line cap, the LIKELY CAUSE
+diagnosis, the trailer naming the flags. Asserted as STRUCTURE and never as
+wording: the entry lines are compared against the `message` each entry carries
+in the JSON rendering of the SAME run, and the trailer against the constants it
+must name. The cap was bought rather than assumed - it is a slice inside the
+branch, and the renderer de-duplicates before it slices, so 45 units that will
+not parse are what makes 45 distinct lines of which exactly 40 print.
+
+THE CHEAP UNREACHED BRANCHES (E4), including two the inventory had missed until
+it was reconciled against a coverage run, both about WHICH FILE a finding is
+reported against - which is the answer an allowlist entry has to match.
+`judge`'s de-duplication needed two units that DISAGREE about one header's
+declaration (a macro the includer defines), because two units that agree
+produce identical findings the set before the loop collapses. The canonical-site
+fallback needed a declaration whose canonical site cannot be named - an
+`extern` in a header outside the repository - after which the definition is
+reported at its own line in the engine source that holds it. Plus the two
+sentences nothing had ever rendered (`resolves-outside`, `checker-crash`) and
+four one-liners. NOTHING MOVED TO "NOT TESTED" for want of a reachable route;
+the other canonical fallback - a canonical declaration with no file at all -
+is the one that stays untested, because libclang gives every declaration in a
+translation unit a file and inventing a double to walk one line is not a test.
+
+THE TWO CAPS THAT CHANGE AN ANSWER (E5), pinned AT THE MEASURED BOUNDARY,
+because a row past the edge pins that a cap exists and not where it is: nine
+template parameters accepted and ten refused; fifteen nested anonymous records
+answered normally and sixteen not, at namespace scope AND inside a named class,
+where the cap turns an ACCEPTANCE into a refusal. DECIDED: keep both, with the
+behaviour written down in docs/edge_cases.txt and the numbers as named
+constants carrying the reasoning. The third option - a code of its own for "the
+cap bit" - is the most honest reading and it buys interface to describe a
+construct nobody writes; neither cap can turn a refusal into an acceptance, so
+what they cost is a false positive on code no engine has. One spelling next.txt
+quotes could not be used: a const member at namespace scope does not compile at
+all, because a union with a const member has a deleted default constructor, so
+the accepted half of that pair is pinned inside a named class.
+
+THE PROPERTY NOBODY HAD ASSERTED, AND IT WAS HALF FALSE (E6). The engine has
+V-P9a for this exact shape - bit-identical tallies at 1, 2, 3 and 8 threads -
+and the checker had nothing. Over a FINDINGS tree the answer was already
+stable, and not by luck: judge sorts everything it returns. Over an ERROR tree
+it was not - six units that will not parse gave the same six entries in three
+different orders across three runs at --jobs 4, against one fixed order at
+--jobs 1. scan.errors was extended in imap_unordered completion order and never
+sorted, and render_text sorts for the human, so only `--format json` could see
+it. Fixed with one call where judge's sort already lives, then asserted entry
+for entry at 1, 2 and 8 jobs over BOTH trees. Written as staged - over the
+hazards tree alone - it would have passed and found nothing.
+
+THE MUTATION HARNESS IS A TOOL NOW (E7), AND IT IS NOT A JOB. The discipline
+C0a, C0b and C0d each used had been a scratch script rewritten from memory
+three times, with its ledger living in commit messages;
+scripts/lint/mutate_thread_safety.py is that script with the ledger as DATA -
+one row per guard, naming the driver that must notice, or declaring "neither"
+with a reason in the shape the rules file declares a blind spot. It asserts the
+ledger in both directions and refuses a pattern that does not match exactly
+once. NOT IN CI, on cadence: a sweep is 27.6 minutes here against a lint job of
+about half a minute, which is the sanitiser leg's argument at the sanitiser
+leg's order of magnitude. No job changed, so `ci parity` reads the matrix it
+read before; the file is linted and formatted by the lint job's existing two
+commands, which is the only way it touches CI at all.
+
+AND RUNNING IT CORRECTED THE LEDGER FIVE TIMES, which is the whole argument for
+running rather than writing it. Four were under-claims - `constexpr`
+token-trust was declared UNCAUGHT and is caught by E5's ten-parameter row,
+where the token scan gives up before the name for a reason that has nothing to
+do with macros (E5 closed E7's gap without either stage knowing), and three
+rows claimed one driver where both catch them. THE FIFTH IS A REDUNDANCY: the
+walk's "step over a cursor outside the scan roots" is a COST guard, not a
+correctness one - what decides whether a declaration is classified is a second
+test below it, and each prunes what the other would have caught. Either alone
+can be disabled with nothing to see; both together classify declarations inside
+<vector> and the self-test reports 23 failures. The harness grew multi-edit
+rows for exactly that shape, the pair is three rows, and docs/edge_cases.txt
+carries it with the measurement that says why the redundancy is kept (0.4 s
+pruned against 1.5 s not, on one synthetic unit, for the same 34 findings).
+
+ONE THING THE HARNESS FOUND THAT NO TEST COULD HAVE. Restoring a mutated file
+inside the same second leaves the MUTATED bytecode in place: CPython validates
+a .pyc by the source's size and its mtime in whole seconds, and
+`MAX_RECORD_NESTING = 16` -> `24` changes neither. It clears __pycache__
+between rows, with the reason written at it.
+
+MEASURED HERE (clang 18.1.3, libclang 18.1.1, Python 3.11.15, one container):
+  * 218 UNIT ASSERTIONS over 64 declarations and 15 rules files, 0.14 s of
+    parsing and 0.26 s of wall clock - where C0d left 191 over 56 and 14.
+  * 75 SELF-TEST ASSERTIONS in 31.2 s, where C0d left 61 in 25.6 s; 73 in
+    21.8 s with --no-real-tree.
+  * THE MUTATION SWEEP: 76 guards, 73 caught by the driver the ledger names, 3
+    declared uncaught with a reason, 27.6 min. By module: 26 in scan, 15 in
+    classify, 13 in report, 10 in rules, 8 in environment, 3 in the command, 1
+    in result. By owner: 42 the self-test alone, 17 both drivers, 14 the units
+    alone.
+  * THE ENGINE'S VERDICT IS BYTE-IDENTICAL to the run before E1 - stdout,
+    stderr and exit code, in both renderings: 113 sources, 43 translation
+    units, clean, 11.9 s. Mandatory rather than optional, because E1(a) changes
+    a classification.
+
+WHAT THIS DID NOT DO. It does not close the two stated limits - writes THROUGH
+a pointer or reference member from a const method (TSan's job, D15 / stage G2)
+and declarations inside system headers, which were never the rule's subject.
+Four things stay untested and each says why in writing: the second [unscanned]
+line-range refusal (redundant with its twin), the two halves of the walk's
+prune pair (redundant with each other, and the pair IS driven), the OSError arm
+of the new rules refusal, and a canonical declaration with no file at all. It
+touches no C++ and no CMake file.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
