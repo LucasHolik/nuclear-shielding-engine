@@ -50,7 +50,7 @@ sys.path.insert(0, str(HERE))
 from check_thread_safety_selftest import CODE_HOMES, codes_owned_by  # noqa: E402
 from thread_safety import environment, scan  # noqa: E402
 from thread_safety import rules as rules_module  # noqa: E402
-from thread_safety.classify import verdict  # noqa: E402
+from thread_safety.classify import is_injecting_record, verdict  # noqa: E402
 from thread_safety.environment import ci  # noqa: E402
 from thread_safety.result import CODES, Refusal  # noqa: E402
 
@@ -700,6 +700,10 @@ def run_paths(report: Report, tmp: Path) -> None:
     outside = tmp / "outside"
     outside.mkdir(exist_ok=True)
     (repo / "engine/include/linked").symlink_to(outside, target_is_directory=True)
+    # The same shape OUTSIDE the roots, for the arm that answers "not my
+    # business": spelled inside the repository, outside the scan roots, and
+    # resolving outside the repository too.
+    (repo / "app/linked").symlink_to(outside, target_is_directory=True)
     view = tmp / "view"
     if not view.exists():
         view.symlink_to(repo, target_is_directory=True)
@@ -751,6 +755,11 @@ def run_paths(report: Report, tmp: Path) -> None:
         # enumeration cannot see, because the glob does not follow directory
         # symlinks. The test is lexical against the spelling on purpose.
         str(repo / "engine/include/linked/elsewhere.hpp"): "resolves-outside",
+        # SPELLED INSIDE THE REPOSITORY, OUTSIDE THE ROOTS, AND RESOLVING
+        # OUTSIDE IT TOO. Neither refusal applies: the file the unit actually
+        # compiled is not the repository's, so it is a foreign header like any
+        # other, and the checker has nothing to say about it.
+        str(repo / "app/linked/elsewhere.hpp"): None,
     }
     misjudged = [
         f"{name} -> {scan.foreign_include(repo, name)!r}, wanted {want!r}"
@@ -761,6 +770,34 @@ def run_paths(report: Report, tmp: Path) -> None:
         not misjudged,
         f"{len(misjudged)} out-of-root include(s) judged wrongly",
         "\n      ".join(misjudged),
+    )
+
+
+def run_absent(report: Report, tmp: Path) -> None:
+    """THE TWO QUESTIONS ABOUT SOMETHING THAT IS NOT THERE.
+
+    Both are arms that exist so a failure has a name rather than a traceback,
+    and neither had been asked: a source clang cannot open at all (the parse
+    raises before there is a translation unit to read diagnostics off, which is
+    a different path from the ordinary "this file has errors in it"), and the
+    None arm of the classifier's one public predicate, which is what a cursor
+    with no semantic parent comes back as.
+    """
+    result = scan.scan_translation_unit(
+        (str(tmp), str(tmp / "engine/src/does_not_exist.cpp"), "")
+    )
+    report.check(
+        [entry.code for entry in result.errors] == ["parse-error"]
+        and not result.findings,
+        "a source that cannot be opened at all must be a reported parse error",
+        f"errors={result.errors} findings={result.findings}",
+    )
+    for entry in result.errors:
+        report.codes_seen.add(entry.code)
+    report.check(
+        is_injecting_record(None) is False,
+        "no cursor at all does not inject anything into any scope",
+        str(is_injecting_record(None)),
     )
 
 
@@ -849,6 +886,7 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="nse-thread-safety-units-") as text:
         run_rules(report, Path(text))
         run_paths(report, Path(text))
+        run_absent(report, Path(text))
     run_environment(report)
     run_roster(report)
 
