@@ -9,15 +9,31 @@ clean; the same lesson applies to an AST query, which can stop seeing things for
 its own reasons (a pruned subtree, a parse that failed and was not noticed, a
 `#if` branch that was never compiled).
 
-HOW THE EXPECTATIONS ARE WRITTEN. Every construct below lives in a synthetic
-engine tree built in a temporary directory, and a line that MUST be reported
-carries a trailing `// EXPECT[verdict]` marker naming the verdict it deserves.
-The test then requires the checker's findings to be EXACTLY the marked lines -
-set equality, not containment - and each one to carry its marked verdict. The
-same comparison therefore catches three different failures: a construct that
-went unseen, a line reported that should not have been, and a construct reported
-under the wrong answer. Neither the constructs nor their line numbers can drift
-apart as this file is edited, because the expectation lives on the line.
+WHAT THIS FILE TESTS, NOW THAT THERE ARE TWO DRIVERS. This one is about REACH
+and EXIT CODES: which files the checker's verdict is even about, what happens
+when it cannot see one, and what a shell learns from running it. The
+CLASSIFIER - what one declaration means - is check_thread_safety_units.py,
+which asks the same questions in-process at a thousandth of the cost. Every
+scenario here needs the tree, the process boundary, or both; anything that does
+not belongs in the units.
+
+HOW THE EXPECTATIONS ARE WRITTEN, AND WHY THEY NAME CODES. Every construct
+below lives in a synthetic engine tree built in a temporary directory, and a
+line that MUST be reported carries a trailing `// EXPECT[code]` marker naming
+the verdict code it deserves. The test requires the checker's findings to be
+EXACTLY the marked lines - set equality, not containment - and each one to
+carry its marked code. The same comparison therefore catches three different
+failures: a construct that went unseen, a line reported that should not have
+been, and a construct reported under the wrong answer.
+
+THE CODES ARE READ OUT OF `--format json`, and nothing here matches on English.
+That is not tidiness. This project rewords prose until it is right, so a test
+pinned to the wording cannot tell a better sentence from a broken check - and
+substring matching had already produced a false pass: `function-local static`
+is a PREFIX of `function-local static const object`, so a checker that called
+every function-local static a const one satisfied the verdict comparison. Codes
+have no prefixes and no synonyms. The English is asserted in exactly one way,
+in scenario_renderings: that there is some of it, one line per entry.
 
 The synthetic tree is deliberately not a copy of the engine: it is ~50 tiny
 files that parse in about a second, where a copy of the real tree costs twenty.
@@ -39,6 +55,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
@@ -52,12 +69,98 @@ CHECKER = HERE / "check_thread_safety.py"
 REAL_REPO = HERE.parent.parent
 REAL_RULES = HERE / "thread_safety_rules.txt"
 
+sys.path.insert(0, str(HERE))
+
+import check_thread_safety as command  # noqa: E402
+from thread_safety import environment, scan  # noqa: E402
+from thread_safety import rules as rules_module  # noqa: E402
+from thread_safety.result import CODES, Refusal  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# WHERE EVERY CODE IS DRIVEN, DECLARED RATHER THAN COUNTED.
+#
+# check_thread_safety.CODES is the checker's interface, and an interface with
+# an untested member is a claim nobody has checked. So each code names the
+# driver that provokes it - this file's scenarios, or the unit driver - and
+# anything driven by NEITHER has to say why in writing, in the same shape the
+# rules file's [unscanned] declarations do. Both drivers assert their own half
+# against this table, and the table against CODES, so a new code added to the
+# checker fails both until somebody decides where it is tested.
+#
+# The two exemptions are exemptions of REACH, not of importance:
+#   libclang-missing      raised at import time, before argparse has seen the
+#                         command line - the only way to provoke it is to
+#                         uninstall the bindings this file needs to run at all.
+#   unclassifiable-scope  the refusal for a declaration context libclang models
+#                         as none of namespace, class or function. No C++20
+#                         spelling reached it in C0a's probes or since; it is
+#                         kept because the day one exists, refusing beats
+#                         guessing, and a checker cannot test its own unknown
+#                         unknowns.
+# ---------------------------------------------------------------------------
+CODE_HOMES: dict[str, str] = {
+    # The classifier: one declaration in, one code out. Driven both ways - the
+    # units enumerate them, the scenarios prove they survive a real tree.
+    "shared-mutable": "both",
+    "thread-local": "both",
+    "function-local-static": "both",
+    "function-local-static-const": "both",
+    "mutable-member": "both",
+    "unclassifiable-decl": "both",
+    "anonymous-union-member": "both",
+    "unclassifiable-scope": "not driven: no C++20 spelling reaches it",
+    # The rules file, against what was found.
+    "mutable-not-allowlistable": "scenario",
+    "allowlist-unused": "scenario",
+    "allowlist-ambiguous": "scenario",
+    "undeclared-skip": "scenario",
+    "stale-skip": "scenario",
+    # The checker could not see the tree.
+    "parse-error": "scenario",
+    "foreign-include": "scenario",
+    "unnamable-source": "scenario",
+    "uncovered-source": "scenario",
+    "checker-crash": "scenario",
+    # The checker could not start.
+    "libclang-missing": "not driven: raised at import, before argparse",
+    "libclang-incomplete": "scenario",
+    "libclang-unreadable-version": "scenario",
+    "libclang-too-old": "scenario",
+    "clang-not-found": "scenario",
+    "resource-dir-failed": "scenario",
+    "resource-dir-empty": "scenario",
+    "resource-dir-missing": "scenario",
+    "missing-scan-root": "scenario",
+    "directory-symlink": "scenario",
+    "source-floor": "scenario",
+    "rules-missing": "scenario",
+    "rules-unknown-section": "both",
+    "rules-orphan-entry": "unit",
+    "rules-field-count": "both",
+    "rules-empty-field": "unit",
+    "rules-line-range": "unit",
+    "rules-duplicate": "unit",
+    "rules-empty": "scenario",
+}
+
+
+def codes_owned_by(driver: str) -> set[str]:
+    """Every code this driver is answerable for ("scenario" or "unit")."""
+    return {code for code, home in CODE_HOMES.items() if home in (driver, "both")}
+
+
 # ---------------------------------------------------------------------------
 # The constructs. Every `// EXPECT` line must be reported, and nothing else may
 # be. The comment after each says which spelling of C++ it stands for - most of
 # them are gaps that were found in the TEXT scan this checker replaced, one per
 # review pass, and they are kept here because a rewrite that reopened one would
 # otherwise look exactly like a rewrite that closed them all.
+#
+# THE UNIT TABLE ASKS THE SAME QUESTIONS WITHOUT A TREE, and these stay anyway:
+# a classifier that is right about a snippet and never reached over a real
+# translation unit is a checker that reports clean. The two drivers are not
+# duplicates of each other - one asks what a declaration means, the other
+# whether the walk ever arrives at it.
 # ---------------------------------------------------------------------------
 HAZARDS_HPP = """\
 #pragma once
@@ -69,19 +172,19 @@ namespace probe
 {
 
 // --- namespace scope: shared by every worker, no keyword to search for ------
-std::vector<double> g_bare;                        // EXPECT[shared object]
-const double *g_ptr_to_const = nullptr;            // EXPECT[shared object] const binds to the pointee
-const double *const *g_outer_ptr = nullptr;        // EXPECT[shared object] const reaches the INNER pointer
-std::function<void(int)> g_hook;                   // EXPECT[shared object] a parameter list inside the TYPE
-double (*g_fn)(double a) = nullptr;                // EXPECT[shared object] name inside the parentheses
+std::vector<double> g_bare;                        // EXPECT[shared-mutable]
+const double *g_ptr_to_const = nullptr;            // EXPECT[shared-mutable] const binds to the pointee
+const double *const *g_outer_ptr = nullptr;        // EXPECT[shared-mutable] const reaches the INNER pointer
+std::function<void(int)> g_hook;                   // EXPECT[shared-mutable] a parameter list inside the TYPE
+double (*g_fn)(double a) = nullptr;                // EXPECT[shared-mutable] name inside the parentheses
 struct Counter { int n; };
-struct Counter g_elaborated;                       // EXPECT[shared object] elaborated-type-specifier
-::std::vector<double> g_qualified;                 // EXPECT[shared object] leading ::
-[[maybe_unused]] std::vector<double> g_attr;       // EXPECT[shared object] leading attribute
-alignas(64) double g_aligned[8];                   // EXPECT[shared object] leading alignas
-inline std::vector<double> g_inline;               // EXPECT[shared object] C++17 inline variable
-thread_local int g_tls = 0;                        // EXPECT[thread_local object] safe, but NAMED
-std::vector<double> &g_ref_mut = g_bare;           // EXPECT[shared object] a reference to a NON-const
+struct Counter g_elaborated;                       // EXPECT[shared-mutable] elaborated-type-specifier
+::std::vector<double> g_qualified;                 // EXPECT[shared-mutable] leading ::
+[[maybe_unused]] std::vector<double> g_attr;       // EXPECT[shared-mutable] leading attribute
+alignas(64) double g_aligned[8];                   // EXPECT[shared-mutable] leading alignas
+inline std::vector<double> g_inline;               // EXPECT[shared-mutable] C++17 inline variable
+thread_local int g_tls = 0;                        // EXPECT[thread-local] safe, but NAMED
+std::vector<double> &g_ref_mut = g_bare;           // EXPECT[shared-mutable] a reference to a NON-const
 
 // AN ANONYMOUS UNION INJECTS ITS MEMBERS INTO THE SCOPE AROUND IT, so both of
 // these are namespace-scope variables with static storage duration - the
@@ -92,8 +195,8 @@ std::vector<double> &g_ref_mut = g_bare;           // EXPECT[shared object] a re
 // really is a member.
 static union
 {
-  int g_slot;                                      // EXPECT[shared object] injected by an anonymous union
-  double g_slot_alt;                               // EXPECT[shared object] the union's other arm
+  int g_slot;                                      // EXPECT[shared-mutable] injected by an anonymous union
+  double g_slot_alt;                               // EXPECT[shared-mutable] the union's other arm
 };
 
 // The same shape inside a FUNCTION, where it cannot be decided: the `static`
@@ -101,7 +204,7 @@ static union
 // per-call one and a shared one are the same cursor. Refused, not guessed.
 inline int anon_local()
 {
-  static union { int cached; };                    // EXPECT[anonymous union] storage unreadable
+  static union { int cached; };                    // EXPECT[anonymous-union-member] storage unreadable
   return ++cached;
 }
 
@@ -110,10 +213,10 @@ inline int anon_local()
 // them - and the checker walked straight past both until it was taught to
 // refuse what it cannot classify. Each is shared mutable state at namespace
 // scope, and a tree holding one reported clean.
-template <typename T> std::vector<T> g_var_template;  // EXPECT[cannot classify]
+template <typename T> std::vector<T> g_var_template;  // EXPECT[unclassifiable-decl]
 struct Split { int a; int b; };
 inline Split split_them() { return Split{1, 2}; }
-auto [g_bound_a, g_bound_b] = split_them();        // EXPECT[cannot classify]
+auto [g_bound_a, g_bound_b] = split_them();        // EXPECT[unclassifiable-decl]
 
 // `extern "C"` is a scope of its own, and reading it as one is what tells the
 // two apart: the first is shared state, the second is a const object
@@ -121,7 +224,7 @@ auto [g_bound_a, g_bound_b] = split_them();        // EXPECT[cannot classify]
 // as "a scope this checker could not classify".
 extern "C"
 {
-  int g_c_linkage;                                 // EXPECT[shared object] inside extern "C"
+  int g_c_linkage;                                 // EXPECT[shared-mutable] inside extern "C"
   const int kCLinkage = 3;
 }
 
@@ -133,9 +236,9 @@ struct Bar
 // `Type name(OneWord);`. The first declares a function because `Bar` names a
 // type; the second declares an object because `g_seed` names a variable. C++
 // tells them apart by name lookup, and so, now, does this check.
-int g_seed = 0;                                    // EXPECT[shared object] a plain POD global
+int g_seed = 0;                                    // EXPECT[shared-mutable] a plain POD global
 std::vector<double> from_bar(Bar);
-std::vector<double> from_seed(g_seed);             // EXPECT[shared object]
+std::vector<double> from_seed(g_seed);             // EXPECT[shared-mutable]
 
 // --- class scope ------------------------------------------------------------
 class Holder
@@ -146,8 +249,8 @@ public:
   static constexpr int kCapacity = 8;
 
 private:
-  mutable double cache_ = 0.0;                     // EXPECT[`mutable` member] the hazard
-  static int s_instances;                          // EXPECT[shared object] non-const static member
+  mutable double cache_ = 0.0;                     // EXPECT[mutable-member] the hazard
+  static int s_instances;                          // EXPECT[shared-mutable] non-const static member
   static const int kShared;                        // a class static const: before main
   double per_object_ = 0.0;
 };
@@ -156,7 +259,7 @@ private:
 // include this, and it must be reported ONCE.
 inline int header_counter()
 {
-  static int calls = 0;                            // EXPECT[function-local static]
+  static int calls = 0;                            // EXPECT[function-local-static]
   return ++calls;
 }
 
@@ -344,10 +447,10 @@ namespace
 // --- function-local statics -------------------------------------------------
 double scratch_user(double x)
 {
-  static std::vector<double> scratch;              // EXPECT[function-local static]
-  static int calls = 0;                            // EXPECT[function-local static]
-  static const int kTable[] = {1, 2, 3};           // EXPECT[function-local static const object] magic static
-  static thread_local std::vector<double> mine;    // EXPECT[thread_local object] safe, but NAMED
+  static std::vector<double> scratch;              // EXPECT[function-local-static]
+  static int calls = 0;                            // EXPECT[function-local-static]
+  static const int kTable[] = {1, 2, 3};           // EXPECT[function-local-static-const] magic static
+  static thread_local std::vector<double> mine;    // EXPECT[thread-local] safe, but NAMED
   static constexpr double kLocalConst = 0.5;
   const double local = x * kLocalConst;
   ++calls;
@@ -360,7 +463,7 @@ double scratch_user(double x)
 // is not on the line, and the name is not in the source at all.
 double macro_user()
 {
-  NSE_TEST_CACHE(hidden_cache);                    // EXPECT[function-local static]
+  NSE_TEST_CACHE(hidden_cache);                    // EXPECT[function-local-static]
   return hidden_cache;
 }
 
@@ -371,7 +474,7 @@ double macro_user()
 // declaration seen a second time, and libclang hands them over twice over.
 double static_binding_user()
 {
-  static auto [lo, hi] = std::pair<double, double>{1.0, 2.0};  // EXPECT[cannot classify]
+  static auto [lo, hi] = std::pair<double, double>{1.0, 2.0};  // EXPECT[unclassifiable-decl]
   return lo + hi;
 }
 
@@ -379,7 +482,7 @@ double static_binding_user()
 double lambda_user(double x)
 {
   auto step = [](double v) {
-    static double last = 0.0;                      // EXPECT[function-local static]
+    static double last = 0.0;                      // EXPECT[function-local-static]
     last = v;
     return last;
   };
@@ -390,14 +493,14 @@ double lambda_user(double x)
 template <typename T>
 T never_called()
 {
-  static T instances{};                            // EXPECT[function-local static]
+  static T instances{};                            // EXPECT[function-local-static]
   return instances;
 }
 
 // A static in an out-of-line member function.
 const char *Holder::name()
 {
-  static const char *kName = "holder";             // EXPECT[function-local static]
+  static const char *kName = "holder";             // EXPECT[function-local-static]
   return kName;
 }
 
@@ -519,20 +622,18 @@ MARKER = re.compile(r"//\s*EXPECT\[([^\]]+)\]")
 
 
 def expected_markers(root: Path) -> dict[tuple[str, int], str]:
-    """Every `// EXPECT[verdict]` line: (path, line number) -> expected verdict.
+    """Every `// EXPECT[code]` line: (path, line number) -> the code owed there.
 
-    THE VERDICT IS PART OF THE EXPECTATION, not decoration. A checker that
-    reported every construct under one generic message would land on exactly the
-    right lines and be useless, and this test passed such a checker until the
+    THE CODE IS PART OF THE EXPECTATION, not decoration. A checker that
+    reported every construct under one verdict would land on exactly the right
+    lines and be useless, and this test passed such a checker until the
     mutation run said so: with the thread_local branch disabled, a
     `static thread_local` buffer was still reported - as an ordinary
-    function-local static, under advice that did not fit it. Same line, wrong
-    answer. So the message at each line has to carry the verdict the construct
-    deserves.
+    function-local static. Same line, wrong answer.
     """
     marked: dict[tuple[str, int], str] = {}
     for path in sorted(root.rglob("*")):
-        if path.suffix not in (".hpp", ".cpp"):
+        if path.suffix not in (".hpp", ".cpp", ".inl"):
             continue
         rel = path.relative_to(root).as_posix()
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -542,12 +643,17 @@ def expected_markers(root: Path) -> dict[tuple[str, int], str]:
     return marked
 
 
-def run_checker(
+# ---------------------------------------------------------------------------
+# Driving the checker. Every scenario reads the STRUCTURED result: the codes,
+# the paths and the lines. Nothing here looks at a sentence.
+# ---------------------------------------------------------------------------
+def run_raw(
     repo: Path,
     rules: Path,
     extra: list[str] | None = None,
     env: dict[str, str] | None = None,
-) -> tuple[int, str]:
+) -> tuple[int, str, str]:
+    """Exit code, stdout and stderr - kept APART, because the split is asserted."""
     command = [
         sys.executable,
         str(CHECKER),
@@ -566,28 +672,79 @@ def run_checker(
         check=False,
         env={**os.environ, **(env or {})},
     )
-    return done.returncode, done.stdout + done.stderr
+    return done.returncode, done.stdout, done.stderr
 
 
-REPORT_LINE = re.compile(r"^\s{2,}(\S+?):(\d+)(?::|-)")
+def run_checker(
+    repo: Path,
+    rules: Path,
+    extra: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[int, dict]:
+    """The checker's own result object, as `--format json` renders it.
+
+    A payload that will not parse comes back as a result of the same SHAPE
+    carrying one entry whose code is `NOT-JSON`. Same shape, deliberately: a
+    scenario that then indexes into it fails on its own assertion, naming the
+    check that broke, instead of dying of a KeyError three frames down. The
+    difference showed up under mutation - writing the JSON to stderr made this
+    driver crash rather than report, which is the wrong end of a test.
+    """
+    code, out, err = run_raw(repo, rules, [*(extra or []), "--format", "json"], env)
+    try:
+        payload = json.loads(out)
+    except ValueError:
+        payload = {
+            "format": 0,
+            "status": "NOT-JSON",
+            "exit": code,
+            "scan": {
+                "sources": 0,
+                "units": 0,
+                "standalone": 0,
+                "clang_version": "",
+                "clang_major": 0,
+                "resource_dir": "",
+            },
+            "entries": [
+                {
+                    "code": "NOT-JSON",
+                    "path": "",
+                    "line": 0,
+                    "column": 0,
+                    "last": 0,
+                    "name": "",
+                    "lines": [],
+                    "detail": (out + err)[:600],
+                    "message": "the checker printed no JSON on stdout",
+                }
+            ],
+        }
+    return code, payload
 
 
-def reported_lines(output: str) -> dict[tuple[str, int], list[str]]:
-    """(path, line) -> EVERY message reported there, so the count can be asserted.
+def codes_of(payload: dict) -> list[str]:
+    return [entry["code"] for entry in payload["entries"]]
+
+
+def entries_of(payload: dict, code: str) -> list[dict]:
+    return [entry for entry in payload["entries"] if entry["code"] == code]
+
+
+def reported_lines(payload: dict) -> dict[tuple[str, int], list[str]]:
+    """(path, line) -> EVERY code reported there, so the COUNT can be asserted.
 
     A LIST AND NOT A STRING, and the difference is a whole assertion. Keyed to a
-    single message, a second finding at the same line silently overwrote the
+    single value, a second finding at the same line silently overwrote the
     first - so "ONE CONSTRUCT, ONE FINDING", which is why the structured-binding
     de-duplication exists at all, was not actually pinned by the test that
     looked like it was pinning it. A mutation that reported `[lo, hi]` and then
     `lo` and `hi` as well would have passed. Counting is what catches it.
     """
     found: dict[tuple[str, int], list[str]] = {}
-    for line in output.splitlines():
-        match = REPORT_LINE.match(line)
-        if match:
-            key = (match.group(1), int(match.group(2)))
-            found.setdefault(key, []).append(line.strip())
+    for entry in payload["entries"]:
+        if entry["line"]:
+            found.setdefault((entry["path"], entry["line"]), []).append(entry["code"])
     return found
 
 
@@ -595,12 +752,18 @@ class Report:
     def __init__(self) -> None:
         self.failures: list[str] = []
         self.passes = 0
+        self.codes_seen: set[str] = set()
 
     def check(self, condition: bool, what: str, detail: str = "") -> None:
         if condition:
             self.passes += 1
         else:
             self.failures.append(f"{what}\n      {detail}" if detail else what)
+
+    def saw(self, payload: dict) -> dict:
+        """Record which codes a run produced, for the roster check at the end."""
+        self.codes_seen.update(codes_of(payload))
+        return payload
 
 
 def scenario_hazards(report: Report, tmp: Path) -> None:
@@ -611,12 +774,14 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
     write_rules(
         rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
 
     expected = expected_markers(root)
-    actual = reported_lines(output)
-    # The placeholder [unscanned] entry matches nothing and is reported without
-    # a line of its own; drop it from the comparison and assert it separately.
+    actual = reported_lines(payload)
+    # The placeholder [unscanned] entry matches nothing and is reported at a
+    # line of a file that does not exist; drop it from the line comparison and
+    # assert it separately, by code.
     actual = {k: v for k, v in actual.items() if not k[0].endswith("none.cpp")}
 
     report.check(code == 1, "an injected tree must be refused", f"exit {code}")
@@ -630,35 +795,31 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
     report.check(
         not extra,
         f"{len(extra)} line(s) reported that carry no marker",
-        "\n      ".join(f"{p}:{n}" for p, n in extra),
+        "\n      ".join(f"{p}:{n} {actual[(p, n)]}" for p, n in extra),
     )
     wrong = [
-        f"{p}:{n} wanted `{verdict}`, got: {actual[(p, n)][0][:110]}"
-        for (p, n), verdict in sorted(expected.items())
-        if (p, n) in actual and verdict not in " ".join(actual[(p, n)])
+        f"{p}:{n} wanted `{want}`, got {actual[(p, n)]}"
+        for (p, n), want in sorted(expected.items())
+        if (p, n) in actual and actual[(p, n)] != [want]
     ]
     report.check(
         not wrong,
-        f"{len(wrong)} construct(s) reported under the wrong verdict",
+        f"{len(wrong)} construct(s) reported under the wrong code",
         "\n      ".join(wrong),
     )
-    # THE ONE PAIR SUBSTRING MATCHING CANNOT TELL APART: `function-local
-    # static` is a prefix of `function-local static const object`, so the
-    # check above would pass a checker that called every function-local
-    # static a const one. The distinction is advisory (both need an allowlist
-    # entry), but a verdict that misdescribes the object is still a wrong
-    # answer, so the plain flavour is pinned from the other side.
-    mislabelled = [
-        f"{p}:{n}"
-        for (p, n), verdict in sorted(expected.items())
-        if verdict == "function-local static"
-        and (p, n) in actual
-        and "const object" in " ".join(actual[(p, n)])
-    ]
+    # THE PAIR SUBSTRING MATCHING COULD NOT TELL APART, kept as an assertion of
+    # its own even though exact code comparison now settles it: the tree must
+    # contain BOTH flavours of function-local static, at different lines, or
+    # the comparison above is comparing against a set that lost one of them.
+    # C0b's defect was a checker that called every function-local static a
+    # const one; the shape that hid it was a test that could not see the
+    # difference, and this is the assertion that says the difference exists.
+    plain = {k for k, v in actual.items() if v == ["function-local-static"]}
+    consts = {k for k, v in actual.items() if v == ["function-local-static-const"]}
     report.check(
-        not mislabelled,
-        "a non-const function-local static must not be reported as a const one",
-        "\n      ".join(mislabelled),
+        bool(plain) and bool(consts) and not (plain & consts),
+        "both flavours of function-local static must be present and distinct",
+        f"{len(plain)} plain, {len(consts)} const",
     )
     # ONE CONSTRUCT, ONE FINDING - asserted rather than assumed. Every marked
     # line here carries exactly one construct, so any line reported twice is a
@@ -666,9 +827,9 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
     # its decomposition AND its two names, or a static data member reported at
     # its declaration and again at its definition.
     doubled = [
-        f"{p}:{n} reported {len(messages)} times"
-        for (p, n), messages in sorted(actual.items())
-        if len(messages) > 1
+        f"{p}:{n} reported {len(codes)} times: {codes}"
+        for (p, n), codes in sorted(actual.items())
+        if len(codes) > 1
     ]
     report.check(
         not doubled,
@@ -680,12 +841,21 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
         "the injected set has been thinned out",
         f"only {len(expected)} markers, and the floor is 32",
     )
+    # Every marker names a code the checker actually has. A typo in a marker
+    # would otherwise make the expectation unsatisfiable in a way that reads
+    # like a checker defect.
+    unknown = sorted(set(expected.values()) - CODES)
+    report.check(
+        not unknown,
+        "a marker names a code the checker does not have",
+        ", ".join(unknown),
+    )
     # The one that cannot be checked by line number alone: a header included by
     # two units must be reported once, not twice.
     header_hits = [
-        line
-        for line in output.splitlines()
-        if "hazards.hpp" in line and "calls" in line
+        entry
+        for entry in payload["entries"]
+        if entry["path"].endswith("hazards.hpp") and entry["name"] == "calls"
     ]
     report.check(
         len(header_hits) == 1,
@@ -693,9 +863,86 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
         f"{len(header_hits)} hits",
     )
     report.check(
-        "matches no skipped region" in output,
+        [e["path"] for e in entries_of(payload, "stale-skip")]
+        == ["engine/src/probe/none.cpp"],
         "an [unscanned] entry matching nothing must be reported",
-        output.strip()[-300:],
+        str(codes_of(payload)),
+    )
+
+
+def scenario_renderings(report: Report, tmp: Path) -> None:
+    """The text report and the JSON are TWO RENDERINGS OF ONE RESULT.
+
+    This is the only scenario that looks at the human report at all, and it
+    does not read a word of it: the point of drawing both from one result
+    object is that they cannot disagree about the verdict, so what is asserted
+    is the correspondence - same exit code, one report line per entry, every
+    entry's file named somewhere in it - and never the wording. A test that
+    pinned the prose would fail the next time a sentence got better, which is
+    how a suite teaches people to stop editing prose.
+
+    THE STREAM SPLIT IS ASSERTED HERE TOO, and it had never been asserted at
+    all: the old driver concatenated stdout and stderr before looking, so a
+    findings report that went to stderr - or a refusal that went to stdout,
+    where a shell pipeline would swallow it - read exactly like the correct
+    thing.
+    """
+    root = tmp / "hazards"  # already built, and known to have findings
+    rules = tmp / "hazards-rules.txt"
+    text_code, out, err = run_raw(root, rules)
+    json_code, payload = run_checker(root, rules)
+
+    report.check(
+        text_code == json_code == 1,
+        "both renderings of one tree must reach the same exit code",
+        f"text {text_code}, json {json_code}",
+    )
+    report.check(
+        out.strip() and not err.strip(),
+        "a FINDINGS report is the tool's answer: stdout, and nothing on stderr",
+        f"stdout {len(out)} bytes, stderr {err.strip()[:200]}",
+    )
+    body = [line for line in out.splitlines() if line.startswith("  ")]
+    report.check(
+        len(body) == len(payload["entries"]),
+        "the text report must carry one line per entry",
+        f"{len(body)} lines, {len(payload['entries'])} entries",
+    )
+    unnamed = sorted(
+        {
+            entry["path"]
+            for entry in payload["entries"]
+            if entry["path"] and entry["path"] not in out
+        }
+    )
+    report.check(
+        not unnamed,
+        "every entry's file must be named in the human report",
+        ", ".join(unnamed),
+    )
+    report.check(
+        f"{len(payload['entries'])} finding(s)" in out,
+        "and the heading must count what the result carries",
+        out.splitlines()[0] if out else "(no output)",
+    )
+
+    # A REFUSAL SPLITS THE OTHER WAY: exit 2 with the sentence on stderr, so a
+    # caller reading stdout for a verdict gets nothing rather than something
+    # that looks like one. In JSON it goes to STDOUT, because the one consumer
+    # that cannot read prose is the one that must not have to guess a stream.
+    missing_rules = tmp / "no-such-rules-file.txt"
+    code, out, err = run_raw(root, missing_rules)
+    report.check(
+        code == 2 and err.strip() and not out.strip(),
+        "a refusal must be exit 2 with its sentence on stderr and nothing on stdout",
+        f"exit {code}, stdout {out.strip()[:120]!r}",
+    )
+    code, payload = run_checker(root, missing_rules)
+    report.saw(payload)
+    report.check(
+        code == 2 and codes_of(payload) == ["rules-missing"],
+        "and the same refusal must come back as a code under --format json",
+        f"exit {code}: {codes_of(payload)}",
     )
 
 
@@ -705,11 +952,12 @@ def scenario_clean(report: Report, tmp: Path) -> None:
     build_tree(root, with_hazards=False)
     rules = tmp / "clean-rules.txt"
     rules.write_text("[allowlist]\n[unscanned]\n", encoding="utf-8")
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 2 and "no entries at all" in output,
+        code == 2 and codes_of(payload) == ["rules-empty"],
         "a rules file with no entries at all must be refused",
-        output.strip().splitlines()[-1] if output.strip() else "(no output)",
+        f"exit {code}: {codes_of(payload)}",
     )
 
     # One allowlisted object, so the rules file has something in it and the
@@ -731,16 +979,17 @@ def scenario_clean(report: Report, tmp: Path) -> None:
         ],
         unscanned=[],
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 0,
+        code == 0 and payload["status"] == "clean" and not payload["entries"],
         "a tree with no hazards and a matching allowlist must pass",
-        output.strip(),
+        f"exit {code}: {codes_of(payload)}",
     )
     report.check(
-        "no mutable members" in output,
+        payload["scan"]["sources"] >= 50 and payload["scan"]["units"] >= 3,
         "a passing run must say what it scanned",
-        output.strip(),
+        str(payload["scan"]),
     )
 
     # An allowlist entry stops excusing the moment the construct is renamed.
@@ -749,16 +998,19 @@ def scenario_clean(report: Report, tmp: Path) -> None:
         allowlist=["engine/src/probe/allowed.cpp|renamed_pool|stale"],
         unscanned=[],
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 1 and "matches nothing in the tree" in output,
-        "a stale allowlist entry must be an error",
-        output.strip(),
+        code == 1
+        and sorted(codes_of(payload)) == ["allowlist-unused", "function-local-static"],
+        "a stale allowlist entry must be an error, and stop excusing its object",
+        f"exit {code}: {codes_of(payload)}",
     )
     report.check(
-        "shared_pool" in output,
-        "and the object it stopped excusing must be reported",
-        output.strip(),
+        [e["name"] for e in entries_of(payload, "function-local-static")]
+        == ["shared_pool"],
+        "and the object it stopped excusing must be reported by name",
+        str(payload["entries"]),
     )
 
     # AN ENTRY NAMES A FILE AND AN IDENTIFIER, WHICH NEED NOT BE ONE OBJECT. A
@@ -787,11 +1039,13 @@ def scenario_clean(report: Report, tmp: Path) -> None:
         ],
         unscanned=[],
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    ambiguous = entries_of(payload, "allowlist-ambiguous")
     report.check(
-        code == 1 and "matches 2 different objects" in output,
+        code == 1 and len(ambiguous) == 1 and len(ambiguous[0]["lines"]) == 2,
         "one allowlist entry must not excuse two objects in silence",
-        output.strip(),
+        f"exit {code}: {payload['entries']}",
     )
 
 
@@ -828,16 +1082,19 @@ def scenario_mutable_is_not_allowlistable(report: Report, tmp: Path) -> None:
         allowlist=["engine/include/probe/holder.hpp|cache_|somebody tried"],
         unscanned=[],
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 1 and "cannot be allowlisted" in output,
+        code == 1
+        and sorted(codes_of(payload))
+        == ["mutable-member", "mutable-not-allowlistable"],
         "an allowlist entry for a `mutable` member must be refused as such",
-        output.strip()[:400],
+        f"exit {code}: {codes_of(payload)}",
     )
     report.check(
-        "matches nothing in the tree" not in output,
+        "allowlist-unused" not in codes_of(payload),
         "and must not also be reported as matching nothing - it matches",
-        output.strip()[:400],
+        str(codes_of(payload)),
     )
 
 
@@ -849,11 +1106,15 @@ def scenario_skipped_region(report: Report, tmp: Path) -> None:
     write_rules(
         rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    undeclared = entries_of(payload, "undeclared-skip")
     report.check(
-        code == 1 and "skipped by the preprocessor" in output,
-        "an undeclared #if region must be refused",
-        output.strip(),
+        code == 1
+        and [(e["path"], e["line"], e["last"]) for e in undeclared]
+        == [("engine/src/probe/skipped.cpp", 3, 9)],
+        "an undeclared #if region must be refused, at its own line range",
+        f"exit {code}: {payload['entries']}",
     )
     # The Windows branch of that file holds a static; declaring the region is
     # what makes the blind spot a decision rather than an accident.
@@ -862,11 +1123,12 @@ def scenario_skipped_region(report: Report, tmp: Path) -> None:
         allowlist=[],
         unscanned=["engine/src/probe/skipped.cpp|3-9|the Windows branch, read by hand"],
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 0,
+        code == 0 and not payload["entries"],
         "a declared #if region must be accepted",
-        output.strip(),
+        f"exit {code}: {codes_of(payload)}",
     )
     # ...and a declaration that no longer matches is an error of its own.
     write_rules(
@@ -874,11 +1136,12 @@ def scenario_skipped_region(report: Report, tmp: Path) -> None:
         allowlist=[],
         unscanned=["engine/src/probe/skipped.cpp|4-9|off by one"],
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 1 and "matches no skipped region" in output,
+        code == 1 and sorted(codes_of(payload)) == ["stale-skip", "undeclared-skip"],
         "an [unscanned] entry that no longer matches must be refused",
-        output.strip(),
+        f"exit {code}: {codes_of(payload)}",
     )
 
 
@@ -899,20 +1162,36 @@ def scenario_broken_tree(report: Report, tmp: Path) -> None:
     write_rules(
         rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 2 and "could not scan the whole tree" in output,
+        code == 2 and set(codes_of(payload)) == {"parse-error"},
         "a tree that does not compile must be refused as a CHECKER failure",
-        output.strip(),
+        f"exit {code}: {codes_of(payload)}",
     )
 
     # A missing scan root is the other way to scan nothing.
     shutil.rmtree(root / "engine/src")
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 2 and "no such directory" in output,
+        code == 2 and codes_of(payload) == ["missing-scan-root"],
         "a missing scan root must be refused",
-        output.strip(),
+        f"exit {code}: {codes_of(payload)}",
+    )
+
+    # AND A TREE TOO SMALL TO BE THE ENGINE. The floor exists because a glob
+    # that matched three files would otherwise report a clean scan of them.
+    small = tmp / "small"
+    (small / "engine/include").mkdir(parents=True)
+    (small / "engine/src").mkdir(parents=True)
+    (small / "engine/src/one.cpp").write_text("int one() { return 1; }\n", "utf-8")
+    code, payload = run_checker(small, rules)
+    report.saw(payload)
+    report.check(
+        code == 2 and codes_of(payload) == ["source-floor"],
+        "a tree below the source floor must be refused, not scanned",
+        f"exit {code}: {codes_of(payload)}",
     )
 
 
@@ -935,54 +1214,75 @@ def scenario_environment(report: Report, tmp: Path) -> None:
     )
     # The same tree, first with the environment the host actually has: whatever
     # this scenario reports afterwards is the environment and not the tree.
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 1 and "matches no skipped region" in output,
+        code == 1 and codes_of(payload) == ["stale-skip"],
         "the control tree must be readable, or this scenario proves nothing",
-        output.strip()[:300],
+        f"exit {code}: {codes_of(payload)}",
     )
 
     missing = tmp / "no-such-resource-dir"
-    code, output = run_checker(
+    code, payload = run_checker(
         root, rules, env={"NSE_CLANG_RESOURCE_DIR": str(missing)}
     )
+    report.saw(payload)
     report.check(
-        code == 2,
+        code == 2 and codes_of(payload) == ["resource-dir-missing"],
         "a resource directory that does not exist must be exit 2, not a finding",
-        f"exit {code}: {output.strip()[:300]}",
+        f"exit {code}: {codes_of(payload)}",
     )
     report.check(
-        "does not exist" in output and "stddef.h" not in output,
+        "parse-error" not in codes_of(payload),
         "and it must be refused where it is CHOSEN, before any parse runs",
-        output.strip()[:300],
+        f"exit {code}: {codes_of(payload)}",
     )
 
     empty = tmp / "empty-resource-dir"
     empty.mkdir()
-    code, output = run_checker(root, rules, env={"NSE_CLANG_RESOURCE_DIR": str(empty)})
+    code, payload = run_checker(root, rules, env={"NSE_CLANG_RESOURCE_DIR": str(empty)})
+    report.saw(payload)
     report.check(
-        code == 2 and "could not scan the whole tree" in output,
+        code == 2 and set(codes_of(payload)) == {"parse-error"},
         "a resource directory that exists but is not one must still be exit 2",
-        f"exit {code}: {output.strip()[:300]}",
+        f"exit {code}: {codes_of(payload)}",
     )
 
-    code, output = run_checker(root, rules, env={"CLANG": "definitely-not-a-clang"})
+    code, payload = run_checker(root, rules, env={"CLANG": "definitely-not-a-clang"})
+    report.saw(payload)
     report.check(
-        code == 2 and "not on PATH" in output,
+        code == 2 and codes_of(payload) == ["clang-not-found"],
         "a missing clang installation must be exit 2",
-        f"exit {code}: {output.strip()[:300]}",
+        f"exit {code}: {codes_of(payload)}",
     )
+
+    # THE TWO WAYS `clang -print-resource-dir` CAN LET THE CHECKER DOWN WITHOUT
+    # BEING ABSENT, driven with two programs every POSIX host has: one that
+    # succeeds and says nothing, one that fails. Both used to reach the parses
+    # and come back as an engine full of broken code.
+    for label, binary, want in (
+        ("says nothing", "true", "resource-dir-empty"),
+        ("fails", "false", "resource-dir-failed"),
+    ):
+        found = shutil.which(binary)
+        if found is None:  # pragma: no cover - every POSIX host has both
+            continue
+        code, payload = run_checker(root, rules, env={"CLANG": found})
+        report.saw(payload)
+        report.check(
+            code == 2 and codes_of(payload) == [want],
+            f"a clang that {label} when asked for its resource directory "
+            "must be exit 2",
+            f"exit {code}: {codes_of(payload)}",
+        )
 
 
 def scenario_internal_failures(report: Report, tmp: Path) -> None:
-    """The two refusals the CLI has no way to provoke, driven in process.
+    """The refusals the CLI has no way to provoke, driven in process.
 
-    Both are cases where the checker is the thing that is wrong, and both used
-    to be indistinguishable from a verdict about the engine.
+    Every one is a case where the CHECKER is the thing that is wrong, and each
+    used to be indistinguishable from a verdict about the engine.
     """
-    sys.path.insert(0, str(HERE))
-    import check_thread_safety as checker
-
     # A CRASH IN A WORKER. Anything scan_translation_unit lets escape comes out
     # of imap_unordered in the parent and ends the process on a traceback -
     # which exits 1, the findings code, for a bug in the checker. This payload
@@ -991,20 +1291,52 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
     # very defect under test, and this test reporting it is worth more than
     # this test dying of it.
     try:
-        result = checker.scan_translation_unit((None, "engine/src/nothing.cpp", None))
+        result = scan.scan_translation_unit((None, "engine/src/nothing.cpp", None))
     except Exception as escaped:  # noqa: BLE001 - the failure being asserted
         report.check(False, "a crash inside a worker must not escape", repr(escaped))
     else:
         report.check(
-            bool(result.errors),
+            [entry.code for entry in result.errors] == ["checker-crash"],
             "a crash inside a worker must come back as a reported error",
             f"errors={result.errors} findings={result.findings}",
         )
         report.check(
-            not result.findings and "the CHECKER failed" in "".join(result.errors),
-            "and it must name the checker as the culprit, not the engine",
+            not result.findings and "Traceback" in result.errors[0].detail,
+            "and it must carry the traceback, not a finding about the engine",
             f"errors={result.errors} findings={result.findings}",
         )
+        report.codes_seen.add("checker-crash")
+
+    # A LIBCLANG MISSING ONE OF THE TWO ENTRY POINTS the bindings do not
+    # register. The checker will not answer a weaker question in its place, and
+    # the only way to ask is to hand it a library that does not have them.
+    class _Stunted:
+        """Every attribute exists except the ones the checker needs."""
+
+        def __getattr__(self, name: str):
+            raise AttributeError(name)
+
+    original_lib = environment.ci.conf.lib
+    try:
+        environment.ci.conf.__dict__["lib"] = _Stunted()
+        environment.bind_libclang_extras()
+    except Refusal as refused:
+        report.check(
+            refused.code == "libclang-incomplete",
+            "a libclang missing an entry point must be refused as such",
+            f"{refused.code}: {refused.message[:120]}",
+        )
+        report.codes_seen.add(refused.code)
+    except Exception as other:  # noqa: BLE001 - anything else is the failure
+        report.check(
+            False, "a libclang missing an entry point must be refused", repr(other)
+        )
+    else:
+        report.check(
+            False, "a libclang missing an entry point must be refused", "no refusal"
+        )
+    finally:
+        environment.ci.conf.__dict__["lib"] = original_lib
 
     # THE VERSION GATE, INCLUDING THE CASE THAT USED TO TURN IT OFF. The parser
     # returns 0 for a string it cannot read, and the gate was written
@@ -1019,9 +1351,9 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
         "": 0,
     }
     misread = [
-        f"{text!r} -> {checker.major_from_version_text(text)}, wanted {want}"
+        f"{text!r} -> {environment.major_from_version_text(text)}, wanted {want}"
         for text, want in reads.items()
-        if checker.major_from_version_text(text) != want
+        if environment.major_from_version_text(text) != want
     ]
     report.check(
         not misread,
@@ -1034,22 +1366,28 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
     write_rules(
         rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
     )
-    for label, fake in (("unreadable", ("clang version trunk", 0)), ("old", ("v9", 9))):
-        original = checker.clang_version
-        checker.clang_version = lambda fake=fake: fake
+    for label, fake, want in (
+        ("unreadable", ("clang version trunk", 0), "libclang-unreadable-version"),
+        ("old", ("v9", 9), "libclang-too-old"),
+    ):
+        original = environment.clang_version
+        environment.clang_version = lambda fake=fake: fake
         said = io.StringIO()
+        code = None
         try:
             with contextlib.redirect_stderr(said):
-                code = checker.run(root, checker.read_rules(rules), 1)
-        except SystemExit as refused:
+                command.run(root, rules_module.read_rules(rules), 1)
+        except Refusal as refused:
             code = refused.code
         finally:
-            checker.clang_version = original
+            environment.clang_version = original
         report.check(
-            code == 2 and "libclang" in said.getvalue(),
-            f"a libclang whose version is {label} must be exit 2, and say so",
-            f"exit {code}: {said.getvalue().strip()[:200]}",
+            code == want,
+            f"a libclang whose version is {label} must be refused as `{want}`",
+            f"got {code}: {said.getvalue().strip()[:200]}",
         )
+        if code is not None:
+            report.codes_seen.add(code)
 
 
 def scenario_symlinks(report: Report, tmp: Path) -> None:
@@ -1087,11 +1425,12 @@ def scenario_symlinks(report: Report, tmp: Path) -> None:
     )
     link = tmp / "symlink-view"
     link.symlink_to(linked_root, target_is_directory=True)
-    code, output = run_checker(link, rules)
+    code, payload = run_checker(link, rules)
+    report.saw(payload)
     report.check(
-        code == 0,
+        code == 0 and not payload["entries"],
         "a repository reached through a symlink must scan normally",
-        output.strip()[:400],
+        f"exit {code}: {codes_of(payload)}",
     )
 
     outside = tmp / "outside"
@@ -1103,16 +1442,18 @@ def scenario_symlinks(report: Report, tmp: Path) -> None:
     (linked_root / "engine/include/probe/elsewhere.hpp").symlink_to(
         outside / "elsewhere.hpp"
     )
-    code, output = run_checker(linked_root, rules)
+    code, payload = run_checker(linked_root, rules)
+    report.saw(payload)
+    unnamable = entries_of(payload, "unnamable-source")
     report.check(
-        code == 2 and "resolves outside the scan roots" in output,
+        code == 2 and len(unnamable) == 1,
         "a source symlinked in from outside must be refused, not skipped",
-        output.strip()[:400],
+        f"exit {code}: {codes_of(payload)}",
     )
     report.check(
-        "elsewhere.hpp" in output,
+        bool(unnamable) and unnamable[0]["path"].endswith("elsewhere.hpp"),
         "and the refusal must name the file",
-        output.strip()[:400],
+        str(payload["entries"])[:400],
     )
 
     # THE DIRECTORY TWIN of that file symlink, and the silent one: pathlib's
@@ -1124,11 +1465,12 @@ def scenario_symlinks(report: Report, tmp: Path) -> None:
     (linked_root / "engine/include/probe/linked").symlink_to(
         outside, target_is_directory=True
     )
-    code, output = run_checker(linked_root, rules)
+    code, payload = run_checker(linked_root, rules)
+    report.saw(payload)
     report.check(
-        code == 2 and "directory symlink under a scan root" in output,
+        code == 2 and codes_of(payload) == ["directory-symlink"],
         "a directory symlink under a scan root must be refused, not skipped",
-        output.strip()[:400],
+        f"exit {code}: {codes_of(payload)}",
     )
 
 
@@ -1163,48 +1505,92 @@ def scenario_reach(report: Report, tmp: Path) -> None:
     write_rules(
         rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    foreign = entries_of(payload, "foreign-include")
     report.check(
-        code == 2 and "OUTSIDE the scan roots" in output,
+        code == 2 and len(foreign) == 1 and foreign[0]["detail"] == "outside-roots",
         "compiling a repository file outside the scan roots must be refused",
-        f"exit {code}: {output.strip()[:400]}",
+        f"exit {code}: {payload['entries']}",
     )
     report.check(
-        "leak.hpp" in output and "leak_user.cpp" in output,
+        bool(foreign)
+        and foreign[0]["name"].endswith("leak.hpp")
+        and foreign[0]["path"].endswith("leak_user.cpp"),
         "and the refusal must name the file and its includer",
-        output.strip()[:400],
+        str(payload["entries"])[:400],
     )
 
     (root / "engine/src/probe/leak_user.cpp").unlink()
-    (root / "engine/src/probe/orphan.inl").write_text(
-        "namespace probe { inline int g_orphan = 0; }\n", encoding="utf-8"
+    orphan = root / "engine/src/probe/orphan.inl"
+    orphan.write_text(
+        "namespace probe { inline int g_orphan = 0; }  // EXPECT[shared-mutable]\n",
+        encoding="utf-8",
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    found = [e for e in payload["entries"] if e["name"] == "g_orphan"]
     report.check(
-        code == 1 and "g_orphan" in output,
+        code == 1 and len(found) == 1 and found[0]["code"] == "shared-mutable",
         "a shared object in an orphan .inl must be found, not skipped by suffix",
-        f"exit {code}: {output.strip()[:400]}",
+        f"exit {code}: {payload['entries']}",
+    )
+
+    # AN ORPHAN THAT DOES NOT COMPILE ON ITS OWN. Nothing includes it, so the
+    # standalone parse is the only chance anything has to look inside - and
+    # when that parse fails, the file has been scanned by NOBODY. Two entries,
+    # deliberately: the parse that failed, and the coverage that never
+    # happened. Reporting only the first would leave a reader thinking one
+    # compiler error is all that is wrong.
+    orphan.write_text("namespace probe { inline int g_orphan = ; }\n", encoding="utf-8")
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    report.check(
+        code == 2 and set(codes_of(payload)) == {"parse-error", "uncovered-source"},
+        "an orphan that does not compile is BOTH a parse failure and unscanned",
+        f"exit {code}: {codes_of(payload)}",
+    )
+    report.check(
+        [e["path"] for e in entries_of(payload, "uncovered-source")]
+        == ["engine/src/probe/orphan.inl"],
+        "and the unscanned file must be named, repo-relative",
+        str(payload["entries"])[:400],
     )
 
 
 def scenario_malformed_rules(report: Report, tmp: Path) -> None:
+    """The rules file is refused at the CLI boundary, in code and in stream.
+
+    The FULL table of malformed spellings lives in the unit driver, where each
+    one costs a function call: this asserts that such a refusal reaches the
+    shell as exit 2 with the message on stderr, which is the part a process
+    boundary is needed for.
+    """
     root = tmp / "hazards"  # already built
     rules = tmp / "malformed-rules.txt"
     rules.write_text(
         "[allowlist]\nengine/src/x.cpp|only_two_fields\n", encoding="utf-8"
     )
-    code, output = run_checker(root, rules)
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
     report.check(
-        code == 2 and "three |-separated fields" in output,
+        code == 2 and codes_of(payload) == ["rules-field-count"],
         "a malformed rules entry must be refused",
-        output.strip(),
+        f"exit {code}: {codes_of(payload)}",
     )
     rules.write_text("[nonsense]\n", encoding="utf-8")
-    code, output = run_checker(root, rules)
+    code, out, err = run_raw(root, rules)
     report.check(
-        code == 2 and "unknown section" in output,
-        "an unknown rules section must be refused",
-        output.strip(),
+        code == 2 and "unknown section" in err and not out,
+        "an unknown rules section must be refused, on stderr",
+        f"exit {code}: {(out + err).strip()[:200]}",
+    )
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    report.check(
+        code == 2 and codes_of(payload) == ["rules-unknown-section"],
+        "and the same refusal must carry its code",
+        f"exit {code}: {codes_of(payload)}",
     )
 
 
@@ -1221,17 +1607,59 @@ def scenario_real_tree(report: Report, tmp: Path) -> None:
     text.insert(insert_at, "\nstatic int g_injected_counter = 0;\n")
     victim.write_text("".join(text), encoding="utf-8")
 
-    code, output = run_checker(root, REAL_RULES)
-    hit = f"engine/src/geometry/csg_navigator.cpp:{insert_at + 2}"
+    code, payload = run_checker(root, REAL_RULES)
+    report.saw(payload)
+    want = {
+        "code": "shared-mutable",
+        "path": "engine/src/geometry/csg_navigator.cpp",
+        "line": insert_at + 2,
+        "name": "g_injected_counter",
+    }
+    got = [
+        {key: entry[key] for key in want}
+        for entry in payload["entries"]
+        if entry["name"] == "g_injected_counter"
+    ]
     report.check(
-        code == 1 and hit in output,
+        code == 1 and got == [want],
         "an injected static in a real engine source must be reported at its line",
-        output.strip()[:400],
+        f"exit {code}: {got or codes_of(payload)}",
     )
     report.check(
-        "g_injected_counter" in output,
-        "and it must be reported by name",
-        output.strip()[:400],
+        len(payload["entries"]) == 1,
+        "and it must be the ONLY finding - the real tree is otherwise clean",
+        str(codes_of(payload)),
+    )
+
+
+def scenario_code_roster(report: Report, tmp: Path) -> None:
+    """Every code this driver owns was actually provoked by something above.
+
+    THE FLOOR THAT CANNOT BE MET BY DOING LESS. A code the checker can emit and
+    no test ever sees is a refusal nobody has read the output of, and the way
+    that happens is not neglect - it is a scenario quietly ceasing to reach the
+    branch it was written for, which looks exactly like a scenario that passes.
+    So the ownership table is declared up front and compared BOTH WAYS: a code
+    owned here and not seen is a test that stopped testing, and a code seen
+    here but owned by nobody is a table that has gone stale.
+    """
+    owed = codes_owned_by("scenario")
+    report.check(
+        set(CODE_HOMES) == CODES,
+        "the code ownership table must name exactly the checker's codes",
+        f"table-only: {sorted(set(CODE_HOMES) - CODES)}, "
+        f"checker-only: {sorted(CODES - set(CODE_HOMES))}",
+    )
+    report.check(
+        not owed - report.codes_seen,
+        "a code this driver owns was never provoked",
+        ", ".join(sorted(owed - report.codes_seen)),
+    )
+    stray = report.codes_seen - CODES
+    report.check(
+        not stray,
+        "a run produced a code the checker does not declare",
+        ", ".join(sorted(stray)),
     )
 
 
@@ -1248,6 +1676,7 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="nse-thread-safety-selftest-") as text:
         tmp = Path(text)
         scenario_hazards(report, tmp)
+        scenario_renderings(report, tmp)
         scenario_clean(report, tmp)
         scenario_mutable_is_not_allowlistable(report, tmp)
         scenario_skipped_region(report, tmp)
@@ -1259,6 +1688,10 @@ def main(argv: list[str]) -> int:
         scenario_malformed_rules(report, tmp)
         if not options.no_real_tree:
             scenario_real_tree(report, tmp)
+        # LAST, because it audits what everything above provoked. With
+        # --no-real-tree nothing is lost: that scenario's codes are provoked by
+        # the synthetic trees as well.
+        scenario_code_roster(report, tmp)
 
     if report.failures:
         print(

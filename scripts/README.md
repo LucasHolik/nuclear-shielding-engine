@@ -146,7 +146,10 @@ trees. The `app-smoke` job is headless (xvfb + software GL), so it works over
 SSH or in a TTY; it needs `xvfb` and `libgl1-mesa-dri` installed (the script's
 `--help` prints the full apt line). The `lint` job needs the two pinned
 formatters above — the container runner carries them in the image instead, which
-is the one job where a native run can differ from CI by version.
+is the one job where a native run can differ from CI by version — and, for the
+thread-safety check, the `libclang` Python bindings plus a `clang` installation
+to borrow builtin headers from (`pip install libclang==18.1.1`, `apt-get install
+clang`); the checker says exactly that if either is missing.
 
 ```sh
 ./scripts/ci-linux.sh             # all five Linux jobs, natively
