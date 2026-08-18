@@ -73,6 +73,7 @@ sys.path.insert(0, str(HERE))
 
 import check_thread_safety as command  # noqa: E402
 from thread_safety import environment, scan  # noqa: E402
+from thread_safety import report as report_module  # noqa: E402
 from thread_safety import rules as rules_module  # noqa: E402
 from thread_safety.result import CODES, Refusal  # noqa: E402
 
@@ -296,6 +297,13 @@ ACCEPTED_HPP = """\
 
 namespace probe
 {
+
+// AN EMPTY DECLARATION. libclang exposes `;` as an unnamed unmodelled
+// declaration, which is the one shape of that cursor kind the walk treats as a
+// SCOPE and descends into rather than classifying - a named one is a variable
+// template or a structured binding, an unnamed one holds nothing. One line, and
+// the branch that reads it had never been reached by a test.
+;
 
 constexpr double kConst = 1.0;
 constexpr static int kSpecifiersReordered = 2;
@@ -1706,6 +1714,148 @@ def scenario_reach(report: Report, tmp: Path) -> None:
     )
 
 
+def scenario_one_object_one_entry(report: Report, tmp: Path) -> None:
+    """TWO UNITS THAT DISAGREE ABOUT ONE DECLARATION, reported once.
+
+    `judge` de-duplicates on (path, line, column, name) with the comment "one
+    header, many translation units" - and nothing reached it, because the
+    ordinary case never gets that far: two units that agree produce two
+    IDENTICAL findings, and the set that precedes the loop collapses them. What
+    survives to the de-duplication is the case where the two units disagree,
+    which a macro the includer defines is enough to arrange. Reported once (the
+    codes sort, so the answer does not depend on which unit finished first),
+    which is the difference between one allowlist entry and one per unit.
+
+    AND THE CANONICAL-SITE FALLBACK, in the same tree because it is the same
+    question - which file a finding is reported against. A declaration whose
+    CANONICAL site cannot be named (an `extern` in a header outside the
+    repository, the shape a third-party or generated include takes) falls back
+    to the location THIS unit reached, so the definition is reported at its own
+    line in the engine source that holds it, rather than at a line in a file the
+    checker cannot name.
+    """
+    root = tmp / "one-object"
+    build_tree(root, with_hazards=False)
+    (root / "engine/include/probe/two_faced.hpp").write_text(
+        "#pragma once\nnamespace probe {\nNSE_TWO_FACED(cache);\n}\n",
+        encoding="utf-8",
+    )
+    for unit, spelling in (
+        ("first.cpp", "double n = 0.0"),
+        ("second.cpp", "thread_local double n = 0.0"),
+    ):
+        (root / "engine/src/probe" / unit).write_text(
+            f'#define NSE_TWO_FACED(n) {spelling}\n#include "probe/two_faced.hpp"\n',
+            encoding="utf-8",
+        )
+    # A HEADER OUTSIDE THE REPOSITORY ALTOGETHER - not the `foreign-include`
+    # case, which is a repository file outside the roots: this one is a system
+    # or third-party include, which is pruned and rightly so. What matters is
+    # its `extern`, whose DEFINITION below is engine code.
+    outside = tmp / "third-party"
+    outside.mkdir(exist_ok=True)
+    (outside / "third_party.hpp").write_text(
+        "#pragma once\n// two lines of preamble, so the canonical declaration's\n"
+        "// line number is not the definition's by coincidence.\n"
+        "namespace probe { extern int g_third_party; }\n",
+        encoding="utf-8",
+    )
+    (root / "engine/src/probe/third_party_user.cpp").write_text(
+        f'#include "{outside / "third_party.hpp"}"\n'
+        "namespace probe {\nint g_third_party = 0;\n}\n",
+        encoding="utf-8",
+    )
+    rules = tmp / "one-object-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    cached = [entry for entry in payload["entries"] if entry["name"] == "cache"]
+    report.check(
+        code == 1 and len(cached) == 1,
+        "one declaration two units read differently must be reported once",
+        f"exit {code}: {cached or codes_of(payload)}",
+    )
+    third = [entry for entry in payload["entries"] if entry["name"] == "g_third_party"]
+    report.check(
+        [(e["path"], e["line"]) for e in third]
+        == [("engine/src/probe/third_party_user.cpp", 3)],
+        "a definition whose canonical declaration cannot be named must be "
+        "reported where THIS unit found it",
+        str(third),
+    )
+
+
+def scenario_unrendered_sentences(report: Report, tmp: Path) -> None:
+    """The two entries no run had ever asked for the English of.
+
+    Both are reachable and neither was rendered: a `foreign-include` whose
+    detail is `resolves-outside` (classified by a unit, never produced by a
+    tree) and `checker-crash` (produced in process, never rendered). A code with
+    no sentence is a refusal a reader meets for the first time in front of a red
+    CI job, so both are drawn here - and both are read as STRUCTURE: the message
+    exists, and it names what the reader needs to go and look at.
+    """
+    # A HEADER SYMLINKED IN FROM OUTSIDE AND INCLUDED BY A UNIT. Its spelled
+    # path sits under a scan root, so it looks like engine code; it resolves
+    # outside the repository, so the checker cannot name it - and it will not
+    # pretend to have scanned it. (The unnamable-source refusal, already driven
+    # in scenario_symlinks, is the enumeration half of the same file.)
+    root = tmp / "resolves-outside"
+    build_tree(root, with_hazards=False)
+    outside = tmp / "resolves-outside-target"
+    outside.mkdir()
+    (outside / "linked.hpp").write_text(
+        "#pragma once\nnamespace probe { inline int g_linked = 0; }\n",
+        encoding="utf-8",
+    )
+    (root / "engine/include/probe/linked.hpp").symlink_to(outside / "linked.hpp")
+    (root / "engine/src/probe/linked_user.cpp").write_text(
+        '#include "probe/linked.hpp"\n'
+        "namespace probe { int use_linked() { return ++g_linked; } }\n",
+        encoding="utf-8",
+    )
+    rules = tmp / "resolves-outside-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+    code, _, err = run_raw(root, rules)
+    json_code, payload = run_checker(root, rules)
+    report.saw(payload)
+    resolving = [
+        entry
+        for entry in payload["entries"]
+        if entry["code"] == "foreign-include" and entry["detail"] == "resolves-outside"
+    ]
+    report.check(
+        code == json_code == 2 and len(resolving) == 1,
+        "an include that resolves out of the repository must be refused",
+        f"exit {code}: {codes_of(payload)}",
+    )
+    report.check(
+        bool(resolving) and f"  {resolving[0]['message']}" in err.splitlines(),
+        "and the human report must say so, naming the file",
+        err.strip()[:300],
+    )
+
+    # THE CRASH'S SENTENCE. The crash itself is driven in
+    # scenario_internal_failures, where the assertion is that nothing escapes;
+    # what is added here is that the entry it produces has something to say -
+    # naming the file, and carrying the traceback rather than a finding.
+    crashed = scan.scan_translation_unit((None, "engine/src/nothing.cpp", None))
+    rendered = report_module.as_dict(
+        command.Result(status="error", entries=crashed.errors)
+    )["entries"]
+    report.check(
+        len(rendered) == 1
+        and "engine/src/nothing.cpp" in rendered[0]["message"]
+        and "Traceback" in rendered[0]["message"],
+        "a checker crash must render a message naming the file and the traceback",
+        str(rendered)[:300],
+    )
+
+
 def scenario_malformed_rules(report: Report, tmp: Path) -> None:
     """The rules file is refused at the CLI boundary, in code and in stream.
 
@@ -1835,6 +1985,8 @@ def main(argv: list[str]) -> int:
         scenario_libclang_missing(report, tmp)
         scenario_symlinks(report, tmp)
         scenario_reach(report, tmp)
+        scenario_one_object_one_entry(report, tmp)
+        scenario_unrendered_sentences(report, tmp)
         scenario_malformed_rules(report, tmp)
         if not options.no_real_tree:
             scenario_real_tree(report, tmp)
