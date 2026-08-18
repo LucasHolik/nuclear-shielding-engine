@@ -383,7 +383,10 @@ jobs:
   #           defaults are in the installed version. tools/data_pipeline is
   #           Phase 0's project gate - the ONE place raw evaluated formats are
   #           ever read (CLAUDE.md) - and its own pytest suite still runs
-  #           nowhere, so this is the only automated check it has.
+  #           nowhere, so this is the only automated check it has. The command
+  #           names TWO directories and both are now under that rule set:
+  #           scripts/lint/.ruff.toml EXTENDS the pipeline's, because ruff
+  #           searches upward and the pipeline's config is no ancestor of it.
   #
   # ONE PLATFORM, and NOT a parity gap: both tools are static analysers over
   # committed text and give the same verdict on every OS - unlike the C++ build
