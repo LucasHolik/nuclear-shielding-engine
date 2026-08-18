@@ -3055,6 +3055,164 @@ same matrix it did: re-run here after the edit, green, 2 legs, 8 workflow
 jobs, 7 runners.
 
 
+G2b-C0d - THE GUARD, RESTRUCTURED SO ITS QUESTIONS ARE CHEAP
+............................................................
+
+NO BEHAVIOUR CHANGED AND NO VERDICT MOVED. What changed is what the checker
+COSTS TO ASK, which is the property every review pass so far has been paying
+for. The argument was written up in next.txt and is folded in here, with the
+numbers it could not measure now measured.
+
+THE DEFECT WAS REACHABILITY, NOT LENGTH. check_thread_safety.py had exactly
+one entry point, main(argv), and everything else behind it - so the cheapest
+question it exists to answer,
+
+    "what does this say about `using Row = const double[3]; Row kR{1,2};`?"
+
+was asked by writing a synthetic engine tree to a temporary directory, filling
+it past the 40-source floor, and running the whole program over it in a
+subprocess. That is why it did not get asked often, and why it kept being
+answered wrongly: C0a found eleven defects, three of them outright
+classification errors; C0b found three more, all reach; and the CMake text scan
+this file replaced closed twenty-one gaps over five passes without converging.
+NONE of those six C0a/C0b defects was caught by the tests - all six were found
+by hand-driving new probe trees during review, because each new construct cost
+a tree and a subprocess to ask about.
+
+FIVE COMMITS, IN THIS ORDER, EACH REVIEWABLE ON ITS OWN.
+
+  D1  THE RUFF CONFIG. ruff searches UPWARD for pyproject.toml / ruff.toml /
+      .ruff.toml, and the only one in this repository is
+      tools/data_pipeline/pyproject.toml, which is not an ancestor of
+      scripts/lint. So the lint job's one command,
+      `ruff check tools/data_pipeline scripts/lint`, had been asking the rule
+      set the pipeline NAMES of one directory and whatever the installed ruff
+      defaults to of the other - a rule set that is a function of ruff's
+      version, which is the exact thing the pipeline's own header refuses on
+      its behalf. scripts/lint/.ruff.toml EXTENDS that pyproject rather than
+      copying its rule list. It adds exactly one rule, BLE001, and the
+      narrowing is what surfaced the need: RUF100 reported both of this
+      directory's `# noqa: BLE001` directives as dead, because the rule they
+      suppress was not enabled. Both blind catches are deliberate (the pool
+      worker that must not let an exception escape into the parent, where a
+      traceback exits 1 - the FINDINGS code - for a fault in the checker, and
+      the self-test assertion that catches it), so the fix is to enable the
+      rule and let the directives mean something. Four files carried prose
+      saying scripts/lint used "ruff's defaults, which is what a standalone
+      script wants"; that was never a decision, and it is corrected.
+
+  D2  THE STRUCTURED RESULT, THE CODES, AND `--format json`, in the file as it
+      stood. The human report WAS the result: about twenty substring tests plus
+      a regex scraping `path:line` out of indented report lines. This project
+      rewords prose until it is right, so the test was pinned to the text most
+      likely to change - and it had already produced a false pass, since
+      `function-local static` is a PREFIX of `function-local static const
+      object`. A run now produces a Result of Entry values, each carrying a
+      stable CODE (37 of them, one per way the checker already refuses
+      something), the report is DRAWN FROM it, and `--format json` renders the
+      same object. Two internal effects worth naming: the classifier became
+      `verdict(cursor) -> code | None`, with no prose in it at all, and the
+      report step's "is this a mutable member?" test is asked of the code
+      rather than by searching a rendered sentence for a phrase.
+
+  D3  THE SPLIT. thread_safety/ holds five modules cut on one reason to change
+      each - environment (the clang toolchain), rules (the rules file's
+      format), classify (what a declaration MEANS, and the module every review
+      pass lands in), scan (how the code is REACHED; all three of C0b's holes
+      were here), report (the rules verdict and every sentence said out loud) -
+      plus result.py, which is the vocabulary the five speak and not a sixth
+      seam: inside any one of them, the other four would depend on that module
+      for a reason unrelated to what it owns. check_thread_safety.py is the
+      command: arguments, wiring, exit code. NO PLUGIN SEAM, deliberately.
+      Open/Closed here means teaching the checker a new construct must not
+      require editing scan or report; it does not mean a registration API for
+      a closed enumeration with exactly one implementation.
+
+  D4  THE UNIT DRIVER AND THE CLASSIFICATION TABLE.
+      check_thread_safety_units.py asks the classifier one declaration at a
+      time, in-process: 56 declarations and 14 rules files, 187 assertions,
+      0.11 s of parsing and 0.19 s of wall clock, no tree and no subprocess.
+      THE SNIPPETS CARRY NO `#include`, and the measurement is why: the same 56
+      snippets cost 0.08 s bare, 9.57 s with `<vector>` in front of them and
+      13.69 s with the three headers the self-test's accepted fixtures include.
+      A standard-library header is most of any AST, so the fixtures declare
+      their own two-field structs instead. Wired into the lint job in all three
+      places it is defined (ci.yml, ci-linux.sh, ci-linux-docker.sh), cheapest
+      first - a broken classifier is known before anything reads a verdict
+      about the engine. No job moved and no OS changed: `ci parity` re-run
+      here, green, 2 legs, 8 workflow jobs, 7 runners.
+
+  D5  THE REACH CHECKS WORTH BRINGING IN-PROCESS, WHICH IS TWO OF THEM. The
+      stage was optional and its instruction was to measure first. What landed
+      is scan.relative and scan.foreign_include - the two functions that answer
+      "is this file the engine's?", which is REACH's first question and the one
+      all three of C0b's holes got wrong. They need a path and sometimes a
+      symlink, never a parse or a process. It earned its place: of three guards
+      disabled to check, TWO were caught only by the new units and by nothing
+      else - the root test made a bare string prefix again (so
+      `engine/includes/` counts as `engine/include`), and the out-of-root
+      include test resolving the path instead of comparing the SPELLING. The
+      REST IS DROPPED, on numbers: the self-test is 23.1 s, of which the
+      real-tree scenario - which must stay end to end, because working on real
+      code is what it proves - is 12.0 s, and the eleven synthetic-tree
+      scenarios are 11.1 s between them, none over 1.8. What remains in them is
+      enumeration (a tree on disk), coverage and skipped regions (a real
+      preprocessor, which cannot be faked) and the exit-code/stream-split
+      residue, where the process boundary IS the assertion.
+
+HOW IT WAS PROVEN. The claim is "same verdicts, same messages, same exit
+codes, same engine result", and it is defended by capture and diff rather than
+by assertion: the checker as it stood BEFORE D2 and the checker after each
+stage were run over 30 synthetic trees - every tree and rules file the
+scenarios build, plus the environment failures and the malformed rules files -
+and over the real engine. Same exit code, same stdout, same stderr, byte for
+byte, 31/31 after D2 and again after D3. The engine's verdict is unchanged:
+113 engine sources, 43 translation units, clean.
+
+THE TESTS ARE WHAT THE STAGE WAS FOR, and there are two drivers now with the
+split written down rather than assumed. The units test the CLASSIFIER; the
+scenarios test REACH and EXIT CODES, which need a tree, a process boundary or
+both. Between them:
+
+  * 61 SELF-TEST ASSERTIONS where there were 43, and none of the 43 dropped.
+    New: the code roster (below); the stream split, which had never been
+    asserted at all - the old driver concatenated stdout and stderr before
+    looking, so a findings report on stderr, or a refusal on stdout where a
+    shell pipeline would swallow it, read exactly like the right answer; the
+    text and JSON renderings agreeing about one tree; the source floor; a
+    missing rules file; and the two ways `clang -print-resource-dir` can fail
+    without clang being absent.
+  * 191 UNIT ASSERTIONS, all new, over the table five review passes have each
+    been rebuilding by hand: every accepted construct C0a's canonicalisation
+    work turned on (const through an alias, a typedef'd array, a const
+    reference, a const pointer to function), every refused one (the pointer
+    trap both ways round, an anonymous union at three scopes, a variable
+    template, a static structured binding beside its per-call twin, a static
+    out of a macro, constinit, volatile), the rules file's malformed
+    spellings, and the two path questions above.
+  * A CODE ROSTER, asserted by both drivers. Every code the checker can emit
+    names the driver that provokes it; the drivers assert their halves in both
+    directions; and the two neither can reach are declared with reasons
+    (docs/edge_cases.txt carries them - libclang-missing is raised at import
+    before argparse exists, and unclassifiable-scope has no known C++20
+    spelling). A code nothing provokes is a failure now, not a gap.
+  * MUTATION-VERIFIED, the discipline C0a and C0b used, and it is what makes
+    an assertion count mean anything. 41 guards disabled one at a time: 37
+    caught by the self-test, 3 more by the units, and the 41st caught by
+    NEITHER - an [unscanned] line range is refused twice under one code, and
+    every input reaching the first refusal also fails the second, so disabling
+    it changes the sentence and nothing a test can see. That is in
+    docs/edge_cases.txt rather than papered over. Three further mutations were
+    run against D5's units, two of them guards nothing had tested before.
+
+WHAT THIS DID NOT DO. It does not close the two stated limits - writes THROUGH
+a pointer or reference member from a const method (TSan's job, D15 / stage G2)
+and declarations inside system headers, which were never the rule's subject -
+and both stay in docs/edge_cases.txt. It does not change the engine's verdict;
+if it had, that would be a defect in the restructure and not a finding about
+the engine. It touches no C++ and no CMake file.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
