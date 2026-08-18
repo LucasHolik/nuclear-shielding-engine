@@ -56,7 +56,7 @@ Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 | `engine-headless` | `NSE_BUILD_APP=OFF` — GUI deps never fetched. **Dependency-Inversion enforcement**: fails if engine code ever picks up a GUI dependency. |
 | `app-smoke`       | GLFW/GL 3.3/ImGui/FBO path runs and shuts down clean under software GL.                                                                  |
 | `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live.                                                                |
-| `lint`            | Formatting (C++ **and** Python) under the pinned formatters, plus ruff's rule set over `tools/data_pipeline`. The image carries both pins. |
+| `lint`            | Formatting (C++ **and** Python) under the pinned formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and the three thread-safety steps (the classifier's unit table, the engine scan, the checker's self-test). The image carries both formatter pins, plus libclang and clang for the AST query. |
 
 Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
 `build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —
