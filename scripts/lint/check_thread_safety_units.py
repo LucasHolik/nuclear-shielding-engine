@@ -462,6 +462,74 @@ DECLARATIONS: list[Case] = [
         "type is the CONCRETE element type (INT), not the AUTO of the "
         "decomposition it belongs to",
     ),
+    # --- the two caps, pinned AT THE MEASURED BOUNDARY -----------------------
+    # A row past the edge would pin that a cap exists and not where it is, which
+    # is the half of the answer that cannot drift. Both caps are named constants
+    # in classify.py, both change an ANSWER when they bite, and both change it
+    # in the safe direction - see docs/edge_cases.txt.
+    Case(
+        "kNine",
+        None,
+        "template <"
+        + ", ".join(f"typename T{i}" for i in range(9))
+        + "> constexpr int kNine = 1;",
+        "NINE TEMPLATE PARAMETERS FIT under the 32-token cap on a "
+        "declaration's leading tokens, so `constexpr` is read and the constant "
+        "is accepted",
+    ),
+    Case(
+        "kTen",
+        "unclassifiable-decl",
+        "template <"
+        + ", ".join(f"typename T{i}" for i in range(10))
+        + "> constexpr int kTen = 1;",
+        "TEN DO NOT. The scan gives up before it reaches the name, so the "
+        "tokens are not trusted to describe this declaration, `constexpr` is "
+        "not believed, and a compile-time constant is refused. A false "
+        "positive in the safe direction, and the boundary is here",
+    ),
+    Case(
+        "slot",
+        "shared-mutable",
+        "static " + "union { " * 15 + "int slot; double alt;" + " };" * 15,
+        "FIFTEEN NESTED ANONYMOUS UNIONS still reach the namespace around "
+        "them, so the ordinary const question is asked and this one is refused "
+        "for being writable - the right answer, for the right reason",
+    ),
+    Case(
+        "slot",
+        "anonymous-union-member",
+        "static " + "union { " * 16 + "int slot; double alt;" + " };" * 16,
+        "SIXTEEN DO NOT. The climb gives up, the scope comes back unknown, and "
+        "the same object is refused under the cap's answer instead. Same "
+        "direction as the token cap: a refusal either way here, and an "
+        "acceptance turning into a refusal at class scope below",
+    ),
+    Case(
+        "slot",
+        None,
+        "struct Holder { "
+        + "union { " * 15
+        + "int slot; double alt;"
+        + " };" * 15
+        + " };",
+        "THE SAME BOUNDARY WHERE IT COSTS SOMETHING: inside a named class the "
+        "climb lands on the class, so these are ordinary members and accepted",
+    ),
+    Case(
+        "slot",
+        "anonymous-union-member",
+        "struct Holder { "
+        + "union { " * 16
+        + "int slot; double alt;"
+        + " };" * 16
+        + " };",
+        "...and at sixteen the same ordinary member is REFUSED. This is the "
+        "pair that shows what the cap costs - an acceptance becoming a "
+        "refusal, never the reverse. (The const-member spelling next.txt "
+        "quotes cannot be used here: a union with a const member has a deleted "
+        "default constructor, so at namespace scope it does not compile)",
+    ),
     # --- a declaration context this checker does not model -------------------
     Case(
         "counter",
