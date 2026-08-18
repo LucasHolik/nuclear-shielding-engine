@@ -2303,6 +2303,40 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   reaches it - is the one this whole file refuses: the day a construct does,
   refusing beats guessing.
 
+* TWO CAPS IN THE CLASSIFIER TURN AN ACCEPTANCE INTO A REFUSAL (Phase 9
+  G2b-C0e). Both are bounds on a walk whose length the SOURCE decides, and both
+  were arbitrary numbers with nothing written about them until their boundaries
+  were measured:
+    - THE 32-TOKEN CAP on a declaration's leading tokens. The classifier reads
+      those tokens for one question, `constexpr`, which libclang does not
+      expose for a variable, and stops when it meets the declaration's own name
+      - a name that never arrives means the tokens came out of a macro and do
+      not describe this declaration, which is refused rather than believed.
+      Nine template parameters fit; TEN DO NOT, so
+      `template <10 params> constexpr int kTen = 1;` is refused as
+      `unclassifiable-decl` where the nine-parameter version is a constant.
+    - THE 16-RECORD CAP on the climb out of nested anonymous records, which
+      answers which scope a field's name is really injected into. Fifteen
+      levels are answered normally; SIXTEEN come back `anonymous-union-member`
+      - so at namespace scope a writable object is refused under the cap's code
+      instead of the ordinary one, and inside a named class an ORDINARY MEMBER,
+      which is accepted at fifteen, is refused at sixteen.
+  ACCEPTABLE, and the decision is to keep them with the behaviour written down
+  here and pinned by rows AT THE BOUNDARY (nine accepted, ten refused; fifteen
+  answered, sixteen not). The measurement is what argues for keeping them:
+  neither cap can turn a refusal into an acceptance, so what they cost is a
+  false positive on code no engine has - ten template parameters on one
+  variable, or sixteen nested anonymous unions - and what they buy is a bound
+  on work driven by the input. THE ALTERNATIVE WAS CONSIDERED AND REFUSED:
+  giving "the cap bit" a code of its own is the most honest reading, and it
+  would grow the checker's interface to describe a construct nobody writes.
+  Both numbers are named constants in classify.py, next to that reasoning.
+  (One spelling could not be pinned as measured: a const member at namespace
+  scope, which would show the same acceptance-to-refusal step there, does not
+  compile at all - a union with a const member has a deleted default
+  constructor - so the accepted side of the pair is pinned inside a named
+  class, where it compiles.)
+
 * AND ONE GUARD IN THE RULES PARSER CANNOT BE MADE TO FAIL (Phase 9 G2b-C0d).
   An [unscanned] entry's line range is refused twice: once for having no `-` in
   it, and once for either half not being a number. Both refusals carry the same
