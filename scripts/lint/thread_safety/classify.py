@@ -71,6 +71,24 @@ NAMESPACE_SCOPES = {
     # the reading that cannot turn an unmodelled context into a wrong answer.
     ci.CursorKind.UNEXPOSED_DECL,
 }
+# TWO CAPS ON WALKS THAT COULD OTHERWISE RUN AWAY, and both CHANGE AN ANSWER
+# when they bite, which is why they are named here rather than spelled as
+# literals at their loops. Neither can turn a refusal into an acceptance: past
+# the cap a declaration the checker would have accepted is refused instead
+# (`unclassifiable-decl` for the tokens, `anonymous-union-member` for the
+# nesting), so what they cost is a false positive on code no engine has, and
+# what they buy is a bound on work driven by the source rather than by this
+# file. Both boundaries are measured, pinned by rows in
+# check_thread_safety_units.py, and written up in docs/edge_cases.txt. A THIRD
+# code for "the cap bit" was considered and refused: it would be interface
+# bought to describe a construct nobody writes.
+#
+# The token cap is on the LEADING tokens of a declaration, counted until its own
+# name appears: nine template parameters fit, ten do not.
+MAX_LEADING_TOKENS = 32
+# The nesting cap is on anonymous records climbed while looking for the scope a
+# field's name is really injected into: fifteen fit, sixteen do not.
+MAX_RECORD_NESTING = 16
 ARRAY_KINDS = {
     ci.TypeKind.CONSTANTARRAY,
     ci.TypeKind.INCOMPLETEARRAY,
@@ -133,6 +151,10 @@ def object_type_is_const(cursor: ci.Cursor) -> bool:
     sits on the element after canonicalisation).
     """
     t = cursor.type.get_canonical()
+    # An exhaustion guard rather than a cap that changes answers, and the
+    # difference is measurable: canonicalisation hoists a const element's
+    # qualifier to the top, so any type deep enough to exhaust this loop (an
+    # 18-dimensional array) is one whose answer is False before any unwrapping.
     for _ in range(16):
         if t.is_const_qualified():
             return True
@@ -161,7 +183,7 @@ def declaration_keywords(cursor: ci.Cursor) -> tuple[set[str], bool]:
     words: set[str] = set()
     saw_name = False
     for index, token in enumerate(cursor.get_tokens()):
-        if index > 32:
+        if index > MAX_LEADING_TOKENS:
             break
         spelling = token.spelling
         if spelling == cursor.spelling:
@@ -202,7 +224,7 @@ def injected_into(cursor: ci.Cursor) -> str:
     behind and classifies whatever owns them.
     """
     node = cursor.semantic_parent
-    for _ in range(16):
+    for _ in range(MAX_RECORD_NESTING):
         if node is None:
             return "namespace"
         if not is_injecting_record(node):
