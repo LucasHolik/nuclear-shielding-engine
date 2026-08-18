@@ -87,16 +87,27 @@ from thread_safety.result import CODES, Refusal  # noqa: E402
 # against this table, and the table against CODES, so a new code added to the
 # checker fails both until somebody decides where it is tested.
 #
-# The two exemptions are exemptions of REACH, not of importance:
-#   libclang-missing      raised at import time, before argparse has seen the
-#                         command line - the only way to provoke it is to
-#                         uninstall the bindings this file needs to run at all.
-#   unclassifiable-scope  the refusal for a declaration context libclang models
-#                         as none of namespace, class or function. No C++20
-#                         spelling reached it in C0a's probes or since; it is
-#                         kept because the day one exists, refusing beats
-#                         guessing, and a checker cannot test its own unknown
-#                         unknowns.
+# THERE ARE NO EXEMPTIONS LEFT, and the two that stood here are worth a
+# sentence each, because a roster that excuses a code on a false premise is
+# worse than one with a gap - it says the gap was examined.
+#   libclang-missing      was "raised at import, before argparse, so the only
+#                         way to provoke it is to uninstall the bindings this
+#                         file needs to run". True of THIS process and not of a
+#                         child: scenario_libclang_missing shadows clang.cindex
+#                         on a subprocess's PYTHONPATH. What the scenario can
+#                         assert is narrower than a code - nothing emits the
+#                         string, because the refusal happens before there is a
+#                         Result to carry one - so it pins the exit code and
+#                         the stream split, and records the code by hand.
+#   unclassifiable-scope  was "no C++20 spelling reaches it", which is STILL
+#                         TRUE and stays true; what was wrong is the conclusion
+#                         drawn from it. A `static` inside an Objective-C
+#                         method body is a VarDecl whose semantic parent is
+#                         none of namespace, class or function, and the unit
+#                         driver parses one as objective-c++ in 11 ms. The
+#                         construct cannot occur in the engine, which is the
+#                         point of the branch rather than an argument against
+#                         testing it.
 # ---------------------------------------------------------------------------
 CODE_HOMES: dict[str, str] = {
     # The classifier: one declaration in, one code out. Driven both ways - the
@@ -108,7 +119,7 @@ CODE_HOMES: dict[str, str] = {
     "mutable-member": "both",
     "unclassifiable-decl": "both",
     "anonymous-union-member": "both",
-    "unclassifiable-scope": "not driven: no C++20 spelling reaches it",
+    "unclassifiable-scope": "unit",
     # The rules file, against what was found.
     "mutable-not-allowlistable": "scenario",
     "allowlist-unused": "scenario",
@@ -122,7 +133,7 @@ CODE_HOMES: dict[str, str] = {
     "uncovered-source": "scenario",
     "checker-crash": "scenario",
     # The checker could not start.
-    "libclang-missing": "not driven: raised at import, before argparse",
+    "libclang-missing": "scenario",
     "libclang-incomplete": "scenario",
     "libclang-unreadable-version": "scenario",
     "libclang-too-old": "scenario",
@@ -1391,6 +1402,46 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
             report.codes_seen.add(code)
 
 
+def scenario_libclang_missing(report: Report, tmp: Path) -> None:
+    """The refusal that happens before argparse: no libclang bindings at all.
+
+    THE ROSTER CALLED THIS UNDRIVABLE and it is not. The reason given was that
+    the only way to provoke it is to uninstall the bindings this file needs in
+    order to run - true of THIS process, and not of a child: a PYTHONPATH
+    carrying a `clang.cindex` that raises ImportError shadows the real one for
+    the subprocess and nothing else.
+
+    WHAT THE ROW CAN ASSERT IS NARROWER THAN THE ROSTER IMPLIED, and saying so
+    is the point of writing it down. Nothing anywhere emits the string
+    `libclang-missing`: the refusal is prose printed at import time and
+    SystemExit(2), raised before argparse has read the command line, so
+    `--format json` gets the TEXT message too - there is no asked-for format
+    yet to honour. So what is pinned here is the exit code and the stream
+    split, in both renderings, which is all there is to pin.
+    """
+    shadow = tmp / "no-libclang"
+    (shadow / "clang").mkdir(parents=True)
+    (shadow / "clang/__init__.py").write_text("", encoding="utf-8")
+    (shadow / "clang/cindex.py").write_text(
+        'raise ImportError("no libclang here - the self-test is shadowing it")\n',
+        encoding="utf-8",
+    )
+    root = tmp / "clean"  # already built, and known to scan
+    rules = tmp / "clean-rules.txt"  # already written, and known to parse
+    for extra in ([], ["--format", "json"]):
+        code, out, err = run_raw(root, rules, extra, env={"PYTHONPATH": str(shadow)})
+        report.check(
+            code == 2 and err.strip() and not out.strip(),
+            "a checker with no libclang must be exit 2, on stderr, in "
+            f"{extra[-1] if extra else 'text'}",
+            f"exit {code}, stdout {out.strip()[:120]!r}, stderr {err.strip()[:120]!r}",
+        )
+    # RECORDED BY HAND, and this is the one code in the roster for which that is
+    # right: the refusal above IS the code's provocation, but it is raised
+    # before any Result exists to carry a code, so no run can report it back.
+    report.codes_seen.add("libclang-missing")
+
+
 def scenario_symlinks(report: Report, tmp: Path) -> None:
     """A symlink must not turn into a silently unscanned file.
 
@@ -1684,6 +1735,7 @@ def main(argv: list[str]) -> int:
         scenario_broken_tree(report, tmp)
         scenario_environment(report, tmp)
         scenario_internal_failures(report, tmp)
+        scenario_libclang_missing(report, tmp)
         scenario_symlinks(report, tmp)
         scenario_reach(report, tmp)
         scenario_malformed_rules(report, tmp)
