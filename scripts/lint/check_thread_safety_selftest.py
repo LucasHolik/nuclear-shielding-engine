@@ -71,7 +71,10 @@ REAL_RULES = HERE / "thread_safety_rules.txt"
 
 sys.path.insert(0, str(HERE))
 
-import check_thread_safety as checker  # noqa: E402
+import check_thread_safety as command  # noqa: E402
+from thread_safety import environment, scan  # noqa: E402
+from thread_safety import rules as rules_module  # noqa: E402
+from thread_safety.result import CODES, Refusal  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # WHERE EVERY CODE IS DRIVEN, DECLARED RATHER THAN COUNTED.
@@ -841,7 +844,7 @@ def scenario_hazards(report: Report, tmp: Path) -> None:
     # Every marker names a code the checker actually has. A typo in a marker
     # would otherwise make the expectation unsatisfiable in a way that reads
     # like a checker defect.
-    unknown = sorted(set(expected.values()) - checker.CODES)
+    unknown = sorted(set(expected.values()) - CODES)
     report.check(
         not unknown,
         "a marker names a code the checker does not have",
@@ -1288,7 +1291,7 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
     # very defect under test, and this test reporting it is worth more than
     # this test dying of it.
     try:
-        result = checker.scan_translation_unit((None, "engine/src/nothing.cpp", None))
+        result = scan.scan_translation_unit((None, "engine/src/nothing.cpp", None))
     except Exception as escaped:  # noqa: BLE001 - the failure being asserted
         report.check(False, "a crash inside a worker must not escape", repr(escaped))
     else:
@@ -1313,11 +1316,11 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
         def __getattr__(self, name: str):
             raise AttributeError(name)
 
-    original_lib = checker.ci.conf.lib
+    original_lib = environment.ci.conf.lib
     try:
-        checker.ci.conf.__dict__["lib"] = _Stunted()
-        checker.bind_libclang_extras()
-    except checker.Refusal as refused:
+        environment.ci.conf.__dict__["lib"] = _Stunted()
+        environment.bind_libclang_extras()
+    except Refusal as refused:
         report.check(
             refused.code == "libclang-incomplete",
             "a libclang missing an entry point must be refused as such",
@@ -1333,7 +1336,7 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
             False, "a libclang missing an entry point must be refused", "no refusal"
         )
     finally:
-        checker.ci.conf.__dict__["lib"] = original_lib
+        environment.ci.conf.__dict__["lib"] = original_lib
 
     # THE VERSION GATE, INCLUDING THE CASE THAT USED TO TURN IT OFF. The parser
     # returns 0 for a string it cannot read, and the gate was written
@@ -1348,9 +1351,9 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
         "": 0,
     }
     misread = [
-        f"{text!r} -> {checker.major_from_version_text(text)}, wanted {want}"
+        f"{text!r} -> {environment.major_from_version_text(text)}, wanted {want}"
         for text, want in reads.items()
-        if checker.major_from_version_text(text) != want
+        if environment.major_from_version_text(text) != want
     ]
     report.check(
         not misread,
@@ -1367,17 +1370,17 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
         ("unreadable", ("clang version trunk", 0), "libclang-unreadable-version"),
         ("old", ("v9", 9), "libclang-too-old"),
     ):
-        original = checker.clang_version
-        checker.clang_version = lambda fake=fake: fake
+        original = environment.clang_version
+        environment.clang_version = lambda fake=fake: fake
         said = io.StringIO()
         code = None
         try:
             with contextlib.redirect_stderr(said):
-                checker.run(root, checker.read_rules(rules), 1)
-        except checker.Refusal as refused:
+                command.run(root, rules_module.read_rules(rules), 1)
+        except Refusal as refused:
             code = refused.code
         finally:
-            checker.clang_version = original
+            environment.clang_version = original
         report.check(
             code == want,
             f"a libclang whose version is {label} must be refused as `{want}`",
@@ -1642,17 +1645,17 @@ def scenario_code_roster(report: Report, tmp: Path) -> None:
     """
     owed = codes_owned_by("scenario")
     report.check(
-        set(CODE_HOMES) == checker.CODES,
+        set(CODE_HOMES) == CODES,
         "the code ownership table must name exactly the checker's codes",
-        f"table-only: {sorted(set(CODE_HOMES) - checker.CODES)}, "
-        f"checker-only: {sorted(checker.CODES - set(CODE_HOMES))}",
+        f"table-only: {sorted(set(CODE_HOMES) - CODES)}, "
+        f"checker-only: {sorted(CODES - set(CODE_HOMES))}",
     )
     report.check(
         not owed - report.codes_seen,
         "a code this driver owns was never provoked",
         ", ".join(sorted(owed - report.codes_seen)),
     )
-    stray = report.codes_seen - checker.CODES
+    stray = report.codes_seen - CODES
     report.check(
         not stray,
         "a run produced a code the checker does not declare",
