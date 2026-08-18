@@ -48,7 +48,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from check_thread_safety_selftest import CODE_HOMES, codes_owned_by  # noqa: E402
-from thread_safety import environment  # noqa: E402
+from thread_safety import environment, scan  # noqa: E402
 from thread_safety import rules as rules_module  # noqa: E402
 from thread_safety.classify import verdict  # noqa: E402
 from thread_safety.environment import ci  # noqa: E402
@@ -613,6 +613,93 @@ def run_rules(report: Report, tmp: Path) -> None:
             report.codes_seen.add(got)
 
 
+def run_paths(report: Report, tmp: Path) -> None:
+    """WHICH FILES THE VERDICT IS ABOUT, asked of the two functions that decide.
+
+    `relative` names an engine file and `foreign_include` says why an include
+    the roots cannot name is a blind spot; between them they are the whole of
+    "is this the engine's code?", and all three of G2b-C0b's holes were wrong
+    answers from that question. They need a path and sometimes a symlink -
+    never a parse and never a subprocess - so the shapes are enumerated here,
+    beside the classifier, and the scenarios keep proving the checker actually
+    ASKS at the right moments.
+    """
+    repo = tmp / "repo"
+    for part in (
+        "engine/include/nse",
+        "engine/src/data",
+        "engine/includes",
+        "engine/src_generated",
+        "app",
+    ):
+        (repo / part).mkdir(parents=True, exist_ok=True)
+    outside = tmp / "outside"
+    outside.mkdir(exist_ok=True)
+    (repo / "engine/include/linked").symlink_to(outside, target_is_directory=True)
+    view = tmp / "view"
+    if not view.exists():
+        view.symlink_to(repo, target_is_directory=True)
+
+    named = {
+        "engine/include/nse/geometry.hpp": "engine/include/nse/geometry.hpp",
+        "engine/src/data/mapped_file.cpp": "engine/src/data/mapped_file.cpp",
+        # INSIDE THE REPOSITORY, OUTSIDE THE ROOTS: not the checker's subject,
+        # and the reason `foreign_include` exists to refuse it at an include.
+        "app/main.cpp": None,
+        # A PATH BOUNDARY, NOT A STRING PREFIX. `engine/includes/` starts with
+        # `engine/include`, and a prefix test would have swallowed it.
+        "engine/includes/stray.hpp": None,
+        "engine/src_generated/gen.cpp": None,
+    }
+    misnamed = [
+        f"{path} -> {scan.relative(repo, str(repo / path))!r}, wanted {want!r}"
+        for path, want in named.items()
+        if scan.relative(repo, str(repo / path)) != want
+    ]
+    report.check(
+        not misnamed,
+        f"{len(misnamed)} engine path(s) named wrongly",
+        "\n      ".join(misnamed),
+    )
+    report.check(
+        scan.relative(repo, "/usr/include/c++/13/vector") is None,
+        "a system header is not an engine file",
+        str(scan.relative(repo, "/usr/include/c++/13/vector")),
+    )
+    # THE WHOLE REPOSITORY REACHED THROUGH A SYMLINK. Both sides of the
+    # coverage comparison resolve, so a file reached this way is the same
+    # string as the one the glob found - which is what stops every file
+    # looking uncovered.
+    report.check(
+        scan.relative(repo, str(view / "engine/src/data/mapped_file.cpp"))
+        == "engine/src/data/mapped_file.cpp",
+        "a file reached through a symlinked repository must still be named",
+        str(scan.relative(repo, str(view / "engine/src/data/mapped_file.cpp"))),
+    )
+
+    includes = {
+        # A system header: pruned, and rightly.
+        "/usr/include/c++/13/vector": None,
+        # A REPOSITORY FILE OUTSIDE THE ROOTS, compiled into an engine unit.
+        # Its declarations are shared by every worker and nothing scanned it.
+        str(repo / "app/leak.hpp"): "outside-roots",
+        # SPELLED UNDER A ROOT, RESOLVING OUT OF THE REPOSITORY - the shape
+        # enumeration cannot see, because the glob does not follow directory
+        # symlinks. The test is lexical against the spelling on purpose.
+        str(repo / "engine/include/linked/elsewhere.hpp"): "resolves-outside",
+    }
+    misjudged = [
+        f"{name} -> {scan.foreign_include(repo, name)!r}, wanted {want!r}"
+        for name, want in includes.items()
+        if scan.foreign_include(repo, name) != want
+    ]
+    report.check(
+        not misjudged,
+        f"{len(misjudged)} out-of-root include(s) judged wrongly",
+        "\n      ".join(misjudged),
+    )
+
+
 def run_environment(report: Report) -> None:
     """The refusals that are functions of a string or a path, asked directly.
 
@@ -697,6 +784,7 @@ def main(argv: list[str]) -> int:
     seconds = run_declarations(report)
     with tempfile.TemporaryDirectory(prefix="nse-thread-safety-units-") as text:
         run_rules(report, Path(text))
+        run_paths(report, Path(text))
     run_environment(report)
     run_roster(report)
 
