@@ -87,6 +87,7 @@ REFUSAL_CODES = (
     "directory-symlink",
     "source-floor",
     "rules-missing",
+    "rules-unreadable",
     "rules-unknown-section",
     "rules-orphan-entry",
     "rules-field-count",

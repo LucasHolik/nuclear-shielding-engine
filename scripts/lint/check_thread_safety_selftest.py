@@ -134,6 +134,7 @@ CODE_HOMES: dict[str, str] = {
     "directory-symlink": "scenario",
     "source-floor": "scenario",
     "rules-missing": "scenario",
+    "rules-unreadable": "unit",
     "rules-unknown-section": "both",
     "rules-orphan-entry": "unit",
     "rules-field-count": "both",
