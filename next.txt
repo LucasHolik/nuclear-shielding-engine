@@ -15,28 +15,71 @@ something is called impossible, it was attempted first. The numbers must still
 be re-measured by whoever implements this, per the standing rule.
 
 
+THIS PLAN WAS RE-DRIVEN BEFORE IT WAS TRUSTED
+-----------------------------------------------
+
+A second session put every claim above back on the machine rather than reading
+it: same container, same three versions, plus Python 3.11.15. THE SUBSTANCE
+SURVIVED - both defects reproduce, both "undrivable" refusals drive, all six
+cheap branches are where the file says, both caps change an answer. What did
+not survive is written into the sections below rather than appended as errata,
+because a plan with a correction stapled to the end is a plan people read the
+wrong half of. Five things moved:
+
+  * THE INVENTORY WAS NOT COMPLETE, and it says of itself that it is. Two
+    unreached branches were missing from it, one of them in the report. Both
+    are now rows in E4.
+  * E6's PROPERTY IS HALF TRUE ALREADY, and the half its scenario would have
+    tested is the half that holds. Over an ERROR tree the answer DOES depend on
+    --jobs - and on nothing but luck at a fixed --jobs. E6 becomes fix-then-
+    assert.
+  * TWO OF THE CAPS' NUMBERS WERE THE EXAMPLE, NOT THE BOUNDARY. The boundaries
+    are measured now (10 template parameters, 16 nested records), which is what
+    E5 has to pin.
+  * E1 AND E2 EACH NEED A KNOB ON A TEST TABLE that the staging did not name -
+    a bytes payload for the rules rows, a language for the declaration rows.
+  * E7's COST WAS UNDER-QUOTED BY A FACTOR OF TWO AND A HALF, which strengthens
+    its own conclusion.
+
+
 HOW THE GAPS WERE FOUND - TWO INSTRUMENTS, NEITHER SUFFICIENT ALONE
 --------------------------------------------------------------------
 
 COVERAGE says which lines nothing runs. Over the unit driver, the self-test
-and one real-tree scan (single-job, so nothing hides in a pool worker):
+and one real-tree scan (single-job, so nothing hides in a pool worker). The
+right-hand column is the re-drive, over the same six files:
 
-    check_thread_safety.py    100%      thread_safety/environment.py  100%
-    thread_safety/result.py   100%      thread_safety/rules.py        100%
-    thread_safety/scan.py      91%      thread_safety/classify.py      89%
-    thread_safety/report.py    88%      TOTAL                          93%
+                                      written    re-driven
+    check_thread_safety.py               100%         100%
+    thread_safety/environment.py         100%         100%
+    thread_safety/result.py              100%         100%
+    thread_safety/rules.py               100%         100%
+    thread_safety/scan.py                 91%          95%
+    thread_safety/classify.py             89%          91%
+    thread_safety/report.py               88%          88%
+    TOTAL                                 93%          95%
+                                                    (401 stmts, 20 missed)
 
-    (32 data files combined, 3 unreadable, so the figures are a LOWER bound.
-    scan.py's pool branch shows as uncovered only because the measurement
-    forced --jobs 1; the self-test exercises it on every ordinary run.)
+    The first column was a stated LOWER bound (32 data files combined, 3
+    unreadable), and the two differences are both that bound lifting rather
+    than the code moving: the re-drive let the self-test run at its default
+    --jobs, which covers scan.py's pool branch, and combined its worker data
+    cleanly. report.py did not move at all, and its 12 missed lines are the
+    same 12 - which is how the two the inventory had omitted were found.
 
 MUTATION says which lines run without being CHECKED, which is the more useful
 question and the one C0a/C0b/C0d used: 41 guards disabled one at a time, 40
-caught. Coverage would have called all 41 covered.
+caught. Coverage would have called all 41 covered. (Not re-driven here - that
+is E7's ledger, and re-running it by hand is the cost E7 exists to stop
+paying.)
 
 Neither instrument finds the third kind of gap - a PROPERTY nobody thought to
 assert (E6 below) - and neither is a test. What follows is the list they
 produced, sorted by what it would cost to close each.
+
+THE SUITE IS GREEN AS IT STANDS, which is the baseline every stage below has to
+keep: 191 unit assertions (0.21 s), 61 self-test assertions (25.6 s), and the
+engine clean at 113 sources / 43 translation units (14.6 s).
 
 
 TWO DEFECTS FELL OUT OF LOOKING, AND THEY COME FIRST
@@ -56,20 +99,52 @@ listed - and each gets the row that would have caught it.
     held to. The engine has none today (it scans clean), so the fix cannot
     move its verdict - and that must be checked, not assumed.
 
+    RE-DRIVEN END TO END, not only in the classifier: one guide added to
+    engine/include/nse/version.hpp turned exit 0 into exit 1 with exactly one
+    finding, `unclassifiable-decl` at the guide, advising the author to make an
+    object const that is not an object. That is the shape of the harm.
+
+    TWO THINGS THE RE-DRIVE ADDS. There is a FOURTH shape on this cursor kind,
+    not three: the names inside a structured binding (`ba`, `bb`) are unexposed
+    declarations of their own, and their type is the CONCRETE one (INT), not
+    AUTO - it is the decomposition `[ba, bb]` that is AUTO. The discriminator
+    survives it, because INT is not a function type, but the rows have to pin
+    four shapes or they do not say that. And the neighbours that a function-
+    type test could wrongly ACCEPT were probed for, since accepting is the
+    unsafe direction: an explicit instantiation, an `extern template`, a friend
+    function and an `extern "C"` function are FUNCTION_DECL, FRIEND_DECL or no
+    cursor at all - none is an unexposed declaration, so nothing but the guide
+    lands on the test.
+
 (b) A RULES FILE THAT IS NOT VALID UTF-8 CRASHES WITH A TRACEBACK AND EXIT 1.
     read_rules calls Path.read_text(encoding="utf-8") and nothing catches
     UnicodeDecodeError, so a stray byte in a reason produces a Python
     traceback and the FINDINGS exit code, for what is a broken rules file.
-    VERIFIED (one 0xe9 in a reason). This is the exact fault the file's own
-    docstring swears off - "exit 2 whenever the CHECKER could not run" - and
-    it is the fault C0 fixed for parse failures and C0d for everything else,
-    surviving in the one place nobody drove. The read can fail as an OSError
-    too (an unreadable file); that arm could not be provoked here because this
-    container runs as root, and one `except` covers both.
+    VERIFIED (one 0xe9 in a reason), and re-driven under BOTH renderings: the
+    traceback goes to stderr and stdout is empty either way, so `--format json`
+    - the one consumer that cannot go looking for prose - gets nothing at all
+    and an exit code that says the engine is at fault. This is the exact fault
+    the file's own docstring swears off - "exit 2 whenever the CHECKER could
+    not run" - and it is the fault C0 fixed for parse failures and C0d for
+    everything else, surviving in the one place nobody drove.
+
+    The read can fail as an OSError too (an unreadable file); that arm could
+    not be provoked here because this container runs as root, and one `except`
+    covers both. There IS a route that does not need permissions - /proc/self/
+    mem is_file() and read_text raises OSError - and it is REFUSED rather than
+    used: it is a host dependency of exactly the kind the conventions ban (gate
+    on the capability, never on a proxy for it, and never a named system path).
+    So the arm ships covered by the same `except` and untested by design, and
+    the row says so.
 
 
 THE INVENTORY - EVERY UNREACHED BRANCH, AND WHAT IT WOULD COST
 ----------------------------------------------------------------
+
+RECONCILED LINE FOR LINE against the re-drive's coverage, which is the only way
+a list that calls itself complete earns the word: all 20 missed statements
+across the six files are accounted for below, in one of the four buckets. Two
+of them were not, and are the two rows marked MISSING.
 
   CHEAP, AND WORTH IT (E3, E4)
     report.render_text's ERROR branch, all 36 lines of it   the text a human
@@ -81,6 +156,16 @@ THE INVENTORY - EVERY UNREACHED BRANCH, AND WHAT IT WOULD COST
       include reaches.
     the `checker-crash` SENTENCE                     the crash is driven
       in-process and its rendering never asked for.
+    judge's "one header, many translation units" DE-DUPLICATION
+      MISSING FROM THIS LIST UNTIL THE RE-DRIVE, and it decides whether a
+      finding in a header is reported once or once per unit that includes it -
+      which is the difference between one allowlist entry and forty. Nothing
+      reaches it: the hazards are reported through one unit each, and the real
+      tree is clean.
+    scan's TWO CANONICAL-SITE FALLBACKS                    ALSO MISSING. When a
+      finding's canonical declaration cannot be named, or has no file at all,
+      the report falls back to the location THIS unit reached - so these two
+      lines decide which file a finding is reported against. Neither runs.
     scan's "an unnamed unexposed declaration is a scope, walk into it"
       an empty declaration `;` produces exactly that (VERIFIED). One line in a
       fixture.
@@ -93,23 +178,39 @@ THE INVENTORY - EVERY UNREACHED BRANCH, AND WHAT IT WOULD COST
 
   DRIVABLE, WITH A DELIBERATE CONSTRUCT (E2, E5)
     `libclang-missing`                    PYTHONPATH shadowing clang.cindex
-      with a module that raises ImportError reproduces it exactly (VERIFIED:
-      exit 2, the pip line on stderr, and the TEXT message even under
-      --format json, because the refusal happens before argparse has read the
-      command line). The roster's exemption for it is simply WRONG and retires.
+      with a module that raises ImportError reproduces it exactly (VERIFIED
+      twice: exit 2, the pip line on stderr, empty stdout, and the TEXT message
+      even under --format json, because the refusal happens before argparse has
+      read the command line). The roster's exemption for it is simply WRONG and
+      retires. WHAT THE ROW CAN ASSERT IS NARROWER THAN THE ROSTER IMPLIES,
+      though, and E2 has to say so: nothing anywhere emits the string
+      `libclang-missing`. The refusal is prose and SystemExit(2), so it is a
+      roster member its own test cannot read - the scenario pins the exit code
+      and the stream split, which is all there is.
     `unclassifiable-scope`                a `static` inside an Objective-C
       method body, parsed as objective-c++, is a VarDecl whose semantic parent
       is OBJC_INSTANCE_METHOD_DECL, which the classifier calls "unknown"
-      (VERIFIED). The construct cannot occur in the engine, and that is the
-      point of the branch: it exists for a declaration context libclang models
-      and this checker does not. The second roster exemption retires with it.
+      (VERIFIED, in 11 ms, with no include and no resource directory - so it
+      is a UNIT row, not a scenario). The construct cannot occur in the engine,
+      and that is the point of the branch: it exists for a declaration context
+      libclang models and this checker does not. The second roster exemption
+      retires with it - but retire it for the right reason. Its stated reason,
+      "no C++20 spelling reaches it", is still TRUE and stays true; what dies
+      is the conclusion drawn from it, that the code cannot therefore be
+      driven.
     the 32-TOKEN CAP in declaration_keywords          `template <12 params>
       constexpr int kLong = 1;` is refused as unclassifiable-decl where the
       one-parameter version is accepted (VERIFIED). A false positive in the
-      safe direction, and undocumented anywhere.
+      safe direction, and undocumented anywhere. THE BOUNDARY IS 10 PARAMETERS,
+      measured: nine are accepted, ten are refused. Twelve was an example past
+      the edge, not the edge.
     the 16-RECORD CAP in injected_into                18 nested anonymous
       unions at namespace scope come back `anonymous-union-member` instead of
-      the ordinary const question (VERIFIED). Same direction.
+      the ordinary const question (VERIFIED). Same direction. THE BOUNDARY IS
+      16 RECORDS, measured, and the direction is now concrete rather than
+      asserted: at fifteen a const member is ACCEPTED and a non-const one is
+      `shared-mutable`; at sixteen both come back `anonymous-union-member`. So
+      the cap turns an acceptance into a refusal and never the other way.
 
   NOT WORTH DRIVING, AND THE REASON EACH (see "WHAT STAYS UNTESTED")
     object_type_is_const's 16-level exhaustion, scan's two `is None` guards on
@@ -126,20 +227,39 @@ STAGING - SIX COMMITS, IN THIS ORDER
   E1  THE TWO DEFECTS, each with the row that would have caught it.
       (a) classify accepts an unexposed declaration whose TYPE is a function
           type - it is not an object - with unit rows for the deduction guide,
-          the variable template and the structured binding, so the three shapes
-          that land on one cursor kind stay told apart.
+          the variable template, the structured binding AND the names inside
+          it, so the FOUR shapes that land on one cursor kind stay told apart.
+          (The re-drive found the fourth; see the defect above.)
       (b) read_rules catches UnicodeDecodeError and OSError and refuses under a
-          new code, `rules-unreadable`, with a unit row for each arm that can
-          be provoked. CODE_HOMES gains the code in the same commit or both
-          drivers fail, which is the roster working as intended.
+          new code, `rules-unreadable`, with a unit row for the arm that can be
+          provoked and a written reason at it for the arm that cannot. A new
+          code rather than reuse of `rules-missing` is what rules.py's own
+          docstring asks for - a file that is absent and a file that will not
+          decode are two mistakes with two fixes. CODE_HOMES gains the code in
+          the same commit or both drivers fail, which is the roster working as
+          intended.
+      THE RULES TABLE NEEDS A KNOB FIRST, and the staging did not say so:
+      RULES_CASES rows are `str` and the driver writes them with
+      encoding="utf-8", so a row that is not valid UTF-8 cannot be spelled at
+      all until the payload may be bytes. One field, and it is the smallest
+      change that keeps the table the place these live.
       PROVE: the engine's verdict is byte-identical before and after (the
-      capture-and-diff C0d used), because (a) changes a classification.
+      capture-and-diff C0d used), because (a) changes a classification. The
+      baseline to diff against is the one at the head of this file - clean,
+      113 sources, 43 translation units.
 
   E2  THE TWO REFUSALS THE ROSTER CALLS UNDRIVABLE. Both scenarios above, and
       both exemptions deleted from CODE_HOMES - a roster that excuses two
       codes on a false premise is worse than one with two gaps, because it
       says the gaps were examined. Write at the Objective-C row that the
-      construct cannot reach the engine and why the row is still worth having.
+      construct cannot reach the engine and why the row is still worth having,
+      and write at the libclang-missing row that the code itself is never
+      emitted, so the assertion is the exit code and the stream split.
+      THE DECLARATION TABLE NEEDS THE OTHER KNOB: parse_snippet hard-codes
+      `-x c++`, and the Objective-C row is a unit row (11 ms, no headers, no
+      resource directory) only once a row can name its language. One field,
+      defaulting to c++, and the objective-c++ row is the only user - which is
+      itself the argument for defaulting rather than spreading the flag.
 
   E3  THE HUMAN FAILURE REPORT. One error tree rendered as TEXT: exit 2,
       stderr carrying one line per entry, stdout empty. Plus the LIKELY CAUSE
@@ -147,35 +267,80 @@ STAGING - SIX COMMITS, IN THIS ORDER
       clang major (a directory ending `/lib/clang/9` will do - the major is
       read off the path, not the headers). Assert the structure, never the
       wording: this is the file the codes exist to keep tests off.
+      VERIFIED WHOLE, as one run: exit 2, stdout empty, eight lines of stderr
+      carrying the heading, the entry lines, "LIKELY CAUSE: libclang is 18 and
+      the builtin headers ... belong to clang 9", and the trailer.
+      ONE CLAIM IN THAT LIST DOES NOT COME FREE, and E3 should either buy it or
+      drop it: THE 40-LINE CAP is a slice inside the branch, so rendering the
+      branch does not exercise it. It needs more than forty DISTINCT rendered
+      entries, and the renderer de-duplicates before it slices - twelve error
+      entries collapsed to four lines in the run above. Pin it deliberately or
+      say it is unpinned; do not let running the branch stand in for it.
 
-  E4  THE FOUR CHEAP ONES: the two unrendered sentences, the empty
-      declaration, foreign_include's last arm, the missing source,
+  E4  THE CHEAP ONES: the two unrendered sentences, judge's de-duplication and
+      scan's two canonical-site fallbacks (both added by the re-drive), the
+      empty declaration, foreign_include's last arm, the missing source,
       is_injecting_record(None).
+      THE DE-DUPLICATION IS THE ONE WITH TEETH and it is not a one-liner: it
+      needs a hazard in a HEADER included by two units, and the assertion is
+      that the finding appears once. The three that are one line each are the
+      empty declaration, foreign_include's last arm and is_injecting_record.
+      The canonical-site fallbacks may turn out to be reachable only with a
+      double; if so they move to WHAT STAYS UNTESTED with the reason, and are
+      not left in an inventory that claims to be complete.
 
-  E5  THE TWO CAPS THAT CHANGE AN ANSWER. Pin both with rows, give both an
-      entry in docs/edge_cases.txt, and DECIDE rather than drift: the caps are
+  E5  THE TWO CAPS THAT CHANGE AN ANSWER. Pin both with rows AT THE MEASURED
+      BOUNDARY - nine parameters accepted and ten refused, fifteen records
+      answered on const and sixteen not - because a row at eighteen pins that
+      the cap exists and not where it is. Give both an entry in
+      docs/edge_cases.txt, and DECIDE rather than drift: the caps are
       arbitrary numbers (32 tokens, 16 records) guarding against a runaway
       walk, and the choice is to move them, to keep them with the behaviour
       documented, or to make the cap itself a refusal code rather than a
       silent change of verdict. The third is the most honest and the most
-      work; the second is defensible if it is written down.
+      work; the second is defensible if it is written down. The measurement
+      argues for the second: both caps turn an ACCEPTANCE into a REFUSAL and
+      neither can do the reverse, so what they cost is a false positive on
+      code no engine has, and a third code would be interface bought for it.
 
   E6  THE PROPERTY NOBODY HAS ASSERTED: the verdict must not depend on
       --jobs. The engine has V-P9a for exactly this shape (bit-identical
       tallies at 1/2/3/8 threads); the checker parses in a process pool and
       merges lists and sets from workers that finish in any order, and nothing
-      anywhere says the answer is the same at --jobs 1 and --jobs 8. One
-      scenario, JSON compared entry for entry over the hazards tree. It also
-      covers the pool branch that a single-job coverage run cannot see.
+      anywhere says the answer is the same at --jobs 1 and --jobs 8.
+      IT IS NOT ONE SCENARIO, BECAUSE THE ANSWER IS ALREADY NO. Driven both
+      ways in the re-drive:
+        * OVER A FINDINGS TREE IT HOLDS, byte for byte. 33 entries, identical
+          JSON at --jobs 1, 2 and 8 - and not by luck: `judge` sorts the
+          findings, the allowlist misses and the skipped regions, so every
+          list it returns is ordered by content and not by arrival.
+        * OVER AN ERROR TREE IT FAILS. Six units that will not parse give 12
+          entries whose SET is stable and whose ORDER is not: three distinct
+          orderings in three runs at --jobs 4, three more at --jobs 8, seven
+          across the sweep, one apiece at --jobs 1 and 2. `scan.errors` is
+          extended in imap_unordered completion order and never sorted.
+          `render_text` sorts and de-duplicates for the human; `--format json`
+          does neither, so the reader that cannot go looking for prose is the
+          one that gets the shuffled answer.
+      SO E6 IS FIX-THEN-ASSERT, not assert. Sort the errors where judge's
+      output is already sorted - one call, in the same place and for the same
+      reason - and then compare JSON entry for entry over BOTH trees. Written
+      as staged, over the hazards tree alone, the scenario passes today and
+      finds nothing; written over an error tree without the fix, it is a flaky
+      test rather than a failing one, which is worse. It still covers the pool
+      branch that a single-job coverage run cannot see.
 
   E7  OPTIONAL: THE MUTATION HARNESS BECOMES A TOOL. The discipline C0a, C0b
       and C0d each used - disable one guard, confirm exactly one driver
       objects - has been a scratch script rewritten from memory three times,
       and its ledger (41 guards, which driver owns each) lives only in commit
       messages. Committing it under scripts/lint/ makes the count reproducible
-      and the ledger reviewable. NOT IN CI: 41 mutations at a self-test run
-      each is ~7 minutes measured, which is the cadence argument that keeps
-      the sanitiser leg out of the fast gate. Decide it on that basis, not on
+      and the ledger reviewable. NOT IN CI, and the re-drive makes that case
+      stronger rather than weaker: the ~7 minutes quoted here is ~17.5 on this
+      container, from a measured self-test of 25.6 s times 41 guards - and ~28
+      if a run drives all three lint checks per guard. That is the cadence
+      argument that keeps the sanitiser leg out of the fast gate, at the
+      sanitiser leg's own order of magnitude. Decide it on that basis, not on
       symmetry with the other drivers.
 
 
@@ -203,6 +368,11 @@ WHAT STAYS UNTESTED, AND WHY THAT IS THE RIGHT ANSWER
     declaration in a translation unit a semantic parent. If E2 lands, these
     two are the "cannot happen" arms of functions whose every other arm is
     driven, which is a reasonable place to stop.
+  * THE OSError ARM of E1(b)'s new refusal, which needs either a process that
+    is not root or a named system path (/proc/self/mem is one - it was found
+    and rejected). Gating a row on a host path is the thing the conventions
+    forbid, so the arm ships covered by the same `except` as its twin and
+    tested through it.
   * THE DRIVERS' OWN FAILURE-PRINTING PATHS run only when a test fails, which
     is what the mutation harness does deliberately. E7 or nothing.
   * AND THE TWO STATED LIMITS ARE STILL NOT THIS FILE'S BUSINESS: writes
@@ -220,6 +390,18 @@ OBLIGATIONS THE PROJECT'S CONVENTIONS ATTACH
   * docs/edge_cases.txt takes E5's two entries (the caps) and E2's note about
     the Objective-C row. E1's two defects are BUGS: they get fixed and
     described in their commit, not listed there.
+  * AND docs/edge_cases.txt HAS AN ENTRY THAT E2 MAKES FALSE, which the
+    staging did not name: "TWO OF THE CHECKER'S CODES ARE DECLARED UNDRIVABLE,
+    IN WRITING" declares both exemptions in prose. It is a live list of current
+    behaviour, so E2 rewrites it - to nothing, or to what actually remains.
+    plan.txt's G2b-C0d record says the same thing and STAYS AS WRITTEN: it is
+    the record of what landed at C0d, and it was true then. The correction
+    belongs in C0e's record, not in a rewrite of C0d's.
+  * ARCHITECTURE.md needs nothing, and that was checked rather than assumed.
+    Its scripts/lint row describes the roster as a POLICY - every code either
+    provoked or declared undrivable with a reason - and not as an enumeration,
+    so adding a code and retiring two exemptions leaves it true. No seam moves
+    in any of E1-E7.
   * The engine's verdict must not move. E1(a) changes a classification, so the
     capture-and-diff over the real tree is mandatory for that commit, not
     optional.
@@ -228,4 +410,8 @@ OBLIGATIONS THE PROJECT'S CONVENTIONS ATTACH
     quoted with its numbers.
   * Any number quoted in a commit message or a chat reply is one that was
     actually run in that session. The figures at the top of this file are from
-    the session that wrote it and are not a substitute for re-measuring.
+    the session that wrote it and the session that re-drove it, and are not a
+    substitute for re-measuring. THE RE-DRIVE IS THE ARGUMENT FOR THAT RULE,
+    not an exception to it: two of the numbers it re-measured (the caps) were
+    examples standing in for boundaries, and one (E7's minutes) was out by two
+    and a half times - none of which reading the file could have found.
