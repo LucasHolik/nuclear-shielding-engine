@@ -192,7 +192,18 @@ DECLARATIONS: list[Case] = [
         "unclassifiable-decl",
         "struct Table { int n; };\ntemplate <typename T> Table g_var_template;",
         "libclang models no type for a variable template, so the const "
-        "question cannot be put to it - and the checker walked past it",
+        "question cannot be put to it - and the checker walked past it. TYPE "
+        "INVALID: the first of the four shapes on this one cursor kind",
+    ),
+    Case(
+        "<deduction guide for S>",
+        None,
+        "template <class T> struct S { S(T); };\nS(int) -> S<int>;",
+        "A DEDUCTION GUIDE IS NOT AN OBJECT, and it is exposed as the same "
+        "bare unmodelled declaration with a name as the variable template "
+        "above - so it was reported as shared mutable state, advising the "
+        "author to make an object const that is not an object. TYPE "
+        "FUNCTIONPROTO, which is what separates it from the other three",
     ),
     # --- namespace scope, accepted -----------------------------------------
     Case("kConst", None, "constexpr double kConst = 1.0;", "a compile-time constant"),
@@ -421,7 +432,8 @@ DECLARATIONS: list[Case] = [
         "struct P { int a; int b; };\n"
         "int f() { static auto [x, y] = P{1, 2}; return x + y; }",
         "A STATIC STRUCTURED BINDING, as libclang spells the decomposition. No "
-        "type to ask, at a scope every worker shares",
+        "type to ask (TYPE AUTO, the third shape), at a scope every worker "
+        "shares",
     ),
     Case(
         "[x, y]",
@@ -438,7 +450,10 @@ DECLARATIONS: list[Case] = [
         "one NAME inside a static binding. libclang hands the names over as "
         "well as the decomposition and reports no storage class for them; the "
         "scan reports the decomposition once and drops these, so a verdict "
-        "here would be the same construct counted twice",
+        "here would be the same construct counted twice. THE FOURTH SHAPE, and "
+        "the one that shows the type test is not a proxy for the others: its "
+        "type is the CONCRETE element type (INT), not the AUTO of the "
+        "decomposition it belongs to",
     ),
     Case(
         "cached",
@@ -454,8 +469,15 @@ DECLARATIONS: list[Case] = [
 # THE RULES-FILE TABLE. Same idea, different module: one malformed spelling per
 # row, and the code it must be refused under. Every one of these was a
 # subprocess before this file existed.
+#
+# A ROW'S PAYLOAD MAY BE BYTES, and one row needs it to be: a file that is not
+# valid UTF-8 cannot be spelled as a `str` at all, so writing every row through
+# `encoding="utf-8"` made the read's own failure unreachable from this table -
+# which is where it stayed until it produced a traceback and the findings exit
+# code in front of somebody. One field, and the table stays the place these
+# live.
 # ---------------------------------------------------------------------------
-RULES_CASES: list[tuple[str, str, str | None]] = [
+RULES_CASES: list[tuple[str, str | bytes, str | None]] = [
     (
         "a well-formed file",
         "[allowlist]\nengine/src/a.cpp|thing|because\n"
@@ -503,6 +525,11 @@ RULES_CASES: list[tuple[str, str, str | None]] = [
     ),
     ("a file with no entries at all", "[allowlist]\n[unscanned]\n", "rules-empty"),
     ("an empty file", "", "rules-empty"),
+    (
+        "a reason that is not valid UTF-8",
+        b"[allowlist]\na.cpp|thing|caf\xe9 - one byte of latin-1\n",
+        "rules-unreadable",
+    ),
 ]
 
 
@@ -598,7 +625,10 @@ def run_rules(report: Report, tmp: Path) -> None:
     """Every row of the rules-file table, through the real parser."""
     path = tmp / "rules.txt"
     for label, text, want in RULES_CASES:
-        path.write_text(text, encoding="utf-8")
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text, encoding="utf-8")
         got: str | None = None
         try:
             rules_module.read_rules(path)
@@ -607,7 +637,7 @@ def run_rules(report: Report, tmp: Path) -> None:
         report.check(
             got == want,
             f"{label}: refused as {got!r}, wanted {want!r}",
-            text.replace("\n", " / "),
+            str(text).replace("\\n", " / ").replace("\n", " / "),
         )
         if got is not None:
             report.codes_seen.add(got)
