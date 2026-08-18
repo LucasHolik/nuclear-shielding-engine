@@ -1,0 +1,36 @@
+# Ruff settings for scripts/lint - EXTENDING the pipeline's, never copying it.
+#
+# WHY THIS FILE EXISTS. ruff resolves a file's configuration by searching UPWARD
+# for pyproject.toml / ruff.toml / .ruff.toml, and the only one in this
+# repository is tools/data_pipeline/pyproject.toml, which is not an ancestor of
+# this directory. So `ruff check tools/data_pipeline scripts/lint` - one command
+# in the lint job, as it is written in all three places the job is defined -
+# asked the rule set the pipeline NAMES of one directory and whatever the
+# installed ruff happens to default to of the other. That second rule set is a
+# function of ruff's version (0.16 enables 413 rules where older releases
+# enabled a few dozen), which is the exact thing pyproject.toml's [tool.ruff.lint]
+# header refuses for the pipeline. One command, two directories, two unrelated
+# checks - and only one of them written down anywhere.
+#
+# EXTENDING RATHER THAN RESTATING. The argument about which rules this project
+# enforces already lives in tools/data_pipeline/pyproject.toml, at length. Two
+# copies of a rule list is two rule lists: they agree until somebody edits one.
+# `extend` is resolved relative to THIS file, so the path moves with it.
+extend = "../../tools/data_pipeline/pyproject.toml"
+
+[lint]
+# THE ONE RULE THIS DIRECTORY ADDS, and the reason it is added here rather than
+# in the pipeline. BLE001 flags `except Exception:` - a blind catch, which is
+# usually a bug and is deliberate exactly twice in this directory: the pool
+# worker that must never let an exception escape into the parent (a traceback
+# there exits 1, the FINDINGS code, for what is a fault in the checker), and the
+# self-test assertion that catches it. Both carry `# noqa: BLE001` with the
+# reason beside it.
+#
+# The pipeline declines BLE001 for a stated reason - its fixes are judgement
+# calls about behaviour in a package whose tests run on no machine in CI - and
+# that reason does not hold here: this directory's code is exercised by its own
+# self-test and unit driver in the same job. Without the rule enabled, RUF100
+# (which the pipeline DOES enable) reports both directives as dead, which is
+# how this narrowing announced itself in the first place.
+extend-select = ["BLE001"]

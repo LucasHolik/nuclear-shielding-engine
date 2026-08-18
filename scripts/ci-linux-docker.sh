@@ -168,7 +168,9 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     #   LINT    the rule set pyproject NAMES, not ruff's version-dependent
     #           defaults. The data pipeline is Phase 0's project gate and its
     #           own pytest suite runs nowhere yet (future_work.txt FW-1 Part B), so this is
-    #           the only automated check it has.
+    #           the only automated check it has. scripts/lint gets that same
+    #           rule set from scripts/lint/.ruff.toml, which extends the
+    #           pipeline's pyproject rather than restating it.
     #   THREADS the engine still declares no shared mutable state (plan.txt D16
     #           / G2-D1(b)), asked of clang's AST rather than of the source
     #           text. The image carries libclang and clang for it (see
