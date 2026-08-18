@@ -958,6 +958,102 @@ def scenario_renderings(report: Report, tmp: Path) -> None:
     )
 
 
+def scenario_error_report(report: Report, tmp: Path) -> None:
+    """THE TEXT A HUMAN READS WHEN THIS GOES RED, which nothing rendered.
+
+    Every error scenario in this file asks for `--format json`, because the
+    codes are the interface - and the consequence was that the 36-line branch a
+    person actually reads when CI fails was never run by anything: the heading,
+    the entry lines, the 40-line cap, the LIKELY CAUSE diagnosis, the trailer
+    naming the flags. A failure report that crashed, or printed nothing, or put
+    itself on stdout would have passed every test here.
+
+    WHAT IS ASSERTED IS THE STRUCTURE, NEVER THE WORDING. The entry lines are
+    compared against the `message` each entry carries in the JSON rendering of
+    the same run - the same function's output, so a better sentence changes
+    both sides at once - and the trailer is checked for the CONSTANTS it must
+    name (the standard, the scan roots), which are facts about the parse rather
+    than prose.
+    """
+    root = tmp / "error-report"
+    build_tree(root, with_hazards=False)
+    rules = tmp / "error-report-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+
+    def add_broken(first: int, last: int) -> None:
+        """Units that will not parse, one distinct diagnostic each."""
+        for i in range(first, last):
+            (root / f"engine/src/probe/broken_{i:02d}.cpp").write_text(
+                f'#include "probe/missing_{i:02d}.hpp"\n'
+                f"int broken_{i:02d}() {{ return {i}; }}\n",
+                encoding="utf-8",
+            )
+
+    add_broken(0, 3)
+    text_code, out, err = run_raw(root, rules)
+    json_code, payload = run_checker(root, rules)
+    report.saw(payload)
+    report.check(
+        text_code == json_code == 2 and err.strip() and not out.strip(),
+        "a failure report is exit 2, on stderr, with nothing on stdout",
+        f"text {text_code}, json {json_code}, stdout {out.strip()[:120]!r}",
+    )
+    lines = err.splitlines()
+    distinct = {entry["message"] for entry in payload["entries"]}
+    unrendered = sorted(m for m in distinct if f"  {m}" not in lines)
+    report.check(
+        not unrendered and len(distinct) == sum(f"  {m}" in lines for m in distinct),
+        "the failure report must carry one line per distinct entry",
+        f"{len(unrendered)} unrendered of {len(distinct)}: {unrendered[:3]}",
+    )
+    report.check(
+        scan.CXX_STANDARD in err
+        and all(root_dir in err for root_dir in scan.SCAN_ROOTS),
+        "and it must say what it parsed with - the standard and the scan roots",
+        err.strip()[-300:],
+    )
+
+    # THE 40-LINE CAP IS A SLICE INSIDE THE BRANCH, so rendering the branch does
+    # not exercise it: it needs more than forty DISTINCT lines, and the renderer
+    # de-duplicates before it slices (twelve entries about one broken include
+    # collapse to four). Forty-five units that will not parse, each with its own
+    # diagnostic, is the honest way to have forty-five distinct lines.
+    add_broken(3, 45)
+    _, _, err = run_raw(root, rules)
+    _, payload = run_checker(root, rules)
+    report.saw(payload)
+    lines = err.splitlines()
+    distinct = {entry["message"] for entry in payload["entries"]}
+    shown = sum(f"  {m}" in lines for m in distinct)
+    report.check(
+        len(distinct) > 40 and shown == 40,
+        "the failure report must cap its entry lines at forty",
+        f"{len(distinct)} distinct entries, {shown} rendered",
+    )
+
+    # THE LIKELY-CAUSE DIAGNOSIS, which is the one part of this report that
+    # answers "why", and it needs a resource directory whose PATH names a
+    # different clang major - the major is read off the path, not the headers.
+    ninth = tmp / "clang-nine/lib/clang/9"
+    ninth.mkdir(parents=True)
+    where = {"NSE_CLANG_RESOURCE_DIR": str(ninth)}
+    code, out, err = run_raw(root, rules, env=where)
+    _, payload = run_checker(root, rules, env=where)
+    report.saw(payload)
+    major = str(payload["scan"]["clang_major"])
+    diagnosis = [
+        line for line in err.splitlines() if str(ninth) in line and major in line
+    ]
+    report.check(
+        code == 2 and len(diagnosis) == 1,
+        "a resource directory belonging to another clang must be diagnosed, "
+        "naming both majors and the directory",
+        f"exit {code}: {diagnosis or err.strip()[:200]}",
+    )
+
+
 def scenario_clean(report: Report, tmp: Path) -> None:
     """A tree of nothing but accepted constructs passes, and stays honest."""
     root = tmp / "clean"
@@ -1729,6 +1825,7 @@ def main(argv: list[str]) -> int:
         tmp = Path(text)
         scenario_hazards(report, tmp)
         scenario_renderings(report, tmp)
+        scenario_error_report(report, tmp)
         scenario_clean(report, tmp)
         scenario_mutable_is_not_allowlistable(report, tmp)
         scenario_skipped_region(report, tmp)
