@@ -458,4 +458,13 @@ def scan_tree(repo: Path, jobs: int, floor: int = SOURCE_FLOOR) -> Scan:
         parse_all([(str(repo), str(repo / rel), resource) for rel in uncovered])
         for rel in sorted(set(uncovered) - covered):
             scan.errors.append(Entry(code="uncovered-source", path=rel))
+    # SORTED FOR THE SAME REASON `judge` SORTS ITS FINDINGS: the answer must not
+    # depend on which worker finished first. These are extended in
+    # imap_unordered COMPLETION order, so a tree with six units that will not
+    # parse produced the same six entries in three different orders across
+    # three runs at --jobs 4, and one fixed order at --jobs 1. render_text
+    # sorts and de-duplicates for the human, so only `--format json` showed it -
+    # the one consumer that cannot go looking for prose was the one getting the
+    # shuffled answer.
+    scan.errors.sort()
     return scan

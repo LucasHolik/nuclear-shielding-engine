@@ -1930,6 +1930,54 @@ def scenario_real_tree(report: Report, tmp: Path) -> None:
     )
 
 
+def scenario_thread_count_invariance(report: Report, tmp: Path) -> None:
+    """THE VERDICT MUST NOT DEPEND ON --jobs, and it did.
+
+    The engine has V-P9a for exactly this shape - bit-identical tallies at 1, 2,
+    3 and 8 threads - and the checker had nothing: it parses in a process pool
+    and merges lists and sets from workers that finish in any order. Over a
+    FINDINGS tree the answer was already stable, and not by luck (`judge` sorts
+    the findings, the allowlist misses and the skipped regions, so every list it
+    returns is ordered by content rather than by arrival). Over an ERROR tree it
+    was not: six units that will not parse gave the same six entries in three
+    different orders across three runs at --jobs 4, and one fixed order at
+    --jobs 1. `render_text` sorts and de-duplicates for the human, so only
+    `--format json` could see it.
+
+    So this is fix-then-assert rather than assert: scan.errors is sorted where
+    judge's output is already sorted, and both trees are compared here ENTRY FOR
+    ENTRY across job counts. Written the other way round - over the hazards tree
+    alone - the scenario would have passed and found nothing; written over an
+    error tree without the fix it would be a flaky test rather than a failing
+    one, which is worse than neither.
+
+    Both trees are ones earlier scenarios built, which is also what makes this
+    cheap: no new parse work beyond the runs themselves.
+    """
+    for label, root, rules in (
+        ("findings", tmp / "hazards", tmp / "hazards-rules.txt"),
+        ("errors", tmp / "error-report", tmp / "error-report-rules.txt"),
+    ):
+        answers = {}
+        for jobs in (1, 2, 8):
+            code, payload = run_checker(root, rules, ["--jobs", str(jobs)])
+            answers[jobs] = (code, payload)
+        report.saw(answers[1][1])
+        first = answers[1]
+        differing = [
+            f"--jobs {jobs}: exit {answer[0]} with "
+            f"{[e['code'] for e in answer[1]['entries']]}"
+            for jobs, answer in answers.items()
+            if answer != first
+        ]
+        report.check(
+            not differing and len(first[1]["entries"]) > 1,
+            f"the {label} verdict must be identical at 1, 2 and 8 jobs",
+            f"exit {first[0]}, {len(first[1]['entries'])} entries; "
+            + "; ".join(differing),
+        )
+
+
 def scenario_code_roster(report: Report, tmp: Path) -> None:
     """Every code this driver owns was actually provoked by something above.
 
@@ -1988,6 +2036,7 @@ def main(argv: list[str]) -> int:
         scenario_one_object_one_entry(report, tmp)
         scenario_unrendered_sentences(report, tmp)
         scenario_malformed_rules(report, tmp)
+        scenario_thread_count_invariance(report, tmp)
         if not options.no_real_tree:
             scenario_real_tree(report, tmp)
         # LAST, because it audits what everything above provoked. With
