@@ -383,7 +383,10 @@ jobs:
   #           defaults are in the installed version. tools/data_pipeline is
   #           Phase 0's project gate - the ONE place raw evaluated formats are
   #           ever read (CLAUDE.md) - and its own pytest suite still runs
-  #           nowhere, so this is the only automated check it has.
+  #           nowhere, so this is the only automated check it has. The command
+  #           names TWO directories and both are now under that rule set:
+  #           scripts/lint/.ruff.toml EXTENDS the pipeline's, because ruff
+  #           searches upward and the pipeline's config is no ancestor of it.
   #
   # ONE PLATFORM, and NOT a parity gap: both tools are static analysers over
   # committed text and give the same verdict on every OS - unlike the C++ build
@@ -429,6 +432,14 @@ jobs:
         run: scripts/format.sh --check
       - name: Lint (ruff check)
         run: ruff check tools/data_pipeline scripts/lint
+      # THREE STEPS, CHEAPEST FIRST, and the order is the argument: the units
+      # ask what the classifier says about one declaration (in-process, no
+      # tree, well under a second), so a broken classifier is known before
+      # anything reads a verdict about the engine; then the engine itself; then
+      # the self-test, which drives the whole command over synthetic trees for
+      # reach and exit codes.
+      - name: Thread safety (the classifier's own table)
+        run: scripts/lint/check_thread_safety_units.py
       - name: Thread safety (the engine declares no shared mutable state)
         run: scripts/lint/check_thread_safety.py
       - name: Thread safety (the checker still refuses what it claims to)
