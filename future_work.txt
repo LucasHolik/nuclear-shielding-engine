@@ -282,5 +282,35 @@ close, not to widen.
 
 
 -------------------------------------------------------------------------------
-FW-5  (next entry goes here)
+FW-5  THE LOCAL-CI IMAGE NAME IS WRITTEN OUT IN FIVE PLACES
+-------------------------------------------------------------------------------
+Status:   open, not blocking - a wrong copy fails loudly, by building a second
+          image rather than by reporting anything false
+Owner:    unassigned
+Raised:   2026-08-19 (Phase 9 G2b-C0f follow-up)
+See also: scripts/ci-linux-docker.sh, scripts/ci-linux-docker.bat,
+          scripts/sanitiser/sanitise-linux.sh, scripts/thread-safety-docker.sh,
+          scripts/thread-safety-docker.bat, docker/Dockerfile
+
+`nse-ci-linux-docker` is a literal in five front ends, three of which say in a
+comment that nothing enforces the agreement. That comment was honest when the
+sanitiser front end was the second copy; with the fifth it is a pattern, and it
+is the same SHAPE as the drift G2b-C0f closed - several files naming one thing,
+with no check that they name the same one. It is a WEAKER version of it: the
+three thread-safety commands could diverge silently and green, where a
+mismatched image name simply builds a second image from the same Dockerfile, so
+the failure is a slow rebuild and a wasted gigabyte rather than a wrong answer.
+That is why it is debt and not this stage's work.
+
+WHAT IT WOULD TAKE: one definition the five read - the simplest being a file
+beside the Dockerfile (`docker/image-name.txt`) with a one-line read in each
+front end, which costs a `cat`/`for /f` per script and nothing else. Worth
+doing WITH the next front end rather than for its own sake; a sixth copy is the
+point at which it stops being cheaper to leave alone. A parity-style check that
+compared the five is the other option and is not recommended: it would be a
+test written to guard a constant that a shared file removes outright.
+
+
+-------------------------------------------------------------------------------
+FW-6  (next entry goes here)
 -------------------------------------------------------------------------------
