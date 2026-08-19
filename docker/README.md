@@ -60,22 +60,37 @@ Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 
 ### One tool out of the `lint` job, from a Mac or Windows host
 
-The runner takes JOB names, so there is no `lint`-sized way to ask it for the
-thread-safety checks alone — but the container's command is overridable (the
-runner's own `docker run` passes `bash scripts/ci-linux-docker.sh` as one), and
-the image already carries libclang and clang for exactly this. So the trio, and
-nothing else, is:
+The thread-safety checks need libclang and a clang installation, and the `lint`
+job they belong to is Linux-only — so a Mac or a Windows box has no native way
+to ask the question. The image already carries both, for that same job, and
+there is a front end per host that runs **only** those checks in it:
 
 ```sh
-scripts/ci-linux-docker.sh lint            # once, to get the image built
+scripts/thread-safety-docker.sh                 # all three, cheapest first
+scripts/thread-safety-docker.sh units           # or one of units/engine/selftest
+scripts/thread-safety-docker.sh --rebuild-image # after editing the Dockerfile
+```
+
+```bat
+scripts\thread-safety-docker.bat                :: the same, from Windows
+```
+
+They build the image if it is missing (the same image, from the same
+`Dockerfile`) and then run one command in it — `scripts/lint/check_thread_safety_all.py`,
+which is where the trio is defined. The exit status is the checker's own: `0`
+clean, `1` the tree has findings, `2` the checker could not run. Underneath,
+that is no more than:
+
+```sh
 docker run --rm -v "$PWD:/work" -w /work \
   nse-ci-linux-docker scripts/lint/check_thread_safety_all.py
 ```
 
-No flag on the runner exists for this and none should: the runner's words are
-CI's job names, and one that ci.yml has no job for is the drift the `ci parity`
-case exists to refuse. On Windows the same command, with cmd's `%CD%` (or
-PowerShell's `${PWD}`) in place of `$PWD`.
+**These are not runners and they take no job names.** `ci-linux-docker.sh`'s
+words are CI's job names, and one that `ci.yml` has no job for is the drift the
+`ci parity` case exists to refuse — which is also why these two are not called
+`ci-*`: that check globs its runners out of `scripts/ci-*.{sh,bat}`, broadly on
+purpose, so an unrecognised file there is an error rather than a silent skip.
 
 Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
 `build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —
