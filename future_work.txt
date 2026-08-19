@@ -312,5 +312,40 @@ test written to guard a constant that a shared file removes outright.
 
 
 -------------------------------------------------------------------------------
-FW-6  (next entry goes here)
+FW-6  THE THREAD-SAFETY WRAPPER IS PINNED BY NO TEST
+-------------------------------------------------------------------------------
+Status:   open, not blocking - every driver it runs is tested; what is untested
+          is the ordering and the exit codes AROUND them
+Owner:    unassigned
+Raised:   2026-08-19 (Phase 9 G2b-C0f review)
+See also: scripts/lint/check_thread_safety_all.py,
+          scripts/lint/check_thread_safety_selftest.py,
+          scripts/thread-safety-docker.sh / .bat
+
+check_thread_safety_all.py is the definition of what the `lint` job's
+thread-safety half runs, and it is in every CI route - yet nothing in the suite
+runs it. Its three promises are exactly the kind this project pins elsewhere:
+the exit code is the failing driver's UNFLATTENED (1 the tree has findings, 2
+the checker could not run), the run STOPS at the first failure, and a selector
+runs one driver. All three were driven by hand in the C0f review passes, against
+stub drivers; a change that collapsed 2 into 1, or that let the run carry on
+past a failure, would be caught by nobody. That is the same shape as the drift
+the file was written to close - a claim with nothing comparing it against the
+code.
+
+WHAT IT WOULD TAKE: a small driver of its own (say
+check_thread_safety_wrapper_selftest.py) running the wrapper against stub
+drivers in a temporary directory - the wrapper resolves them relative to its own
+__file__, so a copy of it beside three stubs is the whole fixture, and the
+assertions are exit codes and which stubs ran. NOT the existing self-test: that
+file is about the CHECKER's reach and exit codes, and orchestration is a
+different reason to change. The cost is that a fourth driver is a fourth step in
+ci.yml (the wrapper would run it as part of the trio, which is either right or
+circular depending on taste) - so the alternative worth weighing first is a
+ctest case that shells out to it, which keeps it out of the trio entirely at the
+price of putting Python in the engine's build for one case.
+
+
+-------------------------------------------------------------------------------
+FW-7  (next entry goes here)
 -------------------------------------------------------------------------------

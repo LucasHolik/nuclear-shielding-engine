@@ -489,3 +489,135 @@ WHAT THIS REVIEW DID NOT DO
   * NO MUTATION SWEEP, and no C++ or CMake file is touched, so the engine's
     verdict cannot have moved - and did not: 113 sources, 43 translation units,
     clean, before and after.
+
+
+================================================================
+THE SECOND REVIEW OF THIS FILE (2026-08-19)
+================================================================
+
+Branch:  claude/review-changes-bugs-rtcn1p, from 9b28b6b (all three merges in)
+Scope:   everything above, including the first review's own fixes, read against
+         the code it describes.
+
+RE-RUN RATHER THAN READ (x86-64 Linux, clang 18.1.3, libclang 18.1.1, Python
+3.11.15; ruff 0.15.8 here, NOT the pinned 0.16.1, which is said rather than
+rounded up):
+
+  * THE TRIO THROUGH THE WRAPPER, green, at the numbers this file reports: 218
+    unit assertions over 64 declarations and 15 rules files, 113 engine sources
+    / 43 translation units clean, 75 self-test assertions. 45.5 s here.
+  * THE WRAPPER'S OWN BEHAVIOUR against stub drivers: a middle driver failing
+    with 2 returns 2 and never starts the self-test, saying it is stopping; the
+    LAST driver failing returns 1 and claims no stop; a selector runs its one;
+    a wrong word and two selectors are both exit 2 (argparse's, which is the
+    same 2).
+  * THE .sh FRONT END's guards: `--help` renders its own header, `bogus` and
+    `units engine` are refused with 2, and a build that cannot run (no daemon in
+    this session) exits 2 rather than docker's 1 - the first review's fix,
+    driven again.
+  * `ci parity` GREEN before and after the ci.yml comment edit: "2 legs, 8
+    workflow jobs agreeing with 7 runners". ci.yml still parses as YAML and its
+    three thread-safety steps are the three selector calls.
+  * `ruff check tools/data_pipeline scripts/lint` and `ruff format --check` on
+    the wrapper, green (under 0.15.8, see above).
+  * FILE MODES AND LINE ENDINGS: the wrapper and the .sh are 100755, the .bat
+    100644 as its siblings are, and `git ls-files --eol '*.py'` reports every
+    committed Python file already LF - so the new pin is a no-op on this tree,
+    as the first review said.
+  * NOT RUN: anything needing a container (docker CLI, no daemon) and anything
+    needing Windows. The .bat is still the one file here that is written rather
+    than driven.
+
+ONE DEFECT IN THE DOCS, AND IT IS A STRUCTURAL ONE
+---------------------------------------------------
+
+docker/README.md's new section was inserted BETWEEN the jobs table and the
+paragraph that explains the container build dirs, so that paragraph - which is
+about the job runner - ended up reading as part of a section about two front
+ends that build nothing and leave no build dir at all. Moved back above the new
+heading, with one sentence at the foot of the new section saying the build-dir
+paragraph is not about these.
+
+TWO CLAIMS THAT HAD OUTRUN THE CODE
+------------------------------------
+
+Both are the stage's own headline claim - "one definition" - stated wider than
+what landed, which is the failure mode this project has already documented once
+in a stage log that overstated.
+
+  * check_thread_safety_all.py said the two remaining callers "can [not]
+    silently disagree about the order" and that "both fail loudly". TRUE of the
+    two front ends: a selector they have not been taught is exit 2 before Docker
+    is touched. FALSE of ci.yml: three steps in an order ARE a second copy of
+    the order. A fourth driver added to the wrapper and not given a step there
+    runs on both runners and never in the hosted job, and swapping two steps
+    reorders the hosted run - both in silence, both green. The comment now says
+    which caller is loud, which is quiet, and that the complete fix is the
+    deferred one (`ci parity` comparing job bodies).
+  * ci.yml said what it "no longer keeps is its own copy of the paths and the
+    order". The paths, yes. The order is still there, in the only form a
+    three-step job can have it. Corrected where it stands, with the consequence
+    spelled out at the steps.
+
+Neither is a behaviour change: the trio runs the same three drivers in the same
+order today. They are corrected because a comment that overstates a guarantee is
+how the next person stops checking.
+
+A THIRD, IN FOUR PLACES, AND THIS ONE COULD SEND A READER THE WRONG WAY
+------------------------------------------------------------------------
+
+The .sh front end's header, docker/README.md, scripts/README.md and
+scripts/lint/README.md all give the same reason for the container: "the checks
+need libclang AND a clang installation ... so a Mac or a Windows box has no
+native way to ask the question". TRUE OF WINDOWS. NOT TRUE OF A MAC: every Mac
+has a clang, `pip install libclang` works there, and so a Mac reader is told the
+one thing they can check and disprove in a minute - after which the natural next
+step is to run the checker natively. That run would appear to SUCCEED and would
+answer about a different tree: the verdict is one host's AST, so Apple's `#if`
+branches are live where CI's Linux ones are not, and thread_safety/scan.py
+already names a macOS /tmp - a symlink to /private/tmp - as exactly the shape of
+fault its realpath handling guards against.
+
+The reason is not a missing toolchain, it is that the answer is only the answer
+CI gets if it comes from the same host the rules file was declared against. All
+four now say that, and the .bat is left alone because for Windows the original
+sentence is simply correct.
+
+WHAT IS PINNED BY NOTHING - RECORDED, NOT FIXED
+------------------------------------------------
+
+The wrapper's own behaviour. Its three promises (the unflattened 1-vs-2 exit
+code, stop-at-first-failure, one selector runs one driver) have now been driven
+by hand in two review passes and by no committed test. A change that collapsed 2
+into 1 would be caught by nobody - and that distinction is the thing this
+checker works hardest to keep. Recorded as future_work.txt FW-6 with what it
+would take, and NOT fixed here: the obvious home, check_thread_safety_selftest.py,
+is about the CHECKER's reach and exit codes, and orchestration is a different
+reason to change - putting it there would blur the one seam this directory is
+cut on.
+
+THE DURABLE HALF IS NOW IN plan.txt
+------------------------------------
+
+The first review landed its fixes with no plan.txt record - so the *.py pin, the
+widened CRLF grep, the `python3 <path>` change, the build-failure exit code and
+the selector guard existed only in this file, which says at its head that it is
+retired when the review closes. plan.txt now carries a "G2b-C0f REVIEW" record
+with both passes' findings, so retiring this file loses nothing.
+
+SEEN AND DELIBERATELY LEFT
+---------------------------
+
+  * ci.yml AND ci-linux.sh STILL START THE WRAPPER BY ITS SHEBANG, while the
+    wrapper argues for naming the interpreter and both front ends do. Not a
+    hole: the container route is covered by the CRLF grep, and a native Linux
+    checkout with core.autocrlf=true is not a configuration this repo has to
+    serve. Changing them would be churn in two CI definitions for no failure
+    anyone can reach.
+  * A DRIVER KILLED BY A SIGNAL gives the wrapper a negative returncode, which
+    `sys.exit` renders as 256-n (a segfaulting libclang would be 139, not 2).
+    Left alone: it is unambiguously not 0 and not 1, so nothing misreads it as
+    findings, and mapping it would be inventing a policy the drivers themselves
+    do not have.
+  * `--amd64` AGAINST AN ALREADY-BUILT NATIVE IMAGE, and FW-5, both as the first
+    review left them.

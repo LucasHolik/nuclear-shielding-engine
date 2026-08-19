@@ -3550,6 +3550,84 @@ fixed here, with the note that a sixth copy is where it stops being cheaper to
 leave alone.
 
 
+G2b-C0f REVIEW - THE DURABLE HALF OF TWO REVIEW PASSES
+.......................................................
+
+C0f and C0f(ii) were each read back against the code they describe, and what
+they found is recorded here so that the stage change log can be retired the way
+C0d's and C0e's were.
+
+THE ONE REAL DEFECT WAS ON THE ROUTE THE FOLLOW-UP EXISTS TO SERVE. Both
+thread-safety-docker front ends started the checker BY ITS SHEBANG inside the
+container, from the one host that cannot afford it: Git for Windows defaults to
+core.autocrlf=true, the container's KERNEL is what reads `#!/usr/bin/env
+python3`, and a CR on the end of that line fails as `env: 'python3\r': No such
+file or directory` from a file nobody has touched. CPython would read the source
+itself quite happily - nothing gets that far. .gitattributes pinned *.bat, *.nse
+and *.sh and NOT *.py, and the .bat's own header had asserted immunity on the
+strength of the source rather than the shebang. THE HOLE PREDATES THE STAGE:
+ci-linux-docker.sh's run_lint has always started these drivers by path, so
+`lint` in the container from a Windows host was already exposed; the new front
+ends are only where it bites first, having no guard in front of them. Fixed the
+three ways docs/edge_cases.txt's existing entry says this shape has to be fixed
+- the *.py pin for the next checkout, the container's CRLF grep widened to
+scripts/lint/*.py for the checkouts a pin cannot reach, and `python3 <path>` in
+both front ends for the route that goes through no guard at all.
+
+TWO SMALLER ONES, BOTH IN THE NEW FRONT ENDS: a failed image build exited 1,
+which both scripts spend a paragraph defining as "the tree has findings" - it is
+"the checker could not run", so both now exit 2, like every other failure of
+their own; and two selectors were accepted with the last one silently winning,
+which is the only way these front ends could change the question without saying
+so, so both now refuse the second with exit 2.
+
+THE SECOND PASS FOUND NO FUNCTIONAL DEFECT and two claims that had outrun the
+code, both corrected where they stood. check_thread_safety_all.py's own comment
+said neither of the two remaining callers "can silently disagree about the
+order", and that is true of the front ends (an unknown selector is exit 2 before
+Docker starts) and NOT of ci.yml: three steps in an order ARE a second copy of
+the order, so a fourth driver added to the wrapper without a step there would
+simply never run in the hosted job while both runners ran it. That residue is
+deliberate - the complete fix is teaching `ci parity` to compare job BODIES,
+deferred above - but it is the stage's own headline, so both the wrapper and
+ci.yml now say what is and is not one definition. docker/README.md's new
+section had also been inserted between the jobs table and the paragraph about
+the container build dirs, orphaning that paragraph under a heading about two
+front ends that build nothing; moved back.
+
+A THIRD CLAIM, IN FOUR PLACES, WAS THE ONE THAT COULD SEND A READER THE WRONG
+WAY. The .sh header and three READMEs all justified the container with "the
+checks need libclang AND a clang installation, so a Mac or a Windows box has no
+native way to ask the question". True of Windows; NOT true of a Mac, which has a
+clang and can pip install the bindings - so the sentence tells a Mac reader the
+one thing they can disprove in a minute, after which running the checker
+natively is the natural next step. That run would appear to SUCCEED while
+answering about a different tree, since the verdict is one host's AST and
+Apple's `#if` branches are live where CI's Linux ones are not; scan.py already
+names a macOS /tmp (a symlink to /private/tmp) as exactly the shape of fault its
+realpath handling guards against. The reason for the container is that the
+answer is only CI's answer when it comes from CI's host, and all four now say
+so. The .bat keeps its sentence, which is correct for Windows.
+
+WHAT IS PINNED BY NOTHING, and it is the honest gap of the whole stage: the
+wrapper's own behaviour. The exit-code passthrough (1 the tree, 2 the checker),
+the stop-at-first-failure, and the selector list have been driven by hand in
+both review passes and by no committed test - the self-test is about the
+CHECKER's reach and exit codes and taking this on would blur what that file is.
+future_work.txt FW-6 carries it with what it would take.
+
+RE-RUN IN THE REVIEW SESSIONS, not read: the trio green through the wrapper
+(218 unit assertions over 64 declarations and 15 rules files, 113 engine sources
+/ 43 translation units, 75 self-test assertions); the wrapper's stop-at-first-
+failure and its 1-vs-2 passthrough against stub drivers, plus a real missing
+libclang giving 2; the front ends' argument guards and their exit 2 on a build
+that cannot run; `ci parity` unchanged at "2 legs, 8 workflow jobs agreeing with
+7 runners"; ruff and ruff format clean on the new file. NOT RE-RUN in the second
+pass: anything needing a container (that session had a docker CLI and no daemon)
+and anything needing Windows. The .bat remains the one file in this stage that
+is written rather than driven.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
