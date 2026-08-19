@@ -31,7 +31,9 @@ the ledger has gone stale.
 IT REFUSES RATHER THAN GUESSES, on the same precedent as the checker itself: a
 pattern that matches zero times or more than once is an error, because a
 mutation that quietly changed nothing would be reported as an uncaught guard
-and send somebody hunting for a missing test that already exists.
+and send somebody hunting for a missing test that already exists. A driver that
+did not FINISH is the same kind of non-answer and gets the same treatment - see
+TIMEOUT_SECONDS.
 
 AND IT CLEARS __pycache__ BETWEEN MUTATIONS. This is not hygiene, it is
 correctness: CPython validates a .pyc by the source's SIZE and its mtime in
@@ -45,7 +47,9 @@ Usage:
 
   --only    run just the rows whose name contains SUBSTRING.
   --fast    stop at the first driver that catches a row (cheaper, and it cannot
-            tell "units" from "both" - so the ledger is not asserted).
+            tell "units" from "both" - so that half of the ledger is not
+            asserted. A row declared uncaught still is, in both directions,
+            because a stale exemption is what the ledger loses first).
   --list    print the ledger and run nothing.
 
 Exit status is 0 when every row behaved as the ledger says, 1 otherwise.
@@ -71,8 +75,12 @@ SELFTEST = HERE / "check_thread_safety_selftest.py"
 # here, so the sweep leaves it out and says so.
 SELFTEST_ARGS = ["--no-real-tree"]
 # A mutated checker can be slower than an honest one (the walk with its pruning
-# disabled reads all of <vector>), so a run is bounded. A timeout is reported as
-# its own outcome and never counted as a catch.
+# disabled reads all of <vector>), so a run is bounded. A timeout is its own
+# outcome and NEVER A CATCH: a driver killed at the bound never reached a
+# verdict, so the row is reported as unanswered and the sweep FAILS on it. The
+# alternative - counting it as the driver noticing - reports a green ledger over
+# runs that never finished, which is the same sin as a test that passes by not
+# running.
 TIMEOUT_SECONDS = 900
 
 
@@ -737,21 +745,33 @@ def run_driver(command: list[str]) -> str:
     return "caught" if done.returncode != 0 else "missed"
 
 
-def drivers_that_caught(fast: bool) -> tuple[list[str], bool]:
-    """Which drivers went red, and whether a run timed out."""
+def drivers_that_caught(fast: bool) -> tuple[list[str], str]:
+    """Which drivers went red, and the first one that never finished.
+
+    A TIMEOUT IS NOT A CATCH, and folding it into one was this harness's own
+    version of the failure it exists to find. A driver that was killed at the
+    bound did not notice anything - nobody read its verdict, because it never
+    reached one - so counting it as a catch let a row whose runs both timed out
+    agree with a ledger entry of "both" and report the sweep as green over two
+    runs that never finished. The row is UNANSWERED instead, and the caller
+    fails on it: the same refuse-rather-than-guess the checker itself takes,
+    and the reason a bounded run cannot quietly become a passing one.
+    """
     caught: list[str] = []
-    timed_out = False
     for label, command in (
         ("units", [sys.executable, str(UNITS)]),
         ("selftest", [sys.executable, str(SELFTEST), *SELFTEST_ARGS]),
     ):
         outcome = run_driver(command)
-        timed_out = timed_out or outcome == "timeout"
-        if outcome in ("caught", "timeout"):
+        if outcome == "timeout":
+            # Nothing below can rescue the row - the ledger names WHICH driver
+            # notices, and this one's answer is missing - so stop paying for it.
+            return caught, label
+        if outcome == "caught":
             caught.append(label)
             if fast:
                 break
-    return caught, timed_out
+    return caught, ""
 
 
 def owner_of(caught: list[str]) -> str:
@@ -791,19 +811,30 @@ def sweep(rows: list[Guard], fast: bool) -> list[str]:
         try:
             path.write_text(mutated, encoding="utf-8")
             clear_bytecode()
-            caught, timed_out = drivers_that_caught(fast)
+            caught, unfinished = drivers_that_caught(fast)
         finally:
             path.write_text(original, encoding="utf-8")
             clear_bytecode()
-        found = owner_of(caught)
+        found = "unanswered" if unfinished else owner_of(caught)
         seconds = time.perf_counter() - started
-        note = " (a driver timed out)" if timed_out else ""
         print(
-            f"  [{index:2d}/{len(rows)}] {row.name}: {found}{note} [{seconds:.1f} s]",
+            f"  [{index:2d}/{len(rows)}] {row.name}: {found} [{seconds:.1f} s]",
             flush=True,
         )
-        if fast and found != "neither":
-            continue  # --fast cannot tell "units" from "both"; see the usage
+        if unfinished:
+            failures.append(
+                f"{row.name}: the {unfinished} driver did not finish inside "
+                f"{TIMEOUT_SECONDS} s, so nothing read its verdict and this row "
+                "says nothing about the ledger either way"
+            )
+            continue
+        # --fast stops at the first driver that goes red, so it cannot tell
+        # "units" from "both" and does not assert that half. It DOES assert
+        # both directions of a declared blind spot, which is the half that
+        # rots: a guard the ledger excuses and a driver actually catches is a
+        # stale exemption whichever driver caught it.
+        if fast and "neither" not in (found, declared_owner(row)):
+            continue
         if found != declared_owner(row):
             failures.append(
                 f"{row.name}: the ledger says {row.caught_by!r}, the sweep says "
