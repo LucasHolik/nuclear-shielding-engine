@@ -150,11 +150,21 @@ T3  MAC AND WINDOWS, THROUGH THE CONTAINER. The docker runner takes JOB names
     DECIDE ON EVIDENCE, not on symmetry: try (a) first, and only reach for (b)
     if the one-liner is genuinely awkward on a Windows shell.
 
-T4  THE DOCS, which are two lines and one clause.
+T4  THE DOCS, which are three lines and one clause.
 
       * scripts/README.md's task table gains a row, beside "Format the tree"
         (`format.sh`), which is the existing precedent for a lint step that is
-        also its own entry point.
+        also its own entry point. Its intro already points at the directory -
+        see below.
+      * scripts/lint/README.md's "Running it" section lists the three commands
+        in the order the job runs them; it becomes the one command, with the
+        three kept as what to reach for when something finer is wanted. THAT
+        FILE LANDED BEFORE THIS PLAN DID, out of the same question that
+        produced this one - "why is the threading check in a directory called
+        lint?" - whose real answer was that scripts/README.md documented the
+        lint JOB eleven times and never once named the lint DIRECTORY. So the
+        directory now explains itself and the parent points at it; what C0f
+        owes it is one section, not a rewrite.
       * docker/README.md's job table describes `lint` as "the three
         thread-safety steps"; it becomes one call, and gets whichever of T3's
         two answers landed.
