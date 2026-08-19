@@ -1987,6 +1987,15 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   `git checkout --` finds nothing to restore. Recorded because
   the general shape recurs: a .gitattributes change is not retroactive, and
   anything relying on one needs either a guard or a documented refresh.
+  IT RECURRED, one file type over, and the same three answers were applied:
+  the `lint` job starts scripts/lint/*.py BY PATH, so a CR rides the shebang and
+  `env: 'python3\r'` is as unstartable as `bash\r` (CPython itself reads CRLF
+  source quite happily - nothing gets that far). *.py is now pinned to LF, the
+  container's grep covers scripts/lint/*.py as well as scripts/*.sh, and the two
+  scripts/thread-safety-docker front ends - which do not go through that grep,
+  being the route a Mac or Windows host takes straight into the image - start
+  the checker as `python3 <path>` instead, which is also what
+  check_thread_safety_all.py already did for its own three drivers.
 
 * Third-party deprecation warnings in the GUI dependencies are expected and are
   not suppressed. ImGui and ImPlot are compiled as our own wrapper targets
