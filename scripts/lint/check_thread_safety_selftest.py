@@ -73,6 +73,7 @@ sys.path.insert(0, str(HERE))
 
 import check_thread_safety as command  # noqa: E402
 from thread_safety import environment, scan  # noqa: E402
+from thread_safety import report as report_module  # noqa: E402
 from thread_safety import rules as rules_module  # noqa: E402
 from thread_safety.result import CODES, Refusal  # noqa: E402
 
@@ -87,16 +88,27 @@ from thread_safety.result import CODES, Refusal  # noqa: E402
 # against this table, and the table against CODES, so a new code added to the
 # checker fails both until somebody decides where it is tested.
 #
-# The two exemptions are exemptions of REACH, not of importance:
-#   libclang-missing      raised at import time, before argparse has seen the
-#                         command line - the only way to provoke it is to
-#                         uninstall the bindings this file needs to run at all.
-#   unclassifiable-scope  the refusal for a declaration context libclang models
-#                         as none of namespace, class or function. No C++20
-#                         spelling reached it in C0a's probes or since; it is
-#                         kept because the day one exists, refusing beats
-#                         guessing, and a checker cannot test its own unknown
-#                         unknowns.
+# THERE ARE NO EXEMPTIONS LEFT, and the two that stood here are worth a
+# sentence each, because a roster that excuses a code on a false premise is
+# worse than one with a gap - it says the gap was examined.
+#   libclang-missing      was "raised at import, before argparse, so the only
+#                         way to provoke it is to uninstall the bindings this
+#                         file needs to run". True of THIS process and not of a
+#                         child: scenario_libclang_missing shadows clang.cindex
+#                         on a subprocess's PYTHONPATH. What the scenario can
+#                         assert is narrower than a code - nothing emits the
+#                         string, because the refusal happens before there is a
+#                         Result to carry one - so it pins the exit code and
+#                         the stream split, and records the code by hand.
+#   unclassifiable-scope  was "no C++20 spelling reaches it", which is STILL
+#                         TRUE and stays true; what was wrong is the conclusion
+#                         drawn from it. A `static` inside an Objective-C
+#                         method body is a VarDecl whose semantic parent is
+#                         none of namespace, class or function, and the unit
+#                         driver parses one as objective-c++ in 11 ms. The
+#                         construct cannot occur in the engine, which is the
+#                         point of the branch rather than an argument against
+#                         testing it.
 # ---------------------------------------------------------------------------
 CODE_HOMES: dict[str, str] = {
     # The classifier: one declaration in, one code out. Driven both ways - the
@@ -108,7 +120,7 @@ CODE_HOMES: dict[str, str] = {
     "mutable-member": "both",
     "unclassifiable-decl": "both",
     "anonymous-union-member": "both",
-    "unclassifiable-scope": "not driven: no C++20 spelling reaches it",
+    "unclassifiable-scope": "unit",
     # The rules file, against what was found.
     "mutable-not-allowlistable": "scenario",
     "allowlist-unused": "scenario",
@@ -122,7 +134,7 @@ CODE_HOMES: dict[str, str] = {
     "uncovered-source": "scenario",
     "checker-crash": "scenario",
     # The checker could not start.
-    "libclang-missing": "not driven: raised at import, before argparse",
+    "libclang-missing": "scenario",
     "libclang-incomplete": "scenario",
     "libclang-unreadable-version": "scenario",
     "libclang-too-old": "scenario",
@@ -134,6 +146,7 @@ CODE_HOMES: dict[str, str] = {
     "directory-symlink": "scenario",
     "source-floor": "scenario",
     "rules-missing": "scenario",
+    "rules-unreadable": "unit",
     "rules-unknown-section": "both",
     "rules-orphan-entry": "unit",
     "rules-field-count": "both",
@@ -284,6 +297,13 @@ ACCEPTED_HPP = """\
 
 namespace probe
 {
+
+// AN EMPTY DECLARATION. libclang exposes `;` as an unnamed unmodelled
+// declaration, which is the one shape of that cursor kind the walk treats as a
+// SCOPE and descends into rather than classifying - a named one is a variable
+// template or a structured binding, an unnamed one holds nothing. One line, and
+// the branch that reads it had never been reached by a test.
+;
 
 constexpr double kConst = 1.0;
 constexpr static int kSpecifiersReordered = 2;
@@ -946,6 +966,102 @@ def scenario_renderings(report: Report, tmp: Path) -> None:
     )
 
 
+def scenario_error_report(report: Report, tmp: Path) -> None:
+    """THE TEXT A HUMAN READS WHEN THIS GOES RED, which nothing rendered.
+
+    Every error scenario in this file asks for `--format json`, because the
+    codes are the interface - and the consequence was that the 36-line branch a
+    person actually reads when CI fails was never run by anything: the heading,
+    the entry lines, the 40-line cap, the LIKELY CAUSE diagnosis, the trailer
+    naming the flags. A failure report that crashed, or printed nothing, or put
+    itself on stdout would have passed every test here.
+
+    WHAT IS ASSERTED IS THE STRUCTURE, NEVER THE WORDING. The entry lines are
+    compared against the `message` each entry carries in the JSON rendering of
+    the same run - the same function's output, so a better sentence changes
+    both sides at once - and the trailer is checked for the CONSTANTS it must
+    name (the standard, the scan roots), which are facts about the parse rather
+    than prose.
+    """
+    root = tmp / "error-report"
+    build_tree(root, with_hazards=False)
+    rules = tmp / "error-report-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+
+    def add_broken(first: int, last: int) -> None:
+        """Units that will not parse, one distinct diagnostic each."""
+        for i in range(first, last):
+            (root / f"engine/src/probe/broken_{i:02d}.cpp").write_text(
+                f'#include "probe/missing_{i:02d}.hpp"\n'
+                f"int broken_{i:02d}() {{ return {i}; }}\n",
+                encoding="utf-8",
+            )
+
+    add_broken(0, 3)
+    text_code, out, err = run_raw(root, rules)
+    json_code, payload = run_checker(root, rules)
+    report.saw(payload)
+    report.check(
+        text_code == json_code == 2 and err.strip() and not out.strip(),
+        "a failure report is exit 2, on stderr, with nothing on stdout",
+        f"text {text_code}, json {json_code}, stdout {out.strip()[:120]!r}",
+    )
+    lines = err.splitlines()
+    distinct = {entry["message"] for entry in payload["entries"]}
+    unrendered = sorted(m for m in distinct if f"  {m}" not in lines)
+    report.check(
+        not unrendered and len(distinct) == sum(f"  {m}" in lines for m in distinct),
+        "the failure report must carry one line per distinct entry",
+        f"{len(unrendered)} unrendered of {len(distinct)}: {unrendered[:3]}",
+    )
+    report.check(
+        scan.CXX_STANDARD in err
+        and all(root_dir in err for root_dir in scan.SCAN_ROOTS),
+        "and it must say what it parsed with - the standard and the scan roots",
+        err.strip()[-300:],
+    )
+
+    # THE 40-LINE CAP IS A SLICE INSIDE THE BRANCH, so rendering the branch does
+    # not exercise it: it needs more than forty DISTINCT lines, and the renderer
+    # de-duplicates before it slices (twelve entries about one broken include
+    # collapse to four). Forty-five units that will not parse, each with its own
+    # diagnostic, is the honest way to have forty-five distinct lines.
+    add_broken(3, 45)
+    _, _, err = run_raw(root, rules)
+    _, payload = run_checker(root, rules)
+    report.saw(payload)
+    lines = err.splitlines()
+    distinct = {entry["message"] for entry in payload["entries"]}
+    shown = sum(f"  {m}" in lines for m in distinct)
+    report.check(
+        len(distinct) > 40 and shown == 40,
+        "the failure report must cap its entry lines at forty",
+        f"{len(distinct)} distinct entries, {shown} rendered",
+    )
+
+    # THE LIKELY-CAUSE DIAGNOSIS, which is the one part of this report that
+    # answers "why", and it needs a resource directory whose PATH names a
+    # different clang major - the major is read off the path, not the headers.
+    ninth = tmp / "clang-nine/lib/clang/9"
+    ninth.mkdir(parents=True)
+    where = {"NSE_CLANG_RESOURCE_DIR": str(ninth)}
+    code, out, err = run_raw(root, rules, env=where)
+    _, payload = run_checker(root, rules, env=where)
+    report.saw(payload)
+    major = str(payload["scan"]["clang_major"])
+    diagnosis = [
+        line for line in err.splitlines() if str(ninth) in line and major in line
+    ]
+    report.check(
+        code == 2 and len(diagnosis) == 1,
+        "a resource directory belonging to another clang must be diagnosed, "
+        "naming both majors and the directory",
+        f"exit {code}: {diagnosis or err.strip()[:200]}",
+    )
+
+
 def scenario_clean(report: Report, tmp: Path) -> None:
     """A tree of nothing but accepted constructs passes, and stays honest."""
     root = tmp / "clean"
@@ -1390,6 +1506,46 @@ def scenario_internal_failures(report: Report, tmp: Path) -> None:
             report.codes_seen.add(code)
 
 
+def scenario_libclang_missing(report: Report, tmp: Path) -> None:
+    """The refusal that happens before argparse: no libclang bindings at all.
+
+    THE ROSTER CALLED THIS UNDRIVABLE and it is not. The reason given was that
+    the only way to provoke it is to uninstall the bindings this file needs in
+    order to run - true of THIS process, and not of a child: a PYTHONPATH
+    carrying a `clang.cindex` that raises ImportError shadows the real one for
+    the subprocess and nothing else.
+
+    WHAT THE ROW CAN ASSERT IS NARROWER THAN THE ROSTER IMPLIED, and saying so
+    is the point of writing it down. Nothing anywhere emits the string
+    `libclang-missing`: the refusal is prose printed at import time and
+    SystemExit(2), raised before argparse has read the command line, so
+    `--format json` gets the TEXT message too - there is no asked-for format
+    yet to honour. So what is pinned here is the exit code and the stream
+    split, in both renderings, which is all there is to pin.
+    """
+    shadow = tmp / "no-libclang"
+    (shadow / "clang").mkdir(parents=True)
+    (shadow / "clang/__init__.py").write_text("", encoding="utf-8")
+    (shadow / "clang/cindex.py").write_text(
+        'raise ImportError("no libclang here - the self-test is shadowing it")\n',
+        encoding="utf-8",
+    )
+    root = tmp / "clean"  # already built, and known to scan
+    rules = tmp / "clean-rules.txt"  # already written, and known to parse
+    for extra in ([], ["--format", "json"]):
+        code, out, err = run_raw(root, rules, extra, env={"PYTHONPATH": str(shadow)})
+        report.check(
+            code == 2 and err.strip() and not out.strip(),
+            "a checker with no libclang must be exit 2, on stderr, in "
+            f"{extra[-1] if extra else 'text'}",
+            f"exit {code}, stdout {out.strip()[:120]!r}, stderr {err.strip()[:120]!r}",
+        )
+    # RECORDED BY HAND, and this is the one code in the roster for which that is
+    # right: the refusal above IS the code's provocation, but it is raised
+    # before any Result exists to carry a code, so no run can report it back.
+    report.codes_seen.add("libclang-missing")
+
+
 def scenario_symlinks(report: Report, tmp: Path) -> None:
     """A symlink must not turn into a silently unscanned file.
 
@@ -1558,6 +1714,148 @@ def scenario_reach(report: Report, tmp: Path) -> None:
     )
 
 
+def scenario_one_object_one_entry(report: Report, tmp: Path) -> None:
+    """TWO UNITS THAT DISAGREE ABOUT ONE DECLARATION, reported once.
+
+    `judge` de-duplicates on (path, line, column, name) with the comment "one
+    header, many translation units" - and nothing reached it, because the
+    ordinary case never gets that far: two units that agree produce two
+    IDENTICAL findings, and the set that precedes the loop collapses them. What
+    survives to the de-duplication is the case where the two units disagree,
+    which a macro the includer defines is enough to arrange. Reported once (the
+    codes sort, so the answer does not depend on which unit finished first),
+    which is the difference between one allowlist entry and one per unit.
+
+    AND THE CANONICAL-SITE FALLBACK, in the same tree because it is the same
+    question - which file a finding is reported against. A declaration whose
+    CANONICAL site cannot be named (an `extern` in a header outside the
+    repository, the shape a third-party or generated include takes) falls back
+    to the location THIS unit reached, so the definition is reported at its own
+    line in the engine source that holds it, rather than at a line in a file the
+    checker cannot name.
+    """
+    root = tmp / "one-object"
+    build_tree(root, with_hazards=False)
+    (root / "engine/include/probe/two_faced.hpp").write_text(
+        "#pragma once\nnamespace probe {\nNSE_TWO_FACED(cache);\n}\n",
+        encoding="utf-8",
+    )
+    for unit, spelling in (
+        ("first.cpp", "double n = 0.0"),
+        ("second.cpp", "thread_local double n = 0.0"),
+    ):
+        (root / "engine/src/probe" / unit).write_text(
+            f'#define NSE_TWO_FACED(n) {spelling}\n#include "probe/two_faced.hpp"\n',
+            encoding="utf-8",
+        )
+    # A HEADER OUTSIDE THE REPOSITORY ALTOGETHER - not the `foreign-include`
+    # case, which is a repository file outside the roots: this one is a system
+    # or third-party include, which is pruned and rightly so. What matters is
+    # its `extern`, whose DEFINITION below is engine code.
+    outside = tmp / "third-party"
+    outside.mkdir(exist_ok=True)
+    (outside / "third_party.hpp").write_text(
+        "#pragma once\n// two lines of preamble, so the canonical declaration's\n"
+        "// line number is not the definition's by coincidence.\n"
+        "namespace probe { extern int g_third_party; }\n",
+        encoding="utf-8",
+    )
+    (root / "engine/src/probe/third_party_user.cpp").write_text(
+        f'#include "{outside / "third_party.hpp"}"\n'
+        "namespace probe {\nint g_third_party = 0;\n}\n",
+        encoding="utf-8",
+    )
+    rules = tmp / "one-object-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+    code, payload = run_checker(root, rules)
+    report.saw(payload)
+    cached = [entry for entry in payload["entries"] if entry["name"] == "cache"]
+    report.check(
+        code == 1 and len(cached) == 1,
+        "one declaration two units read differently must be reported once",
+        f"exit {code}: {cached or codes_of(payload)}",
+    )
+    third = [entry for entry in payload["entries"] if entry["name"] == "g_third_party"]
+    report.check(
+        [(e["path"], e["line"]) for e in third]
+        == [("engine/src/probe/third_party_user.cpp", 3)],
+        "a definition whose canonical declaration cannot be named must be "
+        "reported where THIS unit found it",
+        str(third),
+    )
+
+
+def scenario_unrendered_sentences(report: Report, tmp: Path) -> None:
+    """The two entries no run had ever asked for the English of.
+
+    Both are reachable and neither was rendered: a `foreign-include` whose
+    detail is `resolves-outside` (classified by a unit, never produced by a
+    tree) and `checker-crash` (produced in process, never rendered). A code with
+    no sentence is a refusal a reader meets for the first time in front of a red
+    CI job, so both are drawn here - and both are read as STRUCTURE: the message
+    exists, and it names what the reader needs to go and look at.
+    """
+    # A HEADER SYMLINKED IN FROM OUTSIDE AND INCLUDED BY A UNIT. Its spelled
+    # path sits under a scan root, so it looks like engine code; it resolves
+    # outside the repository, so the checker cannot name it - and it will not
+    # pretend to have scanned it. (The unnamable-source refusal, already driven
+    # in scenario_symlinks, is the enumeration half of the same file.)
+    root = tmp / "resolves-outside"
+    build_tree(root, with_hazards=False)
+    outside = tmp / "resolves-outside-target"
+    outside.mkdir()
+    (outside / "linked.hpp").write_text(
+        "#pragma once\nnamespace probe { inline int g_linked = 0; }\n",
+        encoding="utf-8",
+    )
+    (root / "engine/include/probe/linked.hpp").symlink_to(outside / "linked.hpp")
+    (root / "engine/src/probe/linked_user.cpp").write_text(
+        '#include "probe/linked.hpp"\n'
+        "namespace probe { int use_linked() { return ++g_linked; } }\n",
+        encoding="utf-8",
+    )
+    rules = tmp / "resolves-outside-rules.txt"
+    write_rules(
+        rules, allowlist=[], unscanned=["engine/src/probe/none.cpp|1-2|placeholder"]
+    )
+    code, _, err = run_raw(root, rules)
+    json_code, payload = run_checker(root, rules)
+    report.saw(payload)
+    resolving = [
+        entry
+        for entry in payload["entries"]
+        if entry["code"] == "foreign-include" and entry["detail"] == "resolves-outside"
+    ]
+    report.check(
+        code == json_code == 2 and len(resolving) == 1,
+        "an include that resolves out of the repository must be refused",
+        f"exit {code}: {codes_of(payload)}",
+    )
+    report.check(
+        bool(resolving) and f"  {resolving[0]['message']}" in err.splitlines(),
+        "and the human report must say so, naming the file",
+        err.strip()[:300],
+    )
+
+    # THE CRASH'S SENTENCE. The crash itself is driven in
+    # scenario_internal_failures, where the assertion is that nothing escapes;
+    # what is added here is that the entry it produces has something to say -
+    # naming the file, and carrying the traceback rather than a finding.
+    crashed = scan.scan_translation_unit((None, "engine/src/nothing.cpp", None))
+    rendered = report_module.as_dict(
+        command.Result(status="error", entries=crashed.errors)
+    )["entries"]
+    report.check(
+        len(rendered) == 1
+        and "engine/src/nothing.cpp" in rendered[0]["message"]
+        and "Traceback" in rendered[0]["message"],
+        "a checker crash must render a message naming the file and the traceback",
+        str(rendered)[:300],
+    )
+
+
 def scenario_malformed_rules(report: Report, tmp: Path) -> None:
     """The rules file is refused at the CLI boundary, in code and in stream.
 
@@ -1632,6 +1930,54 @@ def scenario_real_tree(report: Report, tmp: Path) -> None:
     )
 
 
+def scenario_thread_count_invariance(report: Report, tmp: Path) -> None:
+    """THE VERDICT MUST NOT DEPEND ON --jobs, and it did.
+
+    The engine has V-P9a for exactly this shape - bit-identical tallies at 1, 2,
+    3 and 8 threads - and the checker had nothing: it parses in a process pool
+    and merges lists and sets from workers that finish in any order. Over a
+    FINDINGS tree the answer was already stable, and not by luck (`judge` sorts
+    the findings, the allowlist misses and the skipped regions, so every list it
+    returns is ordered by content rather than by arrival). Over an ERROR tree it
+    was not: six units that will not parse gave the same six entries in three
+    different orders across three runs at --jobs 4, and one fixed order at
+    --jobs 1. `render_text` sorts and de-duplicates for the human, so only
+    `--format json` could see it.
+
+    So this is fix-then-assert rather than assert: scan.errors is sorted where
+    judge's output is already sorted, and both trees are compared here ENTRY FOR
+    ENTRY across job counts. Written the other way round - over the hazards tree
+    alone - the scenario would have passed and found nothing; written over an
+    error tree without the fix it would be a flaky test rather than a failing
+    one, which is worse than neither.
+
+    Both trees are ones earlier scenarios built, which is also what makes this
+    cheap: no new parse work beyond the runs themselves.
+    """
+    for label, root, rules in (
+        ("findings", tmp / "hazards", tmp / "hazards-rules.txt"),
+        ("errors", tmp / "error-report", tmp / "error-report-rules.txt"),
+    ):
+        answers = {}
+        for jobs in (1, 2, 8):
+            code, payload = run_checker(root, rules, ["--jobs", str(jobs)])
+            answers[jobs] = (code, payload)
+        report.saw(answers[1][1])
+        first = answers[1]
+        differing = [
+            f"--jobs {jobs}: exit {answer[0]} with "
+            f"{[e['code'] for e in answer[1]['entries']]}"
+            for jobs, answer in answers.items()
+            if answer != first
+        ]
+        report.check(
+            not differing and len(first[1]["entries"]) > 1,
+            f"the {label} verdict must be identical at 1, 2 and 8 jobs",
+            f"exit {first[0]}, {len(first[1]['entries'])} entries; "
+            + "; ".join(differing),
+        )
+
+
 def scenario_code_roster(report: Report, tmp: Path) -> None:
     """Every code this driver owns was actually provoked by something above.
 
@@ -1677,15 +2023,20 @@ def main(argv: list[str]) -> int:
         tmp = Path(text)
         scenario_hazards(report, tmp)
         scenario_renderings(report, tmp)
+        scenario_error_report(report, tmp)
         scenario_clean(report, tmp)
         scenario_mutable_is_not_allowlistable(report, tmp)
         scenario_skipped_region(report, tmp)
         scenario_broken_tree(report, tmp)
         scenario_environment(report, tmp)
         scenario_internal_failures(report, tmp)
+        scenario_libclang_missing(report, tmp)
         scenario_symlinks(report, tmp)
         scenario_reach(report, tmp)
+        scenario_one_object_one_entry(report, tmp)
+        scenario_unrendered_sentences(report, tmp)
         scenario_malformed_rules(report, tmp)
+        scenario_thread_count_invariance(report, tmp)
         if not options.no_real_tree:
             scenario_real_tree(report, tmp)
         # LAST, because it audits what everything above provoked. With

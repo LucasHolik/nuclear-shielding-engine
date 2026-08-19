@@ -25,6 +25,11 @@ WHAT IT ACCEPTS (returns None for), and it refuses everything else:
                          a writable pointer to a const double, and the pointer
                          is the shared thing a worker can move.
   a per-call local       nobody's but the caller's.
+  a declaration that
+  is not an object       a class template argument deduction guide is exposed
+                         as an unmodelled declaration with a name, like a
+                         variable template - but its TYPE is a function type,
+                         and it declares no storage at all.
 
 The allowlist is not consulted here: whether an object has a written reason to
 be excused is `report`'s question, asked of a code this module produced.
@@ -66,6 +71,24 @@ NAMESPACE_SCOPES = {
     # the reading that cannot turn an unmodelled context into a wrong answer.
     ci.CursorKind.UNEXPOSED_DECL,
 }
+# TWO CAPS ON WALKS THAT COULD OTHERWISE RUN AWAY, and both CHANGE AN ANSWER
+# when they bite, which is why they are named here rather than spelled as
+# literals at their loops. Neither can turn a refusal into an acceptance: past
+# the cap a declaration the checker would have accepted is refused instead
+# (`unclassifiable-decl` for the tokens, `anonymous-union-member` for the
+# nesting), so what they cost is a false positive on code no engine has, and
+# what they buy is a bound on work driven by the source rather than by this
+# file. Both boundaries are measured, pinned by rows in
+# check_thread_safety_units.py, and written up in docs/edge_cases.txt. A THIRD
+# code for "the cap bit" was considered and refused: it would be interface
+# bought to describe a construct nobody writes.
+#
+# The token cap is on the LEADING tokens of a declaration, counted until its own
+# name appears: nine template parameters fit, ten do not.
+MAX_LEADING_TOKENS = 32
+# The nesting cap is on anonymous records climbed while looking for the scope a
+# field's name is really injected into: fifteen fit, sixteen do not.
+MAX_RECORD_NESTING = 16
 ARRAY_KINDS = {
     ci.TypeKind.CONSTANTARRAY,
     ci.TypeKind.INCOMPLETEARRAY,
@@ -75,6 +98,13 @@ ARRAY_KINDS = {
 REFERENCE_KINDS = {
     ci.TypeKind.LVALUEREFERENCE,
     ci.TypeKind.RVALUEREFERENCE,
+}
+# A DECLARATION OF ONE OF THESE TYPES IS NOT AN OBJECT AT ALL, which is the only
+# question that separates a deduction guide from the two unmodelled declarations
+# beside it - see `verdict`.
+FUNCTION_TYPE_KINDS = {
+    ci.TypeKind.FUNCTIONPROTO,
+    ci.TypeKind.FUNCTIONNOPROTO,
 }
 
 
@@ -121,6 +151,10 @@ def object_type_is_const(cursor: ci.Cursor) -> bool:
     sits on the element after canonicalisation).
     """
     t = cursor.type.get_canonical()
+    # An exhaustion guard rather than a cap that changes answers, and the
+    # difference is measurable: canonicalisation hoists a const element's
+    # qualifier to the top, so any type deep enough to exhaust this loop (an
+    # 18-dimensional array) is one whose answer is False before any unwrapping.
     for _ in range(16):
         if t.is_const_qualified():
             return True
@@ -149,7 +183,7 @@ def declaration_keywords(cursor: ci.Cursor) -> tuple[set[str], bool]:
     words: set[str] = set()
     saw_name = False
     for index, token in enumerate(cursor.get_tokens()):
-        if index > 32:
+        if index > MAX_LEADING_TOKENS:
             break
         spelling = token.spelling
         if spelling == cursor.spelling:
@@ -190,7 +224,7 @@ def injected_into(cursor: ci.Cursor) -> str:
     behind and classifies whatever owns them.
     """
     node = cursor.semantic_parent
-    for _ in range(16):
+    for _ in range(MAX_RECORD_NESTING):
         if node is None:
             return "namespace"
         if not is_injecting_record(node):
@@ -263,7 +297,25 @@ def verdict(cursor: ci.Cursor) -> str | None:
     # (`template < typename T > constexpr T kPi`), and clang reports storage
     # duration for the decomposition of a structured binding - and BEFORE the
     # const tests, which cannot be.
+    #
+    # FOUR SHAPES LAND ON THIS ONE CURSOR KIND AND ONE OF THEM IS NOT AN OBJECT.
+    # A CLASS TEMPLATE ARGUMENT DEDUCTION GUIDE - `S(int) -> S<int>;` - is
+    # exposed as a bare unexposed declaration carrying a name, exactly like the
+    # two above, and was refused as shared mutable state: a finding advising the
+    # author to make an object const, for a declaration that declares no object
+    # and has no storage of any kind. The TYPE tells them apart, which is an
+    # exact question rather than a sniff at the name: a deduction guide's cursor
+    # has a FUNCTION type, a variable template's type is INVALID, a structured
+    # binding's decomposition is AUTO, and the names inside that decomposition
+    # carry the concrete element type (INT for `auto [a, b] = P{1, 2};`). Only
+    # the guide is a function, and nothing else in reach is BOTH an unexposed
+    # declaration and function-typed - an explicit instantiation and an
+    # `extern template` are records or functions, a friend function is a
+    # FRIEND_DECL, and an `extern "C"` function is a FUNCTION_DECL - so the test
+    # cannot accept anything the checker means to refuse.
     if cursor.kind == ci.CursorKind.UNEXPOSED_DECL:
+        if cursor.type.kind in FUNCTION_TYPE_KINDS:
+            return None  # not an object: a deduction guide declares no state
         return "unclassifiable-decl"
 
     if scope in ("namespace", "class"):
