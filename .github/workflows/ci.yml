@@ -441,9 +441,13 @@ jobs:
       # check_thread_safety_all.py, which the two local runners call bare. This
       # file keeps three steps because a step NAME is what the hosted UI shows,
       # so a red run still says which of the three went red; what it no longer
-      # keeps is its own copy of the paths and the order, which nothing
-      # compared against the runners' (`ci parity` reads job names and
-      # platforms, never a job's body).
+      # keeps is its own copy of the PATHS, which nothing compared against the
+      # runners' (`ci parity` reads job names and platforms, never a job's
+      # body). What it does still keep, and this is the honest remainder rather
+      # than a thing the wrapper fixed: three steps in an order IS a second copy
+      # of the order, and a fourth driver added to that file without a step here
+      # would simply not run in the hosted job while both runners ran it. Adding
+      # a driver means adding a step, and nothing but this sentence says so.
       - name: Thread safety (the classifier's own table)
         run: scripts/lint/check_thread_safety_all.py units
       - name: Thread safety (the engine declares no shared mutable state)
