@@ -472,3 +472,104 @@ WHAT WAS NOT DONE
   * NO CI JOB OR RUNNER CHANGED, so the `ci parity` ctest case was not re-run:
     it reads the same job/OS matrix it read before. The mutation harness is
     deliberately outside every job.
+
+
+================================================================
+THE REVIEW OF THIS FILE (2026-08-19)
+================================================================
+
+A read of everything above against the code it describes. The claims were
+re-run rather than taken on trust: 218 unit assertions green, 73 self-test
+assertions green with --no-real-tree, the engine scan clean at 113 sources /
+43 translation units, the ledger's 76 rows all matching their file exactly
+once, and its module and owner counts exactly as reported. THE
+BYTE-IDENTICAL CLAIM HOLDS: the base commit's checker and this one, run over
+the same engine tree, agree on stdout, stderr and exit code in both
+renderings.
+
+ONE DEFECT FOUND, IN THE NEW HARNESS
+-------------------------------------
+
+A DRIVER THAT NEVER FINISHED WAS COUNTED AS A DRIVER THAT NOTICED. The
+harness bounds each driver run (TIMEOUT_SECONDS, 900) and the comment at that
+constant said a timeout "is reported as its own outcome and never counted as a
+catch". The code did the opposite: `if outcome in ("caught", "timeout")`
+appended the label to the caught list, so a killed run became a catch, fed
+`owner_of`, and was compared against the ledger as if a test had gone red.
+
+WHAT THAT COSTS: a row declared "both" whose two runs both time out AGREES
+with its ledger entry, and the sweep prints "N guards, N caught by the driver
+the ledger names" and exits 0. Reproduced: with the bound lowered so the runs
+are killed, the sweep reported one guard caught and exited 0 over two runs
+that never reached a verdict. That is the instrument for "which lines run
+without being checked" reporting green because nothing ran - the same sin as
+the `SUCCEED("not supported here")` the conventions ban outright, one level
+up, and in the one tool nobody runs in CI to notice it.
+
+FIXED, NOT LISTED, in the direction the rest of this checker takes: a timeout
+is now UNANSWERED. The driver loop returns the first driver that did not
+finish, the row is never compared against the ledger, and the sweep fails on
+it naming the driver and the bound. The row also stops paying for the second
+driver, since the ledger names WHICH driver notices and that answer is already
+missing.
+
+AND ONE HOLE BESIDE IT, in --fast. `--fast` stops at the first driver that
+goes red, so it cannot tell "units" from "both" and skips the ledger
+comparison - but it skipped it for DECLARED BLIND SPOTS too, so a guard the
+ledger excuses as uncaught and a driver actually catches went unreported. That
+is the direction that rots: three rows are declared uncaught, and a stale
+exemption is what the ledger loses first. Now --fast asserts a row whenever
+either side says "neither", which needs no distinction it cannot make.
+
+VERIFIED: the timeout path fails as intended, the --fast path reports a
+planted stale exemption, and four rows re-run normally at the real bound -
+`deduction-guide-called-an-object` (units), `errors-left-in-arrival-order`
+(selftest, which is E6's sort), `unreadable-rules-file-crashes` (units) and
+`walk-descends-into-system-headers` (neither, 77 s - comfortably inside the
+900 s bound, so the fix puts no row at risk). `ruff format --check` and `ruff
+check` green under the pinned 0.16.1 over all 53 files.
+
+THREE SOFT SPOTS, REPORTED AND NOT CHANGED
+-------------------------------------------
+
+None is a wrong answer; each is a test that proves less than its neighbours,
+and saying so is worth more than a silent widening of this stage's scope.
+
+  * A REFUSAL'S `message` IN JSON IS A DATACLASS REPR, and this is older than
+    C0e - no REFUSAL_CODE has a branch in render_entry, so every one of them
+    falls to the trailing `f"{entry.code}: {entry}"`, which carries the
+    sentence a second time inside a repr. E1(b)'s new `rules-unreadable` is
+    the twentieth code to land there. The CODE is the interface and it is
+    correct, so nothing is broken - but the line is marked `# pragma: no
+    cover` while every JSON refusal reaches it, which is a comment that says
+    the opposite of what happens.
+  * `scenario_libclang_missing` PINS "some exit-2 refusal", not this one.
+    Nothing emits the string, which the scenario says at itself - but exit 2
+    with prose on stderr is also what a missing rules file or an unreadable
+    version produces, so the row would pass if the shadowing silently stopped
+    working. E3's own precedent would close it: assert the CONSTANT the
+    message must name (the `pip install libclang==` line), which is a fact
+    about the refusal rather than its wording.
+  * THE `--jobs` INVARIANCE ASSERTION CATCHES ITS OWN MUTATION ONLY WITH HIGH
+    PROBABILITY, which E6 says in as many words. Removing the sort is caught
+    because forty-five entries will not come back in the same order twice; two
+    entries might. An in-process assertion that scan.errors comes back sorted
+    would be exact and cost nothing, and would sit beside rather than replace
+    the six-run property.
+  * (And a note, not a spot: the trailer assertion's scan-roots half is
+    partly satisfied by the parse-error paths themselves, which are under
+    engine/src. The `engine/include` half and the standard are what bite.)
+
+WHAT THE REVIEW DID NOT DO
+---------------------------
+
+  * NO FULL MUTATION SWEEP. Six rows were run (four normally, two under a
+    lowered bound to drive the fix); the other seventy were not, and the 27.6
+    minute figure above is not re-measured here.
+  * NO C++, NO CMAKE, NO CI FILE TOUCHED, so the engine build and ctest suite
+    were not run and `ci parity` reads the matrix it read before. The change
+    is inside the one tool that is in no job.
+  * THE THREE SOFT SPOTS ABOVE ARE LEFT AS THEY STAND. Each is a test that
+    could be tightened, not an answer that is wrong, and widening a review
+    into a fourth round of test-writing is how a stage stops being
+    reviewable.
