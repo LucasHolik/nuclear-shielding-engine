@@ -80,7 +80,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
   [[ "$CLEAN" == "1" ]] && { echo "==> cleaning build dirs"; rm -rf "$DIR_MAIN" "$DIR_HEADLESS" "$DIR_DEBUG"; }
 
   # CRLF GUARD. A Windows checkout can hand this container carriage-returned
-  # shell scripts, and bash then fails on something it cannot name:
+  # scripts, and they fail on something that cannot be named:
   #     /usr/bin/env: 'bash\r': No such file or directory
   # which says nothing about line endings and points at no file. .gitattributes
   # pins *.sh to LF, but a git attribute only applies when a file is CHECKED
@@ -89,19 +89,26 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
   # this surfaced in `lint` (it runs format.sh) while every other job passed.
   # Checked up front rather than where it bites: the alternative is discovering
   # it after the eight minutes the earlier jobs take.
+  #
+  # THE PYTHON THE LINT JOB RUNS IS CHECKED FOR THE SAME REASON, and it is the
+  # same defect rather than a related one: run_lint starts
+  # scripts/lint/check_thread_safety_all.py BY PATH, so the kernel reads its
+  # shebang and `python3\r` is as unstartable as `bash\r`. CPython would read
+  # the source itself quite happily; nothing gets that far.
   crlf=""
-  for f in scripts/*.sh; do
+  for f in scripts/*.sh scripts/lint/*.py; do
     [[ -f "$f" ]] || continue
     grep -q $'\r' "$f" && crlf="$crlf $f"
   done
   if [[ -n "$crlf" ]]; then
     echo "ci-linux-docker.sh: CRLF line endings in:$crlf" >&2
-    echo "  bash cannot run these. The checkout predates the *.sh pin in" >&2
-    echo "  .gitattributes, and a git attribute applies only when a file is" >&2
-    echo "  CHECKED OUT, so these kept the CRLF they were cloned with." >&2
+    echo "  These cannot be STARTED here - the CR rides the shebang. The" >&2
+    echo "  checkout predates the *.sh / *.py pins in .gitattributes, and a" >&2
+    echo "  git attribute applies only when a file is CHECKED OUT, so these" >&2
+    echo "  kept the CRLF they were cloned with." >&2
     echo "  Re-check them out once, from the repo root:" >&2
-    echo "      rm -f scripts/*.sh && git checkout -- scripts      (bash)" >&2
-    echo "      Remove-Item scripts\\*.sh; git checkout -- scripts  (PowerShell)" >&2
+    echo "      rm -f scripts/*.sh scripts/lint/*.py && git checkout -- scripts   (bash)" >&2
+    echo "      Remove-Item scripts\\*.sh,scripts\\lint\\*.py; git checkout -- scripts  (PowerShell)" >&2
     echo "  Nothing is committed and no content changes - the files are already" >&2
     echo "  LF in git, it is only the working copy that is not. Deleting first" >&2
     echo "  is what forces the re-checkout: git sees no difference to restore," >&2

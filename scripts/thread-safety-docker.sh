@@ -50,6 +50,8 @@
 # has findings, 2 the checker could not run. Keeping the last two apart is what
 # lets a caller tell a red engine from a broken check, and a front end that
 # collapsed them would throw away the distinction the checker works to keep.
+# This script's OWN failures - no docker, a bad argument, an image that will not
+# build - are 2 for the same reason: none of them is a finding about the tree.
 
 set -euo pipefail
 
@@ -88,6 +90,14 @@ while [[ $# -gt 0 ]]; do
     # not aliases for any: these are the three words check_thread_safety_all.py
     # itself takes, and it is the thing that rejects a wrong one.
     units|engine|selftest)
+      # Refused rather than last-one-wins: the checker takes ONE, so silently
+      # dropping the first of two would run something other than what was
+      # asked for - and it is the only way this front end could change the
+      # question without saying so.
+      if [[ ${#SELECTOR[@]} -gt 0 ]]; then
+        echo "thread-safety-docker.sh: one selector at a time (got '${SELECTOR[0]}' and '$1')" >&2
+        exit 2
+      fi
       SELECTOR=("$1") ;;
     *) echo "thread-safety-docker.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
   esac
@@ -103,15 +113,34 @@ command -v docker >/dev/null 2>&1 || {
 
 if [[ "$REBUILD" -eq 1 ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "==> building image '$IMAGE'"
+  # EXIT 2, NOT DOCKER'S 1. A failed image build is "the checker could not run"
+  # and must not be reported as 1, which this script's own contract spends a
+  # paragraph defining as "the tree has findings".
   docker build ${PLATFORM_ARGS[@]+"${PLATFORM_ARGS[@]}"} \
-    -t "$IMAGE" -f "${REPO_ROOT}/docker/Dockerfile" "${REPO_ROOT}/docker"
+    -t "$IMAGE" -f "${REPO_ROOT}/docker/Dockerfile" "${REPO_ROOT}/docker" || {
+    echo "thread-safety-docker.sh: could not build the image '$IMAGE'" >&2
+    exit 2
+  }
 fi
 
-# Bind-mounted read-write like every other front end here, though this one
-# writes nothing: the checks read source and build nothing, and the temporary
-# trees the self-test needs live in the container's own /tmp.
+# Bind-mounted read-write like every other front end here. The checks read
+# source and build nothing, and the temporary trees the self-test needs live in
+# the container's own /tmp - but "reads only" would be too strong: importing
+# thread_safety leaves __pycache__ beside it, which is why this is not a :ro
+# mount.
+#
+# `python3 <path>` RATHER THAN THE PATH ALONE, which is the same argument
+# check_thread_safety_all.py makes for starting its own drivers through
+# sys.executable, and here it is load-bearing rather than tidy: this front end
+# exists to be run from Windows, Git for Windows defaults to core.autocrlf=true,
+# and the kernel - not Python - is what reads a shebang, so a `#!/usr/bin/env
+# python3` with a CR on the end gives `env: 'python3\r': No such file or
+# directory` from a file nobody has touched. .gitattributes pins *.py to LF, but
+# a git attribute only applies at CHECKOUT, so a clone older than that pin still
+# carries CRLF; naming the interpreter does not care either way, and drops the
+# dependency on the mount preserving an executable bit at the same time.
 exec docker run --rm ${PLATFORM_ARGS[@]+"${PLATFORM_ARGS[@]}"} \
   -v "${REPO_ROOT}:/work" \
   -w /work \
   "$IMAGE" \
-  "$CHECKER" ${SELECTOR[@]+"${SELECTOR[@]}"}
+  python3 "$CHECKER" ${SELECTOR[@]+"${SELECTOR[@]}"}

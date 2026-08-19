@@ -20,3 +20,18 @@
 # core.autocrlf=true, a Windows checkout would hand bash a CRLF script and the
 # container would die on line 1 of a file nobody had touched.
 *.sh text eol=lf
+
+# Python is LF for exactly the same reason, and the reason is the SHEBANG and
+# not the language: CPython reads CRLF source without complaining, but nothing
+# ever gets that far, because the kernel is what reads `#!/usr/bin/env python3`
+# and it hands `env` a program name with a CR still on the end -
+#     /usr/bin/env: 'python3\r': No such file or directory
+# The lint job's thread-safety checks are executed by path (ci.yml,
+# scripts/ci-linux.sh, scripts/ci-linux-docker.sh), and two of those routes run
+# inside the Linux container from a WINDOWS host - scripts\ci-linux-docker.bat
+# and scripts\thread-safety-docker.bat - so a core.autocrlf=true checkout would
+# hand the container a file it cannot start, one file type over from the .sh
+# rule above. A pin is not retroactive, so the container also GREPS for this
+# (scripts/ci-linux-docker.sh's CRLF guard) and the two front ends name the
+# interpreter rather than relying on the shebang at all.
+*.py text eol=lf
