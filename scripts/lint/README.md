@@ -41,6 +41,7 @@ formatters, instead of everywhere ctest runs.
 | `thread_safety_rules.txt` | The declarations: the allowlist, and every preprocessor-skipped region with the reason it is not scanned. |
 | `check_thread_safety_units.py` | Driver one: the classifier, one declaration at a time, in-process. |
 | `check_thread_safety_selftest.py` | Driver two: the whole command over synthetic trees, for reach and exit codes. |
+| `check_thread_safety_all.py` | The three above, cheapest first, stopping at the first failure. **The definition** of what the `lint` job runs — ci.yml and both Linux runners call this rather than listing the three themselves. |
 | `mutate_thread_safety.py` | Disables one guard at a time and asserts which driver notices. **In no CI job** — a sweep is tens of minutes. Run it when the checker itself changes. |
 | `.ruff.toml` | Extends `tools/data_pipeline/pyproject.toml`, so this directory is linted under the rule set that file NAMES rather than under the installed ruff's defaults. |
 
@@ -54,8 +55,22 @@ pip install libclang==18.1.1
 sudo apt-get install -y clang          # or CLANG=<path>, or NSE_CLANG_RESOURCE_DIR=<dir>
 ```
 
-Then, cheapest first — which is the order the `lint` job runs them in, so a
-broken classifier is known before anything reads a verdict about the engine:
+Then, one command:
+
+```sh
+scripts/lint/check_thread_safety_all.py
+```
+
+That runs all three, cheapest first — so a broken classifier is known before
+anything reads a verdict about the engine — and stops at the first failure. It
+is not a shortcut past the job: it is **the same file** `scripts/ci-linux.sh`,
+`scripts/ci-linux-docker.sh` and `.github/workflows/ci.yml` call, so what it
+runs and what CI runs cannot drift apart. (About a minute here, against a
+`lint` job that also formats 200-odd C++ files and lints 50-odd Python ones.)
+
+Reach for the three directly when you want something finer — a flag, or one of
+them under a profiler. They take different flags, which is why the wrapper
+forwards none:
 
 ```sh
 scripts/lint/check_thread_safety_units.py      # the classifier's own table
@@ -63,8 +78,13 @@ scripts/lint/check_thread_safety.py            # the engine declares no shared m
 scripts/lint/check_thread_safety_selftest.py   # the checker still refuses what it claims to
 ```
 
-All three are also what `scripts/ci-linux.sh lint` runs, alongside the two
-formatters.
+The wrapper takes a selector (`units`, `engine`, `selftest`) to run one of
+them, which is how `ci.yml` keeps three separately named steps: a red run in
+the hosted UI still says which of the three went red.
+
+**Not on Linux?** The `lint` job is Linux-only, and so is this. From a Mac or a
+Windows host, run it in the CI image — [`docker/README.md`](../../docker/README.md)
+has the one-liner.
 
 **Exit status:** `0` clean, `1` the tree has findings, `2` the checker could not
 run. Keeping the last two apart is what lets a caller tell a red engine from a
