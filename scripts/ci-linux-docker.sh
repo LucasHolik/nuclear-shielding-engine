@@ -179,15 +179,12 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     scripts/format.sh --check
     echo "==> ruff check tools/data_pipeline scripts/lint"
     ruff check tools/data_pipeline scripts/lint
-    # Cheapest first: the classifier's table is in-process and takes well under
-    # a second, so a broken classifier is known before anything reads a verdict
-    # about the engine.
-    echo "==> thread safety (the classifier's own table)"
-    scripts/lint/check_thread_safety_units.py
-    echo "==> thread safety (engine AST scan)"
-    scripts/lint/check_thread_safety.py
-    echo "==> thread safety (the checker's own self-test)"
-    scripts/lint/check_thread_safety_selftest.py
+    # ONE CALL, and which three drivers that is - cheapest first, stopping at
+    # the first failure - is that file's business rather than this one's. The
+    # same call is in ci.yml and ci-linux.sh, which is what stops the three
+    # copies of a command list drifting apart while `ci parity`, which compares
+    # job NAMES, stays green.
+    scripts/lint/check_thread_safety_all.py
   }
 
   for job in $JOBS; do
