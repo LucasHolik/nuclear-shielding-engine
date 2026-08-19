@@ -1,0 +1,294 @@
+CHANGES - PHASE 9, STAGE G2b-C0f (ONE DEFINITION OF THE THREAD-SAFETY TRIO)
+===========================================================================
+
+What this file is: the working record of the work next.txt asked for, written
+as it landed, on the model of the changes_G1.txt, changes_G2a.txt and
+changes_next.txt this project kept for earlier stages. It is raw material for
+the review, not documentation - the durable version of everything here is
+already in plan.txt's "G2b-C0f" record, ARCHITECTURE.md, the three READMEs and
+the new file's own header. Retire it when the review closes, as the others
+were.
+
+Branch:  claude/next-txt-implementation-a45kbb
+Base:    4f1aaa4 (Merge pull request #95 - scripts/lint explains itself)
+Commits: one, the whole stage plus the fold-in, every check green at it
+           b5ae43a  the wrapper, its three callers, the docs, and the plan
+Date:    2026-08-19
+Plan:    next.txt (now plan.txt, "G2b-C0f - ONE DEFINITION OF THE
+         THREAD-SAFETY TRIO, AND A WAY TO RUN IT")
+
+
+WHAT THIS IS, AND WHAT IT DELIBERATELY IS NOT
+----------------------------------------------
+
+IS: plumbing. One new file that IS the definition of what the `lint` job's
+thread-safety half runs and in what order, three callers changed to call it,
+and the four documentation touches that follow. The convenience the request
+asked for - one command, without the formatters - falls out of the fix rather
+than the other way round.
+
+IS NOT: any change to the checker. NO C++, NO CMAKE, AND NOTHING UNDER
+scripts/lint/thread_safety/ IS TOUCHED, so the engine's verdict cannot have
+moved - and it did not: 113 sources, 43 translation units, clean, before and
+after. No CI JOB and no runner's default job list changed either, which is why
+`ci parity` reads exactly the matrix it read before.
+
+THE DEFECT THIS CLOSES IS A DRIFT RISK, not a wrong answer anybody has seen:
+the three copies of "these three drivers, in this order" could have diverged
+with every check in the repository staying green.
+
+
+DIFF AT A GLANCE
+----------------
+
+    .github/workflows/ci.yml                |  16 ++-
+    ARCHITECTURE.md                         |   2 +-
+    docker/README.md                        |  21 ++-
+    next.txt                                | 246 ------------------  DELETED
+    plan.txt                                |  95 +++
+    scripts/README.md                       |   6 +-
+    scripts/ci-linux-docker.sh              |  15 +-
+    scripts/ci-linux.sh                     |  14 +-
+    scripts/lint/README.md                  |  28 +++-
+    scripts/lint/check_thread_safety_all.py | 145 +++++++++++++  NEW
+
+Nothing under engine/, app/, cli/, tests/ or tools/ changed. The one workflow
+file changed is three `run:` lines and the comment above them; no job, no
+matrix, no default job list.
+
+
+THE FINDING (what turned a convenience into a fix)
+===================================================
+
+THE THREE COMMANDS WERE WRITTEN OUT IN THREE PLACES AND NOTHING COMPARED THEM:
+
+    .github/workflows/ci.yml           442, 444, 446   (three named steps)
+    scripts/ci-linux.sh                194, 196, 198   (run_lint)
+    scripts/ci-linux-docker.sh         186, 188, 190   (run_lint, in-container)
+
+VERIFIED AGAIN HERE that this is all of them: ci-mac.sh and ci-windows.bat
+carry no lint job at all, which is the Linux-only rule holding.
+
+AND `ci parity` CANNOT SEE IT, by construction rather than by oversight:
+tests/process/check_ci_parity.cmake compares job NAMES and PLATFORMS, in both
+directions, and nothing about what a job DOES. It reads one `SELECTED=(...)` /
+`set "JOBS=..."` line per runner and the job/OS matrix out of the workflow. So
+a fourth driver added to two of the three, the order changed in one, or a flag
+added in another would all have stayed green: the job is still called `lint`
+and still runs on Linux.
+
+That is the same failure the sanitiser flags are held to one definition to
+avoid - two halves agreeing on the name while doing different things. The
+difference was that the sanitiser leg has the rule written down and this did
+not. So the shape of the answer was not "add a way to run them" but "make one
+definition of what the trio is, and have everybody call it".
+
+
+T1 - THE WRAPPER (scripts/lint/check_thread_safety_all.py, NEW)
+================================================================
+
+Executable, in the family the other three are named into, 145 lines of which
+most are the header saying why it exists.
+
+  * NO ARGUMENTS runs all three, CHEAPEST FIRST, STOPPING AT THE FIRST
+    FAILURE. Not a new policy - exactly what the three CI callers did - and
+    the order carries the argument their comments already spelled out: the
+    classifier's table is in-process and sub-second, so a broken classifier is
+    known before anything reads a verdict about the engine.
+  * A SELECTOR (`units`, `engine`, `selftest`) runs one, which is what lets
+    ci.yml keep three separately named steps.
+  * ONE SUMMARY LINE at the end, in the shape the three drivers already print
+    their own, and ONLY for the trio: with a selector the driver's own last
+    line already says more than a wrapper repeating it underneath could.
+  * THE EXIT CODE IS THE FAILING DRIVER'S, PASSED THROUGH UNFLATTENED, so the
+    distinction the checker works to keep - 1 the TREE has findings, 2 the
+    CHECKER could not run - survives the wrapper instead of collapsing into
+    "something failed". This is the one thing a wrapper is most likely to get
+    wrong and it is driven below.
+  * NO ARGUMENT PASSTHROUGH, a decision and not an omission: the drivers take
+    different flags (`--no-real-tree` is the self-test's alone; `--repo`,
+    `--rules`, `--jobs`, `--format` the scan's), so forwarding would mean the
+    wrapper knowing which driver understood what - more than "these three, in
+    this order". Anything finer is the driver, run directly.
+  * NO DEPENDENCY PREFLIGHT OF ITS OWN: `environment` already refuses a
+    missing libclang with the pip line and exit 2 before argparse, and the
+    first driver to run hits it. A second copy would be a second sentence to
+    keep in step with the first.
+  * PYTHON, NOT SHELL: it is the language of the three things it wraps, it is
+    formatted and linted by the job that already covers scripts/lint, and a
+    .sh would need a .bat twin the moment anybody wanted it off a Windows host
+    without the container.
+
+TWO SMALL THINGS THE PLAN DID NOT SPECIFY, both written at the code:
+
+  * IT RUNS THE DRIVERS THROUGH `sys.executable` RATHER THAN THEIR SHEBANGS.
+    They are executable and stay so, but a checkout on a filesystem without an
+    executable bit would fail to start them for a reason having nothing to do
+    with thread safety; naming the interpreter also guarantees all four
+    processes are the same Python.
+  * THE FAILURE SENTENCE SAYS WHAT ACTUALLY HAPPENED. It only claims to be
+    "stopping" when drivers remain: the last one failing leaves nothing to
+    stop, and a wrapper that announces a stop that did not occur is a small
+    version of the thing this whole family of checks refuses.
+
+
+T2 - THE THREE CALLERS CALL IT
+===============================
+
+  * ci.yml keeps its three steps AND THEIR NAMES, each now calling the wrapper
+    with a selector, because a step name is what the hosted UI shows and a red
+    run must still say WHICH of the three went red. What moved out of that
+    file is the paths and the order; what stays is three step names, which is
+    what the file is for.
+  * ci-linux.sh's run_lint and ci-linux-docker.sh's run_lint call it BARE,
+    three lines each becoming one. Their THREADS comment blocks stay - they
+    explain why the job carries this at all, which is not the wrapper's
+    business - and each gained a sentence naming the drift the single call
+    closes.
+
+NO JOB CHANGED, NO DEFAULT JOB LIST CHANGED.
+
+
+T3 - MAC AND WINDOWS, THROUGH THE CONTAINER (option (a), and it was RUN)
+=========================================================================
+
+The plan offered two answers and recommended the first: document the one-liner
+and change no code, or add a `--thread-safety` flag to the two docker runners.
+OPTION (a) TAKEN. The image already carries libclang and clang, and the
+container's command is overridable - the runner's own `docker run` passes
+`bash scripts/ci-linux-docker.sh` as one - so:
+
+    scripts/ci-linux-docker.sh lint            # once, to get the image built
+    docker run --rm -v "$PWD:/work" -w /work \
+      nse-ci-linux-docker scripts/lint/check_thread_safety_all.py
+
+It costs nothing, adds no name to a namespace whose words are CI's JOB names,
+and cannot drift from anything. Option (b) was not taken because (a) is not
+awkward - and a runner that accepts a word ci.yml has no job for is precisely
+the drift the parity case exists to refuse.
+
+NEXT.TXT MARKED THIS "NOT VERIFIED HERE" AND REQUIRED IT BE RUN BEFORE BEING
+WRITTEN INTO A README. IT WAS RUN. The image was built from docker/Dockerfile
+and the one-liner above ran the trio green inside it, 55.1 s.
+
+ONE DEVIATION, AND IT IS THIS SESSION'S NETWORK RATHER THAN THE PROJECT'S: pip
+inside a container build here cannot verify the agent proxy's TLS, so the image
+was built with that proxy's CA added in one extra layer. Same Dockerfile, same
+pins, same packages otherwise - and the command under test is the documented
+one, unmodified. A reviewer on an ordinary network builds the image with the
+runner and skips that.
+
+WHAT WAS NOT RUN: the Windows SPELLING (cmd's `%CD%`, PowerShell's `${PWD}`,
+for `$PWD`), for want of a Windows host. It is one line in docker/README.md and
+it is flagged here and in plan.txt rather than passed off as driven.
+
+
+T4 - THE DOCS
+==============
+
+  * scripts/README.md - a task-table row beside "Format the tree", which is
+    the existing precedent for a lint step that is also its own entry point,
+    plus a clause in the `lint/` paragraph saying the directory's half of the
+    job is one command.
+  * scripts/lint/README.md - "Running it" becomes the one command, with the
+    three kept below it as what to reach for when something finer is wanted,
+    and the selector explained. The file table gains a row.
+  * docker/README.md - the `lint` job row now says "one call to
+    check_thread_safety_all.py" instead of "the three thread-safety steps",
+    and a short section carries T3's one-liner with the reason there is no
+    runner flag for it.
+  * ARCHITECTURE.md - CHECKED RATHER THAN ASSUMED, the way C0e's plan checked.
+    The scripts/lint row ENUMERATES the tools ("Two drivers... A third tool,
+    mutate_thread_safety.py"), so with a fourth entry point that CI itself
+    calls the row no longer read true. One clause added, naming it as the
+    definition and why it exists.
+
+
+THE FOLD-IN
+============
+
+plan.txt gains the "G2b-C0f" record (95 lines) and next.txt is deleted, which
+is how C0d and C0e closed. The record carries the finding, what landed, the
+measurements below, and what was deliberately left.
+
+
+THE NUMBERS, ALL RUN IN THIS SESSION
+-------------------------------------
+
+Container: clang 18.1.3, libclang 18.1.1, Python 3.11.15, ruff 0.16.1,
+clang-format 22.1.8, x86-64 Linux.
+
+  * THE TRIO IS 54.5 s run as three commands (the pre-change baseline, taken
+    before anything was edited) and 52.8 s through the wrapper inside
+    `scripts/ci-linux.sh lint`, whose whole run is 57.6 s - so these checks
+    are still essentially the whole of that job, which is what the request was
+    about. Same three, same order, same output: 218 unit assertions over 64
+    declarations and 15 rules files (0.15 s of parsing), 113 engine sources /
+    43 translation units clean, 75 self-test assertions.
+  * EACH SELECTOR RUNS ITS ONE - `units`, `engine`, `selftest` - each printing
+    its own driver's summary line and nothing else.
+  * STOP-AT-FIRST-FAILURE DRIVEN THREE WAYS rather than read:
+      - a classifier returning None for every field: the units report 8
+        failures, the wrapper exits 1, and the other two never start;
+      - `double g_acceptance_scratch` added to engine/src/version.cpp: the
+        units pass, the scan reports it, the run ends at 14.5 s instead of
+        55 s with the self-test unrun;
+      - the rules file moved aside: the scan exits 2 and THE WRAPPER RETURNS
+        2, not 1 - the exit-code distinction survives.
+    Every mutation was restored and the tree is clean (`git status`).
+  * THE LAST-DRIVER CASE: with the self-test unrunnable, the wrapper reports
+    the failure without claiming to stop anything.
+  * `ci parity` GREEN AND UNCHANGED: "ci parity ok: 2 legs, 8 workflow jobs
+    agreeing with 7 runners", which is the baseline next.txt recorded before
+    any edit.
+  * THE CONTAINER ROUTE: image built, one-liner green at 55.1 s (see T3 for
+    the one deviation).
+  * `scripts/format.sh --check` green (202 C++ files, 55 Python) and `ruff
+    check tools/data_pipeline scripts/lint` green under the pinned 0.16.1,
+    the new file included. The wrapper was reformatted once by `ruff format`
+    and re-checked.
+  * THE MUTATION HARNESS STILL DRIVES ITS DRIVERS BY PATH: one row re-run
+    (`findings-exit-code-is-zero`, caught by the self-test the ledger names,
+    23.6 s), and `--list` still reports 76 guards. Untouched by this change.
+  * THE FULL SUITE GREEN: 473/473 in 175.6 s (Release, NSE_BUILD_APP=OFF).
+    Run because the conventions ask for it before a commit, not because
+    anything here could have moved it.
+  * `.github/workflows/ci.yml` STILL PARSES, and its lint job's last three
+    `run:` lines are the three selector calls.
+
+
+WHAT WAS NOT DONE
+------------------
+
+  * IT DOES NOT SPLIT `thread-safety` OUT AS A CI JOB. It would cost five
+    files plus parity declarations, spin up another hosted runner installing
+    clang again for no extra coverage, and - the deciding part - take the
+    checks OUT of `lint`, so `scripts/ci-linux.sh lint` would quietly stop
+    covering them. The request was for a local entry point; a job is not one.
+  * IT DOES NOT TEACH `ci parity` TO COMPARE JOB BODIES. That is the complete
+    fix for the drift above and a much larger idea: the parser reads a job
+    list, and reading a job's CONTENTS means deciding what counts as the same
+    command in YAML, bash and cmd. The wrapper makes re-inlining a command the
+    awkward thing to do rather than the natural one, which is enough for now.
+    If it recurs, that is the fix, and it belongs to the parity case.
+  * IT DOES NOT CLOSE future_work.txt FW-4 (a), (b) or (c) - three tests in
+    the checker that prove less than their neighbours. This is about how the
+    checker is INVOKED; doing both would put a test-tightening pass inside a
+    plumbing change.
+  * NO FULL MUTATION SWEEP (one row of 76; the 27.6 min figure in plan.txt's
+    C0e record is not re-measured here), and no Debug build - nothing here is
+    compiled.
+  * docs/edge_cases.txt TAKES NOTHING. Nothing here is a behaviour that is
+    odd-but-correct; it is a refactor with a new entry point.
+  * THE WINDOWS SPELLING OF THE ONE-LINER IS DOCUMENTED AND UNRUN (see T3).
+
+
+HOW TO CHECK THIS
+------------------
+
+    scripts/lint/check_thread_safety_all.py           # all three, ~1 min
+    scripts/lint/check_thread_safety_all.py units     # one of them
+    scripts/ci-linux.sh lint                          # the job it defines
+    ctest --test-dir <build> -R "ci parity"           # unchanged matrix
+
+and, from a Mac or Windows host, T3's two lines.
