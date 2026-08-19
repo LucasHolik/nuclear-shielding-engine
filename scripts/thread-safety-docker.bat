@@ -44,7 +44,10 @@ rem           -h, --help       show this help
 rem
 rem Exit status is the checker's, unchanged: 0 clean, 1 the tree has findings,
 rem 2 the checker could not run. A front end that collapsed the last two would
-rem throw away the distinction between a red engine and a broken check.
+rem throw away the distinction between a red engine and a broken check. This
+rem script's OWN failures - no Docker, the wrong container mode, a bad argument,
+rem an image that will not build - are 2 for the same reason: none of them is a
+rem finding about the tree.
 rem
 rem Portability notes are ci-linux-docker.bat's, for the same reasons:
 rem   * every tool runs via `call`, so a docker that resolves to a .bat/.cmd
@@ -53,8 +56,17 @@ rem   * errors are checked with `if errorlevel 1`, not `||`;
 rem   * argument parsing is a plain goto loop, not a parenthesized for-body;
 rem   * the file is CRLF (enforced by .gitattributes) - cmd misparses goto
 rem     labels in LF-only batch files. The .sh twin is pinned to LF by the same
-rem     file, and the checker it runs is Python read by the container's own
-rem     interpreter, so nothing this script mounts can be broken by a CR.
+rem     file.
+rem
+rem THE CHECKER IS STARTED AS `python3 <path>` AND NOT BY ITS SHEBANG, and on
+rem this host that is the load-bearing line rather than a nicety. Git for
+rem Windows defaults to core.autocrlf=true, and it is the container's KERNEL,
+rem not Python, that reads a shebang - so a `#!/usr/bin/env python3` carrying a
+rem CR fails as `env: 'python3\r': No such file or directory`, from a file
+rem nobody has touched. .gitattributes pins *.py to LF, but a git attribute
+rem applies only at CHECKOUT, so a clone older than that pin still has CRLF
+rem copies; naming the interpreter does not care either way. (The same CR is
+rem what scripts/ci-linux-docker.sh greps for before it starts a job.)
 
 setlocal
 
@@ -79,11 +91,20 @@ if /i "%~1"=="--help"           goto :show_help
 if /i "%~1"=="-h"               goto :show_help
 rem The checker's own selectors, passed through unchanged - not job names, and
 rem not aliases for any. check_thread_safety_all.py is what rejects a wrong one.
-if /i "%~1"=="units"            (set "SELECTOR=units" & goto :next_arg)
-if /i "%~1"=="engine"           (set "SELECTOR=engine" & goto :next_arg)
-if /i "%~1"=="selftest"         (set "SELECTOR=selftest" & goto :next_arg)
+if /i "%~1"=="units"            goto :take_selector
+if /i "%~1"=="engine"           goto :take_selector
+if /i "%~1"=="selftest"         goto :take_selector
 echo thread-safety-docker.bat: unknown option '%~1' (try --help) 1>&2
 exit /b 2
+:take_selector
+rem Refused rather than last-one-wins, as in the .sh twin: the checker takes
+rem ONE, so silently dropping the first of two would run something other than
+rem what was asked for.
+if not "%SELECTOR%"=="" (
+  echo thread-safety-docker.bat: one selector at a time ^(got '%SELECTOR%' and '%~1'^) 1>&2
+  exit /b 2
+)
+set "SELECTOR=%~1"
 :next_arg
 shift
 goto :parse_args
@@ -123,16 +144,19 @@ goto :image_ready
 :build_image
 echo ==^> building image '%IMAGE%'
 call docker build %PLATFORM_ARGS% -t "%IMAGE%" -f "%CD%\docker\Dockerfile" "%CD%\docker"
-if errorlevel 1 exit /b 1
+rem 2, NOT docker's 1: an image that will not build is "the checker could not
+rem run", and 1 is this script's own word for "the tree has findings".
+if errorlevel 1 exit /b 2
 
 :image_ready
 rem %CD% is a Windows path; Docker Desktop translates it. The exit code is the
-rem checker's own - passed straight out, never rewritten to 1.
+rem checker's own - passed straight out, never rewritten to 1. python3 names the
+rem interpreter for the CR reason in the header.
 call docker run --rm %PLATFORM_ARGS% ^
   -v "%CD%:/work" ^
   -w /work ^
   "%IMAGE%" ^
-  "%CHECKER%" %SELECTOR%
+  python3 "%CHECKER%" %SELECTOR%
 exit /b %ERRORLEVEL%
 
 :show_help

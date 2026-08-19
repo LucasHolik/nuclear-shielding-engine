@@ -68,8 +68,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 # THE DEFINITION: the three drivers, cheapest first, with the sentence each
-# caller used to echo above it. Adding a fourth is a row here and nothing else -
-# which is the whole point of the file.
+# caller used to echo above it. WHAT a fourth would be, and in WHAT ORDER, is
+# this row and nothing else - which is the point of the file. Two things would
+# still have to hear about it, and neither can silently disagree about the
+# order: ci.yml, which names one step per driver so the hosted UI can say which
+# went red, and the two thread-safety-docker front ends, which list the
+# selectors they accept so that a wrong word is refused before Docker starts.
+# Both fail loudly rather than quietly - a missing step runs nothing, an unknown
+# selector is exit 2.
 DRIVERS: tuple[tuple[str, str, str], ...] = (
     ("units", "check_thread_safety_units.py", "the classifier's own table"),
     (

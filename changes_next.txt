@@ -371,3 +371,121 @@ NOT DONE, AND SAID PLAINLY
     second image rather than reporting anything false. FW-5, with what it would
     take; not fixed here, because fixing it means touching three files this
     change has no other business in.
+
+
+================================================================
+THE REVIEW OF THIS FILE (2026-08-19)
+================================================================
+
+Branch:  claude/review-changes-bugs-c9psql, from 3db1af4 (both merges in)
+Scope:   everything above, read against the code it describes.
+
+WHAT WAS RE-RUN RATHER THAN READ (this session, x86-64 Linux, clang 18.1.3 /
+libclang 18.1.1 / Python 3.11.15 / clang-format 22.1.8 / ruff 0.16.1):
+
+  * THE TRIO THROUGH THE WRAPPER, green: 218 unit assertions over 64
+    declarations and 15 rules files, 113 engine sources / 43 translation units
+    clean, 75 self-test assertions - the same numbers this file reports.
+  * THE WRAPPER'S OWN BEHAVIOUR, driven against stub drivers rather than
+    inferred: each selector runs its one; a middle driver failing with 2 stops
+    the run, returns 2 and never starts the self-test; the LAST driver failing
+    returns 1 and does not claim to stop anything; a wrong word is refused. The
+    exit-code passthrough was also driven for real - with libclang uninstalled
+    the run ends at exit 2, not 1.
+  * `ci parity`: "2 legs, 8 workflow jobs agreeing with 7 runners", unchanged
+    with both new front ends present.
+  * `scripts/format.sh --check` green under the pins (202 C++ files, 55 Python)
+    and `ruff check tools/data_pipeline scripts/lint` green.
+  * THE FULL SUITE GREEN, 473/473 in 131.9 s (Release, NSE_BUILD_APP=OFF) -
+    run because the conventions ask for it before a commit, not because
+    anything here could have moved it.
+  * THE CONTAINER HALF WAS NOT RE-RUN: this session has a docker CLI and no
+    daemon at all. C0f's and C0f(ii)'s container timings stand as that session
+    reported them; nothing below rests on them.
+
+ONE REAL DEFECT, AND IT IS ON THE ONE ROUTE THE FOLLOW-UP EXISTS TO SERVE
+-------------------------------------------------------------------------
+
+BOTH FRONT ENDS STARTED THE CHECKER BY ITS SHEBANG, FROM THE ONE HOST THAT
+CANNOT AFFORD IT. `docker run ... "$IMAGE" scripts/lint/check_thread_safety_all.py`
+leaves the container's KERNEL to read `#!/usr/bin/env python3`, and Git for
+Windows defaults to core.autocrlf=true, so a Windows checkout hands it a
+shebang with a CR on the end:
+
+    /usr/bin/env: 'python3\r': No such file or directory
+
+from a file nobody has touched. .gitattributes pinned *.bat, *.nse and *.sh and
+NOT *.py. This is exactly the failure docs/edge_cases.txt already records under
+"Windows first-run triage", one file type over - and the .bat asserted immunity
+to it in its own header ("the checker it runs is Python read by the container's
+own interpreter, so nothing this script mounts can be broken by a CR"), which is
+true of the SOURCE, which CPython reads happily, and false of the shebang, which
+is what starts it. THE SAME HOLE PREDATES THIS STAGE: ci-linux-docker.sh's
+run_lint has always started these drivers by path, so `lint` in the container
+from a Windows host was already exposed; C0f inherited it rather than introduced
+it, and the new front ends are the route where it bites first, having no guard
+in front of them at all.
+
+FIXED THE THREE WAYS THE EXISTING ENTRY SAYS THIS SHAPE HAS TO BE FIXED:
+
+  * .gitattributes pins `*.py text eol=lf` - the next checkout;
+  * scripts/ci-linux-docker.sh's CRLF guard now greps scripts/lint/*.py as well
+    as scripts/*.sh, with the refresh line to match - the checkouts older than
+    the pin, which an attribute cannot reach;
+  * both thread-safety-docker front ends run `python3 <path>` - the route that
+    does not pass through that guard. It is also the argument
+    check_thread_safety_all.py already makes for starting its own drivers
+    through sys.executable, and it drops the dependency on a bind mount
+    preserving an executable bit at the same time.
+  * docs/edge_cases.txt's entry now says the recurrence and all three; the
+    docker/README.md one-liner names the interpreter for the same reason.
+  * DRIVEN: a CRLF .py under scripts/lint is caught by the guard and the job
+    stops before any of it runs; `python3 <crlf file>` runs; the pin is a no-op
+    on the tree as it stands (`git add --renormalize .` moves nothing, and no
+    committed .py contains a CR).
+
+TWO SMALLER ONES, BOTH IN THE NEW FRONT ENDS
+---------------------------------------------
+
+  * A FAILED IMAGE BUILD EXITED 1 - which both scripts spend a paragraph
+    defining as "the tree has findings". An image that will not build is "the
+    checker could not run", so both now exit 2, like every other failure of
+    their own (no docker, wrong container mode, bad argument). Driven on the .sh
+    here, since this session has no daemon: the build fails and the exit is 2.
+  * TWO SELECTORS WERE ACCEPTED AND THE LAST ONE SILENTLY WON.
+    `thread-safety-docker.sh units engine` ran `engine`. That is the only way
+    these front ends could change the question without saying so, so both now
+    refuse a second selector with exit 2.
+
+THREE CLAIMS CORRECTED WHERE THEY STOOD
+----------------------------------------
+
+  * check_thread_safety_all.py: "Adding a fourth is a row here and nothing else"
+    - it is also a step in ci.yml and a word in each front end's selector list.
+    Both fail loudly rather than silently, which is the point worth making, so
+    the comment now makes that one.
+  * thread-safety-docker.sh: the mount is "read-write ... though this one writes
+    nothing" - importing the package leaves __pycache__ beside it. Reworded, and
+    it is why the mount is not :ro.
+  * scripts/lint/README.md: the wrapper row said "the three above", where the
+    row immediately above it is the RULES FILE. Named instead.
+
+WHAT THIS REVIEW DID NOT DO
+----------------------------
+
+  * THE .bat IS STILL UNRUN - no Windows host here either. It gained a
+    goto-label restructure for the selector guard (the `%~1` is still in scope
+    at the label, and nothing new expands inside a parenthesised block), two
+    words on the `docker run` line, and one changed exit code. Checked by eye
+    against ci-linux-docker.bat's precedent, and that is all it is.
+  * NO CONTAINER RUN AT ALL, per above. The `python3` change is what a Windows
+    or Mac host would exercise first, and it is the one line in this review not
+    driven end to end.
+  * `--amd64` AGAINST AN ALREADY-BUILT NATIVE IMAGE still runs the cached image
+    under a --platform it was not built for, since `docker image inspect` asks
+    nothing about architecture. Inherited from ci-linux-docker.sh verbatim, not
+    introduced here, and left alone rather than fixed in one of two twins.
+  * FW-5 (the image name in five places) LEFT OPEN, as this file argues.
+  * NO MUTATION SWEEP, and no C++ or CMake file is touched, so the engine's
+    verdict cannot have moved - and did not: 113 sources, 43 translation units,
+    clean, before and after.
