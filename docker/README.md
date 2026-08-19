@@ -107,8 +107,10 @@ words are CI's job names, and one that `ci.yml` has no job for is the drift the
 `ci-*`: that check globs its runners out of `scripts/ci-*.{sh,bat}`, broadly on
 purpose, so an unrecognised file there is an error rather than a silent skip.
 
-They also build no code and leave nothing behind: the container build dirs
-described above the heading belong to the job runner, not to these two.
+They also build no code and leave no build tree behind: the container build
+dirs described above the heading belong to the job runner, not to these two.
+(Not *nothing*, and the mount is read-write for that reason — importing the
+checker's package leaves `__pycache__` beside it.)
 
 ## Caveats
 

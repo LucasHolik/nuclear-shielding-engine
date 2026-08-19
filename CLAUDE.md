@@ -116,8 +116,9 @@ and do not let it drift from the code.
   intended redundancy, since a drifting default is exactly what it is for. `lint`
   is the static-check job — formatting for **both** languages under the pinned
   formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and
-  the **thread-safety check** (`scripts/lint/check_thread_safety.py`, plus the
-  self-test that drives it) — and it is
+  the **thread-safety check** (three drivers — the classifier's unit table,
+  `scripts/lint/check_thread_safety.py`, and the self-test that drives it — run
+  through `scripts/lint/check_thread_safety_all.py`) — and it is
   Linux-only for a different reason from `app-smoke`'s: these tools read
   committed source and return the same verdict on every OS, so the other
   platforms would buy nothing, where the C++ jobs exist *because* the platform
@@ -129,7 +130,17 @@ and do not let it drift from the code.
   with the reason it is not scanned, an undeclared one is an error, and
   `docs/edge_cases.txt` carries both halves. It needs libclang and a clang
   installation, which is why it is a lint step and not a ctest case — that
-  dependency has no business in the engine's build. A runner's job must reproduce the
+  dependency has no business in the engine's build. **Its three drivers are one
+  definition too**, and for the same reason the sanitiser flags are:
+  `check_thread_safety_all.py` says which three and in what order, and every
+  caller — ci.yml and both Linux runners — goes through that file rather than
+  naming a driver by path. `ci parity` reads job names and platforms and never a
+  job's BODY, so three re-inlined copies of the list could drift apart while
+  every check stayed green; that is what the wrapper exists to stop, and this
+  sentence is the rule against undoing it. One copy of the ORDER remains and is
+  deliberate: ci.yml names a step per driver so a red hosted run says which of
+  the three went red, so a fourth driver needs a step there as well as a row in
+  the wrapper. A runner's job must reproduce the
   ci.yml job of the **same name on the same OS**, including which platforms it
   runs on. Changing a job means changing it in both. This is not tidiness:
   the local runners are the only CI most changes ever see, so a job that

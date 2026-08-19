@@ -64,8 +64,12 @@ scripts/lint/check_thread_safety_all.py
 That runs all three, cheapest first — so a broken classifier is known before
 anything reads a verdict about the engine — and stops at the first failure. It
 is not a shortcut past the job: it is **the same file** `scripts/ci-linux.sh`,
-`scripts/ci-linux-docker.sh` and `.github/workflows/ci.yml` call, so what it
-runs and what CI runs cannot drift apart. (About a minute here, against a
+`scripts/ci-linux-docker.sh` and `.github/workflows/ci.yml` call, so the paths
+cannot drift and the two runners cannot disagree about the order. One remainder,
+said rather than glossed: `ci.yml` names a step per driver — so a red hosted run
+still says which of the three went red — and three steps in an order are a
+second copy of that order, so a fourth driver added here needs a step there too
+or it simply never runs in the hosted job. (About a minute here, against a
 `lint` job that also formats 200-odd C++ files and lints 50-odd Python ones.)
 
 Reach for the three directly when you want something finer — a flag, or one of
