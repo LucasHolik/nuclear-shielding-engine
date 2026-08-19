@@ -19,8 +19,9 @@ formatters — the thread-safety checker, which asks clang's AST whether the
 engine still holds anything two worker threads would share. `format.sh` is the
 formatter and is not in there. Both halves run in the `lint` job — and its
 half is **one command**, `lint/check_thread_safety_all.py`, which is both how
-to run those checks without the formatters and the single definition of what
-the `lint` job runs and in what order.
+to run those checks without the formatters and the one definition of which
+checks the `lint` job runs. (`ci.yml` still names a step per driver, so the
+ORDER has one more copy there; [`lint/README.md`](lint/README.md) says why.)
 
 | Task                        | Linux / macOS         | Windows                  |
 | --------------------------- | --------------------- | ------------------------ |
@@ -31,7 +32,7 @@ the `lint` job runs and in what order.
 | The Windows CI jobs         | —                     | `ci-windows.bat`         |
 | The sanitiser leg (ASan+UBSan) | `sanitiser/sanitise-linux.sh` (add `--docker` on a Mac) | `sanitiser/sanitise-linux-docker.bat` |
 | Format the tree             | `format.sh`           | `format.sh` via the container runner's `lint` job |
-| The thread-safety checks, without the rest of `lint` | `lint/check_thread_safety_all.py` (Linux) — or `thread-safety-docker.sh` (any host with Docker, and the only way on a Mac) | `thread-safety-docker.bat` |
+| The thread-safety checks, without the rest of `lint` | `lint/check_thread_safety_all.py` (Linux) — or `thread-safety-docker.sh` (any host with Docker, and what a Mac needs to get CI's answer) | `thread-safety-docker.bat` |
 
 ## `build.sh` — configure, build, and test in one step (Linux and macOS)
 
