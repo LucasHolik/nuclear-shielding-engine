@@ -82,9 +82,15 @@ The wrapper takes a selector (`units`, `engine`, `selftest`) to run one of
 them, which is how `ci.yml` keeps three separately named steps: a red run in
 the hosted UI still says which of the three went red.
 
-**Not on Linux?** The `lint` job is Linux-only, and so is this — the checks need
-libclang and a clang installation. From a Mac or a Windows host, run them in the
-CI image, which carries both:
+**Not on Linux?** The `lint` job is Linux-only, and so is this — but note WHICH
+half of that is the reason. A Windows box has no clang installation to put the
+question to. A **Mac has one**, and `pip install libclang` works there, so
+running this natively will appear to succeed — and answer about a different
+tree: the verdict is one host's AST, so Apple's `#if` branches are live where
+CI's Linux ones are not, and `scan.py` names a macOS `/tmp` (a symlink to
+`/private/tmp`) as exactly the shape of fault its path handling guards against.
+The container is how a non-Linux host gets **the answer CI gets** rather than
+an answer:
 
 ```sh
 scripts/thread-safety-docker.sh          # a Mac (or any host with Docker)
