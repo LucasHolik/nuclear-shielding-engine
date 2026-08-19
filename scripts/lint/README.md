@@ -41,7 +41,7 @@ formatters, instead of everywhere ctest runs.
 | `thread_safety_rules.txt` | The declarations: the allowlist, and every preprocessor-skipped region with the reason it is not scanned. |
 | `check_thread_safety_units.py` | Driver one: the classifier, one declaration at a time, in-process. |
 | `check_thread_safety_selftest.py` | Driver two: the whole command over synthetic trees, for reach and exit codes. |
-| `check_thread_safety_all.py` | The three above, cheapest first, stopping at the first failure. **The definition** of what the `lint` job runs — ci.yml and both Linux runners call this rather than listing the three themselves. |
+| `check_thread_safety_all.py` | The command and the two drivers above — `units`, then `engine`, then `selftest` — cheapest first, stopping at the first failure. **The definition** of what the `lint` job runs: ci.yml and both Linux runners call this rather than listing the three themselves. |
 | `mutate_thread_safety.py` | Disables one guard at a time and asserts which driver notices. **In no CI job** — a sweep is tens of minutes. Run it when the checker itself changes. |
 | `.ruff.toml` | Extends `tools/data_pipeline/pyproject.toml`, so this directory is linted under the rule set that file NAMES rather than under the installed ruff's defaults. |
 

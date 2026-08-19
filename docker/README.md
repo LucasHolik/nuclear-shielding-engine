@@ -83,8 +83,14 @@ that is no more than:
 
 ```sh
 docker run --rm -v "$PWD:/work" -w /work \
-  nse-ci-linux-docker scripts/lint/check_thread_safety_all.py
+  nse-ci-linux-docker python3 scripts/lint/check_thread_safety_all.py
 ```
+
+(`python3 <path>` rather than the path alone: the container's kernel is what
+reads a shebang, so a checkout carrying CRLF — Git for Windows' default, and
+`.gitattributes` only pins files at checkout time — would fail as
+`env: 'python3\r': No such file or directory` from a file nobody had touched.
+The two scripts above name the interpreter for that reason.)
 
 **These are not runners and they take no job names.** `ci-linux-docker.sh`'s
 words are CI's job names, and one that `ci.yml` has no job for is the drift the
