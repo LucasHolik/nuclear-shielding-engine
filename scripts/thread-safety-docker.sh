@@ -3,11 +3,16 @@
 # thread-safety-docker.sh — run the thread-safety checks in the local-CI image.
 #
 # The container route to scripts/lint/check_thread_safety_all.py, for hosts that
-# cannot run it natively. The checks need libclang AND a clang installation, and
-# the `lint` job they belong to is Linux-only (CLAUDE.md: the tools read
+# should not run it natively. The checks need libclang AND a clang installation,
+# and the `lint` job they belong to is Linux-only (CLAUDE.md: the tools read
 # committed source and answer the same on every OS, so the other platforms buy
-# nothing) — so a Mac or a Windows box has no native way to ask the question.
-# The image already carries both, for that same job.
+# nothing). On Windows that is the whole story — there is no clang installation
+# to put the question to. On a MAC there is one, and `pip install libclang`
+# works, so a native run would appear to succeed and answer about a DIFFERENT
+# TREE: the verdict is one host's AST, so Apple's `#if` branches are live where
+# CI's Linux ones are not, and thread_safety/scan.py names a macOS /tmp (a
+# symlink to /private/tmp) as exactly the shape of fault its path handling
+# guards against. The image is how either host gets the answer CI gets.
 #
 # THIS IS A FRONT END AND NOT A CHECK. It builds no code, decides nothing, and
 # adds nothing to the checks: what runs inside the container is exactly the one
