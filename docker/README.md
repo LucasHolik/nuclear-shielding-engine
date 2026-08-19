@@ -56,7 +56,26 @@ Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 | `engine-headless` | `NSE_BUILD_APP=OFF` — GUI deps never fetched. **Dependency-Inversion enforcement**: fails if engine code ever picks up a GUI dependency. |
 | `app-smoke`       | GLFW/GL 3.3/ImGui/FBO path runs and shuts down clean under software GL.                                                                  |
 | `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live.                                                                |
-| `lint`            | Formatting (C++ **and** Python) under the pinned formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and the three thread-safety steps (the classifier's unit table, the engine scan, the checker's self-test). The image carries both formatter pins, plus libclang and clang for the AST query. |
+| `lint`            | Formatting (C++ **and** Python) under the pinned formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and one call to `scripts/lint/check_thread_safety_all.py`, which is the definition of the thread-safety trio (the classifier's unit table, then the engine scan, then the checker's self-test). The image carries both formatter pins, plus libclang and clang for the AST query. |
+
+### One tool out of the `lint` job, from a Mac or Windows host
+
+The runner takes JOB names, so there is no `lint`-sized way to ask it for the
+thread-safety checks alone — but the container's command is overridable (the
+runner's own `docker run` passes `bash scripts/ci-linux-docker.sh` as one), and
+the image already carries libclang and clang for exactly this. So the trio, and
+nothing else, is:
+
+```sh
+scripts/ci-linux-docker.sh lint            # once, to get the image built
+docker run --rm -v "$PWD:/work" -w /work \
+  nse-ci-linux-docker scripts/lint/check_thread_safety_all.py
+```
+
+No flag on the runner exists for this and none should: the runner's words are
+CI's job names, and one that ci.yml has no job for is the drift the `ci parity`
+case exists to refuse. On Windows the same command, with cmd's `%CD%` (or
+PowerShell's `${PWD}`) in place of `$PWD`.
 
 Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
 `build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —
