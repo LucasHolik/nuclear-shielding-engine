@@ -621,3 +621,113 @@ SEEN AND DELIBERATELY LEFT
     do not have.
   * `--amd64` AGAINST AN ALREADY-BUILT NATIVE IMAGE, and FW-5, both as the first
     review left them.
+
+
+================================================================
+THE THIRD REVIEW OF THIS FILE (2026-08-19)
+================================================================
+
+Branch:  claude/review-changes-bugs-ik20gm, from 4fc820b (all four merges in)
+Scope:   everything above, including both earlier reviews' own fixes, read
+         against the code it describes.
+
+RE-RUN RATHER THAN READ (x86-64 Linux, clang 18.1.3, libclang 18.1.1, Python
+3.11.15, and the PINNED formatters this time - clang-format 22.1.8, ruff 0.16.1,
+which the second pass could not use):
+
+  * THE TRIO THROUGH THE WRAPPER, green, at the numbers this file reports: 218
+    unit assertions over 64 declarations and 15 rules files, 113 engine sources
+    / 43 translation units clean, 75 self-test assertions. 45.8 s here.
+  * THE WRAPPER AGAINST STUB DRIVERS, all four shapes rather than two: the
+    FIRST driver failing stops the run and says so; the MIDDLE one failing with
+    2 returns 2 and never starts the self-test; the LAST one failing returns 1
+    and claims no stop; a selector runs its one and its failure claims no stop
+    either. A wrong word and two words are both exit 2 (argparse's).
+  * THE EXIT-CODE PASSTHROUGH FOR REAL: with the bindings shadowed so libclang
+    cannot import, the engine driver's own sentence comes out and the wrapper
+    returns 2.
+  * THE WRAPPER IS CWD-INDEPENDENT - it resolves the drivers off its own
+    __file__ and the scan defaults --repo to the tree the script lives in, so
+    running it from /tmp answers about this repository, not about /tmp.
+  * THE .sh FRONT END: --help renders its own header, `bogus` and
+    `units engine` are refused with 2, `bash -n` clean, and an image that
+    cannot build (no daemon in this session) exits 2 rather than docker's 1.
+  * `ci parity` GREEN: "2 legs, 8 workflow jobs agreeing with 7 runners",
+    before and after the doc edits below.
+  * `scripts/format.sh --check` GREEN UNDER THE PINS (202 C++ files, 55 Python)
+    and `ruff check tools/data_pipeline scripts/lint` green under 0.16.1.
+  * LINE ENDINGS AND MODES: every committed .py is already LF and
+    `git add --renormalize .` moves nothing, so the new pin is still a no-op on
+    this tree; the wrapper and the .sh are 100755, the .bat 100644 and CRLF.
+  * THE FULL SUITE GREEN, 473/473 in 137.8 s (Release, NSE_BUILD_APP=OFF) - run because the
+    conventions ask for it before a commit, not because anything here could have
+    moved it. No C++ and no CMake file is touched.
+  * NOT RUN: anything needing a container (docker CLI, no daemon) or Windows.
+    The .bat is still the one file in this stage that is written rather than
+    driven; it was re-read line by line against ci-linux-docker.bat's precedent
+    (the goto-label selector guard keeps %~1 in scope, nothing new expands
+    inside a parenthesised block, every ^( ^) ^> is escaped where it has to be,
+    and `exit /b %ERRORLEVEL%` is parsed after the `call` it reports).
+
+NO FUNCTIONAL DEFECT. WHAT WAS WRONG WAS THE SAME CLAIM, IN THREE MORE DOORWAYS
+-------------------------------------------------------------------------------
+
+The second review corrected "one definition" where it looked - the wrapper's
+header and ci.yml - and left it standing everywhere else, so a reader arriving
+by any other door still got the wider claim. That is the finding, more than any
+one sentence:
+
+  * scripts/lint/README.md said what the wrapper runs and what CI runs "CANNOT
+    DRIFT APART". The paths cannot, and the two runners cannot disagree about
+    the order; ci.yml's three steps ARE a second copy of the order. It now says
+    which is which, and that a fourth driver needs a step there too.
+  * scripts/README.md called the wrapper "the single definition of what the
+    `lint` job runs AND IN WHAT ORDER" - the order being exactly the half that
+    is not single. Narrowed to which CHECKS, with the remainder named.
+  * docker/README.md said the two front ends "LEAVE NOTHING BEHIND" while the
+    script it documents explains that importing the package leaves __pycache__,
+    which is why the mount is not :ro. Narrowed to the build tree, exception
+    named.
+
+AND ONE MORE, WHICH THE SECOND REVIEW FIXED IN FOUR PLACES AND MISSED IN A
+FIFTH: scripts/README.md's task table still offered the container as "THE ONLY
+WAY ON A MAC". It is not - that is the sentence a Mac reader disproves in a
+minute, after which running the checker natively looks reasonable and answers
+about a different tree. The row now says what a Mac needs to get CI's ANSWER,
+which is what the same file's own section three headings down had already been
+corrected to say.
+
+THE RULE ITSELF WAS NEVER WRITTEN DOWN, AND NOW IS (CLAUDE.md)
+---------------------------------------------------------------
+
+This is the one that matters. C0f's whole argument was that this drift is the
+one the sanitiser flags are held to one definition to avoid, "and the difference
+was that the sanitiser leg had the rule written down and this did not" - after
+which the wrapper landed and the rule STILL was not written down. Outside the
+wrapper's own header, nothing said that ci.yml and both runners must go THROUGH
+it: re-inlining `scripts/lint/check_thread_safety_units.py` into run_lint would
+have been green, uncommented and unrefused, which is the stage's own defect one
+level up.
+
+CLAUDE.md's CI convention now carries it beside the sanitiser-flag rule it is
+modelled on, with the deliberate remainder stated (ci.yml keeps one step per
+driver so a red hosted run says which went red, so a fourth driver needs a step
+there as well as a row in the wrapper), and the enumeration in that paragraph -
+which named the scan and the self-test but not the units driver - now names all
+three and the file they are reached through.
+
+It is a RULE and not a CHECK. `ci parity` comparing job BODIES is still the
+complete fix and is still deferred, as plan.txt and the wrapper both say.
+
+WHAT THIS REVIEW DID NOT DO
+----------------------------
+
+  * ARCHITECTURE.md LEFT ALONE, checked rather than assumed: its scripts/lint
+    row says "ci.yml now calls it once per named step and the runners call it
+    bare", which is precise about the residue without spelling it out, and the
+    residue is below a seam map's altitude.
+  * NO NEW TEST. FW-6 (the wrapper pinned by nothing) is still open and is still
+    the right home for one; this pass drove the same three promises by hand a
+    third time, which is the argument for FW-6 rather than a substitute for it.
+  * FW-5 (the image name in five places) LEFT OPEN.
+  * NO MUTATION SWEEP, no Debug build, no container, no Windows.
