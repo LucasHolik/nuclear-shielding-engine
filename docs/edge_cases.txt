@@ -2276,22 +2276,84 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   scan. The exit code is the same either way (2), and the self-test asserts
   both splits, which is where the asymmetry would otherwise go unnoticed.
 
-* TWO OF THE CHECKER'S CODES ARE DECLARED UNDRIVABLE, IN WRITING (Phase 9
-  G2b-C0d). Every code check_thread_safety can emit is named in a table that
-  says which test driver provokes it, and the two drivers assert their halves
-  of that table in both directions - a code owed and not seen is a failure, and
-  so is a code seen that the table does not name. Two codes are declared as
-  driven by neither: `libclang-missing`, which is raised at import before
-  argparse has seen the command line and can only be provoked by uninstalling
-  the bindings the tests need in order to run at all; and `unclassifiable-
-  scope`, the refusal for a declaration context libclang models as none of
-  namespace, class or function, which no C++20 spelling has been found to
-  reach (G2b-C0a probed for one). ACCEPTABLE because the exemptions are
-  DECLARED with their reasons, in the same shape the rules file's [unscanned]
-  regions are: the gap cannot grow quietly, since a new code fails both drivers
-  until somebody decides where it is tested or writes down why it cannot be.
-  `unclassifiable-scope` is kept rather than deleted for the reason the whole
-  file exists - the day a construct reaches it, refusing beats guessing.
+* TWO OF THE CHECKER'S CODES ARE DRIVEN FROM OUTSIDE THE LANGUAGE THEY GUARD
+  (Phase 9 G2b-C0e; this entry replaces C0d's, which declared both undrivable).
+  Every code check_thread_safety can emit is named in a table saying which test
+  driver provokes it, and both drivers assert their halves in both directions.
+  NOTHING IS EXEMPT NOW, and what took the place of the two exemptions is odder
+  than a gap:
+    - `unclassifiable-scope`, the refusal for a declaration context libclang
+      models as none of namespace, class or function, is reached by a `static`
+      inside an OBJECTIVE-C METHOD BODY, parsed as objective-c++ by the unit
+      driver. The old reason - no C++20 spelling reaches it - is still true and
+      stays true; what was wrong was the conclusion that the code could not
+      therefore be driven. So the row asserts a refusal for a construct the
+      engine cannot contain, which is exactly what the branch is for: a context
+      libclang models and this checker does not.
+    - `libclang-missing` is provoked by shadowing clang.cindex on a
+      subprocess's PYTHONPATH, and the string is still never emitted anywhere -
+      the refusal is prose and SystemExit(2), raised at import before argparse
+      has read the command line, so there is no Result to carry a code and
+      `--format json` gets the text message too. The scenario pins the exit
+      code and the stream split, and the driver records the code by hand.
+  ACCEPTABLE, and worth writing down rather than glossing, because both are
+  claims a reader would otherwise have to re-derive: the first row can never
+  fire over engine code, and the second is a roster member its own test cannot
+  read. The alternative for the first - deleting the branch, since no C++
+  reaches it - is the one this whole file refuses: the day a construct does,
+  refusing beats guessing.
+
+* TWO CAPS IN THE CLASSIFIER TURN AN ACCEPTANCE INTO A REFUSAL (Phase 9
+  G2b-C0e). Both are bounds on a walk whose length the SOURCE decides, and both
+  were arbitrary numbers with nothing written about them until their boundaries
+  were measured:
+    - THE 32-TOKEN CAP on a declaration's leading tokens. The classifier reads
+      those tokens for one question, `constexpr`, which libclang does not
+      expose for a variable, and stops when it meets the declaration's own name
+      - a name that never arrives means the tokens came out of a macro and do
+      not describe this declaration, which is refused rather than believed.
+      Nine template parameters fit; TEN DO NOT, so
+      `template <10 params> constexpr int kTen = 1;` is refused as
+      `unclassifiable-decl` where the nine-parameter version is a constant.
+    - THE 16-RECORD CAP on the climb out of nested anonymous records, which
+      answers which scope a field's name is really injected into. Fifteen
+      levels are answered normally; SIXTEEN come back `anonymous-union-member`
+      - so at namespace scope a writable object is refused under the cap's code
+      instead of the ordinary one, and inside a named class an ORDINARY MEMBER,
+      which is accepted at fifteen, is refused at sixteen.
+  ACCEPTABLE, and the decision is to keep them with the behaviour written down
+  here and pinned by rows AT THE BOUNDARY (nine accepted, ten refused; fifteen
+  answered, sixteen not). The measurement is what argues for keeping them:
+  neither cap can turn a refusal into an acceptance, so what they cost is a
+  false positive on code no engine has - ten template parameters on one
+  variable, or sixteen nested anonymous unions - and what they buy is a bound
+  on work driven by the input. THE ALTERNATIVE WAS CONSIDERED AND REFUSED:
+  giving "the cap bit" a code of its own is the most honest reading, and it
+  would grow the checker's interface to describe a construct nobody writes.
+  Both numbers are named constants in classify.py, next to that reasoning.
+  (One spelling could not be pinned as measured: a const member at namespace
+  scope, which would show the same acceptance-to-refusal step there, does not
+  compile at all - a union with a const member has a deleted default
+  constructor - so the accepted side of the pair is pinned inside a named
+  class, where it compiles.)
+
+* TWO TESTS IN THE SCAN'S WALK GUARD ONE PROPERTY, AND NEITHER CAN BE MISSED
+  ALONE (Phase 9 G2b-C0e). A cursor outside the scan roots is stepped over with
+  its whole subtree, and separately, a cursor is only classified when the walk
+  could name its file. Turn either off and nothing changes: the first prunes
+  before the second is reached, and the second refuses what the first would
+  have let through. Turn BOTH off and the checker classifies declarations
+  inside <vector> - the self-test reports 23 failures. So the mutation harness
+  carries all three rows: two declared uncaught with this reason, and one that
+  disables the pair together and is caught. ACCEPTABLE, and the same shape as
+  the rules parser's line-range twin below, with one difference worth naming:
+  this redundancy is not free, because the FIRST test is also what makes a scan
+  affordable - one synthetic translation unit costs 0.4 s pruned and 1.5 s not,
+  for the same 34 findings, and a translation unit's AST is mostly standard
+  library. The pair is kept for that reason rather than in spite of it: one is
+  a cost guard that happens to be sufficient, the other a correctness guard
+  that happens to be redundant, and the day the walk is rearranged the
+  surviving one is the one that must not be dropped.
 
 * AND ONE GUARD IN THE RULES PARSER CANNOT BE MADE TO FAIL (Phase 9 G2b-C0d).
   An [unscanned] entry's line range is refused twice: once for having no `-` in

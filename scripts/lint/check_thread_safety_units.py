@@ -50,7 +50,7 @@ sys.path.insert(0, str(HERE))
 from check_thread_safety_selftest import CODE_HOMES, codes_owned_by  # noqa: E402
 from thread_safety import environment, scan  # noqa: E402
 from thread_safety import rules as rules_module  # noqa: E402
-from thread_safety.classify import verdict  # noqa: E402
+from thread_safety.classify import is_injecting_record, verdict  # noqa: E402
 from thread_safety.environment import ci  # noqa: E402
 from thread_safety.result import CODES, Refusal  # noqa: E402
 
@@ -62,12 +62,19 @@ class Case:
     `code` is None for a construct that must NOT be reported - half this table
     is that half, and it is the harder half to get right: nearly every accepted
     row below is a FALSE POSITIVE some revision of this checker produced.
+
+    `language` is what the snippet is parsed AS, and it exists for one row: the
+    only known spelling that reaches `unclassifiable-scope` is Objective-C++,
+    and a table whose parser hard-codes `-x c++` cannot ask about it. It
+    defaults to c++ rather than being spelled on every row, which is the whole
+    argument for a default - one row uses it.
     """
 
     name: str
     code: str | None
     source: str
     note: str
+    language: str = "c++"
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +199,18 @@ DECLARATIONS: list[Case] = [
         "unclassifiable-decl",
         "struct Table { int n; };\ntemplate <typename T> Table g_var_template;",
         "libclang models no type for a variable template, so the const "
-        "question cannot be put to it - and the checker walked past it",
+        "question cannot be put to it - and the checker walked past it. TYPE "
+        "INVALID: the first of the four shapes on this one cursor kind",
+    ),
+    Case(
+        "<deduction guide for S>",
+        None,
+        "template <class T> struct S { S(T); };\nS(int) -> S<int>;",
+        "A DEDUCTION GUIDE IS NOT AN OBJECT, and it is exposed as the same "
+        "bare unmodelled declaration with a name as the variable template "
+        "above - so it was reported as shared mutable state, advising the "
+        "author to make an object const that is not an object. TYPE "
+        "FUNCTIONPROTO, which is what separates it from the other three",
     ),
     # --- namespace scope, accepted -----------------------------------------
     Case("kConst", None, "constexpr double kConst = 1.0;", "a compile-time constant"),
@@ -421,7 +439,8 @@ DECLARATIONS: list[Case] = [
         "struct P { int a; int b; };\n"
         "int f() { static auto [x, y] = P{1, 2}; return x + y; }",
         "A STATIC STRUCTURED BINDING, as libclang spells the decomposition. No "
-        "type to ask, at a scope every worker shares",
+        "type to ask (TYPE AUTO, the third shape), at a scope every worker "
+        "shares",
     ),
     Case(
         "[x, y]",
@@ -438,7 +457,100 @@ DECLARATIONS: list[Case] = [
         "one NAME inside a static binding. libclang hands the names over as "
         "well as the decomposition and reports no storage class for them; the "
         "scan reports the decomposition once and drops these, so a verdict "
-        "here would be the same construct counted twice",
+        "here would be the same construct counted twice. THE FOURTH SHAPE, and "
+        "the one that shows the type test is not a proxy for the others: its "
+        "type is the CONCRETE element type (INT), not the AUTO of the "
+        "decomposition it belongs to",
+    ),
+    # --- the two caps, pinned AT THE MEASURED BOUNDARY -----------------------
+    # A row past the edge would pin that a cap exists and not where it is, which
+    # is the half of the answer that cannot drift. Both caps are named constants
+    # in classify.py, both change an ANSWER when they bite, and both change it
+    # in the safe direction - see docs/edge_cases.txt.
+    Case(
+        "kNine",
+        None,
+        "template <"
+        + ", ".join(f"typename T{i}" for i in range(9))
+        + "> constexpr int kNine = 1;",
+        "NINE TEMPLATE PARAMETERS FIT under the 32-token cap on a "
+        "declaration's leading tokens, so `constexpr` is read and the constant "
+        "is accepted",
+    ),
+    Case(
+        "kTen",
+        "unclassifiable-decl",
+        "template <"
+        + ", ".join(f"typename T{i}" for i in range(10))
+        + "> constexpr int kTen = 1;",
+        "TEN DO NOT. The scan gives up before it reaches the name, so the "
+        "tokens are not trusted to describe this declaration, `constexpr` is "
+        "not believed, and a compile-time constant is refused. A false "
+        "positive in the safe direction, and the boundary is here",
+    ),
+    Case(
+        "slot",
+        "shared-mutable",
+        "static " + "union { " * 15 + "int slot; double alt;" + " };" * 15,
+        "FIFTEEN NESTED ANONYMOUS UNIONS still reach the namespace around "
+        "them, so the ordinary const question is asked and this one is refused "
+        "for being writable - the right answer, for the right reason",
+    ),
+    Case(
+        "slot",
+        "anonymous-union-member",
+        "static " + "union { " * 16 + "int slot; double alt;" + " };" * 16,
+        "SIXTEEN DO NOT. The climb gives up, the scope comes back unknown, and "
+        "the same object is refused under the cap's answer instead. Same "
+        "direction as the token cap: a refusal either way here, and an "
+        "acceptance turning into a refusal at class scope below",
+    ),
+    Case(
+        "slot",
+        None,
+        "struct Holder { "
+        + "union { " * 15
+        + "int slot; double alt;"
+        + " };" * 15
+        + " };",
+        "THE SAME BOUNDARY WHERE IT COSTS SOMETHING: inside a named class the "
+        "climb lands on the class, so these are ordinary members and accepted",
+    ),
+    Case(
+        "slot",
+        "anonymous-union-member",
+        "struct Holder { "
+        + "union { " * 16
+        + "int slot; double alt;"
+        + " };" * 16
+        + " };",
+        "...and at sixteen the same ordinary member is REFUSED. This is the "
+        "pair that shows what the cap costs - an acceptance becoming a "
+        "refusal, never the reverse. (The const-member spelling next.txt "
+        "quotes cannot be used here: a union with a const member has a deleted "
+        "default constructor, so at namespace scope it does not compile)",
+    ),
+    # --- a declaration context this checker does not model -------------------
+    Case(
+        "counter",
+        "unclassifiable-scope",
+        "@interface Probe\n- (int) tick;\n@end\n"
+        "@implementation Probe\n"
+        "- (int) tick { static int counter = 0; return ++counter; }\n"
+        "@end\n",
+        "A `static` INSIDE AN OBJECTIVE-C METHOD BODY. libclang models the "
+        "method as OBJC_INSTANCE_METHOD_DECL, which is none of namespace, "
+        "class or function, so the checker refuses rather than guessing - and "
+        "that is the whole point of the branch: it exists for a declaration "
+        "context libclang models and this checker does not. THE CONSTRUCT "
+        "CANNOT REACH THE ENGINE (nothing here is Objective-C, and the scan "
+        "parses `-x c++`), and the row is still worth having: what it pins is "
+        "that an unknown context is REFUSED, which is the direction that "
+        "cannot report clean over code it did not understand. The roster "
+        "called this code undrivable until it was driven; its stated reason "
+        "was that no C++20 spelling reaches it, which is still true - what "
+        "was wrong was concluding the code could not be driven at all",
+        language="objective-c++",
     ),
     Case(
         "cached",
@@ -454,8 +566,15 @@ DECLARATIONS: list[Case] = [
 # THE RULES-FILE TABLE. Same idea, different module: one malformed spelling per
 # row, and the code it must be refused under. Every one of these was a
 # subprocess before this file existed.
+#
+# A ROW'S PAYLOAD MAY BE BYTES, and one row needs it to be: a file that is not
+# valid UTF-8 cannot be spelled as a `str` at all, so writing every row through
+# `encoding="utf-8"` made the read's own failure unreachable from this table -
+# which is where it stayed until it produced a traceback and the findings exit
+# code in front of somebody. One field, and the table stays the place these
+# live.
 # ---------------------------------------------------------------------------
-RULES_CASES: list[tuple[str, str, str | None]] = [
+RULES_CASES: list[tuple[str, str | bytes, str | None]] = [
     (
         "a well-formed file",
         "[allowlist]\nengine/src/a.cpp|thing|because\n"
@@ -503,6 +622,11 @@ RULES_CASES: list[tuple[str, str, str | None]] = [
     ),
     ("a file with no entries at all", "[allowlist]\n[unscanned]\n", "rules-empty"),
     ("an empty file", "", "rules-empty"),
+    (
+        "a reason that is not valid UTF-8",
+        b"[allowlist]\na.cpp|thing|caf\xe9 - one byte of latin-1\n",
+        "rules-unreadable",
+    ),
 ]
 
 
@@ -519,17 +643,22 @@ class Report:
             self.failures.append(f"{what}\n      {detail}" if detail else what)
 
 
-def parse_snippet(source: str) -> ci.TranslationUnit:
+def parse_snippet(source: str, language: str = "c++") -> ci.TranslationUnit:
     """One snippet, in memory, with no headers and nothing on disk.
 
     `unsaved_files` is what keeps this honest: the file never exists, so a row
     cannot accidentally pick up something a previous row left behind.
+
+    The LANGUAGE is a parameter for the one row that needs it (see Case), and
+    the file name follows it: clang decides nothing from the name here - `-x`
+    does - but a `.mm` for Objective-C++ keeps a failure legible.
     """
+    name = "probe.mm" if language == "objective-c++" else "probe.cpp"
     index = ci.Index.create()
     return index.parse(
-        "probe.cpp",
-        args=["-x", "c++", "-std=c++20", "-w"],
-        unsaved_files=[("probe.cpp", source)],
+        name,
+        args=["-x", language, "-std=c++20", "-w"],
+        unsaved_files=[(name, source)],
     )
 
 
@@ -558,7 +687,7 @@ def run_declarations(report: Report) -> float:
     """Every row of the classification table. Returns the seconds it took."""
     started = time.perf_counter()
     for case in DECLARATIONS:
-        tu = parse_snippet(case.source)
+        tu = parse_snippet(case.source, case.language)
         # A SNIPPET THAT DOES NOT COMPILE IS A ROW THAT TESTS NOTHING: a
         # partial AST is exactly what an empty one looks like, which is the
         # same argument the checker itself makes about a broken translation
@@ -598,7 +727,10 @@ def run_rules(report: Report, tmp: Path) -> None:
     """Every row of the rules-file table, through the real parser."""
     path = tmp / "rules.txt"
     for label, text, want in RULES_CASES:
-        path.write_text(text, encoding="utf-8")
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text, encoding="utf-8")
         got: str | None = None
         try:
             rules_module.read_rules(path)
@@ -607,7 +739,7 @@ def run_rules(report: Report, tmp: Path) -> None:
         report.check(
             got == want,
             f"{label}: refused as {got!r}, wanted {want!r}",
-            text.replace("\n", " / "),
+            str(text).replace("\\n", " / ").replace("\n", " / "),
         )
         if got is not None:
             report.codes_seen.add(got)
@@ -636,6 +768,10 @@ def run_paths(report: Report, tmp: Path) -> None:
     outside = tmp / "outside"
     outside.mkdir(exist_ok=True)
     (repo / "engine/include/linked").symlink_to(outside, target_is_directory=True)
+    # The same shape OUTSIDE the roots, for the arm that answers "not my
+    # business": spelled inside the repository, outside the scan roots, and
+    # resolving outside the repository too.
+    (repo / "app/linked").symlink_to(outside, target_is_directory=True)
     view = tmp / "view"
     if not view.exists():
         view.symlink_to(repo, target_is_directory=True)
@@ -687,6 +823,11 @@ def run_paths(report: Report, tmp: Path) -> None:
         # enumeration cannot see, because the glob does not follow directory
         # symlinks. The test is lexical against the spelling on purpose.
         str(repo / "engine/include/linked/elsewhere.hpp"): "resolves-outside",
+        # SPELLED INSIDE THE REPOSITORY, OUTSIDE THE ROOTS, AND RESOLVING
+        # OUTSIDE IT TOO. Neither refusal applies: the file the unit actually
+        # compiled is not the repository's, so it is a foreign header like any
+        # other, and the checker has nothing to say about it.
+        str(repo / "app/linked/elsewhere.hpp"): None,
     }
     misjudged = [
         f"{name} -> {scan.foreign_include(repo, name)!r}, wanted {want!r}"
@@ -697,6 +838,34 @@ def run_paths(report: Report, tmp: Path) -> None:
         not misjudged,
         f"{len(misjudged)} out-of-root include(s) judged wrongly",
         "\n      ".join(misjudged),
+    )
+
+
+def run_absent(report: Report, tmp: Path) -> None:
+    """THE TWO QUESTIONS ABOUT SOMETHING THAT IS NOT THERE.
+
+    Both are arms that exist so a failure has a name rather than a traceback,
+    and neither had been asked: a source clang cannot open at all (the parse
+    raises before there is a translation unit to read diagnostics off, which is
+    a different path from the ordinary "this file has errors in it"), and the
+    None arm of the classifier's one public predicate, which is what a cursor
+    with no semantic parent comes back as.
+    """
+    result = scan.scan_translation_unit(
+        (str(tmp), str(tmp / "engine/src/does_not_exist.cpp"), "")
+    )
+    report.check(
+        [entry.code for entry in result.errors] == ["parse-error"]
+        and not result.findings,
+        "a source that cannot be opened at all must be a reported parse error",
+        f"errors={result.errors} findings={result.findings}",
+    )
+    for entry in result.errors:
+        report.codes_seen.add(entry.code)
+    report.check(
+        is_injecting_record(None) is False,
+        "no cursor at all does not inject anything into any scope",
+        str(is_injecting_record(None)),
     )
 
 
@@ -785,6 +954,7 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="nse-thread-safety-units-") as text:
         run_rules(report, Path(text))
         run_paths(report, Path(text))
+        run_absent(report, Path(text))
     run_environment(report)
     run_roster(report)
 
