@@ -3627,6 +3627,51 @@ pass: anything needing a container (that session had a docker CLI and no daemon)
 and anything needing Windows. The .bat remains the one file in this stage that
 is written rather than driven.
 
+A THIRD PASS FOUND NO FUNCTIONAL DEFECT EITHER, and the same claim overstated in
+three more places the second pass had not reached - which is itself the finding:
+"one definition" was corrected where the second pass looked (the wrapper's
+header, ci.yml) and left standing everywhere else, so a reader arriving by any
+other door still got the wider claim. scripts/lint/README.md said what the
+wrapper runs and what CI runs "cannot drift apart"; scripts/README.md called it
+"the single definition of what the `lint` job runs AND IN WHAT ORDER"; both now
+say what is one copy (the paths, and the order for the two runners) and what is
+not (ci.yml's step order), pointing at the same deferred fix. scripts/README.md
+also called the container "the only way on a Mac", which is the sentence the
+second pass corrected in four places for being disprovable in a minute, in a
+table row it had not read; it now says what a Mac needs to get CI's ANSWER.
+docker/README.md said the front ends "leave nothing behind" while the script it
+documents explains that importing the package leaves __pycache__, which is why
+the mount is not :ro; narrowed to the build tree, with the exception named.
+
+AND THE RULE ITSELF WENT INTO CLAUDE.md, which is the durable half the stage was
+missing. C0f's own argument was that this drift is the one the sanitiser flags
+are held to one definition to avoid, "and the difference was that the sanitiser
+leg had the rule written down and this did not" - after which the wrapper landed
+and the rule still was not written down. Nothing outside the wrapper's own
+header said that ci.yml and the runners must go THROUGH it, so re-inlining a
+driver by path would have been green, uncommented and unrefused: the same defect
+one level up. CLAUDE.md's CI convention now carries it beside the sanitiser-flag
+rule, including the deliberate remainder (ci.yml's one step per driver, so a
+fourth driver needs a step there as well as a row in the wrapper). This is a
+rule and not a check - `ci parity` comparing job bodies is still the complete
+fix, still deferred.
+
+RE-RUN IN THE THIRD PASS (x86-64 Linux, clang 18.1.3, libclang 18.1.1, Python
+3.11.15, and the PINNED formatters here - clang-format 22.1.8, ruff 0.16.1):
+the trio green through the wrapper at this file's numbers (218 unit assertions
+over 64 declarations and 15 rules files, 113 engine sources / 43 translation
+units, 75 self-test assertions), 45.8 s; the wrapper against stub drivers for
+all four shapes (first, middle and last driver failing, and a selector's one) -
+stop-at-first-failure, the tail sentence claiming a stop only when one occurred,
+and 1-vs-2 unflattened; a real missing libclang through the wrapper giving 2;
+the wrapper cwd-independent (it resolves the drivers off its own __file__);
+the .sh front end's --help, unknown word, two-selector guard, and exit 2 on an
+image that cannot build; `ci parity` green at "2 legs, 8 workflow jobs agreeing
+with 7 runners"; `scripts/format.sh --check` green (202 C++, 55 Python) and
+`ruff check tools/data_pipeline scripts/lint` green; every committed .py already
+LF, so the pin is still a no-op on this tree. NOT RE-RUN: anything needing a
+container (docker CLI, no daemon) or Windows.
+
 
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
