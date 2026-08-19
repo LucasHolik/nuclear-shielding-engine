@@ -271,10 +271,13 @@ that tested nothing.
 ## `thread-safety-docker.sh` / `.bat` — one tool out of `lint`, in the image
 
 The container route to
-[`lint/check_thread_safety_all.py`](lint/README.md), for hosts that cannot run
-it natively. The checks need libclang **and** a clang installation, and the
-`lint` job is Linux-only, so on a Mac or a Windows box this is the way to ask
-the question at all; the image already carries both for that same job.
+[`lint/check_thread_safety_all.py`](lint/README.md), for hosts that should not
+run it natively. The checks need libclang **and** a clang installation, and the
+`lint` job is Linux-only. On Windows that is the whole story — there is no clang
+to put the question to. On a **Mac** there is one, and a native run would appear
+to succeed while answering about a different tree: the verdict is one host's
+AST, so Apple's `#if` branches are live where CI's Linux ones are not. The image
+is how either host gets the answer CI gets.
 
 ```sh
 ./scripts/thread-safety-docker.sh                  # all three, cheapest first
