@@ -432,18 +432,24 @@ jobs:
         run: scripts/format.sh --check
       - name: Lint (ruff check)
         run: ruff check tools/data_pipeline scripts/lint
-      # THREE STEPS, CHEAPEST FIRST, and the order is the argument: the units
+      # THREE STEPS AND ONE DEFINITION. The order is the argument - the units
       # ask what the classifier says about one declaration (in-process, no
       # tree, well under a second), so a broken classifier is known before
       # anything reads a verdict about the engine; then the engine itself; then
       # the self-test, which drives the whole command over synthetic trees for
-      # reach and exit codes.
+      # reach and exit codes - and that argument now lives ONCE, in
+      # check_thread_safety_all.py, which the two local runners call bare. This
+      # file keeps three steps because a step NAME is what the hosted UI shows,
+      # so a red run still says which of the three went red; what it no longer
+      # keeps is its own copy of the paths and the order, which nothing
+      # compared against the runners' (`ci parity` reads job names and
+      # platforms, never a job's body).
       - name: Thread safety (the classifier's own table)
-        run: scripts/lint/check_thread_safety_units.py
+        run: scripts/lint/check_thread_safety_all.py units
       - name: Thread safety (the engine declares no shared mutable state)
-        run: scripts/lint/check_thread_safety.py
+        run: scripts/lint/check_thread_safety_all.py engine
       - name: Thread safety (the checker still refuses what it claims to)
-        run: scripts/lint/check_thread_safety_selftest.py
+        run: scripts/lint/check_thread_safety_all.py selftest
 
   # Debug configuration (assertions on; the per-history energy-conservation
   # assertion lives in Debug builds from Phase 4 on).

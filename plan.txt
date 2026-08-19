@@ -3393,6 +3393,101 @@ own mutation only with high probability. None can report a clean tree that is
 not clean, which is why they are debt rather than this stage's work.
 
 
+G2b-C0f - ONE DEFINITION OF THE THREAD-SAFETY TRIO, AND A WAY TO RUN IT
+.......................................................................
+
+next.txt asked for one command to run the thread checks without running the
+whole lint job, and looking for where that command should live found the reason
+it had to be more than a convenience. The plan is folded in here as C0e's was,
+and next.txt is gone.
+
+THE THREE COMMANDS WERE WRITTEN OUT IN THREE PLACES AND NOTHING COMPARED THEM -
+ci.yml's three named steps, ci-linux.sh's run_lint, ci-linux-docker.sh's
+run_lint. `ci parity` cannot see this and is not meant to: it compares job NAMES
+and PLATFORMS, in both directions, and nothing about what a job DOES. So a
+fourth driver added to two of the three, or the order changed in one, or a flag
+added in another, would have left every check in this repository green. That is
+the drift the sanitiser flags are held to one definition to avoid - two halves
+agreeing on the name while doing different things - and the difference was that
+the sanitiser leg had the rule written down and this did not.
+
+WHAT LANDED. scripts/lint/check_thread_safety_all.py is now the definition: the
+three drivers, cheapest first, stopping at the first failure, with the exit code
+that failed passed through unflattened, so the distinction the checker works to
+keep - 1 the TREE has findings, 2 the CHECKER could not run - survives the
+wrapper. ci.yml keeps its three step names, each calling it with a selector
+(`units`, `engine`, `selftest`), because a step name is what the hosted UI shows
+and a red run must still say WHICH of the three went red; both Linux runners
+call it bare, three lines each becoming one, their THREADS comment blocks
+staying, because those explain why the job carries this at all and that is not
+the wrapper's business. No job and no default job list changed.
+
+IT FORWARDS NO ARGUMENTS, and that is a decision. The three drivers take
+different flags (`--no-real-tree` is the self-test's alone), so a wrapper that
+forwarded them would have to know which driver understood what - the wrapper
+knowing more than "these three, in this order". Anything finer is the driver,
+run directly; they stay directly runnable and the mutation harness still invokes
+two of them by path, untouched. It also carries no dependency preflight of its
+own: `environment` already refuses a missing libclang with the pip line and exit
+2 before argparse, and a second copy of that sentence would be a second sentence
+to keep in step with the first.
+
+MAC AND WINDOWS GET THE DOCUMENTED ONE-LINER, NOT A FLAG (the plan's option (a),
+and it was RUN before it was written down). The image the runner builds already
+carries libclang and clang, and the container's command is overridable - the
+runner's own `docker run` passes `bash scripts/ci-linux-docker.sh` as one - so
+`docker run --rm -v "$PWD:/work" -w /work nse-ci-linux-docker
+scripts/lint/check_thread_safety_all.py` is the whole of it, with
+`scripts/ci-linux-docker.sh lint` as the way to get the image the first time.
+Option (b), a `--thread-safety` flag on the two docker runners, was not taken:
+the one-liner is not awkward, and it adds no name to a namespace whose words are
+CI's job names.
+
+MEASURED HERE (clang 18.1.3, libclang 18.1.1, Python 3.11.15, ruff 0.16.1,
+clang-format 22.1.8, one container):
+  * THE TRIO IS 54.5 s run as three commands and 52.8 s through the wrapper
+    inside `scripts/ci-linux.sh lint`, whose whole run is 57.6 s - so the
+    checks are still essentially the whole of that job. Same three, same order:
+    218 unit assertions over 64 declarations and 15 rules files (0.15 s of
+    parsing), 113 engine sources / 43 translation units clean, 75 self-test
+    assertions.
+  * STOP-AT-FIRST-FAILURE DRIVEN THREE WAYS rather than read: a classifier
+    returning None for every field fails the units and the run ends there
+    (exit 1, the other two never start); a `double g_acceptance_scratch` added
+    to engine/src/version.cpp passes the units, fails the scan, and ends at
+    14.5 s instead of 55 s with the self-test unrun; a moved rules file makes
+    the scan exit 2 and the wrapper returns 2, not 1.
+  * `ci parity` GREEN AND UNCHANGED: "2 legs, 8 workflow jobs agreeing with 7
+    runners", which is the baseline the plan recorded before any edit.
+  * THE CONTAINER ROUTE ACTUALLY RUN: the image built from docker/Dockerfile,
+    the one-liner above green in it at 55.1 s. ONE DEVIATION, AND IT IS THIS
+    SESSION'S NETWORK RATHER THAN THE PROJECT'S: pip inside a build here cannot
+    verify the agent proxy's TLS, so the image was built with that proxy's CA
+    added in an extra layer. Nothing else differs - same Dockerfile, same pins -
+    and the command under test is the documented one, unmodified.
+  * `scripts/format.sh --check` green (202 C++ files, 55 Python) and `ruff check
+    tools/data_pipeline scripts/lint` green, the new file included.
+  * THE MUTATION HARNESS STILL DRIVES ITS DRIVERS: one row re-run
+    (findings-exit-code-is-zero, caught by the self-test the ledger names,
+    23.6 s). The sweep was not re-run - nothing it mutates changed.
+  * THE FULL SUITE GREEN, 473/473 in 175.6 s (Release, NSE_BUILD_APP=OFF) -
+    run because the conventions ask for it before a commit, not because
+    anything here could have moved it.
+
+WHAT THIS DID NOT DO. It does not split `thread-safety` out as a CI job: that
+would take the checks OUT of `lint`, so `scripts/ci-linux.sh lint` would quietly
+stop covering them, and the request was for a local entry point. It does not
+teach `ci parity` to compare job BODIES - the complete fix for the drift above,
+and a much larger idea, since it means deciding what counts as the same command
+in YAML, bash and cmd; the wrapper makes re-inlining a command the awkward thing
+to do rather than the natural one, which is enough until it recurs. It does not
+close future_work.txt FW-4, which is about the checker's tests and not about how
+it is invoked. It touches no C++ and no CMake file, so the engine's verdict
+cannot have moved. And the Windows SPELLING of the one-liner (cmd's `%CD%` for
+`$PWD`) is written down but was not run here, for want of a Windows host - the
+command itself was.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
