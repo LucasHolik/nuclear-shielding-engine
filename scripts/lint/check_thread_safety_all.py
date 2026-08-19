@@ -46,6 +46,12 @@ With no selector it runs all three. A selector runs one, which is what lets
 ci.yml keep three separately named steps so a red run in the hosted UI still
 says WHICH of the three went red.
 
+OFF LINUX, THIS RUNS IN THE CI IMAGE, through scripts/thread-safety-docker.sh
+(a Mac, or any host with Docker) or its .bat twin (Windows). Those two are
+front ends and nothing more: they build the image if it is missing and run this
+file inside it, passing selectors and the exit status straight through. They
+add no check and no ordering, so this file stays the only definition.
+
 EXIT STATUS IS THE FIRST FAILING DRIVER'S, unchanged - so the distinction the
 checker works to keep (1 the TREE has findings, 2 the CHECKER could not run)
 survives the wrapper rather than being flattened into "something failed".

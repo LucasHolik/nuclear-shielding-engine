@@ -291,4 +291,83 @@ HOW TO CHECK THIS
     scripts/ci-linux.sh lint                          # the job it defines
     ctest --test-dir <build> -R "ci parity"           # unchanged matrix
 
-and, from a Mac or Windows host, T3's two lines.
+and, from a Mac or Windows host, the two scripts in the follow-up below.
+
+
+================================================================
+THE FOLLOW-UP (2026-08-19, after #96 merged)
+================================================================
+
+Base:    19f3a48 (Merge pull request #96 - G2b-C0f)
+Plan:    plan.txt, "G2b-C0f(ii) - THE ONE-LINER BECOMES A SCRIPT PER HOST"
+
+T3 WAS READ TOO NARROWLY. next.txt offered two answers for Mac and Windows - a
+documented one-liner, or a flag on the docker runners - and recommended the
+first, which is what landed. What was actually wanted was a SCRIPT, on the
+model of everything else in scripts/: not a command in a README to copy, and
+not the runner flag either.
+
+WHAT LANDED
+
+  scripts/thread-safety-docker.sh    NEW   host front end (Mac, or any host
+                                           with Docker; Linux does not need it)
+  scripts/thread-safety-docker.bat   NEW   the Windows twin, CRLF
+  future_work.txt                    FW-5  the image name in five places
+  plan.txt                                 the C0f(ii) record, and C0f's
+                                           "option (b) not taken" marked
+                                           superseded where it stands
+  docker/README.md, scripts/README.md, scripts/lint/README.md, and the
+  wrapper's own header: the one-liner section becomes the two scripts; a
+  scripts/README section; the wrapper says the front ends exist and add
+  nothing.
+
+Both build the image if it is missing (the same image, same Dockerfile) and run
+ONE command in it: scripts/lint/check_thread_safety_all.py. They take that
+file's own selectors (`units`/`engine`/`selftest`), `--rebuild-image`,
+`--amd64` and `--help`, and PASS THE EXIT STATUS STRAIGHT OUT - 0/1/2 - since a
+front end that flattened 1 and 2 would throw away the difference between a red
+engine and a broken check.
+
+WHY THEY ARE NOT `ci-*`, WHICH IS THE ONE SUBTLE THING HERE
+------------------------------------------------------------
+
+check_ci_parity.cmake globs the main leg's runners out of
+`scripts/ci-*.{sh,bat}`, and the glob is broad ON PURPOSE - an unrecognised
+file there is an error, because a narrow glob would skip one in silence. So a
+`ci-thread-safety.sh` would have been read as a runner of the main leg with no
+default job list, and the parity case would have refused it - correctly. The
+name keeps them out of that namespace, and the words they take are the
+checker's selectors rather than CI job names, which is the same rule from the
+other side.
+
+VERIFIED (same container as above)
+
+  * THE .sh RUNS THE TRIO GREEN IN THE IMAGE: 53.3 s inside the container
+    against 55.1 s for the raw one-liner, same three summary lines, same order.
+  * `units` alone green; `--amd64 units` green (native on this x86-64 host, so
+    it drives the flag rather than emulation); `lint` - a JOB word, the exact
+    mistake the naming is about - refused with exit 2 before docker is touched.
+  * EXIT STATUS SURVIVES THE CONTAINER: moved rules file -> 2; a static added
+    to engine/src/version.cpp -> 1. Both restored, tree clean.
+  * `ci parity` STILL "2 legs, 8 workflow jobs agreeing with 7 runners" with
+    both new files present - the same seven runners as before.
+  * `bash -n` on the .sh, and `--help` renders its own header.
+  * ARCHITECTURE.md CHECKED AND DELIBERATELY NOT CHANGED: it carries no row for
+    `format.sh` or any other host helper, so a front end adding no seam is
+    below its altitude, and the `scripts/lint/` row still reads true.
+
+NOT DONE, AND SAID PLAINLY
+
+  * THE .bat WAS NOT RUN. No Windows host here. It is a close port of
+    ci-linux-docker.bat's host half - same `call`/`errorlevel` discipline, same
+    Linux-container-mode check, CRLF enforced by .gitattributes - and it is the
+    one file in this change that is written rather than driven.
+  * THE IMAGE BUILD PATH IN BOTH IS UNRUN HERE: this container's pip cannot
+    verify the agent proxy's TLS, so the image tested against was built with
+    that CA in one extra layer, as at C0f. The `docker run` half is what was
+    driven.
+  * THE IMAGE NAME IS NOW A LITERAL IN FIVE FRONT ENDS. Same shape as the drift
+    this stage closed, an order of magnitude cheaper - a wrong copy builds a
+    second image rather than reporting anything false. FW-5, with what it would
+    take; not fixed here, because fixing it means touching three files this
+    change has no other business in.
