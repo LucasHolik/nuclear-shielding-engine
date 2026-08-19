@@ -3368,6 +3368,30 @@ prune pair (redundant with each other, and the pair IS driven), the OSError arm
 of the new rules refusal, and a canonical declaration with no file at all. It
 touches no C++ and no CMake file.
 
+THE REVIEW OF THIS STAGE FOUND ONE MORE DEFECT, AND IT WAS IN THE NEW HARNESS
+(closed 2026-08-19). Every number above was re-run and every one held, engine
+verdict included - and the instrument that produced the sweep line could report
+a green ledger over runs that never happened. mutate_thread_safety.py bounds
+each driver run, and the comment at that bound said a timeout is never counted
+as a catch; the code counted it as one, so a row whose two runs both hit the
+bound AGREED with a ledger entry of "both" and the sweep exited 0 saying the
+guard was caught. Reproduced with the bound lowered. That is the tool for
+"which lines run without being checked" passing because nothing ran - the same
+sin as `SUCCEED("not supported here")`, one level up, in the one thing here
+that no job runs. FIXED in the direction the rest of this checker takes: a
+timeout is UNANSWERED, never compared against the ledger, and fails the sweep
+naming the driver and the bound. With it, the hole beside it - `--fast` skipped
+the comparison for DECLARED BLIND SPOTS as well, so a guard the ledger excuses
+and a driver actually catches went unreported, which is the direction a ledger
+loses first with three rows declared uncaught. The 27.6 min figure above stands
+as measured at E7 and was not re-measured; six rows were re-run, four of them
+at the real bound, the slowest (the unpruned walk) at 77 s. The review also
+recorded THREE SOFT SPOTS as future_work.txt FW-4 - a refusal's JSON `message`
+rendering as a Python repr, the libclang-missing scenario pinning "some exit-2
+refusal" rather than that one, and the --jobs invariance assertion catching its
+own mutation only with high probability. None can report a clean tree that is
+not clean, which is why they are debt rather than this stage's work.
+
 
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------

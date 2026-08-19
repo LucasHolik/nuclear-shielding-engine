@@ -13,6 +13,12 @@ The `ci-*` scripts here are one CI leg — the fast gate, run before a push.
 The **sanitiser leg** is a second one, on its own nightly cadence, and it lives
 in its own directory: **[`sanitiser/`](sanitiser/README.md)**.
 
+One more directory, and it is not what its name suggests:
+**[`lint/`](lint/README.md)** holds the static checks that are **not**
+formatters — the thread-safety checker, which asks clang's AST whether the
+engine still holds anything two worker threads would share. `format.sh` is the
+formatter and is not in there. Both halves run in the `lint` job.
+
 | Task                        | Linux / macOS         | Windows                  |
 | --------------------------- | --------------------- | ------------------------ |
 | Build + test in one step    | `build.sh`            | `build.bat`              |

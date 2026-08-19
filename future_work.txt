@@ -225,5 +225,62 @@ the design has to have an answer to.
 
 
 -------------------------------------------------------------------------------
-FW-4  (next entry goes here)
+FW-4  THREE TESTS IN THE THREAD-SAFETY CHECKER PROVE LESS THAN THEIR NEIGHBOURS
+-------------------------------------------------------------------------------
+Status:   open, not blocking - none is a wrong answer
+Owner:    unassigned
+Raised:   2026-08-19 (Phase 9 G2b-C0e review)
+See also: plan.txt "G2b-C0e", scripts/lint/thread_safety/report.py,
+          scripts/lint/check_thread_safety_selftest.py
+
+C0e closed the gaps it went looking for and fixed the three defects behind
+them. Its review found one more defect in the new mutation harness (fixed
+there, and recorded in the C0e entry) and these three SOFT SPOTS, which are a
+different kind of thing: each is a check that passes for a slightly weaker
+reason than a reader would assume. None of them can report a clean tree that
+is not clean, which is why none was fixed under a review that was meant to
+close, not to widen.
+
+  (a) A REFUSAL'S `message` IN JSON IS A PYTHON REPR. `render_entry` has a
+      branch per scan-error and per declaration code, and NONE for the twenty
+      REFUSAL_CODES - so every one of them (a missing rules file, a libclang
+      too old, C0e's new `rules-unreadable`) falls to the trailing
+      `f"{entry.code}: {entry}"` and renders the whole dataclass, with the
+      sentence repeated inside it. Older than C0e; C0e's new code is simply
+      the twentieth to land there. The CODE beside it is correct and the code
+      is the interface, so nothing downstream is wrong - but the line carries
+      `# pragma: no cover` while every `--format json` refusal reaches it,
+      which is a comment asserting the opposite of what happens.
+      WHAT IT WOULD TAKE: one branch rendering `entry.detail` when a code has
+      no prose of its own (the refusals already carry their whole sentence
+      there), the stale pragma deleted, and a self-test row asserting a
+      refusal's message is not a repr.
+
+  (b) `scenario_libclang_missing` PINS "SOME EXIT-2 REFUSAL", NOT THAT ONE.
+      The scenario shadows clang.cindex on a subprocess's PYTHONPATH and
+      asserts exit 2 with prose on stderr and nothing on stdout - which is
+      also what a missing rules file or an unreadable libclang version
+      produces. So the row would still pass if the shadowing quietly stopped
+      working, and the roster would still count the code as driven (it is
+      recorded by hand, for the reason the scenario gives: nothing emits the
+      string).
+      WHAT IT WOULD TAKE: assert the CONSTANT the message must name - the
+      `pip install libclang==` line - on the precedent C0e's E3 already set
+      for the failure report's trailer, where the standard and the scan roots
+      are asserted as facts about the parse rather than as wording.
+
+  (c) THE `--jobs` INVARIANCE ASSERTION CATCHES ITS OWN MUTATION ONLY WITH
+      HIGH PROBABILITY. Removing `scan.errors.sort()` is caught because
+      forty-five entries will not come back in the same order twice - but the
+      property is statistical, and E6 says so in as many words. A smaller
+      error tree would make it flaky rather than failing.
+      WHAT IT WOULD TAKE: an in-process assertion that `scan_tree` returns
+      `scan.errors` already sorted, BESIDE the six-run property rather than
+      instead of it - the property is what proves the whole verdict is
+      arrival-order independent, and the cheap assertion is what makes the
+      one known regression exact.
+
+
+-------------------------------------------------------------------------------
+FW-5  (next entry goes here)
 -------------------------------------------------------------------------------
