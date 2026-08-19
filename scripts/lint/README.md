@@ -82,9 +82,22 @@ The wrapper takes a selector (`units`, `engine`, `selftest`) to run one of
 them, which is how `ci.yml` keeps three separately named steps: a red run in
 the hosted UI still says which of the three went red.
 
-**Not on Linux?** The `lint` job is Linux-only, and so is this. From a Mac or a
-Windows host, run it in the CI image — [`docker/README.md`](../../docker/README.md)
-has the one-liner.
+**Not on Linux?** The `lint` job is Linux-only, and so is this — the checks need
+libclang and a clang installation. From a Mac or a Windows host, run them in the
+CI image, which carries both:
+
+```sh
+scripts/thread-safety-docker.sh          # a Mac (or any host with Docker)
+```
+
+```bat
+scripts\thread-safety-docker.bat         :: Windows
+```
+
+Both take the same selectors, pass the exit status through unchanged, and run
+this same file inside the container — they add nothing to it.
+[`scripts/README.md`](../README.md) and [`docker/README.md`](../../docker/README.md)
+have the rest.
 
 **Exit status:** `0` clean, `1` the tree has findings, `2` the checker could not
 run. Keeping the last two apart is what lets a caller tell a red engine from a

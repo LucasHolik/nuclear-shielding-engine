@@ -31,7 +31,7 @@ the `lint` job runs and in what order.
 | The Windows CI jobs         | —                     | `ci-windows.bat`         |
 | The sanitiser leg (ASan+UBSan) | `sanitiser/sanitise-linux.sh` (add `--docker` on a Mac) | `sanitiser/sanitise-linux-docker.bat` |
 | Format the tree             | `format.sh`           | `format.sh` via the container runner's `lint` job |
-| The thread-safety checks, without the rest of `lint` | `lint/check_thread_safety_all.py` (Linux) | in the container — see [`docker/`](../docker/README.md) |
+| The thread-safety checks, without the rest of `lint` | `lint/check_thread_safety_all.py` (Linux) — or `thread-safety-docker.sh` (any host with Docker, and the only way on a Mac) | `thread-safety-docker.bat` |
 
 ## `build.sh` — configure, build, and test in one step (Linux and macOS)
 
@@ -267,6 +267,46 @@ A pair that doesn't exist (`app-smoke` on `windows-x64`; `lint` on
 `linux-arm64` — both jobs are Linux-only, and `lint` is x86-64 Linux only)
 **fails** at the `verdict` job rather than reporting a green tick for a run
 that tested nothing.
+
+## `thread-safety-docker.sh` / `.bat` — one tool out of `lint`, in the image
+
+The container route to
+[`lint/check_thread_safety_all.py`](lint/README.md), for hosts that cannot run
+it natively. The checks need libclang **and** a clang installation, and the
+`lint` job is Linux-only, so on a Mac or a Windows box this is the way to ask
+the question at all; the image already carries both for that same job.
+
+```sh
+./scripts/thread-safety-docker.sh                  # all three, cheapest first
+./scripts/thread-safety-docker.sh units            # or engine / selftest
+./scripts/thread-safety-docker.sh --rebuild-image  # after editing the Dockerfile
+./scripts/thread-safety-docker.sh --amd64          # what the hosted lint job is
+./scripts/thread-safety-docker.sh --help
+```
+
+```bat
+scripts\thread-safety-docker.bat                   :: the same, from Windows
+```
+
+**On Linux you do not need them** — run
+`scripts/lint/check_thread_safety_all.py` directly: same checks, no image, no
+container.
+
+Three things worth knowing about the pair:
+
+- **They are front ends, not checks.** What runs inside is exactly the one
+  command CI runs, so if a front end and the `lint` job ever disagree, the front
+  end is wrong. Neither adds a check, a flag or an ordering of its own.
+- **They take no job names, and are not called `ci-*`.** The `ci-*` runners'
+  words are CI's job names; one that `ci.yml` has no job for is the drift the
+  `ci parity` case exists to refuse. That check globs its runners out of
+  `scripts/ci-*.{sh,bat}` — broadly, so an unrecognised file there is an error
+  rather than a silent skip — which is the other half of the same reason for
+  the name. The words these do take (`units`, `engine`, `selftest`) are the
+  checker's own selectors, passed through unchanged.
+- **The exit status is the checker's**, unflattened: `0` clean, `1` the tree has
+  findings, `2` the checker could not run. Telling the last two apart is what
+  distinguishes a red engine from a broken check.
 
 ## `sanitiser/sanitise-linux.sh` — the sanitiser leg
 
