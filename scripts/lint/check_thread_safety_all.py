@@ -69,13 +69,25 @@ HERE = Path(__file__).resolve().parent
 
 # THE DEFINITION: the three drivers, cheapest first, with the sentence each
 # caller used to echo above it. WHAT a fourth would be, and in WHAT ORDER, is
-# this row and nothing else - which is the point of the file. Two things would
-# still have to hear about it, and neither can silently disagree about the
-# order: ci.yml, which names one step per driver so the hosted UI can say which
-# went red, and the two thread-safety-docker front ends, which list the
-# selectors they accept so that a wrong word is refused before Docker starts.
-# Both fail loudly rather than quietly - a missing step runs nothing, an unknown
-# selector is exit 2.
+# this row and nothing else for everything that calls this file BARE - both
+# Linux runners, and so the gate most changes actually meet.
+#
+# TWO PLACES STILL HAVE TO HEAR ABOUT A FOURTH, and they are not equally loud,
+# which is worth saying plainly rather than claiming a completeness this file
+# does not have:
+#   * the two thread-safety-docker front ends list the selectors they accept, so
+#     a word they have not been taught is refused with exit 2 before Docker is
+#     touched. LOUD, and on the first use.
+#   * ci.yml names one step per driver - so a red hosted run still says WHICH of
+#     the three went red - and that means its STEP ORDER is a second copy of the
+#     order below. QUIET: a driver added here and not given a step is simply
+#     never run in the hosted job (the runners still run it), and steps swapped
+#     there reorder the hosted run without contradicting anything.
+# The residue is ci.yml's alone and it is deliberate: the complete fix is
+# teaching `ci parity` to compare job BODIES, which is a much larger idea (see
+# plan.txt, G2b-C0f). What this file removes is the three copies of the PATHS
+# and the drift they could carry; what it leaves is one copy of the order, in
+# the one caller that has a reason to enumerate the drivers at all.
 DRIVERS: tuple[tuple[str, str, str], ...] = (
     ("units", "check_thread_safety_units.py", "the classifier's own table"),
     (

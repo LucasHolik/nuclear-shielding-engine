@@ -58,12 +58,21 @@ Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 | `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live.                                                                |
 | `lint`            | Formatting (C++ **and** Python) under the pinned formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and one call to `scripts/lint/check_thread_safety_all.py`, which is the definition of the thread-safety trio (the classifier's unit table, then the engine scan, then the checker's self-test). The image carries both formatter pins, plus libclang and clang for the AST query. |
 
+Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
+`build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —
+deliberately separate from your native macOS `build/` so Linux object files
+never clobber it. They persist on the host between runs, so only the first run
+fetches deps and does a full compile.
+
 ### One tool out of the `lint` job, from a Mac or Windows host
 
 The thread-safety checks need libclang and a clang installation, and the `lint`
-job they belong to is Linux-only — so a Mac or a Windows box has no native way
-to ask the question. The image already carries both, for that same job, and
-there is a front end per host that runs **only** those checks in it:
+job they belong to is Linux-only. A Windows box has no clang to put the question
+to at all; a Mac has one, and a native run there would appear to succeed while
+answering about a different tree — the verdict is one host's AST, so Apple's
+`#if` branches are live where CI's Linux ones are not. Either way the image is
+how a non-Linux host gets the answer CI gets, and there is a front end per host
+that runs **only** those checks in it:
 
 ```sh
 scripts/thread-safety-docker.sh                 # all three, cheapest first
@@ -98,11 +107,8 @@ words are CI's job names, and one that `ci.yml` has no job for is the drift the
 `ci-*`: that check globs its runners out of `scripts/ci-*.{sh,bat}`, broadly on
 purpose, so an unrecognised file there is an error rather than a silent skip.
 
-Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
-`build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —
-deliberately separate from your native macOS `build/` so Linux object files
-never clobber it. They persist on the host between runs, so only the first run
-fetches deps and does a full compile.
+They also build no code and leave nothing behind: the container build dirs
+described above the heading belong to the job runner, not to these two.
 
 ## Caveats
 
