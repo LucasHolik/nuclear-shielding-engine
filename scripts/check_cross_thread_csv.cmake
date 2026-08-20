@@ -40,16 +40,40 @@
 # caller already has, which is also what keeps the Windows half from being a
 # second implementation in cmd.
 #
-# Invoked as
+# Invoked FROM THE REPOSITORY ROOT as
 #     cmake -DNSE_CLI=<exe> -DNSE_CASK=<scenario> -DWORKDIR=<dir>
 #           [-DHISTORIES=n] [-DCHUNK=n] [-DTHREADS=n]
 #           -P scripts/check_cross_thread_csv.cmake
+# The three paths may be relative to that root; they are resolved below.
 
 cmake_minimum_required(VERSION 3.24)
 
 if(NOT DEFINED NSE_CLI OR NOT DEFINED NSE_CASK OR NOT DEFINED WORKDIR)
   message(FATAL_ERROR
     "check_cross_thread_csv.cmake: NSE_CLI, NSE_CASK and WORKDIR are required")
+endif()
+
+# ALL THREE MAY BE RELATIVE, and are resolved HERE, against the working
+# directory - which for every caller is the repository root. Two reasons it is
+# done here rather than left to the callers:
+#   * the arms below run with a WORKING_DIRECTORY of their own, so a relative
+#     path handed through unchanged would be resolved against the wrong place;
+#   * the callers would otherwise each have to spell an absolute path, and on
+#     the Windows runner the CI step's shell is Git Bash, whose `$PWD` is an
+#     MSYS path (`/d/a/repo`) that CMake does not read as absolute. Relative in,
+#     native absolute out, on every platform.
+get_filename_component(NSE_CLI "${NSE_CLI}" ABSOLUTE)
+get_filename_component(NSE_CASK "${NSE_CASK}" ABSOLUTE)
+get_filename_component(WORKDIR "${WORKDIR}" ABSOLUTE)
+if(NOT EXISTS "${NSE_CLI}")
+  message(FATAL_ERROR
+    "check_cross_thread_csv.cmake: no nse_cli at ${NSE_CLI}. Paths are "
+    "resolved against the working directory, which is meant to be the "
+    "repository root.")
+endif()
+if(NOT EXISTS "${NSE_CASK}")
+  message(FATAL_ERROR
+    "check_cross_thread_csv.cmake: no scenario at ${NSE_CASK}")
 endif()
 
 # THE COST, measured rather than guessed, because this runs on five runner

@@ -145,9 +145,9 @@ run_cross_thread_csv() {
   # job bodies - so five hand-written copies could have drifted apart in green.
   # ~16 s here (11.5 s + 4.1 s, 4-core x86-64).
   echo "::: cross-thread-count CSV comparison (--threads 1 vs 4) :::"
-  cmake -DNSE_CLI="${REPO_ROOT}/$1/cli/nse_cli" \
-        -DNSE_CASK="${REPO_ROOT}/examples/cask.nse" \
-        -DWORKDIR="${REPO_ROOT}/$1/cross-thread-csv" \
+  cmake -DNSE_CLI="$1/cli/nse_cli" \
+        -DNSE_CASK=examples/cask.nse \
+        -DWORKDIR="$1/cross-thread-csv" \
         -P "${SCRIPT_DIR}/check_cross_thread_csv.cmake"
 }
 
