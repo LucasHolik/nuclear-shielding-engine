@@ -40,24 +40,39 @@ void AsyncRun::start(RunSetup &setup, std::uint64_t n_histories,
   opts.cancel = &cancel_;
   running_.store(true, std::memory_order_release);
 
-  thread_ = std::thread([this, &setup, n_histories, opts] {
-    try
-    {
-      result_ = make_simulation(setup).run(n_histories, opts);
-    }
-    catch(...)
-    {
-      // Including whatever make_simulation() throws: from out here the
-      // distinction between "the run failed" and "the run could not be built"
-      // is one the caller reads off the exception, not off which call it came
-      // from.
-      error_ = std::current_exception();
-    }
-    // Published before the join rather than after it, so a caller polling
-    // running() sees the end of the run without having to wait() for it. The
-    // join in wait() is what makes `result_` and `error_` safe to read.
+  try
+  {
+    thread_ = std::thread([this, &setup, n_histories, opts] {
+      try
+      {
+        result_ = make_simulation(setup).run(n_histories, opts);
+      }
+      catch(...)
+      {
+        // Including whatever make_simulation() throws: from out here the
+        // distinction between "the run failed" and "the run could not be
+        // built" is one the caller reads off the exception, not off which call
+        // it came from.
+        error_ = std::current_exception();
+      }
+      // Published before the join rather than after it, so a caller polling
+      // running() sees the end of the run without having to wait() for it. The
+      // join in wait() is what makes `result_` and `error_` safe to read.
+      running_.store(false, std::memory_order_release);
+    });
+  }
+  catch(...)
+  {
+    // A THREAD THAT COULD NOT BE CREATED STARTED NO RUN, and the flag has to
+    // say so. It is raised before the thread exists because the thread itself
+    // lowers it - setting it afterwards would race the end of a short run -
+    // which leaves this the one path that has to put it back. Otherwise a
+    // failed start would leave running() answering "yes" for the rest of the
+    // object's life, over a run nobody ever started, while wait() refused to
+    // collect it.
     running_.store(false, std::memory_order_release);
-  });
+    throw;
+  }
 }
 
 void AsyncRun::request_cancel()

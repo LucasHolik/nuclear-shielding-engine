@@ -162,8 +162,23 @@ RunResult Simulation::run(std::uint64_t n_histories,
   };
 
   // --- the observer, throttled, called with `mu` HELD ----------------------
+  //
+  // A `final_seconds` IS THE FINAL CALL, and carrying the run's own wall clock
+  // rather than a bool is what makes G2-O7's one pinned promise - the last
+  // callback's numbers ARE the RunResult's - true of EVERY number rather than
+  // of most of them. Both fields that can drift from the result are taken from
+  // it here instead of being re-derived:
+  //   * `seconds` re-read from the clock is a few microseconds LATER than the
+  //     result's, so a progress bar's last word disagreed with the wall clock
+  //     printed beside it in the same report;
+  //   * `cancelled` mid-run means "a cancel has been seen, claiming has
+  //     stopped", but the RESULT's means STOPPED SHORT (histories <
+  //     requested), and above one thread those two disagree for a cancel
+  //     raised after the last chunk was already claimed - every history runs,
+  //     the run is complete, and the last thing the GUI is told is that it was
+  //     cancelled.
   const auto observe = [&](const std::unique_lock<std::mutex> &lock,
-                           bool final_call) {
+                           std::optional<double> final_seconds) {
     // The lock is what makes the contract in run_options.hpp true - one
     // observer call at a time, never during a merge - so it is asserted rather
     // than left to the reader of the two call sites.
@@ -173,7 +188,7 @@ RunResult Simulation::run(std::uint64_t n_histories,
     if(opts.observer == nullptr)
       return;
     const auto now = std::chrono::steady_clock::now();
-    if(!final_call && opts.observer_interval_seconds > 0.0 &&
+    if(!final_seconds && opts.observer_interval_seconds > 0.0 &&
        std::chrono::duration<double>(now - shared.last_observer).count() <
            opts.observer_interval_seconds)
       return;
@@ -183,8 +198,9 @@ RunResult Simulation::run(std::uint64_t n_histories,
     p.histories_requested = n_histories;
     p.chunks_done = shared.chunks_done;
     p.chunks_total = chunks;
-    p.seconds = elapsed();
-    p.cancelled = shared.cancel_seen;
+    p.seconds = final_seconds ? *final_seconds : elapsed();
+    p.cancelled = final_seconds ? shared.histories_done < n_histories
+                                : shared.cancel_seen;
     opts.observer->on_progress(p, tallies_);
   };
 
@@ -212,13 +228,19 @@ RunResult Simulation::run(std::uint64_t n_histories,
       shared.free_list.push_back(ready);
       shared.pool_cv.notify_one();
 
+      // The short last chunk, counted as `min(chunk, what is left)` rather
+      // than as `min(N, first + chunk) - first`: the sum in that second form
+      // overflows for an N near the top of the range and would then count a
+      // whole run's worth of histories for one chunk. Same arithmetic
+      // everywhere else, and the same reason chunk_count() is written the way
+      // it is. `first < n_histories` for every chunk index a claim can hand
+      // out, so the subtraction cannot wrap.
       const std::uint64_t first = shared.next_to_merge * opts.chunk;
-      shared.histories_done +=
-          std::min(n_histories, first + opts.chunk) - first;
+      shared.histories_done += std::min(opts.chunk, n_histories - first);
       ++shared.chunks_done;
       ++shared.next_to_merge;
     }
-    observe(lock, false);
+    observe(lock, std::nullopt);
   };
 
   // --- one chunk's histories, into the partial's own tallies ---------------
@@ -235,8 +257,10 @@ RunResult Simulation::run(std::uint64_t n_histories,
     if(npm_ != nullptr)
       neutron_loop.emplace(nav_, *npm_, cfg_, view);
 
+    // The short last chunk again, in the overflow-safe form the drain uses.
     const std::uint64_t first = index * opts.chunk;
-    const std::uint64_t last = std::min(n_histories, first + opts.chunk);
+    const std::uint64_t last =
+        first + std::min(opts.chunk, n_histories - first);
     for(std::uint64_t k = first; k < last; ++k)
     {
       // The substream is a function of (run seed, history index) and nothing
@@ -474,11 +498,12 @@ RunResult Simulation::run(std::uint64_t n_histories,
   // THE FINAL CALLBACK IS THE ONE THING PINNED ABOUT THE CADENCE (G2-O7):
   // made after every worker has joined - so still never concurrently with a
   // merge or with itself - unthrottled, and carrying exactly the RunResult's
-  // numbers. A run that threw makes none: it has no results to report, and it
-  // never reaches here.
+  // numbers, which is why it is handed `r.seconds` rather than left to read
+  // the clock again. A run that threw makes none: it has no results to report,
+  // and it never reaches here.
   {
     std::unique_lock<std::mutex> lock(shared.mu);
-    observe(lock, true);
+    observe(lock, r.seconds);
   }
   return r;
 }
