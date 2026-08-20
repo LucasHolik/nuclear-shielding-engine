@@ -20,8 +20,12 @@
 //   * the observer's invariants (G2-O7): monotone counts, and a final
 //     callback whose numbers are the RunResult's.
 //
-// Threads are not here. They are C5, and the whole point of the split is that
-// the numbers moved in this commit and nothing concurrent was in the diff.
+// THREADS ARRIVED AT C5, at the foot of this file: V-P9a (bit-identical across
+// thread counts, with a negative control), the cancellation prefix driven from
+// a FOREIGN thread rather than the observer, and G2-D9's rule that a run which
+// throws throws the same thing at 1 thread and at 8. The cases above stay
+// single-threaded on purpose - they are the ones that say the NUMBERS moved in
+// C4, in a diff with nothing concurrent in it.
 
 #include "nse/sim/simulation.hpp"
 
@@ -43,8 +47,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace nse;
@@ -121,11 +129,11 @@ struct Wiring
 };
 
 sim::RunResult run_arm(Wiring &into, std::uint64_t n,
-                       const sim::RunOptions &opts)
+                       const sim::RunOptions &opts, std::uint64_t seed = kSeed)
 {
   const Slab &s = slab();
   sim::Simulation simulation(s.navigator(), s.processes(), s.source(),
-                             s.config(), into.view(), kSeed);
+                             s.config(), into.view(), seed);
   return simulation.run(n, opts);
 }
 
@@ -442,6 +450,294 @@ TEST_CASE("a throwing observer fails the run rather than being swallowed",
   // ends up drawing a run that failed (G2-D9). Cancel by raising the flag, not
   // by throwing.
   REQUIRE_THROWS_AS(run_arm(w, kHistories, opts), std::runtime_error);
+}
+
+// --- C5: the workers -------------------------------------------------------
+//
+// Everything below runs the SAME reduction the cases above do (G2-D6: worker 0
+// is the calling thread and threads = 1 spawns nothing), so what these pin is
+// that spreading the chunks over workers changes the wall clock and nothing
+// else. Thread counts are EXPLICIT, never hardware_concurrency (G2-O6): a test
+// whose thread count depends on the machine is a test that ran differently
+// everywhere it passed. History budgets are small for the same reason - ctest
+// already runs these in parallel with each other.
+
+namespace
+{
+
+// A source that throws on chosen histories, so a run can be made to fail at a
+// chosen CHUNK. The message names the history, which is how the lowest-index
+// rule is read back.
+class ThrowingSource final : public transport::Source
+{
+public:
+  ThrowingSource(const transport::Source &inner, std::vector<std::uint64_t> at)
+      : inner_(inner), at_(std::move(at))
+  {}
+
+  transport::Particle emit(random::Rng &rng,
+                           std::uint64_t history) const override
+  {
+    for(std::uint64_t k : at_)
+      if(k == history)
+        throw std::runtime_error("history " + std::to_string(history) +
+                                 " refused to emit");
+    return inner_.emit(rng, history);
+  }
+
+private:
+  const transport::Source &inner_;
+  std::vector<std::uint64_t> at_;
+};
+
+sim::RunResult run_source_arm(Wiring &into, const transport::Source &source,
+                              std::uint64_t n, const sim::RunOptions &opts)
+{
+  const Slab &s = slab();
+  sim::Simulation simulation(s.navigator(), s.processes(), source, s.config(),
+                             into.view(), kSeed);
+  return simulation.run(n, opts);
+}
+
+// Raises the caller's flag from a thread that is NOT a worker - which is how a
+// GUI's Stop button will do it, and the half of G2-D8 the observer-driven case
+// cannot cover. It waits for the run to have merged something first, so the
+// cancel lands in the middle rather than before the first claim.
+struct ForeignCanceller : sim::RunObserver
+{
+  std::atomic<bool> *flag;
+  std::atomic<bool> merged{false};
+  std::thread thread;
+
+  explicit ForeignCanceller(std::atomic<bool> *f) : flag(f)
+  {
+    thread = std::thread([this] {
+      while(!merged.load())
+        std::this_thread::yield();
+      flag->store(true);
+    });
+  }
+
+  ~ForeignCanceller() override
+  {
+    merged.store(true); // release the thread even if the run never merged
+    thread.join();
+  }
+
+  void on_progress(const sim::RunProgress &,
+                   const transport::Tallies &) override
+  {
+    merged.store(true);
+  }
+};
+
+} // namespace
+
+TEST_CASE("V-P9a: the reduction is bit-identical across thread counts",
+          "[sim][reduction][threads][committed]")
+{
+  // Explicit counts, and 3 is in the list deliberately: a bug that only shows
+  // when the worker count does not divide the chunk count has to have somewhere
+  // to show. chunk 64 over 1200 histories is 19 chunks, so at 8 workers the
+  // pool (8 + 2) is smaller than the chunk count and BACK-PRESSURE is
+  // exercised rather than merely present.
+  const unsigned counts[] = {1, 2, 3, 8};
+  constexpr std::uint64_t kFineChunk = 64;
+
+  std::vector<std::unique_ptr<Wiring>> arms;
+  std::vector<sim::RunResult> results;
+  for(unsigned threads : counts)
+  {
+    arms.push_back(std::make_unique<Wiring>());
+    sim::RunOptions opts;
+    opts.chunk = kFineChunk;
+    opts.threads = threads;
+    results.push_back(run_arm(*arms.back(), kHistories, opts));
+  }
+
+  for(std::size_t i = 1; i < arms.size(); ++i)
+  {
+    INFO("threads " << counts[i] << " against " << counts[0]);
+    // EVERY STORED NUMBER per bin and per cell (V-P9a's wording since O9
+    // resolved): count, mean, M2 and max, not a derived summary of them.
+    require_same_tallies(*arms[i], *arms[0]);
+
+    // And every RunResult field but `seconds`, which is wall clock and is the
+    // one thing threads are supposed to change (G2-D11).
+    REQUIRE(results[i].histories == results[0].histories);
+    REQUIRE(results[i].histories_requested == results[0].histories_requested);
+    REQUIRE(results[i].cancelled == results[0].cancelled);
+    REQUIRE(results[i].chunk == results[0].chunk);
+    REQUIRE(results[i].threads == counts[i]);
+    REQUIRE(results[i].mean_source_energy == results[0].mean_source_energy);
+    REQUIRE(results[i].mean_deposited_energy ==
+            results[0].mean_deposited_energy);
+    REQUIRE(results[i].mean_escaped_energy == results[0].mean_escaped_energy);
+    REQUIRE(results[i].mean_q_released == results[0].mean_q_released);
+  }
+
+  // THE NEGATIVE CONTROL. A gate that compares two things must be shown to be
+  // capable of going red, or it is only a check that both arms ran: one
+  // different seed and the same comparison has to fail.
+  Wiring other_seed;
+  sim::RunOptions opts;
+  opts.chunk = kFineChunk;
+  opts.threads = 4;
+  run_arm(other_seed, kHistories, opts, kSeed + 1);
+  REQUIRE(other_seed.transmission.results().count() ==
+          arms[0]->transmission.results().count());
+  REQUIRE(other_seed.transmission.results().mean() !=
+          arms[0]->transmission.results().mean());
+
+  // V-P9i rides along in Debug builds: the strict per-history energy audit is
+  // asserted INSIDE the worker, so these four runs are the threaded arm of it.
+}
+
+TEST_CASE("many small chunks keep every worker fed without stalling the fold",
+          "[sim][reduction][threads][committed]")
+{
+  // THE DEADLOCK THIS EXISTS FOR, named so it cannot come back quietly: while
+  // C5 was being written a worker claimed its chunk index BEFORE taking a
+  // partial from the pool, so it could block holding a claim. When that claim
+  // was the merge front, every completed partial above it was unmergeable, the
+  // pool never refilled, and every worker ended up waiting on it. It needs
+  // many more chunks than pool slots to show, which is what this case is: 150
+  // chunks over 8 workers against a pool of 10.
+  //
+  // A REGRESSION HERE HANGS RATHER THAN FAILING, and that is worth knowing
+  // when reading a red run: ctest's own timeout is what turns it back into a
+  // failure. There is no assertion that can catch a lock nobody gets.
+  Wiring w;
+  sim::RunOptions opts;
+  opts.chunk = 8; // 150 chunks
+  opts.threads = 8;
+  const sim::RunResult r = run_arm(w, kHistories, opts);
+  REQUIRE(r.histories == kHistories);
+  REQUIRE(w.transmission.results().count() == kHistories);
+
+  // And the fold is still the fold: same run, same chunk size, one worker.
+  Wiring sequential;
+  sim::RunOptions one = opts;
+  one.threads = 1;
+  run_arm(sequential, kHistories, one);
+  require_same_tallies(w, sequential);
+}
+
+TEST_CASE("workers are capped at the chunk count", "[sim][reduction][threads]")
+{
+  Wiring w;
+  sim::RunOptions opts;
+  opts.chunk = kHistories / 2; // exactly two chunks
+  opts.threads = 8;
+  const sim::RunResult r = run_arm(w, kHistories, opts);
+  // A worker with no chunk to claim is a thread created to do nothing.
+  REQUIRE(r.threads == 2);
+  REQUIRE(r.histories == kHistories);
+}
+
+TEST_CASE("threads = 0 asks the platform, and still runs every history",
+          "[sim][reduction][threads]")
+{
+  Wiring w;
+  sim::RunOptions opts;
+  opts.chunk = kChunk;
+  opts.threads = 0;
+  const sim::RunResult r = run_arm(w, kHistories, opts);
+  // The count itself is the machine's, so it is not asserted - only that it is
+  // a legal one and that the run is whole (G2-O6: never assert a machine's
+  // hardware_concurrency).
+  REQUIRE(r.threads >= 1);
+  REQUIRE(r.threads <= 10); // ceil(1200 / 128) chunks
+  REQUIRE(r.histories == kHistories);
+  REQUIRE(w.transmission.results().count() == kHistories);
+}
+
+TEST_CASE("V-P9d above one thread - a cancelled run is a prefix, whatever the "
+          "race",
+          "[sim][reduction][cancel][threads][committed]")
+{
+  // Enough chunks that the cancel really does cut the run short in practice:
+  // a worker holds ONE claim at a time and then blocks on the pool, so once
+  // the first merge has happened only a handful of further chunks can be
+  // claimed before the flag is seen. It is still not a GUARANTEE - a machine
+  // slow enough to descheduled the canceller for the whole run would finish
+  // all forty chunks - which is why what is asserted below is the SHAPE, not
+  // a particular prefix. That is G2-D8's point rather than a weakness in the
+  // test: which m a cancel lands on is a race, and is not supposed to be
+  // otherwise.
+  constexpr std::uint64_t kLongRun = 4800;
+  constexpr std::uint64_t kLongChunk = 120; // 40 chunks
+  std::atomic<bool> cancel{false};
+  Wiring cancelled;
+  sim::RunResult r;
+  {
+    ForeignCanceller stopper(&cancel);
+    sim::RunOptions opts;
+    opts.chunk = kLongChunk;
+    opts.threads = 4;
+    opts.cancel = &cancel;
+    opts.observer = &stopper;
+    opts.observer_interval_seconds = 0.0;
+    r = run_arm(cancelled, kLongRun, opts);
+  }
+
+  REQUIRE(r.histories <= kLongRun);
+  REQUIRE((r.histories % kLongChunk == 0 || r.histories == kLongRun));
+  REQUIRE(r.cancelled == (r.histories < kLongRun));
+  REQUIRE(r.histories_requested == kLongRun);
+
+  // THE REFINED FORM, which is the assertable one above a thread: THAT run is
+  // bit-identical to an uncancelled run of exactly the count it reports.
+  Wiring reference;
+  sim::RunOptions plain;
+  plain.chunk = kLongChunk;
+  plain.threads = 1;
+  const sim::RunResult ref = run_arm(reference, r.histories, plain);
+  REQUIRE(ref.mean_deposited_energy == r.mean_deposited_energy);
+  require_same_tallies(cancelled, reference);
+}
+
+TEST_CASE("a run that throws throws the same thing at one thread and at four",
+          "[sim][reduction][threads][committed]")
+{
+  const Slab &s = slab();
+  // Both throwing histories are in the FIRST FOUR chunks, so both chunks are
+  // claimed immediately at either thread count (the first claims are handed
+  // out before any work is done) and both exceptions really happen. The lowest
+  // chunk index is then deterministic, which is the whole of G2-D9's promise:
+  // a run that fails must fail the same way however many workers it had.
+  const ThrowingSource source(s.source(), {2 * kChunk + 7, 5});
+
+  for(unsigned threads : {1u, 4u})
+  {
+    INFO("threads " << threads);
+    Wiring w;
+    sim::RunOptions opts;
+    opts.chunk = kChunk;
+    opts.threads = threads;
+    // Chunk 0 holds history 5; chunk 2 holds history 2*kChunk + 7. Chunk 0
+    // wins because it is the lower index, not because it threw first.
+    REQUIRE_THROWS_WITH(run_source_arm(w, source, kHistories, opts),
+                        "history 5 refused to emit");
+  }
+}
+
+TEST_CASE("a throwing run has no results and leaves the master half a run",
+          "[sim][reduction][threads]")
+{
+  const Slab &s = slab();
+  // A throw in chunk 2 at ONE thread: chunks 0 and 1 have merged, chunk 2 has
+  // not, and the master is left holding exactly that. Said out loud in the
+  // header because "the exception propagated and the tallies are half a run"
+  // is a trap for a GUI that catches and then draws.
+  const ThrowingSource source(s.source(), {2 * kChunk + 7});
+  Wiring w;
+  sim::RunOptions opts;
+  opts.chunk = kChunk;
+  opts.threads = 1;
+  REQUIRE_THROWS_AS(run_source_arm(w, source, kHistories, opts),
+                    std::runtime_error);
+  REQUIRE(w.transmission.results().count() == 2 * kChunk);
 }
 
 #endif // NSE_TEST_DATA_DIR
