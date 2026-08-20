@@ -38,6 +38,7 @@ add_library(nse_engine STATIC
   src/geometry/csg.cpp
   src/geometry/csg_navigator.cpp
   src/sim/simulation.cpp
+  src/sim/async_run.cpp
   src/sim/chunk_partial.cpp
   src/sim/scenario_validate.cpp
   src/sim/scenario_compile.cpp
@@ -59,4 +60,9 @@ target_include_directories(nse_engine PUBLIC
 target_include_directories(nse_engine PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+# std::thread, since G2b's chunked reduction spreads chunks over workers. The
+# engine is still GUI-free and std-only; this is the C++ standard library's own
+# threading, not a dependency. PUBLIC because consumers link the static engine.
+find_package(Threads REQUIRED)
 target_link_libraries(nse_engine PRIVATE nse_warnings)
+target_link_libraries(nse_engine PUBLIC Threads::Threads)

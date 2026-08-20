@@ -1,15 +1,24 @@
 #include "nse/sim/simulation.hpp"
 
 #include "nse/core/constants.hpp"
+#include "nse/sim/chunk_partial.hpp"
 #include "nse/tally/moment_accumulator.hpp"
 #include "nse/transport/electron_loop.hpp"
 #include "nse/transport/neutron_loop.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace nse::sim
 {
@@ -48,98 +57,429 @@ double booked_energy(const transport::Particle &p)
                             : 0.0;
   return p.weight * (p.energy + budget);
 }
+
+// Chunks of `chunk` histories, the last one short. Written this way rather
+// than as (n + chunk - 1) / chunk because that sum overflows for an n near the
+// top of the range, and a run that asked for everything would get one chunk.
+std::uint64_t chunk_count(std::uint64_t n, std::uint64_t chunk)
+{
+  return n / chunk + (n % chunk == 0 ? 0 : 1);
+}
+
+// COMPLETED-BUT-UNMERGED partials, found by chunk index. Not worth a heap:
+// back-pressure holds this to `slack` entries (G2-D7), so the scan for the
+// front is over two or three pointers.
+using Pending = std::vector<std::pair<std::uint64_t, ChunkPartial *>>;
+
+// Everything the workers share. READ THE LOCK DISCIPLINE HERE rather than
+// deducing it from the call sites: `next_chunk` and `stop` are atomics touched
+// outside the mutex - the claim is the one thing that has to be cheap - and
+// EVERY other member is guarded by `mu`, including the master tallies and the
+// run audit the drain folds into, and including the observer call.
+struct Shared
+{
+  std::atomic<std::uint64_t> next_chunk{0};
+  std::atomic<bool> stop{false};
+
+  std::mutex mu;
+  std::condition_variable pool_cv;
+  std::vector<ChunkPartial *> free_list;
+  Pending pending;
+  std::uint64_t next_to_merge = 0;
+  std::uint64_t histories_done = 0;
+  std::uint64_t chunks_done = 0;
+  bool cancel_seen = false;
+  std::uint64_t error_chunk = 0;
+  std::exception_ptr error;
+  std::chrono::steady_clock::time_point last_observer{};
+};
 } // namespace
 
 RunResult Simulation::run(std::uint64_t n_histories) const
 {
-  transport::TransportLoop loop(nav_, pm_, cfg_, tallies_);
-  transport::ElectronLoop electron_loop(nav_, cfg_, tallies_, epm_);
-  // The neutron loop exists only when a neutron process set is wired (the
-  // third loop object, D11); a neutron primary without it is a hard error.
-  std::optional<transport::NeutronLoop> neutron_loop;
-  if(npm_ != nullptr)
-    neutron_loop.emplace(nav_, *npm_, cfg_, tallies_);
-  transport::ParticleStack stack;
+  return run(n_histories, RunOptions{});
+}
 
-  tally::MomentAccumulator source_acc, deposited_acc, escaped_acc, q_acc;
+RunResult Simulation::run(std::uint64_t n_histories,
+                          const RunOptions &opts) const
+{
+  if(opts.chunk == 0)
+    throw std::invalid_argument(
+        "Simulation::run: chunk must be at least 1. A zero chunk is refused "
+        "rather than read as 'one chunk': the chunk size selects the "
+        "summation order, so a caller that computed one and got zero would be "
+        "given a different arithmetic without being told.");
 
-  const auto t0 = std::chrono::steady_clock::now();
-  for(std::uint64_t k = 0; k < n_histories; ++k)
+  const std::uint64_t chunks = chunk_count(n_histories, opts.chunk);
+
+  // WORKER 0 IS THE CALLING THREAD and runs the same body the spawned ones do
+  // (G2-D6), so `workers` is never 0, threads = 1 spawns nothing, and neither
+  // case takes a path of its own. Capped at the chunk count: a worker with no
+  // chunk to claim is a thread created to do nothing.
+  unsigned requested = opts.threads;
+  if(requested == 0)
   {
-    random::Rng rng(run_seed_, k);
-    transport::Particle primary = source_.emit(rng, k);
-    const double source_energy = booked_energy(primary);
+    requested = std::thread::hardware_concurrency();
+    if(requested == 0)
+      requested = 1; // a platform that will not say; one worker is the truth
+  }
+  const unsigned workers = static_cast<unsigned>(
+      std::min<std::uint64_t>(requested, std::max<std::uint64_t>(chunks, 1)));
 
-    transport::StepAudit hist;
-    stack.clear();
-    stack.push(primary);
-    while(!stack.empty())
+  // THE POOL IS THE BACK-PRESSURE (G2-D7), stated as one invariant rather than
+  // as a second number: in flight + pending <= pool size, so with
+  // pool = workers + slack at most `slack` completed-but-unmerged partials can
+  // exist and a worker that finds none free WAITS rather than allocating. That
+  // is what makes the memory bound in G2-O4 a bound rather than a hope, and it
+  // is the knob that trades memory against merge stall. Pooled and CLEARED
+  // rather than destroyed: cloning allocates the whole moment array, nothing
+  // at the cask's ~210 accumulators and tens of megabytes at a mesh's.
+  // Capped at the chunk count for the same reason `workers` is - a third
+  // partial for a two-chunk run is an allocation nothing can ever claim.
+  constexpr std::uint64_t kSlack = 2;
+  const std::uint64_t pool_size = std::min<std::uint64_t>(
+      workers + kSlack, std::max<std::uint64_t>(chunks, 1));
+
+  Shared shared;
+  AuditMoments audit;
+  // Held by unique_ptr because view() hands out interior pointers: the vector
+  // may reallocate, the partials may not move.
+  std::vector<std::unique_ptr<ChunkPartial>> pool;
+  pool.reserve(static_cast<std::size_t>(pool_size));
+  if(chunks > 0)
+    for(std::uint64_t i = 0; i < pool_size; ++i)
     {
-      transport::Particle p = stack.pop();
-      // Per-type dispatch (Phase 7 E1, U1) — the one structural change of
-      // the phase: photons take the existing TransportLoop untouched;
-      // electrons and positrons take the CSDA ElectronLoop. A thin
-      // non-virtual switch is deliberate while there are two loops
-      // (a Transporter interface is not warranted yet; revisit at
-      // Phase 8 when neutrons arrive).
-      transport::StepAudit a;
-      switch(p.type)
-      {
-      case transport::ParticleType::photon:
-        a = loop.transport(p, rng, stack);
-        break;
-      case transport::ParticleType::electron:
-      case transport::ParticleType::positron:
-        a = electron_loop.transport(p, rng, stack);
-        break;
-      case transport::ParticleType::neutron:
-        if(!neutron_loop)
-          throw std::logic_error(
-              "Simulation: neutron primary but no NeutronProcessManager wired");
-        a = neutron_loop->transport(p, rng, stack);
-        break;
-      default:
-        throw std::logic_error(
-            "Simulation: no transport loop for this particle type");
-      }
-      hist.deposited += a.deposited;
-      hist.escaped += a.escaped;
-      hist.vr_delta += a.vr_delta;
-      hist.q_released += a.q_released;
+      pool.push_back(std::make_unique<ChunkPartial>(tallies_));
+      shared.free_list.push_back(pool.back().get());
     }
 
-    commit_tallies(tallies_);
-    source_acc.add(source_energy);
-    deposited_acc.add(hist.deposited);
-    escaped_acc.add(hist.escaped);
-    q_acc.add(hist.q_released);
+  const auto t0 = std::chrono::steady_clock::now();
+  shared.last_observer = t0;
 
-    // V4: the loop books every VR weight game (roulette kills/boosts,
-    // stochastic split residuals) into vr_delta and every nuclear reaction's
-    // Q into q_released (Phase 8 N2, D10), so the grown per-history balance
-    //   source + vr_delta + q_released = deposited + escaped
-    // closes exactly in EVERY mode — both deltas are identically zero for
-    // photon/electron analog transport. Assert it in Debug builds. The
-    // tolerance scales with the total energy in play (source plus whatever
-    // the Q ledger injected), since a capture can deposit several MeV of S_n
-    // on top of a sub-eV neutron.
-    const double residual = source_energy + hist.vr_delta + hist.q_released -
-                            hist.deposited - hist.escaped;
-    const double scale = source_energy + std::abs(hist.q_released) + 1e-30;
-    assert(std::abs(residual) <= 1e-9 * scale &&
-           "per-history energy conservation violated");
-    (void)residual;
-    (void)scale;
+  const auto elapsed = [&t0] {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0)
+        .count();
+  };
+
+  // --- the observer, throttled, called with `mu` HELD ----------------------
+  const auto observe = [&](const std::unique_lock<std::mutex> &lock,
+                           bool final_call) {
+    // The lock is what makes the contract in run_options.hpp true - one
+    // observer call at a time, never during a merge - so it is asserted rather
+    // than left to the reader of the two call sites.
+    assert(lock.owns_lock() &&
+           "the observer must be called with the merge lock held");
+    (void)lock;
+    if(opts.observer == nullptr)
+      return;
+    const auto now = std::chrono::steady_clock::now();
+    if(!final_call && opts.observer_interval_seconds > 0.0 &&
+       std::chrono::duration<double>(now - shared.last_observer).count() <
+           opts.observer_interval_seconds)
+      return;
+    shared.last_observer = now;
+    RunProgress p;
+    p.histories_done = shared.histories_done;
+    p.histories_requested = n_histories;
+    p.chunks_done = shared.chunks_done;
+    p.chunks_total = chunks;
+    p.seconds = elapsed();
+    p.cancelled = shared.cancel_seen;
+    opts.observer->on_progress(p, tallies_);
+  };
+
+  // --- the ordered drain, called with `mu` HELD ----------------------------
+  //
+  // Fold from `next_to_merge` for as long as the front is present, releasing
+  // each partial back to the pool as it goes. THE ORDER IS THE WHOLE POINT
+  // (G2-D3): execution order is free and load-balances a heavy tail; merge
+  // order is a left fold in ascending chunk index and is a pure function of
+  // (N, chunk).
+  const auto drain = [&](std::unique_lock<std::mutex> &lock) {
+    for(;;)
+    {
+      const auto it = std::find_if(shared.pending.begin(), shared.pending.end(),
+                                   [&](const auto &entry) {
+                                     return entry.first == shared.next_to_merge;
+                                   });
+      if(it == shared.pending.end())
+        break;
+      ChunkPartial *ready = it->second;
+      shared.pending.erase(it);
+
+      ready->merge_into(tallies_, audit);
+      ready->clear();
+      shared.free_list.push_back(ready);
+      shared.pool_cv.notify_one();
+
+      const std::uint64_t first = shared.next_to_merge * opts.chunk;
+      shared.histories_done +=
+          std::min(n_histories, first + opts.chunk) - first;
+      ++shared.chunks_done;
+      ++shared.next_to_merge;
+    }
+    observe(lock, false);
+  };
+
+  // --- one chunk's histories, into the partial's own tallies ---------------
+  const auto transport_chunk = [&](ChunkPartial &into, std::uint64_t index,
+                                   transport::ParticleStack &stack) {
+    // The loops hold the partial's Tallies pointers, so they are built per
+    // chunk (G2-O5: measured at C9, not assumed to be free).
+    const transport::Tallies view = into.view();
+    transport::TransportLoop loop(nav_, pm_, cfg_, view);
+    transport::ElectronLoop electron_loop(nav_, cfg_, view, epm_);
+    // The neutron loop exists only when a neutron process set is wired (the
+    // third loop object, D11); a neutron primary without it is a hard error.
+    std::optional<transport::NeutronLoop> neutron_loop;
+    if(npm_ != nullptr)
+      neutron_loop.emplace(nav_, *npm_, cfg_, view);
+
+    const std::uint64_t first = index * opts.chunk;
+    const std::uint64_t last = std::min(n_histories, first + opts.chunk);
+    for(std::uint64_t k = first; k < last; ++k)
+    {
+      // The substream is a function of (run seed, history index) and nothing
+      // else, which is why a chunk may be transported anywhere at any time.
+      random::Rng rng(run_seed_, k);
+      transport::Particle primary = source_.emit(rng, k);
+      const double source_energy = booked_energy(primary);
+
+      transport::StepAudit hist;
+      stack.clear();
+      stack.push(primary);
+      while(!stack.empty())
+      {
+        transport::Particle p = stack.pop();
+        // Per-type dispatch (Phase 7 E1, U1) — the one structural change of
+        // the phase: photons take the existing TransportLoop untouched;
+        // electrons and positrons take the CSDA ElectronLoop. A thin
+        // non-virtual switch is deliberate while there are two loops
+        // (a Transporter interface is not warranted yet; revisit at
+        // Phase 8 when neutrons arrive).
+        transport::StepAudit a;
+        switch(p.type)
+        {
+        case transport::ParticleType::photon:
+          a = loop.transport(p, rng, stack);
+          break;
+        case transport::ParticleType::electron:
+        case transport::ParticleType::positron:
+          a = electron_loop.transport(p, rng, stack);
+          break;
+        case transport::ParticleType::neutron:
+          if(!neutron_loop)
+            throw std::logic_error("Simulation: neutron primary but no "
+                                   "NeutronProcessManager wired");
+          a = neutron_loop->transport(p, rng, stack);
+          break;
+        default:
+          throw std::logic_error(
+              "Simulation: no transport loop for this particle type");
+        }
+        hist.deposited += a.deposited;
+        hist.escaped += a.escaped;
+        hist.vr_delta += a.vr_delta;
+        hist.q_released += a.q_released;
+      }
+
+      commit_tallies(view);
+      into.audit().source.add(source_energy);
+      into.audit().deposited.add(hist.deposited);
+      into.audit().escaped.add(hist.escaped);
+      into.audit().q_released.add(hist.q_released);
+
+      // V4: the loop books every VR weight game (roulette kills/boosts,
+      // stochastic split residuals) into vr_delta and every nuclear reaction's
+      // Q into q_released (Phase 8 N2, D10), so the grown per-history balance
+      //   source + vr_delta + q_released = deposited + escaped
+      // closes exactly in EVERY mode — both deltas are identically zero for
+      // photon/electron analog transport. Assert it in Debug builds. It is a
+      // PER-HISTORY identity, so it belongs here, inside the chunk, and stays
+      // exact however the chunks are later spread over workers (V-P9i). The
+      // tolerance scales with the total energy in play (source plus whatever
+      // the Q ledger injected), since a capture can deposit several MeV of
+      // S_n on top of a sub-eV neutron.
+      const double residual = source_energy + hist.vr_delta + hist.q_released -
+                              hist.deposited - hist.escaped;
+      const double scale = source_energy + std::abs(hist.q_released) + 1e-30;
+      assert(std::abs(residual) <= 1e-9 * scale &&
+             "per-history energy conservation violated");
+      (void)residual;
+      (void)scale;
+    }
+  };
+
+  // --- one worker ----------------------------------------------------------
+  //
+  // NOTHING ESCAPES THIS FUNCTION. A worker is a thread body: an exception
+  // that left it would terminate the process, so every failure - transport,
+  // the fold, and a throwing observer alike - is captured here and rethrown by
+  // run() after the join (G2-D9).
+  const auto worker = [&] {
+    transport::ParticleStack stack;
+    std::uint64_t claimed = 0;
+    try
+    {
+      for(;;)
+      {
+        if(shared.stop.load(std::memory_order_relaxed))
+          break;
+        // IS THERE ANY WORK LEFT AT ALL? Not a claim - the counter only ever
+        // grows, so a worker that sees it past the end knows no claim of its
+        // own can succeed and may leave without touching the pool. Two things
+        // need this: a run of n = 0 has NO POOL AT ALL, so the wait below
+        // would never end, and at the tail of any run it saves each finished
+        // worker a round trip through a partial it would hand straight back.
+        if(shared.next_chunk.load(std::memory_order_relaxed) >= chunks)
+          break;
+
+        // A PARTIAL FIRST, AND THE CHUNK INDEX SECOND. The order matters and
+        // the other one deadlocks: a worker that had claimed an index but
+        // could not get a pool slot would block holding that claim, and if the
+        // claim were the merge front then every parked partial above it would
+        // be unmergeable and the pool would never refill. Taking the partial
+        // first makes "holds a claim" imply "holds a partial", which is the
+        // invariant back-pressure needs - the front chunk is then always in
+        // flight with a worker that is not blocked, so a drain is always
+        // coming. (Found by V-P9a hanging at 8 workers in Debug, which is what
+        // driving the threads is for.)
+        ChunkPartial *partial = nullptr;
+        {
+          std::unique_lock<std::mutex> lock(shared.mu);
+          // BACK-PRESSURE: wait for the drain to hand one back rather than
+          // allocating a partial the bound did not budget for.
+          shared.pool_cv.wait(lock, [&] {
+            return !shared.free_list.empty() ||
+                   shared.stop.load(std::memory_order_relaxed);
+          });
+          if(shared.stop.load(std::memory_order_relaxed))
+            break;
+          partial = shared.free_list.back();
+          shared.free_list.pop_back();
+        }
+
+        // Cancellation is polled BEFORE THE CLAIM and never inside a chunk
+        // (G2-D8). Because claims ascend from one atomic counter the claimed
+        // set is always a PREFIX {0..m-1}, and every claimed chunk runs to
+        // completion and merges - so a cancelled run's master is the left fold
+        // of a prefix. Which m it lands on is a race above one thread, and is
+        // not supposed to be otherwise.
+        if(opts.cancel != nullptr &&
+           opts.cancel->load(std::memory_order_relaxed))
+        {
+          const std::lock_guard<std::mutex> lock(shared.mu);
+          shared.free_list.push_back(partial);
+          shared.pool_cv.notify_one();
+          shared.cancel_seen = true;
+          break;
+        }
+        claimed = shared.next_chunk.fetch_add(1, std::memory_order_relaxed);
+        if(claimed >= chunks)
+        {
+          const std::lock_guard<std::mutex> lock(shared.mu);
+          shared.free_list.push_back(partial);
+          shared.pool_cv.notify_one();
+          break;
+        }
+
+        transport_chunk(*partial, claimed, stack);
+
+        // Park at this chunk's index and then drain from the front for as
+        // long as it is present. This is the whole of G2-D7's "serialised
+        // critical section, not a dedicated merging thread": the determinism
+        // comes from the ORDER, and the order is a counter, not a thread
+        // identity.
+        std::unique_lock<std::mutex> lock(shared.mu);
+        shared.pending.emplace_back(claimed, partial);
+        drain(lock);
+      }
+    }
+    catch(...)
+    {
+      const std::lock_guard<std::mutex> lock(shared.mu);
+      // LOWEST CHUNK INDEX WINS, not first in time: a run that throws should
+      // throw the SAME thing at 1 thread and at 8, which is the determinism
+      // argument applied to failures, and it costs one comparison.
+      if(!shared.error || claimed < shared.error_chunk)
+      {
+        shared.error = std::current_exception();
+        shared.error_chunk = claimed;
+      }
+      shared.stop.store(true, std::memory_order_relaxed);
+      // The partial this worker was holding is NOT returned to the pool: a
+      // chunk that threw mid-history may have left a history open in it, and
+      // the run is failing anyway. Waking every waiter is what stops the other
+      // workers blocking on a pool that will never refill.
+      shared.pool_cv.notify_all();
+    }
+  };
+
+  std::vector<std::thread> spawned;
+  spawned.reserve(workers - 1);
+  try
+  {
+    for(unsigned i = 1; i < workers; ++i)
+      spawned.emplace_back(worker);
   }
-  const auto t1 = std::chrono::steady_clock::now();
+  catch(...)
+  {
+    // A thread that could not be created is a run-level failure like any
+    // other, and the honest thing is to stop the ones that did start rather
+    // than to finish short-handed and report a number nobody asked for.
+    shared.stop.store(true, std::memory_order_relaxed);
+    {
+      const std::lock_guard<std::mutex> lock(shared.mu);
+      shared.pool_cv.notify_all();
+    }
+    for(std::thread &t : spawned)
+      t.join();
+    throw;
+  }
+  worker(); // the calling thread IS worker 0 (G2-D6)
+  for(std::thread &t : spawned)
+    t.join();
+
+  const double seconds = elapsed();
+
+  if(shared.error)
+    std::rethrow_exception(shared.error);
+
+  // Every claimed chunk completes and parks, and whoever parks the front
+  // drains it and everything contiguous above it, so a run that did not fail
+  // has nothing left pending. Checked rather than assumed: what it would
+  // otherwise hide is a run quietly reporting fewer histories than it
+  // transported.
+  if(!shared.pending.empty())
+    throw std::logic_error(
+        "Simulation::run: the reduction finished with completed chunks still "
+        "unmerged - the ordered drain lost a chunk");
 
   RunResult r;
-  r.histories = n_histories;
-  r.seconds = std::chrono::duration<double>(t1 - t0).count();
-  r.mean_source_energy = source_acc.mean();
-  r.mean_deposited_energy = deposited_acc.mean();
-  r.mean_escaped_energy = escaped_acc.mean();
-  r.mean_q_released = q_acc.mean();
+  r.histories = shared.histories_done;
+  r.histories_requested = n_histories;
+  // Stopped short is the definition, rather than "a cancel was seen": a cancel
+  // raised after the last chunk was already claimed changes nothing about the
+  // run, and reporting a complete run as cancelled would make
+  // `histories == histories_requested` and `cancelled` disagree.
+  r.cancelled = shared.histories_done < n_histories;
+  r.chunk = opts.chunk;
+  r.threads = workers;
+  r.seconds = seconds;
+  r.mean_source_energy = audit.source.mean();
+  r.mean_deposited_energy = audit.deposited.mean();
+  r.mean_escaped_energy = audit.escaped.mean();
+  r.mean_q_released = audit.q_released.mean();
+
+  // THE FINAL CALLBACK IS THE ONE THING PINNED ABOUT THE CADENCE (G2-O7):
+  // made after every worker has joined - so still never concurrently with a
+  // merge or with itself - unthrottled, and carrying exactly the RunResult's
+  // numbers. A run that threw makes none: it has no results to report, and it
+  // never reaches here.
+  {
+    std::unique_lock<std::mutex> lock(shared.mu);
+    observe(lock, true);
+  }
   return r;
 }
 
