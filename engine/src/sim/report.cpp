@@ -161,7 +161,19 @@ void write_run_summary(std::ostream &out, const RunSetup &setup,
   const Scenario &s = setup.scenario();
   out << "scenario   : " << s.name << '\n'
       << "seed       : " << s.seed << '\n'
-      << "histories  : " << result.histories << '\n'
+      << "histories  : " << result.histories;
+  // A cancelled run says so where its history count is read, not three lines
+  // down: the count IS the thing the cancellation changed.
+  if(result.cancelled)
+    out << " of " << result.histories_requested << " requested (cancelled)";
+  out << '\n'
+      // The reduction's own parameters (G2-D10). `chunk` is here because it
+      // selects the summation order and a report that does not carry it cannot
+      // be reproduced from its own contents; `threads` is here because it
+      // explains the wall clock below and, through it, the FOM (G2-D11).
+      << "reduction  : chunk " << result.chunk << ", threads " << result.threads
+      << "  (FOM is wall-clock based - compare it only at equal thread "
+         "counts)\n"
       << "wall clock : " << brief(result.seconds) << " s";
   // No histories means no per-history rate. Dividing by a substituted 1 avoids
   // the 0/0 but prints the whole wall clock as "ms/history", which is a number
@@ -291,7 +303,17 @@ void write_summary_csv(std::ostream &out, const RunSetup &setup,
 {
   const ImbueClassic classic(out);
   out << "quantity,value\n"
-      << "histories," << result.histories << '\n'
+      << "histories," << result.histories
+      << '\n'
+      // THE PARAMETERS THAT SHAPED THE RUN (G2-D10), so a summary can be
+      // reproduced from its own contents: `chunk` selects the summation order,
+      // and `histories_requested` + `cancelled` are what say whether this is
+      // the whole run that was asked for. `threads` explains `seconds` (and
+      // therefore the FOM) and nothing else.
+      << "histories_requested," << result.histories_requested << '\n'
+      << "cancelled," << (result.cancelled ? 1 : 0) << '\n'
+      << "chunk," << result.chunk << '\n'
+      << "threads," << result.threads << '\n'
       << "seconds," << full(result.seconds) << '\n'
       << "mean_source_energy_MeV," << full(result.mean_source_energy) << '\n'
       << "mean_q_released_MeV," << full(result.mean_q_released) << '\n'
