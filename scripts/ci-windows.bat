@@ -12,7 +12,8 @@ rem multi-config generator (Release and Debug share one build tree).
 rem
 rem Jobs (default: all three):
 rem     build-test       Release + /WX, engine + app + tests  (the Windows CI leg)
-rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement)
+rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement),
+rem                      plus the cross-thread-count CSV comparison (~16 s)
 rem     debug-build      Debug + /WX (per-history energy-conservation audit)
 rem There is no app-smoke job here (CI does not run one on Windows either);
 rem on a desktop you can smoke it by hand:
@@ -133,6 +134,8 @@ call ctest --test-dir "%DIR_HEADLESS%" -C Release --output-on-failure --parallel
 if errorlevel 1 exit /b 1
 call :cli_checks "%DIR_HEADLESS%"
 if errorlevel 1 exit /b 1
+call :cross_thread_csv "%DIR_HEADLESS%"
+if errorlevel 1 exit /b 1
 exit /b 0
 
 :job_debug_build
@@ -164,6 +167,23 @@ rem fc /b compares bytes, so a stray CR fails here rather than silently passing.
 call fc /b "%TEMP%\nse_cask_print.nse" examples\cask.nse > nul
 if errorlevel 1 (echo nse_cli print is not byte-identical to examples\cask.nse & exit /b 1)
 call "%~1\cli\Release\nse_cli.exe" run examples\cask.nse --histories 20 --quiet > nul
+if errorlevel 1 exit /b 1
+exit /b 0
+
+:cross_thread_csv
+rem V-P9a AT THE PROCESS LEVEL (Phase 9 G2-D13): the committed scenario run at
+rem --threads 1 and --threads 4, everything else identical, must emit
+rem byte-identical CSVs.
+rem
+rem The arms, the comparison set, the exclusions and the "not empty, not all
+rem zeros" assertions are in check_cross_thread_csv.cmake, once, for the five
+rem files this step exists in - and here that also spares this file a second
+rem implementation in cmd. `fc /b` compares two files; the script compares
+rem three pairs and then asks whether any of them carries a score, which is
+rem findstr's regex against a 17-significant-figure float column. cmake -P is
+rem the one interpreter every runner in this leg already has.
+echo ::: cross-thread-count CSV comparison (--threads 1 vs 4) :::
+call cmake -DNSE_CLI="%CD%\%~1\cli\Release\nse_cli.exe" -DNSE_CASK="%CD%\examples\cask.nse" -DWORKDIR="%CD%\%~1\cross-thread-csv" -P scripts\check_cross_thread_csv.cmake
 if errorlevel 1 exit /b 1
 exit /b 0
 

@@ -11,7 +11,8 @@
 #
 # Jobs (default: all five — the ubuntu CI leg, run natively):
 #     build-test       Release + -Werror, engine + app + tests
-#     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
+#     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
+#                      plus the cross-thread-count CSV comparison (~16 s)
 #     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
@@ -70,7 +71,15 @@ SELECTED=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -c|--clean)  CLEAN=1 ;;
-    -h|--help)   sed -n '2,41p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # The whole header block, FOUND rather than numbered. It was `sed -n
+    # '2,41p'`, and a line range drifts the moment the header grows a line -
+    # which is what ci-linux-docker.sh's did twice before it was given this
+    # form, and what this one's did the first time a job description was added
+    # to it. Same expression as sanitise-linux.sh's, deliberately.
+    -h|--help)
+      awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' \
+        "${BASH_SOURCE[0]}"
+      exit 0 ;;
     # Job selectors (with friendly aliases, matching the other ci-* scripts).
     build-test|test)          SELECTED+=(build-test) ;;
     engine-headless|headless) SELECTED+=(engine-headless) ;;
@@ -124,12 +133,31 @@ run_build_test() {
   run_cli_checks "$DIR_MAIN"
 }
 
+run_cross_thread_csv() {
+  # V-P9a AT THE PROCESS LEVEL (Phase 9 G2-D13): the committed scenario run at
+  # --threads 1 and --threads 4, with everything else identical, must emit
+  # byte-identical CSVs. The suite pins the moments across thread counts inside
+  # the test binary; this asks the same question of the shipped tool.
+  #
+  # The arms, the comparison set, the exclusions and the "these files are not
+  # empty and not all zeros" assertions are in the script, once, because this
+  # step exists in five files and `ci parity` compares job NAMES rather than
+  # job bodies - so five hand-written copies could have drifted apart in green.
+  # ~16 s here (11.5 s + 4.1 s, 4-core x86-64).
+  echo "::: cross-thread-count CSV comparison (--threads 1 vs 4) :::"
+  cmake -DNSE_CLI="${REPO_ROOT}/$1/cli/nse_cli" \
+        -DNSE_CASK="${REPO_ROOT}/examples/cask.nse" \
+        -DWORKDIR="${REPO_ROOT}/$1/cross-thread-csv" \
+        -P "${SCRIPT_DIR}/check_cross_thread_csv.cmake"
+}
+
 run_engine_headless() {
   echo "::: engine-headless (NSE_BUILD_APP=OFF — GUI deps never fetched) :::"
   cmake -B "$DIR_HEADLESS" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
   cmake --build "$DIR_HEADLESS" --parallel "$N"
   ctest --test-dir "$DIR_HEADLESS" --output-on-failure --parallel "$N"
   run_cli_checks "$DIR_HEADLESS"
+  run_cross_thread_csv "$DIR_HEADLESS"
 }
 
 run_app_smoke() {

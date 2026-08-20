@@ -210,10 +210,46 @@ nse_add_process_test("cli run under --quiet writes nothing to stderr"
   ARGS run <CASK> --histories 20 --quiet CODE 0
   CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1")
 
+# --- the reduction's two knobs, on the command line (G2c C7) ---------------
+# "cli refuses --threads until stage G2" USED TO BE HERE and is deliberately
+# gone: G2b gave the engine the threads and C7 gave the flag to the tool, so the
+# case asserting the refusal asserts something that is no longer true. Named
+# here rather than silently deleted, the way every other removal in this file is
+# - and the process-case floor below needs no change, because the cases
+# replacing it outnumber it.
+#
+# --threads and --chunk are RUN-ONLY flags now, so `validate FILE --threads 4`
+# is "unknown option" like every other run flag on a non-run command; while it
+# was being refused it sat outside that gate and answered with a sentence about
+# stage G2 instead.
+nse_add_process_test("cli runs threaded with an explicit chunk"
+  ARGS run <CASK> --histories 8 --chunk 2 --threads 4 --quiet CODE 0
+  CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1")
+nse_add_process_test("cli reports progress on stderr when not quiet"
+  ARGS run <CASK> --histories 8 --chunk 2 --threads 2 CODE 0
+  CHECKS "EXPECT_STDERR_HAS=progress : 8 / 8 histories"
+         "EXPECT_STDOUT_NONEMPTY=1")
+# The FINAL callback is the one that is pinned (G2-O7): a run this short is over
+# well inside the CLI's 1 s throttle, so the line above is the only progress
+# line either arm prints - and it carries the RunResult's own numbers, which is
+# exactly what makes it assertable.
+nse_add_process_test("cli refuses --chunk 0 as a usage error, not a failed run"
+  ARGS run <CASK> --chunk 0 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--chunk needs a positive integer, got '0'")
+nse_add_process_test("cli names the token it refused for a bad chunk"
+  ARGS run <CASK> --chunk 1k CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--chunk needs a positive integer, got '1k'")
+nse_add_process_test("cli refuses a thread count past its stated bound"
+  ARGS run <CASK> --threads 100000 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--threads must be at most 1024")
+nse_add_process_test("cli refuses a thread count too large for the engine's type"
+  ARGS run <CASK> --threads 99999999999999999999 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--threads needs a non-negative integer")
+nse_add_process_test("cli refuses --threads on validate, which runs nothing"
+  ARGS validate <CASK> --threads 4 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=unknown option '--threads'")
+
 # --- flags are accepted-and-refused, never silently ignored (D-D) ----------
-nse_add_process_test("cli refuses --threads until stage G2"
-  ARGS run <CASK> --threads 4 CODE 2
-  CHECKS "EXPECT_STDERR_HAS=not supported until stage G2")
 nse_add_process_test("cli refuses --data-dir for print, which reads no data"
   ARGS print <CASK> --data-dir . CODE 2
   CHECKS "EXPECT_STDERR_HAS=does not apply to 'print'")
