@@ -5,13 +5,14 @@
 // it. Std-only and engine-side, like everything else the GUI boundary is made
 // of - no ImGui, no threads in the type, nothing an offline test cannot build.
 //
-// THE KNOB THAT CHANGES THE ANSWER. `chunk` selects the SUMMATION ORDER: the
-// reduction is a left fold of per-chunk partials in ascending chunk index
-// (G2-D3), so the last ulps of every error bar are a function of it. It does
-// not touch the physics - identical per-history scores drawn from identical
-// substreams, added up in a stated order. Nothing else here enters the
-// arithmetic, and when workers arrive (C5) they will not either: execution
-// order is free precisely because merge order is fixed.
+// THE KNOB THAT CHANGES THE ANSWER AND THE ONE THAT DOES NOT. `chunk` selects
+// the SUMMATION ORDER: the reduction is a left fold of per-chunk partials in
+// ascending chunk index (G2-D3), so the last ulps of every error bar are a
+// function of it. `threads` is not: execution order is free and merge order is
+// fixed, so the same (seed, N, chunk) gives bit-identical moments at one
+// thread and at sixty-four (V-P9a). Neither touches the physics - identical
+// per-history scores drawn from identical substreams, added up in a stated
+// order.
 
 #include <atomic>
 #include <cstdint>
@@ -46,19 +47,17 @@ struct RunProgress
 
 // The progress callback (G2-D5, refined at G2-D7).
 //
-// CALLED AT A MERGE, never concurrently with one and never concurrently with
-// itself - which is what lets an implementation read the tallies here without
-// locking of its own. (When workers arrive at C5 that becomes a statement
-// about the merge critical section; it is the same promise either way, and it
-// is the promise, not today's thread count, that a GUI may rely on.) The
-// contract, and all of it matters:
+// CALLED FROM INSIDE THE MERGE CRITICAL SECTION, by whichever worker holds the
+// lock - never concurrently with a merge and never concurrently with itself,
+// which is what lets an implementation read the tallies here without locking
+// of its own. The contract, and all of it matters:
 //   * the tallies are valid FOR THE CALL'S DURATION ONLY. They are the run's
 //     master tallies - the caller's own objects - mid-fold; do not store the
 //     reference, and do not read them after returning;
 //   * read-only in fact if not in type. `transport::Tallies` is a struct of
 //     non-const pointers because that is what the loops score through; writing
 //     through them here corrupts the run;
-//   * must not call back into the run - it is being called from inside it;
+//   * must not call back into the run (it holds the merge lock);
 //   * MAY throw, and a throwing observer is a RUN failure (G2-D9's rules) -
 //     the alternative is swallowing an exception while holding the merge lock.
 //     Cancel by raising the cancel flag, not by throwing.
@@ -82,6 +81,14 @@ struct RunOptions
   // would get is a different arithmetic from every other run.
   std::uint64_t chunk = 1024;
 
+  // Worker count INCLUDING the calling thread, so 1 spawns nothing and yet
+  // takes no separate code path (G2-D6) - a special-cased sequential path
+  // would be a second implementation of the reduction, and the first
+  // divergence between them would look exactly like a physics bug. 0 means
+  // hardware_concurrency() (floored at 1). Workers are capped at the chunk
+  // count: a worker with no chunk to claim is a thread created to do nothing.
+  unsigned threads = 1;
+
   // Polled BEFORE EACH CLAIM, never inside a chunk (G2-D8). Because claims
   // ascend from one counter the claimed set is always a prefix, so a cancelled
   // run's master is the left fold of a prefix and is bit-identical to an
@@ -95,7 +102,8 @@ struct RunOptions
 
   // Minimum wall-clock spacing between observer calls. The final callback
   // ignores it. Zero calls the observer at every drain, which is what a test
-  // that wants a deterministic cadence at one thread asks for.
+  // that wants a deterministic cadence at one thread asks for - above one
+  // thread the cadence is a race whatever this is set to (G2-O7).
   double observer_interval_seconds = 0.25;
 };
 
