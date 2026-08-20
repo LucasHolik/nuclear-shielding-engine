@@ -97,7 +97,14 @@ target_compile_definitions(nse_tests PRIVATE
 )
 
 include(Catch)
-catch_discover_tests(nse_tests)
+# ADD_TAGS_AS_LABELS turns each case's Catch2 TAGS into ctest LABELS, which is
+# what makes `ctest -L threads` a real selection rather than an empty one.
+# Without it Catch2 3.9.1 sets no labels at all (its extras/CatchAddTests.cmake,
+# the `if(add_tags)` block), and a ctest `-L` selector matching nothing exits 0 -
+# so the TSan job that selects on [threads] (scripts/sanitiser/sanitise-linux.sh)
+# would have run zero tests and reported success. The floor below is the other
+# half of that guarantee.
+catch_discover_tests(nse_tests ADD_TAGS_AS_LABELS)
 
 # Standalone storage-cask convergence driver (Phase 8 N5). Built with the tests
 # so it never bit-rots, but deliberately NOT registered with ctest: it is the
@@ -332,6 +339,21 @@ endif()
 set(NSE_PROCESS_CASE_FLOOR 19)
 set(NSE_CATCH_CASE_FLOOR 450)
 
+# AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
+# `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
+# [threads] are that job's entire content: a case that quietly stopped being
+# tagged would shrink the only check in this project that can see a data race,
+# and would do it silently - `--no-tests=error` there catches the selection
+# emptying, never its thinning. 16 cases carry the tag today (8 in
+# test_async_run.cpp, 7 in test_reduction.cpp, 1 in
+# test_shared_graph_threads.cpp).
+#
+# Asserted HERE rather than in the tsan job so it is checked on every ordinary
+# run, on every platform, instead of only when someone dispatches a leg that
+# costs tens of minutes. Same argument as the process-case floor above, and the
+# same rule: adding cases never needs a bump, losing them does.
+set(NSE_THREADS_CASE_FLOOR 16)
+
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
 if(NSE_PROCESS_CASE_COUNT LESS NSE_PROCESS_CASE_FLOOR)
@@ -363,6 +385,17 @@ endfunction()
 nse_add_script_test("ci parity: every workflow and its local runners describe the same jobs"
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_ci_parity.cmake")
+
+# That the two sanitiser options refuse to be combined (Phase 9 G2c C8). The
+# rule this project applies to flags applies to build options too: a thing that
+# is accepted-and-refused gets a case. It costs one CONFIGURE of the project -
+# the refusal is above every add_subdirectory, so nothing is fetched or built -
+# and it is what keeps the sanitiser leg's two jobs in two build directories
+# from being an unexplained convention.
+nse_add_script_test("sanitiser options refuse to be combined"
+  "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
+    "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/sanitiser-exclusion"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_sanitiser_exclusion.cmake")
 
 # THE THREAD-SAFETY GUARD IS NOT HERE ANY MORE, and where it went is worth a
 # note rather than a silent absence. It was two ctest cases (a cmake -P scan of
@@ -396,6 +429,7 @@ add_test(NAME "test inventory: nothing vanished between the binary and ctest"
     "-DCTEST_EXE=${CMAKE_CTEST_COMMAND}"
     "-DNON_CATCH_COUNT=${NSE_NON_CATCH_CASE_COUNT}"
     "-DCATCH_FLOOR=${NSE_CATCH_CASE_FLOOR}"
+    "-DTHREADS_LABEL_FLOOR=${NSE_THREADS_CASE_FLOOR}"
     "-DCONFIG=$<CONFIG>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_inventory.cmake")
 
