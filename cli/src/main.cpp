@@ -14,7 +14,7 @@
 //
 // Commands:
 //   nse_cli run FILE [--histories N] [--seed S] [--data-dir P] [--csv DIR]
-//                    [--quiet]
+//                    [--threads N] [--chunk C] [--quiet]
 //   nse_cli validate FILE [--data-dir P]
 //   nse_cli print FILE
 //
@@ -30,6 +30,7 @@
 
 #include "nse/data/data_set.hpp"
 #include "nse/sim/report.hpp"
+#include "nse/sim/run_options.hpp"
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario.hpp"
 #include "nse/sim/scenario_io.hpp"
@@ -71,6 +72,13 @@ int usage(std::string_view message = {})
          "    --data-dir P   nuclear-data directory (contains processed/)\n"
          "    --csv DIR      also write summary.csv, deposition.csv and\n"
          "                   <species>_spectrum.csv into DIR\n"
+         "    --threads N    workers including this one (default 1; 0 means\n"
+         "                   every core). Changes the wall clock, never the\n"
+         "                   answer.\n"
+         "    --chunk C      histories per chunk (default 1024). CHANGES THE\n"
+         "                   ARITHMETIC'S GROUPING, never the physics: it\n"
+         "                   picks the order the partial sums fold in, so\n"
+         "                   the last ulps of every error bar follow it.\n"
          "    --quiet        suppress the progress lines on stderr\n"
          "\n"
          "  validate FILE  report every semantic problem, one per line\n"
@@ -120,6 +128,17 @@ bool parse_u64(std::string_view text, std::uint64_t &out)
   return ec == std::errc() && ptr == text.data() + text.size();
 }
 
+// The largest `--threads` this tool accepts. An accepted but absurd thread
+// count is a RESOURCE failure rather than a usage one and would arrive as
+// something unhelpful: workers are capped by the CHUNK COUNT and by nothing
+// else (G2-D6), so `--threads 100000 --chunk 1 --histories 1000000` really does
+// ask the engine for 100000 threads. Refused at parse with a stated bound, the
+// way `--chunk 0` is, rather than capped silently - a tool that quietly runs
+// something other than what it was asked cannot be told from one that did what
+// it was asked. It is also the narrowing check: RunOptions::threads is
+// `unsigned` and the parser reads a uint64.
+constexpr std::uint64_t kMaxThreads = 1024;
+
 struct Options
 {
   std::string file;
@@ -130,13 +149,23 @@ struct Options
   std::uint64_t histories = 0;
   bool has_seed = false;
   std::uint64_t seed = 0;
+  // THE ABSENT FLAG CHANGES NOTHING (G2c, resolving D14 against G2-D13): the
+  // defaults are the ENGINE'S defaults, taken from the struct rather than
+  // copied out of it, so a tool run without --threads or --chunk does exactly
+  // what it did before either flag existed - one thread, chunk 1024, the wall
+  // clock of every existing CI step unchanged. `--threads 0` is the documented
+  // opt-in to every core; a headless tool that took them all by default is the
+  // kind of default a shared CI box notices.
+  nse::sim::RunOptions run;
 };
 
 // Returns kOk when parsing succeeded, else the exit code to return.
 //
 // `allow_data_dir` is false for `print`, which never opens a library: a flag
-// that is accepted and silently does nothing is worse than one that says so,
-// which is the same call this tool makes on --threads.
+// that is accepted and silently does nothing is worse than one that says so, so
+// it is refused by name and told why rather than taken and ignored. (That was
+// the argument --threads was carried on until G2c, where the engine grew the
+// threads and the flag became a real one.)
 int parse_options(int argc, char **argv, int first, Options &out,
                   bool allow_run_flags, bool allow_data_dir)
 {
@@ -149,7 +178,7 @@ int parse_options(int argc, char **argv, int first, Options &out,
     std::string offender;
     // The next argument is this flag's VALUE, and it has to look like one.
     // Taking whatever came next made two flags silently inert, which is the
-    // shape this tool rejects everywhere else (see --threads below):
+    // shape this tool rejects everywhere else (see --data-dir on `print`):
     //   * an EMPTY value disabled the flag it was meant to configure -
     //     `--csv ""` ran, wrote no CSV and said nothing, and `--data-dir ""`
     //     fell through to the compile-time default;
@@ -223,12 +252,43 @@ int parse_options(int argc, char **argv, int first, Options &out,
       }
       out.has_seed = true;
     }
-    else if(arg == "--threads")
+    else if(allow_run_flags && arg == "--threads")
     {
-      // Accepted so the flag's absence is explained rather than mysterious,
-      // but rejected: threading lands in stage G2, and a flag that silently
-      // does nothing is worse than one that says so.
-      return usage("--threads is not supported until stage G2 (threaded runs)");
+      // Inside allow_run_flags with the rest, which it was NOT while it was
+      // being refused: `validate FILE --threads 4` used to reach the refusal
+      // and come back with a message about stage G2, where every other run-only
+      // flag on a non-run command is "unknown option".
+      std::string text;
+      std::uint64_t threads = 0;
+      if(!value(text))
+        return needs("a non-negative integer");
+      if(!parse_u64(text, threads))
+      {
+        saw_offender = true;
+        offender = text;
+        return needs("a non-negative integer");
+      }
+      if(threads > kMaxThreads)
+        return usage("--threads must be at most " +
+                     std::to_string(kMaxThreads) + ", got '" + text +
+                     "' (0 means every core)");
+      out.run.threads = static_cast<unsigned>(threads);
+    }
+    else if(allow_run_flags && arg == "--chunk")
+    {
+      // Zero is refused HERE rather than left to the engine, which throws
+      // std::invalid_argument for it - that arrives through the run's catch as
+      // exit 1 and "run failed", where every other bad flag VALUE in this tool
+      // is a usage error.
+      std::string text;
+      if(!value(text))
+        return needs("a positive integer");
+      if(!parse_u64(text, out.run.chunk) || out.run.chunk == 0)
+      {
+        saw_offender = true;
+        offender = text;
+        return needs("a positive integer");
+      }
     }
     else if(!arg.empty() && arg.front() == '-')
     {
@@ -241,6 +301,40 @@ int parse_options(int argc, char **argv, int first, Options &out,
   }
   return kOk;
 }
+
+// Progress on stderr, ONE LINE PER UPDATE and no carriage return (G2-D13,
+// deciding the shape the plan left open).
+//
+// A `\r` bar is right on a terminal and is a single 4000-character line in a CI
+// log, which is where this tool spends most of its life: it is the headless
+// front end, every existing CI step runs it with its stderr captured to a file,
+// and a run driven from a terminal still reads perfectly well as a short list
+// of lines. So: lines, on the stream the results are NOT on, suppressed
+// entirely by
+// --quiet.
+//
+// The throttle is the one thing this differs from RunOptions' default on. At
+// 0.25 s a 20-second cask run is ~80 lines of log for a number a reader glances
+// at; at 1 s it is ~20. The engine's default is for a GUI progress bar, which
+// wants the finer cadence.
+//
+// HOW MANY OF THESE ARRIVE IS NOT DETERMINISTIC and nothing here should depend
+// on it (G2-O7): above one thread the cadence is a race. Only the FINAL call is
+// pinned, and it is the one that carries the run's own numbers - which is why
+// the last line printed always says the whole history count, even for a run
+// short enough that the throttle suppressed every other call.
+class StderrProgress final : public nse::sim::RunObserver
+{
+public:
+  void on_progress(const nse::sim::RunProgress &p,
+                   const nse::transport::Tallies &) override
+  {
+    std::cerr << "  progress : " << p.histories_done << " / "
+              << p.histories_requested << " histories, " << p.chunks_done
+              << " / " << p.chunks_total << " chunks, " << p.seconds << " s"
+              << (p.cancelled ? " (cancelled)" : "") << '\n';
+  }
+};
 
 // Flush stdout and report whether it took the bytes. The CSV path already
 // checked its stream; this is the same check on the stream that carries the
@@ -364,17 +458,26 @@ int command_run(const Options &options)
     return kFailure;
   }
 
+  nse::sim::RunOptions opts = options.run;
+  StderrProgress progress;
   if(!options.quiet)
+  {
+    opts.observer = &progress;
+    opts.observer_interval_seconds = 1.0;
     std::cerr << "running '" << scenario.name << "': " << scenario.histories
               << " histories, seed " << scenario.seed << "\n"
               << "  data     : " << data.directory().string() << '\n'
               << "  cells    : " << setup->navigator().num_cells()
-              << ", materials: " << setup->material_count() << '\n';
+              << ", materials: " << setup->material_count() << '\n'
+              << "  reduction: chunk " << opts.chunk << ", threads "
+              << opts.threads << (opts.threads == 0 ? " (every core)" : "")
+              << '\n';
+  }
 
   nse::sim::RunResult result;
   try
   {
-    result = nse::sim::make_simulation(*setup).run(scenario.histories);
+    result = nse::sim::make_simulation(*setup).run(scenario.histories, opts);
   }
   catch(const std::exception &ex)
   {
