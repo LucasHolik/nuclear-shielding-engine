@@ -2098,9 +2098,32 @@ STAGE G2 - AS LANDED
 Written as each part closes and consolidated at G2c, on G1's model. Numbers
 here were RUN, in the session that recorded them.
 
+THE STAGE IN ONE PARAGRAPH, for a G3 reader who needs the shape rather than
+the history. A run is a REDUCTION now: `Simulation::run` cuts N histories into
+blocks of `RunOptions::chunk`, transports each block into a private clone of
+the wired tallies, and folds the completed partials into the caller's in
+ASCENDING CHUNK INDEX - on one thread or on sixty-four, with the same bits out
+either way. Three parts, three kinds of risk: G2a moved the arithmetic (the
+accumulator became Welford/Chan and grew merge/clear, and the merge chain
+above it landed with nothing calling it), G2b built the reduction and then the
+workers on top of it (plus AsyncRun, the engine half of a Run button), G2c put
+the two knobs on `nse_cli`, gave the leg a TSan job, measured the per-chunk
+costs and wrote the documentation. EVERY ERROR BAR IN THE PROJECT MOVED IN ITS
+LAST ULPS TWICE, once per number-moving commit (C2's form, C4's grouping),
+both measured before they were committed and both in commits of their own so
+that a surprise had one candidate. THE THING TO CARRY FORWARD: `chunk` is a
+run parameter that selects the arithmetic and `threads` is one that does not,
+and both are now reported by every run and checked by CI. What G2 did NOT
+touch: the physics, the RNG and the substream rule, `transport::Tallies`'
+slot list (G3), the instrumentation seam (G4) and the app, which still runs no
+simulation at all until G5.
 
-G2a - AS LANDED (in progress)
------------------------------
+The three parts' own logs follow, each with its divergences declared, then
+what G3 inherits at the foot of G2c's.
+
+
+G2a - AS LANDED (C1-C3)
+-----------------------
 
 HOW IT LANDED
 .............
@@ -4288,6 +4311,76 @@ WHAT G3 INHERITS.
     retire into nse_cli?) moved further in the CLI's favour - C9 measured
     through nse_cli precisely because nse_cask_convergence cannot be asked for
     threads - and is still deferred to G6.
+
+
+G2c GATE RESULT, AND THE G2 STAGE GATE WITH IT
+..............................................
+
+Everything below was RUN in the closing session, on the CLOSING source rather
+than on the commit that introduced it - which is what the stage gate asks for,
+because G2c changes the CLI and the CMake around the reduction and a build
+change that quietly changed a run would show up nowhere else. One 4-core
+x86-64 Linux box; g++ 13.3.0 for the ordinary legs, clang 18.1.3 for the
+sanitiser one.
+
+THE FOUR SUITE COMBINATIONS, NSE_WERROR=ON throughout:
+
+    Release, NSE_BUILD_APP=OFF     507/507
+    Release, NSE_BUILD_APP=ON      510/510
+    Debug,   NSE_BUILD_APP=OFF     507/507
+    Debug,   NSE_BUILD_APP=ON      510/510
+
+V-P9a, V-P9d and V-P9i are inside every one of them, so they are green on the
+closing source in both configurations and both build types.
+
+THE TWO SANITISER JOBS, both, because C8 edits the root CMakeLists that
+defines the ASan flags and no fast check covers that leg:
+  * asan-ubsan: 507/507 in 2561 s (~43 min) plus the three CLI checks;
+  * tsan: 16/16 in 175 s plus the threaded CLI run in 28 s. No race reported
+    by either.
+
+THE CHECKS THIS STAGE ADDED, each run as a process:
+  * the cross-thread-count CSV comparison, green - and its negative control
+    green too: the same three files DIFFER between chunk 50 and chunk 64, so
+    the instrument can see a regrouping;
+  * `ci parity`: 2 legs, 9 workflow jobs, 7 runners;
+  * `sanitiser options refuse to be combined`, and the refusal reproduced by
+    hand;
+  * the inventory case reporting 16 cases labelled [threads].
+
+THE LINT JOB, in full: scripts/format.sh --check over 207 C++ files under
+clang-format 22.1.8 and 55 Python files under ruff 0.16.1 (the pinned pair,
+which format.sh refuses to run without); `ruff check tools/data_pipeline
+scripts/lint`; and all three thread-safety drivers - 218 classifier
+assertions, 116 engine sources over 44 translation units, 75 self-test
+assertions.
+
+THE APP, which G2 does not touch and which the stage gate asks about anyway:
+`nse_app --frames 60` under xvfb with software GL, green with the data files
+PRESENT and with the whole data/ directory MOVED AWAY - the second reporting
+"photon data (photon.bin) is required for every run but did not load" and
+still drawing its 60 frames and exiting 0. This closes the gap G2a's gate
+recorded honestly and could not close: the app configuration failed in these
+containers for want of GLFW's build dependencies, and this session installed
+them.
+
+WHAT WAS NOT RUN, which is the part worth carrying:
+  * NO macOS AND NO WINDOWS. Only the Linux legs exist on this host, so those
+    platforms' jobs - including the new CSV comparison step in their
+    engine-headless jobs and `fc /b`'s neighbours in ci-windows.bat - are
+    reasoned and unexecuted. The standing caveat since G1, unchanged. The one
+    thing that reduces the risk here is that the new step is ONE script all
+    five callers run, and it is written in CMake rather than in each shell;
+  * NO CASK SMOKE RE-RUN. G2c moves no arithmetic - the two number-moving
+    commits were C2 and C4, both measured in their own sessions and recorded
+    above - and the committed bit-exact gates cover the reduction. The
+    cross-thread CSV comparison is itself a stronger statement about the run
+    path than a smoke would be;
+  * NO CONTAINER RUN of the ci-linux-docker or sanitise-linux-docker front
+    ends. Docker is not available here; both are host halves over job bodies
+    that were run natively.
+
+THE STAGE IS CLOSED. G3 can start from a finished reduction.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
