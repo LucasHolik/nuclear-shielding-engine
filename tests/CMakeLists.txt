@@ -58,6 +58,7 @@ add_executable(nse_tests
   engine/sim/test_scenario.cpp
   engine/sim/test_run_setup.cpp
   engine/sim/test_chunk_partial.cpp
+  engine/sim/test_reduction.cpp
   engine/sim/test_shared_graph_threads.cpp
   engine/sim/test_scenario_io.cpp
   engine/sim/test_report.cpp
@@ -288,7 +289,7 @@ endif()
 # Windows or macOS engine-headless build. Lower it only alongside a deliberate
 # removal, and say which case went in the commit message.
 set(NSE_PROCESS_CASE_FLOOR 19)
-set(NSE_CATCH_CASE_FLOOR 425)
+set(NSE_CATCH_CASE_FLOOR 435)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)

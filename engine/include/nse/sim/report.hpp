@@ -91,7 +91,11 @@ void write_deposition_csv(std::ostream &out, const RunSetup &setup);
 // Header:
 //   quantity,value
 // The RunResult fields plus the energy-balance residual, one per row - so a
-// scripted run can diff its headline numbers without parsing prose.
+// scripted run can diff its headline numbers without parsing prose. It grew
+// four rows at G2b (histories_requested, cancelled, chunk, threads), which is
+// a DELIBERATE CHANGE TO THIS CONTRACT (G2-D10) rather than a tidy-up: a
+// summary that does not carry the chunk size cannot be reproduced from its own
+// contents, because the chunk size selects the summation order.
 void write_summary_csv(std::ostream &out, const RunSetup &setup,
                        const RunResult &result);
 

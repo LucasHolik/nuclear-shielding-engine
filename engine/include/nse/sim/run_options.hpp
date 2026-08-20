@@ -1,0 +1,102 @@
+#pragma once
+
+// How a run is DRIVEN (Phase 9 G2-D6 - G2-D8): the knobs a caller sets, the
+// progress a caller watches, and the one interface a GUI implements to watch
+// it. Std-only and engine-side, like everything else the GUI boundary is made
+// of - no ImGui, no threads in the type, nothing an offline test cannot build.
+//
+// THE KNOB THAT CHANGES THE ANSWER. `chunk` selects the SUMMATION ORDER: the
+// reduction is a left fold of per-chunk partials in ascending chunk index
+// (G2-D3), so the last ulps of every error bar are a function of it. It does
+// not touch the physics - identical per-history scores drawn from identical
+// substreams, added up in a stated order. Nothing else here enters the
+// arithmetic, and when workers arrive (C5) they will not either: execution
+// order is free precisely because merge order is fixed.
+
+#include <atomic>
+#include <cstdint>
+
+namespace nse::transport
+{
+struct Tallies;
+}
+
+namespace nse::sim
+{
+
+// What a run has done so far, as seen at a merge.
+//
+// THE CADENCE IS NOT DETERMINISTIC AND NOTHING SHOULD TRY TO MAKE IT ONE
+// (G2-O7): how many callbacks a run makes, and what each carries, depends on
+// timing - the throttle below is a wall-clock one. Only the FINAL callback is
+// pinned: it is made once the run is over and its numbers equal the
+// RunResult's. What IS guaranteed of the stream: `histories_done` and
+// `chunks_done` never decrease, and both count MERGED chunks only, never
+// in-flight ones. That is fine for a progress bar and wrong for anything
+// trying to reconstruct a run from its callbacks.
+struct RunProgress
+{
+  std::uint64_t histories_done = 0;      // merged into the master so far
+  std::uint64_t histories_requested = 0; // the run's N
+  std::uint64_t chunks_done = 0;         // merged, not claimed
+  std::uint64_t chunks_total = 0;
+  double seconds = 0.0;   // wall clock since the run started
+  bool cancelled = false; // a cancel has been seen; claiming has stopped
+};
+
+// The progress callback (G2-D5, refined at G2-D7).
+//
+// CALLED AT A MERGE, never concurrently with one and never concurrently with
+// itself - which is what lets an implementation read the tallies here without
+// locking of its own. (When workers arrive at C5 that becomes a statement
+// about the merge critical section; it is the same promise either way, and it
+// is the promise, not today's thread count, that a GUI may rely on.) The
+// contract, and all of it matters:
+//   * the tallies are valid FOR THE CALL'S DURATION ONLY. They are the run's
+//     master tallies - the caller's own objects - mid-fold; do not store the
+//     reference, and do not read them after returning;
+//   * read-only in fact if not in type. `transport::Tallies` is a struct of
+//     non-const pointers because that is what the loops score through; writing
+//     through them here corrupts the run;
+//   * must not call back into the run - it is being called from inside it;
+//   * MAY throw, and a throwing observer is a RUN failure (G2-D9's rules) -
+//     the alternative is swallowing an exception while holding the merge lock.
+//     Cancel by raising the cancel flag, not by throwing.
+// The second parameter is `transport::Tallies` rather than the `TallySet` D5
+// first wrote, for G2-D4's reason: a Simulation has no TallySet to hand over.
+// A GUI is not worse off - those pointers ARE its TallySet's objects, so it
+// reads them through the same typed accessors.
+class RunObserver
+{
+public:
+  virtual ~RunObserver() = default;
+  virtual void on_progress(const RunProgress &progress,
+                           const transport::Tallies &tallies) = 0;
+};
+
+struct RunOptions
+{
+  // Histories per chunk - the unit of work AND the summation order (G2-D3).
+  // Zero is std::invalid_argument rather than a silent "one chunk": a caller
+  // that computed a chunk size and got zero has a bug, and the answer it
+  // would get is a different arithmetic from every other run.
+  std::uint64_t chunk = 1024;
+
+  // Polled BEFORE EACH CLAIM, never inside a chunk (G2-D8). Because claims
+  // ascend from one counter the claimed set is always a prefix, so a cancelled
+  // run's master is the left fold of a prefix and is bit-identical to an
+  // uncancelled run of exactly the history count it reports. Exactly which
+  // prefix a cancel lands on is a race above one thread, and is not supposed
+  // to be otherwise. The flag is the caller's and must outlive the run.
+  const std::atomic<bool> *cancel = nullptr;
+
+  // Optional; the caller's, and must outlive the run.
+  RunObserver *observer = nullptr;
+
+  // Minimum wall-clock spacing between observer calls. The final callback
+  // ignores it. Zero calls the observer at every drain, which is what a test
+  // that wants a deterministic cadence at one thread asks for.
+  double observer_interval_seconds = 0.25;
+};
+
+} // namespace nse::sim
