@@ -4154,6 +4154,142 @@ pinned clang-format 22.1.8. NOT run: the cask smoke (no arithmetic is touched
 by these fixes), the sanitiser leg, Windows and macOS.
 
 
+G2c - AS LANDED (C7-C10)
+------------------------
+
+The consumers, the thread checker, the measurements and the documentation.
+Numbers here were RUN, in the session that recorded them, on a 4-core x86-64
+Linux box (g++ 13.3.0 for the ordinary legs, clang 18.1.3 for the sanitiser
+one) unless another machine is named.
+
+HOW IT LANDED. C7 the CLI flags and the cross-thread-count CSV check, C8 the
+TSan job, C9 the measurements, C10 the bookkeeping - the planned order, and
+C7 before C8 for the reason the stage fixed in advance (a thread checker has
+nothing to find until the threads exist, and a flag cannot be exposed before
+the engine honours it). The suite is green at every commit.
+
+THE FOUR DECISIONS THE PLAN LEFT OPEN (R7-R10), taken:
+  * R7 THE DEFAULT IS ONE THREAD, CHUNK 1024 - RunOptions' own defaults, taken
+    from the struct rather than copied out of it, so a run without either flag
+    is byte-for-byte and second-for-second what it was before G2c. `--threads
+    0` is the documented opt-in to every core. D14's "runs it threaded" is
+    revised by this line;
+  * R8 THE REFUSALS ARE `--chunk 0` (usage error at parse, not the engine's
+    std::invalid_argument arriving as "run failed"), a `--threads` above a
+    STATED bound of 1024, which is both the narrowing check and the answer to
+    an absurd count, and the empty/leading-dash value refusals every other
+    flag already had. Capped silently was the alternative and is worse: a tool
+    that runs something other than what it was asked cannot be told from one
+    that did as it was told;
+  * R9 PROGRESS IS LINES, no carriage return, throttled at 1 s rather than the
+    engine's 0.25. This tool spends most of its life with stderr captured to a
+    CI log, where a \r bar is one enormous line; a terminal run reads fine as
+    ~20 lines for a 20-second run. The CI comparison arms pass --quiet anyway,
+    since what they read is the CSV files;
+  * R10 THE DEFAULT CHUNK IS A COMPATIBILITY CONSTANT and now says so, at the
+    field and in docs/edge_cases.txt. Changing 1024 would be a third
+    project-wide last-ulp shift, in a commit that would look like tuning.
+
+THE THREE CHECKS THAT WOULD HAVE BEEN GREEN OVER NOTHING (R1-R3), closed:
+  * R1 the CSV comparison runs 400 histories at an explicit `--chunk 50` - 8
+    chunks over 4 workers - with `--threads` the only difference between the
+    arms, and asserts every compared file is non-empty and carries a non-zero
+    score. Both rules live in scripts/check_cross_thread_csv.cmake, which all
+    five files call, since `ci parity` compares job NAMES and never a body;
+  * R2 the TSan selection reaches ctest at all (catch_discover_tests now
+    passes ADD_TAGS_AS_LABELS - without it Catch2 3.9.1 sets no labels and
+    `ctest -L threads` matched nothing while exiting 0), the job passes
+    --no-tests=error, and the COUNT is pinned by a [threads] floor in the
+    inventory case rather than in the job, so a case losing its tag is red on
+    every ordinary run instead of only when this leg is dispatched;
+  * R3 the TSan CLI run takes the same explicit `--chunk`, at its own history
+    count: 40 over 8 chunks, measured at 28 s in that build against ~1.3 s for
+    the same command unsanitised in Release.
+
+WHAT C9 MEASURED, recorded and NOT gated (the Phase 6 precedent). Every figure
+below is from this box, whose core count matters and is stated: FOUR cores, so
+the 8-thread point is oversubscription and is reported as such rather than as
+a scaling result.
+  * THREAD SCALING, `nse_cli run examples/cask.nse --histories 400 --chunk 25`
+    (16 chunks, so every thread count has work to claim):
+
+        threads   wall      ms/history   speed-up
+        1         10.94 s   27.35        1.00
+        2          5.35 s   13.37        2.05
+        4          2.90 s    7.26        3.77
+        8          2.72 s    6.80        4.02
+
+    Linear to the core count and flat past it, which is what a reduction with
+    no shared state per history should do. R13's instrument question is
+    answered by using nse_cli rather than teaching nse_cask_convergence a
+    thread argument - the driver goes through run(n) and G2-O8 already expects
+    it to become `nse_cli run` eventually. The arm is the COUPLED one (the
+    committed scenario is a Watt source with the photon cascade on), not the
+    kerma arm the plan named, because the CLI runs a scenario file and that is
+    the scenario;
+  * MERGE COST PER CHUNK, at the cask's ~210 accumulators: 0.37 us for
+    merge_into() + clear() together (G2-O3). Timed directly rather than
+    inferred from a run's wall clock, which cannot see it: at 26 ms/history a
+    chunk of 1024 does 27 SECONDS of transport around it;
+  * PER-CHUNK LOOP CONSTRUCTION: 0.24 us for all three loop objects
+    (TransportLoop + ElectronLoop + NeutronLoop), so G2-O5's "three small
+    allocations ought to be noise" holds and its API change stays undone.
+    Cloning a partial's shape is 0.62 us, and that is per POOL SLOT, not per
+    chunk;
+  * A CROSS-CHECK OF BOTH, from the outside: 400 histories at one thread with
+    the chunk varied from 400 down to 1 (1 chunk to 400) moved the wall clock
+    from 10.558 s to 10.592 s - and NOT monotonically (chunk 5 was the slowest
+    at 10.757 s), so the per-chunk cost is below this workload's run-to-run
+    noise. That is the same conclusion the microbenchmark reaches, arrived at
+    the way a user would;
+  * THE DIRTY FLAG (G2-D5) COSTS NOTHING MEASURABLE on the scoring path. A/B
+    over 16 million score() calls into a 20-bin accumulator committing every
+    8: 6.09 / 6.23 / 5.97 ns per score with the flag, 6.18 / 6.39 / 6.09 ns
+    with the store removed from a copy of the header. The difference is inside
+    the spread and has the wrong sign - it is one byte written into a cache
+    line the object is already touching.
+  * NOT MEASURED, and the plan did not ask: anything at G3's mesh sizes. G2-O3
+    keeps the cask figure so G3 starts from a number; the mesh sizing is G3's,
+    and the answer there may be a larger chunk rather than a faster merge.
+
+DIVERGENCES FROM THIS PLAN, DECLARED.
+  * THE CSV COMPARISON IS ONE SCRIPT THAT FIVE FILES CALL, not five copies of
+    a job body. R12 is right that "the five runners" is four job bodies plus
+    ci.yml; what landed is thinner than that - each of the five names the step
+    and invokes scripts/check_cross_thread_csv.cmake, so the arms, the
+    exclusions and the assertions exist once. The precedent is
+    check_thread_safety_all.py, and the reason is the same: `ci parity` reads
+    job names, so copies drift in green. It also spares ci-windows.bat a
+    second implementation of the comparison in cmd;
+  * ELECTRON_SPECTRUM.CSV IS EXCLUDED FROM THE COMPARISON. Found by R1's own
+    non-zero rule on its first run: the committed scenario disables that tally
+    (`[tally.flux.electron] enabled = false`), so the file is one header line
+    in both arms and comparing it would be a fourth green tick over nothing.
+    Excluded by name with the reason, and named here because it narrows what
+    the check covers;
+  * TWO RUNNERS' --help EXTRACTED THEIR HEADER BY LINE NUMBER, and C7's added
+    line shifted it. ci-linux.sh and ci-mac.sh now find the block the way
+    sanitise-linux.sh does - the fix ci-linux-docker.sh already had after its
+    range drifted twice. Outside C7's nominal scope, and caused by it;
+  * THE [threads] FLOOR LIVES IN THE SUITE, not in the TSan job. R2 asked for
+    the count to be pinned and left where open; putting it in the inventory
+    case makes "a case that stops being tagged drops out visibly" true on
+    every ordinary run rather than only in an on-demand leg.
+
+WHAT G3 INHERITS.
+  * A finished reduction with a shipped consumer: `nse_cli run --threads N
+    --chunk C`, whose two arms CI compares byte for byte on every leg;
+  * two sanitiser jobs, the second of which sees only what the threaded tests
+    exercise (G2-O2, open) - an argument for G3's own threading tests covering
+    the coupled cask arm rather than a photon slab;
+  * the per-chunk numbers above, so the mesh question is a comparison rather
+    than a first measurement;
+  * ONE OPEN ITEM THIS STAGE DID NOT CLOSE: G2-O8 (do the standalone drivers
+    retire into nse_cli?) moved further in the CLI's favour - C9 measured
+    through nse_cli precisely because nse_cask_convergence cannot be asked for
+    threads - and is still deferred to G6.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
