@@ -7,6 +7,7 @@
 #include "nse/transport/neutron_loop.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
