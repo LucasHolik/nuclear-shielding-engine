@@ -29,7 +29,9 @@
 // FORWARD-LOOKING BY DESIGN: G3's mesh slots and G4's recorder are members
 // ADDED HERE, not a rework of the pool, the drain or the back-pressure.
 //
-// Nothing calls any of this yet - the chunked reduction that does is G2b.
+// Its caller since G2b is the chunked reduction in Simulation::run: one
+// partial per pool slot, cloned from the caller's wiring, filled by a worker
+// and folded into the master in ascending chunk index.
 
 #include "nse/tally/energy_deposition_tally.hpp"
 #include "nse/tally/moment_accumulator.hpp"

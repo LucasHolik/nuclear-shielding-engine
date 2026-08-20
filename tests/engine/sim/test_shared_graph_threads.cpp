@@ -20,16 +20,17 @@
 // rather more than that.
 //
 // WHAT IT IS NOT. It is not the chunked reduction and it invents none of it:
-// no pool, no chunk offsets, no run entry point, no cancellation - those are
-// stage G2b and the shape of them is still open. Every thread here runs the
-// same history range through the SAME `run(n)` the engine has had since Phase
-// 4, which is why this can exist in a stage whose diff is otherwise free of
-// concurrency. Nor is it proof of the absence of a race: a race can be lost a
-// million times before it is won, and the evidence that closes this is
-// V-P9a (bit-identical results ACROSS thread counts, over disjoint history
-// ranges) plus TSan, both of which arrive with the reduction. What it does is
-// turn "nothing writable is shared" from a claim about the source into a claim
-// something has tried to break.
+// no pool, no chunk offsets, no run entry point, no cancellation. It was
+// written a stage before those existed, and it stays at this level now that
+// they do: every thread here spawns ITSELF and runs the same history range
+// through the SAME `run(n)` the engine has had since Phase 4, so what it puts
+// under load is the shared graph alone, with none of G2b's machinery between
+// the threads and the failure. Nor is it proof of the absence of a race: a
+// race can be lost a million times before it is won, and the evidence that
+// closes this is V-P9a (bit-identical results ACROSS thread counts, over
+// disjoint history ranges, in test_reduction.cpp since G2b) plus TSan, which
+// is still to come. What it does is turn "nothing writable is shared" from a
+// claim about the source into a claim something has tried to break.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
@@ -197,8 +198,8 @@ TEST_CASE("the shared object graph carries no writable state, under threads",
 
   // The partials are still ordinary partials afterwards: fold them, in index
   // order, and the master holds every history the four threads ran. (They are
-  // not disjoint history sets here - that is G2b's job - so this checks the
-  // bookkeeping, not the physics.)
+  // not disjoint history sets here - that is the reduction's job, and
+  // test_reduction.cpp's - so this checks the bookkeeping, not the physics.)
   Wiring master;
   sim::AuditMoments audit;
   for(std::size_t k = 0; k < kThreads; ++k)

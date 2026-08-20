@@ -1,10 +1,11 @@
 // ChunkPartial (Phase 9 G2-D4) and the merge chain under it (G2-D3, G2-D5).
 //
-// Nothing in the engine calls any of this yet - the chunked reduction that
-// will is G2b. That is deliberate, and it is why these cases drive the merge
-// DIRECTLY rather than through a run: the arithmetic and the refusals are
-// testable now, in a diff with nothing concurrent in it, so that when threads
-// arrive nothing about the fold is still in question.
+// These cases drive the merge DIRECTLY rather than through a run, and they
+// were written a stage before anything in the engine called it: the arithmetic
+// and the refusals were testable then, in a diff with nothing concurrent in
+// it, so that when the threads arrived at G2b nothing about the fold was still
+// in question. They stay at that level now that Simulation::run is the caller
+// - test_reduction.cpp is the same fold seen from a run, one level up.
 //
 // What is pinned here:
 //   * the partial clones exactly the wired slots, and its view() points at
