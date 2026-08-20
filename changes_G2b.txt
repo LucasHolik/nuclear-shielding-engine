@@ -413,6 +413,108 @@ WHAT WAS NOT DONE
     the hosted matrix is what covers the other platforms and architectures.
 
 
+REVIEW OF C4-C6 (the reduction and the threads)
+================================================
+
+Read for bugs against the code rather than against this file: the whole diff
+b7ae4e7..8538b1d, line by line, with the concurrency read as an argument about
+who can hold what and when. THE MACHINERY IS SOUND. The claim-then-block
+deadlock and its n = 0 sibling are genuinely fixed, and the back-pressure
+argument closes: a worker takes a partial before a claim, so "holds a claim"
+implies "holds a partial", the front chunk is therefore always in flight with a
+worker that is not blocked. Every exit path settles the pool on its way out:
+the cancel and claims-exhausted breaks hand their partial back and notify, the
+ones that leave holding nothing were never waited on, and the failure path
+keeps its (possibly dirty) partial but wakes every waiter with `stop` raised.
+No path was found that can stall the pool, and none that can leave a chunk
+merged twice or not at all.
+
+FOUR DEFECTS, all in the seams around the reduction rather than in it.
+
+  (1) THE FINAL CALLBACK WAS NOT THE RESULT, WHICH IS THE ONE THING G2-O7 PINS.
+      Both halves of "its numbers equal the RunResult's" were false:
+        * `seconds` was re-read from the clock at the callback, so it was a few
+          microseconds LATER than the result's. MEASURED HERE before the fix:
+          0.00299354 against the result's 0.002993466 - i.e. the last number a
+          progress bar was given disagreed with the wall clock printed beside
+          it in the same report.
+        * `cancelled` carried `cancel_seen` ("a cancel was seen") where the
+          result carries STOPPED SHORT (histories < requested) - the divergence
+          this file declares. Above one thread those disagree for a cancel
+          raised after the last chunk was already claimed: the worker that sees
+          the flag polls it BETWEEN the "is there work left" pre-check and its
+          claim, and the pool wait sits in that gap, so the window is a block
+          on the pool rather than an instruction or two. Every history then
+          runs, the run is complete, and the last thing a GUI is told is that
+          it was cancelled.
+      FIXED in the observer itself: the final call is now the one that carries
+      the run's own `seconds`, and both fields are read off the result rather
+      than re-derived. `RunProgress::cancelled` keeps its mid-run meaning and
+      says so at the field.
+      PINNED: `last.seconds == r.seconds` in "the observer stream is monotone
+      and its last call is the result" (deterministic, and red before the fix).
+      The cancelled half is asserted as an INVARIANT in V-P9d above one thread -
+      which prefix a cancel lands on is a race by G2-D8, so no case can demand
+      the window, and at one thread the pre-check makes it unreachable.
+
+  (2) A FAILED `AsyncRun::start()` LEFT THE OBJECT SAYING IT WAS RUNNING.
+      `running_` is raised before the thread exists (it has to be - the thread
+      itself lowers it, and raising it afterwards would race the end of a short
+      run), so a std::thread constructor that throws left it raised for the
+      rest of the object's life: running() answering "yes" over a run that was
+      never started, while wait() refused to collect it. Now restored on that
+      path. Not driven by a test - forcing thread creation to fail needs a
+      resource limit the suite has no business setting - so it is a fix made by
+      reading, and said here rather than claimed as verified.
+
+  (3) THE SHORT LAST CHUNK WAS COUNTED IN THE FORM chunk_count() EXISTS TO
+      AVOID. `min(N, first + chunk) - first` overflows for the same N near the
+      top of the range that `(n + chunk - 1) / chunk` does, and would then
+      count a whole run's worth of histories for one chunk while transporting
+      none. Unreachable in practice (it needs N > 2^63) and free to remove:
+      both sites now read `min(chunk, N - first)`, which cannot wrap because
+      `first < N` for every index a claim can hand out. Fixed for consistency
+      with the comment three lines above it, not because a run will ever get
+      there.
+
+  (4) A COMMENT THAT WAS TRUE WHEN IT WAS WRITTEN AND IS NOT NOW.
+      tests/CMakeLists.txt still said "Threads::Threads is for the TESTS, not
+      the engine: the engine is still single-threaded (the pool is stage G2b)"
+      - in the file this stage edited, describing the stage that has landed.
+      Rewritten to say what the line is for now that the engine links
+      Threads::Threads PUBLIC.
+
+ONE COVERAGE GAP, CLOSED. G2-D10 calls the summary CSV an interchange contract
+and says the golden-string test moves with it; the golden string is the HEADER
+LINE, which G2b did not change, so all four new rows landed with nothing
+pinning them - delete them and the suite stays green. "the summary carries the
+parameters that shaped the run" now pins the four rows and the two lines the
+human report grew, cancelled arm included.
+
+SOFT SPOTS, LOOKED AT AND DELIBERATELY LEFT ALONE:
+  * the observer is called at every PARK, not at every merge - a worker that
+    parks a chunk the front is not waiting for calls it having merged nothing,
+    so with `observer_interval_seconds = 0` a GUI sees callbacks that repeat
+    the previous numbers. Harmless (the stream is still monotone and still
+    counts merged chunks only) and cheaper than proving a merge happened;
+  * a throwing observer is attributed to the chunk index of the worker that
+    PARKED, not of the chunk being merged, so G2-D9's lowest-index tie-break
+    ranks it by the wrong number. It can only ever pick between two copies of
+    the same observer failure;
+  * `claimed` keeps the previous chunk's index if a worker throws before its
+    next claim. The only throw sites there are allocation failures inside the
+    pool bookkeeping, and the consequence is a failing run reporting an
+    exception one index low;
+  * a failed run's master holds a merged prefix whose LENGTH depends on the
+    thread count. Already documented as "however many chunks had merged" and
+    inherent to stopping at the first failure.
+
+WHAT THIS REVIEW DID NOT DO: no cask re-run against a pre-change build (the
+arithmetic is untouched by these fixes and the committed bit-exact gates - the
+chunk-size regroup and V-P9a across 1/2/3/8 threads - cover it), no sanitiser
+leg, no Windows and no macOS, and none of C7-C10's work.
+
+
 HOW TO CHECK THIS
 ------------------
 

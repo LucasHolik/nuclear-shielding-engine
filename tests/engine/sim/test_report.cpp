@@ -201,6 +201,43 @@ TEST_CASE("CSV headers are the pinned interchange contract",
   REQUIRE(first_line(summary.str()) == "quantity,value");
 }
 
+TEST_CASE("the summary carries the parameters that shaped the run",
+          "[sim][report][committed]")
+{
+  const Run &run = tiny_run();
+
+  // THE SUMMARY CSV IS AN INTERCHANGE CONTRACT (G2-D10) AND ITS HEADER IS NOT
+  // THE HALF THAT CARRIES IT. `quantity,value` is the same line whatever rows
+  // follow, so the case above stays green with all four of G2b's rows deleted;
+  // `chunk` in particular has to be there because it SELECTS THE SUMMATION
+  // ORDER, and a summary without it cannot be reproduced from its own
+  // contents. Pinned by row, at the tiny run's own defaults.
+  std::ostringstream csv;
+  nse::sim::write_summary_csv(csv, *run.setup, run.result);
+  CHECK_THAT(csv.str(),
+             Catch::Matchers::ContainsSubstring("\nhistories_requested,4\n"));
+  CHECK_THAT(csv.str(), Catch::Matchers::ContainsSubstring("\ncancelled,0\n"));
+  CHECK_THAT(csv.str(), Catch::Matchers::ContainsSubstring("\nchunk,1024\n"));
+  CHECK_THAT(csv.str(), Catch::Matchers::ContainsSubstring("\nthreads,1\n"));
+
+  // A run that was CUT SHORT says so where its history count is read, not
+  // three lines down - and the CSV says it in the field a script reads.
+  RunResult cut = run.result;
+  cut.histories = 2;
+  cut.cancelled = true;
+  std::ostringstream cut_csv;
+  nse::sim::write_summary_csv(cut_csv, *run.setup, cut);
+  CHECK_THAT(cut_csv.str(),
+             Catch::Matchers::ContainsSubstring("\ncancelled,1\n"));
+
+  std::ostringstream text;
+  nse::sim::write_run_summary(text, *run.setup, cut);
+  CHECK_THAT(text.str(), Catch::Matchers::ContainsSubstring(
+                             "histories  : 2 of 4 requested (cancelled)"));
+  CHECK_THAT(text.str(), Catch::Matchers::ContainsSubstring(
+                             "reduction  : chunk 1024, threads 1"));
+}
+
 TEST_CASE("CSV bodies have one row per cell and per bin", "[sim][report]")
 {
   const Run &run = tiny_run();

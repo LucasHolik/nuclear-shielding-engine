@@ -3764,6 +3764,72 @@ WHAT G2c INHERITS.
     tally size) are unmeasured here; C9 is where the plan puts them.
 
 
+G2b REVIEW (C4-C6) - THE DURABLE HALF
+......................................
+
+The whole of C4-C6 read back against the code, with the concurrency read as an
+argument about who can hold what and when rather than as a diff.
+
+THE MACHINERY IS SOUND, and that is the finding worth recording first. The
+claim-then-block deadlock and its n = 0 sibling are genuinely fixed and the
+back-pressure argument closes: taking a partial before a claim makes "holds a
+claim" imply "holds a partial", so the front chunk is always in flight with a
+worker that is not blocked, and every exit path settles the pool on its way
+out: the cancel and claims-exhausted breaks hand their partial back and notify,
+and the failure path keeps its (possibly dirty) partial but wakes every waiter
+with `stop` raised. No path was found that can stall the pool, double-merge a
+chunk or lose one.
+
+FOUR DEFECTS, ALL IN THE SEAMS AROUND THE REDUCTION RATHER THAN IN IT:
+  * THE FINAL CALLBACK WAS NOT THE RESULT, which is the one thing G2-O7 pins.
+    `seconds` was re-read from the clock at the callback (measured: 0.00299354
+    against the result's 0.002993466, so a progress bar's last word disagreed
+    with the wall clock printed beside it), and `cancelled` carried
+    `cancel_seen` where the result carries STOPPED SHORT. Above one thread
+    those two disagree for a cancel raised after the last chunk was already
+    claimed - the polling worker blocks on the pool between the "is there work
+    left" pre-check and its claim, so the window is a wait rather than an
+    instruction - and a complete run's last callback then said "cancelled".
+    The final call now carries the result's own numbers; RunProgress keeps its
+    mid-run meaning and says so at the field. `seconds` is pinned
+    deterministically, `cancelled` as an invariant in V-P9d above one thread
+    (which prefix a cancel lands on is a race by G2-D8, so no case can demand
+    the window).
+  * A FAILED `AsyncRun::start()` LEFT running() ANSWERING "YES" for the life of
+    the object, over a run that never started, while wait() refused to collect
+    it. The flag has to be raised before the thread exists - the thread lowers
+    it - so that path now puts it back. Fixed by reading; not driven, since
+    forcing thread creation to fail needs a resource limit the suite has no
+    business setting.
+  * THE SHORT LAST CHUNK was counted as `min(N, first + chunk) - first`, the
+    form chunk_count() exists three lines above to avoid; both sites now read
+    `min(chunk, N - first)`. It needs N > 2^63 to bite and was fixed for
+    consistency, not reachability.
+  * tests/CMakeLists.txt still said the engine was single-threaded and the pool
+    was stage G2b, in the file this stage edited.
+
+ONE COVERAGE GAP, CLOSED: G2-D10 calls the summary CSV an interchange contract
+and says the golden-string test moves with it, but the golden string is the
+HEADER, which G2b did not change - so all four new rows landed with nothing
+pinning them. A case now pins the rows and the two lines the human report grew.
+
+FOUR SOFT SPOTS LOOKED AT AND LEFT: the observer is called at every park rather
+than at every merge (harmless repeats, monotone either way); a throwing
+observer is ranked by the parking worker's chunk index rather than the merging
+one (it can only choose between copies of the same failure); `claimed` keeps
+the previous index if a worker throws before its next claim (allocation
+failures only); and a failed run's merged prefix has a thread-count-dependent
+length, which is inherent to stopping at the first failure and already
+documented.
+
+RE-RUN IN THE REVIEW SESSION, not read: the full suite green in Release and
+Debug (NSE_BUILD_APP=OFF, NSE_WERROR=ON), the [reduction]/[async] selections,
+the engine thread-safety scan (116 sources, 44 translation units), and
+scripts/format.sh --cpp --check under the pinned clang-format 22.1.8. No cask
+re-run - these fixes touch no arithmetic and the committed bit-exact gates
+cover it - no sanitiser leg, no Windows and no macOS.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
