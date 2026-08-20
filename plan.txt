@@ -3680,6 +3680,12 @@ The reduction, the workers and the background facade. Numbers here were RUN, in
 the sessions that recorded them; commit messages carry the detail and this is
 the stage-level reading.
 
+This section and the two review records under it are what used to live in
+changes_G2b.txt, which did its job and is gone - the same retirement
+changes_G1.txt, changes_G2a.txt and changes_next.txt took, and the one that
+file asked for in its own opening lines. What a G2c reader needs is here; the
+rest is in the commits, the tests and docs/edge_cases.txt.
+
 HOW IT LANDED. Three commits in the planned order and with the planned
 contents: C4 the chunked reduction at one thread (RunOptions / RunProgress /
 RunObserver, the fold, cancel polling, observer throttling, RunResult's four
