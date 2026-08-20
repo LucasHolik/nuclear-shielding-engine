@@ -144,12 +144,12 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # over the five files this step exists in, since `ci parity` compares job
     # NAMES and never a job's body. ~16 s (11.5 s + 4.1 s, 4-core x86-64).
     echo "::: cross-thread-count CSV comparison (--threads 1 vs 4) :::"
-    # Relative to $PWD, which the container half runs in (/work, the bind
-    # mount), exactly as run_cli_checks above is. Absolute, because the script
-    # runs the CLI in a working directory of its own.
-    cmake -DNSE_CLI="$PWD/$1/cli/nse_cli" \
-          -DNSE_CASK="$PWD/examples/cask.nse" \
-          -DWORKDIR="$PWD/$1/cross-thread-csv" \
+    # Relative to the repository root, which the container half runs in
+    # (/work, the bind mount), exactly as run_cli_checks above is. The script
+    # resolves them - it runs the CLI in a working directory of its own.
+    cmake -DNSE_CLI="$1/cli/nse_cli" \
+          -DNSE_CASK=examples/cask.nse \
+          -DWORKDIR="$1/cross-thread-csv" \
           -P scripts/check_cross_thread_csv.cmake
   }
 

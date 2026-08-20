@@ -183,7 +183,7 @@ rem three pairs and then asks whether any of them carries a score, which is
 rem findstr's regex against a 17-significant-figure float column. cmake -P is
 rem the one interpreter every runner in this leg already has.
 echo ::: cross-thread-count CSV comparison (--threads 1 vs 4) :::
-call cmake -DNSE_CLI="%CD%\%~1\cli\Release\nse_cli.exe" -DNSE_CASK="%CD%\examples\cask.nse" -DWORKDIR="%CD%\%~1\cross-thread-csv" -P scripts\check_cross_thread_csv.cmake
+call cmake -DNSE_CLI="%~1\cli\Release\nse_cli.exe" -DNSE_CASK=examples\cask.nse -DWORKDIR="%~1\cross-thread-csv" -P scripts\check_cross_thread_csv.cmake
 if errorlevel 1 exit /b 1
 exit /b 0
 
