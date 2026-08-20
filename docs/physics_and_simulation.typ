@@ -365,7 +365,9 @@ beyond basic statistical quality:
   run with 32 threads produce *identical* physics, and any anomaly in
   history 8,412,007 can be replayed in isolation under a debugger. This is
   worth designing in from day one; it makes Monte Carlo debugging
-  tractable.
+  tractable. The substream is only half of that promise: identical scores
+  must also be *added up* in a fixed order, which is what the chunk fold
+  under @eq:chan below supplies.
 - *Long period and cheap skip-ahead*, both of which counter-based
   generators give for free.
 
@@ -432,6 +434,29 @@ variance-reduction technique is worthwhile exactly when it raises the FOM.
   partials in ascending chunk index, and results are identical at any thread
   count because that order is fixed — not because of any algebraic property
   of the merge.
+
+  *So a run has two parameters, and only one of them changes the answer.* The
+  histories are cut into blocks of a chosen *chunk size*, each transported
+  into a private set of accumulators and folded into the master in ascending
+  chunk index. The chunk size therefore *selects the summation order*: two
+  runs of one scenario at one seed with different chunk sizes agree to
+  rounding and differ in their last digits, and nothing else about them says
+  so — which is why a run reports its chunk size beside its results, and why
+  the engine's default chunk size is a compatibility constant rather than a
+  tuning knob. The *thread count* is not such a parameter at all: execution
+  order is free, merge order is fixed, so the same (seed, histories, chunk)
+  gives bit-identical moments on one thread and on sixty-four. That is
+  checked at two levels — the moments themselves in the test suite, and, in
+  CI, the exported CSVs of the reference scenario run at one thread and at
+  four, compared byte for byte.
+
+  *One consequence for @eq:fom.* $T$ there is *wall clock*, which is what
+  makes the FOM mean what it is supposed to mean — comparing methods at fixed
+  cost to the user. But $R$ is unchanged by construction across thread counts,
+  so an eight-thread run of the identical sample reports roughly eight times
+  the FOM of a one-thread run. A FOM comparison is only meaningful at a fixed
+  thread count, and the engine prints the thread count beside it for that
+  reason.
 
   *Phase 4 measurement (logged, not assumed).* For the 1-D slab transmission
   and deposition tallies, implicit capture + roulette is unbiased and lowers
