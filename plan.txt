@@ -1767,6 +1767,161 @@ G2c GATE: the CLI's new flags have process cases (accepted, refused, and the
      describe.
 
 
+G2c PLAN REVIEW - WHAT THE FOUR COMMITS STILL NEED (2026-08-20)
+...............................................................
+
+The G2c plan above read back against the tree G2b actually left, before any of
+it is written. The SHAPE is right and the ordering rule holds: C7 before C8,
+and the work is flag plumbing rather than engine change, because RunResult,
+write_report and write_summary_csv already carry `chunk` and `threads` (C4).
+What follows is what the four commits need that the plan does not yet say.
+R1-R3 are defects in the plan rather than gaps in it: taken literally, each
+buys a check that reports a pass for something it never exercised, which is the
+one failure this project refuses everywhere else.
+
+R1. THE CROSS-THREAD-COUNT CSV COMPARISON, AS WRITTEN, COMPARES TWO
+    SINGLE-THREADED RUNS. G2-D13 says "the committed example ... for a few
+    hundred histories" at `--threads 1` and `--threads 4`, and names no chunk.
+    The default chunk is 1024, so a few hundred histories is ONE chunk, and
+    workers are capped at the chunk count (simulation.cpp:127) - both arms run
+    on the calling thread alone, the diff passes, and the check has tested
+    nothing. This is G2b's own lesson about C4's cask smoke ("400 histories at
+    the default chunk is ONE chunk, and one chunk folded into an empty master
+    is a copy"), recorded in the stage log above and then not carried into C7.
+    The check needs an EXPLICIT `--chunk`, the same in both arms, small enough
+    that the chunk count comfortably exceeds the thread count - `--histories
+    400 --chunk 50` is eight chunks over four workers - and the two arms must
+    differ in `--threads` ALONE. Two further conditions, because a byte
+    comparison of two files of zeros is also green: assert the compared CSVs
+    are non-empty and carry non-zero scores, and NAME the history count here
+    rather than leaving "a few hundred" to be chosen on whatever machine C7 is
+    written on. examples/cask.nse is a neutron Watt source through the full
+    cask with the photon cascade on - the expensive arm, ~28 ms/history in
+    G2b's measurement - so two arms of a few hundred histories is tens of
+    seconds added to engine-headless on five runner labels, two of them arm64.
+    Cost it once at C7 and write the number down.
+
+R2. THE TSAN JOB HAS THE SAME DEFECT, AND TWO OF ITS OWN.
+    (a) the "short threaded `nse_cli` run" (G2-D14) needs the same explicit
+        `--chunk`, for the same reason: at the default chunk a short run
+        spawns no thread at all, so TSan would instrument a sequential run and
+        find nothing because there was nothing to find;
+    (b) NOTHING MAKES THE SELECTION NON-EMPTY. G2-D14 says a case that stops
+        being tagged "drops out visibly rather than silently", but ctest with
+        a selector matching nothing exits 0 by default (`--no-tests=ignore`),
+        so a suite that lost its tags is a GREEN TSan job over zero tests -
+        the same sin as `SUCCEED("not supported here")`, one level up. Pass
+        `--no-tests=error`, and pin the expected case count the way the
+        suite's own inventory case pins the whole suite's;
+    (c) SAY WHICH SELECTOR IS MEANT. G2b ran these selections by handing the
+        TAG to the test binary (`nse_tests "[threads]"`); `ctest -L threads`
+        instead needs Catch2's discovery to have set LABELS from tags, which
+        nothing in this tree relies on today. Either is fine; (b) applies to
+        both, and the choice belongs in the plan rather than in whoever
+        writes the job.
+
+R3. TSAN CANNOT SHARE THE ASAN JOB'S BUILD DIRECTORY OR ITS DEPS CACHE, and
+    the plan does not say so. Both halves of the leg use ONE build directory
+    (`build-ci/sanitise`, sanitise-linux.sh:122-124) and ci.yml one cache key
+    (`deps-sanitise-...`). Parity requires `tsan` in each runner's DEFAULT job
+    list, so `sanitise-linux.sh` with no arguments runs both jobs - and the
+    second `cmake -B` into the same directory finds `NSE_SANITIZE=ON` still in
+    the cache and trips C8's own mutual-exclusion FATAL_ERROR. So the tsan job
+    needs its own build directory and its own cache key, on exactly the
+    reasoning sanitisers.yml already gives for keeping sanitised deps away
+    from ordinary jobs. It is worth stating because the failure lands on the
+    person who runs the leg the ordinary way, not on the person who wrote it.
+
+R4. THE CLI'S DEFAULTS ARE UNDECIDED. D14 says the tool "runs it threaded";
+    G2-D13 defines only what `--threads 0` MEANS. Pick one and write it down.
+    RECOMMENDED: `--threads` defaults to 1 and `--chunk` to 1024 - the
+    RunOptions defaults - so today's CLI behaviour and the wall time of every
+    existing CI step and process case are unchanged, and `--threads 0` is the
+    documented opt-in to every core. G2-O6's argument (small runners, ctest
+    already parallel) points the same way.
+
+R5. NAME THE VALUES THE FLAGS REFUSE, since the G2c gate asks for cases
+    covering them. Three, and the plan currently implies none:
+      * `--chunk 0` reaches the engine and comes back as std::invalid_argument
+        through the run's catch - exit 1, "run failed", where every other bad
+        flag VALUE in this tool is a usage error (2). Refuse it at parse;
+      * `--threads` is `unsigned` in RunOptions and the parser reads
+        `std::uint64_t`, so a narrowing refusal is needed - the nse_app
+        `--frames` precedent, which already has its own three cases;
+      * an accepted but absurd thread count is a resource failure rather than
+        a usage one: workers are capped at the CHUNK COUNT and by nothing
+        else, so `--threads 100000 --chunk 1 --histories 1000000` really does
+        try to spawn 100000 threads. Cap it, or refuse above a stated bound,
+        and say which.
+
+R6. C7 RETIRES A COMMITTED CASE AND MOVES TWO FLAGS BEHIND THE RUN GATE.
+    "cli refuses --threads until stage G2" (tests/CMakeLists.txt:214) asserts
+    the behaviour C7 removes, and the `--threads` branch sits OUTSIDE
+    `allow_run_flags` today (cli/src/main.cpp:226), so both flags have to move
+    inside it or `validate FILE --threads 4` will be accepted where every
+    other run-only flag is refused. The process-case FLOOR needs no bump
+    (adding cases never does), but the plan should name the deletion, as it
+    names every other one.
+
+R7. "THE FIVE RUNNERS" IS FOUR JOB BODIES. C7 and G2-D13 both say the CSV
+    check goes into "ci.yml AND the five runners";
+    `scripts/ci-linux-docker.bat` ports only the HOST half and re-enters the
+    .sh inside the container, so it has no job body to put one in. The check
+    lands in five FILES: ci.yml, ci-linux.sh, ci-linux-docker.sh, ci-mac.sh
+    and ci-windows.bat - the last comparing with `fc /b` rather than `diff`,
+    as its print-idempotence check already does.
+
+R8. C9 HAS NO INSTRUMENT. "Thread scaling on the cask kerma arm at 1/2/4/8
+    threads" needs something that can be ASKED for threads, and neither
+    `nse_cask_convergence` nor the harness under it can: both go through
+    `run(n)` (cask_harness.hpp:247). Either C9 measures through `nse_cli run
+    examples/cask.nse --threads N --chunk C` - which is what G2-O8 already
+    expects to happen to that driver - or C7 gives the driver the arguments.
+    Say which. And record the host and its core count beside the numbers: a
+    4-core box cannot produce an honest 8-thread point, and every other
+    measurement in this plan names its machine.
+
+R9. C10's LIST HAS DRIFTED FROM THE TREE. G2b's two review passes already
+    brought ARCHITECTURE.md level with the seams and wrote three of the four
+    edge cases, and the as-landed section says so. What is actually left:
+    the TSan job in ARCHITECTURE.md's CI table, README (the two new flags, and
+    the leg's second job), the write-up's Monte Carlo determinism note, and
+    the one edge case that was always C7's (`--chunk` on the command line).
+    One item the list does not have at all: THREE EXISTING edge_cases.txt
+    entries cite "nse_cli --threads is accepted and refused" in the PRESENT
+    TENSE as the example of that doctrine (the BindRequest entry, the electron
+    mu_cut one, and the G1 review's flag-value one). They go stale the day C7
+    lands, and "true when written" is the exact class of defect three review
+    passes have already eaten in this stage.
+
+R10. NOTHING WOULD TEST THE MUTUAL EXCLUSION C8 ADDS. `NSE_SANITIZE` and
+    `NSE_SANITIZE_THREAD` together are a configure error by design, and in
+    this project a thing that is accepted-and-refused gets a case. A script
+    test that configures a throwaway directory with both and expects the
+    failure is cheap; if it is deliberately not tested, say so where the
+    option is defined.
+
+CHECKED AND SOUND, so this list is not mistaken for the whole verdict: the
+`ci parity` case will accept a `tsan` job with NO declaration (both halves are
+Linux runners in its sense), and its default-job-list regexes already accept
+`SELECTED=(asan-ubsan tsan)` and `set "JOBS=asan-ubsan tsan"`; the `[threads]`
+tags C8 selects on exist already, and the threaded tests keep Catch2's
+assertion macros out of worker threads (test_shared_graph_threads.cpp:137), so
+TSan will not spend the nightly reporting on Catch2; C7 changes no interchange
+format, C4 having already moved the summary CSV; excluding summary.csv from the
+byte comparison is necessary and correctly reasoned; and ci.yml's `jobs`
+dropdown needs no new entry, because the CSV comparison is a STEP inside
+engine-headless rather than a job of its own.
+
+ONE ALTERNATIVE CONSIDERED AND NOT TAKEN: making the cross-thread-count
+comparison a ctest case rather than a CI step would run it on every leg and on
+every developer machine instead of in one job, and would need a driver of its
+own (the process-case harness is one process per case). The reason to keep it
+where the plan puts it is the DEBUG leg: a few hundred cask histories twice
+under Debug is minutes on every run of the suite. Keep it in CI - and say that
+is why, so the question is not reopened at G3.
+
+
 G2 STAGE GATE
 -------------
 
