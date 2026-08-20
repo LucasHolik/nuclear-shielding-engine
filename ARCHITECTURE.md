@@ -735,9 +735,20 @@ would be ceremony, and per-history dispatch is not the hot path — D11). It
 optionally holds an `ElectronProcessManager*` (the Class II hard-event set,
 Phase 7 E2) and a `NeutronProcessManager*` (the neutron process set, Phase 8
 N2), each handed to its loop; `RunResult` reports `mean_q_released` so
-Release-mode tests can check the ledger closure. This is the narrow
-run/read/report interface the GUI consumes — no engine internals leak.
-_(Weight windows: planned.)_
+Release-mode tests can check the ledger closure. Since Phase 9 G2b it does all
+that IN CHUNKS: `run(n, opts)` cuts the histories into blocks, transports each
+into a `ChunkPartial` of its own — on the calling thread alone or on a pool of
+workers claiming from one atomic counter — and folds them into the caller's
+tallies in ASCENDING CHUNK INDEX under one mutex. The order is the whole point:
+execution order is free and load-balances a heavy tail, merge order is a pure
+function of `(N, chunk)`, so the same run gives bit-identical moments at one
+thread and at sixty-four. A cancel is polled before each claim and never inside
+a chunk, so a cancelled run's master is the left fold of a PREFIX and is
+bit-identical to an uncancelled run of the history count it reports; an
+exception is a run-level failure, and the one belonging to the lowest chunk
+index is the one rethrown, so a run that throws throws the same thing at 1
+thread and at 8. This is the narrow run/read/report interface the GUI consumes
+— no engine internals leak. _(Weight windows: planned.)_
 
 Since Phase 9 G1 this directory also holds **the answer to "what IS a run?"**,
 which is the stage's headline seam:
@@ -790,7 +801,8 @@ which is the stage's headline seam:
   the build when a slot is added, because an uncloned slot would read zero at
   every thread count and no cross-thread comparison could see it. G3's mesh slot
   and G4's recorder are members added HERE, not a rework of the reduction.
-  Nothing calls it yet: the chunked reduction is G2b.
+  Since G2b the reduction in `Simulation::run` is its caller: one partial per
+  pool slot, cloned from the caller's wiring and re-used chunk after chunk.
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
   (line numbers, unknown keys); semantics belong to `validate()`. Doubles go
   through classic-locale streams at 17 digits, so a process-wide comma-decimal
@@ -801,6 +813,21 @@ which is the stage's headline seam:
   token: a `Scenario` holding a value the format cannot spell is refused, never
   written as something the reader would reject (`validate()` says so first, in
   the user's terms — that is what scopes the round-trip guarantee).
+- `run_options` / `async_run` — **how a run is DRIVEN**, and the whole of the
+  engine/GUI boundary for a LIVE one (G2b). `RunOptions` carries the two knobs
+  and says which of them changes the answer: `chunk` selects the SUMMATION
+  ORDER (the reduction is a left fold of per-chunk partials in ascending chunk
+  index, so the last ulps of every error bar are a function of it), `threads`
+  does not (V-P9a). `RunObserver` is the one interface a GUI implements to
+  watch a run — called from inside the merge critical section, so the tallies
+  it is handed are valid for the call's duration and for nothing longer.
+  `AsyncRun` puts a run on a thread of its own and is the Run button's engine
+  half: start / request_cancel / running / wait, a state machine whose every
+  entry is a refusal rather than a surprise, and a destructor that cancels and
+  joins rather than detaching. Both are std-only and engine-side — no ImGui, no
+  callback the engine invented, nothing a headless test cannot drive — which is
+  the Interface Segregation half of the boundary: the GUI depends on these two
+  headers and on `RunResult`, never on the reduction behind them.
 - `report` — the text report and the CSV interchange format (headers, units and
   column order fixed and pinned by golden-string test). It lives here rather than
   in the CLI because the Results panel exports the same bytes in G5. Locale
@@ -845,9 +872,11 @@ support library, `nse_cli_io`):
   true.
 
 Tests build under `NSE_BUILD_TESTS=ON` (default) and pull in Catch2 — plus
-`Threads::Threads`, which is for the TESTS and not the engine: the engine is
-still single-threaded (the pool is stage G2b), and one case runs the shared
-const object graph from several `std::thread`s at once, because the D16
+`Threads::Threads` for the tests' OWN threads. The engine has had its since
+G2b (`nse_engine` links `Threads::Threads` PUBLIC, which is the one thing that
+stage changed outside `nse/sim`), so this is a declaration of what those
+sources use rather than a link they would otherwise lack: one case runs the
+shared const object graph from several `std::thread`s at once, because the D16
 audit's central claim — that nothing a run reaches is writable — can
 otherwise only be reviewed, never executed. `NSE_WERROR` gates
 warnings-as-errors (ON in CI). Full build/test/run commands live in

@@ -65,10 +65,14 @@ add_executable(nse_tests
   engine/sim/test_report.cpp
   cli/test_cli_io.cpp
 )
-# Threads::Threads is for the TESTS, not the engine: the engine is still
-# single-threaded (the pool is stage G2b). One case runs the shared const
-# object graph from several std::threads at once, which is the only thing that
-# can put the D16 audit's negative result under load rather than under review.
+# Threads::Threads for the TESTS' OWN threads - the engine has had its since
+# G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
+# this is a declaration of what these sources use rather than a link that would
+# otherwise be missing. Several cases spawn threads of their own: the shared
+# const object graph run from several std::threads at once, which is the only
+# thing that can put the D16 audit's negative result under load rather than
+# under review, and the foreign-thread canceller the reduction's V-P9d case
+# needs.
 find_package(Threads REQUIRED)
 target_link_libraries(nse_tests PRIVATE
   nse::engine nse_cli_io nse_warnings Catch2::Catch2WithMain Threads::Threads)
