@@ -152,7 +152,7 @@ chunk 128 and requires the counts and the maxima to be IDENTICAL (they are not
 sums) and the means and M2 to agree to 1e-12. The last ulps are ALLOWED to
 move there, which is why no committed test pins one across a regroup.
 
-TESTS (10 cases, tests/engine/sim/test_reduction.cpp)
+TESTS (11 cases, tests/engine/sim/test_reduction.cpp)
 
     a run carries the parameters that shaped it
     a chunk of zero is refused rather than read as one chunk
@@ -375,7 +375,8 @@ clang-format 22.1.8 (the pinned major).
   * CASK SMOKE: the two arms under C4 above, each run on the pre-change build
     (a worktree at b7ae4e7) and on the post-change build.
   * `ci parity` GREEN AND UNCHANGED, and the test inventory case green: the
-    Catch floor moved 425 -> 450 with the 25 new cases.
+    Catch floor moved 425 -> 450 with the 26 new cases (a floor, not a
+    count - see the review's note on the two miscounts below).
   * `scripts/format.sh --check` green (207 C++ files) under the pinned
     clang-format 22.1.8.
 
@@ -413,12 +414,167 @@ WHAT WAS NOT DONE
     the hosted matrix is what covers the other platforms and architectures.
 
 
+REVIEW OF C4-C6 (the reduction and the threads)
+================================================
+
+Read for bugs against the code rather than against this file: the whole diff
+b7ae4e7..8538b1d, line by line, with the concurrency read as an argument about
+who can hold what and when. THE MACHINERY IS SOUND. The claim-then-block
+deadlock and its n = 0 sibling are genuinely fixed, and the back-pressure
+argument closes: a worker takes a partial before a claim, so "holds a claim"
+implies "holds a partial", the front chunk is therefore always in flight with a
+worker that is not blocked. Every exit path settles the pool on its way out:
+the cancel and claims-exhausted breaks hand their partial back and notify, the
+ones that leave holding nothing were never waited on, and the failure path
+keeps its (possibly dirty) partial but wakes every waiter with `stop` raised.
+No path was found that can stall the pool, and none that can leave a chunk
+merged twice or not at all.
+
+FOUR DEFECTS, all in the seams around the reduction rather than in it.
+
+  (1) THE FINAL CALLBACK WAS NOT THE RESULT, WHICH IS THE ONE THING G2-O7 PINS.
+      Both halves of "its numbers equal the RunResult's" were false:
+        * `seconds` was re-read from the clock at the callback, so it was a few
+          microseconds LATER than the result's. MEASURED HERE before the fix:
+          0.00299354 against the result's 0.002993466 - i.e. the last number a
+          progress bar was given disagreed with the wall clock printed beside
+          it in the same report.
+        * `cancelled` carried `cancel_seen` ("a cancel was seen") where the
+          result carries STOPPED SHORT (histories < requested) - the divergence
+          this file declares. Above one thread those disagree for a cancel
+          raised after the last chunk was already claimed: the worker that sees
+          the flag polls it BETWEEN the "is there work left" pre-check and its
+          claim, and the pool wait sits in that gap, so the window is a block
+          on the pool rather than an instruction or two. Every history then
+          runs, the run is complete, and the last thing a GUI is told is that
+          it was cancelled.
+      FIXED in the observer itself: the final call is now the one that carries
+      the run's own `seconds`, and both fields are read off the result rather
+      than re-derived. `RunProgress::cancelled` keeps its mid-run meaning and
+      says so at the field.
+      PINNED: `last.seconds == r.seconds` in "the observer stream is monotone
+      and its last call is the result" (deterministic, and red before the fix).
+      The cancelled half is asserted as an INVARIANT in V-P9d above one
+      thread - which prefix a cancel lands on is a race by G2-D8, so no case
+      can demand the window, and at one thread the pre-check makes it
+      unreachable.
+
+  (2) A FAILED `AsyncRun::start()` LEFT THE OBJECT SAYING IT WAS RUNNING.
+      `running_` is raised before the thread exists (it has to be - the thread
+      itself lowers it, and raising it afterwards would race the end of a short
+      run), so a std::thread constructor that throws left it raised for the
+      rest of the object's life: running() answering "yes" over a run that was
+      never started, while wait() refused to collect it. Now restored on that
+      path. Not driven by a test - forcing thread creation to fail needs a
+      resource limit the suite has no business setting - so it is a fix made by
+      reading, and said here rather than claimed as verified.
+
+  (3) THE SHORT LAST CHUNK WAS COUNTED IN THE FORM chunk_count() EXISTS TO
+      AVOID. `min(N, first + chunk) - first` overflows for the same N near the
+      top of the range that `(n + chunk - 1) / chunk` does, and would then
+      count a whole run's worth of histories for one chunk while transporting
+      none. Unreachable in practice (it needs N > 2^63) and free to remove:
+      both sites now read `min(chunk, N - first)`, which cannot wrap because
+      `first < N` for every index a claim can hand out. Fixed for consistency
+      with the comment three lines above it, not because a run will ever get
+      there.
+
+  (4) TWO COMMENTS THAT WERE TRUE WHEN THEY WERE WRITTEN AND ARE NOT NOW, both
+      saying the same thing in two places: tests/CMakeLists.txt - the file this
+      stage edited - and ARCHITECTURE.md both still read "Threads::Threads is
+      for the TESTS, not the engine: the engine is still single-threaded (the
+      pool is stage G2b)", describing the stage that has landed. Both now say
+      what that line is for given that nse_engine links Threads::Threads
+      PUBLIC. ARCHITECTURE.md's chunk_partial entry also still ended "Nothing
+      calls it yet: the chunked reduction is G2b"; its caller is now named.
+
+ONE COVERAGE GAP, CLOSED. G2-D10 calls the summary CSV an interchange contract
+and says the golden-string test moves with it; the golden string is the HEADER
+LINE, which G2b did not change, so all four new rows landed with nothing
+pinning them - delete them and the suite stays green. "the summary carries the
+parameters that shaped the run" now pins the four rows and the two lines the
+human report grew, cancelled arm included.
+
+TWO MISCOUNTS IN THIS FILE'S OWN BOOKKEEPING, corrected in place above: C4's
+test list was headed "10 cases" over eleven of them, and the stage said "25 new
+cases" where 26 landed (18 in test_reduction.cpp, 8 in test_async_run.cpp). The
+Catch floor is unaffected either way - it is a FLOOR, and at 450 against 476
+registered cases it was never an equality - but a change log that cannot count
+its own tests is the half of a stage record that is easiest to check and worst
+to leave wrong.
+
+SOFT SPOTS, LOOKED AT AND DELIBERATELY LEFT ALONE:
+  * the observer is called at every PARK, not at every merge - a worker that
+    parks a chunk the front is not waiting for calls it having merged nothing,
+    so with `observer_interval_seconds = 0` a GUI sees callbacks that repeat
+    the previous numbers. Harmless (the stream is still monotone and still
+    counts merged chunks only) and cheaper than proving a merge happened;
+  * a throwing observer is attributed to the chunk index of the worker that
+    PARKED, not of the chunk being merged, so G2-D9's lowest-index tie-break
+    ranks it by the wrong number. It can only ever pick between two copies of
+    the same observer failure;
+  * `claimed` keeps the previous chunk's index if a worker throws before its
+    next claim. The only throw sites there are allocation failures inside the
+    pool bookkeeping, and the consequence is a failing run reporting an
+    exception one index low;
+  * a failed run's master holds a merged prefix whose LENGTH depends on the
+    thread count. Already documented as "however many chunks had merged" and
+    inherent to stopping at the first failure.
+
+THE SEAM MAP, BROUGHT LEVEL WITH THE CODE. CLAUDE.md asks for ARCHITECTURE.md
+in the SAME change as a seam, and G2b added two - `run_options` (RunOptions,
+RunProgress, RunObserver: the knob that changes the answer, the knob that does
+not, and the one interface a GUI implements) and `async_run` (the Run button's
+engine half). Both now have entries, and `Simulation`'s own paragraph says what
+a run IS since G2b: chunks, one partial each, folded in ascending chunk index,
+free execution order and fixed merge order, cancel as a prefix, lowest chunk
+index on a failure. That is the seam-level map and nothing more - README,
+docs/edge_cases.txt and the physics write-up are untouched and stay C10's, as
+do the four edge cases G2b earns.
+
+THE REVIEW'S OWN DIFF
+
+    ARCHITECTURE.md                        |  49 ++++++--    the two new seams
+    changes_G2b.txt                        | 100 +++++++++    this section
+    engine/include/nse/sim/run_options.hpp |  21 ++--       the contract, said
+    engine/src/sim/async_run.cpp           |  49 ++++---    defect (2)
+    engine/src/sim/simulation.cpp          |  47 +++++--    defects (1) and (3)
+    plan.txt                               |  64 +++++++    the durable half
+    tests/CMakeLists.txt                   |  12 ++--       defect (4)
+    tests/engine/sim/test_reduction.cpp    |  29 ++++-      the pins for (1)
+    tests/engine/sim/test_report.cpp       |  37 +++++      the coverage gap
+
+THE NUMBERS, ALL RUN IN THIS REVIEW SESSION (x86-64 Linux container, 4 cores,
+g++ 13.3.0, clang 18.1.1 for the AST checker, clang-format 22.1.8):
+
+  * FULL SUITE GREEN IN BOTH LEGS, 500/500 each - Release (210 s) and Debug
+    (888 s), NSE_BUILD_APP=OFF, NSE_WERROR=ON. 500 rather than 499 is the one
+    case the coverage gap above added.
+  * THE `seconds` PIN WAS RED BEFORE THE FIX AND GREEN AFTER, which is what
+    makes defect (1) a measurement rather than a reading: 0.00299354 against
+    the result's 0.002993466.
+  * AGAINST A HANG, since a deadlock is not something one green run rules out:
+    15 x the [threads] selection in Release and 10 x [threads],[async] in
+    Debug. No hang, no flake.
+  * THE ENGINE THREAD-SAFETY SCAN CLEAN over the new files as well as the old:
+    116 engine sources, 44 translation units, no mutable members and no
+    un-allowlisted shared state.
+  * `scripts/format.sh --cpp --check` green, 207 files, pinned clang-format.
+    (The ruff half refuses on this container - it carries 0.15.8 against the
+    pinned 0.16.1 - and no Python was touched.)
+
+WHAT THIS REVIEW DID NOT DO: no cask re-run against a pre-change build (the
+arithmetic is untouched by these fixes and the committed bit-exact gates - the
+chunk-size regroup and V-P9a across 1/2/3/8 threads - cover it), no sanitiser
+leg, no Windows and no macOS, and none of C7-C10's work.
+
+
 HOW TO CHECK THIS
 ------------------
 
     cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_BUILD_APP=OFF \
                    -DNSE_WERROR=ON && cmake --build build -j
-    ctest --test-dir build --output-on-failure -j            # 499/499
+    ctest --test-dir build --output-on-failure -j            # 500/500
     ctest --test-dir build -R "V-P9a|V-P9d|reduction|async"  # the new gates
 
     # the same in Debug, which is where the first deadlock showed:

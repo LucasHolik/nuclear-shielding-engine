@@ -400,11 +400,16 @@ TEST_CASE("the observer stream is monotone and its last call is the result",
   }
 
   // THE ONE THING PINNED ABOUT THE CADENCE (G2-O7): the final callback's
-  // numbers are the RunResult's.
+  // numbers are the RunResult's. EVERY number, which is what the word means:
+  // `seconds` was re-read from the clock at the callback rather than taken
+  // from the result until this case asked for it, so the last thing a progress
+  // bar was told about the run disagreed with the report printed beside it.
   const sim::RunProgress &last = rec.seen.back();
   REQUIRE(last.histories_done == r.histories);
+  REQUIRE(last.histories_requested == r.histories_requested);
   REQUIRE(last.chunks_done == last.chunks_total);
   REQUIRE(last.cancelled == r.cancelled);
+  REQUIRE(last.seconds == r.seconds);
   REQUIRE(rec.transmission_counts.back() == r.histories);
 }
 
@@ -508,6 +513,11 @@ struct ForeignCanceller : sim::RunObserver
   std::atomic<bool> *flag;
   std::atomic<bool> merged{false};
   std::thread thread;
+  // The last callback the run made. Written by whichever worker held the merge
+  // lock and read only after run() has joined them all, so it needs no
+  // synchronisation of its own.
+  sim::RunProgress last{};
+  std::size_t calls = 0;
 
   explicit ForeignCanceller(std::atomic<bool> *f) : flag(f)
   {
@@ -524,9 +534,11 @@ struct ForeignCanceller : sim::RunObserver
     thread.join();
   }
 
-  void on_progress(const sim::RunProgress &,
+  void on_progress(const sim::RunProgress &p,
                    const transport::Tallies &) override
   {
+    last = p;
+    ++calls;
     merged.store(true);
   }
 };
@@ -679,6 +691,19 @@ TEST_CASE("V-P9d above one thread - a cancelled run is a prefix, whatever the "
     opts.observer = &stopper;
     opts.observer_interval_seconds = 0.0;
     r = run_arm(cancelled, kLongRun, opts);
+
+    // THE FINAL CALLBACK IS THE RESULT (G2-O7), AND A CANCEL IS WHERE THE TWO
+    // CAN DRIFT APART. `RunResult::cancelled` means STOPPED SHORT while the
+    // progress flag means "a cancel was seen", and above one thread those
+    // disagree for a cancel raised after the last chunk was already claimed:
+    // every history runs, and the last thing the GUI is told is that the run
+    // was cancelled. This is an INVARIANT rather than a reproduction of that
+    // race - which prefix a cancel lands on is a race by G2-D8, so no case can
+    // demand the window - and it is asserted where the window exists at all.
+    REQUIRE(stopper.calls > 0);
+    REQUIRE(stopper.last.histories_done == r.histories);
+    REQUIRE(stopper.last.cancelled == r.cancelled);
+    REQUIRE(stopper.last.seconds == r.seconds);
   }
 
   REQUIRE(r.histories <= kLongRun);

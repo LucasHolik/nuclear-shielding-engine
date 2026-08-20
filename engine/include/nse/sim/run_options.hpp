@@ -30,19 +30,26 @@ namespace nse::sim
 // THE CADENCE IS NOT DETERMINISTIC AND NOTHING SHOULD TRY TO MAKE IT ONE
 // (G2-O7): how many callbacks a run makes, and what each carries, depends on
 // timing - the throttle below is a wall-clock one. Only the FINAL callback is
-// pinned: it is made once the run is over and its numbers equal the
-// RunResult's. What IS guaranteed of the stream: `histories_done` and
-// `chunks_done` never decrease, and both count MERGED chunks only, never
-// in-flight ones. That is fine for a progress bar and wrong for anything
-// trying to reconstruct a run from its callbacks.
+// pinned: it is made once the run is over and EVERY one of its numbers equals
+// the RunResult's - `seconds` is the result's wall clock rather than a later
+// reading of the same clock, and `cancelled` is the result's STOPPED-SHORT
+// sense rather than the mid-run one below. What IS guaranteed of the stream:
+// `histories_done` and `chunks_done` never decrease, and both count MERGED
+// chunks only, never in-flight ones. That is fine for a progress bar and wrong
+// for anything trying to reconstruct a run from its callbacks.
 struct RunProgress
 {
   std::uint64_t histories_done = 0;      // merged into the master so far
   std::uint64_t histories_requested = 0; // the run's N
   std::uint64_t chunks_done = 0;         // merged, not claimed
   std::uint64_t chunks_total = 0;
-  double seconds = 0.0;   // wall clock since the run started
-  bool cancelled = false; // a cancel has been seen; claiming has stopped
+  double seconds = 0.0; // wall clock since the run started
+  // A cancel has been seen and claiming has stopped - which is NOT quite
+  // RunResult::cancelled, and the difference matters only on the final call,
+  // where this field carries the result's meaning instead (see above): a
+  // cancel raised after the last chunk was already claimed stops no history,
+  // so the run is complete and the result is not "cancelled".
+  bool cancelled = false;
 };
 
 // The progress callback (G2-D5, refined at G2-D7).
