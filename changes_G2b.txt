@@ -589,3 +589,116 @@ HOW TO CHECK THIS
 
     # the regroup, against the pre-change build:
     build/tests/nse_cask_convergence 2000 20 0x4E35CA5B
+
+
+REVIEW PASS 2 OF C4-C6 (the whole stage, the first review's fixes included)
+============================================================================
+
+Read b7ae4e7..HEAD again, line by line, with the concurrency argument
+RE-DERIVED rather than taken from the record above. NOTHING WRONG WITH THE
+BEHAVIOUR WAS FOUND. That is the honest headline of this pass, and it is worth
+more than a list of small finds would be: the four properties the stage rests
+on were each rebuilt from the code and each closes.
+
+WHAT WAS RE-DERIVED, and how each closes
+
+  * NO STALL IS POSSIBLE. The step the first review's account leaves implicit
+    is the counting one: `workers` is capped at the chunk count BEFORE the pool
+    is sized, so `pool_size = min(workers + 2, chunks) >= workers` for any run
+    with work in it. Every worker can therefore hold a partial at once, and a
+    worker only ever blocks when partials are PENDING - not merely in flight.
+    Pending non-empty implies the merge front is claimed (claims ascend from
+    one counter, so the claimed set is a prefix), and a claimed chunk is held
+    by a worker that took its partial first and is therefore running rather
+    than waiting. A drain is always coming. A run with NO work allocates no
+    pool at all, which is exactly what the "is there any work left" pre-check
+    covers - deadlock (2) above.
+  * THE WAKE CHAIN REACHES EVERY WAITER, including on a path the record does
+    not separate out: A CANCEL DOES NOT RAISE `stop`. Workers blocked on the
+    pool when the flag goes up are not woken by the flag; they are woken by the
+    ordinary drain, then take a partial, see the cancel, hand it back and
+    notify the next one. Checked on its own because it is the one place where
+    the thing that ends the run is not the thing that wakes the waiters.
+  * G2-D9 HOLDS BY ARGUMENT, NOT BY TIMING. Any claimed chunk runs to
+    completion (`stop` is never polled inside a chunk), and a claimed chunk
+    implies every lower index is claimed. So the LOWEST throwing chunk index is
+    claimed at every thread count, its exception always happens, and it always
+    wins the tie-break. The committed case picks two throwing histories and
+    reads the message back; the argument is what says the case is not passing
+    by luck.
+  * C4'S PER-CHUNK LOOP OBJECTS MOVE NO NUMBER. Rebuilding TransportLoop /
+    ElectronLoop / NeutronLoop once per chunk instead of once per run would
+    change results if any of them carried state ACROSS histories. Checked
+    rather than inferred from the cask smoke: PhotonPhysics and NeutronPhysics
+    hold a manager pointer and a cutoff, FlightLoop holds
+    nav/physics/config/tallies, ElectronLoop adds a flux slot resolved at
+    construction. Nothing per-run, so the reset is a no-op and only the
+    construction COST is open (G2-O5, C9's).
+  * THE OVERFLOW-SAFE FORMS ARE SAFE. `index * chunk < n` for every index a
+    claim can hand out, so neither `first` nor `n - first` can wrap - which is
+    what the first review's defect (3) rewrite depends on and did not spell
+    out.
+
+THREE DEFECTS, ALL OF RECORD RATHER THAN OF BEHAVIOUR
+
+  (1) simulation.cpp DECLARES `std::atomic` MEMBERS AND DOES NOT INCLUDE
+      <atomic>, reaching the type transitively through run_options.hpp. It
+      compiles today and stops the day that header stops needing it. Its three
+      siblings - <mutex>, <thread>, <condition_variable> - are all listed,
+      which is what makes this an omission rather than the house style.
+  (2) THREE MORE COMMENTS THAT WERE TRUE WHEN THEY WERE WRITTEN, the same class
+      as the first review's defect (4) and in places it did not look:
+      chunk_partial.hpp ("Nothing calls any of this yet - the chunked
+      reduction that does is G2b"), test_chunk_partial.cpp and
+      test_shared_graph_threads.cpp all still describe the reduction as a
+      stage still to come. Each now says what it is instead of what it was
+      waiting for.
+  (3) THE EDGE CASES WERE STILL UNWRITTEN. CLAUDE.md asks for
+      docs/edge_cases.txt in the SAME change as the behaviour - the rule the
+      first review applied to ARCHITECTURE.md and did not apply to its
+      neighbour in the same sentence - and G2a's own C2 and C3 commits carried
+      their entries with them. Three of the four G2b earns are behaviours of
+      code that HAS landed, so they are written now: the chunk size selecting
+      the summation order (with `threads` explicitly not), the wall-clock FOM
+      not being comparable across thread counts, and the observer's
+      non-deterministic cadence with only the final callback pinned. A fourth
+      entry says what a cancelled run and a failed run each leave behind,
+      which is the difference between a real result and half a run. `--chunk`
+      on the command line remains C7/C10's: it is a behaviour of a flag that
+      does not exist.
+
+THE FOUR SOFT SPOTS WERE RE-EXAMINED AND LEFT WHERE THEY ARE. Each was checked
+against the code rather than against the record: the every-park callback is
+harmless (monotone, and it still only ever counts merged chunks), the observer
+exception's index can only choose between copies of one failure, the stale
+`claimed` needs an allocation failure inside the pool bookkeeping to matter,
+and a failed run's prefix length is inherent - it is now written down in
+docs/edge_cases.txt rather than only in a review record.
+
+THE PASS'S OWN DIFF
+
+    changes_G2b.txt                             | this section
+    docs/edge_cases.txt                         | the four entries
+    engine/include/nse/sim/chunk_partial.hpp    | defect (2)
+    engine/src/sim/simulation.cpp               | defect (1)
+    plan.txt                                    | the durable half
+    tests/engine/sim/test_chunk_partial.cpp     | defect (2)
+    tests/engine/sim/test_shared_graph_threads.cpp | defect (2)
+
+THE NUMBERS, ALL RUN IN THIS SESSION (x86-64 Linux container, 4 cores, g++
+13.3.0, clang 18.1.1 for the AST checker, clang-format 22.1.8)
+
+  * FULL SUITE GREEN IN BOTH LEGS, 500/500 each - Release (135 s) and Debug
+    (704 s), NSE_BUILD_APP=OFF, NSE_WERROR=ON, g++ 13.3.0.
+  * AGAINST A HANG: 25 x the [threads],[async],[reduction] selection in Release
+    and 12 x [threads],[async] in Debug, each under a different Catch shuffle
+    seed. No hang and no flake.
+  * THE THREAD-SAFETY LEG, all three drivers through
+    check_thread_safety_all.py: 218 classifier assertions, 116 engine sources
+    over 44 translation units with no un-allowlisted shared state, 75
+    self-test assertions.
+  * `scripts/format.sh --cpp --check` green, 207 files, pinned clang-format.
+
+WHAT THIS PASS DID NOT DO: no cask re-run (nothing here touches the
+arithmetic), no sanitiser leg, no Windows and no macOS, and none of C7-C10's
+work.
