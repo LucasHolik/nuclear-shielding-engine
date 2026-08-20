@@ -3673,6 +3673,97 @@ LF, so the pin is still a no-op on this tree. NOT RE-RUN: anything needing a
 container (docker CLI, no daemon) or Windows.
 
 
+G2b - AS LANDED (C4-C6)
+-----------------------
+
+The reduction, the workers and the background facade. Numbers here were RUN, in
+the sessions that recorded them; commit messages carry the detail and this is
+the stage-level reading.
+
+HOW IT LANDED. Three commits in the planned order and with the planned
+contents: C4 the chunked reduction at one thread (RunOptions / RunProgress /
+RunObserver, the fold, cancel polling, observer throttling, RunResult's four
+new fields and the summary CSV's four new rows), C5 the workers (the atomic
+claim counter, the pool as back-pressure, the ordered drain, exception capture
+by lowest chunk index), C6 sim::AsyncRun. The suite is green at every commit.
+
+THE TWO NUMBER CLAIMS, MEASURED.
+  * C4's cask smoke: at `nse_cask_convergence 2000 20 0x4E35CA5B` - two chunks,
+    so the regroup actually happens - every physics number is digit-for-digit
+    identical to the pre-C4 build at the six figures printed, R identical to
+    four digits, and only the wall clock (56.5 -> 56.8 s) and the FOM derived
+    from it moved. C2's own 400-history command is byte-identical apart from
+    the clock, AND THAT IS NOT THE STRONGER RESULT IT LOOKS LIKE: 400 histories
+    at the default chunk is ONE chunk, and one chunk folded into an empty
+    master is a copy. The 2000-history arm was run for exactly that reason.
+  * C5 moved nothing, which is V-P9a's whole content: bit-identical (count,
+    mean, M2, max) per bin and per cell at 1, 2, 3 and 8 threads with chunk 64,
+    plus every RunResult field but `seconds`, with a negative control that goes
+    red on seed + 1.
+
+TWO DEADLOCKS, BOTH FOUND BY RUNNING IT AND NOT BY READING IT. This is the part
+of the stage worth carrying forward, because both were in the mechanics G2-D7
+describes and neither was visible in the design:
+  * A WORKER MUST HOLD A PARTIAL BEFORE IT HOLDS A CLAIM. Claiming first let a
+    worker block on an empty pool while holding a claim; when that claim was
+    the merge front, every completed partial above it was unmergeable and the
+    pool never refilled. Taking the partial first makes "holds a claim" imply
+    "holds a partial", which is the invariant back-pressure needs: the front
+    chunk is then always in flight with a worker that is not blocked. Found by
+    V-P9a HANGING at 8 workers in the Debug suite after the same case had
+    passed in Release - which is how much a green run proves about a race.
+  * A RUN OF n = 0 HAS NO POOL, so a worker reaching the pool wait before any
+    claim waited for a partial that would never exist. Workers now read the
+    claim counter before touching the pool - not a claim, since the counter
+    only grows. Found by C4's own "a run of no histories is a legal run"
+    hanging in the Release suite, i.e. by the degenerate-input case the plan
+    asked for.
+  * The regression case for the first is committed and its failure mode is
+    written into it: 150 chunks over 8 workers against a pool of 10, which
+    HANGS rather than fails if it comes back. No assertion can catch a lock
+    nobody gets; ctest's timeout is what turns it back into a red run.
+
+DIVERGENCES FROM THIS PLAN, DECLARED.
+  * `RunResult::cancelled` means STOPPED SHORT (histories < histories_requested)
+    rather than "a cancel was seen". A cancel raised after the last chunk was
+    already claimed changes nothing about the run, and a complete run reported
+    as cancelled would make the two fields disagree. G2-D8's gate wording is
+    unaffected - the cancelled run is still bit-identical to an uncancelled run
+    of the count it reports.
+  * ONE FILE OUTSIDE THE PART'S SCOPE FENCE: engine/CMakeLists.txt, which links
+    Threads::Threads (C5) and adds async_run.cpp (C6). Named rather than
+    slipped in. Nothing else outside engine/include/nse/sim, engine/src/sim and
+    tests/ changed - the CLI still calls run(n) and takes the delegation, and
+    the app runs no simulation at all.
+  * The worker's "is there any work left" pre-check is an addition to G2-D7's
+    mechanics, not a change to them: it is not a claim and does not affect the
+    claimed prefix. See the second deadlock above.
+
+WHAT WAS MEASURED IN THIS SESSION, and it is a short list on purpose - C9 is
+where the measurements live:
+  * full suite green in Release and Debug at every commit, ending at 499/499
+    (NSE_BUILD_APP=OFF) and 502/502 with the app ON, NSE_WERROR=ON throughout;
+  * the [async] and [threads] selections green under the sanitiser leg's own
+    build (clang 18.1.3, -DNSE_SANITIZE=ON, Debug): 32 assertions in 8 cases
+    and 284 in 16. That is what G2b's gate asks of the AsyncRun lifetime cases,
+    whose failure mode is a use-after-free rather than a wrong number;
+  * stress repetitions against a hang: 40 x [threads] in Release, 25 x V-P9a in
+    Debug, 25 x [async], 20 x the 150-chunk case. No hang and no flake.
+
+WHAT G2c INHERITS.
+  * The engine can run threaded and NOTHING SHIPPED USES IT: `nse_cli` still
+    calls run(n), and the app runs no simulation. C7 is the first consumer.
+  * The `[threads]` tag is already on every case C8's TSan selection wants,
+    including the AsyncRun ones - the selection exists, the job does not.
+  * ARCHITECTURE.md, docs/edge_cases.txt, README and the write-up are UNTOUCHED
+    and are C10's by this plan's own assignment. The edge cases G2b earns and
+    has not yet written down: the second last-ulp shift (C4's grouping),
+    wall-clock FOM not being comparable across thread counts, the observer's
+    non-deterministic cadence, and `--chunk` changing the arithmetic.
+  * G2-O5 (per-chunk loop construction) and G2-O3 (merge cost at the cask's
+    tally size) are unmeasured here; C9 is where the plan puts them.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
