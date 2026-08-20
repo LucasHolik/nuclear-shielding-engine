@@ -2378,3 +2378,106 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   it - would split one failure into two interface members to serve a test
   rather than a reader. The code IS driven; it is the redundancy inside it that
   is not.
+
+
+PHASE 9 G2b — THE CHUNKED REDUCTION AND THE WORKERS (2026-08-20;
+engine/src/sim/simulation.cpp, engine/include/nse/sim/run_options.hpp)
+----------------------------------------------------------------------
+
+* EVERY ERROR BAR MOVED IN ITS LAST ULPS A SECOND TIME, and this time a RUN
+  PARAMETER moves them. G2a's shift (recorded under TALLIES above) happened
+  once, to every run at once, when the accumulator changed form. G2b's is
+  different in kind: a run is now a left fold of per-chunk partials in
+  ascending chunk index, so `RunOptions::chunk` SELECTS THE SUMMATION ORDER,
+  and two runs of the same scenario at the same seed with different chunk
+  sizes differ in the last digits of every mean and second moment. The physics
+  is untouched - identical per-history scores drawn from identical substreams,
+  added up by a different route - and the counts and the per-history maxima
+  cannot move at all, because they are not sums.
+  MEASURED AT C4, BEFORE THAT COMMIT, AND NOT RE-RUN SINCE:
+  `nse_cask_convergence 2000 20 0x4E35CA5B`, the arm that actually regroups
+  (two chunks, 1024 + 976), was digit-for-digit identical to the pre-change
+  build at the six significant figures it prints, R included, with only the
+  wall clock and the FOM derived from it moving. The 400-history arm is NOT
+  the stronger result it looks like - at the default chunk it is one chunk,
+  and one chunk folded into an empty master is a copy.
+  ACCEPTABLE, and the reason it is affordable is the same one G2a's shift
+  was: no committed test pins an error bar to a frozen constant at bit
+  precision. What IS pinned is the property rather than the digits - "the
+  chunk size selects the summation order and nothing else" (test_reduction.cpp)
+  requires the counts and maxima to be IDENTICAL across chunk 1 and chunk 128
+  and the means and M2 to agree to 1e-12, which is deliberately a tolerance
+  and not an equality.
+  THE OTHER HALF, and the one worth carrying to a user: `threads` is NOT such
+  a knob. Execution order is free, merge order is fixed, so the same
+  (seed, N, chunk) gives bit-identical moments at one thread and at sixty-four
+  (V-P9a). A result carries both numbers (RunResult::chunk / ::threads, and
+  four new rows in the summary CSV) precisely so that a report can be
+  reproduced from its own contents.
+
+* A FIGURE OF MERIT IS NOT COMPARABLE ACROSS THREAD COUNTS, and it is the
+  only headline number that is not. FOM = 1/(R^2 T) uses WALL CLOCK by
+  decision (G2-D11), because what it is for is comparing variance-reduction
+  settings at fixed cost TO THE USER. R is unchanged by construction across
+  thread counts, so an 8-thread run of the identical sample reports roughly 8x
+  the FOM of a 1-thread one while being exactly as good an estimate.
+  (How close to 8x is a scaling question nobody here has measured - that is
+  G2c-C9's - and it does not change the shape of the problem.)
+  ACCEPTABLE, and the alternative (summed CPU time) was refused rather than
+  overlooked: it would make the FOM comparable across thread counts and
+  incomparable with the thing the user actually waits for. The guard is that
+  the number never travels alone - `threads` sits beside the FOM in the text
+  report and in the summary CSV, and the report says in as many words to
+  compare only at equal thread counts.
+
+* THE PROGRESS CALLBACK'S CADENCE IS A RACE, AND ONLY THE LAST ONE IS PINNED
+  (G2-O7). How many times a run calls RunOptions::observer, and what each call
+  carries, depends on timing twice over: the throttle is a wall clock, and
+  above one thread which worker reaches the merge lock when is not
+  reproducible. Two consequences are worth naming because a reader will meet
+  them before the rule:
+    - a callback can REPEAT the previous numbers. The observer is called at
+      every PARK rather than at every merge, so a worker that parks a chunk
+      the front is not waiting for calls it having merged nothing. With
+      `observer_interval_seconds = 0` that is visible immediately;
+    - `RunProgress::cancelled` mid-run means "a cancel has been seen and
+      claiming has stopped", which is NOT RunResult::cancelled ("stopped
+      short"). They disagree for a cancel raised after the last chunk was
+      already claimed: every history runs and the run is complete.
+  ACCEPTABLE, because what a progress bar needs is exactly what IS guaranteed:
+  `histories_done` and `chunks_done` never decrease and count merged chunks
+  only, never one in flight, so the numbers drawn are numbers the master
+  actually holds. And the FINAL callback is pinned all the way - it is made
+  once the run is over, unthrottled, and EVERY one of its numbers equals the
+  RunResult's, `seconds` (the result's own wall clock, not a later reading of
+  the same clock) and `cancelled` (the result's stopped-short sense) included.
+  That last sentence is a fix rather than a design note: both halves of it
+  were false when C4 landed and were caught at the first G2b review pass,
+  which measured the `seconds` disagreement at 0.00299354 against a result's
+  0.002993466 - the last number a progress bar was given disagreeing with the
+  wall clock printed beside it in the same report.
+  WHAT IT IS WRONG FOR: reconstructing a run from its callbacks. Nothing in
+  the stream is a record.
+
+* A RUN THAT DID NOT FINISH LEAVES THE MASTER TALLIES HOLDING A PREFIX, and
+  how long a prefix is not always reproducible. Two ways to not finish, and
+  they differ:
+    - CANCELLED. The flag is polled before each claim and never inside a
+      chunk, and claims ascend from one counter, so the claimed set is always
+      a prefix {0..m-1} and every claimed chunk runs and merges. The result is
+      therefore a REAL result - bit-identical to an uncancelled run of exactly
+      the history count it reports - and it says both counts. WHICH m it lands
+      on above one thread is a race and is not supposed to be otherwise;
+    - FAILED. An exception anywhere in a worker stops the run, and run()
+      rethrows the one belonging to the LOWEST CHUNK INDEX, so a run that
+      throws throws the same thing at 1 thread and at 8. But it throws, so
+      there is no RunResult, and the master is left holding however many
+      chunks had merged by then - a count that DOES depend on the thread
+      count.
+  ACCEPTABLE for the cancel (it is what "stop between two chunks" means) and
+  inherent for the failure (stopping at the first failure is the decision;
+  unwinding a merged prefix would mean keeping a copy of the master). The trap
+  is a GUI that catches the exception and then draws: half a run looks exactly
+  like a run. Said out loud at Simulation::run's declaration for that reason,
+  and pinned by "a throwing run has no results and leaves the master half a
+  run" at one thread, where the prefix is deterministic.

@@ -3680,6 +3680,12 @@ The reduction, the workers and the background facade. Numbers here were RUN, in
 the sessions that recorded them; commit messages carry the detail and this is
 the stage-level reading.
 
+This section and the two review records under it are what used to live in
+changes_G2b.txt, which did its job and is gone - the same retirement
+changes_G1.txt, changes_G2a.txt and changes_next.txt took, and the one that
+file asked for in its own opening lines. What a G2c reader needs is here; the
+rest is in the commits, the tests and docs/edge_cases.txt.
+
 HOW IT LANDED. Three commits in the planned order and with the planned
 contents: C4 the chunked reduction at one thread (RunOptions / RunProgress /
 RunObserver, the fold, cancel polling, observer throttling, RunResult's four
@@ -3760,6 +3766,12 @@ WHAT G2c INHERITS.
     has not yet written down: the second last-ulp shift (C4's grouping),
     wall-clock FOM not being comparable across thread counts, the observer's
     non-deterministic cadence, and `--chunk` changing the arithmetic.
+    SUPERSEDED BY THE TWO REVIEW PASSES BELOW: the first brought
+    ARCHITECTURE.md level with the seams, the second wrote the edge cases. Of
+    the four, three were behaviours of the code that had landed and are now in
+    docs/edge_cases.txt; the fourth (`--chunk` on the command line) is a
+    behaviour of a flag that does not exist yet and stays C7/C10's. README and
+    the write-up are still untouched and still C10's.
   * G2-O5 (per-chunk loop construction) and G2-O3 (merge cost at the cask's
     tally size) are unmeasured here; C9 is where the plan puts them.
 
@@ -3828,6 +3840,74 @@ the engine thread-safety scan (116 sources, 44 translation units), and
 scripts/format.sh --cpp --check under the pinned clang-format 22.1.8. No cask
 re-run - these fixes touch no arithmetic and the committed bit-exact gates
 cover it - no sanitiser leg, no Windows and no macOS.
+
+
+G2b REVIEW PASS 2 (C4-C6) - THE DURABLE HALF
+.............................................
+
+A second read of the whole b7ae4e7..HEAD diff, the first review's own fixes
+included, with the concurrency re-derived rather than re-read.
+
+NO DEFECT OF BEHAVIOUR WAS FOUND, and that is the finding. The pass re-derived
+the four properties the stage rests on rather than accepting the first
+review's account of them, and each closes:
+  * NO STALL. For a run with any work in it `pool_size >= workers` (workers is
+    capped at the chunk count first, so `min(workers + 2, chunks) >= workers`),
+    which means a worker only ever blocks on the pool when partials are
+    PENDING - and a run with NO work allocates no pool at all, which is what
+    the "is there any work left" pre-check is there for (deadlock 2). Pending
+    non-empty implies the merge front is claimed (claims are a prefix) and so
+    in flight with a worker that holds a partial and is therefore not blocked.
+    A drain is always coming, and every exit path returns its partial and
+    notifies, so the wake chain reaches every waiter. A cancel does NOT raise
+    `stop`, so blocked workers are released by the ordinary drain rather than
+    by the flag - checked separately, because it is the one path where the
+    thing that ends the run is not the thing that wakes the waiters.
+  * NO NON-DETERMINISM IN A FAILURE. Any claimed chunk runs to completion, and
+    a claimed chunk implies every lower index is claimed, so the LOWEST
+    throwing chunk index is claimed at every thread count and its exception is
+    the one rethrown. G2-D9 holds by that argument, not by timing.
+  * NO ARITHMETIC MOVED BY THE PER-CHUNK LOOP OBJECTS. C4 rebuilt
+    TransportLoop / ElectronLoop / NeutronLoop once per chunk instead of once
+    per run, which would change results if any of them carried state across
+    histories. Checked: PhotonPhysics and NeutronPhysics hold a manager
+    pointer and a cutoff, FlightLoop holds nav/physics/config/tallies, and
+    ElectronLoop adds only a slot resolved at construction. Nothing per-run.
+  * THE OVERFLOW-SAFE FORMS ARE ACTUALLY SAFE. `index * chunk < n` for every
+    index a claim can hand out, so neither `first` nor `n - first` can wrap.
+
+THREE DEFECTS, ALL OF RECORD RATHER THAN OF BEHAVIOUR:
+  * simulation.cpp DECLARED `std::atomic` MEMBERS WITHOUT INCLUDING <atomic>,
+    reaching it transitively through run_options.hpp. It compiles today and
+    stops compiling the day that header stops needing the type. Its three
+    siblings (<mutex>, <thread>, <condition_variable>) were all listed, which
+    is what makes this an omission rather than a house style.
+  * THREE MORE COMMENTS THAT WERE TRUE WHEN WRITTEN, the same class the first
+    review fixed in ARCHITECTURE.md and tests/CMakeLists.txt and the same
+    sentence: chunk_partial.hpp ("Nothing calls any of this yet"),
+    test_chunk_partial.cpp and test_shared_graph_threads.cpp all still
+    described the reduction as a stage to come.
+  * THE EDGE CASES WERE STILL UNWRITTEN. CLAUDE.md asks for docs/edge_cases.txt
+    in the SAME change as the behaviour, which is the rule the first review
+    applied to ARCHITECTURE.md and did not apply to its neighbour; G2a's own
+    C2 and C3 commits carried their entries. Three of the four G2b earns are
+    behaviours of code that has landed and are now written: the chunk size
+    selecting the summation order (and `threads` not), the wall-clock FOM not
+    being comparable across thread counts, and the observer's non-deterministic
+    cadence with only the final callback pinned. A fourth entry says what a
+    cancelled and a failed run each leave behind, which is the difference
+    between a real result and half a run. `--chunk` on the command line is a
+    behaviour of a flag C7 has not built and stays C7/C10's.
+
+RE-RUN IN THIS PASS, not read: the full suite green in both legs, 500/500 each
+- Release 135 s and Debug 704 s, NSE_BUILD_APP=OFF and NSE_WERROR=ON, g++
+13.3.0; 25 x [threads],[async],[reduction]
+in Release and 12 x [threads],[async] in Debug under shuffled order against a
+hang, no flake; the thread-safety leg all three drivers green (218 classifier
+assertions, 116 engine sources over 44 translation units, 75 self-test
+assertions); scripts/format.sh --cpp --check green over 207 files under the
+pinned clang-format 22.1.8. NOT run: the cask smoke (no arithmetic is touched
+by these fixes), the sanitiser leg, Windows and macOS.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
