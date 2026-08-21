@@ -21,7 +21,8 @@ ask for it (manual dispatch) or tag a release.
 - `../scripts/sanitiser/sanitise-linux.sh --docker` (and
   `../scripts/sanitiser/sanitise-linux-docker.bat` from a Windows host) — a
   **second CI leg**
-  (ASan+UBSan, nightly) reusing this same image rather than adding one of its
+  (two jobs, on demand: ASan+UBSan over the whole suite, and TSan over the
+  threaded cases) reusing this same image rather than adding one of its
   own — the image carries `clang` for it, which is the leg's one requirement
   beyond what the gcc jobs already need. It builds the image under the same name
   and runs a container with `--cap-add=SYS_PTRACE`, which is what LeakSanitizer

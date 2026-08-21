@@ -45,10 +45,22 @@
 #           [-DHISTORIES=n] [-DCHUNK=n] [-DTHREADS=n]
 #           -P scripts/check_cross_thread_csv.cmake
 # The three paths may be relative to that root; they are resolved below.
+#
+# -DCOMPARE_ONLY=ON runs the comparison half over CSVs ALREADY in WORKDIR/t1 and
+# WORKDIR/tn instead of producing them, and needs no CLI and no scenario. It is
+# not an option a caller in CI has any use for: it exists so the three rules
+# above can be DRIVEN over files chosen to break each one, which is what
+# tests/process/check_cross_thread_csv_rules.cmake does on every ordinary run.
+# The three rules shipped unexercised and rule 3 was inoperative for two of the
+# three compared files - a check nobody has made to fail is a check that reports
+# green over nothing, which is the whole reason the rules exist.
 
 cmake_minimum_required(VERSION 3.24)
 
-if(NOT DEFINED NSE_CLI OR NOT DEFINED NSE_CASK OR NOT DEFINED WORKDIR)
+if(NOT DEFINED WORKDIR)
+  message(FATAL_ERROR "check_cross_thread_csv.cmake: WORKDIR is required")
+endif()
+if(NOT COMPARE_ONLY AND (NOT DEFINED NSE_CLI OR NOT DEFINED NSE_CASK))
   message(FATAL_ERROR
     "check_cross_thread_csv.cmake: NSE_CLI, NSE_CASK and WORKDIR are required")
 endif()
@@ -62,18 +74,20 @@ endif()
 #     the Windows runner the CI step's shell is Git Bash, whose `$PWD` is an
 #     MSYS path (`/d/a/repo`) that CMake does not read as absolute. Relative in,
 #     native absolute out, on every platform.
-get_filename_component(NSE_CLI "${NSE_CLI}" ABSOLUTE)
-get_filename_component(NSE_CASK "${NSE_CASK}" ABSOLUTE)
 get_filename_component(WORKDIR "${WORKDIR}" ABSOLUTE)
-if(NOT EXISTS "${NSE_CLI}")
-  message(FATAL_ERROR
-    "check_cross_thread_csv.cmake: no nse_cli at ${NSE_CLI}. Paths are "
-    "resolved against the working directory, which is meant to be the "
-    "repository root.")
-endif()
-if(NOT EXISTS "${NSE_CASK}")
-  message(FATAL_ERROR
-    "check_cross_thread_csv.cmake: no scenario at ${NSE_CASK}")
+if(NOT COMPARE_ONLY)
+  get_filename_component(NSE_CLI "${NSE_CLI}" ABSOLUTE)
+  get_filename_component(NSE_CASK "${NSE_CASK}" ABSOLUTE)
+  if(NOT EXISTS "${NSE_CLI}")
+    message(FATAL_ERROR
+      "check_cross_thread_csv.cmake: no nse_cli at ${NSE_CLI}. Paths are "
+      "resolved against the working directory, which is meant to be the "
+      "repository root.")
+  endif()
+  if(NOT EXISTS "${NSE_CASK}")
+    message(FATAL_ERROR
+      "check_cross_thread_csv.cmake: no scenario at ${NSE_CASK}")
+  endif()
 endif()
 
 # THE COST, measured rather than guessed, because this runs on five runner
@@ -110,9 +124,12 @@ if(chunks LESS_EQUAL THREADS)
 endif()
 
 # A private, emptied directory per run, so nothing here can be satisfied by a
-# file an earlier invocation left behind.
-file(REMOVE_RECURSE "${WORKDIR}")
-file(MAKE_DIRECTORY "${WORKDIR}")
+# file an earlier invocation left behind. Not under COMPARE_ONLY, where the
+# directory IS the input.
+if(NOT COMPARE_ONLY)
+  file(REMOVE_RECURSE "${WORKDIR}")
+  file(MAKE_DIRECTORY "${WORKDIR}")
+endif()
 
 # One arm. --quiet regardless of the shape of the progress stream: what this
 # reads is the CSV files, not stderr.
@@ -133,8 +150,10 @@ function(run_arm threads out_dir)
   endif()
 endfunction()
 
-run_arm(1 "${WORKDIR}/t1")
-run_arm("${THREADS}" "${WORKDIR}/tn")
+if(NOT COMPARE_ONLY)
+  run_arm(1 "${WORKDIR}/t1")
+  run_arm("${THREADS}" "${WORKDIR}/tn")
+endif()
 
 # summary.csv is NOT here, and rule 2 above says why.
 #
@@ -174,16 +193,28 @@ thread count (G2-D3), so this is a determinism failure, not a rounding one")
   # its relative error last, so `,<score>,<rel_error>` is the tail of every data
   # row. full() writes 17 significant figures and an exact zero as the single
   # character `0`, so "scored" is "the score field contains a digit 1-9" - no
-  # float parsing, no locale. The header cannot satisfy it: its tail is
-  # `,rel_error`, which has no digits at all.
+  # float parsing, no locale.
+  #
+  # THE HEADER IS DROPPED BEFORE THE SCAN RATHER THAN ARGUED TO BE HARMLESS.
+  # It was argued to be harmless - "its tail is `,rel_error`, which has no
+  # digits" - and the argument read the wrong field: the test looks at the
+  # SECOND-TO-LAST column, and the spectra's is `flux_per_cm2_per_history`,
+  # whose `cm2` carries a digit. The header therefore scored on its own and
+  # rule 3 was inoperative for photon_spectrum.csv and neutron_spectrum.csv,
+  # which is two of the three files compared here; deposition.csv escaped only
+  # because `deposited_MeV_per_history` happens to have no digit in it, which
+  # is a property of a column NAME and one rename away from going the same way.
+  # A column name is not data. Only data rows can score.
   file(STRINGS "${a}" lines)
   list(LENGTH lines n)
   if(n LESS 2)
     list(APPEND failures "${name} has a header and no data rows")
     continue()
   endif()
+  set(rows "${lines}")
+  list(POP_FRONT rows)
   set(scored FALSE)
-  foreach(line IN LISTS lines)
+  foreach(line IN LISTS rows)
     if(line MATCHES ",([^,]*),[^,]*$")
       # Copied out before the next regex runs: CMAKE_MATCH_n is global and the
       # very next `if` is another match, which would overwrite the group being
@@ -197,10 +228,11 @@ thread count (G2-D3), so this is a determinism failure, not a rounding one")
     endif()
   endforeach()
   if(NOT scored)
+    list(LENGTH rows data_rows)
     list(APPEND failures
-      "${name} has ${n} rows and not one non-zero number in any of them. Two \
-identical files of zeros diff clean, so this check would have passed over a run \
-that scored nothing")
+      "${name} has ${data_rows} data rows and not one non-zero score in any of \
+them. Two identical files of zeros diff clean, so this check would have passed \
+over a run that scored nothing")
   endif()
 endforeach()
 

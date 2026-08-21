@@ -121,7 +121,8 @@ void DataSet::bind(Material &mat, const BindRequest &request) const
   // cleanly and drop the law without a word - including when there was no
   // neutron_thermal.bin to honour it with, so the caller could not tell "no
   // law wanted" from "law wanted, silently unavailable". That is the stage's
-  // own rule (accepted-and-refused beats ignored, as nse_cli --threads is),
+  // own rule (accepted-and-refused beats ignored, as nse_cli's --data-dir on
+  // `print` is; --threads was the example until G2c made it a working flag),
   // and a caller assembling a request from a MaterialComposition wholesale is
   // exactly who the silent arm catches out. Unrestricted (+inf) thresholds are
   // the DEFAULT and mean "no Class II channel", so they are not data a request

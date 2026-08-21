@@ -336,7 +336,18 @@ endif()
 # NSE_BUILD_APP=OFF (no nse_app cases) on a host with no /dev/full, i.e. a
 # Windows or macOS engine-headless build. Lower it only alongside a deliberate
 # removal, and say which case went in the commit message.
-set(NSE_PROCESS_CASE_FLOOR 19)
+#
+# THOSE TWO SENTENCES PULL APART IF ADDING NEVER RAISES IT, and G2c is where
+# they did. "Adding needs no bump" is about the check never falsely firing; the
+# number's MEANING is the second sentence, and after C7 removed one case and
+# added seven the lean count was 25 against a floor of 19 - six cases of slack,
+# in the guard whose entire job is to notice a platform dropping cases. The
+# six that could have gone unnoticed were C7's own. So: adding still cannot
+# BREAK this, but a change that moves the lean count should carry it, and the
+# G2c review moved it. Every one of the 25 is registered unconditionally -
+# outside the `if(EXISTS "/dev/full")` and `if(TARGET nse_app)` guards, which
+# hold the remaining six - so no platform can be short of it.
+set(NSE_PROCESS_CASE_FLOOR 25)
 set(NSE_CATCH_CASE_FLOOR 450)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
@@ -396,6 +407,19 @@ nse_add_script_test("sanitiser options refuse to be combined"
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
     "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/sanitiser-exclusion"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_sanitiser_exclusion.cmake")
+
+# And the same rule applied to the CI step that compares two thread counts'
+# CSVs (Phase 9 G2c C7). That script states three things it must not get wrong,
+# and shipped with none of them exercised - one of them, "every compared file
+# carries a non-zero score", was inoperative for two of the three files it
+# compares, because it read a column NAME containing a digit as a score. The
+# step itself is 20 seconds of transport and belongs in CI; its RULES cost
+# nothing and belong here, where they are driven on every ordinary run.
+nse_add_script_test("cross-thread CSV check: its own rules can be made to fail"
+  "${CMAKE_COMMAND}"
+    "-DSCRIPT=${CMAKE_SOURCE_DIR}/scripts/check_cross_thread_csv.cmake"
+    "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/cross-thread-csv-rules"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_cross_thread_csv_rules.cmake")
 
 # THE THREAD-SAFETY GUARD IS NOT HERE ANY MORE, and where it went is worth a
 # note rather than a silent absence. It was two ctest cases (a cmake -P scan of
