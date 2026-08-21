@@ -1553,6 +1553,10 @@ G2-D14. TSAN IS A SECOND JOB IN THE SANITISER LEG, NOT A THIRD LEG (D15's
     docker front end), declared to the parity case, built with the leg's
     declared compiler (clang - the declaration is `leg_compiler_sanitiser`,
     and it applies to every file in the leg that configures).
+    [REVISED IN THE G2c REVIEW: every CONFIGURE, not every file. The two
+    readings were one sentence while each half of the leg configured once, and
+    this decision is what made it twice - after which the check let the tsan
+    job drop -DCMAKE_CXX_COMPILER in BOTH halves and still report parity.]
     The flags live in the root CMakeLists behind a new
     `NSE_SANITIZE_THREAD` option, for the reason NSE_SANITIZE exists: two
     files must not each spell `-fsanitize=thread` and drift. `NSE_SANITIZE`
@@ -2051,8 +2055,10 @@ G2-O2. TSAN'S COST AND ITS BLIND SPOT. A Monte Carlo suite under TSan is slow
        in a code path no threaded test exercises is invisible to it - which is
        an argument for the threading tests covering the coupled cask arm (all
        three loops, secondaries, VR) and not only a photon slab. Sizing is
-       C8's, and the history budget has to be small enough that the nightly
-       still finishes.
+       C8's, and the history budget has to be small enough that the LEG still
+       finishes. [The word here was "nightly", which the leg stopped being at
+       G2b-C0c; corrected in the G2c review because this is an open item G3
+       reads as guidance, not a decision record whose wording is history.]
 G2-O3. MERGE COST AT G3'S SIZES. The merge is O(tally size) per chunk: free at
        the cask's ~210 accumulators, and at a 64^3 x 20-bin mesh it is 5M
        merges per 1024 histories on top of the commit problem O2 already

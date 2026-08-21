@@ -23,8 +23,10 @@ Commits: six, the suite green at every one
                               G2 log consolidated
 Date:    2026-08-21
 Plan:    plan.txt, "G2c - THE SURFACE AND CLOSE-OUT (C7-C10; D14 and D15)",
-         decisions G2-D13 / G2-D14, and the ten findings of the G2c plan
-         review (R1-R14)
+         decisions G2-D13 / G2-D14, and the FOURTEEN findings of the G2c plan
+         review (R1-R14). "Ten" here was a miscount, settled in the G2c
+         review by counting them: plan.txt carries R1 through R14 and all
+         fourteen are answered.
 
 
 WHAT THIS IS, AND WHAT IT DELIBERATELY IS NOT
