@@ -865,7 +865,12 @@ support library, `nse_cli_io`):
   compares the exported CSVs byte for byte — V-P9a at the process level, on
   every OS and both architectures. That check is one script
   (`scripts/check_cross_thread_csv.cmake`) called by all five CI files, because
-  `ci parity` compares job names and never a job's body.
+  `ci parity` compares job names and never a job's body. Its own three rules —
+  arms really threaded, `summary.csv` out of the comparison, no file of zeros —
+  are driven from the suite through its `COMPARE_ONLY` seam
+  (`tests/process/check_cross_thread_csv_rules.cmake`): a check whose rules have
+  never been watched go red reports green over nothing, which is what one of
+  those three was doing for two of the three files it compares.
 - `nse_cli_io` — the one piece of `nse_cli` that is NOT behind `main()`: the
   I/O-failure policy (`cli/src/cli_io.hpp`), linked by both `nse_cli` and
   `nse_tests`. It exists because "a failed write to the primary output stream
