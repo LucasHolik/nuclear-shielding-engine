@@ -775,6 +775,15 @@ THE TWO READ HAZARDS THE PLAN NAMED - BOTH PROBED, NEITHER REAL:
     TEST_CASE rule warns about does not reach this file. Re-probed AFTER the
     fix as well: the full check passes on the semicolon scenario, and the
     non-zero rule still catches all three files when they are zeroed.
+    [OVERTURNED BY THE SECOND READING. The first sentence is true and the
+    conclusion drawn from it is not: file(STRINGS) escapes the `;`, and then
+    list(POP_FRONT) - the fix's own line - UN-escapes it, so R1's fix put the
+    hazard into the file the same day this said it could not reach it. The
+    re-probe above is why it survived: it asked whether the verdicts were
+    still right, and they were, on fixtures whose labels carried no digit
+    before the semicolon. A label of "Shield 1, layer 2; inner" makes rule 3
+    score on the fragment `0,"Shield 1` and three files of zeros pass. Fixed,
+    with a case that breaks it, in the commit that names this.]
   * THE TAIL REGEX'S ASSUMPTION IS SOUND, checked against
     engine/src/sim/report.cpp rather than the comment: write_deposition_csv
     and write_spectrum_csv both put the score second-to-last and rel_error

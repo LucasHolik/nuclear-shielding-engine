@@ -20,10 +20,12 @@
 #      exceeds the thread count: HISTORIES/CHUNK below is 8 chunks over 4
 #      workers. --threads is the ONLY difference between the two command lines.
 #   2. SUMMARY.CSV IS EXCLUDED, and that is the point rather than an oversight.
-#      It carries `seconds`, the FOM derived from it, and `threads` (G2-D10),
-#      all three of which differ BY DESIGN between the arms. Diffing it would
-#      produce a red check that looks exactly like a determinism failure and is
-#      not one. The files that ARE compared carry no clock and no thread count -
+#      It carries `seconds` and `threads` (G2-D10), both of which differ BY
+#      DESIGN between the arms. (Not the FOM: that is on the stdout report,
+#      which this check does not read - it is derived from `seconds` and would
+#      differ too.) Diffing it would produce a red check that looks exactly
+#      like a determinism failure and is not one.
+#      The files that ARE compared carry no clock and no thread count -
 #      ids, labels, edges, volumes, flux, deposit and relative error, every one
 #      a function of the moments V-P9a pins.
 #   3. IDENTICAL FILES OF ZEROS DIFF CLEAN. A scenario that scored nothing, or a
@@ -195,7 +197,7 @@ thread count (G2-D3), so this is a determinism failure, not a rounding one")
   # character `0`, so "scored" is "the score field contains a digit 1-9" - no
   # float parsing, no locale.
   #
-  # THE HEADER IS DROPPED BEFORE THE SCAN RATHER THAN ARGUED TO BE HARMLESS.
+  # THE HEADER IS KEPT OUT OF THE SCAN RATHER THAN ARGUED TO BE HARMLESS.
   # It was argued to be harmless - "its tail is `,rel_error`, which has no
   # digits" - and the argument read the wrong field: the test looks at the
   # SECOND-TO-LAST column, and the spectra's is `flux_per_cm2_per_history`,
@@ -205,16 +207,35 @@ thread count (G2-D3), so this is a determinism failure, not a rounding one")
   # because `deposited_MeV_per_history` happens to have no digit in it, which
   # is a property of a column NAME and one rename away from going the same way.
   # A column name is not data. Only data rows can score.
+  #
+  # THE HEADER IS SKIPPED, NEVER REMOVED, and the difference is the whole of
+  # CLAUDE.md's semicolon rule one file over. file(STRINGS) hands back a list
+  # with any `;` in the DATA escaped as `\;`, so `lines` is one element per
+  # line and LENGTH is the line count - but a list is only a string, and EVERY
+  # list() command that rebuilds one drops that escaping: `list(POP_FRONT)`
+  # (and `list(SUBLIST)`, measured the same way) hands back `c;d,e` as the two
+  # elements `c` and `d,e`. Dropping the header with POP_FRONT therefore
+  # shattered every row containing a semicolon into FRAGMENTS, and this scan
+  # then read a fragment's second-to-last field - which is the very defect the
+  # paragraph above describes, reading the wrong field, arriving through the
+  # fix for it. A cell label carries whatever the scenario says: `Shield 1,
+  # layer 2; inner` splits into `0,"Shield 1, layer 2` and ` inner",...`, and
+  # the first of those scores on `"Shield 1`, so three files of zeros passed.
+  # Skipping the first element mutates nothing and leaves every row whole.
   file(STRINGS "${a}" lines)
   list(LENGTH lines n)
   if(n LESS 2)
     list(APPEND failures "${name} has a header and no data rows")
     continue()
   endif()
-  set(rows "${lines}")
-  list(POP_FRONT rows)
+  math(EXPR data_rows "${n} - 1")
   set(scored FALSE)
-  foreach(line IN LISTS rows)
+  set(is_header TRUE)
+  foreach(line IN LISTS lines)
+    if(is_header)
+      set(is_header FALSE)
+      continue()
+    endif()
     if(line MATCHES ",([^,]*),[^,]*$")
       # Copied out before the next regex runs: CMAKE_MATCH_n is global and the
       # very next `if` is another match, which would overwrite the group being
@@ -228,7 +249,6 @@ thread count (G2-D3), so this is a determinism failure, not a rounding one")
     endif()
   endforeach()
   if(NOT scored)
-    list(LENGTH rows data_rows)
     list(APPEND failures
       "${name} has ${data_rows} data rows and not one non-zero score in any of \
 them. Two identical files of zeros diff clean, so this check would have passed \
