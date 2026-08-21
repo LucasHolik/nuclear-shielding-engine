@@ -736,7 +736,9 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     // -1 with MS off configures nothing: no soft cone is condensed, no hard
     // elastic channel is built, and the run silently behaves as mu_cut = -1.
     // Say so instead - a switch that quietly does nothing is worse than one
-    // that refuses, the same call G1 made on nse_cli's --threads.
+    // that refuses, the same call G1 made on nse_cli's --data-dir for `print`.
+    // (--threads was the example when this was written; G2c made it a working
+    // flag, which moves the example and leaves the rule.)
     //
     // The ElectronLoop states the mixed binding's precondition as a
     // CONJUNCTION of three (electron_loop.cpp): electron_ms on, the
