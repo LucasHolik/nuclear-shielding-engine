@@ -247,8 +247,13 @@ and do not let it drift from the code.
   right answer the way a formatter's does, and no other compiler here is
   pinned either. The two halves naming the same compiler is **enforced**, not
   merely written down: a leg may declare `leg_compiler_<leg>` in
-  `check_ci_parity.cmake`, and then every file in that leg which configures
-  must name it. The `main` leg declares none, deliberately. It is Linux-only and refuses
+  `check_ci_parity.cmake`, and then **every configure** in that leg must name
+  it — every one, not one per file. That distinction is not pedantry: while
+  each half of a leg configured once the two readings were the same sentence,
+  and the check was written as one boolean per file. The sanitiser leg's second
+  job broke that, and the G2c review found the tsan job could drop
+  `-DCMAKE_CXX_COMPILER` in **both** halves with the case still green. The
+  `main` leg declares none, deliberately. It is Linux-only and refuses
   under MSVC rather than building something weaker (MSVC has ASan but no
   UBSan); a non-Linux host runs the leg in the container, through
   `scripts/sanitiser/sanitise-linux.sh --docker` on a Mac or
