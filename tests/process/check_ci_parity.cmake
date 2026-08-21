@@ -344,6 +344,25 @@ foreach(leg IN LISTS legs)
   # invokes no cmake at all - it runs the .sh inside the container - so
   # demanding a compiler there would be demanding a second copy of the very
   # thing the .bat exists to avoid duplicating.
+  #
+  # PER CONFIGURE SITE, NOT PER FILE, and the difference only started to matter
+  # when the sanitiser leg grew its second job. While each half of the leg
+  # configured once, "this file names the compiler" and "every build in this
+  # file names it" were the same sentence, and a pair of booleans said it. They
+  # stopped being the same sentence at G2c: sanitisers.yml and
+  # sanitise-linux.sh each configure TWICE now, and a boolean set by the
+  # asan-ubsan job answers on behalf of the tsan one. Measured, not feared -
+  # dropping -DCMAKE_CXX_COMPILER from the tsan job in BOTH files left this
+  # case green, which would have let the job the compiler pin exists for (the
+  # gcc/aarch64 measurement in docs/edge_cases.txt) build with whatever the
+  # image ships. So: count the configures, count the namings, require them
+  # equal.
+  #
+  # A CONFIGURE IS `cmake ... -B`, and `cmake --build` is not one - both files
+  # spell both, one after the other. The flag may sit on the configure's own
+  # line or on a continuation of it (`run: >` folds in YAML, `\` continues in
+  # bash), so counting is what keeps this out of the business of joining
+  # continuations.
   if(DEFINED leg_compiler_${leg})
     set(want "${leg_compiler_${leg}}")
     set(workflow_named FALSE)
@@ -352,6 +371,8 @@ foreach(leg IN LISTS legs)
     foreach(src IN LISTS sources)
       get_filename_component(src_base "${src}" NAME)
       read_lines("${src}" src_lines)
+      set(configures 0)
+      set(namings 0)
       foreach(line IN LISTS src_lines)
         # A COMMENT DOES NOT CONFIGURE ANYTHING. Every half of a leg discusses
         # its compiler in prose directly beside the command that sets it, so
@@ -375,8 +396,17 @@ foreach(leg IN LISTS legs)
         if(line MATCHES "^[ \t]*(#|[Rr][Ee][Mm][ \t])")
           continue()
         endif()
+        # A CONFIGURE, counted. `cmake --build <dir>` is excluded explicitly:
+        # it is on the very next line in both halves of this leg, and counting
+        # it would demand a compiler on a command that takes none.
+        if(line MATCHES "cmake[ \t]" AND NOT line MATCHES "cmake[ \t]+--build")
+          if(line MATCHES "[ \t]-B[ \t]")
+            math(EXPR configures "${configures} + 1")
+          endif()
+        endif()
         if(line MATCHES "-DCMAKE_CXX_COMPILER=([^ \t]+)")
           set(token "${CMAKE_MATCH_1}")
+          math(EXPR namings "${namings} + 1")
           # Substring, not regex: the runner spells it "${CXX:-clang++}" so an
           # override stays possible, and `+` is a regex metacharacter anyway.
           string(FIND "${token}" "${want}" pos)
@@ -394,6 +424,17 @@ different claims")
           endif()
         endif()
       endforeach()
+      # EVERY configure in this file, not just one of them. A file that
+      # configures twice and names the compiler once has a build going out
+      # under whatever the image ships, and the two booleans below cannot see
+      # it - they were written when each half of a leg configured exactly once.
+      if(configures GREATER namings)
+        list(APPEND failures
+          "leg '${leg}' is declared a ${want} build, and ${src_base} \
+configures ${configures} times but names -DCMAKE_CXX_COMPILER on only \
+${namings} of them. A job that does not name it builds with whatever the \
+machine ships, which for this leg is the thing the declaration exists to stop")
+      endif()
     endforeach()
     if(NOT workflow_named)
       list(APPEND failures
