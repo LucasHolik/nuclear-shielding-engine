@@ -1,0 +1,566 @@
+CHANGES - PHASE 9, STAGE G2c (THE SURFACE AND CLOSE-OUT)
+========================================================
+
+What this file is: the working record of the work plan.txt's G2c asked for,
+written as it landed, on the model of the changes_G1.txt, changes_G2a.txt and
+changes_G2b.txt this project kept for earlier stages. It is raw material for
+the review, not documentation - the durable version of everything here is in
+plan.txt's "G2c - AS LANDED (C7-C10)" record, in the six commit messages, and
+in the headers of the files themselves. Retire it when the review closes, as
+the others were.
+
+Branch:  claude/implement-g2c-212i69
+Base:    790af94 (Merge pull request #104 - the G2c plan review, redone)
+Commits: six, the suite green at every one
+           4a188f7  C7 (D14)  --threads and --chunk, and the CI check that
+                              they mean different things
+           446e2f1  C8 (D15)  the TSan job, and its selection made real
+           f821f67  C9        the per-chunk costs measured
+           a018123  C10       the write-up's determinism note and the docs
+           da6793b  (fix)     the CSV check takes relative paths, so its
+                              Windows caller works
+           dfff257  close-out the stage gate on the closing source, and the
+                              G2 log consolidated
+Date:    2026-08-21
+Plan:    plan.txt, "G2c - THE SURFACE AND CLOSE-OUT (C7-C10; D14 and D15)",
+         decisions G2-D13 / G2-D14, and the ten findings of the G2c plan
+         review (R1-R14)
+
+
+WHAT THIS IS, AND WHAT IT DELIBERATELY IS NOT
+----------------------------------------------
+
+IS: the consumers of what G2b built, and the close of the stage. The
+reduction gets its first shipped caller (`nse_cli run --threads N --chunk C`),
+CI gets a check that only one of those two knobs changes the answer, the
+sanitiser leg gets the thread checker it has been promising since D15, the
+per-chunk costs get measured, and every file whose sentences C7 and C8
+falsified gets corrected.
+
+IS NOT: an engine change. `RunResult`, `write_report` and `write_summary_csv`
+already carried `chunk` and `threads` (C4), and the reduction already honoured
+both. The only file under engine/ this stage touches is
+`run_options.hpp`, and only to add a comment saying why the default chunk
+size is a compatibility constant. No physics, no RNG, no tally, no transport.
+
+IS NOT: a new number anywhere. G2's two last-ulp shifts were C2's accumulator
+form and C4's grouping, both measured in their own sessions. Nothing here
+moves an error bar, which is why no cask smoke was re-run and why the
+cross-thread CSV comparison - a byte comparison of a real run's output - is a
+stronger statement about the run path than a smoke would have been.
+
+
+DIFF AT A GLANCE
+----------------
+
+    .github/workflows/ci.yml                      |  26 +++
+    .github/workflows/sanitisers.yml              |  88 +++++++--
+    ARCHITECTURE.md                               |  16 +-
+    CLAUDE.md                                     |  22 ++-
+    CMakeLists.txt                                |  55 ++++++
+    README.md                                     |  22 ++-
+    cli/src/main.cpp                              | 125 ++++++++++--
+    docs/edge_cases.txt                           |  55 +++++-
+    docs/physics_and_simulation.typ               |  27 ++-
+    engine/include/nse/sim/run_options.hpp        |   8 +
+    plan.txt                                      | 235 +++++++++++++++++++++++-
+    scripts/README.md                             |  27 +--
+    scripts/check_cross_thread_csv.cmake          | 219 ++++++++++++++++++  NEW
+    scripts/ci-linux-docker.sh                    |  18 ++
+    scripts/ci-linux.sh                           |  32 +++-
+    scripts/ci-mac.sh                             |  28 ++-
+    scripts/ci-windows.bat                        |  22 ++-
+    scripts/sanitiser/README.md                   |  75 ++++++--
+    scripts/sanitiser/sanitise-linux-docker.bat   |  33 ++--
+    scripts/sanitiser/sanitise-linux.sh           | 237 +++++++++++++++------
+    tests/CMakeLists.txt                          |  78 +++++++-
+    tests/process/check_inventory.cmake           |  48 ++++-
+    tests/process/check_sanitiser_exclusion.cmake |  70 +++++++  NEW
+    23 files changed, 1421 insertions(+), 145 deletions(-)
+
+    docs/physics_and_simulation.pdf - rebuilt from the .typ (typst 0.15.0)
+
+THE SHAPE OF THAT LIST IS THE STAGE. G2b's diff was engine/ and tests/ and
+nothing else; this one is the CLI, the workflows, the runners, the build
+options and the documentation, with ONE engine header touched for a comment.
+That is the boundary the plan drew between the two parts, and it held.
+
+
+C7 (D14) - `--threads` AND `--chunk` ON THE COMMAND LINE
+=========================================================
+
+WHAT LANDED
+
+`nse_cli run` takes `--threads N` (workers including the caller; 0 means
+hardware_concurrency) and `--chunk C` (histories per chunk). Both are RUN-ONLY
+flags, inside `allow_run_flags` with `--csv`, `--seed` and the rest.
+
+THE DEFAULTS ARE THE ENGINE'S OWN, and taken from the struct rather than
+copied out of it: `Options` holds an `nse::sim::RunOptions` and the parser
+writes into it. A run without either flag is what it was before this commit -
+one thread, chunk 1024 - so every existing CI step, process case and wall
+clock is unchanged. That resolves R7, where D14 ("runs it threaded") and
+G2-D13 (which defined only what `--threads 0` MEANS) disagreed and neither was
+marked as revising the other. `--threads 0` is the documented opt-in.
+
+WHAT THEY REFUSE, which R8 asked to be named:
+
+  * `--chunk 0` - refused AT PARSE, as a usage error (exit 2). Left to the
+    engine it is a std::invalid_argument arriving through the run's catch as
+    exit 1 and "run failed", where every other bad flag VALUE in this tool is
+    a 2;
+  * `--threads` above 1024, a STATED bound. It is two refusals in one: the
+    narrowing check (RunOptions::threads is `unsigned`, the parser reads a
+    uint64) and the answer to an absurd count, since workers are capped by
+    the CHUNK COUNT and by nothing else - `--threads 100000 --chunk 1
+    --histories 1000000` really would ask the engine for 100000 threads.
+    Capping silently was the alternative and is worse: a tool that runs
+    something other than what it was asked cannot be told from one that did
+    as it was told;
+  * an empty value or a following option used as one, through the same
+    `value()` lambda every other flag uses - so `--chunk ""` and
+    `--threads --quiet` are named refusals rather than silent inertia.
+
+PROGRESS IS LINES, NOT A BAR (R9, which the plan left open). `StderrProgress`
+implements `RunObserver` and prints one line per callback to stderr; `--quiet`
+installs no observer at all. A carriage-return bar is right on a terminal and
+is one 4000-character line in a CI log, and this tool spends most of its life
+with its stderr captured. The throttle is 1 s rather than RunOptions' 0.25:
+the engine's default is sized for a GUI progress bar, and ~20 lines for a
+20-second run is what a log wants. Only the FINAL callback is pinned (G2-O7),
+which is why the last line always carries the run's own numbers even when the
+throttle suppressed every other one - and is what makes it assertable.
+
+THE PRE-RUN BANNER gained one line, `reduction: chunk C, threads N`, beside
+the data directory and the cell count.
+
+THE CROSS-THREAD-COUNT CSV COMPARISON, and the three ways it could have been
+green over nothing (R1). The committed scenario is run twice with `--threads`
+the only difference, and the exported CSVs compared byte for byte - V-P9a at
+the PROCESS level: nse_cli's own main(), its flag parsing, the compiled
+RunSetup, the reduction and the CSV writers, on every OS and both
+architectures.
+
+  1. AN EXPLICIT `--chunk`, identical in both arms. The plan named none, and
+     the default chunk is 1024, so "a few hundred histories" is ONE chunk;
+     workers are capped at the chunk count, so BOTH arms would have run on
+     the calling thread alone and the diff would have passed having tested
+     nothing. It is `--histories 400 --chunk 50` - eight chunks over four
+     workers. (G2b recorded this exact trap one section above, about C4's own
+     cask smoke, and C7 did not inherit it until the plan review put it back.)
+  2. `summary.csv` EXCLUDED, and the exclusion is the point rather than an
+     oversight: it carries `seconds`, the FOM derived from it and `threads`,
+     all three of which differ BY DESIGN between the arms. Diffing it would
+     produce a red that looks exactly like a determinism failure and is not
+     one. The files that ARE compared carry no clock and no thread count.
+  3. EVERY COMPARED FILE MUST BE NON-EMPTY AND CARRY A NON-ZERO SCORE. Two
+     identical files of zeros diff clean. That rule found something on its
+     first run: `examples/cask.nse` has `[tally.flux.electron] enabled =
+     false`, so `electron_spectrum.csv` is one header line and no data in
+     both arms. It is excluded by name, with the reason, rather than left in
+     as a fourth green tick over nothing - which narrows what the check
+     covers and is declared here for that reason.
+
+ONE SCRIPT, FIVE CALLERS. `scripts/check_cross_thread_csv.cmake` holds the
+arms, the comparison set, the exclusions, the assertions and the numbers;
+ci.yml, ci-linux.sh, ci-linux-docker.sh, ci-mac.sh and ci-windows.bat each
+name the step and invoke it. R12 is right that "the five runners" is four job
+bodies plus ci.yml; what landed is thinner than five copies, and for the
+reason `check_thread_safety_all.py` exists - `ci parity` compares job NAMES
+and never a job's BODY, so hand-written copies drift apart in green. It also
+spares ci-windows.bat a second implementation of the comparison in cmd, where
+`fc /b` compares two files and this compares three pairs and then asks whether
+any of them carries a score.
+
+THE SCRIPT REFUSES RATHER THAN GUESSES, on the check_ci_parity precedent: a
+chunk count that does not exceed the thread count is an error naming the
+arithmetic, and a missing CLI or scenario is an error naming the resolved
+path.
+
+THE CASE THIS COMMIT RETIRES (R11): "cli refuses --threads until stage G2"
+asserted behaviour that no longer exists. Named in tests/CMakeLists.txt at the
+point of removal rather than deleted quietly, and the process-case floor needs
+no change - the six cases replacing it outnumber the one. The seven new cases
+are: a threaded run with an explicit chunk; progress on stderr when not quiet;
+`--chunk 0`; a bad chunk token; a thread count past the bound; a thread count
+too large for the type; and `--threads` on `validate`, which is now "unknown
+option" like every other run flag on a non-run command (while it was being
+refused it sat OUTSIDE that gate and answered with a sentence about stage G2).
+
+TWO FILES TOUCHED FOR A REASON WORTH NAMING. ci-linux.sh's and ci-mac.sh's
+`--help` extracted their header block with a NUMBERED LINE RANGE, and this
+commit's added job description shifted it. Both now FIND the block, the way
+sanitise-linux.sh does - which is the fix ci-linux-docker.sh already had after
+its own range drifted twice.
+
+
+C8 (D15) - THE TSAN JOB
+========================
+
+WHAT LANDED
+
+`NSE_SANITIZE_THREAD` in the root CMakeLists beside `NSE_SANITIZE`, a `tsan`
+job in sanitisers.yml, the matching job in sanitise-linux.sh, the docker front
+end's half, and the tag plumbing that makes the job's selection real.
+
+TWO BUILDS, NOT TWO FLAG SETS. The flags live in the root CMakeLists for the
+reason NSE_SANITIZE's already did: the leg is defined in two files, and if
+each spelled `-fsanitize=` out they could agree on the job name while
+sanitising different things. The two options TOGETHER are a hard configure
+error - they claim the same shadow memory - and MSVC refuses
+NSE_SANITIZE_THREAD outright, as it already refused NSE_SANITIZE.
+
+THE REFUSAL HAS A CASE (R6). In this project a thing that is
+accepted-and-refused gets one, and this had none: nothing else in the suite
+configures the project with an option set, so the message could have rotted
+into any shape unnoticed. `sanitiser options refuse to be combined`
+(tests/process/check_sanitiser_exclusion.cmake) configures a throwaway
+directory with both and requires BOTH the non-zero status and the message -
+a case that read only the status would go green on any configure failure at
+all. It costs 0.2 s: the check is above every add_subdirectory, so nothing is
+fetched.
+
+TWO BUILD DIRECTORIES AND TWO CACHE KEYS (R4), and this is the practical
+consequence of that refusal rather than tidiness. Parity requires `tsan` in
+each runner's DEFAULT job list, so the leg with no arguments runs both jobs -
+and a shared directory would have found the first job's option still in the
+cache and configured straight into the error. The person meeting that would
+have been whoever ran the leg the ordinary way, not whoever wrote the job.
+`build-ci/sanitise` and `build-ci/tsan`, each with a `-docker` sibling;
+`deps-sanitise-*` and `deps-tsan-*` hosted.
+
+THE SELECTION, AND BOTH WAYS OF LOSING IT (R2). The job runs the THREADED
+cases and one short threaded `nse_cli run`, not the whole suite: TSan sees
+interleavings and a sequential test has none.
+
+  * EMPTY. A ctest `-L` selector that matches nothing exits 0 (measured on
+    ctest 3.28.3 in the plan-review session), and NO CASE IN THIS SUITE
+    CARRIED A LABEL AT ALL - Catch2 3.9.1 sets ctest labels from tags only
+    under ADD_TAGS_AS_LABELS, which `catch_discover_tests(nse_tests)` did not
+    pass. So the job as planned would have run zero tests and reported
+    success: the same sin as `SUCCEED("not supported here")`, one level up,
+    in the job whose whole point is that a race is invisible to ordinary
+    tests. The discovery call now passes the option and the job passes
+    `--no-tests=error`;
+  * THINNING. `--no-tests=error` cannot see a selection going from 16 cases
+    to 3. The COUNT is asserted instead - a `[threads]` floor of 16 in the
+    inventory case, beside the process-case floor and on the same rule
+    (adding never needs a bump, losing does). PUT IN THE SUITE RATHER THAN IN
+    THE JOB, deliberately: it is then checked on every ordinary run on every
+    platform, instead of only when someone dispatches a leg that costs tens
+    of minutes. That is what makes G2-D14's "a case that stops being tagged
+    drops out visibly" actually true.
+
+WHAT THE RUNNER NEEDED THAT THE PLAN DID NOT SAY (R5), all three:
+
+  * THE ASLR PRE-FLIGHT NAMES BOTH SANITISERS. It was written for ASan and
+    quoted ASan's "Shadow memory range interleaves" wording; TSan dies of the
+    same cause with "unexpected memory mapping" and is the LESS forgiving of
+    the two about where its shadow goes. A warning quoting one would read as
+    "not this" to the next person whose container inherited a host
+    `vm.mmap_rnd_bits` of 32 - and this leg is explicitly run from Macs and
+    Windows boxes through the container, so that path is not hypothetical.
+  * TSAN_OPTIONS IS STATED beside ASAN_OPTIONS and UBSAN_OPTIONS, on that
+    file's own "stated rather than assumed" rule:
+    `exitcode=66:halt_on_error=1:second_deadlock_stack=1`. 66 is already
+    TSan's default - VERIFIED here, an unsynchronised two-thread counter
+    exits 66 with and without the options - and writing it down is what keeps
+    the thing that makes this job able to FAIL from being inherited rather
+    than chosen. There is no `-fno-sanitize-recover` for TSan; this is that
+    sentence.
+  * THE RUNTIME PRE-FLIGHT IS PER JOB. It was one ASan-shaped block inside
+    `run_asan_ubsan`; it is now `require_sanitised_link <flag>`, called by
+    each job with the flag it is about to build with. One package carries
+    both runtimes today, and "today" is not something a pre-flight should
+    assume.
+
+THE SHORT CLI RUN TAKES THE SAME EXPLICIT `--chunk` (R3), for C7's reason:
+at the default chunk it would instrument a SEQUENTIAL run and the one part of
+the job that sees the executable would see nothing. Its history count is not
+C7's - 40 over 8 chunks, measured at 28 s in that build against ~1.3 s for the
+same command unsanitised in Release.
+
+
+C9 - THE MEASUREMENTS
+======================
+
+Recorded, not gated (the Phase 6 precedent). All on a 4-core x86-64 Linux box,
+and the core count is stated because it decides what the 8-thread row means.
+
+R13 ASKED WHICH INSTRUMENT, since "thread scaling on the cask kerma arm" needs
+something that can be asked for threads and neither `nse_cask_convergence` nor
+its harness can - both go through `run(n)`. Answer: through `nse_cli`, which
+C7 has just made able to answer, and which G2-O8 already expects that driver
+to become. The arm is therefore the COUPLED one rather than the kerma one,
+because the CLI runs a scenario file and the committed scenario is a Watt
+source with the photon cascade on. Said rather than glossed.
+
+    nse_cli run examples/cask.nse --histories 400 --chunk 25   (16 chunks)
+
+    threads   wall      ms/history   speed-up
+    1         10.94 s   27.35        1.00
+    2          5.35 s   13.37        2.05
+    4          2.90 s    7.26        3.77
+    8          2.72 s    6.80        4.02
+
+Linear to the core count and flat past it, which is what a reduction holding
+nothing shared per history should do. The 8-thread row is oversubscription on
+this box, not a scaling result.
+
+THE PER-CHUNK COSTS, timed directly rather than inferred from a run's wall
+clock - which cannot see them, because at 26 ms/history a chunk of 1024 does
+twenty-seven SECONDS of transport around them:
+
+    merge_into() + clear(), at the cask's ~210 accumulators   0.37 us/chunk
+    the three loop objects a worker builds per chunk          0.24 us/chunk
+    cloning a partial's shape (per POOL SLOT, not per chunk)  0.62 us
+
+G2-O3 now has its cask figure, so G3's mesh question is a comparison rather
+than a first measurement. G2-O5's "three small allocations ought to be noise"
+holds, so its API change - which touches the hot-path seam - stays undone.
+
+THE SAME CONCLUSION FROM THE OUTSIDE, the way a user would reach it: 400
+histories at one thread with the chunk varied from 400 down to 1 moved the
+wall clock from 10.558 s to 10.592 s, and NOT monotonically (chunk 5 was
+slowest at 10.757 s). The per-chunk cost is below this workload's run-to-run
+noise.
+
+THE DIRTY FLAG (G2-D5) IS FREE. A/B over 16 million score() calls into a
+20-bin accumulator committing every 8: 6.09 / 6.23 / 5.97 ns per score with
+the flag, 6.18 / 6.39 / 6.09 ns with the store removed from a copy of the
+header. The difference is inside the spread and has the wrong sign - it is one
+byte written into a cache line the object is already touching.
+
+NOTHING SURPRISING TURNED UP, so nothing went into docs/edge_cases.txt from
+C9: every number confirmed what the design argued, which is an outcome a
+measurement is allowed to have as long as it was actually taken. The two
+benchmark programs were scratch and are not committed.
+
+
+C10 - THE DOCUMENTATION
+========================
+
+R14 said C10's list was stale at one end and short at the other, and that the
+short end was knowable in advance by sweeping the tree for the promise rather
+than remembering where it was made. It was, and the sweep is what this commit
+follows.
+
+THE WRITE-UP (docs/physics_and_simulation.typ, PDF rebuilt). Its statistics
+section already carried Welford, Chan and the left fold - C2 wrote them. What
+it did not carry is the half a reader needs to USE them: that a run has two
+parameters and only one changes the answer; that the chunk size selects the
+summation order, so two runs at one seed with different chunk sizes agree to
+rounding and differ in their last digits with nothing else saying so; that the
+thread count is not such a parameter at all, and that this is checked at two
+levels (the moments in the suite, the exported CSVs in CI). One consequence
+gets its own paragraph beside @eq:fom: T is WALL CLOCK by decision, so an
+eight-thread run of the identical sample reports roughly eight times the FOM
+of a one-thread one, and a FOM comparison is meaningful only at a fixed thread
+count. The RNG section's "reproducible independent of thread count" bullet now
+says the substream is only HALF of that promise.
+
+THE SENTENCES THAT WENT FALSE, all found by sweeping rather than by memory:
+
+  * CLAUDE.md - "TSan is a separate build ... and belongs with the threading
+    it is for - plan.txt D15, stage G2 - NOT IN THIS LEG", and "two front
+    ends over one job body" in the same paragraph. This is the file every
+    future session reads first and C10's list in the plan did not mention it
+    at all;
+  * .github/workflows/sanitisers.yml - "ONE job, and TSan is deliberately not
+    a second one ... it arrives with the code it is for";
+  * scripts/sanitiser/sanitise-linux.sh and scripts/sanitiser/README.md - the
+    same sentence twice more, plus README.md's "why TSan is not in it"
+    pointer, which becomes "what TSan can and cannot see";
+  * README.md:140 - "`--threads` is accepted but rejected until stage G2",
+    now what the two flags do and which one moves the arithmetic;
+  * cli/src/main.cpp and tests/CMakeLists.txt - the refusal and its case
+    (C7's, above);
+  * THREE docs/edge_cases.txt ENTRIES cite "nse_cli --threads is ACCEPTED AND
+    REFUSED" in the PRESENT TENSE as the example of that doctrine - the
+    BindRequest entry, the electron mu_cut one and the G1 review's
+    flag-value one. The doctrine survives; the example moves to `--data-dir`
+    on `print`, which is still true;
+  * scripts/README.md and ARCHITECTURE.md both still called the sanitiser leg
+    nightly, two stages after it stopped being.
+
+WHAT WAS ADDED RATHER THAN CORRECTED:
+
+  * a docs/edge_cases.txt entry for R10 - the default chunk is a
+    COMPATIBILITY CONSTANT, not a tuning knob: a scenario file carries no
+    chunk size and every committed expectation runs at the default, so
+    changing 1024 would be a third project-wide last-ulp shift in a commit
+    that looked like tuning. Said at the field in run_options.hpp too;
+  * ARCHITECTURE.md - nse_cli as the reduction's FIRST CONSUMER, the
+    [threads] floor beside the suite-size assertion, and the leg's second job.
+
+
+THE FIX AFTER C10 (da6793b) - RELATIVE PATHS
+=============================================
+
+Found by re-reading C7's five call sites rather than by running one, and the
+one platform it would have hit is the platform this project keeps a byte
+comparison for.
+
+Every caller passed the script ABSOLUTE paths, because the script runs the CLI
+with a working directory of its own and a relative path would resolve against
+the wrong place. Three of the five built that path from `$PWD` - and in
+ci.yml's step the shell is `bash`, which on the Windows runner is Git Bash,
+whose `$PWD` is an MSYS path (`/d/a/repo/...`) that CMake does not read as
+absolute. The step would have failed on windows-latest and windows-11-arm and
+nowhere else - i.e. it would have looked like a Windows determinism problem.
+
+The script now resolves NSE_CLI, NSE_CASK and WORKDIR itself against the
+working directory - the repository root, which every other check in these
+files already assumes - and refuses with the RESOLVED path when the CLI or the
+scenario is missing, rather than reporting a comparison failure three steps
+later. The callers pass the same relative paths they already use for the CLI
+checks one line above.
+
+
+THE FOLD-IN (dfff257)
+======================
+
+plan.txt gets "G2c - AS LANDED (C7-C10)", the gate result, and the
+consolidation the G2 stage gate asks for: a stage-level paragraph at the head
+of "STAGE G2 - AS LANDED" for a G3 reader who needs the shape rather than the
+history, and G2a's heading losing the "(in progress)" it kept two parts after
+it stopped being one.
+
+
+DIVERGENCES FROM THE PLAN, DECLARED
+------------------------------------
+
+  1. THE CSV COMPARISON IS ONE SCRIPT FIVE FILES CALL, not five job bodies.
+     Thinner than R12 describes, same coverage, and the precedent is
+     check_thread_safety_all.py. See C7 above.
+  2. electron_spectrum.csv IS EXCLUDED from the comparison. Found by the
+     non-zero rule on its first run; the committed scenario disables that
+     tally. It narrows what the check covers, which is why it is here.
+  3. THE [threads] FLOOR IS IN THE SUITE, not in the TSan job. R2 asked for
+     the count to be pinned and left where open; the suite makes it true on
+     every ordinary run.
+  4. TWO RUNNERS' `--help` CHANGED SHAPE. ci-linux.sh and ci-mac.sh extracted
+     their header by line number and C7's added line shifted it; both now use
+     sanitise-linux.sh's expression. Outside C7's nominal scope and caused by
+     it.
+  5. ONE ENGINE FILE TOUCHED. engine/include/nse/sim/run_options.hpp, comment
+     only (R10's compatibility-constant note at the field where the default
+     is defined). Named rather than slipped in.
+
+
+THE NUMBERS, ALL RUN IN THIS SESSION
+-------------------------------------
+
+One 4-core x86-64 Linux box; g++ 13.3.0 for the ordinary legs, clang 18.1.3
+for the sanitiser one. Everything below was run on the CLOSING source, not on
+the commit that introduced it - which is what the stage gate asks for.
+
+    Release, NSE_BUILD_APP=OFF, NSE_WERROR=ON      507/507
+    Release, NSE_BUILD_APP=ON,  NSE_WERROR=ON      510/510
+    Debug,   NSE_BUILD_APP=OFF, NSE_WERROR=ON      507/507
+    Debug,   NSE_BUILD_APP=ON,  NSE_WERROR=ON      510/510
+
+V-P9a, V-P9d and V-P9i are inside every one of them.
+
+    asan-ubsan (the whole leg's first job)   507/507 in 2561 s + the CLI checks
+    tsan                                     16/16 in 175 s + 28 s of CLI
+
+Both, not only the new one, because C8 edits the CMakeLists that defines the
+ASan flags and no fast check covers that leg. No race reported by either.
+
+    the cross-thread CSV comparison    green, 15.6 s (11.5 s + 4.1 s)
+    its negative control               chunk 50 vs chunk 64 DOES move the
+                                       same three files
+    ci parity                          2 legs, 9 workflow jobs, 7 runners
+    sanitiser mutual exclusion         green, and reproduced by hand
+    inventory                          16 cases labelled [threads]
+
+    lint, in full                      clang-format 22.1.8 over 207 files,
+                                       ruff 0.16.1 over 55, ruff check, and
+                                       all three thread-safety drivers (218
+                                       classifier assertions, 116 engine
+                                       sources over 44 TUs, 75 self-test
+                                       assertions)
+
+    app-smoke                          60 frames under xvfb + software GL,
+                                       green with the data files PRESENT and
+                                       with data/ MOVED AWAY (the second
+                                       reporting the missing photon.bin and
+                                       still drawing)
+
+THAT LAST LINE CLOSES A GAP G2a RECORDED HONESTLY AND COULD NOT CLOSE: its
+gate said the NSE_BUILD_APP=ON legs and the smoke had not run since C1-C3,
+because GLFW's build needs wayland-scanner and the container had none. This
+session installed the dependencies.
+
+
+WHAT WAS NOT DONE
+------------------
+
+  * NO macOS AND NO WINDOWS. Only Linux legs exist on this host, so those
+    platforms' jobs - including the new CSV comparison step in their
+    engine-headless jobs, and ci-windows.bat's half of it - are reasoned and
+    unexecuted. The standing caveat since G1. What reduces the risk here: the
+    new step is ONE script all five callers run, written in CMake rather than
+    in each shell, so the per-platform surface is the invocation line alone -
+    and the one platform-specific trap in that line was found and fixed
+    (da6793b).
+  * NO CONTAINER RUN. Docker is unavailable here, so ci-linux-docker.sh's and
+    sanitise-linux-docker.bat's host halves are unexercised; both are front
+    ends over job bodies that WERE run natively.
+  * NO CASK SMOKE. G2c moves no arithmetic - the two number-moving commits
+    were C2 and C4, each measured in its own session - and the committed
+    bit-exact gates plus the new byte comparison cover the reduction.
+  * NOTHING AT G3's MESH SIZES. G2-O3 keeps the cask figure so G3 starts from
+    a number; the mesh sizing is G3's, and the answer there may be a larger
+    chunk rather than a faster merge.
+  * G2-O2 STAYS OPEN. TSan sees only what the threaded tests exercise. A race
+    in a path no threaded test reaches is invisible to it - an argument for
+    G3's threading tests covering the coupled cask arm rather than a photon
+    slab, not an argument for running the whole suite under TSan.
+  * G2-O8 STAYS OPEN and moved further in the CLI's favour: C9 measured
+    through nse_cli precisely because nse_cask_convergence cannot be asked for
+    threads. Still deferred to G6.
+
+
+HOW TO CHECK THIS
+------------------
+
+    # the four suite combinations
+    cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_BUILD_APP=OFF \
+                   -DNSE_WERROR=ON && cmake --build build -j
+    ctest --test-dir build --output-on-failure -j              # 507/507
+
+    # the new CLI cases, and the reduction's own gates
+    ctest --test-dir build -R "^cli " --output-on-failure
+    ctest --test-dir build -R "V-P9a|V-P9d|reduction|async" -j
+
+    # the checks this stage added
+    ctest --test-dir build -R "ci parity|sanitiser options|inventory"
+    ctest --test-dir build -N -L threads                       # Total Tests: 16
+
+    # the cross-thread-count comparison, exactly as CI runs it
+    cmake -DNSE_CLI=build/cli/nse_cli -DNSE_CASK=examples/cask.nse \
+          -DWORKDIR=build/cross-thread-csv \
+          -P scripts/check_cross_thread_csv.cmake
+
+    # its negative control - the chunk size DOES move the same files
+    build/cli/nse_cli run examples/cask.nse --histories 400 --chunk 50 \
+        --threads 1 --quiet --csv /tmp/a
+    build/cli/nse_cli run examples/cask.nse --histories 400 --chunk 64 \
+        --threads 1 --quiet --csv /tmp/b
+    diff /tmp/a/deposition.csv /tmp/b/deposition.csv    # differs, as it must
+
+    # the flags themselves
+    build/cli/nse_cli run examples/cask.nse --histories 40 --chunk 5 --threads 4
+    build/cli/nse_cli run examples/cask.nse --chunk 0            # exit 2
+    build/cli/nse_cli run examples/cask.nse --threads 100000     # exit 2
+    build/cli/nse_cli validate examples/cask.nse --threads 4     # exit 2
+
+    # the sanitiser leg, both jobs (~45 min and ~5 min on 4 cores)
+    scripts/sanitiser/sanitise-linux.sh          # or: ... tsan
+
+    # the lint job
+    scripts/format.sh --check
+    ruff check tools/data_pipeline scripts/lint
+    scripts/lint/check_thread_safety_all.py

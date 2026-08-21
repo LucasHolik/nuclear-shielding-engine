@@ -1113,8 +1113,10 @@ PHASE 9 G1 — THE DATA LAYER: THE PRESET CATALOGUE AND DataSet
   MaterialComposition wholesale got back a material quietly missing the law it
   had asked for, and got it just as quietly when there was no
   neutron_thermal.bin to honour it with. The stage's own rule (nse_cli
-  --threads) is that accepted-and-refused beats ignored, so it throws, with the
-  other preconditions, before anything is bound. Unrestricted (+inf)
+  --data-dir on `print`, and --threads while the engine was still
+  single-threaded - G2c gave that one real behaviour, and the doctrine outlived
+  the example) is that accepted-and-refused beats ignored, so it throws, with
+  the other preconditions, before anything is bound. Unrestricted (+inf)
   thresholds are the DEFAULT and mean "no Class II channel", so they are not
   data a request carries and are never refused. No caller in the tree
   constructs such a request, so no cask number moves.
@@ -1255,7 +1257,9 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   `electron_ms = false` condensed no soft cone and built no discrete hard
   elastic channel: the run behaved exactly as if mu_cut were -1, with nothing
   said. That is the failure mode G1 rejected elsewhere by design (nse_cli's
-  --threads is ACCEPTED AND REFUSED rather than ignored), so validate() now
+  --data-dir on `print` is ACCEPTED AND REFUSED rather than ignored; --threads
+  was the example when this was written, and G2c made it a working flag -
+  which changes the example and not the rule), so validate() now
   reports it, following R12's precedent - the rule lives inside
   transports_electrons(), because like every other electron switch it is inert,
   legitimately, under kerma with a neutral source.
@@ -1799,8 +1803,12 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   arms used to be taken as the value: `--csv ""` ran the scenario, wrote no CSV
   and said nothing, `--data-dir ""` fell through to the compile-time default,
   and `--csv --quiet` created a directory named "--quiet" while silently
-  dropping --quiet. The refusal is the same call the tool makes on --threads -
-  accepted-and-refused beats ignored. The cost is that a path genuinely
+  dropping --quiet. The refusal is the same call the tool makes on --data-dir
+  for `print` - accepted-and-refused beats ignored. (It was --threads that this
+  cited when it was written; G2c turned that one into a flag that does
+  something, so the example moved and the rule did not. --threads and --chunk
+  are in the list of flags this entry is about, both of them refusing an empty
+  value and a following option the same way.) The cost is that a path genuinely
   beginning with `-` needs the `./-name` spelling, which is the universal
   convention and is documented in README. An empty NSE_DATA_DIR still means the
   empty path (relative to the working directory), because an environment
@@ -2481,3 +2489,40 @@ engine/src/sim/simulation.cpp, engine/include/nse/sim/run_options.hpp)
   like a run. Said out loud at Simulation::run's declaration for that reason,
   and pinned by "a throwing run has no results and leaves the master half a
   run" at one thread, where the prefix is deterministic.
+
+* THE DEFAULT CHUNK IS A COMPATIBILITY CONSTANT NOW, not a tuning knob with a
+  reasonable starting value (Phase 9 G2c C7). `--chunk` reaches the command
+  line here, and "EVERY ERROR BAR MOVED IN ITS LAST ULPS A SECOND TIME" above
+  says what it does to the arithmetic: it selects the summation order, so two runs of one scenario at one seed with
+  different chunk sizes differ in the last digits of every mean and second
+  moment. What that makes of the DEFAULT, 1024, is the part worth writing
+  down: a scenario file does not carry a chunk size, and every committed
+  expectation in the suite runs at the default, so CHANGING 1024 WOULD BE A
+  THIRD PROJECT-WIDE LAST-ULP SHIFT - in a commit that would look like tuning.
+  Said at the field in run_options.hpp for the same reason it is said here.
+  ACCEPTABLE, because the alternative is worse in both directions: hiding the
+  knob would leave an input that moves the output off the command line where
+  nothing records it, and pinning the default in a test would pin a number
+  whose only job is to be arbitrary. What CI does check is the half that must
+  never move - that `--threads` does NOT change the bytes - by running the
+  reference scenario at `--threads 1` and `--threads 4` with an identical
+  explicit `--chunk` and comparing the exported CSVs
+  (scripts/check_cross_thread_csv.cmake, in the engine-headless job on every
+  leg). MEASURED WHEN THAT CHECK WAS WRITTEN, both arms 400 histories of
+  examples/cask.nse at chunk 50 on a 4-core x86-64 Linux box (g++ 13.3.0,
+  Release): deposition.csv and the photon and neutron spectra byte-identical
+  at 1 and 4 threads, and the same three files DIFFERENT at chunk 50 against
+  chunk 64 - which is the negative control that says the instrument can see a
+  regrouping at all.
+  TWO TRAPS IN THAT CHECK, both real and both closed in the script rather
+  than in a comment: workers are capped at the CHUNK COUNT, so at the default
+  chunk a few-hundred-history run is one chunk and BOTH arms would run
+  sequentially - two sequential runs compared, passing, testing nothing; and
+  two identical files of zeros diff clean, so a scenario that scored nothing
+  would pass just as quietly. The script refuses a chunk count that does not
+  exceed the thread count, and requires every compared file to carry a
+  non-zero score. The second of those found something on its first run:
+  examples/cask.nse has `[tally.flux.electron] enabled = false`, so
+  electron_spectrum.csv is one header line and no data in both arms. It is
+  excluded by name, with the reason, rather than left in as a fourth green
+  tick over nothing.

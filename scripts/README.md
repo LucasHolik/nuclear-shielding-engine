@@ -10,8 +10,10 @@ Developer helper scripts, in two languages by platform:
   the `.sh` scripts do except the macOS jobs, which need a Mac.
 
 The `ci-*` scripts here are one CI leg — the fast gate, run before a push.
-The **sanitiser leg** is a second one, on its own nightly cadence, and it lives
-in its own directory: **[`sanitiser/`](sanitiser/README.md)**.
+The **sanitiser leg** is a second one, run on demand because it costs tens of
+minutes, and it lives in its own directory:
+**[`sanitiser/`](sanitiser/README.md)**. It has two jobs: the whole suite under
+ASan+UBSan, and the threaded cases under TSan.
 
 One more directory, and it is not what its name suggests:
 **[`lint/`](lint/README.md)** holds the static checks that are **not**
@@ -30,7 +32,7 @@ ORDER has one more copy there; [`lint/README.md`](lint/README.md) says why.)
 | The Linux CI jobs, container| `ci-linux-docker.sh`  | `ci-linux-docker.bat`    |
 | The macOS CI jobs           | `ci-mac.sh` (Mac)     | — (needs a Mac)          |
 | The Windows CI jobs         | —                     | `ci-windows.bat`         |
-| The sanitiser leg (ASan+UBSan) | `sanitiser/sanitise-linux.sh` (add `--docker` on a Mac) | `sanitiser/sanitise-linux-docker.bat` |
+| The sanitiser leg (ASan+UBSan, and TSan) | `sanitiser/sanitise-linux.sh` (add `--docker` on a Mac) | `sanitiser/sanitise-linux-docker.bat` |
 | Format the tree             | `format.sh`           | `format.sh` via the container runner's `lint` job |
 | The thread-safety checks, without the rest of `lint` | `lint/check_thread_safety_all.py` (Linux) — or `thread-safety-docker.sh` (any host with Docker, and what a Mac needs to get CI's answer) | `thread-safety-docker.bat` |
 
@@ -231,7 +233,7 @@ Cross-platform coverage, in full:
 | Linux (5)      | `ci-linux.sh`, `ci-linux-docker.sh`  | `ci-linux-docker.sh`             | `ci-linux-docker.bat`          |
 | macOS (4)      | —                                    | `ci-mac.sh`                      | —                              |
 | Windows (3)    | —                                    | —                                | `ci-windows.bat`               |
-| Sanitiser (1)  | `sanitiser/sanitise-linux.sh`        | `sanitiser/sanitise-linux.sh --docker` | `sanitiser/sanitise-linux-docker.bat` |
+| Sanitiser (2)  | `sanitiser/sanitise-linux.sh`        | `sanitiser/sanitise-linux.sh --docker` | `sanitiser/sanitise-linux-docker.bat` |
 
 The native mac/windows scripts exist because neither OS can be containerised
 from elsewhere: macOS containers don't exist, and Windows containers need a
@@ -314,15 +316,18 @@ Three things worth knowing about the pair:
 
 ## `sanitiser/sanitise-linux.sh` — the sanitiser leg
 
-The whole suite plus `nse_cli` under ASan + UBSan — a **separate CI leg** with
-its own workflow (`.github/workflows/sanitisers.yml`) and its own nightly
-cadence, because at ~17 minutes on current hardware (~50 on 4 cores) against the `ci-*` gate's ~2 it cannot live
-inside that gate without killing it. See
-**[`sanitiser/README.md`](sanitiser/README.md)** for the job, the flags, why
-TSan is not in it, and who owns the nightly when it goes red.
+Two jobs: the whole suite plus `nse_cli` under ASan + UBSan, and the
+**threaded** cases plus a short threaded `nse_cli run` under TSan (a separate
+build — the two sanitisers claim the same shadow memory). A **separate CI leg**
+with its own workflow (`.github/workflows/sanitisers.yml`) and its own cadence,
+because at ~17 minutes on current hardware (~50 on 4 cores) against the `ci-*`
+gate's ~2 it cannot live inside that gate without killing it. See
+**[`sanitiser/README.md`](sanitiser/README.md)** for the jobs, the flags, what
+TSan can and cannot see, and who owns a red run.
 
 ```sh
-./scripts/sanitiser/sanitise-linux.sh            # natively on Linux
+./scripts/sanitiser/sanitise-linux.sh            # both jobs, natively on Linux
+./scripts/sanitiser/sanitise-linux.sh tsan       # one of them
 ./scripts/sanitiser/sanitise-linux.sh --docker   # in the local-CI image, from a Mac
 ./scripts/sanitiser/sanitise-linux.sh --help
 ```

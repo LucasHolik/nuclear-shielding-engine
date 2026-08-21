@@ -317,6 +317,32 @@ jobs:
           "$CLI" validate examples/cask.nse
           "$CLI" print examples/cask.nse | diff - examples/cask.nse
           "$CLI" run examples/cask.nse --histories 20 --quiet > /dev/null
+      # V-P9a AT THE PROCESS LEVEL (Phase 9 G2-D13). The suite already pins
+      # (count, mean, m2, max) across thread counts inside the test binary;
+      # this asks the same question of the SHIPPED TOOL on the real scenario,
+      # on three OSes and both architectures — nse_cli's own main(), its flag
+      # parsing, the compiled RunSetup, the reduction and the CSV writers.
+      #
+      # A STEP, not a job, so the `jobs` dropdown needs no new entry and this
+      # rides the platform matrix above. The arms, the comparison set (which
+      # deliberately excludes summary.csv — it carries `seconds`, the FOM and
+      # `threads`, all of which differ BY DESIGN), the explicit `--chunk` that
+      # makes the threaded arm actually spawn workers, and the "not empty, not
+      # all zeros" assertions live in the script: this step exists in five
+      # files, and `ci parity` compares job NAMES rather than job bodies, so
+      # five hand-written copies could have drifted apart in green.
+      #
+      # ~16 s of runner time (11.5 s at one thread + 4.1 s at four, measured on
+      # a 4-core x86-64 Linux box). A 2-core runner pays roughly 11.5 + 6.
+      - name: Cross-thread-count CSV comparison (--threads 1 vs 4)
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLI=build/cli/nse_cli
+          [ -x "$CLI" ] || CLI=build/cli/Release/nse_cli.exe
+          cmake -DNSE_CLI="$CLI" -DNSE_CASK=examples/cask.nse \
+                -DWORKDIR=build/cross-thread-csv \
+                -P scripts/check_cross_thread_csv.cmake
 
   # Proves GLFW init, a GL 3.3 core context, ImGui/ImPlot init, our FBO
   # render path, and clean shutdown actually execute (llvmpipe provides

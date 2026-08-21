@@ -229,8 +229,9 @@ and do not let it drift from the code.
 - **The sanitiser flags are one definition in one place**, for the reason one
   line up: the leg is defined in two files, so if each spelled
   `-fsanitize=...` out then the two could agree on the job name while
-  sanitising different things. Both pass `-DNSE_SANITIZE=ON` instead, and the
-  root `CMakeLists.txt` says what that means.
+  sanitising different things. Both pass `-DNSE_SANITIZE=ON` (or, for the
+  second job, `-DNSE_SANITIZE_THREAD=ON`) instead, and the root
+  `CMakeLists.txt` says what each means.
   **That leg is also the one thing in the project built with a compiler its
   platform would not otherwise use: clang, on every host.** Everywhere else the
   compiler is kept because the compiler IS the thing under test (MSVC's
@@ -252,9 +253,20 @@ and do not let it drift from the code.
   UBSan); a non-Linux host runs the leg in the container, through
   `scripts/sanitiser/sanitise-linux.sh --docker` on a Mac or
   `scripts\sanitiser\sanitise-linux-docker.bat` on Windows — two front ends
-  over one job body, the same shape as the `ci-linux-docker` pair. TSan is a separate build (it
-  cannot combine with ASan) and belongs with the threading it is for — `plan.txt`
-  D15, stage G2 — not in this leg.
+  over the job bodies, the same shape as the `ci-linux-docker` pair.
+  **The leg has TWO jobs since stage G2c** — `asan-ubsan` and `tsan` — and they
+  are two BUILDS, not two flag sets: TSan cannot combine with ASan (they claim
+  the same shadow memory), so the root `CMakeLists.txt` makes
+  `NSE_SANITIZE` + `NSE_SANITIZE_THREAD` a configure error, a ctest case pins
+  that refusal, and each job has its own build directory and its own deps cache
+  key. `tsan` arrived with the code it is for, as this file used to say it
+  would: it runs the **threaded** cases (`ctest -L threads`, with
+  `--no-tests=error`, because a `-L` selector matching nothing exits 0) plus one
+  short threaded `nse_cli run` — a sequential test has no interleavings, so the
+  rest of the suite would cost the leg's budget twice over to instrument runs
+  that cannot race. How many cases carry that tag is asserted by the suite
+  itself, so a case losing it is caught on every ordinary run rather than only
+  when someone dispatches this leg.
 - A test that cannot run somewhere must SAY so. Never `SUCCEED("not supported
   here")` — it reports a pass and is indistinguishable from a check that ran;
   a configure-time scan in `tests/CMakeLists.txt` rejects `SUCCEED` outright.
