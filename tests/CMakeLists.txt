@@ -336,7 +336,18 @@ endif()
 # NSE_BUILD_APP=OFF (no nse_app cases) on a host with no /dev/full, i.e. a
 # Windows or macOS engine-headless build. Lower it only alongside a deliberate
 # removal, and say which case went in the commit message.
-set(NSE_PROCESS_CASE_FLOOR 19)
+#
+# THOSE TWO SENTENCES PULL APART IF ADDING NEVER RAISES IT, and G2c is where
+# they did. "Adding needs no bump" is about the check never falsely firing; the
+# number's MEANING is the second sentence, and after C7 removed one case and
+# added seven the lean count was 25 against a floor of 19 - six cases of slack,
+# in the guard whose entire job is to notice a platform dropping cases. The
+# six that could have gone unnoticed were C7's own. So: adding still cannot
+# BREAK this, but a change that moves the lean count should carry it, and the
+# G2c review moved it. Every one of the 25 is registered unconditionally -
+# outside the `if(EXISTS "/dev/full")` and `if(TARGET nse_app)` guards, which
+# hold the remaining six - so no platform can be short of it.
+set(NSE_PROCESS_CASE_FLOOR 25)
 set(NSE_CATCH_CASE_FLOOR 450)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
