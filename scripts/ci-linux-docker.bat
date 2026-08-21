@@ -21,7 +21,8 @@ rem containers cannot serve here: the image is ubuntu:24.04.
 rem
 rem Jobs (default: all five):
 rem     build-test       Release + -Werror, engine + app + tests
-rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement)
+rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement),
+rem                      plus the cross-thread-count CSV comparison (~16 s)
 rem     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
 rem     debug-build      Debug + -Werror (per-history energy-conservation audit)
 rem     lint             formatting (C++ AND Python) + the Python lint rules
