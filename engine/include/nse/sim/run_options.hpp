@@ -86,6 +86,14 @@ struct RunOptions
   // Zero is std::invalid_argument rather than a silent "one chunk": a caller
   // that computed a chunk size and got zero has a bug, and the answer it
   // would get is a different arithmetic from every other run.
+  //
+  // 1024 IS A COMPATIBILITY CONSTANT, not a tuning knob with a reasonable
+  // starting value. A scenario file carries no chunk size and every committed
+  // expectation in the suite runs at this default, so changing it would move
+  // the last ulps of every error bar in the project at once - a third
+  // project-wide shift after G2a's accumulator and G2b's grouping, arriving in
+  // a commit that would look like tuning. Change it only deliberately, and
+  // measure the cask smoke before and after, the way those two were.
   std::uint64_t chunk = 1024;
 
   // Worker count INCLUDING the calling thread, so 1 spawns nothing and yet

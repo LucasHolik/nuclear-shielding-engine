@@ -13,6 +13,26 @@ option(NSE_BUILD_APP "Build the GUI application (pulls in GLFW/ImGui/ImPlot)" ON
 option(NSE_BUILD_TESTS "Build the engine unit tests" ON)
 option(NSE_WERROR "Treat warnings as errors (ON in CI)" OFF)
 option(NSE_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
+option(NSE_SANITIZE_THREAD "Build with ThreadSanitizer (a SEPARATE build from NSE_SANITIZE)" OFF)
+
+# TSAN IS A SEPARATE BUILD, AND THIS IS THE HONEST VERSION OF SAYING SO.
+# ThreadSanitizer and AddressSanitizer claim the same shadow memory and cannot
+# be combined; a build asking for both would either fail obscurely at link or,
+# worse, quietly drop one. Refused here, at the one place both options are
+# defined, so the two halves of the sanitiser leg cannot disagree about it
+# either.
+#
+# TESTED, because in this project a thing that is accepted-and-refused gets a
+# case: `sanitiser options refuse to be combined` (tests/CMakeLists.txt)
+# configures a throwaway directory with both and expects this message.
+if(NSE_SANITIZE AND NSE_SANITIZE_THREAD)
+  message(FATAL_ERROR
+    "NSE_SANITIZE and NSE_SANITIZE_THREAD cannot both be ON: ThreadSanitizer "
+    "and AddressSanitizer claim the same shadow memory, so they are two builds "
+    "and two build directories, not two flags. Run the leg's jobs separately "
+    "(scripts/sanitiser/sanitise-linux.sh asan-ubsan / tsan), which is what "
+    "they already do.")
+endif()
 
 # The sanitiser flag set lives HERE and nowhere else. It is the same argument
 # the CI-parity rule makes about jobs, one level down: the sanitiser leg is
@@ -75,6 +95,41 @@ if(NSE_SANITIZE)
     -fno-sanitize-recover=undefined
     -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
+endif()
+
+# ThreadSanitizer - the second job of the sanitiser leg (Phase 9 G2-D14),
+# arriving with the code it is for: before G2b there was not a thread in the
+# project for it to have an opinion about.
+#
+# The flags live HERE for the reason NSE_SANITIZE's do, which is the whole
+# argument one block up: the leg is defined in two files, and if each spelled
+# `-fsanitize=thread` out then they could agree on the job name while
+# sanitising different things. Both say -DNSE_SANITIZE_THREAD=ON instead.
+#
+# GLOBAL for a reason ASan's block only half shares. ASan wants the runtime in
+# every executable; TSan wants EVERY TRANSLATION UNIT INSTRUMENTED, including
+# the ones it did not write - an uninstrumented library that takes a lock
+# leaves TSan blind to that lock and reporting races it has already excluded.
+# Catch2 is compiled into the test binary, so it is one of those.
+if(NSE_SANITIZE_THREAD)
+  if(MSVC)
+    # MSVC has /fsanitize=address and nothing else - no TSan at all - so this
+    # option could not mean here what it means everywhere else. Refused rather
+    # than papered over, exactly as NSE_SANITIZE is.
+    message(FATAL_ERROR
+      "NSE_SANITIZE_THREAD=ON is not supported with MSVC: it has no "
+      "ThreadSanitizer. The leg is Linux-only and says so (sanitisers.yml); "
+      "from a Windows host run scripts\\sanitiser\\sanitise-linux-docker.bat, "
+      "which runs it in the container.")
+  endif()
+  # -fno-omit-frame-pointer is for the stack traces, which ARE the report: a
+  # TSan finding is two stacks and a lock set, and without frame pointers the
+  # two stacks are the part that goes missing. There is no
+  # -fno-sanitize-recover for TSan - a race is a report, not a trap - so
+  # "a reported race is a RED run" is TSAN_OPTIONS' halt_on_error, stated at
+  # the runners beside ASAN_OPTIONS and UBSAN_OPTIONS.
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=thread)
 endif()
 
 # HOW MANY FILES AT ONCE — on the one toolchain where the number the build

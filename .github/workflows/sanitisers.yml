@@ -47,12 +47,13 @@ on:
   workflow_dispatch:
 
 jobs:
-  # ONE job, and TSan is deliberately not a second one. TSan cannot combine
-  # with ASan (they claim the same shadow memory), so it is a separate build —
-  # and it has nothing to find until stage G2 introduces the first thread in
-  # the project. plan.txt D15 owns it; it arrives with the code it is for.
+  # TWO jobs since stage G2c, and they are two BUILDS rather than two flag sets:
+  # TSan and ASan claim the same shadow memory and cannot be combined, which the
+  # root CMakeLists refuses outright (and a ctest case pins). `tsan` arrived with
+  # the code it is for — before G2b there was not a thread in this project for it
+  # to have an opinion about — exactly as this file said it would.
   #
-  # LINUX ONLY, and NO gap to declare. Every runner for this leg runs THIS job:
+  # LINUX ONLY, and NO gap to declare. Every runner for this leg runs BOTH jobs:
   # `sanitise-linux.sh` natively or with --docker, and
   # `sanitise-linux-docker.bat` from a Windows host. All three are Linux
   # runners in the parity check's sense, because the OS that matters is the
@@ -64,9 +65,10 @@ jobs:
   #                 assumed: `ASAN_OPTIONS=detect_leaks=1` aborts with
   #                 "detect_leaks is not supported on this platform". A job
   #                 there would report a pass for a check that never ran.
-  #   Windows/MSVC  has AddressSanitizer but no UBSan at all, so it could only
-  #                 ever be half of this job wearing its whole name. The root
-  #                 CMakeLists refuses -DNSE_SANITIZE=ON there and says why.
+  #   Windows/MSVC  has AddressSanitizer but no UBSan at all — and no
+  #                 ThreadSanitizer whatsoever — so either job there could only
+  #                 ever be a fraction of itself wearing its whole name. The
+  #                 root CMakeLists refuses both options under MSVC and says why.
   # The one thing a native macOS leg WOULD add is libc++'s container
   # annotations: a read past a vector's size but inside its capacity is caught
   # there and is NOT caught by this job, because libstdc++ leaves those
@@ -149,3 +151,73 @@ jobs:
           build/cli/nse_cli validate examples/cask.nse
           build/cli/nse_cli print examples/cask.nse | diff - examples/cask.nse
           build/cli/nse_cli run examples/cask.nse --histories 20 --quiet > /dev/null
+
+  # ThreadSanitizer (plan.txt G2-D14). A SECOND JOB in this leg rather than a
+  # third leg: it belongs to the same cadence — on demand, because it is
+  # expensive — and to the same argument that keeps the pre-push gate fast.
+  #
+  # A SEPARATE BUILD AND A SEPARATE BUILD DIRECTORY, not a flag added to the job
+  # above. TSan and ASan claim the same shadow memory; the root CMakeLists makes
+  # the pair a configure error, and a shared directory would trip it, because a
+  # CMake cache remembers an option. Its deps cache key is its own for the same
+  # reason the asan one is: these are TSan-instrumented object files and must
+  # never be handed to another job.
+  #
+  # SCOPE, NAMED RATHER THAN IMPLIED: the THREADED cases plus one short threaded
+  # `nse_cli run`, not the whole suite. TSan sees interleavings and a sequential
+  # test has none, so the rest would cost this leg's budget twice over to
+  # instrument runs that cannot race. The selection is by TAG, and its two
+  # failure modes are both closed: `--no-tests=error` makes an EMPTY selection
+  # red (a ctest `-L` matching nothing otherwise exits 0), and the suite asserts
+  # how many cases carry the tag (the [threads] floor in tests/CMakeLists.txt),
+  # which is what catches a selection that merely THINS. G2-O2 is the residual
+  # and is open: TSan sees only what the threaded tests exercise.
+  tsan:
+    runs-on: ubuntu-latest
+    # Shorter than the ASan job's: it runs a selection, not the suite. Still
+    # generous — a leg that times out reports nothing at all.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build-tsan/_deps
+          key: deps-tsan-${{ hashFiles('cmake/*.cmake') }}
+      # CLANG, like the job above, and the `ci parity` case enforces that both
+      # halves of this leg name the same compiler (leg_compiler_sanitiser).
+      # NSE_BUILD_APP=OFF for the same two reasons: the GUI's driver stack is
+      # not ours to sanitise, and this leg is about the code a race could reach.
+      - name: Configure (Debug, no GUI, clang, TSan)
+        run: >
+          cmake -B build-tsan -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_BUILD_TYPE=Debug -DNSE_BUILD_APP=OFF
+          -DNSE_WERROR=ON -DNSE_SANITIZE_THREAD=ON
+      - name: Build
+        run: cmake --build build-tsan --parallel
+      # NOT --parallel: TSan's shadow is several times the application's memory
+      # per process, and what this job is for is the interleavings inside one
+      # process rather than throughput across several.
+      - name: Test ([threads] only)
+        env:
+          # exitcode is TSan's own default and is STATED rather than assumed,
+          # which is this leg's rule for detect_leaks; halt_on_error stops at
+          # the first report instead of logging every occurrence;
+          # second_deadlock_stack prints the other access's stack, which is the
+          # half of a race report that says what the race is with.
+          TSAN_OPTIONS: "exitcode=66:halt_on_error=1:second_deadlock_stack=1"
+        run: ctest --test-dir build-tsan -L threads --no-tests=error --output-on-failure
+      # The suite never sees the CLI's own main(). The explicit --chunk is not
+      # decoration: workers are capped at the chunk count, so at the default
+      # chunk this would instrument a SEQUENTIAL run and the one part of the job
+      # that exercises the executable would exercise nothing. 40 histories over
+      # 8 chunks is the budget: measured at 28 s in this build on a 4-core
+      # x86-64 box, against ~1.3 s for the same command unsanitised in Release.
+      - name: CLI (a short THREADED run)
+        shell: bash
+        env:
+          TSAN_OPTIONS: "exitcode=66:halt_on_error=1:second_deadlock_stack=1"
+        run: |
+          set -euo pipefail
+          build-tsan/cli/nse_cli run examples/cask.nse \
+            --histories 40 --chunk 5 --threads 4 --quiet > /dev/null

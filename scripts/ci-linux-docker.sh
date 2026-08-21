@@ -136,12 +136,30 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     run_cli_checks "$DIR_MAIN"
   }
 
+  run_cross_thread_csv() {
+    # V-P9a AT THE PROCESS LEVEL (Phase 9 G2-D13): the committed scenario run
+    # at --threads 1 and --threads 4, everything else identical, must emit
+    # byte-identical CSVs. The arms, the comparison set, the exclusions and the
+    # "not empty, not all zeros" assertions live in the script - one definition
+    # over the five files this step exists in, since `ci parity` compares job
+    # NAMES and never a job's body. ~16 s (11.5 s + 4.1 s, 4-core x86-64).
+    echo "::: cross-thread-count CSV comparison (--threads 1 vs 4) :::"
+    # Relative to the repository root, which the container half runs in
+    # (/work, the bind mount), exactly as run_cli_checks above is. The script
+    # resolves them - it runs the CLI in a working directory of its own.
+    cmake -DNSE_CLI="$1/cli/nse_cli" \
+          -DNSE_CASK=examples/cask.nse \
+          -DWORKDIR="$1/cross-thread-csv" \
+          -P scripts/check_cross_thread_csv.cmake
+  }
+
   run_engine_headless() {
     echo "::: engine-headless (NSE_BUILD_APP=OFF — GUI deps never fetched) :::"
     cmake -B "$DIR_HEADLESS" -DNSE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_HEADLESS" --parallel "$N"
     ctest --test-dir "$DIR_HEADLESS" --output-on-failure --parallel "$N"
     run_cli_checks "$DIR_HEADLESS"
+    run_cross_thread_csv "$DIR_HEADLESS"
   }
 
   run_app_smoke() {
