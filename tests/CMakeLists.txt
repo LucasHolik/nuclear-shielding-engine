@@ -397,6 +397,19 @@ nse_add_script_test("sanitiser options refuse to be combined"
     "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/sanitiser-exclusion"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_sanitiser_exclusion.cmake")
 
+# And the same rule applied to the CI step that compares two thread counts'
+# CSVs (Phase 9 G2c C7). That script states three things it must not get wrong,
+# and shipped with none of them exercised - one of them, "every compared file
+# carries a non-zero score", was inoperative for two of the three files it
+# compares, because it read a column NAME containing a digit as a score. The
+# step itself is 20 seconds of transport and belongs in CI; its RULES cost
+# nothing and belong here, where they are driven on every ordinary run.
+nse_add_script_test("cross-thread CSV check: its own rules can be made to fail"
+  "${CMAKE_COMMAND}"
+    "-DSCRIPT=${CMAKE_SOURCE_DIR}/scripts/check_cross_thread_csv.cmake"
+    "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/cross-thread-csv-rules"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_cross_thread_csv_rules.cmake")
+
 # THE THREAD-SAFETY GUARD IS NOT HERE ANY MORE, and where it went is worth a
 # note rather than a silent absence. It was two ctest cases (a cmake -P scan of
 # the engine's source text, and a self-test driving it); it is now
