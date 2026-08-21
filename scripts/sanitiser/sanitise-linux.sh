@@ -7,29 +7,48 @@
 # describe the same jobs and the `ci parity` ctest case holds them to it.
 #
 # WHY THIS IS ITS OWN LEG, and not a sixth job in ci.yml and the ci-* runners.
-# Cost, measured on three machines: ~1000 s (~17 min) on an Apple M5 with 10
-# container cores, and ~50 min on a 4-core x86-64 box (2816 s of ctest; 2520 s
-# for the same suite during the G1 review). Against ~120 s for the whole suite
-# in Release. Quote the 17 for what to expect on current hardware and the 50 for
-# the floor. The ci-* runners are the gate people
+# Cost, measured on three machines: asan-ubsan is ~1000 s (~17 min) on an Apple
+# M5 with 10 container cores, and ~50 min on a 4-core x86-64 box (2816 s of
+# ctest; 2520 s for the same suite during the G1 review). Against ~120 s for the
+# whole suite in Release. Quote the 17 for what to expect on current hardware
+# and the 50 for the floor. tsan is a fraction of its sibling, because it runs
+# 16 cases rather than 500: on the same 4-core box, ~90 s to rebuild the
+# project's own targets, 175 s of ctest and 28 s of CLI - about five minutes,
+# and it needs its own build because the two options cannot share one.
+# The ci-* runners are the gate people
 # actually run before a push, and a job of tens of minutes dropped into a 2-minute gate
 # is not run - it is skipped by hand, every time, until "the runners reproduce
-# CI" quietly stops being true. Different cadence, different leg: this one is
-# NIGHTLY and on demand, and it is separated so that both halves can stay
+# CI" quietly stops being true. Different cadence, different leg: this one runs
+# ON DEMAND (it was a nightly until G2b, when hosted runs became manual-only
+# across both workflows), and it is separated so that both halves can stay
 # honest rather than one of them being ignored.
 #
-# The jobs (default: the only one there is):
+# The jobs (default: both):
 #     asan-ubsan   Debug + NSE_BUILD_APP=OFF, -fsanitize=address,undefined with
 #                  -fno-sanitize-recover=undefined, over the whole ctest suite
 #                  and then nse_cli against the reference scenario.
+#     tsan         Debug + NSE_BUILD_APP=OFF, -fsanitize=thread, over the
+#                  THREADED cases alone and then a short threaded nse_cli run.
 #
-# TSan is NOT here. It cannot combine with ASan (they claim the same shadow
-# memory), so it is a separate build, and it has nothing to find until stage G2
-# introduces the first thread - plan.txt D15 owns it.
+# TWO JOBS AND TWO BUILD DIRECTORIES, not one build with two flag sets. TSan and
+# ASan claim the same shadow memory and cannot be combined; the root CMakeLists
+# refuses -DNSE_SANITIZE=ON -DNSE_SANITIZE_THREAD=ON outright, and separate
+# directories are what keeps the second `cmake -B` of a default run from finding
+# the first job's option still in the cache and tripping that refusal.
 #
-# The flags themselves live in the root CMakeLists.txt behind -DNSE_SANITIZE=ON,
-# not in this file and not in the workflow, so the two cannot drift into
-# sanitising different things while agreeing on the job name.
+# WHY tsan RUNS A SELECTION AND asan-ubsan RUNS EVERYTHING (plan.txt G2-D14):
+# TSan sees interleavings, and a single-threaded test has none. The whole suite
+# under TSan would cost this leg's budget twice over to instrument runs that
+# cannot race. The selection is by TAG (`-L threads`) with --no-tests=error, so
+# a case that stops being tagged makes this job RED rather than quietly
+# shrinking it - and the suite itself asserts the tag's population (the
+# [threads] floor in tests/CMakeLists.txt), so the drop is caught on every
+# ordinary run too, not only when someone dispatches this leg.
+#
+# The flags themselves live in the root CMakeLists.txt behind -DNSE_SANITIZE=ON
+# and -DNSE_SANITIZE_THREAD=ON, not in this file and not in the workflow, so the
+# two cannot drift into sanitising different things while agreeing on the job
+# name.
 #
 # THIS LEG IS A CLANG BUILD, and it is the ONLY thing in the project that is.
 # Every other job keeps its platform's compiler, because for those the compiler
@@ -63,10 +82,12 @@
 # if it sees the gcc + aarch64 + sanitisers combination, so a hand-run configure
 # is told rather than left to discover it. CXX overrides the choice.
 #
-# Build dir is build-ci/sanitise (build-ci/sanitise-docker under --docker),
-# matching the gitignored build*/ pattern, so this never clobbers build/ or
-# build-debug/. Kept separate from the ci-* trees too: a sanitised object file
-# must never be linked into an ordinary one.
+# Build dirs are build-ci/sanitise and build-ci/tsan (each with a -docker
+# sibling under --docker), matching the gitignored build*/ pattern, so this
+# never clobbers build/ or build-debug/. Kept separate from the ci-* trees too:
+# a sanitised object file must never be linked into an ordinary one - and kept
+# separate from EACH OTHER because the two jobs' options are mutually exclusive
+# by construction.
 #
 # Prerequisites (native):
 #   - clang AND its compiler-rt sanitiser runtimes, plus CMake. They are
@@ -75,14 +96,17 @@
 #     compiles the whole tree and then fails at the first link. That is not
 #     hypothetical: it is exactly how the first clang image shipped broken.
 #         sudo apt-get install -y clang libclang-rt-dev
-#     The preflight below checks by LINKING, so you learn this in a second
-#     rather than 70% into a build. No GUI deps and no display - the leg is
-#     NSE_BUILD_APP=OFF.
+#     One package carries both jobs' runtimes (libclang_rt.asan* and
+#     libclang_rt.tsan*), so there is nothing extra to install for `tsan` - but
+#     each job still probes for ITS OWN, by LINKING, so you learn about a
+#     missing one in a second rather than 70% into a build. No GUI deps and no
+#     display - the leg is NSE_BUILD_APP=OFF.
 #
 # Usage:
 #     scripts/sanitiser/sanitise-linux.sh [options] [job ...]
 #
-# Jobs (default: all of them):  asan-ubsan   ('asan' / 'sanitise' are aliases.)
+# Jobs (default: both):  asan-ubsan   ('asan' / 'sanitise' are aliases.)
+#                        tsan         ('threads' is an alias.)
 #
 # Options:
 #     --docker          Run inside the local-CI Ubuntu image instead of on this
@@ -118,10 +142,19 @@ IMAGE="nse-ci-linux-docker"
 # at worst. ci-linux-docker.sh keeps the same split for the same reason. The
 # host half sets the variable below when it re-enters this script inside the
 # image; nothing else sets it.
+#
+# ONE DIRECTORY PER JOB, for a reason beyond tidiness: NSE_SANITIZE and
+# NSE_SANITIZE_THREAD are a hard configure error together, and a CMake cache
+# REMEMBERS an option. A default run does both jobs, so a shared directory
+# would configure the second one straight into that refusal - and the failure
+# would land on whoever ran the leg the ordinary way rather than on whoever
+# wrote the job.
 if [[ "${NSE_SANITISE_IN_CONTAINER:-0}" == "1" ]]; then
-  BUILD_DIR="build-ci/sanitise-docker"
+  DIR_ASAN="build-ci/sanitise-docker"
+  DIR_TSAN="build-ci/tsan-docker"
 else
-  BUILD_DIR="build-ci/sanitise"
+  DIR_ASAN="build-ci/sanitise"
+  DIR_TSAN="build-ci/tsan"
 fi
 
 CLEAN=0
@@ -142,6 +175,7 @@ while [[ $# -gt 0 ]]; do
       exit 0 ;;
     # Job selectors (with friendly aliases, matching the ci-* scripts).
     asan-ubsan|asan|sanitise) SELECTED+=(asan-ubsan) ;;
+    tsan|threads)             SELECTED+=(tsan) ;;
     *) echo "sanitise-linux.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -153,7 +187,7 @@ done
 # (Do not spell that shape out again in a comment: the check looks for the
 # pattern, not for the assignment, and a second match is an error.)
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
-  SELECTED=(asan-ubsan)
+  SELECTED=(asan-ubsan tsan)
 fi
 
 cd "${REPO_ROOT}"
@@ -202,29 +236,47 @@ if [[ "$(uname -s)" != "Linux" ]]; then
   exit 2
 fi
 
-# ASLR ENTROPY vs ASan's SHADOW MAPPING, checked before the whole run rather
-# than after them. A kernel configured with more than 28 bits of mmap
-# randomisation (Ubuntu 24.04 shipped 32 for a while, and it is a boot-time
-# sysctl, so a container inherits its HOST's value) puts mappings where ASan
-# wants its shadow, and every sanitised binary dies at startup with
+# ASLR ENTROPY vs THE SHADOW MAPPINGS, checked before the whole run rather than
+# after them. A kernel configured with more than 28 bits of mmap randomisation
+# (Ubuntu 24.04 shipped 32 for a while, and it is a boot-time sysctl, so a
+# container inherits its HOST's value) puts mappings where a sanitiser wants its
+# shadow, and every sanitised binary dies at startup naming no file, no test and
+# no remedy.
+#
+# BOTH JOBS DIE OF THIS, IN DIFFERENT WORDS, which is why the check names both
+# rather than quoting one. ASan says
 #     ==N==ERROR: AddressSanitizer: failed to allocate 0x... bytes
 #     Shadow memory range interleaves with an existing memory mapping
-# which names no file, no test and no remedy. Warn, do not refuse: newer
-# runtimes cope, so this is "if it dies at startup, this is why", not a gate.
+# and TSan says
+#     FATAL: ThreadSanitizer: unexpected memory mapping
+# TSan is the LESS forgiving of the two about where its shadow goes - its
+# mapping is fixed rather than negotiated - so a box that gets away with it on
+# the ASan job may still lose the tsan one. A warning that quoted ASan's
+# sentence alone would read as "not this" to the next person whose container
+# inherited a host `vm.mmap_rnd_bits` of 32, and this leg is explicitly run from
+# Macs and Windows boxes through the container, so that path is not
+# hypothetical.
+#
+# Warn, do not refuse: newer runtimes cope, so this is "if it dies at startup,
+# this is why", not a gate.
 if [[ -r /proc/sys/vm/mmap_rnd_bits ]]; then
   rnd_bits="$(cat /proc/sys/vm/mmap_rnd_bits)"
   if [[ "$rnd_bits" -gt 28 ]]; then
     echo "sanitise-linux.sh: warning - vm.mmap_rnd_bits is ${rnd_bits}." >&2
-    echo "  If the sanitised binaries die at startup complaining that the" >&2
-    echo "  shadow memory range interleaves with an existing mapping, that is" >&2
-    echo "  this and not your change. Remedy on the HOST kernel (a container" >&2
-    echo "  inherits it):  sudo sysctl -w vm.mmap_rnd_bits=28" >&2
+    echo "  If the sanitised binaries die at startup - ASan complaining that" >&2
+    echo "  the shadow memory range interleaves with an existing mapping, or" >&2
+    echo "  TSan with 'unexpected memory mapping' - that is this and not your" >&2
+    echo "  change. Remedy on the HOST kernel (a container inherits it):" >&2
+    echo "      sudo sysctl -w vm.mmap_rnd_bits=28" >&2
   fi
 fi
 
 N="$(nproc)"
 
-[[ "$CLEAN" -eq 1 ]] && { echo "==> cleaning $BUILD_DIR"; rm -rf "$BUILD_DIR"; }
+# Both directories, whichever jobs were selected: --clean means "fresh
+# configure", and a job left out of this run is a job whose stale tree would
+# otherwise survive the one command whose whole purpose is that nothing does.
+[[ "$CLEAN" -eq 1 ]] && { echo "==> cleaning $DIR_ASAN $DIR_TSAN"; rm -rf "$DIR_ASAN" "$DIR_TSAN"; }
 
 # What the sanitisers are told, in one place, used by every command below.
 #   detect_leaks       LeakSanitizer on. It is the default on Linux/x86-64 and
@@ -234,8 +286,26 @@ N="$(nproc)"
 #   halt_on_error      ASan stops at the first fault. The build already makes
 #                      UB fatal (-fno-sanitize-recover=undefined); this is the
 #                      matching statement for ASan, which has no such flag.
+# The TSan three are the same idea for the other job, and the FIRST of them is
+# the sentence -fno-sanitize-recover=undefined writes for UBSan in the build:
+#   exitcode=66        A REPORTED RACE IS A RED RUN. 66 is already TSan's
+#                      default (verified on clang 18: a two-thread unsynchronised
+#                      counter exits 66 with and without these options), so this
+#                      states it rather than changes it - which is this file's
+#                      rule for detect_leaks one line up. What it buys is that
+#                      the day someone adds an option string of their own, the
+#                      thing that makes this job able to fail is written down
+#                      instead of inherited.
+#   halt_on_error      stop at the FIRST report. TSan otherwise runs to
+#                      completion and reports every occurrence, which for one
+#                      racing line inside a Monte Carlo loop is a log nobody
+#                      reads and minutes of a leg that is already the slow one.
+#   second_deadlock_stack  a report names the OTHER access as a stack too - the
+#                      half that says what the race is WITH. Off by default
+#                      because it costs memory to keep.
 export ASAN_OPTIONS="detect_leaks=1:halt_on_error=1"
 export UBSAN_OPTIONS="print_stacktrace=1"
+export TSAN_OPTIONS="exitcode=66:halt_on_error=1:second_deadlock_stack=1"
 
 run_cli_checks() {
   # The same three nse_cli checks the ci-* runners make (Phase 9 G1-D10) -
@@ -249,17 +319,19 @@ run_cli_checks() {
   "$1/cli/nse_cli" run examples/cask.nse --histories 20 --quiet > /dev/null
 }
 
-run_asan_ubsan() {
-  echo "::: asan-ubsan (Debug, no GUI, clang, -fsanitize=address,undefined) :::"
-  echo "::: the slow leg - ~17 min on 10 recent cores, ~50 min on 4 :::"
-  # PREFLIGHT: the compiler must exist AND its sanitiser runtime must LINK.
-  # Checking only that clang++ is on PATH is not enough, and that is not a
-  # hypothetical: libclang-rt-dev carries the compiler-rt runtimes and is not a
-  # dependency of `clang`, so a box with clang installed compiles the entire
-  # tree - minutes of it - and then dies at the first link with
-  #     cannot find .../libclang_rt.asan-<arch>.a
-  # This is one trivial compile-and-link, under a second, and it happens before
-  # the configure rather than 70% into the build.
+# The compiler must exist AND the sanitiser runtime this job needs must LINK.
+# Checking only that clang++ is on PATH is not enough, and that is not a
+# hypothetical: libclang-rt-dev carries the compiler-rt runtimes and is not a
+# dependency of `clang`, so a box with clang installed compiles the entire tree
+# - minutes of it - and then dies at the first link with
+#     cannot find .../libclang_rt.<san>-<arch>.a
+# This is one trivial compile-and-link, under a second, and it happens before
+# the configure rather than 70% into the build. $1 is the -fsanitize= argument
+# the job about to run will build with, so each job probes for ITS OWN runtime:
+# they ship in one package today, and "today" is not something a preflight
+# should assume.
+require_sanitised_link() {
+  local flag="$1"
   local cxx="${CXX:-clang++}"
   command -v "$cxx" >/dev/null 2>&1 || {
     echo "sanitise-linux.sh: $cxx not found - this leg is a CLANG build (see" >&2
@@ -270,10 +342,10 @@ run_asan_ubsan() {
   }
   local probe; probe="$(mktemp -d)"
   echo 'int main() { return 0; }' > "$probe/p.cpp"
-  if ! "$cxx" -fsanitize=address,undefined "$probe/p.cpp" -o "$probe/p" 2>"$probe/err"; then
-    echo "sanitise-linux.sh: $cxx cannot link a sanitised binary." >&2
+  if ! "$cxx" "$flag" "$probe/p.cpp" -o "$probe/p" 2>"$probe/err"; then
+    echo "sanitise-linux.sh: $cxx cannot link a binary with $flag." >&2
     sed 's/^/      /' "$probe/err" >&2
-    echo "  If that names libclang_rt.asan, the COMPILER is installed but its" >&2
+    echo "  If that names libclang_rt, the COMPILER is installed but its" >&2
     echo "  sanitiser RUNTIME is not - they are separate packages, and the" >&2
     echo "  runtime is only a Recommends of clang. On Debian/Ubuntu:" >&2
     echo "      sudo apt-get install -y libclang-rt-dev" >&2
@@ -283,23 +355,78 @@ run_asan_ubsan() {
     exit 1
   fi
   rm -rf "$probe"
+}
+
+run_asan_ubsan() {
+  echo "::: asan-ubsan (Debug, no GUI, clang, -fsanitize=address,undefined) :::"
+  echo "::: the slow leg - ~17 min on 10 recent cores, ~50 min on 4 :::"
+  require_sanitised_link -fsanitize=address,undefined
   # NSE_BUILD_APP=OFF for two reasons, not one: the GUI's driver stack is not
   # ours to sanitise (a software GL driver leaks by design and would bury the
   # report), and it keeps the leg to the code a race in G2 could ever reach.
-  cmake -B "$BUILD_DIR" \
+  cmake -B "$DIR_ASAN" \
     -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
     -DCMAKE_BUILD_TYPE=Debug \
     -DNSE_BUILD_APP=OFF \
     -DNSE_WERROR=ON \
     -DNSE_SANITIZE=ON
-  cmake --build "$BUILD_DIR" --parallel "$N"
-  ctest --test-dir "$BUILD_DIR" --output-on-failure --parallel "$N"
-  run_cli_checks "$BUILD_DIR"
+  cmake --build "$DIR_ASAN" --parallel "$N"
+  ctest --test-dir "$DIR_ASAN" --output-on-failure --parallel "$N"
+  run_cli_checks "$DIR_ASAN"
+}
+
+run_tsan() {
+  echo "::: tsan (Debug, no GUI, clang, -fsanitize=thread) :::"
+  echo "::: the THREADED cases only - a sequential test has no interleavings :::"
+  require_sanitised_link -fsanitize=thread
+  # Its own directory, never asan-ubsan's: the two options are a hard configure
+  # error together and a CMake cache remembers an option, so sharing one would
+  # make a default run configure straight into that refusal.
+  cmake -B "$DIR_TSAN" \
+    -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DNSE_BUILD_APP=OFF \
+    -DNSE_WERROR=ON \
+    -DNSE_SANITIZE_THREAD=ON
+  cmake --build "$DIR_TSAN" --parallel "$N"
+  # SELECTED BY TAG, AND --no-tests=error IS NOT OPTIONAL. A ctest `-L` selector
+  # that matches nothing exits 0 (measured on ctest 3.28.3), so without this the
+  # day the [threads] tag stopped reaching ctest would be the day this job went
+  # green over zero tests - the same sin as SUCCEED("not supported here"), one
+  # level up, in the job whose whole point is that a race is invisible to
+  # ordinary tests.
+  #
+  # The tag reaches ctest as a LABEL because tests/CMakeLists.txt passes
+  # ADD_TAGS_AS_LABELS to catch_discover_tests; how many cases carry it is
+  # asserted by the suite itself (the [threads] floor there), so a case that
+  # loses the tag is caught on every ordinary run rather than only here.
+  #
+  # NOT --parallel: TSan's shadow is ~4x the application's memory per process,
+  # and the point of this job is the interleavings inside one process rather
+  # than throughput across several.
+  ctest --test-dir "$DIR_TSAN" -L threads --no-tests=error --output-on-failure
+  # AND THE CLI'S OWN main(), which the suite never sees. It needs the explicit
+  # --chunk for the reason the cross-thread CSV check does: workers are capped
+  # at the chunk count, so at the default chunk this would instrument a
+  # sequential run and the one part of the job that exercises the executable
+  # would exercise nothing.
+  #
+  # The history count is NOT that check's 400, and the difference is measured
+  # rather than assumed: this command - 40 histories, 8 chunks, 4 threads -
+  # takes 28 s in this build on a 4-core x86-64 box, where the same command
+  # unsanitised in Release takes about 1.3 s. Debug and TSan together, so the
+  # multiplier is not TSan's alone; what matters for the budget is the 28 s,
+  # and that 400 histories would be minutes of a leg that is already the slow
+  # one.
+  echo "::: nse_cli under TSan, threaded (examples/cask.nse) :::"
+  "$DIR_TSAN/cli/nse_cli" run examples/cask.nse \
+    --histories 40 --chunk 5 --threads 4 --quiet > /dev/null
 }
 
 for job in "${SELECTED[@]}"; do
   case "$job" in
     asan-ubsan) run_asan_ubsan ;;
+    tsan)       run_tsan ;;
   esac
 done
 echo "==> all selected jobs passed."

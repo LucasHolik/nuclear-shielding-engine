@@ -128,6 +128,9 @@ examples below use POSIX paths; on Windows the executable is
 # Overrides and CSV export (summary, per-cell deposition, per-species spectra).
 ./build/cli/nse_cli run examples/cask.nse \
     --histories 2000 --seed 12345 --csv out/ --quiet
+
+# Threaded. `--threads 0` means every core; the default is 1.
+./build/cli/nse_cli run examples/cask.nse --histories 2000 --threads 0
 ```
 
 Exit codes: `0` success; `1` the scenario could not be read or parsed, the run
@@ -136,11 +139,21 @@ with every problem printed one per line. A *syntax* error yields `1` and a
 *semantic* one `3`: the reader and `validate()` are separate rule sets, and only
 the latter accumulates a list of problems.
 
-`--data-dir` overrides the nuclear-data directory, as in the app. `--threads` is
-accepted but rejected until stage G2 introduces threaded runs. An option
+`--data-dir` overrides the nuclear-data directory, as in the app. An option
 requiring a value rejects both an empty value and a following option used as
 one, rather than silently configuring nothing; write `./-name` for a path that
 genuinely begins with `-`.
+
+`--threads N` and `--chunk C` drive the reduction, and only one of them changes
+the answer. Histories are cut into blocks of `--chunk` (default 1024), each
+transported into a private set of accumulators and folded into the master **in
+ascending chunk index** — so the chunk size selects the summation order, and the
+last ulps of every error bar follow it. `--threads` (default 1; `0` means every
+core) changes only how many of those blocks are in flight at once: the same
+`(seed, histories, chunk)` gives bit-identical results at one thread and at
+sixty-four, which CI checks by running the reference scenario at `--threads 1`
+and `--threads 4` and comparing the exported CSVs byte for byte. Both values are
+recorded in `summary.csv`, so a report can be reproduced from its own contents.
 
 Scenarios may be edited by hand — the reader is strict and reports the line
 number of anything it rejects — but run `nse_cli print` over the result before
@@ -236,8 +249,9 @@ loader/interpolation/mixture stack, so a stale or mismatched binary fails
 - `cmake/` — one pinned FetchContent module per third-party dependency.
 - `tests/` — Catch2 unit tests (offline, headless).
 - `scripts/` — build and local-CI runners, including `scripts/sanitiser/` for
-  the ASan+UBSan leg; see [`scripts/README.md`](scripts/README.md) for which
-  apply to which platform.
+  the sanitiser leg (the suite under ASan+UBSan, and the threaded cases under
+  TSan); see [`scripts/README.md`](scripts/README.md) for which apply to which
+  platform.
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).
 - `data/photon/` — NIST XCOM reference data (validation reference only).
 - `data/electron/` — NIST ESTAR reference data (validation reference only).

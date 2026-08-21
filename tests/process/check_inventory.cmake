@@ -21,13 +21,21 @@
 #   * REGISTRATION LOSS. The process cases are counted by tests/CMakeLists.txt
 #     itself and checked against a floor there; what this adds is that they all
 #     reach ctest.
+#   * SELECTION LOSS. The [threads] label is the sanitiser leg's `tsan` job in
+#     its entirety - that job runs `ctest -L threads` and nothing else - so a
+#     case that stopped carrying the tag would thin the only check in this
+#     project that can see a data race, silently. The job's own
+#     `--no-tests=error` catches the selection going EMPTY and cannot see it
+#     going from 16 cases to 3. This is where that is caught, on every ordinary
+#     run rather than in a leg dispatched by hand every few weeks.
 #
 # Invoked from tests/CMakeLists.txt as
 #     cmake -DNSE_TESTS_EXE=<exe> -DBUILD_DIR=<dir> -DCTEST_EXE=<ctest>
-#           -DNON_CATCH_COUNT=<n> -DCATCH_FLOOR=<n> [-DCONFIG=<cfg>]
-#           -P check_inventory.cmake
+#           -DNON_CATCH_COUNT=<n> -DCATCH_FLOOR=<n> -DTHREADS_LABEL_FLOOR=<n>
+#           [-DCONFIG=<cfg>] -P check_inventory.cmake
 
-foreach(required NSE_TESTS_EXE BUILD_DIR CTEST_EXE NON_CATCH_COUNT CATCH_FLOOR)
+foreach(required NSE_TESTS_EXE BUILD_DIR CTEST_EXE NON_CATCH_COUNT CATCH_FLOOR
+                 THREADS_LABEL_FLOOR)
   if(NOT DEFINED ${required})
     message(FATAL_ERROR "check_inventory.cmake: ${required} is required")
   endif()
@@ -82,6 +90,27 @@ if(NOT registered_out MATCHES "Total Tests: ([0-9]+)[ \t\r\n]*$")
 endif()
 set(registered "${CMAKE_MATCH_1}")
 
+# And how many of them carry the [threads] label, which reaches ctest only
+# because catch_discover_tests is called with ADD_TAGS_AS_LABELS. `-L` is a
+# REGEX, so this matches a label spelled `threads` or `[threads]`, whichever
+# Catch2's listing hands over - the count is what is being asserted, not the
+# spelling. A selector matching nothing exits 0, so an empty selection would
+# arrive here as a total of 0 rather than as an error, which is precisely the
+# case this is here to fail on.
+execute_process(COMMAND "${CTEST_EXE}" --test-dir "${BUILD_DIR}" ${config_arg}
+                        -N -L threads
+                OUTPUT_VARIABLE threads_out
+                RESULT_VARIABLE code
+                ERROR_VARIABLE threads_err)
+if(NOT code EQUAL 0)
+  message(FATAL_ERROR "ctest -N -L threads failed (${code}): ${threads_err}")
+endif()
+if(NOT threads_out MATCHES "Total Tests: ([0-9]+)[ \t\r\n]*$")
+  message(FATAL_ERROR
+    "could not read a total out of ctest -N -L threads output:\n${threads_out}")
+endif()
+set(threads_labelled "${CMAKE_MATCH_1}")
+
 # NON_CATCH_COUNT is every ctest test tests/CMakeLists.txt registered itself -
 # the process cases plus the script cases, THIS one included. It is computed
 # there rather than spelled as a literal here, because a literal is exactly
@@ -101,6 +130,16 @@ if(NOT registered EQUAL expected)
 A SHORTFALL is usually catch_discover_tests losing cases to a test name it \
 could not parse - see the TEST_CASE naming rules in CLAUDE.md")
 endif()
+if(threads_labelled LESS THREADS_LABEL_FLOOR)
+  list(APPEND failures
+    "only ${threads_labelled} tests carry the [threads] label, floor is \
+${THREADS_LABEL_FLOOR}. That label IS the sanitiser leg's tsan job - it runs \
+`ctest -L threads` and nothing else - so cases losing the tag shrink the only \
+check here that can see a data race. Zero means ADD_TAGS_AS_LABELS stopped \
+reaching catch_discover_tests; a smaller non-zero number means cases lost the \
+tag. If the removal is deliberate, lower NSE_THREADS_CASE_FLOOR in \
+tests/CMakeLists.txt and say which case went")
+endif()
 
 if(NOT failures STREQUAL "")
   string(REPLACE ";" "\n  - " report "${failures}")
@@ -108,4 +147,5 @@ if(NOT failures STREQUAL "")
 endif()
 
 message(STATUS
-  "inventory ok: ${listed} unit + ${NON_CATCH_COUNT} registered = ${registered}")
+  "inventory ok: ${listed} unit + ${NON_CATCH_COUNT} registered = ${registered}"
+  ", ${threads_labelled} of them labelled [threads]")

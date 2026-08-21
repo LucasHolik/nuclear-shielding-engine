@@ -11,21 +11,29 @@ rem one definition").
 rem
 rem THIS RUNS A LINUX JOB ON A WINDOWS BOX, and there is no Windows sanitiser
 rem job for it to be an alternative to. There is deliberately no native one
-rem either: MSVC has AddressSanitizer but no UBSan at all, so a native Windows
-rem "asan-ubsan" would be half the check wearing the whole name. The root
-rem CMakeLists refuses -DNSE_SANITIZE=ON under MSVC and says so.
+rem either: MSVC has AddressSanitizer but no UBSan at all - and no
+rem ThreadSanitizer whatsoever - so a native Windows "asan-ubsan" would be half
+rem the check wearing the whole name and a native "tsan" could not exist at all.
+rem The root CMakeLists refuses both options under MSVC and says so.
 rem
 rem Requires Docker Desktop in LINUX-container mode (its default). Windows
 rem containers cannot serve here: the image is ubuntu:24.04.
 rem
-rem Jobs (default: the only one there is):
+rem Jobs (default: both):
 rem     asan-ubsan   Debug + NSE_BUILD_APP=OFF, -fsanitize=address,undefined
 rem                  with -fno-sanitize-recover=undefined, over the whole ctest
 rem                  suite and then nse_cli against the reference scenario.
+rem     tsan         Debug + NSE_BUILD_APP=OFF, -fsanitize=thread, over the
+rem                  THREADED cases alone and then a short threaded nse_cli run.
+rem                  A SEPARATE BUILD: TSan and ASan claim the same shadow
+rem                  memory, so the two jobs have two build directories and the
+rem                  root CMakeLists refuses the pair of options outright.
 rem
-rem THIS IS THE SLOW LEG. Measured at ~17 minutes on 10 recent cores and ~50 on
+rem THIS IS THE SLOW LEG. asan-ubsan is ~17 minutes on 10 recent cores and ~50 on
 rem 4, against ~2 for the whole ci-linux-docker.bat gate, and a bind mount from
-rem an NTFS path into the WSL2 backend is slower still. Measure the first run
+rem an NTFS path into the WSL2 backend is slower still; tsan adds about five
+rem minutes on the 4-core box (its own build, 16 cases, one short CLI run).
+rem Measure the first run
 rem before concluding
 rem something has hung. That cost is exactly why the sanitiser leg is separate
 rem from ci.yml and the ci-* runners rather than a sixth job in them.
@@ -37,6 +45,7 @@ rem
 rem Usage:
 rem     scripts\sanitiser\sanitise-linux-docker.bat [options] [job ...]
 rem Jobs:     asan-ubsan       (aliases: asan  sanitise)
+rem           tsan             (alias: threads)
 rem Options:  --rebuild-image  rebuild the local-CI image (after editing
 rem                            docker/Dockerfile)
 rem           -c, --clean      delete the container build dir first (fresh
@@ -95,6 +104,8 @@ if /i "%~1"=="-h"               goto :show_help
 if /i "%~1"=="asan-ubsan"       (set "JOBS=%JOBS% asan-ubsan" & goto :next_arg)
 if /i "%~1"=="asan"             (set "JOBS=%JOBS% asan-ubsan" & goto :next_arg)
 if /i "%~1"=="sanitise"         (set "JOBS=%JOBS% asan-ubsan" & goto :next_arg)
+if /i "%~1"=="tsan"             (set "JOBS=%JOBS% tsan" & goto :next_arg)
+if /i "%~1"=="threads"          (set "JOBS=%JOBS% tsan" & goto :next_arg)
 echo sanitise-linux-docker.bat: unknown option/job '%~1' (try --help) 1>&2
 exit /b 2
 :next_arg
@@ -108,7 +119,7 @@ rem workflow's Linux jobs, so it is spelled the way that check parses: a single
 rem assignment of JOBS to a literal, lowercase list. The accumulator lines
 rem above open with %JOBS%, which is what keeps them from looking like a second
 rem default - the check refuses a file with two rather than guessing.
-if "%JOBS%"=="" set "JOBS=asan-ubsan"
+if "%JOBS%"=="" set "JOBS=asan-ubsan tsan"
 
 where docker >nul 2>nul
 if errorlevel 1 (
@@ -187,7 +198,8 @@ echo runtimes. There is no native Windows sanitiser leg: MSVC has ASan but no
 echo UBSan, so it could not be the same check.
 echo.
 echo Usage:    scripts\sanitiser\sanitise-linux-docker.bat [options] [job ...]
-echo Jobs:     asan-ubsan       (default; aliases: asan  sanitise)
+echo Jobs:     asan-ubsan  tsan (both by default; aliases: asan, sanitise,
+echo                            threads)
 echo Options:  --rebuild-image  rebuild the image (after editing the Dockerfile)
 echo           -c, --clean      fresh configure + re-fetch of the pinned deps
 echo           -h, --help       show this help
@@ -196,6 +208,7 @@ echo THE SLOW LEG: ~17 min on 10 recent cores, ~50 on 4; longer over a bind
 echo mount. Measure
 echo the first run before concluding it has hung.
 echo.
-echo Build dir: build-ci\sanitise-docker. A LINUX and SANITISED object tree
-echo living in your Windows checkout - never point a native build at it.
+echo Build dirs: build-ci\sanitise-docker and build-ci\tsan-docker. LINUX and
+echo SANITISED object trees living in your Windows checkout - never point a
+echo native build at either.
 exit /b 0

@@ -1,13 +1,17 @@
 # `scripts/sanitiser/` — the sanitiser leg
 
-The whole test suite, plus `nse_cli`, under **AddressSanitizer +
-UndefinedBehaviorSanitizer**. This directory is the local half of
+Two jobs. `asan-ubsan` is the whole test suite, plus `nse_cli`, under
+**AddressSanitizer + UndefinedBehaviorSanitizer**; `tsan` is the **threaded**
+cases, plus a short threaded `nse_cli run`, under **ThreadSanitizer** — a
+separate build, for the reason under *TSan is the second job* below. This
+directory is the local half of
 [`.github/workflows/sanitisers.yml`](../../.github/workflows/sanitisers.yml),
 exactly as `scripts/ci-*` is the local half of `ci.yml`, and the `ci parity`
 ctest case holds the two halves to the same jobs on the same platforms.
 
 ```sh
-./scripts/sanitiser/sanitise-linux.sh            # the leg, natively on Linux (clang)
+./scripts/sanitiser/sanitise-linux.sh            # both jobs, natively on Linux (clang)
+./scripts/sanitiser/sanitise-linux.sh tsan       # one of them
 ./scripts/sanitiser/sanitise-linux.sh --docker   # the leg, from any host
 ./scripts/sanitiser/sanitise-linux.sh --clean    # hermetic: fresh configure
 ./scripts/sanitiser/sanitise-linux.sh --help
@@ -17,14 +21,19 @@ ctest case holds the two halves to the same jobs on the same platforms.
 
 **Cost**, measured on three machines:
 
-| Machine | Time |
+| Machine | `asan-ubsan` |
 | --- | --- |
 | Apple M5, 10 container cores | **~1000 s (~17 min)** |
 | 4-core x86-64 | ~50 min (2816 s of ctest) |
 | 4-core x86-64, G1 review | 2520 s for the suite |
 
 against **~120 s** for the whole suite in Release. Expect the 17 on current
-hardware and treat the 50 as the floor. The `scripts/ci-*` runners are the gate
+hardware and treat the 50 as the floor.
+
+`tsan` is the cheap half — it runs 16 cases, not 500 — and still needs a build
+of its own, because the two options cannot share one. On the 4-core x86-64 box:
+~90 s to rebuild the project's own targets, **175 s** of ctest and **28 s** for
+the threaded CLI run, so about five minutes. The `scripts/ci-*` runners are the gate
 people actually run before pushing — for most changes they are the only CI that
 ever runs — and a job of tens of minutes dropped into a 2-minute gate does not
 get run. It gets skipped by
@@ -115,25 +124,59 @@ would require the second copy of the job the `.bat` exists to avoid.
 The `CMakeLists.txt` warning on gcc + aarch64 + sanitisers stays as the backstop
 for a hand-run configure, which no CI check can see.
 
-## TSan is not here
+## TSan is the second job
 
-ThreadSanitizer cannot combine with ASan — they claim the same shadow memory —
-so it is a **separate build**, and it has nothing to find until stage G2
-introduces the first thread in the project. `plan.txt` D15 owns it; it arrives
-with the code it is for.
+It arrived at stage G2c with the code it is for — before G2b there was not a
+thread in this project for it to have an opinion about.
+
+**Two jobs, two builds, two build directories.** ThreadSanitizer cannot combine
+with ASan (they claim the same shadow memory), so the root `CMakeLists.txt`
+makes `NSE_SANITIZE` + `NSE_SANITIZE_THREAD` a configure error and a ctest case
+pins that refusal. Sharing one directory would trip it on the *second* job of a
+default run, because a CMake cache remembers an option — and the person meeting
+that would be whoever ran the leg the ordinary way, not whoever wrote the job.
+The deps caches are separate for the reason the ASan one is separate from every
+other job's: instrumented object files must never be handed to a build that did
+not ask for them.
+
+**It runs a selection, and both ways of losing one are closed.** `ctest -L
+threads` and one short threaded `nse_cli run`, not the whole suite: TSan sees
+interleavings, and a sequential test has none, so instrumenting the rest would
+cost this leg's budget twice over for runs that cannot race.
+
+- the selection going **empty** — `--no-tests=error`, because a ctest `-L`
+  selector that matches nothing exits 0, which would be a green TSan job over
+  zero tests;
+- the selection **thinning** — the suite asserts how many cases carry the tag
+  (the `[threads]` floor in `tests/CMakeLists.txt`), so a case that quietly
+  stopped being tagged is red on every ordinary run rather than only when
+  someone dispatches this leg.
+
+The short CLI run passes an explicit `--chunk` for a reason worth knowing:
+workers are capped at the chunk count, so at the default chunk a short run
+spawns no thread at all and the one part of this job that exercises the
+executable would be instrumenting a sequential run.
+
+**What it cannot see** stays open and is `plan.txt` G2-O2: a race in a code path
+no threaded test exercises is invisible to it. That is an argument for the
+threading tests covering the coupled cask arm rather than a photon slab, not an
+argument for running the whole suite under TSan.
 
 ## Linux only, and no `sanitise-mac.sh` / `sanitise-windows.bat`
 
 That is a decision, not an omission, and it is written out at the job in
 `sanitisers.yml` too:
 
-- `--docker` runs this exact job from a **Mac**, in the same `ubuntu:24.04`
+- `--docker` runs these exact jobs from a **Mac**, in the same `ubuntu:24.04`
   image [`scripts/ci-linux-docker.sh`](../ci-linux-docker.sh) builds — which
-  gained `clang` for this leg, and nothing else. A per-platform runner would be
-  a second copy of a job body for no new coverage.
+  gained `clang` and its compiler-rt runtimes for this leg, and nothing else.
+  One package carries both jobs' runtimes, so `tsan` needed nothing added to it.
+  A per-platform runner would be a second copy of a job body for no new
+  coverage.
 - A **native** leg on those platforms would not even be the same check: macOS on
-  arm64 has no LeakSanitizer, and MSVC has AddressSanitizer but no UBSan at all.
-  The root `CMakeLists.txt` refuses `-DNSE_SANITIZE=ON` under MSVC rather than
+  arm64 has no LeakSanitizer, and MSVC has AddressSanitizer but no UBSan at all
+  and no ThreadSanitizer whatsoever. The root `CMakeLists.txt` refuses both
+  `-DNSE_SANITIZE=ON` and `-DNSE_SANITIZE_THREAD=ON` under MSVC rather than
   quietly building something weaker.
 
 **A Windows host runs it through `sanitise-linux-docker.bat`**, the same way it
