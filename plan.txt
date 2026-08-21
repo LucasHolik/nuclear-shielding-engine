@@ -1553,6 +1553,10 @@ G2-D14. TSAN IS A SECOND JOB IN THE SANITISER LEG, NOT A THIRD LEG (D15's
     docker front end), declared to the parity case, built with the leg's
     declared compiler (clang - the declaration is `leg_compiler_sanitiser`,
     and it applies to every file in the leg that configures).
+    [REVISED IN THE G2c REVIEW: every CONFIGURE, not every file. The two
+    readings were one sentence while each half of the leg configured once, and
+    this decision is what made it twice - after which the check let the tsan
+    job drop -DCMAKE_CXX_COMPILER in BOTH halves and still report parity.]
     The flags live in the root CMakeLists behind a new
     `NSE_SANITIZE_THREAD` option, for the reason NSE_SANITIZE exists: two
     files must not each spell `-fsanitize=thread` and drift. `NSE_SANITIZE`
@@ -2051,8 +2055,10 @@ G2-O2. TSAN'S COST AND ITS BLIND SPOT. A Monte Carlo suite under TSan is slow
        in a code path no threaded test exercises is invisible to it - which is
        an argument for the threading tests covering the coupled cask arm (all
        three loops, secondaries, VR) and not only a photon slab. Sizing is
-       C8's, and the history budget has to be small enough that the nightly
-       still finishes.
+       C8's, and the history budget has to be small enough that the LEG still
+       finishes. [The word here was "nightly", which the leg stopped being at
+       G2b-C0c; corrected in the G2c review because this is an open item G3
+       reads as guidance, not a decision record whose wording is history.]
 G2-O3. MERGE COST AT G3'S SIZES. The merge is O(tally size) per chunk: free at
        the cask's ~210 accumulators, and at a 64^3 x 20-bin mesh it is 5M
        merges per 1024 histories on top of the commit problem O2 already
@@ -4380,7 +4386,122 @@ WHAT WAS NOT RUN, which is the part worth carrying:
     ends. Docker is not available here; both are host halves over job bodies
     that were run natively.
 
-THE STAGE IS CLOSED. G3 can start from a finished reduction.
+THE STAGE IS CLOSED. G3 can start from a finished reduction. [The G2c REVIEW
+below reopened it for six fixes; the durable half of that review is recorded
+there and the stage closed again on its source.]
+
+
+G2c REVIEW - THE DURABLE HALF
+.............................
+
+The whole of 790af94..e586d48 read back against the code, chunk by chunk on
+the plan review_changesG2c.txt laid out, with every chunk driven rather than
+read. SIX FINDINGS, and the shape of them is worth recording before the list:
+FIVE OF THE SIX ARE CHECKS OR RECORDS, NOT PHYSICS AND NOT THE REDUCTION.
+G2c's diff is mostly prose about code and new guards around it, and that is
+exactly where its defects were - three of them in guards that had never been
+made to fail, which is the rule this project already wrote down and this stage
+did not apply to its own four new checks.
+
+WHAT WAS CONFIRMED, first, because it is the larger half. The reduction is
+untouched and stays bit-exact: base (790af94) and head run with no new flags
+produced byte-identical deposition and all three spectra, differing only in
+summary.csv's `seconds`. Every flag endpoint behaves as documented on both
+sides - 1024 accepted and 1025 refused, 0 accepted, uint64 overflow refused,
+empty and following-option values refused, the equals form refused as an
+unknown option, all at exit 2 and never 1. The progress observer is lines and
+never a bar (`cat -A` shows no carriage return), --quiet gives a byte-empty
+stderr, and the throttle is the stated ~1 s. C9's measurements reproduce in
+shape: 1.00 / 1.88 / 2.98 / 3.08 on four cores, flat past the core count, and
+a chunk sweep spanning 12.552-12.803 s NON-monotonically, so G2-O5 stays shut
+on this host too. The write-up's FOM paragraph is exact: at one thread and at
+four every R is bit-identical and every FOM scales by precisely the wall-clock
+speed-up. The committed PDF is the current .typ, rebuilt under the same Typst
+0.15.0 and byte-identical apart from its embedded timestamp.
+
+THE SIX FINDINGS.
+
+  R1. AN ALL-ZERO FLUX SPECTRUM SLIPPED PAST THE CROSS-THREAD CSV CHECK. Rule
+      3 - "every compared file carries a non-zero score", the rule that stops
+      two identical files of zeros diffing clean - reads the SECOND-TO-LAST
+      column and calls the file scored if it holds any digit 1-9. Its comment
+      argued the header could not satisfy it because "its tail is `,rel_error`,
+      which has no digits at all", and the field it tests is the one BEFORE
+      that: `flux_per_cm2_per_history`, whose `cm2` carries a digit. The scan
+      breaks on the first match, so the header scored before any data row was
+      read, and the rule was inoperative for BOTH spectra - two of the three
+      files compared. deposition.csv escaped only because
+      `deposited_MeV_per_history` happens to have no digit in it, which is a
+      property of a column name. Found by zeroing a real run's score column in
+      both arms: one file reported, two silent. The scan drops the header now.
+  R2. TWO NEW CHECKS REPORTED ONE FAILURE AS TWO. Every check script here
+      collects failures in a CMake list and turns each element into a bullet;
+      the split happens at `list(APPEND)`, so a semicolon inside a message
+      makes it two elements. Both messages G2c added have one and no other
+      message in the repository does - so the only time it shows is the moment
+      a check goes red, which is the only time anyone reads it. Same seam as
+      CLAUDE.md's TEST_CASE rule, one file over, and now written at both report
+      sites.
+  R3. THE TSAN JOB COULD QUIETLY BUILD WITH THE WRONG COMPILER. The leg's
+      clang pin is enforced by `leg_compiler_sanitiser`, and the guard was
+      written as one boolean per FILE - correct while each half of a leg
+      configured once. This stage made it twice. Measured: dropping
+      -DCMAKE_CXX_COMPILER from the tsan job left the case green in the
+      workflow, in the runner, and in both at once, on the job whose own
+      comment says that is impossible. The guard counts configure sites now,
+      and CLAUDE.md and G2-D14 say "every configure" rather than "every file".
+  R4. FOUR SENTENCES C10's SWEEP LEFT POINTING AT THINGS THAT CHANGED. The
+      method was right and the coverage was not: docker/README.md still called
+      the leg "(ASan+UBSan, nightly)" - both halves wrong;
+      engine/src/data/data_set.cpp and engine/src/sim/scenario_validate.cpp
+      still cited nse_cli's --threads, in the present tense, as the example of
+      accepted-and-refused, which is the exact defect C10 fixed in three
+      docs/edge_cases.txt entries; and README.md promised a report could be
+      "reproduced from its own contents" from summary.csv, which carries no
+      seed.
+  R5. THE CHANGE LOG MISCOUNTED ITS OWN FINDINGS ("the ten findings ...
+      (R1-R14)"); there are fourteen and all fourteen are answered. plan.txt's
+      G2-O2 still called the sanitiser leg a nightly, which it stopped being at
+      G2b-C0c - corrected because an open item is guidance G3 reads, not a
+      decision record whose wording is history.
+  R6. SIX PROCESS CASES COULD VANISH ON A PLATFORM UNNOTICED. The floor's
+      comment defines its number as "the leanest supported configuration";
+      C7 moved that count from 19 to 25 and the floor stayed at 19, on the
+      file's other rule that adding never needs a bump. The two sentences
+      pulled apart here, and the six cases of slack were C7's own. Raised to
+      25, with which sentence governs written down.
+
+THE RULE THIS REVIEW ADDS, and it is the one to carry into G3: A CHECK'S RULES
+ARE PART OF THE CHECK, AND SHIP UNPROVEN UNLESS SOMETHING DRIVES THEM. G2c
+shipped four new checks and the plan review before it had already found three
+that would have been green over nothing. Three of this review's six findings
+are in those guards. The cross-thread CSV script now carries a COMPARE_ONLY
+seam and a suite case that breaks each of its three rules in turn and requires
+the red - no run, no build, checked on every ordinary invocation. That case is
+itself made to fail: reverting the header fix turns it red on exactly the two
+spectra.
+
+WHAT THE REVIEW DID NOT CLOSE, unchanged from the stage's own caveat: no
+macOS, no Windows, no container. Chunk 5 reduced that surface by reading all
+five invocations side by side - every caller cds to the repository root and
+passes a root-relative path, NSE_DATA_DIR is compiled in absolute so the
+script's own working directory cannot break the data lookup, and the four
+--help awk expressions are byte-identical - and `scripts/ci-linux.sh
+engine-headless` ran green natively end to end, but the other three platforms
+remain reasoned. The four microbenchmarks were not re-derived: their programs
+were never committed, which is a declared property of C9.
+
+THE GATE, RE-RUN ON THE FIXED SOURCE. Release and Debug at NSE_BUILD_APP=OFF,
+508/508 each (507 plus this review's own case); Release at NSE_BUILD_APP=ON,
+511/511; the tsan job 16/16 with no race plus its threaded CLI run; the
+cross-thread CSV comparison green with its chunk-50-vs-64 negative control
+still moving all three files; `ci parity` 2 legs, 9 workflow jobs, 7 runners;
+the sanitiser mutual exclusion, driven both ways; the inventory case's 16
+[threads]; lint in full under the pinned pair - clang-format 22.1.8 over 207
+files, ruff 0.16.1 over 55, and all three thread-safety drivers (218 / 116
+over 44 / 75), every number matching the stage gate's; and app-smoke under
+xvfb with software GL both with the data present and with data/ moved away.
+NOT re-run here: Debug at NSE_BUILD_APP=ON, and the asan-ubsan job.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
