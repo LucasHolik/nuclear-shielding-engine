@@ -153,7 +153,9 @@ core) changes only how many of those blocks are in flight at once: the same
 `(seed, histories, chunk)` gives bit-identical results at one thread and at
 sixty-four, which CI checks by running the reference scenario at `--threads 1`
 and `--threads 4` and comparing the exported CSVs byte for byte. Both values are
-recorded in `summary.csv`, so a report can be reproduced from its own contents.
+recorded in `summary.csv` — `chunk` as given, `threads` as actually run, so
+`--threads 0` records the worker count it resolved to — and the report on stdout
+prints them beside the seed, so a run can be reproduced from what it printed.
 
 Scenarios may be edited by hand — the reader is strict and reports the line
 number of anything it rejects — but run `nse_cli print` over the result before
