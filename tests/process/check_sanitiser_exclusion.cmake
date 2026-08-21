@@ -47,7 +47,7 @@ set(failures "")
 if(code EQUAL 0)
   list(APPEND failures
     "configuring with both NSE_SANITIZE=ON and NSE_SANITIZE_THREAD=ON \
-SUCCEEDED. They claim the same shadow memory and cannot be combined; the root \
+SUCCEEDED. They claim the same shadow memory and cannot be combined - the root \
 CMakeLists is supposed to refuse the pair outright")
 endif()
 # The MESSAGE matters as much as the exit code: a configure can fail for a
@@ -62,6 +62,10 @@ case cannot tell the refusal from any other configure failure. Output:\n\
 ${out}${err}")
 endif()
 
+# NO SEMICOLON IN A FAILURE MESSAGE: `failures` is a CMake list, the split
+# happens at `list(APPEND)` rather than here, and one thing going wrong would be
+# reported as two bullets. Use `-` or `,`. Same seam as CLAUDE.md's rule about a
+# semicolon in a TEST_CASE name.
 if(NOT failures STREQUAL "")
   string(REPLACE ";" "\n  - " report "${failures}")
   message(FATAL_ERROR "sanitiser mutual-exclusion check failed:\n  - ${report}")

@@ -1,0 +1,137 @@
+# check_cross_thread_csv_rules.cmake - the cross-thread CSV check's three rules,
+# each made to fail on purpose.
+#
+# WHY THIS EXISTS. scripts/check_cross_thread_csv.cmake states three things it
+# must not get wrong, each of which would leave a green check over nothing: the
+# arms must really be threaded, summary.csv must stay out of the comparison, and
+# a file of zeros must not pass. It shipped with all three unexercised, and one
+# of them did not work: the "carries a non-zero score" test reads the
+# SECOND-TO-LAST column, and the spectra's is `flux_per_cm2_per_history`, whose
+# `cm2` carries a digit, so the HEADER LINE scored on its own and the rule was
+# inoperative for two of the three compared files. A rule nobody has watched go
+# red is a rule nobody knows is connected.
+#
+# WHAT IT COSTS: no run and no build. The comparison half is driven over CSVs
+# this file writes, through the script's COMPARE_ONLY seam, so the whole case is
+# four cmake -P invocations over a handful of small files - which is why it sits
+# in the ordinary suite rather than beside the 20-second CI step it guards.
+#
+# Invoked from tests/CMakeLists.txt as
+#     cmake -DSCRIPT=<check_cross_thread_csv.cmake> -DWORKDIR=<dir>
+#           -P check_cross_thread_csv_rules.cmake
+
+cmake_minimum_required(VERSION 3.24)
+
+if(NOT DEFINED SCRIPT OR NOT DEFINED WORKDIR)
+  message(FATAL_ERROR
+    "check_cross_thread_csv_rules.cmake: SCRIPT and WORKDIR are required")
+endif()
+
+set(failures "")
+
+# The two headers are the SHIPPED ones, copied from write_deposition_csv and
+# write_spectrum_csv in engine/src/sim/report.cpp. If a column is ever renamed
+# there these fixtures go stale - but stale in the direction that matters is
+# impossible: the rule under test now ignores the header entirely, and these are
+# here so that a header which once satisfied it cannot start doing so again.
+set(dep_header "cell,label,material,volume_cm3,deposited_MeV_per_history,rel_error")
+set(spec_header "cell,label,bin,e_lo_MeV,e_hi_MeV,flux_per_cm2_per_history,rel_error")
+
+# Write one arm pair. `t1` and `tn` get the SAME bytes unless `tn_body` says
+# otherwise, because every rule but the comparison itself is about files that
+# already agree.
+function(write_case dir header body)
+  set(tn_body "${body}")
+  if(ARGC GREATER 3)
+    set(tn_body "${ARGV3}")
+  endif()
+  file(REMOVE_RECURSE "${WORKDIR}/${dir}")
+  file(MAKE_DIRECTORY "${WORKDIR}/${dir}/t1" "${WORKDIR}/${dir}/tn")
+  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv)
+    set(h "${spec_header}")
+    if(name STREQUAL "deposition.csv")
+      set(h "${dep_header}")
+    endif()
+    file(WRITE "${WORKDIR}/${dir}/t1/${name}" "${h}\n${body}")
+    file(WRITE "${WORKDIR}/${dir}/tn/${name}" "${h}\n${tn_body}")
+  endforeach()
+endfunction()
+
+# Run the comparison half and report what it did.
+function(compare dir out_code out_text)
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -DCOMPARE_ONLY=ON
+            "-DWORKDIR=${WORKDIR}/${dir}" -P "${SCRIPT}"
+    OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE code)
+  set(${out_code} "${code}" PARENT_SCOPE)
+  set(${out_text} "${out}${err}" PARENT_SCOPE)
+endfunction()
+
+# 1. THE POSITIVE CONTROL. Without it every red below could be a script that
+#    refuses everything, which passes this file and checks nothing.
+write_case(good "" "0,Steel liner,Steel,3.5,0.98060333435084757,0.404062668945\n")
+compare(good code text)
+if(NOT code EQUAL 0)
+  list(APPEND failures
+    "two identical files carrying a real score should PASS, and did not:\n${text}")
+endif()
+
+# 2. THE COMPARISON ITSELF. One digit different in the threaded arm - which is
+#    what a reduction that stopped being order-independent would look like.
+write_case(differ ""
+  "0,Steel liner,Steel,3.5,0.98060333435084757,0.404062668945\n"
+  "0,Steel liner,Steel,3.5,0.98060333435084758,0.404062668945\n")
+compare(differ code text)
+if(code EQUAL 0)
+  list(APPEND failures "arms differing in one digit passed the comparison")
+elseif(NOT text MATCHES "determinism failure")
+  list(APPEND failures
+    "arms differing in one digit failed, but not as a determinism failure:\n${text}")
+endif()
+
+# 3. RULE 3, ON EVERY COMPARED FILE. This is the one that was broken: the two
+#    spectra passed on their header alone while deposition.csv was caught, so a
+#    case reading only "did it fail" would have gone green over a check working
+#    for one file in three. Each name must appear in the report.
+write_case(zeros "" "0,Steel liner,Steel,3.5,0,0\n")
+compare(zeros code text)
+if(code EQUAL 0)
+  list(APPEND failures
+    "three identical files of zeros passed - rule 3 is not connected")
+else()
+  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv)
+    if(NOT text MATCHES "${name} has [0-9]+ data rows and not one non-zero")
+      list(APPEND failures
+        "${name} scored nothing and was NOT reported. A column name is not \
+data: if this file's header satisfies the non-zero rule, the rule is dead for \
+it. Output:\n${text}")
+    endif()
+  endforeach()
+endif()
+
+# 4. RULE 1, THE ARITHMETIC. A chunk count that does not exceed the thread count
+#    means the threaded arm spawns fewer workers than asked - at one chunk, none
+#    at all - and the check would compare two sequential runs. Driven at the
+#    LESS_EQUAL boundary, which is the side an off-by-one lands on.
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -DCOMPARE_ONLY=ON "-DWORKDIR=${WORKDIR}/good"
+          -DHISTORIES=200 -DCHUNK=50 -DTHREADS=4 -P "${SCRIPT}"
+  OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE code)
+if(code EQUAL 0)
+  list(APPEND failures
+    "4 chunks over 4 threads was accepted; the threaded arm would spawn no \
+more workers than the sequential one")
+elseif(NOT "${out}${err}" MATCHES "not more than 4 threads")
+  list(APPEND failures
+    "4 chunks over 4 threads failed, but not on the arithmetic:\n${out}${err}")
+endif()
+
+if(NOT failures STREQUAL "")
+  string(REPLACE ";" "\n  - " report "${failures}")
+  message(FATAL_ERROR
+    "cross-thread CSV check's own rules failed:\n  - ${report}")
+endif()
+
+message(STATUS
+  "cross-thread CSV check: the comparison, the non-zero rule on all three "
+  "files, and the chunks-over-threads arithmetic each made to fail")
