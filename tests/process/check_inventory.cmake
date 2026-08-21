@@ -136,11 +136,16 @@ if(threads_labelled LESS THREADS_LABEL_FLOOR)
 ${THREADS_LABEL_FLOOR}. That label IS the sanitiser leg's tsan job - it runs \
 `ctest -L threads` and nothing else - so cases losing the tag shrink the only \
 check here that can see a data race. Zero means ADD_TAGS_AS_LABELS stopped \
-reaching catch_discover_tests; a smaller non-zero number means cases lost the \
+reaching catch_discover_tests - a smaller non-zero number means cases lost the \
 tag. If the removal is deliberate, lower NSE_THREADS_CASE_FLOOR in \
 tests/CMakeLists.txt and say which case went")
 endif()
 
+# NO SEMICOLON IN A FAILURE MESSAGE. `failures` is a CMake list and the report
+# below turns each element into a bullet, but the split happens at
+# `list(APPEND)`, not here: a `;` inside a message makes it two elements, and
+# one thing going wrong is then reported as two. Use `-` or `,`. Same seam as
+# CLAUDE.md's rule about a semicolon in a TEST_CASE name, one file over.
 if(NOT failures STREQUAL "")
   string(REPLACE ";" "\n  - " report "${failures}")
   message(FATAL_ERROR "test inventory check failed:\n  - ${report}")

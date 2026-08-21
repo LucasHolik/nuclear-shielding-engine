@@ -2526,3 +2526,21 @@ engine/src/sim/simulation.cpp, engine/include/nse/sim/run_options.hpp)
   electron_spectrum.csv is one header line and no data in both arms. It is
   excluded by name, with the reason, rather than left in as a fourth green
   tick over nothing.
+
+* `ctest -L threads` IS AN UNANCHORED REGEX, so the sanitiser leg's TSan job
+  and the floor that guards it select every label CONTAINING "threads", not
+  the label spelled `threads` (Phase 9 G2c C8, found in the G2c review by
+  spelling a tag `[threads_REMOVED_MARKER]` and watching `-L threads` count it
+  anyway). Three files say `-L threads` and they agree: sanitisers.yml's tsan
+  job, sanitise-linux.sh's, and tests/process/check_inventory.cmake, which is
+  what makes the floor assert exactly the set the job runs.
+  ACCEPTABLE, and left unanchored deliberately: no other label in the suite
+  contains the word, and the looseness is the reason the count survives
+  Catch2 handing the label over as `threads` or as `[threads]` - which is a
+  real tolerance today against a hazard that needs a future label to exist.
+  WHAT WOULD GO WRONG if one did: a new `[threads-slow]` or `[no-threads]` tag
+  would be pulled into the TSan job (wasteful, not unsafe) AND would inflate
+  the floor's count, which could mask a genuine case losing its `[threads]`
+  tag in the same change - the one thing the floor is there to catch. The fix
+  if that day comes is to anchor all three spellings together
+  (`-L "^\[?threads\]?$"`), never one of them.
