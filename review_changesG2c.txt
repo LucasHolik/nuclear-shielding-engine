@@ -1,0 +1,602 @@
+REVIEW PLAN - PHASE 9, STAGE G2c (THE SURFACE AND CLOSE-OUT)
+=============================================================
+
+What this file is: the plan for reviewing what changes_G2c.txt records, cut
+into chunks small enough that each one is a sitting with a verdict at the end
+of it. It is the plan, not the review: it contains no findings and no
+measurements, and every number quoted below is quoted FROM changes_G2c.txt as
+a claim to be checked rather than as a fact established here. Nothing in this
+session was built, run or timed.
+
+Scope:   790af94..e586d48 - the six G2c commits, the change log commit, and
+         the merge (PR #105). e586d48 is also origin/main.
+Diff:    25 files, +5873 / -3883, of which docs/physics_and_simulation.pdf is
+         a rebuild and changes_G2c.txt is the record itself. The change log's
+         own "23 files, 1421 insertions" is the same diff with those two
+         excluded - which is a count to verify, not an error found.
+Reads:   changes_G2c.txt; plan.txt "G2c - THE SURFACE AND CLOSE-OUT",
+         "G2c PLAN REVIEW" (R1-R14) and "G2c - AS LANDED (C7-C10)";
+         CLAUDE.md's standing conventions.
+Retire:  this file with changes_G2c.txt when the review closes, the way the
+         G1 and G2b review records were retired - the durable half goes to
+         plan.txt.
+
+
+THE RULES THIS REVIEW RUNS UNDER
+---------------------------------
+
+Taken from "WHAT THE REVIEW TAUGHT" in plan.txt, because they were written
+for exactly this stage's successor and because each of them has already been
+paid for once:
+
+  * DRIVE IT. A finding is something that was RUN. "I read it and it looks
+    right" has survived six review passes and thirteen phases of
+    counter-examples. Every chunk below therefore names commands, not just
+    files, and a chunk that produced no command output produced no verdict.
+  * PROBE AN ENDPOINT FROM BOTH SIDES. A stated bound gets 1024 AND 1025, a
+    refusal gets 0 AND 1, a floor gets the floor AND one below it.
+  * A NEW CHECK IS GUILTY UNTIL IT HAS BEEN MADE TO FAIL. G2c ships four new
+    checks (the CSV comparison, the sanitiser mutual-exclusion case, the
+    [threads] floor, the TSan selection). The plan review that preceded this
+    stage found three checks that would have shipped green over nothing; the
+    only defence against a fourth is a negative control per check, which is
+    why chunks 4, 6 and 7 spend their time breaking things on purpose.
+  * A FIX TO A DOCUMENT SHOULD ASK WHAT WOULD CATCH THE DRIFT COMING BACK.
+    C10 corrected sentences by sweeping the tree; chunk 9 re-runs the sweep
+    INDEPENDENTLY rather than reading C10's list of what it found.
+  * A CHECK THAT DOES NOT RUN EVERYWHERE IS A CHECK THAT WILL BE FALSE
+    SOMEWHERE. Chunk 5 is about the four platforms this stage's new step was
+    reasoned onto and not executed on.
+  * NUMBERS ARE THIS SESSION'S OR THEY ARE NOT QUOTED. "Not verified here" is
+    an acceptable line in the findings log; a rounded-up claim is not.
+
+ORDER: THE INSTRUMENTS BEFORE THE CLAIMS. Chunks 1-3 read the CLI because
+every later chunk uses it as its instrument; chunk 4 breaks the CSV check
+before chunk 5 trusts it on four platforms; chunk 6 proves the TSan selection
+is non-empty before chunk 7 asks whether the leg is wired correctly; chunk 8
+re-derives the measurements that decided an open question; chunks 9-11 are the
+paperwork, which is last because a document is only wrong relative to code
+that has already been read.
+
+WHAT ENDS A CHUNK: a line in the findings ledger for each thing found, with
+the command that found it - or the sentence "nothing found, and here is what
+was run", which is a result and is recorded as one. No fixes are written
+during a chunk; a fix mid-review edits the thing the next chunk reads.
+
+
+CHUNK 0 - THE BASELINE, BEFORE ANYTHING IS READ
+------------------------------------------------
+
+WHY FIRST: every claim in "THE NUMBERS, ALL RUN IN THIS SESSION" is about the
+closing source, and a review that starts by reading has no way to tell a
+defect it found from a defect it inherited.
+
+DRIVE IT:
+
+    cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_BUILD_APP=OFF \
+                   -DNSE_WERROR=ON && cmake --build build -j
+    ctest --test-dir build --output-on-failure -j
+    cmake -B build-debug -DCMAKE_BUILD_TYPE=Debug -DNSE_BUILD_APP=OFF \
+                         -DNSE_WERROR=ON && cmake --build build-debug -j
+    ctest --test-dir build-debug --output-on-failure -j
+
+VERIFY: the two totals against the change log's 507/507. The APP=ON legs
+(510/510) need GLFW's build dependencies; if they are not installable in the
+review host, say SO in the ledger rather than skipping silently - that is the
+gap G2a recorded honestly and G2c says it closed.
+
+ALSO: `git log --stat 790af94..e586d48` against the change log's DIFF AT A
+GLANCE, and the six commit hashes against the six it lists. A change log whose
+file list does not match its own diff is the class of defect changes_G2b.txt
+shipped ("two counts it got wrong").
+
+WHAT GREEN DOES NOT PROVE: nothing about the new checks. A suite that passes
+with a check that cannot fail passes exactly as loudly.
+
+
+CHUNK 1 - THE PARSER: --threads AND --chunk AT THEIR ENDPOINTS
+---------------------------------------------------------------
+
+INPUTS: cli/src/main.cpp - kMaxThreads, the two new branches in
+parse_options(), and the `value()` lambda they share; tests/CMakeLists.txt's
+seven new process cases.
+
+DRIVE IT (each command run, each exit code read - not inferred from the case
+list, which is the thing under review):
+
+    --chunk 0 / --chunk 1                    refused / accepted
+    --threads 1024 / --threads 1025          accepted / refused, both sides
+    --threads 0                              accepted, means every core
+    --threads 18446744073709551616           the uint64 overflow path
+    --threads -1 / --chunk -1                what does parse_u64 do with a
+                                             leading '-'? Both sides of the
+                                             sign, because the message says
+                                             "non-negative"
+    --chunk "" / --threads ""                empty value
+    --chunk --quiet / --threads --quiet      following option as a value
+    --threads (last argument, no value)      the missing-value path
+    --threads=4 / --chunk=50                 the equals form: accepted,
+                                             refused, or silently unknown?
+    run --threads 4 --threads 8              last-wins or refused
+    validate / print with either flag        "unknown option", per C7
+
+VERIFY BY READING, THEN BY RUNNING: `--chunk` parses straight INTO
+out.run.chunk before it is validated. Ask what state `out` is left in on the
+failure path and whether any caller reads an Options after a non-kOk return.
+The answer may well be "nothing does" - record it either way, because it is a
+precondition nothing else states.
+
+VERIFY: exit code 2 for every refusal (usage), never 1 (failed run) - that
+distinction is C7's stated reason for refusing --chunk 0 at parse.
+
+WHAT GREEN DOES NOT PROVE: that the values REACH the engine. That is chunk 2.
+
+
+CHUNK 2 - THE ABSENT FLAG CHANGES NOTHING, PROVED RATHER THAN ARGUED
+---------------------------------------------------------------------
+
+THE CLAIM: "A run without either flag is what it was before this commit - one
+thread, chunk 1024 - so every existing CI step, process case and wall clock is
+unchanged." This is the load-bearing claim of C7 and it is testable directly.
+
+DRIVE IT: build the CLI at 790af94 (the base) into a second directory, run the
+committed scenario with no new flags through BOTH binaries with `--csv`, and
+diff the exported files:
+
+    git worktree add ../nse-base 790af94
+    (build it, then)
+    nse_cli_base    run examples/cask.nse --histories 400 --seed 1 \
+        --csv /tmp/base
+    build/cli/nse_cli run examples/cask.nse --histories 400 --seed 1 \
+        --csv /tmp/head
+    diff -r /tmp/base /tmp/head        # summary.csv will differ - see below
+
+EXPECT: deposition.csv and the spectra byte-identical. summary.csv differs
+only in `seconds` and the FOM derived from it (and possibly `threads`) - read
+those two files by eye rather than diffing them, and note in the ledger which
+fields moved.
+
+ALSO VERIFY: what `threads` in summary.csv records when `--threads 0` is
+given - the REQUESTED value or the RESOLVED one. README's new paragraph says
+"Both values are recorded in summary.csv, so a report can be reproduced from
+its own contents"; a recorded 0 still reproduces (threads do not move the
+answer), but the sentence is stronger than the file if the file keeps the
+request. Chunk 9 owns the wording; this chunk owns the fact.
+
+ALSO: the pre-run banner's `reduction: chunk C, threads N` line prints
+opts.threads, not the count the engine resolved. Under `--threads 0` it prints
+"0 (every core)". Decide whether that is the intended report or a place a
+reader would want the resolved number, and record the decision either way.
+
+
+CHUNK 3 - STDERRPROGRESS: THE OBSERVER, THE THROTTLE, THE FINAL CALLBACK
+-------------------------------------------------------------------------
+
+INPUTS: the StderrProgress class and the non-quiet branch of command_run();
+the two new process cases that assert on it.
+
+THE CLAIMS: one line per callback, never a bar; --quiet installs no observer
+at all; the throttle is 1 s rather than RunOptions' 0.25; only the FINAL
+callback is pinned (G2-O7) and it carries the run's own numbers.
+
+DRIVE IT:
+
+    run --histories 8 --chunk 2 --threads 2         (the committed case)
+        - stderr carries "progress : 8 / 8 histories"
+        - stdout carries the report and NOTHING of the progress
+    run --histories 8 --chunk 2 --threads 2 --quiet
+        - stderr EMPTY, which the committed case asserts and this re-runs
+    a run long enough to cross the throttle (a few thousand histories)
+        - more than one line, ~1 per second, no carriage returns:
+          `... 2>&1 >/dev/null | cat -A | head` shows the line endings
+    a CANCELLED run, if the CLI has any path that cancels
+        - the "(cancelled)" branch of the printer is currently unreached by
+          any test; say so if that is what the reading finds
+
+VERIFY: observer_interval_seconds is set only inside the non-quiet branch, so
+the quiet path leaves the engine's 0.25 in a struct with no observer to call.
+Harmless, but it is the kind of asymmetry a later reader would take for a
+setting rather than a leftover - decide which it is.
+
+WHAT GREEN DOES NOT PROVE: that the final callback is guaranteed at every
+thread count. That is an engine property (G2-O7) pinned in the suite by G2b;
+this chunk only checks the CLI does not drop it.
+
+
+CHUNK 4 - THE CROSS-THREAD CSV CHECK, MADE TO FAIL ON PURPOSE
+--------------------------------------------------------------
+
+INPUTS: scripts/check_cross_thread_csv.cmake, whole file (219 lines).
+
+THIS IS THE MOST IMPORTANT CHUNK IN THE PLAN. The check exists because the
+plan review found that the version G2c set out to write would have compared
+two sequential runs. The fix is in the file; whether the fix WORKS is what
+this chunk establishes, and it establishes it by breaking each of the three
+stated traps in turn and requiring a red.
+
+DRIVE IT - first the positive:
+
+    cmake -DNSE_CLI=build/cli/nse_cli -DNSE_CASK=examples/cask.nse \
+          -DWORKDIR=build/cross-thread-csv \
+          -P scripts/check_cross_thread_csv.cmake
+
+then the negative controls, each of which MUST come back red:
+
+  a. THE INSTRUMENT CAN SEE A REGROUPING AT ALL. The chunk 50 vs chunk 64
+     comparison the change log gives as its own negative control, run here.
+     If the three compared files do NOT differ, the check cannot see a
+     reduction defect either and everything above it is decoration.
+  b. THE ARITHMETIC REFUSAL. -DCHUNK=400 -DTHREADS=4 (one chunk, four
+     threads) must be the FATAL_ERROR naming the arithmetic, not a pass.
+     Also -DHISTORIES=200 -DCHUNK=50 -DTHREADS=4 - exactly 4 chunks over 4
+     threads, which is LESS_EQUAL and must also refuse.
+  c. THE NON-ZERO RULE. Point it at a scenario that scores nothing (a
+     copy of the cask with the histories cut to a handful, or a source
+     energy that cannot reach the tallied cells) and require the "not one
+     non-zero number" failure rather than a pass.
+  d. THE MISSING-FILE AND MISSING-CLI PATHS. -DNSE_CLI=nope and
+     -DNSE_CASK=nope must each name the RESOLVED path, which is the fix
+     da6793b landed.
+  e. A CORRUPTED ARM. Run it, then edit one byte of build/cross-thread-csv/
+     tn/deposition.csv and re-run the comparison half by hand - the failure
+     message should call it a determinism failure and name the file.
+
+READ FOR TWO HAZARDS THE POSITIVE RUN CANNOT SHOW:
+
+  * file(STRINGS) SPLITS ON SEMICOLONS. CMake reads the file into a LIST, so
+    a data row containing a `;` becomes two elements: `list(LENGTH lines n)`
+    inflates, and the `,score,rel_error$` regex is applied to fragments. Cell
+    labels come from the scenario. Probe it: put a `;` in a cell name in a
+    copy of the cask and run the check against it. Same question for a `\`
+    and for a line ending in `\`. The project already has a written rule
+    about a semicolon breaking an unquoted CMake expansion (the TEST_CASE
+    rule in CLAUDE.md) - this is the same seam, one file over.
+  * THE TAIL REGEX ASSUMES THE SCORE IS THE SECOND-TO-LAST COLUMN and that
+    no field after it is quoted. Check that against write_deposition_csv and
+    write_spectrum_csv in engine/src/sim/report.cpp rather than against the
+    comment in the script.
+
+ALSO: `--histories 400` overrides the scenario's own count in both arms - so
+the check compares two overridden runs. Confirm the override reaches the run
+and that examples/cask.nse's committed history count is not what is timed.
+
+
+CHUNK 5 - THE FIVE CALLERS, AND THE FOUR PLATFORMS NOBODY RAN
+---------------------------------------------------------------
+
+INPUTS: the step in .github/workflows/ci.yml (in engine-headless, at the foot
+of the job), and the four runner halves - ci-linux.sh, ci-linux-docker.sh,
+ci-mac.sh, ci-windows.bat.
+
+THE CLAIM: one definition, five callers, and the per-platform surface is the
+invocation line alone. That claim is what makes "reasoned and unexecuted"
+acceptable for macOS and Windows, so it is the claim to attack.
+
+DRIVE IT:
+
+    scripts/ci-linux.sh engine-headless        (the whole job, natively)
+    scripts/ci-linux.sh --help                 (the awk header extraction)
+    scripts/ci-mac.sh --help                   - readable on this host too;
+                                               the awk expression is what
+                                               changed, not the platform
+
+READ, LINE BY LINE, ALL FIVE INVOCATIONS SIDE BY SIDE, and check each of:
+
+  * the CLI path each caller passes - build/cli/nse_cli against
+    Release/nse_cli.exe on the multi-config generator, and ci.yml's
+    `[ -x "$CLI" ] || CLI=build/cli/Release/nse_cli.exe` fallback under
+    `set -euo pipefail`;
+  * whether the path handed in is relative or absolute in each caller, since
+    da6793b's whole subject is that the script resolves relative paths
+    against the working directory. ci-linux.sh and ci-mac.sh pass "$1/..."
+    where $1 is the build dir - establish whether THAT is relative, and
+    against what;
+  * the container half: /work is the bind mount and the docker runner passes
+    the same relative form - check it against how run_cli_checks does it two
+    lines up, which is the precedent claimed;
+  * ci-windows.bat's `%~1\cli\Release\nse_cli.exe` and the backslash spelling
+    of `scripts\check_cross_thread_csv.cmake` reaching cmake -P;
+  * that the step is in the SAME job (engine-headless) on every leg, and that
+    `ci parity` does not need a new declaration because the step is a step
+    rather than a job. Run the parity case to confirm rather than assume:
+        ctest --test-dir build -R "ci parity" --output-on-failure
+
+WHAT CANNOT BE CLOSED HERE, and must be written down rather than glossed: no
+macOS, no Windows, no container. The review's job is to reduce that surface by
+reading, and to state at the end exactly which lines remain unexecuted - the
+same standing caveat G1 opened and this stage inherits.
+
+
+CHUNK 6 - THE TSAN SELECTION IS NOT EMPTY, AND CANNOT SILENTLY THIN
+---------------------------------------------------------------------
+
+INPUTS: tests/CMakeLists.txt's catch_discover_tests(nse_tests
+ADD_TAGS_AS_LABELS) and NSE_THREADS_CASE_FLOOR; tests/process/
+check_inventory.cmake's new block.
+
+THE HISTORY: as planned, this job would have run zero tests and reported
+success, because no case in the suite carried a ctest label at all and a `-L`
+selector matching nothing exits 0. Both halves of the fix need driving.
+
+DRIVE IT:
+
+    ctest --test-dir build -N -L threads          # expect Total Tests: 16
+    ctest --test-dir build -L threads --output-on-failure
+    ctest --test-dir build -L nosuchlabel                     # exits 0
+    ctest --test-dir build -L nosuchlabel --no-tests=error    # exits non-zero
+
+    # the floor's own failure path - the negative control that matters
+    (temporarily drop [threads] from one TEST_CASE, reconfigure, and require
+     the inventory case to go RED naming the shortfall; then revert)
+
+VERIFY: that ADD_TAGS_AS_LABELS is a real option of the PINNED Catch2
+(v3.9.1, cmake/catch2.cmake, by commit hash) and not a silently-ignored
+argument to catch_discover_tests - read build/_deps/catch2-src/extras/
+CatchAddTests.cmake, which is the file the plan review already cited. A
+silently-ignored argument would leave `-L threads` matching nothing, which
+`ctest -N -L threads` above would show as 0 rather than 16 - so the two
+checks are each other's control.
+
+VERIFY THE COUNT'S COMPOSITION, not just its total: 8 in test_async_run.cpp,
+7 in test_reduction.cpp, 1 in test_shared_graph_threads.cpp. A total of 16
+made of a different mix is a case that lost the tag and another that gained
+one, which the floor cannot see.
+
+ALSO: `-L` is a REGEX. Check what else `threads` matches in the label set -
+today, and what a future label like `no-threads` would do to this selection.
+
+
+CHUNK 7 - THE SANITISER LEG: TWO BUILDS, TWO DIRECTORIES, ONE COMPILER
+------------------------------------------------------------------------
+
+INPUTS: the root CMakeLists' NSE_SANITIZE_THREAD block and the mutual-
+exclusion refusal; tests/process/check_sanitiser_exclusion.cmake;
+scripts/sanitiser/sanitise-linux.sh (run_tsan, require_sanitised_link, the
+ASLR pre-flight, TSAN_OPTIONS, --clean); sanitise-linux-docker.bat's job list
+and help; .github/workflows/sanitisers.yml's tsan job.
+
+DRIVE IT - the cheap half first, because it is the half a review can finish:
+
+    ctest --test-dir build -R "sanitiser options" --output-on-failure
+    cmake -S . -B /tmp/x -DNSE_SANITIZE=ON -DNSE_SANITIZE_THREAD=ON   # by hand
+    cmake -S . -B /tmp/y -DNSE_SANITIZE_THREAD=ON            # configures
+    scripts/sanitiser/sanitise-linux.sh --help
+    scripts/sanitiser/sanitise-linux.sh tsan        (~5 min claimed on 4 cores)
+
+NEGATIVE CONTROL FOR THE NEW CASE: make the configure fail for a DIFFERENT
+reason (a bad option value, a missing source) and confirm
+check_sanitiser_exclusion.cmake goes RED on the message rather than green on
+the status - which is the defect its own comment says it exists to avoid.
+
+VERIFY, BY READING AND WHERE POSSIBLE BY RUNNING:
+
+  * TWO DIRECTORIES: run `sanitise-linux.sh` with no arguments far enough to
+    see the second job configure - the stated failure it avoids is the second
+    `cmake -B` finding the first job's option in a shared cache. If the full
+    leg is too expensive for the review's budget, simulate it: configure
+    build-ci/tsan with NSE_SANITIZE_THREAD=ON, then re-configure the SAME
+    directory with NSE_SANITIZE=ON and confirm the cache remembers;
+  * --clean removes BOTH directories even when one job was selected;
+  * require_sanitised_link is called by each job with its own flag, and its
+    failure message no longer names asan specifically;
+  * TSAN_OPTIONS' exitcode=66 claim - "already TSan's default, VERIFIED
+    here". Re-verify with a four-line racing program under clang, with and
+    without the option, or mark it not verified. It is the sentence that
+    makes the job able to FAIL;
+  * the deps cache keys (deps-tsan-*, path build-tsan/_deps) do not collide
+    with the asan job's, and that the workflow's build directory
+    (build-tsan) matches the cache path;
+  * the ASLR pre-flight names both sanitisers - and that the threshold (>28)
+    and remedy are unchanged;
+  * both front ends' default job lists are spelled the way check_ci_parity
+    parses (one assignment, a literal lowercase list), and that the parity
+    case passes with the new job on both sides:
+        ctest --test-dir build -R "ci parity" --output-on-failure
+  * leg_compiler_sanitiser: the new tsan job names clang++ in BOTH files, and
+    the parity case is what enforces it - confirm by temporarily removing the
+    compiler from one of them and watching it go red.
+
+
+CHUNK 8 - C9's MEASUREMENTS, AND THE OPEN QUESTION THEY CLOSED
+----------------------------------------------------------------
+
+WHY THIS IS A REVIEW CHUNK AND NOT A READING ONE: C9's numbers are the reason
+G2-O5's API change "stays undone" and the reason G2-O3 has a figure for G3 to
+compare against. A measurement that decided something gets re-derived; a
+measurement that only records gets sanity-checked for shape.
+
+DRIVE IT (numbers will differ - the review's host is not C9's 4-core box; what
+is being checked is the SHAPE and the CONCLUSION, and the ledger records this
+host's core count beside every number, as C9 did):
+
+    for t in 1 2 4 8; do
+      time build/cli/nse_cli run examples/cask.nse \
+        --histories 400 --chunk 25 --threads $t --quiet
+    done
+
+EXPECT: roughly linear to the core count, flat past it. A wall clock that does
+NOT improve with threads is a finding about the reduction, not about the
+measurement.
+
+    # the chunk sweep, at one thread
+    for c in 400 100 50 5 1; do ... --chunk $c --threads 1 ... ; done
+
+EXPECT: the per-chunk cost is below run-to-run noise, which is C9's stated
+conclusion and G2-O5's justification. If a small chunk is measurably slower
+HERE, that reopens G2-O5 and is the most valuable thing this chunk could find.
+
+NOT REPRODUCED, AND SAY SO: the three microbenchmarks (merge_into + clear, the
+loop objects, the pool-slot clone) and the dirty-flag A/B. Their programs were
+scratch and are not committed, which is a declared property of C9 - the review
+can either re-write them or record that these four numbers rest on a session
+that cannot be re-run. Recording is an acceptable outcome; pretending they
+were re-derived is not.
+
+
+CHUNK 9 - THE DOCUMENTATION SWEEP, RUN INDEPENDENTLY
+------------------------------------------------------
+
+METHOD: do NOT start from C10's list of what it corrected. Sweep the tree for
+the promise, the way R14 said the short end was knowable in advance, and then
+compare the sweep's output with C10's list. Anything the sweep finds that C10
+did not is a finding; anything C10 lists that the sweep also finds still false
+is a worse one.
+
+DRIVE IT:
+
+    grep -rn "until stage G2\|not supported until" --exclude-dir=.git .
+    grep -rni "nightly" --exclude-dir=.git .
+    grep -rn "TSan" --exclude-dir=.git . | grep -vi "NSE_SANITIZE_THREAD"
+    grep -rn "ONE job\|one job body\|two front ends" --exclude-dir=.git .
+    grep -rn "\-\-threads" --exclude-dir=.git .
+    grep -rn "accepted and refused\|ACCEPTED AND REFUSED" docs/ *.md
+
+THEN VERIFY EACH SURVIVING SENTENCE AGAINST BEHAVIOUR, not against another
+document:
+
+  * README.md's new paragraph - every clause: default 1024, `--threads 0`,
+    ascending chunk index, "both values recorded in summary.csv" (chunk 2 has
+    the fact), and the CI sentence naming --threads 1 vs 4;
+  * the three docs/edge_cases.txt entries whose EXAMPLE moved to `--data-dir`
+    on `print` - run `nse_cli print examples/cask.nse --data-dir .` and
+    confirm the example they now cite is still true;
+  * the new edge-case entry's factual claims: that examples/cask.nse really
+    carries `[tally.flux.electron] enabled = false` (grep the scenario), and
+    that the compatibility-constant argument matches the comment in
+    engine/include/nse/sim/run_options.hpp;
+  * CLAUDE.md's rewritten sanitiser paragraph against sanitisers.yml and both
+    front ends - this is the file every future session reads first, and C10
+    records that the plan did not list it at all;
+  * ARCHITECTURE.md's three additions (nse_cli as the reduction's first
+    consumer, the [threads] floor, the leg's second job) against the seams
+    they describe. CLAUDE.md requires ARCHITECTURE.md to move when a seam
+    does - decide whether a first consumer and a second job are seam-level
+    and whether the entries are at the right altitude.
+
+THE WRITE-UP: read the new paragraphs in docs/physics_and_simulation.typ in
+place, then rebuild and confirm the PDF in the tree matches the source:
+
+    typst compile docs/physics_and_simulation.typ /tmp/check.pdf
+
+A byte comparison will not hold across Typst versions (the tree's was built
+with 0.15.0); compare the rendered pages that changed. Check @eq:fom's new
+paragraph against what summary.csv actually prints for FOM at 1 and at 4
+threads - the claim "roughly eight times the FOM" is arithmetic the tool can
+be asked to confirm.
+
+
+CHUNK 10 - THE RECORD: plan.txt, THE DECLARED DIVERGENCES, THE GATE
+--------------------------------------------------------------------
+
+INPUTS: plan.txt's "G2c - AS LANDED (C7-C10)" and the consolidated
+"STAGE G2 - AS LANDED" head; changes_G2c.txt's DIVERGENCES and WHAT WAS NOT
+DONE sections.
+
+VERIFY:
+
+  * THE DIVERGENCE LIST IS COMPLETE. Walk the diff (chunk 0's `git log
+    --stat`) against plan.txt's G2c work packages and list anything the diff
+    contains that the plan did not ask for and the divergence list does not
+    declare. The five declared ones are the CSV script's shape, the
+    electron_spectrum exclusion, the [threads] floor's location, the two
+    runners' --help, and the one engine file. A sixth found here is the
+    finding.
+  * R1-R14 ARE EACH ADDRESSED OR EXPLICITLY LEFT. The change log's header
+    calls them "the ten findings" and then cites R1-R14 - a count worth
+    settling, and then each one traced to the code that answers it.
+  * THE STAGE GATE'S NUMBERS were run on the CLOSING source, which is what
+    the gate asks for. Chunk 0 re-ran two of the four legs; the ledger says
+    which of the eight quoted results this review reproduced and which it
+    did not.
+  * THE OPEN ITEMS still read as open where they should: G2-O2, G2-O5, G2-O8,
+    G2-O3's cask figure. C9 moved G2-O8 "further in the CLI's favour" without
+    closing it - check the plan says that and not more.
+
+
+CHUNK 11 - THE STANDING CONVENTIONS, ON THE WHOLE DIFF
+--------------------------------------------------------
+
+The cross-cutting rules from CLAUDE.md, checked once over everything G2c
+touched rather than per chunk:
+
+    scripts/format.sh --check
+    ruff check tools/data_pipeline scripts/lint
+    scripts/lint/check_thread_safety_all.py
+
+  * TEST_CASE names and tags: ASCII, no semicolon. The seven new process
+    cases and any new tags - and note that the new ctest case names
+    ("sanitiser options refuse to be combined") go through the same
+    discovery path;
+  * no SUCCEED() anywhere new (the configure-time scan enforces it - confirm
+    it ran);
+  * the floors: NSE_PROCESS_CASE_FLOOR is unchanged at 19 while the diff
+    removes one case and adds seven. Confirm the count is genuinely above
+    the floor rather than the floor being stale, and decide whether it
+    should have moved;
+  * every preprocessor-skipped region still declared in
+    scripts/lint/thread_safety_rules.txt - the new CMake options change what
+    is compiled, which is exactly the seam that rule guards;
+  * units, and the CLI's help text wrapping, against .clang-format's column.
+
+
+CHUNK 12 - PASS TWO, AND THE CLOSE
+------------------------------------
+
+WHY A SECOND PASS: this project's last two stages each found their sharpest
+defect on a second read, and G2b's second pass is on record as having found
+nothing wrong with the behaviour - which was worth knowing precisely because
+the first pass had found four things.
+
+Pass two re-reads the whole 790af94..e586d48 diff INCLUDING the first pass's
+own fixes, with one instruction: re-derive the argument from the code rather
+than from this plan or from changes_G2c.txt. Anything the first pass accepted
+on the strength of a comment gets checked against the thing the comment
+describes.
+
+THEN CLOSE, in this order:
+
+  1. the findings, fixed in commits that name what went wrong for someone
+     rather than the class of defect;
+  2. the full gate re-run on the fixed source - Release and Debug, the new
+     checks, the parity case, lint;
+  3. the durable half into plan.txt as "G2c REVIEW - THE DURABLE HALF",
+     matching the G1 and G2b review records;
+  4. docs/edge_cases.txt for anything found that is behaviour-we-accept
+     rather than a bug (bugs get fixed, not listed);
+  5. changes_G2c.txt and this file retired in the same commit, with the
+     sentence that says where they went.
+
+
+THE FINDINGS LEDGER
+--------------------
+
+One block per finding, in the order found, in the review's own commit message
+and then in plan.txt's durable half:
+
+    Rn. ONE SENTENCE SAYING WHAT GOES WRONG FOR SOMEONE.
+        Where:    file:line
+        Found by: the command, and its output
+        Class:    defect / claim wider than the code / gap in a check /
+                  documentation false
+        Fix:      what changed, or why nothing did
+
+"Claim wider than the code" is its own class deliberately: this stage's diff
+is mostly prose ABOUT code, and a comment that promises more than the file
+delivers is the defect this project has fixed most often.
+
+
+WHAT THIS PLAN DELIBERATELY DOES NOT COVER
+-------------------------------------------
+
+  * THE ENGINE'S REDUCTION. G2b's work and G2b's two review passes own it.
+    G2c touches one engine file, for a comment. If this review finds itself
+    reading simulation.cpp for anything but context, it has wandered.
+  * THE PHYSICS. No process, no tally, no RNG, no transport changed. No cask
+    smoke is planned for the same reason G2c did not run one - and if a
+    finding turns out to move a number, that stops being true immediately
+    and a smoke is the first thing the fix owes.
+  * macOS, WINDOWS AND THE CONTAINER, unless the review host has them.
+    Chunk 5 states the residue instead of pretending to close it.
+  * RE-DERIVING THE FOUR MICROBENCHMARKS whose programs were not committed
+    (chunk 8), unless the review decides the conclusion they support is worth
+    the rewrite.
