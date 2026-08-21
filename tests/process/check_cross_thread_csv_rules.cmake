@@ -11,9 +11,16 @@
 # inoperative for two of the three compared files. A rule nobody has watched go
 # red is a rule nobody knows is connected.
 #
+# AND THE FIX FOR THAT NEEDED WATCHING TOO, which is why the non-zero rule is
+# driven twice below. Dropping the header with list(POP_FRONT) un-escapes the
+# semicolons file(STRINGS) escaped, so every row carrying one was read as two
+# FRAGMENTS and the scan tested a fragment's second-to-last field - the same
+# wrong-field defect, arriving through its own remedy. Cell labels come from
+# the scenario, so that is data a run can really hold.
+#
 # WHAT IT COSTS: no run and no build. The comparison half is driven over CSVs
 # this file writes, through the script's COMPARE_ONLY seam, so the whole case is
-# four cmake -P invocations over a handful of small files - which is why it sits
+# five cmake -P invocations over a handful of small files - which is why it sits
 # in the ordinary suite rather than beside the 20-second CI step it guards.
 #
 # Invoked from tests/CMakeLists.txt as
@@ -126,6 +133,41 @@ elseif(NOT "${out}${err}" MATCHES "not more than 4 threads")
     "4 chunks over 4 threads failed, but not on the arithmetic:\n${out}${err}")
 endif()
 
+# 5. RULE 3 AGAIN, WITH A SEMICOLON IN A CELL LABEL - which is a CMake list
+#    separator and not a CSV one. file(STRINGS) escapes a `;` in the data, so
+#    the lines come back one element per line; but a list is only a string and
+#    every list() command that REBUILDS one drops that escaping. Dropping the
+#    header with list(POP_FRONT) therefore shattered any row carrying a
+#    semicolon into fragments, and the scan read a FRAGMENT's second-to-last
+#    field - the same wrong-field defect the header fix was written for,
+#    arriving through the fix itself. A label of `Shield 1, layer 2; inner`
+#    splits into `0,"Shield 1, layer 2` and ` inner",...`; the first scores on
+#    `"Shield 1`, and three files of zeros pass.
+#
+#    Two assertions, because the split shows in two places: the files must be
+#    REPORTED, and the count in the report must be the number of data rows
+#    rather than the number of fragments. Driven both ways - this fixture
+#    passes the check with the header dropped by POP_FRONT and fails it with
+#    the header skipped.
+write_case(semicolon ""
+  "0,\"Shield 1, layer 2; inner\",Steel,3.5,0,0\n1,Steel liner,Steel,3.5,0,0\n")
+compare(semicolon code text)
+if(code EQUAL 0)
+  list(APPEND failures
+    "three files of zeros passed because one cell label carries a semicolon - \
+the rows were read as CMake list fragments and a fragment of the LABEL scored, \
+so rule 3 is dead for any run whose labels contain one")
+else()
+  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv)
+    if(NOT text MATCHES "${name} has 2 data rows and not one non-zero")
+      list(APPEND failures
+        "${name} has 2 data rows, one of them carrying a semicolon in its cell \
+label, and the report did not say so - a row split into fragments is counted \
+twice and scanned in the wrong field. Output:\n${text}")
+    endif()
+  endforeach()
+endif()
+
 if(NOT failures STREQUAL "")
   string(REPLACE ";" "\n  - " report "${failures}")
   message(FATAL_ERROR
@@ -134,4 +176,5 @@ endif()
 
 message(STATUS
   "cross-thread CSV check: the comparison, the non-zero rule on all three "
-  "files, and the chunks-over-threads arithmetic each made to fail")
+  "files - including with a semicolon in a cell label - and the "
+  "chunks-over-threads arithmetic each made to fail")
