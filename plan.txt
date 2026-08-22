@@ -469,11 +469,20 @@ G2 - THREADED RUNS, PROGRESS, CANCELLATION (DETAILED PLAN in its own section
   Gate: V-P9a, V-P9d, V-P9i; the Debug per-history V4 audit still strict
         under threads.
 
-G3 - MESH TALLY / DOSE HEATMAPS
-  P9.11 tally::MeshTally, both modes, DDA walk, caps, error bars (D6).
+G3 - MESH TALLY / DOSE HEATMAPS (DETAILED PLAN in its own section below,
+     "STAGE G3 - DETAILED IMPLEMENTATION PLAN", which is where an implementer
+     should start; it refines D6's memory figure and V-P9b's geometry, each
+     marked in place there. It lands in THREE PARTS, one branch and one review
+     each, split at the risk boundaries: G3a the estimator standalone, G3b the
+     wiring into the loops and the reduction, G3c the scenario seam, the CLI
+     surface and close-out. Each part has its own gate; the ones below are the
+     stage's.)
+  P9.11 tally::MeshTally, both modes, DDA walk, caps, error bars (D6), and the
+        SPARSE per-history commit O2 says a usable mesh needs first.   [G3a]
   P9.12 Tallies mesh slots + per-loop resolution; TallySpec + compile()
-        support; CLI CSV export of a mesh slice.
-  Gate: V-P9b, V-P9c.
+        support; CLI CSV export of a mesh slice.   [G3b engine half, G3c
+        product half]
+  Gate: V-P9b, V-P9c; V-P9a extended per voxel; V-P9i with a mesh live.
 
 G4 - TRACK CAPTURE
   P9.13 transport::TrackRecorder + Instrumentation threading through the
@@ -2365,6 +2374,702 @@ WHAT G3 INHERITS
     findings.
 
 THE STAGE IS CLOSED, on the source three review readings left.
+
+
+STAGE G3 - DETAILED IMPLEMENTATION PLAN (part 3 of Phase 9)
+===========================================================
+
+G3 is the stage that gives the engine a SPATIAL estimator. Every tally the
+project has today answers a question about a REGION someone named in advance -
+a cell, a surface, an energy bin. A mesh answers a question nobody named: it
+lays a grid over the geometry and reports what happened in each voxel, which is
+what a dose heatmap is and what the "click a voxel, read its spectrum" panel of
+G5/G6 needs underneath it.
+
+WHAT MAKES IT A DIFFERENT KIND OF STAGE FROM G1 AND G2, and the sentence the
+whole plan below is shaped by: THIS IS THE FIRST TALLY WHOSE SIZE IS PART OF
+THE DESIGN. A per-cell flux tally on the committed cask is ~210 accumulators,
+so every piece of per-history bookkeeping in the tally stack was written as an
+unconditional sweep over every bin - correct, and free at that size. A 64^3
+mesh with 20 energy bins is 5.2 MILLION accumulators, and the same sweep costs
+more than the transport it is measuring (O2, measured at G2 and recorded
+there rather than left to be discovered in a profile). G3 does not get to
+postpone that: a mesh that cannot be committed cheaply is not a slow mesh, it
+is an unusable one. G3-D3 is the answer and M2 is where it lands, ALONE, before
+anything is wired to anything.
+
+WHAT G3 INHERITS, from the list the G2 close-out left:
+  * a finished reduction whose partial is already forward-shaped - the mesh
+    slot is a MEMBER ADDED to ChunkPartial, and the sizeof static_assert turns
+    "you forgot to clone it" into a build break rather than a silent column of
+    zeros at every thread count;
+  * an accumulator whose precision does not depend on the tally's shape, and
+    whose merge is Chan's - which is also, and not by coincidence, exactly the
+    formula G3-D3's zero-fill needs;
+  * per-chunk merge and clear costs measured at the cask's ~210 accumulators
+    (0.37 us), so the mesh question is a COMPARISON rather than a first
+    measurement;
+  * two rules from the G2c reviews that this stage's own review will be held
+    to: A CHECK'S RULES ARE PART OF THE CHECK, and A FIX TO A GUARD IS A NEW
+    GUARD.
+
+WHAT G3 LEAVES: an estimator that a run can score into, a scenario can ask for,
+and the CLI can export a slice of - with nothing drawing it. G6 draws it. That
+is a legitimate resting place for the same reason G2's was: the thing being
+built is an engine capability, and the app is a separate consumer with its own
+stage.
+
+
+G3 DESIGN DECISIONS (G3-D1 - G3-D15)
+------------------------------------
+
+G3-D1. THE MESH IS THREE OBJECTS, NOT ONE, AND THEY ARE TESTABLE APART.
+    D6 describes "a MeshTally" and the temptation is to write one class that
+    clips, walks, buffers, commits, merges and normalises. Split by what can
+    go wrong, because each of the three has a DIFFERENT failure mode and a
+    different way of being driven:
+
+      nse::tally::MeshGrid   - PURE GEOMETRY. An AABB (lo, hi), the counts
+                               (nx, ny, nz), the index arithmetic, the segment
+                               clip, and the 3D-DDA walk. No accumulators, no
+                               energy, no weight, no state at all: the walk is
+                               a free function that hands (voxel index, path
+                               length) to a callback. Failure mode: a wrong
+                               voxel or a lost millimetre. Driven by property
+                               tests over random segments, which need no
+                               transport and no physics.
+      nse::tally::SparseHistoryAccumulator
+                             - PURE BOOKKEEPING. The touched-list buffer, the
+                               commit, the zero-fill (G3-D3), merge/clone_empty
+                               /clear/dirty. Failure mode: a wrong history
+                               count or a lost zero. Driven against a dense
+                               BinnedHistoryAccumulator reference, which is
+                               the existing, trusted implementation of the same
+                               contract.
+      nse::tally::MeshTally  - THE COMPOSITION. Mode A / mode B, the response,
+                               the cap, the flux normalisation, the tally-level
+                               merge chain. Failure mode: a wrong mode or a
+                               wrong normalisation. Driven by synthetic
+                               segments and the cross-mode identity.
+
+    This is the SRP seam the phase plan asks for ("a spatial estimator that
+    only accumulates"), read one level finer. It also means that when the mesh
+    is wrong, the suite says WHICH of the three is wrong - and two of the three
+    can be got completely right before the third exists.
+
+G3-D2. THE SEGMENT IS (origin, direction, length), NOT (p0, p1).
+    The obvious signature is score(p0, p1, energy, weight) and it is the wrong
+    one, for a reason that shows up as a test that cannot be written tightly.
+    The loops hold the pre-move position, the unit direction and the distance
+    `d`; they compute p1 = p0 + dir*d. Handing the mesh p0 and p1 makes it
+    recover the length as |p1 - p0|, which differs from `d` in the last ulps -
+    so "the mesh's total path length equals the flux tally's total track
+    length", the single cheapest and strongest cross-check available for M5 and
+    M6, could only ever be asserted to a tolerance. Taking (origin, direction,
+    length) makes it an EXACT identity in the un-clipped case, and a
+    sum-of-clipped-parts bounded by `d` in general. The loop passes what it
+    already has and nothing is recomputed on the hot path.
+
+G3-D3. THE SPARSE COMMIT, AND WHY `MomentAccumulator::add_zeros` IS WHERE IT
+    LIVES (this is O2's answer, and the one piece of the stage that is
+    load-bearing for whether a mesh is usable at all).
+
+    THE PROBLEM, restated exactly: BinnedHistoryAccumulator::commit() loops
+    over every bin, adds that bin's buffered value to its MomentAccumulator and
+    zeroes the buffer. A history that walked forty voxels out of five million
+    still pays five million add() calls, and the zeros are not optional - a
+    history that scored nothing in a voxel is a genuine sample of zero in that
+    voxel, and dropping it would inflate every mean and destroy every error bar
+    in the mesh.
+
+    THE ANSWER, in two halves:
+      (a) THE BUFFER REMEMBERS WHAT IT TOUCHED. score() pushes the bin index
+          onto a touched list the first time that bin is written in this
+          history (a per-bin `queued` byte says whether it is already on the
+          list). commit() walks the TOUCHED LIST only, adds each touched bin's
+          value into its accumulator, clears value and flag, and increments the
+          tally's own history counter. Cost is O(voxels this history walked),
+          which is what it should always have been.
+      (b) THE ZEROS ARE ADDED IN CLOSED FORM, ONCE PER CHUNK, NOT ONCE PER
+          HISTORY. A voxel that missed n0 histories needs those n0 zero samples
+          folded in. Adding a sample of n0 zeros (count n0, mean 0, M2 0) to an
+          accumulator is EXACTLY Chan's combination, which MomentAccumulator
+          already implements and G2 already pinned:
+            delta = 0 - mean;  M2 += mean^2 * (na*n0/(na+n0));
+            mean  = mean * na/(na+n0);  count += n0
+          so it lands as ONE new method, MomentAccumulator::add_zeros(n0), of
+          five lines, next to merge() and derived from the same algebra. It is
+          O(1) per voxel however many histories were missed. max_score is
+          untouched, and that is correct rather than an approximation:
+          max_score starts at 0.0 and every mesh score is w*l*R >= 0, so a
+          zero sample can never be the maximum.
+
+    WHAT IT COSTS AND WHAT IT DOES NOT. The zero-fill sweep is O(voxels), paid
+    ONCE PER CHUNK (G3-D4) instead of once per history - a factor of `chunk`,
+    1024 by default. It is NOT bit-identical to adding n0 zeros one at a time:
+    one rounding instead of n0. That is a difference from a reference nothing
+    in the project computes, it moves no committed number, and it is the better
+    of the two arithmetics rather than a concession - but it is asserted rather
+    than assumed (the M2 commit's tests compare against a dense reference at a
+    tight relative tolerance and compare COUNTS exactly), and it gets an
+    edge_cases.txt entry.
+
+G3-D4. SETTLING IS EXPLICIT, AND AN UNSETTLED READ IS A REFUSAL RATHER THAN A
+    GUESS. G3-D3(b) leaves the tally in a state where the per-voxel counts
+    disagree with the number of histories committed. That state is legitimate
+    and short-lived, and the project's precedent for exactly this shape is the
+    G2-D5 dirty flag: a condition that is fine mid-flight and a hard error at
+    every door where it would silently produce a wrong number.
+
+      * settle() - non-const, idempotent, O(voxels) - brings every voxel up to
+        the tally's history count. It is the ONLY place add_zeros is called.
+      * settled() reports the state. merge() settles ITSELF and REFUSES an
+        unsettled source (std::logic_error naming settle()) - it cannot settle
+        the source, which is const, and settling silently is how a partial that
+        was never finished gets folded in as if it had been.
+      * every READER (voxel_flux, voxel_results, relative_error) refuses an
+        unsettled tally the same way. A reader that quietly settled would be a
+        const method mutating shared state, which is both a lie to the
+        thread-safety checker and a data race the moment two panels read one
+        tally.
+      * the reduction settles a partial ONCE, at chunk end, in the worker,
+        before the partial is handed to the drain - a new
+        `settle_tallies(view)` beside simulation.cpp's existing
+        `commit_tallies(view)`, called where the chunk's history loop ends.
+        Its cost is the same order as the merge_into() that follows it, so it
+        changes the reduction's cost profile not at all.
+
+    A hand-wired test that scores and commits directly must call settle()
+    before reading. That is a deliberate, loud, one-line requirement rather
+    than a hidden one, and the error message says so.
+
+G3-D5. THE RESPONSE IS A STEP FUNCTION OVER BINS, WHICH IS THE THING THAT MAKES
+    V-P9c AN IDENTITY INSTEAD OF AN APPROXIMATION.
+    D6 says mode A scores w*l*R(E) and mode B is post-folded by
+    tally::fold_flux_to_dose, and V-P9c requires the two to agree voxel by
+    voxel to round-off. THEY DO NOT AGREE FOR AN ARBITRARY R. fold_flux_to_dose
+    evaluates the dose coefficient ONCE PER BIN, at the bin's geometric
+    midpoint sqrt(lo*hi); a mode-A tally handed the continuous log-log
+    FluxToDoseTable evaluates it at each segment's actual energy. The two
+    differ by the curvature of h(E) across a bin - a real physical difference,
+    not a rounding one, and a gate written against it would either fail
+    honestly or be weakened to a tolerance that proves nothing.
+
+    So the mode-A response is its own small type:
+
+      class MeshResponse  - ascending edges (size bins+1) and one coefficient
+                            per bin; coefficient_for(E) is a binary search
+                            returning the bin's constant, and 0.0 outside the
+                            grid.
+
+    with a named constructor that builds one from a FluxToDoseTable and an edge
+    grid using THE SAME geometric-midpoint rule fold_flux_to_dose uses - one
+    line, calling the same helper, so the two cannot drift. Then V-P9c is a
+    genuine identity between two arrangements of the same arithmetic, and what
+    it actually gates is what D6 wanted gated: that the cheap dose map (one
+    accumulator per voxel) is the same map as the expensive one (voxel x bins,
+    folded afterwards).
+
+    Three consequences worth stating out loud:
+      * a null response is the flat R = 1 case, i.e. plain track-length flux,
+        and it is spelled by an EMPTY MeshResponse rather than by a null
+        pointer - so the hot path has no branch and the shape check has no
+        special case;
+      * out-of-grid energies score ZERO, mirroring TrackLengthTally's
+        out-of-range bin exactly (and, like it, still opening the history -
+        G2-D5's rule applies unchanged);
+      * NO VIRTUAL CALL AND NO std::function ON THE SCORING PATH. CLAUDE.md
+        allows a virtual per collision and forbids one per lookup; a response
+        is consulted once per SEGMENT, which is the same order as a lookup.
+        A concrete type with a binary search is the whole design.
+
+G3-D6. THE CAP IS PER TALLY, IT IS CHECKED AT CONSTRUCTION, AND D6'S MEMORY
+    FIGURE IS CORRECTED HERE RATHER THAN INHERITED.
+    D6 sets "a hard construction-time cap on total accumulators (default 16M,
+    i.e. ~256 MB of moments)". The second half is wrong and the arithmetic is
+    checkable: sizeof(MomentAccumulator) is 32 bytes (mean, m2, max_score,
+    count - measured on this container, not remembered), so 16M accumulators is
+    512 MB of moments PER TALLY, plus the sparse buffer's 9 bytes per bin
+    (a double of value and a byte of flag) - 656 MB in all. And the reduction
+    multiplies it: the pool holds workers + slack partials, so eight threads
+    puts a 16M-accumulator mesh past 6 GB.
+
+    THE DEFAULT CAP IS THEREFORE 2M ACCUMULATORS (~82 MB per tally, ~0.9 GB
+    across a ten-instance pool), overridable per tally at construction, and the
+    exception message quotes BOTH numbers - the per-tally footprint and the
+    pool multiple - because the number a user needs is the second one. 2M is
+    not arbitrary: it is a 128^3 response-weighted mesh, or 64^3 with 8 energy
+    bins, both of which are more resolution than a shielding heatmap reads at.
+    The 64^3 x 20-bin case O2 sizes against is 5.2M and is therefore an
+    EXPLICIT opt-in, which is the correct answer for a request that costs
+    1.7 GB of pool.
+
+    The pool multiple is REPORTED and not refused at run level: RunOptions is
+    per-run and the tally is per-setup, so a run-level budget check would be a
+    new cross-seam rule in a stage that is not otherwise touching the
+    reduction. The CLI prints the estimated footprint before a meshed run
+    (workers x per-tally bytes), edge_cases.txt carries the multiplication, and
+    G3-O4 records it as the GUI's problem to enforce when the GUI is the thing
+    that can type 512 into a box.
+
+G3-D7. FOUR SLOTS, MIRRORING N5-D2 EXACTLY, AND THE static_assert GOES 7 -> 11.
+    transport::Tallies grows `mesh` (species-blind) plus `mesh_photon`,
+    `mesh_neutron`, `mesh_electron`; tally_slots() and tally_slot_name() grow
+    with it (they are the one place the slot list is written down);
+    require_distinct_tally_slots() covers them for free BECAUSE it walks that
+    list; ChunkPartial gains four std::optional members, four clone/merge/clear
+    lines and a sizeof assertion of 11 * sizeof(void*); commit_tallies() gains
+    four lines and settle_tallies() is new (G3-D4). Each loop resolves its own
+    species slot ONCE at construction, next to species_flux_, so the scoring
+    block gains exactly one null check and no ParticleType branch.
+
+    A design question that was asked and answered NO: whether the mesh could
+    ride the existing `flux` slots as a second tally type. It could not without
+    either a virtual score() on the flux path (forbidden - per segment) or a
+    variant (a branch per segment for a feature that is off in most runs). Four
+    pointers that are null is what "off" costs, and that is the idiom the
+    struct already uses seven times.
+
+G3-D8. THE ELECTRON LOOP SCORES SUB-MOVES, NOT THE CHORD - and this is the one
+    place where the obvious wiring is silently WRONG rather than merely
+    imprecise. An electron step with multiple scattering on is not a straight
+    line: the random hinge splits it into two straight sub-moves with a
+    rotation between them (electron_loop.cpp's move block, legacy and exact
+    modes alike). A mesh handed (start, end, traversed) would lay the whole
+    path length along the CHORD - through voxels the electron never entered,
+    and not through ones it did. Nothing in the suite would notice: the totals
+    would still balance, because the length is right and only its placement is
+    wrong, which is exactly the class of defect a heatmap exists to show and a
+    scalar tally cannot.
+
+    So the loop scores the mesh PER SUB-MOVE: each of the (at most two)
+    straight moves is scored with its own origin, its own direction and its own
+    length, at the step-start energy the flux tally already uses. The four
+    cases are enumerable and they are all one or two straight moves whose
+    lengths sum to `traversed` - MS off (one), legacy interior (two), legacy
+    boundary-limited (one), exact mode (one when the face comes before the
+    hinge, two otherwise) - so the invariant M6 asserts is exact: the mesh's
+    total scored length equals the flux tally's total track length, in every MS
+    mode, when the mesh is large enough to contain the geometry.
+
+G3-D9. ONE MESH PER SCENARIO IN v1, AND `species` PICKS THE SLOT. The engine
+    carries four slots; the SCENARIO carries one `[tally.mesh]` section with a
+    `species` key of `photon | neutron | electron | any`, `any` being the
+    species-blind slot. Four sections would be four times the format surface,
+    four times the validation rules and four times the CSV ambiguity, for a
+    capability nothing in Phase 9 asks for - and adding the other three later
+    is additive (G3-D10), which is the test D1's containment rules set for a
+    decision like this. compile() gains ONE branch, in the TU designated to
+    grow branches.
+
+G3-D10. THE FILE FORMAT IS ADDITIVE AND format_version STAYS 1, under O8's
+    policy as written: adding an optional section leaves the version alone
+    because the reader ships with the writer. `[tally.mesh]` is written by the
+    canonical writer ALWAYS (like the three flux sections), with
+    `enabled = false` and the default grid when off, so write(read(f)) stays
+    byte-exact and the round-trip gate is unchanged in kind. docs/
+    scenario_format.md section 3.9 is written BEFORE the parser (D3's
+    contract-first discipline, which is what G1's P9.1 did and what its review
+    credited).
+
+G3-D11. THE CSV EXPORT IS A SLICE, AND IT JOINS THE CROSS-THREAD COMPARISON.
+    A 3D array has no natural CSV, so the export is a PLANE: axis (x|y|z) plus
+    an index, header
+      i,j,axis,slice_index,x_cm,y_cm,z_cm,value,rel_error
+    one row per in-plane voxel, i outermost - the same interchange discipline
+    as the other three writers (locale-classic, golden-string test, column
+    order pinned). `value` is the flux or the response-weighted quantity per
+    history; in mode B the slice writer folds each voxel's spectrum with the
+    tally's own response when it has one, and otherwise writes the
+    energy-integrated flux, so the file has one meaning per row and says which
+    in a `quantity` line of the summary CSV rather than in a column that
+    changes type.
+    `nse_cli run --csv DIR` writes mesh_slice.csv when the scenario has a mesh;
+    `--mesh-slice AXIS:INDEX` selects the plane and defaults to the mesh's
+    middle plane along z. The file then falls into the existing cross-thread
+    byte comparison, which is free coverage of exactly the property a mesh
+    makes hardest to keep (a per-voxel reduction that has to be
+    thread-count-invariant) - PROVIDED it carries a non-zero score, which is
+    rule 3 of that script and is why G3-D12 exists.
+
+G3-D12. THE COMMITTED CASK GAINS A SMALL MESH, AND THAT MOVES NO PHYSICS
+    NUMBER. examples/cask.nse gets an 8x8x8 response-weighted photon mesh over
+    the cask's bounding box - small enough to cost nothing in the CI run,
+    scored densely enough that every voxel in the compared slice is non-zero.
+    The claim that it moves no number is not a hope: the mesh consumes segments
+    that already exist, draws no RNG, and changes no branch that any other
+    tally sees, so every committed physics number downstream must be
+    BIT-IDENTICAL. M11 asserts that rather than asserting it in prose - the
+    same discipline the G1 rewiring used (V-P9h).
+
+G3-D13. V-P9b's "HOMOGENEOUS SPHERE" IS A CYLINDER HERE, AND IT IS THE SAME
+    TEST. The gate as written says "uncollided point source in a homogeneous
+    sphere"; v1 scenario geometry is the nested-shell cylinder stack, so a
+    sphere is not expressible (D11 defers general CSG editing, not just its
+    GUI). What the gate is actually about is the uncollided flux law
+    exp(-mu r)/(4 pi r^2), which is a property of a homogeneous MEDIUM and a
+    point source, not of the outer boundary's shape: a single-shell cylinder
+    whose radius and half-height comfortably contain every voxel under test
+    gives the identical analytic answer. The divergence is declared here rather
+    than discovered at the gate, the test asserts on interior voxels only, and
+    the per-voxel volume-averaging bound is computed analytically (D6's "not a
+    fudge factor") from the voxel's radial extent.
+
+G3-D14. WHAT THE PLAN DELIBERATELY DOES NOT OPTIMISE. The DDA walk is written
+    for clarity first, with the hot-path rules obeyed (no allocation, no
+    virtual, no indirection per voxel) but no cleverness: no SIMD, no
+    hierarchical mesh, no per-cell mesh masking, no skipping of empty regions.
+    M13 MEASURES it, and the measurement is what any later optimisation has to
+    argue against. The Phase 6 precedent applies - measured and recorded, not
+    gated.
+
+G3-D15. WHAT G3 DOES NOT TOUCH (scope fence; each has its own stage):
+    the track recorder and transport::Instrumentation (G4); any app code at all
+    (G5/G6); the reduction's structure - G3 adds members to ChunkPartial and
+    one call beside commit_tallies, and changes no pool, drain, back-pressure
+    or scheduling logic; the accumulator's form (G2a settled it; add_zeros is
+    an addition, not a change); weight windows; any physics, process, sampler
+    or data file. A diff touching engine/src/transport beyond the scoring
+    blocks, or touching app/, means the fence has leaked.
+
+
+G3 IN THREE PARTS (G3a - G3c)
+-----------------------------
+
+Same reason G2 split, applied to this stage's risks: each part has ONE kind of
+failure and ONE way of being driven.
+
+  G3a - THE ESTIMATOR, STANDALONE (M1-M4). Geometry, bookkeeping, composition.
+        NOTHING IS WIRED: no loop scores a mesh, no Tallies slot exists, the
+        engine builds and every number is unchanged by construction because no
+        existing translation unit is touched. Driven by property tests and by a
+        dense reference implementation. The whole of O2's answer is in here.
+  G3b - WIRED (M5-M8). The slots, the three loops, the reduction, the gates.
+        This is the part where a defect can move a number, and every commit in
+        it carries an A/B against the mesh-off arm.
+  G3c - THE SEAM AND THE SURFACE (M9-M13). Scenario, compile(), CSV, CLI, the
+        committed example, measurements and close-out. Last, for G2c's reason:
+        a format cannot be exposed before the engine honours it.
+
+WHAT EACH PART LEAVES:
+  * after G3a the engine has a mesh estimator nothing calls - G1's TallySet
+    resting place and G2a's merge chain resting place, for the third time and
+    deliberately;
+  * after G3b a hand-wired run can score a mesh at any thread count and get the
+    same answer, and no scenario can ask for one;
+  * after G3c the stage is closed and G4 starts from a finished estimator.
+
+
+G3 WORK PACKAGES, IN COMMIT ORDER (M1 - M13)
+--------------------------------------------
+
+Each numbered item is ONE COMMIT, and the granularity is chosen so that each
+one can be got right on its own: every commit below either adds a new file
+nothing includes yet, or changes one seam with an A/B that says it changed
+nothing else. The suite is green at every commit.
+
+Two commits can move a number, and only two: M6 (the photon/neutron loop) and
+M7 (the electron loop) - and both are supposed to move NOTHING, which is what
+their A/Bs assert. Everything else is structurally incapable of it, and the
+plan says so per commit rather than leaving it to be inferred.
+
+
+G3a - THE ESTIMATOR, STANDALONE (M1-M4; P9.11)
+..............................................
+
+M1  MeshGrid: THE GEOMETRY ONLY (G3-D1). New header + TU, included by nothing.
+    The AABB, the dims, index<->(i,j,k), voxel centre and volume, the
+    parametric slab clip of (origin, direction, length) against the box, and
+    the Amanatides-Woo walk handing (index, length) to a template callback.
+    Construction refuses: a non-finite or inverted box, a zero extent on any
+    axis, a zero count on any axis.
+    TESTS, and this is the commit where property tests earn their keep because
+    every one of them is cheap and none of them needs physics:
+      * PATH LENGTH IS CONSERVED: over some thousands of pseudo-random
+        segments (fixed seed), the sum of scored lengths equals the clipped
+        length to a tight relative tolerance, and equals `length` exactly for
+        segments wholly inside;
+      * EVERY EMITTED INDEX IS IN RANGE, and the visited sequence is
+        face-adjacent (each step changes exactly one of i, j, k by exactly 1);
+      * AXIS-PARALLEL segments (one or two direction components exactly zero)
+        walk a single row - the classic DDA division-by-zero trap, driven at
+        all three axes and both signs;
+      * DEGENERATE AND EDGE CASES, each its own assertion: zero length; a
+        segment entirely outside (costs the slab test and scores nothing); one
+        that starts exactly on a face; one that ends exactly on a face; one
+        that runs along a voxel boundary; one that clips through a corner; one
+        that starts inside and leaves; one that starts outside and enters.
+    Cannot move a number: nothing includes it.
+
+M2  THE SPARSE BOOKKEEPING (G3-D3, G3-D4). Two things, together because the
+    second is unusable without the first and the first has no other consumer:
+    MomentAccumulator::add_zeros(n) (five lines, beside merge(), same algebra),
+    and SparseHistoryAccumulator (touched list, queued flags, commit, settle,
+    settled, dirty, merge, clone_empty, clear) in its own header.
+    TESTS:
+      * add_zeros AGAINST THE DENSE TRUTH: for a range of (sample, n0), the
+        closed form matches n0 calls to add(0.0) - count EXACTLY, mean and m2
+        to 1e-14 relative - and add_zeros(0) is inert;
+      * SPARSE == DENSE: drive a SparseHistoryAccumulator and a
+        BinnedHistoryAccumulator with the same scripted score/commit sequence
+        (sparse and dense patterns, empty histories, one bin, many bins) and
+        compare every bin's count exactly and mean/m2 tightly;
+      * SETTLE IS IDEMPOTENT, and settling an empty accumulator is a no-op;
+      * THE REFUSALS, each driven to its exception: merging an unsettled
+        source; reading an unsettled tally; merging or clearing with a history
+        open (the G2-D5 rule, inherited); merging a shape mismatch; merging
+        with self;
+      * CLEARED-THEN-REUSED IS IDENTICAL TO FRESHLY BUILT (the pool's
+        contract, pinned the way G2 pinned it for the other tallies).
+    Cannot move a number: add_zeros has no caller yet and the new type has no
+    consumer.
+
+M3  MeshResponse (G3-D5). The step-function response, its edges, its binary
+    search, its zero-outside rule, and the named constructor that builds one
+    from a FluxToDoseTable using fold_flux_to_dose's own geometric-midpoint
+    rule.
+    TESTS: an empty response is R = 1 everywhere; a built-from-table response
+    returns exactly the coefficient fold_flux_to_dose would use for each bin
+    (compared against a direct call, not against a copy of the formula);
+    out-of-grid energies give 0 on both sides and at both endpoints;
+    construction refuses non-ascending edges, a length mismatch, a negative
+    coefficient.
+    Cannot move a number: nothing includes it.
+
+M4  tally::MeshTally (G3-D1's composition; D6's two modes). MeshGrid +
+    SparseHistoryAccumulator + MeshResponse behind the tally interface the rest
+    of the stack already speaks: score(origin, direction, length, energy,
+    weight), commit(), settle(), dirty(), clone_empty(), same_shape_as(),
+    merge(), clear(), and the readers (voxel_flux = mean per-history score /
+    voxel volume, voxel_relative_error, voxel_results, and the mode-B per-voxel
+    spectrum). Mode is fixed at construction (the TrackLengthTally precedent).
+    The cap is checked here (G3-D6), with both numbers in the message.
+    ARCHITECTURE.md gains the MeshTally seam and the write-up's tallies chapter
+    gains the mesh estimator - IN THIS COMMIT, per the standing rule, because
+    this is the commit where the estimator exists.
+    TESTS, all on synthetic segments with no transport anywhere:
+      * a single known segment through a known grid deposits known lengths in
+        known voxels, in both modes;
+      * MODE-A / MODE-B CROSS-MODE IDENTITY (V-P9c, at the tally level and
+        therefore without a run): the same segment stream into a mode-A tally
+        with a built response and a mode-B tally folded afterwards agrees voxel
+        by voxel to round-off;
+      * flux normalisation: a uniform beam through a column of voxels gives
+        flux = length/volume per history, analytically;
+      * error bars exist and behave: two histories with different scores give a
+        non-zero relative error, and a voxel touched by no history reads mean 0
+        with R = 0 (the accumulator's documented zero-mean answer);
+      * the cap refuses, with the pool multiple in the message;
+      * the merge chain: left-fold of partials equals the whole (the G2-D3
+        form), shape mismatch refused, dirty refused, unsettled source refused,
+        cleared-then-reused identical to fresh.
+    Cannot move a number: still nothing includes it outside its own tests.
+
+G3a GATE: full suite green in Debug and Release, app ON and OFF, NSE_WERROR=ON;
+     the sparse-vs-dense equivalence green; every refusal driven to its
+     exception; ARCHITECTURE.md and the write-up updated in M4; NOTHING outside
+     engine/include/nse/tally, engine/src/tally and tests/engine/tally is
+     touched by the whole of G3a except moment_accumulator.hpp (add_zeros) and
+     the tests CMakeLists. A diff reaching engine/src/transport or
+     engine/src/sim here means the parts have leaked.
+
+
+G3b - WIRED (M5-M8; P9.12's engine half)
+........................................
+
+M5  THE SLOTS (G3-D7). transport::Tallies grows four mesh pointers;
+    tally_slots()/tally_slot_name() grow with them; ChunkPartial clones, merges
+    and clears them; the sizeof static_assert goes to 11; commit_tallies()
+    commits them and the new settle_tallies() settles them at chunk end.
+    NO LOOP SCORES ANYTHING YET - the slots exist and stay null.
+    TESTS: a ChunkPartial built from a wiring carrying a mesh clones it empty
+    and merges it back (extending the existing chunk-partial cases rather than
+    duplicating them); two mesh slots pointing at one object are refused by
+    require_distinct_tally_slots; the sizeof assertion is the guard that this
+    commit is complete.
+    Cannot move a number: every new slot is null in every existing call site,
+    and the A/B is the whole existing suite.
+
+M6  THE PHOTON AND NEUTRON LOOPS SCORE THE MESH (G3-D2). The generic FlightLoop
+    captures the pre-move position, resolves its species mesh slot once at
+    construction beside species_flux_, and scores (origin, direction, d) into
+    the species-blind and species slots after the move. One null check each.
+    TESTS:
+      * MESH-OFF BIT-EXACTNESS: a run with no mesh wired is bit-identical to
+        the same run before this commit - and, more sharply, RNG-draw-identical
+        (the draw_index pin the E3/E5 default-off precedent uses);
+      * TOTAL LENGTH IDENTITY (G3-D2's payoff): with a mesh containing the
+        whole geometry, the sum over voxels of the mean scored length equals
+        the whole-geometry TrackLengthTally's mean track length, EXACTLY in the
+        no-clip case;
+      * MESH vs PER-CELL FLUX: the mesh summed over the voxels of one cell
+        agrees with that cell's TrackLengthTally within combined error bars
+        (the second half of V-P9b).
+    This commit and M7 are the two that could move a number. The first test
+    above is the assertion that they did not.
+
+M7  THE ELECTRON LOOP SCORES SUB-MOVES (G3-D8). Each straight sub-move of the
+    condensed-history step is scored with its own origin, direction and length,
+    at the step-start energy.
+    TESTS: the total-length identity of M6, asserted SEPARATELY IN EACH MS MODE
+    - off, legacy hinge, exact boundaries - because the four move shapes are
+    the thing being got right; a two-voxel mesh straddling a known hinge shows
+    the deflected half in the correct voxel (the assertion that would fail if
+    the chord had been scored); mesh-off bit-exactness and draw-index identity
+    as in M6.
+
+M8  THE GATES (V-P9b, V-P9a extended). The analytic uncollided-flux comparison
+    in the homogeneous single-shell cylinder (G3-D13), with the per-voxel
+    volume-averaging bound computed analytically and a negative control that
+    goes red on a wrong mu; and V-P9a extended to compare per-VOXEL
+    (count, mean, m2, max) across threads = 1, 2, 3, 8 at an explicit chunk,
+    with the existing negative control (seed + 1). The Debug per-history audit
+    (V-P9i) is asserted still strict with a mesh live and threads > 1.
+    The threaded cases are tagged [threads] and the NSE_THREADS_CASE_FLOOR
+    moves with them - the floor is asserted by the suite, so forgetting is a
+    red run rather than a quiet gap.
+    Cannot move a number: tests only.
+
+G3b GATE: V-P9b green with its negative control; V-P9a green per voxel at
+     1/2/3/8 threads; V-P9i green with a mesh live; mesh-off bit-exactness and
+     draw-index identity green for all three loops; the full suite green in
+     Debug and Release, app ON and OFF. Scope check: outside engine/include/nse
+     /transport, engine/src/transport, engine/include/nse/sim (chunk_partial),
+     engine/src/sim (chunk_partial, simulation) and tests/, this part changes
+     NOTHING - the scenario, the CLI, the app, the workflows and the runners
+     are G3c's.
+
+
+G3c - THE SEAM AND THE SURFACE (M9-M13; P9.12's product half)
+.............................................................
+
+M9  THE FORMAT, WRITTEN FIRST (G3-D10; D3's contract-first rule). docs/
+    scenario_format.md gains section 3.9 `[tally.mesh]`: every key, its type,
+    its range, what it means when disabled, and a worked example; section 4's
+    catalogues and section 5's canonical-form ordering updated to include it;
+    section 6's versioning paragraph states why this is additive and stays
+    format_version = 1. NO CODE IN THIS COMMIT - the document is the thing
+    being reviewed, which is what G1's P9.1 did.
+
+M10 THE SCENARIO HALF. MeshTallySpec in scenario.hpp (plain data, no member
+    functions - D1's containment rules); validate() rules for it, numbered
+    after the existing R23 and each with its own hard-error test (bounds
+    ordered and finite, counts >= 1, cap not exceeded, mode/species/response
+    known, mode-B edges ascending and covered by the named table, a response
+    named in mode A that is not in the catalogue); reader and writer in
+    scenario_io.cpp with the canonical section order.
+    TESTS: round-trip both directions (byte-exact write(read(f)), field-exact
+    read(write(s)) with bit-exact doubles), one hard-error test per new rule,
+    an old-format file with no `[tally.mesh]` still loads (the additive
+    promise), and `nse_cli print` idempotence unchanged.
+
+M11 compile() WIRES IT (G3-D9), one branch in scenario_compile.cpp; TallySet
+    owns the mesh and views it into the right slot; RunSetup exposes it as a
+    reader.
+    TESTS: a compiled meshed run equals a hand-wired one bit-for-bit (the
+    existing compiled-vs-hand-wired A/B pattern extended); a scenario with no
+    mesh wires four null slots; and G3-D12's claim asserted - the committed
+    cask WITH the new mesh section reproduces every pre-M11 physics number
+    bit-for-bit, which is this stage's V-P9h.
+
+M12 THE EXPORT AND THE CLI (G3-D11, G3-D12). write_mesh_slice_csv() in
+    report.cpp with its golden-header test; `nse_cli --mesh-slice AXIS:INDEX`
+    with its usage text and its process cases (accepted, refused, and the
+    values it refuses - an unknown axis, a missing colon, an out-of-range
+    index, an empty or leading-dash value, per the flag conventions G2c wrote
+    down); examples/cask.nse gains the 8x8x8 mesh; mesh_slice.csv joins the
+    cross-thread comparison's file list in scripts/check_cross_thread_csv.cmake
+    - AND, because that script's rules are part of the check (the G2c rule),
+    the rules case in tests/process/ is extended to cover the new file rather
+    than assumed to.
+    The process-case floor moves with the new cases.
+
+M13 MEASUREMENT AND CLOSE-OUT. Measured, recorded, NOT gated (Phase 6
+    precedent): the mesh's cost per flight segment at 8^3, 32^3 and 64^3 and in
+    both modes; commit cost sparse vs the dense sweep at those sizes, which is
+    the number O2 asked for and the justification for G3-D3; settle + merge +
+    clear per chunk at those sizes against G2's 0.37 us cask figure (G2-O3);
+    peak RSS for a meshed run against the predicted pool multiple; and whether
+    a larger chunk pays at mesh sizes (G2-O3's open question, which this stage
+    is the first able to answer). Numbers into the stage log.
+    docs/edge_cases.txt entries: the closed-form zero-fill vs adding zeros one
+    at a time; a segment outside the mesh; a segment on a voxel face; the pool
+    memory multiple; mode A with a CONTINUOUS response not equalling mode B
+    (G3-D5's rejected arrangement, written down so nobody re-derives it as a
+    bug); an unsettled read being a refusal. README gains the new CLI flag.
+
+G3c GATE: the format document reviewed before the parser; round-trip and one
+     hard-error test per new rule green; the compiled-vs-hand-wired A/B green;
+     the committed cask's physics numbers bit-identical across M11; the new CLI
+     flag's process cases green (accepted AND refused); the cross-thread CSV
+     comparison green with mesh_slice.csv in it and its rules case extended;
+     the measured numbers recorded and nothing gating on them; ARCHITECTURE.md,
+     scenario_format.md, the write-up, edge_cases.txt and README updated in the
+     same commits as the code they describe.
+
+
+G3 STAGE GATE
+-------------
+
+G3 is done when all three part gates are green AND, re-checked at the close on
+the source the stage finally lands on rather than on the commits that
+introduced it:
+  * V-P9b and V-P9c green, each with a negative control that goes red;
+  * V-P9a green including per-voxel moments, at explicit thread counts;
+  * V-P9i green with a mesh live and threads > 1;
+  * the full suite green in Debug and Release, NSE_BUILD_APP ON and OFF;
+  * the sanitiser leg green on both jobs - and the tsan job's selection now
+    covers a MESHED threaded case, which is the direct answer to G2-O2's
+    complaint that the thread checker only sees what the threaded tests
+    exercise;
+  * every physics number downstream of M11 bit-identical to before it;
+  * the measured costs recorded in the stage log, and anything surprising in
+    edge_cases.txt.
+
+
+G3 RISKS / OPEN QUESTIONS
+-------------------------
+
+G3-O1. THE ZERO-FILL IS THE STAGE'S LOAD-BEARING CLEVERNESS. Everything else
+    here is plumbing; G3-D3(b) is an algebraic identity that, if wrong, gives
+    means and error bars that are wrong by a factor nobody would spot in a
+    heatmap (the picture would still look like a heatmap). It is mitigated the
+    only way that kind of risk can be: it lands ALONE, in M2, with a dense
+    reference implementation to compare against, before anything can consume
+    it. If it ever looks doubtful, the fallback is exact and cheap to reach -
+    settle() by calling add(0.0) n0 times - at a cost that is only paid once
+    per chunk.
+G3-O2. MERGE AND SETTLE COST AT MESH SIZES (G2-O3, inherited and now
+    answerable). Both are O(voxels) per chunk. At the default cap that is 2M
+    accumulators per chunk of 1024 histories; at the cask's per-history cost
+    that is negligible, and for a fast photon-only run it may not be. M13
+    measures it, and the answer may be "use a larger chunk with a large mesh",
+    which is a documented knob rather than a code change.
+G3-O3. THE DEFAULT CAP IS A JUDGEMENT, NOT A MEASUREMENT (G3-D6). 2M
+    accumulators is chosen from what a heatmap reads at and what a pool
+    affords, before M13 has measured anything. If M13's numbers argue for a
+    different default, this is the one number in the stage that should move on
+    evidence - and it must move BEFORE G5 ships a GUI that lets a user pick a
+    resolution, because after that the default is a compatibility constant.
+G3-O4. THE POOL MULTIPLE IS REPORTED, NOT ENFORCED. A CLI user who asks for a
+    5M-accumulator mesh on sixteen threads gets a number printed and then an
+    allocation failure. That is acceptable for a tool whose user typed the
+    numbers; it is NOT acceptable for the GUI, and G5 owns the enforcement
+    (D6's "a GUI must not be able to OOM the machine by typing 512 into a
+    box"). Recorded here so G5 inherits it as a requirement rather than
+    rediscovering it as a crash.
+G3-O5. MODE B IS BUILT AND BARELY CONSUMED IN THIS STAGE. Its consumer is G6's
+    click-a-voxel spectrum panel; G3 ships it with the cross-mode identity and
+    a slice export and nothing that reads a per-voxel spectrum interactively.
+    The risk is the ordinary one of building ahead of a consumer, and it is
+    accepted for D6's stated reason - the mode is what makes the cheap mode
+    trustworthy, so it has to exist for V-P9c to mean anything.
+G3-O6. THE ELECTRON SUB-MOVE WIRING IS THE MOST LIKELY PLACE FOR A QUIET
+    DEFECT (G3-D8). A wrong sub-move placement conserves length and misplaces
+    it, which no scalar tally can see. M7's hinge test is the mitigation and it
+    is deliberately a POSITIONAL assertion, not a total.
+G3-O7. G2-O8 (do the standalone drivers retire into nse_cli?) STAYS OPEN and
+    G3 does not move it; it is still G6's.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
