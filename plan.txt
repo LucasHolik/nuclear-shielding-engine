@@ -4391,7 +4391,9 @@ below reopened it for six fixes; the durable half of that review is recorded
 there and the stage closed again on its source. A SECOND READING then reopened
 it for three more - one of them inside the first reading's own fix - and its
 durable half is recorded below that. Closed again on the source those three
-landed on.]
+landed on. A THIRD READING drove the same twelve chunks over that source and
+found NOTHING, and ran the one thing neither of the others could - the
+asan-ubsan job, this leg's slow half - so the stage stays closed.]
 
 
 G2c REVIEW - THE DURABLE HALF
@@ -4576,6 +4578,115 @@ identical but for 64 bytes of embedded timestamp. Lint in full under the
 pinned pair, all three thread-safety drivers green.
 NOT RUN HERE, unchanged: macOS, Windows, the container, the asan-ubsan job,
 Debug at NSE_BUILD_APP=ON, and the four uncommitted microbenchmarks.
+
+
+G2c REVIEW - THE THIRD READING
+..............................
+
+The same diff a third time - 790af94 to the head the two readings above left,
+their nine fixes included - chunk by chunk on review_changesG2c.txt's plan,
+with every chunk DRIVEN rather than read. NOTHING FOUND, and that is the
+result: the first reading found six, the second found three of which one was
+inside the first's own fix, and a third pass that breaks the same guards on
+purpose and cannot make any of them lie is what says the seam is finally
+still. Every number below was run in that session on one 4-core x86-64 Linux
+container, g++ 13.3.0 for the ordinary legs and clang 18.1.3 for the
+sanitiser one.
+
+WHAT WAS DRIVEN.
+
+  * THE SUITE. Release 508/508 and Debug 508/508 at NSE_BUILD_APP=OFF with
+    NSE_WERROR=ON. The diff re-counted rather than re-read: 25 files, and 23
+    files / 1421 insertions / 145 deletions excluding the PDF and the change
+    log, which is that log's own DIFF AT A GLANCE to the digit.
+  * THE PARSER, both sides of every endpoint it states: --chunk 0 and 1,
+    --threads 1024 and 1025, --threads 0, the uint64 overflow, a leading '-',
+    an empty value, a following option, the equals form, and either flag on
+    `validate`. Every refusal exit 2 and never 1.
+  * THE ABSENT FLAG, proved a second way rather than re-proved the first: a
+    run with NO flags against one with an explicit --threads 1 --chunk 1024,
+    same seed, writes byte-identical deposition and all three spectra and a
+    summary.csv differing only in `seconds`. The command line's defaults
+    really are the struct's.
+  * THE PROGRESS STREAM: one line per callback at ~1 s (four lines from a
+    4 s run, stamped 1.03 / 2.08 / 3.14 and the final), no carriage return
+    anywhere, and a byte-empty stderr under --quiet.
+  * THE CROSS-THREAD CSV CHECK, every rule and every path it has. The
+    positive (15.4 s); the chunk-50-against-64 control still moving all three
+    files; the arithmetic refusal at one chunk and at exactly four; the
+    missing-CLI and missing-scenario paths naming the resolved path; a
+    corrupted arm reported as a determinism failure; the two paths no case
+    covers ("was not written by both arms" and "a header and no data rows")
+    driven by hand; and the rules case itself made to fail by putting
+    list(POP_FRONT) back, where it goes red naming the semicolon - so S1's
+    control is connected to S1's fix. Plus one probe STRONGER than the
+    shipped step, because a fix deserves an endpoint past the one that failed
+    before it: 200 histories at chunk 10, --threads 1 against --threads 16 on
+    a four-core box - four times oversubscribed - is byte-identical too.
+  * THE WHOLE engine-headless JOB NATIVELY (scripts/ci-linux.sh
+    engine-headless): configure, build, 508/508, the CLI checks and the CSV
+    step, green end to end.
+  * THE [threads] SELECTION: 16, composed 8 / 7 / 1 as recorded; -L on a
+    missing label exits 0 and 8 under --no-tests=error; and the floor driven
+    red by untagging one case, which reports "only 15 ... floor is 16" as ONE
+    bullet - R2's fix holding at the only moment anyone reads it.
+  * THE PROCESS-CASE FLOOR, re-counted from both sides: 25 unconditional
+    cases (two under /dev/full, three under nse_app, 30 in the file), 27
+    registered on this host, and a floor of 28 failing the configure naming
+    the shortfall. S3's correction stands.
+  * THE SANITISER LEG, both jobs. The mutual exclusion refused by hand, and
+    check_sanitiser_exclusion driven RED against a throwaway repo that fails
+    to configure for an unrelated reason. The tsan job end to end - 16/16, no
+    race, plus the threaded CLI run - on a host whose sanitiser runtimes were
+    absent until this session installed them, which drove
+    require_sanitised_link into failing fast first, exactly as it is meant
+    to. And `leg_compiler_sanitiser` driven red from EACH half separately,
+    the workflow's tsan configure and the runner's, each failure naming the
+    file and the two counts. THE asan-ubsan JOB TOO, which is the one thing
+    the two readings above left unrun and the one leg no fast check covers:
+    508/508 in 1530 s of ctest plus the three CLI checks, no ASan or UBSan
+    report, on this source. So C8's edit to the root CMakeLists is now
+    driven on both jobs rather than on one.
+  * THE MEASUREMENTS' SHAPE: 1.00 / 1.78 / 2.95 / 3.21 on four cores, flat
+    past them, and a chunk sweep of 8.92-10.27 s at one thread, NOT monotonic
+    and fastest at the smallest chunk - so G2-O5 stays undone on this host as
+    well.
+  * THE DOCUMENTATION, swept independently and compared with C10's and R4's
+    lists afterwards: no stale "until stage G2", no "nightly" outside the
+    recorded history, and no --threads left anywhere as the
+    accepted-and-refused example. README's every clause checked against
+    behaviour - `chunk` as given, `threads` as resolved (--threads 0 writes
+    threads,4 here), and the stdout report carrying seed, histories, chunk
+    and threads. The committed PDF rebuilt under Typst 0.15.0, identical but
+    for 60 bytes of embedded timestamps.
+  * LINT IN FULL under the pinned pair: clang-format 22.1.8 over 207 files,
+    ruff 0.16.1 over 55, `ruff check` clean, and all three thread-safety
+    drivers at 218 / 116 over 44 / 75. `ci parity`: 2 legs, 9 workflow jobs,
+    7 runners.
+
+TWO THINGS LOOKED AT AND LEFT, written down so a fourth reading does not
+re-derive them:
+  * check_cross_thread_csv_rules.cmake's write_case() takes a `header`
+    parameter nothing reads - all four calls pass "" and the header is chosen
+    inside from the file name. Dead weight rather than a defect: the optional
+    fourth argument still lands where the ARGC test looks for it, and a
+    careless removal of the parameter would turn the determinism control RED
+    rather than quiet;
+  * that file and check_sanitiser_exclusion.cmake each interpolate a CAPTURED
+    tool output into a `failures` element, which is the one way R2's rule (no
+    semicolon in a failure message) can be broken by someone other than the
+    message's author. Left alone because it was driven and does not bite: the
+    only outputs those two can capture are this project's own check messages,
+    which carry no semicolon, plus CMake's error preamble, which carried none
+    in the unrelated-failure control run here.
+
+ALSO IN THIS READING'S COMMIT, and not a finding: one line of C7's edge-case
+entry in docs/edge_cases.txt was 115 characters where that file wraps at 79 -
+the only such line in its 2546 - so the paragraph is re-wrapped.
+
+WHAT THIS READING DID NOT CLOSE, unchanged: macOS, Windows and the container
+(no Docker daemon on this host), Debug at NSE_BUILD_APP=ON, and the four
+uncommitted microbenchmarks.
 
 
 VALIDATION GATES (V-P9a - V-P9j)

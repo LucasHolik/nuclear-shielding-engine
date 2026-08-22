@@ -2493,12 +2493,13 @@ engine/src/sim/simulation.cpp, engine/include/nse/sim/run_options.hpp)
 * THE DEFAULT CHUNK IS A COMPATIBILITY CONSTANT NOW, not a tuning knob with a
   reasonable starting value (Phase 9 G2c C7). `--chunk` reaches the command
   line here, and "EVERY ERROR BAR MOVED IN ITS LAST ULPS A SECOND TIME" above
-  says what it does to the arithmetic: it selects the summation order, so two runs of one scenario at one seed with
-  different chunk sizes differ in the last digits of every mean and second
-  moment. What that makes of the DEFAULT, 1024, is the part worth writing
-  down: a scenario file does not carry a chunk size, and every committed
-  expectation in the suite runs at the default, so CHANGING 1024 WOULD BE A
-  THIRD PROJECT-WIDE LAST-ULP SHIFT - in a commit that would look like tuning.
+  says what it does to the arithmetic: it selects the summation order, so two
+  runs of one scenario at one seed with different chunk sizes differ in the
+  last digits of every mean and second moment. What that makes of the DEFAULT,
+  1024, is the part worth writing down: a scenario file does not carry a chunk
+  size, and every committed expectation in the suite runs at the default, so
+  CHANGING 1024 WOULD BE A THIRD PROJECT-WIDE LAST-ULP SHIFT - in a commit that
+  would look like tuning.
   Said at the field in run_options.hpp for the same reason it is said here.
   ACCEPTABLE, because the alternative is worse in both directions: hiding the
   knob would leave an input that moves the output off the command line where
