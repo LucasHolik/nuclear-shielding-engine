@@ -24,8 +24,15 @@ the offline data pipeline, and the docs.
 It does NOT cover the third-party source vendored into this tree, the
 third-party libraries the build downloads, or the nuclear data committed under
 data/. Those carry their own terms, and this licence cannot and does not
-relicense them. THIRD_PARTY.md names each one, where it came from, and what is
-known about its terms.
+relicense them. THIRD_PARTY.md names each one, where it came from, and what its
+distributor actually says, checked at source rather than assumed.
+
+One item there is unresolved and is flagged rather than buried: the NIST XCOM
+and ESTAR tables under data/photon/ and data/electron/ are NIST Standard
+Reference Data, which NIST states may not be reproduced without prior
+permission. They are validation references that no runtime code path reads, and
+THIRD_PARTY.md sets out the three ways to close it. Do that before this
+repository is made public.
 
 The copyright line above is informational. 0BSD imposes no attribution
 requirement: you need not reproduce it, credit the author, or carry this notice

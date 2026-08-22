@@ -267,10 +267,18 @@ rather than a condition.
 
 It covers the code written for this project and nothing else. The vendored glad
 loader, the four libraries the build downloads, and the nuclear data under
-`data/` carry their own terms, set out in
-[`THIRD_PARTY.md`](THIRD_PARTY.md) — which also records the one thing still to
-confirm before this repository is made public: redistribution terms for the
-derived data binaries in `data/processed/`.
+`data/` carry their own terms, set out in [`THIRD_PARTY.md`](THIRD_PARTY.md),
+each checked at source.
+
+One of those is unresolved. The EPICS2017- and ENDF/B-VIII.0-derived binaries in
+`data/processed/` are fine — IAEA-NDS permits adaptation with acknowledgement,
+and the ENDF library is distributed without terms to breach. The **NIST XCOM and
+ESTAR tables** in `data/photon/` and `data/electron/` are the exception: they are
+NIST Standard Reference Data, which NIST states may not be reproduced without
+prior permission. They are validation references no runtime path reads, and
+`THIRD_PARTY.md` gives three ways to close it — the cheapest being to fetch them
+on demand rather than commit them. Settle it before making this repository
+public.
 
 Nothing here is qualified against any regulatory standard. The validation ladder
 (`docs/physics_and_simulation.pdf`, chapter 13) says what has been checked and
