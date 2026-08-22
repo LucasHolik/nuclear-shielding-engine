@@ -4388,7 +4388,10 @@ WHAT WAS NOT RUN, which is the part worth carrying:
 
 THE STAGE IS CLOSED. G3 can start from a finished reduction. [The G2c REVIEW
 below reopened it for six fixes; the durable half of that review is recorded
-there and the stage closed again on its source.]
+there and the stage closed again on its source. A SECOND READING then reopened
+it for three more - one of them inside the first reading's own fix - and its
+durable half is recorded below that. Closed again on the source those three
+landed on.]
 
 
 G2c REVIEW - THE DURABLE HALF
@@ -4502,6 +4505,77 @@ files, ruff 0.16.1 over 55, and all three thread-safety drivers (218 / 116
 over 44 / 75), every number matching the stage gate's; and app-smoke under
 xvfb with software GL both with the data present and with data/ moved away.
 NOT re-run here: Debug at NSE_BUILD_APP=ON, and the asan-ubsan job.
+
+
+G2c REVIEW - THE SECOND READING
+...............................
+
+The same diff read again, INCLUDING the six fixes above, by a reader who had
+not written them. THREE FINDINGS, and the shape of these is worth recording
+too: ONE OF THEM IS IN A FIX THE FIRST READING MADE, and it is the finding
+that matters.
+
+  S1. A SEMICOLON IN A CELL LABEL LET THREE FILES OF ZEROS PASS THE
+      CROSS-THREAD CSV CHECK - R1's defect, back, through R1's own remedy.
+      file(STRINGS) escapes a `;` in the data, so the lines come back one
+      element per line; a CMake list is only a string, and EVERY list()
+      command that REBUILDS one drops that escaping. R1 dropped the header
+      with list(POP_FRONT), which therefore shattered every row carrying a
+      semicolon into fragments and left the scan reading a FRAGMENT's
+      second-to-last field - the wrong field, which is what R1 was about.
+      Measured: three files whose every score is zero and whose one label
+      reads `Shield 1, layer 2; inner` PASS the shipped check, the fragment
+      `0,"Shield 1` scoring on its `1`; and the failure message, when it does
+      fire, counts fragments rather than rows. The header is SKIPPED during
+      the scan now, so nothing rebuilds the list, and the row count is read
+      from the line count. The rules case gained a fifth control that goes red
+      against the pre-fix script and green against the fixed one.
+      WHY THE FIRST READING'S RE-PROBE MISSED IT, because that is the durable
+      part: it re-probed the VERDICTS on a semicolon fixture and they were
+      right - on a label with no digit before the semicolon. A guard re-probed
+      after a fix has to be probed at the endpoint the fix moved, not at the
+      one that failed before it.
+  S2. THE CONTAINER RUNNER RUNS THE CSV COMPARISON AND ITS HELP SAYS IT DOES
+      NOT. C7 added the step to five files and updated the job's description
+      in three; the two missed are ci-linux-docker.{sh,bat}, the pair that
+      shares one job body - which for a Mac or Windows host is the only way to
+      run the Linux leg locally. docker/README.md's "What it proves" table had
+      the same hole. Found by reading the five callers' HELP TEXT side by side
+      rather than their invocation lines, which is the half the first reading
+      checked and which is correct.
+  S3. THE PROCESS-CASE FLOOR'S COMMENT MISCOUNTS ITS OWN GUARDS. R6's
+      paragraph says the `/dev/full` and `nse_app` guards hold "the remaining
+      six"; they hold five, two and three, against 25 unconditional and 30 in
+      the file. The floor of 25 is right and stays. Driven from both sides:
+      this host registers 27, a floor of 28 fails naming the shortfall.
+
+THE RULE THIS READING ADDS: A FIX TO A GUARD IS A NEW GUARD, AND OWES THE SAME
+NEGATIVE CONTROL AS THE ORIGINAL. The first reading's rule was that a check's
+rules ship unproven unless something drives them; S1 is the corollary it did
+not state, and it cost the same defect twice.
+
+WHAT THIS READING DROVE, on the fixed source: Release 508/508 and Debug
+508/508; scripts/ci-linux.sh engine-headless natively end to end, including
+the CSV step; the tsan job 16/16 with no race plus its threaded CLI run, on a
+host where the sanitiser runtimes had to be installed first - which drove
+require_sanitised_link's pre-flight into failing fast, as designed; TSan's
+exitcode=66 re-derived from a racing two-thread program, with and without the
+leg's TSAN_OPTIONS; --clean removing both build directories with one job
+selected; the shared-cache refusal that makes two directories necessary; the
+sanitiser-exclusion case driven RED on an unrelated configure failure; `ci
+parity` driven red by dropping the compiler from one half of the leg and by
+dropping `tsan` from one front end's default list; the [threads] selection at
+16 with its composition 8/7/1, `-L` on a missing label exiting 0 and 8 with
+--no-tests=error, and ADD_TAGS_AS_LABELS read in the pinned Catch2's own
+CatchAddTests.cmake; the thread scaling (1.00 / 1.88 / 2.97 / 3.62 on four
+cores, flat past them) and the chunk sweep (5.94-6.15 s at one thread,
+non-monotonic) - so G2-O5 stays undone on this host too; every R
+bit-identical at one thread and four with every FOM scaling by exactly the
+wall-clock speed-up; and the committed PDF rebuilt under Typst 0.15.0,
+identical but for 64 bytes of embedded timestamp. Lint in full under the
+pinned pair, all three thread-safety drivers green.
+NOT RUN HERE, unchanged: macOS, Windows, the container, the asan-ubsan job,
+Debug at NSE_BUILD_APP=ON, and the four uncommitted microbenchmarks.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
