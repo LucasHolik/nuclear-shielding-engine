@@ -345,8 +345,11 @@ endif()
 # six that could have gone unnoticed were C7's own. So: adding still cannot
 # BREAK this, but a change that moves the lean count should carry it, and the
 # G2c review moved it. Every one of the 25 is registered unconditionally -
-# outside the `if(EXISTS "/dev/full")` and `if(TARGET nse_app)` guards, which
-# hold the remaining six - so no platform can be short of it.
+# outside the two guards below, which hold five cases between them (two under
+# `if(EXISTS "/dev/full")` and three under `if(TARGET nse_app)`, 30 in the file
+# altogether) - so no platform can be short of 25. Counted rather than said:
+# this host, Linux with /dev/full and NSE_BUILD_APP=OFF, registers 27, and a
+# floor of 28 fails the configure naming the shortfall.
 set(NSE_PROCESS_CASE_FLOOR 25)
 set(NSE_CATCH_CASE_FLOOR 450)
 

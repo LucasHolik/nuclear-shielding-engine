@@ -17,7 +17,8 @@
 #
 # The CI workflow (.github/workflows/ci.yml) has five Linux jobs:
 #     build-test       Release + -Werror, engine + app + tests   (ubuntu leg)
-#     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement)
+#     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
+#                      plus the cross-thread-count CSV comparison (~16 s)
 #     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules

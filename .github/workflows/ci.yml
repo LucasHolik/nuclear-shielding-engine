@@ -325,8 +325,8 @@ jobs:
       #
       # A STEP, not a job, so the `jobs` dropdown needs no new entry and this
       # rides the platform matrix above. The arms, the comparison set (which
-      # deliberately excludes summary.csv — it carries `seconds`, the FOM and
-      # `threads`, all of which differ BY DESIGN), the explicit `--chunk` that
+      # deliberately excludes summary.csv — it carries `seconds` and
+      # `threads`, both of which differ BY DESIGN), the explicit `--chunk` that
       # makes the threaded arm actually spawn workers, and the "not empty, not
       # all zeros" assertions live in the script: this step exists in five
       # files, and `ci parity` compares job NAMES rather than job bodies, so
