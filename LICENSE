@@ -1,0 +1,39 @@
+Zero-Clause BSD (0BSD)
+
+Copyright (C) 2025-2026 Lucas Holik
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+WHAT THIS COVERS, AND WHAT IT DOES NOT
+
+This licence covers the code and documentation written for this project: the
+engine, the CLI, the GUI application, the tests, the build system, the scripts,
+the offline data pipeline, and the docs.
+
+It does NOT cover the third-party source vendored into this tree, the
+third-party libraries the build downloads, or the nuclear data committed under
+data/. Those carry their own terms, and this licence cannot and does not
+relicense them. THIRD_PARTY.md names each one, where it came from, and what is
+known about its terms.
+
+The copyright line above is informational. 0BSD imposes no attribution
+requirement: you need not reproduce it, credit the author, or carry this notice
+in copies. It is stated so the provenance of the code is on the record, not to
+create an obligation.
+
+The warranty disclaimer, by contrast, is load-bearing. This is a Monte Carlo
+radiation-transport code. Its validation ladder is documented and its
+acceptance gates are automated, but nothing here has been qualified against any
+regulatory standard, and no result it produces should be relied upon as a
+radiation-safety figure without independent verification.

@@ -257,3 +257,22 @@ loader/interpolation/mixture stack, so a stale or mismatched binary fails
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).
 - `data/photon/` — NIST XCOM reference data (validation reference only).
 - `data/electron/` — NIST ESTAR reference data (validation reference only).
+
+## Licence
+
+[0BSD](LICENSE) — use, copy, modify and distribute for any purpose, with no
+obligation to credit the author or carry the notice. It is the most permissive
+OSI-approved licence there is; the copyright line in `LICENSE` is informational
+rather than a condition.
+
+It covers the code written for this project and nothing else. The vendored glad
+loader, the four libraries the build downloads, and the nuclear data under
+`data/` carry their own terms, set out in
+[`THIRD_PARTY.md`](THIRD_PARTY.md) — which also records the one thing still to
+confirm before this repository is made public: redistribution terms for the
+derived data binaries in `data/processed/`.
+
+Nothing here is qualified against any regulatory standard. The validation ladder
+(`docs/physics_and_simulation.pdf`, chapter 13) says what has been checked and
+against what; no output should be used as a radiation-safety figure without
+independent verification.
