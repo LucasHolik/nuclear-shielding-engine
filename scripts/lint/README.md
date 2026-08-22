@@ -120,6 +120,7 @@ wants to read it, this checker's own tests first.
   maps onto the project's SOLID seams.
 - **`CLAUDE.md`** — the CI convention: why `lint` is one platform, and why every
   preprocessor-skipped region has to be declared.
-- **`plan.txt`** (`G2b-C0`…`C0f`) — how this got here and every review pass over
-  it since.
+- **`plan.txt`** (`G2b-C0`…`C0f`, one line each since the G2 log was
+  consolidated) — how this got here. The review passes themselves are in the
+  commit messages: `git log --grep="G2b-C0"`.
 - **`docs/edge_cases.txt`** — the behaviours that are odd, correct, and staying.
