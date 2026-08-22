@@ -84,7 +84,16 @@ jobs:
     # outcome worse than red.
     timeout-minutes: 120
     steps:
+      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
+      # became LFS objects, actions/checkout does not fetch them by default -
+      # it writes the ~130-byte POINTER files instead. The build would then
+      # succeed and the tests would fail inside the loader's payload SHA-256
+      # check, which reads as corrupt nuclear data rather than as data that was
+      # never fetched. That is a bad half-hour for whoever meets it, so the
+      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       # Its own cache key: these deps are built with -fsanitize and must never
       # be handed to an ordinary job, nor take one of theirs.
       - name: Cache FetchContent deps
@@ -178,7 +187,16 @@ jobs:
     # generous — a leg that times out reports nothing at all.
     timeout-minutes: 60
     steps:
+      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
+      # became LFS objects, actions/checkout does not fetch them by default -
+      # it writes the ~130-byte POINTER files instead. The build would then
+      # succeed and the tests would fail inside the loader's payload SHA-256
+      # check, which reads as corrupt nuclear data rather than as data that was
+      # never fetched. That is a bad half-hour for whoever meets it, so the
+      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:
