@@ -130,6 +130,42 @@ public:
       max_score_ = other.max_score_;
   }
 
+  // Fold in `n` samples of EXACTLY ZERO, in closed form (plan G3-D3(b)).
+  //
+  // WHY THIS EXISTS. A mesh tally's history walks forty voxels out of five
+  // million, and the 4,999,960 it missed each need one genuine sample of zero
+  // — a voxel that scored nothing is a sample of nothing, and dropping it
+  // would inflate that voxel's mean and destroy its error bar. Paying that as
+  // 4,999,960 calls to add(0.0) per history is what makes an unconditional
+  // per-history sweep cost more than the transport it measures (plan O2). So
+  // the sparse bookkeeping defers the zeros and folds them in once per chunk,
+  // through here.
+  //
+  // IT IS NOT AN APPROXIMATION. Adding a batch of n0 zeros is a merge with a
+  // partial of (count n0, mean 0, M2 0), so it is Chan's combination above with
+  // mean_B = 0 and M2_B = 0 substituted in — the same algebra, one rounding
+  // instead of n0:
+  //   delta = 0 - mean;  M2 += mean^2 * na*n0/(na+n0);  mean *= na/(na+n0)
+  // The empty case needs no branch: na = 0 makes both factors 0 and leaves a
+  // zero mean and a zero M2 with count n0, which is what n0 zeros are.
+  //
+  // max_score is deliberately UNTOUCHED, and that is exact rather than an
+  // approximation for a reason that holds however negative the scores get:
+  // max_score_ starts at 0.0 and only ever rises (add() only raises it, merge()
+  // only takes the larger of two, and both start there), so it is >= 0.0
+  // always, and max(max_score_, 0.0) is max_score_ whatever the sample.
+  void add_zeros(std::uint64_t n)
+  {
+    if(n == 0)
+      return; // inert, so a settled accumulator can be settled again
+    const double na = static_cast<double>(count_);
+    const double n0 = static_cast<double>(n);
+    const double total = na + n0;
+    m2_ += mean_ * mean_ * (na * n0 / total);
+    mean_ *= na / total;
+    count_ += n;
+  }
+
   // Back to a freshly constructed accumulator. The reduction CLEARS a merged
   // partial and hands it back to the pool rather than destroying it, so this
   // has to leave nothing behind: cleared then re-used must be identical to
