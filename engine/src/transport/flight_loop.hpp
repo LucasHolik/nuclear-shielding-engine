@@ -66,7 +66,8 @@ public:
   FlightLoop(const geometry::Navigator &nav, Physics physics, LoopConfig cfg,
              Tallies tallies)
       : nav_(nav), phys_(std::move(physics)), cfg_(std::move(cfg)),
-        tallies_(tallies), species_flux_(phys_.species_flux_slot(tallies))
+        tallies_(tallies), species_flux_(phys_.species_flux_slot(tallies)),
+        species_mesh_(phys_.species_mesh_slot(tallies))
   {
     // The bump must clear the geometry layer's crossing tolerance by orders
     // of magnitude, or a bumped particle could re-report the surface it just
@@ -161,6 +162,18 @@ public:
       // Move, scoring track length in this cell — both the species-blind flux
       // and this loop's own species slot (N5-D2; the slot was resolved once at
       // construction, so this is one extra null-check, no ParticleType branch).
+      //
+      // THE MESH TAKES THE SAME MOVE AS A SEGMENT (G3-D2): the pre-move
+      // position, the direction, and `d` ITSELF — not the endpoint. Handing it
+      // (p0, p1) would make it recover the length as |p1 - p0|, which differs
+      // from `d` in its last ulps, and the identity M6 rests on — the mesh's
+      // total scored length equals the flux tally's total track length — could
+      // then only ever be asserted to a tolerance. The loop passes what it
+      // already holds and nothing is recomputed. `from` is captured
+      // unconditionally: three doubles beside a find_cell and an exponential
+      // draw, and taking it inside the branch would mean reconstructing an
+      // origin rather than remembering one.
+      const core::Vec3 from = p.position;
       p.position += p.direction * d;
       if(tallies_.flux)
         tallies_.flux->score(static_cast<std::size_t>(cell), p.weight, d,
@@ -168,6 +181,10 @@ public:
       if(species_flux_)
         species_flux_->score(static_cast<std::size_t>(cell), p.weight, d,
                              p.energy);
+      if(tallies_.mesh)
+        tallies_.mesh->score(from, p.direction, d, p.energy, p.weight);
+      if(species_mesh_)
+        species_mesh_->score(from, p.direction, d, p.energy, p.weight);
 
       if(d_bound <= d_coll)
       {
@@ -392,6 +409,9 @@ private:
   // compile-time Physics policy at construction; null when unwired (every
   // pre-N5 run) so the scoring block pays nothing.
   tally::TrackLengthTally *species_flux_ = nullptr;
+  // And its per-species MESH slot (G3-D7), resolved the same way at the same
+  // moment; null when unwired, which is every run that did not ask for a mesh.
+  tally::MeshTally *species_mesh_ = nullptr;
 };
 
 } // namespace nse::transport::detail
