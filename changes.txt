@@ -469,13 +469,13 @@ Three defects, all in the composition rather than the arithmetic:
    bin) and after (both zero, history still counted).
    TrackLengthTally::bin_of, which MeshTally::bin_of was copied from, had the
    identical hole and is fixed in the same change — the property is the three
-   spellings agreeing, not any one of them. No committed number moved, as far
-   as this session measured it: the whole suite is green in RELEASE either
-   side of the change (558/558 before, 560/560 after — the two new cases),
-   validation ladder included. The Debug leg had not reported when this was
-   committed; see VERIFICATION AT REVIEW below. The fix can only narrow
-   (energies that WERE binned stop being binned), so a run it moved would be
-   one already carrying a NaN. Pinned by a new case in each file.
+   spellings agreeing, not any one of them. No committed number moved, and
+   that is measured rather than argued: the whole suite is green in Release
+   either side of the change (558/558 before, 560/560 after — the two new
+   cases) and in Debug after it (560/560), validation ladder included. The
+   fix can only narrow (energies that WERE binned stop being binned), so a
+   run it moved would be one already carrying a NaN. Pinned by a new case in
+   each file.
 
 2. THE CAP'S MEMORY FIGURES DISAGREED WITH THE CAP'S OWN MESSAGE (fixed).
    checked_size divides by 1024^2 and labelled it "MB"; the comment block
@@ -532,6 +532,8 @@ VERIFICATION AT REVIEW (what was actually run in that session)
   Release, NSE_BUILD_APP=OFF, NSE_WERROR=ON
     before the fixes   558 / 558 ctest cases, green
     after the fixes    560 / 560 ctest cases, green (the two new cases)
+  Debug,   NSE_BUILD_APP=OFF, NSE_WERROR=ON
+    after the fixes    560 / 560 ctest cases, green (934.9 s on 4 cores)
   lint, all of it, after the fixes:
     clang-format 22.1.8 --dry-run --Werror over 218 files, clean
     ruff 0.16.1 format --check, 55 files already formatted
@@ -546,13 +548,12 @@ VERIFICATION AT REVIEW (what was actually run in that session)
     BinnedHistoryAccumulator; the two mesh modes against each other. Figures
     quoted in the review section above.
 
-  DEBUG WAS STILL RUNNING WHEN THIS WAS COMMITTED. The Debug build was
-  configured, built clean with -Werror, and registered the same 560 cases;
-  its ctest run had not finished. Debug is the leg that turns on MeshGrid's
-  unit-vector assertion and the per-history energy-conservation audit, so it
-  is the one that matters most for a tally change and it is NOT yet a green
-  result anyone should quote. Nothing here should be merged on the strength
-  of the Release leg alone.
+  DEBUG MATTERS MOST HERE and it is green: it is the leg that turns on
+  MeshGrid's walk-direction assertion and the per-history energy-conservation
+  audit, so a tally change that passed only in Release would have been worth
+  nothing. The first commit of this review went out before that run finished
+  and said so rather than implying a green nobody had seen; this is the
+  result, and it is a pass.
 
   NOT RE-RUN, and nothing in these fixes could move them: the sanitiser leg
   (both jobs), the cross-thread CSV comparison, the cask smoke, and the app

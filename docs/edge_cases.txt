@@ -2648,10 +2648,10 @@ PHASE 9 G3a — THE MESH ESTIMATOR, STANDALONE
   identity (V-P9c) the step-function response exists to make exact, sitting
   between two functions added in the same stage. TrackLengthTally::bin_of,
   which MeshTally::bin_of was copied from, had the same hole and is fixed in
-  the same change. NO COMMITTED NUMBER MOVED, as far as it was measured:
-  the full suite is green in RELEASE either side of the change (558/558
-  before, 560/560 after), validation ladder included. The fix can only ever
-  narrow -
+  the same change. NO COMMITTED NUMBER MOVED, and that is measured rather
+  than argued: the full suite is green in Release either side of the change
+  (558/558 before, 560/560 after) and in Debug after it (560/560),
+  validation ladder included. The fix can only ever narrow -
   it takes energies that WERE being binned and stops binning them - so a run
   whose numbers it moved would be a run already carrying a NaN energy, and
   none of the pinned ones is.
