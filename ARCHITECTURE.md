@@ -33,8 +33,10 @@ format), `nse::tally::dose_tables` (the committed coefficient sets, moved out of
 test fixtures), and a third top-level target, `nse_cli`. No physics changed
 except one reviewed exception: the two rival "Air" compositions were merged in
 favour of the NIST dry-air mixture, rounded to three decimals (G1-D3, recorded
-with its deviations in `docs/edge_cases.txt`). Threading,
-the mesh tally, track capture and the GUI panels are stages G2–G6.
+with its deviations in `docs/edge_cases.txt`). Threading (G2) has landed since,
+and so has the mesh estimator's standalone half (G3a) — both described in their
+own sections below; wiring the mesh into the loops and the scenario (G3b/G3c),
+track capture and the GUI panels are the rest of G3–G6.
 
 The previous milestone, **Phase 8 stage N5 (integral validation + close-out)** —
 the storage cask runs its design case end to end: a Cf-252-like Watt source in
