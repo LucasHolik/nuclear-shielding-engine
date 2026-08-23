@@ -1,0 +1,429 @@
+CHANGES — PHASE 9 STAGE G3a (THE MESH ESTIMATOR, STANDALONE)
+============================================================
+
+Branch: claude/g3-implementation-part-one-xf2luu
+Base:   main @ 3391428
+Scope:  plan.txt "STAGE G3 - DETAILED IMPLEMENTATION PLAN", part one of three
+        (G3a, work packages M1-M4). Parts G3b (M5-M8) and G3c (M9-M13) are
+        NOT in this branch — see WHAT IS NOT HERE at the foot.
+
+Five commits, four of them one work package each, plus one documentation
+correction:
+
+  4babd7d  G3 M1: MeshGrid, the mesh tally's geometry and nothing else
+  1d2a515  G3 M2: the sparse bookkeeping, and the zero-fill in closed form
+  ac88151  G3 M3: MeshResponse, and one definition of the bin midpoint rule
+  b9d6ec3  G3 M4: tally::MeshTally, the composition, and G3a's resting place
+  de5708e  ARCHITECTURE: the intro still called the mesh tally a future stage
+
+
+WHAT THIS STAGE IS FOR
+----------------------
+
+Every tally the project had answers a question about a region named in
+advance — a cell, a surface, an energy bin. A MESH answers one nobody named:
+it lays a grid over the geometry and reports what happened in each voxel,
+which is what a dose heatmap is and what G5/G6's "click a voxel, read its
+spectrum" panel needs underneath it.
+
+What makes it a different kind of stage from G1 and G2 is that THIS IS THE
+FIRST TALLY WHOSE SIZE IS PART OF THE DESIGN. A per-cell flux tally on the
+committed cask is ~210 accumulators, so every piece of per-history
+bookkeeping in the tally stack was written as an unconditional sweep over
+every bin — correct, and free at that size. A 64^3 mesh with 20 energy bins
+is 5.2 MILLION accumulators and the same sweep costs more than the transport
+it is measuring (plan O2). That is what M2 exists to answer, and it lands
+alone, before anything is wired to anything.
+
+G3a leaves an estimator that NOTHING CALLS. No transport loop scores a mesh,
+no `transport::Tallies` slot exists, no scenario can ask for one. That is the
+plan's own resting place and it is deliberate: it is the last point at which
+the whole part is structurally incapable of moving an existing number.
+
+
+M1 — MeshGrid: THE GEOMETRY ONLY (G3-D1)
+-----------------------------------------
+
+NEW: engine/include/nse/tally/mesh_grid.hpp, engine/src/tally/mesh_grid.cpp
+     tests/engine/tally/test_mesh_grid.cpp (15 cases)
+
+A regular Cartesian grid of uniform voxels over an axis-aligned box: the
+corners and counts, index <-> (i, j, k) with i OUTERMOST and k fastest (the
+ordering G3-D11's CSV slice will walk), voxel centre and volume, the
+parametric slab clip of a segment against the box, and the Amanatides-Woo
+3D-DDA walk handing (voxel index, path length) to a TEMPLATE callback.
+
+No accumulators, no energy, no weight, no state — so its only failure mode is
+a wrong voxel or a lost millimetre, and it is drivable by property tests over
+random segments with no transport and no physics anywhere near it.
+
+THE SEGMENT IS (origin, direction, length), NOT (p0, p1) — G3-D2. The loops
+already hold exactly those three; recovering the length as |p1 - p0| would
+differ from the loop's own `d` in its last ulps, which would leave G3b's
+cheapest and strongest cross-check ("the mesh's total scored length equals
+the flux tally's total track length") assertable only to a tolerance.
+`direction` must be a unit vector, asserted in Debug.
+
+Construction refuses: a non-finite or inverted box, a zero extent on any
+axis, a zero count on any axis, a voxel-count product that would wrap
+std::size_t, and a box too small to divide without a voxel edge underflowing
+to zero.
+
+TWO BEHAVIOURS DECIDED HERE RATHER THAN DISCOVERED LATER (both in
+docs/edge_cases.txt):
+  * A GRAZE SCORES NOTHING. A segment touching the box at a single point —
+    entering exactly at a corner, or running along the outside of a face —
+    carries no path length, so the walk returns before emitting rather than
+    marking a voxel touched with a zero it would be given at settle() anyway.
+  * AN EXACT CORNER EMITS A ZERO-LENGTH VISIT. Two boundary crossings
+    coincide and the DDA still steps ONE axis per iteration, so the diagonal
+    neighbour is reached by way of a face neighbour the segment spends no
+    distance in. Kept, because it is what makes the emitted sequence
+    face-adjacent (each step changes exactly one of i, j, k by exactly 1) —
+    the property the walk is tested on — and because it costs nothing
+    numerically: a voxel scored 0.0 during a history is exactly the zero
+    sample settle() would have folded in for it.
+
+A third is recorded rather than papered over: THE WALK'S TOTAL LENGTH
+TELESCOPES, so it equals the clipped length exactly only when it emits once.
+A segment crossing k boundaries agrees to a few ulps per crossing; a segment
+inside one voxel emits `length` itself, unmodified.
+
+TESTS: path length conserved over 4000 pseudo-random segments at a fixed
+seed, WITH A FLOOR ON EACH OF THE THREE POPULATIONS (wholly inside, clipped,
+missed) so the sweep cannot quietly degenerate into 4000 assertions about
+misses; every emitted index in range and the sequence face-adjacent, with a
+floor on the longest walk for the same reason; axis-parallel segments walking
+a single row at all three axes and both signs (the classic DDA
+division-by-zero trap); index round-trip over every voxel; and one case each
+for zero length, a segment wholly outside, one starting on a face (outer face
+in, outer face out, interior face both ways), one ending on a face, one
+running along a voxel boundary, one through an exact corner, one starting
+inside and leaving, one starting outside and entering, one clipping through a
+corner of the box, and the single-voxel case whose emitted length is the
+caller's `d` bit for bit.
+
+
+M2 — THE SPARSE BOOKKEEPING (G3-D3, G3-D4)
+-------------------------------------------
+
+CHANGED: engine/include/nse/tally/moment_accumulator.hpp (add_zeros)
+NEW:     engine/include/nse/tally/sparse_history_accumulator.hpp
+         tests/engine/tally/test_sparse_history_accumulator.cpp (15 cases)
+
+This is the load-bearing commit of the stage (G3-O1): everything else here is
+plumbing, and this is an algebraic identity that, if wrong, gives means and
+error bars wrong by a factor nobody would spot in a heatmap — the picture
+would still look like a heatmap. It lands ALONE, against a dense reference,
+before anything can consume it.
+
+THE PROBLEM. BinnedHistoryAccumulator::commit() loops over every bin. A
+history that walked forty voxels out of five million still pays five million
+add() calls — and the zeros are not optional: a voxel that scored nothing in
+a history is a genuine sample of zero there, and dropping it would inflate
+every mean and destroy every error bar in the mesh.
+
+THE ANSWER, IN TWO HALVES:
+  (a) THE BUFFER REMEMBERS WHAT IT TOUCHED. The first score into a bin in a
+      history pushes it onto a touched list (a per-bin `queued` byte says
+      whether it is already there); commit() walks that list alone, so it
+      costs O(bins this history touched).
+  (b) THE ZEROS ARE FOLDED IN ONCE PER CHUNK, IN CLOSED FORM. New method
+      MomentAccumulator::add_zeros(n): adding a batch of n zeros is Chan's
+      combination — the merge the accumulator already implements — against a
+      partial of (count n, mean 0, M2 0):
+          M2 += mean^2 * na*n0/(na+n0);  mean *= na/(na+n0);  count += n0
+      O(1) per bin however many histories it missed. The empty case needs no
+      branch: na = 0 makes both factors 0. max_score is deliberately
+      untouched, and that is EXACT rather than an approximation however
+      negative the samples get, because max_score starts at 0.0 and only ever
+      rises, so max(max_score, 0) is max_score.
+
+WHAT IT COSTS: one rounding instead of n0, so the result is not bit-identical
+to adding the zeros one at a time. That is a difference from a reference
+NOTHING IN THE PROJECT COMPUTES, it moves no committed number, and it is the
+better of the two arithmetics rather than a concession. Asserted rather than
+assumed, and carried in docs/edge_cases.txt.
+
+SETTLING IS EXPLICIT AND AN UNSETTLED READ IS A REFUSAL (G3-D4). Between a
+commit and the next settle() the per-bin counts legitimately disagree with
+the history count. That is fine mid-flight and a wrong number at every door
+it could leave by — the shape of the G2-D5 dirty flag, so it gets the same
+treatment: results() throws, merge() throws on an unsettled SOURCE (it cannot
+settle a const one, and settling silently is how a partial that was never
+finished gets folded in as though it had been) and settles ITSELF. The order
+of merge()'s refusals is part of the contract and runs from the checks that
+must not depend on there being state to corrupt (self, shape) down to the
+ones that do (dirty either side, unsettled source), and only then mutates.
+
+settled() answers the O(1) question — "has settle() run since the last
+commit" — and not the O(bins) one, which would report true for a history that
+happened to touch every bin. The difference is written down at the method:
+the cost is that a caller whose histories touch everything still has to call
+settle(), which is idempotent.
+
+open_history() is new relative to the dense type: a caller with a segment
+that scored nothing still has to open the history (G2-D5), and spelling it
+directly beats routing a sentinel bin through score().
+
+TESTS: add_zeros against n calls to add(0.0) over seven samples x five batch
+sizes, counts EXACTLY and mean/M2 to 1e-14 relative; add_zeros(0) bit-exactly
+inert; add_zeros on an empty accumulator; max_score left alone driven with
+all-negative samples; the whole buffer against BinnedHistoryAccumulator on
+six scripted patterns (one bin, one-touch-per-history, empty histories, a bin
+written several times in one history, the fully dense pattern, and a
+pseudo-random sparse one); settle idempotent and inert when empty; a
+committed history leaving the accumulator unsettled; every refusal driven to
+its exception (unsettled read, unsettled source, dirty merge / clear /
+settle, source-side dirty, shape mismatch, merge with self, and merge with
+self on a ZERO-BIN accumulator where there is nothing to corrupt); the left
+fold of partials against the whole; and cleared-then-reused bit-identical to
+freshly built.
+
+
+M3 — MeshResponse (G3-D5)
+--------------------------
+
+NEW:     engine/include/nse/tally/mesh_response.hpp
+         engine/src/tally/mesh_response.cpp
+         tests/engine/tally/test_mesh_response.cpp (6 cases)
+CHANGED: engine/include/nse/tally/dose.hpp, engine/src/tally/dose.cpp
+         (bin_midpoint_energy extracted; fold_flux_to_dose now calls it)
+
+The response a mode-A mesh weights its scores with, and it is a STEP FUNCTION
+over energy bins because of what that buys, not for convenience.
+
+Mode A scores w*l*R(E) into one accumulator per voxel; mode B tallies the
+spectrum and folds it afterwards. V-P9c asks the two to agree voxel by voxel
+to round-off, and that identity is what makes the cheap dose map trustworthy
+as the same map as the expensive one. THEY DO NOT AGREE FOR AN ARBITRARY R:
+fold_flux_to_dose evaluates its coefficient once per bin at the bin's
+geometric midpoint, while a mode-A tally handed the continuous log-log
+FluxToDoseTable would evaluate it at each segment's own energy. The
+difference is the curvature of h(E) across a bin — a REAL PHYSICAL
+DIFFERENCE, not a rounding one — so a gate written against it would either
+fail honestly or be weakened to a tolerance that proves nothing. A response
+piecewise-constant over the same bins makes the gate a genuine identity
+between two arrangements of one arithmetic.
+
+For that to hold, both routes must evaluate at the SAME energy, so the
+geometric-midpoint rule became ONE function, tally::bin_midpoint_energy, that
+fold_flux_to_dose and MeshResponse::from_flux_to_dose both call. Two copies
+would agree today and be free to drift. The change to fold_flux_to_dose is a
+pure refactor: same expression, same order, same operands.
+
+Three consequences, stated at the type: the null response (plain
+track-length flux, R = 1 everywhere) is an EMPTY MeshResponse rather than a
+null pointer, so the scoring path has no branch and the shape check no
+special case; an energy outside the grid scores ZERO, mirroring
+TrackLengthTally's out-of-range rule (bottom edge in the first bin, top edge
+in the last); and there is NO virtual and NO std::function anywhere near the
+scoring path, since a response is consulted once per segment, which is the
+order of a lookup.
+
+Construction refuses fewer than two edges, a length mismatch either way,
+non-ascending or equal or non-finite edges, and negative or non-finite
+coefficients. ZERO is allowed — a band the caller does not want scored is a
+legitimate response, and it keeps every mesh score >= 0, which is what
+add_zeros' max_score argument rests on. from_flux_to_dose propagates
+std::out_of_range for a grid the table does not cover: dose coefficients are
+never extrapolated silently.
+
+TESTS: the empty response is 1 at every energy including ones no table
+covers; constant across a bin and zero outside the grid at both ends, both
+endpoints, and for infinity and NaN; a BUILT response's coefficients compared
+against a DIRECT call to fold_flux_to_dose over a one-hot spectrum, so no
+copy of the midpoint formula is re-typed in the test either; a whole spectrum
+folded through the response equalling the fold itself; a grid past the
+table's coverage refused; every construction refusal; and equality being
+exact to one ulp.
+
+
+M4 — tally::MeshTally (G3-D1's composition, D6's two modes, G3-D6's cap)
+-------------------------------------------------------------------------
+
+NEW:     engine/include/nse/tally/mesh_tally.hpp
+         engine/src/tally/mesh_tally.cpp
+         tests/engine/tally/test_mesh_tally.cpp (13 cases)
+CHANGED: ARCHITECTURE.md (the Tallies seam)
+         docs/physics_and_simulation.typ + .pdf (a new "mesh estimator"
+         section in the tallies chapter)
+
+MeshGrid + SparseHistoryAccumulator + MeshResponse behind the interface the
+rest of the stack already speaks: score(origin, direction, length, energy,
+weight), commit(), settle(), settled(), dirty(), histories(), clone_empty(),
+same_shape_as(), merge(), clear(), and the readers voxel_flux,
+voxel_relative_error, voxel_results and voxel_spectrum.
+
+The geometry and the bookkeeping have their own files and their own cases, so
+what this one owns is the composition: a wrong MODE or a wrong NORMALISATION.
+
+TWO MODES, FIXED AT CONSTRUCTION (the TrackLengthTally precedent). Mode A is
+response-weighted, one accumulator per voxel; mode B is voxels x energy bins,
+bin fastest so a voxel's spectrum is contiguous. The two constructors are
+distinguished by their second parameter's TYPE and neither has a default on
+it: a default would make `MeshTally(grid, {})` ambiguous BETWEEN TWO MODES,
+which is the one ambiguity worth turning into a compile error. The null
+response is spelled `MeshResponse{}` and reads unmistakably at the call site.
+
+Normalisation is `mean per-history score / voxel volume`, exactly what
+TrackLengthTally does per cell. voxel_spectrum is mode-B only and throws in
+mode A rather than answering with the single response-weighted number under a
+spectrum's name. The readers bounds-check the voxel and bin (they will be
+reached from a GUI eventually) and refuse an unsettled tally through the
+accumulator.
+
+THE CAP, AND D6'S MEMORY FIGURE CORRECTED RATHER THAN INHERITED. D6 set 16M
+accumulators and called it ~256 MB. sizeof(MomentAccumulator) is 32 bytes and
+the sparse buffer adds 9 more per bin, so 16M is 656 MB PER TALLY — and the
+reduction clones one per pool slot, which puts it past 6 GB on eight threads.
+The default is therefore 2M (~82 MB per tally, under a gigabyte across a
+ten-instance pool): a 128^3 response-weighted mesh, or 64^3 with 8 energy
+bins, both more resolution than a shielding heatmap reads at. The 64^3 x
+20-bin case is 5.2M and is an explicit opt-in, which is the right answer for
+a request that costs about 1.7 GB of pool. The exception quotes BOTH numbers
+— per tally and across the pool — because the one a user needs is the second,
+and the per-accumulator size is taken FROM THE TYPES rather than from prose,
+which is how the figure it replaces went wrong. The pool multiple is REPORTED
+and not enforced at run level: RunOptions is per-run and a tally is
+per-setup, so a run-level budget check would be a new cross-seam rule in a
+stage not otherwise touching the reduction (G3-O4 leaves the enforcement to
+G5, where a GUI can type 512 into a box).
+
+same_shape_as compares grid, mode, response and edges EXACTLY. THE CAP IS NOT
+PART OF THE SHAPE — it is a construction-time memory budget, not a property
+of the numbers — but clone_empty carries it over, so a pooled clone cannot be
+built with a budget its master would have refused.
+
+The header states the G3-D8 requirement the electron loop will have to meet
+(score once per straight SUB-MOVE, never the chord), so it is visible from
+the estimator and not only from the wiring commit that has to honour it.
+
+TESTS: a known segment through a known grid in both modes; out-of-response
+and out-of-spectrum energies and a segment that missed the mesh entirely,
+each scoring nothing and still opening the history; the flux normalisation
+against the analytic length/volume; error bars behaving, with a voxel nothing
+reached reading mean 0 and R = 0 rather than +inf; THE CROSS-MODE IDENTITY
+(V-P9c at the tally level, over 63 synthetic segments across 7 histories,
+with a floor on how many voxels came out non-zero, since the identity is
+worthless over an empty mesh); the cap refused with both numbers in the
+message and allowed when raised explicitly; mode B's edge grid refused when
+unusable; the left fold of partials against the whole; every merge refusal
+(shape mismatch on each of grid, mode, response and edges; merge with self;
+dirty destination; dirty source; unsettled source); the reader refusals; and
+cleared-then-reused bit-identical to fresh.
+
+
+DOCUMENTATION
+-------------
+
+ARCHITECTURE.md — the Tallies seam gains the three-object mesh estimator: why
+it is three objects, what the sparse commit and the closed-form zero-fill
+are for, why settling is explicit, and why the response is a step function.
+The intro paragraph's claim that threading and the mesh tally were both still
+ahead is corrected (de5708e); the stale half about G2 is fixed there because
+this branch is what made the sentence wrong about the mesh.
+
+docs/physics_and_simulation.typ (+ recompiled .pdf) — a new section
+"The mesh estimator" in the tallies chapter: the per-voxel track-length
+estimator, the two modes and why the second is what makes the first
+trustworthy, and why the zeros are the hard part, with the closed-form fold
+written out.
+
+docs/edge_cases.txt — a new "PHASE 9 G3a" section with five entries: a
+segment wholly outside or grazing the mesh; the zero-length visit through an
+exact corner; the telescoping total length; the closed-form zero-fill against
+adding the zeros one at a time; and the unsettled read being a refusal.
+
+NOTE ON SEQUENCING: the plan puts every edge_cases entry in M13. CLAUDE.md's
+standing rule is that they land in the same change as the behaviour, so they
+landed here instead — M1's arrived one commit late (in M2), which the rule
+says should not have happened and which the M2 commit message says out loud.
+
+
+BUILD WIRING
+------------
+
+engine/CMakeLists.txt — three new translation units (mesh_grid.cpp,
+mesh_response.cpp, mesh_tally.cpp).
+tests/CMakeLists.txt — four new test sources.
+
+No other build change. No floor in tests/CMakeLists.txt needed moving: the
+process-case, Catch-case and [threads]-case floors are floors, and this
+branch only adds cases (none of them threaded).
+
+
+VERIFICATION RUN IN THIS SESSION
+---------------------------------
+
+  Release, NSE_BUILD_APP=OFF, NSE_WERROR=ON   558 / 558 ctest cases, green
+  Debug,   NSE_BUILD_APP=OFF, NSE_WERROR=ON   558 / 558 ctest cases, green
+  Release, NSE_BUILD_APP=ON,  NSE_WERROR=ON   561 / 561 ctest cases, green
+                                              (the three extra are the
+                                              nse_app process cases, which
+                                              only register when nse_app is
+                                              built)
+  49 new Catch2 cases, all tagged [tally][mesh]
+  lint: clang-format 22.1.8 --dry-run --Werror over 218 files, clean
+        ruff 0.16.1 format --check, 55 files already formatted
+        thread safety, all three drivers through
+        scripts/lint/check_thread_safety_all.py:
+          classifier unit table   218 assertions over 64 declarations, green
+          engine AST scan         123 sources / 47 TUs, no shared mutable
+                                  state (clang 18.1.1)
+          checker self-test       75 assertions, green
+
+The app-ON build emits deprecation warnings from the VENDORED ImPlot sources
+(bitwise ops between different enumeration types). Those are pre-existing,
+come from FetchContent'd third-party code compiled outside the nse_warnings
+target, and are untouched by this branch.
+
+NOT RE-RUN HERE, and nothing in this branch could move them: the sanitiser
+leg (both jobs), the cross-thread CSV comparison, and the cask smoke. No
+transport, sim, CLI or app translation unit is touched, and nothing outside
+the new tests includes any of the new headers.
+
+ENVIRONMENT NOTE, not a repository change: the container had no git-lfs, so
+the nuclear data arrived as LFS pointer files and the configure was refused
+by the guard that exists to say so. Installing git-lfs and running `git lfs
+pull` fixed it. The guard behaved exactly as designed.
+
+
+WHAT IS NOT HERE
+----------------
+
+G3b (M5-M8) — the wiring. transport::Tallies does not grow its four mesh
+slots, ChunkPartial does not clone/merge/clear them, the sizeof static_assert
+is still 7 rather than 11, no commit_tallies/settle_tallies change, and none
+of the three transport loops scores a mesh. V-P9b (mesh vs the analytic
+uncollided flux) and the per-voxel extension of V-P9a (thread-count
+invariance) are not written.
+
+G3c (M9-M13) — the seam and the surface. No `[tally.mesh]` section in
+docs/scenario_format.md, no MeshTallySpec, no validate() rules, no reader or
+writer, no compile() branch, no write_mesh_slice_csv, no `--mesh-slice` flag,
+no mesh in examples/cask.nse, and mesh_slice.csv is not in the cross-thread
+comparison.
+
+M13's MEASUREMENTS — the cost per flight segment at 8^3 / 32^3 / 64^3 in both
+modes, sparse commit vs the dense sweep, settle+merge+clear per chunk against
+G2's 0.37 us cask figure, peak RSS against the predicted pool multiple, and
+whether a larger chunk pays at mesh sizes. None taken. G3-D14 says the DDA is
+written for clarity with the hot-path rules obeyed but no cleverness, and
+that M13 measures it; no optimisation should be argued for before those
+numbers exist.
+
+G3-O3 STAYS OPEN: the 2M default cap is a judgement, not a measurement. If
+M13's numbers argue for a different default it should move — and it must move
+BEFORE G5 ships a GUI that lets a user pick a resolution, after which it
+becomes a compatibility constant.
+
+Two small scope notes, both declared rather than discovered. The G3a gate
+says nothing outside engine/{include/nse,src}/tally and tests/engine/tally is
+touched except moment_accumulator.hpp and the tests CMakeLists. This branch
+also touches engine/CMakeLists.txt (unavoidable: M1/M3/M4 each add a
+translation unit), dose.hpp/dose.cpp (inside the allowed directories; the
+extraction is required by G3-D5's "one line, calling the same helper"), and
+ARCHITECTURE.md / the write-up / edge_cases.txt (required by M4 and by
+CLAUDE.md's standing rules). Nothing under engine/src/transport, engine/src/
+sim, cli/ or app/ is touched at all.
