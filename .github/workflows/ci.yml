@@ -227,7 +227,16 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
+      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
+      # became LFS objects, actions/checkout does not fetch them by default -
+      # it writes the ~130-byte POINTER files instead. The build would then
+      # succeed and the tests would fail inside the loader's payload SHA-256
+      # check, which reads as corrupt nuclear data rather than as data that was
+      # never fetched. That is a bad half-hour for whoever meets it, so the
+      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - name: Install Linux GLFW build deps
         if: runner.os == 'Linux'
         run: |
@@ -285,7 +294,16 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
+      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
+      # became LFS objects, actions/checkout does not fetch them by default -
+      # it writes the ~130-byte POINTER files instead. The build would then
+      # succeed and the tests would fail inside the loader's payload SHA-256
+      # check, which reads as corrupt nuclear data rather than as data that was
+      # never fetched. That is a bad half-hour for whoever meets it, so the
+      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:
@@ -378,7 +396,16 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
+      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
+      # became LFS objects, actions/checkout does not fetch them by default -
+      # it writes the ~130-byte POINTER files instead. The build would then
+      # succeed and the tests would fail inside the loader's payload SHA-256
+      # check, which reads as corrupt nuclear data rather than as data that was
+      # never fetched. That is a bad half-hour for whoever meets it, so the
+      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - name: Install Linux GLFW build deps + xvfb + software GL
         run: |
           sudo apt-get update
@@ -430,6 +457,12 @@ jobs:
           && contains(needs.plan.outputs.selected, 'ubuntu-latest') }}
     runs-on: ubuntu-latest
     steps:
+      # NO lfs: true here, and that is deliberate rather than an oversight.
+      # This is the one job that reads committed TEXT only - clang-format, ruff
+      # and the thread-safety checker - and never opens data/processed. Every
+      # LFS fetch is charged against the account's bandwidth quota, and this
+      # job would spend ~171 MB of it per run on files it does not read. If a
+      # lint step ever does need the binaries, this is the line to change.
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -503,7 +536,16 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
+      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
+      # became LFS objects, actions/checkout does not fetch them by default -
+      # it writes the ~130-byte POINTER files instead. The build would then
+      # succeed and the tests would fail inside the loader's payload SHA-256
+      # check, which reads as corrupt nuclear data rather than as data that was
+      # never fetched. That is a bad half-hour for whoever meets it, so the
+      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - name: Install Linux GLFW build deps
         if: runner.os == 'Linux'
         run: |

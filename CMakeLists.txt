@@ -182,6 +182,48 @@ else()
   target_compile_options(nse_warnings INTERFACE -Wall -Wextra -Wno-psabi $<$<BOOL:${NSE_WERROR}>:-Werror>)
 endif()
 
+# THE NUCLEAR DATA IS IN GIT LFS, AND A CHECKOUT WITHOUT IT LOOKS LIKE
+# CORRUPTION RATHER THAN LIKE A MISSING FETCH.
+#
+# data/processed/*.bin are LFS objects. Clone without git-lfs installed - or
+# run actions/checkout without `lfs: true` - and git writes the ~130-byte
+# POINTER file in their place. Everything then builds perfectly, and the
+# failure surfaces much later inside DataLibrary's payload SHA-256 check, whose
+# honest complaint is that the nuclear data does not match its digest. That
+# sends the reader hunting a data-corruption bug that does not exist.
+#
+# Caught HERE, at configure time, because this is the last moment the answer is
+# still cheap: before a full build, and with a message naming the actual remedy.
+# Checked by the pointer's magic string rather than by file size alone, so a
+# genuinely truncated binary is not mistaken for this.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/data/processed")
+  set(_nse_lfs_pointers "")
+  file(GLOB _nse_data_bins "${CMAKE_CURRENT_SOURCE_DIR}/data/processed/*.bin")
+  foreach(_bin IN LISTS _nse_data_bins)
+    file(SIZE "${_bin}" _bin_size)
+    if(_bin_size LESS 4096)
+      file(READ "${_bin}" _bin_head LIMIT 42)
+      if(_bin_head MATCHES "^version https://git-lfs")
+        get_filename_component(_bin_name "${_bin}" NAME)
+        list(APPEND _nse_lfs_pointers "${_bin_name}")
+      endif()
+    endif()
+  endforeach()
+  if(_nse_lfs_pointers)
+    string(REPLACE ";" ", " _nse_lfs_pointers_str "${_nse_lfs_pointers}")
+    message(FATAL_ERROR
+      "Nuclear data missing. These are Git LFS POINTER files rather than the "
+      "data itself: ${_nse_lfs_pointers_str}\n"
+      "This checkout fetched the pointers but not the objects, which means "
+      "git-lfs was not installed when it was made.\n"
+      "  Fix it in place:  git lfs install && git lfs pull\n"
+      "  (Debian/Ubuntu: apt-get install git-lfs; macOS: brew install "
+      "git-lfs; Windows: included with Git for Windows.)\n"
+      "In GitHub Actions this instead means the job's actions/checkout is "
+      "missing `with: lfs: true` - see .github/workflows/ci.yml.")
+  endif()
+endif()
+
 add_subdirectory(engine)
 
 # nse_cli (Phase 9 D14): engine-only, so it is built in EVERY configuration —

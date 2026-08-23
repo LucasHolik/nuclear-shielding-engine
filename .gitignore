@@ -1,13 +1,13 @@
 # DS Store
 .DS_Store
 
-# clang-format
-.clang-format
-
 # ruff
 .ruff_cache/
 
-# vscode
+# Editor state. NOT .clang-format, which is COMMITTED and required: it is the
+# style definition the lint job enforces (scripts/format.sh refuses a
+# clang-format whose version disagrees with the pin in its header), so a
+# checkout without it cannot run the check that gates the tree.
 .vscode/
 
 # Raw evaluated-data download cache — never committed (regenerate via

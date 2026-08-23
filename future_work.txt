@@ -347,5 +347,116 @@ price of putting Python in the engine's build for one case.
 
 
 -------------------------------------------------------------------------------
-FW-7  (next entry goes here)
+FW-7  NO STATIC ANALYSER: THE LINT JOB CHECKS STYLE, NOT SEMANTICS
+-------------------------------------------------------------------------------
+Status:   open, not blocking - no known defect is attributed to its absence
+Owner:    unassigned
+Raised:   2026-08-22 (project standards review)
+See also: .clang-format, scripts/format.sh, .github/workflows/ci.yml (lint),
+          scripts/lint/check_thread_safety.py
+
+The `lint` job runs two formatters and one bespoke semantic check. clang-format
+and ruff format decide how the source LOOKS; the thread-safety checker asks one
+specific semantic question (does the engine declare shared mutable state) and
+answers it well. Nothing asks the general one. ~20k lines of engine and ~22k of
+tests are read by a compiler at -Wall -Wextra and by nothing else.
+
+WHY IT IS WORTH HAVING HERE SPECIFICALLY, since the suite is thorough and the
+honest expectation is that a first run finds no live bug. The value is the class
+of defect tests are STRUCTURALLY unable to see, and this codebase has more of it
+than most: it is numerical, so an implicit double->float narrowing in an
+interpolation is wrong by an amount no assertion is looking for; it is
+index-heavy, so a signed/unsigned comparison in a table walk is correct until a
+grid grows; and it is a hot path deliberately written flat, which is exactly
+where a silent conversion hides. Those are not test failures. They are the
+things that pass every gate and are wrong anyway, and the ~1% XCOM comparison is
+not tight enough to notice a last-ulp conversion defect.
+
+It also has a second use this project would actually feel: clang-tidy enforces
+NAMING and interface conventions mechanically, which is currently done by
+reading. That is the same argument .clang-format already won.
+
+WHAT IT WOULD TAKE: a `.clang-tidy` at the root and a step in the `lint` job.
+Two design points, both worth settling before the first run rather than after:
+
+  1. START WITH A NAMED RULE SET, NOT THE DEFAULTS. This is the argument
+     pyproject.toml already makes for ruff at more length, and it applies with
+     more force here: clang-tidy's check list is enormous, several families
+     (fuchsia-*, altera-*) are for other people's house styles, and
+     `modernize-*` will rewrite the hot path in ways this project has explicit
+     opinions about. Name the families: bugprone-*, performance-*, portability-*
+     and a chosen slice of readability-* is a defensible start; cert-* and
+     cppcoreguidelines-* are the argument to have second.
+  2. IT NEEDS A COMPILATION DATABASE, which means -DCMAKE_EXPORT_COMPILE_COMMANDS
+     and a configure before the lint. That is a real change to what `lint`
+     costs: it is currently the one job that compiles nothing, runs on one
+     platform for that reason, and finishes in seconds. A clang-tidy step makes
+     it a job that must configure the tree - and then the SECOND question is
+     whether it stays one platform, since a compilation database is per-toolchain
+     and MSVC's would not be Linux's. Recommend it stay Linux-only and be
+     described as such in ci.yml, on the same footing as the thread-safety
+     check: it reads OUR source, and our source is the same bytes everywhere.
+
+EXPECT THE FIRST RUN TO BE LARGE. A codebase this size meeting a static analyser
+for the first time produces hundreds of findings, most of them taste. The
+failure mode is adopting everything at once, drowning, and turning the job off;
+the fix is the one FW-3 used for clang-format - land the config with a narrow
+set, fix the tree in a commit that does NOTHING else, then widen a family at a
+time.
+
+
+-------------------------------------------------------------------------------
+FW-8  NOTHING MEASURES WHICH CODE THE 508 TESTS ACTUALLY RUN
+-------------------------------------------------------------------------------
+Status:   open, not blocking - this is an unknown, not a known gap
+Owner:    unassigned
+Raised:   2026-08-22 (project standards review)
+See also: tests/CMakeLists.txt (the process-case floor and the inventory case),
+          .github/workflows/ci.yml (build-test, debug-build)
+
+The suite asserts its own SIZE - the process-case floor and the inventory case
+exist so a case that stops registering is an error rather than a smaller green
+run. Nothing asserts its REACH. 508 tests pass; which lines and which branches
+they execute is not measured anywhere, so "well covered" is a belief this
+project holds without evidence, which is the one kind of claim its own standards
+reject everywhere else.
+
+The expectation is that the main paths are covered thoroughly and that this
+would tell us little about them. That is not where the value is. Coverage is
+specifically good at the branch nobody exercises, and the ones to look at first
+are named because they are the ones that fail in the field:
+
+  * the throw paths - a cross-section table queried outside its coverage window,
+    a threshold below the evaluation's edge, a malformed .nse rejected by the
+    reader vs by validate(). docs/edge_cases.txt is a long list of behaviours we
+    believe are pinned; coverage is how you find the ones that are only
+    DESCRIBED.
+  * the geometry edge cases - a ray exactly on a surface, a degenerate CSG node,
+    a void run. These have tests; whether the tests reach the branch they are
+    named for is the question.
+  * the platform-conditional code, where an #if branch can be dead on the host
+    that measures it. Note the same caveat the thread-safety check carries and
+    scripts/lint/thread_safety_rules.txt already declares: a coverage report
+    describes the build it ran, so a Linux-only figure says nothing about the
+    MSVC branches.
+
+WHAT IT WOULD TAKE: gcov/llvm-cov are already present with the compilers we use,
+so the mechanism is a build flag (--coverage, or -fprofile-instr-generate
+-fcoverage-mapping under clang), a ctest run, and a report. As a LOCAL tool that
+is nearly free - a scripts/coverage.sh beside the CI runners, run when someone
+wants the answer.
+
+DO NOT MAKE IT A GATE, at least not first. A coverage PERCENTAGE as a required
+threshold is a metric that gets gamed the moment it is enforced, and this
+project's tests are written to pin behaviour rather than to touch lines - a
+number that pushed them the other way would make the suite worse. The useful
+artefact is the REPORT, read once per phase, with anything surprising in it
+turned into a test or an edge_cases.txt entry. If it ever becomes a CI job it
+belongs on the sanitiser leg's cadence, not the fast gate: an instrumented build
+plus a full run is minutes, and the fast gate stays fast by not acquiring jobs
+like this one.
+
+
+-------------------------------------------------------------------------------
+FW-9  (next entry goes here)
 -------------------------------------------------------------------------------

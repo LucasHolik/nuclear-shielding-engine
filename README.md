@@ -27,7 +27,20 @@ reference scenario.
 
 ## Prerequisites
 
-All platforms: **CMake ≥ 3.24** and a C++20 compiler.
+All platforms: **CMake ≥ 3.24**, a C++20 compiler, and **Git LFS**.
+
+Git LFS is not optional: the preprocessed nuclear data in `data/processed/`
+(~171 MB) is stored as LFS objects, and a clone made without it gets ~130-byte
+pointer files in their place. The build would then succeed and the tests would
+fail inside the data loader's checksum, which reads as corrupt nuclear data
+rather than as data that was never fetched — so the configure refuses that
+checkout outright and says how to fix it. Install it *before* cloning
+(`apt-get install git-lfs`, `brew install git-lfs`; it ships with Git for
+Windows), or repair an existing clone in place:
+
+```sh
+git lfs install && git lfs pull
+```
 
 - **Linux** — GCC ≥ 12 or Clang ≥ 15, plus the GLFW build dependencies:
   `sudo apt-get install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols`
@@ -229,8 +242,8 @@ the C++ loader (`nse::data::DataLibrary`, `CrossSectionTable`, `Material`) is
 written against that document alone and never sees an evaluated nuclear-data
 format.
 
-The binaries are a **regenerable cache**, committed for convenience and
-validated on every open by payload SHA-256. They, and the generated
+The binaries are a **regenerable cache**, stored in Git LFS (see Prerequisites)
+and validated on every open by payload SHA-256. They, and the generated
 `engine/include/nse/data/atomic_weights.hpp`, are produced by the offline Python
 pipeline; regenerate them with the commands in
 [`tools/data_pipeline/README.md`](tools/data_pipeline/README.md) (`fetch` →
@@ -257,3 +270,30 @@ loader/interpolation/mixture stack, so a stale or mismatched binary fails
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).
 - `data/photon/` — NIST XCOM reference data (validation reference only).
 - `data/electron/` — NIST ESTAR reference data (validation reference only).
+
+## Licence
+
+[0BSD](LICENSE) — use, copy, modify and distribute for any purpose, with no
+obligation to credit the author or carry the notice. It is the most permissive
+OSI-approved licence there is; the copyright line in `LICENSE` is informational
+rather than a condition.
+
+It covers the code written for this project and nothing else. The vendored glad
+loader, the four libraries the build downloads, and the nuclear data under
+`data/` carry their own terms, set out in [`THIRD_PARTY.md`](THIRD_PARTY.md),
+each checked at source.
+
+One of those is unresolved. The EPICS2017- and ENDF/B-VIII.0-derived binaries in
+`data/processed/` are fine — IAEA-NDS permits adaptation with acknowledgement,
+and the ENDF library is distributed without terms to breach. The **NIST XCOM
+and ESTAR tables** in `data/photon/` and `data/electron/` are the exception:
+they are NIST Standard Reference Data, which NIST states may not be reproduced
+without prior permission. They are validation references no runtime path reads,
+and `THIRD_PARTY.md` gives three ways to close it — the cheapest being to fetch
+them on demand rather than commit them. Settle it before making this repository
+public.
+
+Nothing here is qualified against any regulatory standard. The validation ladder
+(`docs/physics_and_simulation.pdf`, chapter 13) says what has been checked and
+against what; no output should be used as a radiation-safety figure without
+independent verification.
