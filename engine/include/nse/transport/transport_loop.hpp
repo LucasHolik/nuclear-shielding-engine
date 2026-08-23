@@ -20,6 +20,7 @@
 #include "nse/physics/process_manager.hpp"
 #include "nse/random/rng.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/surface_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/particle.hpp"
@@ -156,6 +157,16 @@ struct LoopConfig
 // bit-for-bit (the slots are unwired). When all four are present the partition
 // identity flux_photon + flux_neutron + flux_electron == flux holds bin by bin
 // exactly (V-N5e).
+//
+// `mesh` / `mesh_photon` / `mesh_neutron` / `mesh_electron` (Phase 9 G3-D7) are
+// the SPATIAL estimator's slots and they MIRROR THE FLUX FOUR EXACTLY - one
+// species-blind slot plus one per species, each loop resolving its own once at
+// construction beside its `flux` slot, all four default null. That mirroring is
+// the whole design: a mesh riding the existing `flux` slots as a second tally
+// type would need either a virtual score() on the flux path (forbidden - it is
+// consulted once per SEGMENT) or a variant (a branch per segment for a feature
+// that is off in most runs). Four pointers that are null is what "off" costs,
+// and it is the idiom this struct already uses seven times.
 struct Tallies
 {
   tally::SurfaceTally *transmission = nullptr;
@@ -165,24 +176,30 @@ struct Tallies
   tally::TrackLengthTally *flux_photon = nullptr;
   tally::TrackLengthTally *flux_neutron = nullptr;
   tally::TrackLengthTally *flux_electron = nullptr;
+  tally::MeshTally *mesh = nullptr;
+  tally::MeshTally *mesh_photon = nullptr;
+  tally::MeshTally *mesh_neutron = nullptr;
+  tally::MeshTally *mesh_electron = nullptr;
 };
 
 // THE SLOTS AS A FLAT LIST, AND THEIR NAMES, IN ONE PLACE - beside the struct
 // they describe, so nothing that walks the wiring can disagree with anything
 // else about what the slots are or what they are called. `sizeof(Tallies)` is
 // asserted against this count in sim/chunk_partial.hpp, which is what makes
-// "seven" a checked claim rather than a remembered one.
-inline std::array<const void *, 7> tally_slots(const Tallies &t)
+// "eleven" a checked claim rather than a remembered one.
+inline std::array<const void *, 11> tally_slots(const Tallies &t)
 {
-  return {t.transmission, t.uncollided,   t.flux,         t.deposition,
-          t.flux_photon,  t.flux_neutron, t.flux_electron};
+  return {t.transmission, t.uncollided,   t.flux,          t.deposition,
+          t.flux_photon,  t.flux_neutron, t.flux_electron, t.mesh,
+          t.mesh_photon,  t.mesh_neutron, t.mesh_electron};
 }
 
 inline const char *tally_slot_name(std::size_t i)
 {
   static constexpr const char *const kNames[] = {
-      "transmission", "uncollided",   "flux",         "deposition",
-      "flux_photon",  "flux_neutron", "flux_electron"};
+      "transmission", "uncollided",   "flux",          "deposition",
+      "flux_photon",  "flux_neutron", "flux_electron", "mesh",
+      "mesh_photon",  "mesh_neutron", "mesh_electron"};
   return kNames[i];
 }
 
@@ -202,7 +219,7 @@ inline const char *tally_slot_name(std::size_t i)
 // through a Simulation.
 inline void require_distinct_tally_slots(const Tallies &t, const char *who)
 {
-  const std::array<const void *, 7> slots = tally_slots(t);
+  const std::array<const void *, 11> slots = tally_slots(t);
   for(std::size_t i = 0; i < slots.size(); ++i)
   {
     if(slots[i] == nullptr)

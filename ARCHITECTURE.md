@@ -827,12 +827,16 @@ which is the stage's headline seam:
   all), refuses a wiring it was not cloned from, refuses a master — or an
   audit — that is the partial's own, and refuses to fold or clear a
   partial with an OPEN history (G2-D5) — each all-or-nothing, so a refusal leaves
-  the master untouched. Every `merge()` in the chain below it refuses to be
-  merged with itself, naming the layer that was asked. A `static_assert` on
+  the master untouched. Since G3b it also refuses a mesh partial that was never
+  SETTLED (G3-D4), with the checks rather than inside the tally's own merge, for
+  that same all-or-nothing reason. Every `merge()` in the chain below it refuses
+  to be merged with itself, naming the layer that was asked. A `static_assert` on
   `sizeof(transport::Tallies)` breaks
   the build when a slot is added, because an uncloned slot would read zero at
-  every thread count and no cross-thread comparison could see it. G3's mesh slot
-  and G4's recorder are members added HERE, not a rework of the reduction.
+  every thread count and no cross-thread comparison could see it. G3b's four mesh
+  slots arrived exactly that way — four optionals, four clone/merge/clear lines
+  and a bumped assertion — and G4's recorder is next; neither is a rework of the
+  pool, the drain or the back-pressure.
   Since G2b the reduction in `Simulation::run` is its caller: one partial per
   pool slot, cloned from the caller's wiring and re-used chunk after chunk.
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
