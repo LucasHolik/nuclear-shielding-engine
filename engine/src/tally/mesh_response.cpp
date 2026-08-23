@@ -37,9 +37,18 @@ MeshResponse::MeshResponse(std::vector<double> edges,
   for(double c : coefficients_)
   {
     // Non-negative, not positive: a response of zero over a band is a
-    // legitimate way to say "do not score this energy range", and a mesh score
-    // of w*l*R must stay >= 0 so that max_score keeps the property add_zeros
-    // relies on.
+    // legitimate way to say "do not score this energy range", while a NEGATIVE
+    // coefficient would silently subtract dose from a voxel a real particle
+    // crossed, which no conversion table means and no reader could detect.
+    //
+    // It is NOT what makes add_zeros exact - that was the earlier reading and
+    // it is a weaker claim than the truth. add_zeros leaves max_score alone
+    // however negative the samples get, because max_score starts at 0.0 and
+    // only ever rises, so max(max_score, 0) is max_score whatever was scored
+    // (see the derivation at MomentAccumulator::add_zeros). Tying the two
+    // together here would make a genuine physical constraint look like a
+    // bookkeeping one, and would leave the next person believing add_zeros
+    // needs a guarantee it does not.
     if(!(c >= 0.0) || !std::isfinite(c))
       throw std::invalid_argument(
           "MeshResponse: coefficients must be finite and >= 0, got " +

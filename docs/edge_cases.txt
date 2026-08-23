@@ -2629,3 +2629,50 @@ PHASE 9 G3a — THE MESH ESTIMATOR, STANDALONE
   is idempotent, so that costs one O(bins) sweep and nothing else. Pinned by
   "A sparse accumulator refuses an unsettled read", "... an unsettled merge
   source", and "settle is idempotent".
+
+* A NaN ENERGY IS OUT OF RANGE IN EVERY TALLY, and the range tests are
+  written negated to make that so: `!(E >= front) || !(E <= back)`, never
+  `E < front || E > back`. The natural spelling is the trap. Every
+  comparison against a NaN is false, so both halves of the natural test are
+  false and the energy passes as "in range"; std::upper_bound compares the
+  same way, walks off the end, and the top-edge clamp - which exists so that
+  an energy sitting exactly ON the last edge scores in the last bin - then
+  deposits the NaN in the LAST BIN. A garbage energy would arrive as the
+  hardest photon in the spectrum, which is the end a shielding answer is
+  most sensitive to, and nothing anywhere would say so.
+  This is a fix rather than an accepted behaviour, and it is recorded here
+  because of WHAT IT COST TO FIND. G3a's own MeshResponse::coefficient_for
+  was written negated and correct, while MeshTally::bin_of was written the
+  natural way, so a mode-A mesh scored NOTHING for a NaN segment where a
+  mode-B mesh scored the top of its spectrum - a silent violation of the one
+  identity (V-P9c) the step-function response exists to make exact, sitting
+  between two functions added in the same stage. TrackLengthTally::bin_of,
+  which MeshTally::bin_of was copied from, had the same hole and is fixed in
+  the same change. NO COMMITTED NUMBER MOVED, and that is measured rather
+  than argued: the full suite is green in Release either side of the change
+  (558/558 before, 560/560 after) and in Debug after it (560/560),
+  validation ladder included. The fix can only ever narrow -
+  it takes energies that WERE being binned and stops binning them - so a run
+  whose numbers it moved would be a run already carrying a NaN energy, and
+  none of the pinned ones is.
+  The three spellings agreeing is the property, not any one of them. Pinned
+  by "A NaN energy is outside the spectrum in BOTH modes" (which drives the
+  two modes against each other, not the private helper) and by
+  "TrackLengthTally puts a NaN energy out of range, not in the top bin".
+  An out-of-range segment still OPENS the history in both, per G2-D5.
+
+* THE CAP'S MEMORY FIGURES ARE MiB AND SAY MiB. MeshTally::checked_size
+  divides by 1024^2, which is the unit a reader compares against (`free`,
+  RSS, a task manager); it previously labelled that "MB", and the comment
+  explaining the cap quoted a different set of numbers again - 10^6-based
+  per-tally figures, and a pool figure multiplied by the 8 threads rather
+  than by the 11 copies the code actually counts (threads + 2 slack + the
+  master), understating the 64^3 x 20-bin case as 1.7 GB where the refusal
+  itself prints 2.2 GiB. Worth an entry rather than a silent correction
+  because that comment block exists ONLY to explain that refusal, and it was
+  introduced to correct exactly this defect one level up (plan D6's "16M
+  accumulators, ~256 MB", which is 626 MiB). A comment that disagrees with
+  the message it documents is the same failure wearing the fixer's clothes.
+  The per-accumulator size is taken from the types (sizeof(MomentAccumulator)
+  + sizeof(double) + 1 = 41 bytes) and every figure in the comment is now one
+  checked_size prints.

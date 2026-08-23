@@ -58,16 +58,23 @@ enum class MeshMode
 // (G3-D6). D6 set 16M accumulators and called it ~256 MB; the arithmetic is
 // checkable and it is not. sizeof(MomentAccumulator) is 32 bytes, and the
 // sparse buffer adds 9 more per bin (a double of value and a byte of flag), so
-// 16M accumulators is 656 MB PER TALLY — and the reduction multiplies it,
-// because the pool holds one clone per slot. Eight threads would put a
-// 16M-accumulator mesh past 6 GB.
+// 41 bytes per accumulator and 16M of them is 626 MiB PER TALLY — and the
+// reduction multiplies it, because the pool holds one clone per slot. Eight
+// threads (ten pool slots plus the master, the multiple checked_size quotes)
+// would put a 16M-accumulator mesh past 6.7 GiB.
 //
-// 2M is ~82 MB per tally and under a gigabyte across a ten-instance pool, and
-// it is not an arbitrary round number: it is a 128^3 response-weighted mesh,
-// or 64^3 with 8 energy bins, both of which are more resolution than a
-// shielding heatmap reads at. The 64^3 x 20-bin case is 5.2M and is therefore
-// an explicit opt-in — the right answer for a request that costs 1.7 GB of
-// pool. Overridable per tally at construction.
+// EVERY FIGURE IN THIS COMMENT IS THE ONE checked_size ACTUALLY PRINTS, at the
+// same 41 bytes and the same pool multiple, and that is not pedantry: this
+// paragraph exists BECAUSE D6's prose figure drifted from its own arithmetic,
+// and a comment explaining a refusal while disagreeing with the refusal's own
+// message is the same defect one level down.
+//
+// 2M is 78 MiB per tally and 860 MiB across the eleven copies, and it is not
+// an arbitrary round number: it is a 128^3 response-weighted mesh, or 64^3
+// with 8 energy bins, both of which are more resolution than a shielding
+// heatmap reads at. The 64^3 x 20-bin case is 5.2M and is therefore an
+// explicit opt-in — the right answer for a request that costs 205 MiB per
+// tally and 2.2 GiB of pool. Overridable per tally at construction.
 inline constexpr std::size_t kDefaultMeshAccumulatorCap = 2'000'000;
 
 class MeshTally
@@ -251,8 +258,18 @@ private:
 
   std::size_t bin_of(double energy) const
   {
-    if(energy < edges_.front() || energy > edges_.back())
-      return kNoBin;
+    // NEGATED COMPARISONS, so a NaN energy falls OUT of the grid rather than
+    // through it. `energy < front || energy > back` is false on both counts
+    // for a NaN, which lets it reach the upper_bound below — and upper_bound
+    // compares false against everything, returns end(), and the clamp lands it
+    // in the LAST bin. That is the one arrangement this stage cannot tolerate:
+    // MeshResponse::coefficient_for already spells the test this way and
+    // returns 0 for a NaN, so a mode-A mesh would score nothing where a mode-B
+    // mesh scored the top of the spectrum, and V-P9c's voxel-by-voxel identity
+    // between the two - the whole reason the response is a step function over
+    // these same bins (G3-D5) - would be false for that segment.
+    if(!(energy >= edges_.front()) || !(energy <= edges_.back()))
+      return kNoBin; // outside the tallied spectrum, and NaN with it
     const auto it = std::upper_bound(edges_.begin(), edges_.end(), energy);
     std::size_t b = static_cast<std::size_t>(it - edges_.begin());
     if(b == 0)
