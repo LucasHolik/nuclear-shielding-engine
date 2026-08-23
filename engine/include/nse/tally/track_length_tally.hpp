@@ -181,8 +181,14 @@ private:
       return kNoBin;
     const auto it = std::upper_bound(edges_.begin(), edges_.end(), energy);
     std::size_t b = static_cast<std::size_t>(it - edges_.begin());
+    // ONLY THE TOP CLAMP FIRES: an energy exactly ON the last edge sends
+    // upper_bound to end(), one past the last bin. The bottom one CANNOT fire
+    // - the range test has already established energy >= front, so upper_bound
+    // never returns begin() - and it is kept as depth on the same footing as
+    // sample_variance()'s negative-variance clamp: one predictable branch, and
+    // a bug report if it ever fires.
     if(b == 0)
-      b = 1; // energy == front edge
+      b = 1;
     if(b > edges_.size() - 1)
       b = edges_.size() - 1;
     return b - 1;

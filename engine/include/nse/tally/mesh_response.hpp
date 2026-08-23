@@ -76,10 +76,17 @@ public:
       return 0.0; // outside the grid, and NaN with it
     const auto it = std::upper_bound(edges_.begin(), edges_.end(), energy_MeV);
     std::size_t b = static_cast<std::size_t>(it - edges_.begin());
+    // ONLY THE TOP CLAMP FIRES: an energy exactly ON the last edge sends
+    // upper_bound to end(), one past the last bin. The bottom one CANNOT fire
+    // - the range test has already established energy >= front, so upper_bound
+    // never returns begin() - and it is kept as depth on the same footing as
+    // sample_variance()'s negative-variance clamp: one predictable branch, and
+    // a bug report if it ever fires. Same three lines as MeshTally::bin_of and
+    // TrackLengthTally::bin_of, which is the property (G3-D5).
     if(b == 0)
-      b = 1; // exactly on the bottom edge
+      b = 1;
     if(b > coefficients_.size())
-      b = coefficients_.size(); // exactly on the top edge
+      b = coefficients_.size();
     return coefficients_[b - 1];
   }
 
