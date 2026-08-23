@@ -1,0 +1,73 @@
+#include "nse/tally/mesh_grid.hpp"
+
+#include <string>
+
+namespace nse::tally
+{
+
+namespace
+{
+
+// A grid whose corner is a NaN or an infinity would make every clip answer
+// false and every voxel centre meaningless, and would do it silently: the walk
+// would simply never emit. Refused at construction, where there is still a
+// caller to name.
+bool finite(const core::Vec3 &v)
+{
+  return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+std::string corner(const core::Vec3 &v)
+{
+  return "(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ", " +
+         std::to_string(v.z) + ")";
+}
+
+} // namespace
+
+MeshGrid::MeshGrid(core::Vec3 lo, core::Vec3 hi, std::size_t nx, std::size_t ny,
+                   std::size_t nz)
+    : lo_(lo), hi_(hi), nx_(nx), ny_(ny), nz_(nz)
+{
+  if(!finite(lo_) || !finite(hi_))
+    throw std::invalid_argument("MeshGrid: the box corners must be finite, got "
+                                "lo = " +
+                                corner(lo_) + ", hi = " + corner(hi_));
+  // Inverted and degenerate are one check on purpose: a zero extent is not a
+  // thin mesh, it is a mesh with no volume, and every voxel's flux would be a
+  // division by zero.
+  if(!(hi_.x > lo_.x) || !(hi_.y > lo_.y) || !(hi_.z > lo_.z))
+    throw std::invalid_argument(
+        "MeshGrid: the box must have a positive extent on every axis, got "
+        "lo = " +
+        corner(lo_) + ", hi = " + corner(hi_));
+  if(nx_ == 0 || ny_ == 0 || nz_ == 0)
+    throw std::invalid_argument(
+        "MeshGrid: every voxel count must be at least 1, got " +
+        std::to_string(nx_) + " x " + std::to_string(ny_) + " x " +
+        std::to_string(nz_));
+  // The product is what indexes the accumulator array, so it has to be a real
+  // number of voxels rather than a wrapped one. Checked by division, which
+  // cannot itself overflow.
+  const std::size_t limit = static_cast<std::size_t>(-1);
+  if(nx_ > limit / ny_ || nx_ * ny_ > limit / nz_)
+    throw std::invalid_argument(
+        "MeshGrid: " + std::to_string(nx_) + " x " + std::to_string(ny_) +
+        " x " + std::to_string(nz_) +
+        " voxels overflows std::size_t. (A mesh anywhere near this size is "
+        "refused by MeshTally's accumulator cap long before here.)");
+
+  cell_ = {(hi_.x - lo_.x) / static_cast<double>(nx_),
+           (hi_.y - lo_.y) / static_cast<double>(ny_),
+           (hi_.z - lo_.z) / static_cast<double>(nz_)};
+  // An extent that is positive but smaller than the count can divide to a
+  // subnormal or to zero, and a zero-volume voxel is the same division by zero
+  // the extent check above exists to stop.
+  if(!(cell_.x > 0.0) || !(cell_.y > 0.0) || !(cell_.z > 0.0))
+    throw std::invalid_argument(
+        "MeshGrid: the box is too small to divide into " + std::to_string(nx_) +
+        " x " + std::to_string(ny_) + " x " + std::to_string(nz_) +
+        " voxels - at least one voxel edge underflowed to zero");
+}
+
+} // namespace nse::tally
