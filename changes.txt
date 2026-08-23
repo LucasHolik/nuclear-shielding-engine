@@ -7,6 +7,14 @@ Scope:  plan.txt "STAGE G3 - DETAILED IMPLEMENTATION PLAN", part one of three
         (G3a, work packages M1-M4). Parts G3b (M5-M8) and G3c (M9-M13) are
         NOT in this branch — see WHAT IS NOT HERE at the foot.
 
+TWO BRANCHES ARE DESCRIBED HERE. Everything down to WHAT IS NOT HERE is the
+G3a branch above, as merged. The two sections after it — REVIEW OF THIS
+BRANCH and VERIFICATION AT REVIEW — are a LATER branch
+(claude/review-changes-txt-o40uis) that reviewed that merge and fixed three
+defects in it. They are kept in this file rather than a new one because two
+of the three are corrections to claims made higher up, and a reader who
+finds the original claim needs the correction in the same place.
+
 Five commits, four of them one work package each, plus one documentation
 correction:
 
@@ -557,5 +565,8 @@ VERIFICATION AT REVIEW (what was actually run in that session)
 
   NOT RE-RUN, and nothing in these fixes could move them: the sanitiser leg
   (both jobs), the cross-thread CSV comparison, the cask smoke, and the app
-  build. The three source files touched are two tally headers and two tally
-  .cpp files; no transport, sim, CLI or app translation unit is touched.
+  build. The review touches four engine files - mesh_tally.hpp,
+  track_length_tally.hpp, mesh_response.cpp, mesh_tally.cpp - plus two test
+  files and the documents; no transport, sim, CLI or app translation unit is
+  touched, and the only behaviour change outside the mesh is
+  TrackLengthTally's range test.
