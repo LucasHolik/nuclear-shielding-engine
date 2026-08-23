@@ -1,0 +1,483 @@
+// MeshTally (plan G3 M4, G3-D1's composition): the two modes, the response,
+// the cap, the flux normalisation and the tally-level merge chain.
+//
+// The geometry has its own file and the bookkeeping has its own file, so this
+// one drives what is LEFT: a wrong mode or a wrong normalisation. Everything
+// here runs on synthetic segments with no transport anywhere.
+
+#include "nse/tally/dose.hpp"
+#include "nse/tally/mesh_tally.hpp"
+
+#include "flux_to_dose_fixture.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using Catch::Matchers::WithinRel;
+using nse::core::Vec3;
+using nse::tally::kDefaultMeshAccumulatorCap;
+using nse::tally::MeshGrid;
+using nse::tally::MeshMode;
+using nse::tally::MeshResponse;
+using nse::tally::MeshTally;
+using nse::test::ambient_dose_table;
+
+namespace
+{
+
+// The 4 x 4 x 4 grid over the unit box: voxel edges are exactly 0.25 cm and
+// the voxel volume exactly 0.015625 cm^3, so the analytic expectations below
+// are exact rather than nearly so.
+MeshGrid unit_grid() { return MeshGrid({0, 0, 0}, {1, 1, 1}, 4, 4, 4); }
+
+const std::vector<double> kEdges = {0.05, 0.1, 0.3, 0.8, 1.5, 3.0, 8.0};
+
+} // namespace
+
+// ===========================================================================
+// One known segment through a known grid, in both modes
+// ===========================================================================
+
+TEST_CASE("A mode-A mesh deposits known lengths in known voxels",
+          "[tally][mesh]")
+{
+  MeshTally mesh(unit_grid(), MeshResponse{});
+  REQUIRE(mesh.mode() == MeshMode::ResponseWeighted);
+  REQUIRE(mesh.bins() == 1);
+  REQUIRE(mesh.accumulators() == 64);
+
+  // Along +x through the row (j, k) = (2, 1), weight 3: each of the four
+  // voxels gets 0.25 cm * 3.
+  mesh.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0, 1.0, 3.0);
+  REQUIRE(mesh.dirty());
+  mesh.commit();
+  REQUIRE_FALSE(mesh.dirty());
+  mesh.settle();
+
+  const MeshGrid &g = mesh.grid();
+  for(std::size_t i = 0; i < 4; ++i)
+  {
+    INFO("i = " << i);
+    REQUIRE_THAT(mesh.voxel_results(g.index(i, 2, 1)).mean(),
+                 WithinRel(0.75, 1e-14));
+  }
+  // And nothing anywhere else - every other voxel is a genuine sample of zero.
+  double elsewhere = 0.0;
+  for(std::size_t v = 0; v < g.voxels(); ++v)
+  {
+    std::size_t i = 0, j = 0, k = 0;
+    g.ijk(v, i, j, k);
+    if(j != 2 || k != 1)
+      elsewhere += mesh.voxel_results(v).mean();
+    REQUIRE(mesh.voxel_results(v).count() == 1);
+  }
+  REQUIRE(elsewhere == 0.0);
+}
+
+TEST_CASE("A mode-B mesh deposits into the segment's energy bin",
+          "[tally][mesh]")
+{
+  MeshTally mesh(unit_grid(), kEdges);
+  REQUIRE(mesh.mode() == MeshMode::EnergyBinned);
+  REQUIRE(mesh.bins() == 6);
+  REQUIRE(mesh.accumulators() == 64 * 6);
+
+  mesh.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0, 1.0, 3.0); // bin 3: [0.8, 1.5)
+  mesh.commit();
+  mesh.settle();
+
+  const MeshGrid &g = mesh.grid();
+  for(std::size_t i = 0; i < 4; ++i)
+  {
+    const std::size_t v = g.index(i, 2, 1);
+    REQUIRE_THAT(mesh.voxel_results(v, 3).mean(), WithinRel(0.75, 1e-14));
+    for(std::size_t b = 0; b < 6; ++b)
+      if(b != 3)
+        REQUIRE(mesh.voxel_results(v, b).mean() == 0.0);
+  }
+}
+
+TEST_CASE("A mesh scores nothing outside its response or its spectrum, and "
+          "still opens the history",
+          "[tally][mesh]")
+{
+  const MeshResponse response({0.5, 2.0}, {7.0});
+  MeshTally mode_a(unit_grid(), response);
+  MeshTally mode_b(unit_grid(), kEdges);
+
+  // 10 MeV is above both grids.
+  mode_a.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0, 10.0, 1.0);
+  mode_b.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0, 10.0, 1.0);
+  REQUIRE(mode_a.dirty());
+  REQUIRE(mode_b.dirty());
+  mode_a.commit();
+  mode_b.commit();
+  mode_a.settle();
+  mode_b.settle();
+
+  // The history counted - a segment out of range is a normal event, not a
+  // non-event (G2-D5) - and it scored nothing.
+  REQUIRE(mode_a.histories() == 1);
+  REQUIRE(mode_b.histories() == 1);
+  for(std::size_t v = 0; v < mode_a.voxels(); ++v)
+  {
+    REQUIRE(mode_a.voxel_results(v).count() == 1);
+    REQUIRE(mode_a.voxel_results(v).mean() == 0.0);
+  }
+
+  // And a segment that missed the MESH does the same.
+  MeshTally missed(unit_grid(), MeshResponse{});
+  missed.score({-5.0, -5.0, -5.0}, {-1, 0, 0}, 1.0, 1.0, 1.0);
+  REQUIRE(missed.dirty());
+  missed.commit();
+  missed.settle();
+  REQUIRE(missed.histories() == 1);
+  REQUIRE(missed.voxel_results(0).count() == 1);
+}
+
+// ===========================================================================
+// Flux normalisation
+// ===========================================================================
+
+TEST_CASE("Mesh flux is mean per-history track length over voxel volume",
+          "[tally][mesh]")
+{
+  // A uniform beam of unit weight straight down a column of voxels: each
+  // voxel's flux must be (path length in it) / (voxel volume), analytically,
+  // whatever the history count.
+  MeshTally mesh(unit_grid(), MeshResponse{});
+  const MeshGrid &g = mesh.grid();
+  for(int h = 0; h < 10; ++h)
+  {
+    mesh.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0, 1.0, 1.0);
+    mesh.commit();
+  }
+  mesh.settle();
+
+  const double expected = 0.25 / g.voxel_volume(); // 0.25 cm through 0.015625
+  for(std::size_t i = 0; i < 4; ++i)
+    REQUIRE_THAT(mesh.voxel_flux(g.index(i, 2, 1)), WithinRel(expected, 1e-14));
+  REQUIRE_THAT(g.voxel_volume(), WithinRel(0.015625, 1e-15));
+
+  // Every history scored the same, so the estimate is exact and R is zero.
+  REQUIRE(mesh.voxel_relative_error(g.index(0, 2, 1)) == 0.0);
+}
+
+TEST_CASE("A mesh reports error bars, and a voxel nothing reached reads zero",
+          "[tally][mesh]")
+{
+  MeshTally mesh(unit_grid(), MeshResponse{});
+  const MeshGrid &g = mesh.grid();
+  const std::size_t scored = g.index(0, 2, 1);
+
+  // Two histories with different scores: a real spread, so a real error bar.
+  mesh.score({0.0, 0.6, 0.3}, {1, 0, 0}, 0.1, 1.0, 1.0);
+  mesh.commit();
+  mesh.score({0.0, 0.6, 0.3}, {1, 0, 0}, 0.2, 1.0, 1.0);
+  mesh.commit();
+  mesh.settle();
+
+  REQUIRE(mesh.voxel_results(scored).count() == 2);
+  REQUIRE(mesh.voxel_relative_error(scored) > 0.0);
+  REQUIRE_THAT(mesh.voxel_results(scored).mean(), WithinRel(0.15, 1e-14));
+  REQUIRE(mesh.voxel_results(scored).max_score() == 0.2);
+
+  // A voxel no history reached: mean 0 with R = 0, the accumulator's
+  // documented all-zero answer (not the +inf a zero mean with a real spread
+  // gives).
+  const std::size_t untouched = g.index(3, 3, 3);
+  REQUIRE(mesh.voxel_results(untouched).count() == 2);
+  REQUIRE(mesh.voxel_results(untouched).mean() == 0.0);
+  REQUIRE(mesh.voxel_relative_error(untouched) == 0.0);
+}
+
+// ===========================================================================
+// V-P9c at the tally level: mode A with a built response == mode B folded
+// ===========================================================================
+
+TEST_CASE("A mode-A dose map equals a mode-B spectrum folded afterwards",
+          "[tally][mesh]")
+{
+  // This is V-P9c without a run, and it is what makes the cheap dose map
+  // trustworthy: the same segment stream into a mode-A tally carrying a
+  // response built from the table, and into a mode-B tally folded afterwards
+  // by fold_flux_to_dose, must agree voxel by voxel.
+  MeshTally mode_a(unit_grid(), MeshResponse::from_flux_to_dose(
+                                    kEdges, ambient_dose_table()));
+  MeshTally mode_b(unit_grid(), kEdges);
+
+  const Vec3 dirs[] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  const double energies[] = {0.07, 0.2, 0.5, 1.0, 2.0, 5.0};
+  int segment = 0;
+  for(int history = 0; history < 7; ++history)
+  {
+    for(int s = 0; s < 9; ++s, ++segment)
+    {
+      const Vec3 origin{0.05 * static_cast<double>((segment * 3) % 17),
+                        0.04 * static_cast<double>((segment * 5) % 23),
+                        0.03 * static_cast<double>((segment * 7) % 29)};
+      const Vec3 dir = dirs[static_cast<std::size_t>(segment % 3)];
+      const double energy = energies[static_cast<std::size_t>(segment % 6)];
+      const double weight = 0.3 + 0.1 * static_cast<double>(segment % 5);
+      const double length = 0.2 + 0.05 * static_cast<double>(segment % 11);
+      mode_a.score(origin, dir, length, energy, weight);
+      mode_b.score(origin, dir, length, energy, weight);
+    }
+    mode_a.commit();
+    mode_b.commit();
+  }
+  mode_a.settle();
+  mode_b.settle();
+
+  int non_zero = 0;
+  for(std::size_t v = 0; v < mode_a.voxels(); ++v)
+  {
+    INFO("voxel " << v);
+    const double a = mode_a.voxel_flux(v);
+    const double b = nse::tally::fold_flux_to_dose(
+        kEdges, mode_b.voxel_spectrum(v), ambient_dose_table());
+    // To round-off: the two are the same sum grouped differently (mode A folds
+    // per segment, mode B per bin at the end), so they agree in every digit
+    // but the last few. What they must NOT do is differ by the curvature of
+    // h(E) across a bin, which is what a continuous response would cost -
+    // that would show up here at 1e-3, not 1e-13.
+    REQUIRE_THAT(a, WithinRel(b, 1e-13));
+    if(a > 0.0)
+      ++non_zero;
+  }
+  // The identity is worthless over an all-zero mesh.
+  REQUIRE(non_zero > 20);
+}
+
+TEST_CASE("A mode-A mesh has no per-voxel spectrum to report", "[tally][mesh]")
+{
+  MeshTally mode_a(unit_grid(), MeshResponse{});
+  mode_a.commit();
+  mode_a.settle();
+  REQUIRE_THROWS_AS(mode_a.voxel_spectrum(0), std::logic_error);
+}
+
+// ===========================================================================
+// The cap (G3-D6)
+// ===========================================================================
+
+TEST_CASE("A mesh refuses to exceed its accumulator cap, and says what it "
+          "would have cost",
+          "[tally][mesh]")
+{
+  // 64^3 x 20 bins is the 5.2M case the plan sizes against: past the 2M
+  // default, and an explicit opt-in rather than a silent 1.7 GB of pool.
+  std::vector<double> twenty_bins;
+  for(int b = 0; b <= 20; ++b)
+    twenty_bins.push_back(0.05 * (1.0 + static_cast<double>(b)));
+  const MeshGrid big({0, 0, 0}, {1, 1, 1}, 64, 64, 64);
+
+  REQUIRE_THROWS_AS(MeshTally(big, twenty_bins), std::invalid_argument);
+  try
+  {
+    MeshTally refused(big, twenty_bins);
+  }
+  catch(const std::invalid_argument &e)
+  {
+    const std::string message = e.what();
+    INFO(message);
+    REQUIRE(message.find("5242880 accumulators") != std::string::npos);
+    REQUIRE(message.find(std::to_string(kDefaultMeshAccumulatorCap)) !=
+            std::string::npos);
+    // BOTH numbers: the per-tally footprint and the pool multiple, because the
+    // one a user needs is the second.
+    REQUIRE(message.find("per tally") != std::string::npos);
+    REQUIRE(message.find("pool slot") != std::string::npos);
+    REQUIRE(message.find("8 threads") != std::string::npos);
+  }
+
+  // Raising it explicitly is allowed - that is what "opt-in" means. Built at
+  // 8^3 x 20 so the case costs nothing.
+  REQUIRE_NOTHROW(
+      MeshTally(MeshGrid({0, 0, 0}, {1, 1, 1}, 8, 8, 8), twenty_bins, 20000));
+
+  // A mode-A mesh past the cap is refused just as loudly.
+  REQUIRE_THROWS_AS(
+      MeshTally(MeshGrid({0, 0, 0}, {1, 1, 1}, 200, 200, 200), MeshResponse{}),
+      std::invalid_argument);
+  // And a cap of zero refuses everything, including a single voxel.
+  REQUIRE_THROWS_AS(MeshTally(unit_grid(), MeshResponse{}, 0),
+                    std::invalid_argument);
+}
+
+TEST_CASE("A mode-B mesh refuses an energy grid it cannot bin over",
+          "[tally][mesh]")
+{
+  REQUIRE_THROWS_AS(MeshTally(unit_grid(), std::vector<double>{}),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(MeshTally(unit_grid(), std::vector<double>{1.0}),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(MeshTally(unit_grid(), std::vector<double>{2.0, 1.0}),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(MeshTally(unit_grid(), std::vector<double>{1.0, 1.0}),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(
+      MeshTally(
+          unit_grid(),
+          std::vector<double>{1.0, std::numeric_limits<double>::infinity()}),
+      std::invalid_argument);
+}
+
+// ===========================================================================
+// The merge chain (G2-D3/G2-D4) at the tally level
+// ===========================================================================
+
+namespace
+{
+
+// One chunk of synthetic segments, scored and committed into `mesh`.
+void score_chunk(MeshTally &mesh, int first_history, int histories)
+{
+  for(int h = first_history; h < first_history + histories; ++h)
+  {
+    const double t = 0.01 * static_cast<double>(h);
+    mesh.score({0.0, 0.1 + t, 0.2 + t}, {1, 0, 0}, 0.6 + t, 1.0,
+               1.0 + 0.25 * static_cast<double>(h % 4));
+    mesh.score({0.3 + t, 0.0, 0.4}, {0, 1, 0}, 0.5, 1.0, 1.0);
+    mesh.commit();
+  }
+}
+
+} // namespace
+
+TEST_CASE("A left fold of mesh partials equals the whole", "[tally][mesh]")
+{
+  MeshTally whole(unit_grid(), MeshResponse{});
+  score_chunk(whole, 0, 4);
+  score_chunk(whole, 4, 5);
+  score_chunk(whole, 9, 3);
+  whole.settle();
+
+  MeshTally folded(unit_grid(), MeshResponse{});
+  const int chunks[3][2] = {{0, 4}, {4, 5}, {9, 3}};
+  for(const auto &chunk : chunks)
+  {
+    MeshTally partial = folded.clone_empty();
+    REQUIRE(partial.same_shape_as(folded));
+    REQUIRE(partial.histories() == 0);
+    REQUIRE(partial.accumulator_cap() == folded.accumulator_cap());
+    score_chunk(partial, chunk[0], chunk[1]);
+    partial.settle();
+    folded.merge(partial);
+  }
+
+  REQUIRE(folded.histories() == whole.histories());
+  REQUIRE(folded.histories() == 12);
+  int non_zero = 0;
+  for(std::size_t v = 0; v < whole.voxels(); ++v)
+  {
+    INFO("voxel " << v);
+    REQUIRE(folded.voxel_results(v).count() == whole.voxel_results(v).count());
+    REQUIRE(folded.voxel_results(v).max_score() ==
+            whole.voxel_results(v).max_score());
+    REQUIRE_THAT(folded.voxel_results(v).mean(),
+                 WithinRel(whole.voxel_results(v).mean(), 1e-13));
+    REQUIRE_THAT(folded.voxel_results(v).m2(),
+                 WithinRel(whole.voxel_results(v).m2(), 1e-12));
+    if(whole.voxel_results(v).mean() > 0.0)
+      ++non_zero;
+  }
+  REQUIRE(non_zero > 4);
+}
+
+TEST_CASE("A mesh merge refuses a mismatched shape, itself, a dirty tally and "
+          "an unsettled source",
+          "[tally][mesh]")
+{
+  MeshTally a(unit_grid(), MeshResponse{});
+  a.commit();
+  a.settle();
+
+  // Grid, mode, response and edges each make a different shape.
+  MeshTally other_grid(MeshGrid({0, 0, 0}, {1, 1, 1}, 4, 4, 5), MeshResponse{});
+  MeshTally other_mode(unit_grid(), kEdges);
+  MeshTally other_response(unit_grid(), MeshResponse({1.0, 2.0}, {1.0}));
+  MeshTally other_edges(unit_grid(), std::vector<double>{0.05, 8.0});
+  other_grid.settle();
+  other_mode.settle();
+  other_response.settle();
+  other_edges.settle();
+
+  REQUIRE_FALSE(a.same_shape_as(other_grid));
+  REQUIRE_FALSE(a.same_shape_as(other_mode));
+  REQUIRE_FALSE(a.same_shape_as(other_response));
+  REQUIRE_FALSE(other_mode.same_shape_as(other_edges));
+  REQUIRE_THROWS_AS(a.merge(other_grid), std::invalid_argument);
+  REQUIRE_THROWS_AS(a.merge(other_mode), std::invalid_argument);
+  REQUIRE_THROWS_AS(a.merge(other_response), std::invalid_argument);
+  REQUIRE_THROWS_AS(other_mode.merge(other_edges), std::invalid_argument);
+
+  // Merging with itself, before any of the above and whatever the state.
+  REQUIRE_THROWS_AS(a.merge(a), std::invalid_argument);
+
+  // A dirty destination, a dirty source, and an unsettled source.
+  MeshTally clean(unit_grid(), MeshResponse{});
+  clean.commit();
+  clean.settle();
+  MeshTally dirty(unit_grid(), MeshResponse{});
+  dirty.score({0.0, 0.5, 0.5}, {1, 0, 0}, 0.5, 1.0, 1.0);
+  REQUIRE_THROWS_AS(dirty.merge(clean), std::logic_error);
+  REQUIRE_THROWS_AS(clean.merge(dirty), std::logic_error);
+  REQUIRE_THROWS_AS(dirty.clear(), std::logic_error);
+
+  MeshTally unsettled(unit_grid(), MeshResponse{});
+  unsettled.score({0.0, 0.5, 0.5}, {1, 0, 0}, 0.5, 1.0, 1.0);
+  unsettled.commit();
+  REQUIRE_FALSE(unsettled.settled());
+  REQUIRE_THROWS_AS(clean.merge(unsettled), std::logic_error);
+  REQUIRE_THROWS_AS(unsettled.voxel_flux(0), std::logic_error);
+  REQUIRE_THROWS_AS(unsettled.voxel_results(0), std::logic_error);
+  REQUIRE_THROWS_AS(unsettled.voxel_relative_error(0), std::logic_error);
+  unsettled.settle();
+  REQUIRE_NOTHROW(clean.merge(unsettled));
+}
+
+TEST_CASE("A mesh reader refuses a voxel or a bin outside the mesh",
+          "[tally][mesh]")
+{
+  MeshTally mesh(unit_grid(), kEdges);
+  mesh.commit();
+  mesh.settle();
+  REQUIRE_NOTHROW(mesh.voxel_results(63, 5));
+  REQUIRE_THROWS_AS(mesh.voxel_results(64, 0), std::out_of_range);
+  REQUIRE_THROWS_AS(mesh.voxel_results(0, 6), std::out_of_range);
+  REQUIRE_THROWS_AS(mesh.voxel_spectrum(64), std::out_of_range);
+}
+
+TEST_CASE("A cleared mesh is identical to a fresh one", "[tally][mesh]")
+{
+  MeshTally reused(unit_grid(), MeshResponse{});
+  score_chunk(reused, 0, 6);
+  reused.settle();
+  reused.clear();
+  REQUIRE(reused.histories() == 0);
+  REQUIRE(reused.settled());
+
+  MeshTally fresh(unit_grid(), MeshResponse{});
+  score_chunk(reused, 20, 3);
+  score_chunk(fresh, 20, 3);
+  reused.settle();
+  fresh.settle();
+
+  for(std::size_t v = 0; v < fresh.voxels(); ++v)
+  {
+    INFO("voxel " << v);
+    // Bit-exact: the same operations in the same order on the same state.
+    REQUIRE(reused.voxel_results(v).count() == fresh.voxel_results(v).count());
+    REQUIRE(reused.voxel_results(v).mean() == fresh.voxel_results(v).mean());
+    REQUIRE(reused.voxel_results(v).m2() == fresh.voxel_results(v).m2());
+    REQUIRE(reused.voxel_results(v).max_score() ==
+            fresh.voxel_results(v).max_score());
+  }
+}

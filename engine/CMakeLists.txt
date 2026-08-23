@@ -28,6 +28,9 @@ add_library(nse_engine STATIC
   src/physics/neutron_process_manager.cpp
   src/physics/relaxation.cpp
   src/tally/dose.cpp
+  src/tally/mesh_grid.cpp
+  src/tally/mesh_response.cpp
+  src/tally/mesh_tally.cpp
   src/tally/dose_tables.cpp
   src/transport/source.cpp
   src/transport/transport_loop.cpp
