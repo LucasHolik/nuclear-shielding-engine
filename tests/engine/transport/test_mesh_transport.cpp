@@ -28,8 +28,10 @@
 #include "nse/data/electron_tables.hpp"
 #include "nse/data/mapped_file.hpp"
 #include "nse/data/material.hpp"
+#include "nse/data/neutron_data.hpp"
 #include "nse/geometry/csg.hpp"
 #include "nse/geometry/csg_navigator.hpp"
+#include "nse/physics/neutron_process_manager.hpp"
 #include "nse/physics/process_manager.hpp"
 #include "nse/random/rng.hpp"
 #include "nse/sim/simulation.hpp"
@@ -38,6 +40,7 @@
 #include "nse/tally/surface_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/electron_loop.hpp"
+#include "nse/transport/neutron_loop.hpp"
 #include "nse/transport/particle_stack.hpp"
 #include "nse/transport/source.hpp"
 #include "nse/transport/transport_loop.hpp"
@@ -47,11 +50,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 using namespace nse;
@@ -125,6 +130,8 @@ void commit_history(const transport::Tallies &t)
     t.mesh->commit();
   if(t.mesh_photon)
     t.mesh_photon->commit();
+  if(t.mesh_neutron)
+    t.mesh_neutron->commit();
   if(t.mesh_electron)
     t.mesh_electron->commit();
 }
@@ -135,6 +142,8 @@ void settle_run(const transport::Tallies &t)
     t.mesh->settle();
   if(t.mesh_photon)
     t.mesh_photon->settle();
+  if(t.mesh_neutron)
+    t.mesh_neutron->settle();
   if(t.mesh_electron)
     t.mesh_electron->settle();
 }
@@ -338,13 +347,16 @@ TEST_CASE("M6: the mesh over one cell's voxels agrees with that cell's flux",
 
   // An inner 4 cm box inside the 10 cm cube: cell 0 inner, cell 1 the rest.
   constexpr double kInner = 2.0;
+  const geometry::ShapeHandle inner = geometry::Shape::box(
+      {-kInner, -kInner, -kInner}, {kInner, kInner, kInner});
+  const geometry::ShapeHandle outer =
+      geometry::Shape::box({-kHalf, -kHalf, -kHalf}, {kHalf, kHalf, kHalf});
   geometry::CsgGeometryBuilder b;
-  b.add_cell(geometry::Shape::box({-kInner, -kInner, -kInner},
-                                  {kInner, kInner, kInner}),
-             &light);
-  b.add_cell(
-      geometry::Shape::box({-kHalf, -kHalf, -kHalf}, {kHalf, kHalf, kHalf}),
-      &water);
+  b.add_cell(inner, &light);
+  // The shell is the DIFFERENCE and not the whole outer box: two cells that
+  // both claim a point are a D4 violation, and the Debug navigator asserts on
+  // it rather than picking one - which is how this case first ran.
+  b.add_cell(geometry::Shape::difference_of(outer, inner), &water);
   const geometry::CsgNavigator nav(b.compile());
   const physics::ProcessManager pm = physics::make_photon_processes();
   const transport::PointIsotropic source(1.0, {0, 0, 0});
@@ -386,6 +398,92 @@ TEST_CASE("M6: the mesh over one cell's voxels agrees with that cell's flux",
   INFO("mesh " << summed << " vs cell " << cell.mean() << " +/- " << sigma);
   REQUIRE(sigma > 0.0);
   REQUIRE(std::abs(summed - cell.mean()) <= 3.0 * sigma);
+}
+
+TEST_CASE("M6: the neutron loop scores the mesh through the same flight step",
+          "[transport][mesh][neutron][wiring][committed]")
+{
+  // THE THIRD LOOP, AND THE HALF OF IT THAT IS NOT SHARED. The flight step
+  // itself is one template instantiated twice (N2-D1), so the photon case
+  // above already drives the scoring block - what is neutron-specific is the
+  // Physics policy's slot resolution, which picks `mesh_neutron` rather than
+  // `mesh_photon`. A policy that returned the wrong slot would leave the
+  // neutron mesh empty and fill the photon one in a neutron run, and no
+  // species-blind comparison would notice.
+  const data::DataLibrary lib = data::DataLibrary::open(
+      std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" / "neutron.bin");
+  const data::NeutronData nd(lib);
+  data::Material poly =
+      data::Material::from_atom_fractions("CH2", {{1, 2.0}, {6, 1.0}}, 0.94);
+  poly.bind_neutron(nd);
+  const physics::NeutronProcessManager npm = physics::make_neutron_processes();
+  const geometry::CsgNavigator nav(cube_builder(&poly).compile());
+  const transport::LoopConfig cfg;
+  constexpr std::uint64_t kHistories = 200;
+
+  auto run = [&](const transport::Tallies &t) {
+    transport::NeutronLoop loop(nav, npm, cfg, t);
+    transport::ParticleStack stack;
+    std::uint64_t draws = 0;
+    for(std::uint64_t k = 0; k < kHistories; ++k)
+    {
+      random::Rng rng(kSeed, k);
+      transport::Particle primary;
+      primary.type = transport::ParticleType::neutron;
+      primary.energy = 2.0;
+      primary.position = {-kHalf + 0.01, 0, 0};
+      primary.direction = {1, 0, 0};
+      primary.history = k;
+      stack.clear();
+      stack.push(primary);
+      while(!stack.empty())
+      {
+        transport::Particle p = stack.pop();
+        // Secondary photons a capture produces are dropped: this case is about
+        // the neutron loop's slot, and there is no photon loop wired to
+        // transport them. They are not scored by either arm, so the comparison
+        // stays a comparison.
+        if(p.type != transport::ParticleType::neutron)
+          continue;
+        (void)loop.transport(p, rng, stack);
+      }
+      commit_history(t);
+      draws += rng.draw_index();
+    }
+    settle_run(t);
+    return draws;
+  };
+
+  tally::TrackLengthTally flux_off(8.0 * kHalf * kHalf * kHalf);
+  tally::TrackLengthTally flux_on(8.0 * kHalf * kHalf * kHalf);
+  transport::Tallies off;
+  off.flux = &flux_off;
+  MeshTally mesh(cube_grid(4), MeshResponse{});
+  MeshTally mesh_neutron(cube_grid(4), MeshResponse{});
+  MeshTally mesh_photon(cube_grid(4), MeshResponse{});
+  transport::Tallies on;
+  on.flux = &flux_on;
+  on.mesh = &mesh;
+  on.mesh_neutron = &mesh_neutron;
+  on.mesh_photon = &mesh_photon;
+
+  const std::uint64_t draws_off = run(off);
+  const std::uint64_t draws_on = run(on);
+
+  require_same_moments(flux_off.region_results(0, 0),
+                       flux_on.region_results(0, 0));
+  REQUIRE(draws_off == draws_on);
+  REQUIRE(draws_off > 0);
+
+  // The neutron slot saw the run; the PHOTON slot, wired and offered to the
+  // same loop, saw nothing at all.
+  REQUIRE(mesh.voxel_results(mesh.grid().index(2, 2, 2)).mean() > 0.0);
+  for(std::size_t v = 0; v < mesh.voxels(); ++v)
+  {
+    INFO("voxel " << v);
+    require_same_moments(mesh.voxel_results(v), mesh_neutron.voxel_results(v));
+    REQUIRE(mesh_photon.voxel_results(v).mean() == 0.0);
+  }
 }
 
 // --- M7: THE ELECTRON LOOP'S SUB-MOVES (G3-D8) ------------------------------
@@ -711,6 +809,184 @@ TEST_CASE("M7: the hinge's second half lands where the electron went, not "
   REQUIRE(chord_overshoot > 1e-3 * r_res); // the signal is real, not slop
   REQUIRE(far_voxel <= 1e-9 * r_res);
   REQUIRE_THAT(near_voxel, Catch::Matchers::WithinRel(r_res, 1e-12));
+}
+
+// --- M8: V-P9b, THE MESH AGAINST THE ANALYTIC UNCOLLIDED FLUX ---------------
+
+namespace
+{
+
+// The uncollided point-source law: exp(-mu r) / (4 pi r^2), per source
+// particle, in 1/cm^2.
+double uncollided_flux(double mu, double r)
+{
+  return std::exp(-mu * r) / (4.0 * std::numbers::pi * r * r);
+}
+
+// The law AVERAGED OVER A VOXEL, by midpoint quadrature on a sub-grid. This is
+// the reference the measurement is actually compared against, and it is a
+// deterministic integral of the same closed form rather than a second Monte
+// Carlo - so the only statistical error in the comparison is the run's own.
+double voxel_average_flux(const MeshGrid &grid, std::size_t voxel, double mu,
+                          int sub)
+{
+  const core::Vec3 c = grid.voxel_centre(voxel);
+  const core::Vec3 h = grid.voxel_size();
+  double sum = 0.0;
+  for(int a = 0; a < sub; ++a)
+    for(int b = 0; b < sub; ++b)
+      for(int d = 0; d < sub; ++d)
+      {
+        const auto offset = [&](int i, double size) {
+          return ((static_cast<double>(i) + 0.5) / static_cast<double>(sub) -
+                  0.5) *
+                 size;
+        };
+        const core::Vec3 p{c.x + offset(a, h.x), c.y + offset(b, h.y),
+                           c.z + offset(d, h.z)};
+        sum += uncollided_flux(mu, p.norm());
+      }
+  return sum / static_cast<double>(sub * sub * sub);
+}
+
+// The nearest and farthest points of a voxel from the origin. The flux law is
+// monotone decreasing in r, so [phi(r_max), phi(r_min)] BRACKETS the voxel's
+// true average - an analytic bound from the voxel's radial extent (G3-D13's
+// "not a fudge factor"), which holds whatever the quadrature above does.
+void voxel_radial_extent(const MeshGrid &grid, std::size_t voxel, double &r_min,
+                         double &r_max)
+{
+  const core::Vec3 c = grid.voxel_centre(voxel);
+  const core::Vec3 h = grid.voxel_size();
+  double near2 = 0.0, far2 = 0.0;
+  const double lo[3] = {c.x - 0.5 * h.x, c.y - 0.5 * h.y, c.z - 0.5 * h.z};
+  const double hi[3] = {c.x + 0.5 * h.x, c.y + 0.5 * h.y, c.z + 0.5 * h.z};
+  for(int a = 0; a < 3; ++a)
+  {
+    // Nearest coordinate to 0 in [lo, hi]; farthest is whichever end is
+    // further out.
+    const double n = lo[a] > 0.0 ? lo[a] : (hi[a] < 0.0 ? hi[a] : 0.0);
+    const double f = std::max(std::abs(lo[a]), std::abs(hi[a]));
+    near2 += n * n;
+    far2 += f * f;
+  }
+  r_min = std::sqrt(near2);
+  r_max = std::sqrt(far2);
+}
+
+} // namespace
+
+TEST_CASE("V-P9b: the mesh reproduces the analytic uncollided flux per voxel",
+          "[transport][mesh][validation][committed]")
+{
+  // THE GATE, IN THE GEOMETRY G3-D13 DECLARED IT WOULD USE. The gate as
+  // originally written says "a homogeneous sphere"; what it is actually about
+  // is the uncollided law exp(-mu r) / (4 pi r^2), which is a property of a
+  // homogeneous MEDIUM and a point source and not of the outer boundary's
+  // shape. A single-shell CYLINDER whose radius and half-height comfortably
+  // contain every voxel under test gives the identical analytic answer, and it
+  // is the shape v1 scenarios can express - so the divergence is declared here
+  // rather than discovered at the gate.
+  //
+  // UNCOLLIDED IS MADE TRUE RATHER THAN ASSUMED: terminal_collisions is the
+  // project's Beer-Lambert mode, where any collision kills, so a photon
+  // contributes exactly one free path of track length and the track-length
+  // estimator IS the uncollided flux. mu is then the loop's own
+  // sigma_total - the number it samples the free path from - so the law and
+  // the run cannot drift apart through a data lookup.
+  const data::DataLibrary lib = photon_lib();
+  data::Material water =
+      data::Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
+  water.bind(lib);
+  const physics::ProcessManager pm = physics::make_photon_processes();
+  const double energy = 1.0;
+  const double mu = pm.sigma_total(water, energy);
+  REQUIRE(mu > 0.0);
+
+  // The single shell: radius and half-height 20 cm around a mesh that reaches
+  // 6 cm, so no voxel under test is anywhere near the boundary.
+  geometry::CsgGeometryBuilder b;
+  b.add_cell(
+      geometry::Shape::cylinder(geometry::Axis::z, {0, 0, 0}, 20.0, 20.0),
+      &water);
+  const geometry::CsgNavigator nav(b.compile());
+
+  const transport::PointIsotropic source(energy, {0, 0, 0});
+  transport::LoopConfig cfg;
+  cfg.terminal_collisions = true;
+
+  const MeshGrid grid({-6.0, -6.0, -6.0}, {6.0, 6.0, 6.0}, 12, 12, 12);
+  MeshTally mesh(grid, MeshResponse{});
+  transport::Tallies t;
+  t.mesh = &mesh;
+  constexpr std::uint64_t kHistories = 1000000;
+  photon_histories(nav, pm, source, cfg, t, kHistories);
+
+  // Interior voxels only: far enough from the source that the 1 cm voxel is a
+  // small fraction of r (the volume-averaging error grows without bound as
+  // r -> 0, and the voxel CONTAINING the source has an infinite average), and
+  // not so far that the corner of the mesh box is in play.
+  auto measure = [&](double mu_law, double &rms_z, double &mean_ratio,
+                     std::size_t &used, bool check_bracket) {
+    double sum_z2 = 0.0, sum_ratio = 0.0;
+    used = 0;
+    for(std::size_t v = 0; v < mesh.voxels(); ++v)
+    {
+      double r_min = 0.0, r_max = 0.0;
+      voxel_radial_extent(grid, v, r_min, r_max);
+      if(r_min < 3.0 || r_max > 6.0)
+        continue;
+      const MomentAccumulator &a = mesh.voxel_results(v);
+      const double volume = grid.voxel_volume();
+      const double phi = a.mean() / volume;
+      const double sigma = a.std_error() / volume;
+      REQUIRE(sigma > 0.0);
+      const double reference = voxel_average_flux(grid, v, mu_law, 8);
+      if(check_bracket)
+      {
+        // THE ANALYTIC BRACKET, which holds whatever the quadrature says: the
+        // law is monotone in r, so the voxel's true average lies between its
+        // nearest and farthest points' values.
+        INFO("voxel " << v << " r in [" << r_min << ", " << r_max << "]");
+        REQUIRE(phi + 4.0 * sigma >= uncollided_flux(mu_law, r_max));
+        REQUIRE(phi - 4.0 * sigma <= uncollided_flux(mu_law, r_min));
+      }
+      const double z = (phi - reference) / sigma;
+      sum_z2 += z * z;
+      sum_ratio += phi / reference;
+      ++used;
+    }
+    rms_z = std::sqrt(sum_z2 / static_cast<double>(used));
+    mean_ratio = sum_ratio / static_cast<double>(used);
+  };
+
+  double rms_z = 0.0, mean_ratio = 0.0;
+  std::size_t used = 0;
+  measure(mu, rms_z, mean_ratio, used, /*check_bracket=*/true);
+  INFO("voxels compared " << used << ", rms z " << rms_z << ", mean ratio "
+                          << mean_ratio);
+  REQUIRE(used > 100); // the gate is over a population, not over one voxel
+  // The measurement is the reference plus noise: the per-voxel deviations in
+  // units of their own error bars have RMS about 1, and the ensemble ratio is
+  // 1 to well under a percent.
+  REQUIRE(rms_z < 1.5);
+  REQUIRE(std::abs(mean_ratio - 1.0) < 0.01);
+
+  // THE NEGATIVE CONTROL. A gate that compares two numbers must be shown to be
+  // capable of going red: the same measurement against a law with mu 50% too
+  // large has to fail both statements, and by a margin that leaves no doubt
+  // which side moved. Fifty per cent rather than a token nudge because mu*r is
+  // only 0.2 to 0.4 across the voxels under test - the attenuation is a modest
+  // part of the 1/r^2 fall-off at these distances, so a small error in mu is
+  // genuinely hard to see here, and saying so is better than choosing a
+  // perturbation that flatters the gate.
+  double bad_rms = 0.0, bad_ratio = 0.0;
+  std::size_t bad_used = 0;
+  measure(1.5 * mu, bad_rms, bad_ratio, bad_used, /*check_bracket=*/false);
+  INFO("wrong-mu rms z " << bad_rms << ", mean ratio " << bad_ratio);
+  REQUIRE(bad_used == used);
+  REQUIRE(bad_rms > 5.0);
+  REQUIRE(std::abs(bad_ratio - 1.0) > 0.02);
 }
 
 #endif // NSE_TEST_DATA_DIR

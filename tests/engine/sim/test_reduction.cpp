@@ -35,6 +35,7 @@
 #include "nse/physics/process_manager.hpp"
 #include "nse/sim/run_options.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/surface_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/source.hpp"
@@ -110,6 +111,18 @@ const Slab &slab()
   return s;
 }
 
+// The mesh every arm carries since G3b, laid over the slab: 4 x 2 x 2 voxels,
+// mode A with the null response (plain track-length flux). Small, so it costs
+// these runs nothing measurable, and scored densely enough that every voxel in
+// it carries a real number - a thread-invariance gate over a mesh of zeros
+// would be a gate over nothing.
+//
+// IT IS HERE RATHER THAN IN A CASE OF ITS OWN because V-P9a's wording is "every
+// bin, every voxel, every region": the mesh has to ride the SAME comparison the
+// rest of the wiring rides, at the same thread counts, against the same
+// negative control.
+const tally::MeshGrid kGrid({0.0, -4.0, -4.0}, {8.0, 4.0, 4.0}, 4, 2, 2);
+
 // The tallies one arm scores into, owned. Hand-wired, like half the suite -
 // which is the wiring the partial has to serve too (G2-D4).
 struct Wiring
@@ -117,6 +130,7 @@ struct Wiring
   tally::SurfaceTally transmission;
   tally::TrackLengthTally flux{8.0, kEdges};
   tally::EnergyDepositionTally deposition{1};
+  tally::MeshTally mesh{kGrid, tally::MeshResponse{}};
 
   transport::Tallies view()
   {
@@ -124,6 +138,7 @@ struct Wiring
     t.transmission = &transmission;
     t.flux = &flux;
     t.deposition = &deposition;
+    t.mesh = &mesh;
     return t;
   }
 };
@@ -158,6 +173,18 @@ void require_same_tallies(Wiring &a, Wiring &b)
     INFO("bin " << bin);
     require_same_moments(a.flux.region_results(0, bin),
                          b.flux.region_results(0, bin));
+  }
+  // PER VOXEL, which is V-P9a's wording since the mesh arrived. A run's master
+  // is SETTLED by the fold - merge() settles itself - so these reads need no
+  // settle() of their own, and the fact that they do not is itself part of what
+  // is being pinned: a reader that had to settle a shared master would be a
+  // const method mutating it.
+  REQUIRE(a.mesh.settled());
+  for(std::size_t voxel = 0; voxel < kGrid.voxels(); ++voxel)
+  {
+    INFO("voxel " << voxel);
+    require_same_moments(a.mesh.voxel_results(voxel),
+                         b.mesh.voxel_results(voxel));
   }
 }
 
@@ -305,6 +332,17 @@ TEST_CASE("the chunk size selects the summation order and nothing else",
     INFO("bin " << bin);
     require_regrouped(fine.flux.region_results(0, bin),
                       coarse.flux.region_results(0, bin));
+  }
+  // AND THE MESH, where the chunk size changes more than the summation order:
+  // the zeros an untouched voxel is owed are folded in once per CHUNK in
+  // closed form (G3-D3(b)), so chunk = 1 gives a voxel 1200 separate
+  // zero-fills where chunk = 128 gives it ten. Two arithmetics, one answer -
+  // and the counts, which are integers, must still match exactly.
+  for(std::size_t voxel = 0; voxel < kGrid.voxels(); ++voxel)
+  {
+    INFO("voxel " << voxel);
+    require_regrouped(fine.mesh.voxel_results(voxel),
+                      coarse.mesh.voxel_results(voxel));
   }
 }
 
@@ -588,6 +626,16 @@ TEST_CASE("V-P9a: the reduction is bit-identical across thread counts",
     REQUIRE(results[i].mean_q_released == results[0].mean_q_released);
   }
 
+  // THE MESH IS PART OF THE COMPARISON AND IT CARRIES REAL NUMBERS. A
+  // thread-invariance gate over a mesh of zeros would pass at every thread
+  // count and mean nothing, so every voxel is required to have been scored.
+  for(std::size_t voxel = 0; voxel < kGrid.voxels(); ++voxel)
+  {
+    INFO("voxel " << voxel);
+    REQUIRE(arms[0]->mesh.voxel_results(voxel).count() == kHistories);
+    REQUIRE(arms[0]->mesh.voxel_results(voxel).mean() > 0.0);
+  }
+
   // THE NEGATIVE CONTROL. A gate that compares two things must be shown to be
   // capable of going red, or it is only a check that both arms ran: one
   // different seed and the same comparison has to fail.
@@ -600,9 +648,23 @@ TEST_CASE("V-P9a: the reduction is bit-identical across thread counts",
           arms[0]->transmission.results().count());
   REQUIRE(other_seed.transmission.results().mean() !=
           arms[0]->transmission.results().mean());
+  // ...and the mesh with it, voxel by voxel: same counts, different numbers.
+  REQUIRE(other_seed.mesh.voxel_results(0).count() ==
+          arms[0]->mesh.voxel_results(0).count());
+  REQUIRE(other_seed.mesh.voxel_results(0).mean() !=
+          arms[0]->mesh.voxel_results(0).mean());
 
   // V-P9i rides along in Debug builds: the strict per-history energy audit is
-  // asserted INSIDE the worker, so these four runs are the threaded arm of it.
+  // asserted INSIDE the worker, so these four runs are the threaded arm of it
+  // - and since G3b they are the threaded arm of it WITH A MESH LIVE, which is
+  // what that gate asks for. The mesh cannot move the audit (it scores no
+  // energy and draws no RNG), and that is precisely why the assertion is worth
+  // having: "cannot" is a claim about the code, and this is where it is run.
+  //
+  // The same four runs are also what the sanitiser leg's tsan job sees when it
+  // selects `ctest -L threads`, so the thread checker now looks at a meshed
+  // reduction rather than only at an unmeshed one (the G3 stage gate's answer
+  // to G2-O2).
 }
 
 TEST_CASE("many small chunks keep every worker fed without stalling the fold",
