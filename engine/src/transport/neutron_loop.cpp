@@ -48,6 +48,13 @@ struct NeutronPhysics
   {
     return t.flux_neutron;
   }
+  // G3-D7, the same resolution one slot family over: this instantiation's
+  // species MESH. Picked once at construction, so the scoring block gains one
+  // null check and no ParticleType branch.
+  tally::MeshTally *species_mesh_slot(const Tallies &t) const
+  {
+    return t.mesh_neutron;
+  }
   FlightSigmas collision_sigmas(const data::Material &mat, double energy) const
   {
     const physics::NeutronProcessManager::Sigmas s = npm->sigmas(mat, energy);

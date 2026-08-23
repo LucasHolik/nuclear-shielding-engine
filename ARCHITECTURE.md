@@ -732,9 +732,9 @@ multiple. `MeshResponse` is the mode-A weighting and is deliberately a **step
 function over the same bins the fold uses** (G3-D5): a continuous response
 would differ from `fold_flux_to_dose` by the curvature of h(E) across a bin, so
 V-P9c could only ever be an approximation; the geometric-midpoint rule both
-routes evaluate at lives in one function, `tally::bin_midpoint_energy`. Nothing
-in the engine scores a mesh yet — the slots, the loops and the scenario seam are
-G3b and G3c.
+routes evaluate at lives in one function, `tally::bin_midpoint_energy`. Since
+G3b the wiring struct carries four mesh slots and the flight loops score them
+(below); no SCENARIO can ask for one yet — that seam is G3c.
 
 Since Phase 8 N5 the `transport::Tallies` wiring struct also carries three
 optional **per-species track-length slots** (`flux_photon` /
@@ -745,6 +745,16 @@ is untouched (SRP: pure accumulation; the split lives in the wiring). All slots
 default null, so pre-N5 suites are bit-for-bit; when all wired the partition
 `flux_photon + flux_neutron + flux_electron == flux` holds bin by bin to
 round-off (V-N5e).
+
+Since Phase 9 G3b the same struct carries four **mesh** slots (`mesh` /
+`mesh_photon` / `mesh_neutron` / `mesh_electron`, G3-D7) that mirror the flux
+four exactly, resolved and scored the same way and default null. The loops hand
+the mesh a SEGMENT — `(origin, direction, length)`, the pre-move position and
+the loop's own `d`, never the endpoint (G3-D2) — so a one-voxel mesh containing
+the geometry stores bit-for-bit what a whole-geometry `TrackLengthTally` stores
+rather than agreeing with it to a tolerance. Nothing draws RNG for a mesh, so a
+mesh-off run is bit-for-bit AND draw-for-draw what it was before the slots
+existed.
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 

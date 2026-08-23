@@ -41,6 +41,13 @@ struct PhotonPhysics
   {
     return t.flux_photon;
   }
+  // G3-D7, the same resolution one slot family over: this instantiation's
+  // species MESH. Picked once at construction, so the scoring block gains one
+  // null check and no ParticleType branch.
+  tally::MeshTally *species_mesh_slot(const Tallies &t) const
+  {
+    return t.mesh_photon;
+  }
   FlightSigmas collision_sigmas(const data::Material &mat, double energy) const
   {
     const physics::ProcessManager::Sigmas s = pm->sigmas(mat, energy);
