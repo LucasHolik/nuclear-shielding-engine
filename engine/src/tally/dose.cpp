@@ -72,7 +72,8 @@ double fold_flux_to_dose(std::span<const double> energy_edges,
   double dose = 0.0;
   for(std::size_t b = 0; b < flux_per_bin.size(); ++b)
   {
-    const double mid = std::sqrt(energy_edges[b] * energy_edges[b + 1]);
+    const double mid =
+        bin_midpoint_energy(energy_edges[b], energy_edges[b + 1]);
     dose += flux_per_bin[b] * conversion.coefficient(mid);
   }
   return dose;

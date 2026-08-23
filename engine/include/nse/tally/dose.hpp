@@ -55,9 +55,24 @@ private:
   std::vector<double> e_, h_, ln_e_, ln_h_;
 };
 
+// The energy at which a BIN's dose coefficient is evaluated: the geometric
+// midpoint sqrt(lo*hi), the natural centre of the log-spaced bins spectra use.
+//
+// ONE DEFINITION, AND THAT IS THE POINT (plan G3-D5). Two arrangements of the
+// same fold now exist: fold_flux_to_dose below (mode B — tally the spectrum,
+// fold it afterwards) and tally::MeshResponse::from_flux_to_dose (mode A —
+// fold during scoring, one accumulator per voxel). V-P9c requires the two to
+// agree voxel by voxel to round-off, and they only can if the coefficient is
+// evaluated at the SAME energy on both routes. Two copies of `sqrt(lo*hi)`
+// would agree today and be free to drift; one function cannot.
+inline double bin_midpoint_energy(double lo_MeV, double hi_MeV)
+{
+  return std::sqrt(lo_MeV * hi_MeV);
+}
+
 // Fold an energy-binned flux spectrum with h(E): each bin contributes
 // flux_per_bin[b] * h(E_mid), with E_mid the bin's geometric midpoint
-// sqrt(lo*hi) (the natural centre of the log-spaced bins spectra use).
+// (bin_midpoint_energy above).
 // Returns dose per source particle in (flux unit) * (coefficient unit) —
 // e.g. flux in 1/cm^2 per history and h in pSv cm^2 give pSv per history.
 // `energy_edges` (ascending, size bins+1) must lie within the table's
