@@ -1099,6 +1099,51 @@ mesh laid over the geometry (dose heatmaps for the GUI). A mesh tally is
 just the track-length estimator applied per-voxel, with segments split at
 voxel boundaries.
 
+== The mesh estimator <sec:mesh-tally>
+
+Every estimator above answers a question about a region named in advance —
+a cell, a surface, an energy bin. A *mesh* answers one nobody named: it
+lays a regular Cartesian grid of uniform voxels over an axis-aligned box
+and reports what happened in each. Each flight segment is clipped against
+the box and walked voxel by voxel by 3D-DDA (Amanatides and Woo), so a
+voxel $v$ receives the part $l_v$ of the segment that actually lies inside
+it, and the estimator is @eq:tracklength applied per voxel:
+
+$ hat(phi)_v = 1/(N V_"vox") sum_"segments" w l_v. $ <eq:meshflux>
+
+*Two modes.* A mesh can carry one accumulator per voxel and score
+$w l_v R(E)$ against a *response* $R$ — with $R equiv 1$ that is the flux
+of @eq:meshflux, and with $R$ a flux-to-dose coefficient it is a dose map
+directly. Or it can carry one accumulator per (voxel, energy bin), giving
+a spectrum per voxel that is folded with $h(E)$ afterwards by the same
+route as any other spectrum. The second is what makes the first
+trustworthy: the two must agree voxel by voxel, and they can only be made
+to agree exactly if $R$ is a *step function over the same bins the fold
+uses*. A continuous $R$ evaluated at each segment's own energy differs
+from a fold evaluated once per bin by the curvature of $h$ across a bin —
+a real physical difference, not a rounding one — so the piecewise-constant
+response is a design decision rather than a convenience.
+
+*Why the zeros are the hard part.* Per @eq:stats every bin accumulates per
+history, which means a voxel a history never entered must record a genuine
+sample of *zero* there: dropping it would inflate that voxel's mean and
+destroy its error bar. A history walks perhaps forty voxels out of
+several million, so paying that as one addition per voxel per history
+costs more than the transport being measured. The engine therefore records
+only what each history touched, and folds the missing zeros in *in closed
+form, once per chunk*: adding $n_0$ samples of zero to an accumulator
+holding $n_a$ samples is Chan's parallel-axis combination of two partial
+sums — the identity that also makes the chunked multi-thread reduction
+possible — with a partial of $(n_0, 0, 0)$ substituted in,
+
+$ M_2 <- M_2 + macron(x)^2 (n_a n_0)/(n_a + n_0), quad
+  macron(x) <- macron(x) (n_a)/(n_a + n_0), quad n <- n_a + n_0, $
+
+which is $O(1)$ per voxel however many histories it missed. Between a
+commit and that fold the per-voxel counts legitimately disagree with the
+number of histories run, so the state is named ("unsettled") and every
+read of it is refused rather than answered with a number that is wrong.
+
 == Statistics done honestly
 
 Per @eq:stats, every tally accumulates first and second moments *per

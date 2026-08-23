@@ -704,6 +704,36 @@ these are the only coefficients any RUN reads. The suite deliberately keeps a
 SECOND transcription — `tests/engine/tally/test_dose.cpp` re-types both
 reference JSONs and pins all 172 numbers point by point — because forwarding
 alone left the tables comparing themselves (G1 review P2).
+Since Phase 9 G3a there is also a **spatial** estimator, and it is three
+objects rather than one because the three have three different failure modes
+(G3-D1). `MeshGrid` is pure geometry — a regular Cartesian grid over an AABB,
+the index arithmetic, the segment clip and the Amanatides-Woo walk, handing
+`(voxel, path length)` to a **template** callback (once per voxel of every
+flight segment is hot-path territory, so no virtual and no `std::function`).
+`SparseHistoryAccumulator` is `BinnedHistoryAccumulator`'s contract at mesh
+sizes: the per-history commit costs what the history TOUCHED, and the zeros the
+untouched voxels are owed — real samples, not an omission — are folded in once
+per chunk by `MomentAccumulator::add_zeros`, which is Chan's combination
+against a partial of `(count n, mean 0, M2 0)` and therefore O(1) per voxel
+however many histories were missed (G3-D3, plan O2: an unconditional sweep over
+5.2M accumulators costs more than the transport it measures). That leaves the
+per-voxel counts legitimately behind the history count between a commit and the
+next `settle()`, so settling is EXPLICIT and an unsettled read is a refusal, on
+the same model as the `dirty` flag (G3-D4): every reader throws, `merge()`
+refuses an unsettled source and settles itself. `MeshTally` is the composition
+— two modes fixed at construction (response-weighted, one accumulator per
+voxel; energy-binned, voxels × bins for the per-voxel spectrum), the flux
+normalisation `mean per-history score / voxel volume` that `TrackLengthTally`
+uses per cell, the merge chain, and a construction-time cap on total
+accumulators whose message quotes both the per-tally footprint and the pool
+multiple. `MeshResponse` is the mode-A weighting and is deliberately a **step
+function over the same bins the fold uses** (G3-D5): a continuous response
+would differ from `fold_flux_to_dose` by the curvature of h(E) across a bin, so
+V-P9c could only ever be an approximation; the geometric-midpoint rule both
+routes evaluate at lives in one function, `tally::bin_midpoint_energy`. Nothing
+in the engine scores a mesh yet — the slots, the loops and the scenario seam are
+G3b and G3c.
+
 Since Phase 8 N5 the `transport::Tallies` wiring struct also carries three
 optional **per-species track-length slots** (`flux_photon` /
 `flux_neutron` / `flux_electron`): a coupled cask must tally neutron and
