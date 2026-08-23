@@ -37,6 +37,7 @@ add_executable(nse_tests
   engine/physics/test_relaxation_cascade.cpp
   engine/tally/test_tallies.cpp
   engine/tally/test_mesh_grid.cpp
+  engine/tally/test_sparse_history_accumulator.cpp
   engine/tally/test_dose.cpp
   engine/transport/test_transport.cpp
   engine/transport/test_variance_reduction.cpp
