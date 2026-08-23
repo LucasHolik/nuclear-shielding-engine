@@ -2545,3 +2545,87 @@ engine/src/sim/simulation.cpp, engine/include/nse/sim/run_options.hpp)
   tag in the same change - the one thing the floor is there to catch. The fix
   if that day comes is to anchor all three spellings together
   (`-L "^\[?threads\]?$"`), never one of them.
+
+
+PHASE 9 G3a — THE MESH ESTIMATOR, STANDALONE
+--------------------------------------------
+
+* A SEGMENT WHOLLY OUTSIDE THE MESH COSTS ONE SLAB TEST AND SCORES NOTHING,
+  and a segment that merely GRAZES the box — touching it at a single point,
+  entering exactly at a corner or running along the outside of a face —
+  scores nothing either. The clip returns an interval of zero width and the
+  walk returns before emitting. ACCEPTABLE and deliberate: a graze carries no
+  path length, so the alternative would be marking a voxel "touched" with a
+  zero it is going to be given at settle() anyway. Pinned by "MeshGrid scores
+  nothing for a segment entirely outside" and the on-face cases in
+  test_mesh_grid.cpp.
+
+* A SEGMENT CROSSING AN EXACT VOXEL CORNER EMITS A ZERO-LENGTH VISIT to the
+  voxel between the two it really passes through. Two boundary crossings
+  coincide, and the DDA still steps ONE axis per iteration, so the diagonal
+  neighbour is reached by way of a face neighbour that the segment spends no
+  distance in. KEPT rather than suppressed, for two reasons: it is what makes
+  the emitted sequence face-adjacent (each step changes exactly one of i, j, k
+  by exactly 1), which is the property the walk is tested on and the property
+  a future consumer of the visit order would rely on; and it costs nothing
+  numerically, because a voxel scored 0.0 during a history is exactly the zero
+  sample the per-chunk settle() would have folded in for it. Pinned by
+  "MeshGrid steps one axis at a time through an exact corner".
+
+* THE WALK'S TOTAL LENGTH TELESCOPES, SO IT IS EXACT ONLY WHEN IT EMITS ONCE.
+  Each emission is `t_next - t` and the sum is the clipped length in exact
+  arithmetic, but the intermediate differences round: a segment crossing k
+  boundaries agrees with the clip to a few ulps per crossing, not bit for bit.
+  A segment that stays inside ONE voxel emits `length` itself, unmodified,
+  which is the case G3-D2's (origin, direction, length) signature exists to
+  keep exact. ACCEPTABLE: the tolerance is ~1e-12 relative over a mesh with
+  tens of voxels per axis, nowhere near loose enough to hide a lost voxel, and
+  the identity G3b asserts against the flux tally is a sum over a whole run
+  rather than a per-segment bit comparison. Pinned by "MeshGrid conserves path
+  length over random segments" (tolerance) and "MeshGrid emits one exact
+  length for a segment inside one voxel" (exactness).
+
+* THE PER-VOXEL ZEROS ARE FOLDED IN IN CLOSED FORM, ONCE PER CHUNK, AND THAT
+  IS NOT BIT-IDENTICAL TO ADDING THEM ONE AT A TIME (plan G3-D3(b), the one
+  piece of stage G3 that is load-bearing rather than plumbing). A voxel that
+  missed n0 histories owes n0 genuine samples of zero — dropping them would
+  inflate its mean and destroy its error bar — and paying that as n0 calls to
+  add(0.0) per history is what makes an unconditional sweep cost more than the
+  transport it measures at 5.2 million accumulators (plan O2). So
+  MomentAccumulator::add_zeros(n0) folds the whole batch in with Chan's
+  combination against a partial of (count n0, mean 0, M2 0):
+    M2 += mean^2 * na*n0/(na+n0);  mean *= na/(na+n0);  count += n0
+  ONE ROUNDING INSTEAD OF n0, so the answer differs from the interleaved route
+  in its last ulps. ACCEPTABLE, and it is the better of the two arithmetics
+  rather than a concession: the closed form does no repeated division and
+  accumulates no per-sample rounding. It is also a difference from a reference
+  NOTHING IN THE PROJECT COMPUTES — no committed number is affected, because
+  the sparse accumulator is the only caller and it is new. ASSERTED rather
+  than assumed: "add_zeros matches adding the zeros one at a time" drives a
+  range of (sample, n0) against the dense route with counts compared exactly
+  and mean/M2 to 1e-14 relative, and "A sparse accumulator matches a dense one
+  bin for bin" drives the whole buffer against BinnedHistoryAccumulator.
+  max_score is deliberately not touched by add_zeros, and that is EXACT rather
+  than an approximation for non-negative scores: max_score_ starts at 0.0 and
+  only ever rises, so it is >= 0 whatever the samples were, and max(max, 0) is
+  max. Pinned by "add_zeros leaves max_score alone, which is exact not
+  approximate", which drives it with all-negative samples.
+
+* AN UNSETTLED READ IS A REFUSAL, NOT A GUESS (G3-D4). Between a commit and
+  the next settle() a mesh tally's per-voxel counts legitimately disagree with
+  the number of histories committed. That state is fine mid-flight and a wrong
+  number at every door it could leave by, so it gets the G2-D5 dirty-flag
+  treatment: results() throws, merge() throws on an UNSETTLED SOURCE (it
+  cannot settle a const one, and settling silently is how a partial that was
+  never finished gets folded in as though it had been), and merge() settles
+  ITSELF because it may. A hand-wired caller that scores and commits directly
+  must call settle() before reading — a deliberate one-line requirement, and
+  the exception message says so.
+  THE FLAG IS COARSER THAN THE QUESTION, deliberately. settled() reports
+  "settle() has run since the last commit", which is O(1), rather than "every
+  bin's count equals the history count", which is O(bins) and would report
+  true for a history that happened to touch every bin. The cost is that a
+  caller whose histories touch everything still has to call settle(); settle()
+  is idempotent, so that costs one O(bins) sweep and nothing else. Pinned by
+  "A sparse accumulator refuses an unsettled read", "... an unsettled merge
+  source", and "settle is idempotent".
