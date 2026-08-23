@@ -242,8 +242,8 @@ the C++ loader (`nse::data::DataLibrary`, `CrossSectionTable`, `Material`) is
 written against that document alone and never sees an evaluated nuclear-data
 format.
 
-The binaries are a **regenerable cache**, stored in Git LFS (see
-Prerequisites) and validated on every open by payload SHA-256. They, and the generated
+The binaries are a **regenerable cache**, stored in Git LFS (see Prerequisites)
+and validated on every open by payload SHA-256. They, and the generated
 `engine/include/nse/data/atomic_weights.hpp`, are produced by the offline Python
 pipeline; regenerate them with the commands in
 [`tools/data_pipeline/README.md`](tools/data_pipeline/README.md) (`fetch` →
@@ -285,12 +285,12 @@ each checked at source.
 
 One of those is unresolved. The EPICS2017- and ENDF/B-VIII.0-derived binaries in
 `data/processed/` are fine — IAEA-NDS permits adaptation with acknowledgement,
-and the ENDF library is distributed without terms to breach. The **NIST XCOM and
-ESTAR tables** in `data/photon/` and `data/electron/` are the exception: they are
-NIST Standard Reference Data, which NIST states may not be reproduced without
-prior permission. They are validation references no runtime path reads, and
-`THIRD_PARTY.md` gives three ways to close it — the cheapest being to fetch them
-on demand rather than commit them. Settle it before making this repository
+and the ENDF library is distributed without terms to breach. The **NIST XCOM
+and ESTAR tables** in `data/photon/` and `data/electron/` are the exception:
+they are NIST Standard Reference Data, which NIST states may not be reproduced
+without prior permission. They are validation references no runtime path reads,
+and `THIRD_PARTY.md` gives three ways to close it — the cheapest being to fetch
+them on demand rather than commit them. Settle it before making this repository
 public.
 
 Nothing here is qualified against any regulatory standard. The validation ladder

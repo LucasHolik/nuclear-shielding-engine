@@ -84,6 +84,23 @@ if(healthy_out MATCHES "${expected}")
     "a data/processed/*.bin that is NOT a pointer was refused anyway - the \
 guard would block a healthy checkout")
 endif()
+# AND THAT THE HEALTHY HALF ACTUALLY REACHED THE GUARD, which is the whole
+# reason this assertion exists rather than being obvious. The check above is an
+# ABSENCE, and an absence is satisfied by any configure that died early - a
+# missing compiler, a project() failure, or the guard being moved below
+# something that errors first. Every one of those would report "the guard did
+# not fire on healthy data" while proving nothing at all.
+#
+# The stub has no engine/ beside it, so a configure that gets PAST the guard
+# always fails on that add_subdirectory - which makes it the anchor: seeing it
+# is proof the guard ran and declined to fire, rather than never having been
+# reached.
+if(NOT healthy_out MATCHES "engine")
+  list(APPEND failures
+    "the healthy-tree configure never reached add_subdirectory(engine), so it \
+never reached the guard either - this half proved nothing, and would keep \
+passing if the guard were moved or the stub stopped configuring")
+endif()
 
 if(failures)
   string(REPLACE ";" "\n  - " failures_str "${failures}")
