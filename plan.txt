@@ -257,6 +257,11 @@ D6. MeshTally: BOTH MODES, FIXED AT CONSTRUCTION (decided by Lucas) - the
       * a hard construction-time cap on total accumulators (default 16M, i.e.
         ~256 MB of moments) with a clear exception - a GUI must not be able
         to OOM the machine by typing 512 into a box (O2).
+        [SUPERSEDED BY G3-D6: both numbers here are wrong. 16M accumulators
+        is 626 MiB per tally, not ~256 MB, and the default shipped is 2M.
+        Read G3-D6, not this line - it is left in place because it is what
+        the decision said at the time, and it is flagged because it was
+        re-inherited once already.]
     Wiring mirrors the N5-D2 per-species slot idiom exactly: `mesh` (species
     blind) plus `mesh_photon` / `mesh_neutron` / `mesh_electron` in
     transport::Tallies, all null by default, each loop resolving its slot once
@@ -2590,19 +2595,33 @@ G3-D6. THE CAP IS PER TALLY, IT IS CHECKED AT CONSTRUCTION, AND D6'S MEMORY
     checkable: sizeof(MomentAccumulator) is 32 bytes (mean, m2, max_score,
     count - measured on this container, not remembered), so 16M accumulators is
     512 MB of moments PER TALLY, plus the sparse buffer's 9 bytes per bin
-    (a double of value and a byte of flag) - 656 MB in all. And the reduction
-    multiplies it: the pool holds workers + slack partials, so eight threads
-    puts a 16M-accumulator mesh past 6 GB.
+    (a double of value and a byte of flag) - 41 bytes each, 626 MiB in all.
+    And the reduction multiplies it: the pool holds workers + slack partials
+    AND the master tally, which at eight threads is ELEVEN copies (8 + 2 slack
+    + 1), so a 16M-accumulator mesh goes past 6.7 GiB.
 
-    THE DEFAULT CAP IS THEREFORE 2M ACCUMULATORS (~82 MB per tally, ~0.9 GB
-    across a ten-instance pool), overridable per tally at construction, and the
+    THE DEFAULT CAP IS THEREFORE 2M ACCUMULATORS (78 MiB per tally, 860 MiB
+    across the eleven copies), overridable per tally at construction, and the
     exception message quotes BOTH numbers - the per-tally footprint and the
     pool multiple - because the number a user needs is the second one. 2M is
     not arbitrary: it is a 128^3 response-weighted mesh, or 64^3 with 8 energy
     bins, both of which are more resolution than a shielding heatmap reads at.
     The 64^3 x 20-bin case O2 sizes against is 5.2M and is therefore an
     EXPLICIT opt-in, which is the correct answer for a request that costs
-    1.7 GB of pool.
+    205 MiB per tally and 2.2 GiB of pool.
+
+    [CORRECTED AT G3a REVIEW, 2026-08-23. The figures above were themselves
+    wrong when written, in the same way D6's were and in a decision whose
+    whole subject is that D6's arithmetic did not check out. Two errors: the
+    unit (~82 MB per tally and 656 MB are 10^6 bytes, while the implementation
+    divides by 1024^2 - it now says MiB and means it), and the POOL MULTIPLE,
+    which this text used inconsistently - "~0.9 GB across a ten-instance pool"
+    is x10 while "1.7 GB of pool" for the 5.2M case is x8, and the code counts
+    eleven. The DECISION is unchanged: 2M default, per-tally cap, checked at
+    construction, both numbers in the message. Only the arithmetic moved, and
+    it now matches what MeshTally::checked_size actually prints, which is the
+    property that was missing. G3-O3 still stands: the 2M default is a
+    judgement and M13's measurements may move it.]
 
     The pool multiple is REPORTED and not refused at run level: RunOptions is
     per-run and the tally is per-setup, so a run-level budget check would be a

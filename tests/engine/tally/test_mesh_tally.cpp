@@ -141,6 +141,59 @@ TEST_CASE("A mesh scores nothing outside its response or its spectrum, and "
   REQUIRE(missed.voxel_results(0).count() == 1);
 }
 
+TEST_CASE("A NaN energy is outside the spectrum in BOTH modes", "[tally][mesh]")
+{
+  // A NaN is out of range in the only sense the two modes can agree on, and
+  // agreeing is the point: MeshResponse spells its range test negated and
+  // returns 0 for a NaN, so if MeshTally's bin lookup let one through it would
+  // land in the LAST bin - every comparison against a NaN is false, so
+  // upper_bound walks off the end and the top-edge clamp catches it. Mode A
+  // would then score nothing where mode B scored the top of the spectrum, and
+  // V-P9c's voxel-by-voxel identity between the two would be false for that
+  // segment. Driven at the tally, not at the private helper, because it is the
+  // scored numbers that have to match.
+  const double nan_E = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<double> edges = {0.5, 2.0, 8.0};
+  const std::vector<double> coefficients = {3.0, 11.0};
+
+  MeshTally mode_a(unit_grid(), MeshResponse(edges, coefficients));
+  MeshTally mode_b(unit_grid(), edges);
+  mode_a.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0, nan_E, 1.0);
+  mode_b.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0, nan_E, 1.0);
+
+  // Still a normal event: the history is open and it counts (G2-D5).
+  REQUIRE(mode_a.dirty());
+  REQUIRE(mode_b.dirty());
+  mode_a.commit();
+  mode_b.commit();
+  mode_a.settle();
+  mode_b.settle();
+  REQUIRE(mode_a.histories() == 1);
+  REQUIRE(mode_b.histories() == 1);
+
+  for(std::size_t v = 0; v < mode_b.voxels(); ++v)
+  {
+    REQUIRE(mode_a.voxel_results(v).mean() == 0.0);
+    // The TOP bin especially - that is where a NaN would have landed.
+    for(std::size_t b = 0; b < mode_b.bins(); ++b)
+      REQUIRE(mode_b.voxel_results(v, b).mean() == 0.0);
+    REQUIRE(mode_b.voxel_results(v, mode_b.bins() - 1).mean() == 0.0);
+  }
+
+  // The infinities were never the risk (they compare true against an edge),
+  // but they are the other two ends of the same test.
+  MeshTally infinities(unit_grid(), edges);
+  infinities.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0,
+                   std::numeric_limits<double>::infinity(), 1.0);
+  infinities.score({0.0, 0.6, 0.3}, {1, 0, 0}, 1.0,
+                   -std::numeric_limits<double>::infinity(), 1.0);
+  infinities.commit();
+  infinities.settle();
+  for(std::size_t v = 0; v < infinities.voxels(); ++v)
+    for(std::size_t b = 0; b < infinities.bins(); ++b)
+      REQUIRE(infinities.voxel_results(v, b).mean() == 0.0);
+}
+
 // ===========================================================================
 // Flux normalisation
 // ===========================================================================
@@ -272,7 +325,7 @@ TEST_CASE("A mesh refuses to exceed its accumulator cap, and says what it "
           "[tally][mesh]")
 {
   // 64^3 x 20 bins is the 5.2M case the plan sizes against: past the 2M
-  // default, and an explicit opt-in rather than a silent 1.7 GB of pool.
+  // default, and an explicit opt-in rather than a silent 2.2 GiB of pool.
   std::vector<double> twenty_bins;
   for(int b = 0; b <= 20; ++b)
     twenty_bins.push_back(0.05 * (1.0 + static_cast<double>(b)));
