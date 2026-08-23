@@ -2606,10 +2606,20 @@ PHASE 9 G3a — THE MESH ESTIMATOR, STANDALONE
   and mean/M2 to 1e-14 relative, and "A sparse accumulator matches a dense one
   bin for bin" drives the whole buffer against BinnedHistoryAccumulator.
   max_score is deliberately not touched by add_zeros, and that is EXACT rather
-  than an approximation for non-negative scores: max_score_ starts at 0.0 and
-  only ever rises, so it is >= 0 whatever the samples were, and max(max, 0) is
-  max. Pinned by "add_zeros leaves max_score alone, which is exact not
-  approximate", which drives it with all-negative samples.
+  than an approximation, WHATEVER THE SAMPLES WERE - there is no non-negativity
+  condition on it: max_score_ starts at 0.0 and only ever rises (add() only
+  raises it, merge() takes the larger of two, and both start there), so it is
+  >= 0 always, and max(max, 0) is max. Pinned by "add_zeros leaves max_score
+  alone, which is exact not approximate", which drives it with all-negative
+  samples.
+  [CORRECTED AT G3a REVIEW, 2026-08-23. This entry said "exact rather than an
+  approximation FOR NON-NEGATIVE SCORES", contradicting its own next clause and
+  the pin it names. That is the same wrong claim the G3a review found in
+  MeshResponse's constructor comment, which tied its refusal of a negative
+  coefficient to add_zeros; that half was corrected in the review commit and
+  this half was not. The review commit's own reason for the correction applies
+  here verbatim: it would leave the next reader believing add_zeros needs a
+  guarantee it does not.]
 
 * AN UNSETTLED READ IS A REFUSAL, NOT A GUESS (G3-D4). Between a commit and
   the next settle() a mesh tally's per-voxel counts legitimately disagree with

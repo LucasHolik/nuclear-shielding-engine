@@ -7,13 +7,16 @@ Scope:  plan.txt "STAGE G3 - DETAILED IMPLEMENTATION PLAN", part one of three
         (G3a, work packages M1-M4). Parts G3b (M5-M8) and G3c (M9-M13) are
         NOT in this branch — see WHAT IS NOT HERE at the foot.
 
-TWO BRANCHES ARE DESCRIBED HERE. Everything down to WHAT IS NOT HERE is the
+THREE BRANCHES ARE DESCRIBED HERE. Everything down to WHAT IS NOT HERE is the
 G3a branch above, as merged. The two sections after it — REVIEW OF THIS
 BRANCH and VERIFICATION AT REVIEW — are a LATER branch
 (claude/review-changes-txt-o40uis) that reviewed that merge and fixed three
-defects in it. They are kept in this file rather than a new one because two
-of the three are corrections to claims made higher up, and a reader who
-finds the original claim needs the correction in the same place.
+defects in it. The last two — SECOND REVIEW and VERIFICATION AT THE SECOND
+REVIEW — are a third branch (claude/review-changes-txt-w67kw2) that reviewed
+both of those and found no functional defect, fixing two claims in the record.
+They are all kept in this file rather than a new one for one reason: most of
+what each later branch changed is a correction to a claim made higher up, and
+a reader who finds the original claim needs the correction in the same place.
 
 Five commits, four of them one work package each, plus one documentation
 correction:
@@ -570,3 +573,141 @@ VERIFICATION AT REVIEW (what was actually run in that session)
   files and the documents; no transport, sim, CLI or app translation unit is
   touched, and the only behaviour change outside the mesh is
   TrackLengthTally's range test.
+
+
+SECOND REVIEW (post-merge), AND WHAT IT CHANGED
+===============================================
+
+Branch: claude/review-changes-txt-w67kw2. A third pass over the same two
+halves above, driven independently rather than re-read. NO FUNCTIONAL DEFECT
+WAS FOUND: the arithmetic, the geometry and the composition all hold, and the
+one behaviour defect this stage had (the NaN energy) was already fixed by the
+review above. Two artefact defects were found and fixed, one of them an
+uncorrected instance of the very claim that review says it corrected.
+
+WHAT WAS DRIVEN, AND WHAT IT SAID
+---------------------------------
+
+* THE WALK, AT THE ONE PLACE THE FIRST REVIEW'S SWEEP COULD NOT REACH. The
+  independent reference above compared per-voxel lengths over random segments.
+  The failure this pass went looking for is different and could not show up
+  there: a segment whose recomputed entry point `origin + direction * enter`
+  lands, by one ulp, OUTSIDE the box on an axis OTHER than the one it entered
+  through. voxel_of would clamp it to the far row, the first t_max for that
+  axis would come out BELOW c.enter, and the walk would emit one zero-length
+  visit and return - losing the whole segment, not a millimetre of it. That is
+  only reachable where two slab constraints are active at once, so the probe
+  aimed 4,000,000 segments at the box's twelve EDGES and eight CORNERS with the
+  pinned coordinates nudged up to three ulps either side. Over the 1,752,255 of
+  them that clipped to more than 1e-9 cm: no loss, worst total-length
+  disagreement 2.7e-11 relative, and that worst case is a segment running
+  almost exactly along a face (direction component ~1e-5), which is the
+  documented telescoping and not a lost voxel. The failure mode is not
+  reachable.
+* THE COMPOSITION, END TO END, AGAINST A REFERENCE SHARING NO CODE WITH IT.
+  MeshTally in BOTH modes against a brute-force reference - the parametric
+  intersection of the segment with each voxel's own box for the geometry, and
+  BinnedHistoryAccumulator (the dense, trusted type) for the bookkeeping - over
+  600 histories of 1-6 segments each on a 5 x 4 x 3 grid, with energies
+  straddling both ends of the bin grid, a response carrying a ZERO coefficient
+  in one band (the case where mode A skips the walk and mode B does not), and
+  settle() called at odd moments mid-run rather than only at the end. Means AND
+  second moments, every voxel and every bin: worst 2.5e-15 relative in mode A,
+  9e-14 in mode B, every per-voxel history count exact. A four-way left fold of
+  partials against the same stream scored whole: worst 1.2e-15 relative.
+* THE COMMITTED PDF AGAINST THE COMMITTED SOURCE. Recompiling
+  docs/physics_and_simulation.typ with typst 0.15.0 reproduces the committed
+  .pdf BYTE FOR BYTE apart from its two timestamps, so the write-up shipped is
+  the write-up in the repository.
+* THE ARITHMETIC IN THE CAP'S MESSAGE, BY HAND: 41 bytes per accumulator, 2M is
+  78 MiB and 860 MiB across eleven copies, 5.2M is 205 MiB and 2.2 GiB, 16M is
+  626 MiB and 6.7 GiB. Every figure in the comment and in the corrected G3-D6
+  checks out, and simulation.cpp's kSlack really is 2.
+
+TWO DEFECTS, BOTH IN THE RECORD RATHER THAN THE CODE:
+
+1. THE EDGE-CASE LOG STILL CARRIED THE CLAIM THE REVIEW ABOVE SAYS IT REMOVED
+   (fixed). Defect 3 of that review was "a comment claimed add_zeros needs a
+   guarantee it does not" - MeshResponse's constructor tying its refusal of a
+   negative coefficient to max_score. That comment was corrected. The
+   docs/edge_cases.txt entry for the same behaviour, written in the M2 commit
+   (1d2a515), says max_score is untouched by add_zeros "and that is EXACT
+   rather than an approximation FOR NON-NEGATIVE SCORES" - and then, in its own
+   next clause, gives the correct universal reason, and then names as its pin a
+   case that drives all-negative samples. Three sentences, two of them right.
+   It is the worse of the two places to leave it: the code comment is read by
+   someone already in the file, the edge-case log is the running record this
+   project writes the final document from. Now corrected, with a dated note
+   saying what it said before and why the correction belongs here too - the
+   first review's own reason applies verbatim, that it would leave the next
+   reader believing add_zeros needs a guarantee it does not.
+
+2. A CLAMP'S COMMENT NAMED A CASE THE CLAMP CANNOT SEE (fixed, three files).
+   Both bin lookups end with two clamps: `if(b == 0) b = 1;` commented
+   "exactly on the bottom edge", and `if(b > bins) b = bins;` commented
+   "exactly on the top edge". The TOP one is live and load-bearing - it is the
+   clamp the NaN rode in on. The BOTTOM one CANNOT FIRE: the range test three
+   lines above has already established energy >= front, so upper_bound can
+   never return begin(). An energy exactly on the bottom edge is handled by
+   upper_bound directly and reaches b = 1 without the branch. Worth correcting
+   rather than leaving, because the two clamps sit adjacent and the comment
+   invites a reader tracing the NaN defect to attribute the wrong one. The
+   branch STAYS - it is defensive depth on the same footing as
+   sample_variance()'s negative-variance clamp, one predictable branch and a
+   bug report if it ever fires - and the comment now says which is which, in
+   all THREE spellings (MeshTally::bin_of, MeshResponse::coefficient_for,
+   TrackLengthTally::bin_of), because the three agreeing is the property.
+   No behaviour change: comments only.
+
+NOT CHANGED, and deliberately:
+
+* The three deliberate non-changes the first review recorded stand, and this
+  pass agrees with each: SparseHistoryAccumulator::results is unchecked
+  (BinnedHistoryAccumulator::results was confirmed to have the identical
+  unchecked shape, so it is the layer's contract); a non-unit direction is
+  Debug-asserted only, and a ZERO direction in Release was traced to what it
+  actually does - it deposits the whole length in the origin's voxel and stops,
+  which is meaningless but bounded; and the graze rule, the zero-length corner
+  visit and the telescoping are as documented.
+* `MeshTally::score` skips the walk entirely in mode A when weight * R(E) is
+  zero, while mode B walks and scores zeros. That is NOT an asymmetry in the
+  numbers and was checked as part of the composition probe above with a
+  response carrying a zero coefficient: a bin left untouched in a history
+  receives its zero at settle() anyway, so the two routes agree exactly. Left
+  as it is - it is the cheaper of two identical answers.
+* The engine and tests CMakeLists insert the four new sources out of
+  alphabetical order in otherwise sorted lists. Cosmetic, and touching them
+  would put a build-file change in a review that has no other reason to have
+  one.
+
+
+VERIFICATION AT THE SECOND REVIEW (what was actually run in this session)
+------------------------------------------------------------------------
+
+  Release, NSE_BUILD_APP=OFF, NSE_WERROR=ON
+    before the changes  560 / 560 ctest cases, green
+    after the changes   560 / 560 ctest cases, green (129.8 s on 4 cores)
+  Debug,   NSE_BUILD_APP=OFF, NSE_WERROR=ON
+    before the changes  560 / 560 ctest cases, green (911.6 s on 4 cores)
+    after the changes   560 / 560 ctest cases, green (867.3 s on 4 cores)
+  lint, all of it, before the changes:
+    clang-format 22.1.8 --dry-run --Werror over 218 files, clean
+    ruff 0.16.1 format --check, 55 files already formatted
+    ruff 0.16.1 check tools/data_pipeline scripts/lint, all checks passed
+    thread safety, all three drivers through check_thread_safety_all.py:
+      classifier unit table   218 assertions over 64 declarations, green
+      engine AST scan         123 sources / 47 TUs, no shared mutable
+                              state (clang 18.1.1)
+      checker self-test       75 assertions, green
+  clang-format re-run over the three edited headers after the changes, clean.
+  Independent probes (throwaway, not committed): the edge/corner-aimed walk
+    sweep; MeshTally in both modes against the brute-force reference; the
+    typst recompile. Figures quoted above.
+
+  NOT RE-RUN, and nothing in these changes could move them: the sanitiser leg
+  (both jobs), the cross-thread CSV comparison, the cask smoke, and the app
+  build. Nothing outside three comment blocks and one edge-case entry was
+  touched - no expression, no operand, no order of evaluation anywhere in the
+  engine - so the two green legs are a check that the comments compile and the
+  suite is unmoved, not a check of new behaviour, and this file says so rather
+  than presenting them as more.
