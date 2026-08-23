@@ -752,9 +752,14 @@ four exactly, resolved and scored the same way and default null. The loops hand
 the mesh a SEGMENT — `(origin, direction, length)`, the pre-move position and
 the loop's own `d`, never the endpoint (G3-D2) — so a one-voxel mesh containing
 the geometry stores bit-for-bit what a whole-geometry `TrackLengthTally` stores
-rather than agreeing with it to a tolerance. Nothing draws RNG for a mesh, so a
-mesh-off run is bit-for-bit AND draw-for-draw what it was before the slots
-existed.
+rather than agreeing with it to a tolerance. The electron loop scores one
+segment PER STRAIGHT SUB-MOVE of a condensed-history step (G3-D8): with
+multiple scattering on, a step is two straight moves with a rotation between
+them, and laying its length along the chord would put path length through
+voxels the electron never entered — a defect that conserves the total exactly
+and only a spatial estimator can see, which is why its test is positional
+rather than a sum. Nothing draws RNG for a mesh, so a mesh-off run is
+bit-for-bit AND draw-for-draw what it was before the slots existed.
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 
