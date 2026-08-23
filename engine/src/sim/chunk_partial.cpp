@@ -47,6 +47,30 @@ void require_mergeable(const Tally *master, const Tally &partial,
         "would drop exactly one history's scores");
 }
 
+// MeshTally has the two rules above AND a third (G3-D4): a partial that was
+// never settled owes every untouched voxel its zero samples, and folding it in
+// would fold a chunk that had not finished its bookkeeping. MeshTally::merge
+// refuses it too - this is here so the refusal happens with the other CHECKS,
+// before any slot has been merged, rather than half way through the fold.
+//
+// The explicit template argument is what picks the generic overload above
+// rather than recursing into this one; the two rules it applies are the same
+// two, spelled once.
+void require_mergeable(const tally::MeshTally *master,
+                       const tally::MeshTally &partial, std::size_t index)
+{
+  require_mergeable<tally::MeshTally>(master, partial, index);
+  if(!partial.settled())
+    throw std::logic_error(
+        std::string("ChunkPartial::merge_into: slot '") +
+        tally_slot_name(index) +
+        "' has not been settled - the per-voxel zero samples for its committed "
+        "histories have not been folded in, so its counts, means and error "
+        "bars are not yet the chunk's. The reduction settles a partial at "
+        "chunk end (sim/simulation.cpp's settle_tallies); a hand-wired caller "
+        "must call settle() itself.");
+}
+
 // SurfaceTally has no shape to disagree about, only the open-history rule.
 void require_mergeable(const tally::SurfaceTally *master,
                        const tally::SurfaceTally &partial, std::size_t index)
@@ -66,8 +90,8 @@ void require_mergeable(const tally::SurfaceTally *master,
 // doubles its history count and its M2 in silence. Refused at the same door,
 // and across ALL slot pairs rather than index by index: folding the partial's
 // flux into the partial's flux_photon corrupts both sides just as thoroughly.
-void require_disjoint(const std::array<const void *, 7> &mine,
-                      const std::array<const void *, 7> &theirs)
+void require_disjoint(const std::array<const void *, 11> &mine,
+                      const std::array<const void *, 11> &theirs)
 {
   for(std::size_t i = 0; i < mine.size(); ++i)
   {
@@ -107,6 +131,14 @@ ChunkPartial::ChunkPartial(const transport::Tallies &master)
     flux_neutron_.emplace(master.flux_neutron->clone_empty());
   if(master.flux_electron)
     flux_electron_.emplace(master.flux_electron->clone_empty());
+  if(master.mesh)
+    mesh_.emplace(master.mesh->clone_empty());
+  if(master.mesh_photon)
+    mesh_photon_.emplace(master.mesh_photon->clone_empty());
+  if(master.mesh_neutron)
+    mesh_neutron_.emplace(master.mesh_neutron->clone_empty());
+  if(master.mesh_electron)
+    mesh_electron_.emplace(master.mesh_electron->clone_empty());
 }
 
 transport::Tallies ChunkPartial::view()
@@ -119,6 +151,10 @@ transport::Tallies ChunkPartial::view()
   t.flux_photon = flux_photon_ ? &*flux_photon_ : nullptr;
   t.flux_neutron = flux_neutron_ ? &*flux_neutron_ : nullptr;
   t.flux_electron = flux_electron_ ? &*flux_electron_ : nullptr;
+  t.mesh = mesh_ ? &*mesh_ : nullptr;
+  t.mesh_photon = mesh_photon_ ? &*mesh_photon_ : nullptr;
+  t.mesh_neutron = mesh_neutron_ ? &*mesh_neutron_ : nullptr;
+  t.mesh_electron = mesh_electron_ ? &*mesh_electron_ : nullptr;
   return t;
 }
 
@@ -126,7 +162,7 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
                               AuditMoments &audit) const
 {
   transport::require_distinct_tally_slots(master, "ChunkPartial::merge_into");
-  // The audit is the eighth thing folded and it is NOT in the wiring struct,
+  // The audit is the LAST thing folded and it is NOT in the wiring struct,
   // so the slot checks below cannot see it. Handed its own audit back, a
   // partial would merge each of the four energy books with itself for exactly
   // the reason the tallies are refused just below - and, being last, it would
@@ -138,15 +174,18 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
         "Each of the four energy books would be merged with itself, doubling "
         "its history count and its second moment - fold into the run's audit, "
         "not the partial's.");
-  const std::array<const void *, 7> slots = tally_slots(master);
-  require_disjoint({transmission_ ? &*transmission_ : nullptr,
-                    uncollided_ ? &*uncollided_ : nullptr,
-                    flux_ ? &*flux_ : nullptr,
-                    deposition_ ? &*deposition_ : nullptr,
-                    flux_photon_ ? &*flux_photon_ : nullptr,
-                    flux_neutron_ ? &*flux_neutron_ : nullptr,
-                    flux_electron_ ? &*flux_electron_ : nullptr},
-                   slots);
+  const std::array<const void *, 11> slots = tally_slots(master);
+  require_disjoint(
+      {transmission_ ? &*transmission_ : nullptr,
+       uncollided_ ? &*uncollided_ : nullptr, flux_ ? &*flux_ : nullptr,
+       deposition_ ? &*deposition_ : nullptr,
+       flux_photon_ ? &*flux_photon_ : nullptr,
+       flux_neutron_ ? &*flux_neutron_ : nullptr,
+       flux_electron_ ? &*flux_electron_ : nullptr, mesh_ ? &*mesh_ : nullptr,
+       mesh_photon_ ? &*mesh_photon_ : nullptr,
+       mesh_neutron_ ? &*mesh_neutron_ : nullptr,
+       mesh_electron_ ? &*mesh_electron_ : nullptr},
+      slots);
   require_same_slot(transmission_.has_value(), slots[0], 0);
   require_same_slot(uncollided_.has_value(), slots[1], 1);
   require_same_slot(flux_.has_value(), slots[2], 2);
@@ -154,10 +193,14 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
   require_same_slot(flux_photon_.has_value(), slots[4], 4);
   require_same_slot(flux_neutron_.has_value(), slots[5], 5);
   require_same_slot(flux_electron_.has_value(), slots[6], 6);
+  require_same_slot(mesh_.has_value(), slots[7], 7);
+  require_same_slot(mesh_photon_.has_value(), slots[8], 8);
+  require_same_slot(mesh_neutron_.has_value(), slots[9], 9);
+  require_same_slot(mesh_electron_.has_value(), slots[10], 10);
 
   // EVERY slot is checked before ANY slot is merged, so a refusal leaves the
   // master untouched. Checking as we go would leave it holding a chunk folded
-  // into three of its seven tallies - a state no caller could unwind and no
+  // into three of its eleven tallies - a state no caller could unwind and no
   // later result would look wrong from.
   if(transmission_)
     require_mergeable(master.transmission, *transmission_, 0);
@@ -173,6 +216,14 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
     require_mergeable(master.flux_neutron, *flux_neutron_, 5);
   if(flux_electron_)
     require_mergeable(master.flux_electron, *flux_electron_, 6);
+  if(mesh_)
+    require_mergeable(master.mesh, *mesh_, 7);
+  if(mesh_photon_)
+    require_mergeable(master.mesh_photon, *mesh_photon_, 8);
+  if(mesh_neutron_)
+    require_mergeable(master.mesh_neutron, *mesh_neutron_, 9);
+  if(mesh_electron_)
+    require_mergeable(master.mesh_electron, *mesh_electron_, 10);
 
   if(transmission_)
     master.transmission->merge(*transmission_);
@@ -188,6 +239,14 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
     master.flux_neutron->merge(*flux_neutron_);
   if(flux_electron_)
     master.flux_electron->merge(*flux_electron_);
+  if(mesh_)
+    master.mesh->merge(*mesh_);
+  if(mesh_photon_)
+    master.mesh_photon->merge(*mesh_photon_);
+  if(mesh_neutron_)
+    master.mesh_neutron->merge(*mesh_neutron_);
+  if(mesh_electron_)
+    master.mesh_electron->merge(*mesh_electron_);
   audit.merge(audit_);
 }
 
@@ -196,13 +255,16 @@ void ChunkPartial::clear()
   // Same all-or-nothing rule as merge_into, and for the same reason: a
   // partial half-cleared by a refusal is a worse object than the one that was
   // refused.
-  const bool open = (transmission_ && transmission_->dirty()) ||
-                    (uncollided_ && uncollided_->dirty()) ||
-                    (flux_ && flux_->dirty()) ||
-                    (deposition_ && deposition_->dirty()) ||
-                    (flux_photon_ && flux_photon_->dirty()) ||
-                    (flux_neutron_ && flux_neutron_->dirty()) ||
-                    (flux_electron_ && flux_electron_->dirty());
+  const bool open =
+      (transmission_ && transmission_->dirty()) ||
+      (uncollided_ && uncollided_->dirty()) || (flux_ && flux_->dirty()) ||
+      (deposition_ && deposition_->dirty()) ||
+      (flux_photon_ && flux_photon_->dirty()) ||
+      (flux_neutron_ && flux_neutron_->dirty()) ||
+      (flux_electron_ && flux_electron_->dirty()) ||
+      (mesh_ && mesh_->dirty()) || (mesh_photon_ && mesh_photon_->dirty()) ||
+      (mesh_neutron_ && mesh_neutron_->dirty()) ||
+      (mesh_electron_ && mesh_electron_->dirty());
   if(open)
     throw std::logic_error(
         "ChunkPartial::clear: a history is still open (scored but not "
@@ -222,6 +284,14 @@ void ChunkPartial::clear()
     flux_neutron_->clear();
   if(flux_electron_)
     flux_electron_->clear();
+  if(mesh_)
+    mesh_->clear();
+  if(mesh_photon_)
+    mesh_photon_->clear();
+  if(mesh_neutron_)
+    mesh_neutron_->clear();
+  if(mesh_electron_)
+    mesh_electron_->clear();
   audit_.clear();
 }
 

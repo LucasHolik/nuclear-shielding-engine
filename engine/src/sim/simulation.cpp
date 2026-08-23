@@ -45,6 +45,40 @@ void commit_tallies(const transport::Tallies &t)
     t.flux_neutron->commit();
   if(t.flux_electron)
     t.flux_electron->commit();
+  // The mesh slots (G3-D7), committed once per history like every other slot.
+  // A history that never touched the mesh still commits it: it scored a
+  // genuine zero in every voxel, and a commit skipped is a history the mesh
+  // does not know happened.
+  if(t.mesh)
+    t.mesh->commit();
+  if(t.mesh_photon)
+    t.mesh_photon->commit();
+  if(t.mesh_neutron)
+    t.mesh_neutron->commit();
+  if(t.mesh_electron)
+    t.mesh_electron->commit();
+}
+
+// SETTLING, ONCE PER CHUNK, IN THE WORKER (G3-D4). The mesh's commit costs what
+// the history TOUCHED and leaves every untouched voxel owed one zero sample;
+// settle() gives them all their zeros in closed form, O(voxels) and O(1) per
+// voxel however many histories it missed. That is why it is here and not in
+// commit_tallies: paid once per chunk it is the same order as the merge_into()
+// that follows it, and paid once per history it would be the unconditional
+// sweep over five million accumulators the sparse commit exists to avoid.
+//
+// Nothing else in the wiring has a settle step, and nothing else needs one -
+// every other tally's commit brings every bin up to date by itself.
+void settle_tallies(const transport::Tallies &t)
+{
+  if(t.mesh)
+    t.mesh->settle();
+  if(t.mesh_photon)
+    t.mesh_photon->settle();
+  if(t.mesh_neutron)
+    t.mesh_neutron->settle();
+  if(t.mesh_electron)
+    t.mesh_electron->settle();
 }
 
 // Energy a particle carries into the books (U3): kinetic energy, plus a
@@ -333,6 +367,14 @@ RunResult Simulation::run(std::uint64_t n_histories,
       (void)residual;
       (void)scale;
     }
+
+    // THE CHUNK'S LAST ACT, before the partial is parked for the drain
+    // (G3-D4). Every mesh slot owes its untouched voxels the zeros of this
+    // chunk's histories; merge_into refuses an unsettled partial rather than
+    // folding one in as though it had finished, so this is not an optimisation
+    // with a fallback - it is where the chunk's bookkeeping is completed. A
+    // chunk that transported nothing settles anyway, and it is a no-op.
+    settle_tallies(view);
   };
 
   // --- one worker ----------------------------------------------------------
