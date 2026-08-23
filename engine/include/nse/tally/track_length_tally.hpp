@@ -171,7 +171,13 @@ private:
   {
     if(edges_.empty())
       return 0;
-    if(energy < edges_.front() || energy > edges_.back())
+    // NEGATED, so a NaN energy is OUT of range rather than through it: written
+    // as `energy < front || energy > back` both comparisons are false for a
+    // NaN, and the upper_bound below then returns end() and the clamp puts it
+    // in the LAST bin - the top of the tallied spectrum, silently. Same
+    // spelling as MeshResponse::coefficient_for and MeshTally::bin_of, which
+    // is the point: one rule for "outside the grid" across the tally seam.
+    if(!(energy >= edges_.front()) || !(energy <= edges_.back()))
       return kNoBin;
     const auto it = std::upper_bound(edges_.begin(), edges_.end(), energy);
     std::size_t b = static_cast<std::size_t>(it - edges_.begin());

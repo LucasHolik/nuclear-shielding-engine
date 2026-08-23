@@ -12,6 +12,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -365,6 +366,28 @@ TEST_CASE("TrackLengthTally routes energy bins", "[tally][flux][spectrum]")
   REQUIRE(t.bins() == 2);
   REQUIRE_THAT(t.flux(0), WithinRel(3.0, 1e-15));
   REQUIRE_THAT(t.flux(1), WithinRel(5.0, 1e-15));
+}
+
+TEST_CASE("TrackLengthTally puts a NaN energy out of range, not in the top bin",
+          "[tally][flux][spectrum]")
+{
+  // Every comparison against a NaN is false, so a range test written the
+  // natural way round (`energy < front || energy > back`) lets one straight
+  // through, and upper_bound - which compares the same way - then walks off
+  // the end and the top-edge clamp deposits it in the LAST bin. A garbage
+  // energy would arrive as a hard photon, at the end of the spectrum a
+  // shielding answer is most sensitive to, with nothing anywhere saying so.
+  // The infinities were never at risk; they are here as the other two ends of
+  // the same range test.
+  TrackLengthTally t(1.0, {0.0, 1.0, 2.0});
+  t.score(1.0, 3.0, std::numeric_limits<double>::quiet_NaN());
+  t.score(1.0, 3.0, std::numeric_limits<double>::infinity());
+  t.score(1.0, 3.0, -std::numeric_limits<double>::infinity());
+  t.commit();
+  REQUIRE(t.flux(0) == 0.0);
+  REQUIRE(t.flux(1) == 0.0);
+  // Still one history: an out-of-range segment is a normal event (G2-D5).
+  REQUIRE(t.results(0).count() == 1);
 }
 
 TEST_CASE("EnergyDepositionTally accumulates per region", "[tally][deposition]")

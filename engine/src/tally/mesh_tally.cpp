@@ -16,12 +16,21 @@ namespace
 constexpr std::size_t kBytesPerAccumulator =
     sizeof(MomentAccumulator) + sizeof(double) + sizeof(unsigned char);
 
-std::string megabytes(std::size_t accumulators)
+// MiB AND IT SAYS MiB. The divisor is 1024^2, which is what a reader will be
+// comparing this against - `free`, RSS, a task manager all report that unit -
+// and a figure labelled "MB" while carrying 2^20 is off by 5% against its own
+// label. This one is quoted in a refusal a user has to act on, so the label
+// and the arithmetic agree.
+//
+// Takes a DOUBLE count, not a size_t, because the second call site multiplies
+// by the pool copies: `total * kPoolCopies` in size_t would wrap for a request
+// big enough, and the one number in this message a user cannot check by hand is
+// exactly the one that would then be nonsense.
+std::string mebibytes(double accumulators)
 {
-  const double mb = static_cast<double>(accumulators) *
-                    static_cast<double>(kBytesPerAccumulator) /
-                    (1024.0 * 1024.0);
-  return std::to_string(static_cast<std::uint64_t>(mb + 0.5)) + " MB";
+  const double mib = accumulators * static_cast<double>(kBytesPerAccumulator) /
+                     (1024.0 * 1024.0);
+  return std::to_string(static_cast<std::uint64_t>(mib + 0.5)) + " MiB";
 }
 
 } // namespace
@@ -53,12 +62,13 @@ std::size_t MeshTally::checked_size(const MeshGrid &grid, std::size_t bins,
       std::to_string(grid.nx()) + " x " + std::to_string(grid.ny()) + " x " +
       std::to_string(grid.nz()) + " voxels x " + std::to_string(bins) +
       " energy bin" + (bins == 1 ? "" : "s") + ") exceeds the cap of " +
-      std::to_string(cap) + ". That is " + megabytes(total) +
+      std::to_string(cap) + ". That is " +
+      mebibytes(static_cast<double>(total)) +
       " per tally, and the chunked reduction clones one per pool slot "
       "(threads + " +
       std::to_string(kPoolSlack) + ") beside this one - " +
-      megabytes(total * kPoolCopies) + " across a run on " +
-      std::to_string(kIllustrativeThreads) +
+      mebibytes(static_cast<double>(total) * static_cast<double>(kPoolCopies)) +
+      " across a run on " + std::to_string(kIllustrativeThreads) +
       " threads. Use fewer voxels or fewer energy bins, or raise the cap "
       "explicitly at construction if that is what you meant.");
 }
