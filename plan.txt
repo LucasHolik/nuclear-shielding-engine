@@ -3091,6 +3091,137 @@ G3-O7. G2-O8 (do the standalone drivers retire into nse_cli?) STAYS OPEN and
     G3 does not move it; it is still G6's.
 
 
+STAGE G3a - AS LANDED (M1-M4 only; G3 IS NOT CLOSED)
+====================================================
+
+What this section is: the record that used to live in changes.txt, retired into
+the plan on G1's and G2's model now that the branch it described has merged.
+The working file is gone; what a G3b reader needs is here, and the detail it
+carried is where that model puts it - the DEFECT-BY-DEFECT account in the
+commit messages, the surviving behaviour in docs/edge_cases.txt, the seams in
+ARCHITECTURE.md, the physics in the write-up's "The mesh estimator", and every
+claim below pinned by a case in the suite rather than by prose.
+
+READ THE HEADING. This is PART ONE OF THREE. G3b (M5-M8) and G3c (M9-M13) are
+not written, so the G3 STAGE GATE above is NOT met and G3 is not closed: no
+V-P9b, no per-voxel V-P9a, no V-P9i with a mesh live, no sanitiser leg over a
+meshed threaded case, and none of M13's measurements. A reader who wants the
+mesh in a run wants G3b, which does not exist yet.
+
+THE PART IN ONE PARAGRAPH. The mesh estimator exists as three objects and a
+composition, and NOTHING CALLS IT. tally::MeshGrid is the geometry alone - the
+box, the index arithmetic, the parametric clip and the Amanatides-Woo walk
+handing (voxel, path length) to a template callback.
+tally::SparseHistoryAccumulator is BinnedHistoryAccumulator's contract at mesh
+sizes: the commit costs what the history TOUCHED, and the zeros the untouched
+voxels are owed are folded in once per chunk by MomentAccumulator::add_zeros
+(G3-D3(b), the stage's one load-bearing identity, landed alone in M2 against
+the dense type as G3-O1 required). tally::MeshResponse is the mode-A weighting
+and is a STEP FUNCTION over the fold's own bins, which is what makes V-P9c an
+identity rather than an approximation; the geometric-midpoint rule both routes
+evaluate at became one function, tally::bin_midpoint_energy, called by
+fold_flux_to_dose and MeshResponse::from_flux_to_dose alike. tally::MeshTally
+is the composition: two modes fixed at construction, the flux normalisation
+TrackLengthTally uses per cell, the merge chain, and G3-D6's construction-time
+cap. 49 Catch2 cases, all [tally][mesh].
+
+HOW IT LANDED
+-------------
+M1-M4 as planned above, one commit each, then TWO review branches over the
+merged result. The reviews are the useful half of this record and their
+findings are in their commit messages; the shape of them:
+  * The first review (claude/review-changes-txt-o40uis) drove the walk against
+    a per-voxel box-intersection reference sharing no code with it, and the
+    sparse accumulator against the dense one with negative scores and with
+    settle() interleaved. The arithmetic and the geometry came out clean.
+    THREE DEFECTS, ALL IN THE COMPOSITION, one of them behavioural: a NaN
+    energy was binned as the HARDEST PHOTON IN THE SPECTRUM, because
+    MeshTally::bin_of tested `E < front || E > back` - both false for a NaN -
+    and the top-edge clamp then deposited it in the last bin, while
+    MeshResponse::coefficient_for, added in the SAME STAGE four files away,
+    was written negated and returned 0. Mode A scored nothing where mode B
+    scored the top of the spectrum: a silent violation of V-P9c, the one
+    identity the step-function response exists to make exact.
+    TrackLengthTally::bin_of, which MeshTally::bin_of was copied from, had the
+    identical hole and was fixed with it - THE PROPERTY IS THE THREE SPELLINGS
+    AGREEING, not any one of them. The other two were the cap's memory figures
+    disagreeing with the cap's own message (corrected here too, at G3-D6, and
+    at D6, which now carries a superseded pointer) and a comment claiming
+    add_zeros needs a non-negativity guarantee it does not.
+  * The second review (claude/review-changes-txt-w67kw2) re-drove the same
+    ground independently and found NO FUNCTIONAL DEFECT. What it added is two
+    negative results worth having: the walk cannot lose a segment through the
+    one failure its first reference could not see (an entry point landing a
+    ulp outside the box on an axis other than the one it entered through would
+    clamp to the far row and terminate the walk at once - 4,000,000 segments
+    aimed at the box's edges and corners with the pinned coordinates nudged up
+    to three ulps, no loss); and MeshTally in BOTH modes matches a brute-force
+    reference - per-voxel box intersection plus the dense accumulator - to
+    2.5e-15 (mode A) and 9e-14 (mode B) on means AND second moments over 600
+    histories with settle() interleaved, with a four-way left fold of partials
+    agreeing with the whole to 1.2e-15. It fixed two claims in the RECORD: the
+    edge-case log still carried the add_zeros non-negativity qualifier the
+    first review had removed from the code one file away, and a clamp's
+    comment named a case the clamp cannot see (the bottom-edge clamp in all
+    three bin lookups is unreachable - the range test above it has already
+    established energy >= front - while the top-edge one is live and is what
+    the NaN rode in on).
+
+DIVERGENCES FROM THE PLAN ABOVE, ALL DECLARED
+---------------------------------------------
+1. THE G3a GATE'S SCOPE RULE WAS EXCEEDED THREE WAYS, each unavoidable and
+   each stated when it happened: engine/CMakeLists.txt (M1/M3/M4 each add a
+   translation unit), tally/dose.{hpp,cpp} (inside the allowed directories;
+   the bin_midpoint_energy extraction IS G3-D5's "one line, calling the same
+   helper"), and ARCHITECTURE.md / the write-up / edge_cases.txt (required by
+   M4 and by CLAUDE.md's standing rules). NOTHING under engine/src/transport,
+   engine/src/sim, cli/ or app/ was touched, which is the half of that rule
+   that exists to catch a leak between the parts.
+2. THE edge_cases ENTRIES LANDED WITH THEIR BEHAVIOUR, NOT IN M13 as the plan
+   puts them. CLAUDE.md's standing rule wins over the plan's sequencing. M1's
+   arrived one commit late, in M2, which the rule says should not have
+   happened and which that commit message says out loud.
+3. D6's MEMORY FIGURE AND G3-D6's OWN were both wrong and are corrected above.
+   The DECISION is untouched - 2M default, per tally, checked at construction,
+   both numbers in the message - and only the arithmetic moved.
+
+WHAT G3a DID NOT TOUCH
+----------------------
+transport::Tallies' slot list (still seven, still asserted in
+sim/chunk_partial.hpp), ChunkPartial, commit_tallies/settle_tallies, all three
+transport loops, the scenario seam, the CLI, the app, and every physics number
+in the project. The only behaviour change outside the new files is
+TrackLengthTally's range test, which can only NARROW - it takes energies that
+were being binned and stops binning them - so a run it moved would be one
+already carrying a NaN.
+
+STILL OPEN AFTER G3a
+--------------------
+G3-O3 (the 2M cap is a judgement until M13 measures, and must move BEFORE G5
+ships a resolution box), G3-O2, G3-O4, G3-O5, G3-O6, G3-O7 - all of them, since
+the parts that answer them are G3b and G3c. G3-O1 is DISCHARGED: the zero-fill
+landed alone against a dense reference and has now been driven against one
+twice more, by two independent reviews.
+
+VERIFICATION, AND WHAT WAS NOT RE-RUN
+-------------------------------------
+Numbers here were RUN, in the session that recorded them - the G1/G2 rule.
+  * G3a as merged: Release 558/558, Debug 558/558 (app OFF), Release 561/561
+    with NSE_BUILD_APP=ON (the three extra are the nse_app process cases).
+  * After the first review's fixes: Release 560/560, Debug 560/560 (app OFF);
+    Release was green either side of the NaN fix, 558/558 before and 560/560
+    after, the two new cases being its pins.
+  * After the second review: Release 560/560 and Debug 560/560 (app OFF),
+    before and after, plus lint in full - clang-format 22.1.8 over 218 files,
+    ruff 0.16.1 format and check, and all three thread-safety drivers through
+    scripts/lint/check_thread_safety_all.py.
+  * NOT RE-RUN in either review session, and nothing in them could move it:
+    NSE_BUILD_APP=ON (last green at G3a itself), the sanitiser leg (both
+    jobs), the cross-thread CSV comparison and the cask smoke. The G3a gate's
+    "app ON and OFF" is therefore met by the G3a run and not re-established
+    since; G3b should re-run it rather than inherit it.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
