@@ -287,3 +287,111 @@ Numbers here were RUN, in the session that recorded them - the G1/G2 rule.
     is the one worth naming - the tsan job's CONTENT changed in this part (its
     threaded cases now carry a mesh), so it is the leg most worth running
     before G3 closes, and it has not been run here.
+
+
+G3b REVIEW - THE WIRING HOLDS; ONE UNDECLARED BEHAVIOUR, AND THE LEG THIS
+FILE SAID IT HAD NOT RUN
+=========================================================================
+
+WHAT THIS SECTION IS. The record of the review branch
+`claude/review-changes-txt-jltfpn`, appended to the file it reviews on the
+model the G3a record used. It retires into plan.txt with the rest of this file.
+
+NO FUNCTIONAL DEFECT WAS FOUND IN THE WIRING. Every claim above that could be
+re-run here was re-run and holds; the sub-move recording, the four slots, the
+settle placement and the refusals were driven rather than re-read. One
+BEHAVIOUR of the new estimator was undeclared, and is now declared and pinned;
+one latent hazard in the sub-move recorder is now asserted; two comments still
+said "seven".
+
+
+WHAT WAS DRIVEN, AND WHAT IT SAID
+---------------------------------
+
+* THE SUB-MOVE BRANCHES, AGAINST `traversed`, BY HAND. All four move shapes
+  were walked line by line: the notes are taken BEFORE each position update and
+  AFTER each rotation, so every recorded direction is the one the electron
+  actually flew, and the recorded lengths sum to `traversed` in every branch -
+  exactly (MS off; legacy boundary-limited; exact mode with the face before the
+  hinge) or arithmetically (the two hinged shapes). No branch takes more than
+  two notes, which is what makes the array's size right - see the assertion
+  below for what makes it STAY right.
+* THE MASTER IS ALWAYS SETTLED WHERE A READER CAN SEE IT, which the record
+  claims implicitly and nothing above states: a fresh accumulator is settled
+  (0 == 0), a merge settles the destination before folding, and the master is
+  only ever written by a merge - so a progress observer reading between chunks,
+  and a run of n = 0 histories, both find a settled tally rather than a
+  refusal. Followed through the code; no change needed.
+* THE REDUCTION'S HANDOFF, FOR THE SETTLE. A partial is settled by the worker
+  that filled it, then parked, merged, cleared and re-issued - every one of
+  those under `shared.mu`, so the settle of chunk N happens-before the merge of
+  chunk N whichever worker performs it. Confirmed by reading, then confirmed by
+  TSan (below) rather than left as an argument.
+
+THE SANITISER LEG WAS RUN, BOTH JOBS, WHICH THIS FILE SAYS WAS NOT DONE.
+That paragraph is the one it flagged as most worth closing, and it is closed:
+  * tsan: 16/16 threaded cases (141.3 s) plus the threaded `nse_cli run` on
+    the committed cask - so V-P9a's now-MESHED reduction, at 1, 2, 3 and 8
+    threads, has been through the thread checker. No race, no report.
+  * asan+ubsan: 571/571 (1777.5 s) plus the CLI run. No leak, no UB.
+Both on clang, natively, on this box (x86-64, 4 cores).
+
+
+WHAT WAS FIXED
+--------------
+
+1. A FLIGHT ACROSS UNCLAIMED SPACE IS INVISIBLE TO THE MESH, and nothing said
+   so. Both flight loops cross vacuum with traverse_void(), which assigns the
+   landed position outright and scores nothing - there is no cell to score
+   into. That is unremarkable for every tally this project had before G3b and
+   is NOT unremarkable for a spatial one: the voxels over the gap have bins,
+   the particles fly through them, and the heatmap reads exactly zero.
+   Measured, two 2 cm water slabs with a 2 cm gap and six voxels over the pair:
+   1.0065, 0.9927, 0.0000, 0.0000, 0.9576, 0.9429 cm per history - a hole in
+   the picture where a third of the flight happened.
+   ACCEPTED, NOT FIXED, and the reason is an identity: the vacuum length is
+   missing from the GEOMETRY'S OWN accounting too, so the mesh total and the
+   per-cell total still agree (3.89968 both ways). Scoring the void hop would
+   be a new number rather than a redistributed one and would break the exact
+   total-length identity G3-D2 exists to give, so it belongs to the stage that
+   lets a scenario ask for a mesh at all. In docs/edge_cases.txt, pinned by a
+   new case in test_mesh_transport.cpp that asserts the zeros, asserts both
+   slabs really were reached, and asserts the mesh-against-cells total.
+
+2. `note()` WROTE PAST ITS ARRAY WITH NOTHING TO SAY SO. `moves` holds two
+   SubMoves because the four move shapes produce at most two; the lambda
+   indexed it with `moves[move_count++]` and no bound. A fifth shape - or a
+   third note added to an existing one - would smash the stack in Release and
+   pass in Debug. Now a Debug assertion, on the same footing as the exact-mode
+   landing assertion a few lines down: the bound is a fact about the branches,
+   so the leg that checks facts is where it belongs.
+
+3. TWO COMMENTS STILL SAID SEVEN. `tally_set.hpp` describes the wiring struct
+   in the same sentence `chunk_partial.hpp` does, and only the latter was
+   updated at M5; and the "clones only the slots that are wired" case said a
+   partial "materialised all seven" - in the one case whose whole subject is
+   which slots are null, and which did not name the four new ones. Both fixed,
+   and that case now names the mesh slots with the rest.
+
+Nothing else in the engine is touched: no expression, no operand, no order of
+evaluation, and no RNG draw. The two number-moving commits above stand.
+
+
+VERIFICATION
+------------
+
+Numbers here were RUN, in the session that recorded them - the standing rule.
+
+  * As landed, before any change: Release 570/570 (154.3 s) and Debug 570/570
+    (901.0 s), NSE_BUILD_APP=OFF, NSE_WERROR=ON.
+  * After: Release 571/571 (111.4 s) and Debug 571/571 (513.9 s) - one case
+    added, which is the whole of the count's movement.
+  * Sanitisers, both jobs, as above.
+  * Lint in full: clang-format 22.1.8 clean over 219 files, ruff 0.16.1 format
+    (55 files) and check, and all three thread-safety drivers through
+    check_thread_safety_all.py - 218 classifier assertions over 64
+    declarations, 123 engine sources over 47 translation units, 75 self-test
+    assertions. Every one of those figures is the one the G3b record quotes.
+  * NOT RE-RUN HERE: the NSE_BUILD_APP=ON arm (this box has no GL/X11 build
+    deps; nothing changed touches app/), app-smoke, the cross-thread CSV
+    comparison and the cask smoke.

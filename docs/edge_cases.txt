@@ -2717,3 +2717,28 @@ PHASE 9 G3a — THE MESH ESTIMATOR, STANDALONE
   floating-point identity even when it is an arithmetic one. The quantity is
   the same; the last ulps are not, and the M7 cases assert the exact form and
   the rounded form separately rather than weakening both to one tolerance.
+
+* A FLIGHT ACROSS UNCLAIMED SPACE IS INVISIBLE TO THE MESH, WHICH IS THE ONE
+  PLACE A PARTICLE MOVES AND NO TALLY SEES IT. Both flight loops cross
+  unclaimed space with traverse_void(), which assigns the landed position
+  outright: vacuum has no cell, so there is nothing to score into and nothing
+  is scored. For every tally the project had before G3b that is not even a
+  question - a per-cell estimator has no bin for a region nobody named. For a
+  MESH it is one: the voxels over the gap DO have bins, the particles
+  demonstrably fly through them, and the heatmap reads exactly zero there.
+  Measured, over 20 000 monodirectional 5 MeV histories: two 2 cm water slabs
+  with a 2 cm vacuum gap and a six-voxel mesh over the pair read 1.0065,
+  0.9927, 0.0000, 0.0000, 0.9576, 0.9429 cm per history along the beam - a
+  hole in the picture where a third of the flight happened.
+  ACCEPTED FOR THIS STAGE, and the reason is an identity rather than a
+  judgement: the length spent in vacuum is missing from the GEOMETRY'S OWN
+  accounting too, so the mesh total and the per-cell total still agree to
+  rounding (3.89968 both ways in that run) - the mesh has not lost anything
+  the transport booked. Scoring the void hop would be a NEW number rather
+  than a redistributed one, and it would break the length identity against the
+  flux tally that G3-D2 exists to make exact, so it is a decision for the
+  stage that lets a scenario ask for a mesh at all (G3c) and not a wiring
+  change inside G3b. Pinned by "M6: a flight across unclaimed space is
+  invisible to the mesh" in tests/engine/transport/test_mesh_transport.cpp,
+  which asserts the zeros, asserts that both slabs really were reached, and
+  asserts the mesh-against-cells total that makes it acceptable.

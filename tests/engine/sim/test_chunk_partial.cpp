@@ -303,7 +303,9 @@ TEST_CASE("a partial clones only the slots that are wired",
           "[sim][chunk][tally]")
 {
   // The common case: most runs wire two or three slots. A partial that
-  // materialised all seven would allocate a mesh nobody asked for.
+  // materialised all eleven would allocate a mesh nobody asked for - which
+  // stopped being a figure of speech at G3b, when four of the eleven became
+  // meshes, so the mesh slots are named below with the rest.
   SurfaceTally transmission;
   EnergyDepositionTally deposition{kCells};
   Tallies master;
@@ -319,6 +321,10 @@ TEST_CASE("a partial clones only the slots that are wired",
   REQUIRE(pv.flux_photon == nullptr);
   REQUIRE(pv.flux_neutron == nullptr);
   REQUIRE(pv.flux_electron == nullptr);
+  REQUIRE(pv.mesh == nullptr);
+  REQUIRE(pv.mesh_photon == nullptr);
+  REQUIRE(pv.mesh_neutron == nullptr);
+  REQUIRE(pv.mesh_electron == nullptr);
 
   AuditMoments audit;
   pv.transmission->score(1.0);

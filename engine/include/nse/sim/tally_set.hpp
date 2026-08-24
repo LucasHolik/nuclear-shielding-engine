@@ -15,7 +15,7 @@
 // A PROMISE THIS HEADER USED TO MAKE, WITHDRAWN (G2-D4). It said stage G2
 // would grow clone_empty() and merge() HERE, for a private TallySet per
 // chunk. G2 does neither, and the reason is that a TallySet
-// is the wrong level: Simulation scores through `transport::Tallies` - seven
+// is the wrong level: Simulation scores through `transport::Tallies` - eleven
 // pointers to caller-owned objects - and half the suite hands it hand-wired
 // locals rather than a TallySet at all. A TallySet-shaped partial would leave
 // those runs on the old sequential summation order, which is two summation
