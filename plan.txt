@@ -3220,9 +3220,236 @@ Numbers here were RUN, in the session that recorded them - the G1/G2 rule.
     jobs), the cross-thread CSV comparison and the cask smoke. The G3a gate's
     "app ON and OFF" is therefore met by the G3a run and not re-established
     since; G3b should re-run it rather than inherit it. [G3b DID re-run it -
-    see changes.txt, which is the G3b branch's working record and retires into
-    this file as STAGE G3b - AS LANDED when that branch merges, exactly as this
-    section did.]
+    see STAGE G3b - AS LANDED below, which is where that branch's working
+    record retired, exactly as this section did.]
+
+
+STAGE G3b - AS LANDED (M5-M8 only; G3 IS NOT CLOSED)
+====================================================
+
+What this section is: the record that used to live in changes.txt, retired into
+the plan on G1's, G2's and G3a's model now that the branches it described have
+merged. The working file is gone; what a G3c reader needs is here, and the
+detail it carried is where that model puts it - the DEFECT-BY-DEFECT account in
+the commit messages, the surviving behaviour in docs/edge_cases.txt, the seams
+in ARCHITECTURE.md, and every claim below pinned by a case in the suite rather
+than by prose.
+
+READ THE HEADING. This is PART TWO OF THREE. G3c (M9-M13) is not written, so
+the G3 STAGE GATE above is NOT met and G3 is not closed: no `[tally.mesh]`
+scenario section, no compile() branch, no CSV slice, no CLI flag, nothing on
+the committed cask, and none of M13's measurements. A reader who wants to ASK
+for a mesh in a scenario file wants G3c, which does not exist yet. What exists
+after this part is what G3b promised and no more: a hand-wired run can score a
+mesh at any thread count and get the same answer.
+
+THE PART IN ONE PARAGRAPH. transport::Tallies grew four mesh slots - `mesh`
+plus one per species - mirroring the flux four exactly, and the three transport
+loops score them. The flight loop (photons and neutrons, one template
+instantiated twice) hands the mesh the pre-move position, the direction and its
+own `d`, which is what makes the total-length identity EXACT rather than a
+tolerance. The electron loop hands it one segment per straight SUB-MOVE of a
+condensed-history step, because a step with multiple scattering on is two
+straight moves with a rotation between them and the chord runs through voxels
+the electron never entered. ChunkPartial clones, merges and clears the four
+slots and the sizeof assertion went 7 -> 11; a new settle_tallies() beside
+commit_tallies() settles each mesh once per chunk, in the worker, before the
+partial is parked - and merge_into REFUSES an unsettled partial with the other
+checks rather than inside the tally's merge, so a refusal still leaves the
+master untouched. Nothing draws RNG for a mesh, so every mesh-off run is
+bit-for-bit and draw-for-draw what it was.
+
+HOW IT LANDED
+-------------
+M5-M8 as planned above, one commit each and the suite green at every one, then
+TWO review branches over the merged result. As with G3a the reviews are the
+useful half of this record; the shape of them:
+  * The first review (claude/review-changes-txt-jltfpn) found NO functional
+    defect in the wiring - it walked all four move shapes against `traversed`
+    by hand, followed the settle through the reduction's handoff, and confirmed
+    the master is settled wherever a reader can reach it. It DECLARED one
+    behaviour of the new estimator that nothing had stated: a flight across
+    unclaimed space is invisible to the mesh, because both flight loops cross
+    vacuum with traverse_void() and there is no cell to score into. Measured,
+    two 2 cm water slabs with a 2 cm gap over six voxels: 1.0065, 0.9927,
+    0.0000, 0.0000, 0.9576, 0.9429 cm per history - a hole in the picture where
+    a third of the flight happened. ACCEPTED, not fixed, and the reason is an
+    identity: the vacuum length is missing from the GEOMETRY'S OWN accounting
+    too, so the mesh total and the per-cell total still agree (3.89968 both
+    ways), and scoring the void hop would be a new number rather than a
+    redistributed one - which belongs to the stage that lets a scenario ask for
+    a mesh at all. It also turned the sub-move recorder's array bound into a
+    Debug assertion (a fifth move shape would have smashed the stack in Release
+    and passed in Debug), fixed two comments still saying "seven", and RAN THE
+    SANITISER LEG, both jobs, which the working record had named as the thing
+    most worth running and not run.
+  * The second review (claude/review-changes-txt-78jeet) took the axis the
+    first did not: not "is the wiring right" but "would the suite say so". It
+    is right, and the suite would NOT have. The move block takes one of SIX
+    arms - MS off, legacy interior, legacy boundary-limited, and three
+    exact-mode ones (face before the hinge, hinge then face, hinge and no face)
+    - and M7's positional case reaches ONE, because it uses a box far larger
+    than the electron's range and leaves electron_exact_boundaries at its
+    default. Instrumented over the [mesh] selection as landed: exact_face 0,
+    exact_hinge_cross 0, exact_hinge_full 17640, legacy_bound 0,
+    legacy_interior 52921. Three arms never ran at all with a mesh wired; the
+    two that did were covered by total-length identities alone, which this plan
+    already says cannot see placement. DRIVEN BOTH WAYS: laying the exact-mode
+    second sub-move from the step start rather than the hinge, and recording
+    the legacy boundary-limited move's OUTGOING direction rather than the one
+    it flew, each left the FULL suite green. Both conserve every total exactly
+    - G3-O6's defect, in the arms G3-O6's mitigation did not reach.
+
+WHAT THE GATES ACTUALLY SAY
+---------------------------
+V-P9b, over 440 interior voxels of a 12^3 mesh in a homogeneous single-shell
+CYLINDER (the declared divergence from the gate's "sphere", and the shape v1
+scenarios can express): the per-voxel deviations from the analytic law, in
+units of their OWN error bars, have RMS 1.004, and the ensemble ratio of
+measurement to law is 0.99973. Three things make that a gate rather than a
+plot: the reference is a DETERMINISTIC quadrature of exp(-mu r)/(4 pi r^2) over
+each voxel, so the only statistical error in the comparison is the run's; mu is
+the LOOP'S OWN sigma_total, so the law and the run cannot drift apart through a
+data lookup; and `terminal_collisions` makes "uncollided" TRUE rather than
+assumed. A rigorous ANALYTIC BRACKET rides alongside, per voxel: the law is
+monotone in r, so the voxel's true average lies between its nearest and
+farthest points' values whatever the quadrature says. THE NEGATIVE CONTROL: the
+same measurement against a mu 50% too large gives RMS 8.35 and ratio 1.172, and
+the case goes red. Fifty per cent rather than a token nudge is honest about
+what this geometry can see - mu*r is only 0.2 to 0.4 across the voxels under
+test.
+V-P9a PER VOXEL at threads = 1, 2, 3, 8 with chunk = 64: the reduction cases'
+wiring now carries a mesh, so every voxel's (count, mean, M2, max) rides the
+comparison the rest of the wiring already rode, against the same seed+1
+negative control. Every voxel is required to be NON-ZERO first - a
+thread-invariance gate over a mesh of zeros passes at every thread count and
+means nothing.
+V-P9i with a mesh live and threads > 1 is those same four runs in a Debug
+build, where the strict per-history audit is asserted inside the worker.
+MESH-OFF BIT-EXACTNESS AND DRAW-INDEX IDENTITY for all three loops, driven at
+loop level with an RNG the test owns. The draw count is the sharp half: two
+runs can agree on every tally and still have forked their streams.
+THE TOTAL-LENGTH IDENTITY in two forms rather than one weakened one - see
+divergence 2 below.
+THE SUB-MOVE PLACEMENT, POSITIONALLY AND IN EVERY ARM, which is the second
+review's fix and the only new case it added. Rather than a geometry per branch
+it reconstructs the step's PATH from outside the loop - the start, the incoming
+direction, the landed position and the length the flux tally was handed fix the
+hinge in closed form, tau = (R^2 - c^2) / (2 (R - dx)) - and holds the mesh
+against it voxel by voxel. That knows nothing about which arm ran, so ONE
+assertion covers every move shape, including shapes nobody has written a
+geometry for yet. Five configurations put all six arms through it, and the
+exact-mode-at-a-face one REQUIRES both of its shapes to have occurred rather
+than assuming they did. Histories that cannot be reconstructed are dropped and
+COUNTED, with a floor so a configuration cannot quietly empty out: a legacy
+step whose deflection turned the electron back into the box (no longer one
+step), and a hinge that barely deflected (the solve is ill-conditioned there,
+and a step that did not bend cannot be laid along the wrong bend). After it the
+same instrumented count reads exact_face 20, exact_hinge_cross 18,
+exact_hinge_full 17682, legacy_bound 40, legacy_interior 52962, and both
+mutations above go red by a wide margin - 4.186e-4 cm into the wrong voxels of
+a 6.695e-4 cm step, against a tolerance of 1e-9 of the step.
+
+DIVERGENCES FROM THE PLAN ABOVE, ALL DECLARED
+---------------------------------------------
+1. THE G3b GATE'S SCOPE RULE WAS EXCEEDED IN THE SAME TWO WAYS G3a's WAS, and
+   for the same reasons: ARCHITECTURE.md and docs/edge_cases.txt (required by
+   CLAUDE.md's standing rules, which win over the plan's sequencing), and
+   tests/CMakeLists.txt (one new test source, plus a note at the [threads]
+   floor). NOTHING under cli/, app/, scripts/, .github/ or the scenario seam
+   was touched, which is the half of that rule that exists to catch a leak into
+   G3c.
+2. THE TOTAL-LENGTH IDENTITY IS EXACT IN ONE ARM AND ROUNDED IN THE OTHER, and
+   the plan says "EXACTLY in the no-clip case" without that split. It IS exact
+   for every photon and neutron flight step and for an electron step with MS
+   off - one straight sub-move whose length is the `d` the flux tally is
+   handed, buffered in the same order, so the two accumulators walk an
+   identical sequence of numbers and the case compares STORED MOMENTS. With a
+   hinge it cannot be: the mesh gets tau and (ds - tau) where the flux tally
+   gets ds, and a + b == c is not a floating-point identity even when it is an
+   arithmetic one. Both forms are asserted, separately, rather than both
+   weakened to one tolerance. In docs/edge_cases.txt.
+3. M8's "the NSE_THREADS_CASE_FLOOR moves with them" DID NOT HAPPEN, and should
+   not have: no [threads]-tagged case was added or removed. What changed is
+   what those cases CONTAIN - the reduction's wiring now carries a mesh, so the
+   sanitiser leg's tsan job sees a MESHED threaded reduction, which is the
+   stage gate's answer to G2-O2. A count cannot say that, so it is written down
+   at the floor in tests/CMakeLists.txt instead.
+4. M7's M2 COMPARISON IS ON THE QUANTITY'S SCALE, NOT ITS OWN, and that is a
+   deliberate weakening of the obvious assertion rather than an oversight. In
+   the synthetic medium the length identities run in, an electron always walks
+   its whole residual range, so every history's track length is the same number
+   and the TRUE second moment is zero. What both accumulators hold there is
+   rounding noise about zero, and a relative comparison between two piles of
+   noise says nothing. The scale that means something is the M2 a real spread
+   would have produced - count * mean^2 - and being within 1e-12 of that is the
+   statement worth making.
+
+WHAT G3b DID NOT TOUCH
+----------------------
+The scenario seam (scenario.hpp, scenario_io, scenario_validate,
+scenario_compile), TallySet, RunSetup, report.cpp, the CLI, the app, the
+workflows, the runners, examples/cask.nse, and every physics number in the
+project. The reduction's STRUCTURE is untouched too: four members on
+ChunkPartial and one call beside commit_tallies, with no change to the pool,
+the drain, the back-pressure or the scheduling. The second review changed NO
+ENGINE SOURCE AT ALL - the placement logic is right in all six arms; only the
+suite's ability to say so was missing.
+
+STILL OPEN AFTER G3b
+--------------------
+G3-O2 (merge and settle cost at mesh sizes - M13 measures), G3-O3 (the 2M cap
+is a judgement until M13, and must move BEFORE G5 ships a resolution box),
+G3-O4 (the pool multiple is reported, not enforced), G3-O5 (mode B is built and
+barely consumed), G3-O7 (G2-O8 stays G6's).
+G3-O6 is DISCHARGED, and the two-step way it got there is the part worth
+keeping: the first review's record claimed the discharge on M7's positional
+case, and the second review showed that case reached one of the loop's six move
+arms - so the claim was true of the arm it tested and premature about the
+stage. It is discharged now, by an assertion that covers every arm and was
+shown to fail on two placement defects that conserve every total exactly.
+ONE IDENTITY IS CHECKED BUT NOT PINNED, recorded so the next pass knows it was
+not merely skipped: the mesh partition (mesh_photon + mesh_neutron +
+mesh_electron == mesh), the analogue of V-N5e and the assertion behind "the
+four mesh slots mirror the flux four exactly". Driven over 3000 coupled neutron
+histories with all three species present - it holds in all 16 voxels to 1e-12 -
+but there is no demonstrated hole behind it and the slot resolution is already
+pinned three ways, so no case was added.
+
+VERIFICATION, AND WHAT WAS NOT RE-RUN
+-------------------------------------
+Numbers here were RUN, in the session that recorded them - the G1/G2 rule.
+  * G3b as landed: Release 570/570 and Debug 570/570 with NSE_BUILD_APP=OFF,
+    Release 573/573 with NSE_BUILD_APP=ON (the three extra are the nse_app
+    process cases), all at NSE_WERROR=ON. The G3a record asked G3b to
+    RE-ESTABLISH the app-ON arm rather than inherit it, and it was
+    re-established there. The case count moved 560 -> 562 -> 565 -> 568 -> 570
+    across M5, M6, M7 and M8.
+  * After the first review: Release 571/571 and Debug 571/571, the one case
+    added being its pin on the vacuum-gap behaviour. THE SANITISER LEG, both
+    jobs, on clang natively: tsan 16/16 threaded cases (141.3 s) plus the
+    threaded `nse_cli run` on the committed cask, so V-P9a's now-MESHED
+    reduction has been through the thread checker at 1, 2, 3 and 8 threads -
+    no race; asan+ubsan 571/571 (1777.5 s) plus the CLI run - no leak, no UB.
+  * After the second review: Release 572/572 (118.0 s) and Debug 572/572
+    (1032.5 s), NSE_BUILD_APP=OFF, NSE_WERROR=ON, on GCC 13.3.0. The one case
+    added is the whole of the count's movement. One Debug case ("DataSet: the
+    whole corruption matrix is contained per file") died with a BUS ERROR under
+    `ctest -j4` in that session and passed alone and again under -j2: it copies
+    and re-maps the ~180 MB of committed binaries, and that is a container's
+    disk allowance rather than a defect. Named rather than rounded away.
+  * Lint in full in both review sessions, and every figure is the same one:
+    clang-format 22.1.8 clean over 219 files, ruff 0.16.1 format (55 files) and
+    check, and all three thread-safety drivers through
+    scripts/lint/check_thread_safety_all.py - 218 classifier assertions over 64
+    declarations, 123 engine sources over 47 translation units, 75 self-test
+    assertions.
+  * NOT RE-RUN in the second review session, and nothing in it could move
+    them - it changes one test file and no engine source, and the new case
+    carries no [threads] tag, so the sanitiser leg's subject is byte-identical
+    to the one the first review ran green and NSE_THREADS_CASE_FLOOR does not
+    move: the sanitiser leg (both jobs), NSE_BUILD_APP=ON, app-smoke, the
+    cross-thread CSV comparison and the cask smoke.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
