@@ -16,7 +16,9 @@
 //     voxel sum agrees with it to rounding;
 //   * THE ELECTRON LOOP'S SUB-MOVES (G3-D8, M7), in every multiple-scattering
 //     mode, and POSITIONALLY - the assertion that fails if the chord were
-//     scored instead of the two sub-moves, which no total ever could;
+//     scored instead of the two sub-moves, which no total ever could - and,
+//     since the G3b second review, in every one of the SIX arms the move block
+//     can take rather than only the one an unobstructed legacy step reaches;
 //   * V-P9b (M8): the uncollided point-source law exp(-mu r)/(4 pi r^2) per
 //     voxel, with a negative control that goes red on a wrong mu.
 //
@@ -903,6 +905,308 @@ TEST_CASE("M7: the hinge's second half lands where the electron went, not "
   REQUIRE(chord_overshoot > 1e-3 * r_res); // the signal is real, not slop
   REQUIRE(far_voxel <= 1e-9 * r_res);
   REQUIRE_THAT(near_voxel, Catch::Matchers::WithinRel(r_res, 1e-12));
+}
+
+namespace
+{
+
+// THE STEP'S PATH, RECONSTRUCTED FROM OUTSIDE THE LOOP. A single condensed-
+// history step is at most two straight moves: S along the incoming direction
+// to a hinge H, then H to the landing point E. Everything needed to rebuild
+// that path is observable without the loop's help - the start, the incoming
+// direction, the landed position, and the length the FLUX tally was handed -
+// because the hinge is fixed by the two lengths summing to `traversed`:
+//
+//   |E - (S + u*tau)| = R - tau   =>   tau = (R^2 - c^2) / (2 (R - dx))
+//
+// with R the traversed length, c = |E - S| and dx = (E - S).u. A step whose
+// chord IS its length took one straight move and has no hinge to find.
+//
+// This is the reference the case below holds the loop's mesh against, and it
+// is what makes that case positional in EVERY move shape rather than in the
+// one shape an unobstructed step happens to take: it knows nothing about which
+// branch ran, so it pins the branches nobody wrote a geometry for.
+struct StepPath
+{
+  int segments = 0;
+  core::Vec3 origin[2];
+  core::Vec3 direction[2];
+  double length[2] = {0.0, 0.0};
+};
+
+StepPath reconstruct_step(const core::Vec3 &start, const core::Vec3 &dir_in,
+                          const core::Vec3 &end, double traversed)
+{
+  StepPath p;
+  const core::Vec3 delta = end - start;
+  const double chord = delta.norm();
+  // One straight move: the chord IS the path. True of an MS-off step, of a
+  // legacy step cut by a face (which rotates only its OUTGOING direction), and
+  // of an exact-mode step whose face came before its hinge.
+  if(traversed - chord <= 1e-9 * traversed)
+  {
+    p.segments = 1;
+    p.origin[0] = start;
+    p.direction[0] = dir_in;
+    p.length[0] = traversed;
+    return p;
+  }
+  const double dx = delta.dot(dir_in);
+  const double tau =
+      (traversed * traversed - chord * chord) / (2.0 * (traversed - dx));
+  const core::Vec3 hinge = start + dir_in * tau;
+  const core::Vec3 second = end - hinge;
+  p.segments = 2;
+  p.origin[0] = start;
+  p.direction[0] = dir_in;
+  p.length[0] = tau;
+  p.origin[1] = hinge;
+  p.direction[1] = second * (1.0 / second.norm());
+  p.length[1] = traversed - tau;
+  return p;
+}
+
+} // namespace
+
+TEST_CASE("M7 review: every sub-move the loop records is scored where it was "
+          "walked",
+          "[transport][mesh][electron][wiring][committed]")
+{
+  // THE GAP THE G3b REVIEW FOUND, AND WHY IT MATTERS. The move block takes one
+  // of SIX arms - MS off, legacy interior, legacy boundary-limited, and the
+  // three exact-mode ones (face before the hinge, hinge then face, hinge and no
+  // face) - and records a sub-move in eight places across them. M7's positional
+  // case above reaches exactly ONE arm: it uses a box far larger than the
+  // electron's range, so no face ever interrupts a step, and it leaves
+  // electron_exact_boundaries at its default, so no exact-mode arm is taken.
+  // Instrumenting the loop said so in numbers: over the whole [mesh] selection,
+  // THREE arms - the legacy boundary-limited move and both exact-mode arms that
+  // meet a face - were never executed at all with a mesh wired, and the other
+  // two that did run were covered by total-length identities alone.
+  //
+  // Driven, both ways: laying the exact-mode second sub-move from the step
+  // start instead of from the hinge, and recording the legacy boundary-limited
+  // move's OUTGOING direction rather than the one it flew, each left the WHOLE
+  // SUITE green. Both are pure placement errors that conserve every total
+  // exactly - the class of defect G3-O6 exists for, in the arms its mitigation
+  // did not reach.
+  //
+  // So this case asserts the mesh against an INDEPENDENTLY RECONSTRUCTED path
+  // (reconstruct_step above), voxel by voxel, in five configurations chosen so
+  // that between them every one of the six arms runs:
+  //   * a box far larger than the range, MS off - the straight move;
+  //   * the same box, legacy and exact - the interior hinge in both modes;
+  //   * a face inside the range, legacy - the boundary-limited straight move;
+  //   * the same face, exact - the face before the hinge, and the hinge before
+  //     the face, one or the other per history, and BOTH are required to have
+  //     happened rather than assumed.
+  // Every history compared is ONE step, which is what makes the reconstruction
+  // exact rather than approximate; the one configuration where that is not
+  // guaranteed says so and filters, below.
+  const data::DataLibrary lib = scattering_lib();
+  data::Material mat =
+      data::Material::from_atom_fractions("D", {{1, 1.0}}, 1.0);
+  const data::MsConfig ms = ms_config();
+  mat.bind_electron(lib, {}, nullptr, &ms);
+
+  transport::LoopConfig base;
+  base.electron_ms = true;
+  base.electron_f_max = 0.9;
+  base.electron_s_max = std::numeric_limits<double>::infinity();
+  const double energy = 5.0 * base.energy_cutoff;
+  const core::Vec3 start{0, 0, 0};
+  const core::Vec3 dir{1, 0, 0};
+  const double r_res = mat.electron_restricted_range(energy) -
+                       mat.electron_restricted_range(base.energy_cutoff);
+  REQUIRE(r_res > 0.0);
+
+  // A face at 40% of the residual range, so a step aimed at the full range
+  // always meets it; and a mesh fine enough that a misplaced sub-move lands in
+  // different voxels (a quarter of the range per voxel, against deflections
+  // that are order-of-the-range in this deliberately strong scatterer).
+  const double face = 0.4 * r_res;
+  const double m = 1.5 * r_res;
+  const MeshGrid grid({-m, -m, -m}, {m, m, m}, 12, 12, 12);
+
+  const geometry::CsgNavigator big = electron_box(&mat);
+  geometry::CsgGeometryBuilder cut;
+  cut.add_cell(geometry::Shape::box({-kBox, -kBox, -kBox}, {face, kBox, kBox}),
+               &mat);
+  const geometry::CsgNavigator cut_at_face(cut.compile());
+
+  struct Config
+  {
+    const char *name;
+    const geometry::CsgNavigator *nav;
+    bool ms;
+    bool exact;
+    bool meets_a_face;
+  };
+  const Config configs[] = {
+      {"MS off, no face", &big, false, false, false},
+      {"legacy hinge, no face", &big, true, false, false},
+      {"exact hinge, no face", &big, true, true, false},
+      {"legacy, cut by a face", &cut_at_face, true, false, true},
+      {"exact, cut by a face", &cut_at_face, true, true, true}};
+
+  constexpr std::uint64_t kHistories = 40;
+  for(const Config &c : configs)
+  {
+    INFO(c.name);
+    transport::LoopConfig cfg = base;
+    cfg.electron_ms = c.ms;
+    cfg.electron_exact_boundaries = c.exact;
+
+    // How many histories took each shape, so "this configuration exercised the
+    // arm it was built for" is asserted rather than hoped for.
+    int one_segment = 0, two_segments = 0, reentered = 0, near_straight = 0;
+    for(std::uint64_t k = 0; k < kHistories; ++k)
+    {
+      INFO("history " << k);
+      MeshTally mesh(grid, MeshResponse{});
+      tally::TrackLengthTally flux(1.0);
+      transport::Tallies t;
+      t.mesh = &mesh;
+      t.flux = &flux;
+
+      transport::ElectronLoop loop(*c.nav, cfg, t, nullptr);
+      transport::ParticleStack stack;
+      random::Rng rng(kSeed, k);
+      transport::Particle p;
+      p.type = transport::ParticleType::electron;
+      p.energy = energy;
+      p.position = start;
+      p.direction = dir;
+      p.history = k;
+      (void)loop.transport(p, rng, stack);
+      REQUIRE(stack.empty());
+      commit_history(t);
+      settle_run(t);
+
+      // ONE STEP, BECAUSE THE RECONSTRUCTION IS A STATEMENT ABOUT ONE. Four of
+      // the five configurations are single-step by construction and the fifth
+      // is filtered:
+      //   * no face: the step takes the whole residual range and the electron
+      //     is at the cutoff when it lands, so the history ends there;
+      //   * a face in EXACT mode: a crossing is reached by tracing ALONG the
+      //     direction of travel, so the electron is leaving when it gets there
+      //     and does not come back - E5's own promise, and the reason the
+      //     length here is READ rather than predicted (a bent step reaches the
+      //     face over a longer path than the face's distance);
+      //   * a face in LEGACY mode: the step goes straight to the face and only
+      //     THEN rotates, so an inward deflection turns the electron back into
+      //     the box and the history goes on. Those are dropped and counted -
+      //     the single-step ones are exactly the escapes, whose one straight
+      //     move is the face distance itself.
+      const double traversed = flux.region_results(0, 0).mean();
+      if(c.meets_a_face && !c.exact)
+      {
+        if(std::abs(traversed - face) > 1e-12 * face)
+        {
+          ++reentered;
+          continue;
+        }
+      }
+      else if(!c.meets_a_face)
+      {
+        REQUIRE_THAT(traversed, Catch::Matchers::WithinRel(r_res, 1e-12));
+      }
+
+      // THE TWO SHAPES HAVE TO BE CLEANLY SEPARATED FOR THE HINGE TO BE
+      // SOLVABLE. A chord within rounding of the length is one straight move;
+      // a chord a part per million short of it has a hinge worth solving for.
+      // In between sits a hinge that barely deflected, where tau divides a
+      // difference of two numbers that both approach the step length and the
+      // solve stops being conditioned. Those are dropped and counted, and
+      // nothing is lost by it: a step that did not bend cannot be laid along
+      // the wrong bend, so the placement question this case exists to ask is
+      // not asked of them.
+      const double chord = (p.position - start).norm();
+      const double bend = traversed - chord;
+      if(bend > 1e-9 * traversed && bend <= 1e-6 * traversed)
+      {
+        ++near_straight;
+        continue;
+      }
+
+      const StepPath path = reconstruct_step(start, dir, p.position, traversed);
+      if(path.segments == 1)
+        ++one_segment;
+      else
+        ++two_segments;
+      // The reconstruction is self-consistent before it is used as a reference:
+      // the second sub-move really does run from the hinge to the landing
+      // point, and the two lengths really do sum to what the flux tally booked.
+      REQUIRE_THAT(path.length[0] + path.length[1],
+                   Catch::Matchers::WithinRel(traversed, 1e-9));
+      if(path.segments == 2)
+        REQUIRE_THAT(
+            (path.origin[1] + path.direction[1] * path.length[1] - p.position)
+                .norm(),
+            Catch::Matchers::WithinAbs(0.0, 1e-12 * traversed));
+
+      // THE REFERENCE: the same grid, scored with the segments this test
+      // reconstructed rather than the ones the loop recorded. Nothing but the
+      // PLACEMENT can differ - the lengths already agree by the assertion
+      // above - so a voxel-by-voxel match is a statement about where the loop
+      // put the path and about nothing else.
+      MeshTally reference(grid, MeshResponse{});
+      for(int s = 0; s < path.segments; ++s)
+        reference.score(path.origin[s], path.direction[s], path.length[s],
+                        energy, 1.0);
+      reference.commit();
+      reference.settle();
+
+      double worst = 0.0;
+      for(std::size_t v = 0; v < grid.voxels(); ++v)
+        worst = std::max(worst, std::abs(mesh.voxel_results(v).mean() -
+                                         reference.voxel_results(v).mean()));
+      // The tolerance is on the SEGMENT'S scale, because that is what a
+      // misplacement moves: the reconstruction differs from the loop's own
+      // arithmetic only in its last few ulps, while laying a sub-move from the
+      // wrong point moves a fraction of the step into other voxels entirely.
+      INFO("worst voxel difference " << worst << " of " << traversed);
+      REQUIRE(worst <= 1e-9 * traversed);
+    }
+
+    // The arm this configuration exists to reach really was reached. With MS
+    // off every step is one straight move; an unobstructed step with MS on
+    // always hinges; a legacy step cut by a face is always one straight move
+    // (the deflection is applied to the OUTGOING direction only); an
+    // exact-mode step cut by a face is one shape or the other according to
+    // where the hinge fell, and over these histories BOTH occur - which is the
+    // whole reason that configuration is here.
+    INFO("one-segment " << one_segment << ", two-segment " << two_segments
+                        << ", re-entered " << reentered << ", near-straight "
+                        << near_straight);
+    if(c.meets_a_face && c.exact)
+    {
+      REQUIRE(one_segment > 0);  // the face came before the hinge
+      REQUIRE(two_segments > 0); // ...and, on other histories, after it
+    }
+    else if(c.meets_a_face)
+    {
+      REQUIRE(one_segment > 0); // always straight, and it happened
+      REQUIRE(two_segments == 0);
+    }
+    else if(!c.ms)
+    {
+      REQUIRE(one_segment == static_cast<int>(kHistories)); // always straight
+      REQUIRE(two_segments == 0);
+      REQUIRE(reentered == 0);
+      REQUIRE(near_straight == 0); // no hinge, so nothing to be ambiguous
+    }
+    else
+    {
+      // Always hinged, and the hinge always compared except for the handful
+      // that barely deflected - a handful, which is asserted so that a medium
+      // that stopped scattering could not empty this configuration out.
+      REQUIRE(one_segment == 0);
+      REQUIRE(reentered == 0);
+      REQUIRE(two_segments == static_cast<int>(kHistories) - near_straight);
+      REQUIRE(4 * near_straight < static_cast<int>(kHistories));
+    }
+  }
 }
 
 // --- M8: V-P9b, THE MESH AGAINST THE ANALYTIC UNCOLLIDED FLUX ---------------
