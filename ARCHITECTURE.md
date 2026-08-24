@@ -732,9 +732,9 @@ multiple. `MeshResponse` is the mode-A weighting and is deliberately a **step
 function over the same bins the fold uses** (G3-D5): a continuous response
 would differ from `fold_flux_to_dose` by the curvature of h(E) across a bin, so
 V-P9c could only ever be an approximation; the geometric-midpoint rule both
-routes evaluate at lives in one function, `tally::bin_midpoint_energy`. Nothing
-in the engine scores a mesh yet — the slots, the loops and the scenario seam are
-G3b and G3c.
+routes evaluate at lives in one function, `tally::bin_midpoint_energy`. Since
+G3b the wiring struct carries four mesh slots and the flight loops score them
+(below); no SCENARIO can ask for one yet — that seam is G3c.
 
 Since Phase 8 N5 the `transport::Tallies` wiring struct also carries three
 optional **per-species track-length slots** (`flux_photon` /
@@ -745,6 +745,21 @@ is untouched (SRP: pure accumulation; the split lives in the wiring). All slots
 default null, so pre-N5 suites are bit-for-bit; when all wired the partition
 `flux_photon + flux_neutron + flux_electron == flux` holds bin by bin to
 round-off (V-N5e).
+
+Since Phase 9 G3b the same struct carries four **mesh** slots (`mesh` /
+`mesh_photon` / `mesh_neutron` / `mesh_electron`, G3-D7) that mirror the flux
+four exactly, resolved and scored the same way and default null. The loops hand
+the mesh a SEGMENT — `(origin, direction, length)`, the pre-move position and
+the loop's own `d`, never the endpoint (G3-D2) — so a one-voxel mesh containing
+the geometry stores bit-for-bit what a whole-geometry `TrackLengthTally` stores
+rather than agreeing with it to a tolerance. The electron loop scores one
+segment PER STRAIGHT SUB-MOVE of a condensed-history step (G3-D8): with
+multiple scattering on, a step is two straight moves with a rotation between
+them, and laying its length along the chord would put path length through
+voxels the electron never entered — a defect that conserves the total exactly
+and only a spatial estimator can see, which is why its test is positional
+rather than a sum. Nothing draws RNG for a mesh, so a mesh-off run is
+bit-for-bit AND draw-for-draw what it was before the slots existed.
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 
@@ -827,12 +842,16 @@ which is the stage's headline seam:
   all), refuses a wiring it was not cloned from, refuses a master — or an
   audit — that is the partial's own, and refuses to fold or clear a
   partial with an OPEN history (G2-D5) — each all-or-nothing, so a refusal leaves
-  the master untouched. Every `merge()` in the chain below it refuses to be
-  merged with itself, naming the layer that was asked. A `static_assert` on
+  the master untouched. Since G3b it also refuses a mesh partial that was never
+  SETTLED (G3-D4), with the checks rather than inside the tally's own merge, for
+  that same all-or-nothing reason. Every `merge()` in the chain below it refuses
+  to be merged with itself, naming the layer that was asked. A `static_assert` on
   `sizeof(transport::Tallies)` breaks
   the build when a slot is added, because an uncloned slot would read zero at
-  every thread count and no cross-thread comparison could see it. G3's mesh slot
-  and G4's recorder are members added HERE, not a rework of the reduction.
+  every thread count and no cross-thread comparison could see it. G3b's four mesh
+  slots arrived exactly that way — four optionals, four clone/merge/clear lines
+  and a bumped assertion — and G4's recorder is next; neither is a rework of the
+  pool, the drain or the back-pressure.
   Since G2b the reduction in `Simulation::run` is its caller: one partial per
   pool slot, cloned from the caller's wiring and re-used chunk after chunk.
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only

@@ -119,6 +119,9 @@ private:
   // This loop's per-species flux slot (N5-D2): the electron slot, resolved
   // once from `tallies_` at construction; null when unwired (pre-N5 runs).
   tally::TrackLengthTally *species_flux_ = nullptr;
+  // And its per-species MESH slot (G3-D7), resolved the same way; null when
+  // unwired, which is every run that did not ask for a mesh.
+  tally::MeshTally *species_mesh_ = nullptr;
 };
 
 } // namespace nse::transport

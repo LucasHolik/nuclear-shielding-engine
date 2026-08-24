@@ -6,6 +6,7 @@
 #include "nse/geometry/surface.hpp"
 #include "nse/physics/kinematics.hpp"
 
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <numbers>
@@ -19,7 +20,7 @@ ElectronLoop::ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg,
                            Tallies tallies,
                            const physics::ElectronProcessManager *epm)
     : nav_(nav), cfg_(std::move(cfg)), tallies_(tallies), epm_(epm),
-      species_flux_(tallies.flux_electron)
+      species_flux_(tallies.flux_electron), species_mesh_(tallies.mesh_electron)
 {
   static_assert(kBoundaryBump > 100.0 * geometry::kSurfaceTolerance);
   if(!(cfg_.electron_f_max > 0.0 && cfg_.electron_f_max < 1.0))
@@ -266,18 +267,55 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     // its hinge draws no MS RNG at all.
     double traversed = ds;
     bool crossed = false;
+
+    // THE MESH IS SCORED PER STRAIGHT SUB-MOVE, NOT ALONG THE CHORD (G3-D8),
+    // and this is the one place in the stage where the obvious wiring is
+    // silently WRONG rather than merely imprecise. With multiple scattering on,
+    // a condensed-history step is not a straight line: the random hinge splits
+    // it into two straight sub-moves with a rotation between them. A mesh
+    // handed (step start, step end, traversed) would lay the whole path length
+    // along the CHORD - through voxels the electron never entered, and not
+    // through ones it did - and NOTHING ELSE IN THE SUITE WOULD NOTICE, because
+    // the total would still balance: the length is right and only its placement
+    // is wrong, which is exactly the class of defect a heatmap exists to show
+    // and a scalar tally cannot.
+    //
+    // So the four move shapes each record what they actually walked, and they
+    // are all one or two straight moves whose lengths sum to `traversed`: MS
+    // off (one), legacy interior (two), legacy boundary-limited (one), exact
+    // mode (one when the face comes before the hinge, two otherwise). Recorded
+    // rather than scored inline so the scoring sits with the flux tally's,
+    // below, at the same step-start energy - and recorded only when a mesh is
+    // actually wired, so a run without one pays one predictable branch.
+    struct SubMove
+    {
+      core::Vec3 origin;
+      core::Vec3 direction;
+      double length;
+    };
+    std::array<SubMove, 2> moves{};
+    std::size_t move_count = 0;
+    const bool mesh_wired =
+        tallies_.mesh != nullptr || species_mesh_ != nullptr;
+    const auto note = [&](const core::Vec3 &origin, double length) {
+      if(mesh_wired)
+        moves[move_count++] = {origin, p.direction, length};
+    };
+
     if(cfg_.electron_ms && exact)
     {
       const double tau = ds * rng.next_double();
       if(d_bound <= tau)
       {
         // Face before the hinge: end the step exactly on it, undeflected.
+        note(p.position, d_bound);
         p.position += p.direction * d_bound;
         traversed = d_bound;
         crossed = true;
       }
       else
       {
+        note(p.position, tau);
         p.position += p.direction * tau;
         const double cos_t =
             cfg_.electron_ms_model == MsModel::highland
@@ -290,12 +328,14 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
             nav_.distance_to_boundary(p.position, p.direction, cell);
         if(d2 <= rest)
         {
+          note(p.position, d2);
           p.position += p.direction * d2;
           traversed = tau + d2;
           crossed = true;
         }
         else
         {
+          note(p.position, rest);
           p.position += p.direction * rest;
         }
       }
@@ -309,19 +349,23 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       const double phi = 2.0 * std::numbers::pi * rng.next_double();
       if(stop == Stop::boundary)
       {
+        note(p.position, ds);
         p.position += p.direction * ds;
         p.direction = physics::rotate_direction(p.direction, cos_t, phi);
       }
       else
       {
         const double tau = ds * rng.next_double();
+        note(p.position, tau);
         p.position += p.direction * tau;
         p.direction = physics::rotate_direction(p.direction, cos_t, phi);
+        note(p.position, ds - tau);
         p.position += p.direction * (ds - tau);
       }
     }
     else
     {
+      note(p.position, ds);
       p.position += p.direction * ds;
     }
     // Score track length at the pre-step energy (the photon loop's
@@ -332,6 +376,17 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     if(species_flux_)
       species_flux_->score(static_cast<std::size_t>(cell), p.weight, traversed,
                            p.energy);
+    // The same step, spatially: each sub-move with its OWN origin, its own
+    // direction and its own length, at the same step-start energy.
+    for(std::size_t m = 0; m < move_count; ++m)
+    {
+      if(tallies_.mesh)
+        tallies_.mesh->score(moves[m].origin, moves[m].direction,
+                             moves[m].length, p.energy, p.weight);
+      if(species_mesh_)
+        species_mesh_->score(moves[m].origin, moves[m].direction,
+                             moves[m].length, p.energy, p.weight);
+    }
 
     // Continuous (restricted) energy loss by range inversion; the difference
     // deposits in this cell. traversed <= ds <= r_res keeps the argument at

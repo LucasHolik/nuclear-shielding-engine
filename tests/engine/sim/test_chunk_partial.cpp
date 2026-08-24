@@ -26,6 +26,7 @@
 #include "nse/physics/process_manager.hpp"
 #include "nse/sim/simulation.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/surface_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/source.hpp"
@@ -39,11 +40,15 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using nse::sim::AuditMoments;
 using nse::sim::ChunkPartial;
 using nse::tally::EnergyDepositionTally;
+using nse::tally::MeshGrid;
+using nse::tally::MeshResponse;
+using nse::tally::MeshTally;
 using nse::tally::MomentAccumulator;
 using nse::tally::SurfaceTally;
 using nse::tally::TrackLengthTally;
@@ -55,6 +60,12 @@ namespace
 constexpr std::size_t kCells = 3;
 const std::vector<double> kVolumes = {2.0, 3.0, 5.0};
 const std::vector<double> kEdges = {0.1, 1.0, 5.0, 20.0};
+
+// The grid the wiring's mesh slots share (G3-D7's slots, arriving at G3b M5).
+// Small and cheap, and BOTH MODES are wired below: mode A and mode B have
+// different accumulator counts, so a clone that took the grid and dropped the
+// energy bins would be caught by shape rather than by arithmetic.
+const MeshGrid kGrid({0.0, 0.0, 0.0}, {3.0, 3.0, 2.0}, 3, 3, 2);
 
 // Every slot of the wiring struct, owned. Hand-wired on purpose: the physics
 // suite wires Tallies by hand and the partial has to serve those runs too,
@@ -68,6 +79,8 @@ struct Wiring
   TrackLengthTally flux_photon{kVolumes, kEdges};
   TrackLengthTally flux_neutron{kVolumes, kEdges};
   TrackLengthTally flux_electron{kVolumes, kEdges};
+  MeshTally mesh{kGrid, MeshResponse{}}; // mode A, 18 accumulators
+  MeshTally mesh_photon{kGrid, kEdges};  // mode B, 18 x 3
   AuditMoments audit;
 
   Tallies view()
@@ -80,9 +93,31 @@ struct Wiring
     t.flux_photon = &flux_photon;
     t.flux_neutron = &flux_neutron;
     t.flux_electron = &flux_electron;
+    t.mesh = &mesh;
+    t.mesh_photon = &mesh_photon;
+    // mesh_neutron and mesh_electron stay null on purpose: a wiring where
+    // every slot is present cannot show that only the WIRED ones are cloned.
     return t;
   }
 };
+
+// SETTLING IS THE CALLER'S, AND SPELLED ONCE (G3-D4). The reduction settles a
+// partial at chunk end (sim/simulation.cpp's settle_tallies) before handing it
+// to the drain; these cases are hand-wired, so they do it themselves, and
+// merge_into refuses a partial that has not. That is the deliberate loud
+// requirement rather than a hidden one - which is why it appears at every fold
+// below instead of being folded into run_history().
+void settle(const Tallies &t)
+{
+  if(t.mesh)
+    t.mesh->settle();
+  if(t.mesh_photon)
+    t.mesh_photon->settle();
+  if(t.mesh_neutron)
+    t.mesh_neutron->settle();
+  if(t.mesh_electron)
+    t.mesh_electron->settle();
+}
 
 // A reproducible per-history score pattern. Not physics - just numbers that
 // differ per history, per cell and per bin, so a mis-indexed merge cannot
@@ -116,6 +151,16 @@ void run_history(const Tallies &t, AuditMoments &audit, std::uint64_t history)
       t.flux_electron->score(cell, w, score_of(history, cell, bin) * 0.125, e);
     }
   }
+  // One mesh segment, along +x through a row that changes with the history and
+  // over a length that changes with it too - so a merge that mixed two voxels
+  // up cannot hide behind a symmetric pattern. The energy walks the three bins
+  // for the mode-B slot's sake.
+  const double y = 0.5 + static_cast<double>(history % 3);
+  const double len = 0.4 + 0.2 * static_cast<double>(history % 5);
+  const double e_mesh = kEdges[history % 3] + 0.01;
+  t.mesh->score({0.1, y, 0.5}, {1.0, 0.0, 0.0}, len, e_mesh, w);
+  t.mesh_photon->score({0.1, y, 1.5}, {1.0, 0.0, 0.0}, len, e_mesh, w);
+
   t.transmission->commit();
   t.uncollided->commit();
   t.flux->commit();
@@ -123,6 +168,8 @@ void run_history(const Tallies &t, AuditMoments &audit, std::uint64_t history)
   t.flux_photon->commit();
   t.flux_neutron->commit();
   t.flux_electron->commit();
+  t.mesh->commit();
+  t.mesh_photon->commit();
 
   audit.source.add(w * 2.0);
   audit.deposited.add(w * 1.5);
@@ -163,6 +210,20 @@ void require_same_results(Wiring &a, Wiring &b)
                            b.flux_electron.region_results(cell, bin));
     }
   }
+  // Per VOXEL, and per voxel AND bin for the mode-B slot - which is the shape
+  // V-P9a compares across thread counts at M8.
+  for(std::size_t voxel = 0; voxel < kGrid.voxels(); ++voxel)
+  {
+    INFO("voxel " << voxel);
+    require_same_moments(a.mesh.voxel_results(voxel),
+                         b.mesh.voxel_results(voxel));
+    for(std::size_t bin = 0; bin < a.mesh_photon.bins(); ++bin)
+    {
+      INFO("bin " << bin);
+      require_same_moments(a.mesh_photon.voxel_results(voxel, bin),
+                           b.mesh_photon.voxel_results(voxel, bin));
+    }
+  }
   require_same_moments(a.audit.source, b.audit.source);
   require_same_moments(a.audit.deposited, b.audit.deposited);
   require_same_moments(a.audit.escaped, b.audit.escaped);
@@ -187,6 +248,11 @@ TEST_CASE("a chunk partial clones the wired slots and scores into its own",
   REQUIRE(pv.flux_photon != nullptr);
   REQUIRE(pv.flux_neutron != nullptr);
   REQUIRE(pv.flux_electron != nullptr);
+  REQUIRE(pv.mesh != nullptr);
+  REQUIRE(pv.mesh_photon != nullptr);
+  // ...and the two the wiring left null stayed null.
+  REQUIRE(pv.mesh_neutron == nullptr);
+  REQUIRE(pv.mesh_electron == nullptr);
   // ...and every one of them is a DIFFERENT object. A partial that handed
   // back the master's pointers would look correct at one thread and
   // double-count at two.
@@ -197,6 +263,8 @@ TEST_CASE("a chunk partial clones the wired slots and scores into its own",
   REQUIRE(pv.flux_photon != mv.flux_photon);
   REQUIRE(pv.flux_neutron != mv.flux_neutron);
   REQUIRE(pv.flux_electron != mv.flux_electron);
+  REQUIRE(pv.mesh != mv.mesh);
+  REQUIRE(pv.mesh_photon != mv.mesh_photon);
 
   // Cloned EMPTY, and cloned to the master's shape.
   REQUIRE(pv.flux->regions() == kCells);
@@ -205,16 +273,30 @@ TEST_CASE("a chunk partial clones the wired slots and scores into its own",
   REQUIRE(pv.deposition->regions() == kCells);
   REQUIRE(pv.flux->region_results(0, 0).count() == 0);
   REQUIRE(pv.transmission->results().count() == 0);
+  // The mesh's shape is the grid AND the mode: a clone that kept the grid and
+  // dropped the energy bins would be a mode-A tally wearing mode B's name.
+  REQUIRE(pv.mesh->same_shape_as(master.mesh));
+  REQUIRE(pv.mesh_photon->same_shape_as(master.mesh_photon));
+  REQUIRE(pv.mesh->accumulators() == kGrid.voxels());
+  REQUIRE(pv.mesh_photon->accumulators() == kGrid.voxels() * 3);
+  REQUIRE(pv.mesh->histories() == 0);
 
   // Scoring through the view leaves the master untouched until the fold.
   run_history(pv, partial.audit(), 0);
   REQUIRE(pv.transmission->results().count() == 1);
   REQUIRE(mv.transmission->results().count() == 0);
 
+  settle(pv);
   partial.merge_into(mv, master.audit);
   REQUIRE(mv.transmission->results().count() == 1);
   REQUIRE(mv.flux->region_results(2, 1).count() == 1);
   REQUIRE(master.audit.source.count() == 1);
+  // The mesh folded too, and the fold left the MASTER settled - so a reader
+  // (a progress observer, a GUI panel) can read it between chunks without
+  // knowing anything about settling.
+  REQUIRE(mv.mesh->settled());
+  REQUIRE(mv.mesh->histories() == 1);
+  REQUIRE(mv.mesh->voxel_results(kGrid.index(0, 0, 0)).count() == 1);
 }
 
 TEST_CASE("a partial clones only the slots that are wired",
@@ -265,6 +347,19 @@ TEST_CASE("a partial refuses aliased slots", "[sim][chunk][tally]")
   surfaces.transmission = &crossings;
   surfaces.uncollided = &crossings;
   REQUIRE_THROWS_AS(ChunkPartial(surfaces), std::invalid_argument);
+
+  // And the mesh slots, which arrived at G3b: the rule walks the slot LIST, so
+  // covering them cost nothing - but "cost nothing" is a claim about the code
+  // and this is the case that checks it. The species-blind slot against a
+  // species one is the pairing a scenario could plausibly produce.
+  MeshTally one_mesh{kGrid, MeshResponse{}};
+  Tallies meshes;
+  meshes.mesh = &one_mesh;
+  meshes.mesh_photon = &one_mesh;
+  REQUIRE_THROWS_AS(ChunkPartial(meshes), std::invalid_argument);
+  MeshTally another_mesh{kGrid, MeshResponse{}};
+  meshes.mesh_photon = &another_mesh;
+  REQUIRE_NOTHROW(ChunkPartial(meshes));
 
   // ...and the same two objects, distinct, are fine.
   TrackLengthTally other{kVolumes, kEdges};
@@ -388,9 +483,9 @@ TEST_CASE("a partial refuses to be folded into itself", "[sim][chunk][tally]")
   REQUIRE_THROWS_AS(partial.merge_into(crossed, audit), std::invalid_argument);
 
   // THE AUDIT IS THE SAME FAULT WHERE THE SLOT CHECKS CANNOT REACH: it is not
-  // one of the seven wired slots, and it folds LAST - so a partial handed its
+  // one of the eleven wired slots, and it folds LAST - so a partial handed its
   // own audit passes every check above and then doubles the four energy books
-  // on the way out, with all seven tallies already correctly merged.
+  // on the way out, with every tally already correctly merged.
   const std::uint64_t audit_before = partial.audit().source.count();
   const double audit_m2 = partial.audit().source.m2();
   Wiring elsewhere;
@@ -402,6 +497,7 @@ TEST_CASE("a partial refuses to be folded into itself", "[sim][chunk][tally]")
 
   // ...and the genuine master still folds, so the check has not simply
   // refused everything.
+  settle(pv);
   REQUIRE_NOTHROW(partial.merge_into(master.view(), master.audit));
   REQUIRE(master.transmission.results().count() == before);
 }
@@ -481,6 +577,21 @@ TEST_CASE("merging or clearing an open history is refused",
   REQUIRE_NOTHROW(partial.merge_into(mv, master.audit));
   REQUIRE(master.flux.region_results(0, 0).count() == 1);
 
+  // And on the MESH, where the rule bites hardest: this segment misses the
+  // grid entirely, so it touches no voxel and leaves every buffer at zero -
+  // and it is still an open history, because a flight that walked no voxel is
+  // a genuine sample of nothing rather than a non-event.
+  pv.mesh->score({-9.0, -9.0, -9.0}, {1.0, 0.0, 0.0}, 1.0, 0.5, 1.0);
+  REQUIRE(pv.mesh->dirty());
+  REQUIRE_THROWS_AS(partial.merge_into(mv, master.audit), std::logic_error);
+  REQUIRE_THROWS_AS(partial.clear(), std::logic_error);
+  pv.mesh->commit();
+  settle(pv);
+  REQUIRE_NOTHROW(partial.merge_into(mv, master.audit));
+  REQUIRE(master.mesh.histories() == 1);
+  REQUIRE(master.mesh.voxel_results(0).count() == 1);
+  REQUIRE(master.mesh.voxel_results(0).mean() == 0.0);
+
   // The same rule on the surface tally, whose buffer is one double.
   SurfaceTally s;
   s.score(1.0);
@@ -490,6 +601,75 @@ TEST_CASE("merging or clearing an open history is refused",
   REQUIRE_THROWS_AS(t.merge(s), std::logic_error);
   s.commit();
   REQUIRE_NOTHROW(t.merge(s));
+}
+
+TEST_CASE("folding a mesh partial that was never settled is refused",
+          "[sim][chunk][tally][mesh]")
+{
+  // G3-D4, at the reduction's door. Between a commit and the next settle() a
+  // mesh's per-voxel counts legitimately lag the history count - the zeros the
+  // untouched voxels are owed have not been folded in yet. Folding that into
+  // the master would fold a chunk that had not finished its bookkeeping, and
+  // the resulting means and error bars would be wrong by a factor nobody could
+  // spot in a heatmap, because the picture would still look like a heatmap.
+  //
+  // It is refused WITH THE OTHER CHECKS rather than by the tally's own merge,
+  // so a refusal still leaves the master completely untouched.
+  Wiring master;
+  const Tallies mv = master.view();
+  ChunkPartial partial(mv);
+  const Tallies pv = partial.view();
+  for(std::uint64_t h = 0; h < 3; ++h)
+    run_history(pv, partial.audit(), h);
+
+  REQUIRE_FALSE(pv.mesh->settled());
+  REQUIRE_THROWS_AS(partial.merge_into(mv, master.audit), std::logic_error);
+  // Nothing at all moved - not the mesh, and not the slots that fold before it.
+  REQUIRE(master.transmission.results().count() == 0);
+  REQUIRE(master.flux.region_results(0, 0).count() == 0);
+  REQUIRE(master.audit.source.count() == 0);
+
+  // Settling the mode-A slot alone is not settling the partial: the second
+  // mesh is still owed its zeros, and a check that stopped at the first slot
+  // would let it through.
+  pv.mesh->settle();
+  REQUIRE_THROWS_AS(partial.merge_into(mv, master.audit), std::logic_error);
+
+  settle(pv);
+  REQUIRE_NOTHROW(partial.merge_into(mv, master.audit));
+  REQUIRE(master.mesh.histories() == 3);
+  REQUIRE(master.mesh.voxel_results(kGrid.index(0, 0, 0)).count() == 3);
+}
+
+TEST_CASE("the slot list, its names and sizeof(Tallies) are one claim",
+          "[sim][chunk][tally]")
+{
+  // The flat slot list, the names beside it and the sizeof assertion in
+  // chunk_partial.hpp are three spellings of "these are the slots", and the
+  // third is the only one the compiler checks. This case checks the other two
+  // against it: a member added to the struct without a matching entry in
+  // tally_slots() would leave the list short (and the sizeof assertion is what
+  // makes THAT a build break), while a name array shorter than the list would
+  // read past its end the first time a refusal message named the new slot -
+  // which is the one path here that nothing else in the suite walks.
+  Wiring w;
+  const Tallies t = w.view();
+  const auto slots = nse::transport::tally_slots(t);
+  REQUIRE(slots.size() == sizeof(Tallies) / sizeof(void *));
+  for(std::size_t i = 0; i < slots.size(); ++i)
+  {
+    INFO("slot " << i);
+    const char *name = nse::transport::tally_slot_name(i);
+    REQUIRE(name != nullptr);
+    REQUIRE(std::string(name).empty() == false);
+    for(std::size_t j = i + 1; j < slots.size(); ++j)
+      REQUIRE(std::string(name) != nse::transport::tally_slot_name(j));
+  }
+  // And the list is the wiring's own pointers, in the order the names claim.
+  REQUIRE(slots[7] == &w.mesh);
+  REQUIRE(slots[8] == &w.mesh_photon);
+  REQUIRE(std::string(nse::transport::tally_slot_name(7)) == "mesh");
+  REQUIRE(std::string(nse::transport::tally_slot_name(10)) == "mesh_electron");
 }
 
 TEST_CASE("a history that scores nothing is still a history",
@@ -518,6 +698,7 @@ TEST_CASE("clear leaves a partial indistinguishable from a fresh clone",
   ChunkPartial reused(reused_master.view());
   for(std::uint64_t h = 0; h < 9; ++h)
     run_history(reused.view(), reused.audit(), h);
+  settle(reused.view());
   reused.merge_into(reused_master.view(), reused_master.audit);
   reused.clear();
 
@@ -531,6 +712,8 @@ TEST_CASE("clear leaves a partial indistinguishable from a fresh clone",
     run_history(fresh.view(), fresh.audit(), h);
   }
   Wiring a, b;
+  settle(reused.view());
+  settle(fresh.view());
   reused.merge_into(a.view(), a.audit);
   fresh.merge_into(b.view(), b.audit);
   require_same_results(a, b);
@@ -551,7 +734,11 @@ TEST_CASE("an empty partial folds as a no-op, and a fold into an empty master "
   }
 
   // First chunk into an untouched master: a straight copy, bit for bit.
+  settle(worked.view());
   worked.merge_into(master.view(), master.audit);
+  // The reference was scored directly rather than through a partial, so it
+  // settles itself - the same one line the reduction spends per chunk.
+  settle(reference.view());
   require_same_results(master, reference);
 
   // Then an empty partial on top: nothing moves.
@@ -582,7 +769,11 @@ TEST_CASE("the fold is a left fold in chunk order, and execution order is free",
       for(std::uint64_t h = c * kChunk;
           h < std::min<std::uint64_t>((c + 1) * kChunk, kHistories); ++h)
         run_history(partials[c]->view(), partials[c]->audit(), h);
-    // ...and fold in INDEX order, always.
+    // ...and fold in INDEX order, always. Each partial settles at ITS chunk
+    // end, exactly as the reduction does, so the zero-fill is part of what the
+    // fold order is being compared over.
+    for(std::size_t c : fill_order)
+      settle(partials[c]->view());
     for(std::size_t c = 0; c < chunks; ++c)
       partials[c]->merge_into(into.view(), into.audit);
   };
@@ -619,6 +810,8 @@ TEST_CASE("the fold is a left fold in chunk order, and execution order is free",
       for(std::uint64_t h = c * kChunk;
           h < std::min<std::uint64_t>((c + 1) * kChunk, kHistories); ++h)
         run_history(partials[c]->view(), partials[c]->audit(), h);
+    for(std::size_t c = 0; c < chunks; ++c)
+      settle(partials[c]->view());
     for(std::size_t c = chunks; c-- > 0;)
       partials[c]->merge_into(reversed.view(), reversed.audit);
   }
@@ -657,8 +850,10 @@ TEST_CASE("a folded run agrees with the unchunked one to rounding",
     for(std::uint64_t h = start;
         h < std::min<std::uint64_t>(start + kChunk, kHistories); ++h)
       run_history(partial.view(), partial.audit(), h);
+    settle(partial.view());
     partial.merge_into(chunked.view(), chunked.audit);
   }
+  settle(sequential.view());
 
   for(std::size_t cell = 0; cell < kCells; ++cell)
     for(std::size_t bin = 0; bin < sequential.flux.bins(); ++bin)
@@ -671,4 +866,22 @@ TEST_CASE("a folded run agrees with the unchunked one to rounding",
       REQUIRE(std::abs(c.mean() - s.mean()) <= 1e-12 * std::abs(s.mean()));
       REQUIRE(std::abs(c.m2() - s.m2()) <= 1e-10 * std::abs(s.m2()));
     }
+
+  // AND THE MESH THE SAME WAY, which is the one slot where the chunking
+  // changes more than the summation order: the zeros an untouched voxel is
+  // owed are folded in ONCE PER CHUNK in closed form (G3-D3(b)), so a
+  // six-chunk run gives a voxel six zero-fills where the unchunked one gives
+  // it a single larger one. That is a different arithmetic reaching the same
+  // number, and this is where the two are held against each other.
+  for(std::size_t voxel = 0; voxel < kGrid.voxels(); ++voxel)
+  {
+    INFO("voxel " << voxel);
+    const MomentAccumulator &s = sequential.mesh.voxel_results(voxel);
+    const MomentAccumulator &c = chunked.mesh.voxel_results(voxel);
+    REQUIRE(s.count() == c.count());
+    REQUIRE(s.count() == kHistories);
+    REQUIRE(s.max_score() == c.max_score());
+    REQUIRE(std::abs(c.mean() - s.mean()) <= 1e-12 * std::abs(s.mean()));
+    REQUIRE(std::abs(c.m2() - s.m2()) <= 1e-10 * std::abs(s.m2()));
+  }
 }
