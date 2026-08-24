@@ -395,3 +395,197 @@ Numbers here were RUN, in the session that recorded them - the standing rule.
   * NOT RE-RUN HERE: the NSE_BUILD_APP=ON arm (this box has no GL/X11 build
     deps; nothing changed touches app/), app-smoke, the cross-thread CSV
     comparison and the cask smoke.
+
+
+G3b SECOND REVIEW - THE SUB-MOVE MITIGATION REACHED ONE OF THE MOVE BLOCK'S
+SIX ARMS, AND THREE OF THEM NEVER RAN AT ALL
+===========================================================================
+
+WHAT THIS SECTION IS. The record of the review branch
+`claude/review-changes-txt-78jeet`, appended to the file it reviews on the
+model the two records above used. It retires into plan.txt with the rest of
+this file.
+
+NO DEFECT WAS FOUND IN THE ENGINE, AND THE ENGINE IS NOT TOUCHED BY THIS
+BRANCH. Every sub-move the electron loop records, every segment the two flight
+loops hand over, the four slots, the settle placement and the reduction's
+refusals are correct as landed - and that is a conclusion from DRIVING them,
+not from reading them: each was mutated in turn and the suite asked whether it
+noticed.
+
+WHAT IT DID NOT NOTICE IS THE FINDING. G3-O6 named the electron sub-move
+wiring as the most likely place for a quiet defect and M7 answered it with a
+positional case, which is the right answer. But the move block takes one of
+SIX arms - MS off, legacy interior, legacy boundary-limited, and three
+exact-mode ones (face before the hinge, hinge then face, hinge and no face) -
+and records a sub-move in eight places across them. M7's positional case
+reaches ONE arm:
+
+  * it uses a box far larger than the electron's range, so no face ever
+    interrupts a step and neither boundary-limited arm can be taken;
+  * it leaves electron_exact_boundaries at its default, so no exact-mode arm
+    is taken either.
+
+Instrumented and counted over the whole `[mesh]` selection, as landed - one
+counter per arm, incremented only when a mesh was wired:
+
+    exact_face 0   exact_hinge_cross 0   exact_hinge_full 17640
+    legacy_bound 0   legacy_interior 52921
+
+Three arms were never executed at all. exact_hinge_full ran 17 640 times and
+was covered by the total-length identity alone, as was the MS-off arm - and
+that is precisely the instrument this file already says cannot see placement
+("a chord-scored step CONSERVES LENGTH PERFECTLY ... no scalar tally can see
+where anything was put"). The count is scoped to `[mesh]` because that is
+where the meshed electron cases are; what settles the question for the WHOLE
+suite is the pair of mutations below, which went green across all of it.
+
+DRIVEN, BOTH WAYS, WHICH IS WHY THIS IS A FINDING AND NOT A WORRY. Two pure
+placement mutations - each conserving every total exactly, each the kind of
+slip a later edit makes:
+
+  1. lay the EXACT-mode second sub-move from the step start rather than from
+     the hinge (the chord defect, one branch over from the one M7 drove);
+  2. record the LEGACY boundary-limited move's OUTGOING direction - the one
+     the rotation leaves behind - rather than the one it flew.
+
+Each was applied to the engine and the FULL Release suite run: green under
+both, 573/573 each time - 573 rather than 571 because the two throwaway probe
+cases described further down were in the tree at the time and are not
+committed. Neither the length identities, nor V-P9b, nor the reduction's
+per-voxel comparison could see either.
+
+
+WHAT WAS FIXED
+--------------
+
+ONE NEW CASE, AND NO ENGINE CHANGE: "M7 review: every sub-move the loop
+records is scored where it was walked", in
+tests/engine/transport/test_mesh_transport.cpp.
+
+It does not add a geometry per branch and hope. It reconstructs the step's
+PATH from outside the loop and holds the mesh against it voxel by voxel. A
+condensed-history step is at most two straight moves, S -> H -> E, and the
+hinge is fixed by the two lengths summing to the length the FLUX tally was
+handed:
+
+    |E - (S + u*tau)| = R - tau    =>    tau = (R^2 - c^2) / (2 (R - dx))
+
+with R the traversed length, c = |E - S| and dx = (E - S).u. That needs only
+the start, the incoming direction, the landed position and the flux tally's
+own number - nothing about which branch ran - so ONE assertion covers every
+move shape, including the shapes nobody has written a geometry for yet. A step
+whose chord IS its length took one straight move and has no hinge to find.
+
+Five configurations, chosen so that between them all six arms execute:
+
+  * a box far larger than the range, MS OFF - the straight move;
+  * the same box, LEGACY and EXACT - the interior hinge in both modes (the
+    second closes the exact_hinge_full gap above);
+  * a face at 40% of the residual range, LEGACY - the boundary-limited
+    straight move;
+  * the same face, EXACT - the face before the hinge on some histories, the
+    hinge before the face on others, and the case REQUIRES both to have
+    occurred rather than assuming they did.
+
+Every history compared is one step, and the case says why for each
+configuration rather than asserting one rule over all five. The one that is
+not single-step by construction is legacy at a face: it goes straight to the
+face and rotates only afterwards, so an inward deflection turns the electron
+back into the box and the history continues. Those are dropped and counted;
+the ones kept are exactly the escapes. Exact mode has no such case, and that
+is E5's own promise rather than an accident - a crossing there is reached by
+tracing ALONG the direction of travel, so the electron is leaving when it
+arrives.
+
+After it, the same instrumented count over `[mesh]`:
+
+    exact_face 20   exact_hinge_cross 18   exact_hinge_full 17682
+    legacy_bound 40   legacy_interior 52962
+
+and both mutations above go RED on the new case, by a wide margin rather than
+in a last digit: mutation (1) puts 4.186e-4 cm into the wrong voxels of a
+1.674e-3 cm step and mutation (2) puts 4.186e-4 cm of a 6.695e-4 cm one, each
+against a tolerance of 1e-9 of the step.
+
+One kind of history is DROPPED rather than compared, and counted: a hinge that
+barely deflected, where the chord is short of the length by between 1e-9 and
+1e-6 of it. There the solve for tau stops being conditioned - it divides a
+difference of two numbers that both approach the step length - and nothing is
+lost by dropping it, because a step that did not bend cannot be laid along the
+wrong bend. The case requires them to stay a small minority, so a medium that
+stopped scattering could not empty a configuration out and still pass.
+
+
+WHAT WAS DRIVEN AND HELD
+------------------------
+
+  * THE FLIGHT LOOPS' SEGMENT, MUTATED. Replacing the loop's own `d` with a
+    recovered |p1 - p0| - the exact thing G3-D2 exists to forbid - turns the
+    bit-exact one-voxel case red (means differing in the last ulp,
+    6.70554238039477468 against ...379) AND spills length into the vacuum gap
+    the previous review's case pins at exactly zero. G3-D2 is load-bearing and
+    it is pinned; nothing to do.
+  * THE TOTAL-LENGTH IDENTITY THROUGH ALL THREE LOOPS AT ONCE, which no case
+    does end to end. 2000 coupled neutron histories (capture gammas and
+    electrons transported) in a 20 cm borated-resin cube, a one-voxel mesh on
+    the cube against a whole-geometry TrackLengthTally: 24.0007 cm per history
+    both ways, relative difference identically 0.
+  * THE MESH PARTITION IDENTITY, the analogue of V-N5e and the assertion
+    behind this file's claim that the four mesh slots "mirror the flux four
+    exactly". 3000 coupled neutron histories, all three species present in the
+    mesh, mesh_photon + mesh_neutron + mesh_electron == mesh in all 16 voxels
+    to 1e-12. NOT ADDED AS A CASE - see below.
+  * THE FOUR SLOTS' REFUSALS AND THE SETTLE, re-read rather than re-driven:
+    the previous review drove them and its reasoning is sound. The one thing
+    added here is a check of what the SUITE would catch, which is the axis
+    this review took.
+
+
+WHAT WAS NOT DONE, AND WHY
+--------------------------
+
+  * THE MESH PARTITION IDENTITY IS NOT PINNED. It was driven here and holds,
+    but there is no demonstrated hole behind it: the species slot resolution
+    is already pinned three ways (mesh == mesh_photon in a photon run,
+    mesh == mesh_neutron with mesh_photon at zero in a neutron run,
+    mesh == mesh_electron in an electron run), and a fourth case would need a
+    coupled multi-species fixture this file does not have. Recorded here so
+    the next pass knows it was checked and not merely skipped.
+  * NO ENGINE CHANGE, and deliberately: the placement logic is right in all
+    six arms. Only the suite's ability to say so was missing.
+  * THE SANITISER LEG WAS NOT RE-RUN. This branch changes one test file and no
+    engine source, so the asan+ubsan job's subject is byte-identical to the
+    one the previous review ran green; the new case carries no [threads] tag,
+    so the tsan job's selection is unchanged and NSE_THREADS_CASE_FLOOR does
+    not move.
+  * NSE_BUILD_APP=ON, app-smoke, the cross-thread CSV comparison and the cask
+    smoke were not run here - nothing under app/, cli/, scripts/ or .github/
+    is touched.
+
+
+VERIFICATION
+------------
+
+Numbers here were RUN, in the session that recorded them - the standing rule.
+Linux x86-64, 4 cores, GCC 13.3.0, CMake 3.28.3, NSE_BUILD_APP=OFF,
+NSE_WERROR=ON.
+
+  * As landed, before any change: Release 571/571 (147.0 s). Debug 570/571 -
+    and the one is NOT the change: "DataSet: the whole corruption matrix is
+    contained per file" died with a BUS ERROR under `ctest -j4`, and passed on
+    its own in 53.3 s and again in a later `-j2` sweep. That case copies and
+    re-maps the ~180 MB of committed binaries, and a bus error on a
+    memory-mapped file at four-way parallelism is this container's disk
+    allowance, not a defect in it. Named rather than rounded away.
+  * After: Release 572/572 (118.0 s) and Debug 572/572 (1032.5 s), the one
+    case added being the whole of the count's movement. The new case runs the
+    Debug leg too, which is where the loop's own assertions live - the
+    exact-mode landing assertion and the sub-move bound the previous review
+    added among them.
+  * Lint in full, and every figure is the one both records above quote:
+    clang-format 22.1.8 clean over 219 files, ruff 0.16.1 format (55 files)
+    and check, and all three thread-safety drivers through
+    check_thread_safety_all.py - 218 classifier assertions over 64
+    declarations, 123 engine sources over 47 translation units, 75 self-test
+    assertions.
