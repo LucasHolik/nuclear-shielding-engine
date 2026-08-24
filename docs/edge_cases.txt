@@ -2686,3 +2686,34 @@ PHASE 9 G3a — THE MESH ESTIMATOR, STANDALONE
   The per-accumulator size is taken from the types (sizeof(MomentAccumulator)
   + sizeof(double) + 1 = 41 bytes) and every figure in the comment is now one
   checked_size prints.
+
+* A LEGACY-MODE HINGE CAN LAY A SUB-MOVE OUTSIDE ITS CELL, AND THE MESH
+  SCORES IT WHERE IT ACTUALLY WENT. With multiple scattering on and
+  electron_exact_boundaries OFF, the step length is capped by the
+  distance-to-boundary along the INCOMING direction; after the hinge rotates
+  the direction, the remaining sub-move can cross a face and land the
+  electron outside the cell it was stepping in (the documented E3
+  hinge-straddle imperfection E5 exists to fix, which the loop handles by
+  re-resolving the cell from the landed position). The mesh is spatial, so it
+  scores that sub-move THROUGH THE VOXELS IT PASSES, cell boundaries being
+  none of its business - which is the honest answer and the one a heatmap
+  wants, and is also why a mesh laid flush with the geometry's own bounding
+  box can CLIP a little of an electron run's path where the same mesh would
+  clip none of a photon run's (a photon segment always ends on the boundary
+  by construction). Accepted rather than fixed: the placement error is E3's,
+  not the mesh's, and exact mode already removes it. Pinned by the M7
+  total-length identity cases, which pad the mesh box beyond the geometry
+  deliberately and say why - a mesh flush with the box would be measuring the
+  clip rather than the walk.
+
+* THE MESH'S TOTAL LENGTH IS BIT-EXACT AGAINST THE FLUX TALLY ONLY WHERE THE
+  STEP IS ONE STRAIGHT MOVE. The loops hand the mesh (origin, direction, d) -
+  the same `d` the flux tally is handed, never a recovered |p1 - p0| (G3-D2) -
+  so a one-voxel mesh containing the geometry buffers exactly the same number
+  in the same order and the two accumulators agree in every stored moment.
+  That holds for every photon and neutron flight step and for an electron
+  step with MS off. With a hinge it CANNOT: the mesh is handed tau and
+  (ds - tau) where the flux tally is handed ds, and a + b == c is not a
+  floating-point identity even when it is an arithmetic one. The quantity is
+  the same; the last ulps are not, and the M7 cases assert the exact form and
+  the rounded form separately rather than weakening both to one tolerance.

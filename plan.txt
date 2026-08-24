@@ -3219,7 +3219,10 @@ Numbers here were RUN, in the session that recorded them - the G1/G2 rule.
     NSE_BUILD_APP=ON (last green at G3a itself), the sanitiser leg (both
     jobs), the cross-thread CSV comparison and the cask smoke. The G3a gate's
     "app ON and OFF" is therefore met by the G3a run and not re-established
-    since; G3b should re-run it rather than inherit it.
+    since; G3b should re-run it rather than inherit it. [G3b DID re-run it -
+    see changes.txt, which is the G3b branch's working record and retires into
+    this file as STAGE G3b - AS LANDED when that branch merges, exactly as this
+    section did.]
 
 
 VALIDATION GATES (V-P9a - V-P9j)

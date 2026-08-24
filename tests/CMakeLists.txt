@@ -59,6 +59,7 @@ add_executable(nse_tests
   engine/transport/test_neutron_n4.cpp
   engine/transport/test_neutron_n5.cpp
   engine/transport/test_neutron_benchmark.cpp
+  engine/transport/test_mesh_transport.cpp
   engine/sim/test_scenario.cpp
   engine/sim/test_run_setup.cpp
   engine/sim/test_chunk_partial.cpp
@@ -370,6 +371,14 @@ set(NSE_CATCH_CASE_FLOOR 450)
 # run, on every platform, instead of only when someone dispatches a leg that
 # costs tens of minutes. Same argument as the process-case floor above, and the
 # same rule: adding cases never needs a bump, losing them does.
+#
+# THE COUNT IS NOT THE WHOLE STORY AND G3b IS WHERE THAT SHOWED. What the tsan
+# job can see is what these cases exercise, and until G3b none of them ran a
+# MESH - so the four-thread-count reduction cases in test_reduction.cpp now
+# carry one (the same mesh V-P9a compares per voxel), which is the stage gate's
+# answer to G2-O2. No case was added or removed for it, so this number did not
+# move; a future change that took the mesh back out would not move it either,
+# which is why the fact is written down here rather than left to the count.
 set(NSE_THREADS_CASE_FLOOR 16)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
