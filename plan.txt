@@ -2630,6 +2630,11 @@ G3-D6. THE CAP IS PER TALLY, IT IS CHECKED AT CONSTRUCTION, AND D6'S MEMORY
     (workers x per-tally bytes), edge_cases.txt carries the multiplication, and
     G3-O4 records it as the GUI's problem to enforce when the GUI is the thing
     that can type 512 into a box.
+    [READINESS PASS, 2026-08-24: that printed line is the THIRD spelling of the
+    pool multiple - simulation.cpp's kSlack, mesh_tally.cpp's kPoolSlack (whose
+    comment already says "simulation.cpp's kSlack"), and now the CLI. G3c-D11
+    below says where the one definition goes and why the tally layer cannot be
+    the place it lives.]
 
 G3-D7. FOUR SLOTS, MIRRORING N5-D2 EXACTLY, AND THE static_assert GOES 7 -> 11.
     transport::Tallies grows `mesh` (species-blind) plus `mesh_photon`,
@@ -2703,9 +2708,21 @@ G3-D11. THE CSV EXPORT IS A SLICE, AND IT JOINS THE CROSS-THREAD COMPARISON.
     energy-integrated flux, so the file has one meaning per row and says which
     in a `quantity` line of the summary CSV rather than in a column that
     changes type.
+    [READINESS PASS, 2026-08-24: "the tally's own response" DOES NOT EXIST in
+    mode B - the mode-B constructor takes edges and leaves response_ empty
+    (mesh_tally.hpp:303), by design. The fold is done with the dose table the
+    SPEC names, through tally::fold_flux_to_dose, which is also what makes
+    V-P9c a flip of one key. G3c-D3 below.]
     `nse_cli run --csv DIR` writes mesh_slice.csv when the scenario has a mesh;
     `--mesh-slice AXIS:INDEX` selects the plane and defaults to the mesh's
-    middle plane along z. The file then falls into the existing cross-thread
+    middle plane along z.
+    [READINESS PASS: "when the scenario has a mesh" is the one sentence here
+    that contradicts the other three writers, which emit their header and
+    nothing else when their tally is off so that a consumer never has to
+    special-case a missing file (report.cpp:274, tests/engine/sim/test_report
+    .cpp's "a tally the scenario switched off writes its header and nothing
+    else"). G3c-D7 below: always written, header-only when off.]
+    The file then falls into the existing cross-thread
     byte comparison, which is free coverage of exactly the property a mesh
     makes hardest to keep (a per-voxel reduction that has to be
     thread-count-invariant) - PROVIDED it carries a non-zero score, which is
@@ -2715,6 +2732,14 @@ G3-D12. THE COMMITTED CASK GAINS A SMALL MESH, AND THAT MOVES NO PHYSICS
     NUMBER. examples/cask.nse gets an 8x8x8 response-weighted photon mesh over
     the cask's bounding box - small enough to cost nothing in the CI run,
     scored densely enough that every voxel in the compared slice is non-zero.
+    [READINESS PASS, 2026-08-24: A BOX OVER THE BOUNDING BOX CANNOT MEET THAT
+    SECOND CLAIM, and the reason is G3b's own vacuum finding: the cask's
+    outermost cell is a CYLINDER of r = 100, so the corner voxels of any
+    axis-aligned box that contains it lie in unclaimed space, where both flight
+    loops cross with traverse_void() and there is no cell to score into. Those
+    voxels read exactly 0.0000 - legitimately, and permanently. G3c-D9 below
+    inscribes the box instead, and says what has to be MEASURED rather than
+    claimed before M12 lands.]
     The claim that it moves no number is not a hope: the mesh consumes segments
     that already exist, draws no RNG, and changes no branch that any other
     tally sees, so every committed physics number downstream must be
@@ -2972,7 +2997,11 @@ M9  THE FORMAT, WRITTEN FIRST (G3-D10; D3's contract-first rule). docs/
 
 M10 THE SCENARIO HALF. MeshTallySpec in scenario.hpp (plain data, no member
     functions - D1's containment rules); validate() rules for it, numbered
-    after the existing R23 and each with its own hard-error test (bounds
+    after the existing R24 [READINESS PASS, 2026-08-24: R23 was the last rule
+    when this was written; the G1 close-out added R24, the unspellable-enum
+    rule, so the mesh rules are R25 and up - and R24 GROWS with this commit
+    too, because MeshSpecies is a new enum of its own (G3c-D5)] and each with
+    its own hard-error test (bounds
     ordered and finite, counts >= 1, cap not exceeded, mode/species/response
     known, mode-B edges ascending and covered by the named table, a response
     named in mode A that is not in the catalogue); reader and writer in
@@ -2985,11 +3014,22 @@ M10 THE SCENARIO HALF. MeshTallySpec in scenario.hpp (plain data, no member
 M11 compile() WIRES IT (G3-D9), one branch in scenario_compile.cpp; TallySet
     owns the mesh and views it into the right slot; RunSetup exposes it as a
     reader.
+    [READINESS PASS, 2026-08-24: BOTH HALVES OF THAT FIRST LINE ARE WRONG
+    AGAINST THE CODE AND THE CORRECTION IS SMALLER, NOT LARGER - see G3c-D6.
+    scenario_compile.cpp does not name a tally anywhere: it builds
+    `TallySet(scenario.tallies, volumes)` (scenario_compile.cpp:372) and every
+    tally is constructed from the spec in tally_set.cpp beside make_flux. The
+    branch belongs there. And RunSetup needs NO new member: it already hands
+    out `tallies()`, so the reader is TallySet::mesh() and nothing above it
+    changes.]
     TESTS: a compiled meshed run equals a hand-wired one bit-for-bit (the
     existing compiled-vs-hand-wired A/B pattern extended); a scenario with no
     mesh wires four null slots; and G3-D12's claim asserted - the committed
     cask WITH the new mesh section reproduces every pre-M11 physics number
     bit-for-bit, which is this stage's V-P9h.
+    [READINESS PASS: that last claim is M12's, not M11's - the committed cask
+    gains its mesh section in M12, so at M11 there is nothing to re-measure.
+    Assert it where the file changes.]
 
 M12 THE EXPORT AND THE CLI (G3-D11, G3-D12). write_mesh_slice_csv() in
     report.cpp with its golden-header test; `nse_cli --mesh-slice AXIS:INDEX`
@@ -3019,12 +3059,364 @@ M13 MEASUREMENT AND CLOSE-OUT. Measured, recorded, NOT gated (Phase 6
 
 G3c GATE: the format document reviewed before the parser; round-trip and one
      hard-error test per new rule green; the compiled-vs-hand-wired A/B green;
-     the committed cask's physics numbers bit-identical across M11; the new CLI
+     the committed cask's physics numbers bit-identical across the commit that
+     puts the mesh into examples/cask.nse [M12, not M11 - readiness pass]; the
+     V-P9c negative control the stage gate asks for and G3a did not write
+     [G3c-D10]; the new CLI
      flag's process cases green (accepted AND refused); the cross-thread CSV
      comparison green with mesh_slice.csv in it and its rules case extended;
      the measured numbers recorded and nothing gating on them; ARCHITECTURE.md,
      scenario_format.md, the write-up, edge_cases.txt and README updated in the
      same commits as the code they describe.
+
+
+G3c READINESS PASS (2026-08-24, against the source at d6a1044)
+..............................................................
+
+WHAT THIS IS. G3c was written before G3a and G3b existed. The estimator it
+plans against is now real, the seam it plugs into has moved twice since, and
+an implementer starting M9 tomorrow would hit a dozen questions the plan does
+not answer and four sentences that are no longer true of the code. This block
+is the pass that reads the plan against the tree: it CHANGES NOTHING ABOUT
+WHAT G3c DELIVERS. Every correction is marked in place above and resolved
+here; every decision below is one M9-M13 leaves to whoever types it, decided
+now so the format review at M9 has something to review.
+
+Nothing here is code, and nothing here has been measured: the claims that
+NEED measuring say so and name the commit that owes them.
+
+THE SECTION, KEY BY KEY (G3c-D1)
+--------------------------------
+This is what M9 documents and M10 parses. Two constraints shape it and both
+come from the format as it stands rather than from taste:
+  * THE VALUE TYPES ARE FIXED (scenario_format.md 1.1): bool, int, double,
+    string, enum, vec3, list, ints. The bounds are a vec3, the type
+    `position_cm` already uses. THE COUNTS ARE THREE `int` KEYS, and the
+    reason is the message rather than the grammar: `ints` does exist and is
+    already used by a material's `elements`, but it is a VARIABLE-length list
+    with an int_list() parser that caps at INT_MAX (scenario_io.cpp:280), so a
+    fixed triple through it needs a length check of its own and its rule
+    speaks about `counts[2]` where a reader wants to be told about `nz`. Three
+    keys need no new machinery and name the axis in every refusal. `counts =
+    8, 8, 8` beside `lo_cm`/`hi_cm` is the cosmetic argument the other way and
+    it is not wrong - this is a preference between two expressible forms, not
+    a constraint, and M9 is where it gets settled in review.
+  * EVERY KEY IS WRITTEN ALWAYS (section 5 rule 4), so every key's value is
+    held to the representability rules whether the mesh is on or off - which
+    is exactly the rule the flux sections already live under (3.8).
+
+    [tally.mesh]
+    enabled          = false                 bool
+    species          = any                   any | photon | neutron | electron
+    mode             = response_weighted     response_weighted | energy_binned
+    lo_cm            = -1, -1, -1            vec3, the box's low corner
+    hi_cm            = 1, 1, 1               vec3, the high corner
+    nx               = 1                     integer >= 1
+    ny               = 1                     integer >= 1
+    nz               = 1                     integer >= 1
+    edges_MeV        =                       list, as [tally.flux.*]
+    dose_table       =                       string, section 4.2 or empty
+    max_accumulators = 2000000               integer >= 1 (G3c-D4)
+
+THE DEFAULTS ARE CONSTRUCTIBLE ON PURPOSE. A one-voxel unit box is useless and
+VALID, so flipping `enabled = true` on a defaulted section yields a mesh rather
+than a refusal; a default of zero counts or a zero-extent box would make the
+one edit a user is most likely to make by hand the one that fails. It costs
+nothing: MeshGrid refuses neither, and it is never constructed while disabled.
+
+EDGES SERVE BOTH MODES, AND THAT IS WHAT MAKES V-P9c A FLIP OF ONE KEY
+(G3c-D2). The plan reads as though `edges_MeV` were mode B's alone. It cannot
+be: a mode-A dose mesh is built with MeshResponse::from_flux_to_dose(edges,
+table) (mesh_response.hpp:59), which NEEDS an edge grid - the response is a
+step function OVER bins, which is the whole of G3-D5. So one `edges_MeV` and
+one `dose_table` serve both modes:
+  * mode A, `dose_table` named  -> MeshResponse::from_flux_to_dose(edges, tbl);
+  * mode A, `dose_table` empty  -> MeshResponse{}, plain track-length flux, and
+    `edges_MeV` is then unused and must still be representable;
+  * mode B                      -> the tally's bins ARE those edges, and
+    `dose_table` is what the slice writer folds them with.
+Then V-P9c at run level is the same file with `mode` changed and nothing else,
+which is the strongest form that identity can take and the cheapest to write.
+
+MODE B FOLDS WITH THE NAMED TABLE, NOT WITH "THE TALLY'S OWN RESPONSE"
+(G3c-D3, correcting G3-D11). A mode-B MeshTally's response_ is empty by
+construction (mesh_tally.hpp:303-304). The slice writer therefore folds
+tally::fold_flux_to_dose(edges, voxel_spectrum(v), *find_dose_table(name))
+when the spec names a table, and writes the energy-integrated flux when it
+does not - which is the same two-branch shape report.cpp's fold_cell_dose
+already has for the per-cell spectra, and reuses its guarantee that
+validate() has already proved the table covers every bin midpoint.
+
+THE CAP IS A KEY, AND ITS DEFAULT IS TAKEN AND NOT COPIED (G3c-D4). G3-D6
+calls the 5.2M mesh "an EXPLICIT opt-in"; without a key there is no way for a
+scenario to opt in, so 2M stops being a default and becomes a ceiling. So
+`max_accumulators`, and MeshTallySpec's default is
+`tally::kDefaultMeshAccumulatorCap` BY REFERENCE - scenario.hpp includes
+nse/tally/mesh_tally.hpp for the constant, the way it already includes
+transport/source.hpp for kCf252WattA. A literal 2000000 in scenario.hpp would
+be a second definition of the number whose refusal message is the first, in a
+decision (G3-D6) that exists BECAUSE a prose figure drifted from its own
+arithmetic. The file carries the number rather than the word "default", so
+G3-O3 moving the default after M13 moves no committed file.
+
+TWO ENUMS, ONE NEW AND ONE BORROWED (G3c-D5). `mode` is tally::MeshMode,
+reused - PhysicsSpec already holds transport::MsModel, so a Scenario holding
+an engine enum is the established shape, and a private copy would need a
+translation table nobody would keep. `species` CANNOT be transport::
+ParticleType, because `any` is not a particle: a new
+`enum class MeshSpecies { any, photon, neutron, electron }` in nse::sim, and
+inventing an "any" species in the transport layer for a tally's convenience is
+the one thing that would be worse. Both need a spellable() overload in
+scenario_validate.cpp's R24 block (switches, not tables - the -Wswitch
+argument written out there) and a name table in scenario_io.cpp.
+`electron` MEANS ELECTRONS AND POSITRONS, because the loop resolves the slot
+once at construction from tallies.mesh_electron (electron_loop.cpp:23) and
+transports both through it - the same collapse TallySet::flux already makes
+(tally_set.cpp:59-61). Say so in 3.9 rather than leaving it to be discovered.
+
+THE SLOT BRANCH LANDS IN tally_set.cpp (G3c-D6, correcting M11). D1's
+containment rule says a new tally kind is "one branch in scenario_compile.cpp",
+and that sentence predates TallySet: today compile() names no tally at all, and
+the four flux tallies are constructed in tally_set.cpp and wired in
+TallySet::view(). Putting the FIRST tally name into scenario_compile.cpp is
+the regression, not the fix. So: TallySet gains an optional<MeshTally>, one
+`switch(spec.mesh.species)` in view() choosing among the four slots, and a
+`const MeshTally *mesh() const` reader. compile() is untouched, RunSetup is
+untouched, and the containment rule's INTENT - variability concentrates in one
+designated place per seam - is met by the TU that already is that place.
+
+mesh_slice.csv IS ALWAYS WRITTEN UNDER --csv (G3c-D7, correcting G3-D11), with
+its header and no rows when the scenario has no mesh, exactly as
+write_spectrum_csv does for a switched-off species. A `--csv DIR` whose file
+list depends on the scenario is a shape every consumer downstream has to
+special-case, and the suite already pins the opposite ("a tally the scenario
+switched off writes its header and nothing else").
+
+THE FLAG'S REFUSALS, AND WHICH EXIT CODE EACH IS (G3c-D8). The CLI's rule is
+that a flag is accepted-and-refused, never silently ignored (D-D), and that a
+bad flag VALUE is a usage error:
+  * `--mesh-slice` with no value, an empty value, a leading-dash value, no
+    colon, an unknown axis, or a non-integer index -> exit 2 at parse, through
+    the same needs()/value() helpers every other flag uses, naming the token;
+  * `--mesh-slice` WITHOUT `--csv` -> exit 2. It selects the plane written to
+    mesh_slice.csv, and without --csv there is no file: a flag that parsed and
+    did nothing is the defect that put the value() helper there in the first
+    place;
+  * an index past the axis, or a scenario whose mesh is off -> exit 2 as well,
+    but after the scenario is read, with the message naming the mesh's own
+    extent. NOT exit 3: nothing about the scenario is invalid, the flag is;
+    and refusing before the run rather than after it is the point.
+  * the default plane is the middle one along z, `nz / 2`.
+
+THE COMMITTED CASK'S MESH IS INSCRIBED, NOT CIRCUMSCRIBED (G3c-D9, correcting
+G3-D12). The cask's outermost cell is a cylinder (r = 100 cm, half height
+150 cm); a box that CONTAINS it has corners in unclaimed space, which the mesh
+cannot see (G3b's declared vacuum behaviour, docs/edge_cases.txt). Proposal
+for M12, to be MEASURED before it is committed:
+    lo_cm = -70, -70, -145      hi_cm = 70, 70, 145      nx = ny = nz = 8
+70 x sqrt(2) = 99.0 < 100, and 145 < 150, so every voxel of every slice lies
+inside a cell and no voxel face is coincident with a geometry face. Species
+photon, mode response_weighted, dose_table icru95_photon, edges_MeV the same
+fourteen the photon flux section already carries - 512 accumulators, 20 KiB
+per tally, which is nothing beside the ~180 MB of nuclear data every CI job
+already maps.
+WHAT M12 MUST MEASURE RATHER THAN ASSERT: that the compared slice's voxels are
+non-zero at the cross-thread check's 400 histories (scripts/check_cross_thread
+_csv.cmake's HISTORIES). Rule 3 of that check needs ONE non-zero score, so a
+sparse corner cannot make it red - but "scored densely enough" is a claim, and
+this plan's own standard is that a claim is run or dropped. If a slice comes
+back thin, the answer is a smaller box, not a bigger history count: the check
+is a byte comparison and buys nothing from statistics.
+
+V-P9c'S NEGATIVE CONTROL DOES NOT EXIST YET, AND IT IS G3c's (G3c-D10). The
+stage gate says "V-P9b and V-P9c green, EACH WITH A NEGATIVE CONTROL THAT GOES
+RED". V-P9b has one (a mu 50% too large, G3b). V-P9c's case
+(test_mesh_tally.cpp:257) asserts the identity at 1e-13 and ARGUES in a
+comment that a continuous response would show at 1e-3 - nothing drives it. So
+G3c owes two things, at two levels, and they are not the same test:
+  * THE CONTROL, beside the case it controls, in test_mesh_tally.cpp: score
+    the same segment stream into a mode-A tally whose coefficient is evaluated
+    per SEGMENT from the FluxToDoseTable (G3-D5's rejected arrangement) and
+    show the voxel-by-voxel identity failing by the curvature term - at 1e-3,
+    where the real arrangement holds at 1e-13. It needs no scenario and no
+    run, and it is also M13's edge_cases.txt entry "mode A with a CONTINUOUS
+    response not equalling mode B", written as a driven case rather than as
+    prose - the difference between a rule and a note.
+  * V-P9c AT RUN LEVEL, which only G3c can express: the gate says "same seed,
+    same scenario", and from M11 that is one file with `mode` flipped and
+    nothing else changed (G3c-D2 is what makes it one key). It belongs with
+    M11's compiled-vs-hand-wired A/B, on a small scenario rather than the
+    cask.
+
+ONE DEFINITION OF THE POOL MULTIPLE (G3c-D11). G3-D6 wants the CLI to print a
+meshed run's footprint. The multiple is already spelled twice - simulation
+.cpp's `kSlack` and mesh_tally.cpp's `kPoolSlack`, whose comment says where it
+came from - and the print would be a third. It cannot be fixed by moving the
+constant into the tally layer: sim depends on tally, not the reverse. So the
+rule goes where both readers of it live, as a function beside the reduction:
+`sim::reduction_pool_slots(threads, chunks)`, returning what simulation.cpp
+computes today (min(workers + slack, max(chunks, 1)) + 1 for the master),
+called by simulation.cpp and by the CLI's footprint line. mesh_tally.cpp's
+figure stays where it is and stays ILLUSTRATIVE - it is quoted in a refusal
+thrown before any run exists, where there is no thread count to be right
+about - with its comment pointing at the function rather than at a constant.
+That is a MOVE, not a change to the reduction (G3-D15's fence): the existing
+reduction cases are its A/B.
+
+THE RULES, NUMBERED (G3c-D12)
+-----------------------------
+M10 says "one hard-error test per new rule" and leaves the rules to be
+invented. They are R25 and up (R24 is the last one today), they sit beside
+R17/R18 in scenario_validate.cpp, and they follow that block's split exactly:
+REPRESENTABILITY IS CHECKED ENABLED OR NOT, because the canonical form writes
+every key either way; the semantic rules apply only when `enabled = true`.
+
+  R25 the box. Every component of `lo_cm` and `hi_cm` finite (always); and
+      hi > lo on each axis, naming the axis, when enabled.
+  R26 the counts. `nx`, `ny`, `nz` each at least 1 when enabled. An `int`
+      cannot be non-finite, so there is no representability half.
+  R27 the budget. nx*ny*nz*bins <= `max_accumulators`, and
+      `max_accumulators` >= 1. THROUGH THE SAME ARITHMETIC
+      MeshTally::checked_size USES, overflow test included (mesh_tally.cpp:38),
+      so that a scenario validate() accepted cannot then throw out of
+      compile() - which is the whole contract between those two functions.
+  R28 the edge grid. At least two edges, strictly ascending, all > 0, when
+      enabled AND (mode is energy_binned OR `dose_table` is non-empty) -
+      G3c-D2's rule, and the reason mode A needs edges at all. Finiteness
+      always, the way R17 does it.
+  R29 the table name. Printable ASCII with no surrounding whitespace always;
+      a name in tally::dose_table_names() when non-empty and enabled.
+  R30 the table's coverage. Every bin midpoint sqrt(lo*hi) inside the named
+      table's range, when enabled and named. This is R18's check on R18's
+      grounds, and here it is load-bearing twice over: without it
+      MeshResponse::from_flux_to_dose throws std::out_of_range from inside
+      compile() (mesh_response.hpp:57), where validate() has already said
+      the scenario is fine.
+  R24 GROWS rather than gaining a number: `species` and `mode` need
+      spellable() overloads, for the reason that block gives about enums the
+      writer has no token for.
+
+A RULE THAT WAS CONSIDERED AND REJECTED: refusing `species = neutron` when
+`physics.neutrons` is false. The flux sections have no such rule - an enabled
+neutron flux tally in a photon run is legal and scores nothing (R19 is about
+the SOURCE, not the tallies) - and a mesh of zeros is a legitimate answer to a
+legitimate question. Adding the rule for the mesh alone would make the two
+tally families disagree about the same situation.
+
+THE FILE INVENTORY, PER COMMIT
+------------------------------
+What the readiness pass is actually for: an implementer should not have to
+find these.
+
+M9  docs/scenario_format.md only. 3.9 is the new section; 4.2 needs NO new
+    row (the mesh names tables from the existing catalogue); section 5's
+    ordered list gains `[tally.mesh]` LAST, after [tally.flux.electron], so
+    the writer's change to every committed file is a pure append; section 6
+    already promises this section as a version-1 addition (line ~473) and only
+    needs the promise marked kept. Say in 3.9 that the section is OPTIONAL ON
+    READ and complete when present - that asymmetry with the three required
+    flux sections IS the additive promise, and G4's `[tracks]` will take the
+    same shape.
+
+M10 engine/include/nse/sim/scenario.hpp (MeshSpecies, MeshTallySpec,
+    TallySpec::mesh, the mesh_tally.hpp include); engine/src/sim/
+    scenario_io.cpp (kSectionNames +1 - keep the `const char *const` spelling
+    and D16's reason; the optional one-shot section beside the others; two
+    name tables; the writer's tail); engine/src/sim/scenario_validate.cpp
+    (two spellable() overloads in the R24 block, R25+ beside R17/R18 with
+    representability checked ENABLED OR NOT, the way the flux block does it at
+    line 218); tests/engine/sim/test_scenario.cpp and test_scenario_io.cpp.
+    NOT NEEDED, checked: kMinimal (test_scenario_io.cpp:127) is already the
+    additive-promise fixture and must NOT gain the section - it owes only the
+    weaker normalisation claim, which is the property being tested.
+
+M11 engine/include/nse/sim/tally_set.hpp + engine/src/sim/tally_set.cpp only,
+    plus tests/engine/sim/test_run_setup.cpp. Nothing in scenario_compile.cpp,
+    nothing in run_setup.hpp (G3c-D6).
+
+M12 engine/include/nse/sim/report.hpp + engine/src/sim/report.cpp (the writer,
+    a MeshAxis enum, one `mesh_quantity` row on the summary CSV - see below);
+    cli/src/main.cpp (the flag, the usage text at lines 16-17 and 73-74, the
+    csv file list at line 499, the footprint line in the non-quiet preamble);
+    examples/cask.nse; README.md (the flag, and the --csv parenthetical at
+    line ~140); scripts/check_cross_thread_csv.cmake (the `compared` list at
+    line 168 - and its neighbouring comment about electron_spectrum.csv is the
+    template for saying why); tests/process/check_cross_thread_csv_rules.cmake
+    (write_case's three file names AND the two foreach loops that name them,
+    plus a mesh header fixture: the rule-3 scan reads the SECOND-TO-LAST
+    column, which for this header is `value` and carries no digit, so the
+    header cannot satisfy the rule on its own - state that, since that is
+    precisely the defect the rules case was written for);
+    tests/engine/sim/test_report.cpp (the golden header, the row count);
+    tests/CMakeLists.txt (the new process cases and the process-case floor -
+    it is 25 today with a lean count of 25 and this host at 27, so the floor
+    MOVES with these cases rather than gaining slack).
+    THE EDIT NOBODY WOULD PREDICT: tests/engine/sim/test_run_setup.cpp:138,
+    `cask_scenario()`. It is an IN-CODE copy of the committed cask and the
+    case at line 1169 compares the whole value against the file, so a mesh
+    section in examples/cask.nse without the matching lines here turns that
+    case red - and it is the case whose entire job is to notice the two
+    drifting apart.
+
+M13 docs/edge_cases.txt - AND FIVE OF THE SIX ENTRIES M13 LISTS ARE ALREADY
+    THERE, written by G3a and G3b as they were found: the closed-form
+    zero-fill, a segment outside the mesh, a segment on a voxel face or
+    corner, the cap's MiB and pool figures, and an unsettled read being a
+    refusal. Only "mode A with a CONTINUOUS response does not equal mode B"
+    is missing, and G3c-D10 makes it a driven case rather than a note. M13
+    should CHECK the five and add what its own measurements turn up, not
+    write them again; ARCHITECTURE.md
+    (the intro at lines 37-38 still says the scenario wiring is future work,
+    and the tally/report sections gain the seam); docs/physics_and_simulation
+    .typ (@sec:mesh-tally gains the sentence that a scenario can ask for one,
+    and what the CSV slice is); this plan's stage log.
+
+WHAT WAS CHECKED AND IS ALREADY TRUE
+------------------------------------
+Recorded so nobody spends M11 re-deriving it:
+  * THE MASTER MESH IS SETTLED AT EVERY DOOR A READER CAN REACH. merge()
+    settles the destination, so a run with any chunk at all leaves the master
+    settled; and a mesh with no histories is TRIVIALLY settled (settled_upto_
+    == histories_ == 0), so a cancelled-before-the-first-merge run reads zeros
+    rather than throwing. No writer needs to settle, and none MAY - a const
+    reader that settled is the lie G3-D4 refuses. The CSV writers therefore
+    take the mesh const, like every other reader.
+  * `histories < 1` is already refused by validate (scenario_validate.cpp:443)
+    with a process case pinning exit 3, so the zero-history path cannot reach
+    a reader from the CLI at all.
+  * rule 3 of the cross-thread check reads the second-to-last column; the
+    header G3-D11 pins puts `value` there. No rename, no scan change.
+  * the cask smoke's `print | diff` (ci.yml:279, ci.yml:336, sanitisers.yml
+    :161) and the process case that does the same thing (tests/CMakeLists.txt
+    :217) both pass automatically once M12 writes the section into the file -
+    they compare the writer against the file, and the writer is what changed.
+  * NO WORKFLOW OR RUNNER CHANGES, so `ci parity` is untouched: the mesh CSV
+    joins an existing step's script, and no job is added or moved.
+  * the app is NOT edited and still changes behaviour: it compiles
+    examples/cask.nse at startup (app/src/model/storage_cask.cpp:79), so from
+    M12 it allocates the committed mesh. 512 accumulators, and app-smoke is
+    the check. Declared here rather than discovered in G5.
+  * the summary CSV can say what the slice MEANS without a signature change:
+    `mesh_quantity` is a function of the setup alone (mode plus dose_table),
+    while the axis and the index are already COLUMNS of every slice row. That
+    is G3-D11's "quantity line" satisfied with no new plumbing, and it is a
+    deliberate addition to that file's contract (G2-D10's precedent) pinned by
+    the row-level case, not by the header case.
+
+STILL OPEN, AND THEY ARE LUCAS'S
+--------------------------------
+G3c-O1. `max_accumulators` widens the format for a knob G5 will have to police
+    anyway (G3-O4). The alternative is no key and a hard 2M ceiling for v1.
+    Recommended as written (G3c-D4); it is one integer and it is the only way
+    a file can express G3-D6's "explicit opt-in".
+G3c-O2. The committed cask's mesh is proposed as mode A (a dose map). Mode B
+    would exercise the mode with no consumer (G3-O5) in CI instead - at 14
+    bins it is 7168 accumulators, still nothing. Mode A is recommended because
+    it is what G6 draws; the cross-mode identity is covered by V-P9c either
+    way.
+G3c-O3. G3-O3 (the 2M default) is unchanged by any of the above and still
+    moves on M13's evidence. Under G3c-D4 moving it moves no committed file,
+    which is the property that makes it safe to move late.
 
 
 G3 STAGE GATE
@@ -3041,7 +3433,8 @@ introduced it:
     covers a MESHED threaded case, which is the direct answer to G2-O2's
     complaint that the thread checker only sees what the threaded tests
     exercise;
-  * every physics number downstream of M11 bit-identical to before it;
+  * every physics number downstream of the commit that meshes the committed
+    cask bit-identical to before it [M12 - readiness pass];
   * the measured costs recorded in the stage log, and anything surprising in
     edge_cases.txt.
 
