@@ -298,8 +298,18 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     const bool mesh_wired =
         tallies_.mesh != nullptr || species_mesh_ != nullptr;
     const auto note = [&](const core::Vec3 &origin, double length) {
-      if(mesh_wired)
-        moves[move_count++] = {origin, p.direction, length};
+      if(!mesh_wired)
+        return;
+      // TWO IS A PROPERTY OF THE FOUR MOVE SHAPES ABOVE, NOT OF THIS LAMBDA,
+      // and a fifth shape that noted three sub-moves would run off the end of
+      // a stack array in Release with nothing to say so. Asserted rather than
+      // bounds-checked: the bound is a fact about the branches a few lines
+      // down, so the Debug leg is where it belongs (the same footing as the
+      // exact-mode landing assertion below).
+      assert(move_count < moves.size() &&
+             "ElectronLoop: a step recorded more straight sub-moves than the "
+             "four move shapes can produce - grow `moves` with it (G3-D8)");
+      moves[move_count++] = {origin, p.direction, length};
     };
 
     if(cfg_.electron_ms && exact)

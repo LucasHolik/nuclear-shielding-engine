@@ -400,6 +400,100 @@ TEST_CASE("M6: the mesh over one cell's voxels agrees with that cell's flux",
   REQUIRE(std::abs(summed - cell.mean()) <= 3.0 * sigma);
 }
 
+TEST_CASE("M6: a flight across unclaimed space is invisible to the mesh",
+          "[transport][mesh][wiring][committed]")
+{
+  // THE ONE PLACE A PARTICLE MOVES WITHOUT A TALLY SEEING IT, and a spatial
+  // estimator is the first tally in this project for which that is VISIBLE.
+  // Unclaimed space is vacuum: both flight loops cross it with traverse_void(),
+  // which assigns the landed position outright and scores nothing, because
+  // there is no cell to score into. For a per-cell flux tally that is not a
+  // question - a region nobody named has no bin. For a MESH it is: the voxels
+  // over the gap have bins, the particles demonstrably fly through them, and
+  // the heatmap reads zero there.
+  //
+  // Pinned rather than fixed, and the second half of this case is WHY: the
+  // length lost in the gap is lost from the GEOMETRY'S OWN accounting too, so
+  // the mesh and the cell tally still agree to rounding. The mesh reports what
+  // the transport booked; the transport books nothing in vacuum. Scoring the
+  // void hop would be a new number, not a redistributed one - it would break
+  // the total-length identity the two cases above assert bit-for-bit - so it
+  // is a decision for the stage that lets a scenario ASK for a mesh (G3c),
+  // written up in docs/edge_cases.txt.
+  const data::DataLibrary lib = photon_lib();
+  data::Material water =
+      data::Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
+  water.bind(lib);
+
+  // Two 2 cm-thick slabs with a 2 cm VACUUM GAP between them, and a mesh of
+  // six 1 cm voxels laid over the pair. Voxels 0-1 are the near slab, 4-5 the
+  // far one, and 2-3 are the gap: unclaimed by any cell, so a photon in them
+  // is in free flight.
+  geometry::CsgGeometryBuilder b;
+  b.add_cell(geometry::Shape::box({-3, -1, -1}, {-1, 1, 1}), &water);
+  b.add_cell(geometry::Shape::box({1, -1, -1}, {3, 1, 1}), &water);
+  const geometry::CsgNavigator nav(b.compile());
+  const physics::ProcessManager pm = physics::make_photon_processes();
+  const transport::LoopConfig cfg;
+  constexpr std::uint64_t kHistories = 500;
+
+  const MeshGrid grid({-3, -1, -1}, {3, 1, 1}, 6, 1, 1);
+  MeshTally mesh(grid, MeshResponse{});
+  // The two cells' own volumes, so the per-cell means below are track lengths
+  // in exactly the boxes voxels 0-1 and 4-5 cover.
+  tally::TrackLengthTally per_cell(std::vector<double>{8.0, 8.0});
+  transport::Tallies t;
+  t.mesh = &mesh;
+  t.flux = &per_cell;
+
+  // Fired along +x from just inside the near slab, at 5 MeV - a mean free path
+  // of tens of cm in water, so most photons cross the gap rather than being
+  // absorbed before it, which is what makes the far slab's reading a real one.
+  transport::TransportLoop loop(nav, pm, cfg, t);
+  transport::ParticleStack stack;
+  for(std::uint64_t k = 0; k < kHistories; ++k)
+  {
+    random::Rng rng(kSeed, k);
+    transport::Particle p;
+    p.type = transport::ParticleType::photon;
+    p.energy = 5.0;
+    p.position = {-2.999, 0, 0};
+    p.direction = {1, 0, 0};
+    p.history = k;
+    stack.clear();
+    stack.push(p);
+    while(!stack.empty())
+    {
+      transport::Particle q = stack.pop();
+      (void)loop.transport(q, rng, stack);
+    }
+    commit_history(t);
+  }
+  settle_run(t);
+
+  // The photons really did cross: both slabs carry track length, so the zeros
+  // between them are a gap in the picture and not a run that stopped early.
+  REQUIRE(mesh.voxel_results(grid.index(0, 0, 0)).mean() > 0.0);
+  REQUIRE(mesh.voxel_results(grid.index(5, 0, 0)).mean() > 0.0);
+  // ...and the gap is EXACTLY zero, not merely small: nothing is scored there
+  // at all, so every history sampled a true zero in those voxels.
+  REQUIRE(mesh.voxel_results(grid.index(2, 0, 0)).mean() == 0.0);
+  REQUIRE(mesh.voxel_results(grid.index(3, 0, 0)).mean() == 0.0);
+  REQUIRE(mesh.voxel_results(grid.index(2, 0, 0)).count() == kHistories);
+
+  // WHY IT IS ACCEPTABLE, AS AN ASSERTION: the mesh's total is the geometry's
+  // total. The 2 cm each photon spent in vacuum is missing from the cell tally
+  // for the same reason it is missing from the mesh, so the two bookkeepings
+  // still agree - the mesh has not lost anything the transport booked.
+  double summed = 0.0;
+  for(std::size_t v = 0; v < mesh.voxels(); ++v)
+    summed += mesh.voxel_results(v).mean();
+  const double cells = per_cell.region_results(0, 0).mean() +
+                       per_cell.region_results(1, 0).mean();
+  REQUIRE(cells > 0.0);
+  REQUIRE_THAT(summed, Catch::Matchers::WithinRel(cells, 1e-12));
+}
+
 TEST_CASE("M6: the neutron loop scores the mesh through the same flight step",
           "[transport][mesh][neutron][wiring][committed]")
 {
