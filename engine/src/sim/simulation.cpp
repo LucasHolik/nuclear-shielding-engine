@@ -93,14 +93,6 @@ double booked_energy(const transport::Particle &p)
   return p.weight * (p.energy + budget);
 }
 
-// Chunks of `chunk` histories, the last one short. Written this way rather
-// than as (n + chunk - 1) / chunk because that sum overflows for an n near the
-// top of the range, and a run that asked for everything would get one chunk.
-std::uint64_t chunk_count(std::uint64_t n, std::uint64_t chunk)
-{
-  return n / chunk + (n % chunk == 0 ? 0 : 1);
-}
-
 // COMPLETED-BUT-UNMERGED partials, found by chunk index. Not worth a heap:
 // back-pressure holds this to `slack` entries (G2-D7), so the scan for the
 // front is over two or three pointers.
@@ -130,6 +122,50 @@ struct Shared
 };
 } // namespace
 
+// --- the reduction's own arithmetic (G3c-D11) -------------------------------
+//
+// Declared in simulation.hpp because the CLI prints a meshed run's memory
+// footprint, and the pool multiple must not be spelled a third time. run()
+// below CALLS these rather than mirroring them, which is the property that
+// makes the printed figure and the allocation the same arithmetic.
+
+std::uint64_t chunk_count(std::uint64_t histories, std::uint64_t chunk)
+{
+  if(chunk == 0)
+    return 0; // run() refuses a zero chunk; this answers rather than divides
+  return histories / chunk + (histories % chunk == 0 ? 0 : 1);
+}
+
+unsigned reduction_workers(unsigned threads, std::uint64_t chunks)
+{
+  unsigned requested = threads;
+  if(requested == 0)
+  {
+    requested = std::thread::hardware_concurrency();
+    if(requested == 0)
+      requested = 1; // a platform that will not say; one worker is the truth
+  }
+  // Capped at the chunk count: a worker with no chunk to claim is a thread
+  // created to do nothing.
+  return static_cast<unsigned>(
+      std::min<std::uint64_t>(requested, std::max<std::uint64_t>(chunks, 1)));
+}
+
+std::uint64_t reduction_pool_slots(unsigned threads, std::uint64_t chunks)
+{
+  // THE ONE DEFINITION OF THE POOL MULTIPLE. mesh_tally.cpp quotes a figure
+  // built on the same shape, and says in its comment that it is illustrative -
+  // it is thrown before any run exists, where there is no thread count to be
+  // right about.
+  constexpr std::uint64_t kSlack = 2;
+  // Capped at the chunk count for the same reason `workers` is: a third
+  // partial for a two-chunk run is an allocation nothing can ever claim.
+  const std::uint64_t pool =
+      std::min<std::uint64_t>(reduction_workers(threads, chunks) + kSlack,
+                              std::max<std::uint64_t>(chunks, 1));
+  return pool + 1; // + the master tally the chunks merge into
+}
+
 RunResult Simulation::run(std::uint64_t n_histories) const
 {
   return run(n_histories, RunOptions{});
@@ -149,17 +185,8 @@ RunResult Simulation::run(std::uint64_t n_histories,
 
   // WORKER 0 IS THE CALLING THREAD and runs the same body the spawned ones do
   // (G2-D6), so `workers` is never 0, threads = 1 spawns nothing, and neither
-  // case takes a path of its own. Capped at the chunk count: a worker with no
-  // chunk to claim is a thread created to do nothing.
-  unsigned requested = opts.threads;
-  if(requested == 0)
-  {
-    requested = std::thread::hardware_concurrency();
-    if(requested == 0)
-      requested = 1; // a platform that will not say; one worker is the truth
-  }
-  const unsigned workers = static_cast<unsigned>(
-      std::min<std::uint64_t>(requested, std::max<std::uint64_t>(chunks, 1)));
+  // case takes a path of its own.
+  const unsigned workers = reduction_workers(opts.threads, chunks);
 
   // THE POOL IS THE BACK-PRESSURE (G2-D7), stated as one invariant rather than
   // as a second number: in flight + pending <= pool size, so with
@@ -169,11 +196,14 @@ RunResult Simulation::run(std::uint64_t n_histories,
   // is the knob that trades memory against merge stall. Pooled and CLEARED
   // rather than destroyed: cloning allocates the whole moment array, nothing
   // at the cask's ~210 accumulators and tens of megabytes at a mesh's.
-  // Capped at the chunk count for the same reason `workers` is - a third
-  // partial for a two-chunk run is an allocation nothing can ever claim.
-  constexpr std::uint64_t kSlack = 2;
-  const std::uint64_t pool_size = std::min<std::uint64_t>(
-      workers + kSlack, std::max<std::uint64_t>(chunks, 1));
+  //
+  // MINUS THE MASTER, because reduction_pool_slots() answers the question a
+  // CALLER asks - "how many copies of my tally will this allocate" - and the
+  // master is one of them (G3c-D11). This is the one place that difference
+  // matters, and taking it here is what keeps the CLI's printed footprint and
+  // the allocation it describes the same arithmetic.
+  const std::uint64_t pool_size =
+      reduction_pool_slots(opts.threads, chunks) - 1;
 
   Shared shared;
   AuditMoments audit;

@@ -88,6 +88,54 @@ void write_spectrum_csv(std::ostream &out, const RunSetup &setup,
 // One row per cell. Writes only the header when the deposition tally is off.
 void write_deposition_csv(std::ostream &out, const RunSetup &setup);
 
+// --- the mesh slice (G3-D11) -----------------------------------------------
+
+// Which axis a mesh slice is taken PERPENDICULAR to: `z` means a horizontal
+// plane at a fixed k, spanning (i, j).
+enum class MeshAxis
+{
+  x,
+  y,
+  z,
+};
+
+// What one mesh voxel's `value` column MEANS, as a function of the setup
+// alone - the mode plus the dose table the spec names. It goes on the summary
+// CSV so a consumer never has to infer the unit from a column that changes
+// type (G3-D11's "quantity line"):
+//   "none"                      no mesh in this scenario
+//   "flux_per_cm2_per_history"  track-length flux, un-weighted
+//   "dose_per_history_<table>"  folded with that dose table
+std::string mesh_quantity(const RunSetup &setup);
+
+// Header:
+//   i,j,axis,slice_index,x_cm,y_cm,z_cm,value,rel_error
+//
+// One row per voxel of ONE PLANE - a 3D array has no natural CSV, so the
+// export is a slice. `i` and `j` are the two IN-PLANE indices, outer first
+// (for axis z they are the grid's i and j; for axis y, i and k; for axis x,
+// j and k), and the three centre coordinates name the voxel unambiguously
+// whichever axis was cut. Rows in `i`-outermost order, the same ordering
+// MeshGrid::index walks.
+//
+// `value` is the per-history quantity mesh_quantity() names: in mode A the
+// tally's own number, and in mode B the spectrum folded with the dose table
+// the SPEC names (a mode-B tally holds no response of its own, by
+// construction) or energy-integrated when it names none. One meaning per row,
+// said in the summary rather than in a column that changes type.
+//
+// ALWAYS WRITTEN UNDER --csv, header and no rows when the scenario has no
+// mesh - exactly as write_spectrum_csv does for a switched-off species. A
+// --csv directory whose file list depends on the scenario is a shape every
+// consumer downstream has to special-case.
+//
+// An out-of-range `index` is ANSWERED, not diagnosed: it writes the header and
+// no rows, the same call fold_cell_dose makes for a cell past the last one.
+// The CLI refuses one at parse time, before the run, which is where a user can
+// still act on it.
+void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
+                          MeshAxis axis, std::size_t index);
+
 // Header:
 //   quantity,value
 // The RunResult fields plus the energy-balance residual, one per row - so a

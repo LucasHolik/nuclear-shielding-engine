@@ -2,10 +2,13 @@
 
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "sim/classic_locale.hpp"
 
+#include <algorithm>
 #include <iomanip>
 #include <locale>
+#include <numeric>
 #include <ostream>
 #include <sstream>
 #include <vector>
@@ -298,6 +301,112 @@ void write_deposition_csv(std::ostream &out, const RunSetup &setup)
         << ',' << full(dep->relative_error(cell)) << '\n';
 }
 
+std::string mesh_quantity(const RunSetup &setup)
+{
+  if(setup.tallies().mesh() == nullptr)
+    return "none";
+  const MeshTallySpec &spec = setup.scenario().tallies.mesh;
+  // A FUNCTION OF THE MODE AND THE TABLE, and of nothing else - which is what
+  // lets this row sit on the summary CSV with no new plumbing. Note that both
+  // modes give the SAME answer for the same table: that is V-P9c's identity,
+  // visible in the file.
+  if(spec.dose_table.empty())
+    return "flux_per_cm2_per_history";
+  return "dose_per_history_" + spec.dose_table;
+}
+
+void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
+                          MeshAxis axis, std::size_t index)
+{
+  const ImbueClassic classic(out);
+  out << "i,j,axis,slice_index,x_cm,y_cm,z_cm,value,rel_error" << '\n';
+  const tally::MeshTally *mesh = setup.tallies().mesh();
+  if(mesh == nullptr)
+    return;
+  const tally::MeshGrid &g = mesh->grid();
+
+  // The two IN-PLANE extents, and where `index` goes. Written as a mapping
+  // rather than as three near-identical loops so that "i outermost" means one
+  // thing whichever axis was cut.
+  const char *axis_name = "z";
+  std::size_t outer = 0, inner = 0;
+  switch(axis)
+  {
+  case MeshAxis::x:
+    axis_name = "x";
+    outer = g.ny();
+    inner = g.nz();
+    if(index >= g.nx())
+      return;
+    break;
+  case MeshAxis::y:
+    axis_name = "y";
+    outer = g.nx();
+    inner = g.nz();
+    if(index >= g.ny())
+      return;
+    break;
+  case MeshAxis::z:
+    outer = g.nx();
+    inner = g.ny();
+    if(index >= g.nz())
+      return;
+    break;
+  }
+
+  // Mode B folds with the table the SPEC names (G3c-D3): a mode-B tally's own
+  // response is empty by construction. Same two-branch shape as fold_cell_dose
+  // for the per-cell spectra, and it reuses that function's guarantee - R30 has
+  // already proved the table covers every bin midpoint, so this cannot throw.
+  const MeshTallySpec &spec = setup.scenario().tallies.mesh;
+  const tally::FluxToDoseTable *table =
+      spec.dose_table.empty() ? nullptr
+                              : tally::find_dose_table(spec.dose_table);
+
+  for(std::size_t a = 0; a < outer; ++a)
+    for(std::size_t b = 0; b < inner; ++b)
+    {
+      const std::size_t i = axis == MeshAxis::x ? index : a;
+      const std::size_t j = axis == MeshAxis::x   ? a
+                            : axis == MeshAxis::y ? index
+                                                  : b;
+      const std::size_t k = axis == MeshAxis::z ? index : b;
+      const std::size_t v = g.index(i, j, k);
+      const core::Vec3 centre = g.voxel_centre(i, j, k);
+
+      double value = 0.0;
+      double rel_error = 0.0;
+      if(mesh->mode() == tally::MeshMode::ResponseWeighted)
+      {
+        value = mesh->voxel_flux(v);
+        rel_error = mesh->voxel_relative_error(v);
+      }
+      else
+      {
+        const std::vector<double> spectrum = mesh->voxel_spectrum(v);
+        value = table != nullptr
+                    ? tally::fold_flux_to_dose(spec.edges_MeV, spectrum, *table)
+                    : std::accumulate(spectrum.begin(), spectrum.end(), 0.0);
+        // A SPECTRUM HAS NO SINGLE ERROR BAR. The bins are correlated - the
+        // same histories score into several of them - so combining their
+        // relative errors would need the covariances the tally does not keep,
+        // and any of the cheap combinations (the largest, the weighted mean)
+        // would be a number with a plausible magnitude and no meaning. The
+        // honest answer for a folded row is the worst bin that CONTRIBUTED,
+        // which is an upper bound on nothing but is at least a real error bar
+        // of a real quantity; it is written as such rather than as the
+        // spectrum's own.
+        for(std::size_t bin = 0; bin < mesh->bins(); ++bin)
+          if(spectrum[bin] > 0.0)
+            rel_error = std::max(rel_error, mesh->voxel_relative_error(v, bin));
+      }
+
+      out << a << ',' << b << ',' << axis_name << ',' << index << ','
+          << full(centre.x) << ',' << full(centre.y) << ',' << full(centre.z)
+          << ',' << full(value) << ',' << full(rel_error) << '\n';
+    }
+}
+
 void write_summary_csv(std::ostream &out, const RunSetup &setup,
                        const RunResult &result)
 {
@@ -321,7 +430,16 @@ void write_summary_csv(std::ostream &out, const RunSetup &setup,
       << '\n'
       << "mean_escaped_energy_MeV," << full(result.mean_escaped_energy) << '\n'
       << "energy_balance_residual_MeV,"
-      << full(result.energy_balance_residual()) << '\n';
+      << full(result.energy_balance_residual())
+      << '\n'
+      // WHAT mesh_slice.csv's `value` COLUMN MEANS (G3-D11's quantity line).
+      // It belongs here rather than in a column of the slice because it is a
+      // property of the SETUP, not of a row - the axis and the index are
+      // already columns of every slice row - and because a column whose unit
+      // changes with the mode is exactly what this row exists to avoid.
+      // Always written, "none" when the scenario has no mesh, for the same
+      // reason the slice file itself always is.
+      << "mesh_quantity," << csv_field(mesh_quantity(setup)) << '\n';
   // Folded doses, one row per (cell, species) that has one - the numbers a
   // shielding run exists to produce, in the same file as the audit.
   const ParticleType kSpecies[] = {ParticleType::photon, ParticleType::neutron,

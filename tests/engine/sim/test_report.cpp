@@ -12,6 +12,7 @@
 #include "nse/data/presets.hpp"
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario_io.hpp"
+#include "nse/tally/mesh_tally.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -99,6 +100,26 @@ std::vector<std::string> split_lines(const std::string &text)
   if(!current.empty())
     out.push_back(current);
   return out;
+}
+
+// Every line but the header, which is what a row-shape assertion is about.
+std::vector<std::string> data_rows(const std::string &text)
+{
+  std::vector<std::string> lines = split_lines(text);
+  if(!lines.empty())
+    lines.erase(lines.begin());
+  return lines;
+}
+
+// A double as the CSV writes it - 17 significant figures through the classic
+// locale - so an expectation can be matched against the bytes in the file
+// rather than against a re-parse of them.
+std::string full_string(double v)
+{
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(17) << v;
+  return out.str();
 }
 
 // RFC 4180 field splitting, written here rather than reused from the writer:
@@ -199,6 +220,11 @@ TEST_CASE("CSV headers are the pinned interchange contract",
   std::ostringstream summary;
   nse::sim::write_summary_csv(summary, *run.setup, run.result);
   REQUIRE(first_line(summary.str()) == "quantity,value");
+
+  std::ostringstream mesh;
+  nse::sim::write_mesh_slice_csv(mesh, *run.setup, nse::sim::MeshAxis::z, 0);
+  REQUIRE(first_line(mesh.str()) ==
+          "i,j,axis,slice_index,x_cm,y_cm,z_cm,value,rel_error");
 }
 
 TEST_CASE("the summary carries the parameters that shaped the run",
@@ -257,6 +283,115 @@ TEST_CASE("CSV bodies have one row per cell and per bin", "[sim][report]")
   std::ostringstream electron;
   nse::sim::write_spectrum_csv(electron, *run.setup, ParticleType::electron);
   REQUIRE(count_lines(electron.str()) == 1);
+
+  // THE MESH SLICE IS A PLANE, so its row count is the product of the two
+  // IN-PLANE counts and not the whole mesh's - which is the one thing a writer
+  // that walked the wrong two axes would get wrong while still looking right.
+  // The committed cask's mesh is 8 x 8 x 8, so every axis gives 64 either way;
+  // the shape is pinned from the grid rather than from the number.
+  const nse::tally::MeshTally *tally = run.setup->tallies().mesh();
+  REQUIRE(tally != nullptr);
+  const nse::tally::MeshGrid &g = tally->grid();
+  const std::pair<nse::sim::MeshAxis, std::size_t> planes[] = {
+      {nse::sim::MeshAxis::x, g.ny() * g.nz()},
+      {nse::sim::MeshAxis::y, g.nx() * g.nz()},
+      {nse::sim::MeshAxis::z, g.nx() * g.ny()},
+  };
+  for(const auto &[axis, rows] : planes)
+  {
+    std::ostringstream slice;
+    nse::sim::write_mesh_slice_csv(slice, *run.setup, axis, 1);
+    REQUIRE(count_lines(slice.str()) == 1 + rows);
+  }
+
+  // An index past the axis is ANSWERED, not diagnosed: the header and no rows,
+  // the same call fold_cell_dose makes for a cell past the last one. A report
+  // never throws, and the CLI refuses one at parse where a user can act on it.
+  std::ostringstream past;
+  nse::sim::write_mesh_slice_csv(past, *run.setup, nse::sim::MeshAxis::z,
+                                 g.nz());
+  REQUIRE(count_lines(past.str()) == 1);
+}
+
+TEST_CASE("the mesh slice names the voxel it is reporting, on every axis",
+          "[sim][report][mesh]")
+{
+  // The three centre coordinates are what make a row unambiguous whichever
+  // axis was cut - `i` and `j` are the two IN-PLANE indices, so which grid
+  // axis each one is depends on the slice. A writer that emitted the sliced
+  // axis's own coordinate as a constant would pass every row-count check and
+  // hand a consumer a plane it could not place.
+  const Run &run = tiny_run();
+  const nse::tally::MeshTally *tally = run.setup->tallies().mesh();
+  REQUIRE(tally != nullptr);
+  const nse::tally::MeshGrid &g = tally->grid();
+
+  std::ostringstream slice;
+  nse::sim::write_mesh_slice_csv(slice, *run.setup, nse::sim::MeshAxis::y, 3);
+  const std::vector<std::string> rows = data_rows(slice.str());
+  REQUIRE(rows.size() == g.nx() * g.nz());
+
+  // Row 0 is (i, k) = (0, 0) at j = 3; the last is (nx-1, nz-1).
+  const nse::core::Vec3 first = g.voxel_centre(0, 3, 0);
+  const nse::core::Vec3 last = g.voxel_centre(g.nx() - 1, 3, g.nz() - 1);
+  CHECK_THAT(rows.front(), Catch::Matchers::StartsWith("0,0,y,3,"));
+  CHECK_THAT(rows.front(),
+             Catch::Matchers::ContainsSubstring(full_string(first.y)));
+  CHECK_THAT(rows.back(),
+             Catch::Matchers::StartsWith(std::to_string(g.nx() - 1) + "," +
+                                         std::to_string(g.nz() - 1) + ",y,3,"));
+  CHECK_THAT(rows.back(),
+             Catch::Matchers::ContainsSubstring(full_string(last.x)));
+  CHECK_THAT(rows.back(),
+             Catch::Matchers::ContainsSubstring(full_string(last.z)));
+
+  // ... and the y coordinate really is the CUT one: constant down the file,
+  // and equal to the plane's own centre rather than to voxel 0's.
+  REQUIRE(first.y == last.y);
+  REQUIRE(first.y != g.voxel_centre(0, 0, 0).y);
+}
+
+TEST_CASE("the summary says what the mesh slice's `value` column means",
+          "[sim][report][mesh][committed]")
+{
+  // G3-D11's "quantity line", and it is a DELIBERATE addition to the summary
+  // CSV's contract (G2-D10's precedent) rather than a tidy-up: the slice's
+  // value is a flux in one setup and a dose in another, and a consumer that
+  // had to infer which from the mode would be inferring it from a file it does
+  // not have. Pinned by ROW, because the header is the same line either way.
+  const Run &run = tiny_run();
+  std::ostringstream csv;
+  nse::sim::write_summary_csv(csv, *run.setup, run.result);
+  CHECK_THAT(csv.str(),
+             Catch::Matchers::ContainsSubstring(
+                 "\nmesh_quantity,dose_per_history_icru95_photon\n"));
+  CHECK(nse::sim::mesh_quantity(*run.setup) ==
+        "dose_per_history_icru95_photon");
+
+  // The two modes give the SAME answer for the same table - which is V-P9c's
+  // identity, visible in the file - and dropping the table makes it the
+  // un-weighted flux in both.
+  Scenario s = run.setup->scenario();
+  s.histories = 1;
+  s.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  CHECK(nse::sim::mesh_quantity(*compile(s, repo_data())) ==
+        "dose_per_history_icru95_photon");
+  s.tallies.mesh.dose_table.clear();
+  CHECK(nse::sim::mesh_quantity(*compile(s, repo_data())) ==
+        "flux_per_cm2_per_history");
+  s.tallies.mesh.mode = nse::tally::MeshMode::ResponseWeighted;
+  CHECK(nse::sim::mesh_quantity(*compile(s, repo_data())) ==
+        "flux_per_cm2_per_history");
+
+  // And "none" when the scenario asked for no mesh, so the row is always
+  // there and a consumer never has to special-case its absence either.
+  s.tallies.mesh.enabled = false;
+  CHECK(nse::sim::mesh_quantity(*compile(s, repo_data())) == "none");
+  std::ostringstream off;
+  const std::unique_ptr<RunSetup> no_mesh = compile(s, repo_data());
+  nse::sim::write_summary_csv(off, *no_mesh, run.result);
+  CHECK_THAT(off.str(),
+             Catch::Matchers::ContainsSubstring("\nmesh_quantity,none\n"));
 }
 
 TEST_CASE("CSV values are full precision and locale independent",

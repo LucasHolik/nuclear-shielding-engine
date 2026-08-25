@@ -53,8 +53,17 @@ std::size_t MeshTally::checked_size(const MeshGrid &grid, std::size_t bins,
   // cross-seam rule in a stage that is not otherwise touching the reduction.
   // G3-O4 records the enforcement as the GUI's, since the GUI is the thing
   // that can type 512 into a box.
+  //
+  // THIS FIGURE IS ILLUSTRATIVE, AND THAT IS WHY IT MAY LIVE HERE (G3c-D11).
+  // The one definition of the multiple is sim::reduction_pool_slots(threads,
+  // chunks) - what the reduction actually allocates, and what the CLI prints
+  // before a meshed run. It cannot be called from this layer: sim depends on
+  // tally, not the reverse. It does not need to be, either, because this
+  // message is thrown BEFORE ANY RUN EXISTS, where there is no thread count to
+  // be right about - so it quotes a worked example at a stated thread count
+  // and says so, rather than pretending to know the run's own number.
   constexpr std::size_t kIllustrativeThreads = 8;
-  constexpr std::size_t kPoolSlack = 2; // simulation.cpp's kSlack
+  constexpr std::size_t kPoolSlack = 2; // sim::reduction_pool_slots's kSlack
   constexpr std::size_t kPoolCopies =
       kIllustrativeThreads + kPoolSlack + 1; // + the master tally
   throw std::invalid_argument(

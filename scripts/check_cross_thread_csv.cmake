@@ -165,7 +165,17 @@ endif()
 # add a fourth green tick over nothing - which is exactly what rule 3 refuses
 # elsewhere in this file, and it was rule 3 that found it. If that tally is ever
 # enabled in the committed scenario, add the file back here.
-set(compared deposition.csv photon_spectrum.csv neutron_spectrum.csv)
+#
+# mesh_slice.csv IS here, and it is the file this comparison buys the most
+# from: a mesh is a PER-VOXEL reduction, which is the hardest thing in the
+# tally stack to keep thread-count-invariant, and a mesh's zero samples are
+# folded in per CHUNK (the settle step, G3-D4) rather than per history - so
+# the number of chunks a thread claimed is arithmetic that has to cancel out
+# exactly. It qualifies on rule 3's own terms, and MEASURED rather than
+# assumed: at the 400 histories below, all 64 voxels of the cask's compared
+# slice (z, the middle plane of an 8 x 8 x 8 mesh) carry a non-zero score.
+set(compared deposition.csv photon_spectrum.csv neutron_spectrum.csv
+             mesh_slice.csv)
 
 set(failures "")
 foreach(name IN LISTS compared)
