@@ -14,7 +14,8 @@
 //
 // Commands:
 //   nse_cli run FILE [--histories N] [--seed S] [--data-dir P] [--csv DIR]
-//                    [--threads N] [--chunk C] [--quiet]
+//                    [--threads N] [--chunk C] [--mesh-slice AXIS:INDEX]
+//                    [--quiet]
 //   nse_cli validate FILE [--data-dir P]
 //   nse_cli print FILE
 //
@@ -34,6 +35,8 @@
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario.hpp"
 #include "nse/sim/scenario_io.hpp"
+#include "nse/sim/simulation.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/version.hpp"
 
 #include <charconv>
@@ -70,8 +73,14 @@ int usage(std::string_view message = {})
          "    --histories N  override the scenario's history count\n"
          "    --seed S       override the scenario's RNG seed\n"
          "    --data-dir P   nuclear-data directory (contains processed/)\n"
-         "    --csv DIR      also write summary.csv, deposition.csv and\n"
-         "                   <species>_spectrum.csv into DIR\n"
+         "    --csv DIR      also write summary.csv, deposition.csv,\n"
+         "                   <species>_spectrum.csv and mesh_slice.csv into\n"
+         "                   DIR\n"
+         "    --mesh-slice AXIS:INDEX\n"
+         "                   which plane of the mesh tally mesh_slice.csv\n"
+         "                   holds: x, y or z and a 0-based voxel index\n"
+         "                   (default z and the middle plane). Needs --csv\n"
+         "                   and a scenario whose [tally.mesh] is on.\n"
          "    --threads N    workers including this one (default 1; 0 means\n"
          "                   every core). Changes the wall clock, never the\n"
          "                   answer.\n"
@@ -149,6 +158,12 @@ struct Options
   std::uint64_t histories = 0;
   bool has_seed = false;
   std::uint64_t seed = 0;
+  // --mesh-slice. The axis and index are held SEPARATELY from "was the flag
+  // given", because the default plane (z, nz/2) is not knowable at parse time:
+  // it depends on the mesh, which is in the scenario the parser has not read.
+  bool has_mesh_slice = false;
+  nse::sim::MeshAxis mesh_axis = nse::sim::MeshAxis::z;
+  std::uint64_t mesh_index = 0;
   // THE ABSENT FLAG CHANGES NOTHING (G2c, resolving D14 against G2-D13): the
   // defaults are the ENGINE'S defaults, taken from the struct rather than
   // copied out of it, so a tool run without --threads or --chunk does exactly
@@ -290,6 +305,41 @@ int parse_options(int argc, char **argv, int first, Options &out,
         return needs("a positive integer");
       }
     }
+    else if(allow_run_flags && arg == "--mesh-slice")
+    {
+      // AXIS:INDEX, refused at parse for every shape that is not one - an
+      // unknown axis, a missing colon, a non-integer index, an empty or
+      // leading-dash value - all through the same value()/needs() helpers
+      // every other flag uses, and all exit 2. The index is range-checked
+      // later, against the mesh, which is the only place its bound exists.
+      std::string text;
+      if(!value(text))
+        return needs("AXIS:INDEX, e.g. z:4");
+      const std::size_t colon = text.find(':');
+      const std::string_view axis =
+          colon == std::string::npos ? std::string_view{}
+                                     : std::string_view(text).substr(0, colon);
+      if(axis == "x")
+        out.mesh_axis = nse::sim::MeshAxis::x;
+      else if(axis == "y")
+        out.mesh_axis = nse::sim::MeshAxis::y;
+      else if(axis == "z")
+        out.mesh_axis = nse::sim::MeshAxis::z;
+      else
+      {
+        saw_offender = true;
+        offender = text;
+        return needs("an axis of x, y or z followed by ':' and a 0-based "
+                     "voxel index");
+      }
+      if(!parse_u64(text.substr(colon + 1), out.mesh_index))
+      {
+        saw_offender = true;
+        offender = text;
+        return needs("a 0-based voxel index after the ':'");
+      }
+      out.has_mesh_slice = true;
+    }
     else if(!arg.empty() && arg.front() == '-')
     {
       return usage("unknown option '" + std::string(arg) + "'");
@@ -299,6 +349,13 @@ int parse_options(int argc, char **argv, int first, Options &out,
       return usage("unexpected argument '" + std::string(arg) + "'");
     }
   }
+  // --mesh-slice SELECTS A PLANE OF A FILE, so without --csv there is no file
+  // and the flag parsed and did nothing. That is the defect the value() helper
+  // was written for, one level up: a tool that quietly does something other
+  // than what it was asked cannot be told from one that did what it was asked.
+  if(out.has_mesh_slice && out.csv_dir.empty())
+    return usage("--mesh-slice selects which plane of the mesh goes into "
+                 "mesh_slice.csv, so it needs --csv DIR");
   return kOk;
 }
 
@@ -401,9 +458,34 @@ int command_validate(const Options &options)
   return problems.empty() ? kOk : kInvalid;
 }
 
+// How many voxels the chosen axis has, and the middle plane along it. Both
+// are questions only the compiled mesh can answer, which is why the flag's
+// range check happens after the scenario is read rather than at parse.
+struct MeshPlane
+{
+  std::size_t count = 0; // voxels along the sliced axis
+  std::size_t middle = 0;
+};
+
+MeshPlane mesh_plane(const nse::tally::MeshGrid &grid, nse::sim::MeshAxis axis)
+{
+  const std::size_t n = axis == nse::sim::MeshAxis::x   ? grid.nx()
+                        : axis == nse::sim::MeshAxis::y ? grid.ny()
+                                                        : grid.nz();
+  return {n, n / 2};
+}
+
+const char *axis_name(nse::sim::MeshAxis axis)
+{
+  return axis == nse::sim::MeshAxis::x   ? "x"
+         : axis == nse::sim::MeshAxis::y ? "y"
+                                         : "z";
+}
+
 bool write_csv(const std::filesystem::path &path,
                const nse::sim::RunSetup &setup,
-               const nse::sim::RunResult &result, const char *which)
+               const nse::sim::RunResult &result, const char *which,
+               nse::sim::MeshAxis mesh_axis, std::size_t mesh_index)
 {
   std::ofstream out(path, std::ios::binary);
   if(!out)
@@ -416,6 +498,8 @@ bool write_csv(const std::filesystem::path &path,
     nse::sim::write_summary_csv(out, setup, result);
   else if(kind == "deposition")
     nse::sim::write_deposition_csv(out, setup);
+  else if(kind == "mesh")
+    nse::sim::write_mesh_slice_csv(out, setup, mesh_axis, mesh_index);
   else if(kind == "photon")
     nse::sim::write_spectrum_csv(out, setup,
                                  nse::transport::ParticleType::photon);
@@ -458,6 +542,34 @@ int command_run(const Options &options)
     return kFailure;
   }
 
+  // --mesh-slice's SECOND refusal, and the reason it is here rather than at
+  // parse: the bound is the mesh's own, and the mesh only exists once the
+  // scenario has been read and compiled. Still exit 2 and not 3 - nothing
+  // about the scenario is invalid, the flag is - and still BEFORE the run, so
+  // a user does not pay for the transport to be told they typed z:40.
+  const nse::tally::MeshTally *mesh = setup->tallies().mesh();
+  std::size_t mesh_index = 0;
+  if(mesh != nullptr)
+  {
+    const MeshPlane plane = mesh_plane(mesh->grid(), options.mesh_axis);
+    mesh_index = options.has_mesh_slice ? options.mesh_index : plane.middle;
+    if(mesh_index >= plane.count)
+      return usage("--mesh-slice " + std::string(axis_name(options.mesh_axis)) +
+                   ":" + std::to_string(options.mesh_index) +
+                   " is past this mesh, which is " +
+                   std::to_string(mesh->grid().nx()) + " x " +
+                   std::to_string(mesh->grid().ny()) + " x " +
+                   std::to_string(mesh->grid().nz()) + " voxels, so " +
+                   axis_name(options.mesh_axis) + " runs 0 to " +
+                   std::to_string(plane.count - 1));
+  }
+  else if(options.has_mesh_slice)
+  {
+    return usage("--mesh-slice was given but " + options.file +
+                 " has no mesh tally: its [tally.mesh] section is missing or "
+                 "has enabled = false");
+  }
+
   nse::sim::RunOptions opts = options.run;
   StderrProgress progress;
   if(!options.quiet)
@@ -472,6 +584,32 @@ int command_run(const Options &options)
               << "  reduction: chunk " << opts.chunk << ", threads "
               << opts.threads << (opts.threads == 0 ? " (every core)" : "")
               << '\n';
+    // A MESHED RUN SAYS WHAT IT WILL COST, because a mesh is the first tally
+    // whose size is part of the design and the number a user needs is the
+    // WHOLE-RUN one: the reduction allocates one copy per pool slot as well as
+    // the master, so a 78 MiB mesh is 860 MiB on eight threads. The multiple
+    // comes from sim::reduction_pool_slots - the same function the reduction
+    // itself sizes the pool with, not a third transcription of it (G3c-D11).
+    if(mesh != nullptr)
+    {
+      const std::uint64_t copies = nse::sim::reduction_pool_slots(
+          opts.threads, nse::sim::chunk_count(scenario.histories, opts.chunk));
+      // 41 bytes per accumulator, taken from the tally's own arithmetic.
+      const double bytes =
+          static_cast<double>(mesh->accumulators()) *
+          static_cast<double>(sizeof(nse::tally::MomentAccumulator) +
+                              sizeof(double) + sizeof(unsigned char));
+      const auto mib = [](double b) {
+        return static_cast<std::uint64_t>(b / (1024.0 * 1024.0) + 0.5);
+      };
+      std::cerr << "  mesh     : " << mesh->grid().nx() << " x "
+                << mesh->grid().ny() << " x " << mesh->grid().nz()
+                << " voxels x " << mesh->bins() << " bin"
+                << (mesh->bins() == 1 ? "" : "s") << ", "
+                << mesh->accumulators() << " accumulators (" << mib(bytes)
+                << " MiB per tally, " << mib(bytes * double(copies))
+                << " MiB across " << copies << " copies)\n";
+    }
   }
 
   nse::sim::RunResult result;
@@ -502,9 +640,15 @@ int command_run(const Options &options)
         {"photon", "photon_spectrum.csv"},
         {"neutron", "neutron_spectrum.csv"},
         {"electron", "electron_spectrum.csv"},
+        // ALWAYS, header-only when the scenario has no mesh (G3c-D7). A --csv
+        // directory whose file list depends on the scenario is a shape every
+        // consumer downstream has to special-case, and the suite already pins
+        // the opposite for a switched-off species.
+        {"mesh", "mesh_slice.csv"},
     };
     for(const auto &[which, name] : files)
-      if(!write_csv(dir / name, *setup, result, which))
+      if(!write_csv(dir / name, *setup, result, which, options.mesh_axis,
+                    mesh_index))
         return kFailure;
     if(!options.quiet)
       std::cerr << "  csv written to " << dir.string() << '\n';

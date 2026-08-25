@@ -179,6 +179,24 @@ Scenario cask_scenario(std::uint64_t histories)
   s.tallies.photon.enabled = true;
   s.tallies.photon.edges_MeV = log_edges(1.0e-2, 1.0e1, 14);
   s.tallies.photon.dose_table = "icru95_photon";
+
+  // The committed cask's 8 x 8 x 8 photon dose map (G3-D12). INSCRIBED in the
+  // outermost cell rather than circumscribing it: that cell is a CYLINDER of
+  // r = 100, half height 150, so the corners of any box containing it lie in
+  // unclaimed space where a flight crosses with no cell to score from and the
+  // corner voxels would read exactly zero forever. 70 * sqrt(2) = 99.0 < 100
+  // and 145 < 150, so every voxel of every slice is inside a cell and no voxel
+  // face is coincident with a geometry face.
+  s.tallies.mesh.enabled = true;
+  s.tallies.mesh.species = nse::sim::MeshSpecies::photon;
+  s.tallies.mesh.mode = nse::tally::MeshMode::ResponseWeighted;
+  s.tallies.mesh.lo_cm = {-70.0, -70.0, -145.0};
+  s.tallies.mesh.hi_cm = {70.0, 70.0, 145.0};
+  s.tallies.mesh.nx = 8;
+  s.tallies.mesh.ny = 8;
+  s.tallies.mesh.nz = 8;
+  s.tallies.mesh.edges_MeV = s.tallies.photon.edges_MeV;
+  s.tallies.mesh.dose_table = "icru95_photon";
   return s;
 }
 
@@ -1191,8 +1209,14 @@ TEST_CASE("examples/cask.nse is the cask this file describes",
                       expected.tallies.neutron.edges_MeV);
   require_edges_match(from_file.tallies.photon.edges_MeV,
                       expected.tallies.photon.edges_MeV);
+  // The mesh's grid is the photon grid, so it is the same pow()-derived
+  // column and gets the same treatment - checked numerically, then adopted, so
+  // that every other field of the mesh section is still compared exactly.
+  require_edges_match(from_file.tallies.mesh.edges_MeV,
+                      expected.tallies.mesh.edges_MeV);
   expected.tallies.neutron.edges_MeV = from_file.tallies.neutron.edges_MeV;
   expected.tallies.photon.edges_MeV = from_file.tallies.photon.edges_MeV;
+  expected.tallies.mesh.edges_MeV = from_file.tallies.mesh.edges_MeV;
 
   REQUIRE(from_file == expected);
 

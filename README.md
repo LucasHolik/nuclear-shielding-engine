@@ -138,12 +138,17 @@ examples below use POSIX paths; on Windows the executable is
 # Run it. Progress goes to stderr and results to stdout, so `> out.txt` is clean.
 ./build/cli/nse_cli run examples/cask.nse --histories 500 > out.txt
 
-# Overrides and CSV export (summary, per-cell deposition, per-species spectra).
+# Overrides and CSV export (summary, per-cell deposition, per-species spectra,
+# and one plane of the mesh tally).
 ./build/cli/nse_cli run examples/cask.nse \
     --histories 2000 --seed 12345 --csv out/ --quiet
 
 # Threaded. `--threads 0` means every core; the default is 1.
 ./build/cli/nse_cli run examples/cask.nse --histories 2000 --threads 0
+
+# A different plane of the mesh: axis x, y or z and a 0-based voxel index.
+./build/cli/nse_cli run examples/cask.nse \
+    --histories 2000 --csv out/ --mesh-slice x:3
 ```
 
 Exit codes: `0` success; `1` the scenario could not be read or parsed, the run
@@ -169,6 +174,18 @@ and `--threads 4` and comparing the exported CSVs byte for byte. Both values are
 recorded in `summary.csv` — `chunk` as given, `threads` as actually run, so
 `--threads 0` records the worker count it resolved to — and the report on stdout
 prints them beside the seed, so a run can be reproduced from what it printed.
+
+`--mesh-slice AXIS:INDEX` picks which plane of the scenario's mesh tally goes
+into `out/mesh_slice.csv`; without it the middle plane along z is written. A 3D
+array has no natural CSV, so the export is a slice — one row per in-plane voxel,
+with the voxel centre in cm beside the value, so a row can be placed whichever
+axis was cut. `mesh_slice.csv` is written **whenever `--csv` is**, with its
+header and no rows when the scenario has no mesh, so a consumer never has to
+special-case a missing file; what the `value` column means — a flux or a folded
+dose — is a function of the scenario alone and is named in `summary.csv`'s
+`mesh_quantity` row rather than in a column that changes unit. The flag needs
+`--csv` (without it there is no file to select a plane of) and refuses an index
+past the mesh before the run rather than after it.
 
 Scenarios may be edited by hand — the reader is strict and reports the line
 number of anything it rejects — but run `nse_cli print` over the result before
