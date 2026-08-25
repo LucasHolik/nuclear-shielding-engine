@@ -356,8 +356,23 @@ void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
 
   // Mode B folds with the table the SPEC names (G3c-D3): a mode-B tally's own
   // response is empty by construction. Same two-branch shape as fold_cell_dose
-  // for the per-cell spectra, and it reuses that function's guarantee - R30 has
-  // already proved the table covers every bin midpoint, so this cannot throw.
+  // for the per-cell spectra, and this header promises the same thing that one
+  // does - a report never throws - but it earns it differently, and the
+  // difference is worth stating because fold_cell_dose carries a GUARD here
+  // and this does not.
+  //
+  // fold_flux_to_dose has two throw sites: a midpoint outside the table's
+  // coverage, and an edge list that is not bins+1. The first is R30's, in both
+  // cases. The second is where they part. A TrackLengthTally treats an empty
+  // edge list as one total-flux bin, so its bins and its spec's edges can
+  // genuinely disagree, and only R17 - three seams away - stands in the way;
+  // fold_cell_dose therefore checks rather than trusting it. A mode-B MeshTally
+  // has no such mode: it is built as MeshTally(grid, spec.edges_MeV) in
+  // tally_set.cpp, so bins() IS edges.size() - 1 in the same expression that
+  // reads the spec, and the constructor refuses fewer than two edges outright.
+  // There is no rule to depend on, so there is nothing to guard against, and an
+  // unreachable-by-construction branch with a comment explaining that it is
+  // unreachable would be worse than the invariant said once.
   const MeshTallySpec &spec = setup.scenario().tallies.mesh;
   const tally::FluxToDoseTable *table =
       spec.dose_table.empty() ? nullptr
@@ -391,11 +406,13 @@ void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
         // same histories score into several of them - so combining their
         // relative errors would need the covariances the tally does not keep,
         // and any of the cheap combinations (the largest, the weighted mean)
-        // would be a number with a plausible magnitude and no meaning. The
-        // honest answer for a folded row is the worst bin that CONTRIBUTED,
-        // which is an upper bound on nothing but is at least a real error bar
-        // of a real quantity; it is written as such rather than as the
-        // spectrum's own.
+        // would be a number with a plausible magnitude and no meaning. What is
+        // written instead is the worst relative error among the bins that
+        // actually CONTRIBUTED: not a bound on the folded value's own error -
+        // it is not claimed to be one - but a real error bar of a real
+        // quantity, and the one a reader should look at before trusting the
+        // row. A mode-A row has no such question: one accumulator, one error
+        // bar, which is a second reason the committed cask's mesh is mode A.
         for(std::size_t bin = 0; bin < mesh->bins(); ++bin)
           if(spectrum[bin] > 0.0)
             rel_error = std::max(rel_error, mesh->voxel_relative_error(v, bin));
