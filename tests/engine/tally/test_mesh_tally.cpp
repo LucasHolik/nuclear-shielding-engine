@@ -383,11 +383,15 @@ TEST_CASE("V-P9c negative control: a CONTINUOUS response does NOT equal "
   }
   REQUIRE(compared > 20);
 
-  // THE CONTROL GOES RED WHERE THE REAL ARRANGEMENT IS GREEN. The step
-  // function reproduces the fold to round-off; the continuous table misses it
-  // by parts in a thousand or worse - which is a bias a heatmap would carry
-  // silently, and exactly what a tolerance loose enough to pass both would
-  // have hidden.
+  // THE CONTROL GOES RED WHERE THE REAL ARRANGEMENT IS GREEN. Measured on
+  // this fixture: the step function reproduces the fold to 3.5e-16, and the
+  // continuous table misses it by 0.155 - FIFTEEN PER CENT, because the ICRU
+  // photon coefficient's curvature across these bins is steep at the soft end.
+  // The 1e-3 bound below is deliberately far looser than that: what it has to
+  // survive is three libms disagreeing about pow() and log(), not the gap it
+  // is measuring, and no rounding difference moves a number by two orders of
+  // magnitude. A bias this large is still invisible on a heatmap, which is why
+  // the identity is worth making exact rather than toleranced.
   INFO("continuous " << worst_continuous << ", stepped " << worst_matching);
   REQUIRE(worst_matching < 1e-13);
   REQUIRE(worst_continuous > 1e-3);
