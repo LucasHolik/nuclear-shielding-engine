@@ -197,6 +197,7 @@ constexpr const char *const kSectionNames[] = {
     "tally.flux.photon",
     "tally.flux.neutron",
     "tally.flux.electron",
+    "tally.mesh",
 };
 
 bool known_section(std::string_view name)
@@ -505,6 +506,16 @@ const std::pair<const char *, data::neutron::ThermalLaw> kThermalLaws[] = {
     {"h_in_h2o", data::neutron::ThermalLaw::h_in_h2o},
     {"h_in_ch2", data::neutron::ThermalLaw::h_in_ch2},
 };
+const std::pair<const char *, MeshSpecies> kMeshSpecies[] = {
+    {"any", MeshSpecies::any},
+    {"photon", MeshSpecies::photon},
+    {"neutron", MeshSpecies::neutron},
+    {"electron", MeshSpecies::electron},
+};
+const std::pair<const char *, tally::MeshMode> kMeshModes[] = {
+    {"response_weighted", tally::MeshMode::ResponseWeighted},
+    {"energy_binned", tally::MeshMode::EnergyBinned},
+};
 
 // The writer's half of the tables above. It takes the KEY as well, because the
 // only interesting thing it can do is fail, and a failure has to say where.
@@ -644,6 +655,22 @@ std::vector<RawSection> tokenise(const std::string &text, const Cursor &cursor)
   return sections;
 }
 
+// A voxel count or an accumulator cap, as the std::size_t the engine indexes
+// with. The format's `int` is a uint64 (section 1.1) and on every platform
+// this project ships a CI leg for the two are the same width; the
+// `if constexpr` is what makes that a CHECKED assumption rather than an
+// assumed one, and it costs nothing where it is true.
+std::size_t count_value(const ValueReader &v)
+{
+  const std::uint64_t raw = v.integer();
+  if constexpr(sizeof(std::size_t) < sizeof(std::uint64_t))
+  {
+    if(raw > static_cast<std::uint64_t>(static_cast<std::size_t>(-1)))
+      v.bad("count is larger than this machine can index");
+  }
+  return static_cast<std::size_t>(raw);
+}
+
 void read_inline_material(const Cursor &cursor, const RawSection &section,
                           data::MaterialComposition &out)
 {
@@ -682,6 +709,12 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
   const RawSection *flux_photon = nullptr;
   const RawSection *flux_neutron = nullptr;
   const RawSection *flux_electron = nullptr;
+  // OPTIONAL, unlike every other one-shot section (G3-D10). It still goes
+  // through once() - a file carrying it twice is as broken as one carrying two
+  // [vr] sections - but it is not in the require_section list below, and that
+  // is the whole of the additive promise: a version-1 file written before this
+  // section existed loads with the mesh at its defaults.
+  const RawSection *mesh_section = nullptr;
   struct RawShell
   {
     const RawSection *shell = nullptr;
@@ -718,6 +751,8 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
       once(flux_neutron, s);
     else if(s.name == "tally.flux.electron")
       once(flux_electron, s);
+    else if(s.name == "tally.mesh")
+      once(mesh_section, s);
     else if(s.name == "shell")
     {
       shells.push_back({&s, nullptr});
@@ -870,6 +905,30 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
   read_flux(*flux_photon, out.tallies.photon);
   read_flux(*flux_neutron, out.tallies.neutron);
   read_flux(*flux_electron, out.tallies.electron);
+
+  // OPTIONAL ON READ, COMPLETE WHEN PRESENT (docs/scenario_format.md 3.9): the
+  // section may be absent, and then every field keeps the default the struct
+  // gives it - but a section that IS there is held to the same "every key
+  // required" rule as the rest of the file. A half-specified mesh would be a
+  // second, weaker shape of the format for no gain.
+  if(mesh_section != nullptr)
+  {
+    SectionReader r(cursor, *mesh_section,
+                    {"enabled", "species", "mode", "lo_cm", "hi_cm", "nx", "ny",
+                     "nz", "edges_MeV", "dose_table", "max_accumulators"});
+    MeshTallySpec &m = out.tallies.mesh;
+    m.enabled = r.require("enabled").boolean();
+    m.species = r.require("species").enumeration(kMeshSpecies);
+    m.mode = r.require("mode").enumeration(kMeshModes);
+    m.lo_cm = r.require("lo_cm").vec3();
+    m.hi_cm = r.require("hi_cm").vec3();
+    m.nx = count_value(r.require("nx"));
+    m.ny = count_value(r.require("ny"));
+    m.nz = count_value(r.require("nz"));
+    m.edges_MeV = r.require("edges_MeV").list();
+    m.dose_table = r.require("dose_table").string_value();
+    m.max_accumulators = count_value(r.require("max_accumulators"));
+  }
 
   return out;
 }
@@ -1035,6 +1094,26 @@ void write_scenario(std::ostream &out, const Scenario &s)
   write_flux("[tally.flux.photon]", s.tallies.photon);
   write_flux("[tally.flux.neutron]", s.tallies.neutron);
   write_flux("[tally.flux.electron]", s.tallies.electron);
+
+  // ALWAYS WRITTEN, and LAST (G3-D10). Always, because the canonical form
+  // emits every key of every section - a mesh section that appeared only when
+  // the mesh was on would be a file whose SHAPE depends on a switch, which is
+  // the thing section 5 exists to rule out. Last, because that makes the
+  // writer's change to every file already committed a pure append rather than
+  // a rewrite of the tail.
+  const MeshTallySpec &mesh = s.tallies.mesh;
+  out << "\n[tally.mesh]\n";
+  kb("enabled", mesh.enabled);
+  kv("species", name_of("species", kMeshSpecies, mesh.species));
+  kv("mode", name_of("mode", kMeshModes, mesh.mode));
+  kvec("lo_cm", mesh.lo_cm);
+  kvec("hi_cm", mesh.hi_cm);
+  kv("nx", std::to_string(mesh.nx));
+  kv("ny", std::to_string(mesh.ny));
+  kv("nz", std::to_string(mesh.nz));
+  klist("edges_MeV", mesh.edges_MeV);
+  kv("dose_table", mesh.dose_table);
+  kv("max_accumulators", std::to_string(mesh.max_accumulators));
 }
 
 std::string write_scenario(const Scenario &scenario)
