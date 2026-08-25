@@ -23,7 +23,10 @@
 #include "nse/physics/electron_process_manager.hpp"
 #include "nse/physics/neutron_process_manager.hpp"
 #include "nse/physics/process_manager.hpp"
+#include "nse/tally/dose.hpp"
+#include "nse/tally/dose_tables.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/source.hpp"
 
@@ -1200,4 +1203,255 @@ TEST_CASE("examples/cask.nse is the cask this file describes",
   const std::unique_ptr<RunSetup> setup = compile(one_history, repo_data());
   REQUIRE(setup->navigator().num_cells() == 6);
   REQUIRE(setup->material_count() == 4);
+}
+
+// ===========================================================================
+// G3c M11 - the mesh reaches the loops through TallySet::view()
+// ===========================================================================
+
+namespace
+{
+
+// A small photon scenario with a mesh, small enough to run in a test: one
+// water shell, a point source at the origin, an 8-voxel mesh well inside the
+// shell so no voxel corner lands in unclaimed space.
+Scenario meshed_scenario(nse::sim::MeshSpecies species,
+                         nse::tally::MeshMode mode)
+{
+  Scenario s;
+  s.name = "meshed";
+  s.seed = 20260824;
+  s.histories = 64;
+  s.shells.push_back({"water", {"Water", {}}, 6.0, 6.0, 1.0});
+  s.source.kind = SourceKind::point_isotropic;
+  s.source.species = ParticleType::photon;
+  s.source.spectrum = SpectrumKind::mono;
+  s.source.energy_MeV = 2.0;
+  s.tallies.deposition = true;
+
+  nse::sim::MeshTallySpec &m = s.tallies.mesh;
+  m.enabled = true;
+  m.species = species;
+  m.mode = mode;
+  m.lo_cm = {-3.0, -3.0, -3.0};
+  m.hi_cm = {3.0, 3.0, 3.0};
+  m.nx = 2;
+  m.ny = 2;
+  m.nz = 2;
+  m.edges_MeV = {0.01, 0.1, 0.5, 2.0};
+  m.dose_table = "icru95_photon";
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("compile: a scenario with no mesh wires four null slots",
+          "[sim][compile][mesh]")
+{
+  const std::unique_ptr<RunSetup> setup =
+      compile(water_shell_scenario(), repo_data());
+  REQUIRE(setup->tallies().mesh() == nullptr);
+
+  // The view is what the loops actually see, and "off" costs four null
+  // pointers and one null check per flight segment.
+  TallySet set(setup->scenario().tallies, setup->cell_volumes());
+  const nse::transport::Tallies view = set.view();
+  CHECK(view.mesh == nullptr);
+  CHECK(view.mesh_photon == nullptr);
+  CHECK(view.mesh_neutron == nullptr);
+  CHECK(view.mesh_electron == nullptr);
+}
+
+TEST_CASE("compile: `species` picks the slot, and only that slot",
+          "[sim][compile][mesh]")
+{
+  struct Case
+  {
+    nse::sim::MeshSpecies species;
+    nse::tally::MeshTally *nse::transport::Tallies::*slot;
+  };
+  const Case cases[] = {
+      {nse::sim::MeshSpecies::any, &nse::transport::Tallies::mesh},
+      {nse::sim::MeshSpecies::photon, &nse::transport::Tallies::mesh_photon},
+      {nse::sim::MeshSpecies::neutron, &nse::transport::Tallies::mesh_neutron},
+      {nse::sim::MeshSpecies::electron,
+       &nse::transport::Tallies::mesh_electron},
+  };
+  for(const Case &c : cases)
+  {
+    const Scenario s =
+        meshed_scenario(c.species, nse::tally::MeshMode::ResponseWeighted);
+    TallySet set(s.tallies, {1.0});
+    const nse::transport::Tallies view = set.view();
+    REQUIRE(set.mesh() != nullptr);
+    // ONE mesh in ONE slot: the chosen one holds it and the other three stay
+    // null. A `t.mesh = &*mesh_` that forgot to be a switch would put it in
+    // every slot and double-count nothing visibly - the totals would balance.
+    int wired = 0;
+    for(nse::tally::MeshTally *nse::transport::Tallies::*slot :
+        {&nse::transport::Tallies::mesh, &nse::transport::Tallies::mesh_photon,
+         &nse::transport::Tallies::mesh_neutron,
+         &nse::transport::Tallies::mesh_electron})
+      if(view.*slot != nullptr)
+        ++wired;
+    CHECK(wired == 1);
+    CHECK(view.*(c.slot) == set.mesh());
+  }
+}
+
+TEST_CASE("compile: a compiled meshed run equals a hand-wired one bit for bit",
+          "[sim][compile][mesh][validation]")
+{
+  // The A/B this file exists for, extended to the mesh: the tally the seam
+  // builds from a spec must be the tally someone would have written by hand,
+  // voxel by voxel and moment by moment. A wrong grid, a wrong mode or a
+  // response built at the wrong energies would all show here, and none of them
+  // would show in a total.
+  const Scenario s = meshed_scenario(nse::sim::MeshSpecies::photon,
+                                     nse::tally::MeshMode::ResponseWeighted);
+  const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+  const nse::sim::RunResult compiled_result =
+      make_simulation(*setup).run(s.histories);
+  const nse::tally::MeshTally *compiled = setup->tallies().mesh();
+  REQUIRE(compiled != nullptr);
+
+  // Arm B: the same mesh, built by hand from the same numbers, scored by the
+  // same loops through a hand-filled Tallies.
+  const nse::tally::FluxToDoseTable *table =
+      nse::tally::find_dose_table("icru95_photon");
+  REQUIRE(table != nullptr);
+  nse::tally::MeshTally by_hand(
+      nse::tally::MeshGrid({-3.0, -3.0, -3.0}, {3.0, 3.0, 3.0}, 2, 2, 2),
+      nse::tally::MeshResponse::from_flux_to_dose(s.tallies.mesh.edges_MeV,
+                                                  *table));
+  //
+  // EVERYTHING BUT THE MESH COMES FROM THE SAME COMPILED SETUP, deliberately:
+  // that is what makes a difference here attributable to the seam under test
+  // rather than to a re-derived geometry or a re-bound material. The compiled
+  // mesh is left unwired in this arm, so it stays empty and the slot check
+  // still sees one pointer per slot.
+  std::unique_ptr<RunSetup> setup_b = compile(s, repo_data());
+  nse::transport::Tallies wired = setup_b->tallies().view();
+  wired.mesh_photon = &by_hand;
+  const nse::sim::RunResult hand_result =
+      nse::sim::Simulation(
+          setup_b->navigator(), setup_b->photon_processes(), setup_b->source(),
+          setup_b->config(), wired, setup_b->scenario().seed,
+          setup_b->electron_processes(), setup_b->neutron_processes())
+          .run(s.histories);
+  REQUIRE(hand_result.histories == compiled_result.histories);
+
+  REQUIRE(by_hand.same_shape_as(*compiled));
+  REQUIRE(by_hand.voxels() == 8);
+  REQUIRE(by_hand.histories() == compiled->histories());
+  int non_zero = 0;
+  for(std::size_t v = 0; v < compiled->voxels(); ++v)
+  {
+    INFO("voxel " << v);
+    require_same_moments(compiled->voxel_results(v), by_hand.voxel_results(v));
+    if(compiled->voxel_flux(v) > 0.0)
+      ++non_zero;
+  }
+  // An all-zero mesh would satisfy every assertion above without testing one.
+  REQUIRE(non_zero == 8);
+}
+
+TEST_CASE("V-P9c at run level: the same file with `mode` flipped",
+          "[sim][compile][mesh][validation]")
+{
+  // The gate's own words are "same seed, same scenario", and from M11 that is
+  // literally one key: the mode-A dose map and the mode-B spectrum folded
+  // afterwards are two arrangements of the same arithmetic over the same
+  // segments, so they must agree voxel by voxel to round-off.
+  //
+  // What makes it one key is that `edges_MeV` serves both modes (G3c-D2). A
+  // format in which mode A took a table and mode B took edges could not
+  // express this comparison at all without changing two things at once.
+  const Scenario a = meshed_scenario(nse::sim::MeshSpecies::photon,
+                                     nse::tally::MeshMode::ResponseWeighted);
+  Scenario b = a;
+  b.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+
+  const std::unique_ptr<RunSetup> setup_a = compile(a, repo_data());
+  const std::unique_ptr<RunSetup> setup_b = compile(b, repo_data());
+  make_simulation(*setup_a).run(a.histories);
+  make_simulation(*setup_b).run(b.histories);
+
+  const nse::tally::MeshTally *mode_a = setup_a->tallies().mesh();
+  const nse::tally::MeshTally *mode_b = setup_b->tallies().mesh();
+  REQUIRE(mode_a != nullptr);
+  REQUIRE(mode_b != nullptr);
+  REQUIRE(mode_a->bins() == 1);
+  REQUIRE(mode_b->bins() == a.tallies.mesh.edges_MeV.size() - 1);
+
+  const nse::tally::FluxToDoseTable *table =
+      nse::tally::find_dose_table("icru95_photon");
+  REQUIRE(table != nullptr);
+  int non_zero = 0;
+  for(std::size_t v = 0; v < mode_a->voxels(); ++v)
+  {
+    INFO("voxel " << v);
+    const double dose_a = mode_a->voxel_flux(v);
+    const double dose_b = nse::tally::fold_flux_to_dose(
+        a.tallies.mesh.edges_MeV, mode_b->voxel_spectrum(v), *table);
+    REQUIRE_THAT(dose_a, Catch::Matchers::WithinRel(dose_b, 1e-12));
+    if(dose_a > 0.0)
+      ++non_zero;
+  }
+  REQUIRE(non_zero == 8);
+}
+
+TEST_CASE("compile: a mesh validate() accepts never throws out of compile()",
+          "[sim][compile][mesh]")
+{
+  // THE CONTRACT BETWEEN THE TWO FUNCTIONS, driven at the shapes that are
+  // closest to a constructor's own refusal. Each of these is a scenario
+  // validate() passes; each would throw out of MeshGrid, MeshTally or
+  // MeshResponse::from_flux_to_dose if the rule beside it were dropped.
+  const auto accepts_and_compiles = [](const Scenario &s) {
+    INFO("problems: " << (nse::sim::validate(s, repo_data()).empty()
+                              ? std::string("<none>")
+                              : nse::sim::validate(s, repo_data())[0]));
+    REQUIRE(nse::sim::validate(s, repo_data()).empty());
+    REQUIRE_NOTHROW(compile(s, repo_data()));
+  };
+
+  // The defaults, switched on: a one-voxel unit box, which is useless and
+  // valid. This is the edit a user is most likely to make by hand.
+  Scenario s = water_shell_scenario();
+  s.tallies.mesh.enabled = true;
+  accepts_and_compiles(s);
+
+  // Mode A with no table: the null response, R = 1, and no edge grid at all.
+  s = meshed_scenario(nse::sim::MeshSpecies::any,
+                      nse::tally::MeshMode::ResponseWeighted);
+  s.tallies.mesh.dose_table.clear();
+  s.tallies.mesh.edges_MeV.clear();
+  accepts_and_compiles(s);
+  REQUIRE(compile(s, repo_data())->tallies().mesh()->response().empty());
+
+  // The budget at its exact boundary, in both modes: R27 accepts equality, so
+  // MeshTally::checked_size must too.
+  s = meshed_scenario(nse::sim::MeshSpecies::any,
+                      nse::tally::MeshMode::ResponseWeighted);
+  s.tallies.mesh.max_accumulators = 8;
+  accepts_and_compiles(s);
+  s.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  s.tallies.mesh.max_accumulators = 8 * 3;
+  accepts_and_compiles(s);
+
+  // A grid whose bin midpoints sit exactly on the table's own ends - R30's
+  // boundary, and from_flux_to_dose's.
+  const nse::tally::FluxToDoseTable *table =
+      nse::tally::find_dose_table("icru95_photon");
+  REQUIRE(table != nullptr);
+  s = meshed_scenario(nse::sim::MeshSpecies::any,
+                      nse::tally::MeshMode::ResponseWeighted);
+  s.tallies.mesh.edges_MeV = {table->e_min(), table->e_min(), table->e_max(),
+                              table->e_max()};
+  // (Strictly ascending is R28's, so nudge the duplicates apart while keeping
+  // the midpoints at the ends to within a rounding.)
+  s.tallies.mesh.edges_MeV = {table->e_min(), table->e_min() * 1.0000001,
+                              table->e_max() * 0.9999999, table->e_max()};
+  accepts_and_compiles(s);
 }
