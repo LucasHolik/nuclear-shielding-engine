@@ -24,6 +24,7 @@
 #include "nse/sim/scenario_io.hpp"
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/transport/source.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -1370,4 +1371,304 @@ TEST_CASE("Scenario compares by value", "[sim][scenario]")
   b = a;
   b.physics.electrons.ms = true;
   REQUIRE_FALSE(a == b);
+}
+
+// ===========================================================================
+// R25 - R30: the mesh tally (stage G3c)
+// ===========================================================================
+
+namespace
+{
+
+// clean(), plus a mesh that validates: a small response-weighted photon dose
+// map inside the outer shell, with the edge grid its response steps over.
+Scenario meshed()
+{
+  Scenario s = clean();
+  nse::sim::MeshTallySpec &m = s.tallies.mesh;
+  m.enabled = true;
+  m.species = nse::sim::MeshSpecies::photon;
+  m.mode = nse::tally::MeshMode::ResponseWeighted;
+  m.lo_cm = {-10.0, -10.0, -10.0};
+  m.hi_cm = {10.0, 10.0, 10.0};
+  m.nx = 4;
+  m.ny = 4;
+  m.nz = 4;
+  m.edges_MeV = {0.01, 0.1, 1.0, 10.0};
+  m.dose_table = "icru95_photon";
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("validate: a well-formed mesh tally has no problems",
+          "[sim][scenario][mesh]")
+{
+  // Asserted rather than assumed, for the reason clean()'s own case is: every
+  // case below breaks exactly one thing, and a fixture that had quietly
+  // stopped validating would satisfy all of them without testing anything.
+  const std::vector<std::string> problems = validate(meshed(), repo_data());
+  INFO(
+      "problems: " << (problems.empty() ? std::string("<none>") : problems[0]));
+  REQUIRE(problems.empty());
+
+  // The defaults are constructible ON PURPOSE (docs/scenario_format.md 3.9):
+  // flipping `enabled` on an otherwise untouched section yields a mesh - a
+  // useless one-voxel unit box, and a VALID one - rather than the refusal that
+  // would greet the single edit a user is most likely to make by hand.
+  Scenario s = clean();
+  s.tallies.mesh.enabled = true;
+  REQUIRE(validate(s, repo_data()).empty());
+}
+
+TEST_CASE("validate R25: the mesh box is finite and ordered",
+          "[sim][scenario][mesh]")
+{
+  Scenario s = meshed();
+  s.tallies.mesh.hi_cm.y = -10.0;
+  expect_problem(s, "box high corner y");
+  // NAMING THE AXIS is the whole argument for three scalar keys over one
+  // triple: a rule that spoke about `counts[2]` would leave the reader to
+  // work out which axis it meant.
+  REQUIRE_FALSE(mentions(validate(s, repo_data()), "corner x"));
+
+  s = meshed();
+  s.tallies.mesh.hi_cm.z = s.tallies.mesh.lo_cm.z;
+  expect_problem(s, "box high corner z");
+
+  // Finiteness is REPRESENTABILITY, so it holds whether the mesh is on or off:
+  // the canonical form writes lo_cm and hi_cm either way, and a non-finite
+  // component goes out as a token the reader rejects.
+  for(bool enabled : {true, false})
+  {
+    s = meshed();
+    s.tallies.mesh.enabled = enabled;
+    s.tallies.mesh.lo_cm.x = std::numeric_limits<double>::infinity();
+    INFO("enabled = " << enabled);
+    expect_problem(s, "box low corner x");
+    CHECK_THROWS_AS(
+        nse::sim::read_scenario(nse::sim::write_scenario(s), "<memory>"),
+        nse::sim::ScenarioSyntaxError);
+  }
+}
+
+TEST_CASE("validate R25: a box too small to divide is refused, not rounded",
+          "[sim][scenario][mesh]")
+{
+  // MeshGrid computes each voxel edge as extent/count and refuses one that
+  // underflowed to zero - a zero-volume voxel is the division by zero the
+  // extent check exists to stop. The box below has a POSITIVE extent, so the
+  // ordering rule above passes it; only the division catches it. Without this
+  // rule a scenario validate() accepted throws out of compile().
+  Scenario s = meshed();
+  s.tallies.mesh.lo_cm = {0.0, 0.0, 0.0};
+  s.tallies.mesh.hi_cm = {5e-324, 1.0, 1.0}; // one denormal wide
+  s.tallies.mesh.nx = 4;
+  expect_problem(s, "underflows to a zero-width voxel");
+}
+
+TEST_CASE("validate R26: every voxel count is at least one",
+          "[sim][scenario][mesh]")
+{
+  for(int axis = 0; axis < 3; ++axis)
+  {
+    Scenario s = meshed();
+    (axis == 0   ? s.tallies.mesh.nx
+     : axis == 1 ? s.tallies.mesh.ny
+                 : s.tallies.mesh.nz) = 0;
+    INFO("axis = " << axis);
+    expect_problem(s, std::string("n") +
+                          (axis == 0   ? "x"
+                           : axis == 1 ? "y"
+                                       : "z") +
+                          " is 0");
+  }
+
+  // A disabled mesh is never constructed, so a zero count is only a semantic
+  // problem - an `int` key cannot be unwritable the way a double can.
+  Scenario off = meshed();
+  off.tallies.mesh.enabled = false;
+  off.tallies.mesh.nx = 0;
+  REQUIRE(validate(off, repo_data()).empty());
+}
+
+TEST_CASE("validate R27: the accumulator budget, through the same arithmetic",
+          "[sim][scenario][mesh]")
+{
+  // The cap is a KEY, so its own range is representability and holds either
+  // way: a 0 in the file is wrong in the file.
+  for(bool enabled : {true, false})
+  {
+    Scenario s = meshed();
+    s.tallies.mesh.enabled = enabled;
+    s.tallies.mesh.max_accumulators = 0;
+    INFO("enabled = " << enabled);
+    expect_problem(s, "max_accumulators is 0");
+  }
+
+  // 4 x 4 x 4 = 64 voxels, one accumulator each in mode A.
+  Scenario s = meshed();
+  s.tallies.mesh.max_accumulators = 64;
+  REQUIRE(validate(s, repo_data()).empty());
+  s.tallies.mesh.max_accumulators = 63;
+  expect_problem(s, "64 accumulators");
+
+  // MODE A HOLDS ONE ACCUMULATOR PER VOXEL HOWEVER MANY BINS ITS RESPONSE
+  // STEPS OVER - the response is a weighting, not a dimension. Mode B on the
+  // same grid and the same edges holds one per bin, so the identical file
+  // costs three times as much with one key changed.
+  s = meshed();
+  s.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  s.tallies.mesh.max_accumulators = 192; // 64 voxels x 3 bins
+  REQUIRE(validate(s, repo_data()).empty());
+  s.tallies.mesh.max_accumulators = 191;
+  expect_problem(s, "192 accumulators");
+
+  // The overflow arm, which is the reason this rule goes through MeshGrid's
+  // and MeshTally::checked_size's OWN arithmetic rather than a paraphrase: a
+  // product that wraps would be accepted by any rule written as a plain
+  // multiply-and-compare.
+  s = meshed();
+  s.tallies.mesh.nx = static_cast<std::size_t>(1) << 30;
+  s.tallies.mesh.ny = static_cast<std::size_t>(1) << 30;
+  s.tallies.mesh.nz = static_cast<std::size_t>(1) << 30;
+  expect_problem(s, "more than this machine can index");
+}
+
+TEST_CASE("validate R28: the edge grid, and which meshes need one",
+          "[sim][scenario][mesh]")
+{
+  // MODE A WITH NO DOSE TABLE IS PLAIN TRACK-LENGTH FLUX and needs no edges at
+  // all - the response is R = 1 everywhere. This is the arm that makes the
+  // rule conditional rather than universal.
+  Scenario s = meshed();
+  s.tallies.mesh.dose_table.clear();
+  s.tallies.mesh.edges_MeV.clear();
+  REQUIRE(validate(s, repo_data()).empty());
+
+  // A NAMED TABLE NEEDS EDGES EVEN IN MODE A, because the response is a step
+  // function over bins (G3c-D2). This is the half of the rule that a reader of
+  // "edges_MeV is mode B's" would get wrong, and getting it wrong means
+  // MeshResponse::from_flux_to_dose throwing out of compile().
+  s = meshed();
+  s.tallies.mesh.edges_MeV.clear();
+  expect_problem(s, "needs at least 2 energy edges");
+  REQUIRE(mentions(validate(s, repo_data()), "step function"));
+
+  // Mode B's bins ARE the edges, so it needs them whatever the table says.
+  s = meshed();
+  s.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  s.tallies.mesh.dose_table.clear();
+  s.tallies.mesh.edges_MeV = {1.0};
+  expect_problem(s, "needs at least 2 energy edges");
+  REQUIRE(mentions(validate(s, repo_data()), "energy_binned mesh's bins"));
+
+  s = meshed();
+  s.tallies.mesh.edges_MeV = {0.01, 1.0, 0.1, 10.0};
+  expect_problem(s, "is not above edge");
+
+  s = meshed();
+  s.tallies.mesh.edges_MeV = {0.0, 1.0, 10.0};
+  expect_problem(s, "must be finite and greater than 0");
+
+  // Finiteness is representability again: checked with the mesh off, and with
+  // the mode that does not consume the grid at all.
+  for(bool enabled : {true, false})
+  {
+    s = meshed();
+    s.tallies.mesh.enabled = enabled;
+    s.tallies.mesh.dose_table.clear(); // mode A, so the grid is unused...
+    s.tallies.mesh.edges_MeV = {0.01, std::numeric_limits<double>::infinity()};
+    INFO("enabled = " << enabled);
+    expect_problem(s, "which no scenario file can carry"); // ... and unusable
+  }
+}
+
+TEST_CASE("validate R29 and R30: the mesh's dose table exists and covers "
+          "every bin",
+          "[sim][scenario][mesh]")
+{
+  Scenario s = meshed();
+  s.tallies.mesh.dose_table = "icru95_photonn";
+  expect_problem(s, "unknown dose table");
+
+  // R30 is R18's check on R18's grounds, and here it is load-bearing twice
+  // over: an uncovered midpoint makes MeshResponse::from_flux_to_dose throw
+  // std::out_of_range from inside compile(), where validate() has already said
+  // the scenario is fine.
+  const nse::tally::FluxToDoseTable *table =
+      nse::tally::find_dose_table("icru95_photon");
+  REQUIRE(table != nullptr);
+  s = meshed();
+  s.tallies.mesh.edges_MeV = {table->e_min() * 0.1, table->e_min() * 0.2, 1.0};
+  expect_problem(s, "outside the coverage of dose table");
+
+  // The table NAME is text, so it is representability and holds either way.
+  for(bool enabled : {true, false})
+  {
+    s = meshed();
+    s.tallies.mesh.enabled = enabled;
+    s.tallies.mesh.dose_table = "icru95_photon ";
+    INFO("enabled = " << enabled);
+    expect_problem(s, "whitespace");
+    REQUIRE_FALSE(mentions(validate(s, repo_data()), "unknown dose table"));
+  }
+}
+
+TEST_CASE("validate R24: the mesh's two enums round-trip for every value "
+          "they can hold",
+          "[sim][scenario][mesh][scenario_io]")
+{
+  // MeshSpecies and MeshMode have no fixed underlying type, so - unlike
+  // ParticleType and ThermalLaw - a value outside the enumerator set cannot be
+  // CONSTRUCTED without undefined behaviour, and neither enum's range holds a
+  // spare bit pattern. What is drivable, and what actually catches the mistake
+  // this rule exists for, is the other direction: a name table missing a row
+  // for an enumerator validate() accepts. The writer's name_of() throws for
+  // that, so a sweep over every value both can hold pins the two tables
+  // against the two switches.
+  int accepted = 0;
+  for(int v = 0; v < 4; ++v)
+  {
+    Scenario probe = meshed();
+    probe.tallies.mesh.species = static_cast<nse::sim::MeshSpecies>(v);
+    INFO("species = " << v);
+    if(!validate(probe, repo_data()).empty())
+      continue;
+    ++accepted;
+    REQUIRE(nse::sim::read_scenario(nse::sim::write_scenario(probe),
+                                    "<memory>") == probe);
+  }
+  REQUIRE(accepted == 4); // any, photon, neutron, electron - all legal
+
+  accepted = 0;
+  for(int v = 0; v < 2; ++v)
+  {
+    Scenario probe = meshed();
+    probe.tallies.mesh.mode = static_cast<nse::tally::MeshMode>(v);
+    INFO("mode = " << v);
+    if(!validate(probe, repo_data()).empty())
+      continue;
+    ++accepted;
+    REQUIRE(nse::sim::read_scenario(nse::sim::write_scenario(probe),
+                                    "<memory>") == probe);
+  }
+  REQUIRE(accepted == 2);
+}
+
+TEST_CASE("validate: a mesh species the run does not transport is legal",
+          "[sim][scenario][mesh]")
+{
+  // A RULE THAT WAS CONSIDERED AND REJECTED. The flux sections have no rule
+  // against an enabled neutron tally in a photon run - R19 is about the
+  // SOURCE - and a mesh of zeros is a legitimate answer to a legitimate
+  // question. Adding the rule for the mesh alone would make the two tally
+  // families disagree about the same situation, so this case pins the absence.
+  Scenario s = meshed();
+  REQUIRE_FALSE(s.physics.neutrons);
+  s.tallies.mesh.species = nse::sim::MeshSpecies::neutron;
+  REQUIRE(validate(s, repo_data()).empty());
+  s.tallies.mesh.species = nse::sim::MeshSpecies::electron;
+  REQUIRE_FALSE(transports_electrons(s));
+  REQUIRE(validate(s, repo_data()).empty());
 }

@@ -99,3 +99,16 @@ dose_table = icrp74_neutron
 enabled = false
 edges_MeV =
 dose_table =
+
+[tally.mesh]
+enabled = false
+species = any
+mode = response_weighted
+lo_cm = -1, -1, -1
+hi_cm = 1, 1, 1
+nx = 1
+ny = 1
+nz = 1
+edges_MeV =
+dose_table =
+max_accumulators = 2000000
