@@ -34,9 +34,9 @@ test fixtures), and a third top-level target, `nse_cli`. No physics changed
 except one reviewed exception: the two rival "Air" compositions were merged in
 favour of the NIST dry-air mixture, rounded to three decimals (G1-D3, recorded
 with its deviations in `docs/edge_cases.txt`). Threading (G2) has landed since,
-and so has the mesh estimator's standalone half (G3a) — both described in their
-own sections below; wiring the mesh into the loops and the scenario (G3b/G3c),
-track capture and the GUI panels are the rest of G3–G6.
+and so has the mesh estimator (G3a standalone, G3b wired into the loops, G3c
+into the scenario, the CLI and the CSV export) — all described in their own
+sections below. Track capture and the GUI panels are the rest of G4–G6.
 
 The previous milestone, **Phase 8 stage N5 (integral validation + close-out)** —
 the storage cask runs its design case end to end: a Cf-252-like Watt source in
@@ -734,7 +734,8 @@ would differ from `fold_flux_to_dose` by the curvature of h(E) across a bin, so
 V-P9c could only ever be an approximation; the geometric-midpoint rule both
 routes evaluate at lives in one function, `tally::bin_midpoint_energy`. Since
 G3b the wiring struct carries four mesh slots and the flight loops score them
-(below); no SCENARIO can ask for one yet — that seam is G3c.
+(below), and since G3c a SCENARIO can ask for one: `[tally.mesh]` compiles to a
+`MeshTally` that `TallySet` owns and views into the slot its `species` names.
 
 Since Phase 8 N5 the `transport::Tallies` wiring struct also carries three
 optional **per-species track-length slots** (`flux_photon` /
@@ -760,6 +761,21 @@ voxels the electron never entered — a defect that conserves the total exactly
 and only a spatial estimator can see, which is why its test is positional
 rather than a sum. Nothing draws RNG for a mesh, so a mesh-off run is
 bit-for-bit AND draw-for-draw what it was before the slots existed.
+
+Since Phase 9 G3c a `Scenario` carries **one** `MeshTallySpec` (G3-D9) and
+`TallySet` is where it becomes a tally: `make_mesh()` builds it beside
+`make_flux()` and one `switch(species)` in `view()` chooses among the four
+slots, `any` being the species-blind one. `compile()` names no tally and gains
+no branch — it never did, and the containment rule's intent (variability
+concentrates in one designated place per seam) is met by the TU that already is
+that place. `RunSetup` gains no member either: the reader is `TallySet::mesh()`.
+One `edges_MeV` serves both modes (G3c-D2), because a mode-A dose mesh weights
+each score by a `MeshResponse` built over those same bins — which is what makes
+the cross-mode identity a flip of one key rather than an approximation, and
+what `validate()`'s R25–R30 have to keep true: every throw site in `MeshGrid`,
+`MeshTally` and `MeshResponse::from_flux_to_dose` has a rule stated through the
+SAME arithmetic, so a scenario `validate()` accepts cannot throw out of
+`compile()`.
 
 ### Simulation driver — `nse/sim/` (built; engine/GUI boundary)
 
@@ -789,7 +805,13 @@ workers claiming from one atomic counter — and folds them into the caller's
 tallies in ASCENDING CHUNK INDEX under one mutex. The order is the whole point:
 execution order is free and load-balances a heavy tail, merge order is a pure
 function of `(N, chunk)`, so the same run gives bit-identical moments at one
-thread and at sixty-four. A cancel is polled before each claim and never inside
+thread and at sixty-four. Since G3c the three pieces of that arithmetic —
+`chunk_count`, `reduction_workers` and `reduction_pool_slots` — are free
+functions `run()` itself calls rather than computes inline, because a second
+reader appeared: the CLI prints a meshed run's memory footprint, and the pool
+multiple is a number that must not be spelled twice (`mesh_tally.cpp` quotes an
+avowedly illustrative figure in a refusal thrown before any run exists, and
+points at the function). A cancel is polled before each claim and never inside
 a chunk, so a cancelled run's master is the left fold of a PREFIX and is
 bit-identical to an uncancelled run of the history count it reports; an
 exception is a run-level failure, and the one belonging to the lowest chunk
@@ -889,7 +911,15 @@ which is the stage's headline seam:
   every one opens with the private `ImbueClassic` guard, so the integer columns
   are covered as well as the doubles. Nothing here throws — the dose fold
   answers `available = false` for the three things it declines, including a cell
-  index the run does not have.
+  index the run does not have, and since G3c `write_mesh_slice_csv` answers an
+  out-of-range plane the same way, with its header and no rows. That writer is
+  the mesh's export and is a **plane**, since a 3D array has no natural CSV:
+  one row per in-plane voxel with the voxel centre in cm beside it, so a row can
+  be placed whichever axis was cut. What its `value` column MEANS is a function
+  of the setup alone (the mode plus the dose table), so it is named in
+  `summary.csv`'s `mesh_quantity` row rather than in a column whose unit
+  changes — a deliberate addition to that file's contract, on G2-D10's
+  precedent, pinned by row rather than by header.
 
 ## Build & target topology
 
@@ -921,7 +951,11 @@ support library, `nse_cli_io`):
   are driven from the suite through its `COMPARE_ONLY` seam
   (`tests/process/check_cross_thread_csv_rules.cmake`): a check whose rules have
   never been watched go red reports green over nothing, which is what one of
-  those three was doing for two of the three files it compares.
+  those three was doing for two of the three files it compares. Since G3c
+  `mesh_slice.csv` is a fourth compared file, and it is the one the comparison
+  buys most from — a mesh is a per-voxel reduction whose zero samples are folded
+  in once per CHUNK, so the number of chunks a thread claimed is arithmetic that
+  has to cancel exactly.
 - `nse_cli_io` — the one piece of `nse_cli` that is NOT behind `main()`: the
   I/O-failure policy (`cli/src/cli_io.hpp`), linked by both `nse_cli` and
   `nse_tests`. It exists because "a failed write to the primary output stream

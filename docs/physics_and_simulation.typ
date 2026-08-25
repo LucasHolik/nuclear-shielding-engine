@@ -1144,6 +1144,25 @@ commit and that fold the per-voxel counts legitimately disagree with the
 number of histories run, so the state is named ("unsettled") and every
 read of it is refused rather than answered with a number that is wrong.
 
+*Asking for one, and getting it out.* A scenario file declares at most one
+mesh — its box, its voxel counts along each axis, its mode, and which
+species scores into it — and that is what the engine builds. One energy
+grid serves both modes, because a response-weighted mesh needs the same
+bins the step function is defined over; flipping the mode key and changing
+nothing else therefore switches between the two arrangements of the same
+arithmetic, which is exactly the form the cross-mode check takes.
+
+A three-dimensional array has no natural tabular form, so the export is a
+*plane*: an axis and a voxel index select it, and each row carries the two
+in-plane indices, the voxel centre in cm, the value and its relative
+error. The value is the flux of @eq:meshflux for an un-weighted mesh and
+the ambient dose per source particle for a response-weighted one; which of
+the two it is depends on the setup rather than on the row, so it is
+reported once alongside the run's other headline numbers rather than left
+to be inferred from a column whose unit moves. In the binned mode the
+slice is folded with the named conversion table on the way out, so one
+file means one thing throughout.
+
 == Statistics done honestly
 
 Per @eq:stats, every tally accumulates first and second moments *per
