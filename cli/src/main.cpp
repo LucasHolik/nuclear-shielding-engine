@@ -552,8 +552,15 @@ int command_run(const Options &options)
   if(mesh != nullptr)
   {
     const MeshPlane plane = mesh_plane(mesh->grid(), options.mesh_axis);
-    mesh_index = options.has_mesh_slice ? options.mesh_index : plane.middle;
-    if(mesh_index >= plane.count)
+    // COMPARED IN THE FLAG'S OWN WIDTH, before it is narrowed to the
+    // std::size_t the grid indexes with. On a machine where size_t is the
+    // narrower of the two, an index above SIZE_MAX would truncate and land
+    // INSIDE the mesh, so a user who typed a plane that does not exist would
+    // silently be handed a different one - which is the same defect
+    // scenario_io.cpp's count_value guards the same step against, and the one
+    // this flag's nine refusals exist to rule out.
+    if(options.has_mesh_slice &&
+       options.mesh_index >= static_cast<std::uint64_t>(plane.count))
       return usage("--mesh-slice " + std::string(axis_name(options.mesh_axis)) +
                    ":" + std::to_string(options.mesh_index) +
                    " is past this mesh, which is " +
@@ -562,6 +569,9 @@ int command_run(const Options &options)
                    std::to_string(mesh->grid().nz()) + " voxels, so " +
                    axis_name(options.mesh_axis) + " runs 0 to " +
                    std::to_string(plane.count - 1));
+    mesh_index = options.has_mesh_slice
+                     ? static_cast<std::size_t>(options.mesh_index)
+                     : plane.middle;
   }
   else if(options.has_mesh_slice)
   {
@@ -594,21 +604,23 @@ int command_run(const Options &options)
     {
       const std::uint64_t copies = nse::sim::reduction_pool_slots(
           opts.threads, nse::sim::chunk_count(scenario.histories, opts.chunk));
-      // 41 bytes per accumulator, taken from the tally's own arithmetic.
-      const double bytes =
-          static_cast<double>(mesh->accumulators()) *
-          static_cast<double>(sizeof(nse::tally::MomentAccumulator) +
-                              sizeof(double) + sizeof(unsigned char));
-      const auto mib = [](double b) {
-        return static_cast<std::uint64_t>(b / (1024.0 * 1024.0) + 0.5);
-      };
+      // BOTH HALVES OF THE FIGURE COME FROM THE TALLY LAYER, not just the
+      // multiple: nse::tally::mebibytes is the same function MeshTally's cap
+      // refusal quotes, so the number a user is refused with and the number
+      // they are told before a run cannot drift apart the day an accumulator's
+      // size changes. Re-deriving `41` here would have been the third
+      // transcription G3c-D11 exists to prevent, one seam over.
+      const double accumulators = static_cast<double>(mesh->accumulators());
       std::cerr << "  mesh     : " << mesh->grid().nx() << " x "
                 << mesh->grid().ny() << " x " << mesh->grid().nz()
                 << " voxels x " << mesh->bins() << " bin"
                 << (mesh->bins() == 1 ? "" : "s") << ", "
-                << mesh->accumulators() << " accumulators (" << mib(bytes)
-                << " MiB per tally, " << mib(bytes * double(copies))
-                << " MiB across " << copies << " copies)\n";
+                << mesh->accumulators() << " accumulators ("
+                << nse::tally::accumulator_mebibytes(accumulators)
+                << " per tally, "
+                << nse::tally::accumulator_mebibytes(
+                       accumulators * static_cast<double>(copies))
+                << " across " << copies << " copies)\n";
     }
   }
 

@@ -11,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -92,6 +93,24 @@ TEST_CASE("MeshGrid refuses a box it cannot lay voxels over", "[tally][mesh]")
   // A positive extent too small to divide: the voxel edge underflows to zero.
   REQUIRE_THROWS_AS(MeshGrid({0, 0, 0}, {5e-324, 1, 1}, 4, 4, 4),
                     std::invalid_argument);
+  // AND THE OTHER END OF THE SAME RULE, which the corner check above does NOT
+  // reach: both corners are finite and hi > lo on every axis, and the EXTENT
+  // still overflows. Accepted, this is the silent failure the whole file is
+  // about - voxel_volume() would be +inf, so every voxel_flux() reads exactly
+  // 0.0 however much was scored, and every voxel_centre() is +inf, so no row
+  // a reader is handed can be placed.
+  const double big = std::numeric_limits<double>::max();
+  REQUIRE_THROWS_AS(MeshGrid({-big, 0, 0}, {big, 1, 1}, 2, 2, 2),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(MeshGrid({0, -big, 0}, {1, big, 1}, 2, 2, 2),
+                    std::invalid_argument);
+  REQUIRE_THROWS_AS(MeshGrid({0, 0, -big}, {1, 1, big}, 2, 2, 2),
+                    std::invalid_argument);
+  // ... and one voxel per axis does not save it: the count only divides.
+  REQUIRE_THROWS_AS(MeshGrid({-big, -big, -big}, {big, big, big}, 1, 1, 1),
+                    std::invalid_argument);
+  // Just under it is legal, and is the boundary the rule sits on.
+  REQUIRE_NOTHROW(MeshGrid({-big / 2, 0, 0}, {big / 2, 1, 1}, 2, 2, 2));
 
   // 1 x 1 x 1 is legal and useful: it is the whole-geometry degenerate mesh
   // the total-length identity is easiest to read against.

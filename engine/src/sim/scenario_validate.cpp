@@ -1,6 +1,7 @@
 #include "nse/sim/scenario.hpp"
 
 #include "nse/data/data_set.hpp"
+#include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
 
 #include <cmath>
@@ -216,8 +217,15 @@ std::string because(const std::string &error)
   return error.empty() ? std::string(".") : " (" + error + ").";
 }
 
-// The geometric bin midpoint fold_flux_to_dose uses.
-double bin_mid(double lo, double hi) { return std::sqrt(lo * hi); }
+// The geometric bin midpoint fold_flux_to_dose uses - THROUGH its own
+// definition, not a second transcription of it. dose.hpp says why that matters
+// and this file is the third reader: R18 and R30 both promise that a
+// coefficient they accept is one the fold can actually evaluate, and a promise
+// made in a re-spelled `sqrt(lo * hi)` is one that is free to stop being true.
+double bin_mid(double lo, double hi)
+{
+  return tally::bin_midpoint_energy(lo, hi);
+}
 
 // R17 + R18 for one species' flux tally, in two halves.
 //
@@ -339,9 +347,18 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
 // engine's constructors so closely: a scenario validate() accepted must not
 // throw out of compile(). Every throw site in MeshGrid, MeshTally and
 // MeshResponse::from_flux_to_dose therefore has a rule here, checked through
-// the SAME arithmetic rather than a paraphrase of it - including the two
+// the SAME arithmetic rather than a paraphrase of it - including the three
 // nobody would think to write down (the voxel product overflowing std::size_t,
-// and a box small enough that a voxel edge underflows to zero).
+// a box small enough that a voxel edge underflows to zero, and one large
+// enough that the extent overflows to infinity).
+//
+// ONE THING THAT IS NOT COVERED, AND CANNOT BE: std::bad_alloc. Raise
+// max_accumulators past what the machine can allocate and the accumulator
+// array fails to allocate inside compile(). That is a resource failure and not
+// a defect in the scenario - no rule stated over the file's own values can
+// predict it, the cap is the mechanism a user has for saying how much memory
+// they meant, and the CLI reports it as a run failure. The contract above is
+// over the engine's own THROWN REFUSALS, which is what a rule can promise.
 void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
 {
   const std::string label = "mesh tally";
@@ -453,12 +470,20 @@ void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
     return; // every rule below divides by a count or spans the box
 
   // R25, third half, and the one nobody would think to write down: a box that
-  // is positive but too SMALL to divide. MeshGrid computes each voxel edge as
-  // extent/count and refuses one that underflowed to zero, because a
-  // zero-volume voxel is the division by zero the extent check exists to stop.
-  // Same arithmetic here, so the rule and the constructor cannot disagree.
+  // is positive but too SMALL to divide, or so large that the extent itself
+  // overflows. MeshGrid computes each voxel edge as extent/count and refuses
+  // both ends, because a zero-volume voxel is the division by zero the extent
+  // check exists to stop and an INFINITE one is the division by infinity that
+  // makes every voxel read exactly 0.0 however much was scored into it. Both
+  // are checked here through the SAME expression the constructor uses, so the
+  // rule and the constructor cannot disagree.
+  //
+  // The overflow end is not the corner check above: both corners can be finite
+  // (lo = -DBL_MAX, hi = +DBL_MAX) and still be a box no arithmetic survives.
   for(std::size_t a = 0; a < 3; ++a)
-    if(!((hi[a] - lo[a]) / static_cast<double>(counts[a]) > 0.0))
+  {
+    const double edge = (hi[a] - lo[a]) / static_cast<double>(counts[a]);
+    if(!(edge > 0.0))
     {
       out.push_back(label + ": the box's " + kAxes[a] + " extent (" +
                     num(hi[a] - lo[a]) + " cm) divided into " +
@@ -467,6 +492,17 @@ void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
                     "box or fewer voxels.");
       return;
     }
+    if(!std::isfinite(edge))
+    {
+      out.push_back(label + ": the box's " + kAxes[a] +
+                    " extent overflows to infinity (low corner " + num(lo[a]) +
+                    " cm to high corner " + num(hi[a]) +
+                    " cm), so every voxel edge is infinite and every voxel "
+                    "would report exactly zero; use a box the geometry fits "
+                    "in.");
+      return;
+    }
+  }
 
   // R28, second half: the edge grid, when this mesh NEEDS one. Mode B's bins
   // are these edges; mode A needs them whenever a dose table is named, because
