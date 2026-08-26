@@ -175,6 +175,30 @@ bool spellable(data::neutron::ThermalLaw v)
   return false;
 }
 
+bool spellable(MeshSpecies v)
+{
+  switch(v)
+  {
+  case MeshSpecies::any:
+  case MeshSpecies::photon:
+  case MeshSpecies::neutron:
+  case MeshSpecies::electron:
+    return true;
+  }
+  return false;
+}
+
+bool spellable(tally::MeshMode v)
+{
+  switch(v)
+  {
+  case tally::MeshMode::ResponseWeighted:
+  case tally::MeshMode::EnergyBinned:
+    return true;
+  }
+  return false;
+}
+
 // The one message R24 has, everywhere it fires. The numeric value is in it
 // because that is the only thing a caller can act on: the field holds no name.
 template <class E> std::string unspellable(const std::string &what, E value)
@@ -279,6 +303,260 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
   // FluxToDoseTable hard-errors outside its grid, and a run must not die at
   // the fold after minutes of transport. (A name with edge whitespace was
   // rejected above, so the lookup below cannot misreport one as "unknown".)
+  if(spec.dose_table.empty())
+    return;
+  const tally::FluxToDoseTable *table = tally::find_dose_table(spec.dose_table);
+  if(table == nullptr)
+  {
+    std::string known;
+    for(std::string_view n : tally::dose_table_names())
+      known += (known.empty() ? "" : ", ") + std::string(n);
+    out.push_back(label + ": unknown dose table '" + spec.dose_table +
+                  "'. Known tables: " + known + ".");
+    return;
+  }
+  for(std::size_t b = 0; b + 1 < spec.edges_MeV.size(); ++b)
+  {
+    const double mid = bin_mid(spec.edges_MeV[b], spec.edges_MeV[b + 1]);
+    if(mid < table->e_min() || mid > table->e_max())
+    {
+      out.push_back(label + ": bin " + ordinal(b) + " has midpoint " +
+                    num(mid) + " MeV, outside the coverage of dose table '" +
+                    spec.dose_table + "' (" + num(table->e_min()) + " to " +
+                    num(table->e_max()) + " MeV).");
+      return; // one message per tally is enough to act on
+    }
+  }
+}
+
+// R25 - R30: the mesh tally (G3c-D12).
+//
+// SAME SPLIT AS check_flux_tally ABOVE, for the same reason: the canonical form
+// writes every key whether the mesh is on or off, so REPRESENTABILITY is
+// checked either way and only the SEMANTICS are scoped by `enabled`.
+//
+// THE CONTRACT THIS FUNCTION IS HELD TO, and the reason its rules follow the
+// engine's constructors so closely: a scenario validate() accepted must not
+// throw out of compile(). Every throw site in MeshGrid, MeshTally and
+// MeshResponse::from_flux_to_dose therefore has a rule here, checked through
+// the SAME arithmetic rather than a paraphrase of it - including the two
+// nobody would think to write down (the voxel product overflowing std::size_t,
+// and a box small enough that a voxel edge underflows to zero).
+void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
+{
+  const std::string label = "mesh tally";
+  const char *const kAxes[] = {"x", "y", "z"};
+  const double lo[] = {spec.lo_cm.x, spec.lo_cm.y, spec.lo_cm.z};
+  const double hi[] = {spec.hi_cm.x, spec.hi_cm.y, spec.hi_cm.z};
+  const std::size_t counts[] = {spec.nx, spec.ny, spec.nz};
+
+  // --- representability, enabled or not ----------------------------------
+  bool representable = true;
+
+  // R24's half, first: every rule below reads `mode`, and a value none of them
+  // matches would quietly narrow the rest of this function rather than merely
+  // producing an unwritable file.
+  if(!spellable(spec.species))
+  {
+    out.push_back(unspellable(label + ": species", spec.species));
+    representable = false;
+  }
+  if(!spellable(spec.mode))
+  {
+    out.push_back(unspellable(label + ": mode", spec.mode));
+    representable = false;
+  }
+
+  // R25, first half: the corners, which MeshGrid refuses non-finite.
+  for(std::size_t a = 0; a < 3; ++a)
+  {
+    if(!std::isfinite(lo[a]))
+    {
+      out.push_back(label + ": box low corner " + kAxes[a] + " is " +
+                    num(lo[a]) + " cm, which no scenario file can carry.");
+      representable = false;
+    }
+    if(!std::isfinite(hi[a]))
+    {
+      out.push_back(label + ": box high corner " + kAxes[a] + " is " +
+                    num(hi[a]) + " cm, which no scenario file can carry.");
+      representable = false;
+    }
+  }
+
+  // R28, first half: finiteness of the edge grid, the way R17 does it.
+  for(std::size_t i = 0; i < spec.edges_MeV.size(); ++i)
+    if(!std::isfinite(spec.edges_MeV[i]))
+    {
+      out.push_back(label + ": energy edge " + ordinal(i) + " is " +
+                    num(spec.edges_MeV[i]) +
+                    " MeV, which no scenario file can carry (only the two "
+                    "electron cuts and electron_s_max admit a non-finite "
+                    "value).");
+      representable = false;
+    }
+
+  // R29, first half: the table name as TEXT, which is a file question.
+  if(!printable_ascii(spec.dose_table))
+  {
+    out.push_back(label +
+                  ": dose table name must be printable ASCII (it is written to "
+                  "the scenario file verbatim).");
+    representable = false;
+  }
+  else if(has_edge_space(spec.dose_table))
+  {
+    out.push_back(edge_space(label, "dose table"));
+    representable = false;
+  }
+
+  // R27, first half: the cap is a key, so it is held to its range whether or
+  // not the mesh is on - a 0 in the file is wrong in the file.
+  if(spec.max_accumulators < 1)
+  {
+    out.push_back(label + ": max_accumulators is 0, must be at least 1.");
+    representable = false;
+  }
+
+  // A mesh that cannot be written is already reported; piling the semantic
+  // rules on top would only bury the sentence the user must act on.
+  if(!spec.enabled || !representable)
+    return;
+
+  // --- semantics, only when the mesh is on -------------------------------
+
+  // R25, second half: an ordered box, NAMING THE AXIS. This is the whole
+  // argument for three scalar count keys and a per-axis message rather than a
+  // rule that speaks about `counts[2]`.
+  bool box_ok = true;
+  for(std::size_t a = 0; a < 3; ++a)
+    if(!(hi[a] > lo[a]))
+    {
+      out.push_back(label + ": box high corner " + kAxes[a] + " (" +
+                    num(hi[a]) + " cm) is not above low corner " + kAxes[a] +
+                    " (" + num(lo[a]) +
+                    " cm); a mesh needs a positive extent "
+                    "on every axis.");
+      box_ok = false;
+    }
+
+  // R26: the counts.
+  bool counts_ok = true;
+  for(std::size_t a = 0; a < 3; ++a)
+    if(counts[a] < 1)
+    {
+      out.push_back(label + ": n" + kAxes[a] +
+                    " is 0, must be at least 1 voxel.");
+      counts_ok = false;
+    }
+  if(!box_ok || !counts_ok)
+    return; // every rule below divides by a count or spans the box
+
+  // R25, third half, and the one nobody would think to write down: a box that
+  // is positive but too SMALL to divide. MeshGrid computes each voxel edge as
+  // extent/count and refuses one that underflowed to zero, because a
+  // zero-volume voxel is the division by zero the extent check exists to stop.
+  // Same arithmetic here, so the rule and the constructor cannot disagree.
+  for(std::size_t a = 0; a < 3; ++a)
+    if(!((hi[a] - lo[a]) / static_cast<double>(counts[a]) > 0.0))
+    {
+      out.push_back(label + ": the box's " + kAxes[a] + " extent (" +
+                    num(hi[a] - lo[a]) + " cm) divided into " +
+                    std::to_string(counts[a]) +
+                    " voxels underflows to a zero-width voxel; use a larger "
+                    "box or fewer voxels.");
+      return;
+    }
+
+  // R28, second half: the edge grid, when this mesh NEEDS one. Mode B's bins
+  // are these edges; mode A needs them whenever a dose table is named, because
+  // the response is a step function over them (G3c-D2). Mode A with no table
+  // is plain track-length flux and needs none.
+  const bool needs_edges =
+      spec.mode == tally::MeshMode::EnergyBinned || !spec.dose_table.empty();
+  if(needs_edges)
+  {
+    if(spec.edges_MeV.size() < 2)
+    {
+      out.push_back(
+          label + ": needs at least 2 energy edges, has " +
+          std::to_string(spec.edges_MeV.size()) +
+          (spec.mode == tally::MeshMode::EnergyBinned
+               ? " (they are an energy_binned mesh's bins)."
+               : " (a response_weighted mesh weights each score by a step "
+                 "function over these bins; clear dose_table for plain "
+                 "track-length flux)."));
+      return;
+    }
+    for(std::size_t i = 0; i < spec.edges_MeV.size(); ++i)
+    {
+      if(!(spec.edges_MeV[i] > 0.0))
+      {
+        out.push_back(label + ": energy edge " + ordinal(i) + " is " +
+                      num(spec.edges_MeV[i]) +
+                      " MeV, must be finite and greater than 0.");
+        return;
+      }
+      if(i > 0 && !(spec.edges_MeV[i] > spec.edges_MeV[i - 1]))
+      {
+        out.push_back(label + ": energy edge " + ordinal(i) + " (" +
+                      num(spec.edges_MeV[i]) + " MeV) is not above edge " +
+                      ordinal(i - 1) + " (" + num(spec.edges_MeV[i - 1]) +
+                      " MeV).");
+        return;
+      }
+    }
+  }
+
+  // R27, second half: the accumulator budget, THROUGH THE SAME ARITHMETIC
+  // MeshGrid and MeshTally::checked_size use - overflow tests included. A
+  // paraphrase here would be a second definition of the one number whose
+  // refusal message is the first, in the decision (G3-D6) that exists because
+  // a prose figure drifted from its own arithmetic.
+  const std::size_t limit = static_cast<std::size_t>(-1);
+  if(spec.nx > limit / spec.ny || spec.nx * spec.ny > limit / spec.nz)
+  {
+    out.push_back(label + ": " + std::to_string(spec.nx) + " x " +
+                  std::to_string(spec.ny) + " x " + std::to_string(spec.nz) +
+                  " voxels is more than this machine can index; the "
+                  "accumulator cap (" +
+                  std::to_string(spec.max_accumulators) +
+                  ") is far below it anyway.");
+    return;
+  }
+  const std::size_t voxels = spec.nx * spec.ny * spec.nz;
+  // Mode A holds ONE accumulator per voxel; mode B holds one per bin. Taken
+  // from the mode rather than from whether edges are present, which is what
+  // makes a mode-A mesh with a fourteen-bin response cost 1 per voxel and not
+  // 14 - the response is a weighting, not a dimension.
+  const std::size_t bins = spec.mode == tally::MeshMode::EnergyBinned
+                               ? spec.edges_MeV.size() - 1
+                               : 1;
+  if(voxels > limit / bins)
+  {
+    out.push_back(label + ": " + std::to_string(voxels) + " voxels x " +
+                  std::to_string(bins) +
+                  " energy bins is more than this machine can index.");
+    return;
+  }
+  if(voxels * bins > spec.max_accumulators)
+  {
+    out.push_back(label + ": " + std::to_string(voxels * bins) +
+                  " accumulators (" + std::to_string(spec.nx) + " x " +
+                  std::to_string(spec.ny) + " x " + std::to_string(spec.nz) +
+                  " voxels x " + std::to_string(bins) + " energy bin" +
+                  (bins == 1 ? "" : "s") + ") exceeds max_accumulators (" +
+                  std::to_string(spec.max_accumulators) +
+                  "). Use fewer voxels or fewer energy bins, or raise "
+                  "max_accumulators deliberately - the reduction holds one "
+                  "copy of this per pool slot as well as the master.");
+    return;
+  }
+
+  // R29, second half, and R30: a named table must exist AND cover every bin
+  // midpoint. Load-bearing twice over here: without it
+  // MeshResponse::from_flux_to_dose throws std::out_of_range from inside
+  // compile(), where validate() has already said the scenario is fine.
   if(spec.dose_table.empty())
     return;
   const tally::FluxToDoseTable *table = tally::find_dose_table(spec.dose_table);
@@ -857,6 +1135,16 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   check_flux_tally(s.tallies.photon, "photon", out);
   check_flux_tally(s.tallies.neutron, "neutron", out);
   check_flux_tally(s.tallies.electron, "electron", out);
+
+  // --- R25-R30: the mesh tally -------------------------------------------
+  //
+  // A RULE THAT WAS CONSIDERED AND REJECTED: refusing `species = neutron` when
+  // `physics.neutrons` is off. The flux sections have no such rule - an enabled
+  // neutron flux tally in a photon run is legal and scores nothing (R19 is
+  // about the SOURCE, not the tallies) - and a mesh of zeros is a legitimate
+  // answer to a legitimate question. Adding it for the mesh alone would make
+  // the two tally families disagree about the same situation.
+  check_mesh_tally(s.tallies.mesh, out);
 
   return out;
 }

@@ -36,13 +36,24 @@ endif()
 
 set(failures "")
 
-# The two headers are the SHIPPED ones, copied from write_deposition_csv and
-# write_spectrum_csv in engine/src/sim/report.cpp. If a column is ever renamed
+# The headers are the SHIPPED ones, copied from write_deposition_csv,
+# write_spectrum_csv and write_mesh_slice_csv in engine/src/sim/report.cpp. If a column is ever renamed
 # there these fixtures go stale - but stale in the direction that matters is
 # impossible: the rule under test now ignores the header entirely, and these are
 # here so that a header which once satisfied it cannot start doing so again.
 set(dep_header "cell,label,material,volume_cm3,deposited_MeV_per_history,rel_error")
 set(spec_header "cell,label,bin,e_lo_MeV,e_hi_MeV,flux_per_cm2_per_history,rel_error")
+# And write_mesh_slice_csv's. Its second-to-last column is `value`, a column
+# name with no digit in it, so this header could not satisfy the non-zero rule
+# even under the OLD scan that read the first line - which is worth knowing,
+# and is belt-and-braces rather than the live mechanism: the scan skips the
+# header outright now, so no header can score whatever it is called. MEASURED,
+# because the difference matters: renaming this fixture's column to
+# `value_cm2` - the exact shape that once killed the rule for two files - does
+# NOT redden this case, and it should not, because the script is immune to it
+# by construction rather than by the column's spelling. The three headers are
+# here to stay realistic against the day that changes.
+set(mesh_header "i,j,axis,slice_index,x_cm,y_cm,z_cm,value,rel_error")
 
 # Write one arm pair. `t1` and `tn` get the SAME bytes unless `tn_body` says
 # otherwise, because every rule but the comparison itself is about files that
@@ -54,10 +65,13 @@ function(write_case dir header body)
   endif()
   file(REMOVE_RECURSE "${WORKDIR}/${dir}")
   file(MAKE_DIRECTORY "${WORKDIR}/${dir}/t1" "${WORKDIR}/${dir}/tn")
-  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv)
+  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv
+               mesh_slice.csv)
     set(h "${spec_header}")
     if(name STREQUAL "deposition.csv")
       set(h "${dep_header}")
+    elseif(name STREQUAL "mesh_slice.csv")
+      set(h "${mesh_header}")
     endif()
     file(WRITE "${WORKDIR}/${dir}/t1/${name}" "${h}\n${body}")
     file(WRITE "${WORKDIR}/${dir}/tn/${name}" "${h}\n${tn_body}")
@@ -99,14 +113,18 @@ endif()
 # 3. RULE 3, ON EVERY COMPARED FILE. This is the one that was broken: the two
 #    spectra passed on their header alone while deposition.csv was caught, so a
 #    case reading only "did it fail" would have gone green over a check working
-#    for one file in three. Each name must appear in the report.
+#    for one file in three. Each name must appear in the report - which is why
+#    mesh_slice.csv was added to the list ABOVE as well as to the script: a
+#    fourth compared file that nothing here names is a fourth file whose rule 3
+#    nobody has watched go red.
 write_case(zeros "" "0,Steel liner,Steel,3.5,0,0\n")
 compare(zeros code text)
 if(code EQUAL 0)
   list(APPEND failures
-    "three identical files of zeros passed - rule 3 is not connected")
+    "four identical files of zeros passed - rule 3 is not connected")
 else()
-  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv)
+  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv
+               mesh_slice.csv)
     if(NOT text MATCHES "${name} has [0-9]+ data rows and not one non-zero")
       list(APPEND failures
         "${name} scored nothing and was NOT reported. A column name is not \
@@ -154,11 +172,12 @@ write_case(semicolon ""
 compare(semicolon code text)
 if(code EQUAL 0)
   list(APPEND failures
-    "three files of zeros passed because one cell label carries a semicolon - \
+    "four files of zeros passed because one cell label carries a semicolon - \
 the rows were read as CMake list fragments and a fragment of the LABEL scored, \
 so rule 3 is dead for any run whose labels contain one")
 else()
-  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv)
+  foreach(name deposition.csv photon_spectrum.csv neutron_spectrum.csv
+               mesh_slice.csv)
     if(NOT text MATCHES "${name} has 2 data rows and not one non-zero")
       list(APPEND failures
         "${name} has 2 data rows, one of them carrying a semicolon in its cell \
@@ -175,6 +194,6 @@ if(NOT failures STREQUAL "")
 endif()
 
 message(STATUS
-  "cross-thread CSV check: the comparison, the non-zero rule on all three "
+  "cross-thread CSV check: the comparison, the non-zero rule on all four "
   "files - including with a semicolon in a cell label - and the "
   "chunks-over-threads arithmetic each made to fail")

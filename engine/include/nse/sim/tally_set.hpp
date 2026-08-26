@@ -43,6 +43,7 @@
 
 #include "nse/sim/scenario.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/transport_loop.hpp"
 
@@ -95,6 +96,18 @@ public:
     return deposition_ ? &*deposition_ : nullptr;
   }
 
+  // THE SCENARIO'S ONE MESH (G3-D9), whichever of the engine's four slots its
+  // `species` puts it in. Null when the scenario asked for none.
+  //
+  // This is the whole reader: RunSetup needs no new member, because it already
+  // hands out tallies(). The plan's containment rule ("a new tally kind is one
+  // branch in scenario_compile.cpp") predates this class - compile() names no
+  // tally at all today, and putting the FIRST tally name into it would be the
+  // regression, not the fix. The rule's INTENT, that variability concentrates
+  // in one designated place per seam, is met by the TU that already is that
+  // place: tally_set.cpp, beside make_flux.
+  const tally::MeshTally *mesh() const { return mesh_ ? &*mesh_ : nullptr; }
+
 private:
   TallySpec spec_;
   std::vector<double> volumes_;
@@ -102,6 +115,7 @@ private:
   std::optional<tally::TrackLengthTally> flux_neutron_;
   std::optional<tally::TrackLengthTally> flux_electron_;
   std::optional<tally::EnergyDepositionTally> deposition_;
+  std::optional<tally::MeshTally> mesh_;
 };
 
 } // namespace nse::sim

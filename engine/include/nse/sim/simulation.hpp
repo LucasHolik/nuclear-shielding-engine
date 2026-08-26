@@ -147,4 +147,41 @@ private:
   const physics::NeutronProcessManager *npm_ = nullptr;
 };
 
+// --- the reduction's own arithmetic, as functions (G3c-D11) -----------------
+//
+// These three ARE what Simulation::run computes, called by it rather than
+// mirrored: the chunk count, the worker count and how many copies of each
+// tally a run allocates. They are here because a SECOND reader appeared - the
+// CLI prints a meshed run's memory footprint before starting it, and a mesh is
+// the first tally big enough for that number to matter.
+//
+// The alternative was to spell the pool multiple a third time. It is already
+// written twice (here, and illustratively in mesh_tally.cpp's refusal, whose
+// comment points at this function), and a third copy in the CLI is exactly how
+// a printed figure comes to disagree with the allocation it describes - which
+// is the defect G3-D6 exists to have corrected once already. It cannot be
+// fixed by moving a constant into the tally layer instead: sim depends on
+// tally, not the reverse.
+//
+// This is a MOVE and not a change: the reduction's structure, back-pressure
+// and scheduling are untouched, and the existing reduction cases are its A/B.
+
+// Chunks of `chunk` histories, the last one short. Written to avoid the
+// overflow (n + chunk - 1) would hit for an n near the top of the range, where
+// a run that asked for everything would come back one chunk.
+std::uint64_t chunk_count(std::uint64_t histories, std::uint64_t chunk);
+
+// How many workers a run will actually use. `threads == 0` means every core;
+// either way it is capped at the chunk count, because a worker with no chunk
+// to claim is a thread created to do nothing (G2-D6). Never 0: worker 0 is the
+// calling thread.
+unsigned reduction_workers(unsigned threads, std::uint64_t chunks);
+
+// How many copies of each wired tally a run allocates: one per partial in the
+// back-pressure pool, PLUS the master the chunks merge into. This is the
+// number to multiply a tally's own footprint by, which is why the master is in
+// it - a caller asking "what will this cost" is not asking about the pool
+// alone.
+std::uint64_t reduction_pool_slots(unsigned threads, std::uint64_t chunks);
+
 } // namespace nse::sim

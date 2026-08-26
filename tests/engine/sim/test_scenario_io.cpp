@@ -14,6 +14,7 @@
 
 #include "nse/data/data_set.hpp"
 #include "nse/data/presets.hpp"
+#include "nse/tally/mesh_tally.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -44,7 +45,10 @@ namespace
 // A scenario exercising every branch the writer has: two shells, one naming a
 // preset and one carrying an inline composition; a Watt source; the electron
 // switches with one finite cut and one +inf; all three flux tallies, one of
-// them disabled with an empty edge list and no dose table.
+// them disabled with an empty edge list and no dose table; and an enabled
+// mesh tally in the mode and species that are NOT its defaults, with three
+// different voxel counts, so that a writer or reader that transposed two axes
+// would fail the round trip rather than pass it symmetrically.
 Scenario sample()
 {
   Scenario s;
@@ -120,6 +124,22 @@ Scenario sample()
   s.tallies.photon.edges_MeV = {0.01, 10.0};
   s.tallies.photon.dose_table = "icru95_photon";
   s.tallies.electron.enabled = false;
+
+  nse::sim::MeshTallySpec &mesh = s.tallies.mesh;
+  mesh.enabled = true;
+  mesh.species = nse::sim::MeshSpecies::neutron;
+  mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  mesh.lo_cm = {-50.0, -50.0, -50.0};
+  mesh.hi_cm = {50.0, 50.0, 50.0};
+  mesh.nx = 2;
+  mesh.ny = 3;
+  mesh.nz = 4;
+  mesh.edges_MeV = {1e-8, 1.0 / 3.0, 20.0};
+  mesh.dose_table = "icrp74_neutron";
+  // Deliberately NOT the default: a cap read back as
+  // tally::kDefaultMeshAccumulatorCap because the reader dropped the key
+  // would look identical to one read correctly.
+  mesh.max_accumulators = 4096;
   return s;
 }
 
@@ -953,5 +973,157 @@ TEST_CASE("a directory is refused as a directory", "[sim][scenario_io]")
     CHECK(ex.line() == 0);
     CHECK_THAT(ex.detail(),
                Catch::Matchers::ContainsSubstring("is a directory"));
+  }
+}
+
+// ===========================================================================
+// [tally.mesh] (stage G3c): the optional section, and the additive promise
+// ===========================================================================
+
+TEST_CASE("[tally.mesh] is optional on read: a file without it still loads",
+          "[sim][scenario_io][mesh]")
+{
+  // THE ADDITIVE PROMISE, driven rather than asserted in prose
+  // (docs/scenario_format.md 6). kMinimal has no [tally.mesh] and MUST NOT
+  // GAIN ONE - it is this fixture precisely because it is a version-1 file
+  // written before the section existed.
+  REQUIRE(std::string(kMinimal).find("[tally.mesh]") == std::string::npos);
+
+  const Scenario back = read_scenario(kMinimal, "<memory>");
+  const nse::sim::MeshTallySpec &m = back.tallies.mesh;
+  CHECK_FALSE(m.enabled);
+  CHECK(m.species == nse::sim::MeshSpecies::any);
+  CHECK(m.mode == nse::tally::MeshMode::ResponseWeighted);
+  CHECK(m.nx == 1);
+  CHECK(m.ny == 1);
+  CHECK(m.nz == 1);
+  CHECK(m.edges_MeV.empty());
+  CHECK(m.dose_table.empty());
+  CHECK(m.max_accumulators == nse::tally::kDefaultMeshAccumulatorCap);
+  // Whole-struct, so a field added later without a default here is caught by
+  // this case rather than by the first run that reads it.
+  CHECK(m == nse::sim::MeshTallySpec{});
+}
+
+TEST_CASE("[tally.mesh] is written ALWAYS, and last",
+          "[sim][scenario_io][mesh]")
+{
+  // Always, because a section that appeared only when the mesh was on would be
+  // a file whose SHAPE depends on a switch - which is what section 5 exists to
+  // rule out, and what every consumer downstream would then have to
+  // special-case. Last, because that makes the writer's change to every file
+  // already committed a pure append.
+  Scenario off = sample();
+  off.tallies.mesh = nse::sim::MeshTallySpec{};
+  const std::string text = write_scenario(off);
+  REQUIRE_THAT(text, Catch::Matchers::ContainsSubstring("[tally.mesh]"));
+  REQUIRE_THAT(text, Catch::Matchers::ContainsSubstring("enabled = false"));
+  CHECK(text.find("[tally.mesh]") > text.find("[tally.flux.electron]"));
+  // Nothing after it but its own keys: it is the tail of the file.
+  CHECK(text.find('[', text.find("[tally.mesh]") + 1) == std::string::npos);
+
+  // And a defaulted section survives the trip, so `nse_cli print` on a file
+  // that never had one is idempotent from the second write on.
+  CHECK(read_scenario(text, "<memory>").tallies.mesh ==
+        nse::sim::MeshTallySpec{});
+  CHECK(write_scenario(read_scenario(text, "<memory>")) == text);
+}
+
+TEST_CASE("[tally.mesh] round-trips every key", "[sim][scenario_io][mesh]")
+{
+  const std::string text = write_scenario(sample());
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("species = neutron"));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("mode = energy_binned"));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("nx = 2"));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("ny = 3"));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("nz = 4"));
+  CHECK_THAT(text,
+             Catch::Matchers::ContainsSubstring("max_accumulators = 4096"));
+
+  const nse::sim::MeshTallySpec &back =
+      read_scenario(text, "<memory>").tallies.mesh;
+  CHECK(back == sample().tallies.mesh);
+  // The bit-exact claim, stated for the one list this section carries.
+  CHECK(back.edges_MeV[1] == 1.0 / 3.0);
+}
+
+TEST_CASE("[tally.mesh] is complete when present", "[sim][scenario_io][mesh]")
+{
+  // OPTIONAL ON READ, COMPLETE WHEN PRESENT. The asymmetry is the whole of the
+  // additive promise; a half-specified mesh would be a second, weaker shape of
+  // the format for no gain, so a section that IS there is held to the same
+  // "every key required" rule as the rest of the file.
+  const std::string base = write_scenario(sample());
+  const std::size_t at = base.find("nz = 4\n");
+  REQUIRE(at != std::string::npos);
+  std::string missing = base;
+  missing.erase(at, std::string("nz = 4\n").size());
+  try
+  {
+    read_scenario(missing, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(),
+               Catch::Matchers::ContainsSubstring("missing required key 'nz'"));
+  }
+
+  // S4 and S6 reach it like any other section: an unknown key, and a repeat.
+  std::string unknown = base;
+  unknown.replace(unknown.find("nz = 4"), 6, "nzz = 4");
+  try
+  {
+    read_scenario(unknown, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(),
+               Catch::Matchers::ContainsSubstring("unknown key 'nzz'"));
+  }
+
+  try
+  {
+    read_scenario(base + "\n[tally.mesh]\n", "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(),
+               Catch::Matchers::ContainsSubstring("appears more than once"));
+  }
+}
+
+TEST_CASE("[tally.mesh]'s enums list what they accept",
+          "[sim][scenario_io][mesh]")
+{
+  const std::string base = write_scenario(sample());
+  std::string bad_species = base;
+  bad_species.replace(bad_species.find("species = neutron\nmode"), 17,
+                      "species = muon   ");
+  try
+  {
+    read_scenario(bad_species, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(), Catch::Matchers::ContainsSubstring(
+                                "any, photon, neutron, electron"));
+  }
+
+  std::string bad_mode = base;
+  bad_mode.replace(bad_mode.find("mode = energy_binned"), 20,
+                   "mode = dose_weighted");
+  try
+  {
+    read_scenario(bad_mode, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(), Catch::Matchers::ContainsSubstring(
+                                "response_weighted, energy_binned"));
   }
 }

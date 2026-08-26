@@ -13,6 +13,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
@@ -306,6 +308,93 @@ TEST_CASE("A mode-A dose map equals a mode-B spectrum folded afterwards",
   }
   // The identity is worthless over an all-zero mesh.
   REQUIRE(non_zero > 20);
+}
+
+TEST_CASE("V-P9c negative control: a CONTINUOUS response does NOT equal "
+          "mode B",
+          "[tally][mesh]")
+{
+  // THE CONTROL THE GATE ASKS FOR, and the reason G3-D5 makes the response a
+  // step function rather than the table itself.
+  //
+  // The case above holds at 1e-13 and argues in a comment that a continuous
+  // response would show at 1e-3. An argument in a comment is not a check: this
+  // one DRIVES the rejected arrangement and requires it to fail. Mode A here
+  // evaluates the dose coefficient at each segment's ACTUAL energy - which is
+  // what handing a mode-A tally the continuous FluxToDoseTable would do - while
+  // fold_flux_to_dose evaluates it once per bin at the bin's geometric
+  // midpoint. The two differ by the CURVATURE of h(E) across a bin: a real
+  // physical difference, not a rounding one.
+  //
+  // It is scored by hand rather than through a MeshTally because the estimator
+  // has no continuous-response mode to ask for - which is the point. Nothing
+  // in the engine can be put in this state; the control exists so that the
+  // number the design avoids is a measured one.
+  const nse::tally::FluxToDoseTable &table = ambient_dose_table();
+  const MeshResponse stepped = MeshResponse::from_flux_to_dose(kEdges, table);
+  MeshTally mode_b(unit_grid(), kEdges);
+
+  const MeshGrid &g = mode_b.grid();
+  std::vector<double> continuous(g.voxels(), 0.0); // the rejected arrangement
+  std::vector<double> matching(g.voxels(), 0.0);   // the real one, by hand
+
+  const Vec3 dirs[] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  // ENERGIES OFF THE BIN MIDPOINTS ON PURPOSE: a segment scored exactly at
+  // sqrt(lo*hi) would make the two arrangements agree by construction, and a
+  // control that cannot fail is not one.
+  const double energies[] = {0.07, 0.2, 0.5, 1.0, 2.0, 5.0};
+  int segment = 0;
+  for(int history = 0; history < 7; ++history)
+  {
+    for(int s = 0; s < 9; ++s, ++segment)
+    {
+      const Vec3 origin{0.05 * static_cast<double>((segment * 3) % 17),
+                        0.04 * static_cast<double>((segment * 5) % 23),
+                        0.03 * static_cast<double>((segment * 7) % 29)};
+      const Vec3 dir = dirs[static_cast<std::size_t>(segment % 3)];
+      const double energy = energies[static_cast<std::size_t>(segment % 6)];
+      const double weight = 0.3 + 0.1 * static_cast<double>(segment % 5);
+      const double length = 0.2 + 0.05 * static_cast<double>(segment % 11);
+      mode_b.score(origin, dir, length, energy, weight);
+      g.walk(origin, dir, length, [&](std::size_t v, double l) {
+        continuous[v] += weight * l * table.coefficient(energy);
+        matching[v] += weight * l * stepped.coefficient_for(energy);
+      });
+    }
+    mode_b.commit();
+  }
+  mode_b.settle();
+
+  const double per_history = 7.0 * g.voxel_volume();
+  double worst_continuous = 0.0;
+  double worst_matching = 0.0;
+  int compared = 0;
+  for(std::size_t v = 0; v < g.voxels(); ++v)
+  {
+    const double b =
+        nse::tally::fold_flux_to_dose(kEdges, mode_b.voxel_spectrum(v), table);
+    if(!(b > 0.0))
+      continue;
+    ++compared;
+    worst_continuous = std::max(worst_continuous,
+                                std::abs(continuous[v] / per_history - b) / b);
+    worst_matching =
+        std::max(worst_matching, std::abs(matching[v] / per_history - b) / b);
+  }
+  REQUIRE(compared > 20);
+
+  // THE CONTROL GOES RED WHERE THE REAL ARRANGEMENT IS GREEN. Measured on
+  // this fixture: the step function reproduces the fold to 3.5e-16, and the
+  // continuous table misses it by 0.155 - FIFTEEN PER CENT, because the ICRU
+  // photon coefficient's curvature across these bins is steep at the soft end.
+  // The 1e-3 bound below is deliberately far looser than that: what it has to
+  // survive is three libms disagreeing about pow() and log(), not the gap it
+  // is measuring, and no rounding difference moves a number by two orders of
+  // magnitude. A bias this large is still invisible on a heatmap, which is why
+  // the identity is worth making exact rather than toleranced.
+  INFO("continuous " << worst_continuous << ", stepped " << worst_matching);
+  REQUIRE(worst_matching < 1e-13);
+  REQUIRE(worst_continuous > 1e-3);
 }
 
 TEST_CASE("A mode-A mesh has no per-voxel spectrum to report", "[tally][mesh]")

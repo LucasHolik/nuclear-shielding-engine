@@ -29,10 +29,12 @@
 
 #include "nse/core/vec3.hpp"
 #include "nse/data/presets.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/transport/particle.hpp"
 #include "nse/transport/source.hpp"
 #include "nse/transport/transport_loop.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -167,12 +169,66 @@ struct FluxTallySpec
                          const FluxTallySpec &) = default;
 };
 
+// Which of the engine's four mesh slots a scenario's one mesh occupies
+// (G3-D9). NOT transport::ParticleType, and the reason is `any`: it is not a
+// particle, and inventing an "any" species in the transport layer for a
+// tally's convenience would be the worse of the two arrangements.
+//
+// `electron` means electrons AND positrons — the electron loop transports both
+// and resolves one slot for them, the same collapse TallySet::flux already
+// makes.
+enum class MeshSpecies
+{
+  any,
+  photon,
+  neutron,
+  electron,
+};
+
+// The one spatial tally a scenario may ask for (G3-D9), as plain data.
+//
+// THE DEFAULTS ARE CONSTRUCTIBLE ON PURPOSE. A one-voxel unit box is useless
+// and VALID, so flipping `enabled` on a defaulted section yields a mesh rather
+// than a refusal; a default of zero counts or a zero-extent box would make the
+// one edit a user is most likely to make by hand the one that fails. It costs
+// nothing — this is never constructed while disabled.
+//
+// `edges_MeV` SERVES BOTH MODES (G3c-D2), which is the one thing here that is
+// not obvious from the mode names. A response_weighted mesh with a dose table
+// weights each score by tally::MeshResponse — a step function over BINS, one
+// coefficient per bin at its geometric midpoint — so it needs an edge grid
+// exactly as an energy_binned one does. That is what makes the cross-mode
+// identity a flip of one key rather than an approximation.
+struct MeshTallySpec
+{
+  bool enabled = false;
+  MeshSpecies species = MeshSpecies::any;
+  tally::MeshMode mode = tally::MeshMode::ResponseWeighted;
+  core::Vec3 lo_cm{-1.0, -1.0, -1.0};
+  core::Vec3 hi_cm{1.0, 1.0, 1.0};
+  std::size_t nx = 1;
+  std::size_t ny = 1;
+  std::size_t nz = 1;
+  std::vector<double> edges_MeV;
+  std::string dose_table;
+  // TAKEN, NOT COPIED (G3c-D4). A literal 2000000 here would be a second
+  // definition of the number MeshTally's own refusal message is the first of —
+  // in a decision (G3-D6) that exists BECAUSE a prose figure drifted from its
+  // own arithmetic. Moving the default later then moves no committed file: the
+  // .nse file carries the NUMBER, not the word "default".
+  std::size_t max_accumulators = tally::kDefaultMeshAccumulatorCap;
+
+  friend bool operator==(const MeshTallySpec &,
+                         const MeshTallySpec &) = default;
+};
+
 struct TallySpec
 {
   FluxTallySpec photon;
   FluxTallySpec neutron;
   FluxTallySpec electron;
   bool deposition = false;
+  MeshTallySpec mesh;
 
   friend bool operator==(const TallySpec &, const TallySpec &) = default;
 };
