@@ -1467,6 +1467,39 @@ TEST_CASE("validate R25: a box too small to divide is refused, not rounded",
   expect_problem(s, "underflows to a zero-width voxel");
 }
 
+TEST_CASE("validate R25: a box too large to divide is refused, not scored",
+          "[sim][scenario][mesh]")
+{
+  // THE OTHER END OF THE RULE ABOVE, and the one the finiteness check on the
+  // CORNERS does not reach: both corners below are finite, hi > lo on every
+  // axis, and the EXTENT still overflows to +inf, so every voxel edge is
+  // infinite. Accepted, that is the silent failure - voxel_volume() is +inf,
+  // so every voxel reports exactly 0.0 however much was scored into it, with a
+  // real error bar beside the zero, and every voxel centre in the CSV is `inf`
+  // so no row can be placed. MeshGrid refuses it; without the matching rule
+  // here a scenario validate() accepted throws out of compile().
+  const double big = std::numeric_limits<double>::max();
+  for(int axis = 0; axis < 3; ++axis)
+  {
+    Scenario s = meshed();
+    (axis == 0   ? s.tallies.mesh.lo_cm.x
+     : axis == 1 ? s.tallies.mesh.lo_cm.y
+                 : s.tallies.mesh.lo_cm.z) = -big;
+    (axis == 0   ? s.tallies.mesh.hi_cm.x
+     : axis == 1 ? s.tallies.mesh.hi_cm.y
+                 : s.tallies.mesh.hi_cm.z) = big;
+    INFO("axis = " << axis);
+    expect_problem(s, "extent overflows to infinity");
+  }
+
+  // And the rule really is the DIVISION's, not the corners': halve the box and
+  // the same two corners are fine.
+  Scenario ok = meshed();
+  ok.tallies.mesh.lo_cm.x = -big / 2.0;
+  ok.tallies.mesh.hi_cm.x = big / 2.0;
+  REQUIRE(validate(ok, repo_data()).empty());
+}
+
 TEST_CASE("validate R26: every voxel count is at least one",
           "[sim][scenario][mesh]")
 {

@@ -479,6 +479,15 @@ semantic rules — an ordered box, counts of at least 1, an edge grid when one i
 needed, a known table covering every bin midpoint, and the accumulator budget —
 apply only when `enabled = true`.
 
+**A box has to be divisible, not merely ordered.** `hi_cm > lo_cm` on every
+axis is necessary and not sufficient: the voxel edge is `extent / count`, and
+that is refused at both ends — a box so small that the edge underflows to zero
+(a voxel with no volume, which every per-voxel flux would divide by), and one
+so large that the extent overflows to infinity even though both corners are
+finite (an infinite voxel, which every per-voxel flux would divide by *that*,
+reading exactly zero forever). Both are checked when the scenario is validated
+and again when the grid is built, through the same arithmetic.
+
 A mesh whose `species` a run does not transport is legal and scores nothing,
 exactly as an enabled neutron flux tally in a photon run is: a mesh of zeros is
 a legitimate answer to a legitimate question, and the two tally families do not

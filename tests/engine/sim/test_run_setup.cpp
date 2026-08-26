@@ -1471,10 +1471,9 @@ TEST_CASE("compile: a mesh validate() accepts never throws out of compile()",
   REQUIRE(table != nullptr);
   s = meshed_scenario(nse::sim::MeshSpecies::any,
                       nse::tally::MeshMode::ResponseWeighted);
-  s.tallies.mesh.edges_MeV = {table->e_min(), table->e_min(), table->e_max(),
-                              table->e_max()};
-  // (Strictly ascending is R28's, so nudge the duplicates apart while keeping
-  // the midpoints at the ends to within a rounding.)
+  // (Strictly ascending is R28's, so the duplicated edges that would put a
+  // midpoint exactly ON each end are nudged apart, which keeps the midpoints
+  // at the ends to within a rounding.)
   s.tallies.mesh.edges_MeV = {table->e_min(), table->e_min() * 1.0000001,
                               table->e_max() * 0.9999999, table->e_max()};
   accepts_and_compiles(s);

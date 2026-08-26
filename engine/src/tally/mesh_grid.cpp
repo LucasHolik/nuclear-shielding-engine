@@ -68,6 +68,23 @@ MeshGrid::MeshGrid(core::Vec3 lo, core::Vec3 hi, std::size_t nx, std::size_t ny,
         "MeshGrid: the box is too small to divide into " + std::to_string(nx_) +
         " x " + std::to_string(ny_) + " x " + std::to_string(nz_) +
         " voxels - at least one voxel edge underflowed to zero");
+  // AND THE OTHER END OF THE SAME RULE, which is not the corner check one
+  // paragraph up. Both corners can be FINITE and the EXTENT still overflow:
+  // lo = -DBL_MAX against hi = +DBL_MAX passes `finite`, passes `hi > lo`,
+  // and divides to an infinite voxel edge. Nothing then throws and nothing is
+  // right either - voxel_volume() is +inf, so every voxel_flux() reads exactly
+  // 0.0 however much was scored into it, and every voxel_centre() is +inf, so
+  // no voxel a reader is handed can be placed. That is the mirror of the
+  // underflow above (a division by zero there, a division by infinity here)
+  // and it is the worse of the two for being SILENT: the run completes and
+  // reports a grid of zeros carrying real error bars.
+  if(!std::isfinite(cell_.x) || !std::isfinite(cell_.y) ||
+     !std::isfinite(cell_.z))
+    throw std::invalid_argument(
+        "MeshGrid: the box's extent overflows to infinity (lo = " +
+        corner(lo_) + ", hi = " + corner(hi_) +
+        "), so at least one voxel edge is infinite and every voxel would "
+        "report exactly zero however much was scored into it");
 }
 
 } // namespace nse::tally
