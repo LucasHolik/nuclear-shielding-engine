@@ -2738,7 +2738,92 @@ PHASE 9 G3a — THE MESH ESTIMATOR, STANDALONE
   than a redistributed one, and it would break the length identity against the
   flux tally that G3-D2 exists to make exact, so it is a decision for the
   stage that lets a scenario ask for a mesh at all (G3c) and not a wiring
-  change inside G3b. Pinned by "M6: a flight across unclaimed space is
+  change inside G3b. [DECIDED AT G3c: DECLINED, and the box is INSCRIBED in the
+  geometry instead so that no voxel lies in unclaimed space at all - see the
+  G3c section below.] Pinned by "M6: a flight across unclaimed space is
   invisible to the mesh" in tests/engine/transport/test_mesh_transport.cpp,
   which asserts the zeros, asserts that both slabs really were reached, and
   asserts the mesh-against-cells total that makes it acceptable.
+
+
+PHASE 9 G3c — THE SCENARIO SEAM AND THE SURFACE
+-----------------------------------------------
+
+* MODE A WITH A CONTINUOUS RESPONSE DOES NOT EQUAL MODE B, and this is the
+  rejected arrangement written down so nobody re-derives it as a bug. A mode-A
+  mesh scores w*l*R(E) into one accumulator per voxel; a mode-B mesh tallies
+  the spectrum and folds it afterwards with fold_flux_to_dose, which evaluates
+  the dose coefficient ONCE PER BIN at the bin's geometric midpoint
+  sqrt(lo*hi). Handing mode A the continuous log-log FluxToDoseTable instead
+  would evaluate it at each segment's ACTUAL energy, and the two then differ by
+  the curvature of h(E) across a bin - a real physical difference, not a
+  rounding one. That is why MeshResponse is a step function over the SAME bins
+  the fold uses (G3-D5), and it is what makes the cross-mode identity exact
+  rather than a tolerance loose enough to prove nothing.
+  MEASURED, not argued: over the same 63-segment stream into a 4^3 mesh, the
+  step-function response reproduces the fold to 3.5e-16 worst case over the
+  voxels that scored, while the continuous table misses it by 0.155 - FIFTEEN
+  PER CENT, not the parts-per-thousand the plan guessed at, because the ICRU
+  photon coefficient's curvature across these bins is steep at the soft end.
+  Worth the correction rather than the round number: a bias that large is
+  still invisible on a heatmap, which is exactly why the identity is worth
+  making exact rather than toleranced. Driven by "V-P9c
+  negative control: a CONTINUOUS response does NOT equal mode B" in
+  tests/engine/tally/test_mesh_tally.cpp, which scores the rejected
+  arrangement by hand (the estimator has no continuous mode to ask for, which
+  is the point) and REQUIRES it to fail beside the arrangement that holds.
+  This is the negative control the stage gate asks for and G3a did not write;
+  the old case argued the 1e-3 figure in a comment, and an argument in a
+  comment is not a check.
+
+* THE VOID HOP STAYS INVISIBLE TO THE MESH, and G3c is the stage the G3b entry
+  above deferred that decision to. It is DECLINED, for the reason G3b gave and
+  one G3c can now add. The reason G3b gave: scoring a flight through unclaimed
+  space would be a NEW number rather than a redistributed one, and it would
+  break the length identity against the flux tally that G3-D2 exists to make
+  exact. The reason G3c adds: a scenario can now ask for a mesh, so the
+  behaviour has a user-facing answer that costs nothing - INSCRIBE the box in
+  the geometry rather than circumscribing it. The committed cask does exactly
+  that (lo = -70,-70,-145 against an outermost cylinder of r = 100, half
+  height 150; 70*sqrt(2) = 99.0 < 100), and then no voxel of any slice lies in
+  unclaimed space at all. docs/scenario_format.md 3.9 says so at the worked
+  example rather than leaving it to be discovered, which is the difference
+  between a documented shape and a surprise.
+
+* A DISABLED [tally.mesh] IS STILL HELD TO WHAT A FILE CAN CARRY. The
+  canonical form writes every key of every section, so a mesh nobody switched
+  on still writes its corners, its edge grid and its table name - and a
+  non-finite corner goes out as a token the reader rejects. R25/R28/R29's
+  representability halves therefore run enabled or not, exactly as R17/R18's
+  do for a switched-off flux tally, and only the SEMANTIC rules (an ordered
+  box, counts >= 1, an edge grid where one is needed, a known covering table,
+  the accumulator budget) are scoped by `enabled`. Pinned by the `for(bool
+  enabled : {true, false})` arms of the R25, R27, R28 and R29 cases, each of
+  which also requires the written file to fail to read back.
+
+* A BOX CAN BE POSITIVE AND STILL TOO SMALL TO DIVIDE, which is the mesh rule
+  nobody would think to write down. MeshGrid computes each voxel edge as
+  extent/count and refuses one that underflowed to zero, because a zero-volume
+  voxel is the division by zero the positive-extent check exists to stop. A
+  box one denormal wide has a positive extent, so the ordering rule passes it
+  and only the division catches it. Without a matching rule in validate() that
+  is a scenario validate() accepted throwing out of compile() - which is
+  precisely the contract between those two functions. Recorded because it is
+  the shape of the whole R25-R30 block: every throw site in MeshGrid,
+  MeshTally and MeshResponse::from_flux_to_dose has a rule stated through the
+  SAME arithmetic rather than a paraphrase of it, overflow tests included.
+  Pinned by "validate R25: a box too small to divide is refused, not rounded"
+  and by "compile: a mesh validate() accepts never throws out of compile()".
+
+* A FOLDED MESH ROW HAS NO SINGLE ERROR BAR, and the CSV writes the worst
+  CONTRIBUTING bin's rather than inventing one. In mode B the slice's `value`
+  is the voxel's spectrum folded with the named dose table, and the bins are
+  CORRELATED - the same histories score into several of them - so combining
+  their relative errors properly needs covariances the tally does not keep.
+  Every cheap combination (the largest, a weighted mean) is a number with a
+  plausible magnitude and no meaning. ACCEPTABLE: the column carries the worst
+  relative error among the bins that actually contributed, which is a real
+  error bar of a real quantity and is stated as such at the writer rather than
+  presented as the folded value's own. A mode-A row has no such question - one
+  accumulator, one error bar - which is a second reason the committed cask's
+  mesh is mode A.

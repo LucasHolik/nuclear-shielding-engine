@@ -290,6 +290,75 @@ nse_add_process_test("cli refuses a negative history count"
   ARGS run <CASK> --histories -5 CODE 2
   CHECKS "EXPECT_STDERR_HAS=--histories needs a non-negative integer")
 
+# --- --mesh-slice: accepted, and refused for every shape that is not AXIS:INDEX
+# The flag conventions above, applied to a value with STRUCTURE - which is the
+# one thing this tool had not had to parse before, and where a lenient reading
+# would silently give a user a different plane from the one they asked for.
+# Every refusal is exit 2, including the two that can only be decided after the
+# scenario is read: nothing about the scenario is invalid, the flag is.
+nse_add_process_test("cli writes the mesh slice the committed scenario asks for"
+  ARGS run <CASK> --histories 8 --quiet --csv csv --mesh-slice z:0 CODE 0
+  CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1")
+nse_add_process_test("cli refuses --mesh-slice with no value"
+  ARGS run <CASK> --histories 5 --csv csv --mesh-slice CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--mesh-slice needs AXIS:INDEX")
+nse_add_process_test("cli refuses an empty --mesh-slice value"
+  ARGS run <CASK> --histories 5 --csv csv --mesh-slice <EMPTY> CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--mesh-slice needs AXIS:INDEX, e.g. z:4, got an empty value")
+nse_add_process_test("cli refuses a flag where a --mesh-slice value belongs"
+  ARGS run <CASK> --histories 5 --csv csv --mesh-slice --quiet CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--mesh-slice needs AXIS:INDEX, e.g. z:4, got '--quiet'")
+nse_add_process_test("cli refuses a --mesh-slice with no colon"
+  ARGS run <CASK> --histories 5 --csv csv --mesh-slice z4 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=an axis of x, y or z followed by ':'")
+nse_add_process_test("cli refuses an unknown --mesh-slice axis"
+  ARGS run <CASK> --histories 5 --csv csv --mesh-slice w:1 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=got 'w:1'")
+nse_add_process_test("cli refuses a non-integer --mesh-slice index"
+  ARGS run <CASK> --histories 5 --csv csv --mesh-slice z:x CODE 2
+  CHECKS "EXPECT_STDERR_HAS=a 0-based voxel index after the ':', got 'z:x'")
+# A flag that parsed and then did nothing is the defect the value() helper was
+# written for, so --mesh-slice without --csv is refused rather than ignored.
+nse_add_process_test("cli refuses --mesh-slice without --csv, which has no file"
+  ARGS run <CASK> --histories 5 --mesh-slice z:0 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=--mesh-slice selects which plane")
+# Refused AFTER the scenario is read, because the bound is the mesh's own - and
+# still before the run, so nobody pays for the transport to be told they typed
+# a plane that does not exist.
+nse_add_process_test("cli refuses a --mesh-slice index past the mesh"
+  ARGS run <CASK> --histories 5 --csv csv --mesh-slice z:40 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=is past this mesh")
+
+# The last refusal needs a scenario whose mesh is OFF, and the committed one's
+# is on. DERIVED from it at configure time rather than committed beside it: a
+# second .nse fixture would be a second file to keep canonical, and the drift
+# between an in-code copy of this scenario and the file itself is a defect this
+# suite already has a case for. The substitution is ASSERTED, because a
+# `string(REPLACE)` that matched nothing would leave the case running against a
+# MESHED scenario - it would fail rather than pass quietly, but it would fail
+# saying the wrong thing.
+set(NSE_CASK_NO_MESH "${CMAKE_CURRENT_BINARY_DIR}/fixtures/cask_no_mesh.nse")
+file(READ "${CMAKE_SOURCE_DIR}/examples/cask.nse" nse_cask_text)
+string(REPLACE "[tally.mesh]\nenabled = true" "[tally.mesh]\nenabled = false"
+       nse_cask_no_mesh_text "${nse_cask_text}")
+if(nse_cask_no_mesh_text STREQUAL nse_cask_text)
+  message(FATAL_ERROR
+    "examples/cask.nse no longer contains '[tally.mesh]' followed by "
+    "'enabled = true', so the mesh-off fixture is a copy of it and the case "
+    "below would assert the wrong refusal. Update the substitution here.")
+endif()
+file(WRITE "${NSE_CASK_NO_MESH}" "${nse_cask_no_mesh_text}")
+nse_add_process_test("cli refuses --mesh-slice when the scenario has no mesh"
+  ARGS run ${NSE_CASK_NO_MESH} --histories 5 --csv csv --mesh-slice z:0 CODE 2
+  CHECKS "EXPECT_STDERR_HAS=has no mesh tally")
+# ... and the same scenario STILL writes mesh_slice.csv, with its header and no
+# rows (G3c-D7). A --csv directory whose file list depends on the scenario is a
+# shape every consumer downstream has to special-case, so "off" changes the
+# file's contents and never its existence.
+nse_add_process_test("cli writes a header-only mesh slice when there is no mesh"
+  ARGS run ${NSE_CASK_NO_MESH} --histories 5 --quiet --csv csv CODE 0
+  CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1")
+
 # --- a failed write to stdout is an I/O failure, not success ---------------
 # /dev/full accepts the open and fails every write - the only way to reach that
 # path from a test. It is a LINUX device, not a POSIX one, so the guard is the
@@ -349,13 +418,20 @@ endif()
 # in the guard whose entire job is to notice a platform dropping cases. The
 # six that could have gone unnoticed were C7's own. So: adding still cannot
 # BREAK this, but a change that moves the lean count should carry it, and the
-# G2c review moved it. Every one of the 25 is registered unconditionally -
+# G2c review moved it. Every one of these is registered unconditionally -
 # outside the two guards below, which hold five cases between them (two under
-# `if(EXISTS "/dev/full")` and three under `if(TARGET nse_app)`, 30 in the file
-# altogether) - so no platform can be short of 25. Counted rather than said:
-# this host, Linux with /dev/full and NSE_BUILD_APP=OFF, registers 27, and a
-# floor of 28 fails the configure naming the shortfall.
-set(NSE_PROCESS_CASE_FLOOR 25)
+# `if(EXISTS "/dev/full")` and three under `if(TARGET nse_app)`) - so no
+# platform can be short of the floor.
+#
+# G3c ADDED ELEVEN, all unconditional: the --mesh-slice flag's one accepted
+# form and its nine refusals, plus the header-only slice a scenario with no
+# mesh still writes. So the lean count went 25 -> 36 and the floor moves with
+# it, which is the rule the paragraph above states: adding never BREAKS this,
+# but a change that moves the lean count carries it, or the slack it leaves is
+# exactly the room a platform needs to drop cases unnoticed. Counted rather
+# than said: this host, Linux with /dev/full and NSE_BUILD_APP=OFF, registers
+# 38, and a floor of 39 fails the configure naming the shortfall.
+set(NSE_PROCESS_CASE_FLOOR 36)
 set(NSE_CATCH_CASE_FLOOR 450)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's

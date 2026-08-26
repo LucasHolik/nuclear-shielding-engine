@@ -185,10 +185,13 @@ else by the photon window.
 `format_version = 1` must be the **first non-comment, non-empty line** of the
 file, before any section header. It is not inside a section.
 
-Every section below except `[shell]` / `[shell.material]` appears exactly once
-and is required. Every key listed is required. Sections may appear in any
-order; `[shell]` sections are read **in file order**, which is the geometry
-order (innermost first).
+Every section below except `[shell]` / `[shell.material]` and `[tally.mesh]`
+appears exactly once and is required. `[tally.mesh]` (section 3.9) is optional
+on read — a version-1 file written before it existed still loads — and, when
+present, appears once and carries every one of its keys. Every key listed under
+a section that is present is required. Sections may appear in any order;
+`[shell]` sections are read **in file order**, which is the geometry order
+(innermost first).
 
 ### 3.1 `[scenario]`
 
@@ -364,6 +367,151 @@ surrounding whitespace, because the canonical form writes both keys regardless
 (section 3.4) and a switched-off tally's values are therefore just as much part
 of the file as a scored one's.
 
+### 3.9 `[tally.mesh]` (optional)
+
+A **spatial** tally: a regular Cartesian grid of uniform voxels laid over an
+axis-aligned box, scoring track length through each voxel. Every other tally in
+this format answers a question about a region someone named in advance — a
+shell, an energy bin; this one answers a question nobody named, which is what a
+dose heatmap is.
+
+**This section is OPTIONAL ON READ and complete when present.** A file without
+it loads, with the mesh off and every key at the default below; a file with it
+must carry *every* key, exactly like the required sections. That asymmetry is
+the additive promise of section 6 made concrete: version 1 files written before
+this section existed keep loading unchanged, and there is no half-specified
+mesh. The canonical writer always emits it (section 5), so a file that has been
+through `nse_cli print` has it whether or not the mesh is on. `[tracks]`
+(stage G4) will take the same shape.
+
+**One mesh per scenario**, and `species` picks which particles score into it.
+The engine carries four mesh slots (species-blind, photon, neutron, electron);
+a scenario names one. Four sections would be four times the format surface, the
+validation rules and the CSV ambiguity for a capability nothing yet asks for,
+and adding the other three later is itself an additive change.
+
+| key                | type     | meaning                                                                 |
+| ------------------ | -------- | ----------------------------------------------------------------------- |
+| `enabled`          | `bool`   | score this mesh                                                         |
+| `species`          | `enum`   | `any`, `photon`, `neutron`, `electron` — which slot the mesh occupies    |
+| `mode`             | `enum`   | `response_weighted` or `energy_binned` — see below                       |
+| `lo_cm`            | `vec3`   | the box's low corner                                                    |
+| `hi_cm`            | `vec3`   | the box's high corner; every component `>` `lo_cm`'s when enabled       |
+| `nx`               | `int`    | voxel count along x, `>= 1` when enabled                                |
+| `ny`               | `int`    | voxel count along y, `>= 1` when enabled                                |
+| `nz`               | `int`    | voxel count along z, `>= 1` when enabled                                |
+| `edges_MeV`        | `list`   | ascending bin edges, at least 2, all `> 0` — see "edges serve both modes" |
+| `dose_table`       | `string` | a dose-table name (section 4.2), or empty                               |
+| `max_accumulators` | `int`    | construction-time memory cap, `>= 1`; default `2000000`                 |
+
+The defaults, which are what a disabled section carries:
+
+```
+[tally.mesh]
+enabled = false
+species = any
+mode = response_weighted
+lo_cm = -1, -1, -1
+hi_cm = 1, 1, 1
+nx = 1
+ny = 1
+nz = 1
+edges_MeV =
+dose_table =
+max_accumulators = 2000000
+```
+
+**The defaults are constructible on purpose.** A one-voxel unit box is useless
+and *valid*, so flipping `enabled = true` on a defaulted section yields a mesh
+rather than a refusal — a default of zero counts or a zero-extent box would
+make the one edit a user is most likely to make by hand the one that fails.
+
+**`species = electron` means electrons *and* positrons**, the same collapse the
+`[tally.flux.electron]` section makes: the electron loop transports both and
+resolves one slot for them.
+
+**The two modes.**
+
+- `response_weighted` — **one accumulator per voxel**, scoring
+  `weight × path length × R(E)`. With `dose_table` empty, `R = 1` and the
+  result is plain track-length flux in 1/cm² per source particle. With a table
+  named, `R` is that table's dose coefficient and the result is a dose map
+  *directly*, at one accumulator per voxel instead of one per voxel per bin.
+- `energy_binned` — **voxels × energy bins**, scoring `weight × path length`
+  into the segment's bin. This is the per-voxel spectrum, and it is what makes
+  the cheap mode trustworthy: the two must agree voxel by voxel, which they can
+  because the response is a step function over the *same* bins the fold uses.
+
+**Edges serve both modes**, which is the one thing about this section that is
+not obvious from the mode names. A `response_weighted` mesh with a `dose_table`
+builds its response as one constant per bin — the table evaluated at each bin's
+geometric midpoint `sqrt(lo·hi)`, the same rule the per-cell fold uses — so it
+needs an edge grid too. So:
+
+| `mode`              | `dose_table` | what the mesh holds                                                              |
+| ------------------- | ------------ | -------------------------------------------------------------------------------- |
+| `response_weighted` | named        | one dose number per voxel; `edges_MeV` defines the response's steps               |
+| `response_weighted` | empty        | one flux number per voxel; `edges_MeV` is unused (and still has to be writable)   |
+| `energy_binned`     | named        | a spectrum per voxel; `dose_table` is what the CSV slice folds it with            |
+| `energy_binned`     | empty        | a spectrum per voxel; the CSV slice reports the energy-integrated flux            |
+
+Changing `mode` and nothing else therefore switches between the two
+arrangements of the *same* arithmetic, which is exactly how the cross-mode
+identity is tested.
+
+**The cap is a key because the opt-in has to be expressible.** `nx × ny × nz ×
+bins` must not exceed `max_accumulators`, checked when the scenario is
+validated and again when the mesh is built, through the same arithmetic. The
+default of `2000000` is a 128³ response-weighted mesh, or 64³ with 8 energy
+bins — more resolution than a shielding heatmap reads at — and it is a default
+rather than a ceiling: a bigger mesh is a deliberate edit to this key. It is
+worth knowing what one costs. An accumulator is 41 bytes, so 2M of them is
+78 MiB **per tally** — and the chunked reduction clones one per pool slot, so a
+run on eight threads holds eleven copies and 860 MiB. The refusal quotes both
+numbers.
+
+**Bins and the `enabled` split.** As in section 3.8, `enabled` scopes what the
+mesh **means**, never what the section may hold. Representability applies
+always: every component of `lo_cm` and `hi_cm` and every energy edge must be
+finite, and `dose_table` must be printable ASCII with no surrounding
+whitespace, because the canonical form writes every key regardless. The
+semantic rules — an ordered box, counts of at least 1, an edge grid when one is
+needed, a known table covering every bin midpoint, and the accumulator budget —
+apply only when `enabled = true`.
+
+A mesh whose `species` a run does not transport is legal and scores nothing,
+exactly as an enabled neutron flux tally in a photon run is: a mesh of zeros is
+a legitimate answer to a legitimate question, and the two tally families do not
+disagree about the same situation.
+
+**A worked example** — the 8³ photon dose map `examples/cask.nse` carries,
+inscribed in the cask's outermost cylinder (r = 100 cm, half height 150 cm) so
+that every voxel lies inside a cell:
+
+```
+[tally.mesh]
+enabled = true
+species = photon
+mode = response_weighted
+lo_cm = -70, -70, -145
+hi_cm = 70, 70, 145
+nx = 8
+ny = 8
+nz = 8
+edges_MeV = 0.01, 0.01637893706954064, 0.026826957952797256, ... , 10
+dose_table = icru95_photon
+max_accumulators = 2000000
+```
+
+(Abridged like section 7's example: the committed file carries the same fifteen
+edges — fourteen bins — as its `[tally.flux.photon]` section, at full
+precision. 512 voxels × 1 accumulator is 20 KiB.)
+
+`70 × sqrt(2) = 99.0 < 100`, so the box's corners are inside the cylinder. That
+matters: a box that *contained* the geometry would have corner voxels in
+unclaimed space, where a flight crosses with no cell to score from, and those
+voxels would read exactly zero forever.
+
 ## 4. Named catalogues
 
 Names are matched **exactly** (case- and space-sensitive). An unknown name is a
@@ -392,7 +540,9 @@ The writer emits a **canonical** file:
 2. sections in this fixed order: `[scenario]`, each `[shell]` (in geometry
    order, each optionally followed by its `[shell.material]`), `[source]`,
    `[physics]`, `[vr]`, `[tally]`, `[tally.flux.photon]`,
-   `[tally.flux.neutron]`, `[tally.flux.electron]`;
+   `[tally.flux.neutron]`, `[tally.flux.electron]`, `[tally.mesh]`;
+   `[tally.mesh]` is emitted **always**, mesh or no mesh, and comes **last** —
+   so the writer's change to every file already committed is a pure append;
 3. keys within a section in the order this document lists them;
 4. every key emitted explicitly — no key is omitted because it holds a
    default. The single exception is the `material` / `[shell.material]` pair,
@@ -471,6 +621,17 @@ The rule, fixed now so the first real break cannot be argued about later:
 
 Within Phase 9 this means the mesh tally's `[tally.mesh]` (stage G3) and the
 track recorder's `[tracks]` (stage G4) land as version 1 additions.
+
+`[tally.mesh]` has now landed under exactly that rule, and it is worth stating
+what made it additive rather than a version bump, because `[tracks]` has to
+clear the same bar. Nothing that existed changed meaning: no key was removed or
+renamed, and no value reads differently than it did. A file written before the
+section existed loads with the mesh off. The one visible effect on an old file
+is that re-writing it appends the section — which is a change to the *file*,
+not to the *format*, and the byte-exact guarantee of section 5 is stated over
+canonical files, of which that appended one is now the canonical form. An older
+engine handed a newer file still fails loudly on the unknown section name and
+its line, which is the whole reason the rule is safe.
 
 ## 7. Worked example
 

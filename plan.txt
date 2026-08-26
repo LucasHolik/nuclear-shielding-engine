@@ -3628,8 +3628,13 @@ the commit messages, the surviving behaviour in docs/edge_cases.txt, the seams
 in ARCHITECTURE.md, and every claim below pinned by a case in the suite rather
 than by prose.
 
-READ THE HEADING. This is PART TWO OF THREE. G3c (M9-M13) is not written, so
-the G3 STAGE GATE above is NOT met and G3 is not closed: no `[tally.mesh]`
+READ THE HEADING. This is PART TWO OF THREE. [G3c HAS SINCE BEEN BUILT - see
+changes.txt, which is the G3c branch's working record and retires into this
+file as "STAGE G3c - AS LANDED" when that branch merges, exactly as this
+section did. Everything this paragraph says was true when it was written and
+is kept as the record of what existed after G3b, not as a statement about the
+tree today.] G3c (M9-M13) is not written, so the G3 STAGE GATE above is NOT
+met and G3 is not closed: no `[tally.mesh]`
 scenario section, no compile() branch, no CSV slice, no CLI flag, nothing on
 the committed cask, and none of M13's measurements. A reader who wants to ASK
 for a mesh in a scenario file wants G3c, which does not exist yet. What exists
