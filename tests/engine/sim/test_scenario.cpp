@@ -1492,12 +1492,53 @@ TEST_CASE("validate R25: a box too large to divide is refused, not scored",
     expect_problem(s, "extent overflows to infinity");
   }
 
-  // And the rule really is the DIVISION's, not the corners': halve the box and
-  // the same two corners are fine.
+  // And the rule really is the DIVISION's, not the corners': bring the box
+  // back inside the range its own arithmetic survives and the same two corner
+  // KINDS are fine.
   Scenario ok = meshed();
-  ok.tallies.mesh.lo_cm.x = -big / 2.0;
-  ok.tallies.mesh.hi_cm.x = big / 2.0;
+  ok.tallies.mesh.lo_cm.x = -big / 1024.0;
+  ok.tallies.mesh.hi_cm.x = big / 1024.0;
   REQUIRE(validate(ok, repo_data()).empty());
+}
+
+TEST_CASE("validate R25: a voxel whose VOLUME is not finite is refused too",
+          "[sim][scenario][mesh]")
+{
+  // THE THIRD END OF THE SAME RULE, and the one the two above do not reach.
+  // voxel_flux() divides by cell.x * cell.y * cell.z, so the number that has
+  // to be a finite positive is the PRODUCT - and three edges that are each
+  // finite and strictly positive can still multiply to +inf or to 0. Both
+  // shapes below passed validate() before this clause existed, compiled, ran
+  // to exit 0, and wrote a slice of nonsense:
+  //
+  //   * the 1e150 box overflowed the volume to +inf, so every voxel read
+  //     exactly 0.0 however much was scored into it, beside a real error bar -
+  //     a heatmap of zeros looks like a well-shielded cask;
+  //   * the 1e-120 box underflowed it to 0, so every voxel read NaN, which
+  //     propagates into whatever reads the CSV.
+  //
+  // Neither is the edge rule in disguise, which is what the two legal boxes at
+  // the foot of this case establish: stretch ONE axis to the same place and
+  // the product stays in range.
+  Scenario s = meshed();
+  s.tallies.mesh.lo_cm = {-1e150, -1e150, -1e150};
+  s.tallies.mesh.hi_cm = {1e150, 1e150, 1e150};
+  expect_problem(s, "whose volume is not a finite positive number");
+
+  s = meshed();
+  s.tallies.mesh.lo_cm = {0.0, 0.0, 0.0};
+  s.tallies.mesh.hi_cm = {1e-120, 1e-120, 1e-120};
+  expect_problem(s, "whose volume is not a finite positive number");
+
+  Scenario wide = meshed();
+  wide.tallies.mesh.lo_cm.x = -1e150;
+  wide.tallies.mesh.hi_cm.x = 1e150;
+  REQUIRE(validate(wide, repo_data()).empty());
+
+  Scenario thin = meshed();
+  thin.tallies.mesh.lo_cm.x = 0.0;
+  thin.tallies.mesh.hi_cm.x = 1e-120;
+  REQUIRE(validate(thin, repo_data()).empty());
 }
 
 TEST_CASE("validate R26: every voxel count is at least one",

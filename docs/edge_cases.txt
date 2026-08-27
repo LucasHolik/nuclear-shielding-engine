@@ -2832,6 +2832,41 @@ PHASE 9 G3c — THE SCENARIO SEAM AND THE SURFACE
   check on validate(), and it cannot find a case the CONSTRUCTOR does not
   refuse either. Pinned by "validate R25: a box too large to divide is refused,
   not scored" and by the MeshGrid refusal case.
+  [AMENDED BY THE FOLLOWING REVIEW: "refused at both ends" was true of the
+  voxel EDGE and not of the quantity voxel_flux() actually divides by. See the
+  next entry - the same two symptoms were still reachable through the volume.]
+
+* AND THE SAME TWO SYMPTOMS AGAIN, THROUGH THE VOXEL'S VOLUME RATHER THAN ITS
+  EDGE. The entry above refuses an infinite voxel edge; voxel_flux() divides by
+  cell.x * cell.y * cell.z, and a PRODUCT of three edges that are each finite
+  and strictly positive reaches both ends by itself. Two shapes, both accepted
+  by validate(), both compiled, both run to exit 0 through the shipped CLI:
+    * a box 1e150 cm across overflows the volume to +inf, so every voxel reads
+      exactly 0.0 however much was scored into it, beside a real error bar
+      (measured: the one voxel the cask actually sits in read
+      `0,0.17184542580972131`) - and here the voxel CENTRES are finite and
+      plausible, so the row looks placeable in a way the DBL_MAX case's `inf`
+      coordinates did not;
+    * a box 1e-120 cm across underflows it to 0, so every voxel reads `-nan`,
+      which is worse than the zeros because it propagates into whatever reads
+      the CSV.
+  Refused now in MeshGrid and in R25 through the same product, in the same
+  order, so the rule and the constructor cannot disagree. It is a THIRD clause
+  and not the edge rule restated, which the tests pin from the legal side:
+  stretching ONE axis to 1e150 or to 1e-120 stays legal, because the other two
+  keep the product in range.
+  WHAT IT SAYS ABOUT THE BLOCK, which is the same lesson the entry above drew
+  and did not finish drawing: the block's standard is "every throw site in the
+  constructors has a rule in validate()", and a symptom with NO throw site is
+  invisible to it from either side. Both of these are silent returns from a
+  division, not refusals - so the question that finds them is not "which throws
+  are covered" but "which arithmetic in the read path can go non-finite", and
+  that has now been asked of the whole of MeshGrid: voxel_volume() was the only
+  remaining answer (voxel_centre() is bounded by the box's own corners and
+  cannot exceed them). Pinned by "validate R25: a voxel whose VOLUME is not
+  finite is refused too", by the MeshGrid refusal case, and from the other side
+  by the two legal boxes in "compile: a mesh validate() accepts never throws out
+  of compile()".
 
 * A FOLDED MESH ROW HAS NO SINGLE ERROR BAR, and the CSV writes the worst
   CONTRIBUTING bin's rather than inventing one. In mode B the slice's `value`

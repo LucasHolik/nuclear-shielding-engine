@@ -347,10 +347,11 @@ void check_flux_tally(const FluxTallySpec &spec, const char *who,
 // engine's constructors so closely: a scenario validate() accepted must not
 // throw out of compile(). Every throw site in MeshGrid, MeshTally and
 // MeshResponse::from_flux_to_dose therefore has a rule here, checked through
-// the SAME arithmetic rather than a paraphrase of it - including the three
+// the SAME arithmetic rather than a paraphrase of it - including the four
 // nobody would think to write down (the voxel product overflowing std::size_t,
-// a box small enough that a voxel edge underflows to zero, and one large
-// enough that the extent overflows to infinity).
+// a box small enough that a voxel edge underflows to zero, one large enough
+// that the extent overflows to infinity, and one whose three edges are each
+// finite and positive and still multiply to a voxel VOLUME that is not).
 //
 // ONE THING THAT IS NOT COVERED, AND CANNOT BE: std::bad_alloc. Raise
 // max_accumulators past what the machine can allocate and the accumulator
@@ -474,15 +475,24 @@ void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
   // overflows. MeshGrid computes each voxel edge as extent/count and refuses
   // both ends, because a zero-volume voxel is the division by zero the extent
   // check exists to stop and an INFINITE one is the division by infinity that
-  // makes every voxel read exactly 0.0 however much was scored into it. Both
-  // are checked here through the SAME expression the constructor uses, so the
+  // makes every voxel read exactly 0.0 however much was scored into it. All
+  // three tests below are the SAME expressions the constructor uses, so the
   // rule and the constructor cannot disagree.
   //
   // The overflow end is not the corner check above: both corners can be finite
   // (lo = -DBL_MAX, hi = +DBL_MAX) and still be a box no arithmetic survives.
+  //
+  // AND THEN THE VOLUME, which is neither of the two above. The number
+  // voxel_flux() divides by is the PRODUCT of the three edges, and a product of
+  // three finite, strictly positive edges reaches both ends on its own - a box
+  // of 1e150 cm overflows it to +inf (every voxel then reads exactly 0.0) and
+  // one of 1e-120 cm underflows it to 0 (every voxel then reads NaN). Both were
+  // accepted here and ran to exit 0 before this clause existed.
+  double edges[3] = {0.0, 0.0, 0.0};
   for(std::size_t a = 0; a < 3; ++a)
   {
     const double edge = (hi[a] - lo[a]) / static_cast<double>(counts[a]);
+    edges[a] = edge;
     if(!(edge > 0.0))
     {
       out.push_back(label + ": the box's " + kAxes[a] + " extent (" +
@@ -502,6 +512,20 @@ void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
                     "in.");
       return;
     }
+  }
+  // The SAME expression MeshGrid::voxel_volume() is, in the same order, so the
+  // rule and the constructor cannot disagree about which boxes divide.
+  const double voxel_volume = edges[0] * edges[1] * edges[2];
+  if(!(voxel_volume > 0.0) || !std::isfinite(voxel_volume))
+  {
+    out.push_back(label + ": the box's voxels are " + num(edges[0]) + " x " +
+                  num(edges[1]) + " x " + num(edges[2]) +
+                  " cm, whose volume is not a finite positive number (" +
+                  num(voxel_volume) +
+                  " cm^3); every voxel's flux divides by it, so the mesh would "
+                  "report zeros or NaNs however much was scored. Use a box the "
+                  "geometry fits in.");
+    return;
   }
 
   // R28, second half: the edge grid, when this mesh NEEDS one. Mode B's bins

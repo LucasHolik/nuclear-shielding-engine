@@ -485,8 +485,17 @@ that is refused at both ends — a box so small that the edge underflows to zero
 (a voxel with no volume, which every per-voxel flux would divide by), and one
 so large that the extent overflows to infinity even though both corners are
 finite (an infinite voxel, which every per-voxel flux would divide by *that*,
-reading exactly zero forever). Both are checked when the scenario is validated
-and again when the grid is built, through the same arithmetic.
+reading exactly zero forever).
+
+The **voxel volume** is held to the same rule, and it is a third condition
+rather than the first two restated: a per-voxel flux divides by
+`edge_x × edge_y × edge_z`, and three edges that are each finite and strictly
+positive can still multiply to infinity (a box ~10¹⁵⁰ cm across, whose voxels
+would then all read exactly zero) or to zero (a box ~10⁻¹²⁰ cm across, whose
+voxels would all read `NaN`). Stretching *one* axis that far is legal, because
+the other two keep the product in range. All three are checked when the
+scenario is validated and again when the grid is built, through the same
+arithmetic.
 
 A mesh whose `species` a run does not transport is legal and scores nothing,
 exactly as an enabled neutron flux tally in a photon run is: a mesh of zeros is
