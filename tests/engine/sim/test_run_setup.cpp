@@ -1477,4 +1477,17 @@ TEST_CASE("compile: a mesh validate() accepts never throws out of compile()",
   s.tallies.mesh.edges_MeV = {table->e_min(), table->e_min() * 1.0000001,
                               table->e_max() * 0.9999999, table->e_max()};
   accepts_and_compiles(s);
+
+  // A box whose voxel VOLUME is extreme but still finite and positive, at both
+  // ends. R25's third clause refuses the product that overflows or underflows,
+  // and MeshGrid refuses the same product - so what has to be pinned from this
+  // side is that neither of them refuses a box that merely LOOKS extreme.
+  s = meshed_scenario(nse::sim::MeshSpecies::any,
+                      nse::tally::MeshMode::ResponseWeighted);
+  s.tallies.mesh.lo_cm.x = -1e150;
+  s.tallies.mesh.hi_cm.x = 1e150;
+  accepts_and_compiles(s);
+  s.tallies.mesh.lo_cm.x = 0.0;
+  s.tallies.mesh.hi_cm.x = 1e-120;
+  accepts_and_compiles(s);
 }
