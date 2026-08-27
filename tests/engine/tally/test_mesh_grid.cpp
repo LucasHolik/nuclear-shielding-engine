@@ -112,6 +112,24 @@ TEST_CASE("MeshGrid refuses a box it cannot lay voxels over", "[tally][mesh]")
   // Just under it is legal, and is the boundary the rule sits on.
   REQUIRE_NOTHROW(MeshGrid({-big / 2, 0, 0}, {big / 2, 1, 1}, 2, 2, 2));
 
+  // AND THE VOLUME, which is neither of the two clauses above and was reachable
+  // past both of them. voxel_flux() divides by cell.x * cell.y * cell.z, and a
+  // PRODUCT of three edges that are each finite and strictly positive overflows
+  // to +inf on its own - so this box has three legal edges and every voxel
+  // would still read exactly 0.0 however much was scored into it.
+  REQUIRE_THROWS_AS(
+      MeshGrid({-1e150, -1e150, -1e150}, {1e150, 1e150, 1e150}, 2, 2, 2),
+      std::invalid_argument);
+  // ... and the mirror, which is WORSE than the zeros: the product underflows
+  // to 0, so every voxel reads NaN rather than a number a reader can dismiss.
+  REQUIRE_THROWS_AS(MeshGrid({0, 0, 0}, {1e-120, 1e-120, 1e-120}, 1, 1, 1),
+                    std::invalid_argument);
+  // Neither is the edge rule in disguise: one axis stretched to the same place
+  // is fine, because the OTHER two keep the product in range. That is what
+  // makes this a third clause and not a restatement.
+  REQUIRE_NOTHROW(MeshGrid({-1e150, -1, -1}, {1e150, 1, 1}, 2, 2, 2));
+  REQUIRE_NOTHROW(MeshGrid({0, 0, 0}, {1e-120, 1, 1}, 1, 1, 1));
+
   // 1 x 1 x 1 is legal and useful: it is the whole-geometry degenerate mesh
   // the total-length identity is easiest to read against.
   REQUIRE_NOTHROW(MeshGrid({0, 0, 0}, {1, 1, 1}, 1, 1, 1));

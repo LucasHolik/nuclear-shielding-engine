@@ -85,6 +85,30 @@ MeshGrid::MeshGrid(core::Vec3 lo, core::Vec3 hi, std::size_t nx, std::size_t ny,
         corner(lo_) + ", hi = " + corner(hi_) +
         "), so at least one voxel edge is infinite and every voxel would "
         "report exactly zero however much was scored into it");
+  // AND THE QUANTITY THAT IS ACTUALLY DIVIDED BY, which is not the two checks
+  // above repeated three times. voxel_flux() divides the mean by
+  // cell.x * cell.y * cell.z, and a PRODUCT of three edges that are each
+  // finite and strictly positive reaches the same two ends by itself:
+  //   * a box of 1e150 cm gives three finite edges whose product overflows to
+  //     +inf, so every voxel reads exactly 0.0 however much was scored - the
+  //     infinite-edge case above, arrived at by the other route and just as
+  //     silent;
+  //   * a box of 1e-120 cm gives three positive edges whose product underflows
+  //     to 0, and then every voxel reads NaN - worse than the zero, because a
+  //     NaN propagates into whatever the CSV is read by.
+  // Both were reachable from a scenario file: validate() accepted them and the
+  // run completed with exit 0. The rule the two checks above state per EDGE is
+  // therefore stated once more over the voxel volume, because that is the
+  // number voxel_flux() has in its denominator.
+  if(!(voxel_volume() > 0.0) || !std::isfinite(voxel_volume()))
+    throw std::invalid_argument(
+        "MeshGrid: the voxels of this box are " + std::to_string(cell_.x) +
+        " x " + std::to_string(cell_.y) + " x " + std::to_string(cell_.z) +
+        " cm, whose volume is not a finite positive number (" +
+        std::to_string(voxel_volume()) +
+        " cm^3) - every voxel's flux divides by it, so the mesh would report "
+        "zeros or NaNs however much was scored. Use a box the geometry fits "
+        "in.");
 }
 
 } // namespace nse::tally
