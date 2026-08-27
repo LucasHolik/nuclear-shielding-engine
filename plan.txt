@@ -513,6 +513,10 @@ G4 - TRACK CAPTURE (DETAILED PLAN in its own section below, "STAGE G4 -
   P9.13b The `[tracks]` scenario section and the CLI's track export - promised
         by docs/scenario_format.md 3.9 and 6 and by G3's M9, and named here so
         the stage's surface half is a work package rather than an inference.
+  P9.13c RunObserver's third parameter (G4-D15, deciding G4-Q1): the callback
+        is the only race-free way to read a running recorder, so it is part
+        of the recorder's contract and G4 pays for it rather than leaving a
+        GUI stage to edit an engine seam.
   Gate: V-P9e, as refined at G4-D4.
 
 G5 - APP: RUN CONTROL + EDITING
@@ -3961,7 +3965,7 @@ and the default is null so that every pre-G4 run is bit-for-bit with no branch
 taken.
 
 
-G4 DESIGN DECISIONS (G4-D1 - G4-D14)
+G4 DESIGN DECISIONS (G4-D1 - G4-D15)
 ------------------------------------
 
 G4-D1. THE RECORDER IS A CONCRETE CLASS, NOT AN INTERFACE, AND THE HOT PATH
@@ -4210,13 +4214,59 @@ G4-D14. WHAT G4 DOES NOT TOUCH (scope fence; each has its own stage):
     accumulator, the mesh and the merge chain below it; the reduction's
     structure - the recorder is a MEMBER added to ChunkPartial and one
     instrumentation view beside the tally view, with no change to the pool,
-    the drain, the back-pressure or the scheduling; `RunObserver` and
-    therefore live reading of tracks mid-run (G4-O4, and it is G5's);
-    AsyncRun (G4-D11); any app code at all (G5/G6); the workflows and the
-    runners, so `ci parity` is untouched; and the physics write-up's technical
-    chapters - a recorder is instrumentation, not an estimator, and the only
-    write-up change G4 owes is the Phase 9 roadmap row. A diff touching
+    the drain, the back-pressure or the scheduling; AsyncRun (G4-D11); any
+    app code at all (G5/G6); the workflows and the runners, so `ci parity` is
+    untouched; and the physics write-up's technical chapters - a recorder is
+    instrumentation, not an estimator, and the only write-up change G4 owes is
+    the Phase 9 roadmap row. A diff touching
     engine/src/tally, engine/src/physics or app/ means the fence has leaked.
+    ONE THING THIS FENCE USED TO EXCLUDE AND NO LONGER DOES: `RunObserver`.
+    G4-D15 brings its signature inside the stage, deliberately and with its
+    reasons; the fence is edited here rather than quietly contradicted next
+    door.
+
+G4-D15. THE OBSERVER GROWS ITS THIRD PARAMETER, AND IT GROWS IT HERE
+    (decided by Lucas, 2026-08-27; G4-Q1 as first written said G5, and this
+    reverses it).
+    `RunObserver::on_progress(const RunProgress &, const transport::Tallies &)`
+    is the only place a caller may read a run's state WHILE IT RUNS: the
+    callback is made from inside the merge critical section, which is what
+    lets an implementation read the master without locking of its own. The
+    recorder is not reachable through that signature, so as written a run's
+    tracks can be read only after it finishes.
+    THE ARGUMENT AGAINST DOING IT IN G4 WAS THE PROJECT'S OWN RULE - a thing
+    with no consumer is a thing with no test - and it does not apply, for two
+    reasons found by reading the code rather than by weighing the stages.
+      * THERE IS NO OTHER RACE-FREE READ. The GUI owns the RunSetup and
+        therefore owns the recorder, but the workers are merging into it, so
+        an out-of-callback read is a data race in fact and not merely in
+        theory - the tsan job would say so, and rightly. The callback is not
+        one convenient route to the recorder, it is the sanctioned one, which
+        makes it part of the recorder's CONTRACT rather than a feature for a
+        later consumer. A recorder that cannot be read during a run is an
+        unfinished design, not a smaller one.
+      * IT IS TESTABLE NOW, and the test is worth having on its own account.
+        Recording is gated on `p.history < max_histories` (G4-D6) and chunks
+        are claimed in ascending order, so at any sane cap every recorded
+        history lives in the first chunk or two: the track set is COMPLETE
+        AND FROZEN within the first fraction of a run and every later
+        callback hands over the same unchanging object. That is a real
+        property of this design, it is what makes G5's track panel a single
+        handover rather than a stream, and T7 pins it. Nothing else in the
+        stage would have.
+    THE COST IS SMALL AND ENTIRELY MECHANICAL: one virtual signature, six
+    implementers (cli/src/main.cpp and five in tests/engine/sim/), and three
+    sentences added to the contract paragraph in run_options.hpp - the same
+    three the tallies already carry, because it is the same lock, the same
+    window and the same "read-only in fact if not in type".
+    THE PARAMETER IS `Instrumentation` AND NOT `TrackRecorder *`, for the
+    reason the second parameter is `Tallies` and not four tally pointers: the
+    wiring struct is the seam, so a second instrument added later changes no
+    signature and breaks no implementer.
+    WHAT THIS COSTS THE OTHER WAY, said out loud: G5 would otherwise have had
+    to edit a G2 seam and six call sites from inside a stage whose whole point
+    is that it writes GUI code, which is exactly the kind of leak the scope
+    fences exist to stop. Paying it here is the cheaper half of the same bill.
 
 
 G4 IN THREE PARTS (G4a - G4c)
@@ -4229,11 +4279,11 @@ Same reason G2 and G3 split, applied to this stage's risks.
         signatures WITHOUT A SINGLE PUSH SITE. Nothing records anything; every
         existing call site compiles unchanged and every number is unchanged by
         construction. Driven by unit tests over synthetic tracks.
-  G4b - WIRED (T4-T7). The push sites in the two loop implementations, the
+  G4b - WIRED (T4-T8). The push sites in the two loop implementations, the
         partial, and the gate. This is the part where a defect can move a
         number or a stream, and every commit in it carries an A/B against the
         recorder-off arm plus the draw_index pin.
-  G4c - THE SEAM AND THE SURFACE (T8-T12). The format section first, then the
+  G4c - THE SEAM AND THE SURFACE (T9-T13). The format section first, then the
         scenario, then compile(), then the CLI, then close-out. Last, for
         G2c's and G3c's reason: a format cannot be exposed before the engine
         honours it.
@@ -4247,7 +4297,7 @@ WHAT EACH PART LEAVES:
   * after G4c the stage is closed and G5 starts from a finished recorder.
 
 
-G4 WORK PACKAGES, IN COMMIT ORDER (T1 - T12)
+G4 WORK PACKAGES, IN COMMIT ORDER (T1 - T13)
 --------------------------------------------
 
 Each numbered item is ONE COMMIT. The granularity is chosen so that each can
@@ -4299,7 +4349,22 @@ G4b - WIRED
       move a physics number - the recorder scores into no tally - but it is
       where thread- and chunk-invariance become true, so it carries the first
       arm of the gate.
-  T7  V-P9e IN FULL, as refined by G4-D4: the recorder-off bit-for-bit and
+  T7  THE OBSERVER'S THIRD PARAMETER (G4-D15). `RunObserver::on_progress`
+      gains `const transport::Instrumentation &`; Simulation hands over the
+      master wiring beside the master tallies it already hands over; and
+      run_options.hpp's contract paragraph grows the recorder's half of it -
+      the same three clauses, because it is the same lock and the same
+      window. Six implementers updated, all in-repo: cli/src/main.cpp's
+      StderrProgress and five test observers in tests/engine/sim/. Cannot
+      move a number: no transport code is touched and no branch is added to
+      any loop.
+      IT ARRIVES WITH ITS OWN TEST, which is the answer to the objection that
+      settled this the other way at first (G4-Q1, decided): an observer that
+      reads the recorder at every callback and asserts the track set is
+      COMPLETE AND UNCHANGING from the first callback after the last
+      recording chunk merged. That is the property a GUI's whole track panel
+      rests on, and nothing else in the stage would have pinned it.
+  T8  V-P9e IN FULL, as refined by G4-D4: the recorder-off bit-for-bit and
       draw-index pin; the recorded polyline against the booked segments for a
       chosen history; drops counted and reported; the recorded set identical
       at threads 1/2/3/8 AND at two chunk sizes (G4-D6). At least one of these
@@ -4307,22 +4372,22 @@ G4b - WIRED
       the way G3b taught it to exercise a mesh.
 
 G4c - THE SEAM AND THE SURFACE
-  T8  docs/scenario_format.md only: new section 3.10 `[tracks]`, section 5's
+  T9  docs/scenario_format.md only: new section 3.10 `[tracks]`, section 5's
       ordered list gains it LAST, section 6's promise marked kept. Written
       before the code, the M9 precedent.
-  T9  `TrackSpec` in scenario.hpp, the validation rules beside the tally
+  T10 `TrackSpec` in scenario.hpp, the validation rules beside the tally
       block, the reader (kSectionNames +1, the optional one-shot section) and
       the writer's tail, with the round-trip tests. The minimal fixture in
       test_scenario_io.cpp must NOT gain the section - it is the
       additive-promise fixture and owes only the weaker normalisation claim.
-  T10 RunSetup owns the recorder; compile() builds it; make_simulation passes
+  T11 RunSetup owns the recorder; compile() builds it; make_simulation passes
       it. test_run_setup gains the hand-wired-vs-compiled A/B for the track
       list, the way it already carries one for the tallies.
-  T11 CLI: tracks.csv under --csv, the three summary.csv rows, the usage text,
+  T12 CLI: tracks.csv under --csv, the three summary.csv rows, the usage text,
       the process cases. examples/cask.nse gains `[tracks]` disabled - a pure
       append. If this moves the lean process-case count, the floor in
       tests/CMakeLists.txt moves with it (the rule stated there).
-  T12 Close-out: ARCHITECTURE.md (the recorder and Instrumentation as seams,
+  T13 Close-out: ARCHITECTURE.md (the recorder and Instrumentation as seams,
       the line at :875 that says "G4's recorder is next" updated to say it
       landed), docs/edge_cases.txt (the caps' visible behaviours, the
       collinear-skip rule, the start-weight-only convention), the write-up's
@@ -4349,18 +4414,21 @@ What a readiness pass is for: an implementer should not have to find these.
   T6  engine/include/nse/sim/chunk_partial.hpp, engine/src/sim/
       chunk_partial.cpp, engine/src/sim/simulation.cpp (transport_chunk's
       three loop constructions), tests/engine/sim/test_chunk_partial.cpp.
-  T7  tests/engine/sim/test_reduction.cpp and tests/engine/transport/ only.
-  T8  docs/scenario_format.md only.
-  T9  engine/include/nse/sim/scenario.hpp, engine/src/sim/scenario_io.cpp,
+  T7  engine/include/nse/sim/run_options.hpp, engine/src/sim/simulation.cpp
+      (the `observe` lambda and its two call sites), cli/src/main.cpp,
+      tests/engine/sim/test_reduction.cpp and test_async_run.cpp.
+  T8  tests/engine/sim/test_reduction.cpp and tests/engine/transport/ only.
+  T9  docs/scenario_format.md only.
+  T10 engine/include/nse/sim/scenario.hpp, engine/src/sim/scenario_io.cpp,
       engine/src/sim/scenario_validate.cpp, tests/engine/sim/test_scenario.cpp
       and test_scenario_io.cpp.
-  T10 engine/include/nse/sim/run_setup.hpp, engine/src/sim/
+  T11 engine/include/nse/sim/run_setup.hpp, engine/src/sim/
       scenario_compile.cpp, tests/engine/sim/test_run_setup.cpp. NOTHING in
       tally_set.hpp/.cpp (G4-D11) and nothing in async_run.
-  T11 engine/include/nse/sim/report.hpp, engine/src/sim/report.cpp,
+  T12 engine/include/nse/sim/report.hpp, engine/src/sim/report.cpp,
       cli/src/main.cpp, examples/cask.nse, tests/engine/sim/test_report.cpp,
       tests/CMakeLists.txt.
-  T12 ARCHITECTURE.md, docs/edge_cases.txt, docs/physics_and_simulation.typ
+  T13 ARCHITECTURE.md, docs/edge_cases.txt, docs/physics_and_simulation.typ
       (roadmap row), README.md.
 
 
@@ -4374,13 +4442,16 @@ G4 is done when:
     identical across thread counts AND chunk sizes;
   * a scenario file can ask for tracks, `nse_cli run --csv` exports them, and
     examples/cask.nse round-trips byte-exact with the new section appended;
+  * the observer hands over the master recorder (G4-D15) under the contract
+    the tallies already carry, and the frozen-track-set property T7 exists
+    for is green;
   * the full suite is green in Debug and Release, NSE_BUILD_APP ON and OFF,
     with the Debug per-history energy audit live;
   * `ci parity` is untouched and the case floors are consistent with the lean
     counts;
   * ARCHITECTURE.md, scenario_format.md and edge_cases.txt are updated in the
     same change as the code they describe;
-  * the measurements of T12 exist, RUN rather than estimated.
+  * the measurements of T13 exist, RUN rather than estimated.
 
 
 G4 RISKS / OPEN QUESTIONS (G4-O1 - G4-O6)
@@ -4399,29 +4470,30 @@ G4-O2. MEMORY IS pool slots x total cap, AND THE POOL IS SIZED FOR TALLIES.
     this allocate" and the CLI prints a meshed run's footprint from it. A
     recorder multiplies the same way and is NOT in that figure. The default
     caps must be chosen so the product is unremarkable, and the CLI's
-    footprint line should learn the recorder's share at T11. No number is
-    asserted here: it is measured at T12, on the G3-D6 precedent that a prose
+    footprint line should learn the recorder's share at T12. No number is
+    asserted here: it is measured at T13, on the G3-D6 precedent that a prose
     figure which drifts from its own arithmetic is worse than none.
 
 G4-O3. THE CHUNK-INVARIANCE CLAIM IS STRONGER THAN ANY TALLY'S, AND THE
     TEMPTATION IS TO TEST IT LIKE ONE. V-P9a's shape is "vary the thread
     count", and a track case written to that shape would pass while the total
     cap silently made the output a function of the chunk size. The gate
-    therefore names both axes explicitly (T7). This is the most likely place
+    therefore names both axes explicitly (T8). This is the most likely place
     in the stage for a green suite to be hiding a real difference.
 
-G4-O4. LIVE TRACKS NEED THE OBSERVER TO GROW A PARAMETER, AND G4 DOES NOT DO
-    IT. `RunObserver::on_progress(progress, tallies)` hands over the master
-    tallies mid-fold, valid for the call's duration. D9's GUI snapshot wants
-    "decimated tracks" on the same cadence, and the recorder is not reachable
-    through that signature. G4 leaves it alone deliberately - nothing in this
-    stage's gate needs a live read, and changing a G2 seam for a consumer that
-    does not exist is speculative. The shape it should take is written down
-    here so G5 does not have to rediscover it: a third parameter, `const
-    transport::Instrumentation &`, with the same read-only-for-the-call
-    contract; six implementers, all in-repo (cli/src/main.cpp and five in
-    tests/engine/sim/). SEE THE OPEN QUESTION BELOW - this is Lucas's call,
-    not the implementer's.
+G4-O4. RESOLVED AT G4-D15 (2026-08-27, Lucas), and left here rather than
+    deleted because what it now carries is the RESIDUAL risk rather than the
+    question. The observer grows a third parameter and G4 pays for it, so
+    live reading is no longer G5's problem. What remains is the cost that
+    parameter can be made to have: the callback runs INSIDE the merge
+    critical section, so an implementation that copies a large track set on
+    every call stalls the reduction, and unlike the tallies the recorder
+    gives it something big and tempting to copy. The mitigation is already in
+    the design and needs stating where an implementer will read it - the
+    track set is frozen after the first chunk or two (G4-D15), so a consumer
+    should copy ONCE and then compare a cheap generation or size, never copy
+    per callback. G5's snapshot is where that gets enforced; nothing in G4
+    can, because nothing in G4 draws.
 
 G4-O5. THE END REASON HAS NO CONSUMER UNTIL G6. It is recorded because D7
     asked for it and because deriving it later would mean re-entering both
@@ -4433,17 +4505,20 @@ G4-O6. G2-O8 / G3-O7 (do the standalone drivers retire into nse_cli?) STAYS
     OPEN and G4 does not move it; it is still G6's.
 
 
-STILL OPEN, AND IT IS LUCAS'S
------------------------------
+DECIDED, AND IT WAS LUCAS'S
+---------------------------
 
 G4-Q1. DOES THE OBSERVER GROW ITS THIRD PARAMETER IN G4 OR IN G5?
-    The plan above says G5, and the case for G4 is real enough to put rather
-    than to decide quietly: the recorder is being designed now, the change is
-    six call sites and one virtual, and doing it in G5 means editing a G2 seam
-    in a stage whose whole point is that it only writes GUI code. The case for
-    G5 is that G4 has no consumer for it and the project's rule is that a
-    field with no consumer is a field with no test. Either answer is
-    defensible; what is not is discovering the question at G5's keyboard.
+    ANSWERED: G4 (2026-08-27, Lucas). The plan as first written said G5, on
+    the grounds that a parameter with no consumer has no test. Two facts from
+    the code overturned that and both are recorded at G4-D15: there is no
+    race-free way to read a running recorder except through the callback, so
+    the parameter is part of the recorder's contract rather than a feature
+    for later; and the track set is complete and frozen within the first
+    chunk or two, which is both testable in G4 and the property G5's panel
+    will rest on. The work is T7; the scope fence at G4-D14 was edited to let
+    it in rather than left to disagree with the decision beside it.
+    NOTHING IN G4 IS OPEN. The residual risks are G4-O1 to G4-O6.
 
 
 VALIDATION GATES (V-P9a - V-P9j)
