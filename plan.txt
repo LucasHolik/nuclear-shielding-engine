@@ -504,19 +504,22 @@ G4 - TRACK CAPTURE (DETAILED PLAN in its own section below, "STAGE G4 -
      DETAILED IMPLEMENTATION PLAN", which is where an implementer should
      start; its readiness pass corrects five things in D7 against the code as
      it now stands, each marked in place there, and it refines V-P9e's wording
-     - see G4-D4. It lands in THREE PARTS, one branch and one review each,
-     split at the risk boundaries: G4a the recorder standalone, G4b the push
-     sites and the reduction, G4c the scenario seam, the CLI surface and
-     close-out. Each part has its own gate; the one below is the stage's.)
+     - see G4-D4. It lands in FIVE PARTS, one branch and one review each,
+     split at the risk boundaries: G4a the recorder standalone, G4b the two
+     push sites, G4c the reduction and the live read, G4d the scenario seam,
+     G4e the CLI surface and close-out. Each part has its own gate, stated
+     with it; the one below is the stage's.)
   P9.13 transport::TrackRecorder + Instrumentation threading through the
         loops and Simulation (D7), capacity policy, per-chunk merge.
+        [G4a - G4c]
   P9.13b The `[tracks]` scenario section and the CLI's track export - promised
         by docs/scenario_format.md 3.9 and 6 and by G3's M9, and named here so
         the stage's surface half is a work package rather than an inference.
+        [G4d seam half, G4e surface half]
   P9.13c RunObserver's third parameter (G4-D15, deciding G4-Q1): the callback
         is the only race-free way to read a running recorder, so it is part
         of the recorder's contract and G4 pays for it rather than leaving a
-        GUI stage to edit an engine seam.
+        GUI stage to edit an engine seam.   [G4c]
   Gate: V-P9e, as refined at G4-D4.
 
 G5 - APP: RUN CONTROL + EDITING
@@ -4269,32 +4272,86 @@ G4-D15. THE OBSERVER GROWS ITS THIRD PARAMETER, AND IT GROWS IT HERE
     fences exist to stop. Paying it here is the cheaper half of the same bill.
 
 
-G4 IN THREE PARTS (G4a - G4c)
------------------------------
+G4 IN FIVE PARTS (G4a - G4e)
+----------------------------
 
-Same reason G2 and G3 split, applied to this stage's risks.
+Same reason G2 and G3 split, applied to this stage's risks - and applied one
+notch finer than the first draft of this plan applied it. G3 stated the
+criterion in one line: EACH PART HAS ONE KIND OF FAILURE AND ONE WAY OF BEING
+DRIVEN. G4 as first written had three parts and two of them carried two kinds
+each.
+  * the old G4b (T4-T8) held the two hot-loop push sites - where a defect
+    moves a NUMBER or an RNG stream and the instrument is an A/B against the
+    recorder-off arm - beside the reduction and the observer seam, where no
+    physics number can move at all, a defect moves the LIST, and the
+    instrument is invariance across thread counts AND chunk sizes. Different
+    failure, different driver, and the second is the one G4-O3 names as the
+    most likely place in the stage for a green suite to be hiding a real
+    difference. A part whose gate is two gates is a part whose review is two
+    reviews.
+  * the old G4c (T9-T13) held the format seam - reviewable by reading a
+    document and driven by round-trips and one refusal per rule - beside the
+    CLI surface and the close-out, which are driven by process cases and by
+    two measurements that CANNOT be reviewed until they have been run. Those
+    are not the same session's work and they are not the same reviewer's
+    attention.
+
+Splitting at those two boundaries costs nothing and buys the thing the split
+is for. THE COMMITS AND THEIR NUMBERING DO NOT MOVE: T1 to T13 mean exactly
+what they meant, which matters because G4-D15, G4-O2, G4-O3 and G4-Q1 all name
+them by number. What changes is where the branch points fall and where the
+gates are stated - five parts of two or three commits each, one failure mode,
+one gate and one scope fence apiece.
 
   G4a - THE RECORDER, STANDALONE (T1-T3). The history-propagation pin, the
         recorder itself, and the wiring struct threaded through the three loop
         signatures WITHOUT A SINGLE PUSH SITE. Nothing records anything; every
         existing call site compiles unchanged and every number is unchanged by
         construction. Driven by unit tests over synthetic tracks.
-  G4b - WIRED (T4-T8). The push sites in the two loop implementations, the
-        partial, and the gate. This is the part where a defect can move a
-        number or a stream, and every commit in it carries an A/B against the
-        recorder-off arm plus the draw_index pin.
-  G4c - THE SEAM AND THE SURFACE (T9-T13). The format section first, then the
-        scenario, then compile(), then the CLI, then close-out. Last, for
-        G2c's and G3c's reason: a format cannot be exposed before the engine
-        honours it.
+  G4b - THE PUSH SITES (T4-T5). The two commits in the whole stage that can
+        move a number or an RNG stream, alone in a part of their own so that
+        the A/B is the only thing the review is looking at. One commit per
+        loop IMPLEMENTATION - FlightLoop serves the photon and neutron loops
+        at once, the electron loop is its own file (the readiness pass's fifth
+        correction) - and each carries the recorder-off bit-for-bit arm, the
+        draw_index pin, and the positional assertion that G3-D8's defect has
+        not been re-introduced with the picture itself as the casualty.
+  G4c - THE REDUCTION, THE LIVE READ AND THE GATE (T6-T8). The partial, the
+        observer's third parameter, and V-P9e in full. This is where thread-
+        and chunk-invariance BECOME TRUE and where they are asserted. No
+        physics number can move here - the recorder scores into no tally - and
+        the failure this part exists to catch is a track list that depends on
+        how the work was divided.
+  G4d - THE SCENARIO SEAM (T9-T11). The format section first, then the
+        scenario struct with its reader, writer and validation rules, then
+        compile() and RunSetup. Driven by round-trips and by one hard-error
+        case per rule. Nothing here reads a track: the engine already records
+        them, and this part is only about a file being able to ask.
+  G4e - THE SURFACE AND CLOSE-OUT (T12-T13). The CLI export - G4's only
+        consumer, and the reason the stage does not ship a format nothing
+        reads (G4-D13) - plus the documents and the two measurements that must
+        be RUN rather than estimated.
+
+G4d BEFORE G4e AND BOTH AFTER G4c, for G2c's and G3c's reason unchanged: a
+format cannot be exposed before the engine honours it, and a format must not
+be exposed without a consumer.
 
 WHAT EACH PART LEAVES:
   * after G4a the engine has a recorder nothing calls and a wiring struct
     every loop accepts and ignores - the fourth deliberate resting place of
     this phase;
-  * after G4b a hand-wired run can record tracks at any thread count and any
-    chunk size and get the same list, and no scenario can ask for one;
-  * after G4c the stage is closed and G5 starts from a finished recorder.
+  * after G4b the loops record into a recorder a test hands them by hand;
+    nothing in the reduction clones or merges one and no run owns one, so the
+    single-threaded path is the only one that has been asked to work;
+  * after G4c a hand-wired run can record tracks at any thread count and any
+    chunk size and get the same list, an observer can read that list while the
+    run is still going, and no scenario can ask for one;
+  * after G4d a scenario file can ask for tracks and a compiled run honours
+    it, and nothing in the tree exports them. THIS IS THE ONE PART BOUNDARY
+    THAT IS NOT A PLACE TO STOP THE STAGE: a format exposed with no consumer
+    is precisely what G4-D13 says ships wrong. G4d and G4e are two branches
+    and two reviews, but one release;
+  * after G4e the stage is closed and G5 starts from a finished recorder.
 
 
 G4 WORK PACKAGES, IN COMMIT ORDER (T1 - T13)
@@ -4308,9 +4365,14 @@ is green at every commit.
 TWO COMMITS CAN MOVE A NUMBER OR A STREAM, and only two: T4 (the flight loop)
 and T5 (the electron loop) - and both are supposed to move NOTHING, which is
 what their A/Bs assert. Everything else is structurally incapable of it, and
-this plan says so per commit rather than leaving it to be inferred.
+this plan says so per commit rather than leaving it to be inferred. THOSE TWO
+COMMITS ARE G4b AND NOTHING ELSE IS - the parts are drawn so that "can this
+change a number?" is answered once per PART and not once per commit, which is
+what a reviewer opening a branch actually wants to know.
 
-G4a - THE RECORDER, STANDALONE
+G4a - THE RECORDER, STANDALONE (T1-T3)
+......................................
+
   T1  PIN `Particle::history`. A test per push site that a secondary carries
       its parent's history: the thirteen copies in physics/process.cpp and
       physics/electron_process.cpp, neutron_process.cpp's push_photon, the
@@ -4331,7 +4393,31 @@ G4a - THE RECORDER, STANDALONE
       Simulation. Stored and never consulted. Cannot move a number: no branch
       is added inside any loop.
 
-G4b - WIRED
+G4a GATE: every push site in the engine driven by a case that says the
+     secondary carries its parent's history, and the SITE COUNT in the test
+     matching the count G4-D2 states - thirteen in the two process files, the
+     neutron push_photon, the two annihilation photons, the geometry-split
+     copy, seventeen in all - because a pin over fifteen of seventeen sites
+     reads exactly like a pin over seventeen; the recorder's own cases green
+     (prefix-truncation equivalence, counter additivity, the open-track
+     refusal, a three-partial ascending merge, cleared-then-reused identical
+     to freshly built - the pool's contract, pinned the way G2 and G3 pinned
+     it for the tallies); the whole existing suite BIT-FOR-BIT and draw-index
+     identical, which is the claim this part makes rather than one it may
+     assume; the full suite green in Debug and Release, app ON and OFF,
+     NSE_WERROR=ON.
+     Scope check: tests/, engine/include/nse/transport (the recorder and
+     Instrumentation), engine/src/transport (flight_loop.hpp's SIGNATURE
+     only), engine/include/nse/sim/simulation.hpp and chunk_partial.hpp (the
+     second static_assert only) - and nothing else at all. NO PUSH SITE
+     EXISTS YET: a diff here that touches a loop BODY is G4b leaking
+     backwards into the one part whose whole claim is that it cannot move a
+     number.
+
+
+G4b - THE PUSH SITES (T4-T5)
+............................
+
   T4  FlightLoop: begin_track at entry, one vertex beside the flux/mesh score,
       the `TrackEnd reason` local and the two close sites (G4-D7). Serves the
       photon and neutron loops at once - one implementation, two
@@ -4344,6 +4430,29 @@ G4b - WIRED
       A/B: as T4, plus the POSITIONAL assertion the hinge needs - MS on, a
       track whose recorded vertices are the sub-move endpoints and not the
       chord (G4-D10, G3-D8's mitigation reused).
+
+G4b GATE: recorder-null BIT-FOR-BIT and draw-index identical for all three
+     loops, and for the electron loop in EVERY MS MODE - off, legacy hinge,
+     exact boundaries - on G3's M7 precedent, because the four move shapes
+     are the thing being got right and a case run in one mode says nothing
+     about the other two; with a recorder wired by hand, the recorded
+     polyline over a slab equals the ENDPOINTS OF THE SEGMENTS THE FLUX TALLY
+     BOOKED, in order, after the entry position (V-P9e's refined first half,
+     at the loop level and single-threaded); the void-gap collinearity case
+     green as its own assertion rather than assumed (G4-D4); the electron
+     positional case green in each MS mode; the Debug per-history energy
+     audit (V-P9i) still strict with a recorder live; the full suite green in
+     Debug and Release, app ON and OFF.
+     Scope check: engine/src/transport/flight_loop.hpp,
+     engine/src/transport/electron_loop.cpp and tests/ - NOTHING ELSE. The
+     partial, the observer, the scenario and the CLI belong to later parts,
+     and a diff reaching engine/src/sim from here means the two failure modes
+     this split exists to separate have been put back together.
+
+
+G4c - THE REDUCTION, THE LIVE READ AND THE GATE (T6-T8)
+.......................................................
+
   T6  ChunkPartial: the recorder member, clone/merge/clear, the
       `instrumentation()` view, and `transport_chunk` building it. Cannot
       move a physics number - the recorder scores into no tally - but it is
@@ -4371,7 +4480,38 @@ G4b - WIRED
       cases carries the `[threads]` tag, so the tsan job exercises a recorder
       the way G3b taught it to exercise a mesh.
 
-G4c - THE SEAM AND THE SURFACE
+G4c GATE: V-P9e green IN FULL and in its refined form (G4-D4, G4-D6) -
+     recorder off bit-for-bit and draw-index identical; the recorded polyline
+     equal to the booked segments for a chosen history; drops counted and
+     reported; and the recorded set IDENTICAL across threads 1/2/3/8 AND
+     across two chunk sizes. BOTH AXES, named separately, because the second
+     is the one a case written to V-P9a's shape would silently omit while the
+     total cap quietly made the output a function of the chunk size (G4-O3);
+     the open-track refusal exercised THROUGH THE PARTIAL and not only over
+     the recorder in isolation (G4-D8's door is a different door from T2's);
+     the frozen-track-set observer case green (T7): complete and unchanging
+     from the first callback after the last recording chunk merged, which is
+     the property G5's whole track panel rests on; at least one recorder case
+     tagged [threads] and NSE_THREADS_CASE_FLOOR moved with it, so a case
+     that stops carrying the tag is a red run rather than a quiet gap; the
+     full suite green in Debug and Release, app ON and OFF. The tsan job then
+     exercises a RECORDING threaded run the way G3b taught it to exercise a
+     mesh - but the LEG is the stage gate's and not this part's, on CLAUDE.md's
+     cadence rule: a job of tens of minutes in a per-part gate is a job that
+     gets skipped by hand. What this part owes is the tagged case that makes
+     the leg cover the recorder when it is next dispatched.
+     Scope check:
+     chunk_partial.{hpp,cpp}, simulation.cpp, run_options.hpp, tests/, and
+     cli/src/main.cpp FOR ITS OBSERVER IMPLEMENTATION ONLY - StderrProgress
+     has to compile against the new signature and that is the whole of the
+     CLI's involvement in this part. Its flags, its CSV and its usage text
+     are G4e's; a diff touching report.cpp or the argument parser here has
+     jumped two parts.
+
+
+G4d - THE SCENARIO SEAM (T9-T11)
+................................
+
   T9  docs/scenario_format.md only: new section 3.10 `[tracks]`, section 5's
       ordered list gains it LAST, section 6's promise marked kept. Written
       before the code, the M9 precedent.
@@ -4380,12 +4520,58 @@ G4c - THE SEAM AND THE SURFACE
       the writer's tail, with the round-trip tests. The minimal fixture in
       test_scenario_io.cpp must NOT gain the section - it is the
       additive-promise fixture and owes only the weaker normalisation claim.
+      [SECTIONING PASS, 2026-08-27: examples/cask.nse GAINS `[tracks]` HERE,
+      NOT AT T12, and the file moves in the inventory below. The writer emits
+      every section ALWAYS (G4-D12), and two committed checks compare its
+      output to that file BYTE FOR BYTE - "examples/cask.nse is a byte-exact
+      fixed point of the writer" in test_scenario_io.cpp, and the CLI
+      `print` case's COMPARE_STDOUT_TO in tests/CMakeLists.txt - so the
+      commit that teaches the writer a section is the commit that appends it
+      to every committed canonical file, or the tree is red between T10 and
+      T12. This is not a new rule and not a judgement call: G3's M10 did
+      exactly this for `[tally.mesh]` and said so in its message ("the writer
+      now emits it and a committed canonical file has to carry what the
+      writer writes"). The append is disabled and switches nothing on.]
   T11 RunSetup owns the recorder; compile() builds it; make_simulation passes
       it. test_run_setup gains the hand-wired-vs-compiled A/B for the track
       list, the way it already carries one for the tallies.
+
+G4d GATE: the format document reviewed BEFORE the parser exists (T9, the M9
+     precedent - the document is the thing being reviewed); round-trip green
+     in both directions, byte-exact write(read(f)) and field-exact
+     read(write(s)) with bit-exact doubles; ONE hard-error case per new
+     validation rule, each driven to its own exception, and the rule numbers
+     continuing the existing sequence rather than restarting it; every
+     committed .nse file round-tripping byte-exact with `[tracks]` appended
+     last and `nse_cli print` idempotence unchanged (the correction at T10);
+     the minimal fixture in test_scenario_io.cpp still WITHOUT the section,
+     deliberately, because it is the additive-promise fixture; the
+     compiled-vs-hand-wired A/B for the track list green the way
+     test_run_setup already carries one for the tallies; the full suite green
+     in Debug and Release, app ON and OFF. Scope check, and this one is a
+     DECISION being checked rather than a boundary being kept: NOTHING in
+     tally_set.hpp/.cpp and NOTHING in async_run (G4-D11). A diff touching
+     either means the recorder got filed as a tally after all, or that the
+     AsyncRun-does-not-change claim was wrong; both are worth finding here
+     rather than in G5. The CLI is untouched in this part.
+     THIS GATE IS NOT A RELEASE. A scenario can now ask for tracks and
+     nothing in the tree can read one out - the state G4-D13 says a format
+     must not ship in. G4e follows before the stage closes.
+
+
+G4e - THE SURFACE AND CLOSE-OUT (T12-T13)
+.........................................
+
   T12 CLI: tracks.csv under --csv, the three summary.csv rows, the usage text,
-      the process cases. examples/cask.nse gains `[tracks]` disabled - a pure
-      append. If this moves the lean process-case count, the floor in
+      the process cases. The committed cask already carries `[tracks]`
+      disabled - it arrived with the writer at T10 (the correction there) -
+      so what this commit needs from it is the OTHER arm: a process case over
+      a tracks-ON scenario, DERIVED from examples/cask.nse at configure time
+      by the same ASSERTED `string(REPLACE)` tests/CMakeLists.txt already uses
+      to build the mesh-off fixture, rather than a second committed .nse
+      nobody keeps canonical. Both arms are wanted, for G3c-D7's reason: the
+      file exists either way, and only its contents depend on the switch.
+      If this moves the lean process-case count, the floor in
       tests/CMakeLists.txt moves with it (the rule stated there).
   T13 Close-out: ARCHITECTURE.md (the recorder and Instrumentation as seams,
       the line at :875 that says "G4's recorder is next" updated to say it
@@ -4395,11 +4581,30 @@ G4c - THE SEAM AND THE SURFACE
       numbers: the recorder's cost per scored move at its default caps, and
       the pool's added footprint, both RUN in the session that records them.
 
+G4e GATE: tracks.csv written under --csv ALWAYS, with its header and no rows
+     when recording is off, and its process cases green in both arms - the
+     committed cask and the derived tracks-ON fixture; the three counters on
+     summary.csv beside the G2-D10 four, so a truncated picture says so; the
+     cross-thread CSV comparison green WITH tracks.csv in it and its rules
+     case extended, the way G3c extended it for mesh_slice.csv; the
+     process-case floor consistent with the lean count; the usage text and
+     README matching the flags that exist; ARCHITECTURE.md, edge_cases.txt
+     and the write-up's roadmap row updated IN THE COMMITS OF THE CODE THEY
+     DESCRIBE; the two measurements RECORDED AND RUN, with nothing gating on
+     their values (G3-D6's precedent: a prose figure that drifts from its own
+     arithmetic is worse than no figure); `ci parity` untouched, because G4
+     adds no job and edits no runner (G4-D14); the full suite green in Debug
+     and Release, app ON and OFF.
+
 
 THE FILE INVENTORY, PER COMMIT
 ------------------------------
 What a readiness pass is for: an implementer should not have to find these.
+Grouped by part, so the scope checks in the five gates above and the file
+lists here are the same statement read twice rather than two lists that can
+disagree.
 
+G4a
   T1  tests/engine/transport/ and tests/engine/physics/ only.
   T2  engine/include/nse/transport/track_recorder.hpp (+ engine/src/transport/
       track_recorder.cpp if needed), tests/engine/transport/
@@ -4409,8 +4614,12 @@ What a readiness pass is for: an implementer should not have to find these.
       neutron_loop.hpp, engine/src/transport/flight_loop.hpp,
       engine/include/nse/sim/simulation.hpp, engine/include/nse/sim/
       chunk_partial.hpp (the second static_assert only).
+
+G4b
   T4  engine/src/transport/flight_loop.hpp only, plus tests.
   T5  engine/src/transport/electron_loop.cpp only, plus tests.
+
+G4c
   T6  engine/include/nse/sim/chunk_partial.hpp, engine/src/sim/
       chunk_partial.cpp, engine/src/sim/simulation.cpp (transport_chunk's
       three loop constructions), tests/engine/sim/test_chunk_partial.cpp.
@@ -4418,16 +4627,22 @@ What a readiness pass is for: an implementer should not have to find these.
       (the `observe` lambda and its two call sites), cli/src/main.cpp,
       tests/engine/sim/test_reduction.cpp and test_async_run.cpp.
   T8  tests/engine/sim/test_reduction.cpp and tests/engine/transport/ only.
+
+G4d
   T9  docs/scenario_format.md only.
   T10 engine/include/nse/sim/scenario.hpp, engine/src/sim/scenario_io.cpp,
-      engine/src/sim/scenario_validate.cpp, tests/engine/sim/test_scenario.cpp
-      and test_scenario_io.cpp.
+      engine/src/sim/scenario_validate.cpp, tests/engine/sim/test_scenario.cpp,
+      test_scenario_io.cpp, and examples/cask.nse (the disabled `[tracks]`
+      append the writer forces - the correction at T10 above).
   T11 engine/include/nse/sim/run_setup.hpp, engine/src/sim/
       scenario_compile.cpp, tests/engine/sim/test_run_setup.cpp. NOTHING in
       tally_set.hpp/.cpp (G4-D11) and nothing in async_run.
+
+G4e
   T12 engine/include/nse/sim/report.hpp, engine/src/sim/report.cpp,
-      cli/src/main.cpp, examples/cask.nse, tests/engine/sim/test_report.cpp,
-      tests/CMakeLists.txt.
+      cli/src/main.cpp, tests/engine/sim/test_report.cpp,
+      tests/CMakeLists.txt (the tracks-ON derived fixture and the process
+      cases). NOT examples/cask.nse - it gained its section at T10.
   T13 ARCHITECTURE.md, docs/edge_cases.txt, docs/physics_and_simulation.typ
       (roadmap row), README.md.
 
@@ -4435,7 +4650,9 @@ What a readiness pass is for: an implementer should not have to find these.
 G4 STAGE GATE
 -------------
 
-G4 is done when:
+G4 is done when all five part gates above are green AND, re-checked at the
+close on the source the stage finally lands on rather than on the commits that
+introduced it:
   * V-P9e is green in its refined form (G4-D4): recorder off is bit-for-bit
     and draw-index-identical; recorder on reproduces the booked segments
     vertex for vertex; drops are counted and reported; the recorded set is
@@ -4447,6 +4664,9 @@ G4 is done when:
     for is green;
   * the full suite is green in Debug and Release, NSE_BUILD_APP ON and OFF,
     with the Debug per-history energy audit live;
+  * the sanitiser leg is green on BOTH jobs, and the tsan job's selection now
+    covers a RECORDING threaded case - the leg is dispatched once, here, for
+    the cadence reason CLAUDE.md gives and the part gates repeat;
   * `ci parity` is untouched and the case floors are consistent with the lean
     counts;
   * ARCHITECTURE.md, scenario_format.md and edge_cases.txt are updated in the
