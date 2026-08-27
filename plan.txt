@@ -270,7 +270,18 @@ D6. MeshTally: BOTH MODES, FIXED AT CONSTRUCTION (decided by Lucas) - the
 D7. TrackRecorder: a NEW, SEPARATE wiring struct - transport::Instrumentation
     { TrackRecorder *tracks = nullptr; } - added as an optional trailing
     constructor argument to the three loops and Simulation (defaulted, so
-    every existing call site compiles unchanged). NOT a field of `Tallies`:
+    every existing call site compiles unchanged).
+    [READ G4's READINESS PASS BESIDE THIS DECISION, NOT INSTEAD OF IT. Five of
+    the sentences below are wrong against the code as it stands after G2b and
+    G3b, or under-specified in a way that would be settled badly at the
+    keyboard: the virtual call (answered by G4-D1), who supplies the history
+    index (G4-D2/D3), "a vertex push per flight step" applied to the electron
+    loop (G4-D10), what a total-vertex cap does to determinism (G4-D6), and
+    the count of loop implementations behind the three signatures. The two
+    load-bearing halves - not a field of `Tallies`, and null by default -
+    stand as written. This marker is left in place rather than edited in, the
+    way D6's was, because it is what the decision said at the time.]
+    NOT a field of `Tallies`:
     a track sink scores nothing, and a struct named Tallies holding it would
     be a naming lie (SRP at the wiring level).
       * interface: begin_track(history, type, energy, weight) / vertex(pos,
@@ -489,10 +500,24 @@ G3 - MESH TALLY / DOSE HEATMAPS (DETAILED PLAN in its own section below,
         product half]
   Gate: V-P9b, V-P9c; V-P9a extended per voxel; V-P9i with a mesh live.
 
-G4 - TRACK CAPTURE
+G4 - TRACK CAPTURE (DETAILED PLAN in its own section below, "STAGE G4 -
+     DETAILED IMPLEMENTATION PLAN", which is where an implementer should
+     start; its readiness pass corrects five things in D7 against the code as
+     it now stands, each marked in place there, and it refines V-P9e's wording
+     - see G4-D4. It lands in THREE PARTS, one branch and one review each,
+     split at the risk boundaries: G4a the recorder standalone, G4b the push
+     sites and the reduction, G4c the scenario seam, the CLI surface and
+     close-out. Each part has its own gate; the one below is the stage's.)
   P9.13 transport::TrackRecorder + Instrumentation threading through the
         loops and Simulation (D7), capacity policy, per-chunk merge.
-  Gate: V-P9e.
+  P9.13b The `[tracks]` scenario section and the CLI's track export - promised
+        by docs/scenario_format.md 3.9 and 6 and by G3's M9, and named here so
+        the stage's surface half is a work package rather than an inference.
+  P9.13c RunObserver's third parameter (G4-D15, deciding G4-Q1): the callback
+        is the only race-free way to read a running recorder, so it is part
+        of the recorder's contract and G4 pays for it rather than leaving a
+        GUI stage to edit an engine seam.
+  Gate: V-P9e, as refined at G4-D4.
 
 G5 - APP: RUN CONTROL + EDITING
   P9.14 Run panel (histories, seed, threads, chunk, start/stop, progress bar,
@@ -3850,6 +3875,652 @@ Numbers here were RUN, in the session that recorded them - the G1/G2 rule. On
     container's disk allowance rather than a defect.
 
 
+STAGE G4 - DETAILED IMPLEMENTATION PLAN (part 4 of Phase 9)
+==========================================================
+
+G4 is the stage that gives the engine a way to say what a particle DID, as
+opposed to how much of it ended up somewhere. Every tally in the project
+reduces: a history's whole journey collapses into a number in a bin, and by
+the time the run is over the journey is gone. A track recorder keeps the
+journey - the ordered list of positions one particle visited - so that G6 can
+draw it and a human can see the thing the numbers are about.
+
+WHAT MAKES IT A DIFFERENT KIND OF STAGE FROM G1, G2 AND G3, and the sentence
+this plan is shaped by: THIS IS THE FIRST THING THE ENGINE PRODUCES THAT IS
+NOT A NUMBER WITH AN ERROR BAR. Everything the reduction was built for -
+moments, merge formulae, settling, bit-identical folds - is about combining
+samples. A track is not a sample of anything; it is a RECORD, and its
+correctness criterion is not statistical but literal: the polyline either is
+where the particle went or it is not. Two consequences run through every
+decision below. First, the recorder has no accumulator, no variance, no
+normalisation and no settle, so nothing from the tally stack carries over
+except the SHAPE of the merge chain (clone_empty / merge / clear). Second,
+determinism is available in a stronger form here than any tally gets: the
+tallies' last ulps follow the chunk size (G2-D3), but a track list is an
+ordered concatenation, so the RECORDED SET can be made a function of the caps
+alone - invariant under thread count AND chunk size. G4-D6 spends that.
+
+WHAT G4 INHERITS, from the list G3's close-out left:
+  * a partial that is already forward-shaped for exactly this - chunk_partial
+    .hpp's header block names "G4's recorder" as the next member ADDED, and
+    G3's four mesh slots arrived that way with the pool, the drain and the
+    back-pressure untouched;
+  * an electron loop that ALREADY decomposes a condensed-history step into the
+    straight sub-moves it actually walked (electron_loop.cpp's `SubMove` /
+    `note`, G3-D8), which is precisely the list a polyline needs and which
+    G4-D10 consumes rather than rebuilds;
+  * a `Particle` that has carried its owning history index since Phase 4
+    (particle.hpp:40) - the one field D7's interface needs and the one field
+    nothing has ever read (G4-D2);
+  * the G2c and G3 review rules this stage's reviews are held to: A CHECK'S
+    RULES ARE PART OF THE CHECK, and A FIX TO A GUARD IS A NEW GUARD.
+
+WHAT G4 LEAVES: a run that can be asked, in its scenario file, to keep the
+first N histories' polylines; a CLI that can export them; and nothing drawing
+them. G6 draws them. That is the same legitimate resting place G2 and G3 had,
+for the same reason: the thing being built is an engine capability and the app
+is a separate consumer with its own stage.
+
+
+READINESS PASS - WHAT THE CODE SAYS, AND WHERE D7 DOES NOT MATCH IT
+-------------------------------------------------------------------
+
+D7 was written in July, before G2b's reduction and before G3b's sub-move
+wiring existed. It has held up better than D6 did (whose memory figure G3-D6
+had to correct), but five things in it are either wrong against the code as it
+now stands or under-specified in a way that would be settled badly at the
+keyboard. They are listed here, once, and then answered by the decisions
+below rather than argued about again.
+
+  1. "one virtual call per TRACK plus a vertex push per flight step" reads as
+     though TrackRecorder were an interface. If it is, `vertex()` is a VIRTUAL
+     CALL PER FLIGHT STEP, which is the one cost CLAUDE.md's hot-path rule
+     names explicitly as not allowed. Answered by G4-D1.
+  2. "begin_track(history, type, energy, weight)" implies the loop is told the
+     history index by someone. It is not - and it does not need to be:
+     `Particle::history` is already on the particle the loop is holding.
+     Answered by G4-D2 and G4-D3.
+  3. "a vertex push per flight step" is right for the photon and neutron loops
+     and WRONG for the electron loop, where one step is up to two straight
+     sub-moves with a rotation between them. A polyline built per STEP draws a
+     chord through space the electron never occupied - G3-D8's defect with the
+     picture itself as the casualty. Answered by G4-D10.
+  4. "record only histories with index < max_histories (so which tracks exist
+     never depends on thread count)" is necessary and not sufficient: with a
+     total-vertex cap in play, WHICH vertices survive also depends on the
+     order the partials merge in, and D7 says nothing about it. Answered by
+     G4-D6, which gets a stronger invariant than thread-count invariance out
+     of it.
+  5. "an optional trailing constructor argument to the three loops and
+     Simulation (defaulted, so every existing call site compiles unchanged)"
+     is true and remains the right shape - but the two flight loops are one
+     template behind the seam (detail::FlightLoop, engine/src/transport/
+     flight_loop.hpp), so it is THREE public signatures and TWO
+     implementations, not three of each. Recorded because it changes the
+     commit split and nothing else.
+
+Everything else in D7 stands as written, including the two things that matter
+most: the recorder is NOT a field of `Tallies` (a track sink scores nothing),
+and the default is null so that every pre-G4 run is bit-for-bit with no branch
+taken.
+
+
+G4 DESIGN DECISIONS (G4-D1 - G4-D15)
+------------------------------------
+
+G4-D1. THE RECORDER IS A CONCRETE CLASS, NOT AN INTERFACE, AND THE HOT PATH
+    PAYS ONE NULL CHECK.
+    `vertex()` is called once per scored move; on the cask that is millions of
+    times per second. CLAUDE.md's hot-path rule allows a virtual call per
+    COLLISION and forbids one per flight step, so a polymorphic sink is ruled
+    out by the standing rule rather than by preference. TrackRecorder is a
+    concrete final class whose scoring members are defined inline in its
+    header, held through a raw pointer in `Instrumentation` exactly as every
+    tally is held in `Tallies`. Off is a null pointer; on is a predictable
+    branch and an append to a vector with capacity already reserved.
+    It also buys the thing an interface could not: clone_empty() / merge() /
+    clear(), which is what lets the recorder ride the reduction as a
+    ChunkPartial member (G4-D8). A sink the caller subclassed could not be
+    cloned per chunk, and the alternative - one shared recorder with a mutex -
+    would put a lock on the hot path and make the output order a race.
+
+G4-D2. THE HISTORY INDEX IS ALREADY ON THE PARTICLE, AND IT HAS NEVER BEEN
+    READ. `Particle::history` (particle.hpp:40) is set by all three sources
+    (source.cpp:22, :35, and :80 for the Watt decorator's inner emit) and
+    reaches every secondary for free, because every push site in the engine
+    copy-constructs from the parent: thirteen in physics/process.cpp (8) and
+    physics/electron_process.cpp (5), one in physics/neutron_process.cpp
+    (push_photon's `Particle g = parent`, which serves the capture and
+    inelastic gammas), the two annihilation photons in electron_loop.cpp, and
+    the geometry-split copy in flight_loop.hpp. So D7's begin_track needs no
+    new plumbing at all.
+    THE CATCH, AND IT IS THE REASON T1 EXISTS: nothing reads that field today.
+    A grep over engine/ finds writes and no reads. It has therefore never been
+    wrong in a way any test could notice, and G4 is the first consumer. A
+    process added later that BUILDS a secondary rather than copying one would
+    silently file its tracks under history 0, and the picture would be wrong
+    in a way no total could catch. The propagation is pinned by test BEFORE
+    anything reads it, in its own commit, over every push site.
+
+G4-D3. THE LOOP OWNS THE TRACK, THE PARTICLE OWNS THE HISTORY, AND THERE IS NO
+    begin_history(). The driver is not involved: `transport_chunk`
+    (simulation.cpp) hands the loops an `Instrumentation` the same way it
+    hands them a `Tallies`, and nothing else in Simulation changes. The
+    capacity gate is `p.history < max_histories`, evaluated inside
+    begin_track() from the particle the loop already holds, so which tracks
+    exist is a function of the history index and the caps and of nothing else
+    - which is D7's determinism requirement, obtained without the driver
+    knowing a recorder exists.
+    A TRACK IS ONE PARTICLE, from the moment a loop receives it to the moment
+    it dies. A history is therefore a set of tracks (primary plus every
+    secondary), linked by the shared history index, and the LIFO drain order
+    of the stack (particle_stack.hpp) fixes the order they are recorded in.
+    No parent/child link is recorded: nothing G5 or G6 asks for needs one, and
+    a field with no consumer is a field with no test.
+
+G4-D4. A VERTEX IS THE END OF A SCORED MOVE - NOT OF A STEP, AND NOT OF EVERY
+    POSITION ASSIGNMENT. This is the decision V-P9e's wording has to be
+    refined against, so it is spelled out completely.
+    The loops assign `p.position` at more places than they score at. In the
+    flight loop the scoring move is one site (flight_loop.hpp, the
+    `p.position += p.direction * d` beside the flux and mesh scores); the
+    other assignments are `traverse_void`'s hops and the split copy's
+    kBoundaryBump (which is the SECONDARY's origin, not this particle's path).
+    In the electron loop the scoring moves are the one or two sub-moves
+    `note()` already records, and the only other assignment is the same
+    `traverse_void`.
+    THE RECORDER TAKES THE SCORED MOVES AND ONLY THOSE, and the polyline is
+    still geometrically exact, which is the part worth checking rather than
+    asserting: every unrecorded assignment moves the particle ALONG ITS
+    CURRENT DIRECTION and no rotation happens between it and the next scored
+    move: traverse_void hops along p.direction from the point the last scored
+    move ended, and no rotation is applied between that point and the next
+    sub-move's start. Every skipped position therefore lies ON the segment
+    between the two recorded vertices that bracket it. A void gap is drawn as
+    one straight segment through the void, which is what the particle did.
+    So a track is: the entry position and energy at begin_track, then one
+    vertex per scored move, and nothing else. It is the same set of segments
+    the flux tally booked - which makes the gate assertable against something
+    that already exists rather than against a replay nobody has written.
+    V-P9e IS REFINED HERE, in the same way G3-D13 refined V-P9b: "the
+    positions a single-threaded replay visits, vertex for vertex" becomes "the
+    endpoints of the segments the flux tally booked, in order, plus the entry
+    position", with the collinearity of the skipped assignments asserted as
+    its own case rather than assumed.
+
+G4-D5. A SEGMENT'S ENERGY IS ITS FIRST VERTEX'S, AND IT IS THE ENERGY THE FLUX
+    TALLY BOOKED FOR THAT SEGMENT. The vertex push sits with the flux score,
+    at the same moment and at the same energy: the flight loop scores at
+    `p.energy` after the move (which the move did not change), and the
+    electron loop scores "at the pre-step energy" with the range inversion
+    updating `p.energy` afterwards. Pushing the vertex there gives every
+    segment the pre-step energy, so G6 colouring segment i by vertex i-1's
+    energy agrees with the tally by construction rather than by luck.
+    A vertex carries POSITION AND ENERGY and not weight. Weight changes
+    mid-track under implicit capture, roulette and splitting, so a per-vertex
+    weight would be honest but would also grow the vertex by a third for a
+    consumer nobody has. The track's START weight is on the track, which is
+    what a filter ("show me the tracks that mattered") needs.
+
+G4-D6. THREE CAPS, AND THE ONE INVARIANT THAT IS STRONGER THAN ANY TALLY'S.
+      * max_histories - record only `p.history < max_histories`. Deterministic
+        by index (D7's rule, kept verbatim).
+      * max_vertices_per_track - a track that reaches it stops appending and
+        is marked truncated. Per-track and therefore deterministic.
+      * max_vertices - the total. This is the one D7 left unspecified.
+    THE TOTAL CAP TRUNCATES A PREFIX, AND THAT IS WHAT MAKES THE OUTPUT
+    CHUNK-INVARIANT. Tracks accumulate within a partial in history order, and
+    partials merge in ascending chunk index (G2-D3), so the merged list is in
+    ascending history order whatever the chunk size and whatever the thread
+    count. A cap that keeps the first K vertices therefore keeps the SAME K,
+    and the recorded set is a function of (max_histories, the two vertex caps)
+    alone. This is strictly stronger than V-P9a's thread-count invariance,
+    which is all the tallies get: `chunk` selects the tallies' summation order
+    and does NOT select the track list. It is the one place in the project
+    where that is true, so it is stated here and pinned by a case that varies
+    the chunk size, not only the thread count (G4-O3).
+    A PARTIAL'S OWN CAP IS THE TOTAL CAP, and that is not a second policy: a
+    partial truncated at K merges identically to one that was not, because the
+    master's own truncation keeps a prefix of the same order either way. It is
+    a memory bound and nothing more, which is what makes the pool's footprint
+    (pool slots x cap) a bound rather than a hope - the same argument G2-D7
+    makes for the tallies.
+    DROPS ARE COUNTED, NEVER SILENT (D7). Three counters ride the recorder -
+    tracks recorded, tracks dropped, vertices dropped - and merge by addition,
+    the merge adding whatever it refused itself. Every one is a deterministic
+    function of the same fixed data.
+
+G4-D7. THE END REASON IS ONE LOCAL AND TWO CALL SITES, NOT TEN.
+    D7 asks for end_track(reason). Both loops exit from many places - the
+    flight loop from one early return and eight `break`s out of its
+    `while(p.alive)`, the electron loop from one early return and five - and
+    ten hand-written end_track calls in a hot loop is ten chances to write the
+    wrong reason silently, in a field no total can check. One local `TrackEnd
+    reason`, initialised to `unknown`, assigned immediately before each break,
+    and ONE end_track(reason) after the loop plus one at the early return. A
+    Debug assertion that the reason is not `unknown` at close is what turns a
+    missed assignment into a failing test rather than a wrong colour - the
+    same footing as the `note()` lambda's sub-move bound and the exact-mode
+    landing assertion beside it.
+    The reasons are the loop's own exits, named for what a viewer would want
+    to distinguish: escaped, absorbed, cutoff (energy floor or data window),
+    rouletted (including an importance-crossing kill), weight_floor,
+    terminal_collision.
+
+G4-D8. THE RECORDER RIDES THE REDUCTION AS A ChunkPartial MEMBER, AND ITS
+    GUARD IS A SECOND static_assert. chunk_partial.hpp's assertion that
+    `sizeof(transport::Tallies) == 11 * sizeof(void *)` exists so that adding
+    a tally slot BREAKS THE BUILD until the partial clones it - "an uncloned
+    slot silently reads zero at every thread count". That assertion stays at
+    eleven, because the recorder is deliberately not a tally slot (D7) - which
+    means it protects nothing about the recorder. G4 adds the matching one
+    over `sizeof(transport::Instrumentation)` with the same message, next to
+    it. Without it the new wiring struct is the one piece of the run that can
+    grow a slot nobody clones, which is exactly the hole the first assertion
+    was written to close.
+    The partial gains `std::optional<TrackRecorder> tracks_`, one clone line,
+    one merge line, one clear line, and an `instrumentation()` view beside
+    `view()`. The pool, the drain, the back-pressure and the scheduling are
+    untouched, as they were at G3b.
+    THE OPEN-TRACK RULE IS THE OPEN-HISTORY RULE (G2-D5). A partial holding a
+    track that was begun and not ended is a chunk that did not finish, and
+    merging it is refused at the same door and for the same reason a dirty
+    tally is. There is no settle step and there never will be: a mesh owes its
+    untouched voxels a zero sample per history (G3-D4) and a recorder owes
+    nothing to what it did not touch, which is the whole difference between an
+    estimator and a record.
+
+G4-D9. THE RECORDER IS TWO FLAT ARRAYS. A `std::vector<std::vector<Vertex>>`
+    allocates per track, in a loop that creates a track per secondary; that is
+    the allocation-per-event the hot-path rules exist to keep out. Instead one
+    `std::vector<TrackVertex>` (position, energy) and one `std::vector<Track>`
+    (history, species, end reason, start energy, start weight, first vertex,
+    vertex count) - the data-oriented shape CLAUDE.md asks for, and a merge
+    that is two appends plus one index shift over the incoming track ranges.
+    Capacity is reserved from the caps at construction, so a recording run
+    allocates once and a null one allocates nothing.
+
+G4-D10. THE ELECTRON LOOP'S SUB-MOVE LIST IS THE RECORDER'S TOO, AND THIS IS
+    THE ONE PLACE IN THE STAGE WHERE THE OBVIOUS WIRING IS SILENTLY WRONG.
+    G3-D8 already found this defect once, for the mesh: with multiple
+    scattering on, a condensed-history step is two straight sub-moves with a
+    rotation between them, and treating it as one segment lays the path
+    somewhere the electron never went while every total still balances. A
+    polyline has the identical failure and a worse consequence, because the
+    picture IS the output: the drawn track would cut the corner the electron
+    turned.
+    The fix is already in the file. electron_loop.cpp holds `moves` and
+    `note()`, gated on `mesh_wired`; G4 widens that gate to "a mesh or a
+    recorder is wired" and consumes the same array in the same place the mesh
+    scores from. No new decomposition, no second definition of what the four
+    move shapes are, and the assertion that no step produces more than two
+    sub-moves keeps covering both consumers. A commit that added its own
+    step-level push instead would be re-introducing a defect this project has
+    already paid to find.
+
+G4-D11. IN A COMPILED RUN THE RECORDER IS OWNED BY RunSetup, NOT BY TallySet.
+    tally_set.hpp says what a TallySet is for in one line - "it OWNS and it
+    VIEWS", tallies - and a recorder is the thing this phase has twice
+    declared is not a tally. RunSetup is the owning bundle for everything else
+    a run needs and already hands out `tallies().view()`; it gains
+    `std::optional<TrackRecorder>` and an `instrumentation()` accessor beside
+    it, compile() builds it from the scenario's `[tracks]` section, and
+    make_simulation() (scenario_compile.cpp) passes it as Simulation's new
+    trailing argument.
+    THE PAYOFF IS THAT AsyncRun DOES NOT CHANGE AT ALL. It calls
+    `make_simulation(setup).run(n, opts)` and holds no tallies of its own, so
+    a recorder owned by the setup reaches a live run with zero edits to the
+    G2-D12 seam. Any other owner would have had to.
+
+G4-D12. `[tracks]` IS A TOP-LEVEL SECTION, LAST IN CANONICAL ORDER, AND ITS
+    SHAPE IS ALREADY PROMISED. docs/scenario_format.md says so twice - section
+    3.9 ("`[tracks]` (stage G4) will take the same shape") and section 6 ("the
+    track recorder's `[tracks]` (stage G4) land as version 1 additions", with
+    the additive bar spelled out). G4 keeps both promises literally:
+      * OPTIONAL ON READ, COMPLETE WHEN PRESENT - a file without it loads with
+        recording off; a file with it carries every key;
+      * emitted ALWAYS by the canonical writer and LAST, after `[tally.mesh]`,
+        so the writer's change to every committed file is again a pure append
+        and section 5's byte-exact guarantee survives;
+      * `format_version` stays 1: nothing existing changes meaning.
+    TOP-LEVEL AND NOT UNDER `[tally]`, for the reason the recorder is not in
+    `Tallies`: `TallySpec` is the list of tallies, and a recorder that appeared
+    in it would make the format assert something about the engine that the
+    engine deliberately does not say. `Scenario` gains a `TrackSpec tracks`
+    member beside `tallies`, which is the same containment the mesh got - one
+    new struct, one branch where compile() reads it, nothing else grows.
+    Keys: `enabled`, `max_histories`, `max_vertices_per_track`,
+    `max_vertices`. Defaults constructible and useful on the same argument
+    G3-D9 made for the mesh: flipping `enabled` on a defaulted section yields
+    a usable handful of tracks rather than a refusal.
+
+G4-D13. THE CLI EXPORTS TRACKS, AND THAT IS G4's CONSUMER. Without one, G4
+    would ship a capability nothing in the tree reads until G6 - which is how
+    a format ships wrong. `nse_cli run --csv DIR` gains `tracks.csv`, written
+    ALWAYS under --csv with a header and no rows when recording is off, which
+    is what write_mesh_slice_csv already does for a scenario with no mesh and
+    for the reason stated there: a --csv file list that depends on the
+    scenario is a shape every downstream consumer has to special-case. Header:
+      track,history,species,end_reason,vertex,x_cm,y_cm,z_cm,energy_MeV
+    one row per vertex, tracks in merged order, vertices in path order. The
+    three counters go on summary.csv as three rows, beside the G2-D10 four -
+    a track export whose truncation is invisible is the "never silently
+    truncate the picture without saying so" half of D7 lost at the last step.
+    The writers live in nse::sim::report with the others (G1-D9): one set of
+    headers, not two that drift.
+
+G4-D14. WHAT G4 DOES NOT TOUCH (scope fence; each has its own stage):
+    any physics, process, sampler or data file; any tally, including the
+    accumulator, the mesh and the merge chain below it; the reduction's
+    structure - the recorder is a MEMBER added to ChunkPartial and one
+    instrumentation view beside the tally view, with no change to the pool,
+    the drain, the back-pressure or the scheduling; AsyncRun (G4-D11); any
+    app code at all (G5/G6); the workflows and the runners, so `ci parity` is
+    untouched; and the physics write-up's technical chapters - a recorder is
+    instrumentation, not an estimator, and the only write-up change G4 owes is
+    the Phase 9 roadmap row. A diff touching
+    engine/src/tally, engine/src/physics or app/ means the fence has leaked.
+    ONE THING THIS FENCE USED TO EXCLUDE AND NO LONGER DOES: `RunObserver`.
+    G4-D15 brings its signature inside the stage, deliberately and with its
+    reasons; the fence is edited here rather than quietly contradicted next
+    door.
+
+G4-D15. THE OBSERVER GROWS ITS THIRD PARAMETER, AND IT GROWS IT HERE
+    (decided by Lucas, 2026-08-27; G4-Q1 as first written said G5, and this
+    reverses it).
+    `RunObserver::on_progress(const RunProgress &, const transport::Tallies &)`
+    is the only place a caller may read a run's state WHILE IT RUNS: the
+    callback is made from inside the merge critical section, which is what
+    lets an implementation read the master without locking of its own. The
+    recorder is not reachable through that signature, so as written a run's
+    tracks can be read only after it finishes.
+    THE ARGUMENT AGAINST DOING IT IN G4 WAS THE PROJECT'S OWN RULE - a thing
+    with no consumer is a thing with no test - and it does not apply, for two
+    reasons found by reading the code rather than by weighing the stages.
+      * THERE IS NO OTHER RACE-FREE READ. The GUI owns the RunSetup and
+        therefore owns the recorder, but the workers are merging into it, so
+        an out-of-callback read is a data race in fact and not merely in
+        theory - the tsan job would say so, and rightly. The callback is not
+        one convenient route to the recorder, it is the sanctioned one, which
+        makes it part of the recorder's CONTRACT rather than a feature for a
+        later consumer. A recorder that cannot be read during a run is an
+        unfinished design, not a smaller one.
+      * IT IS TESTABLE NOW, and the test is worth having on its own account.
+        Recording is gated on `p.history < max_histories` (G4-D6) and chunks
+        are claimed in ascending order, so at any sane cap every recorded
+        history lives in the first chunk or two: the track set is COMPLETE
+        AND FROZEN within the first fraction of a run and every later
+        callback hands over the same unchanging object. That is a real
+        property of this design, it is what makes G5's track panel a single
+        handover rather than a stream, and T7 pins it. Nothing else in the
+        stage would have.
+    THE COST IS SMALL AND ENTIRELY MECHANICAL: one virtual signature, six
+    implementers (cli/src/main.cpp and five in tests/engine/sim/), and three
+    sentences added to the contract paragraph in run_options.hpp - the same
+    three the tallies already carry, because it is the same lock, the same
+    window and the same "read-only in fact if not in type".
+    THE PARAMETER IS `Instrumentation` AND NOT `TrackRecorder *`, for the
+    reason the second parameter is `Tallies` and not four tally pointers: the
+    wiring struct is the seam, so a second instrument added later changes no
+    signature and breaks no implementer.
+    WHAT THIS COSTS THE OTHER WAY, said out loud: G5 would otherwise have had
+    to edit a G2 seam and six call sites from inside a stage whose whole point
+    is that it writes GUI code, which is exactly the kind of leak the scope
+    fences exist to stop. Paying it here is the cheaper half of the same bill.
+
+
+G4 IN THREE PARTS (G4a - G4c)
+-----------------------------
+
+Same reason G2 and G3 split, applied to this stage's risks.
+
+  G4a - THE RECORDER, STANDALONE (T1-T3). The history-propagation pin, the
+        recorder itself, and the wiring struct threaded through the three loop
+        signatures WITHOUT A SINGLE PUSH SITE. Nothing records anything; every
+        existing call site compiles unchanged and every number is unchanged by
+        construction. Driven by unit tests over synthetic tracks.
+  G4b - WIRED (T4-T8). The push sites in the two loop implementations, the
+        partial, and the gate. This is the part where a defect can move a
+        number or a stream, and every commit in it carries an A/B against the
+        recorder-off arm plus the draw_index pin.
+  G4c - THE SEAM AND THE SURFACE (T9-T13). The format section first, then the
+        scenario, then compile(), then the CLI, then close-out. Last, for
+        G2c's and G3c's reason: a format cannot be exposed before the engine
+        honours it.
+
+WHAT EACH PART LEAVES:
+  * after G4a the engine has a recorder nothing calls and a wiring struct
+    every loop accepts and ignores - the fourth deliberate resting place of
+    this phase;
+  * after G4b a hand-wired run can record tracks at any thread count and any
+    chunk size and get the same list, and no scenario can ask for one;
+  * after G4c the stage is closed and G5 starts from a finished recorder.
+
+
+G4 WORK PACKAGES, IN COMMIT ORDER (T1 - T13)
+--------------------------------------------
+
+Each numbered item is ONE COMMIT. The granularity is chosen so that each can
+be got right on its own: every commit either adds a file nothing includes yet,
+or changes one seam with an A/B that says it changed nothing else. The suite
+is green at every commit.
+
+TWO COMMITS CAN MOVE A NUMBER OR A STREAM, and only two: T4 (the flight loop)
+and T5 (the electron loop) - and both are supposed to move NOTHING, which is
+what their A/Bs assert. Everything else is structurally incapable of it, and
+this plan says so per commit rather than leaving it to be inferred.
+
+G4a - THE RECORDER, STANDALONE
+  T1  PIN `Particle::history`. A test per push site that a secondary carries
+      its parent's history: the thirteen copies in physics/process.cpp and
+      physics/electron_process.cpp, neutron_process.cpp's push_photon, the
+      two annihilation photons, and the geometry-split copy. No production
+      code. Cannot move a number: it adds only tests. This is first because
+      G4 is the first reader of a field that has only ever been written
+      (G4-D2).
+  T2  `nse::transport::TrackRecorder`, `TrackVertex`, `Track`, `TrackEnd` -
+      new header (+ TU if the merge is not inline), included by nothing.
+      Caps, counters, the two flat arrays, clone_empty/merge/clear, the
+      open-track refusal. Tests: the prefix-truncation equivalence (a partial
+      capped at the total cap merges identically to one that was not), the
+      counters' additivity, the open-track refusal, and merge over three
+      partials in ascending order.
+  T3  `transport::Instrumentation`, the second static_assert beside
+      chunk_partial.hpp's, and the trailing defaulted argument on
+      TransportLoop, NeutronLoop, ElectronLoop, detail::FlightLoop and
+      Simulation. Stored and never consulted. Cannot move a number: no branch
+      is added inside any loop.
+
+G4b - WIRED
+  T4  FlightLoop: begin_track at entry, one vertex beside the flux/mesh score,
+      the `TrackEnd reason` local and the two close sites (G4-D7). Serves the
+      photon and neutron loops at once - one implementation, two
+      instantiations. A/B: the full suite bit-for-bit with the recorder null;
+      draw_index identical with it non-null; a hand-wired recorder over a slab
+      reproduces the flux tally's segment endpoints exactly, and the void-gap
+      collinearity case (G4-D4).
+  T5  ElectronLoop: the `note()` gate widened to "mesh or recorder", the same
+      `moves` array consumed for vertices, and the same reason/close shape.
+      A/B: as T4, plus the POSITIONAL assertion the hinge needs - MS on, a
+      track whose recorded vertices are the sub-move endpoints and not the
+      chord (G4-D10, G3-D8's mitigation reused).
+  T6  ChunkPartial: the recorder member, clone/merge/clear, the
+      `instrumentation()` view, and `transport_chunk` building it. Cannot
+      move a physics number - the recorder scores into no tally - but it is
+      where thread- and chunk-invariance become true, so it carries the first
+      arm of the gate.
+  T7  THE OBSERVER'S THIRD PARAMETER (G4-D15). `RunObserver::on_progress`
+      gains `const transport::Instrumentation &`; Simulation hands over the
+      master wiring beside the master tallies it already hands over; and
+      run_options.hpp's contract paragraph grows the recorder's half of it -
+      the same three clauses, because it is the same lock and the same
+      window. Six implementers updated, all in-repo: cli/src/main.cpp's
+      StderrProgress and five test observers in tests/engine/sim/. Cannot
+      move a number: no transport code is touched and no branch is added to
+      any loop.
+      IT ARRIVES WITH ITS OWN TEST, which is the answer to the objection that
+      settled this the other way at first (G4-Q1, decided): an observer that
+      reads the recorder at every callback and asserts the track set is
+      COMPLETE AND UNCHANGING from the first callback after the last
+      recording chunk merged. That is the property a GUI's whole track panel
+      rests on, and nothing else in the stage would have pinned it.
+  T8  V-P9e IN FULL, as refined by G4-D4: the recorder-off bit-for-bit and
+      draw-index pin; the recorded polyline against the booked segments for a
+      chosen history; drops counted and reported; the recorded set identical
+      at threads 1/2/3/8 AND at two chunk sizes (G4-D6). At least one of these
+      cases carries the `[threads]` tag, so the tsan job exercises a recorder
+      the way G3b taught it to exercise a mesh.
+
+G4c - THE SEAM AND THE SURFACE
+  T9  docs/scenario_format.md only: new section 3.10 `[tracks]`, section 5's
+      ordered list gains it LAST, section 6's promise marked kept. Written
+      before the code, the M9 precedent.
+  T10 `TrackSpec` in scenario.hpp, the validation rules beside the tally
+      block, the reader (kSectionNames +1, the optional one-shot section) and
+      the writer's tail, with the round-trip tests. The minimal fixture in
+      test_scenario_io.cpp must NOT gain the section - it is the
+      additive-promise fixture and owes only the weaker normalisation claim.
+  T11 RunSetup owns the recorder; compile() builds it; make_simulation passes
+      it. test_run_setup gains the hand-wired-vs-compiled A/B for the track
+      list, the way it already carries one for the tallies.
+  T12 CLI: tracks.csv under --csv, the three summary.csv rows, the usage text,
+      the process cases. examples/cask.nse gains `[tracks]` disabled - a pure
+      append. If this moves the lean process-case count, the floor in
+      tests/CMakeLists.txt moves with it (the rule stated there).
+  T13 Close-out: ARCHITECTURE.md (the recorder and Instrumentation as seams,
+      the line at :875 that says "G4's recorder is next" updated to say it
+      landed), docs/edge_cases.txt (the caps' visible behaviours, the
+      collinear-skip rule, the start-weight-only convention), the write-up's
+      Phase 9 roadmap row, README if the CLI surface changed, and the measured
+      numbers: the recorder's cost per scored move at its default caps, and
+      the pool's added footprint, both RUN in the session that records them.
+
+
+THE FILE INVENTORY, PER COMMIT
+------------------------------
+What a readiness pass is for: an implementer should not have to find these.
+
+  T1  tests/engine/transport/ and tests/engine/physics/ only.
+  T2  engine/include/nse/transport/track_recorder.hpp (+ engine/src/transport/
+      track_recorder.cpp if needed), tests/engine/transport/
+      test_track_recorder.cpp, engine/CMakeLists.txt if a TU is added.
+  T3  engine/include/nse/transport/transport_loop.hpp (the Instrumentation
+      struct, beside Tallies and its slot list), electron_loop.hpp,
+      neutron_loop.hpp, engine/src/transport/flight_loop.hpp,
+      engine/include/nse/sim/simulation.hpp, engine/include/nse/sim/
+      chunk_partial.hpp (the second static_assert only).
+  T4  engine/src/transport/flight_loop.hpp only, plus tests.
+  T5  engine/src/transport/electron_loop.cpp only, plus tests.
+  T6  engine/include/nse/sim/chunk_partial.hpp, engine/src/sim/
+      chunk_partial.cpp, engine/src/sim/simulation.cpp (transport_chunk's
+      three loop constructions), tests/engine/sim/test_chunk_partial.cpp.
+  T7  engine/include/nse/sim/run_options.hpp, engine/src/sim/simulation.cpp
+      (the `observe` lambda and its two call sites), cli/src/main.cpp,
+      tests/engine/sim/test_reduction.cpp and test_async_run.cpp.
+  T8  tests/engine/sim/test_reduction.cpp and tests/engine/transport/ only.
+  T9  docs/scenario_format.md only.
+  T10 engine/include/nse/sim/scenario.hpp, engine/src/sim/scenario_io.cpp,
+      engine/src/sim/scenario_validate.cpp, tests/engine/sim/test_scenario.cpp
+      and test_scenario_io.cpp.
+  T11 engine/include/nse/sim/run_setup.hpp, engine/src/sim/
+      scenario_compile.cpp, tests/engine/sim/test_run_setup.cpp. NOTHING in
+      tally_set.hpp/.cpp (G4-D11) and nothing in async_run.
+  T12 engine/include/nse/sim/report.hpp, engine/src/sim/report.cpp,
+      cli/src/main.cpp, examples/cask.nse, tests/engine/sim/test_report.cpp,
+      tests/CMakeLists.txt.
+  T13 ARCHITECTURE.md, docs/edge_cases.txt, docs/physics_and_simulation.typ
+      (roadmap row), README.md.
+
+
+G4 STAGE GATE
+-------------
+
+G4 is done when:
+  * V-P9e is green in its refined form (G4-D4): recorder off is bit-for-bit
+    and draw-index-identical; recorder on reproduces the booked segments
+    vertex for vertex; drops are counted and reported; the recorded set is
+    identical across thread counts AND chunk sizes;
+  * a scenario file can ask for tracks, `nse_cli run --csv` exports them, and
+    examples/cask.nse round-trips byte-exact with the new section appended;
+  * the observer hands over the master recorder (G4-D15) under the contract
+    the tallies already carry, and the frozen-track-set property T7 exists
+    for is green;
+  * the full suite is green in Debug and Release, NSE_BUILD_APP ON and OFF,
+    with the Debug per-history energy audit live;
+  * `ci parity` is untouched and the case floors are consistent with the lean
+    counts;
+  * ARCHITECTURE.md, scenario_format.md and edge_cases.txt are updated in the
+    same change as the code they describe;
+  * the measurements of T13 exist, RUN rather than estimated.
+
+
+G4 RISKS / OPEN QUESTIONS (G4-O1 - G4-O6)
+-----------------------------------------
+
+G4-O1. A FIELD NOTHING HAS EVER READ IS A FIELD NOTHING HAS EVER CHECKED.
+    `Particle::history` has been written since Phase 4 and read never (G4-D2).
+    T1 pins it over today's push sites; what T1 cannot pin is a push site
+    added later that constructs rather than copies. The residual risk is a
+    track filed under the wrong history, invisible in every total. Mitigated
+    only by the test and by this paragraph; if a later stage adds a process
+    that builds secondaries from scratch, the test must grow with it.
+
+G4-O2. MEMORY IS pool slots x total cap, AND THE POOL IS SIZED FOR TALLIES.
+    reduction_pool_slots() answers "how many copies of each wired tally will
+    this allocate" and the CLI prints a meshed run's footprint from it. A
+    recorder multiplies the same way and is NOT in that figure. The default
+    caps must be chosen so the product is unremarkable, and the CLI's
+    footprint line should learn the recorder's share at T12. No number is
+    asserted here: it is measured at T13, on the G3-D6 precedent that a prose
+    figure which drifts from its own arithmetic is worse than none.
+
+G4-O3. THE CHUNK-INVARIANCE CLAIM IS STRONGER THAN ANY TALLY'S, AND THE
+    TEMPTATION IS TO TEST IT LIKE ONE. V-P9a's shape is "vary the thread
+    count", and a track case written to that shape would pass while the total
+    cap silently made the output a function of the chunk size. The gate
+    therefore names both axes explicitly (T8). This is the most likely place
+    in the stage for a green suite to be hiding a real difference.
+
+G4-O4. RESOLVED AT G4-D15 (2026-08-27, Lucas), and left here rather than
+    deleted because what it now carries is the RESIDUAL risk rather than the
+    question. The observer grows a third parameter and G4 pays for it, so
+    live reading is no longer G5's problem. What remains is the cost that
+    parameter can be made to have: the callback runs INSIDE the merge
+    critical section, so an implementation that copies a large track set on
+    every call stalls the reduction, and unlike the tallies the recorder
+    gives it something big and tempting to copy. The mitigation is already in
+    the design and needs stating where an implementer will read it - the
+    track set is frozen after the first chunk or two (G4-D15), so a consumer
+    should copy ONCE and then compare a cheap generation or size, never copy
+    per callback. G5's snapshot is where that gets enforced; nothing in G4
+    can, because nothing in G4 draws.
+
+G4-O5. THE END REASON HAS NO CONSUMER UNTIL G6. It is recorded because D7
+    asked for it and because deriving it later would mean re-entering both
+    hot loops. The Debug assertion of G4-D7 is what stops it rotting
+    unnoticed in the meantime; if G6 finds it wants a distinction the enum
+    does not carry, that is a loop edit, and this paragraph is the warning.
+
+G4-O6. G2-O8 / G3-O7 (do the standalone drivers retire into nse_cli?) STAYS
+    OPEN and G4 does not move it; it is still G6's.
+
+
+DECIDED, AND IT WAS LUCAS'S
+---------------------------
+
+G4-Q1. DOES THE OBSERVER GROW ITS THIRD PARAMETER IN G4 OR IN G5?
+    ANSWERED: G4 (2026-08-27, Lucas). The plan as first written said G5, on
+    the grounds that a parameter with no consumer has no test. Two facts from
+    the code overturned that and both are recorded at G4-D15: there is no
+    race-free way to read a running recorder except through the callback, so
+    the parameter is part of the recorder's contract rather than a feature
+    for later; and the track set is complete and frozen within the first
+    chunk or two, which is both testable in G4 and the property G5's panel
+    will rest on. The work is T7; the scope fence at G4-D14 was edited to let
+    it in rather than left to disagree with the decision beside it.
+    NOTHING IN G4 IS OPEN. The residual risks are G4-O1 to G4-O6.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
@@ -3885,6 +4556,20 @@ V-P9e  TRACK FIDELITY. Recorder off = bit-for-bit and RNG-draw-identical
        chosen history equals the positions a single-threaded replay of that
        history visits, vertex for vertex; drops are counted and reported, and
        the recorded track set is thread-count invariant.
+       REFINED AT G4-D4 AND G4-D6, in two places, because the code says
+       something more specific than "the positions a replay visits" and
+       something stronger than "thread-count invariant". FIRST: the loops
+       assign p.position at more sites than they score at (void hops, the
+       split copy's bump), so "vertex for vertex" against every assignment
+       would fail a correct recorder. The assertable form is that the vertices
+       are the ENDPOINTS OF THE SEGMENTS THE FLUX TALLY BOOKED, in order,
+       after the entry position - with the skipped assignments' collinearity
+       asserted as its own case rather than assumed, which is what keeps the
+       drawn polyline exact. SECOND: the recorded set is invariant under the
+       CHUNK SIZE as well as the thread count, which no tally is (chunk selects
+       their summation order), and a case written to V-P9a's thread-count
+       shape alone would not see a total cap that had quietly become a
+       function of the chunk.
 V-P9f  APP LOGIC. nse_app_core unit tests (camera invariants, colormap
        monotonicity + endpoints, snapshot decimation preserves totals).
 V-P9g  SCENARIO ROUND-TRIP. write(read(f)) byte-exact on canonical files,
