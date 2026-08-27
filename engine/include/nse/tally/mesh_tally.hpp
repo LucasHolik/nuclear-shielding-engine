@@ -77,6 +77,35 @@ enum class MeshMode
 // tally and 2.2 GiB of pool. Overridable per tally at construction.
 inline constexpr std::size_t kDefaultMeshAccumulatorCap = 2'000'000;
 
+// WHAT ONE ACCUMULATOR COSTS: its moments, plus the sparse buffer's per-bin
+// value and flag. TAKEN FROM THE TYPES rather than remembered — the figure D6
+// carried was wrong by a factor of two and a half, and a sizeof written down in
+// prose is exactly how that happens.
+//
+// IT IS HERE, AND NOT IN mesh_tally.cpp, FOR THE REASON sim::reduction_pool_
+// slots IS A FUNCTION (G3c-D11). Two things now print a mesh's footprint —
+// MeshTally's own cap refusal and the CLI's pre-run line — and a figure spelled
+// once in each is a figure free to disagree the day SparseHistoryAccumulator's
+// buffers change type. That is the same defect as the pool multiple's, one
+// seam over, and it gets the same answer: one definition, both readers call it.
+inline constexpr std::size_t kBytesPerAccumulator =
+    sizeof(MomentAccumulator) + sizeof(double) + sizeof(unsigned char);
+
+// That many accumulators as a rounded string, e.g. "78 MiB".
+//
+// MiB AND IT SAYS MiB. The divisor is 1024^2, which is what a reader will be
+// comparing this against — `free`, RSS, a task manager all report that unit —
+// and a figure labelled "MB" while carrying 2^20 is off by 5% against its own
+// label. This is quoted in a refusal a user has to act on and in the line the
+// CLI prints before a meshed run, so the label and the arithmetic agree in
+// both.
+//
+// Takes a DOUBLE count, not a size_t, because both callers multiply by the pool
+// copies: `total * copies` in size_t would wrap for a request big enough, and
+// the one number in these messages a user cannot check by hand is exactly the
+// one that would then be nonsense.
+std::string accumulator_mebibytes(double accumulators);
+
 class MeshTally
 {
 public:

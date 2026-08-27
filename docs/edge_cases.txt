@@ -2815,6 +2815,24 @@ PHASE 9 G3c — THE SCENARIO SEAM AND THE SURFACE
   Pinned by "validate R25: a box too small to divide is refused, not rounded"
   and by "compile: a mesh validate() accepts never throws out of compile()".
 
+* AND IT CAN BE FINITE AT BOTH CORNERS AND STILL TOO LARGE TO DIVIDE - the
+  mirror of the entry above, and the half G3c shipped without. Found by the
+  G3c review, driven, and fixed there. lo = -DBL_MAX against hi = +DBL_MAX has
+  two FINITE corners, so the representability rule passes it; hi > lo on every
+  axis, so the ordering rule passes it; and the extent overflows to +inf, so
+  every voxel edge is infinite. Nothing threw and nothing was right: the
+  committed cask with that box ran to completion and exit 0, its 8x8x8 slice
+  reading `inf,inf,inf,0,0.2388...` in every row - a value of exactly zero
+  however much was scored (voxel_volume() is +inf, so voxel_flux() divides by
+  it) carrying a real 24% error bar, at voxel centres no reader could place.
+  That is worse than the underflow it mirrors, which at least throws, because
+  it is SILENT. Now refused at both ends by the one expression, in MeshGrid
+  and in R25's third clause. Recorded rather than only fixed because of what it
+  says about the shape of the block above: "every throw site has a rule" is a
+  check on validate(), and it cannot find a case the CONSTRUCTOR does not
+  refuse either. Pinned by "validate R25: a box too large to divide is refused,
+  not scored" and by the MeshGrid refusal case.
+
 * A FOLDED MESH ROW HAS NO SINGLE ERROR BAR, and the CSV writes the worst
   CONTRIBUTING bin's rather than inventing one. In mode B the slice's `value`
   is the voxel's spectrum folded with the named dose table, and the bins are
