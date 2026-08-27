@@ -781,9 +781,9 @@ On a 4-core Linux box, g++ 13.3.0, NSE_BUILD_APP=OFF.
   * As landed, before any change: Release 606/606, matching this file.
   * After: Release 607/607 - one case added, which is the whole of the count's
     movement.
-  * THE DEBUG LEG IS RUNNING AS THIS IS WRITTEN, with the per-history energy
-    audit live. It is recorded in the commit that FOLLOWS this one rather than
-    here, on the precedent the first review set for the sanitiser leg: the
+  * Debug 607/607, with the per-history energy audit live. Named as RUNNING in
+    the commit that first carried this section and filled in here once it had
+    reported, on the precedent the first review set for the sanitiser leg: the
     standing rule is that a number appears in this file only once it has been
     run, and a paragraph promising a result is exactly the shape of the
     overstatement this project has already corrected once.
