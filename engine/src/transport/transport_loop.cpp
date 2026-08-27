@@ -92,10 +92,10 @@ struct PhotonPhysics
 
 TransportLoop::TransportLoop(const geometry::Navigator &nav,
                              const physics::ProcessManager &pm, LoopConfig cfg,
-                             Tallies tallies)
+                             Tallies tallies, Instrumentation instr)
     : impl_(std::make_unique<detail::FlightLoop<detail::PhotonPhysics>>(
           nav, detail::PhotonPhysics{&pm, cfg.energy_cutoff}, std::move(cfg),
-          tallies))
+          tallies, instr))
 {}
 
 TransportLoop::~TransportLoop() = default;

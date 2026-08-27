@@ -93,9 +93,9 @@ struct NeutronPhysics
 
 NeutronLoop::NeutronLoop(const geometry::Navigator &nav,
                          const physics::NeutronProcessManager &npm,
-                         LoopConfig cfg, Tallies tallies)
+                         LoopConfig cfg, Tallies tallies, Instrumentation instr)
     : impl_(std::make_unique<detail::FlightLoop<detail::NeutronPhysics>>(
-          nav, detail::NeutronPhysics{&npm}, std::move(cfg), tallies))
+          nav, detail::NeutronPhysics{&npm}, std::move(cfg), tallies, instr))
 {}
 
 NeutronLoop::~NeutronLoop() = default;

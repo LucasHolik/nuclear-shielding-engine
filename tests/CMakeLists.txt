@@ -46,6 +46,7 @@ add_executable(nse_tests
   engine/transport/test_determinism.cpp
   engine/transport/test_history_propagation.cpp
   engine/transport/test_track_recorder.cpp
+  engine/transport/test_instrumentation_wiring.cpp
   engine/transport/test_buildup.cpp
   engine/transport/test_transport_3d.cpp
   engine/transport/test_importance_splitting.cpp
