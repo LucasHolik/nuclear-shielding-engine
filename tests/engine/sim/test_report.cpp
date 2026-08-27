@@ -306,7 +306,8 @@ TEST_CASE("CSV bodies have one row per cell and per bin", "[sim][report]")
 
   // An index past the axis is ANSWERED, not diagnosed: the header and no rows,
   // the same call fold_cell_dose makes for a cell past the last one. A report
-  // never throws, and the CLI refuses one at parse where a user can act on it.
+  // never throws, and the CLI refuses one before the run - after the scenario
+  // is read, because that is where the bound exists - so a user can act on it.
   std::ostringstream past;
   nse::sim::write_mesh_slice_csv(past, *run.setup, nse::sim::MeshAxis::z,
                                  g.nz());

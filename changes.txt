@@ -507,3 +507,161 @@ G3-O1, G3-O2 and G3-O6 are DISCHARGED: the zero-fill landed alone with a dense
 reference and is pinned against it; the merge and settle cost at mesh sizes is
 item 3 above and its remedy is item 4; the electron sub-move wiring was
 discharged at G3b's second review.
+
+
+G3c REVIEW - A MESH BOX CAN BE TOO LARGE TO DIVIDE, AND READS ZERO FOREVER
+==========================================================================
+
+WHAT THIS SECTION IS. The record of the review branch
+`claude/review-changes-txt-0l3mxo`, appended to the file it reviews on the
+model the G3b review used, and retiring into plan.txt with the rest of it.
+
+ONE DEFECT OF BEHAVIOUR was found, and it is the MIRROR of a rule this stage
+was proud of adding. Everything else the record above claims that could be
+re-run here was re-run and holds; the seam, the rules, the writer, the flag and
+the reduction move were driven rather than re-read. Four smaller things were
+fixed, none of them behaviour: one figure spelled twice, one narrowing done
+before its bound, one comment claiming more than it knew, and one rule leaning
+on a transcription of an arithmetic that has its own function.
+
+
+WHAT WAS DRIVEN, AND WHAT IT SAID
+---------------------------------
+
+* THE validate()/compile() CONTRACT, BY ADVERSARIAL PROBE. Twenty-four mesh
+  shapes chosen to sit on or just past each of the three constructors' own
+  refusals - the corners, the ordering, the counts, the size_t product, the cap
+  in both modes, the edge grid in all four (mode, dose_table) combinations, the
+  table's coverage at both ends, both unspellable enums, and a disabled section
+  carrying values a file cannot - each put through validate() and then, if it
+  passed, through compile(). Every one behaved: refused with a message naming
+  what to change, or compiled. Except TWO, below.
+* THE SLICE'S AXIS MAPPING, AGAINST THE GRID. `--mesh-slice x:3` on the
+  committed cask holds x at -8.75 cm down all 64 rows while y and z run - so
+  the two in-plane indices really are (j, k) for an x cut, which is the one
+  thing a writer that walked the wrong two axes would get wrong while still
+  emitting the right NUMBER of rows.
+* V-P9h RE-RUN, THE CLAIM THIS FILE MAKES ABOUT ITS OWN COMMIT. The committed
+  cask against the same file with `enabled = false`, 300 histories, seed 99,
+  chunk 40, threads 3: deposition.csv, photon_spectrum.csv,
+  neutron_spectrum.csv and electron_spectrum.csv BYTE-IDENTICAL, summary.csv
+  differing in exactly `seconds` and `mesh_quantity`. Exactly as recorded.
+* THE CROSS-THREAD COMPARISON RE-RUN. 400 histories, seed 5, chunk 50, threads
+  1 against 4: all four compared files byte-identical, and all 64 voxels of the
+  compared slice non-zero - the density claim this file says was measured,
+  measured again.
+* V-P9c AT RUN LEVEL, THROUGH THE CLI RATHER THAN THE SUITE. The committed cask
+  against the same file with `mode = energy_binned` and nothing else changed,
+  300 histories, seed 7: over all 64 voxels of the exported slice, all of them
+  non-zero, the mode-A dose map and the mode-B spectrum folded by the writer
+  agree to 1.72e-15 worst relative. The identity holds where a user can
+  actually see it, in the file, and not only inside the test that asserts it.
+
+
+WHAT WAS FIXED
+--------------
+
+1. A BOX CAN BE FINITE AT BOTH CORNERS AND STILL TOO LARGE TO DIVIDE, and
+   nothing said so. R25's third clause - added by this stage, and rightly
+   called "the one nobody would think to write down" - refuses a box too SMALL
+   to divide, where extent/count underflows to a zero-width voxel. The mirror
+   was missing. lo = -DBL_MAX against hi = +DBL_MAX has two FINITE corners, so
+   the representability rule passes it; hi > lo on every axis, so the ordering
+   rule passes it; and the extent overflows to +inf, so every voxel edge is
+   infinite.
+   MEASURED, not argued: the committed cask with that box ran to completion and
+   exit 0, and every row of its slice read
+
+       0,0,z,0,inf,inf,inf,0,0.2388941507229726
+
+   - a value of exactly zero however much was scored into the voxel
+   (voxel_volume() is +inf, so voxel_flux() divides by it), carrying a REAL 24%
+   error bar beside the zero, at voxel centres no reader could place. That is
+   worse than the underflow it mirrors, which at least throws: this one is
+   silent, and a heatmap of zeros looks like a well-shielded cask.
+   Refused now at both ends through the ONE expression, in MeshGrid and in
+   R25's third clause, so the rule and the constructor still cannot disagree.
+   Driven by a case on each side of the seam, and by the box just under the
+   boundary staying legal. In docs/edge_cases.txt beside the underflow entry it
+   mirrors, and in docs/scenario_format.md 3.9 as a paragraph of its own,
+   because "hi_cm > lo_cm" was the whole of what that section promised and it
+   is necessary rather than sufficient.
+   WHAT IT SAYS ABOUT THE BLOCK IT BELONGS TO, which is worth more than the two
+   lines of fix: "every throw site in the constructors has a rule in
+   validate()" is a check on validate(), and it cannot find a case the
+   CONSTRUCTOR does not refuse either. Both halves were missing the same
+   clause, so both halves agreed, and the case that pins the contract from the
+   other side ("a mesh validate() accepts never throws out of compile()")
+   passed because compile() did not throw. It cannot catch a shared blind spot.
+
+2. THE PER-ACCUMULATOR BYTE FIGURE WAS SPELLED TWICE, in the change whose own
+   G3c-D11 exists to stop exactly that. The pool multiple became one function
+   so the CLI's printed footprint and the reduction's allocation could not
+   drift; the BYTE COUNT it is multiplied by was then re-derived in the CLI,
+   beside mesh_tally.cpp's copy, along with the MiB rounding. Both agree today
+   and both are free to disagree the day SparseHistoryAccumulator's buffers
+   change type - the refusal a user is stopped by against the line they are
+   told before a run. `kBytesPerAccumulator` and `accumulator_mebibytes()` move
+   to mesh_tally.hpp; both readers call them. No output changes.
+
+3. THE SLICE INDEX WAS NARROWED BEFORE IT WAS BOUNDED. `--mesh-slice` reads a
+   uint64 and the grid indexes with std::size_t. On a machine where size_t is
+   the narrower of the two, an index above SIZE_MAX truncated to a value INSIDE
+   the mesh, passed the bound check, and handed a user a different plane from
+   the one they typed - in the one flag on this tool whose nine refusals exist
+   to make that impossible. Compared in the flag's own width first, the way
+   scenario_io.cpp's `count_value` guards the same step one seam over. Latent:
+   no platform this project ships a CI leg for is 32-bit.
+
+4. TWO COMMENTS SAID MORE THAN THEY KNEW - the same class the branch's own
+   self-review commit was for, and one of them three lines from the code that
+   contradicts it. report.hpp said write_mesh_slice_csv's out-of-range plane is
+   refused by the CLI "at parse time"; main.cpp says the opposite, at length,
+   and is right: the bound is the compiled mesh's own and does not exist until
+   the scenario has been read. Corrected there and in the test that repeated
+   it. And scenario_validate.cpp's `bin_mid` was a third transcription of
+   sqrt(lo*hi) in a project whose dose.hpp says in as many words that two
+   copies agree today and are free to drift; R30 now rests on it, so it calls
+   bin_midpoint_energy.
+
+5. AND ONE THING THE CONTRACT CANNOT PROMISE, now written where it is claimed.
+   Raise `max_accumulators` past what the machine can allocate and compile()
+   throws std::bad_alloc on a scenario validate() accepted. That is a resource
+   failure rather than a defect in the file - no rule stated over the file's
+   own values can predict it, the cap IS the mechanism for saying how much
+   memory was meant, and the CLI reports it as a failed run. The comment
+   stating the contract now says so rather than leaving the next reader to
+   discover the exception.
+
+Nothing else in the engine is touched: no expression, no operand, no order of
+evaluation, no RNG draw, and no tally's arithmetic. One dead statement was
+removed from a test (an edge list assigned and then immediately overwritten on
+the next line).
+
+
+VERIFICATION
+------------
+
+Numbers here were RUN, in the session that recorded them - the standing rule.
+On a 4-core Linux box, g++ 13.3.0, NSE_BUILD_APP=OFF.
+
+  * As landed, before any change: Release 605/605, matching this file.
+  * After: Release 606/606 and Debug 606/606 - one case added, which is the
+    whole of the count's movement. (Debug was NOT run as landed; only after.)
+  * Lint in full, through the project's own scripts: format.sh --check with
+    clang-format 22.1.8 over 219 files and ruff 0.16.1 format over 55, ruff
+    check over tools/data_pipeline and scripts/lint, and all three
+    thread-safety drivers through check_thread_safety_all.py - 218 classifier
+    assertions over 64 declarations and 15 rules files, 123 engine sources over
+    47 translation units, 75 self-test assertions. Every one of those figures
+    is the one the G3c record above quotes.
+  * The four re-runs under WHAT WAS DRIVEN, each through the shipped tool or
+    the shipped script rather than by argument.
+  * THE SANITISER LEG IS RUNNING AS THIS IS WRITTEN, both jobs, natively on
+    clang. It is recorded in the commit that FOLLOWS this one rather than
+    here, because the standing rule is that a number appears in this file only
+    once it has been run - and a paragraph promising a result is exactly the
+    shape of the overstatement this project has already corrected once.
+  * NOT RE-RUN HERE: the NSE_BUILD_APP=ON arm and app-smoke (this box has no
+    GL/X11 build dependencies; nothing changed touches app/), and the other
+    platforms and architectures, which no local runner can reach.

@@ -131,8 +131,9 @@ std::string mesh_quantity(const RunSetup &setup);
 //
 // An out-of-range `index` is ANSWERED, not diagnosed: it writes the header and
 // no rows, the same call fold_cell_dose makes for a cell past the last one.
-// The CLI refuses one at parse time, before the run, which is where a user can
-// still act on it.
+// The CLI refuses one BEFORE THE RUN, which is where a user can still act on
+// it - not at parse, deliberately: the bound is the compiled mesh's own and
+// does not exist until the scenario has been read.
 void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
                           MeshAxis axis, std::size_t index);
 
