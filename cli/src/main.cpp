@@ -605,7 +605,7 @@ int command_run(const Options &options)
       const std::uint64_t copies = nse::sim::reduction_pool_slots(
           opts.threads, nse::sim::chunk_count(scenario.histories, opts.chunk));
       // BOTH HALVES OF THE FIGURE COME FROM THE TALLY LAYER, not just the
-      // multiple: nse::tally::mebibytes is the same function MeshTally's cap
+      // multiple: accumulator_mebibytes is the same function MeshTally's cap
       // refusal quotes, so the number a user is refused with and the number
       // they are told before a run cannot drift apart the day an accumulator's
       // size changes. Re-deriving `41` here would have been the third
