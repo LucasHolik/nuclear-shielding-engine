@@ -665,3 +665,142 @@ On a 4-core Linux box, g++ 13.3.0, NSE_BUILD_APP=OFF.
   * NOT RE-RUN HERE: the NSE_BUILD_APP=ON arm and app-smoke (this box has no
     GL/X11 build dependencies; nothing changed touches app/), and the other
     platforms and architectures, which no local runner can reach.
+
+
+G3c SECOND REVIEW - THE VOXEL'S VOLUME, WHICH IS NOT ITS EDGE
+=============================================================
+
+WHAT THIS SECTION IS. The record of the review branch
+`claude/review-changes-txt-hv7hff`, appended to the file it reviews on the
+model the first G3c review used, and retiring into plan.txt with the rest of
+it.
+
+ONE DEFECT OF BEHAVIOUR was found, and it is the FIRST REVIEW'S OWN FIX,
+finished. That review refused a box whose voxel EDGE is infinite, wrote "now
+refused at both ends by the one expression", and stopped one expression short:
+voxel_flux() does not divide by an edge, it divides by the PRODUCT of three of
+them, and a product of three edges that are each finite and strictly positive
+reaches both ends by itself. Both symptoms that review described were still
+reachable from a scenario file, through the shipped tool, at exit 0. One
+smaller thing was fixed beside it: a comment naming a function that had been
+renamed three lines above the call.
+
+
+WHAT WAS DRIVEN, AND WHAT IT SAID
+---------------------------------
+
+* THE WHOLE G3c RANGE RE-READ AGAINST THE CODE (417052a..3cef7a9): the format
+  section, the reader and the writer, R25-R30, TallySet's make_mesh and its
+  switch, the slice writer, the CLI flag, the reduction move, the cask, the
+  cross-thread script and its rules case. Everything else the record above
+  claims that could be re-run here was re-run and holds.
+* THE SUITE AS LANDED, before any change: Release 606/606, matching the first
+  review's count exactly.
+* THE CROSS-THREAD COMPARISON, through the real script: 4 files byte-identical
+  at --threads 1 and 4, 400 histories, 8 chunks. As recorded.
+* THE validate()/compile() CONTRACT, AGAIN, BUT ASKING A DIFFERENT QUESTION.
+  The first review probed the constructors' THROW SITES. That question cannot
+  find this defect, because this defect has no throw site: it is a silent
+  return from a division. The question asked here was "which arithmetic in the
+  mesh's READ path can go non-finite, and what refuses it" - over MeshGrid's
+  whole surface. voxel_volume() was the one unrefused answer. voxel_centre()
+  is bounded by the box's own corners ((i+0.5)*cell < n*cell = extent, which
+  the extent rule has already made finite), so it cannot exceed hi, and there
+  is nothing else.
+* MEASURED THROUGH THE SHIPPED CLI, not argued, on the committed cask with
+  only its mesh box changed:
+    - lo = -1e150, hi = +1e150 on all three axes: validate said "valid",
+      exit 0, and the voxel the cask actually sits in read
+          4,4,z,4,1.25e+149,1.25e+149,1.25e+149,0,0.17184542580972131
+      - exactly zero, beside a real 17% error bar. WORSE THAN THE CASE THE
+      FIRST REVIEW FIXED in the one way that matters to a reader: there the
+      voxel centres were `inf` and no row could be placed, so the file
+      announced itself as nonsense. Here the centres are finite, ordered and
+      plausible, and a heatmap of zeros looks like a well-shielded cask.
+    - lo = -1e-120, hi = +1e-120 on all three axes: validate said "valid",
+      exit 0, and EVERY row read `-nan` in its value column - which is worse
+      again, because a NaN propagates into whatever reads the CSV.
+* AND THE BOUNDARY, from the legal side: one axis stretched to either of those
+  and the other two left alone is still legal, at both ends, because the
+  product stays in range. That is what makes this a third clause rather than
+  the edge rule restated, and it is pinned rather than asserted.
+
+
+WHAT WAS FIXED
+--------------
+
+1. A VOXEL CAN HAVE THREE LEGAL EDGES AND NO USABLE VOLUME. MeshGrid now
+   refuses a voxel volume that is not a finite positive number, and R25 states
+   the same rule through the SAME product in the SAME order, so the constructor
+   and the rule cannot disagree about which boxes divide. Two lines of check on
+   each side; no expression, operand or order of evaluation anywhere else in
+   the engine is touched, and no tally's arithmetic changes. Driven by a case
+   on each side of the seam, by both ends of the failure, and by the two legal
+   boxes that establish it is not the edge rule in disguise. In
+   docs/edge_cases.txt as its own entry, with the first review's entry AMENDED
+   rather than left standing - "refused at both ends" was true of the edge and
+   not of the quantity that is divided by, and a record that overstates its own
+   fix is the failure mode this project has corrected twice now. In
+   docs/scenario_format.md 3.9 as a paragraph beside the divisibility one it
+   completes.
+
+   WHAT IT SAYS ABOUT THE BLOCK, which is worth more than the fix. R25-R30's
+   stated standard is "every throw site in the constructors has a rule in
+   validate()". That standard is a check on validate() alone - the first review
+   already found that it cannot see a case the CONSTRUCTOR also fails to
+   refuse. This is the next layer down: it cannot see a case NEITHER of them
+   refuses because nothing throws at all. A silent division is invisible to a
+   throw-site inventory from either side, however carefully the inventory is
+   kept. The question that finds one is about the read path, not the
+   constructors, and it is now written down at the entry so the next reader of
+   that block asks both.
+
+2. A COMMENT NAMED A FUNCTION THE SAME COMMIT HAD RENAMED. cli/src/main.cpp's
+   footprint line explains that it calls "nse::tally::mebibytes"; the call
+   three lines below it is to accumulator_mebibytes, which is what the first
+   review renamed that function to when it moved it into the header. Same
+   class as the two comments that review fixed, introduced by it, and caught
+   the same way: by reading the comment against the code it sits on.
+
+CONSIDERED AND LEFT ALONE, both declared where they are:
+  * A mode-A mesh with no dose_table carries `edges_MeV` that nothing reads,
+    and they are held only to representability. That is the format document's
+    stated behaviour ("unused, and still has to be writable"), and the same
+    shape a switched-off flux tally has.
+  * The folded mode-B row's error bar is the worst among the bins with a
+    positive flux, which includes a bin whose dose coefficient is zero and
+    which therefore contributed nothing to the value. Real tables have no such
+    bin, and the writer already states what the number is and is not.
+
+VERIFICATION
+------------
+
+Numbers here were RUN, in the session that recorded them - the standing rule.
+On a 4-core Linux box, g++ 13.3.0, NSE_BUILD_APP=OFF.
+
+  * As landed, before any change: Release 606/606, matching this file.
+  * After: Release 607/607 - one case added, which is the whole of the count's
+    movement.
+  * THE DEBUG LEG IS RUNNING AS THIS IS WRITTEN, with the per-history energy
+    audit live. It is recorded in the commit that FOLLOWS this one rather than
+    here, on the precedent the first review set for the sanitiser leg: the
+    standing rule is that a number appears in this file only once it has been
+    run, and a paragraph promising a result is exactly the shape of the
+    overstatement this project has already corrected once.
+  * The two refusals through the shipped tool: both scenarios above now exit 3
+    from `nse_cli validate` with a message naming the voxel edges, the volume
+    and what to change.
+  * The cross-thread CSV comparison re-run after the change: 4 files
+    byte-identical at --threads 1 and 4.
+  * Lint in full, through the project's own scripts: format.sh --check with
+    clang-format 22.1.8 over 219 files and ruff 0.16.1 format over 55, ruff
+    check over tools/data_pipeline and scripts/lint, and all three
+    thread-safety drivers through check_thread_safety_all.py - 218 classifier
+    assertions over 64 declarations and 15 rules files, 123 engine sources over
+    47 translation units, 75 self-test assertions. Every one of those figures
+    is the one the G3c record above quotes.
+  * NOT RUN HERE: the sanitiser leg (nothing on this branch adds threading, an
+    allocation pattern or an unsafe construct, but it is named rather than
+    implied by silence); the NSE_BUILD_APP=ON arm and app-smoke (this box has
+    no GL/X11 build dependencies, and nothing changed touches app/); and the
+    other platforms and architectures, which no local runner can reach.
