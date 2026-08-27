@@ -25,6 +25,7 @@
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/particle.hpp"
 #include "nse/transport/particle_stack.hpp"
+#include "nse/transport/track_recorder.hpp"
 
 #include <array>
 #include <cstddef>
@@ -235,6 +236,33 @@ inline void require_distinct_tally_slots(const Tallies &t, const char *who)
   }
 }
 
+// THE INSTRUMENTS THE LOOP WRITES TO, as opposed to the tallies it SCORES
+// into (Phase 9 G4-D1). A tally reduces a history to a number in a bin; an
+// instrument keeps a record of what a particle did. The two are wired the same
+// way and for the same reasons - one struct of raw pointers to caller-owned
+// objects, every slot defaulting to null so that a run which asks for nothing
+// takes no branch it did not have before - but they are deliberately NOT one
+// struct: a recorder scores nothing, has no moments, no normalisation and no
+// settle, and putting it in `Tallies` would make every reader of that struct
+// carry a slot that answers none of the questions the others do.
+//
+// WHY A STRUCT AT ALL FOR ONE POINTER: it is the SEAM (G4-D15). The observer's
+// live-read callback takes an `Instrumentation`, exactly as it takes a
+// `Tallies`, so a second instrument added later changes no signature and
+// breaks no implementer. A `TrackRecorder *` in those places would have to be
+// widened by hand at every call site the day a second one arrives.
+//
+// There is no slot list and no distinctness check beside this one, and that is
+// not an oversight: `tally_slots` exists because two tally slots pointing at
+// one object is committed twice per history, and with a single slot there is
+// nothing to walk and nothing to alias. It gains both the day it gains a
+// second slot - and `sizeof(Instrumentation)` is asserted in
+// sim/chunk_partial.hpp so that day cannot pass unnoticed.
+struct Instrumentation
+{
+  TrackRecorder *tracks = nullptr;
+};
+
 // Weighted energy bookkeeping for one transported particle.
 struct StepAudit
 {
@@ -276,9 +304,13 @@ class TransportLoop
 public:
   // Throws std::invalid_argument when cfg.vr.importances is non-empty but
   // does not carry one positive value per Navigator cell.
+  //
+  // `instr` (Phase 9 G4) is the instrument wiring, defaulted to all-null so
+  // that every pre-G4 call site compiles unchanged and takes no branch it did
+  // not take before.
   TransportLoop(const geometry::Navigator &nav,
                 const physics::ProcessManager &pm, LoopConfig cfg,
-                Tallies tallies);
+                Tallies tallies, Instrumentation instr = {});
   ~TransportLoop();
 
   // Transport `p` to termination. Scores into the wired tallies (but does
