@@ -308,6 +308,87 @@ TEST_CASE("TrackRecorder refuses to merge an open track", "[transport][tracks]")
   CHECK_NOTHROW(master.merge(partial));
 }
 
+TEST_CASE("TrackRecorder refuses a track begun and never ended",
+          "[transport][tracks]")
+{
+  // THE OTHER HALF OF THE OPEN-TRACK DOOR. `open()` on its own answers about
+  // the track open RIGHT NOW, and a loop exit path that returned without
+  // end_track() does not leave one open for long - the next particle's
+  // begin_track() takes its place. The abandoned track keeps `end == unknown`,
+  // which end_track()'s assertion exists to make unrecordable, and the door
+  // would have seen a clean recorder and folded it in.
+  const TrackCaps caps{4, 64, 1024};
+
+  // (a) the next particle is in scope, so a second track opens over the first.
+  TrackRecorder a(caps);
+  a.begin_track(at_history(0));
+  a.vertex({0, 0, 1}, 0.9);
+  record_track(a, 1, 2); // the missing end_track() is between these two lines
+  CHECK(a.tracks_recorded() == 2);
+  CHECK(a.tracks().front().end == TrackEnd::unknown);
+  CHECK(a.open());
+
+  // (b) the next particle is OUT OF SCOPE, which takes begin_track's early
+  // return - the path that used to hand the state machine straight back to
+  // `closed` with an unfinished track already in the list.
+  TrackRecorder b(caps);
+  b.begin_track(at_history(0));
+  b.vertex({0, 0, 1}, 0.9);
+  b.begin_track(at_history(9)); // >= max_histories
+  CHECK(b.open());
+
+  TrackRecorder master(caps);
+  CHECK_THROWS_AS(master.merge(a), std::invalid_argument);
+  CHECK_THROWS_AS(master.merge(b), std::invalid_argument);
+
+  // ...and it is the recorder that is refused, not the pool slot: cleared is
+  // still identical to freshly built.
+  b.clear();
+  CHECK_FALSE(b.open());
+  CHECK(same_state(b, TrackRecorder(caps)));
+  CHECK_NOTHROW(master.merge(b));
+}
+
+TEST_CASE("TrackRecorder merge applies its own history cap",
+          "[transport][tracks]")
+{
+  // The two vertex caps are a budget and truncate what arrives. `max_histories`
+  // is not a budget - it says WHICH picture this is - so a partial gated wider
+  // than the master must lose its out-of-scope tracks at the merge rather than
+  // hand the master tracks the master says it does not record. Out of scope is
+  // counted nowhere, exactly as it is at begin_track().
+  const TrackCaps narrow{3, 64, 1024};
+  const TrackCaps wide{100, 64, 1024};
+
+  TrackRecorder master(narrow);
+  TrackRecorder partial(wide);
+  for(std::uint64_t h = 0; h < 6; ++h)
+    record_track(partial, h, 2);
+  master.merge(partial);
+
+  REQUIRE(master.tracks_recorded() == 3);
+  for(std::size_t i = 0; i < 3; ++i)
+    CHECK(master.tracks()[i].history == i);
+  CHECK(master.tracks_dropped() == 0);
+  CHECK(master.vertices_dropped() == 0);
+
+  // The same answer a one-chunk run with the master's caps would have given,
+  // which is the property the whole merge chain is held to.
+  TrackRecorder sequential(narrow);
+  for(std::uint64_t h = 0; h < 6; ++h)
+    record_track(sequential, h, 2);
+  CHECK(same_state(master, sequential));
+
+  // A partial gated NARROWER than the master has nothing out of scope in it,
+  // so it takes the one-append path and arrives whole.
+  TrackRecorder wide_master(wide);
+  TrackRecorder narrow_partial(narrow);
+  for(std::uint64_t h = 0; h < 6; ++h)
+    record_track(narrow_partial, h, 2);
+  wide_master.merge(narrow_partial);
+  CHECK(wide_master.tracks_recorded() == 3);
+}
+
 TEST_CASE("TrackRecorder refuses to merge with itself", "[transport][tracks]")
 {
   TrackRecorder r(TrackCaps{4, 64, 1024});
