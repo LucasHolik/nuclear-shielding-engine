@@ -97,13 +97,20 @@ public:
   // whole argument. Checked in Release as well as Debug and for every caller,
   // compiled or hand-wired, because it is the hand-wired ones that can make
   // the mistake.
+  // `instr` (Phase 9 G4) is the instrument wiring the driver hands the loops
+  // the same way it hands them `tallies` - defaulted to all-null, so every
+  // pre-G4 call site compiles unchanged. It is NOT checked for aliasing the
+  // way the tally slots are, and will not need to be while it holds one slot:
+  // the tally rule exists because one object in two slots is committed twice
+  // per history, and with a single instrument there is nothing to alias.
   Simulation(const geometry::Navigator &nav, const physics::ProcessManager &pm,
              const transport::Source &source, transport::LoopConfig cfg,
              transport::Tallies tallies, std::uint64_t run_seed,
              const physics::ElectronProcessManager *epm = nullptr,
-             const physics::NeutronProcessManager *npm = nullptr)
+             const physics::NeutronProcessManager *npm = nullptr,
+             transport::Instrumentation instr = {})
       : nav_(nav), pm_(pm), source_(source), cfg_(cfg), tallies_(tallies),
-        run_seed_(run_seed), epm_(epm), npm_(npm)
+        run_seed_(run_seed), epm_(epm), npm_(npm), instr_(instr)
   {
     transport::require_distinct_tally_slots(tallies_, "Simulation");
   }
@@ -145,6 +152,11 @@ private:
   std::uint64_t run_seed_;
   const physics::ElectronProcessManager *epm_ = nullptr;
   const physics::NeutronProcessManager *npm_ = nullptr;
+  // Held beside `tallies_` and, at G4a, handed to nobody: transport_chunk
+  // learns to clone and pass it at G4c, where the reduction is the thing under
+  // review. Stored here now so that the seam moves once, in the commit whose
+  // whole claim is that it cannot change a number.
+  transport::Instrumentation instr_;
 };
 
 // --- the reduction's own arithmetic, as functions (G3c-D11) -----------------

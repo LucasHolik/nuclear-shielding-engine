@@ -156,4 +156,19 @@ static_assert(sizeof(transport::Tallies) == 11 * sizeof(void *),
               "then update this assertion. An uncloned slot silently reads "
               "zero at every thread count.");
 
+// AND THE SAME GUARD OVER THE OTHER WIRING STRUCT (G4-D8). The assertion above
+// stays at ELEVEN, because the track recorder is deliberately not a tally slot
+// - which means it protects nothing about the recorder. Without this one,
+// `transport::Instrumentation` would be the single piece of a run's wiring
+// that could grow a slot nobody clones, and that is exactly the hole the first
+// assertion was written to close. An uncloned instrument is worse than an
+// uncloned tally, not better: a tally reads zero, and an instrument shared
+// across workers is a data race.
+static_assert(sizeof(transport::Instrumentation) == 1 * sizeof(void *),
+              "transport::Instrumentation grew or lost a slot: teach "
+              "ChunkPartial to clone, merge and clear it "
+              "(engine/src/sim/chunk_partial.cpp), then update this assertion. "
+              "An uncloned instrument is not merged into the master at any "
+              "thread count.");
+
 } // namespace nse::sim
