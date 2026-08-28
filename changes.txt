@@ -1,12 +1,21 @@
 STAGE G4a - THE RECORDER, STANDALONE (T1-T3 of G4)
 ==================================================
 
-WHAT THIS FILE IS. The working record of the branch
-`claude/part-g4a-implementation-js8jac`, in the place G1, G2, G3a, G3b and G3c
-kept theirs. It is not a second copy of anything: when this branch merges it
+WHAT THIS FILE IS. The working record of G4a, in the place G1, G2, G3a, G3b and
+G3c kept theirs. It is not a second copy of anything: when the STAGE is done it
 RETIRES INTO plan.txt as "STAGE G4a - AS LANDED", and this file goes away -
 which is what happened to every record before it. Until then plan.txt's G4
 section is the plan and this file is what was actually built.
+
+TWO BRANCHES, ONE RECORD. `claude/part-g4a-implementation-js8jac` built T1-T3
+and wrote everything above the review section;
+`claude/changes-txt-review-vdmz2n` read those three commits back against the
+code they touch and closed two holes the read found. The review's own section
+is at the foot of the file rather than folded into the prose above it,
+deliberately: what the part CLAIMED when it landed and what a second pair of
+eyes found afterwards are two different facts, and a record that quietly
+rewrote the first into the second would lose the more useful one. Where a paragraph above would now be WRONG rather than merely
+earlier, it carries a pointer to the review and nothing more.
 
 READ THE HEADING. This is PART ONE OF FIVE, and it deliberately leaves the
 engine unable to record anything. G4a is the recorder standalone: the history
@@ -49,6 +58,12 @@ T3  9f7e6ed  transport::Instrumentation, threaded through every loop and the
              driver
 
 One commit each as the plan puts them, and the suite is green at every one.
+
+R   78b460a  G4a review: close two holes in TrackRecorder's own contract
+
+The review's commit is listed apart from T1-T3 because it is not a T: the plan
+numbers the work the stage set out to do, and this is the read of that work.
+It touches T2's header and T2's test file only.
 
 
 THE FIVE DECISIONS THAT ARE NOT PLUMBING
@@ -147,6 +162,11 @@ engine/include/nse/transport/track_recorder.hpp        (new, T2)
     end_track() carries the Debug assertion that the reason is not `unknown`,
     which is where G4-D7 wants it and puts it in ONE place rather than in each
     of the two loops that will call it at G4b.
+    AMENDED BY THE REVIEW (findings 1 and 2 below): `begin_track()` gained the
+    sticky `unfinished_` flag that `open()` reports, and `merge()` gained the
+    `max_histories` gate the other two caps already had. The sentence above
+    about `unknown` never being recorded was the CLAIM, and the first finding
+    is that the code did not keep it.
 
 engine/include/nse/transport/transport_loop.hpp        (T3)
     `transport::Instrumentation`, beside `Tallies` and its slot list. A struct
@@ -181,16 +201,17 @@ engine/include/nse/sim/chunk_partial.hpp               (T3)
     the tally case: an uncloned tally reads zero, an uncloned instrument shared
     across workers is a data race.
 
-tests/engine/transport/test_track_recorder.cpp         (new, T2)
-    Thirteen cases on synthetic tracks. The five the gate names - prefix-
-    truncation equivalence, counter additivity, the open-track refusal, a
-    three-partial ascending merge, cleared-then-reused identical to freshly
-    built - plus the zero-cap refusal, the history gate, the per-track cap, the
-    total cap's book-keeping, the self-merge refusal, clone_empty, and one over
-    the end-reason names. The truncation case has THREE arms: capped partials,
-    uncapped partials, and a single sequential recorder, all folding to the same
-    eleven vertices and the same counters (8 tracks dropped, 25 vertices
-    dropped).
+tests/engine/transport/test_track_recorder.cpp         (new, T2 - 15 at R)
+    Thirteen cases on synthetic tracks, and two more from the review. The five
+    the gate names - prefix-truncation equivalence, counter additivity, the
+    open-track refusal, a three-partial ascending merge, cleared-then-reused
+    identical to freshly built - plus the zero-cap refusal, the history gate,
+    the per-track cap, the total cap's book-keeping, the self-merge refusal,
+    clone_empty, and one over the end-reason names. The truncation case has
+    THREE arms: capped partials, uncapped partials, and a single sequential
+    recorder, all folding to the same eleven vertices and the same counters
+    (8 tracks dropped, 25 vertices dropped). The review's two - the abandoned
+    track and the merge's history gate - are described in its own section.
 
 tests/engine/transport/test_instrumentation_wiring.cpp (new, T3)
     Four A/B cases - photon loop, neutron loop, electron loop, Simulation -
