@@ -78,7 +78,9 @@ namespace nse::transport
 // initial value and never a recorded one: a Debug assertion in end_track()
 // turns a loop exit that forgot to name its reason into a failing test rather
 // than into a wrong colour, which is the only thing that can police a field no
-// total checks (G4-O5 - nothing reads it until G6).
+// total checks (G4-O5 - nothing reads it until G6). The other way a loop could
+// leave one behind - a track abandoned rather than ended - is caught in every
+// build instead, at the merge door: see `unfinished_`.
 enum class TrackEnd : std::uint8_t
 {
   unknown = 0,
@@ -204,8 +206,25 @@ public:
   // A particle at or above `max_histories` is OUT OF SCOPE, not dropped: it is
   // what the caller asked for, and counting it would make the drop counters a
   // function of the run's size rather than of the picture's completeness.
+  //
+  // ONE begin PER end, AND THE RECORDER REMEMBERS RATHER THAN TRUSTS. A loop
+  // exit that returns without calling end_track() leaves a track open, and the
+  // next particle would otherwise close the hole behind it: the stale track
+  // keeps `end == unknown` - the value end_track()'s assertion exists to make
+  // unrecordable - and `open()`, the merge door, goes back to reporting a clean
+  // recorder, so the half-drawn path is filed beside whole ones exactly as
+  // G4-D8 says it must not be. `unfinished_` is sticky, so the door still
+  // refuses the chunk however many tracks were begun after the abandoned one.
+  //
+  // It is a REMEMBERED FLAG rather than an assertion for the reason the
+  // distinctness check on the tally slots is a throw rather than an assertion:
+  // a guard that only exists in Debug is one the release build does not have,
+  // and this one can be driven by a test in both builds precisely because it
+  // does not abort the process.
   void begin_track(const Particle &p)
   {
+    if(state_ != State::closed)
+      unfinished_ = true;
     if(p.history >= caps_.max_histories)
     {
       state_ = State::closed;
@@ -287,8 +306,11 @@ public:
   // A track was begun and not ended. THE OPEN-TRACK RULE IS THE OPEN-HISTORY
   // RULE (G2-D5, G4-D8): a partial holding one is a chunk that did not finish,
   // and merging it is refused at the same door and for the same reason a dirty
-  // tally is.
-  bool open() const { return state_ != State::closed; }
+  // tally is. `unfinished_` is the same fact about a track that was abandoned
+  // EARLIER rather than the one still open now - without it a loop that skipped
+  // one end_track() and then began the next track would present a clean
+  // recorder at the door.
+  bool open() const { return unfinished_ || state_ != State::closed; }
 
   // --- the merge chain (G2-D4's shape, none of its arithmetic) --------------
 
@@ -299,14 +321,23 @@ public:
   // recorder's caps to whatever arrives. Callers merge in ascending chunk
   // index, which is what makes the result a function of the caps alone.
   //
-  // THE CAPS ARE NOT COMPARED, on the argument MeshTally's cap makes: they are
-  // a budget, and a partial capped at the total cap merges IDENTICALLY to one
-  // that was not, because the master's own truncation keeps a prefix of the
+  // UNEQUAL CAPS ARE NOT REFUSED, on the argument MeshTally's cap makes: they
+  // are a budget, and a partial capped at the total cap merges IDENTICALLY to
+  // one that was not, because the master's own truncation keeps a prefix of the
   // same order either way. That is exactly why a partial's own cap can be the
   // total cap - a memory bound and nothing more. An incoming track can only
   // ever lose vertices here, never gain them, so mixing caps degrades the
   // picture rather than corrupting it; the pool never does, since clone_empty()
   // carries them.
+  //
+  // THAT SENTENCE HAS TO HOLD FOR ALL THREE CAPS, WHICH MEANS `max_histories`
+  // IS APPLIED HERE TOO. The two vertex caps are a budget and truncate what
+  // arrives; `max_histories` is not a budget but the definition of WHICH
+  // picture this is, so a recorder that took a wider-gated partial's tracks
+  // unfiltered would GAIN tracks it says it does not record - the one way
+  // mixing caps could corrupt rather than degrade. An out-of-scope track is
+  // skipped here for the reason begin_track() refuses one: it is what the
+  // caller asked for, so it occupies no budget and is counted nowhere.
   void merge(const TrackRecorder &other)
   {
     if(this == &other)
@@ -316,16 +347,22 @@ public:
           "histories in, or nothing at all.");
     if(open() || other.open())
       throw std::invalid_argument(
-          "TrackRecorder::merge: a track is still open (begun and not ended). "
-          "A partial holding one is a chunk that did not finish, and merging "
-          "it would file a half-drawn path beside whole ones - close every "
-          "track before folding, the way a tally commits every history.");
+          "TrackRecorder::merge: a track is unfinished - either still open, or "
+          "begun and then abandoned by the next begin_track() instead of "
+          "closed by an end_track(). A partial holding one is a chunk that did "
+          "not finish, and merging it would file a half-drawn path beside "
+          "whole ones - close every track before folding, the way a tally "
+          "commits every history.");
 
     // The common case, and the one G4-D9 describes: everything fits, so the
     // whole vertex array is one append and the whole track array is another
-    // with one index shift.
+    // with one index shift. Three cap comparisons stand in for the per-track
+    // work below - each says the incoming recorder could not hold a track this
+    // one would have to cut or skip - and the pool satisfies all three by
+    // construction, because clone_empty() carries the caps.
     if(vertices_.size() + other.vertices_.size() <= caps_.max_vertices &&
-       other.caps_.max_vertices_per_track <= caps_.max_vertices_per_track)
+       other.caps_.max_vertices_per_track <= caps_.max_vertices_per_track &&
+       other.caps_.max_histories <= caps_.max_histories)
     {
       const std::size_t shift = vertices_.size();
       vertices_.insert(vertices_.end(), other.vertices_.begin(),
@@ -340,6 +377,11 @@ public:
     {
       for(const Track &t : other.tracks_)
       {
+        // Out of scope for THIS recorder: not recorded, and not a drop -
+        // begin_track()'s rule, applied to a track that reached the same gate
+        // from the other side.
+        if(t.history >= caps_.max_histories)
+          continue;
         std::size_t take =
             std::min(t.vertex_count, caps_.max_vertices_per_track);
         bool cut = take < t.vertex_count;
@@ -390,6 +432,7 @@ public:
     tracks_dropped_ = 0;
     vertices_dropped_ = 0;
     state_ = State::closed;
+    unfinished_ = false;
   }
 
 private:
@@ -406,6 +449,11 @@ private:
   std::size_t tracks_dropped_ = 0;
   std::size_t vertices_dropped_ = 0;
   State state_ = State::closed;
+  // A track was begun and abandoned - opened, then left behind by a second
+  // begin_track() instead of closed by an end_track(). Sticky until clear(),
+  // because that is the whole point: the state machine above has already moved
+  // on to the next track by the time the merge door asks.
+  bool unfinished_ = false;
 };
 
 } // namespace nse::transport
