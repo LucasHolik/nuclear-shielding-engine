@@ -349,14 +349,16 @@ TEST_CASE("TrackRecorder refuses a track begun and never ended",
   CHECK_NOTHROW(master.merge(b));
 }
 
-TEST_CASE("TrackRecorder merge applies its own history cap",
+TEST_CASE("TrackRecorder merge refuses a partial gated at another history cap",
           "[transport][tracks]")
 {
-  // The two vertex caps are a budget and truncate what arrives. `max_histories`
-  // is not a budget - it says WHICH picture this is - so a partial gated wider
-  // than the master must lose its out-of-scope tracks at the merge rather than
-  // hand the master tracks the master says it does not record. Out of scope is
-  // counted nowhere, exactly as it is at begin_track().
+  // WHICH CAPS ARE A BUDGET AND WHICH IS A SHAPE, pinned from both sides. The
+  // two vertex caps are a budget: unequal ones are absorbed, they only ever
+  // cost vertices, and the counters stay exact because kept + dropped is the
+  // same number of ATTEMPTED vertices however the budgets were split.
+  // `max_histories` says WHICH picture this is, so it is shape, and it is
+  // refused at the door the way MeshTally refuses a grid while absorbing its
+  // cap.
   const TrackCaps narrow{3, 64, 1024};
   const TrackCaps wide{100, 64, 1024};
 
@@ -364,29 +366,60 @@ TEST_CASE("TrackRecorder merge applies its own history cap",
   TrackRecorder partial(wide);
   for(std::uint64_t h = 0; h < 6; ++h)
     record_track(partial, h, 2);
-  master.merge(partial);
+  CHECK_THROWS_AS(master.merge(partial), std::invalid_argument);
+  // Refused BEFORE anything was taken: a door that half-folded would be worse
+  // than one that took the lot.
+  CHECK(master.tracks_recorded() == 0);
+  CHECK(master.vertices().empty());
 
-  REQUIRE(master.tracks_recorded() == 3);
-  for(std::size_t i = 0; i < 3; ++i)
-    CHECK(master.tracks()[i].history == i);
-  CHECK(master.tracks_dropped() == 0);
-  CHECK(master.vertices_dropped() == 0);
-
-  // The same answer a one-chunk run with the master's caps would have given,
-  // which is the property the whole merge chain is held to.
-  TrackRecorder sequential(narrow);
-  for(std::uint64_t h = 0; h < 6; ++h)
-    record_track(sequential, h, 2);
-  CHECK(same_state(master, sequential));
-
-  // A partial gated NARROWER than the master has nothing out of scope in it,
-  // so it takes the one-append path and arrives whole.
+  // ...and in the other direction too, because two gates are two pictures
+  // whichever is wider.
   TrackRecorder wide_master(wide);
   TrackRecorder narrow_partial(narrow);
   for(std::uint64_t h = 0; h < 6; ++h)
     record_track(narrow_partial, h, 2);
-  wide_master.merge(narrow_partial);
-  CHECK(wide_master.tracks_recorded() == 3);
+  CHECK_THROWS_AS(wide_master.merge(narrow_partial), std::invalid_argument);
+
+  // WHAT THE REFUSAL PROTECTS, and it is the counters rather than the tracks.
+  // Filtering the out-of-scope tracks at the door would have left this master
+  // holding exactly the right three tracks and reporting a drop that belongs
+  // to histories 3 and 4 - a picture that is whole for its scope, reported as
+  // truncated, which is decision 1's failure mode. The drop counters carry no
+  // history, so no merge can attribute them after the fact.
+  TrackRecorder tight_partial(TrackCaps{100, 64, 5});
+  for(std::uint64_t h = 0; h < 5; ++h)
+    record_track(tight_partial, h, 1); // two vertices each, budget 5
+  REQUIRE(tight_partial.tracks_dropped() > 0);
+  TrackRecorder narrow_master(narrow);
+  CHECK_THROWS_AS(narrow_master.merge(tight_partial), std::invalid_argument);
+
+  // The two vertex caps, by contrast, are absorbed in both directions - wider
+  // and narrower than the master's - because mixing them can only ever cost
+  // vertices, and what it costs it counts.
+  const TrackCaps master_caps{4, 3, 9};
+  TrackRecorder budget_master(master_caps);
+  TrackRecorder generous(TrackCaps{4, 64, 100000}); // both budgets wider
+  TrackRecorder stingy(TrackCaps{4, 2, 4});         // both budgets narrower
+  for(std::uint64_t h = 0; h < 2; ++h)
+    record_track(generous, h, 5);
+  for(std::uint64_t h = 2; h < 4; ++h)
+    record_track(stingy, h, 5);
+  budget_master.merge(generous);
+  budget_master.merge(stingy);
+
+  TrackRecorder budget_sequential(master_caps);
+  for(std::uint64_t h = 0; h < 2; ++h)
+    record_track(budget_sequential, h, 5);
+  // The stingy partial threw away vertices this master had room for, so its
+  // half of the picture is degraded - the tracks are shorter than a sequential
+  // run's. What must NOT differ is the arithmetic: every attempted vertex is
+  // either kept or counted.
+  CHECK(budget_master.tracks_recorded() == 4);
+  CHECK(budget_master.vertices().size() + budget_master.vertices_dropped() ==
+        4 * 6);
+  CHECK(budget_sequential.vertices().size() +
+            budget_sequential.vertices_dropped() ==
+        2 * 6);
 }
 
 TEST_CASE("TrackRecorder refuses to merge with itself", "[transport][tracks]")

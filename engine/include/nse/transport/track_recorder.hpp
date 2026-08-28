@@ -318,26 +318,32 @@ public:
   TrackRecorder clone_empty() const { return TrackRecorder(caps_); }
 
   // Fold another recorder's tracks onto the end of this one's, applying THIS
-  // recorder's caps to whatever arrives. Callers merge in ascending chunk
-  // index, which is what makes the result a function of the caps alone.
+  // recorder's two vertex budgets to whatever arrives and refusing anything
+  // gated at a different history cap. Callers merge in ascending chunk index,
+  // which is what makes the result a function of the caps alone.
   //
-  // UNEQUAL CAPS ARE NOT REFUSED, on the argument MeshTally's cap makes: they
-  // are a budget, and a partial capped at the total cap merges IDENTICALLY to
-  // one that was not, because the master's own truncation keeps a prefix of the
-  // same order either way. That is exactly why a partial's own cap can be the
-  // total cap - a memory bound and nothing more. An incoming track can only
-  // ever lose vertices here, never gain them, so mixing caps degrades the
-  // picture rather than corrupting it; the pool never does, since clone_empty()
-  // carries them.
+  // THE TWO VERTEX CAPS ARE A BUDGET, AND UNEQUAL ONES ARE NOT REFUSED, on the
+  // argument MeshTally's cap makes: a partial capped at the total cap merges
+  // IDENTICALLY to one that was not, because the master's own truncation keeps
+  // a prefix of the same order either way. That is exactly why a partial's own
+  // cap can be the total cap - a memory bound and nothing more. An incoming
+  // track can only ever lose vertices here, never gain them, so mixing them
+  // degrades the picture rather than corrupting it - AND THE COUNTERS STAY
+  // EXACT IN BOTH DIRECTIONS, which is the half that matters: whatever the
+  // incoming recorder refused it counted itself, whatever this one cuts it
+  // counts below, so kept + dropped is the same number of ATTEMPTED vertices
+  // however the budgets were split.
   //
-  // THAT SENTENCE HAS TO HOLD FOR ALL THREE CAPS, WHICH MEANS `max_histories`
-  // IS APPLIED HERE TOO. The two vertex caps are a budget and truncate what
-  // arrives; `max_histories` is not a budget but the definition of WHICH
-  // picture this is, so a recorder that took a wider-gated partial's tracks
-  // unfiltered would GAIN tracks it says it does not record - the one way
-  // mixing caps could corrupt rather than degrade. An out-of-scope track is
-  // skipped here for the reason begin_track() refuses one: it is what the
-  // caller asked for, so it occupies no budget and is counted nowhere.
+  // `max_histories` IS REFUSED, BECAUSE IT IS NOT A BUDGET. It says WHICH
+  // picture this is, which makes it SHAPE - the same line MeshTally draws
+  // between its grid (refused) and its accumulator cap (absorbed). Filtering an
+  // out-of-scope track at this door fixes only the half that can be seen: the
+  // DROP COUNTERS are totals with no history attached, so a master gated at 2
+  // that folded in a partial gated at 100 would import drops belonging to
+  // histories it does not record, and report a picture that is whole for its
+  // scope as truncated - decision 1's failure mode exactly, and the one thing
+  // no merge can reconcile afterwards. Two gates are two pictures; the pool
+  // never has two, because clone_empty() carries the caps.
   void merge(const TrackRecorder &other)
   {
     if(this == &other)
@@ -353,16 +359,29 @@ public:
           "not finish, and merging it would file a half-drawn path beside "
           "whole ones - close every track before folding, the way a tally "
           "commits every history.");
+    if(caps_.max_histories != other.caps_.max_histories)
+      throw std::invalid_argument(
+          "TrackRecorder::merge: the two recorders are pictures of different "
+          "history sets (max_histories " +
+          std::to_string(caps_.max_histories) + " and " +
+          std::to_string(other.caps_.max_histories) +
+          "). The two vertex caps are a budget and are absorbed here; the "
+          "history gate is not one - it says which histories the picture is "
+          "OF, and the drop counters are totals that carry no history, so "
+          "folding one gate's totals into another's would report a whole "
+          "picture as truncated. Build the partial with clone_empty(), which "
+          "carries the caps.");
 
     // The common case, and the one G4-D9 describes: everything fits, so the
     // whole vertex array is one append and the whole track array is another
-    // with one index shift. Three cap comparisons stand in for the per-track
+    // with one index shift. Two cap comparisons stand in for the per-track
     // work below - each says the incoming recorder could not hold a track this
-    // one would have to cut or skip - and the pool satisfies all three by
-    // construction, because clone_empty() carries the caps.
+    // one would have to cut - and the pool satisfies both by construction,
+    // because clone_empty() carries the caps. The third cap needs no
+    // comparison here: the door above has already made the two gates equal, so
+    // no arriving track can be out of this recorder's scope.
     if(vertices_.size() + other.vertices_.size() <= caps_.max_vertices &&
-       other.caps_.max_vertices_per_track <= caps_.max_vertices_per_track &&
-       other.caps_.max_histories <= caps_.max_histories)
+       other.caps_.max_vertices_per_track <= caps_.max_vertices_per_track)
     {
       const std::size_t shift = vertices_.size();
       vertices_.insert(vertices_.end(), other.vertices_.begin(),
@@ -377,11 +396,6 @@ public:
     {
       for(const Track &t : other.tracks_)
       {
-        // Out of scope for THIS recorder: not recorded, and not a drop -
-        // begin_track()'s rule, applied to a track that reached the same gate
-        // from the other side.
-        if(t.history >= caps_.max_histories)
-          continue;
         std::size_t take =
             std::min(t.vertex_count, caps_.max_vertices_per_track);
         bool cut = take < t.vertex_count;

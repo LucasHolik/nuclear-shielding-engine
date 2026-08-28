@@ -92,6 +92,7 @@ THE FIVE DECISIONS THAT ARE NOT PLUMBING
    nothing. An incoming track can only ever lose vertices, never gain them, so
    mixing caps degrades the picture rather than corrupting it, and the pool
    never mixes them because clone_empty() carries them.
+   NOW TRUE OF THE TWO VERTEX CAPS ONLY - see the second review, finding 1.
 
 3. `tracks_recorded` IS THE ARRAY'S OWN SIZE, NOT A COUNTER. G4-D6 says the
    three counters "merge by addition". That is right for the two drop counters
@@ -167,6 +168,8 @@ engine/include/nse/transport/track_recorder.hpp        (new, T2)
     `max_histories` gate the other two caps already had. The sentence above
     about `unknown` never being recorded was the CLAIM, and the first finding
     is that the code did not keep it.
+    AND AMENDED AGAIN (second review, finding 1): that gate is now a REFUSAL at
+    the merge door rather than a filter inside it.
 
 engine/include/nse/transport/transport_loop.hpp        (T3)
     `transport::Instrumentation`, beside `Tallies` and its slot list. A struct
@@ -388,6 +391,8 @@ exactly what G4b's two push sites would have been resting on.
    matching cap comparison beside the two it already had. Decision 2 is
    untouched: unequal caps are still not refused, and the prefix-truncation
    case (which varies `max_vertices` alone) still runs both arms.
+   THE REMEDY WAS HALF RIGHT - see the second review, finding 1: filtering the
+   tracks left the DROP COUNTERS importing the wider gate's totals.
 
 Neither fix is reachable from the pool, which is why the suite was green over
 both: clone_empty() carries the caps, so a partial's `max_histories` always
@@ -405,6 +410,8 @@ only thing that makes them guards rather than decoration:
     folded into a narrower master gives exactly what a single sequential
     recorder with the master's caps gives, counters included, and the
     narrower-into-wider direction still takes the one-append path.
+    THE SECOND CLAUSE OF THAT SENTENCE IS NOT TRUE WHEN THE WIDER PARTIAL HAS
+    DROPS OF ITS OWN - the second review's finding 1, which replaced this case.
 Against the pre-fix header the first fails three assertions and the second
 fails on `6 == 3`.
 
@@ -442,6 +449,135 @@ it is not G4a's and not this review's - the likely cause is the host's clang
 self-test that depends on the box the way CLAUDE.md says a check must not. The
 other two drivers pass (218 classifier assertions; 124 engine sources over 47
 translation units). Flagged for its own change rather than fixed here.
+
+
+G4a SECOND REVIEW - THE HISTORY GATE IS A SHAPE, NOT A BUDGET
+--------------------------------------------------------------
+
+A read of the same three commits AND of the review above them, against the code
+they touch. T1 and T3 stand. The seventeen sites are still the seventeen
+`.push(` calls into a ParticleStack that the engine has - re-counted here, and
+`push` is the stack's only mutator - each one a copy of the parent, each row of
+the table reaching a DIFFERENT one of them (checked site by site, since two
+rows that reached the same push would read exactly like a census). The wiring
+really is stored-and-unread everywhere: clang 18.1.3 with -Wall -Wextra -Werror
+is silent on all three members, and silent for a reason rather than by luck -
+-Wunused-private-field does not fire on a member initialised from a constructor
+parameter, which is worth knowing before the next part leans on that leg.
+
+One finding, and it is the OTHER HALF of the first review's second one.
+
+1. THE MERGE'S HISTORY GATE FIXED THE TRACKS AND LEFT THE COUNTERS. The first
+   review found a master gated at 2 that took a partial gated at 100 and
+   reported all 100 histories' tracks as recorded, and closed it by SKIPPING an
+   out-of-scope track inside the merge loop. That is right about the tracks and
+   cannot be right about the counters: `tracks_dropped` and `vertices_dropped`
+   are TOTALS with no history attached, so the master goes on importing the
+   wider partial's drops whole - including the ones that belong to histories it
+   does not record. Driven rather than argued. A master gated at 2, folding in a
+   partial gated at 100 whose own vertex budget (5) had dropped histories 3 and
+   4:
+
+       merged     : recorded=2 dropped=1 vdropped=3
+       sequential : recorded=2 dropped=0 vdropped=0
+
+   The same two tracks either way - and a picture that is WHOLE for its scope,
+   reported as truncated. That is decision 1's failure mode arriving by the back
+   door: the number a user reads to learn whether what they are looking at is
+   complete, made a function of something other than the picture's completeness.
+
+   No merge can attribute those totals after the fact, so the fix is AT THE DOOR
+   rather than inside the loop. `max_histories` is not a budget - it says WHICH
+   picture this is, which makes it SHAPE, and MeshTally already draws that line:
+   it refuses an unequal grid and absorbs an unequal cap ("THE CAP IS NOT PART
+   OF THE SHAPE", mesh_tally.hpp). merge() now refuses two recorders whose
+   history gates differ, in either direction, before it takes anything; the two
+   vertex caps are absorbed exactly as they were, and they can be, because with
+   those the counters stay exact whichever way they are mixed - kept + dropped
+   is the same number of ATTEMPTED vertices however the budget was split. The
+   filter inside the loop went out with the fix: once the gates are equal no
+   arriving track can be out of scope, and a `continue` that cannot run is not
+   defence in depth, it is a second answer to a question the door has settled.
+
+   THE COST, STATED: a partial gated NARROWER than its master used to merge and
+   now does not. Nothing does that - clone_empty() carries the caps, so a run
+   has one gate - and a symmetric rule is the one that fits in a sentence. The
+   prefix-truncation case is untouched: it varies `max_vertices` alone, so both
+   its arms still run.
+
+ONE CASE REPLACED, driven against the pre-fix header first:
+  * "TrackRecorder merge refuses a partial gated at another history cap" - both
+    directions refused and nothing taken before the refusal; the wider-gated
+    partial WITH DROPS OF ITS OWN, which is the case the counters could not
+    survive; and, from the other side, both vertex budgets mixed in both
+    directions and still absorbed, with every attempted vertex either kept or
+    counted. Against the pre-fix header it fails five assertions.
+  It replaces "TrackRecorder merge applies its own history cap" rather than
+  sitting beside it, because the two assert opposite behaviours. The recorder's
+  case count is unchanged at 15, and the suite's at 627.
+
+TWO THINGS THE RECORD CLAIMED THAT THE FILES DID NOT (comments only, no
+behaviour):
+  * "filtered ... by ORDER where a function pushes two of a kind" reads the
+    order backwards. The stack is LIFO and the test drains it by popping, so
+    index 0 is the LAST push. Both members of each pair were always covered -
+    the rows take `at(v,0)` and `at(v,1)` - so the census never had a hole, but
+    six rows named the wrong site. They now say "(popped first)" / "(popped
+    second)", which is what they actually take.
+  * "a weight of 0.75, so a site that rebuilt the particle rather than copying
+    it shows up twice over" - the weight is never asserted, and cannot be
+    asserted across the table, because the geometry-split copy legitimately
+    halves its copy's. `history` is the whole pin; the comment now says so.
+
+AND ONE NUMBER IN THE RECORD ABOVE THAT IS TOO STRONG. "Four A/B cases ...
+identical on the RNG draw count" is three: the Simulation arm owns its streams
+inside run(), so `draws` is 0 on both sides and that half of the comparison is
+vacuous there. The test file says so at the call; this file did not. What that
+case does compare is the flux tally's stored state and the run's four means,
+which is enough for what it pins - that accepting the argument costs the driver
+nothing.
+
+WHAT THIS REVIEW DID NOT CHANGE
+  * end_track()'s `unknown` GUARD IS STILL DEBUG-ONLY, and the first review's
+    own argument for `unfinished_` ("a guard that only exists in Debug is one
+    the release build does not have") applies to it word for word. G4-D7 assigns
+    that field a Debug assertion by name, and turning a wrong colour into a
+    thrown run in Release is a decision for the stage that has a consumer for
+    the field (G6), not for a part that has none. Named, not fixed.
+  * THE TRACK ARRAY IS STILL RESERVED FROM `max_vertices` (decision 4), for the
+    reason the first review left it.
+  * DIVERGENCE 5's DEBT grows by one more edge_cases.txt entry owed at T13: a
+    merge refuses two recorders whose history gates differ, and it is the drop
+    counters rather than the tracks that make it a refusal.
+
+WHAT WAS RUN FOR THIS REVIEW
+On a 4-core Linux box, g++ 13.3.0, NSE_WERROR=ON, NSE_BUILD_APP=OFF:
+  * The suite BEFORE any change on this branch, to have a baseline that is a
+    measurement rather than a quotation: Release 627/627, which is what the
+    first review recorded.
+  * With the fix in: Release 627/627, Debug 627/627 (the per-history energy
+    audit live). No case was added or removed - one was replaced - so the count
+    is the first review's, and the case-floor guards ride these runs unchanged.
+  * The recorder's own cases in isolation: 129 assertions in 15 test cases.
+  * The replaced case driven against the PRE-FIX header first, which is the only
+    thing that makes it a guard: 5 of its 9 assertions fail there, among them
+    `3 == 0` on the tracks a merge that should have refused had already taken.
+  * The finding itself driven outside the suite on the pre-fix header - that is
+    where the two lines quoted above were printed - and the same program on the
+    fixed header throws at the door instead.
+  * clang-format 22.1.8 over 223 files: clean. clang 18.1.3 AND g++ 13.3.0 with
+    -Wall -Wextra -Werror -Wpedantic over the changed header: clean.
+  * The thread-safety drivers through check_thread_safety_all.py: the classifier
+    (218 assertions) and the engine scan (124 sources over 47 translation units,
+    clang 18.1.1) are green with the changed header in. The third, the
+    self-test, fails the SAME single assertion the first review recorded on this
+    container ("a resource directory that exists but is not one must still be
+    exit 2" gets exit 1 and a stale-skip) - it drives the checker on synthetic
+    inputs and reads nothing this branch touched, so it is still the
+    pre-existing failure and still owed its own change.
+NOT RUN, and named rather than implied by silence: the sanitiser leg, app-smoke
+and the app-ON legs (NSE_BUILD_APP=OFF here), any non-Linux platform, and both
+arm64 runners. ruff was not re-run and did not need to be: no Python changed.
 
 
 WHAT G4a LEAVES
