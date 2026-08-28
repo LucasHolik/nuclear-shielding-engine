@@ -46,9 +46,12 @@ public:
   // Throws std::invalid_argument when cfg.vr.importances is non-empty but
   // does not carry one positive value per Navigator cell (the FlightLoop
   // contract, shared with TransportLoop).
+  // `instr` (Phase 9 G4) is the instrument wiring, defaulted to all-null - the
+  // same trailing argument the other two loops take, and the same guarantee:
+  // every pre-G4 call site compiles unchanged.
   NeutronLoop(const geometry::Navigator &nav,
               const physics::NeutronProcessManager &npm, LoopConfig cfg,
-              Tallies tallies);
+              Tallies tallies, Instrumentation instr = {});
   ~NeutronLoop();
 
   // Transport `p` (a neutron) to termination. Scores into the wired tallies

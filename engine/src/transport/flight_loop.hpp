@@ -63,10 +63,17 @@ struct CollisionOutcome
 template <class Physics> class FlightLoop
 {
 public:
+  // `instr` (Phase 9 G4a T3) is STORED AND NOT YET CONSULTED: this commit
+  // threads the wiring through the three public loop signatures and adds no
+  // push site and no branch, so every number and every RNG stream is unchanged
+  // by construction. The push sites are G4b's, and they are alone in a part of
+  // their own precisely so that the A/B saying they moved nothing is the only
+  // thing that review has to look at.
   FlightLoop(const geometry::Navigator &nav, Physics physics, LoopConfig cfg,
-             Tallies tallies)
+             Tallies tallies, Instrumentation instr = {})
       : nav_(nav), phys_(std::move(physics)), cfg_(std::move(cfg)),
-        tallies_(tallies), species_flux_(phys_.species_flux_slot(tallies)),
+        tallies_(tallies), instr_(instr),
+        species_flux_(phys_.species_flux_slot(tallies)),
         species_mesh_(phys_.species_mesh_slot(tallies))
   {
     // The bump must clear the geometry layer's crossing tolerance by orders
@@ -405,6 +412,10 @@ private:
   Physics phys_;
   LoopConfig cfg_;
   Tallies tallies_;
+  // The instruments this loop writes to (G4-D1). Carried beside `tallies_`
+  // because it is wired the same way and at the same moment; consulted by
+  // nothing until G4b adds the push sites.
+  Instrumentation instr_;
   // This loop's per-species flux slot (N5-D2), picked from `tallies_` by the
   // compile-time Physics policy at construction; null when unwired (every
   // pre-N5 run) so the scoring block pays nothing.

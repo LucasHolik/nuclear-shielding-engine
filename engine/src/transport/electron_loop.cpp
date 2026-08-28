@@ -18,9 +18,11 @@ namespace nse::transport
 
 ElectronLoop::ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg,
                            Tallies tallies,
-                           const physics::ElectronProcessManager *epm)
-    : nav_(nav), cfg_(std::move(cfg)), tallies_(tallies), epm_(epm),
-      species_flux_(tallies.flux_electron), species_mesh_(tallies.mesh_electron)
+                           const physics::ElectronProcessManager *epm,
+                           Instrumentation instr)
+    : nav_(nav), cfg_(std::move(cfg)), tallies_(tallies), instr_(instr),
+      epm_(epm), species_flux_(tallies.flux_electron),
+      species_mesh_(tallies.mesh_electron)
 {
   static_assert(kBoundaryBump > 100.0 * geometry::kSurfaceTolerance);
   if(!(cfg_.electron_f_max > 0.0 && cfg_.electron_f_max < 1.0))

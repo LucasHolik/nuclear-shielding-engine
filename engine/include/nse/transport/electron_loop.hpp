@@ -84,8 +84,12 @@ public:
   // restricted range table (which equals the total range when the Material
   // was bound with +inf thresholds). When present it MUST be paired with a
   // Material bound at the SAME thresholds (LoopConfig::electron_w_cut/k_cut).
+  // `instr` (Phase 9 G4) is the instrument wiring, defaulted to all-null - the
+  // same trailing argument the two flight loops take, and the same guarantee:
+  // every pre-G4 call site compiles unchanged.
   ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg, Tallies tallies,
-               const physics::ElectronProcessManager *epm = nullptr);
+               const physics::ElectronProcessManager *epm = nullptr,
+               Instrumentation instr = {});
 
   // Transport one electron or positron primary to termination. Scores into
   // the wired tallies (but does NOT commit them — the driver commits once
@@ -115,6 +119,10 @@ private:
   const geometry::Navigator &nav_;
   LoopConfig cfg_;
   Tallies tallies_;
+  // The instruments this loop writes to (G4-D1). Carried beside `tallies_`
+  // because it is wired the same way and at the same moment; consulted by
+  // nothing until G4b widens the sub-move gate onto it.
+  Instrumentation instr_;
   const physics::ElectronProcessManager *epm_;
   // This loop's per-species flux slot (N5-D2): the electron slot, resolved
   // once from `tallies_` at construction; null when unwired (pre-N5 runs).
