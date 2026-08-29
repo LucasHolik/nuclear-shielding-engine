@@ -1,4 +1,4 @@
-// Phase 9 G4 T3/T4: `transport::Instrumentation` reaches all three loops and
+// Phase 9 G4 T3/T4/T5: `transport::Instrumentation` reaches all three loops and
 // the driver, and RECORDING CHANGES NO NUMBER AND NO RNG STREAM.
 //
 // This is the claim G4b makes rather than one it may assume (the G4a and G4b
@@ -17,13 +17,19 @@
 //     track per history in scope and no drop at caps chosen to be roomy.
 //
 // AT G4a THE THIRD CLAIM WAS "the recorder is UNTOUCHED", because nothing
-// called it. G4b's two commits flip that arm by arm, in the commit that gives
-// each loop its push sites: T4 is the flight loop, which serves the photon and
-// the neutron arms at once. TWO ARMS STILL ASSERT UNTOUCHED AND NEITHER IS
-// STALE - the electron loop has no push sites until T5, and the driver stores
-// the wiring and hands it to nobody until G4c teaches transport_chunk to clone
-// it, so a recorder with tracks in either would mean a part had leaked out of
-// its own commit.
+// called it. G4b's two commits made three of these four arms record, and each
+// one flipped its assertion in the commit that gave it push sites: the two
+// flight-loop arms at T4, the electron arm at T5. The Simulation arm still
+// asserts UNTOUCHED and is not stale - the driver stores the wiring and hands
+// it to nobody until G4c teaches transport_chunk to clone it, so a recorder
+// with tracks in it there would mean a part had leaked forwards.
+//
+// THE ELECTRON ARM RUNS EVERY MS MODE (the G4b gate, on G3's M7 precedent).
+// The four move shapes are the thing T5 has to get right, and a case run in
+// the default configuration alone says nothing about the other two modes: the
+// legacy hinge splits a step into two sub-moves and the exact hinge traces
+// each against the geometry, so each mode reaches the recorder by a different
+// route through the move block.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
@@ -283,49 +289,78 @@ TEST_CASE("G4 T4 - wiring an instrument through the neutron loop changes "
   require_recorded(recorder, kHistories);
 }
 
-TEST_CASE("G4 T3 - wiring an instrument through the electron loop changes "
-          "nothing",
-          "[transport][instrumentation][wiring][committed]")
+TEST_CASE("G4 T5 - wiring an instrument through the electron loop changes "
+          "nothing, in every MS mode",
+          "[transport][instrumentation][wiring][electron][committed]")
 {
+  // THE MODE LOOP IS THE POINT (the G4b gate, on G3's M7 precedent). The
+  // electron loop's move block takes a different route in each mode - one
+  // straight move with MS off, a hinge splitting the step in two with the
+  // legacy mechanics, and a hinge traced against the geometry in exact mode -
+  // and T5 widens the gate on the sub-move array all three feed. An A/B run in
+  // the default configuration alone would leave two of the three routes
+  // untested for the one thing this case exists to say: that recording them
+  // moves no number and consumes no draw.
+  //
+  // MS ON NEEDS A MATERIAL BOUND WITH AN MsConfig, so the arms below bind one
+  // and the mode decides whether the loop uses it.
   const DataLibrary lib = open_processed("electron.bin");
+  const data::MsConfig ms;
   Material al = Material::from_atom_fractions("Al", {{13, 1.0}}, 2.70);
-  al.bind_electron(lib);
+  al.bind_electron(lib, {}, nullptr, &ms);
   const geometry::SlabGeometry geo =
       geometry::SlabGeometry::stack({{&al, 2.0}});
-  const transport::LoopConfig cfg;
 
-  auto arm = [&](Instrumentation instr) {
-    tally::TrackLengthTally flux(2.0);
-    transport::Tallies t;
-    t.flux = &flux;
-    const transport::ElectronLoop loop(geo, cfg, t, nullptr, instr);
-    ParticleStack stack;
-    Arm out;
-    for(std::uint64_t k = 0; k < kHistories; ++k)
-    {
-      random::Rng rng(kSeed, k);
-      Particle p;
-      p.type = ParticleType::electron;
-      p.energy = 1.0;
-      p.position = {0.1, 0, 0};
-      p.direction = {1, 0, 0};
-      p.history = k;
-      stack.clear();
-      (void)loop.transport(p, rng, stack);
-      REQUIRE(stack.empty());
-      flux.commit();
-      out.draws += rng.draw_index();
-    }
-    take(out, flux);
-    return out;
+  struct Mode
+  {
+    const char *name;
+    bool ms;
+    bool exact;
   };
+  const Mode modes[] = {{"MS off", false, false},
+                        {"legacy hinge", true, false},
+                        {"exact boundaries", true, true}};
 
-  TrackRecorder recorder = roomy();
-  const Arm unwired = arm(Instrumentation{});
-  const Arm wired = arm(Instrumentation{&recorder});
+  for(const Mode &mode : modes)
+  {
+    INFO(mode.name);
+    transport::LoopConfig cfg;
+    cfg.electron_ms = mode.ms;
+    cfg.electron_exact_boundaries = mode.exact;
 
-  require_identical(unwired, wired);
-  require_untouched(recorder);
+    auto arm = [&](Instrumentation instr) {
+      tally::TrackLengthTally flux(2.0);
+      transport::Tallies t;
+      t.flux = &flux;
+      const transport::ElectronLoop loop(geo, cfg, t, nullptr, instr);
+      ParticleStack stack;
+      Arm out;
+      for(std::uint64_t k = 0; k < kHistories; ++k)
+      {
+        random::Rng rng(kSeed, k);
+        Particle p;
+        p.type = ParticleType::electron;
+        p.energy = 1.0;
+        p.position = {0.1, 0, 0};
+        p.direction = {1, 0, 0};
+        p.history = k;
+        stack.clear();
+        (void)loop.transport(p, rng, stack);
+        REQUIRE(stack.empty());
+        flux.commit();
+        out.draws += rng.draw_index();
+      }
+      take(out, flux);
+      return out;
+    };
+
+    TrackRecorder recorder = roomy();
+    const Arm unwired = arm(Instrumentation{});
+    const Arm wired = arm(Instrumentation{&recorder});
+
+    require_identical(unwired, wired);
+    require_recorded(recorder, kHistories);
+  }
 }
 
 TEST_CASE("G4 T3 - a Simulation takes the wiring and hands it to nobody yet",
