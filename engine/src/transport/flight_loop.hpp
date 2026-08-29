@@ -63,12 +63,11 @@ struct CollisionOutcome
 template <class Physics> class FlightLoop
 {
 public:
-  // `instr` (Phase 9 G4a T3) is STORED AND NOT YET CONSULTED: this commit
-  // threads the wiring through the three public loop signatures and adds no
-  // push site and no branch, so every number and every RNG stream is unchanged
-  // by construction. The push sites are G4b's, and they are alone in a part of
-  // their own precisely so that the A/B saying they moved nothing is the only
-  // thing that review has to look at.
+  // `instr` (Phase 9 G4) is the instrument wiring: null by default, so a run
+  // that asks for no track pays one predictable branch per scored move and
+  // nothing else. The pushes are G4b's T4 and they must move no number and no
+  // RNG stream - which is what the A/B in test_instrumentation_wiring.cpp
+  // asserts, arm against arm, for exactly this loop.
   FlightLoop(const geometry::Navigator &nav, Physics physics, LoopConfig cfg,
              Tallies tallies, Instrumentation instr = {})
       : nav_(nav), phys_(std::move(physics)), cfg_(std::move(cfg)),
@@ -97,6 +96,23 @@ public:
                       ParticleStack &secondaries) const
   {
     StepAudit audit;
+
+    // THE LOOP OWNS THE TRACK (G4-D3): one track per particle, from the moment
+    // this call receives it to the moment it dies. No driver is involved and
+    // there is no begin_history() - the capacity gate is `p.history`, read off
+    // the particle we are already holding, so which tracks exist is a function
+    // of the history index and the caps and of nothing else. The entry
+    // position and energy are the track's first vertex.
+    begin_track(p);
+    // ONE local for the end reason, and ONE end_track() per place control
+    // actually leaves (G4-D7). This loop has TEN exits - the early return
+    // below and NINE `break`s out of `while(p.alive)` - and ten hand-written
+    // end_track() calls would be ten chances to name the wrong reason silently
+    // in a field no total can check. `unknown` is never a recorded value: the
+    // Debug assertion in end_track() turns an exit that forgot to name itself
+    // into a failing test rather than a wrong colour in G6.
+    TrackEnd reason = TrackEnd::unknown;
+
     int cell = nav_.find_cell(p.position);
     if(cell == geometry::Navigator::kOutside)
     {
@@ -108,6 +124,10 @@ public:
       {
         audit.escaped += p.weight * p.energy;
         p.kill();
+        // The one exit that is not a `break`, and it needs the close as much
+        // as the nine that are: a track begun and never ended poisons the
+        // recorder's merge door for the rest of the chunk, deliberately.
+        end_track(TrackEnd::escaped);
         return audit;
       }
     }
@@ -125,6 +145,7 @@ public:
       {
         deposit_locally(audit, p, cell);
         p.kill();
+        reason = TrackEnd::cutoff; // a material's data window is a floor
         break;
       }
 
@@ -152,6 +173,7 @@ public:
              geometry::Navigator::kOutside)
       {
         escape(audit, p);
+        reason = TrackEnd::escaped;
         break;
       }
 
@@ -163,6 +185,7 @@ public:
         // slabs): the particle leaves to infinity.
         audit.escaped += p.weight * p.energy;
         p.kill();
+        reason = TrackEnd::escaped;
         break;
       }
 
@@ -192,6 +215,21 @@ public:
         tallies_.mesh->score(from, p.direction, d, p.energy, p.weight);
       if(species_mesh_)
         species_mesh_->score(from, p.direction, d, p.energy, p.weight);
+      // AND THE SAME MOVE AS ONE POLYLINE VERTEX (G4-D4, G4-D5). A vertex is
+      // the end of a SCORED move - this site and no other, so the recorded
+      // segments are exactly the segments the flux tally just booked. The
+      // energy pushed with it is the one the score just used, which lands on
+      // the move's ENDPOINT and so belongs to the segment ARRIVING there:
+      // G4-D5 says "a segment's energy is its FIRST vertex's" and is one off,
+      // corrected at the vertex's own definition in track_recorder.hpp and
+      // pinned against a binned flux tally. The loop's other position
+      // assignments -
+      // traverse_void's hops and the split copy's boundary bump - are NOT
+      // vertices: each moves the particle along its current direction with no
+      // rotation before the next scored move, so every skipped position lies
+      // ON the segment between the two recorded vertices that bracket it and
+      // the polyline stays geometrically exact.
+      record_vertex(p);
 
       if(d_bound <= d_coll)
       {
@@ -201,6 +239,7 @@ public:
         if(next == geometry::Navigator::kOutside)
         {
           escape(audit, p);
+          reason = TrackEnd::escaped;
           break;
         }
 
@@ -247,6 +286,7 @@ public:
             {
               audit.vr_delta -= p.weight * p.energy;
               p.kill();
+              reason = TrackEnd::rouletted; // an importance-crossing kill
               break;
             }
           }
@@ -264,6 +304,7 @@ public:
         // V2 mode: any collision is terminal; deposit everything locally.
         deposit_locally(audit, p, cell);
         p.kill();
+        reason = TrackEnd::terminal_collision;
         break;
       }
 
@@ -317,6 +358,7 @@ public:
         if(!r.survived)
         {
           p.kill();
+          reason = TrackEnd::absorbed;
           break;
         }
       }
@@ -327,10 +369,18 @@ public:
       // floor — thermal neutrons ARE the signal, so there is no E_cut). The
       // weight floor terminates the shrinking-weight swarm implicit capture
       // creates (energy-conserving, so V4 still holds); it never fires analog.
-      if(phys_.below_floor(mat, p.energy) || p.weight < cfg_.vr.weight_cutoff)
+      //
+      // ONE `break` AND TWO REASONS, so the test is named rather than
+      // repeated: `below_floor` is the leftmost operand of the `||` and was
+      // therefore always evaluated here anyway, so hoisting it changes no
+      // call, no order and no stream - and it lets the exit say WHICH floor
+      // it hit without asking the policy twice.
+      const bool below_energy = phys_.below_floor(mat, p.energy);
+      if(below_energy || p.weight < cfg_.vr.weight_cutoff)
       {
         deposit_locally(audit, p, cell);
         p.kill();
+        reason = below_energy ? TrackEnd::cutoff : TrackEnd::weight_floor;
         break;
       }
 
@@ -349,11 +399,15 @@ public:
         {
           audit.vr_delta -= p.weight * p.energy;
           p.kill();
+          reason = TrackEnd::rouletted;
           break;
         }
       }
     }
 
+    // The other close site (G4-D7): every `break` above lands here, having
+    // named itself one line earlier.
+    end_track(reason);
     return audit;
   }
 
@@ -366,6 +420,28 @@ private:
   // leg; each hop spans a whole void region, so real geometries need one or
   // two — the bound only guards pathological inputs.
   static constexpr int kMaxVoidHops = 64;
+
+  // THE RECORDER IS REACHED THROUGH ONE NULL CHECK AND NOTHING ELSE (G4-D1).
+  // Not an interface: `record_vertex` is called once per scored move, which on
+  // the cask is millions of times a second, and CLAUDE.md's hot-path rule
+  // allows a virtual call per COLLISION and forbids one per flight step. Three
+  // one-line members rather than three inline `if`s in the body, so the branch
+  // is spelled once and the loop reads as the loop.
+  void begin_track(const Particle &p) const
+  {
+    if(instr_.tracks)
+      instr_.tracks->begin_track(p);
+  }
+  void record_vertex(const Particle &p) const
+  {
+    if(instr_.tracks)
+      instr_.tracks->vertex(p.position, p.energy);
+  }
+  void end_track(TrackEnd reason) const
+  {
+    if(instr_.tracks)
+      instr_.tracks->end_track(reason);
+  }
 
   int traverse_void(Particle &p) const
   {
@@ -413,8 +489,8 @@ private:
   LoopConfig cfg_;
   Tallies tallies_;
   // The instruments this loop writes to (G4-D1). Carried beside `tallies_`
-  // because it is wired the same way and at the same moment; consulted by
-  // nothing until G4b adds the push sites.
+  // because it is wired the same way and at the same moment, and read through
+  // the three members above - one null check each, no virtual anywhere.
   Instrumentation instr_;
   // This loop's per-species flux slot (N5-D2), picked from `tallies_` by the
   // compile-time Physics policy at construction; null when unwired (every
