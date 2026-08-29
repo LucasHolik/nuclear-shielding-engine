@@ -42,13 +42,29 @@
 // geometrically exact. A track is therefore the entry position and energy at
 // begin_track(), then one vertex per scored move, and nothing else.
 //
-// WHAT A VERTEX CARRIES (G4-D5): position and energy, not weight. A segment's
-// energy is its FIRST vertex's, and it is the energy the flux tally booked for
-// that segment, because the push sits with the flux score at the same moment.
-// Weight changes mid-track under implicit capture, roulette and splitting, so
-// a per-vertex weight would be honest and would also grow the vertex by a
-// third for a consumer nobody has. The track's START weight is on the track,
-// which is what a filter ("show me the tracks that mattered") needs.
+// WHAT A VERTEX CARRIES (G4-D5): position and energy, not weight. Weight
+// changes mid-track under implicit capture, roulette and splitting, so a
+// per-vertex weight would be honest and would also grow the vertex by a third
+// for a consumer nobody has. The track's START weight is on the track, which is
+// what a filter ("show me the tracks that mattered") needs.
+//
+// A SEGMENT'S ENERGY IS ITS LAST VERTEX'S - and G4-D5 says FIRST, which is one
+// off. CORRECTED HERE AT G4b, on the measurement rather than on the reading:
+// the substance of D5 is that a segment carries the energy the flux tally
+// booked for it, and it gets that by pushing the vertex AT the flux score with
+// the energy the score used. But the vertex pushed beside segment i's score is
+// segment i's ENDPOINT, not its start, so it is the segment ARRIVING at a
+// vertex that shares that vertex's energy. The entry vertex agrees with both
+// readings - it carries the particle's entry energy, which is also the first
+// segment's - so the difference only appears from the second segment on, where
+// it is real: after a Compton scatter the outgoing segment is booked at a lower
+// energy than the one that arrived at the same point.
+// Pinned, not argued: a BINNED flux tally's per-bin track length is reproduced
+// exactly by folding the polyline into the same bins under this reading and
+// NOT under the other (test_track_flight.cpp, "a segment carries the energy the
+// flux tally booked for it", which asserts the disagreement as its own
+// control). G6 therefore colours the segment from vertex i-1 to vertex i by
+// VERTEX i's energy.
 //
 // DETERMINISM, AND IT IS STRONGER THAN ANY TALLY'S (G4-D6). Tracks accumulate
 // within a partial in history order and partials merge in ascending chunk
@@ -121,7 +137,12 @@ inline const char *track_end_name(TrackEnd reason)
 struct TrackVertex
 {
   core::Vec3 position{}; // cm
-  double energy = 0.0;   // MeV, the energy the segment LEAVING here was at
+  // MeV: the energy the flux tally booked for the segment ARRIVING here - the
+  // particle's energy on reaching this point, before whatever happened at it.
+  // On the entry vertex, which no segment arrives at, it is the energy the
+  // track started with, and that is also the first segment's. See the
+  // correction to G4-D5 in the header block above.
+  double energy = 0.0;
 };
 
 // One particle's path, from the moment a loop received it to the moment it
@@ -252,7 +273,9 @@ public:
   }
 
   // The end of ONE scored move. `energy` is the energy the tally booked for
-  // the segment that STARTS here (G4-D5).
+  // the segment that ENDS here - the move just completed - which is what a
+  // caller pushing this beside its flux score already has in hand (G4-D5, as
+  // corrected in the header block).
   void vertex(const core::Vec3 &position, double energy)
   {
     if(state_ != State::recording)
