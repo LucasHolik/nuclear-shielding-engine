@@ -108,7 +108,10 @@ std::vector<Particle> only(std::vector<Particle> v, ParticleType type)
 // The one secondary at index `i` of what a site produced, or nothing when the
 // site did not fire this draw. Used where two pushes sit side by side in one
 // function (the two annihilation photons, the pair's lepton and anti-lepton)
-// and only the ORDER tells them apart.
+// and only the ORDER tells them apart. The stack is LIFO and drain() pops it,
+// so index 0 is the LAST push and index 1 the first - which is why the rows
+// below are named for the order they are POPPED in rather than for the order
+// the two lines appear in the source.
 std::vector<Particle> at(const std::vector<Particle> &v, std::size_t i)
 {
   return i < v.size() ? std::vector<Particle>{v[i]} : std::vector<Particle>{};
@@ -140,7 +143,10 @@ Particle parent(ParticleType type, double energy)
   p.type = type;
   p.energy = energy;
   p.direction = {1, 0, 0};
-  p.weight = 0.75; // not 1, so a site that rebuilt the particle shows up twice
+  // Not the default. It is not ASSERTED - the geometry-split copy legitimately
+  // halves its copy's weight - but it keeps the parent distinctive throughout;
+  // `history` is the whole pin.
+  p.weight = 0.75;
   p.history = kHistory;
   return p;
 }
@@ -302,8 +308,9 @@ TEST_CASE("G4 T1 - every push site hands the secondary its parent's history",
 
   for(std::size_t i = 0; i < 2; ++i)
     sites.push_back({"physics/process.cpp",
-                     i == 0 ? "creation-point annihilation photon (first)"
-                            : "creation-point annihilation photon (second)",
+                     i == 0
+                         ? "creation-point annihilation photon (popped first)"
+                         : "creation-point annihilation photon (popped second)",
                      [&, i] {
                        return until_pushed([&](random::Rng &rng) {
                          physics::PairProductionProcess pair(
@@ -353,8 +360,8 @@ TEST_CASE("G4 T1 - every push site hands the secondary its parent's history",
 
   for(std::size_t i = 0; i < 2; ++i)
     sites.push_back({"physics/electron_process.cpp",
-                     i == 0 ? "in-flight annihilation photon (first)"
-                            : "in-flight annihilation photon (second)",
+                     i == 0 ? "in-flight annihilation photon (popped first)"
+                            : "in-flight annihilation photon (popped second)",
                      [&, i] {
                        return until_pushed([&](random::Rng &rng) {
                          physics::AnnihilationProcess annihilate;
@@ -390,8 +397,8 @@ TEST_CASE("G4 T1 - every push site hands the secondary its parent's history",
 
   for(std::size_t i = 0; i < 2; ++i)
     sites.push_back({"transport/electron_loop.cpp",
-                     i == 0 ? "end-of-path annihilation photon (first)"
-                            : "end-of-path annihilation photon (second)",
+                     i == 0 ? "end-of-path annihilation photon (popped first)"
+                            : "end-of-path annihilation photon (popped second)",
                      [&, i] {
                        return until_pushed([&](random::Rng &rng) {
                          const geometry::SlabGeometry geo =
