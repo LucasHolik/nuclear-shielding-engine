@@ -4741,6 +4741,235 @@ G4-Q1. DOES THE OBSERVER GROW ITS THIRD PARAMETER IN G4 OR IN G5?
     NOTHING IN G4 IS OPEN. The residual risks are G4-O1 to G4-O6.
 
 
+STAGE G4a - AS LANDED (T1-T3 only; G4 IS NOT CLOSED)
+====================================================
+
+What this section is: the record that used to live in changes.txt, retired into
+the plan on G1's, G2's and G3's model now that the branches it described have
+merged. The working file is gone; what a G4b reader needs is here, and the
+detail it carried is where that model puts it - the defect-by-defect account in
+the commit messages, the seams in ARCHITECTURE.md and the behaviours in
+docs/edge_cases.txt WHEN T13 WRITES THEM (divergence 5 below - that debt is the
+one thing this part left owing), and every claim below pinned by a case in the
+suite rather than by prose.
+
+READ THE HEADING. This is PART ONE OF FIVE and it deliberately leaves the
+engine unable to record anything: the history index is pinned, the recorder is
+written, and the wiring struct reaches all three loops and the driver WITHOUT A
+SINGLE PUSH SITE. The G4 STAGE GATE above is NOT met and G4 is not closed - no
+scenario can ask for tracks, nothing in the tree can read one out, V-P9e's
+refined form is untested, the reduction carries no recorder, the observer has
+no third parameter, and the sanitiser leg has not been dispatched. A reader who
+wants a track out of a run wants G4b and G4c, which do not exist yet.
+
+THE PART IN ONE PARAGRAPH. `Particle::history` had been written since Phase 4
+and read by nothing, so it had never been wrong in a way any test could notice;
+T1 pins it over all SEVENTEEN push sites the engine has - eight in
+physics/process.cpp, five in physics/electron_process.cpp, one in
+physics/neutron_process.cpp (push_photon, which serves every neutron-born
+gamma), two in transport/electron_loop.cpp and one in transport/flight_loop.hpp
+- with the census itself asserted, per file and in total, and every site driven
+over its own RNG substreams until it actually fires rather than passing
+vacuously. `TrackRecorder` (engine/include/nse/transport/track_recorder.hpp) is
+then a header included by nothing but its own test: two flat arrays (vertices,
+and tracks naming a range in them), three caps, two drop counters and a size,
+and clone_empty/merge/clear. It is a concrete final class rather than an
+interface because `vertex()` is a per-scored-move call and the hot-path rule
+forbids a virtual there; off is a null pointer. `transport::Instrumentation` -
+one struct holding one `TrackRecorder *` - is a trailing defaulted argument on
+TransportLoop, NeutronLoop, ElectronLoop, detail::FlightLoop and Simulation,
+stored and never consulted, with a second static_assert beside
+chunk_partial.hpp's so the new wiring struct cannot grow a slot nobody clones.
+
+HOW IT LANDED
+-------------
+T1-T3 as planned above, one commit each, then TWO review branches over the
+merged result. Both found the same KIND of thing - the header stating a
+guarantee the code did not quite keep - and neither could move a number at G4a,
+because nothing calls the recorder yet. Both are what G4b's push sites were
+about to rest on.
+  * The first review (claude/changes-txt-review-vdmz2n) closed two holes in the
+    recorder's own contract. A TRACK BEGUN AND NEVER ENDED WAS INVISIBLE AT THE
+    MERGE DOOR: `open()` answered about the track open right now, and the next
+    particle's begin_track() took the abandoned one's place, so a half-drawn
+    path carrying `end == unknown` would have been filed beside whole ones. A
+    sticky `unfinished_` flag, set when begin_track() finds a track open and
+    reported by `open()`, now refuses that chunk in EVERY build - a remembered
+    flag rather than an assertion, deliberately, because a Debug-only guard is
+    one the release build does not have. And THE MERGE APPLIED TWO OF THE THREE
+    CAPS: a recorder gated at 2 that merged a partial gated at 100 took all 100
+    histories' tracks and reported them as recorded.
+  * The second review (claude/changes-txt-review-fdolht) found the first
+    review's second remedy HALF RIGHT, and that is the finding to carry
+    forward. Filtering an out-of-scope track inside the merge fixes the track
+    list and cannot fix the counters: `tracks_dropped` and `vertices_dropped`
+    are totals with no history attached, so a master gated at 2 folding in a
+    partial gated at 100 went on importing drops belonging to histories it does
+    not record - reporting a picture that is WHOLE FOR ITS SCOPE as truncated,
+    which is the failure decision 1 below exists to prevent. Driven outside the
+    suite on the pre-fix header: merged read recorded=2 dropped=1 vdropped=3
+    where a single sequential recorder with the master's caps read recorded=2
+    dropped=0 vdropped=0. Those totals cannot be attributed after the fact, so
+    the fix is AT THE DOOR. merge() now refuses two recorders whose history
+    gates differ, in either direction, and the filter went with the fix - once
+    the gates are equal, no arriving track can be out of scope. The same review
+    corrected two claims the files did not keep: six rows of the
+    history-propagation census named the wrong member of each pushed pair (the
+    stack is LIFO and the test drains it by popping, so index 0 is the LAST
+    push - both members were always covered, so the census never had a hole),
+    and the parent's weight is not asserted and cannot be across the table,
+    since the geometry-split copy legitimately halves its copy's.
+
+THE FIVE DECISIONS THAT ARE NOT PLUMBING
+----------------------------------------
+1. AN OUT-OF-SCOPE HISTORY IS NOT A DROP. G4-D6 says drops are counted and does
+   not say which refusals count. A particle at or above `max_histories` is
+   refused on every history of a million-history run, so counting it would make
+   `tracks_dropped` a function of the RUN'S SIZE rather than of the picture's
+   completeness. Above the history cap is out of scope and counted nowhere; a
+   track that passed the gate and found no vertex budget is dropped and
+   counted, including the entry vertex it never got. That is the definition
+   which makes the merge arithmetic equal a single sequential run's - and the
+   second review's finding is what a merge that stops keeping it looks like.
+2. THE TWO VERTEX CAPS ARE A BUDGET AND THE HISTORY GATE IS A SHAPE. Unequal
+   vertex caps are absorbed, on MeshTally's argument for its own cap: a partial
+   capped at the total cap merges IDENTICALLY to one that was not, which is
+   what makes a partial's cap a memory bound rather than a second policy, and
+   what lets the equivalence be TESTED at all - a merge that refused unequal
+   caps would refuse the uncapped arm at the door. Mixing them only ever costs
+   vertices and the counters stay exact either way, because kept + dropped is
+   the same number of ATTEMPTED vertices however the budget was split. Unequal
+   history gates are REFUSED, for the reason above: `max_histories` says which
+   picture this is, which is the line MeshTally already draws between its grid
+   (refused) and its accumulator cap (absorbed). The pool never meets either
+   case, since clone_empty() carries the caps.
+3. `tracks_recorded` IS THE ARRAY'S OWN SIZE, NOT A COUNTER. G4-D6 says the
+   three counters merge by addition; that is right for the two drop counters
+   and wrong for the recorded count, because a master that refuses an incoming
+   track for want of budget must not count it - a counter added straight
+   through would over-report exactly where the report matters most. A size
+   cannot disagree with the list it describes.
+4. BOTH ARRAYS ARE RESERVED FROM `max_vertices`. Every recorded track holds at
+   least its entry vertex, so there can never be more tracks than vertices;
+   reserving both from the total cap is a real bound rather than a hope (G4-D9,
+   G4-D6's footprint), at the cost of a track array a typical run leaves ~99%
+   unused. The cost is real, was measured, and stands: the alternative is an
+   allocation in the hot path.
+5. THE DEFAULT CAPS ARE 8 / 2048 / 20000, chosen against the measurement rather
+   than by feel. On the container this landed on, sizeof(TrackVertex) = 32
+   bytes and sizeof(Track) = 48, so a recorder reserves 20000 x 80 = 1.526 MiB
+   and a run's footprint is that times reduction_pool_slots(). Eight histories
+   of up to 2048 vertices is also a usable handful of tracks when a defaulted
+   section has `enabled` flipped (G4-D12). No number is asserted anywhere: T13
+   is where the stage records it, on G3-D6's precedent (G4-O2).
+
+DIVERGENCES FROM THE PLAN ABOVE, ALL DECLARED
+---------------------------------------------
+1. T3's file list names headers, and three .cpp files moved with them.
+   TransportLoop, NeutronLoop and ElectronLoop define their constructors out of
+   line, so transport_loop.cpp, neutron_loop.cpp and electron_loop.cpp carry
+   one line each - the declaration's new parameter, matched. Signature work,
+   not loop-body work: the gate's actual fence ("a diff that touches a loop
+   BODY is G4b leaking backwards") is kept.
+2. T1's tests are ONE file in one of the two directories the inventory allows,
+   because the site count has to be asserted over one table in one translation
+   unit to be a census rather than two half-censuses that cannot see each
+   other. A subset of what the plan allows, not a departure from it.
+3. T2 added `track_end_name()`, which the inventory does not list - four lines
+   beside the enum, for the reason `tally_slot_name` sits beside the slot list:
+   G4e's tracks.csv needs a word per reason and a second place inventing one is
+   how a report and its documentation come to disagree. It has a test.
+4. T2 needed no translation unit. The merge is inline, so
+   engine/src/transport/track_recorder.cpp does not exist and
+   engine/CMakeLists.txt is untouched.
+5. NOTHING WAS WRITTEN TO ARCHITECTURE.md, docs/edge_cases.txt OR THE WRITE-UP,
+   AND THAT IS A DEBT RATHER THAN A DECISION THAT CLOSED. CLAUDE.md's standing
+   rule is that a seam is documented in the change that adds it; the G4 plan
+   assigns all four documents to T13 and G4a's scope check says "and nothing
+   else at all". The plan won for this part, and the debt is named here so it
+   is carried rather than implied: `Instrumentation` and the recorder are seams
+   ARCHITECTURE.md does not know about, ARCHITECTURE.md:875 still says "G4's
+   recorder is next", and FOUR behaviours owe edge_cases.txt entries at T13 -
+   an out-of-scope history counted nowhere; a track dropped whole when the
+   budget is spent; `open()` meaning "unfinished since the last clear()" rather
+   than "open right now"; and a merge refusing two recorders whose history
+   gates differ.
+
+WHAT G4a DID NOT TOUCH
+----------------------
+Any loop BODY, and therefore any number: the diff reaches the three loops'
+constructors and nothing else under engine/src/transport. transport::Tallies'
+slot list (still eleven, still asserted in sim/chunk_partial.hpp), ChunkPartial,
+transport_chunk, commit/settle, the scenario seam, the CLI, the app, and every
+physics number in the project. Simulation STORES the wiring and hands it to
+nobody, which is worth knowing rather than discovering: a caller can wire a
+recorder into a compiled run today and get silence. G4c is what fixes that.
+
+STILL OPEN AFTER G4a
+--------------------
+G4-O1 is MITIGATED, not discharged: the pin exists and asserts its own census,
+so a push site added later shows up as the wrong count - but only if whoever
+adds it adds a row. G4-O2 to G4-O6 are all still open, since the parts that
+answer them are G4b to G4e. G4-O3 in particular is untouched: nothing has yet
+tested the chunk-size axis, because nothing yet records.
+
+WHAT G4b INHERITS
+-----------------
+Three things found while reading G4a that the next part needs, and that are
+cheaper to state here than to rediscover:
+  * G4-D7 SAYS THE FLIGHT LOOP HAS ONE EARLY RETURN AND EIGHT `break`s. It has
+    NINE (flight_loop.hpp; all nine leave the `while(p.alive)`, and the only
+    nested loop in the body is the split push, whose body is one statement). T4
+    assigns a reason at TEN sites, not nine. An exit left unassigned records
+    `unknown`, which the Debug assertion catches only if a Debug case drives
+    that exit and which is silent in Release. The electron loop's count in
+    G4-D7 is right: one early return and five breaks.
+  * EVERY EXIT MUST CLOSE THE TRACK, not merely name it. Since the first review
+    a recorder that had a track begun and never ended refuses to merge for the
+    rest of the chunk - deliberately - so a missed end_track() on one rare exit
+    path is a thrown run rather than a wrong picture. That is the intent, and
+    it means the early return needs the close as much as the nine breaks do.
+  * THE A/B WIRING CASES COVER ONE MS MODE. test_instrumentation_wiring.cpp
+    runs the electron loop in its default configuration only; the G4b gate asks
+    for all three MS modes, so that file GROWS at T5 rather than being
+    inherited as met.
+
+VERIFICATION, AND WHAT WAS NOT RE-RUN
+-------------------------------------
+Numbers here were RUN, in the session that recorded them - the G1/G2 rule. A
+4-core Linux box, g++ 13.3.0, NSE_WERROR=ON throughout.
+  * T1-T3 as merged: Release 625/625 and Debug 625/625 with NSE_BUILD_APP=OFF;
+    Release 628/628 and Debug 628/628 with it ON (the three extra are the
+    nse_app process cases); app-smoke green under xvfb + llvmpipe, with the
+    no-display control failing at glfwInit as it must; lint in full, including
+    all three thread-safety drivers; and clang 18.1.3 with -Wall -Wextra
+    -Werror over every touched TU, which is not idle - the loops and the driver
+    each store an Instrumentation that nothing reads, and clang's
+    -Wunused-private-field is in -Wall where gcc has no such warning. It does
+    not fire, and for a reason rather than by luck: a member initialised from a
+    constructor parameter is not what that warning looks for.
+  * After the first review: Release 627/627 and Debug 627/627 (app OFF), the
+    two extra cases being its own pins.
+  * After the second review: Release 627/627 and Debug 627/627 (app OFF), with
+    the baseline re-measured rather than quoted. Its replaced case fails five
+    assertions against the pre-fix header; clang-format 22.1.8 over 223 files
+    clean; the classifier (218 assertions) and engine (124 sources over 47
+    translation units) thread-safety drivers green.
+  * NOT RE-RUN since T1-T3, and nothing in either review could move it:
+    NSE_BUILD_APP=ON and app-smoke (last green at the implementation branch, so
+    G4b re-runs them rather than inherits them), every non-Linux platform, both
+    arm64 runners, and the sanitiser leg - which has not been established since
+    G3c and which the G4 plan dispatches at the STAGE gate rather than at a
+    part gate.
+  * ONE PRE-EXISTING LINT FAILURE, NOT G4a's. check_thread_safety_selftest.py
+    fails one of its own assertions on this container ("a resource directory
+    that exists but is not one must still be exit 2" gets exit 1 and a
+    stale-skip). It reproduces with the branch's changes stashed, and it drives
+    the checker on synthetic inputs rather than on anything G4a touched, so it
+    is a self-test that depends on the box the way CLAUDE.md says a check must
+    not. It is owed its own change.
+
+
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
 
