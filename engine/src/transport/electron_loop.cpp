@@ -16,6 +16,39 @@
 namespace nse::transport
 {
 
+namespace
+{
+
+// THE RECORDER IS REACHED THROUGH ONE NULL CHECK AND NOTHING ELSE (G4-D1):
+// `record_vertex` is called once per scored sub-move, and CLAUDE.md's hot-path
+// rule allows a virtual call per COLLISION and forbids one per flight step.
+//
+// Spelled here rather than shared with the flight loop's three members, on
+// traverse_void's precedent one file over ("duplicated rather than shared:
+// both loops are hot paths kept deliberately small and separate", U1) - and
+// because the alternative would put them in transport_loop.hpp, which is a
+// third seam edited for three lines of null check.
+inline void begin_track(const Instrumentation &instr, const Particle &p)
+{
+  if(instr.tracks)
+    instr.tracks->begin_track(p);
+}
+
+inline void record_vertex(const Instrumentation &instr,
+                          const core::Vec3 &position, double energy)
+{
+  if(instr.tracks)
+    instr.tracks->vertex(position, energy);
+}
+
+inline void end_track(const Instrumentation &instr, TrackEnd reason)
+{
+  if(instr.tracks)
+    instr.tracks->end_track(reason);
+}
+
+} // namespace
+
 ElectronLoop::ElectronLoop(const geometry::Navigator &nav, LoopConfig cfg,
                            Tallies tallies,
                            const physics::ElectronProcessManager *epm,
@@ -108,6 +141,19 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
 {
   StepAudit audit;
 
+  // THE LOOP OWNS THE TRACK (G4-D3): one track per particle, from the moment
+  // this call receives it to the moment it dies. The capacity gate is
+  // `p.history`, read off the particle we are already holding, so no driver is
+  // involved and which tracks exist is a function of the history index and the
+  // caps and of nothing else.
+  begin_track(instr_, p);
+  // ONE local for the end reason, and ONE end_track() per place control
+  // actually leaves (G4-D7). This loop has SIX exits - the early return below
+  // and five `break`s out of `while(p.alive)`. `unknown` is never a recorded
+  // value: end_track()'s Debug assertion turns an exit that forgot to name
+  // itself into a failing test rather than a wrong colour in G6.
+  TrackEnd reason = TrackEnd::unknown;
+
   // The positron's annihilation budget escapes WITH it (U3): an escaping
   // positron still carries the two 511 keV photons it never emitted.
   const double rest_budget =
@@ -123,6 +169,10 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     {
       audit.escaped += p.weight * (p.energy + rest_budget);
       p.kill();
+      // The one exit that is not a `break`, and it needs the close as much as
+      // the five that are: a track begun and never ended poisons the recorder's
+      // merge door for the rest of the chunk, deliberately.
+      end_track(instr_, TrackEnd::escaped);
       return audit;
     }
   }
@@ -135,6 +185,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     if(p.energy <= cfg_.energy_cutoff)
     {
       terminate(p, cell, rng, secondaries, audit);
+      reason = TrackEnd::cutoff;
       break;
     }
 
@@ -225,6 +276,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     {
       audit.escaped += p.weight * (p.energy + rest_budget);
       p.kill();
+      reason = TrackEnd::escaped;
       break;
     }
 
@@ -287,8 +339,20 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     // off (one), legacy interior (two), legacy boundary-limited (one), exact
     // mode (one when the face comes before the hinge, two otherwise). Recorded
     // rather than scored inline so the scoring sits with the flux tally's,
-    // below, at the same step-start energy - and recorded only when a mesh is
-    // actually wired, so a run without one pays one predictable branch.
+    // below, at the same step-start energy - and recorded only when a mesh or a
+    // recorder is actually wired, so a run without either pays one predictable
+    // branch.
+    //
+    // AND THE TRACK RECORDER CONSUMES THE SAME ARRAY (G4-D10), WHICH IS THE ONE
+    // PLACE IN G4 WHERE THE OBVIOUS WIRING IS SILENTLY WRONG. A polyline built
+    // per STEP has the identical defect the paragraph above describes and a
+    // worse consequence, because the picture IS the output: the drawn track
+    // would cut the corner the electron turned, and every total would still
+    // balance. G4 therefore WIDENS THIS GATE rather than adding a push of its
+    // own - no new decomposition, no second definition of what the four move
+    // shapes are, and the two-sub-move assertion below keeps covering both
+    // consumers. A commit that added its own step-level push instead would be
+    // re-introducing a defect this project has already paid to find.
     struct SubMove
     {
       core::Vec3 origin;
@@ -299,8 +363,9 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     std::size_t move_count = 0;
     const bool mesh_wired =
         tallies_.mesh != nullptr || species_mesh_ != nullptr;
+    const bool moves_wanted = mesh_wired || instr_.tracks != nullptr;
     const auto note = [&](const core::Vec3 &origin, double length) {
-      if(!mesh_wired)
+      if(!moves_wanted)
         return;
       // TWO IS A PROPERTY OF THE FOUR MOVE SHAPES ABOVE, NOT OF THIS LAMBDA,
       // and a fifth shape that noted three sub-moves would run off the end of
@@ -399,6 +464,31 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
         species_mesh_->score(moves[m].origin, moves[m].direction,
                              moves[m].length, p.energy, p.weight);
     }
+    // ...and the same step as POLYLINE VERTICES, one per sub-move (G4-D10),
+    // at the same step-start energy the two estimators just used - which lands
+    // on each sub-move's ENDPOINT and so belongs to the sub-move ARRIVING
+    // there (G4-D5 as corrected in track_recorder.hpp; the range inversion
+    // below is what makes the NEXT step's vertices carry a lower one).
+    //
+    // THE ENDPOINT IS RECOMPUTED FROM THE SUB-MOVE, AND IT IS THE SAME BITS.
+    // note() runs BEFORE the move, so it cannot record where the move landed;
+    // `origin + direction * length` is the very expression the advance above
+    // evaluated (`p.position += p.direction * len` is `origin + direction *
+    // len` component for component), so the two agree exactly rather than
+    // nearly. That is a claim rather than an assumption, so the Debug leg
+    // checks it on every step of every electron case: the LAST sub-move must
+    // land on the position the step actually left the particle at.
+    for(std::size_t m = 0; m < move_count; ++m)
+      record_vertex(instr_,
+                    moves[m].origin + moves[m].direction * moves[m].length,
+                    p.energy);
+    assert((move_count == 0 ||
+            moves[move_count - 1].origin + moves[move_count - 1].direction *
+                                               moves[move_count - 1].length ==
+                p.position) &&
+           "ElectronLoop: the last sub-move's endpoint is not where the step "
+           "left the particle - the recorded polyline and the walked path have "
+           "come apart (G4-D10)");
 
     // Continuous (restricted) energy loss by range inversion; the difference
     // deposits in this cell. traversed <= ds <= r_res keeps the argument at
@@ -441,6 +531,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       {
         audit.escaped += p.weight * (p.energy + rest_budget);
         p.kill();
+        reason = TrackEnd::escaped;
         break;
       }
       cell = here;
@@ -464,6 +555,7 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
       {
         audit.escaped += p.weight * (p.energy + rest_budget);
         p.kill();
+        reason = TrackEnd::escaped;
         break;
       }
       cell = next;
@@ -495,10 +587,14 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
     if(stop == Stop::cutoff || p.energy <= cfg_.energy_cutoff)
     {
       terminate(p, cell, rng, secondaries, audit);
+      reason = TrackEnd::cutoff;
       break;
     }
   }
 
+  // The other close site (G4-D7): every `break` above lands here, having named
+  // itself one line earlier.
+  end_track(instr_, reason);
   return audit;
 }
 

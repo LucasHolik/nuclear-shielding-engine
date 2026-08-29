@@ -64,6 +64,7 @@ add_executable(nse_tests
   engine/transport/test_neutron_benchmark.cpp
   engine/transport/test_mesh_transport.cpp
   engine/transport/test_track_flight.cpp
+  engine/transport/test_track_electron.cpp
   engine/sim/test_scenario.cpp
   engine/sim/test_run_setup.cpp
   engine/sim/test_chunk_partial.cpp
