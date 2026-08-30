@@ -48,6 +48,7 @@
 #include "nse/transport/transport_loop.hpp"
 
 #include "../data/nsdb_builder.hpp"
+#include "electron_scattering_fixture.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -587,66 +588,18 @@ TEST_CASE("M6: the neutron loop scores the mesh through the same flight step",
 namespace
 {
 
-// A synthetic strongly-scattering element: constant stopping powers plus an
-// ISOTROPIC elastic law with a large cross section, so the hinge deflections
-// are big enough to be visible in a voxel rather than in a sixth digit. Built
-// here rather than read from electron.bin for the reason the E3 cases build
-// theirs: the point is the transport mechanics, and a synthetic medium makes
-// the step lengths a matter of arithmetic instead of a matter of data.
-data::DataLibrary scattering_lib()
-{
-  namespace t = nse::data;
-  const std::vector<double> grid = {1e-4, 1e-2, 1.0, 100.0};
-  const std::vector<double> col(grid.size(), 3.0);
-  const std::vector<double> rad(grid.size(), 1.0);
-  const std::vector<double> el(grid.size(), 60.0);
-  const std::vector<double> e_ang = {1e-3, 100.0};
-  const std::vector<std::uint64_t> offs = {0, 2, 4};
-  const std::vector<double> mu = {-1.0, 1.0, -1.0, 1.0};
-  const std::vector<double> pdf = {0.5, 0.5, 0.5, 0.5}; // isotropic
-  test::NsdbBuilder b;
-  b.xs_table(1, t::electron_table_id(t::ElectronTable::collision_stopping),
-             grid, col);
-  b.xs_table(1, t::electron_table_id(t::ElectronTable::radiative_stopping),
-             grid, rad);
-  b.xs_table(1, t::electron_table_id(t::ElectronTable::elastic), grid, el);
-  b.xs_table(1, t::electron_table_id(t::ElectronTable::elastic_large_angle),
-             grid, el);
-  b.angular_table(1, t::electron_table_id(t::ElectronTable::elastic_angular),
-                  e_ang, offs, mu, pdf);
-  return data::DataLibrary::from_file(
-      data::MappedFile::from_buffer(b.build(), "<syn>"), data::VerifyHash::on);
-}
-
-data::MsConfig ms_config()
-{
-  data::MsConfig c;
-  c.legendre_terms = 24; // isotropic reconstructs exactly at any order
-  c.mu_bins = 128;
-  c.path_bins = 48;
-  return c;
-}
-
-// The electron geometry: one box, and a mesh box PADDED AROUND IT. The padding
-// is not slack - a legacy-mode hinge can deflect the second sub-move across a
-// face and land the electron outside its cell (the documented E3 straddle), so
-// a mesh flush with the geometry would CLIP that sub-move and the length
-// identities below would be measuring the clip instead of the walk.
-constexpr double kBox = 4.0;
-constexpr double kPad = 6.0;
-
-geometry::CsgNavigator electron_box(const data::Material *mat)
-{
-  geometry::CsgGeometryBuilder b;
-  b.add_cell(geometry::Shape::box({-kBox, -kBox, -kBox}, {kBox, kBox, kBox}),
-             mat);
-  return geometry::CsgNavigator(b.compile());
-}
-
-MeshGrid padded_grid(std::size_t n)
-{
-  return MeshGrid({-kPad, -kPad, -kPad}, {kPad, kPad, kPad}, n, n, n);
-}
+// The synthetic strong scatterer, its MS config, the box and the padded mesh
+// grid around it now live in electron_scattering_fixture.hpp: G4b's recorder
+// asserts the SAME sub-move placement over the same medium (G4-D10 is G3-D8
+// with the picture itself as the casualty), and two copies of "a strongly
+// scattering material" are free to drift into two different media while both
+// files go on claiming to test the same mechanics.
+using test::electron_box;
+using test::kBox;
+using test::kPad;
+using test::ms_config;
+using test::padded_grid;
+using test::scattering_lib;
 
 } // namespace
 
