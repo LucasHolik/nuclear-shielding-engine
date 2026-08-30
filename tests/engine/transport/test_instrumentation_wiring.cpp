@@ -1,13 +1,10 @@
-// Phase 9 G4a T3: `transport::Instrumentation` reaches all three loops and the
-// driver, and CHANGES NOTHING.
+// Phase 9 G4 T3/T4/T5: `transport::Instrumentation` reaches all three loops and
+// the driver, and RECORDING CHANGES NO NUMBER AND NO RNG STREAM.
 //
-// This is the claim the part makes rather than one it may assume (the G4a
-// gate). A trailing defaulted argument is exactly the kind of change that
-// looks inert and is not: it moves four constructor signatures and one
-// driver's, and the two things it must not do are move a number and move an
-// RNG stream. So each arm below runs the SAME histories twice - once with the
-// default all-null wiring, once with a live TrackRecorder wired in - and
-// asserts three things:
+// This is the claim G4b makes rather than one it may assume (the G4a and G4b
+// gates, one file because it is one A/B). Each arm below runs the SAME
+// histories twice - once with the default all-null wiring, once with a live
+// TrackRecorder wired in - and asserts three things:
 //
 //   * the tally state is BIT-IDENTICAL, compared as stored state (count, mean,
 //     M2, max) rather than as a derived summary, which is the form V-P9a
@@ -16,10 +13,23 @@
 //     tally and still have consumed different streams - and the next feature
 //     to fork on a draw would be the one that discovered it (G3's M6
 //     precedent, applied to the wiring rather than to the mesh);
-//   * the recorder is UNTOUCHED. Nothing calls it: the push sites are G4b's,
-//     and a recorder that came back with tracks in it would mean one had
-//     leaked backwards into the part whose whole claim is that it cannot move
-//     a number.
+//   * the recorder came back with the right SHAPE of content - closed, with a
+//     track per history in scope and no drop at caps chosen to be roomy.
+//
+// AT G4a THE THIRD CLAIM WAS "the recorder is UNTOUCHED", because nothing
+// called it. G4b's two commits made three of these four arms record, and each
+// one flipped its assertion in the commit that gave it push sites: the two
+// flight-loop arms at T4, the electron arm at T5. The Simulation arm still
+// asserts UNTOUCHED and is not stale - the driver stores the wiring and hands
+// it to nobody until G4c teaches transport_chunk to clone it, so a recorder
+// with tracks in it there would mean a part had leaked forwards.
+//
+// THE ELECTRON ARM RUNS EVERY MS MODE (the G4b gate, on G3's M7 precedent).
+// The four move shapes are the thing T5 has to get right, and a case run in
+// the default configuration alone says nothing about the other two modes: the
+// legacy hinge splits a step into two sub-moves and the exact hinge traces
+// each against the geometry, so each mode reaches the recorder by a different
+// route through the move block.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
@@ -118,10 +128,59 @@ void require_untouched(const TrackRecorder &r)
   CHECK_FALSE(r.open());
 }
 
+// The other half of the A/B: the wired arm did record, it recorded the whole
+// picture it was asked for, and it closed every track it opened.
+//
+// A HISTORY IS A SET OF TRACKS, NOT ONE (G4-D3), so what is asserted is that
+// every history in scope is represented and nothing out of scope is - never a
+// track count, which is the primary plus however many secondaries the physics
+// happened to make.
+//
+// `open()` IS THE ONE THAT EARNS ITS PLACE HERE. It is the merge door's own
+// question, and it is false only if every exit the histories below took called
+// end_track() - so a loop exit that forgot its close is a red case in THIS
+// file, on the ordinary run, rather than a chunk that throws at the fold in
+// G4c. `tracks_dropped` and `vertices_dropped` are zero by the caps `roomy()`
+// picks, so a non-zero one means the recorder ran out of a budget the case
+// meant to be generous, not that the loop misbehaved - which is why they are
+// asserted here rather than left to the cap cases in test_track_recorder.cpp.
+void require_recorded(const TrackRecorder &r, std::uint64_t histories)
+{
+  CHECK_FALSE(r.open());
+  CHECK(r.tracks_recorded() >= histories);
+  CHECK(r.tracks_dropped() == 0);
+  CHECK(r.vertices_dropped() == 0);
+
+  std::vector<bool> seen(histories, false);
+  std::size_t vertices = 0;
+  for(const transport::Track &t : r.tracks())
+  {
+    // Every recorded track carries at least its entry vertex, names a real
+    // range in the vertex array, and belongs to a history the caps admit.
+    CHECK(t.vertex_count >= 1);
+    CHECK(t.first_vertex + t.vertex_count <= r.vertices().size());
+    CHECK_FALSE(t.truncated);
+    REQUIRE(t.history < histories);
+    seen[static_cast<std::size_t>(t.history)] = true;
+    // `unknown` is never a recorded value (G4-D7): it is what a loop exit that
+    // forgot to name itself leaves behind, and in Release the Debug assertion
+    // in end_track() is not there to catch it.
+    CHECK(t.end != transport::TrackEnd::unknown);
+    vertices += t.vertex_count;
+  }
+  // The two arrays agree: the tracks partition the vertices exactly.
+  CHECK(vertices == r.vertices().size());
+  for(std::uint64_t k = 0; k < histories; ++k)
+  {
+    INFO("history " << k);
+    CHECK(seen[static_cast<std::size_t>(k)]);
+  }
+}
+
 } // namespace
 
 TEST_CASE(
-    "G4 T3 - wiring an instrument through the photon loop changes nothing",
+    "G4 T4 - wiring an instrument through the photon loop changes nothing",
     "[transport][instrumentation][wiring][committed]")
 {
   const DataLibrary lib = open_processed("photon.bin");
@@ -167,10 +226,10 @@ TEST_CASE(
   const Arm wired = arm(Instrumentation{&recorder});
 
   require_identical(unwired, wired);
-  require_untouched(recorder);
+  require_recorded(recorder, kHistories);
 }
 
-TEST_CASE("G4 T3 - wiring an instrument through the neutron loop changes "
+TEST_CASE("G4 T4 - wiring an instrument through the neutron loop changes "
           "nothing",
           "[transport][instrumentation][wiring][committed]")
 {
@@ -227,52 +286,81 @@ TEST_CASE("G4 T3 - wiring an instrument through the neutron loop changes "
   const Arm wired = arm(Instrumentation{&recorder});
 
   require_identical(unwired, wired);
-  require_untouched(recorder);
+  require_recorded(recorder, kHistories);
 }
 
-TEST_CASE("G4 T3 - wiring an instrument through the electron loop changes "
-          "nothing",
-          "[transport][instrumentation][wiring][committed]")
+TEST_CASE("G4 T5 - wiring an instrument through the electron loop changes "
+          "nothing, in every MS mode",
+          "[transport][instrumentation][wiring][electron][committed]")
 {
+  // THE MODE LOOP IS THE POINT (the G4b gate, on G3's M7 precedent). The
+  // electron loop's move block takes a different route in each mode - one
+  // straight move with MS off, a hinge splitting the step in two with the
+  // legacy mechanics, and a hinge traced against the geometry in exact mode -
+  // and T5 widens the gate on the sub-move array all three feed. An A/B run in
+  // the default configuration alone would leave two of the three routes
+  // untested for the one thing this case exists to say: that recording them
+  // moves no number and consumes no draw.
+  //
+  // MS ON NEEDS A MATERIAL BOUND WITH AN MsConfig, so the arms below bind one
+  // and the mode decides whether the loop uses it.
   const DataLibrary lib = open_processed("electron.bin");
+  const data::MsConfig ms;
   Material al = Material::from_atom_fractions("Al", {{13, 1.0}}, 2.70);
-  al.bind_electron(lib);
+  al.bind_electron(lib, {}, nullptr, &ms);
   const geometry::SlabGeometry geo =
       geometry::SlabGeometry::stack({{&al, 2.0}});
-  const transport::LoopConfig cfg;
 
-  auto arm = [&](Instrumentation instr) {
-    tally::TrackLengthTally flux(2.0);
-    transport::Tallies t;
-    t.flux = &flux;
-    const transport::ElectronLoop loop(geo, cfg, t, nullptr, instr);
-    ParticleStack stack;
-    Arm out;
-    for(std::uint64_t k = 0; k < kHistories; ++k)
-    {
-      random::Rng rng(kSeed, k);
-      Particle p;
-      p.type = ParticleType::electron;
-      p.energy = 1.0;
-      p.position = {0.1, 0, 0};
-      p.direction = {1, 0, 0};
-      p.history = k;
-      stack.clear();
-      (void)loop.transport(p, rng, stack);
-      REQUIRE(stack.empty());
-      flux.commit();
-      out.draws += rng.draw_index();
-    }
-    take(out, flux);
-    return out;
+  struct Mode
+  {
+    const char *name;
+    bool ms;
+    bool exact;
   };
+  const Mode modes[] = {{"MS off", false, false},
+                        {"legacy hinge", true, false},
+                        {"exact boundaries", true, true}};
 
-  TrackRecorder recorder = roomy();
-  const Arm unwired = arm(Instrumentation{});
-  const Arm wired = arm(Instrumentation{&recorder});
+  for(const Mode &mode : modes)
+  {
+    INFO(mode.name);
+    transport::LoopConfig cfg;
+    cfg.electron_ms = mode.ms;
+    cfg.electron_exact_boundaries = mode.exact;
 
-  require_identical(unwired, wired);
-  require_untouched(recorder);
+    auto arm = [&](Instrumentation instr) {
+      tally::TrackLengthTally flux(2.0);
+      transport::Tallies t;
+      t.flux = &flux;
+      const transport::ElectronLoop loop(geo, cfg, t, nullptr, instr);
+      ParticleStack stack;
+      Arm out;
+      for(std::uint64_t k = 0; k < kHistories; ++k)
+      {
+        random::Rng rng(kSeed, k);
+        Particle p;
+        p.type = ParticleType::electron;
+        p.energy = 1.0;
+        p.position = {0.1, 0, 0};
+        p.direction = {1, 0, 0};
+        p.history = k;
+        stack.clear();
+        (void)loop.transport(p, rng, stack);
+        REQUIRE(stack.empty());
+        flux.commit();
+        out.draws += rng.draw_index();
+      }
+      take(out, flux);
+      return out;
+    };
+
+    TrackRecorder recorder = roomy();
+    const Arm unwired = arm(Instrumentation{});
+    const Arm wired = arm(Instrumentation{&recorder});
+
+    require_identical(unwired, wired);
+    require_recorded(recorder, kHistories);
+  }
 }
 
 TEST_CASE("G4 T3 - a Simulation takes the wiring and hands it to nobody yet",
