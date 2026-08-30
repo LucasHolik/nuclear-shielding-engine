@@ -113,9 +113,12 @@ data::Material water(const data::DataLibrary &lib)
 // the weight it kept. The reason/roulette case below, which turns VR on, does
 // not compare meshes and does not call this.
 //
-// The energy is vertex i's, which is the energy the flux tally booked for the
-// segment leaving it (G4-D5) - so a mode-B witness would bin it exactly as the
-// loop's mesh did. These cases use mode A, where it is inert.
+// THE ENERGY IS THE SEGMENT'S LAST VERTEX'S - vertex i for the segment from
+// i-1 to i - which is the corrected reading of G4-D5 (track_recorder.hpp) and
+// the one the case at the foot of this file pins against a binned flux tally.
+// It is what a mode-B witness would have to bin by to reproduce the loop's own
+// mesh; these cases use mode A, where the argument is inert, so this is the
+// reading being kept honest rather than a number under test.
 void score_history_into(MeshTally &witness, const TrackRecorder &r,
                         std::uint64_t history)
 {
@@ -133,7 +136,7 @@ void score_history_into(MeshTally &witness, const TrackRecorder &r,
       if(length == 0.0)
         continue; // a degenerate move lays no length anywhere
       witness.score(a, delta * (1.0 / length), length,
-                    v[t.first_vertex + i - 1].energy, t.start_weight);
+                    v[t.first_vertex + i].energy, t.start_weight);
     }
   }
 }
@@ -441,8 +444,6 @@ TEST_CASE("G4 T4 - every way the flight loop ends a track names its reason",
   }
 }
 
-#endif // NSE_TEST_DATA_DIR
-
 TEST_CASE("G4 T4 - a segment carries the energy the flux tally booked for it",
           "[transport][tracks][wiring][committed]")
 {
@@ -527,3 +528,5 @@ TEST_CASE("G4 T4 - a segment carries the energy the flux tally booked for it",
   // where every segment happened to share a bin.
   REQUIRE(any_difference);
 }
+
+#endif // NSE_TEST_DATA_DIR

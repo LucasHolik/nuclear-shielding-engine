@@ -44,7 +44,9 @@
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
+#include "nse/geometry/csg.hpp"
 #include "nse/geometry/csg_navigator.hpp"
+#include "nse/physics/electron_process_manager.hpp"
 #include "nse/random/rng.hpp"
 #include "nse/tally/mesh_grid.hpp"
 #include "nse/tally/mesh_tally.hpp"
@@ -60,6 +62,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <vector>
 
@@ -154,6 +157,12 @@ double off_chord(const core::Vec3 &a, const core::Vec3 &mid,
 // segment per consecutive pair of vertices. The weight is the track's start
 // weight, which is the weight it kept: these cases run analog, and a vertex
 // carries position and energy and not weight (G4-D5).
+//
+// The energy is the segment's LAST vertex's - vertex i for the segment from
+// i-1 to i - which is the corrected reading of G4-D5 and the one the case at
+// the foot of this file pins against a binned flux tally. Inert under the mode
+// A witness used here, and spelled correctly anyway so a mode-B witness could
+// be handed the same helper.
 void score_history_into(MeshTally &witness, const TrackRecorder &r,
                         std::uint64_t history)
 {
@@ -171,7 +180,7 @@ void score_history_into(MeshTally &witness, const TrackRecorder &r,
       if(length == 0.0)
         continue;
       witness.score(a, delta * (1.0 / length), length,
-                    v[t.first_vertex + i - 1].energy, t.start_weight);
+                    v[t.first_vertex + i].energy, t.start_weight);
     }
   }
 }
@@ -562,3 +571,88 @@ TEST_CASE("G4 T5 - an electron segment carries the energy the flux tally "
     REQUIRE(any_difference);
   }
 }
+
+#ifdef NSE_TEST_DATA_DIR
+
+TEST_CASE("G4 T5 review - a hard event that destroys the primary names its "
+          "exit",
+          "[transport][tracks][electron][wiring][committed]")
+{
+  // THE EXIT G4b's OWN COUNT MISSED. T5 states that the electron loop has six
+  // exits - the early return and five `break`s - and that `unknown` is
+  // therefore never a recorded value. It has SEVEN: in-flight annihilation
+  // (E5, D-E5-3) kills the positron INSIDE proc->sample(), and the loop then
+  // left through the `while(p.alive)` condition rather than through a `break`,
+  // so the `TrackEnd reason` local was never assigned. With a recorder wired
+  // that closed the track as `unknown` - which aborts a Debug run on
+  // end_track()'s assertion, and in Release is exactly the rotted field G4-O5
+  // and the two censuses above exist to prevent.
+  //
+  // It is driven with the REAL data rather than the synthetic scatterer of the
+  // cases above, because the annihilation channel has to actually fire: the
+  // Heitler cross section is analytic but its competition is the continuous
+  // step, and aluminium at a few MeV is where the two are comparable.
+  const data::DataLibrary lib = data::DataLibrary::open(
+      std::filesystem::path(NSE_TEST_DATA_DIR) / "processed" / "electron.bin");
+  data::Material al =
+      data::Material::from_atom_fractions("Al", {{13, 1.0}}, 2.70);
+  al.bind_electron(lib); // +inf thresholds: every other hard channel closed
+
+  geometry::CsgGeometryBuilder b;
+  b.add_cell(geometry::Shape::box({-test::kBox, -test::kBox, -test::kBox},
+                                  {test::kBox, test::kBox, test::kBox}),
+             &al);
+  const geometry::CsgNavigator nav(b.compile());
+
+  const physics::ElectronProcessManager epm =
+      physics::make_electron_processes(nullptr, 1e-3,
+                                       /*in_flight_annihilation=*/true);
+  // The channel is open for positrons and shut for electrons, so what follows
+  // is about an event that can happen rather than about one that cannot.
+  REQUIRE(epm.sigma_hard_total(al, 3.0, ParticleType::positron) > 0.0);
+  REQUIRE(epm.sigma_hard_total(al, 3.0, ParticleType::electron) == 0.0);
+
+  constexpr std::uint64_t kHistories = 200;
+  transport::LoopConfig cfg;
+  TrackRecorder recorder(TrackCaps{kHistories, 65536, 2000000});
+  const transport::ElectronLoop loop(nav, cfg, transport::Tallies{}, &epm,
+                                     Instrumentation{&recorder});
+
+  ParticleStack stack;
+  for(std::uint64_t k = 0; k < kHistories; ++k)
+  {
+    random::Rng rng(kSeed, k);
+    Particle p;
+    p.type = ParticleType::positron;
+    p.energy = 5.0;
+    p.position = {0, 0, 0};
+    p.direction = {1, 0, 0};
+    p.history = k;
+    stack.clear();
+    // The primary only: the annihilation photons (in flight, or the two the
+    // at-rest terminate() emits) are photons and belong to the other loop.
+    (void)loop.transport(p, rng, stack);
+  }
+
+  CHECK_FALSE(recorder.open());
+  REQUIRE(recorder.tracks_recorded() == kHistories);
+  std::size_t annihilated = 0;
+  for(const Track &tr : recorder.tracks())
+  {
+    INFO("history " << tr.history);
+    // The assertion this case exists for, and it is checked in RELEASE too:
+    // end_track()'s Debug assertion is not there to catch it.
+    REQUIRE(tr.end != TrackEnd::unknown);
+    if(tr.end == TrackEnd::absorbed)
+      ++annihilated;
+  }
+  // The channel really fired - otherwise the case above would pass on a run in
+  // which every positron simply reached the cutoff. Asserted as "more than
+  // none" rather than at the measured figure (27 of these 200 annihilate in
+  // flight, the other 173 reaching the cutoff), because the count is a
+  // property of the data and not of the exit under test.
+  INFO("positrons annihilated in flight: " << annihilated);
+  REQUIRE(annihilated > 0);
+}
+
+#endif // NSE_TEST_DATA_DIR
