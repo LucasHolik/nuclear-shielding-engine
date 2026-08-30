@@ -7,6 +7,17 @@ RETIRES INTO plan.txt as "STAGE G4b - AS LANDED" and this file goes away, which
 is what happened to every record before it. Until then plan.txt's G4 section is
 the plan and this file is what was actually built.
 
+TWO BRANCHES, ONE RECORD, as at G4a. `claude/part-g4b-implementation-ytmpkc`
+built T4-T5 and wrote everything above the review section;
+`claude/review-changes-txt-yad13k` read those two commits back against the code
+they touch and closed the one hole the read found. The review's section is at
+the FOOT of the file rather than folded into the prose above it, deliberately:
+what the part claimed when it landed and what a second pair of eyes found
+afterwards are two different facts, and a record that quietly rewrote the first
+into the second would lose the more useful one. Where a paragraph above is now
+WRONG rather than merely earlier, it carries a pointer to the review and
+nothing more.
+
 READ THE HEADING. This is PART TWO OF FIVE. G4a left a recorder nothing called
 and a wiring struct every loop accepted and ignored; G4b makes the loops write
 to it and NOTHING ELSE. After this branch the two transport loops record into a
@@ -49,6 +60,12 @@ T5  4c62c01  G4b T5: the electron loop records the corner it turned
 One commit per loop IMPLEMENTATION, as the plan puts them (the readiness pass's
 fifth correction: three public signatures, two implementations). The suite is
 green at both.
+
+R   (see below)  G4b review: the electron loop's seventh exit
+
+The review's commit is listed apart from T4-T5 because it is not a T: the plan
+numbers the work the stage set out to do, and this is the read of that work. It
+touches electron_loop.cpp and the two new test files, and nothing else.
 
 
 THE SIX DECISIONS THAT ARE NOT PLUMBING
@@ -181,6 +198,10 @@ engine/src/transport/electron_loop.cpp                 (T5)
     ("duplicated rather than shared: both loops are hot paths kept deliberately
     small and separate", U1) - the alternative was editing transport_loop.hpp, a
     third seam, for three lines of null check.
+    WRONG, AND CORRECTED BY THE REVIEW (finding 1 below): the loop has SEVEN
+    exits, not six. A hard event can destroy the primary inside proc->sample()
+    - in-flight annihilation does - and the loop then left through the
+    `while(p.alive)` condition rather than through a `break`, naming no reason.
 
 engine/include/nse/transport/track_recorder.hpp        (T4, and see divergence 1)
     Comments only, and they are decision 1's correction: the header block's
@@ -214,6 +235,11 @@ tests/engine/transport/test_track_electron.cpp         (new, T5 - 4 cases)
     hinge is free to turn through nearly nothing. (b) The witness mesh over
     multi-step walks, in all three MS modes. (c) The energy convention, the
     electron loop's route. (d) The two end reasons this loop reaches.
+    (d) IS WRONG AND THE REVIEW ADDED A FIFTH CASE: this loop reaches THREE end
+    reasons, and the third - a positron destroyed by an in-flight annihilation
+    - was the exit that named none at all (finding 1 below). The file also
+    gained the `#ifdef NSE_TEST_DATA_DIR` region that fifth case needs, being
+    the only one here that reads the committed electron library.
     THE CUTOFF IS RAISED TO 0.5 MeV IN THESE CASES AND THAT IS DELIBERATE: the
     synthetic medium scatters at ~36/cm, so at the default 1 keV cutoff a whole
     residual range is ~1e-3 cm - four per cent of one mean free path, which
@@ -380,6 +406,9 @@ NOT RUN HERE, and named rather than implied by silence:
   * THE LINT JOB except formatting: ruff and the three thread-safety drivers
     were not run. No Python changed, and the thread-safety checker reads the
     engine's AST - which this branch does change - so it is owed.
+    DISCHARGED BY THE REVIEW: all three thread-safety drivers run green there,
+    through check_thread_safety_all.py. Ruff is still not run and still has no
+    Python to look at.
   * THE SANITISER LEG (both jobs), which the G4 plan dispatches at the STAGE
     gate rather than at a part gate, and which has not been established since
     G3c.
@@ -407,3 +436,176 @@ ChunkPartial member with its clone/merge/clear, the observer's third parameter
 (G4-D15), and V-P9e in full - including the chunk-size axis that G4-O3 names as
 the most likely place in the stage for a green suite to be hiding a real
 difference, and which nothing has tested yet because until now nothing recorded.
+
+
+THE REVIEW OF G4b
+=================
+A read of T4 and T5 against the code they touch, on branch
+`claude/review-changes-txt-yad13k`. The question the part was drawn to make
+easy - "did this change a number?" - is answered YES ONLY WHERE IT SHOULD BE:
+the A/B holds, the push sites sit where G4-D4 puts them, the energy convention
+correction (decision 1) is right and its negative control is real, and the
+electron loop's sub-move consumption is G4-D10 as written. THREE THINGS DID NOT
+CHECK OUT. One is a defect in the engine that both new end-reason censuses were
+built to prevent and neither could see; two are in the new test files.
+
+
+1. THE ELECTRON LOOP HAS SEVEN EXITS AND G4b COUNTED SIX, AND THE SEVENTH IS
+   THE ONE THAT CANNOT BE FOUND BY COUNTING `break`s.
+   A hard event fires through `ElectronProcess::sample()`, and one of them
+   DESTROYS THE PRIMARY: in-flight annihilation (E5, D-E5-3) kills the positron
+   inside the call, because the two Heitler photons carry its kinetic energy
+   and its 2 m_e c^2 budget away and the at-rest terminate() must not double-
+   fire. electron_process.cpp says so at the kill, in as many words: "the
+   loop's while(p.alive) exits without the at-rest terminate()". So the loop
+   left through the LOOP CONDITION, not through a `break` - and G4-D7's whole
+   mechanism is one local named immediately before each exit. `reason` stayed
+   `unknown`.
+   WHAT THAT COSTS, IN BOTH BUILDS, MEASURED HERE RATHER THAN REASONED:
+     * DEBUG: the run ABORTS on end_track()'s assertion. Driven at this commit
+       on a positron through aluminium with in-flight annihilation on and a
+       recorder wired - SIGABRT, "a loop exit closed a track without naming its
+       end reason".
+     * RELEASE: the track is filed with `end == unknown`. Same run, same
+       commit: `REQUIRE(tr.end != TrackEnd::unknown)` fails at history 5.
+   WHY NEITHER CENSUS SAW IT, which is the more useful half. T4's and T5's
+   end-reason cases each drive the exits their own loop reaches IN THE
+   CONFIGURATION THEY BUILD, and neither wires an ElectronProcessManager at all
+   (both pass `nullptr`), so `sigma_hard_total` is zero, `Stop::hard` is
+   unreachable and the branch that contains the exit never runs. A census over
+   the reasons a case happens to produce cannot find an exit no case drives -
+   which is exactly what plan.txt warned of at G4b's inheritance ("an exit left
+   unassigned records `unknown`, which the Debug assertion catches only if a
+   Debug case drives that exit and which is silent in Release"), applied to the
+   electron loop's count instead of the flight loop's.
+   AND THE INHERITED COUNT WAS WRONG TOO. G4a's close-out re-derived the flight
+   loop's breaks and found nine, then wrote "the electron loop's count in
+   G4-D7 is right: one early return and five breaks". The breaks are five. The
+   EXITS are seven, because a `break` count is not an exit count in a loop
+   whose condition can go false in the body. That is the sentence to carry
+   forward, not the number.
+   THE FIX IS THE EXIT NAMED WHERE IT HAPPENS: `if(!p.alive) { reason =
+   TrackEnd::absorbed; break; }` immediately after the hard event's deposit,
+   with nothing between it and the `continue` it replaces - so a dead primary
+   takes exactly the path it already took and no live one changes at all. It is
+   `absorbed` because that is the flight loop's own word for a collision the
+   primary did not survive, and not `terminal_collision`, which names the V2
+   every-collision-is-terminal mode. THE TEST IS SPECIES-BLIND ON PURPOSE: it
+   asks whether the primary is alive, not whether it was a positron, so a later
+   process that kills its primary cannot re-open the hole.
+   PINNED BY A CASE THAT WAS DRIVEN AGAINST THE DEFECT, both ways: "G4 T5
+   review - a hard event that destroys the primary names its exit" fires 200
+   positrons at 5 MeV into aluminium with the annihilation channel on, requires
+   that the channel is OPEN for positrons and SHUT for electrons (so the case
+   is about an event that can happen), requires no track carries `unknown` in
+   either build, and requires that at least one track ends `absorbed` - without
+   which the case would pass on a run in which every positron simply reached
+   the cutoff. It uses the committed electron library rather than the synthetic
+   scatterer the rest of the file uses, because the Heitler cross section has
+   to actually beat the continuous step, which it does in aluminium at a few
+   MeV and does not in a synthetic Z=1 medium.
+
+2. test_track_flight.cpp CLOSED ITS `#ifdef NSE_TEST_DATA_DIR` ONE CASE EARLY.
+   The `#endif` sat between the third case and the fourth, and the fourth uses
+   `photon_lib()`, `run_photons()` and `kSeed` - all defined inside the guard.
+   It compiles today only because tests/CMakeLists.txt defines the macro
+   unconditionally, which is what makes it worth fixing rather than shrugging
+   at: the guard is the file's statement about which of its cases need the
+   committed data, and a guard that is false about that is a compile error
+   waiting for the day someone makes the definition conditional. Moved to the
+   foot of the file, where every other file in tests/engine/transport puts it.
+
+3. BOTH NEW FILES' WITNESS HELPERS BINNED A SEGMENT BY ITS FIRST VERTEX'S
+   ENERGY - the reading THIS BRANCH EXISTS TO CORRECT.
+   `score_history_into()` passes `v[first + i - 1].energy` for the segment from
+   vertex i-1 to vertex i, and test_track_flight.cpp's comment states the old
+   convention outright ("the energy the flux tally booked for the segment
+   LEAVING it") three hundred lines above a case whose whole subject is that
+   the energy belongs to the segment ARRIVING. It changes no result today: the
+   witnesses are mode A (`MeshResponse{}`), where `coefficient_for` returns 1
+   and the argument is inert - which is why it survived a green suite. It is
+   fixed rather than noted because it is decision 1's own failure mode
+   reproduced inside decision 1's own commit: a passage stating a guarantee the
+   code does not keep, in a file a reader reaches BEFORE the case that pins the
+   truth. Now `v[first + i].energy` in both files, with the comment saying
+   which vertex and why, so a mode-B witness could be handed the same helper.
+
+WHAT THE REVIEW DID NOT FIND
+----------------------------
+Said explicitly, because a review that only lists what it found is a review
+whose silence means nothing.
+  * THE FLIGHT LOOP'S TEN EXITS ARE TEN, re-counted by hand: the early return
+    plus nine `break`s, every one assigned, and the only nested loop in the
+    body is the split push whose body is a single statement. Its loop condition
+    CANNOT go false in the body the way the electron loop's can, and that is a
+    contract difference rather than luck: a neutral-particle collision reports
+    survival through `CollisionOutcome::survived`, which the loop reads and
+    breaks on, while `ElectronProcess::sample()` returns only a double and has
+    no channel but `p.alive`. `p.kill()` appears exactly twice in the engine
+    outside the two loops - in `Particle::kill()` itself and in
+    AnnihilationProcess - so no photon or neutron process can reach the hole
+    finding 1 closed. No speculative guard was added there.
+  * THE ENERGY CONVENTION CORRECTION IS RIGHT, walked through for both loops.
+    Flight: the vertex is pushed after the move and before the collision, so it
+    carries the energy the score used and the NEXT segment carries the post-
+    collision one. Electron: every sub-move of a step is pushed at the step-
+    start energy and before the range inversion, so a step's vertices all carry
+    the energy its single flux score used and the next step's carry the lower
+    one. Both negative controls are real.
+  * THE A/B IS SOUND WITH THE WIDENED `note()` GATE. The unwired arm has
+    neither mesh nor recorder, so `moves_wanted` is false and `note()` returns
+    before touching anything; the wired arm fills the array. Neither path draws
+    RNG or scores, which is what the draw-index equality already says.
+  * THE VOID ASYMMETRY IS NOT A DEFECT IN EITHER LOOP. The recorder draws one
+    straight segment through a gap the mesh reads zero in, deliberately (G4-D4),
+    and the same is true of the electron loop's own `traverse_void` hops and of
+    the legacy-MS straddle re-resolution, neither of which the T5 cases reach
+    because the walk never leaves the box. Now carried in docs/edge_cases.txt,
+    where CLAUDE.md says an edge-case BEHAVIOUR belongs, together with finding
+    1's `absorbed` naming - neither was there before this review.
+
+ONE THING THE REVIEW FOUND AND DID NOT FIX
+------------------------------------------
+ARCHITECTURE.md HAS NOTHING ABOUT THE RECORDER SEAM. It maps the tally seam in
+detail - `TallySet`, `MeshTally`, `MeshResponse`, which slot means what - and
+carries no mention of `TrackRecorder`, of `track_recorder.hpp` in the installed
+include tree, or of `Instrumentation` in four loop constructors and the driver.
+CLAUDE.md says a seam is updated IN THE SAME CHANGE that adds it, so this is a
+debt from G4a rather than from G4b, and this review is not the place to pay it:
+the branch's own scope check is "flight_loop.hpp, electron_loop.cpp and tests/ -
+NOTHING ELSE", T4 already declared one divergence from it, and a second one
+writing a chapter about a seam that grows a ChunkPartial member at G4c and a
+scenario section at G4d would be documenting a shape that is still moving. NAMED
+HERE SO IT IS A DECISION RATHER THAN A SILENCE: it is owed, and G4e - the part
+that already owns "the documents" - is where it should land, at the point the
+seam has stopped changing.
+
+WHAT THE REVIEW RAN
+-------------------
+Same rule as above: every number here was run in the session that recorded it.
+A 4-core Linux box, g++ 13.3.0, NSE_WERROR=ON, NSE_BUILD_APP=OFF.
+  * DEBUG, [tracks] alone: 24 cases, all passing (23 before this review).
+  * DEBUG, [tracks],[wiring],[electron],[mesh] in one process: 145 cases,
+    397212 assertions, all passing (144 and 397007 before).
+  * THE NEW CASE DRIVEN AGAINST THE DEFECT IN BOTH BUILDS, with the engine fix
+    reverted and restored: Debug SIGABRT on end_track()'s assertion, Release
+    `REQUIRE(tr.end != TrackEnd::unknown)` red at history 5. Both green with
+    the fix in.
+  * RELEASE, FULL ctest: 636/636, exit 0 (635 before this review, plus its one
+    case).
+  * clang-format 22.1.8 over every changed file: clean.
+  * THE THREE THREAD-SAFETY DRIVERS, through check_thread_safety_all.py as
+    CLAUDE.md requires rather than by naming one: all three green - 218
+    classifier assertions over 64 declarations and 15 rules files, 124 engine
+    sources in 47 translation units with no mutable members and no
+    un-allowlisted shared state, and 75 self-test assertions. This is the item
+    the part listed as owed BECAUSE it changes the engine's AST, and this
+    review changes it again, so it is discharged here rather than deferred a
+    second time.
+  * THE FULL DEBUG SUITE was started at this commit and had not finished when
+    this was written; whatever it reports lands as a line of its own rather
+    than as a number written in advance. Until then the part's debt stands as
+    the part stated it, minus the Debug selections above.
+NOT RUN HERE: NSE_BUILD_APP=ON and app-smoke, ruff (no Python changed), every
+non-Linux platform, both arm64 runners, and the sanitiser leg, which the G4 plan
+dispatches at the STAGE gate rather than at a part gate.

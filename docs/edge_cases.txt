@@ -2880,3 +2880,47 @@ PHASE 9 G3c — THE SCENARIO SEAM AND THE SURFACE
   presented as the folded value's own. A mode-A row has no such question - one
   accumulator, one error bar - which is a second reason the committed cask's
   mesh is mode A.
+
+
+PHASE 9 G4b — THE TRACK RECORDER'S PUSH SITES
+----------------------------------------------
+
+* AN IN-FLIGHT ANNIHILATION IS FILED AS `absorbed`, AND THAT IS THE CLOSEST
+  WORD THE ENUM HAS. `TrackEnd` names the ways a track ends for a VIEWER
+  (G4-D7): escaped, absorbed, cutoff, rouletted, weight_floor,
+  terminal_collision. A positron that annihilates in flight (E5, D-E5-3) dies
+  inside `ElectronProcess::sample()` - the two Heitler photons carry its
+  kinetic energy AND the 2 m_e c^2 budget away - which is a collision the
+  primary did not survive, so the electron loop closes the track with the same
+  reason the flight loop gives an absorbing collision. ACCEPTABLE: a viewer
+  that wants to tell the two apart already has the SPECIES on the track (only
+  a positron can reach this exit) plus the two photons that leave from its last
+  vertex, and a seventh enumerator would be a value nothing reads until G6 and
+  a second thing every future exit has to choose between. Pinned by "G4 T5
+  review - a hard event that destroys the primary names its exit"
+  (test_track_electron.cpp), which drives the channel and asserts the reason by
+  name.
+  THE EXIT ITSELF WAS THE DEFECT, and it is recorded here because the SHAPE is
+  what generalises: the loop left through the `while(p.alive)` condition rather
+  than through a `break`, so G4-D7's "one local named immediately before each
+  exit" mechanism never named it and the track closed as `unknown`. Two exits
+  in this project are now known to be invisible to a hand count of `break`s -
+  this one, and the flight loop's ninth break that G4-D7 also missed. The
+  `!p.alive` test that closes it is species-blind on purpose, so a later
+  process that kills its primary cannot re-open the hole.
+
+* THE RECORDED POLYLINE CROSSES A VOID THE MESH READS ZERO IN, and the two
+  pictures are MEANT to disagree there. Vertices are the endpoints of SCORED
+  moves (G4-D4), and unclaimed space has no cell to score into, so
+  `traverse_void()`'s hops assign `p.position` without booking anything and
+  without pushing a vertex. The two vertices bracketing a gap are therefore
+  joined by one straight segment drawn THROUGH it, which is where the particle
+  actually was - every skipped assignment moves it along its current direction
+  with no rotation before the next scored move. ACCEPTABLE, and it is the one
+  place the record is deliberately richer than the estimator: a track is a
+  record and not a sample, so it owes the truth about where the particle went
+  rather than agreement with a tally that has nothing to say about vacuum.
+  Pinned positively rather than by absence in "G4 T4 - a flight across
+  unclaimed space is one straight segment" (test_track_flight.cpp): the witness
+  mesh must show length in the very voxels the loop's own mesh reads exactly
+  zero in, which a recorder that simply LOST the crossing would fail.
