@@ -319,6 +319,9 @@ against what is the failure mode this project has already documented once.
     that touches the changed code, and a full Debug run at T4 that reached
     506/630 with zero failures before it was stopped. This is a debt against
     the part gate, not a claim that it is met.
+    PAID BY THE REVIEW: the full Debug suite runs 636/636 at the review's
+    commit, in 975 s on four cores. The item is met; the branch that could not
+    finish it was right to say so rather than round it up.
   * NSE_BUILD_APP=ON, in either configuration.
 
 
@@ -602,10 +605,13 @@ A 4-core Linux box, g++ 13.3.0, NSE_WERROR=ON, NSE_BUILD_APP=OFF.
     the part listed as owed BECAUSE it changes the engine's AST, and this
     review changes it again, so it is discharged here rather than deferred a
     second time.
-  * THE FULL DEBUG SUITE was started at this commit and had not finished when
-    this was written; whatever it reports lands as a line of its own rather
-    than as a number written in advance. Until then the part's debt stands as
-    the part stated it, minus the Debug selections above.
+  * THE FULL DEBUG SUITE AT THIS COMMIT: 636/636, exit 0, 974.9 s wall on four
+    cores. THIS IS THE ONE PART-GATE ITEM G4b OWED, and it is now paid rather
+    than carried into G4c: the part could not finish it on its own container
+    and said so, which is the only reason it was still open. It matters more
+    than a second green Release run, because Debug is where both of the
+    branch's new assertions live - end_track()'s "no exit forgot its reason"
+    and T5's sub-move endpoint equality - and where finding 1 above aborts.
 NOT RUN HERE: NSE_BUILD_APP=ON and app-smoke, ruff (no Python changed), every
 non-Linux platform, both arm64 runners, and the sanitiser leg, which the G4 plan
 dispatches at the STAGE gate rather than at a part gate.
