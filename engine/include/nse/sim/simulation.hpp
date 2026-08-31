@@ -152,10 +152,11 @@ private:
   std::uint64_t run_seed_;
   const physics::ElectronProcessManager *epm_ = nullptr;
   const physics::NeutronProcessManager *npm_ = nullptr;
-  // Held beside `tallies_` and, at G4a, handed to nobody: transport_chunk
-  // learns to clone and pass it at G4c, where the reduction is the thing under
-  // review. Stored here now so that the seam moves once, in the commit whose
-  // whole claim is that it cannot change a number.
+  // Held beside `tallies_`, and since G4c T6 used exactly as `tallies_` is:
+  // every pool slot is cloned from it, each worker's loops write to their own
+  // clone, and the drain folds each chunk's tracks into it under the merge
+  // lock in ascending chunk index. That is the whole of what makes a recording
+  // run thread-invariant - and, unlike a tally, chunk-invariant too (G4-D6).
   transport::Instrumentation instr_;
 };
 

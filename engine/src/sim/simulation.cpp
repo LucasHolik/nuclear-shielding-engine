@@ -214,7 +214,7 @@ RunResult Simulation::run(std::uint64_t n_histories,
   if(chunks > 0)
     for(std::uint64_t i = 0; i < pool_size; ++i)
     {
-      pool.push_back(std::make_unique<ChunkPartial>(tallies_));
+      pool.push_back(std::make_unique<ChunkPartial>(tallies_, instr_));
       shared.free_list.push_back(pool.back().get());
     }
 
@@ -288,7 +288,7 @@ RunResult Simulation::run(std::uint64_t n_histories,
       ChunkPartial *ready = it->second;
       shared.pending.erase(it);
 
-      ready->merge_into(tallies_, audit);
+      ready->merge_into(tallies_, audit, instr_);
       ready->clear();
       shared.free_list.push_back(ready);
       shared.pool_cv.notify_one();
@@ -314,13 +314,19 @@ RunResult Simulation::run(std::uint64_t n_histories,
     // The loops hold the partial's Tallies pointers, so they are built per
     // chunk (G2-O5: measured at C9, not assumed to be free).
     const transport::Tallies view = into.view();
-    transport::TransportLoop loop(nav_, pm_, cfg_, view);
-    transport::ElectronLoop electron_loop(nav_, cfg_, view, epm_);
+    // AND THE PARTIAL'S OWN RECORDER, never the master's (G4c T6). This is the
+    // line that makes a recording run thread-safe at all: one recorder per
+    // pool slot, written by one worker, folded into the master under the merge
+    // lock in ascending chunk index. All-null when the run wires no
+    // instrument, so a non-recording run's loops are the loops they were.
+    const transport::Instrumentation instr = into.instrumentation();
+    transport::TransportLoop loop(nav_, pm_, cfg_, view, instr);
+    transport::ElectronLoop electron_loop(nav_, cfg_, view, epm_, instr);
     // The neutron loop exists only when a neutron process set is wired (the
     // third loop object, D11); a neutron primary without it is a hard error.
     std::optional<transport::NeutronLoop> neutron_loop;
     if(npm_ != nullptr)
-      neutron_loop.emplace(nav_, *npm_, cfg_, view);
+      neutron_loop.emplace(nav_, *npm_, cfg_, view, instr);
 
     // The short last chunk again, in the overflow-safe form the drain uses.
     const std::uint64_t first = index * opts.chunk;
