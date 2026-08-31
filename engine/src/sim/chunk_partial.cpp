@@ -71,6 +71,25 @@ void require_mergeable(const tally::MeshTally *master,
         "must call settle() itself.");
 }
 
+// THE RECORDER'S HALF OF require_same_slot (G4c T6). It is not one of the
+// eleven, so it has no index and no `tally_slot_name` - but the rule and the
+// failure are the same one, and it is spelled out here because a recorder is
+// where that failure is SILENT: a partial that recorded a chunk's tracks and
+// was folded into a master with no recorder would lose them without any
+// number moving. Checked in both directions, for require_same_slot's reason.
+void require_same_instrument(bool partial_has, const void *master_slot)
+{
+  if(partial_has == (master_slot != nullptr))
+    return;
+  throw std::invalid_argument(
+      std::string("ChunkPartial::merge_into: the track recorder is present ") +
+      (partial_has ? "in this partial and not in the master"
+                   : "in the master and not in this partial") +
+      " - this partial was cloned from a different wiring. Folding it either "
+      "way would drop a chunk's tracks in silence: no tally moves, and the "
+      "picture is short by exactly one chunk.");
+}
+
 // SurfaceTally has no shape to disagree about, only the open-history rule.
 void require_mergeable(const tally::SurfaceTally *master,
                        const tally::SurfaceTally &partial, std::size_t index)
@@ -112,7 +131,8 @@ void require_disjoint(const std::array<const void *, 11> &mine,
 
 } // namespace
 
-ChunkPartial::ChunkPartial(const transport::Tallies &master)
+ChunkPartial::ChunkPartial(const transport::Tallies &master,
+                           transport::Instrumentation instr)
 {
   // Aliased slots first, before anything is cloned.
   transport::require_distinct_tally_slots(master, "ChunkPartial");
@@ -139,6 +159,12 @@ ChunkPartial::ChunkPartial(const transport::Tallies &master)
     mesh_neutron_.emplace(master.mesh_neutron->clone_empty());
   if(master.mesh_electron)
     mesh_electron_.emplace(master.mesh_electron->clone_empty());
+
+  // The recorder is cloned from the master's OWN caps (clone_empty carries
+  // them), which is the whole reason the merge door can refuse a mismatched
+  // history gate without the pool ever being able to produce one.
+  if(instr.tracks)
+    tracks_.emplace(instr.tracks->clone_empty());
 }
 
 transport::Tallies ChunkPartial::view()
@@ -158,8 +184,16 @@ transport::Tallies ChunkPartial::view()
   return t;
 }
 
+transport::Instrumentation ChunkPartial::instrumentation()
+{
+  transport::Instrumentation i;
+  i.tracks = tracks_ ? &*tracks_ : nullptr;
+  return i;
+}
+
 void ChunkPartial::merge_into(const transport::Tallies &master,
-                              AuditMoments &audit) const
+                              AuditMoments &audit,
+                              transport::Instrumentation instr) const
 {
   transport::require_distinct_tally_slots(master, "ChunkPartial::merge_into");
   // The audit is the LAST thing folded and it is NOT in the wiring struct,
@@ -186,6 +220,16 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
        mesh_neutron_ ? &*mesh_neutron_ : nullptr,
        mesh_electron_ ? &*mesh_electron_ : nullptr},
       slots);
+  // THE RECORDER'S VERSION OF THE SAME RULE (G4c T6, RP2). It is not in the
+  // slot array, so require_disjoint above cannot see it, and it is refused
+  // HERE rather than left to TrackRecorder::merge's own throw for
+  // require_disjoint's all-or-nothing reason: a throw from inside the fold
+  // would leave the master holding some slots and not others.
+  if(tracks_ && instr.tracks == &*tracks_)
+    throw std::invalid_argument(
+        "ChunkPartial::merge_into: the master's track recorder IS this "
+        "partial's own. Every track would be appended to the list it was read "
+        "from - fold into the run's recorder, not the partial's.");
   require_same_slot(transmission_.has_value(), slots[0], 0);
   require_same_slot(uncollided_.has_value(), slots[1], 1);
   require_same_slot(flux_.has_value(), slots[2], 2);
@@ -197,6 +241,7 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
   require_same_slot(mesh_photon_.has_value(), slots[8], 8);
   require_same_slot(mesh_neutron_.has_value(), slots[9], 9);
   require_same_slot(mesh_electron_.has_value(), slots[10], 10);
+  require_same_instrument(tracks_.has_value(), instr.tracks);
 
   // EVERY slot is checked before ANY slot is merged, so a refusal leaves the
   // master untouched. Checking as we go would leave it holding a chunk folded
@@ -224,6 +269,20 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
     require_mergeable(master.mesh_neutron, *mesh_neutron_, 9);
   if(mesh_electron_)
     require_mergeable(master.mesh_electron, *mesh_electron_, 10);
+  // THE OPEN-TRACK RULE IS THE OPEN-HISTORY RULE (G2-D5, G4-D8), and it stands
+  // at this door rather than at TrackRecorder::merge's for the reason the
+  // mesh's settled() does: a partial holding a track that was begun and never
+  // ended is a chunk that did not finish, and the refusal has to have folded
+  // NOTHING. std::logic_error and not the recorder's own std::invalid_argument
+  // deliberately - at this door it is the state of a chunk that is wrong, the
+  // way a dirty tally and an unsettled mesh are, rather than the wiring.
+  if((tracks_ && tracks_->open()) ||
+     (instr.tracks != nullptr && instr.tracks->open()))
+    throw std::logic_error(
+        "ChunkPartial::merge_into: a track is unfinished - either still open, "
+        "or begun and then abandoned instead of closed by an end_track(). A "
+        "partial holding one is a chunk that did not finish, and merging it "
+        "would file a half-drawn path beside whole ones.");
 
   if(transmission_)
     master.transmission->merge(*transmission_);
@@ -247,6 +306,13 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
     master.mesh_neutron->merge(*mesh_neutron_);
   if(mesh_electron_)
     master.mesh_electron->merge(*mesh_electron_);
+  // THE TRACKS FOLD WITH THE REST, and the caller's ascending chunk order is
+  // what makes the merged list ascending in history order whatever the chunk
+  // size (G4-D6). Nothing about the recorder's fold is arithmetic, so it can
+  // sit anywhere in this block; it is here, with the other merges, so that
+  // "everything checked, then everything merged" stays one readable shape.
+  if(tracks_)
+    instr.tracks->merge(*tracks_);
   audit.merge(audit_);
 }
 
@@ -269,6 +335,16 @@ void ChunkPartial::clear()
     throw std::logic_error(
         "ChunkPartial::clear: a history is still open (scored but not "
         "committed) - clearing it would drop exactly one history's scores");
+  // AND THE RECORDER'S HALF OF IT (G4c T6), checked with the tallies' and
+  // before anything has been cleared. A partial half-cleared by a refusal is a
+  // worse object than the one that was refused, and an unfinished track is the
+  // same fact about the same chunk: it did not finish.
+  if(tracks_ && tracks_->open())
+    throw std::logic_error(
+        "ChunkPartial::clear: a track is unfinished (begun and not ended) - "
+        "clearing it would return a partial to the pool as though its chunk "
+        "had finished, and the loop exit that skipped its end_track() would "
+        "never be heard from again.");
 
   if(transmission_)
     transmission_->clear();
@@ -292,6 +368,8 @@ void ChunkPartial::clear()
     mesh_neutron_->clear();
   if(mesh_electron_)
     mesh_electron_->clear();
+  if(tracks_)
+    tracks_->clear();
   audit_.clear();
 }
 

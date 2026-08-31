@@ -872,8 +872,19 @@ which is the stage's headline seam:
   the build when a slot is added, because an uncloned slot would read zero at
   every thread count and no cross-thread comparison could see it. G3b's four mesh
   slots arrived exactly that way — four optionals, four clone/merge/clear lines
-  and a bumped assertion — and G4's recorder is next; neither is a rework of the
-  pool, the drain or the back-pressure.
+  and a bumped assertion, with the pool, the drain and the back-pressure
+  untouched. **G4c's TRACK RECORDER arrived the same way at T6**, with one
+  difference: it is not a tally slot, so it travels in its own wiring struct
+  (`transport::Instrumentation`) and reaches the constructor, `merge_into()` and
+  a second view (`instrumentation()`) as a TRAILING DEFAULTED argument beside
+  the tallies — which leaves every pre-G4 construction and fold compiling
+  unchanged. It brings three refusals of its own at the same door: a recorder
+  present on one side of the fold and not the other (the check that makes the
+  default safe rather than a silent chunk-shaped hole), a master recorder that
+  IS the partial's own, and an unfinished track — the open-history rule read
+  over a track (G4-D8). A second `static_assert`, on
+  `sizeof(transport::Instrumentation)`, guards the instrument wiring the way the
+  first guards the tally wiring.
   Since G2b the reduction in `Simulation::run` is its caller: one partial per
   pool slot, cloned from the caller's wiring and re-used chunk after chunk.
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
