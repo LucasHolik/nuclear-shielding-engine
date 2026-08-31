@@ -490,3 +490,163 @@ part in the tree at once is the duplication this project spends its comments
 avoiding, and the premature one asserts a part has landed while its branch is
 still under review. The plan section is therefore reverted in the same commit
 that adds this file, and plan.txt's G4 section is the PLAN again until the merge.
+
+
+THE REVIEW OF G4c
+=================
+
+A second pair of eyes over the three commits above, run on the merge
+(899ce6e) against acc7bb3. It goes at the FOOT, on the G4a/G4b model and for
+their reason: what the part claimed when it landed and what the review found
+are two different facts, and none of the prose above has been rewritten. Where
+a sentence above is WRONG the correction is named here, with the number that
+was actually run.
+
+WHAT THE REVIEW DID NOT FIND is worth saying first, because it is most of the
+part. The merge arithmetic is sound: a brute-force check over 20000 random
+(caps, track-size) sequences, each folded at EVERY chunk size from 1 to the
+track count and compared against the sequential recorder, found no
+disagreement in the vertex array, the track array or the three counters - so
+the prefix-truncation rule G4-D6 rests on holds well beyond the one fixture
+T8 drives it at. The lock discipline is unchanged and correct (a worker
+touches only its own partial's recorder; the master is written and read under
+`mu`), every RunObserver implementer in the tree was updated, the app
+implements the interface nowhere so T7 could not have broken it, the second
+`static_assert` closes the hole the first one leaves, and plan.txt really is
+byte-identical to its pre-branch state.
+
+
+ONE DEFECT IN THE CODE, FIXED
+-----------------------------
+
+A FOLD WHOSE TWO RECORDERS WERE PICTURES OF DIFFERENT HISTORY SETS LEFT THE
+MASTER HOLDING HALF A CHUNK. Decision 1 above lists three new refusals and
+notes a fourth condition - a different `max_histories` - as one
+"TrackRecorder::merge refuses itself". It does refuse it, and that was not
+enough, for exactly the reason the SELF-MERGE check was hoisted out of
+`TrackRecorder::merge` and into the check block one line earlier: the
+recorder's throw comes from INSIDE `merge_into`'s fold, by which point all
+eleven tally slots have already been merged. The master is then holding this
+chunk's tallies and not its tracks - the state the file's "everything checked,
+then everything merged" sentence exists to make impossible, and one no caller
+can unwind.
+
+REPRODUCED, not deduced: a `ChunkPartial` cloned from a recorder gated at 8
+and folded into one gated at 4 threw the recorder's own message with the
+master's transmission tally already at count 1. The pool cannot produce this
+(`clone_empty()` carries the caps, as the part says); a hand-wired caller can,
+and `ChunkPartial` is public engine API - the test tree alone holds 42
+hand-wired `merge_into` calls.
+
+FIXED by `require_same_history_gate` in chunk_partial.cpp, standing with the
+other checks beside `require_same_instrument`, throwing `std::invalid_argument`
+on decision 1's own rule (it is a WIRING mismatch, not a chunk that did not
+finish). The VERTEX caps are deliberately still not checked - they are a budget
+`TrackRecorder::merge` absorbs by design, and an unequal one degrades the
+picture rather than corrupting it, which the new case asserts as its second
+half. Driven against a mutation, as the four refusals above were: with the
+comparison forced true the case goes red on `master.transmission.count() == 0`
+- the half-fold itself, not merely the missing throw - and green again with it
+back.
+
+  tests/engine/sim/test_chunk_partial.cpp   one new case, "G4 T6 - a fold whose
+                                            two recorders are different
+                                            pictures is refused before anything
+                                            is merged". The suite goes
+                                            648 -> 649.
+
+
+THREE CORRECTIONS TO THE RECORD
+-------------------------------
+
+1. docs/edge_cases.txt HAD THE TWO DIRECTIONS THE WRONG WAY ROUND. Its second
+   G4c entry says the mirrored direction - a master recording, a partial
+   without one - "is the one that would otherwise dereference a null". It is
+   not. The fold is `instr.tracks->merge(*tracks_)`, guarded on the PARTIAL's
+   recorder, so the null call is the OTHER direction, a recording partial
+   folded into a master with none - which is what the mutation drive in this
+   file saw segfault, and what this file itself says ("a master with no
+   recorder is a null the fold dereferences"). The mirrored direction fails
+   quietly instead: the fold simply does nothing and the master is a chunk
+   short. Corrected in place, since a permanent record naming the wrong
+   mechanism is worse than one that is merely short.
+
+2. DECISION 3's MEASUREMENT IS OVER SIXTY RECORDED HISTORIES, NOT TWENTY.
+   Every number in it is right and was re-run here - 416 vertices attempted,
+   cap 249, 167 vertices and 23 tracks dropped, the surviving prefix reaching
+   history 36 - but T8's invariance case records SIXTY (`kRecorded = 60`);
+   twenty is T7's scope, one case earlier. The noun is wrong, not the
+   arithmetic.
+
+   THE SAME SLIP MAKES DIVERGENCE 3's COMPARISON MISLEADING. It reads 55 -> 416
+   as what the richer fixture bought, but 55 was measured over twenty recorded
+   histories at the old fixture and 416 over sixty at the new one, so the
+   figure carries a tripled scope inside it. Measured here: at the NEW fixture,
+   twenty recorded histories attempt 143. The fixture change is worth about
+   2.6x per history and the scope change the rest - the divergence is real and
+   its declared reason stands, but it is not worth the factor quoted.
+
+3. RP8's RE-RUN BEHAVIOUR IS NOT AHEAD - IT EXISTS NOW. The closing section
+   says a setup run twice appending the same tracks again "needs a RunSetup
+   that OWNS a recorder (T11), which does not exist yet; nothing in G4c can
+   produce it, because a hand-wired caller passes the recorder it built and
+   keeps it". Keeping it is precisely what makes it reachable: `Simulation::run`
+   is const and folds into the `instr_` it was constructed with, so calling it
+   twice appends the same histories a second time. Run here: two runs of ten
+   histories at a gate of five gave 5 tracks then 10, with the merged list
+   reading 0 1 2 3 4 0 1 2 3 4 - a list whose whole claim is that it ascends
+   and is a function of the caps alone. A second run into a master already at
+   its vertex cap records nothing and inflates the drop counters instead.
+
+   NOT CHANGED IN CODE, deliberately: it is the same freedom a caller has over
+   its tallies (a second run is more statistics there), the caller owns the
+   recorder and can `clear()` it, and deciding the behaviour belongs with the
+   seam that takes the choice away - T11's RunSetup. What was owed NOW is the
+   edge_cases.txt entry, since CLAUDE.md's rule is that an edge-case behaviour
+   is written down in the change that introduces it, and T6 introduced this
+   one. Added, with the T11 half still named as owed.
+
+ONE DOC PRECISION, ALSO FIXED. run_options.hpp gives the freeze moment as
+`(max_histories - 1) / chunk`. For a run SHORTER than its own history gate that
+names a chunk index no run reaches, so the promise reads as vacuous rather than
+as what actually happens - the set is complete at the final callback. Now
+written `(min(max_histories, n_histories) - 1) / chunk`, with the reason.
+
+
+WHAT THE REVIEW RAN
+-------------------
+
+Same box and compiler as the part above (Linux container, g++ 13.3.0,
+NSE_WERROR=ON), and every number here was run in the review's own session.
+
+  * RELEASE, app OFF, the branch AS LANDED: 648/648 - the part's headline
+    number, reproduced.
+  * RELEASE, app OFF, WITH THE FIX: 649/649.
+  * FULL DEBUG SUITE, app OFF, WITH THE FIX: 649/649 in 958 s. This is the run
+    the record should be read against.
+  * THE FIRST DEBUG RUN, over the branch AS LANDED, came back 647/648 and the
+    one failure is recorded here rather than rounded away: "DataSet::bind
+    reports the missing library by name" died with a BUS ERROR. It is a HOST
+    artifact and not a defect - the case copies photon.bin into a scratch
+    directory and the engine MMAPS its data files, so a copy left short by a
+    momentarily exhausted container disk allowance faults as SIGBUS on the
+    first read of the mapped page. Two things say so rather than one: the case
+    passes on its own, and it did not recur in the uncontended 649/649 above.
+    That run was sharing the box with a Release suite and the thread-safety
+    lint; the clean one was not. G4c touches nothing in the data layer.
+  * THE MUTATION DRIVE on the new refusal, above.
+  * THE 20000-TRIAL MERGE INVARIANCE CHECK described at the top, at every chunk
+    size per trial - a scratch driver, not committed: it is a property T8
+    already asserts at run level, and a second slow copy of it in the suite
+    would buy coverage the fixture already has.
+  * ALL THREE THREAD-SAFETY DRIVERS through scripts/lint/
+    check_thread_safety_all.py: 218 classifier assertions, 124 engine sources
+    in 47 translation units, 75 self-test assertions, all green.
+  * clang-format 22.1.8 clean over every file this review touched.
+
+NOT RUN, AND NOT CLAIMED: every non-Linux platform, both arm64 runners, the
+app-ON configure and app-smoke, ruff (no Python changed), and the SANITISER
+LEG - which the G4 plan still dispatches at the STAGE gate, not here.
+ARCHITECTURE.md still has no entry for `track_recorder` as a seam; that is the
+part's own declared debt at T13 and the review leaves it there rather than
+paying half of it.

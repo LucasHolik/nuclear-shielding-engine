@@ -94,10 +94,12 @@ struct RunProgress
 //
 // WHAT IT BUYS, and it is the reason this went in the base interface rather
 // than beside it: the recorder's track set is COMPLETE AND UNCHANGING from the
-// first callback after the last recording chunk merged - `(max_histories - 1) /
-// chunk` - because recording is gated on the history index and chunks merge in
-// ascending order. That is the property a live track panel rests on, and it is
-// only assertable through this parameter.
+// first callback after the last recording chunk merged - `(min(max_histories,
+// n_histories) - 1) / chunk` - because recording is gated on the history index
+// and chunks merge in ascending order. The `min` is not pedantry: a run shorter
+// than its own history gate records to its last chunk, and there the property
+// arrives with the final callback rather than before it. That is the property a
+// live track panel rests on, and it is only assertable through this parameter.
 class RunObserver
 {
 public:
