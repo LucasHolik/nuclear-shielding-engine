@@ -266,7 +266,11 @@ RunResult Simulation::run(std::uint64_t n_histories,
     p.seconds = final_seconds ? *final_seconds : elapsed();
     p.cancelled = final_seconds ? shared.histories_done < n_histories
                                 : shared.cancel_seen;
-    opts.observer->on_progress(p, tallies_);
+    // The master wiring, both halves of it: the tallies the observer has been
+    // handed since G2b and, since G4c T7, the instruments beside them
+    // (G4-D15). Both are the caller's own objects mid-fold, both are valid for
+    // this call only, and both are read under this one lock.
+    opts.observer->on_progress(p, tallies_, instr_);
   };
 
   // --- the ordered drain, called with `mu` HELD ----------------------------

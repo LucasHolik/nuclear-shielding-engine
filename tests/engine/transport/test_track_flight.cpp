@@ -50,6 +50,8 @@
 // case drives the two such exits that can be driven at all - the early return,
 // and the importance-crossing kill - and says why the remaining two cannot be.
 
+#include "track_state.hpp"
+
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
 #include "nse/geometry/csg.hpp"
@@ -108,44 +110,13 @@ data::Material water(const data::DataLibrary &lib)
   return m;
 }
 
-// Re-score one history's recorded polylines into `witness`, one straight
-// segment per consecutive pair of vertices.
-//
-// THE WEIGHT IS THE TRACK'S START WEIGHT AND THAT IS ONLY SOUND IN ANALOG
-// TRANSPORT. A vertex carries position and energy and not weight (G4-D5),
-// because weight changes mid-track under implicit capture, roulette and
-// splitting - so every case in this file that compares against a mesh runs
-// with the variance reduction off, where the weight a track started with is
-// the weight it kept. The reason/roulette case below, which turns VR on, does
-// not compare meshes and does not call this.
-//
-// THE ENERGY IS THE SEGMENT'S LAST VERTEX'S - vertex i for the segment from
-// i-1 to i - which is the corrected reading of G4-D5 (track_recorder.hpp) and
-// the one the case at the foot of this file pins against a binned flux tally.
-// It is what a mode-B witness would have to bin by to reproduce the loop's own
-// mesh; these cases use mode A, where the argument is inert, so this is the
-// reading being kept honest rather than a number under test.
-void score_history_into(MeshTally &witness, const TrackRecorder &r,
-                        std::uint64_t history)
-{
-  const std::vector<TrackVertex> &v = r.vertices();
-  for(const Track &t : r.tracks())
-  {
-    if(t.history != history)
-      continue;
-    for(std::size_t i = 1; i < t.vertex_count; ++i)
-    {
-      const core::Vec3 &a = v[t.first_vertex + i - 1].position;
-      const core::Vec3 &b = v[t.first_vertex + i].position;
-      const core::Vec3 delta = b - a;
-      const double length = delta.norm();
-      if(length == 0.0)
-        continue; // a degenerate move lays no length anywhere
-      witness.score(a, delta * (1.0 / length), length,
-                    v[t.first_vertex + i].energy, t.start_weight);
-    }
-  }
-}
+// THE WITNESS re-scoring one history's polyline into a mesh moved to
+// track_state.hpp at G4c T7, when the run-level half of V-P9e needed the same
+// instrument: the loop-level claim and the run-level one must be witnessed the
+// same way rather than two similar ways. The argument for it - why a mesh and
+// not a total, why the start weight, why the segment's LAST vertex's energy -
+// is written out there.
+using nse_test::score_history_into;
 
 // Fire `n` photon histories down +x from `origin`, draining every secondary,
 // committing the wired tallies and the witness once per history so the two
