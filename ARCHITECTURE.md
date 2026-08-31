@@ -878,13 +878,17 @@ which is the stage's headline seam:
   (`transport::Instrumentation`) and reaches the constructor, `merge_into()` and
   a second view (`instrumentation()`) as a TRAILING DEFAULTED argument beside
   the tallies — which leaves every pre-G4 construction and fold compiling
-  unchanged. It brings three refusals of its own at the same door: a recorder
+  unchanged. It brings four refusals of its own at the same door: a recorder
   present on one side of the fold and not the other (the check that makes the
   default safe rather than a silent chunk-shaped hole), a master recorder that
-  IS the partial's own, and an unfinished track — the open-history rule read
-  over a track (G4-D8). A second `static_assert`, on
-  `sizeof(transport::Instrumentation)`, guards the instrument wiring the way the
-  first guards the tally wiring.
+  IS the partial's own, an unfinished track — the open-history rule read
+  over a track (G4-D8) — and two recorders gated at different `max_histories`,
+  which are pictures of different history sets. The last three are refusals
+  `TrackRecorder::merge` also makes; they stand HERE as well because its throw
+  comes from inside the fold, with every tally already merged, which is the one
+  thing the all-or-nothing rule above exists to prevent. A second `static_assert`,
+  on `sizeof(transport::Instrumentation)`, guards the instrument wiring the way
+  the first guards the tally wiring.
   Since G2b the reduction in `Simulation::run` is its caller: one partial per
   pool slot, cloned from the caller's wiring and re-used chunk after chunk.
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
@@ -909,13 +913,17 @@ which is the stage's headline seam:
   watch a run — called from inside the merge critical section, so the tallies
   it is handed are valid for the call's duration and for nothing longer. Since
   G4c it is handed the run's INSTRUMENTS beside them (`transport::Instrumentation`,
-  G4-D15): the same lock, the same window, the same three clauses, plus one the
+  G4-D15): the same lock, the same window, the same clauses, plus one the
   recorder brings — snapshot what you need, never copy the track set per call,
   because the window is the merge critical section. What it buys is the property
   a live track panel rests on: the recorded set is COMPLETE AND UNCHANGING from
-  the first callback after chunk `(max_histories - 1) / chunk` has merged. It is
-  a struct rather than a `TrackRecorder *` precisely so a second instrument
-  changes no signature and breaks no implementer.
+  the first callback after chunk `(min(max_histories, n_histories) - 1) / chunk`
+  has merged — the `min` because a run shorter than its own history gate records
+  to its last chunk, where the property arrives with the final callback rather
+  than before it. `run_options.hpp` is the one spelling of that formula and this
+  sentence quotes it; the two must not drift. It is a struct rather than a
+  `TrackRecorder *` precisely so a second instrument changes no signature and
+  breaks no implementer.
   `AsyncRun` puts a run on a thread of its own and is the Run button's engine
   half: start / request_cancel / running / wait, a state machine whose every
   entry is a refusal rather than a surprise, and a destructor that cancels and
