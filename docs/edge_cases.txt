@@ -2903,9 +2903,12 @@ PHASE 9 G4b — THE TRACK RECORDER'S PUSH SITES
   THE EXIT ITSELF WAS THE DEFECT, and it is recorded here because the SHAPE is
   what generalises: the loop left through the `while(p.alive)` condition rather
   than through a `break`, so G4-D7's "one local named immediately before each
-  exit" mechanism never named it and the track closed as `unknown`. Two exits
-  in this project are now known to be invisible to a hand count of `break`s -
-  this one, and the flight loop's ninth break that G4-D7 also missed. The
+  exit" mechanism never named it and the track closed as `unknown`. TWO WAYS
+  OF MISSING AN EXIT ARE NOW ON RECORD AND THEY ARE NOT THE SAME MISTAKE:
+  G4-D7 MIScounted the flight loop's `break`s (eight where there are nine),
+  which counting again fixes; this one is not a `break` at all, so no count of
+  `break`s however careful could have found it. What finds it is asking of
+  every call in the body whether it can kill the primary. The
   `!p.alive` test that closes it is species-blind on purpose, so a later
   process that kills its primary cannot re-open the hole.
 

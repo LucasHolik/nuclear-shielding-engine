@@ -43,6 +43,12 @@
 // loop can name is driven, and `unknown` - the value a loop exit that forgot
 // to name itself leaves behind - is asserted absent in RELEASE too, where
 // end_track()'s Debug assertion is not there to catch it.
+//
+// AND A CENSUS OVER REASONS IS NOT A CENSUS OVER EXITS, which is the G4b
+// review's finding 1 turned back on this loop: an exit that shares its reason
+// with another is invisible to the third case, whatever it names. The fourth
+// case drives the two such exits that can be driven at all - the early return,
+// and the importance-crossing kill - and says why the remaining two cannot be.
 
 #include "nse/data/data_library.hpp"
 #include "nse/data/material.hpp"
@@ -441,6 +447,101 @@ TEST_CASE("G4 T4 - every way the flight loop ends a track names its reason",
         saw_it = true;
     }
     CHECK(saw_it);
+  }
+}
+
+TEST_CASE("G4 T4 review - the two exits no configuration above drove name "
+          "their reasons",
+          "[transport][tracks][wiring][committed]")
+{
+  // A CENSUS OVER REASONS IS NOT A CENSUS OVER EXITS, and that distinction is
+  // the whole of the G4b review's finding 1: the electron loop's unnamed exit
+  // survived two end-reason cases because neither wired the process manager
+  // that reaches it. The case above has the same shape - it drives six of the
+  // flight loop's ten exits, one per REASON, and an exit that shares its
+  // reason with another is invisible to it. Two of the four it misses can be
+  // driven cheaply and are driven here; both name a reason some other exit
+  // also names, which is exactly why neither shows up in a reason census.
+  //
+  // (The other two are named rather than driven. The `!isfinite(d_bound)`
+  // probe needs the particle to sit ON the outermost surface with find_cell
+  // still inside it, and `!isfinite(d)` needs a cell whose Sigma_t is zero -
+  // no committed material has one at any energy in its window. Neither is
+  // constructible from a scenario, so a case for either would be asserting
+  // against a geometry the engine cannot be handed.)
+  const data::DataLibrary lib = photon_lib();
+  data::Material w = water(lib);
+  const physics::ProcessManager pm = physics::make_photon_processes();
+  constexpr std::uint64_t kHistories = 200;
+
+  SECTION("the early return: born in unclaimed space with nothing ahead")
+  {
+    // The one exit that is not a `break`. It is `escaped` - which the arm
+    // above also produces, from the boundary crossing - so only driving it
+    // says the early return names anything at all. What separates it here is
+    // the VERTEX COUNT: no move is ever scored, so a track is its entry
+    // vertex and nothing else.
+    geometry::CsgGeometryBuilder b;
+    b.add_cell(geometry::Shape::box({-20, -1, -1}, {-18, 1, 1}), &w);
+    const geometry::CsgNavigator nav(b.compile());
+    const transport::LoopConfig cfg;
+    TrackRecorder recorder(TrackCaps{kHistories, 8192, 400000});
+    // Born at the origin flying +x, with the only cell far BEHIND: find_cell
+    // says outside, traverse_void finds nothing ahead, the loop returns.
+    run_photons(nav, pm, cfg, transport::Tallies{}, recorder, nullptr,
+                kHistories, 5.0, {0, 0, 0});
+
+    CHECK_FALSE(recorder.open());
+    REQUIRE(recorder.tracks_recorded() == kHistories);
+    for(const Track &tr : recorder.tracks())
+    {
+      INFO("history " << tr.history);
+      REQUIRE(tr.end != TrackEnd::unknown);
+      CHECK(tr.end == TrackEnd::escaped);
+      CHECK(tr.vertex_count == 1);
+    }
+  }
+
+  SECTION("the importance-crossing kill, which is not the roulette one")
+  {
+    // `rouletted` names TWO exits (the enum says so), and the arm above drives
+    // the low-weight one. Roulette and implicit capture are OFF here, so the
+    // importance crossing is the only thing in the loop that can produce the
+    // reason at all - and the last vertex of every track that carries it must
+    // sit on the interface the crossing happened at, which the low-weight exit
+    // (fired after a collision, anywhere in the cell) could not satisfy.
+    const geometry::SlabGeometry geo =
+        geometry::SlabGeometry::stack({{&w, 2.0}, {&w, 2.0}});
+    transport::LoopConfig cfg;
+    cfg.vr.importances = {1.0, 0.25}; // roulette three of four crossings
+    REQUIRE_FALSE(cfg.vr.roulette);
+    REQUIRE_FALSE(cfg.vr.implicit_capture);
+    tally::TrackLengthTally flux(4.0);
+    transport::Tallies t;
+    t.flux = &flux;
+    TrackRecorder recorder(TrackCaps{kHistories, 8192, 400000});
+    run_photons(geo, pm, cfg, t, recorder, nullptr, kHistories, 5.0, {0, 0, 0});
+
+    CHECK_FALSE(recorder.open());
+    REQUIRE(recorder.tracks_recorded() >= kHistories);
+    const std::vector<TrackVertex> &v = recorder.vertices();
+    std::size_t killed = 0;
+    for(const Track &tr : recorder.tracks())
+    {
+      INFO("history " << tr.history);
+      REQUIRE(tr.end != TrackEnd::unknown);
+      // Analog transport with importances only: the weight never falls, so
+      // the deterministic floor cannot be what stopped anything here.
+      CHECK(tr.end != TrackEnd::weight_floor);
+      if(tr.end != TrackEnd::rouletted)
+        continue;
+      ++killed;
+      const double x = v[tr.first_vertex + tr.vertex_count - 1].position.x;
+      INFO("last vertex at x = " << x);
+      CHECK(std::abs(x - 2.0) < 1e-6);
+    }
+    INFO("tracks killed at the importance crossing: " << killed);
+    REQUIRE(killed > 0);
   }
 }
 

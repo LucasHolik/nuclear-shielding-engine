@@ -224,6 +224,11 @@ tests/engine/transport/test_track_flight.cpp           (new, T4 - 4 cases)
     rotting where the Debug assertion is not present to catch it. (d) The energy
     convention of decision 1, against a binned flux tally, with the wrong reading
     required to disagree.
+    (c) IS WEAKER THAN IT READS AND THE SECOND REVIEW ADDED A FIFTH CASE: a
+    census over REASONS drives six of this loop's ten exits, so the four that
+    share a reason with another exit are invisible to it (finding 1 of the
+    second review, below). Two of the four are now driven; two are named there
+    as not constructible.
 
 tests/engine/transport/test_track_electron.cpp         (new, T5 - 4 cases)
     (a) THE ANTI-CHORD ASSERTION, AND IT IS A COUNT. A one-step history in a box
@@ -350,7 +355,9 @@ DIVERGENCES FROM THE PLAN, ALL DECLARED
    case and the electron positional case. The additions are the two end-reason
    censuses (G4-O5 has no other guard in Release) and the two energy-convention
    cases (decision 1, which did not exist as a question until the code was
-   read against the plan).
+   read against the plan). The two reviews added one case each after that -
+   T5's seventh exit and T4's undriven ones - so the branch stands at ten new
+   Catch cases rather than eight.
 
 
 WHAT WAS DRIVEN RATHER THAN ASSUMED
@@ -612,6 +619,164 @@ A 4-core Linux box, g++ 13.3.0, NSE_WERROR=ON, NSE_BUILD_APP=OFF.
     than a second green Release run, because Debug is where both of the
     branch's new assertions live - end_track()'s "no exit forgot its reason"
     and T5's sub-move endpoint equality - and where finding 1 above aborts.
+NOT RUN HERE: NSE_BUILD_APP=ON and app-smoke, ruff (no Python changed), every
+non-Linux platform, both arm64 runners, and the sanitiser leg, which the G4 plan
+dispatches at the STAGE gate rather than at a part gate.
+
+
+THE SECOND REVIEW OF G4b
+========================
+A second read of T4, T5 and the first review's own commit, on branch
+`claude/review-changes-txt-l7sfiw`. It re-derived the two exit inventories by
+hand rather than inheriting either, walked the energy convention through both
+loops again, and then went looking for the shape of the first review's finding
+1 - AN EXIT NO CASE DRIVES - in the loop that review said it had cleared.
+
+NOTHING IN THE ENGINE IS WRONG. Said first and plainly, because a review that
+buries "I found no defect" under four fixes is one nobody can weigh. The ten
+flight-loop exits and the seven electron-loop exits each assign a reason; the
+push sites are where the flux and mesh scores are, at the energy those scores
+used; the recomputed sub-move endpoint is the advance's own expression; the
+widened `note()` gate touches no draw and no number; and no photon or neutron
+process can kill a primary, so the flight loop's condition cannot go false in
+the body the way the electron loop's could. FOUR THINGS WERE STILL FIXED, and
+all four are documentation or coverage rather than behaviour.
+
+
+1. THE FLIGHT LOOP HAS THE FIRST REVIEW'S FINDING IN A WEAKER FORM, AND IT IS
+   THE CENSUS THAT HAS IT.
+   Finding 1 above ends with the sentence that matters: "a census over the
+   reasons a case happens to produce cannot find an exit no case drives".
+   T4's own census is exactly such a census. It drives SIX exits, one per
+   REASON, and the flight loop has TEN - so the four it misses are invisible to
+   it whatever they name, and two of the four name a reason another exit
+   already produces:
+     * THE EARLY RETURN, which is `escaped` - the same word the boundary
+       crossing gives - so the census passes whether or not it names anything;
+     * THE IMPORTANCE-CROSSING KILL, which is `rouletted` - the same word the
+       low-weight roulette gives, and the enum says so in as many words.
+   Both are now driven, as one case with two sections ("G4 T4 review - the two
+   exits no configuration above drove name their reasons"). Each carries a
+   discriminator, because "it produced the right reason" is not enough when
+   another exit produces it too: the early return's tracks must hold EXACTLY
+   ONE VERTEX (it never scores a move), and the importance kill's must end on
+   the interface it happened at, with roulette and implicit capture off so the
+   crossing is the only thing in the loop that can produce the reason at all.
+   DRIVEN AGAINST THE DEFECT, BOTH WAYS, and both mutations reverted:
+     * the early return closing with the unassigned local instead of
+       `TrackEnd::escaped` - the new case goes red on `unknown`, and the whole
+       of the rest of [tracks], the census included, stays GREEN;
+     * the importance kill naming `weight_floor` - the new case goes red twice
+       over (the reason it must not be, and no track left carrying the reason
+       it must), and again nothing else in [tracks] notices.
+   THE OTHER TWO ARE NAMED RATHER THAN DRIVEN, in the case itself. The
+   `!isfinite(d_bound)` probe needs the particle to sit ON the outermost
+   surface with find_cell still reporting it inside, and the `!isfinite(d)`
+   escape needs a cell whose Sigma_t is zero, which no committed material has
+   anywhere in its window. Neither is reachable from a scenario, so a case for
+   either would be asserting against a geometry the engine cannot be handed;
+   both were read by hand instead and both assign.
+
+2. electron_process.cpp STILL DESCRIBED THE MECHANISM THE FIX REPLACED. The
+   comment at the in-flight annihilation's `p.kill()` said "the loop's
+   while(p.alive) exits without the at-rest terminate()" - which is the exact
+   sentence finding 1 quoted as its evidence, and which stopped being true when
+   finding 1 made the loop leave by a named `break` instead. Its substance (no
+   double annihilation) is untouched and is kept. It now says what the loop
+   actually does and why it changed, so the fix and the file it cites agree.
+
+3. plan.txt STILL CARRIED THE COUNT THAT PRODUCED THE DEFECT. G4-D7 says the
+   electron loop has "one early return and five" breaks, and "WHAT G4b
+   INHERITS" says in as many words that that count "is right". The second is
+   what G4b built on. changes.txt corrected the record; plan.txt is what G4c,
+   G4d and G4e will read, and it does not inherit this file until the stage
+   retires. Both places now carry the correction AND the rule - count the ways
+   control LEAVES, not the `break`s, and ask of every call in the body whether
+   it can kill the primary. The inherited note is corrected in place rather
+   than deleted, on the same argument this file's own review section makes:
+   what was believed and what turned out to be true are two different facts.
+   docs/edge_cases.txt went the other way and blurred them - it filed the
+   miscounted flight-loop break and the electron loop's non-`break` exit as one
+   phenomenon ("invisible to a hand count of `break`s"), when the first is
+   fixed by counting again and the second cannot be. Separated there.
+
+4. THE ELECTRON CASES' CUTOFF PARAGRAPH CONTRADICTED THE PARAGRAPH BELOW IT.
+   test_track_electron.cpp said the 0.5 MeV cutoff "makes the residual range
+   0.5 cm - some eighteen mean free paths", four lines above "the residual
+   range that buys is ~0.84 cm, which is READ from the material rather than
+   predicted here" - the second paragraph warning against exactly the prose
+   number the first had just quoted, and the case's own `REQUIRE(r_res > 0.5)`
+   agreeing with neither reading of "0.5". MEASURED HERE rather than argued:
+   the material reports r(2.5 MeV) - r(0.5 MeV) = 0.836897 cm against a
+   transport cross section of 35.85/cm, so it is some THIRTY mean free paths,
+   not eighteen. The first paragraph no longer quotes a length at all; the
+   measured one stays where it always was, in the paragraph that says it is
+   read from the material.
+
+
+WHAT THE SECOND REVIEW DID NOT FIND
+-----------------------------------
+  * THE EXIT INVENTORIES ARE RIGHT AS THEY NOW STAND, re-derived independently:
+    the flight loop's ten (one early return, nine `break`s) and the electron
+    loop's seven (one early return, six `break`s since finding 1). Every kill
+    site in either loop is followed by a `break` or a return, and the only
+    call in either body that can kill a primary is `ElectronProcess::sample()`
+    - `p.kill()` appears nowhere in process.cpp or neutron_process.cpp, and the
+    neutral-particle policies report survival through `CollisionOutcome`.
+  * NO TRACK CAN BE OPENED AND ABANDONED on any path either loop takes.
+  * THE ENERGY CONVENTION IS RIGHT IN BOTH LOOPS, walked again independently of
+    the first review's walk, and the electron loop's route is the interesting
+    one: the flux score, the mesh scores and every vertex of a step all run
+    BEFORE the range inversion, so a step's vertices carry the energy its one
+    flux score used and the next step's carry the lower one.
+  * THE SUB-MOVE ENDPOINT ASSERTION HOLDS IN EVERY MOVE SHAPE, including the
+    legacy boundary-limited one, where the direction is rotated AFTER the move
+    and `note()` has already captured the pre-rotation one.
+  * THE FIXTURE EXTRACTION IS SOUND: everything moved is `inline`, so two
+    translation units including it is not an ODR problem, and no case changed.
+  * THE RECORDER'S RESERVE IS NOT A MEMORY PROBLEM, checked rather than assumed
+    after the caps in the new electron cases looked large: `TrackCaps` with
+    max_vertices = 2e6 reserves 152.6 MB of ADDRESS SPACE, and the pages are
+    never touched - peak RSS of the heaviest of those cases is 18.1 MB.
+
+WHAT IT DID NOT FIX
+-------------------
+ARCHITECTURE.md STILL HAS NOTHING ABOUT THE RECORDER SEAM. Re-checked and still
+true: no `TrackRecorder`, no `track_recorder.hpp`, no `Instrumentation`. The
+first review's argument for deferring it to G4e - the seam grows a ChunkPartial
+member at G4c and a scenario section at G4d, so a chapter written now documents
+a shape that is still moving - is unchanged and is not re-argued here. It is
+owed, and G4e owns it.
+
+WHAT THE SECOND REVIEW RAN
+--------------------------
+Same rule: every number here was run in the session that recorded it. A 4-core
+Linux box, g++ 13.3.0, NSE_WERROR=ON, NSE_BUILD_APP=OFF.
+  * RELEASE, FULL ctest, at the branch point: 636/636, exit 0 - the first
+    review's figure, re-measured here rather than quoted.
+  * RELEASE, FULL ctest, after this review: 637/637, exit 0 (its one new case).
+  * DEBUG, FULL ctest, after this review: 637/637, exit 0.
+  * THE NEW CASE DRIVEN AGAINST TWO MUTATIONS, each applied and reverted, with
+    the rest of [tracks] confirmed GREEN under both - which is the measurement
+    the case exists to support, since it says the census next door cannot see
+    what it sees.
+  * AN OUT-OF-SUITE PROBE, kept out of the repo because it is a search rather
+    than an assertion: 1170 tracks over configurations no committed case builds
+    - photon importance splitting AND roulette together, a particle born in
+    unclaimed space that never enters, one that enters across a void gap, one
+    that leaves sideways into vacuum, and electrons AND positrons in all three
+    MS modes with delta rays, bremsstrahlung and in-flight annihilation all
+    open at once. No `unknown`, no open recorder, in Release and again against
+    the Debug engine with both new assertions live. The last of those is the
+    combination the suite does not make: T5's cases wire no process manager,
+    and the review case that does runs MS off.
+  * THE THREE THREAD-SAFETY DRIVERS, through check_thread_safety_all.py: all
+    green - 218 classifier assertions over 64 declarations and 15 rules files,
+    124 engine sources in 47 translation units, 75 self-test assertions, 43.4 s.
+    Run because this review touches an engine translation unit, comment or not.
+  * clang-format 22.1.8 over every changed file: clean.
+  * The residual range and transport cross section quoted in finding 4, read
+    from the fixture's own material: 0.836897 cm and 35.8467 /cm at 2.5 MeV.
 NOT RUN HERE: NSE_BUILD_APP=ON and app-smoke, ruff (no Python changed), every
 non-Linux platform, both arm64 runners, and the sanitiser leg, which the G4 plan
 dispatches at the STAGE gate rather than at a part gate.
