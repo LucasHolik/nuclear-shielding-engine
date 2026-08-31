@@ -148,10 +148,15 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
   // caps and of nothing else.
   begin_track(instr_, p);
   // ONE local for the end reason, and ONE end_track() per place control
-  // actually leaves (G4-D7). This loop has SIX exits - the early return below
-  // and five `break`s out of `while(p.alive)`. `unknown` is never a recorded
-  // value: end_track()'s Debug assertion turns an exit that forgot to name
-  // itself into a failing test rather than a wrong colour in G6.
+  // actually leaves (G4-D7). This loop has SEVEN exits - the early return
+  // below and SIX `break`s out of `while(p.alive)`. The sixth break is the one
+  // G4b's own count missed, and it is the one exit that was not a `break` at
+  // all until this fix: a hard event can destroy the primary inside
+  // `proc->sample()`, and the loop used to leave through the `while(p.alive)`
+  // condition itself, naming no reason (see the Stop::hard branch below).
+  // `unknown` is never a recorded value: end_track()'s Debug assertion turns
+  // an exit that forgot to name itself into a failing test rather than a wrong
+  // colour in G6.
   TrackEnd reason = TrackEnd::unknown;
 
   // The positron's annihilation budget escapes WITH it (U3): an escaping
@@ -579,6 +584,29 @@ StepAudit ElectronLoop::transport(Particle &p, random::Rng &rng,
           if(tallies_.deposition)
             tallies_.deposition->score(static_cast<std::size_t>(cell), p.weight,
                                        local);
+        }
+        // A HARD EVENT CAN DESTROY THE PRIMARY, AND THAT IS AN EXIT LIKE ANY
+        // OTHER. In-flight annihilation (D-E5-3) kills the positron inside
+        // sample() - the two photons carry the kinetic energy AND the 2 m_e
+        // c^2 budget away, and the at-rest terminate() must not double-fire -
+        // so the loop leaves through the `while(p.alive)` condition rather
+        // than through a `break`. That is an exit that names no reason, and
+        // G4-D7's whole mechanism is one local named immediately before each
+        // exit: a wired recorder therefore closed the track as `unknown`,
+        // which aborts a Debug run on end_track()'s assertion and is a wrong
+        // colour in G6 in Release. Named here instead of left to the loop
+        // condition; the `!p.alive` test is species-blind on purpose, so a
+        // later process that kills its primary cannot re-open the hole.
+        //
+        // NOTHING ELSE MOVES: there is no code between here and the `continue`
+        // below, so a dead primary took exactly this path already.
+        if(!p.alive)
+        {
+          // A collision the primary did not survive - the flight loop's own
+          // name for the same thing (`absorbed`), not `terminal_collision`,
+          // which is the V2 every-collision-is-terminal mode.
+          reason = TrackEnd::absorbed;
+          break;
         }
       }
       continue;
