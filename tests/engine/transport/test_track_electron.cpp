@@ -102,14 +102,13 @@ const MsMode kModes[] = {{"MS off", false, false, 2},
                          {"exact boundaries", true, true, 3}};
 
 // A CUTOFF HIGH ENOUGH THAT ONE STEP IS A LONG ONE. The synthetic medium
-// stops 4 MeV per cm and scatters isotropically at ~36 per cm, so the step
-// length decides everything about how visible a hinge is: at the default 1 keV
-// cutoff a whole residual range is ~1e-3 cm, which is 4% of one elastic mean
-// free path and deflects through almost nothing (M7 next door has to SEARCH
-// its histories for a large deflection for exactly this reason). Cutting off
-// at 0.5 MeV instead makes the residual range 0.5 cm - some eighteen mean free
-// paths - so the direction after the hinge is unrelated to the direction
-// before it and the corner is unmissable.
+// scatters isotropically at ~36 per cm, so the step length decides everything
+// about how visible a hinge is: at the default 1 keV cutoff a whole residual
+// range is a small fraction of one elastic mean free path and deflects through
+// almost nothing (M7 next door has to SEARCH its histories for a large
+// deflection for exactly this reason). Cutting off at 0.5 MeV instead buys a
+// residual range of some THIRTY mean free paths, so the direction after the
+// hinge is unrelated to the direction before it and the corner is unmissable.
 //
 // The residual range that buys is ~0.84 cm, which is READ from the material
 // rather than predicted here: the tables are built by integrating the
