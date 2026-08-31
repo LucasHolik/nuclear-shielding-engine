@@ -445,9 +445,9 @@ set(NSE_CATCH_CASE_FLOOR 450)
 # [threads] are that job's entire content: a case that quietly stopped being
 # tagged would shrink the only check in this project that can see a data race,
 # and would do it silently - `--no-tests=error` there catches the selection
-# emptying, never its thinning. 18 cases carry the tag today (8 in
+# emptying, never its thinning. 19 cases carry the tag today (8 in
 # test_async_run.cpp, 7 in test_reduction.cpp, 1 in
-# test_shared_graph_threads.cpp, 2 in test_track_reduction.cpp).
+# test_shared_graph_threads.cpp, 3 in test_track_reduction.cpp).
 #
 # Asserted HERE rather than in the tsan job so it is checked on every ordinary
 # run, on every platform, instead of only when someone dispatches a leg that
@@ -467,8 +467,11 @@ set(NSE_CATCH_CASE_FLOOR 450)
 # one were driven only by single-threaded cases - so the frozen-track-set case
 # joined the tag with the observer parameter it is for, and T8's invariance case
 # with the reduction it is for. Both run a RECORDING run over several workers,
-# which is the interleaving a recorder can go wrong in.
-set(NSE_THREADS_CASE_FLOOR 18)
+# which is the interleaving a recorder can go wrong in. The G4c REVIEW's second
+# pass added the third, for the same reason and at the same two thread counts:
+# the OTHER branch of the observer's freeze moment, where the run is shorter
+# than its own history gate.
+set(NSE_THREADS_CASE_FLOOR 19)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)

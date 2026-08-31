@@ -650,3 +650,162 @@ LEG - which the G4 plan still dispatches at the STAGE gate, not here.
 ARCHITECTURE.md still has no entry for `track_recorder` as a seam; that is the
 part's own declared debt at T13 and the review leaves it there rather than
 paying half of it.
+
+
+THE SECOND REVIEW OF G4c
+========================
+
+A second pass over the same three commits (T6-T8) AND over the first review's
+own commit (b28bbc0), run on the merge a8d0d7b. It goes below the first review
+for the reason the first review goes below the part: three records of one part
+is worse than three sections of one record, and rewriting either of the two
+above it would lose what each of them actually said at the time.
+
+WHAT THIS PASS DID NOT FIND, first, because it is nearly all of it. The
+reduction's arithmetic holds well past the fixture T8 drives it at: sixteen
+(chunk, threads) arms - chunk 1, 2, 3, 5, 7, 9, 16, 30, 60, 72 and 100 at one
+to eight workers - were compared whole-state under SEVEN cap regimes, from
+"nothing bites" through "the per-track cap cuts every track to two vertices" to
+"the whole run has room for one vertex", and no two arms disagreed in either
+array or in any of the three counters. Two of those regimes reach a case the
+committed suite cannot: at chunk 60 and above a SINGLE partial holds every
+recorded history and truncates against its OWN copy of the total cap, so the
+prefix is cut at record time rather than at the fold. T8's chunk sizes are 3
+and 7, which never do that. Kept + dropped came back at exactly 416 attempted
+vertices in all seven regimes, which is the conservation the counters claim.
+
+The all-or-nothing rule the first review repaired is now COMPLETE, and that is
+checkable rather than a matter of confidence: `TrackRecorder::merge` has
+exactly three throws - self-merge, an unfinished track, a different history
+gate - and `ChunkPartial::merge_into` now hoists all three into its check
+block, so no throw can fire with tallies already folded. Neither array can
+reallocate under any merge path either (every push keeps tracks <= vertices <=
+max_vertices, both reserved to max_vertices at construction), so the
+constructor's "allocates ONCE" is true of the fold as well as of the hot path.
+The lock discipline is unchanged, every RunObserver implementer in the tree
+takes the third parameter, and the app implements the interface nowhere.
+
+AND THE LEG THE PART DEFERRED WAS RUN, in part: the eighteen `[threads]` cases
+were run under ThreadSanitizer, which is the first time the two recording ones
+have been. 18/18, no report. The part's record says the tsan job "now has
+something to look at that it did not have"; it has looked, and it is clean.
+(19/19 afterwards, with this pass's own case, which is a third recording run
+over several workers.)
+
+
+TWO DEFECTS IN THE RECORD, BOTH IN ARCHITECTURE.md, BOTH LEFT BY THE FIRST
+REVIEW
+--------------------------------------------------------------------------
+
+CLAUDE.md's standing rule is that a seam-level map entry is updated IN THE
+CHANGE that moves the seam. The part obeyed it (divergence 4 is about exactly
+that); the REVIEW did not, and both of its code and doc changes landed with the
+map still describing the state before them.
+
+1. THE MAP SAID THREE REFUSALS WHERE THERE ARE FOUR. The `chunk_partial` entry
+   listed the recorder's refusals at the fold - present on one side, a master
+   that is the partial's own, an unfinished track - and the review added
+   `require_same_history_gate` beside them without adding it there. A reader
+   taking the map at its word would have concluded that a mismatched history
+   gate was still left to `TrackRecorder::merge`, which is the precise belief
+   the review's own defect came from. Corrected, with the sentence the three
+   hoisted refusals share: they stand at this door as well because the
+   recorder's throw comes from inside the fold.
+
+2. THE MAP KEPT THE FORMULA THE REVIEW HAD JUST CORRECTED. The `run_options`
+   entry gives the observer's freeze moment as `(max_histories - 1) / chunk` -
+   the form the review replaced in run_options.hpp with
+   `(min(max_histories, n_histories) - 1) / chunk` because the first names a
+   chunk index a short run never reaches. So the project ended the review with
+   two spellings of one promise, one of them the one it had just declared
+   wrong. Corrected, and the map now says which file the formula is spelled in,
+   so the next reader knows which one to follow. The same uncorrected form
+   stood in two comments in test_track_reduction.cpp; corrected there too.
+
+A THIRD, SMALLER: run_options.hpp introduced the recorder's contract as "the
+same three clauses again" and then listed two restated clauses plus a new one,
+while ARCHITECTURE.md read it as "the same three clauses, plus one" - four.
+Neither is what is written. Said plainly in both places instead.
+
+
+ONE PROMISE WITH NOTHING BEHIND IT, NOW PINNED
+----------------------------------------------
+
+The review's correction to the freeze moment was PROSE ONLY. The committed case
+runs 240 histories at a gate of 20, so `min(max_histories, n_histories)` is
+`max_histories` there and the corrected branch - a run SHORTER than its own
+gate, where the set is complete only with the final callback - was asserted
+nowhere. A promise in a public header with no case behind it is the thing this
+project pins rather than argues, and the branch is the ordinary one: a caller
+who wants "record this run" writes a roomy gate and gets it.
+
+  tests/engine/sim/test_track_reduction.cpp   one new case, "G4 T7 - a run
+                                              shorter than its own history gate
+                                              freezes with the final callback".
+                                              Twenty histories at a chunk of 8
+                                              and a gate of 200, at threads 1
+                                              and 4. The suite goes 649 -> 650.
+  tests/CMakeLists.txt                        NSE_THREADS_CASE_FLOOR 18 -> 19
+                                              with its inventory comment, on
+                                              the part's own precedent
+                                              (divergence 2): the case is
+                                              tagged `[threads]`, so the tsan
+                                              leg selects it.
+
+DRIVEN AGAINST THE MUTATION IT IS FOR, not merely written: with the freeze
+moment computed from the UNCORRECTED `(max_histories - 1) / chunk` - 24, for a
+run of three chunks - `chunks_done` never passes it, no snapshot is ever taken,
+and the case goes red on `calls_after_freeze > 0` at one thread. Green with the
+`min` back. The case carries that arithmetic as a static_assert, so a later
+edit that made the two formulas agree by accident would not leave a case that
+silently stopped testing anything.
+
+ONE COUNT CORRECTED IN docs/edge_cases.txt: the defaulted-argument entry says
+the default lets "all 32 pre-G4 call sites" compile unchanged. There were 29 -
+27 in test_chunk_partial.cpp, one in test_shared_graph_threads.cpp and the
+drain's own. Corrected in place, since edge_cases.txt is the permanent record
+and outlives this file. The same sentence in the part's prose above says 32,
+and beside it "11 pre-G4 constructions" where there were 17; those are left as
+landed, on this file's rule that the part's prose is not rewritten. Neither
+number carries an argument - both sentences are true with the right ones.
+
+
+WHAT THE SECOND REVIEW RAN
+--------------------------
+
+A Linux container, g++ 13.3.0, NSE_WERROR=ON. Every number here was run in this
+session.
+
+  * RELEASE, app OFF, the tree AS MERGED: 649/649 - the first review's headline
+    number, reproduced.
+  * FULL DEBUG SUITE, app OFF, the tree AS MERGED: 649/649 - the first
+    review's Debug number reproduced, and without the SIGBUS it recorded on
+    "DataSet::bind reports the missing library by name". That supports its
+    reading of that failure as a host artifact rather than a defect: the case
+    passed here on a box that was not sharing itself with a second suite.
+  * RELEASE, app OFF, WITH THIS PASS'S CASE: 650/650.
+  * FULL DEBUG SUITE, app OFF, WITH THIS PASS'S CASE: 650/650. The new case
+    runs the strict per-history energy audit with a recorder live, as its two
+    siblings do.
+  * THE SIXTEEN-ARM, SEVEN-REGIME INVARIANCE SWEEP described above - a scratch
+    driver against the engine library, not committed, for the reason the first
+    review left its 20000-trial driver out: T8 already asserts the property at
+    run level, and a second slow copy in the suite buys coverage the fixture
+    has.
+  * ThreadSanitizer over `ctest -L threads --no-tests=error`: 18/18 on the tree
+    as merged, then 19/19 with this pass's case, no report either time.
+    gcc's TSan runtime rather than clang's - the container has no
+    libclang_rt.tsan - so this is NOT the sanitiser leg as CLAUDE.md defines
+    it, and it is not claimed as one. It is the same source under the same
+    instrumentation, run for what it can see.
+  * THE MUTATION DRIVE on the new case, above.
+  * clang-format 22.1.8 (the pinned version) clean over every file this pass
+    touched.
+
+NOT RUN, AND NOT CLAIMED: every non-Linux platform, both arm64 runners, the
+app-ON configure and app-smoke, ruff (no Python changed), the thread-safety
+check (this pass changes no engine AST - one comment in run_options.hpp is the
+whole of its engine reach), and the SANITISER LEG proper, which the G4 plan
+still dispatches at the STAGE gate. ARCHITECTURE.md still has no entry for
+`track_recorder` as a seam: that is the part's declared T13 debt, the first
+review left it there, and so does this one.
