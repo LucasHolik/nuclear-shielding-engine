@@ -4470,6 +4470,11 @@ G4c - THE REDUCTION, THE LIVE READ AND THE GATE (T6-T8)
       move a physics number - the recorder scores into no tally - but it is
       where thread- and chunk-invariance become true, so it carries the first
       arm of the gate.
+      [READINESS 2026-08-31: RP1 and RP2. T6 also turns over the committed case
+      that asserts a Simulation records NOTHING (test_instrumentation_wiring
+      .cpp's last case) - without it the tree is red at this commit - and the
+      two signatures it changes are decided at RP2, trailing and defaulted,
+      with the present-on-one-side refusal that makes the default safe.]
   T7  THE OBSERVER'S THIRD PARAMETER (G4-D15). `RunObserver::on_progress`
       gains `const transport::Instrumentation &`; Simulation hands over the
       master wiring beside the master tallies it already hands over; and
@@ -4485,12 +4490,23 @@ G4c - THE REDUCTION, THE LIVE READ AND THE GATE (T6-T8)
       COMPLETE AND UNCHANGING from the first callback after the last
       recording chunk merged. That is the property a GUI's whole track panel
       rests on, and nothing else in the stage would have pinned it.
+      [READINESS 2026-08-31: RP4. "The last recording chunk" is
+      `(max_histories - 1) / chunk` and RunProgress carries `chunks_done`, so
+      the case computes the moment rather than hard-coding a callback number -
+      the cadence is a race above one thread, which is where the case wants to
+      run.]
   T8  V-P9e IN FULL, as refined by G4-D4: the recorder-off bit-for-bit and
       draw-index pin; the recorded polyline against the booked segments for a
       chosen history; drops counted and reported; the recorded set identical
       at threads 1/2/3/8 AND at two chunk sizes (G4-D6). At least one of these
       cases carries the `[threads]` tag, so the tsan job exercises a recorder
       the way G3b taught it to exercise a mesh.
+      [READINESS 2026-08-31: RP3 and RP5. At the DEFAULT caps every recorded
+      history lands in chunk 0, so a case built on them compares two
+      single-partial runs and exercises neither the concatenation nor the
+      truncation - the caps and the two chunk sizes have to be chosen against
+      RP3's three conditions. T8 also edits tests/CMakeLists.txt: the
+      `[threads]` floor, and the Catch2 source list if it adds a file.]
 
 G4c GATE: V-P9e green IN FULL and in its refined form (G4-D4, G4-D6) -
      recorder off bit-for-bit and draw-index identical; the recorded polyline
@@ -4527,6 +4543,9 @@ G4d - THE SCENARIO SEAM (T9-T11)
   T9  docs/scenario_format.md only: new section 3.10 `[tracks]`, section 5's
       ordered list gains it LAST, section 6's promise marked kept. Written
       before the code, the M9 precedent.
+      [READINESS 2026-08-31: RP6. Five edits, not three - section 3's preamble
+      names `[tally.mesh]` as the ONE optional section, and section 3.9's last
+      line is a forward reference to `[tracks]` that becomes a back reference.]
   T10 `TrackSpec` in scenario.hpp, the validation rules beside the tally
       block, the reader (kSectionNames +1, the optional one-shot section) and
       the writer's tail, with the round-trip tests. The minimal fixture in
@@ -4547,6 +4566,11 @@ G4d - THE SCENARIO SEAM (T9-T11)
   T11 RunSetup owns the recorder; compile() builds it; make_simulation passes
       it. test_run_setup gains the hand-wired-vs-compiled A/B for the track
       list, the way it already carries one for the tallies.
+      [READINESS 2026-08-31: RP7 and RP8. The new validation rules continue at
+      R31, `enabled` stays the first key `[tracks]` writes (T12's fixture
+      matches on it), and a setup run TWICE now appends the same tracks a
+      second time - consistent with the tallies, invisible to the CLI, and owed
+      a sentence in run_setup.hpp and an edge_cases entry at T13.]
 
 G4d GATE: the format document reviewed BEFORE the parser exists (T9, the M9
      precedent - the document is the thing being reviewed); round-trip green
@@ -4585,6 +4609,13 @@ G4e - THE SURFACE AND CLOSE-OUT (T12-T13)
       file exists either way, and only its contents depend on the switch.
       If this moves the lean process-case count, the floor in
       tests/CMakeLists.txt moves with it (the rule stated there).
+      [READINESS 2026-08-31: RP9, RP10 and RP11. tracks.csv is written under
+      --csv and is NOT added to the cross-thread comparison - see the gate
+      correction below; the memory line the recorder's share goes on is inside
+      `if(mesh != nullptr)` today, so a recording run with no mesh prints
+      nothing until T12 gives it its own condition; the process-case floor is
+      36 against a lean count of 38, so it is recounted here rather than
+      assumed to have room.]
   T13 Close-out: ARCHITECTURE.md (the recorder and Instrumentation as seams,
       the line at :875 that says "G4's recorder is next" updated to say it
       landed), docs/edge_cases.txt (the caps' visible behaviours, the
@@ -4592,13 +4623,26 @@ G4e - THE SURFACE AND CLOSE-OUT (T12-T13)
       Phase 9 roadmap row, README if the CLI surface changed, and the measured
       numbers: the recorder's cost per scored move at its default caps, and
       the pool's added footprint, both RUN in the session that records them.
+      [READINESS 2026-08-31: RP12. The document debt is bigger than this list -
+      G4a's record names FOUR owed edge_cases entries and two ARCHITECTURE.md
+      seams on top of the three named here, and G4c adds RP8's re-run behaviour
+      and the partial's two new refusal doors. RP12 is the checklist. The
+      footprint half of the measurement has a first reading already: 1.53 MiB
+      reserved per recorder at the default caps, ~16.8 MiB at eight threads
+      (RP10) - re-measure rather than quote it.]
 
 G4e GATE: tracks.csv written under --csv ALWAYS, with its header and no rows
      when recording is off, and its process cases green in both arms - the
      committed cask and the derived tracks-ON fixture; the three counters on
      summary.csv beside the G2-D10 four, so a truncated picture says so; the
-     cross-thread CSV comparison green WITH tracks.csv in it and its rules
-     case extended, the way G3c extended it for mesh_slice.csv; the
+     cross-thread CSV comparison green with tracks.csv DELIBERATELY EXCLUDED
+     from the compared set, the exclusion written at the script beside
+     electron_spectrum.csv's and for the same reason [CORRECTED 2026-08-31,
+     RP9: this item used to ask for tracks.csv IN the comparison and its rules
+     case extended, and that cannot be met - the committed cask records
+     nothing, so the file has no data rows in either arm, and the rules case's
+     non-zero scan reads a COORDINATE where every other compared file has a
+     score. T8's two-axis case buys more than the comparison would have]; the
      process-case floor consistent with the lean count; the usage text and
      README matching the flags that exist; ARCHITECTURE.md, edge_cases.txt
      and the write-up's roadmap row updated IN THE COMMITS OF THE CODE THEY
@@ -4634,11 +4678,17 @@ G4b
 G4c
   T6  engine/include/nse/sim/chunk_partial.hpp, engine/src/sim/
       chunk_partial.cpp, engine/src/sim/simulation.cpp (transport_chunk's
-      three loop constructions), tests/engine/sim/test_chunk_partial.cpp.
+      three loop constructions), tests/engine/sim/test_chunk_partial.cpp, and
+      tests/engine/transport/test_instrumentation_wiring.cpp - the last added
+      2026-08-31 (RP1): its final case asserts that a Simulation records
+      NOTHING, and T6 is the commit that makes that false.
   T7  engine/include/nse/sim/run_options.hpp, engine/src/sim/simulation.cpp
       (the `observe` lambda and its two call sites), cli/src/main.cpp,
       tests/engine/sim/test_reduction.cpp and test_async_run.cpp.
-  T8  tests/engine/sim/test_reduction.cpp and tests/engine/transport/ only.
+  T8  tests/engine/sim/test_reduction.cpp and tests/engine/transport/, plus
+      tests/CMakeLists.txt - added 2026-08-31 (RP5): the `[threads]` floor
+      moves with the tagged case, and the Catch2 source list is explicit, so a
+      new case FILE is a second edit to it.
 
 G4d
   T9  docs/scenario_format.md only.
@@ -5301,6 +5351,301 @@ Numbers here were RUN, in the session that recorded them - the G1/G2 rule. A
     the G4 plan dispatches at the STAGE gate rather than at a part gate. A
     recorder is a `std::vector` push on the hot path, so ASan/UBSan over it is
     worth having before the stage closes.
+
+
+G4c - G4e READINESS PASS - WHAT THE CODE SAYS (2026-08-31)
+==========================================================
+
+What this section is: the exercise the G4 plan opened with, run again over the
+three parts that have NOT landed, against the source G4b left rather than the
+source the plan was written over in July. That first pass found five things in
+D7 and every one was cheaper to find there than at the keyboard; this one finds
+twelve. Two of them are gate items that CANNOT BE MET AS WRITTEN, one is a
+commit that would leave the tree red on a `[committed]` case, and the rest are
+places where the plan leaves a signature, a fixture or a document edit to be
+settled at the keyboard - which is the same thing as settling it badly.
+
+T1-T13 AND THE FIVE PARTS DO NOT MOVE. Nothing here changes what a commit is
+for; it changes what a commit must touch, and it decides four questions the plan
+asks without answering. Each finding says the plan's claim, what the code says,
+and the decision - and where a decision reverses something the plan states, it
+says so in as many words rather than quietly disagreeing with it next door.
+
+  RP1  T6 makes a committed case false and does not list the file.
+  RP2  T6's two signatures are undecided; decided here.
+  RP3  The invariance case can pass without touching the mechanism.
+  RP4  T7's frozen moment has an arithmetic; use it.
+  RP5  T8's file list omits tests/CMakeLists.txt.
+  RP6  T9's document edits are five, not three.
+  RP7  T10's rule numbers start at R31, and the writer's key order is load
+       bearing at T12.
+  RP8  A second run of one setup appends the tracks again (new behaviour, owed
+       a note).
+  RP9  tracks.csv CANNOT join the cross-thread CSV comparison. Gate corrected.
+  RP10 The CLI's footprint line is inside `if(mesh != nullptr)`.
+  RP11 T12's floors, counted.
+  RP12 T13's document debt is bigger than T13's list.
+
+G4c (T6 - T8)
+-------------
+
+RP1. T6 MAKES A COMMITTED CASE FALSE, AND ITS FILE LIST DOES NOT SAY SO. THIS
+    IS THE ONE FINDING THAT WOULD HAVE LEFT THE TREE RED.
+    tests/engine/transport/test_instrumentation_wiring.cpp ends with "G4 T3 - a
+    Simulation takes the wiring and hands it to nobody yet"
+    (`[transport][instrumentation][wiring][committed]`), whose last line is
+    `require_untouched(recorder)` - the recorder reached Simulation's member and
+    went no further. T6 is the commit that makes that false ON PURPOSE, and
+    T6's file inventory names only test_chunk_partial.cpp.
+    The case is not deleted, it is TURNED OVER: same A/B (unwired against wired,
+    stored moments `==` and draw count equal), and `require_untouched` becomes
+    the `require_recorded` the loop-level arms next door already use - which
+    makes it the first case in the suite that says a COMPILED run records. Its
+    name loses "and hands it to nobody yet". T6's file list gains
+    tests/engine/transport/test_instrumentation_wiring.cpp, and G4c's scope
+    check gains it beside tests/.
+    The general rule, since this is the second stage to meet it: a part whose
+    whole claim is "X does not happen yet" ships a case asserting X does not
+    happen, and the part that makes X happen owns that case.
+
+RP2. T6's TWO SIGNATURES ARE UNDECIDED IN THE PLAN AND ARE DECIDED HERE, in the
+    shape that leaves all 32 existing `merge_into` call sites and all 11
+    existing `ChunkPartial(...)` constructions compiling unchanged:
+
+      explicit ChunkPartial(const transport::Tallies &master,
+                            transport::Instrumentation instr = {});
+      void merge_into(const transport::Tallies &master, AuditMoments &audit,
+                      transport::Instrumentation instr = {}) const;
+
+    A TRAILING DEFAULTED `instr` IS THE PRECEDENT AND NOT A CONVENIENCE: it is
+    exactly what T3 did to the three loops and to Simulation, for the reason
+    G4-D14 gives - every pre-G4 call site compiles unchanged and takes no branch
+    it did not take before. The partial stores NOTHING about the master's
+    instrument, the way it stores nothing about the master's tallies; the
+    instrument arrives at each door beside the wiring it belongs to.
+    THE DEFAULT IS ONLY SAFE BECAUSE OF THE REFUSAL THAT COMES WITH IT, and
+    without it this shape would be the quiet defect: a partial holding a
+    recorder folded into a master with none would drop a chunk's tracks in
+    silence. It is refused, with `require_same_slot`'s message and for
+    `require_same_slot`'s reason - present on one side and not the other means
+    this partial was cloned from a different wiring - in BOTH directions.
+    Three more rules, each one an existing rule read over the new member:
+      * SELF-MERGE IS REFUSED WITH THE OTHER CHECKS, not left to
+        TrackRecorder::merge's own throw. `require_disjoint`'s all-or-nothing
+        sentence is the reason: a refusal must leave the master untouched, and
+        a throw from inside the fold leaves it holding some slots and not
+        others. The check is `master.tracks == &*tracks_`.
+      * THE OPEN-TRACK REFUSAL IS PART OF THE CHECK BLOCK, not of the merge, so
+        that the G4c gate's "the refusal THROUGH THE PARTIAL" is a refusal that
+        has folded nothing - the same door `dirty()` and MeshTally's `settled()`
+        already stand at.
+      * `clear()` REFUSES AN OPEN TRACK the way it refuses a dirty tally, and
+        before it clears anything. A partial half-cleared by a refusal is a
+        worse object than the one that was refused (chunk_partial.cpp says so
+        already; the recorder joins the `open` disjunction).
+
+RP3. THE INVARIANCE CASE CAN BE WRITTEN SO THAT IT PASSES WITHOUT TOUCHING THE
+    MECHANISM IT IS FOR - which is G4-O3's warning one level more concrete than
+    G4-O3 puts it, and it is about the CAPS rather than about the axes.
+    The default caps are `max_histories = 8` and the default chunk is 1024, so
+    at any sane chunk size EVERY recorded history lives in chunk 0: one partial
+    ever holds a track, the merge across partials is a no-op, and the total cap
+    never truncates anything. A case built on the defaults would compare two
+    identical single-partial results at two chunk sizes and go green having
+    exercised neither the ordered concatenation nor the prefix truncation.
+    T8's case therefore has to CHOOSE its caps and its chunk sizes so that:
+      * the recorded histories SPAN AT LEAST THREE CHUNKS at the smaller chunk
+        size - so the ascending-index concatenation is what puts the list in
+        order, rather than one partial having held it all along;
+      * the two chunk sizes are not multiples of one another (3 and 7, say),
+        so the partial boundaries genuinely fall in different places;
+      * `max_vertices` BITES - the recorded histories produce more vertices than
+        it allows - so the prefix truncation runs and both drop counters come
+        back non-zero. A truncation that never happens is the half of G4-D6
+        nothing else in the stage tests.
+    And the assertion is over the WHOLE state, not the track count: the vertex
+    array position for position and energy for energy, the track array field for
+    field including `truncated` and `end`, and the three counters. A count
+    matching at two chunk sizes is exactly what a wrong prefix would also do.
+
+RP4. T7's FROZEN MOMENT IS ARITHMETIC, AND THE CASE SHOULD ASSERT IT AT THAT
+    MOMENT RATHER THAN AT "SOME LATER CALLBACK". Recording is gated on
+    `p.history < max_histories` and chunks merge in ascending index, so the last
+    chunk that can carry a recorded history is index
+    `(max_histories - 1) / chunk`, and the track set is COMPLETE from the first
+    callback with `chunks_done` greater than that. RunProgress carries
+    `chunks_done`, so the observer can compute the moment it is asserting
+    instead of hard-coding a callback number - which matters because the cadence
+    is a race above one thread (G2-O7) and the case wants to run above one.
+    Two more things the case needs, both from the code rather than from the
+    plan: `observer_interval_seconds = 0`, or the throttle can swallow every
+    callback in a short run; and the observer must snapshot ONCE and then
+    compare sizes and counters, never copy the track set per call, which is
+    G4-O4's mitigation demonstrated in the one place G4 can demonstrate it.
+
+RP5. T8's FILE LIST OMITS tests/CMakeLists.txt AND THE GATE ASKS FOR IT.
+    `NSE_THREADS_CASE_FLOOR` is 16 today (tests/CMakeLists.txt:463, and 16
+    cases carry `[threads]` - counted), and T8 moves it. The Catch2 source list
+    is explicit rather than globbed, so a NEW case file under
+    tests/engine/transport is a second edit to the same file.
+    `NSE_CATCH_CASE_FLOOR` (450) is a floor and needs nothing.
+
+G4d (T9 - T11)
+--------------
+
+RP6. T9's DOCUMENT EDITS ARE FIVE, NOT THREE. The plan names the new section
+    3.10, section 5's ordered list and section 6's promise. The two it does not
+    name are both places where the document currently states something that
+    stops being true the moment `[tracks]` exists:
+      * SECTION 3's PREAMBLE names `[tally.mesh]` as the ONE optional section
+        ("Every section below except `[shell]` / `[shell.material]` and
+        `[tally.mesh]` appears exactly once and is required"). `[tracks]` joins
+        that sentence, or the document says a section it defines is required
+        when the reader treats it as optional;
+      * SECTION 3.9's LAST LINE is a forward reference - "`[tracks]` (stage G4)
+        will take the same shape" - and becomes a back reference to 3.10.
+    Both are one line each. They are listed because the M9 precedent T9 rests on
+    is that the DOCUMENT is the thing being reviewed, and a document that
+    contradicts itself in two places is not a reviewable one.
+
+RP7. TWO CONCRETE NUMBERS T10 NEEDS AND THE PLAN LEAVES TO BE LOOKED UP.
+      * THE VALIDATION RULES CONTINUE AT R31. The highest today is R30
+        (engine/src/sim/scenario_validate.cpp), so `[tracks]`'s rules are R31
+        onward - one hard-error case each, as the gate says.
+      * `enabled` MUST BE THE FIRST KEY `[tracks]` WRITES, and that is not
+        cosmetic: T12's tracks-ON fixture is derived at configure time by the
+        same asserted `string(REPLACE)` that builds the mesh-off one, which
+        matches the literal `"[tracks]\nenabled = false"`. The plan's key order
+        already puts `enabled` first; this says why it may not be reshuffled
+        later without moving the fixture with it. (The substitution is asserted,
+        so a reshuffle FAILS the configure rather than silently building the
+        wrong fixture - which is the property that makes writing this down a
+        convenience rather than a safety net.)
+
+RP8. A BEHAVIOUR G4d CREATES THAT NOTHING IN THE TREE RECORDS: ONE SETUP RUN
+    TWICE APPENDS THE TRACKS AGAIN. tally_set.hpp's "ONE SETUP, ONE RUN" already
+    says a second `run(n)` re-scores the identical sample into the same
+    accumulators - the means hold still and the error bars shrink. With a
+    recorder owned by the RunSetup (T11) the second run appends a SECOND COPY of
+    the same tracks, truncated by the total cap wherever it lands, and nothing
+    refuses it: the master's tracks are all closed, so the merge door has
+    nothing to object to. That is consistent with the tallies and it is not a
+    defect; it is invisible to `nse_cli` (one setup, one run) and it is exactly
+    what a GUI pressing Run twice would hit. It owes an edge_cases.txt entry at
+    T13 and a sentence in run_setup.hpp beside the one the tallies already have.
+
+G4e (T12 - T13)
+---------------
+
+RP9. tracks.csv CANNOT JOIN THE CROSS-THREAD CSV COMPARISON, AND THE G4e GATE
+    ITEM THAT SAYS IT DOES IS CORRECTED HERE. This is the finding that reverses
+    a gate, so both halves of the reason are spelled out.
+    The gate says "the cross-thread CSV comparison green WITH tracks.csv in it
+    and its rules case extended, the way G3c extended it for mesh_slice.csv".
+    scripts/check_cross_thread_csv.cmake runs `nse_cli run examples/cask.nse` at
+    two thread counts and byte-compares a fixed list of files, and it refuses
+    two shapes of green-over-nothing that tracks.csv would arrive in:
+      * RULE 3 REJECTS A FILE WITH NO DATA ROWS, and the committed cask carries
+        `[tracks] enabled = false` (T10, deliberately), so tracks.csv is a
+        header and nothing else in BOTH arms. That is precisely why
+        electron_spectrum.csv is already excluded, in a comment that says so:
+        "Byte-comparing it would add a fourth green tick over nothing - which is
+        exactly what rule 3 refuses elsewhere in this file".
+      * RULE 3's SCAN READS THE SECOND-TO-LAST COLUMN AS THE SCORE, because
+        every file it compares ends `,<score>,<rel_error>`. tracks.csv ends
+        `,z_cm,energy_MeV`. A coordinate is not a score: a source on the axis
+        with a beam along it records a whole run of tracks at z = 0, so the rule
+        would fail a perfect file - and where it passed it would be asserting
+        that a coordinate is non-zero, which is not a claim anyone wants.
+        The tail-reading is what makes that script independent of a file's
+        column count and of a comma inside a cell label; a file with a different
+        tail shape is the one thing it cannot absorb.
+    THE DECISION: tracks.csv is written under --csv like every other file and is
+    NOT in the compared set. The exclusion goes in the script beside
+    electron_spectrum.csv's, with this reason, because an exclusion nobody wrote
+    down is indistinguishable from an oversight. The rules case
+    (tests/process/check_cross_thread_csv_rules.cmake) is NOT extended: a file
+    that is not compared has no rule to drive, and a fifth fixture there would
+    assert a rule that does not run.
+    WHAT PAYS FOR IT, so the stage does not lose a check it was counting on:
+    T8's engine-level case already covers BOTH axes (threads and chunk size),
+    which is strictly more than the CSV check would have bought - that check
+    varies the thread count only. If a PROCESS-level pin is still wanted, the
+    shape is a script test over T12's derived tracks-ON fixture comparing
+    tracks.csv across two thread counts AND two chunk sizes, at a history count
+    small enough to keep the suite fast; it is not in the gate, and it is
+    Lucas's call whether it is worth a second cask run in the ordinary suite.
+
+RP10. THE CLI's FOOTPRINT LINE IS INSIDE `if(mesh != nullptr)`, so G4-O2's "the
+    CLI's footprint line should learn the recorder's share at T12" needs its own
+    condition: a recording run with no mesh prints nothing today. T12 prints the
+    recorder's share whenever a recorder is wired, mesh or no mesh, from
+    `reduction_pool_slots` - the same function, for G3c-D11's reason.
+    THE NUMBER IS UNREMARKABLE AND IT WAS MEASURED HERE RATHER THAN ESTIMATED
+    (x86-64 Linux, g++ 13.3.0, this container, 2026-08-31): `sizeof(Track)` is
+    48 bytes and `sizeof(TrackVertex)` 32, and the constructor reserves
+    `max_vertices` of EACH - so a recorder at the default caps reserves
+    20000 x 80 = 1.53 MiB, and at eight threads (11 pool slots including the
+    master) the run holds about 16.8 MiB of recorder. That answers G4-O2's
+    question in the direction it hoped for. Two things to say with the figure at
+    T13 rather than instead of it: it is a RESERVATION and not a high-water mark
+    (a run recording ten short tracks holds the same 1.53 MiB), and the track
+    array is the larger half because it is reserved to the VERTEX cap - every
+    track holds at least its entry vertex, so that is the only bound the caps
+    give, and it is deliberately loose.
+
+RP11. T12's FLOORS, COUNTED SO THE COMMIT DOES NOT HAVE TO GUESS.
+    `NSE_PROCESS_CASE_FLOOR` is 36; the comment beside it records a lean count
+    of 38 on a Linux host with app OFF, so there are two of slack before T12
+    adds anything. The rule at that floor is that a change MOVING the lean count
+    carries it, so T12 recounts and sets it - slack is not a budget to spend.
+
+RP12. T13's DOCUMENT DEBT IS BIGGER THAN T13's LIST, and the missing half is
+    already itemised one section up. G4a's record names four behaviours owing
+    edge_cases.txt entries - an out-of-scope history counted nowhere; a track
+    dropped whole when the budget is spent; `open()` meaning "unfinished since
+    the last clear()" rather than "open right now"; and a merge refusing two
+    recorders whose history gates differ - plus ARCHITECTURE.md not knowing the
+    recorder and Instrumentation are seams, plus the line at :875. T13's own
+    list (the caps' visible behaviours, the collinear-skip rule, the
+    start-weight-only convention) overlaps the first of those and misses the
+    rest. T13 owes: G4a's four, G4c's two new ones (RP8's re-run, and the
+    partial's refusal doors), its own three, ARCHITECTURE.md's two seams and
+    the :875 line. Written out here so the close-out is a checklist rather than
+    a recollection.
+
+WHAT THE PASS CHECKED AND FOUND RIGHT
+-------------------------------------
+Recorded because a readiness pass that lists only its findings leaves the rest
+looking unchecked, and the next reader would check them again.
+  * T7's SIX IMPLEMENTERS ARE SIX, and they are where G4-D15 says: cli/src/
+    main.cpp's StderrProgress, four in tests/engine/sim/test_reduction.cpp
+    (Recorder, CancelAfter, Thrower, ForeignCanceller) and one in
+    test_async_run.cpp (ThrowingObserver). AsyncRun implements RunObserver
+    nowhere - it forwards the caller's - so G4-D11's "AsyncRun does not change
+    at all" survives T7 as well as T11. run_options.hpp forward-declares
+    `struct Tallies`, and the new parameter needs `struct Instrumentation`
+    beside it and nothing more.
+  * T6's "transport_chunk's three loop constructions" is three: TransportLoop,
+    ElectronLoop and the optional NeutronLoop, all built from `into.view()` and
+    all taking a trailing `Instrumentation` since T3.
+  * THE PREFIX ARGUMENT HOLDS ARITHMETICALLY, checked case by case against
+    TrackRecorder::merge rather than taken from G4-D6: a partial that filled and
+    dropped, a master that cuts a track mid-way, and a master with no room at
+    all each leave the same tracks, the same `truncated` flags and the same two
+    drop counters as one sequential recorder over the same history sequence.
+    That is what makes the chunk-invariance claim testable rather than hopeful,
+    and it is why RP3 is about the caps and not about the merge.
+  * `sizeof(transport::Instrumentation)` is 8 and the static_assert beside
+    Tallies' is live; the recorder is movable, so `std::optional<TrackRecorder>`
+    and `clone_empty()` compose as G4-D8 assumes.
+  * THE DERIVED-FIXTURE IDIOM T12 NEEDS EXISTS AND IS ASSERTED
+    (tests/CMakeLists.txt's cask_no_mesh.nse), the byte-exact `print` case
+    (`COMPARE_STDOUT_TO=examples/cask.nse`) and the writer's fixed-point case
+    are both where T10's correction says they are, and the reader's optional
+    one-shot section idiom is one `else if` beside `tally.mesh`.
+  * NOTHING IN app/ IMPLEMENTS RunObserver OR TOUCHES THE RECORDER, so G4-D14's
+    "any app code at all" fence costs nothing to keep through T13.
 
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
