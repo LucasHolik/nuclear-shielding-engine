@@ -2959,7 +2959,42 @@ PHASE 9 G4c — THE RECORDER THROUGH THE REDUCTION
   picture short by exactly one chunk and nothing to say so. ACCEPTABLE because
   it is refused rather than absorbed: `require_same_instrument` throws
   `std::invalid_argument` with `require_same_slot`'s message and for its
-  reason. The mirrored direction (a master recording, a partial cloned from a
-  wiring without one) is refused too, and it is the one that would otherwise
-  dereference a null. Pinned by "G4 T6 - a recorder on one side of the fold and
-  not the other is refused" (test_chunk_partial.cpp).
+  reason. THAT is the direction that would otherwise dereference a null - the
+  fold is `instr.tracks->merge(*tracks_)`, so a recording partial and a master
+  with no recorder is a null call, which is what the mutation drive saw when
+  the check was removed. The mirrored direction (a master recording, a partial
+  cloned from a wiring without one) is refused too, and its failure is the
+  quiet one: the fold is guarded on the PARTIAL's recorder, so it would simply
+  do nothing and leave the master a chunk short. Pinned by "G4 T6 - a recorder
+  on one side of the fold and not the other is refused"
+  (test_chunk_partial.cpp).
+
+* AND THE SAME DOOR REFUSES TWO RECORDERS THAT ARE PICTURES OF DIFFERENT
+  HISTORY SETS, which `TrackRecorder::merge` already refuses on its own. Both
+  refusals stand, and the duplication is the point: the recorder's throw comes
+  from INSIDE `ChunkPartial::merge_into`'s fold, by which time every tally has
+  been merged, so on its own it breaks the all-or-nothing rule the whole check
+  block exists for - the master ends up holding a chunk's tallies without its
+  tracks, which no caller can unwind and no later result looks wrong from.
+  `require_same_history_gate` therefore stands with the other checks. The
+  reduction's pool cannot produce a mismatch (`clone_empty()` carries the
+  caps); a hand-wired caller can, and `ChunkPartial` is public engine API. The
+  VERTEX caps are deliberately not checked - they are a budget the recorder's
+  merge absorbs (G4-D6), and an unequal one degrades the picture rather than
+  corrupting it. Pinned by "G4 T6 - a fold whose two recorders are different
+  pictures is refused before anything is merged" (test_chunk_partial.cpp),
+  which asserts the master untouched down to the audit.
+
+* A `Simulation` RUN TWICE WITH THE SAME RECORDER RECORDS THE SAME HISTORIES
+  TWICE. Since G4c T6 the driver folds each chunk's tracks into the master
+  wiring it was constructed with, exactly as it folds the tallies - and for a
+  tally a second run is more statistics, while for a recorder it is the SAME
+  history index appearing twice in a list whose whole claim is that it is
+  ascending and a function of the caps alone. A second run whose master is
+  already full records nothing at all and inflates the drop counters instead.
+  ACCEPTABLE AT THIS STAGE, and named rather than left to be found: a
+  hand-wired caller owns the recorder it built and can clear() it between
+  runs, which is the same freedom it has over its tallies. What is owed is the
+  seam that takes the choice away from the caller - a `RunSetup` that OWNS a
+  recorder (G4d T11), where the re-run behaviour has to be decided rather than
+  inherited, together with its sentence in run_setup.hpp.
