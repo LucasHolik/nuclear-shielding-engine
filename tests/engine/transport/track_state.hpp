@@ -23,12 +23,14 @@
 // be told WHICH field of WHICH track moved, and a caller asserting a pooled
 // recorder is a fresh one wants a bool.
 
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/transport/particle.hpp"
 #include "nse/transport/track_recorder.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace nse_test
 {
@@ -124,6 +126,51 @@ inline void record_track(
     r.vertex({p.position.x, 0.0, static_cast<double>(i + 1)},
              p.energy - 0.1 * static_cast<double>(i + 1));
   r.end_track(reason);
+}
+
+// THE WITNESS FOR V-P9e (G4-D4): re-score one history's recorded polylines into
+// `witness`, one straight segment per consecutive pair of vertices.
+//
+// A track-length tally cannot testify that the vertices are WHERE the particle
+// was - it stores lengths per cell and no positions at all - so the instrument
+// is a SECOND MESH laid over the same grid the loop scored. Two spatial
+// pictures that must agree voxel for voxel; the comparison fails on a vertex in
+// the wrong place, on a segment never recorded and on one recorded twice, none
+// of which any total could see. This is the instrument G3-D8 established for
+// the mesh's own sub-move placement, turned on the recorder - and it is here,
+// beside same_state, because the loop-level case (test_track_flight.cpp) and
+// the run-level one (test_track_reduction.cpp) must be witnessing the same
+// claim rather than two similar ones.
+//
+// THE WEIGHT IS THE TRACK'S START WEIGHT, WHICH IS ONLY SOUND IN ANALOG
+// TRANSPORT. A vertex carries position and energy and not weight (G4-D5),
+// because weight changes mid-track under implicit capture, roulette and
+// splitting - so every case that compares against a mesh runs with the variance
+// reduction off, where the weight a track started with is the weight it kept.
+//
+// THE ENERGY IS THE SEGMENT'S LAST VERTEX'S - vertex i for the segment from
+// i-1 to i - which is the corrected reading of G4-D5 (track_recorder.hpp).
+inline void score_history_into(nse::tally::MeshTally &witness,
+                               const nse::transport::TrackRecorder &r,
+                               std::uint64_t history)
+{
+  const std::vector<nse::transport::TrackVertex> &v = r.vertices();
+  for(const nse::transport::Track &t : r.tracks())
+  {
+    if(t.history != history)
+      continue;
+    for(std::size_t i = 1; i < t.vertex_count; ++i)
+    {
+      const nse::core::Vec3 &a = v[t.first_vertex + i - 1].position;
+      const nse::core::Vec3 &b = v[t.first_vertex + i].position;
+      const nse::core::Vec3 delta = b - a;
+      const double length = delta.norm();
+      if(length == 0.0)
+        continue; // a degenerate move lays no length anywhere
+      witness.score(a, delta * (1.0 / length), length,
+                    v[t.first_vertex + i].energy, t.start_weight);
+    }
+  }
 }
 
 } // namespace nse_test

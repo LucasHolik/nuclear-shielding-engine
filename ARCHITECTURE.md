@@ -907,7 +907,15 @@ which is the stage's headline seam:
   knob — a scenario file does not carry one, so every committed expectation
   runs at 1024. `RunObserver` is the one interface a GUI implements to
   watch a run — called from inside the merge critical section, so the tallies
-  it is handed are valid for the call's duration and for nothing longer.
+  it is handed are valid for the call's duration and for nothing longer. Since
+  G4c it is handed the run's INSTRUMENTS beside them (`transport::Instrumentation`,
+  G4-D15): the same lock, the same window, the same three clauses, plus one the
+  recorder brings — snapshot what you need, never copy the track set per call,
+  because the window is the merge critical section. What it buys is the property
+  a live track panel rests on: the recorded set is COMPLETE AND UNCHANGING from
+  the first callback after chunk `(max_histories - 1) / chunk` has merged. It is
+  a struct rather than a `TrackRecorder *` precisely so a second instrument
+  changes no signature and breaks no implementer.
   `AsyncRun` puts a run on a thread of its own and is the Run button's engine
   half: start / request_cancel / running / wait, a state machine whose every
   entry is a refusal rather than a surprise, and a destructor that cancels and

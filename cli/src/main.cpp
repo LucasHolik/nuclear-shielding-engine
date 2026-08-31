@@ -384,7 +384,8 @@ class StderrProgress final : public nse::sim::RunObserver
 {
 public:
   void on_progress(const nse::sim::RunProgress &p,
-                   const nse::transport::Tallies &) override
+                   const nse::transport::Tallies &,
+                   const nse::transport::Instrumentation &) override
   {
     std::cerr << "  progress : " << p.histories_done << " / "
               << p.histories_requested << " histories, " << p.chunks_done
