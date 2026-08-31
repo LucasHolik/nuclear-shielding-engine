@@ -91,7 +91,7 @@ public:
   Slab()
   {
     water_.bind(lib_);
-    geo_.emplace(std::vector<double>{0.0, 8.0},
+    geo_.emplace(std::vector<double>{0.0, 20.0},
                  std::vector<const data::Material *>{&water_});
   }
 
@@ -110,7 +110,11 @@ private:
       data::Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
   std::optional<geometry::SlabGeometry> geo_;
   physics::ProcessManager pm_ = physics::make_photon_processes();
-  transport::PencilBeam beam_{2.0, {0.001, 0, 0}, {1, 0, 0}};
+  // 1 MeV into twenty centimetres of water is about 1.4 mean free paths, so
+  // most histories scatter at least once and a track is a polyline rather than
+  // a straight line with two ends - which is what gives the witness mesh and
+  // the truncation something to be right about.
+  transport::PencilBeam beam_{1.0, {0.001, 0, 0}, {1, 0, 0}};
   transport::LoopConfig cfg_;
 };
 
@@ -122,11 +126,11 @@ const Slab &slab()
 
 // The tallies an arm scores into, owned. Hand-wired like half the suite, which
 // is the wiring the partial has to serve too (G2-D4).
-const tally::MeshGrid kGrid({0.0, -4.0, -4.0}, {8.0, 4.0, 4.0}, 16, 8, 8);
+const tally::MeshGrid kGrid({0.0, -6.0, -6.0}, {20.0, 6.0, 6.0}, 20, 6, 6);
 
 struct Wiring
 {
-  tally::TrackLengthTally flux{8.0 * 8.0 * 8.0};
+  tally::TrackLengthTally flux{20.0 * 12.0 * 12.0};
   tally::MeshTally mesh{kGrid, tally::MeshResponse{}};
 
   transport::Tallies view()
@@ -320,6 +324,215 @@ TEST_CASE("G4 T7 - an observer on a run with no recorder is handed a null one",
 
   REQUIRE(watcher.calls > 0);
   REQUIRE(watcher.always_null);
+}
+
+// --- T8: V-P9e in full -------------------------------------------------------
+
+TEST_CASE("G4 T8 - the recorded polyline through the reduction is the segments "
+          "the flux tally booked",
+          "[sim][reduction][tracks][committed]")
+{
+  // THE RUN-LEVEL HALF OF V-P9e's FIRST CLAIM. G4b pinned the loop-level half
+  // with a recorder handed to one loop by hand and one history at a time; what
+  // the fold adds is that the polyline arrives as a CONCATENATION of per-chunk
+  // pieces, each written by a different partial and shifted into place by the
+  // merge's index arithmetic. A shift computed wrongly would leave every track
+  // naming somebody else's vertices - which no total could see, and which the
+  // witness mesh sees immediately.
+  //
+  // EVERY HISTORY OF THE RUN IS RECORDED here (max_histories == the run's N),
+  // and that is what makes the comparison possible at all: the run's mesh is
+  // scored by every history, so a recorder covering only some of them would
+  // have nothing to be compared against. "A chosen history" is the loop-level
+  // wording; at run level the assertable generalisation is all of them.
+  constexpr std::uint64_t kHistories = 60;
+  constexpr std::uint64_t kChunk = 7; // 9 chunks, the last one short
+  Wiring w;
+  TrackRecorder rec(TrackCaps{kHistories, 8192, 40000});
+  const sim::RunResult r = run_arm(w, rec, kHistories, kChunk, 3);
+  REQUIRE(r.histories == kHistories);
+
+  // The run is a real one: every history recorded, nothing dropped, every
+  // track closed, and the merged list in ascending history order.
+  CHECK_FALSE(rec.open());
+  CHECK(rec.tracks_dropped() == 0);
+  CHECK(rec.vertices_dropped() == 0);
+  REQUIRE(rec.tracks_recorded() >= kHistories);
+  REQUIRE(rec.vertices().size() > 2 * rec.tracks_recorded());
+  std::uint64_t previous = 0;
+  for(const transport::Track &t : rec.tracks())
+  {
+    REQUIRE(t.history >= previous); // the concatenation put them in order
+    REQUIRE(t.history < kHistories);
+    REQUIRE(t.end != transport::TrackEnd::unknown);
+    REQUIRE(t.first_vertex + t.vertex_count <= rec.vertices().size());
+    previous = t.history;
+  }
+
+  // THE POLYLINE'S TOTAL LENGTH IS THE FLUX TALLY'S TOTAL TRACK LENGTH - the
+  // identity in its scalar form, necessary and on its own not sufficient.
+  double polyline = 0.0;
+  const std::vector<transport::TrackVertex> &v = rec.vertices();
+  for(const transport::Track &t : rec.tracks())
+    for(std::size_t i = 1; i < t.vertex_count; ++i)
+      polyline +=
+          (v[t.first_vertex + i].position - v[t.first_vertex + i - 1].position)
+              .norm();
+  const double booked =
+      w.flux.results(0).mean() * static_cast<double>(kHistories);
+  REQUIRE(booked > 0.0);
+  // A tolerance and not `==`: a segment's length is recomputed here as |b - a|
+  // where the loop passed the sampled `d` it already held. Everything about
+  // WHERE it went is exact.
+  REQUIRE_THAT(polyline, Catch::Matchers::WithinRel(booked, 1e-12));
+
+  // AND IT IS THE SAME LENGTH IN THE SAME PLACES. The witness mesh is scored
+  // from the MERGED recorder, one commit per history so the two meshes group
+  // their samples the same way, and then compared voxel for voxel.
+  tally::MeshTally witness(kGrid, tally::MeshResponse{});
+  for(std::uint64_t h = 0; h < kHistories; ++h)
+  {
+    score_history_into(witness, rec, h);
+    witness.commit();
+  }
+  witness.settle();
+
+  REQUIRE(w.mesh.settled()); // the fold settles the master
+  REQUIRE(witness.voxels() == w.mesh.voxels());
+  std::size_t touched = 0;
+  for(std::size_t voxel = 0; voxel < w.mesh.voxels(); ++voxel)
+  {
+    const tally::MomentAccumulator &a = w.mesh.voxel_results(voxel);
+    const tally::MomentAccumulator &c = witness.voxel_results(voxel);
+    INFO("voxel " << voxel);
+    REQUIRE(a.count() == c.count());
+    if(a.mean() == 0.0 && c.mean() == 0.0)
+      continue;
+    ++touched;
+    REQUIRE_THAT(c.mean(), Catch::Matchers::WithinRel(a.mean(), 1e-9));
+  }
+  // The comparison had something to compare: a picture of two lit voxels would
+  // agree with almost anything.
+  REQUIRE(touched > 20);
+}
+
+TEST_CASE("V-P9e: the recorded set is identical across thread counts AND "
+          "chunk sizes",
+          "[sim][reduction][tracks][threads][committed]")
+{
+  // BOTH AXES, NAMED SEPARATELY (G4-D6, G4-O3). Thread-count invariance is what
+  // V-P9a asks of every tally; CHUNK-SIZE invariance is what no tally has - the
+  // chunk selects a tally's summation order - and the recorder's whole claim is
+  // that its output is a function of the three caps ALONE. A case written to
+  // V-P9a's thread-count shape would not see a total cap that had quietly
+  // become a function of the chunk, which is the most likely place in this
+  // stage for a green suite to hide a real difference.
+  //
+  // THE CAPS AND THE CHUNK SIZES ARE CHOSEN AGAINST RP3's THREE CONDITIONS,
+  // because at the DEFAULT caps every recorded history lands in chunk 0 and a
+  // case built on them would compare two single-partial runs having exercised
+  // neither the concatenation nor the truncation:
+  //   * 3 and 7 are not multiples of one another, so the partial boundaries
+  //     genuinely fall in different places;
+  //   * the recorded histories span at least three chunks at the smaller size
+  //     (asserted below, not assumed), so the ascending-index concatenation is
+  //     what puts the list in order rather than one partial having held it all;
+  //   * `max_vertices` BITES, so the prefix truncation runs and both drop
+  //     counters come back non-zero. A truncation that never happens is the
+  //     half of G4-D6 nothing else in the stage tests.
+  constexpr std::uint64_t kHistories = 72;
+  constexpr std::uint64_t kRecorded = 60;
+  constexpr std::uint64_t kSmallChunk = 3;
+  constexpr std::uint64_t kLargeChunk = 7;
+  static_assert((kRecorded - 1) / kSmallChunk >= 2,
+                "the recorded histories must span at least three chunks at the "
+                "smaller chunk size, or the concatenation is never exercised");
+  static_assert(kLargeChunk % kSmallChunk != 0 &&
+                    kSmallChunk % kLargeChunk != 0,
+                "the two chunk sizes must not be multiples of one another, or "
+                "the partial boundaries fall in the same places");
+
+  // THE TOTAL CAP IS MEASURED RATHER THAN GUESSED. A hard-coded number would be
+  // a bet on how many vertices this data library's physics produces - and a bet
+  // that lost SILENTLY in the direction that matters, by never truncating. So
+  // one roomy run says how many vertices the recorded histories attempt, and
+  // the cap is set below it; that it really is below is then asserted.
+  std::size_t attempted = 0;
+  {
+    Wiring probe;
+    TrackRecorder roomy(TrackCaps{kRecorded, 8192, 200000});
+    run_arm(probe, roomy, kHistories, kSmallChunk, 1);
+    REQUIRE(roomy.vertices_dropped() == 0);
+    REQUIRE(roomy.tracks_dropped() == 0);
+    attempted = roomy.vertices().size();
+  }
+  REQUIRE(attempted > 100);
+  const std::size_t kTotalCap = attempted * 3 / 5;
+  REQUIRE(kTotalCap < attempted); // the truncation will bite
+
+  struct Arm
+  {
+    std::uint64_t chunk;
+    unsigned threads;
+  };
+  const Arm arms[] = {
+      {kSmallChunk, 1}, {kSmallChunk, 2}, {kSmallChunk, 3}, {kSmallChunk, 8},
+      {kLargeChunk, 1}, {kLargeChunk, 2}, {kLargeChunk, 3}, {kLargeChunk, 8},
+  };
+
+  std::vector<std::unique_ptr<TrackRecorder>> recorded;
+  std::vector<std::unique_ptr<Wiring>> wirings;
+  for(const Arm &arm : arms)
+  {
+    wirings.push_back(std::make_unique<Wiring>());
+    recorded.push_back(
+        std::make_unique<TrackRecorder>(TrackCaps{kRecorded, 8192, kTotalCap}));
+    const sim::RunResult r = run_arm(*wirings.back(), *recorded.back(),
+                                     kHistories, arm.chunk, arm.threads);
+    REQUIRE(r.histories == kHistories);
+  }
+
+  // THE TRUNCATION HAPPENED, on the first arm and therefore - since the arms
+  // are asserted identical below - on all of them. Without this the comparison
+  // would be over eight untruncated pictures and G4-D6's prefix rule would go
+  // untested at run level.
+  REQUIRE(recorded[0]->vertices_dropped() > 0);
+  REQUIRE(recorded[0]->tracks_dropped() > 0);
+  REQUIRE(recorded[0]->vertices().size() == kTotalCap);
+  // AND THE SURVIVING PREFIX SPANS SEVERAL CHUNKS at the smaller size, which is
+  // the condition that makes the ordered concatenation the thing being tested.
+  const std::uint64_t highest = recorded[0]->tracks().back().history;
+  REQUIRE(highest / kSmallChunk >= 2);
+
+  // EVERY ARM, WHOLE STATE: the vertex array position for position and energy
+  // for energy, the track array field for field including `truncated` and
+  // `end`, and the three counters. A count matching at two chunk sizes is
+  // exactly what a wrong prefix would also do (RP3).
+  for(std::size_t i = 1; i < recorded.size(); ++i)
+  {
+    INFO("chunk " << arms[i].chunk << ", threads " << arms[i].threads
+                  << " against chunk " << arms[0].chunk << ", threads "
+                  << arms[0].threads);
+    INFO(track_state_difference(*recorded[i], *recorded[0]));
+    REQUIRE(same_state(*recorded[i], *recorded[0]));
+  }
+
+  // THE NEGATIVE CONTROL. A gate that compares eight things must be shown to be
+  // capable of going red, or it is only a check that eight runs happened: the
+  // same comparison against a recorder gated at a DIFFERENT number of histories
+  // has to fail. (A different seed would do it too and is not used here - the
+  // seed lives in the fixture, and a picture of a different scope is the
+  // difference this gate is most nearly blind to.)
+  Wiring narrow_wiring;
+  TrackRecorder narrow(TrackCaps{kRecorded / 2, 8192, kTotalCap});
+  run_arm(narrow_wiring, narrow, kHistories, kSmallChunk, 2);
+  REQUIRE_FALSE(same_state(narrow, *recorded[0]));
+
+  // V-P9i, WHICH COULD NOT BE MET BEFORE T6 AND IS MET HERE: in Debug the
+  // strict per-history energy audit runs inside the worker, so these nine runs
+  // are the arm of it that has a recorder live. It is not a separate assertion
+  // because it cannot be - the assertion is in the engine, and this is the case
+  // that reaches it.
 }
 
 #endif // NSE_TEST_DATA_DIR
