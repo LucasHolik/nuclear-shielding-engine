@@ -1169,3 +1169,50 @@ TEST_CASE("G4 T6 - clear leaves a partial's recorder as good as a fresh clone",
   CHECK(same_state(a, b));
   REQUIRE(a.tracks_recorded() == 3);
 }
+
+TEST_CASE("G4 T6 - a fold whose two recorders are different pictures is "
+          "refused before anything is merged",
+          "[sim][chunk][tracks]")
+{
+  // THE FOURTH REFUSAL, AT THIS DOOR RATHER THAN THE RECORDER'S. A partial
+  // cloned from one wiring's caps and folded into another's is the same
+  // mistake `require_same_instrument` catches when one side has no recorder at
+  // all - and TrackRecorder::merge does refuse it. That is not enough, for
+  // exactly the reason the self-merge check is hoisted out of the recorder
+  // too: the recorder's throw comes from INSIDE the fold, after every tally
+  // has already been merged, and leaves the master holding a chunk's tallies
+  // without its tracks - a state no caller can unwind and no later result
+  // looks wrong from. The pool cannot produce it (clone_empty() carries the
+  // caps); a hand-wired caller can, and this file's all-or-nothing sentence
+  // has to be true for both.
+  Wiring master;
+  const Tallies mv = master.view();
+  TrackRecorder wide(kCaps);
+  TrackCaps narrow_caps = kCaps;
+  narrow_caps.max_histories = kCaps.max_histories / 2;
+  TrackRecorder narrow(narrow_caps);
+
+  ChunkPartial partial(mv, Instrumentation{&narrow});
+  run_history(partial.view(), partial.audit(), 0);
+  settle(partial.view());
+  record_track(*partial.instrumentation().tracks, 0, 3);
+
+  REQUIRE_THROWS_AS(
+      partial.merge_into(mv, master.audit, Instrumentation{&wide}),
+      std::invalid_argument);
+  // ALL OR NOTHING: not one tally, and not the audit either.
+  REQUIRE(master.transmission.results().count() == 0);
+  REQUIRE(master.uncollided.results().count() == 0);
+  REQUIRE(master.audit.source.count() == 0);
+  REQUIRE(wide.tracks_recorded() == 0);
+
+  // The vertex caps are NOT shape and are not refused: they are a budget the
+  // recorder's own merge absorbs, so a fold whose gates agree still works.
+  TrackCaps same_gate = narrow_caps;
+  same_gate.max_vertices_per_track = narrow_caps.max_vertices_per_track / 2;
+  TrackRecorder tighter(same_gate);
+  REQUIRE_NOTHROW(
+      partial.merge_into(mv, master.audit, Instrumentation{&tighter}));
+  REQUIRE(tighter.tracks_recorded() == 1);
+  REQUIRE(master.transmission.results().count() == 1);
+}
