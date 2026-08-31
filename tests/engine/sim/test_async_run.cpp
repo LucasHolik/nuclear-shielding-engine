@@ -77,7 +77,8 @@ std::unique_ptr<RunSetup> setup_for(std::uint64_t histories)
 struct ThrowingObserver : nse::sim::RunObserver
 {
   void on_progress(const nse::sim::RunProgress &,
-                   const nse::transport::Tallies &) override
+                   const nse::transport::Tallies &,
+                   const nse::transport::Instrumentation &) override
   {
     throw std::runtime_error("observer said no");
   }

@@ -2927,3 +2927,39 @@ PHASE 9 G4b — THE TRACK RECORDER'S PUSH SITES
   unclaimed space is one straight segment" (test_track_flight.cpp): the witness
   mesh must show length in the very voxels the loop's own mesh reads exactly
   zero in, which a recorder that simply LOST the crossing would fail.
+
+
+PHASE 9 G4c — THE RECORDER THROUGH THE REDUCTION
+-------------------------------------------------
+
+* A PARTIAL THAT ABANDONED A TRACK CAN NEVER BE FOLDED OR CLEARED AGAIN - it
+  is a dead object, deliberately. `TrackRecorder::open()` is sticky until
+  `clear()` (a track begun and then left behind by the next `begin_track()`
+  rather than closed by an `end_track()` sets `unfinished_`, which the state
+  machine cannot un-set), and at G4c T6 `ChunkPartial::clear()` joined
+  `merge_into()` in refusing an open track - before it clears anything, on the
+  all-or-nothing rule the dirty-tally refusal already follows. So the one
+  operation that could reset the flag is the one the flag refuses.
+  ACCEPTABLE, and the alternative is worse: a `clear()` that swallowed it would
+  return a partial to the pool as though its chunk had finished, and the loop
+  exit that skipped its `end_track()` would never be heard from again - which
+  is exactly the "half-drawn path filed beside whole ones" G4-D8 exists to
+  stop. The state is also unreachable in a real run: the fold is what fails the
+  run, and `Simulation::run`'s catch block does NOT return a throwing worker's
+  partial to the pool. Pinned by "G4 T6 - a track begun and abandoned closes
+  the partial for good" (test_chunk_partial.cpp), which asserts both refusals.
+
+* THE FOLD REFUSES A RECORDER PRESENT ON ONE SIDE AND NOT THE OTHER, IN BOTH
+  DIRECTIONS, and that refusal is what makes `merge_into`'s trailing defaulted
+  `instr` safe rather than a trap. The argument is defaulted so that all 32
+  pre-G4 call sites compile unchanged (G4-D14, T3's precedent); the failure
+  mode a default brings is a caller that simply forgot it, and for a recorder
+  that failure is SILENT - a partial holding a chunk's tracks folded into a
+  master with no recorder drops them with no number moving anywhere, leaving a
+  picture short by exactly one chunk and nothing to say so. ACCEPTABLE because
+  it is refused rather than absorbed: `require_same_instrument` throws
+  `std::invalid_argument` with `require_same_slot`'s message and for its
+  reason. The mirrored direction (a master recording, a partial cloned from a
+  wiring without one) is refused too, and it is the one that would otherwise
+  dereference a null. Pinned by "G4 T6 - a recorder on one side of the fold and
+  not the other is refused" (test_chunk_partial.cpp).
