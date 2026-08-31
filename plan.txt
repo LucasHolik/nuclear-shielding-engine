@@ -4939,9 +4939,10 @@ cheaper to state here than to rediscover:
     THAT LAST SENTENCE WAS FALSE AND IS WHAT G4b BUILT ON. The breaks were
     five; the EXITS were seven, because the loop condition can go false in the
     body (in-flight annihilation kills the positron inside proc->sample()).
-    See the correction at G4-D7 above, and G4b's own record - kept here
-    rather than deleted, because a note recording what was believed is more
-    useful than one silently rewritten into what turned out to be true.
+    See the correction at G4-D7 above, and "STAGE G4b - AS LANDED" below -
+    kept here rather than deleted, because a note recording what was believed
+    is more useful than one silently rewritten into what turned out to be
+    true.
   * EVERY EXIT MUST CLOSE THE TRACK, not merely name it. Since the first review
     a recorder that had a track begun and never ended refuses to merge for the
     rest of the chunk - deliberately - so a missed end_track() on one rare exit
@@ -4987,6 +4988,319 @@ Numbers here were RUN, in the session that recorded them - the G1/G2 rule. A
     is a self-test that depends on the box the way CLAUDE.md says a check must
     not. It is owed its own change.
 
+
+STAGE G4b - AS LANDED (T4-T5 only; G4 IS NOT CLOSED)
+====================================================
+
+What this section is: the record that used to live in changes.txt, retired into
+the plan on G1's, G2's, G3's and G4a's model now that the branches it described
+have merged. The working file is gone; what a G4c reader needs is here, and the
+detail it carried is where that model puts it - the defect-by-defect account in
+the commit messages, the two behaviours it discovered in docs/edge_cases.txt
+(written in the change that found them, unlike G4a's four, which are still
+owed), and every claim below pinned by a case in the suite rather than by prose.
+
+READ THE HEADING. This is PART TWO OF FIVE. The two transport loops now record
+into a recorder A TEST HANDS THEM BY HAND, and that is the whole of it: nothing
+in the reduction clones or merges one, no Simulation passes one on, no observer
+can read one mid-run, no scenario file has a `[tracks]` section and no CSV
+carries a vertex. The single-threaded path is the only one that has been asked
+to work. The G4 STAGE GATE above is NOT met and G4 is not closed - V-P9e's
+refined form is tested at the LOOP level only, the chunk-size axis (G4-O3) is
+still untested because nothing yet rides the reduction, and the sanitiser leg
+has not been dispatched since G3c. A reader who wants a track out of a compiled
+run still wants G4c.
+
+WHY T4 AND T5 WERE ALONE IN A PART. They are the only two commits in the whole
+stage that CAN move a physics number or an RNG stream, and both are supposed to
+move neither. Everything else in G4 is structurally incapable of it. The part
+was drawn that way so that "did this change a number?" was the only question a
+reviewer opening the branch had to hold in their head, and the answer is no -
+asserted arm against arm rather than assumed.
+
+THE PART IN ONE PARAGRAPH. Each loop gained three things and no more:
+`begin_track()` where it receives the particle, ONE vertex beside the flux and
+mesh scores, and one `TrackEnd reason` local assigned immediately before each
+exit, with a single `end_track()` after the loop and one at the early return.
+The flight loop is one implementation behind two public loops, so T4 served
+photons and neutrons at once; the electron loop is its own file and its own
+commit, because a condensed-history step is not a straight line and the
+vertices have to be the SUB-MOVES the loop already decomposes the step into
+rather than the step's endpoint. The recorded polyline is asserted to be where
+the particle actually went by re-scoring it into a second mesh and comparing the
+two pictures voxel for voxel.
+
+HOW IT LANDED
+-------------
+T4 and T5, one commit per loop IMPLEMENTATION as the plan puts them, then TWO
+review branches over the merged result - the same shape G4a took, and both
+reviews earned their place.
+  * THE FIRST REVIEW (claude/review-changes-txt-yad13k) FOUND AN EXIT THAT
+    NAMED NO REASON, and it is the finding this part exists to hand forward.
+    The electron loop has SEVEN exits, not the six T5 counted: a hard event can
+    destroy the primary inside `ElectronProcess::sample()` - in-flight
+    annihilation (E5, D-E5-3) does - and the loop then left through the
+    `while(p.alive)` CONDITION rather than through a `break`, so G4-D7's "one
+    local named immediately before each exit" mechanism never named it. With a
+    recorder wired that ABORTED a Debug run on end_track()'s assertion and
+    filed `end == unknown` in Release, both driven at the commit. Neither of
+    T4's and T5's end-reason censuses could see it, because neither wires an
+    ElectronProcessManager at all, so `Stop::hard` is unreachable in the
+    configurations they build. The fix is `if(!p.alive) { reason =
+    TrackEnd::absorbed; break; }` immediately after the hard event's deposit,
+    with nothing between it and the `continue` it replaces - species-blind on
+    purpose, so a later process that kills its primary cannot re-open the hole.
+    The same review moved test_track_flight.cpp's `#endif` to the foot of the
+    file (it closed one case early, and compiled only because
+    tests/CMakeLists.txt defines NSE_TEST_DATA_DIR unconditionally) and fixed
+    both witness helpers, which binned a segment by its FIRST vertex's energy -
+    the reading this branch exists to correct, inert under a mode-A witness and
+    wrong anyway. It also paid the part gate's one outstanding item, the full
+    Debug suite.
+  * THE SECOND REVIEW (claude/review-changes-txt-l7sfiw) FOUND THE ENGINE
+    CORRECT and turned the first review's finding back on the flight loop's own
+    census. A census over end REASONS is not a census over EXITS: T4's drives
+    six of the loop's ten, one per reason, so the four that share a reason with
+    another exit pass it whatever they name. Two of those four are now driven
+    ("G4 T4 review - the two exits no configuration above drove name their
+    reasons"), each with a discriminator the exit sharing its reason could not
+    satisfy - the early return's tracks hold EXACTLY ONE VERTEX because it
+    never scores a move, and the importance-crossing kill's end ON the
+    interface, with roulette and implicit capture off so the crossing is the
+    only thing in the loop that can produce `rouletted` at all. Both were
+    driven against a mutation, and under each the rest of [tracks] - the census
+    included - stayed GREEN, which is the measurement the case rests on. The
+    other two exits are named in the case as not constructible: the
+    `!isfinite(d_bound)` probe needs the particle ON the outermost surface with
+    find_cell still reporting it inside, and `!isfinite(d)` needs a cell whose
+    Sigma_t is zero, which no committed material has anywhere in its window.
+    The same review corrected three documents that had drifted from the code -
+    see "what the reviews corrected in prose", below.
+
+THE DECISIONS THAT ARE NOT PLUMBING
+-----------------------------------
+
+1. G4-D5 IS ONE OFF ABOUT WHICH VERTEX CARRIES A SEGMENT'S ENERGY, AND THE
+   CORRECTION IS THE ONE THING IN T4 THAT REACHED A G4a FILE. D5's substance is
+   right and is kept: a segment must carry the energy the flux tally booked for
+   it, and the way to get that is to push the vertex AT the flux score with the
+   energy the score used. But the vertex pushed beside segment i's score is
+   segment i's ENDPOINT, not its start - so the energy belongs to the segment
+   ARRIVING at a vertex, not the one leaving it. "A segment's energy is its
+   FIRST vertex's" is therefore wrong from the second segment on, where it is
+   wrong by a real amount: after a Compton scatter the outgoing segment is
+   booked at a LOWER energy than the one that arrived at the same point. The
+   entry vertex agrees with both readings, which is exactly why the error is
+   easy to miss. NOT ARGUED, MEASURED: folding the recorded polyline into a
+   BINNED flux tally's own bins reproduces its per-bin track length exactly
+   under the corrected reading, and the two cases (one per loop, because the
+   electron loop reaches the identity by a different route) REQUIRE that the
+   other reading disagrees. No behaviour changed - the push site is where D5
+   says to put it either way; three comments in track_recorder.hpp did.
+   G6 COLOURS THE SEGMENT FROM VERTEX i-1 TO VERTEX i BY VERTEX i's ENERGY.
+
+2. AN EXIT COUNT IS NOT A `break` COUNT, AND THIS IS THE SENTENCE TO CARRY
+   FORWARD RATHER THAN EITHER NUMBER. G4-D7 counted eight breaks in the flight
+   loop where there are nine (G4a found that; it holds), and five in the
+   electron loop where there are five breaks but SEVEN exits. Both counts are
+   corrected at G4-D7 above. The rule that finds the second kind of error is
+   not counting again: it is asking of every call in the body whether it can
+   kill the primary. Two ways of missing an exit are now on record and they are
+   not the same mistake - docs/edge_cases.txt separates them.
+
+3. ONE `break` WITH TWO REASONS IS NAMED, NOT REPEATED. The energy floor and
+   the weight floor share a single exit in the flight loop; `below_floor` is
+   hoisted into a named bool. It was already the LEFTMOST operand of the `||`
+   and therefore always evaluated, so no call, no order and no stream moves,
+   and the exit can say which floor it hit without asking the policy twice.
+
+4. THE ELECTRON LOOP'S SUB-MOVE LIST IS THE RECORDER'S TOO, AND THE ENDPOINT IS
+   RECOMPUTED. G4-D10 widens the `note()` gate from "a mesh is wired" to "a mesh
+   or a recorder is wired" and consumes the same array in the same place the
+   mesh scores from - no new decomposition, no second definition of what the
+   four move shapes are. The wrinkle the plan does not mention: `note()` runs
+   BEFORE the move, so it records an origin, a direction and a length and
+   cannot record where the move landed. The endpoint is therefore `origin +
+   direction * length`, which is the very expression the advance evaluated,
+   component for component. THAT IS A CLAIM, SO THE DEBUG LEG CHECKS IT, on
+   every step of every electron case: the LAST sub-move's recomputed endpoint
+   must equal the position the step actually left the particle at. It holds in
+   every move shape, the legacy boundary-limited one included, where the
+   direction is rotated AFTER the move and `note()` has already captured the
+   pre-rotation one.
+
+5. THE WITNESS FOR "WHERE" IS A SECOND MESH, because a flux tally cannot be
+   one: a TrackLengthTally stores lengths per cell and no positions at all, so
+   it can testify to how much and not to where. A mesh consumes (origin,
+   direction, length) and lays the length down where the segment went, so
+   re-scoring the RECORDED polyline into a mesh identical to the one the loop
+   scored gives two spatial pictures that must agree voxel for voxel. That
+   fails on a vertex in the wrong place, on a segment never recorded and on one
+   recorded twice - none of which any total could see. It is the instrument
+   G3-D8 established for the mesh's own sub-move placement, turned on the
+   recorder, and both loops use it.
+   THE VOID CASE IS THE SAME INSTRUMENT READ THE OTHER WAY: across unclaimed
+   space the loop deliberately skips position assignments, so the two pictures
+   must DIFFER there and only there. Asserted POSITIVELY - the witness must
+   show length in the very voxels the loop's own mesh reads exactly zero in -
+   rather than as "no vertex sits in the gap", which is also true of a recorder
+   that lost the crossing altogether.
+
+6. THE SYNTHETIC STRONG SCATTERER IS A SHARED FIXTURE, on cask_harness.hpp's
+   precedent. G3b built it inside test_mesh_transport.cpp's anonymous
+   namespace; G4b's recorder asserts the SAME placement over the same medium,
+   because G4-D10 is G3-D8 with the picture itself as the casualty. Two copies
+   of "a strongly scattering material" would be free to drift into two
+   different media while both files went on claiming to test the same
+   mechanics, so it moved to tests/engine/transport/
+   electron_scattering_fixture.hpp - everything `inline`, so two translation
+   units including it is not an ODR problem, and no case changed.
+
+WHAT THE REVIEWS CORRECTED IN PROSE
+-----------------------------------
+Kept as its own list because the project has now paid twice for a document that
+states a guarantee the code does not keep, and both payments were in this stage.
+  * track_recorder.hpp said a segment's energy is its FIRST vertex's, in three
+    places (decision 1).
+  * Both witness helpers binned by the first vertex's energy - decision 1's own
+    failure mode, reproduced inside decision 1's own commit.
+  * engine/src/physics/electron_process.cpp said "the loop's while(p.alive)
+    exits without the at-rest terminate()", which is the sentence the first
+    review quoted as its evidence and which stopped being true when that review
+    made the loop leave by a named `break`. Its substance (no double
+    annihilation) is unchanged and kept.
+  * plan.txt's G4-D7 and its "WHAT G4b INHERITS" note carried the electron-loop
+    count that produced the defect, and "WHAT G4b INHERITS" asserted in as many
+    words that that count was right. Corrected in place rather than deleted -
+    what was believed and what turned out to be true are two different facts.
+  * docs/edge_cases.txt filed the miscounted flight-loop break and the electron
+    loop's non-`break` exit as one phenomenon. They are not: the first is fixed
+    by counting again, the second could not be found by any count of `break`s.
+  * test_track_electron.cpp's cutoff paragraph quoted a residual range of
+    "0.5 cm - some eighteen mean free paths" four lines above the paragraph
+    warning against exactly that kind of prose number, and its own
+    `REQUIRE(r_res > 0.5)` agreed with neither reading. The material reports
+    0.836897 cm against a transport cross section of 35.85/cm - some THIRTY
+    mean free paths - measured in the session that recorded it.
+
+DIVERGENCES FROM THE PLAN, ALL DECLARED
+---------------------------------------
+1. T4's SCOPE CHECK SAYS "flight_loop.hpp, electron_loop.cpp and tests/ -
+   NOTHING ELSE", AND T4 ALSO TOUCHED track_recorder.hpp. Comments only
+   (decision 1). The fence's PURPOSE is kept - the diff cannot move a number,
+   because no code changed - but the letter of it was broken, and leaving the
+   header would have reproduced in the same file the exact fault both G4a
+   reviews found.
+2. THE PLAN'S FILE LIST SAYS "plus tests" AND THE TESTS ARE FOUR FILES: two new
+   case files, one new fixture header (decision 6), and edits to the wiring A/B
+   and to test_mesh_transport.cpp, which gives the fixture up. All within
+   tests/, which is what the list allows.
+3. THE PLANNED FOUR NEW CASES BECAME TEN. The plan names the A/B, the
+   draw-index pin, the booked-segment comparison, the void-gap case and the
+   electron positional case. The additions are the two end-reason censuses
+   (G4-O5 has no other guard in Release), the two energy-convention cases
+   (decision 1, which did not exist as a question until the code was read
+   against the plan), and one case per review - the electron loop's seventh
+   exit and the flight loop's undriven ones.
+
+WHAT G4b DID NOT TOUCH
+----------------------
+Any number and any RNG stream, which is the part's whole claim: the wiring A/B
+runs the same histories twice, unwired against a live recorder, and asserts the
+flux tally's STORED state bit-for-bit (count, mean, M2, max, `==` on doubles
+deliberately) and the RNG DRAW COUNT equal, for the photon loop, the neutron
+loop, and the electron loop in ALL THREE MS MODES. Also untouched: ChunkPartial,
+transport_chunk, commit/settle, Simulation's drive (it still stores the wiring
+and hands it to nobody - the A/B's fourth arm still asserts that recorder
+UNTOUCHED, and a recorder with tracks in it there would mean a part had leaked
+forwards), the scenario seam, the CLI, the app, and every physics number.
+
+STILL OPEN AFTER G4b
+--------------------
+G4-O1 unchanged from G4a (mitigated, not discharged). G4-O2, G4-O4 and G4-O6 are
+untouched. G4-O5 - the end reason has no consumer until G6 - is guarded now
+rather than not at all: `unknown` is asserted absent per track in EVERY build by
+four dedicated cases (an end-reason census per loop, plus a review case per
+loop) and by all three arms of the wiring A/B, which is what stops a field with
+no consumer rotting where the Debug assertion is not present to catch it.
+G4-O3 IS STILL COMPLETELY UNTESTED: the
+chunk-size axis is the most likely place in the stage for a green suite to hide
+a real difference, and nothing has tested it because until G4c nothing rides the
+reduction.
+
+WHAT G4c INHERITS
+-----------------
+Four things found while building and reviewing G4b that the next part needs, and
+that are cheaper to state here than to rediscover:
+  * THE LOOP-LEVEL HALF OF V-P9e IS DONE AND THE RUN-LEVEL HALF IS NOT. The
+    recorded polyline equals the segments the flux tally booked - total length
+    to 1e-12 and the witness mesh voxel for voxel - single-threaded, with the
+    recorder handed to the loop by hand. T8 owes the same claim through the
+    REDUCTION, plus the two axes G4b could not reach: threads 1/2/3/8 and TWO
+    CHUNK SIZES. The second is the one a case written to V-P9a's shape would
+    silently omit (G4-O3).
+  * "THE DEBUG PER-HISTORY ENERGY AUDIT STILL STRICT WITH A RECORDER LIVE"
+    (V-P9i) COULD NOT BE MET AT G4b AND IS G4c's FIRST ASSERTABLE MOMENT. The
+    audit runs inside Simulation; Simulation stores the Instrumentation and
+    hands it to nobody until T6 teaches transport_chunk to clone and pass it.
+    The audit is live and strict over every Debug case G4b ran and none of them
+    can have a recorder inside it. Re-read this item at G4c rather than
+    treating it as discharged.
+  * THE OPEN-TRACK REFUSAL IS EXERCISED OVER THE RECORDER IN ISOLATION ONLY.
+    G4-D8's door is a different door from T2's, and the G4c gate asks for the
+    refusal THROUGH THE PARTIAL. Nothing in G4b goes near it.
+  * NO CASE CARRIES THE `[threads]` TAG YET. NSE_THREADS_CASE_FLOOR is still
+    16 and G4b added no [threads] case, so the tsan job still exercises no
+    recorder at all. T8 adds at least one and MOVES THE FLOOR WITH IT.
+
+VERIFICATION, AND WHAT WAS NOT RE-RUN
+-------------------------------------
+Numbers here were RUN, in the session that recorded them - the G1/G2 rule. A
+4-core Linux box, g++ 13.3.0, NSE_WERROR=ON throughout.
+  * T4 as merged: Release 631/631. T5 (the implementation branch tip): Release
+    635/635, against 627 before the branch, re-measured rather than quoted.
+    That branch could NOT finish a full Debug run on its container and said so
+    rather than rounding it up - what it had was the whole tree clean under
+    -Werror plus 144 Debug cases over [tracks],[wiring],[electron],[mesh].
+  * After the first review: Release 636/636 and the FULL DEBUG SUITE 636/636 in
+    975 s, which paid the part gate's one outstanding item. Its new case driven
+    against the defect in both builds - Debug SIGABRT on end_track()'s
+    assertion, Release `REQUIRE(tr.end != TrackEnd::unknown)` red at history 5,
+    both green with the fix in. All three thread-safety drivers green through
+    check_thread_safety_all.py, which the part owed because it changes the
+    engine's AST.
+  * After the second review: Release 637/637 and Debug 637/637, its two
+    mutation drives with the rest of [tracks] green under each, all three
+    thread-safety drivers green again, clang-format 22.1.8 clean. Plus an
+    out-of-suite probe kept out of the repo because it is a search rather than
+    an assertion: 1170 tracks over configurations no committed case builds -
+    photon importance splitting AND roulette together, a particle born in
+    unclaimed space that never enters, one that enters across a void gap, one
+    that leaves sideways into vacuum, and electrons AND positrons in all three
+    MS modes with delta rays, bremsstrahlung and in-flight annihilation open at
+    once - with no `unknown` and no open recorder, in Release and again against
+    the Debug engine with both new assertions live. That last combination is
+    one the suite does not make: T5's cases wire no process manager, and the
+    review case that does runs MS off.
+  * NSE_BUILD_APP=ON AND app-smoke, WHICH G4a's RECORD SAID G4b OWED RATHER
+    THAN INHERITED: paid at the close-out by running the WHOLE Linux CI leg
+    natively (scripts/ci-linux.sh, all five jobs, exit 0) -
+    build-test Release app ON 640/640, engine-headless app OFF 637/637,
+    app-smoke 60 frames under xvfb + llvmpipe, debug-build Debug app ON
+    640/640, and lint in full (clang-format 22.1.8 over 226 files, ruff 0.16.1
+    format and check over tools/data_pipeline and scripts/lint, and all three
+    thread-safety drivers). The three cases between 637 and 640 are the nse_app
+    process cases, as at G4a.
+    AND G4a's ONE PRE-EXISTING LINT FAILURE DID NOT REPRODUCE. Its record notes
+    check_thread_safety_selftest.py failing one of its own assertions on that
+    container; here all 75 are green. It is a self-test that depends on the box,
+    which is what that record said it was - so the entry stands as a thing owed
+    its own change, not as something G4b fixed.
+  * NOT RUN AT ANY POINT IN G4b: every non-Linux platform, both arm64 runners,
+    and THE SANITISER LEG, which has not been established since G3c and which
+    the G4 plan dispatches at the STAGE gate rather than at a part gate. A
+    recorder is a `std::vector` push on the hot path, so ASan/UBSan over it is
+    worth having before the stage closes.
 
 VALIDATION GATES (V-P9a - V-P9j)
 --------------------------------
