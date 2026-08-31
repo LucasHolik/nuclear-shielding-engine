@@ -1,0 +1,492 @@
+STAGE G4c - THE REDUCTION, THE LIVE READ AND THE GATE (T6-T8 of G4)
+===================================================================
+
+WHAT THIS FILE IS. The working record of G4c, in the place G1, G2, G3a-c, G4a
+and G4b kept theirs. It is not a second copy of anything: when the stage is done
+it RETIRES INTO plan.txt as "STAGE G4c - AS LANDED" and this file goes away,
+which is what happened to every record before it. Until then plan.txt's G4
+section is the plan and this file is what was actually built.
+
+ONE BRANCH SO FAR: `claude/part-g4c-implementation-qbibsx`, three commits, no
+review branch yet. If a review follows, its section goes at the FOOT of this
+file rather than folded into the prose above it - the G4a and G4b model, and for
+their reason: what the part claimed when it landed and what a second pair of
+eyes found afterwards are two different facts, and a record that quietly rewrote
+the first into the second would lose the more useful one.
+
+READ THE HEADING. This is PART THREE OF FIVE. A COMPILED RUN NOW RECORDS, at any
+thread count and any chunk size, and an observer can read the track list while
+the run is still going. That is the whole of it. No scenario file has a
+`[tracks]` section, `compile()` builds no recorder, no RunSetup owns one, no CSV
+carries a vertex and the app is untouched. Every recording run in the tree is
+still HAND-WIRED: a caller builds a TrackRecorder, passes `Instrumentation{&rec}`
+to the Simulation constructor and reads it back afterwards. The scenario seam is
+G4d's (T9-T11), the CLI export and the documents G4e's (T12-T13). This is the
+sixth deliberate resting place of Phase 9 and it is not a release: the G4 STAGE
+GATE is not met and G4 is not closed.
+
+WHAT THIS PART EXISTS TO CATCH. G4b's two commits were alone in a part because
+they were the only two that could move a physics number. This part is the
+opposite: NO physics number can move here - the recorder scores into no tally -
+and the failure it exists to catch is a TRACK LIST THAT DEPENDS ON HOW THE WORK
+WAS DIVIDED. That is a different failure with a different instrument (invariance
+across thread counts AND chunk sizes, not an A/B against a recorder-off arm),
+which is why the plan split it away from G4b in the first place.
+
+
+THE PART IN ONE PARAGRAPH
+-------------------------
+
+G4b left three loops that record into a recorder handed to them by hand, and a
+driver that stored the instrument wiring and gave it to nobody. T6 is the line
+between those two facts: `ChunkPartial` gains the recorder as a member - cloned
+empty per pool slot, folded back into the master in ascending chunk index,
+cleared for re-use - so each worker writes into its own and the shared one is
+touched only under the merge lock. T7 hands the master wiring to the observer
+beside the master tallies it already hands over, which is the only race-free way
+to read a running recorder. T8 is the part's gate written down as cases: V-P9e
+in full, on both axes, each driven against a mutation.
+
+
+THE COMMITS
+-----------
+
+T6  1cc1ec5  G4c T6: the recorder rides the chunked reduction
+T7  43fdbca  G4c T7: the observer is handed the run's instruments
+T8  b1f67aa  G4c T8: V-P9e in full, on both axes
+
+One commit per work package, in the plan's order and within the plan's scope
+check. The suite is green at all three.
+
+THE READINESS PASS CARRIED THIS PART, AND IT IS WORTH SAYING BEFORE THE
+DECISIONS. RP1 named the committed case T6 would otherwise have left red; RP2
+decided the two signatures and the refusal that makes them safe; RP3 decided the
+caps and the chunk sizes T8's invariance case needs; RP4 gave T7's frozen moment
+its arithmetic; RP5 named the file the gate asks for and the plan's list omitted.
+All five were used as written. None of them turned out to be wrong at the
+keyboard, which is the return on an exercise that cost one session and no code.
+
+
+THE FIVE DECISIONS THAT ARE NOT PLUMBING
+----------------------------------------
+
+1. THE OPEN-TRACK REFUSAL IS A `std::logic_error` AT THE PARTIAL'S DOOR AND A
+   `std::invalid_argument` AT THE RECORDER'S, AND THE DIFFERENCE IS DELIBERATE
+   RATHER THAN AN OVERSIGHT. chunk_partial.cpp already draws that line and it is
+   worth reading before adding to it: a WIRING mismatch - a slot present on one
+   side, a master that is the partial itself - is `invalid_argument`, because
+   the caller wired something wrong; a STATE that is not ready to fold - a dirty
+   tally, an unsettled mesh - is `logic_error`, because the object is right and
+   the moment is wrong. An unfinished track is a chunk that did not finish, so
+   it takes the second. TrackRecorder's own merge has no such distinction to
+   make (it has one door and every refusal at it is about the recorder it was
+   handed) and throws `invalid_argument` for all of them.
+   THE THREE NEW REFUSALS THEREFORE SPLIT TWO/ONE: present-on-one-side and
+   self-merge are `invalid_argument`, the unfinished track is `logic_error`.
+
+2. A PARTIAL THAT ABANDONED A TRACK IS A DEAD OBJECT, AND THE DEADLOCK IS THE
+   RIGHT ANSWER. `TrackRecorder::open()` is STICKY until `clear()` - a track
+   begun and then left behind by the next `begin_track()` rather than closed by
+   an `end_track()` sets `unfinished_`, which the state machine cannot un-set -
+   and T6 makes `ChunkPartial::clear()` refuse an open track, before it clears
+   anything, the way it already refuses a dirty tally. So the one operation that
+   could reset the flag is the one the flag refuses, and such a partial can
+   never be folded and never be cleared again.
+   THAT IS NOT A TRAP, IT IS THE POINT. A `clear()` that swallowed it would hand
+   the partial back to the pool as though its chunk had finished, and the loop
+   exit that skipped its `end_track()` would never be heard from again - which
+   is exactly the "half-drawn path filed beside whole ones" G4-D8 exists to
+   stop. The state is also unreachable in a real run: the fold fails the run
+   first, and `Simulation::run`'s catch block deliberately does NOT return a
+   throwing worker's partial to the pool. Written into docs/edge_cases.txt with
+   both halves of the argument, because a refusal with no way out is exactly the
+   kind of behaviour a later reader would otherwise "fix".
+
+3. THE INVARIANCE CASE MEASURES ITS OWN TOTAL CAP RATHER THAN HARD-CODING ONE.
+   RP3's third condition is that `max_vertices` must BITE - a truncation that
+   never happens is the half of G4-D6 nothing else in the stage tests - and a
+   hard-coded cap is a bet on how many vertices this data library's physics
+   produces. It is a bet that loses SILENTLY in the direction that matters: too
+   high and nothing truncates, the case stays green, and the prefix rule goes
+   untested at run level. So one roomy PROBE run says how many vertices the
+   recorded histories attempt, the cap is set to three fifths of that, and both
+   that the cap is below the attempt and that both drop counters came back
+   non-zero are asserted.
+   MEASURED IN THIS SESSION: 416 vertices attempted over the twenty recorded
+   histories, cap 249, 167 vertices and 23 tracks dropped, and the surviving
+   prefix reaches history 36 - thirteen chunks at the smaller chunk size, so the
+   ordered concatenation is what puts the list in order rather than one partial
+   having held it all along.
+
+4. THE RUN-LEVEL POLYLINE CASE RECORDS EVERY HISTORY OF ITS RUN, WHICH IS THE
+   ONLY FORM THE CLAIM TAKES AT THIS LEVEL. The gate's wording is "the recorded
+   polyline equal to the booked segments FOR A CHOSEN HISTORY", which is the
+   loop-level wording: there, a test drives one history at a time and the mesh
+   it compares against holds that history alone. A RUN's mesh is scored by every
+   history it transported, so a recorder covering only some of them would have
+   nothing to be compared against - the difference between the two pictures
+   would be the histories the recorder was never asked to hold. Setting
+   `max_histories` to the run's N makes the two pictures comparable and asserts
+   strictly more than the chosen-history form would have.
+
+5. THE THREE TEST HELPERS ARE ONE DEFINITION, in tests/engine/transport/
+   track_state.hpp. "The same tracks" is now asked by three files - the
+   recorder's own cases (a merged recorder against a sequential one), the
+   partial's fold (what came out against what went in) and the reduction's
+   eight-way invariance - and three private copies of a whole-state comparison
+   is how they come to mean three things while all three go on claiming to test
+   the same property. The witness that re-scores a polyline into a mesh moved
+   with them at T7, for the same reason: the loop-level half of V-P9e and the
+   run-level half must be witnessed by the SAME instrument or the two halves are
+   two claims.
+   `track_state_difference` IS THE DEFINITION AND `same_state` READS IT rather
+   than the two being written twice: a caller comparing eight arms wants to be
+   told which FIELD of which TRACK moved (the mutation drive below prints
+   "tracks_dropped 4 vs 8"), and a caller asserting a pooled recorder is a fresh
+   one wants a bool.
+
+
+WHAT CHANGED, BY SEAM
+---------------------
+
+engine/include/nse/sim/chunk_partial.hpp               (T6)
+    One member - `std::optional<transport::TrackRecorder> tracks_`, last and
+    outside the tally block because it is not a tally slot - and three signature
+    changes, all TRAILING AND DEFAULTED on T3's precedent (G4-D14): the
+    constructor and `merge_into` take `transport::Instrumentation instr = {}`,
+    and a second view `instrumentation()` joins `view()`. Every one of the 11
+    pre-G4 constructions and 32 pre-G4 `merge_into` call sites compiles
+    unchanged and clones nothing, which is what the default is for. The
+    header's own comment block gains the recorder's paragraph beside the mesh
+    slots' and says why the default is safe only because of the refusal that
+    comes with it.
+
+engine/src/sim/chunk_partial.cpp                       (T6)
+    The clone (`instr.tracks->clone_empty()`, so the partial carries the
+    master's caps and the two history gates are equal by construction), the
+    view, the fold, the clear - and four refusals placed in the file's existing
+    three-phase shape rather than beside each other, so "everything checked,
+    then everything merged" still reads as one thing:
+      * the disjointness phase gains `instr.tracks == &*tracks_`;
+      * the same-slot phase gains `require_same_instrument`, which is
+        `require_same_slot` for an object that has no slot index and no name in
+        `tally_slot_name` - checked in BOTH directions;
+      * the mergeable phase gains the open-track check, on either side;
+      * `clear()` gains its own open-track check, before it clears anything.
+    The merge itself is one line in the merge phase. Nothing else in the file
+    moves.
+
+engine/src/sim/simulation.cpp                          (T6, T7)
+    Four lines. The pool is cloned from `instr_` as well as `tallies_`;
+    `transport_chunk` takes `into.instrumentation()` and hands it to all three
+    loop constructions; the drain folds with `instr_`; and (T7) the observer
+    call carries `instr_` as its third argument. The lock discipline is
+    unchanged and is the reason this is safe: workers touch only their own
+    partial's recorder, and the master's is written and read under `mu`.
+
+engine/include/nse/sim/simulation.hpp                  (T6)
+    Comment only. The `instr_` member's "handed to nobody; transport_chunk
+    learns to clone and pass it at G4c" became false in the commit that made it
+    false.
+
+engine/include/nse/sim/run_options.hpp                 (T7)
+    `RunObserver::on_progress` gains `const transport::Instrumentation &`, and
+    the forward declaration beside `struct Tallies`. The contract paragraph
+    grows the recorder's half of it - the same three clauses, because it is the
+    same lock and the same window - plus the one the recorder brings that the
+    tallies do not: SNAPSHOT WHAT YOU NEED, never copy the track set per call,
+    because the callback runs inside the merge critical section and what it
+    costs is paid by every worker waiting to fold (G4-O4). It also says `tracks`
+    is null on most runs and an implementation must handle that.
+
+cli/src/main.cpp                                       (T7)
+    One implementer, one line: `StderrProgress` takes the new parameter and
+    ignores it. That is the WHOLE of the CLI's involvement in this part - its
+    flags, its CSV and its usage text are G4e's.
+
+tests/engine/transport/track_state.hpp                 (T6, T7)   NEW
+    The shared definition of decision 5: `track_state_difference` / `same_state`
+    over a recorder's whole state, the two synthetic-track helpers, and (from
+    T7) the witness that re-scores a polyline into a mesh. Everything `inline`,
+    so several translation units including it is not an ODR problem, on
+    cask_harness.hpp's and electron_scattering_fixture.hpp's precedent.
+
+tests/engine/sim/test_track_reduction.cpp              (T7, T8)   NEW
+    The recorder seen from a RUN, which is the level none of the existing files
+    reach. Four cases: T7's two and T8's two, over one fixture - an analog
+    photon slab (no implicit capture, no roulette, no importances, so a track's
+    weight is the weight it started with, which is what makes the witness mesh
+    sound).
+
+tests/engine/sim/test_chunk_partial.cpp                (T6)
+    Seven cases at the foot of the file, and the existing ones untouched -
+    which is itself part of the claim, since they are the pre-G4 constructions
+    and folds that had to go on compiling.
+
+tests/engine/transport/test_instrumentation_wiring.cpp (T6)
+    The turned-over case (RP1, below).
+
+tests/engine/transport/test_track_recorder.cpp,
+tests/engine/transport/test_track_flight.cpp           (T6, T7)
+    Give up their private copies of the helpers that moved into
+    track_state.hpp. No case changed.
+
+tests/CMakeLists.txt                                   (T7, T8)
+    The Catch2 source list gains the new file, and `NSE_THREADS_CASE_FLOOR`
+    moves 16 -> 17 -> 18, once per tagged case, with the inventory comment
+    beside it naming the file each time.
+
+ARCHITECTURE.md                                        (T6, T7)
+    The `chunk_partial` entry's last sentence said "G4's recorder is next"; it
+    now says how it arrived and what it brought. The `run_options` entry gains
+    the observer's third parameter and the property it buys. CLAUDE.md's rule is
+    that a seam-level map entry is updated IN THE CHANGE, so these are here
+    rather than at T13 - see divergence 4.
+
+docs/edge_cases.txt                                    (T6)
+    Two entries, both G4c's own: the dead partial of decision 2, and the
+    silent-drop failure the present-on-one-side refusal exists to stop.
+
+plan.txt                                               (this commit)
+    The G4c section of the plan is UNTOUCHED by T6-T8. See the note at the foot
+    of this file about the AS LANDED section.
+
+
+THE ELEVEN NEW CASES, AND WHAT EACH ONE REFUSES
+-----------------------------------------------
+
+Listed because a count of cases is not a statement about coverage, and because
+four of them are refusals whose whole value is that they were driven.
+
+T6, in test_chunk_partial.cpp:
+  1  a partial clones the recorder and folds it into the master - the clone is
+     its OWN object, carries the master's caps, nothing reaches the master
+     before the fold, and what arrives equals a sequential recorder's.
+  2  tracks fold in chunk order whatever order they were filled - three partials
+     filled 2, 0, 1 and folded 0, 1, 2, asserted both by whole state and as an
+     ordering claim, because `same_state` would also be satisfied by two lists
+     wrong the same way.
+  3  a recorder on one side of the fold and not the other is refused - BOTH
+     directions, with the master asserted untouched.
+  4  a partial refuses to be folded into its own recorder, and is still usable
+     afterwards.
+  5  the open-track refusal stands at the partial's door too - refused at
+     `merge_into` AND at `clear()`, nothing folded and nothing cleared, then
+     both succeed once the track is closed.
+  6  a track begun and abandoned closes the partial for good - decision 2,
+     asserted rather than discovered later.
+  7  clear leaves a partial's recorder as good as a fresh clone - the pool's
+     contract, extended to the new member.
+
+T6, turned over in test_instrumentation_wiring.cpp:
+  8  "a compiled run records, and records nothing else" - was "a Simulation
+     takes the wiring and hands it to nobody yet". Same A/B either way (stored
+     tally moments `==` and the four energy means equal, recorder live against
+     recorder absent); the third claim flips from `require_untouched` to the
+     `require_recorded` the three loop arms already use.
+
+T7, in test_track_reduction.cpp:
+  9  an observer sees a track set that stops changing once the last recording
+     chunk has merged - at threads 1 AND 4, with the moment COMPUTED.
+ 10  an observer on a run with no recorder is handed a null one - the common
+     case, and the one an implementation that assumed a recorder would fault on.
+
+T8, in test_track_reduction.cpp:
+ 11  the recorded polyline through the reduction is the segments the flux tally
+     booked - total length to 1e-12 and the witness mesh voxel for voxel.
+ 12  V-P9e: the recorded set is identical across thread counts AND chunk sizes -
+     eight arms, whole state, with a negative control.
+
+(Eleven new plus one renamed; the suite goes 637 -> 648.)
+
+
+THE MUTATION DRIVES
+-------------------
+
+Six in all, because a refusal nobody drove is a refusal nobody has seen work and
+a comparison nobody drove is a check that two runs happened.
+
+THE FOUR REFUSALS, each disabled in turn in engine/src/sim/chunk_partial.cpp:
+    present-on-one-side  ->  case 3 SEGFAULTS. That is the right answer and
+                             worth recording: with the check gone, a master with
+                             no recorder is a null the fold dereferences.
+    self-merge           ->  case 4 red.
+    open track at merge  ->  cases 5 and 6 red.
+    open track at clear  ->  cases 5 and 6 red.
+All four green again with the checks back.
+
+THE TWO V-P9e CASES, each against a mutation in
+engine/include/nse/transport/track_recorder.hpp:
+    (a) THE PREFIX TRUNCATION STOPS COUNTING after the first track that does not
+        fit (`break` for `continue` in the slow path). The drop counters become
+        a function of how the tracks were grouped into partials, so they become
+        a function of THE CHUNK SIZE - and case 12 fails on the chunk axis,
+        naming the field: "chunk 7, threads 1 against chunk 3, threads 1 -
+        tracks_dropped 4 vs 8". That is G4-O3's failure mode exactly, caught by
+        the axis it was predicted for. test_track_recorder.cpp's own counter
+        cases go red under it too, which is the level below saying the same
+        thing.
+    (b) THE MERGE'S VERTEX-INDEX SHIFT IS OFF BY ONE. Case 11 fails on total
+        length (2773.6 against a booked 2235.0), because every merged track then
+        names somebody else's vertices.
+Case 12 also carries a negative control IN THE SUITE rather than only in a
+mutation: a recorder gated at a different `max_histories` must NOT compare equal.
+
+
+DIVERGENCES FROM THE PLAN, ALL DECLARED
+---------------------------------------
+
+1. T8's CASES ARE IN A NEW FILE AND THE FILE ARRIVED AT T7. The plan's inventory
+   puts T8 in test_reduction.cpp and tests/engine/transport/. T7's
+   frozen-track-set case needs the same recording-run harness T8's two cases
+   need - a Simulation with an Instrumentation wired, at a chosen chunk size and
+   thread count - so the file and its fixture landed with the first of the three
+   cases that use it: tests/engine/sim/test_track_reduction.cpp. The alternative
+   was building the harness twice or putting a live-read case in a file whose
+   header says it is about the tallies.
+   THE CONSEQUENCE THE PLAN PREDICTED FOR T8 THEREFORE FALLS ON T7 AS WELL
+   (RP5): tests/CMakeLists.txt is edited in BOTH commits - the Catch2 source
+   list and the `[threads]` floor at T7, the floor again at T8.
+
+2. NSE_THREADS_CASE_FLOOR MOVED TWICE, 16 -> 17 -> 18, once per tagged case,
+   rather than once at T8 as the plan books it. The floor's own rule is that
+   adding cases never needs a bump, so neither move was forced - but the
+   INVENTORY comment beside it names the files that carry the tag, and a commit
+   that left it naming the wrong ones would be a commit whose tree disagreed
+   with itself.
+
+3. T8 ENRICHED THE FIXTURE IT INHERITED FROM T7: twenty centimetres of water at
+   1 MeV rather than eight at 2 MeV. At the first fixture the twenty recorded
+   histories attempted 55 vertices - which meets RP3's three conditions, and
+   meets them thinly enough that the truncation had almost nothing to bite on.
+   At about 1.4 mean free paths most histories scatter, a track is a polyline
+   rather than a line with two ends, and the same scope attempts 416. Declared
+   because it means T7's committed fixture and T8's are not the same four
+   numbers, and a reader diffing the two commits will see it.
+
+4. T6 AND T7 TOUCHED ARCHITECTURE.md AND docs/edge_cases.txt, WHICH THE PLAN
+   BOOKS AT T13. CLAUDE.md's standing rule is that a seam-level map entry and an
+   edge-case entry are written IN THE CHANGE, and T6 made the `chunk_partial`
+   entry's last sentence ("G4's recorder is next") false in the commit that made
+   it false - which is the exact fault both G4a reviews found and the G4b review
+   found again. The plan's T13 checklist (RP12) is therefore shorter by G4c's
+   two edge cases and by the `:875` line; the rest of it - G4a's four owed
+   entries, and the two seam entries for the recorder and Instrumentation
+   THEMSELVES, which this part did not add and which are still missing - is
+   untouched and still owed at T13. Said plainly rather than left to be
+   inferred: ARCHITECTURE.md still has no entry for `track_recorder` as a seam.
+
+
+WHAT G4c DID NOT TOUCH
+----------------------
+
+ANY PHYSICS NUMBER, which is this part's structural claim rather than an A/B it
+had to run: the recorder scores into no tally and draws no random number. The
+case that says so is the turned-over wiring arm (case 8) - the same histories
+twice, with a recorder live and without one, stored tally moments compared `==`
+and the four energy means equal.
+
+Also untouched: the scenario seam (scenario.hpp, scenario_io.cpp,
+scenario_validate.cpp, scenario_compile.cpp), RunSetup, TallySet, AsyncRun
+(G4-D11 holds - it implements RunObserver nowhere, it forwards the caller's, so
+T7's signature change did not reach it), report.cpp, the CLI's flags, CSV and
+usage text, examples/cask.nse, every file under app/, and every workflow and
+runner - `ci parity` is untouched because G4 adds no job and edits no runner,
+as G4-D14 says it will not through T13.
+
+
+WHAT WAS RUN
+------------
+
+Every number here was RUN in the session that recorded it - the G1/G2 rule, and
+it applies to this file and to the chat reply alike. A Linux container, g++
+13.3.0, NSE_WERROR=ON throughout.
+
+  * RELEASE, app OFF: 648/648. Against 637 before the branch: seven new cases at
+    T6, two at T7, two at T8.
+  * FULL DEBUG SUITE, app OFF: 648/648 in 803 s. THIS IS THE NUMBER V-P9i
+    NEEDED. The strict per-history energy audit is asserted inside the worker,
+    and until T6 no Debug case could have a recorder inside a compiled run at
+    all - G4b's record says so in as many words and hands the item forward.
+    Eleven of these 648 cases now reach it with a recorder live.
+  * NSE_BUILD_APP=ON, Release: 651/651. The three extra are the nse_app process
+    cases, as at G4a and G4b.
+  * APP-SMOKE: 60 frames under xvfb + llvmpipe, exit 0, invoked exactly as
+    scripts/ci-linux.sh invokes it (LIBGL_ALWAYS_SOFTWARE=1, XDG_RUNTIME_DIR
+    set). Not owed by this part's gate; run because the part changes a header
+    every target compiles.
+  * THE SIX MUTATION DRIVES above, each red without its check or with its
+    mutation and green again with it back.
+  * ALL THREE THREAD-SAFETY DRIVERS, through scripts/lint/
+    check_thread_safety_all.py as CLAUDE.md requires (never a driver by path):
+    218 classifier assertions over 64 declarations, 124 engine sources in 47
+    translation units with no un-allowlisted shared state, 75 self-test
+    assertions. 89 s. The part owes this because it changes the engine's AST.
+    G4a's record noted the self-test failing one of its own assertions on that
+    container; as at G4b it does not reproduce here.
+  * clang-format 22.1.8 (the pinned version, from the pip wheel) clean over
+    every changed C++ file.
+
+NOT RUN, AND NOT CLAIMED: every non-Linux platform, both arm64 runners, ruff
+(no Python changed), and THE SANITISER LEG - which the G4 plan dispatches at the
+STAGE gate rather than at a part gate, on CLAUDE.md's cadence rule. It now has
+something to look at that it did not have: the tsan job selects `-L threads`,
+and two of the eighteen tagged cases RECORD.
+
+
+ENVIRONMENT NOTES (about the box, not about the repo)
+-----------------------------------------------------
+
+As at G4a and G4b: git-lfs was not installed in the container, so the committed
+nuclear data arrived as LFS pointer files and the configure refused with the
+message it is written to give. `apt-get install git-lfs && git lfs install &&
+git lfs pull` fixes it. The app-ON configure additionally needed GLFW's build
+dependencies (xorg-dev, libwayland-dev, libxkbcommon-dev, wayland-protocols),
+and `apt-get update` first - the pinned wayland-protocols .deb 404s against a
+stale index. The thread-safety check needed `pip install libclang==18.1.1` and a
+clang installation, as scripts/ci-linux.sh's header says. None of this is a
+repo change; it is what a fresh container costs.
+
+
+WHAT G4c LEAVES
+---------------
+
+A recorder that rides the reduction and a run that can be watched while it
+records - and nothing that can ASK for either from a file. The next branch is
+G4d (T9-T11): docs/scenario_format.md's section 3.10 first, then `TrackSpec`
+with its reader, writer and validation rules from R31, then RunSetup owning the
+recorder. G4e (T12-T13) is the CLI export and the close-out. G4d and G4e are two
+branches and two reviews but ONE RELEASE (G4-D13): a format exposed with no
+consumer is the one part boundary the plan says is not a place to stop.
+
+THREE THINGS G4d INHERITS, stated here so they are not rediscovered:
+  * V-P9e IS DISCHARGED IN FULL - both halves, both axes, both mutation-driven -
+    and G4-O3, which the G4b record called the most likely place in the stage
+    for a green suite to hide a real difference, is closed by a case that goes
+    red when the mechanism breaks.
+  * V-P9i IS MET and is not owed again.
+  * RP8's RE-RUN BEHAVIOUR IS STILL AHEAD, NOT BEHIND. A setup run twice
+    appending the same tracks a second time needs a RunSetup that OWNS a
+    recorder (T11), which does not exist yet; nothing in G4c can produce it,
+    because a hand-wired caller passes the recorder it built and keeps it. It
+    still owes its edge_cases.txt entry and its sentence in run_setup.hpp, at
+    T11/T13.
+  * THE PARTIAL'S DOORS ARE THE ONES G4d's `compile()` WILL HAVE TO SATISFY, and
+    it will satisfy them for free: a scenario-built run hands the same wiring to
+    the constructor and to the fold that a hand-wired one does. That is the
+    return on having done the refusals here rather than there.
+
+
+A NOTE ON plan.txt's "STAGE G4c - AS LANDED"
+--------------------------------------------
+
+An earlier commit on this branch (415de58) wrote the landing record straight
+into plan.txt. That was premature and this file replaces it: the model every
+stage before this one followed is that the WORKING record lives here while the
+branch is open and RETIRES into plan.txt once the branches it describes have
+merged - which is what plan.txt's own G4b section says about itself, in as many
+words ("now that the branches it described have merged"). Two records of one
+part in the tree at once is the duplication this project spends its comments
+avoiding, and the premature one asserts a part has landed while its branch is
+still under review. The plan section is therefore reverted in the same commit
+that adds this file, and plan.txt's G4 section is the PLAN again until the merge.

@@ -19,6 +19,8 @@
 //   * A CLEARED RECORDER IS A FRESH ONE - the pool's contract, pinned the way
 //     G2 and G3 pinned it for the tallies.
 
+#include "track_state.hpp"
+
 #include "nse/core/vec3.hpp"
 #include "nse/transport/particle.hpp"
 #include "nse/transport/track_recorder.hpp"
@@ -40,66 +42,13 @@ using nse::transport::TrackEnd;
 using nse::transport::TrackRecorder;
 using nse::transport::TrackVertex;
 
-namespace
-{
-
-// A parent at a distinctive position, so a vertex that came from the wrong
-// place is visible rather than plausible.
-Particle at_history(std::uint64_t history,
-                    ParticleType type = ParticleType::photon)
-{
-  Particle p;
-  p.type = type;
-  p.history = history;
-  p.energy = 1.0 + static_cast<double>(history);
-  p.weight = 0.5 + 0.25 * static_cast<double>(history);
-  p.position = {static_cast<double>(history), 0.0, 0.0};
-  return p;
-}
-
-// One synthetic track for `history`: the entry vertex plus `moves` scored
-// moves, each a step of 1 cm in +z losing 0.1 MeV.
-void record_track(TrackRecorder &r, std::uint64_t history, std::size_t moves,
-                  TrackEnd reason = TrackEnd::escaped,
-                  ParticleType type = ParticleType::photon)
-{
-  const Particle p = at_history(history, type);
-  r.begin_track(p);
-  for(std::size_t i = 0; i < moves; ++i)
-    r.vertex({p.position.x, 0.0, static_cast<double>(i + 1)},
-             p.energy - 0.1 * static_cast<double>(i + 1));
-  r.end_track(reason);
-}
-
-// Everything a recorder holds, compared exactly - the two arrays AND the
-// counters. A comparison over the track list alone would pass a merge that had
-// silently lost a drop count, which is the half of "never truncate the picture
-// without saying so" that is easiest to drop.
-bool same_state(const TrackRecorder &a, const TrackRecorder &b)
-{
-  if(a.tracks_recorded() != b.tracks_recorded() ||
-     a.tracks_dropped() != b.tracks_dropped() ||
-     a.vertices_dropped() != b.vertices_dropped() ||
-     a.vertices().size() != b.vertices().size())
-    return false;
-  for(std::size_t i = 0; i < a.tracks().size(); ++i)
-  {
-    const Track &x = a.tracks()[i];
-    const Track &y = b.tracks()[i];
-    if(x.history != y.history || x.species != y.species || x.end != y.end ||
-       x.truncated != y.truncated || x.start_energy != y.start_energy ||
-       x.start_weight != y.start_weight || x.first_vertex != y.first_vertex ||
-       x.vertex_count != y.vertex_count)
-      return false;
-  }
-  for(std::size_t i = 0; i < a.vertices().size(); ++i)
-    if(!(a.vertices()[i].position == b.vertices()[i].position) ||
-       a.vertices()[i].energy != b.vertices()[i].energy)
-      return false;
-  return true;
-}
-
-} // namespace
+// THE THREE HELPERS THIS FILE USED TO OWN NOW LIVE IN track_state.hpp, moved
+// there at G4c T6 when the second and third callers appeared: the partial's
+// fold and the reduction's eight-way invariance case compare recorders too,
+// and "the same tracks" is one claim that must not come to mean three things.
+using nse_test::at_history;
+using nse_test::record_track;
+using nse_test::same_state;
 
 TEST_CASE("TrackRecorder refuses a zero cap rather than recording nothing",
           "[transport][tracks]")

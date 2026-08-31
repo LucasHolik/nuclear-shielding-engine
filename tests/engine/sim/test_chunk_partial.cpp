@@ -18,8 +18,15 @@
 //     (G2-D5) - each all-or-nothing, leaving the master untouched;
 //   * clear-then-reuse is indistinguishable from a fresh clone, which is what
 //     makes a pooled partial safe to hand back.
+//
+// THE TRACK RECORDER JOINED THEM AT G4c T6, at the foot of this file. It is not
+// a tally and none of the arithmetic here applies to it, but every sentence
+// above does - it is cloned empty per chunk, folded in ascending chunk index,
+// cleared for re-use, and it brings refusals of its own at the same door.
 
 #include "nse/sim/chunk_partial.hpp"
+
+#include "../transport/track_state.hpp"
 
 #include "nse/data/material.hpp"
 #include "nse/geometry/slab_geometry.hpp"
@@ -30,6 +37,7 @@
 #include "nse/tally/surface_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/source.hpp"
+#include "nse/transport/track_recorder.hpp"
 #include "nse/transport/transport_loop.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -890,4 +898,274 @@ TEST_CASE("a folded run agrees with the unchunked one to rounding",
     REQUIRE(std::abs(c.mean() - s.mean()) <= 1e-12 * std::abs(s.mean()));
     REQUIRE(std::abs(c.m2() - s.m2()) <= 1e-10 * std::abs(s.m2()));
   }
+}
+
+// --- G4c T6: THE RECORDER RIDES THE PARTIAL ---------------------------------
+//
+// The recorder is not a tally and none of the arithmetic above applies to it,
+// but the SHAPE does: cloned empty from the master's wiring, written by one
+// worker, folded back in ascending chunk index and cleared for re-use. What
+// these cases pin is that shape and the four refusals it brings with it - the
+// three doors RP2 decided plus the history gate TrackRecorder::merge owns.
+//
+// TRUNCATION IS DELIBERATELY NOT HERE. A partial capped at the total cap merges
+// identically to one that was not (G4-D6) and that is pinned one level down, on
+// synthetic tracks, in test_track_recorder.cpp; through the REDUCTION it is
+// T8's, over a real run at two chunk sizes, because that is the only place a
+// cap can quietly become a function of the chunk.
+
+namespace
+{
+
+using nse::transport::Instrumentation;
+using nse::transport::TrackCaps;
+using nse::transport::TrackEnd;
+using nse::transport::TrackRecorder;
+using nse_test::at_history;
+using nse_test::record_track;
+using nse_test::same_state;
+
+// Roomy on purpose: nothing below is about a budget, so a drop here would be
+// the case misfiring rather than the mechanism working.
+constexpr TrackCaps kCaps{64, 512, 4096};
+
+} // namespace
+
+TEST_CASE("G4 T6 - a partial clones the recorder and folds it into the master",
+          "[sim][chunk][tracks]")
+{
+  Wiring master;
+  const Tallies mv = master.view();
+
+  // The pre-G4 construction, unchanged and still meaning what it meant: no
+  // instrument asked for, none cloned, and the loops of such a run take the
+  // branch they always took (G4-D14).
+  ChunkPartial plain(mv);
+  REQUIRE(plain.instrumentation().tracks == nullptr);
+
+  TrackRecorder rec(kCaps);
+  ChunkPartial partial(mv, Instrumentation{&rec});
+  const Instrumentation pi = partial.instrumentation();
+  REQUIRE(pi.tracks != nullptr);
+  // ITS OWN, never the master's - the line that makes a recording run
+  // thread-safe at all.
+  REQUIRE(pi.tracks != &rec);
+  // With the master's caps, because clone_empty() carries them. That is what
+  // makes the two history gates equal at the merge door by construction.
+  REQUIRE(pi.tracks->caps().max_histories == kCaps.max_histories);
+  REQUIRE(pi.tracks->caps().max_vertices_per_track ==
+          kCaps.max_vertices_per_track);
+  REQUIRE(pi.tracks->caps().max_vertices == kCaps.max_vertices);
+
+  record_track(*pi.tracks, 0, 3);
+  record_track(*pi.tracks, 1, 4);
+  // Nothing has reached the master: a worker writes into its own recorder and
+  // the fold is the only thing that touches the shared one.
+  REQUIRE(rec.tracks_recorded() == 0);
+
+  partial.merge_into(mv, master.audit, Instrumentation{&rec});
+
+  TrackRecorder sequential(kCaps);
+  record_track(sequential, 0, 3);
+  record_track(sequential, 1, 4);
+  CHECK(same_state(rec, sequential));
+
+  // And the pool's half: clearing empties the partial and leaves the master's
+  // recorder exactly as the fold left it.
+  partial.clear();
+  CHECK(pi.tracks->tracks_recorded() == 0);
+  CHECK(rec.tracks_recorded() == 2);
+}
+
+TEST_CASE("G4 T6 - tracks fold in chunk order whatever order they were filled",
+          "[sim][chunk][tracks]")
+{
+  // G2-D3 read over the recorder, and it is the property the whole of G4c
+  // rests on: execution order is free, merge order is ascending chunk index,
+  // so the merged list is in ascending history order however the work was
+  // divided. Filled 2, 0, 1 - folded 0, 1, 2.
+  Wiring master;
+  const Tallies mv = master.view();
+  TrackRecorder rec(kCaps);
+
+  std::vector<std::unique_ptr<ChunkPartial>> chunks;
+  for(int i = 0; i < 3; ++i)
+    chunks.push_back(std::make_unique<ChunkPartial>(mv, Instrumentation{&rec}));
+
+  for(std::size_t chunk : {std::size_t(2), std::size_t(0), std::size_t(1)})
+    for(std::uint64_t h = 0; h < 2; ++h)
+      record_track(*chunks[chunk]->instrumentation().tracks,
+                   static_cast<std::uint64_t>(chunk) * 2 + h, 3 + h);
+
+  for(std::size_t chunk = 0; chunk < chunks.size(); ++chunk)
+    chunks[chunk]->merge_into(mv, master.audit, Instrumentation{&rec});
+
+  TrackRecorder sequential(kCaps);
+  for(std::uint64_t h = 0; h < 6; ++h)
+    record_track(sequential, h, 3 + h % 2);
+  INFO(nse_test::track_state_difference(rec, sequential));
+  CHECK(same_state(rec, sequential));
+  // Said as an ordering claim too, because same_state would also be satisfied
+  // by two lists that were wrong the same way.
+  REQUIRE(rec.tracks_recorded() == 6);
+  for(std::size_t i = 0; i < rec.tracks().size(); ++i)
+    CHECK(rec.tracks()[i].history == i);
+}
+
+TEST_CASE("G4 T6 - a recorder on one side of the fold and not the other is "
+          "refused",
+          "[sim][chunk][tracks]")
+{
+  // THE REFUSAL THAT MAKES THE DEFAULTED ARGUMENT SAFE (RP2). `instr` is
+  // trailing and defaulted so that all 32 pre-G4 merge_into call sites compile
+  // unchanged - and the failure mode a defaulted argument brings is a caller
+  // that forgot it. A partial holding a chunk's tracks folded into a master
+  // with no recorder would drop them in SILENCE: no tally moves, and the
+  // picture is short by exactly one chunk. Refused in both directions.
+  Wiring master;
+  const Tallies mv = master.view();
+  TrackRecorder rec(kCaps);
+
+  {
+    ChunkPartial partial(mv, Instrumentation{&rec});
+    run_history(partial.view(), partial.audit(), 0);
+    settle(partial.view());
+    record_track(*partial.instrumentation().tracks, 0, 3);
+    // The defaulted call - the one a pre-G4 caller writes.
+    REQUIRE_THROWS_AS(partial.merge_into(mv, master.audit),
+                      std::invalid_argument);
+    // ALL OR NOTHING, as at every other door in this file: the refusal folded
+    // no tally and no audit either.
+    REQUIRE(master.transmission.results().count() == 0);
+    REQUIRE(master.audit.source.count() == 0);
+  }
+  {
+    ChunkPartial partial(mv); // cloned from a wiring with no instrument
+    run_history(partial.view(), partial.audit(), 0);
+    settle(partial.view());
+    REQUIRE_THROWS_AS(
+        partial.merge_into(mv, master.audit, Instrumentation{&rec}),
+        std::invalid_argument);
+    REQUIRE(master.transmission.results().count() == 0);
+    REQUIRE(rec.tracks_recorded() == 0);
+  }
+}
+
+TEST_CASE("G4 T6 - a partial refuses to be folded into its own recorder",
+          "[sim][chunk][tracks]")
+{
+  // require_disjoint's rule read over the new member. TrackRecorder::merge
+  // refuses this itself, and that is not enough: a throw from INSIDE the fold
+  // leaves the master holding some slots and not others, which is the state
+  // this file's all-or-nothing sentence exists to prevent.
+  Wiring master;
+  const Tallies mv = master.view();
+  TrackRecorder rec(kCaps);
+  ChunkPartial partial(mv, Instrumentation{&rec});
+  run_history(partial.view(), partial.audit(), 0);
+  settle(partial.view());
+  record_track(*partial.instrumentation().tracks, 0, 3);
+
+  REQUIRE_THROWS_AS(
+      partial.merge_into(mv, master.audit, partial.instrumentation()),
+      std::invalid_argument);
+  REQUIRE(master.transmission.results().count() == 0);
+  REQUIRE(master.audit.source.count() == 0);
+  REQUIRE(partial.instrumentation().tracks->tracks_recorded() == 1);
+
+  // The honest fold still works afterwards - a refusal left the partial usable.
+  REQUIRE_NOTHROW(partial.merge_into(mv, master.audit, Instrumentation{&rec}));
+  REQUIRE(rec.tracks_recorded() == 1);
+}
+
+TEST_CASE("G4 T6 - the open-track refusal stands at the partial's door too",
+          "[sim][chunk][tracks]")
+{
+  // G4-D8's door is a different door from TrackRecorder's own, and the G4c
+  // gate asks for the refusal THROUGH THE PARTIAL: it has to happen with the
+  // other CHECKS, before anything has folded, exactly as the mesh's settled()
+  // does. A chunk holding a track that was begun and never ended is a chunk
+  // that did not finish.
+  Wiring master;
+  const Tallies mv = master.view();
+  TrackRecorder rec(kCaps);
+  ChunkPartial partial(mv, Instrumentation{&rec});
+  run_history(partial.view(), partial.audit(), 0);
+  settle(partial.view());
+
+  TrackRecorder &pr = *partial.instrumentation().tracks;
+  pr.begin_track(at_history(0)); // opened, not ended
+  REQUIRE(pr.open());
+  REQUIRE_THROWS_AS(partial.merge_into(mv, master.audit, Instrumentation{&rec}),
+                    std::logic_error);
+  REQUIRE_THROWS_AS(partial.clear(), std::logic_error);
+  // Nothing folded and nothing cleared: the refusal left both objects whole.
+  REQUIRE(master.transmission.results().count() == 0);
+  REQUIRE(rec.tracks_recorded() == 0);
+  REQUIRE(partial.view().transmission->results().count() == 1);
+
+  pr.end_track(TrackEnd::escaped);
+  REQUIRE_FALSE(pr.open());
+  REQUIRE_NOTHROW(partial.merge_into(mv, master.audit, Instrumentation{&rec}));
+  REQUIRE(rec.tracks_recorded() == 1);
+  REQUIRE(master.transmission.results().count() == 1);
+}
+
+TEST_CASE("G4 T6 - a track begun and abandoned closes the partial for good",
+          "[sim][chunk][tracks]")
+{
+  // The OTHER unfinished track (G4a): one begun and then left behind by the
+  // next begin_track() rather than still open now. `open()` is sticky until
+  // clear() for that reason, and the consequence is deliberate and worth
+  // naming - THIS PARTIAL CAN NEVER BE FOLDED OR CLEARED AGAIN. It is a dead
+  // object, and that is the right answer rather than a trap: in the reduction
+  // the fold is what fails the run, and a worker whose chunk threw does not
+  // return its partial to the pool. Recorded in docs/edge_cases.txt.
+  Wiring master;
+  const Tallies mv = master.view();
+  TrackRecorder rec(kCaps);
+  ChunkPartial partial(mv, Instrumentation{&rec});
+
+  TrackRecorder &pr = *partial.instrumentation().tracks;
+  pr.begin_track(at_history(0));
+  record_track(pr, 1, 3); // the second begin abandons the first track
+  REQUIRE(pr.open());
+
+  REQUIRE_THROWS_AS(partial.merge_into(mv, master.audit, Instrumentation{&rec}),
+                    std::logic_error);
+  REQUIRE_THROWS_AS(partial.clear(), std::logic_error);
+  REQUIRE(rec.tracks_recorded() == 0);
+}
+
+TEST_CASE("G4 T6 - clear leaves a partial's recorder as good as a fresh clone",
+          "[sim][chunk][tracks]")
+{
+  // The pool's contract, extended to the new member: a merged partial is
+  // CLEARED and handed back, so a run's tracks must not depend on which pool
+  // slot a chunk happened to get.
+  Wiring reused_master, fresh_master;
+  TrackRecorder reused_rec(kCaps), fresh_rec(kCaps);
+
+  ChunkPartial reused(reused_master.view(), Instrumentation{&reused_rec});
+  record_track(*reused.instrumentation().tracks, 0, 5);
+  reused.merge_into(reused_master.view(), reused_master.audit,
+                    Instrumentation{&reused_rec});
+  reused.clear();
+
+  ChunkPartial fresh(fresh_master.view(), Instrumentation{&fresh_rec});
+
+  // Both now record the same tracks. If clear() left anything behind - a
+  // vertex, a drop count or the open flag - these diverge.
+  for(std::uint64_t h = 3; h < 6; ++h)
+  {
+    record_track(*reused.instrumentation().tracks, h, 2 + h);
+    record_track(*fresh.instrumentation().tracks, h, 2 + h);
+  }
+  TrackRecorder a(kCaps), b(kCaps);
+  Wiring ma, mb;
+  reused.merge_into(ma.view(), ma.audit, Instrumentation{&a});
+  fresh.merge_into(mb.view(), mb.audit, Instrumentation{&b});
+  INFO(nse_test::track_state_difference(a, b));
+  CHECK(same_state(a, b));
+  REQUIRE(a.tracks_recorded() == 3);
 }

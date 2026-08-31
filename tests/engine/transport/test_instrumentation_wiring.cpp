@@ -17,12 +17,13 @@
 //     track per history in scope and no drop at caps chosen to be roomy.
 //
 // AT G4a THE THIRD CLAIM WAS "the recorder is UNTOUCHED", because nothing
-// called it. G4b's two commits made three of these four arms record, and each
-// one flipped its assertion in the commit that gave it push sites: the two
-// flight-loop arms at T4, the electron arm at T5. The Simulation arm still
-// asserts UNTOUCHED and is not stale - the driver stores the wiring and hands
-// it to nobody until G4c teaches transport_chunk to clone it, so a recorder
-// with tracks in it there would mean a part had leaked forwards.
+// called it, and each arm flipped its assertion in the commit that gave it
+// push sites: the two flight-loop arms at T4, the electron arm at T5, and the
+// SIMULATION arm at G4c's T6, where transport_chunk learned to clone the
+// wiring and the drain learned to fold it back. That last flip is the one this
+// file was always going to have to make (RP1): a case saying "the driver hands
+// it to nobody yet" is owned by the commit that makes it hand it to somebody,
+// and the tree would otherwise be red at T6.
 //
 // THE ELECTRON ARM RUNS EVERY MS MODE (the G4b gate, on G3's M7 precedent).
 // The four move shapes are the thing T5 has to get right, and a case run in
@@ -117,15 +118,6 @@ void require_identical(const Arm &a, const Arm &b)
 TrackRecorder roomy()
 {
   return TrackRecorder(TrackCaps{kHistories, 4096, 100000});
-}
-
-void require_untouched(const TrackRecorder &r)
-{
-  CHECK(r.tracks_recorded() == 0);
-  CHECK(r.vertices().empty());
-  CHECK(r.tracks_dropped() == 0);
-  CHECK(r.vertices_dropped() == 0);
-  CHECK_FALSE(r.open());
 }
 
 // The other half of the A/B: the wired arm did record, it recorded the whole
@@ -363,13 +355,18 @@ TEST_CASE("G4 T5 - wiring an instrument through the electron loop changes "
   }
 }
 
-TEST_CASE("G4 T3 - a Simulation takes the wiring and hands it to nobody yet",
+TEST_CASE("G4 T6 - a compiled run records, and records nothing else",
           "[transport][instrumentation][wiring][committed]")
 {
   // The driver's own signature, through the entry point every compiled run
-  // uses. At G4a the recorder gets no further than Simulation's member -
-  // transport_chunk learns to clone and pass it at G4c - so what this pins is
-  // that accepting it costs the run nothing at all.
+  // uses. AT G4a AND G4b THIS ARM ASSERTED THE RECORDER WAS UNTOUCHED, because
+  // the driver stored the wiring and handed it to nobody; T6 is the commit
+  // that makes that false on purpose, and it owns the case that said so - the
+  // rule a part whose claim is "X does not happen yet" leaves behind (RP1).
+  // Same A/B either way: the run's tally state and its four energy means are
+  // bit-identical with a recorder live and without one. What changed is the
+  // third claim, which is now the `require_recorded` the loop arms above use -
+  // making this the first case in the suite that says a COMPILED run records.
   const DataLibrary lib = open_processed("photon.bin");
   Material water =
       Material::from_atom_fractions("H2O", {{1, 2.0}, {8, 1.0}}, 1.0);
@@ -401,7 +398,7 @@ TEST_CASE("G4 T3 - a Simulation takes the wiring and hands it to nobody yet",
 
   require_identical(unwired, wired); // `draws` is 0 on both: the driver owns
                                      // the streams, so nothing is summed here
-  require_untouched(recorder);
+  require_recorded(recorder, kHistories);
 }
 
 #endif // NSE_TEST_DATA_DIR

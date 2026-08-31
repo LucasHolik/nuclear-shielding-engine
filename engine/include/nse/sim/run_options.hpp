@@ -20,7 +20,8 @@
 namespace nse::transport
 {
 struct Tallies;
-}
+struct Instrumentation;
+} // namespace nse::transport
 
 namespace nse::sim
 {
@@ -72,12 +73,38 @@ struct RunProgress
 // first wrote, for G2-D4's reason: a Simulation has no TallySet to hand over.
 // A GUI is not worse off - those pointers ARE its TallySet's objects, so it
 // reads them through the same typed accessors.
+//
+// THE THIRD PARAMETER IS THE RUN'S INSTRUMENTS (Phase 9 G4-D15), and it is the
+// SAME LOCK AND THE SAME WINDOW, so it is the same three clauses again rather
+// than a second contract:
+//   * the recorder is valid FOR THE CALL'S DURATION ONLY. It is the run's
+//     master recorder mid-fold - the caller's own object; do not store the
+//     pointer and do not read it after returning;
+//   * read-only in fact if not in type, for `transport::Tallies`' reason: the
+//     struct holds a non-const pointer because that is what the loops write
+//     through, and writing through it here corrupts the run;
+//   * SNAPSHOT WHAT YOU NEED, DO NOT COPY THE TRACK SET PER CALL (G4-O4). The
+//     window is the merge critical section, so the cost of what an observer
+//     does here is paid by every worker waiting to fold: a GUI that copied
+//     twenty thousand vertices at every callback would turn a progress read
+//     into a serialisation point. Read sizes and counters; take the vertices
+//     once, when the picture is complete.
+// `tracks` is null on every run that wired no recorder, which is most of them,
+// and an implementation must handle that rather than assume a recording run.
+//
+// WHAT IT BUYS, and it is the reason this went in the base interface rather
+// than beside it: the recorder's track set is COMPLETE AND UNCHANGING from the
+// first callback after the last recording chunk merged - `(max_histories - 1) /
+// chunk` - because recording is gated on the history index and chunks merge in
+// ascending order. That is the property a live track panel rests on, and it is
+// only assertable through this parameter.
 class RunObserver
 {
 public:
   virtual ~RunObserver() = default;
   virtual void on_progress(const RunProgress &progress,
-                           const transport::Tallies &tallies) = 0;
+                           const transport::Tallies &tallies,
+                           const transport::Instrumentation &instruments) = 0;
 };
 
 struct RunOptions

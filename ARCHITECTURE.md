@@ -872,8 +872,19 @@ which is the stage's headline seam:
   the build when a slot is added, because an uncloned slot would read zero at
   every thread count and no cross-thread comparison could see it. G3b's four mesh
   slots arrived exactly that way — four optionals, four clone/merge/clear lines
-  and a bumped assertion — and G4's recorder is next; neither is a rework of the
-  pool, the drain or the back-pressure.
+  and a bumped assertion, with the pool, the drain and the back-pressure
+  untouched. **G4c's TRACK RECORDER arrived the same way at T6**, with one
+  difference: it is not a tally slot, so it travels in its own wiring struct
+  (`transport::Instrumentation`) and reaches the constructor, `merge_into()` and
+  a second view (`instrumentation()`) as a TRAILING DEFAULTED argument beside
+  the tallies — which leaves every pre-G4 construction and fold compiling
+  unchanged. It brings three refusals of its own at the same door: a recorder
+  present on one side of the fold and not the other (the check that makes the
+  default safe rather than a silent chunk-shaped hole), a master recorder that
+  IS the partial's own, and an unfinished track — the open-history rule read
+  over a track (G4-D8). A second `static_assert`, on
+  `sizeof(transport::Instrumentation)`, guards the instrument wiring the way the
+  first guards the tally wiring.
   Since G2b the reduction in `Simulation::run` is its caller: one partial per
   pool slot, cloned from the caller's wiring and re-used chunk after chunk.
 - `scenario_io` — the strict `.nse` reader and the canonical writer. Syntax only
@@ -896,7 +907,15 @@ which is the stage's headline seam:
   knob — a scenario file does not carry one, so every committed expectation
   runs at 1024. `RunObserver` is the one interface a GUI implements to
   watch a run — called from inside the merge critical section, so the tallies
-  it is handed are valid for the call's duration and for nothing longer.
+  it is handed are valid for the call's duration and for nothing longer. Since
+  G4c it is handed the run's INSTRUMENTS beside them (`transport::Instrumentation`,
+  G4-D15): the same lock, the same window, the same three clauses, plus one the
+  recorder brings — snapshot what you need, never copy the track set per call,
+  because the window is the merge critical section. What it buys is the property
+  a live track panel rests on: the recorded set is COMPLETE AND UNCHANGING from
+  the first callback after chunk `(max_histories - 1) / chunk` has merged. It is
+  a struct rather than a `TrackRecorder *` precisely so a second instrument
+  changes no signature and breaks no implementer.
   `AsyncRun` puts a run on a thread of its own and is the Run button's engine
   half: start / request_cancel / running / wait, a state machine whose every
   entry is a refusal rather than a surprise, and a destructor that cancels and

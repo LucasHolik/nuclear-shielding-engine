@@ -208,8 +208,8 @@ struct Recorder : sim::RunObserver
   std::vector<sim::RunProgress> seen;
   std::vector<std::uint64_t> transmission_counts;
 
-  void on_progress(const sim::RunProgress &p,
-                   const transport::Tallies &t) override
+  void on_progress(const sim::RunProgress &p, const transport::Tallies &t,
+                   const transport::Instrumentation &) override
   {
     seen.push_back(p);
     // Read the master through the pointers it was handed, which is what a GUI
@@ -231,8 +231,8 @@ struct CancelAfter : sim::RunObserver
 
   CancelAfter(std::atomic<bool> *f, std::size_t n) : flag(f), after(n) {}
 
-  void on_progress(const sim::RunProgress &,
-                   const transport::Tallies &) override
+  void on_progress(const sim::RunProgress &, const transport::Tallies &,
+                   const transport::Instrumentation &) override
   {
     if(++calls >= after)
       flag->store(true);
@@ -477,8 +477,8 @@ TEST_CASE("a throwing observer fails the run rather than being swallowed",
 {
   struct Thrower : sim::RunObserver
   {
-    void on_progress(const sim::RunProgress &,
-                     const transport::Tallies &) override
+    void on_progress(const sim::RunProgress &, const transport::Tallies &,
+                     const transport::Instrumentation &) override
     {
       throw std::runtime_error("observer said no");
     }
@@ -572,8 +572,8 @@ struct ForeignCanceller : sim::RunObserver
     thread.join();
   }
 
-  void on_progress(const sim::RunProgress &p,
-                   const transport::Tallies &) override
+  void on_progress(const sim::RunProgress &p, const transport::Tallies &,
+                   const transport::Instrumentation &) override
   {
     last = p;
     ++calls;
