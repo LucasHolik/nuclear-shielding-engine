@@ -166,8 +166,12 @@ public:
   //   * AN UNFINISHED TRACK, in the check block for the same reason the mesh's
   //     settled() is - it is the door G4-D8 puts the open-track rule at, and a
   //     refusal there has folded nothing;
-  //   * a DIFFERENT HISTORY GATE, which TrackRecorder::merge refuses itself;
-  //     the pool cannot produce one, because clone_empty() carries the caps.
+  //   * a DIFFERENT HISTORY GATE - two recorders that are pictures of
+  //     different history sets. TrackRecorder::merge refuses this itself, and
+  //     that is not enough for the same reason the self-merge is not: its
+  //     throw comes from INSIDE the fold, with every tally already merged. So
+  //     it stands in the check block too. The pool cannot produce one because
+  //     clone_empty() carries the caps; a hand-wired caller can.
   void merge_into(const transport::Tallies &master, AuditMoments &audit,
                   transport::Instrumentation instr = {}) const;
 

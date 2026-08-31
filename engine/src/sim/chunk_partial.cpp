@@ -90,6 +90,36 @@ void require_same_instrument(bool partial_has, const void *master_slot)
       "picture is short by exactly one chunk.");
 }
 
+// AND THE OTHER HALF OF "THE SAME WIRING": the two recorders must be pictures
+// of the same history set. TrackRecorder::merge refuses this itself, and that
+// is NOT enough here, for the reason the self-merge check is hoisted out of it
+// too - its throw comes from INSIDE the fold, by which point every tally has
+// already been merged and the master is holding a chunk it cannot unwind. The
+// pool cannot produce a mismatch (clone_empty() carries the caps); a
+// hand-wired caller can, and this file's all-or-nothing sentence has to be
+// true for both.
+//
+// The vertex caps are deliberately NOT checked: they are a budget the
+// recorder's own merge absorbs (G4-D6), and an unequal one degrades the
+// picture rather than corrupting it. Only the history gate is SHAPE.
+void require_same_history_gate(const transport::TrackRecorder *partial,
+                               const transport::TrackRecorder *master)
+{
+  if(partial == nullptr || master == nullptr)
+    return; // presence already checked by require_same_instrument
+  if(partial->caps().max_histories == master->caps().max_histories)
+    return;
+  throw std::invalid_argument(
+      "ChunkPartial::merge_into: the two track recorders are pictures of "
+      "different history sets (max_histories " +
+      std::to_string(partial->caps().max_histories) + " in this partial and " +
+      std::to_string(master->caps().max_histories) +
+      " in the master) - this partial was cloned from a different wiring. "
+      "Refused HERE rather than inside TrackRecorder::merge, which refuses it "
+      "too: a throw from inside the fold would leave the master holding this "
+      "chunk's tallies and not its tracks.");
+}
+
 // SurfaceTally has no shape to disagree about, only the open-history rule.
 void require_mergeable(const tally::SurfaceTally *master,
                        const tally::SurfaceTally &partial, std::size_t index)
@@ -242,6 +272,7 @@ void ChunkPartial::merge_into(const transport::Tallies &master,
   require_same_slot(mesh_neutron_.has_value(), slots[9], 9);
   require_same_slot(mesh_electron_.has_value(), slots[10], 10);
   require_same_instrument(tracks_.has_value(), instr.tracks);
+  require_same_history_gate(tracks_ ? &*tracks_ : nullptr, instr.tracks);
 
   // EVERY slot is checked before ANY slot is merged, so a refusal leaves the
   // master untouched. Checking as we go would leave it holding a chunk folded
