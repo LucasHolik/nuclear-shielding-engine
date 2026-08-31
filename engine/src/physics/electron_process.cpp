@@ -214,8 +214,12 @@ double AnnihilationProcess::sample(transport::Particle &p,
 
   // The primary dies in the event; the pushed photons carry E_kin + 2 m_e
   // c^2 — the kinetic loss plus the annihilation budget booked at emission
-  // (U3). Nothing deposits locally, and the loop's while(p.alive) exits
-  // without the at-rest terminate() (no double annihilation).
+  // (U3). Nothing deposits locally, and the electron loop leaves by its own
+  // `!p.alive` exit immediately after this call, without the at-rest
+  // terminate() (no double annihilation). It used to leave through the
+  // `while(p.alive)` condition instead, which is an exit that names no end
+  // reason — the G4b review's finding 1, and the reason the loop now tests
+  // for a dead primary rather than letting the condition do it.
   p.energy = 0.0;
   p.kill();
   return 0.0;

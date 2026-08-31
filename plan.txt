@@ -4109,6 +4109,18 @@ G4-D7. THE END REASON IS ONE LOCAL AND TWO CALL SITES, NOT TEN.
     to distinguish: escaped, absorbed, cutoff (energy floor or data window),
     rouletted (including an importance-crossing kill), weight_floor,
     terminal_collision.
+    BOTH COUNTS ABOVE ARE WRONG AND THE SECOND ONE COST A DEFECT - corrected
+    here at G4b rather than left for the next part to re-derive. The flight
+    loop has one early return and NINE breaks (ten exits); G4a's close-out
+    found that and it holds. The electron loop had one early return and five
+    breaks and SEVEN exits, because a `break` count is not an exit count in a
+    loop whose condition can go false in the body: a hard event destroys the
+    primary inside `ElectronProcess::sample()` (in-flight annihilation,
+    D-E5-3) and the loop left through `while(p.alive)`, naming no reason.
+    G4b's review named it where it happens, so the loop now has SIX breaks and
+    the same seven exits. THE SENTENCE TO CARRY FORWARD IS THE RULE, NOT
+    EITHER NUMBER: count the ways control leaves, not the `break`s, and ask of
+    every call in the body whether it can kill the primary.
 
 G4-D8. THE RECORDER RIDES THE REDUCTION AS A ChunkPartial MEMBER, AND ITS
     GUARD IS A SECOND static_assert. chunk_partial.hpp's assertion that
@@ -4924,6 +4936,12 @@ cheaper to state here than to rediscover:
     `unknown`, which the Debug assertion catches only if a Debug case drives
     that exit and which is silent in Release. The electron loop's count in
     G4-D7 is right: one early return and five breaks.
+    THAT LAST SENTENCE WAS FALSE AND IS WHAT G4b BUILT ON. The breaks were
+    five; the EXITS were seven, because the loop condition can go false in the
+    body (in-flight annihilation kills the positron inside proc->sample()).
+    See the correction at G4-D7 above, and G4b's own record - kept here
+    rather than deleted, because a note recording what was believed is more
+    useful than one silently rewritten into what turned out to be true.
   * EVERY EXIT MUST CLOSE THE TRACK, not merely name it. Since the first review
     a recorder that had a track begun and never ended refuses to merge for the
     rest of the chunk - deliberately - so a missed end_track() on one rare exit
