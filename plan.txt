@@ -1,6 +1,40 @@
 PHASE 9 - GUI / VISUALIZATION POLISH: DETAILED PLAN
 ===================================================
 
+HOW THIS FILE IS KEPT (the condensation rule, written down 2026-09-01 so that
+the next pass follows the same one rather than inventing a second).
+
+This plan carries two kinds of writing and they age differently. DECISIONS -
+D1-D16 and every G*-D*, the numbered risks, the validation gates, and the "AS
+LANDED" records - are cited by number from code comments, commit messages and
+each other; they are the file's contract with itself and they are not touched.
+SCAFFOLDING - a work package's list of tests to write, a per-commit file
+inventory, a spec restated key by key - is written to be SPENT. Once the part
+lands, the tests are named cases in the suite, the files are the tree, and the
+spec is docs/scenario_format.md or the header beside the code.
+
+So: WHEN A PART CLOSES, ITS SPENT SCAFFOLDING IS CONDENSED TO WHAT IS NOT
+RECOVERABLE ELSEWHERE - the purpose, the decisions, the couplings a diff would
+not show, and any general rule the work left behind - and the condensation
+SAYS SO IN A BRACKET where it happened, naming where the full record now
+lives. That is the same "one definition" rule this project applies to the code,
+applied to the plan: a second copy of what the suite already asserts is a
+second copy that can drift. Nothing forward-looking is condensed, because an
+implementer reads it as instructions.
+
+Sections condensed so far, all with their bracket in place: G2's work packages
+(G2 closed); G3's work packages, its file inventory and its numbered mesh rules
+(G3 closed); the G4c-G4e readiness pass's findings RP1-RP8 (G4c and G4d
+landed). RP9-RP12 are untouched - they are still ahead, and an implementer
+reads them as instructions.
+
+WHAT IS DELIBERATELY NOT CONDENSED, so the next pass does not take it as an
+oversight: every stage gate and part gate, because a gate states what was
+REQUIRED and the landed record only states that it was met; every numbered risk
+(O*, G*-O*), because later stages cite them by number and a resolved one
+carries its resolution; and the design-decision blocks, which are where this
+file's density is the point rather than a fault.
+
 Scope (from rough_plan.txt): "Interactive source & geometry editing, live 3D
 particle tracks, dose heatmaps, spectra, threaded runs with progress."
 
@@ -515,7 +549,7 @@ G4 - TRACK CAPTURE (DETAILED PLAN in its own section below, "STAGE G4 -
   P9.13b The `[tracks]` scenario section and the CLI's track export - promised
         by docs/scenario_format.md 3.9 and 6 and by G3's M9, and named here so
         the stage's surface half is a work package rather than an inference.
-        [G4d seam half, G4e surface half]
+        [G4d seam half - LANDED 2026-09-01; G4e surface half]
   P9.13c RunObserver's third parameter (G4-D15, deciding G4-Q1): the callback
         is the only race-free way to read a running recorder, so it is part
         of the recorder's contract and G4 pays for it rather than leaving a
@@ -1673,6 +1707,12 @@ an intermediate state that has to be a legitimate resting place:
 G2 WORK PACKAGES, IN COMMIT ORDER
 ---------------------------------
 
+[CONDENSED 2026-09-01, G2 having closed, on the same rule as G3's list above:
+each item keeps its PURPOSE, its decision references and the properties that
+make it checkable, and drops the enumerated tests it was to write - every one
+of which is now a named case in the suite. The commits are in git; what
+happened is "STAGE G2 - AS LANDED" below.]
+
 Each numbered item is one commit; the suite is green at every one. The two
 number-moving commits (C2, C4) are deliberately separated from everything
 else, so that "a number moved" always has one candidate.
@@ -1694,32 +1734,24 @@ C1 (P9.7)  THE D16 AUDIT (G2-D1): the sweep, its findings recorded in the
            its declared allowlist. No behaviour change; the scan is the only
            new artefact. Landing FIRST is the point - D16 exists so the audit
            is not written after the threads it was supposed to gate.
-C2 (P9.8)  MomentAccumulator -> Welford/Chan (G2-D2) WITH its merge(),
-           clear() and m2(); `sum()` deleted and its 13 call sites moved; the
-           header's convention block and the write-up's statistics section
-           (@eq:stats and the #impl note claiming every tally stores sum x_k
-           and sum x_k^2) rewritten in this same commit, per the standing
-           rule. THE O1 SWEEP IS RE-RUN HERE, over the ~18 files now carrying
-           bit-exactness claims, and its result is written into the commit
-           message. This is number-moving commit one: cask smoke before/after
-           in the message, edge_cases.txt entry.
+C2 (P9.8)  MomentAccumulator -> Welford/Chan (G2-D2) with its merge(), clear()
+           and m2(); `sum()` deleted and its 13 call sites moved; the header's
+           convention block and the write-up's statistics section rewritten in
+           this same commit, per the standing rule. THE O1 SWEEP IS RE-RUN
+           HERE, over the ~18 files carrying bit-exactness claims, and its
+           result goes into the commit message. Number-moving commit one: cask
+           smoke before/after in the message, edge_cases.txt entry.
 C3 (P9.8)  clone_empty()/merge()/clear() down the rest of the stack (G2-D4,
-           G2-D5): BinnedHistoryAccumulator (+ the dirty flag),
-           TrackLengthTally, EnergyDepositionTally, SurfaceTally, and
-           `ChunkPartial` over `transport::Tallies` with its shape checks,
-           its aliased-slot refusal and its sizeof static_assert. TallySet
-           gets nothing, and the comment in tally_set.hpp promising it
-           clone_empty()/merge() is corrected here, in the commit that decides
-           not to keep the promise. Tests: the left-fold pinning (G2-D3),
-           empty and singleton partials, shape mismatch refused, aliased slots
-           refused, dirty-buffer merge refused, clear-then-reuse identical to
-           a fresh clone, and a partial built from a hand-wired Tallies
-           carrying every slot. Nothing calls any of it yet - same discipline
-           as G1's C7.
+           G2-D5): BinnedHistoryAccumulator (+ the dirty flag), the three
+           tallies, and `ChunkPartial` over `transport::Tallies` with its shape
+           checks, its aliased-slot refusal and its sizeof static_assert.
+           TallySet gets NOTHING, and tally_set.hpp's comment promising it
+           clone_empty()/merge() is corrected here - in the commit that decides
+           not to keep the promise. Nothing calls any of it yet, the discipline
+           G1's C7 set.
            (C2 and C3 are one PACKAGE in two commits, which is not the split
            P9.8 forbids: the merge FORMULA lands with the form that defines
-           it, in C2. C3 is the chain above the leaf. Both are in this part
-           for the same reason.)
+           it, in C2. C3 is the chain above the leaf.)
 
 G2a GATE: the full suite green in Debug and Release, NSE_BUILD_APP ON and OFF,
      NSE_WERROR=ON; the merge-algebra tests green; the O1 sweep re-run and its
@@ -1745,16 +1777,14 @@ C4 (P9.9)  RunOptions / RunProgress / RunObserver and `run(n, opts)` with the
            chunked reduction, the partial pool, the ordered drain, cancel
            polling and observer throttling - AT ONE THREAD, spawning nothing
            (G2-D6). `run(n)` delegates. RunResult grows its four fields
-           (G2-D10) and the report/CSV move with it. This is number-moving
-           commit two, and it is deliberately NOT the threading commit: the
-           whole last-ulp shift of D4(a) is here, with nothing concurrent in
-           the diff. V-P9d's threads = 1 form is asserted here.
+           (G2-D10) and the report/CSV move with it. Number-moving commit two,
+           and deliberately NOT the threading commit: the whole last-ulp shift
+           of D4(a) is here, with nothing concurrent in the diff.
 C5 (P9.9)  THREADS: workers, the atomic claim counter, back-pressure,
            exception capture by chunk index (G2-D9). By construction this
-           commit moves NO number - V-P9a is the assertion that it did not,
-           at 1/2/3/8 threads and chunk 64, comparing (count, mean, m2, max)
-           per bin and per cell plus every RunResult field but `seconds`. The
-           Debug per-history audit runs inside the worker unchanged (V-P9i).
+           commit moves NO number - V-P9a at 1/2/3/8 threads is the assertion
+           that it did not, and the Debug per-history audit runs inside the
+           worker unchanged (V-P9i).
 C6 (P9.10) sim::AsyncRun (G2-D12) + its headless tests.
 
 G2b GATE: V-P9a green (bit-identical (count, mean, m2, max) per bin and per
@@ -2835,6 +2865,14 @@ WHAT EACH PART LEAVES:
 G3 WORK PACKAGES, IN COMMIT ORDER (M1 - M13)
 --------------------------------------------
 
+[CONDENSED 2026-09-01, G3 having closed. Each item below kept its PURPOSE, its
+decision references and the readiness pass's corrections to it - the things a
+later stage cites. What was dropped is the enumerated list of tests each commit
+was to write, because every one of them is now a named case in the suite, which
+is where this project says a claim belongs ("every claim pinned by a case rather
+than by prose"). The commits themselves, with their full messages, are in git;
+what actually happened is "STAGE G3 - AS LANDED" below.]
+
 Each numbered item is ONE COMMIT, and the granularity is chosen so that each
 one can be got right on its own: every commit below either adds a new file
 nothing includes yet, or changes one seam with an A/B that says it changed
@@ -2849,92 +2887,38 @@ plan says so per commit rather than leaving it to be inferred.
 G3a - THE ESTIMATOR, STANDALONE (M1-M4; P9.11)
 ..............................................
 
-M1  MeshGrid: THE GEOMETRY ONLY (G3-D1). New header + TU, included by nothing.
-    The AABB, the dims, index<->(i,j,k), voxel centre and volume, the
-    parametric slab clip of (origin, direction, length) against the box, and
-    the Amanatides-Woo walk handing (index, length) to a template callback.
-    Construction refuses: a non-finite or inverted box, a zero extent on any
-    axis, a zero count on any axis.
-    TESTS, and this is the commit where property tests earn their keep because
-    every one of them is cheap and none of them needs physics:
-      * PATH LENGTH IS CONSERVED: over some thousands of pseudo-random
-        segments (fixed seed), the sum of scored lengths equals the clipped
-        length to a tight relative tolerance, and equals `length` exactly for
-        segments wholly inside;
-      * EVERY EMITTED INDEX IS IN RANGE, and the visited sequence is
-        face-adjacent (each step changes exactly one of i, j, k by exactly 1);
-      * AXIS-PARALLEL segments (one or two direction components exactly zero)
-        walk a single row - the classic DDA division-by-zero trap, driven at
-        all three axes and both signs;
-      * DEGENERATE AND EDGE CASES, each its own assertion: zero length; a
-        segment entirely outside (costs the slab test and scores nothing); one
-        that starts exactly on a face; one that ends exactly on a face; one
-        that runs along a voxel boundary; one that clips through a corner; one
-        that starts inside and leaves; one that starts outside and enters.
+M1  MeshGrid: THE GEOMETRY ONLY (G3-D1). New header + TU, included by nothing:
+    the AABB, index<->(i,j,k), voxel centre and volume, the parametric slab
+    clip, and the Amanatides-Woo walk handing (index, length) to a template
+    callback. Construction refuses a non-finite or inverted box, a zero extent
+    and a zero count. Property-tested (path length conserved, indices in range
+    and face-adjacent, axis-parallel segments - the classic DDA
+    division-by-zero trap - and the eight degenerate placements), because here
+    every property is cheap and none needs physics.
     Cannot move a number: nothing includes it.
 
-M2  THE SPARSE BOOKKEEPING (G3-D3, G3-D4). Two things, together because the
-    second is unusable without the first and the first has no other consumer:
-    MomentAccumulator::add_zeros(n) (five lines, beside merge(), same algebra),
-    and SparseHistoryAccumulator (touched list, queued flags, commit, settle,
-    settled, dirty, merge, clone_empty, clear) in its own header.
-    TESTS:
-      * add_zeros AGAINST THE DENSE TRUTH: for a range of (sample, n0), the
-        closed form matches n0 calls to add(0.0) - count EXACTLY, mean and m2
-        to 1e-14 relative - and add_zeros(0) is inert;
-      * SPARSE == DENSE: drive a SparseHistoryAccumulator and a
-        BinnedHistoryAccumulator with the same scripted score/commit sequence
-        (sparse and dense patterns, empty histories, one bin, many bins) and
-        compare every bin's count exactly and mean/m2 tightly;
-      * SETTLE IS IDEMPOTENT, and settling an empty accumulator is a no-op;
-      * THE REFUSALS, each driven to its exception: merging an unsettled
-        source; reading an unsettled tally; merging or clearing with a history
-        open (the G2-D5 rule, inherited); merging a shape mismatch; merging
-        with self;
-      * CLEARED-THEN-REUSED IS IDENTICAL TO FRESHLY BUILT (the pool's
-        contract, pinned the way G2 pinned it for the other tallies).
-    Cannot move a number: add_zeros has no caller yet and the new type has no
-    consumer.
+M2  THE SPARSE BOOKKEEPING (G3-D3, G3-D4). MomentAccumulator::add_zeros(n)
+    beside merge(), and SparseHistoryAccumulator in its own header - together,
+    because the second is unusable without the first and the first has no other
+    consumer. Pinned against the DENSE truth: add_zeros' closed form against n0
+    calls to add(0.0), and a sparse accumulator against a
+    BinnedHistoryAccumulator over the same scripted sequence.
+    Cannot move a number: neither has a consumer yet.
 
-M3  MeshResponse (G3-D5). The step-function response, its edges, its binary
-    search, its zero-outside rule, and the named constructor that builds one
-    from a FluxToDoseTable using fold_flux_to_dose's own geometric-midpoint
-    rule.
-    TESTS: an empty response is R = 1 everywhere; a built-from-table response
-    returns exactly the coefficient fold_flux_to_dose would use for each bin
-    (compared against a direct call, not against a copy of the formula);
-    out-of-grid energies give 0 on both sides and at both endpoints;
-    construction refuses non-ascending edges, a length mismatch, a negative
-    coefficient.
+M3  MeshResponse (G3-D5). The step-function response, its binary search, its
+    zero-outside rule, and the named constructor built from a FluxToDoseTable
+    through fold_flux_to_dose's own geometric-midpoint rule - compared against a
+    direct call to that function, never against a copy of the formula.
     Cannot move a number: nothing includes it.
 
-M4  tally::MeshTally (G3-D1's composition; D6's two modes). MeshGrid +
-    SparseHistoryAccumulator + MeshResponse behind the tally interface the rest
-    of the stack already speaks: score(origin, direction, length, energy,
-    weight), commit(), settle(), dirty(), clone_empty(), same_shape_as(),
-    merge(), clear(), and the readers (voxel_flux = mean per-history score /
-    voxel volume, voxel_relative_error, voxel_results, and the mode-B per-voxel
-    spectrum). Mode is fixed at construction (the TrackLengthTally precedent).
-    The cap is checked here (G3-D6), with both numbers in the message.
+M4  tally::MeshTally (G3-D1's composition; D6's two modes). Grid + sparse
+    accumulator + response behind the tally interface the rest of the stack
+    already speaks. Mode fixed at construction (the TrackLengthTally
+    precedent); the cap checked here (G3-D6) with both numbers in the message.
+    Carries V-P9c AT TALLY LEVEL - mode A against mode B folded afterwards,
+    voxel by voxel - which needs no run.
     ARCHITECTURE.md gains the MeshTally seam and the write-up's tallies chapter
-    gains the mesh estimator - IN THIS COMMIT, per the standing rule, because
-    this is the commit where the estimator exists.
-    TESTS, all on synthetic segments with no transport anywhere:
-      * a single known segment through a known grid deposits known lengths in
-        known voxels, in both modes;
-      * MODE-A / MODE-B CROSS-MODE IDENTITY (V-P9c, at the tally level and
-        therefore without a run): the same segment stream into a mode-A tally
-        with a built response and a mode-B tally folded afterwards agrees voxel
-        by voxel to round-off;
-      * flux normalisation: a uniform beam through a column of voxels gives
-        flux = length/volume per history, analytically;
-      * error bars exist and behave: two histories with different scores give a
-        non-zero relative error, and a voxel touched by no history reads mean 0
-        with R = 0 (the accumulator's documented zero-mean answer);
-      * the cap refuses, with the pool multiple in the message;
-      * the merge chain: left-fold of partials equals the whole (the G2-D3
-        form), shape mismatch refused, dirty refused, unsettled source refused,
-        cleared-then-reused identical to fresh.
+    the mesh estimator, IN THIS COMMIT, per the standing rule.
     Cannot move a number: still nothing includes it outside its own tests.
 
 G3a GATE: full suite green in Debug and Release, app ON and OFF, NSE_WERROR=ON;
@@ -2949,57 +2933,37 @@ G3a GATE: full suite green in Debug and Release, app ON and OFF, NSE_WERROR=ON;
 G3b - WIRED (M5-M8; P9.12's engine half)
 ........................................
 
-M5  THE SLOTS (G3-D7). transport::Tallies grows four mesh pointers;
-    tally_slots()/tally_slot_name() grow with them; ChunkPartial clones, merges
-    and clears them; the sizeof static_assert goes to 11; commit_tallies()
-    commits them and the new settle_tallies() settles them at chunk end.
-    NO LOOP SCORES ANYTHING YET - the slots exist and stay null.
-    TESTS: a ChunkPartial built from a wiring carrying a mesh clones it empty
-    and merges it back (extending the existing chunk-partial cases rather than
-    duplicating them); two mesh slots pointing at one object are refused by
-    require_distinct_tally_slots; the sizeof assertion is the guard that this
-    commit is complete.
-    Cannot move a number: every new slot is null in every existing call site,
+M5  THE SLOTS (G3-D7). transport::Tallies grows four mesh pointers; the slot
+    list, ChunkPartial's clone/merge/clear, the sizeof static_assert (to 11),
+    commit_tallies() and the new settle_tallies() grow with them. NO LOOP
+    SCORES ANYTHING YET - the slots exist and stay null.
+    Cannot move a number: every new slot is null at every existing call site,
     and the A/B is the whole existing suite.
 
 M6  THE PHOTON AND NEUTRON LOOPS SCORE THE MESH (G3-D2). The generic FlightLoop
-    captures the pre-move position, resolves its species mesh slot once at
-    construction beside species_flux_, and scores (origin, direction, d) into
-    the species-blind and species slots after the move. One null check each.
-    TESTS:
-      * MESH-OFF BIT-EXACTNESS: a run with no mesh wired is bit-identical to
-        the same run before this commit - and, more sharply, RNG-draw-identical
-        (the draw_index pin the E3/E5 default-off precedent uses);
-      * TOTAL LENGTH IDENTITY (G3-D2's payoff): with a mesh containing the
-        whole geometry, the sum over voxels of the mean scored length equals
-        the whole-geometry TrackLengthTally's mean track length, EXACTLY in the
-        no-clip case;
-      * MESH vs PER-CELL FLUX: the mesh summed over the voxels of one cell
-        agrees with that cell's TrackLengthTally within combined error bars
-        (the second half of V-P9b).
-    This commit and M7 are the two that could move a number. The first test
-    above is the assertion that they did not.
+    captures the pre-move position, resolves its species slot once at
+    construction beside species_flux_, and scores after the move. One null
+    check each. Pinned by mesh-off bit-exactness AND draw-index identity (the
+    E3/E5 default-off precedent), by G3-D2's total-length identity against the
+    whole-geometry TrackLengthTally, and by mesh-vs-per-cell agreement within
+    combined error bars (the second half of V-P9b).
+    This commit and M7 are the two that could move a number; the first of those
+    is the assertion that they did not.
 
 M7  THE ELECTRON LOOP SCORES SUB-MOVES (G3-D8). Each straight sub-move of the
-    condensed-history step is scored with its own origin, direction and length,
-    at the step-start energy.
-    TESTS: the total-length identity of M6, asserted SEPARATELY IN EACH MS MODE
-    - off, legacy hinge, exact boundaries - because the four move shapes are
-    the thing being got right; a two-voxel mesh straddling a known hinge shows
-    the deflected half in the correct voxel (the assertion that would fail if
-    the chord had been scored); mesh-off bit-exactness and draw-index identity
-    as in M6.
+    condensed-history step scored with its own origin, direction and length, at
+    the step-start energy. The total-length identity is asserted SEPARATELY IN
+    EACH MS MODE - off, legacy hinge, exact boundaries - because the four move
+    shapes are the thing being got right, and a two-voxel mesh straddling a
+    known hinge is the case a scored chord would fail.
 
 M8  THE GATES (V-P9b, V-P9a extended). The analytic uncollided-flux comparison
-    in the homogeneous single-shell cylinder (G3-D13), with the per-voxel
-    volume-averaging bound computed analytically and a negative control that
-    goes red on a wrong mu; and V-P9a extended to compare per-VOXEL
-    (count, mean, m2, max) across threads = 1, 2, 3, 8 at an explicit chunk,
-    with the existing negative control (seed + 1). The Debug per-history audit
-    (V-P9i) is asserted still strict with a mesh live and threads > 1.
-    The threaded cases are tagged [threads] and the NSE_THREADS_CASE_FLOOR
-    moves with them - the floor is asserted by the suite, so forgetting is a
-    red run rather than a quiet gap.
+    in the homogeneous single-shell cylinder (G3-D13) with its per-voxel
+    volume-averaging bound and a negative control that goes red on a wrong mu;
+    V-P9a extended to compare per-VOXEL (count, mean, m2, max) at 1/2/3/8
+    threads; V-P9i asserted still strict with a mesh live above one thread. The
+    threaded cases are tagged [threads] and NSE_THREADS_CASE_FLOOR moves with
+    them.
     Cannot move a number: tests only.
 
 G3b GATE: V-P9b green with its negative control; V-P9a green per voxel at
@@ -3016,74 +2980,58 @@ G3c - THE SEAM AND THE SURFACE (M9-M13; P9.12's product half)
 .............................................................
 
 M9  THE FORMAT, WRITTEN FIRST (G3-D10; D3's contract-first rule). docs/
-    scenario_format.md gains section 3.9 `[tally.mesh]`: every key, its type,
-    its range, what it means when disabled, and a worked example; section 4's
-    catalogues and section 5's canonical-form ordering updated to include it;
-    section 6's versioning paragraph states why this is additive and stays
-    format_version = 1. NO CODE IN THIS COMMIT - the document is the thing
-    being reviewed, which is what G1's P9.1 did.
+    scenario_format.md gains section 3.9 `[tally.mesh]` - every key, its range,
+    what it means when disabled, a worked example - plus section 5's canonical
+    ordering and section 6's additive-versioning paragraph. NO CODE IN THIS
+    COMMIT: the document is the thing being reviewed, which is what G1's P9.1
+    did.
 
-M10 THE SCENARIO HALF. MeshTallySpec in scenario.hpp (plain data, no member
-    functions - D1's containment rules); validate() rules for it, numbered
-    after the existing R24 [READINESS PASS, 2026-08-24: R23 was the last rule
-    when this was written; the G1 close-out added R24, the unspellable-enum
-    rule, so the mesh rules are R25 and up - and R24 GROWS with this commit
-    too, because MeshSpecies is a new enum of its own (G3c-D5)] and each with
-    its own hard-error test (bounds
-    ordered and finite, counts >= 1, cap not exceeded, mode/species/response
-    known, mode-B edges ascending and covered by the named table, a response
-    named in mode A that is not in the catalogue); reader and writer in
-    scenario_io.cpp with the canonical section order.
-    TESTS: round-trip both directions (byte-exact write(read(f)), field-exact
-    read(write(s)) with bit-exact doubles), one hard-error test per new rule,
-    an old-format file with no `[tally.mesh]` still loads (the additive
-    promise), and `nse_cli print` idempotence unchanged.
+M10 THE SCENARIO HALF. MeshTallySpec in scenario.hpp (plain data, D1's
+    containment rules); the validation rules, numbered after the existing R24
+    [READINESS PASS 2026-08-24: R23 was the last when this was written; the G1
+    close-out added R24, so the mesh rules are R25 and up - and R24 GROWS here
+    too, because MeshSpecies is a new enum (G3c-D5)]; reader and writer in
+    scenario_io.cpp with the canonical section order. Driven by round-trips in
+    both directions, one hard-error case per new rule, the additive promise (an
+    old file with no `[tally.mesh]` still loads), and `nse_cli print`
+    idempotence unchanged.
 
 M11 compile() WIRES IT (G3-D9), one branch in scenario_compile.cpp; TallySet
     owns the mesh and views it into the right slot; RunSetup exposes it as a
     reader.
-    [READINESS PASS, 2026-08-24: BOTH HALVES OF THAT FIRST LINE ARE WRONG
+    [READINESS PASS 2026-08-24: BOTH HALVES OF THAT FIRST LINE ARE WRONG
     AGAINST THE CODE AND THE CORRECTION IS SMALLER, NOT LARGER - see G3c-D6.
-    scenario_compile.cpp does not name a tally anywhere: it builds
-    `TallySet(scenario.tallies, volumes)` (scenario_compile.cpp:372) and every
-    tally is constructed from the spec in tally_set.cpp beside make_flux. The
-    branch belongs there. And RunSetup needs NO new member: it already hands
-    out `tallies()`, so the reader is TallySet::mesh() and nothing above it
-    changes.]
-    TESTS: a compiled meshed run equals a hand-wired one bit-for-bit (the
-    existing compiled-vs-hand-wired A/B pattern extended); a scenario with no
-    mesh wires four null slots; and G3-D12's claim asserted - the committed
-    cask WITH the new mesh section reproduces every pre-M11 physics number
-    bit-for-bit, which is this stage's V-P9h.
-    [READINESS PASS: that last claim is M12's, not M11's - the committed cask
-    gains its mesh section in M12, so at M11 there is nothing to re-measure.
-    Assert it where the file changes.]
+    scenario_compile.cpp names no tally anywhere: it builds
+    `TallySet(scenario.tallies, volumes)` and every tally is constructed from
+    the spec in tally_set.cpp beside make_flux, so the branch belongs there.
+    And RunSetup needs NO new member: it already hands out `tallies()`, so the
+    reader is TallySet::mesh().]
+    Driven by the compiled-vs-hand-wired A/B extended to the mesh, and by a
+    scenario with no mesh wiring four null slots.
+    [READINESS PASS: G3-D12's "the committed cask reproduces every pre-mesh
+    number" is M12's, not M11's - the cask gains its section in M12, so at M11
+    there is nothing to re-measure. Assert it where the file changes.]
 
-M12 THE EXPORT AND THE CLI (G3-D11, G3-D12). write_mesh_slice_csv() in
-    report.cpp with its golden-header test; `nse_cli --mesh-slice AXIS:INDEX`
-    with its usage text and its process cases (accepted, refused, and the
-    values it refuses - an unknown axis, a missing colon, an out-of-range
-    index, an empty or leading-dash value, per the flag conventions G2c wrote
-    down); examples/cask.nse gains the 8x8x8 mesh; mesh_slice.csv joins the
-    cross-thread comparison's file list in scripts/check_cross_thread_csv.cmake
-    - AND, because that script's rules are part of the check (the G2c rule),
-    the rules case in tests/process/ is extended to cover the new file rather
-    than assumed to.
-    The process-case floor moves with the new cases.
+M12 THE EXPORT AND THE CLI (G3-D11, G3-D12). write_mesh_slice_csv() with its
+    golden-header case; `nse_cli --mesh-slice AXIS:INDEX` with its usage text
+    and its process cases, accepted AND refused, per the flag conventions G2c
+    wrote down; examples/cask.nse gains the 8x8x8 mesh; mesh_slice.csv joins
+    the cross-thread comparison - AND, because a check's rules are part of the
+    check (the G2c rule), the rules case is extended to cover it rather than
+    assumed to. The process-case floor moves with the new cases.
 
 M13 MEASUREMENT AND CLOSE-OUT. Measured, recorded, NOT gated (Phase 6
-    precedent): the mesh's cost per flight segment at 8^3, 32^3 and 64^3 and in
-    both modes; commit cost sparse vs the dense sweep at those sizes, which is
-    the number O2 asked for and the justification for G3-D3; settle + merge +
-    clear per chunk at those sizes against G2's 0.37 us cask figure (G2-O3);
-    peak RSS for a meshed run against the predicted pool multiple; and whether
-    a larger chunk pays at mesh sizes (G2-O3's open question, which this stage
-    is the first able to answer). Numbers into the stage log.
-    docs/edge_cases.txt entries: the closed-form zero-fill vs adding zeros one
-    at a time; a segment outside the mesh; a segment on a voxel face; the pool
-    memory multiple; mode A with a CONTINUOUS response not equalling mode B
-    (G3-D5's rejected arrangement, written down so nobody re-derives it as a
-    bug); an unsettled read being a refusal. README gains the new CLI flag.
+    precedent): the mesh's cost per flight segment at 8^3/32^3/64^3 in both
+    modes; commit cost sparse vs the dense sweep, which is the number O2 asked
+    for and the justification for G3-D3; settle + merge + clear per chunk
+    against G2's 0.37 us cask figure (G2-O3); peak RSS against the predicted
+    pool multiple; and whether a larger chunk pays at mesh sizes (G2-O3's open
+    question, which this stage is the first able to answer).
+    docs/edge_cases.txt entries: the closed-form zero-fill; a segment outside
+    the mesh; a segment on a voxel face; the pool memory multiple; mode A with
+    a CONTINUOUS response not equalling mode B (G3-D5's rejected arrangement,
+    written down so nobody re-derives it as a bug); an unsettled read being a
+    refusal. README gains the new CLI flag.
 
 G3c GATE: the format document reviewed before the parser; round-trip and one
      hard-error test per new rule green; the compiled-vs-hand-wired A/B green;
@@ -3294,35 +3242,34 @@ reduction cases are its A/B.
 THE RULES, NUMBERED (G3c-D12)
 -----------------------------
 M10 says "one hard-error test per new rule" and leaves the rules to be
-invented. They are R25 and up (R24 is the last one today), they sit beside
-R17/R18 in scenario_validate.cpp, and they follow that block's split exactly:
+invented. They are R25 and up (R24 was the last), they sit beside R17/R18 in
+scenario_validate.cpp, and they follow that block's split exactly:
 REPRESENTABILITY IS CHECKED ENABLED OR NOT, because the canonical form writes
 every key either way; the semantic rules apply only when `enabled = true`.
+R24 GROWS rather than gaining a number - `species` and `mode` need spellable()
+overloads, for the reason that block gives about enums the writer has no token
+for.
 
-  R25 the box. Every component of `lo_cm` and `hi_cm` finite (always); and
-      hi > lo on each axis, naming the axis, when enabled.
-  R26 the counts. `nx`, `ny`, `nz` each at least 1 when enabled. An `int`
-      cannot be non-finite, so there is no representability half.
-  R27 the budget. nx*ny*nz*bins <= `max_accumulators`, and
-      `max_accumulators` >= 1. THROUGH THE SAME ARITHMETIC
-      MeshTally::checked_size USES, overflow test included (mesh_tally.cpp:38),
-      so that a scenario validate() accepted cannot then throw out of
-      compile() - which is the whole contract between those two functions.
-  R28 the edge grid. At least two edges, strictly ascending, all > 0, when
-      enabled AND (mode is energy_binned OR `dose_table` is non-empty) -
-      G3c-D2's rule, and the reason mode A needs edges at all. Finiteness
-      always, the way R17 does it.
-  R29 the table name. Printable ASCII with no surrounding whitespace always;
-      a name in tally::dose_table_names() when non-empty and enabled.
-  R30 the table's coverage. Every bin midpoint sqrt(lo*hi) inside the named
-      table's range, when enabled and named. This is R18's check on R18's
-      grounds, and here it is load-bearing twice over: without it
-      MeshResponse::from_flux_to_dose throws std::out_of_range from inside
-      compile() (mesh_response.hpp:57), where validate() has already said
-      the scenario is fine.
-  R24 GROWS rather than gaining a number: `species` and `mode` need
-      spellable() overloads, for the reason that block gives about enums the
-      writer has no token for.
+  R25 the box: finite corners always; hi > lo per axis, naming the axis, when
+      enabled - plus the divisibility clauses the pass found later.
+  R26 the counts, at least 1 each when enabled (an `int` has no
+      representability half).
+  R27 the budget, THROUGH THE SAME ARITHMETIC MeshTally::checked_size uses,
+      overflow test included - which is the whole contract between validate()
+      and compile(): a scenario validate() accepted must not throw out of it.
+  R28 the edge grid, when this mesh NEEDS one (G3c-D2's rule, and the reason
+      mode A needs edges at all); finiteness always, the way R17 does it.
+  R29 the table name as TEXT always, and known when named and enabled.
+  R30 the table's coverage of every bin midpoint - R18's check on R18's
+      grounds, load-bearing because from_flux_to_dose would otherwise throw
+      out of compile().
+
+[CONDENSED 2026-09-01. Each rule AS LANDED - its exact condition, its message
+and the throw site it stands in front of - is in scenario_validate.cpp with
+one driven case per rule in test_scenario.cpp, and the user-facing statement is
+docs/scenario_format.md 3.9. What is kept here is what the plan DECIDED before
+the code existed: where the numbering continues, where the rules live, and the
+enabled/representability split they follow.]
 
 A RULE THAT WAS CONSIDERED AND REJECTED: refusing `species = neutron` when
 `physics.neutrons` is false. The flux sections have no such rule - an enabled
@@ -3333,71 +3280,39 @@ tally families disagree about the same situation.
 
 THE FILE INVENTORY, PER COMMIT
 ------------------------------
-What the readiness pass is actually for: an implementer should not have to
-find these.
+[CONDENSED 2026-09-01, G3 having closed. The list was an implementer's map -
+which file each of M9-M13 touches, by path and by line - and it did its job:
+the commits are in git and the paths are the tree. What is kept is the part
+that is not recoverable from either, the couplings a diff would not have shown
+and a later stage still has to know about.]
 
-M9  docs/scenario_format.md only. 3.9 is the new section; 4.2 needs NO new
-    row (the mesh names tables from the existing catalogue); section 5's
-    ordered list gains `[tally.mesh]` LAST, after [tally.flux.electron], so
-    the writer's change to every committed file is a pure append; section 6
-    already promises this section as a version-1 addition (line ~473) and only
-    needs the promise marked kept. Say in 3.9 that the section is OPTIONAL ON
-    READ and complete when present - that asymmetry with the three required
-    flux sections IS the additive promise, and G4's `[tracks]` will take the
-    same shape.
-
-M10 engine/include/nse/sim/scenario.hpp (MeshSpecies, MeshTallySpec,
-    TallySpec::mesh, the mesh_tally.hpp include); engine/src/sim/
-    scenario_io.cpp (kSectionNames +1 - keep the `const char *const` spelling
-    and D16's reason; the optional one-shot section beside the others; two
-    name tables; the writer's tail); engine/src/sim/scenario_validate.cpp
-    (two spellable() overloads in the R24 block, R25+ beside R17/R18 with
-    representability checked ENABLED OR NOT, the way the flux block does it at
-    line 218); tests/engine/sim/test_scenario.cpp and test_scenario_io.cpp.
-    NOT NEEDED, checked: kMinimal (test_scenario_io.cpp:127) is already the
-    additive-promise fixture and must NOT gain the section - it owes only the
-    weaker normalisation claim, which is the property being tested.
-
-M11 engine/include/nse/sim/tally_set.hpp + engine/src/sim/tally_set.cpp only,
-    plus tests/engine/sim/test_run_setup.cpp. Nothing in scenario_compile.cpp,
-    nothing in run_setup.hpp (G3c-D6).
-
-M12 engine/include/nse/sim/report.hpp + engine/src/sim/report.cpp (the writer,
-    a MeshAxis enum, one `mesh_quantity` row on the summary CSV - see below);
-    cli/src/main.cpp (the flag, the usage text at lines 16-17 and 73-74, the
-    csv file list at line 499, the footprint line in the non-quiet preamble);
-    examples/cask.nse; README.md (the flag, and the --csv parenthetical at
-    line ~140); scripts/check_cross_thread_csv.cmake (the `compared` list at
-    line 168 - and its neighbouring comment about electron_spectrum.csv is the
-    template for saying why); tests/process/check_cross_thread_csv_rules.cmake
-    (write_case's three file names AND the two foreach loops that name them,
-    plus a mesh header fixture: the rule-3 scan reads the SECOND-TO-LAST
-    column, which for this header is `value` and carries no digit, so the
-    header cannot satisfy the rule on its own - state that, since that is
-    precisely the defect the rules case was written for);
-    tests/engine/sim/test_report.cpp (the golden header, the row count);
-    tests/CMakeLists.txt (the new process cases and the process-case floor -
-    it is 25 today with a lean count of 25 and this host at 27, so the floor
-    MOVES with these cases rather than gaining slack).
-    THE EDIT NOBODY WOULD PREDICT: tests/engine/sim/test_run_setup.cpp:138,
-    `cask_scenario()`. It is an IN-CODE copy of the committed cask and the
-    case at line 1169 compares the whole value against the file, so a mesh
-    section in examples/cask.nse without the matching lines here turns that
-    case red - and it is the case whose entire job is to notice the two
-    drifting apart.
-
-M13 docs/edge_cases.txt - AND FIVE OF THE SIX ENTRIES M13 LISTS ARE ALREADY
-    THERE, written by G3a and G3b as they were found: the closed-form
-    zero-fill, a segment outside the mesh, a segment on a voxel face or
-    corner, the cap's MiB and pool figures, and an unsettled read being a
-    refusal. Only "mode A with a CONTINUOUS response does not equal mode B"
-    is missing, and G3c-D10 makes it a driven case rather than a note. M13
-    should CHECK the five and add what its own measurements turn up, not
-    write them again; ARCHITECTURE.md
-    (the intro at lines 37-38 still says the scenario wiring is future work,
-    and the tally/report sections gain the seam); docs/physics_and_simulation
-    .typ (@sec:mesh-tally gains the sentence that a scenario can ask for one,
-    and what the CSV slice is); this plan's stage log.
+  * `[tally.mesh]` IS OPTIONAL ON READ AND COMPLETE WHEN PRESENT, and that
+    asymmetry with the three required flux sections IS the additive promise.
+    G4's `[tracks]` took the same shape.
+  * SECTION 5's ORDERED LIST GAINS IT LAST, so the writer's change to every
+    committed file is a pure APPEND rather than a rewrite of the tail. Also
+    why `[tracks]` went after it at G4d.
+  * kMinimal (test_scenario_io.cpp) IS THE ADDITIVE-PROMISE FIXTURE and must
+    NOT gain the section - it owes only the weaker normalisation claim, which
+    is the property being tested. It still must not, for `[tracks]` either.
+  * M11 IS tally_set.hpp/.cpp AND NOTHING ABOVE THEM (G3c-D6): not
+    scenario_compile.cpp, not run_setup.hpp.
+  * A CHECK'S RULES ARE PART OF THE CHECK (the G2c rule): adding
+    mesh_slice.csv to the cross-thread comparison meant extending the rules
+    case in tests/process/ too - including a mesh header fixture, because that
+    scan reads the second-to-last column, which for this header carries no
+    digit and so cannot satisfy the rule on its own. That is precisely the
+    defect the rules case was written for.
+  * THE EDIT NOBODY WOULD PREDICT: test_run_setup.cpp's `cask_scenario()` is
+    an IN-CODE copy of the committed cask, compared whole against the file by
+    a case whose entire job is to notice the two drifting apart. A mesh
+    section in examples/cask.nse without the matching lines there turns that
+    case red. Still true, and it is why a later stage editing the cask has to
+    look for it.
+  * M13's edge_cases.txt list was FIVE-SIXTHS ALREADY WRITTEN by G3a and G3b
+    as the behaviours were found. A close-out should CHECK its list rather
+    than write it again - the rule that made G4's close-out debt a checklist
+    (RP12) rather than a list of six.
 
 WHAT WAS CHECKED AND IS ALREADY TRUE
 ------------------------------------
@@ -5364,13 +5279,20 @@ Numbers here were RUN, in the session that recorded them - the G1/G2 rule. A
 G4c - G4e READINESS PASS - WHAT THE CODE SAYS (2026-08-31)
 ==========================================================
 
-[G4c HAS SINCE LANDED (2026-09-01), so RP1-RP5 are SPENT. All five were used as
-written and none of them turned out to be wrong at the keyboard, which is the
-return on an exercise that cost one session and no code; RP4's arithmetic
-needed one correction, made at its own bracket above and recorded in "STAGE G4c
-- AS LANDED" below. RP6-RP12 are still ahead, for G4d and G4e. The section
-below is left as it was written - what was believed before the part and what
-turned out to be true are two different facts.]
+[G4c AND G4d HAVE SINCE LANDED (2026-09-01), so RP1-RP8 are SPENT. All eight
+were used as written and none turned out to be wrong at the keyboard, which is
+the return on an exercise that cost one session and no code; RP4's arithmetic
+needed one correction, made at its own bracket above. RP9-RP12 are still ahead,
+for G4e.
+A SPENT FINDING IS CONDENSED RATHER THAN KEPT WHOLE (2026-09-01), on the rule
+stated at the head of this file: what a finding DECIDED is now in the code,
+the tests and the two "AS LANDED" sections below, so what is left here is the
+claim, the disagreement and the decision in the fewest words that still let a
+reader check the record - and, where it earned one, the general rule the
+finding left behind. That the exercise was RIGHT is the fact worth keeping;
+re-narrating a decision the source now carries is the second copy this project
+refuses everywhere else. RP9-RP12 are untouched, because they are still ahead
+and an implementer reads them as instructions.]
 
 What this section is: the exercise the G4 plan opened with, run again over the
 three parts that have NOT landed, against the source G4b left rather than the
@@ -5405,150 +5327,91 @@ says so in as many words rather than quietly disagreeing with it next door.
 G4c (T6 - T8)
 -------------
 
-RP1. T6 MAKES A COMMITTED CASE FALSE, AND ITS FILE LIST DOES NOT SAY SO. THIS
-    IS THE ONE FINDING THAT WOULD HAVE LEFT THE TREE RED.
-    tests/engine/transport/test_instrumentation_wiring.cpp ends with "G4 T3 - a
-    Simulation takes the wiring and hands it to nobody yet"
-    (`[transport][instrumentation][wiring][committed]`), whose last line is
-    `require_untouched(recorder)` - the recorder reached Simulation's member and
-    went no further. T6 is the commit that makes that false ON PURPOSE, and
-    T6's file inventory names only test_chunk_partial.cpp.
-    The case is not deleted, it is TURNED OVER: same A/B (unwired against wired,
-    stored moments `==` and draw count equal), and `require_untouched` becomes
-    the `require_recorded` the loop-level arms next door already use - which
-    makes it the first case in the suite that says a COMPILED run records. Its
-    name loses "and hands it to nobody yet". T6's file list gains
-    tests/engine/transport/test_instrumentation_wiring.cpp, and G4c's scope
-    check gains it beside tests/.
-    The general rule, since this is the second stage to meet it: a part whose
+RP1. T6 MAKES A COMMITTED CASE FALSE, AND ITS FILE LIST DOES NOT SAY SO - the
+    one finding that would have left the tree red.
+    test_instrumentation_wiring.cpp's last case asserted that a Simulation
+    records NOTHING (`require_untouched`), and T6 is the commit that makes that
+    false on purpose while naming only test_chunk_partial.cpp. The case was
+    TURNED OVER rather than deleted - same A/B, `require_recorded`, and a name
+    without "and hands it to nobody yet" - and T6's file list and G4c's scope
+    check gained it.
+    THE GENERAL RULE, since this is the second stage to meet it: a part whose
     whole claim is "X does not happen yet" ships a case asserting X does not
-    happen, and the part that makes X happen owns that case.
+    happen, and the part that makes X happen OWNS that case.
 
-RP2. T6's TWO SIGNATURES ARE UNDECIDED IN THE PLAN AND ARE DECIDED HERE, in the
-    shape that leaves all 32 existing `merge_into` call sites and all 11
-    existing `ChunkPartial(...)` constructions compiling unchanged:
-
-      explicit ChunkPartial(const transport::Tallies &master,
-                            transport::Instrumentation instr = {});
-      void merge_into(const transport::Tallies &master, AuditMoments &audit,
-                      transport::Instrumentation instr = {}) const;
-
-    A TRAILING DEFAULTED `instr` IS THE PRECEDENT AND NOT A CONVENIENCE: it is
-    exactly what T3 did to the three loops and to Simulation, for the reason
-    G4-D14 gives - every pre-G4 call site compiles unchanged and takes no branch
-    it did not take before. The partial stores NOTHING about the master's
-    instrument, the way it stores nothing about the master's tallies; the
-    instrument arrives at each door beside the wiring it belongs to.
-    THE DEFAULT IS ONLY SAFE BECAUSE OF THE REFUSAL THAT COMES WITH IT, and
-    without it this shape would be the quiet defect: a partial holding a
-    recorder folded into a master with none would drop a chunk's tracks in
-    silence. It is refused, with `require_same_slot`'s message and for
-    `require_same_slot`'s reason - present on one side and not the other means
-    this partial was cloned from a different wiring - in BOTH directions.
-    Three more rules, each one an existing rule read over the new member:
-      * SELF-MERGE IS REFUSED WITH THE OTHER CHECKS, not left to
-        TrackRecorder::merge's own throw. `require_disjoint`'s all-or-nothing
-        sentence is the reason: a refusal must leave the master untouched, and
-        a throw from inside the fold leaves it holding some slots and not
-        others. The check is `master.tracks == &*tracks_`.
-      * THE OPEN-TRACK REFUSAL IS PART OF THE CHECK BLOCK, not of the merge, so
-        that the G4c gate's "the refusal THROUGH THE PARTIAL" is a refusal that
-        has folded nothing - the same door `dirty()` and MeshTally's `settled()`
-        already stand at.
-      * `clear()` REFUSES AN OPEN TRACK the way it refuses a dirty tally, and
-        before it clears anything. A partial half-cleared by a refusal is a
-        worse object than the one that was refused (chunk_partial.cpp says so
-        already; the recorder joins the `open` disjunction).
+RP2. T6's TWO SIGNATURES ARE UNDECIDED IN THE PLAN AND WERE DECIDED HERE: a
+    trailing defaulted `transport::Instrumentation instr = {}` on both
+    `ChunkPartial`'s constructor and `merge_into`, which is what T3 did to the
+    three loops and to Simulation and leaves all 43 existing call sites
+    compiling unchanged. The partial stores nothing about the master's
+    instrument, the way it stores nothing about the master's tallies.
+    THE DEFAULT IS ONLY SAFE BECAUSE OF THE REFUSALS THAT COME WITH IT - a
+    recorder present on one side and not the other, a self-merge, an open
+    track, and `clear()` over an open track - each an existing rule read over
+    the new member, and each in the CHECK BLOCK rather than left to
+    TrackRecorder::merge's own throw, because a refusal must leave the master
+    untouched. As landed, in chunk_partial.hpp/.cpp with their own cases.
 
 RP3. THE INVARIANCE CASE CAN BE WRITTEN SO THAT IT PASSES WITHOUT TOUCHING THE
-    MECHANISM IT IS FOR - which is G4-O3's warning one level more concrete than
-    G4-O3 puts it, and it is about the CAPS rather than about the axes.
-    The default caps are `max_histories = 8` and the default chunk is 1024, so
-    at any sane chunk size EVERY recorded history lives in chunk 0: one partial
-    ever holds a track, the merge across partials is a no-op, and the total cap
-    never truncates anything. A case built on the defaults would compare two
-    identical single-partial results at two chunk sizes and go green having
-    exercised neither the ordered concatenation nor the prefix truncation.
-    T8's case therefore has to CHOOSE its caps and its chunk sizes so that:
-      * the recorded histories SPAN AT LEAST THREE CHUNKS at the smaller chunk
-        size - so the ascending-index concatenation is what puts the list in
-        order, rather than one partial having held it all along;
-      * the two chunk sizes are not multiples of one another (3 and 7, say),
-        so the partial boundaries genuinely fall in different places;
-      * `max_vertices` BITES - the recorded histories produce more vertices than
-        it allows - so the prefix truncation runs and both drop counters come
-        back non-zero. A truncation that never happens is the half of G4-D6
-        nothing else in the stage tests.
-    And the assertion is over the WHOLE state, not the track count: the vertex
-    array position for position and energy for energy, the track array field for
-    field including `truncated` and `end`, and the three counters. A count
-    matching at two chunk sizes is exactly what a wrong prefix would also do.
+    MECHANISM IT IS FOR - G4-O3 one level more concrete, and it is about the
+    CAPS rather than the axes. At the default caps every recorded history lives
+    in chunk 0, so a case built on them compares two identical single-partial
+    results and exercises neither the ordered concatenation nor the prefix
+    truncation. T8's case therefore CHOOSES its caps and chunk sizes so the
+    recorded histories span at least three chunks, the two chunk sizes are not
+    multiples of one another, and `max_vertices` BITES - and asserts the whole
+    state (every vertex, every track field, all three counters), because a
+    track count matching at two chunk sizes is what a wrong prefix would do too.
 
-RP4. T7's FROZEN MOMENT IS ARITHMETIC, AND THE CASE SHOULD ASSERT IT AT THAT
-    MOMENT RATHER THAN AT "SOME LATER CALLBACK". Recording is gated on
-    `p.history < max_histories` and chunks merge in ascending index, so the last
-    chunk that can carry a recorded history is index
-    `(max_histories - 1) / chunk`, and the track set is COMPLETE from the first
-    callback with `chunks_done` greater than that. RunProgress carries
-    `chunks_done`, so the observer can compute the moment it is asserting
-    instead of hard-coding a callback number - which matters because the cadence
-    is a race above one thread (G2-O7) and the case wants to run above one.
-    Two more things the case needs, both from the code rather than from the
-    plan: `observer_interval_seconds = 0`, or the throttle can swallow every
-    callback in a short run; and the observer must snapshot ONCE and then
-    compare sizes and counters, never copy the track set per call, which is
-    G4-O4's mitigation demonstrated in the one place G4 can demonstrate it.
+RP4. T7's FROZEN MOMENT IS ARITHMETIC AND THE CASE ASSERTS IT AT THAT MOMENT:
+    the last chunk that can carry a recorded history is `(max_histories - 1) /
+    chunk`, and RunProgress carries `chunks_done`, so the observer computes the
+    moment rather than hard-coding a callback number - which matters because the
+    cadence is a race above one thread (G2-O7). Two more things from the code:
+    `observer_interval_seconds = 0`, or the throttle swallows every callback in
+    a short run; and the observer snapshots ONCE and then compares sizes and
+    counters, never copying the track set per call - G4-O4's mitigation
+    demonstrated in the one place G4 can demonstrate it.
 
 RP5. T8's FILE LIST OMITS tests/CMakeLists.txt AND THE GATE ASKS FOR IT.
-    `NSE_THREADS_CASE_FLOOR` is 16 today (tests/CMakeLists.txt:463, and 16
-    cases carry `[threads]` - counted), and T8 moves it. The Catch2 source list
-    is explicit rather than globbed, so a NEW case file under
-    tests/engine/transport is a second edit to the same file.
-    `NSE_CATCH_CASE_FLOOR` (450) is a floor and needs nothing.
+    `NSE_THREADS_CASE_FLOOR` moves with the tagged cases, and the Catch2 source
+    list is explicit rather than globbed, so a NEW case file is a second edit to
+    the same file. `NSE_CATCH_CASE_FLOOR` is a floor and needs nothing.
 
 G4d (T9 - T11)
 --------------
 
-RP6. T9's DOCUMENT EDITS ARE FIVE, NOT THREE. The plan names the new section
-    3.10, section 5's ordered list and section 6's promise. The two it does not
-    name are both places where the document currently states something that
-    stops being true the moment `[tracks]` exists:
-      * SECTION 3's PREAMBLE names `[tally.mesh]` as the ONE optional section
-        ("Every section below except `[shell]` / `[shell.material]` and
-        `[tally.mesh]` appears exactly once and is required"). `[tracks]` joins
-        that sentence, or the document says a section it defines is required
-        when the reader treats it as optional;
-      * SECTION 3.9's LAST LINE is a forward reference - "`[tracks]` (stage G4)
-        will take the same shape" - and becomes a back reference to 3.10.
-    Both are one line each. They are listed because the M9 precedent T9 rests on
-    is that the DOCUMENT is the thing being reviewed, and a document that
-    contradicts itself in two places is not a reviewable one.
+RP6. T9's DOCUMENT EDITS ARE FIVE, NOT THREE. Besides the new section 3.10,
+    section 5's ordered list and section 6's promise, two lines in the document
+    stop being true the moment `[tracks]` exists: section 3's PREAMBLE names
+    `[tally.mesh]` as the ONE optional section, and section 3.9's last line is a
+    forward reference to `[tracks]`. Both are one line, and both matter because
+    the M9 precedent T9 rests on is that the DOCUMENT is the thing being
+    reviewed - and a document that contradicts itself in two places is not a
+    reviewable one. All five landed at T9.
 
 RP7. TWO CONCRETE NUMBERS T10 NEEDS AND THE PLAN LEAVES TO BE LOOKED UP.
-      * THE VALIDATION RULES CONTINUE AT R31. The highest today is R30
-        (engine/src/sim/scenario_validate.cpp), so `[tracks]`'s rules are R31
-        onward - one hard-error case each, as the gate says.
-      * `enabled` MUST BE THE FIRST KEY `[tracks]` WRITES, and that is not
-        cosmetic: T12's tracks-ON fixture is derived at configure time by the
-        same asserted `string(REPLACE)` that builds the mesh-off one, which
-        matches the literal `"[tracks]\nenabled = false"`. The plan's key order
-        already puts `enabled` first; this says why it may not be reshuffled
-        later without moving the fixture with it. (The substitution is asserted,
-        so a reshuffle FAILS the configure rather than silently building the
-        wrong fixture - which is the property that makes writing this down a
-        convenience rather than a safety net.)
+      * THE VALIDATION RULES CONTINUE AT R31 - R30 was the highest.
+      * `enabled` MUST BE THE FIRST KEY `[tracks]` WRITES, because T12's
+        tracks-ON fixture is derived at configure time by an asserted
+        `string(REPLACE)` over the literal `"[tracks]\nenabled = false"`. The
+        assertion means a reshuffle FAILS the configure rather than silently
+        building the wrong fixture, so writing this down is a convenience
+        rather than a safety net - but the coupling is real and is now pinned
+        from both sides (scenario_io.cpp's writer comment, and a case in
+        test_scenario_io.cpp).
 
-RP8. A BEHAVIOUR G4d CREATES THAT NOTHING IN THE TREE RECORDS: ONE SETUP RUN
-    TWICE APPENDS THE TRACKS AGAIN. tally_set.hpp's "ONE SETUP, ONE RUN" already
+RP8. A BEHAVIOUR G4d CREATES THAT NOTHING IN THE TREE RECORDED: ONE SETUP RUN
+    TWICE APPENDS THE TRACKS AGAIN. The tallies' "ONE SETUP, ONE RUN" already
     says a second `run(n)` re-scores the identical sample into the same
-    accumulators - the means hold still and the error bars shrink. With a
-    recorder owned by the RunSetup (T11) the second run appends a SECOND COPY of
-    the same tracks, truncated by the total cap wherever it lands, and nothing
-    refuses it: the master's tracks are all closed, so the merge door has
-    nothing to object to. That is consistent with the tallies and it is not a
-    defect; it is invisible to `nse_cli` (one setup, one run) and it is exactly
-    what a GUI pressing Run twice would hit. It owes an edge_cases.txt entry at
-    T13 and a sentence in run_setup.hpp beside the one the tallies already have.
+    accumulators - means hold still, error bars shrink. A recorder has no
+    accumulator, so the second pass appends a SECOND COPY of the same tracks,
+    truncated by the total cap wherever it lands, and nothing refuses it: the
+    master's tracks are all closed, so the merge door has nothing to object to.
+    Consistent with the tallies, not a defect, invisible to `nse_cli` (one
+    setup, one run), and exactly what a GUI pressing Run twice would hit. The
+    sentence in run_setup.hpp landed at T11 with a case beside it; the
+    edge_cases.txt entry is still owed at T13.
 
 G4e (T12 - T13)
 ---------------
@@ -5995,6 +5858,179 @@ Linux containers, g++ 13.3.0, NSE_WERROR=ON throughout.
     cadence rule. It now has something to look at that it did not have: the
     tsan job selects `-L threads`, and three of the nineteen tagged cases
     RECORD.
+
+
+STAGE G4d - AS LANDED (T9-T11 only; G4 IS NOT CLOSED)
+====================================================
+
+What this section is: the record on G4a's, G4b's and G4c's model. Every claim
+below is pinned by a case in the suite or by a file in the tree; the
+defect-by-defect account is in the three commit messages.
+
+READ THE HEADING. This is PART FOUR OF FIVE. A SCENARIO FILE CAN NOW ASK FOR
+TRACKS AND A COMPILED RUN HONOURS IT. That is the whole of it. Nothing in the
+tree reads a track out: no CSV carries a vertex, the CLI's flags and usage text
+are untouched, and the app is untouched. THAT IS THE ONE PART BOUNDARY THIS
+STAGE SAID IS NOT A PLACE TO STOP - a format exposed with no consumer is
+precisely what G4-D13 says ships wrong. G4d and G4e are two branches and two
+reviews but ONE RELEASE, and the G4 STAGE GATE is not met.
+
+HOW IT LANDED
+-------------
+T9, T10, T11, one commit per work package in the plan's order and inside the
+plan's scope check, on one branch. UNLIKE G4a, G4b AND G4c THERE IS NO REVIEW
+BRANCH IN THIS RECORD, and that is a statement of fact rather than a claim that
+none was needed: those three parts each earned their reviews, and what this
+record can say is that the part's own gate was met and driven, not that a
+second pass found nothing.
+
+THE PART IN ONE PARAGRAPH. T9 wrote the format section BEFORE the parser, on
+the M9 precedent, and fixed the two places the document contradicted itself the
+moment `[tracks]` existed (RP6). T10 gave the scenario a `TrackSpec`, the
+reader an optional one-shot section, the writer a new tail, and validate() one
+new rule - and appended the section, disabled, to examples/cask.nse, because
+the writer emits every section always and two committed checks compare its
+output to that file byte for byte. T11 gave RunSetup the recorder, compile()
+the branch that builds it, and make_simulation() the argument that hands it
+over.
+
+THE DECISIONS THAT ARE NOT PLUMBING
+-----------------------------------
+  * `TrackSpec` HOLDS A `transport::TrackCaps` WHOLE rather than restating its
+    three integers - G3c-D4's argument one level up. The mesh spec takes the
+    one number MeshTally's refusal quotes; restating the recorder's three would
+    be a second definition of the whole cap set, and compile() would then
+    transcribe them one by one: three chances to transpose two caps in a struct
+    whose fields are all counts. The cost is written down beside it - a cap
+    added to TrackCaps is a Scenario field with no key in the format - and the
+    edit that pays it is the same edit adding a field to TrackSpec would have
+    needed.
+  * R31 IS ONE RULE OVER THREE KEYS, not three rules. R25 is "the box" over six
+    components and R26 "the counts" over three, because a rule is a SUBJECT
+    rather than a field, and all three caps are the same subject with the same
+    range and the same failure. It is UNSCOPED by `enabled`, on R27's first
+    half: the canonical form writes every key either way, so a 0 in the file is
+    wrong in the file.
+  * WHAT R31 DELIBERATELY DOES NOT COVER, written at the rule on the mesh cap
+    paragraph's precedent: a `max_vertices` no machine can allocate. The two
+    arrays are reserved from it at construction, so a large enough value fails
+    inside compile() - std::bad_alloc, or std::length_error above what a vector
+    can index at all. Both are resource failures rather than defects in the
+    scenario, the cap IS the mechanism for saying how much memory was meant,
+    and the length_error band sits far inside the bad_alloc one on any real
+    host.
+  * THE RECORDER IS OWNED BY RunSetup AND THE PAYOFF IS MEASURED IN A DIFF
+    THAT ISN'T THERE (G4-D11): AsyncRun did not change, because it calls
+    make_simulation(setup).run(n, opts) and holds no tallies of its own. T11's
+    diff is three files and neither tally_set.hpp/.cpp nor async_run.cpp is
+    among them.
+  * THE A/B'S FIXTURE IS COUPLED ON PURPOSE. Under kerma a photon run records
+    photon primaries and nothing else, so the compiled-vs-hand-wired case would
+    have exercised ONE of the three loops and stayed green. Coupled, the same
+    eight histories give five tracks over two species, and the case requires
+    both - which is what makes it a statement about the recorder RunSetup owns
+    rather than about the photon loop.
+
+DIVERGENCES FROM THE PLAN, ALL DECLARED
+---------------------------------------
+  * T10 TOUCHED ONE FILE ITS INVENTORY DOES NOT LIST:
+    engine/include/nse/transport/track_recorder.hpp, for a defaulted
+    `operator==` on TrackCaps. Three integers are a value and comparing two of
+    them is the operation the type was missing; `Scenario`'s defaulted equality
+    needs it once TrackSpec holds a TrackCaps. Declared as a hidden friend so
+    TrackCaps stays an aggregate and every `TrackCaps{8, 512, 4096}` in the
+    suite still compiles. Behaviour-free, and in-stage.
+  * RP1's RULE APPLIED A SECOND TIME, one part later. T10 makes a committed
+    case false on purpose: "[tally.mesh] is written ALWAYS, and last" asserted
+    that nothing followed the mesh section, and `[tracks]` follows it now. The
+    case was TURNED OVER rather than deleted - it keeps the "always" half and
+    the position it still owes, and the new tail case says what is last. Its
+    file WAS in T10's inventory, so this cost nothing; it is recorded because
+    the rule ("the part that makes X happen owns the case asserting X does not
+    happen") is now the second thing in this stage to have been needed.
+  * RP7 SAYS "R31 ONWARD" AND THE ANSWER IS R31 ALONE. Not a correction to the
+    finding, which was about where the numbering continues; recorded because a
+    reader counting rules against the gate's "ONE hard-error case per new
+    validation rule" should find one case and not three.
+
+WHAT G4d DID NOT TOUCH
+----------------------
+tally_set.hpp/.cpp and async_run.hpp/.cpp - THE PART'S SCOPE CHECK, and it is a
+decision being checked rather than a boundary being kept: a diff touching
+either would mean the recorder got filed as a tally after all, or that the
+AsyncRun-does-not-change claim was wrong. Also untouched: every file under
+cli/ (the flags, the CSV writers and the usage text are G4e's), report.cpp,
+every file under app/, engine/src/tally, engine/src/physics, and every workflow
+and runner - `ci parity` is untouched because G4 adds no job and edits no
+runner. No physics number can move here and none did: the recorder scores into
+no tally and draws no random number, which is asserted from the scenario side
+by the recording-on/recording-off case rather than left as a structural claim.
+
+STILL OPEN AFTER G4d
+--------------------
+G4-O1, G4-O5 and G4-O6 are unchanged. G4-O2 (memory is pool slots x total cap,
+and the pool is sized for tallies) is now HALF PAID: the arithmetic is written
+where a reader meets it - docs/scenario_format.md 3.10 and run_setup.hpp - and
+the CLI's footprint line and the measured figure are still T12's and T13's.
+G4-O3 stays closed. G4-O4's mitigation is where G4c left it.
+
+WHAT G4e INHERITS
+-----------------
+  * A COMMITTED CASK THAT ALREADY CARRIES `[tracks]`, disabled. T12 needs the
+    OTHER arm from it - the tracks-ON fixture derived at configure time by the
+    asserted `string(REPLACE)` over "[tracks]\nenabled = false" - and that
+    literal is now pinned from both sides: the writer's comment in
+    scenario_io.cpp says why the key order may not be reshuffled, and a case in
+    test_scenario_io.cpp asserts the literal the substitution will match.
+  * RP8's RE-RUN BEHAVIOUR IS PINNED BY A CASE, not merely described: one setup
+    run twice appends the same tracks again, and the case says so track for
+    track. The sentence in run_setup.hpp landed with it. WHAT IS STILL OWED IS
+    THE edge_cases.txt ENTRY, at T13, and it joins RP12's checklist.
+  * THE DOCUMENT DEBT IS UNCHANGED AND STILL RP12's. ARCHITECTURE.md has no
+    entry for `track_recorder` or `Instrumentation` as seams, and this part
+    added no seam of its own to it - RunSetup and compile() are existing seams
+    that grew a member. That is a judgement, not an oversight: if T13 decides
+    the recorder's OWNERSHIP is itself worth a line in the map, the line is
+    T13's to write.
+  * NOTHING IN G4d CONSTRAINS T12's CSV. The recorder is read through
+    `RunSetup::recorder()`, which hands out a `const TrackRecorder *` and
+    nothing else; the writer T12 adds reads tracks and vertices in merged
+    order, which is the order the arrays are already in.
+
+VERIFICATION, AND WHAT WAS NOT RE-RUN
+-------------------------------------
+Numbers here were RUN, in the session that recorded them - the G1/G2 rule.
+Linux container, g++ 13.3.0, NSE_WERROR=ON throughout.
+  * RELEASE, app OFF: 662/662, against 650 before the branch - seven new cases
+    at T10 (five in test_scenario_io.cpp, two in test_scenario.cpp) and five at
+    T11, plus one case renamed rather than added.
+  * FULL DEBUG SUITE, app OFF: 662/662 in 1172 s, with the per-history energy
+    audit live.
+  * RELEASE, app ON: 665/665 in 251 s, the three extra being the nse_app
+    process cases, as at G4a-G4c.
+  * ALL THREE THREAD-SAFETY DRIVERS green through
+    scripts/lint/check_thread_safety_all.py (218 classifier assertions,
+    124 engine sources over 47 TUs, 75 self-test assertions; clang 18.1.1) -
+    not owed by this part's gate, run because the part changes headers every
+    target compiles.
+  * THE MUTATION DRIVE THE A/B EXISTS FOR: dropping `setup.instrumentation()`
+    from make_simulation() - the one line T11 is about - turns three of the
+    five new T11 cases red. The two that stay green are the ones that should
+    (recording off wires nothing; the caps reach the recorder), which is the
+    control.
+  * THE COMMITTED CASK IS STILL A BYTE-EXACT FIXED POINT of the writer, with
+    the appended section: `nse_cli print examples/cask.nse` reproduces the file
+    exactly, which is what the `print` process case asserts and what the
+    section was generated by in the first place - it was not hand-written.
+  * clang-format 22.1.8 clean over every changed C++ file.
+  * NOT RUN AT ANY POINT IN G4d: every non-Linux platform, both arm64 runners,
+    ruff (no Python changed), app-smoke (the app builds and its process cases
+    pass; the 60-frame xvfb run was not made, and this part edits no app code),
+    and THE SANITISER LEG, which the G4
+    plan dispatches at the STAGE gate rather than at a part gate. Nothing in
+    this part is on the hot path or concurrent - it is a parser, a writer, a
+    rule and one `emplace` at setup time - so the leg has nothing new to look
+    at that G4c did not already give it.
 
 
 VALIDATION GATES (V-P9a - V-P9j)

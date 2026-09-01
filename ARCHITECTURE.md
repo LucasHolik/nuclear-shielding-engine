@@ -834,7 +834,14 @@ which is the stage's headline seam:
 - `run_setup` / `scenario_compile` — `compile(Scenario, DataSet)` is the ONE
   place a run is assembled (de-duplicate materials by composition, bind, build
   the nested-shell CSG and its navigator, compute per-cell volumes, wire the
-  `TallySet`, source, `LoopConfig` and process managers). `RunSetup` owns the lot
+  `TallySet`, source, `LoopConfig` and process managers). Since G4d it also owns
+  the run's ONE INSTRUMENT: a `[tracks]` section compiles to an optional
+  `transport::TrackRecorder` held HERE and not by the `TallySet` — a recorder
+  scores nothing, and a `TallySet` owns and views tallies — handed to the loops
+  through `instrumentation()` beside `tallies().view()`. Owning it here is what
+  makes `AsyncRun` need no edit at all: it calls `make_simulation(setup).run()`
+  and holds no tallies of its own, so the recorder reaches a live run without
+  touching that seam. `RunSetup` owns the lot
   and is non-copyable and non-movable behind `unique_ptr`: the Watt decorator
   holds its inner source by reference, `CompiledCell` holds a `Material *`, and a
   bound `Material` views the `DataSet` — a move would dangle all three.
