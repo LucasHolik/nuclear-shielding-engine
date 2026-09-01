@@ -32,6 +32,7 @@
 #include "nse/tally/mesh_tally.hpp"
 #include "nse/transport/particle.hpp"
 #include "nse/transport/source.hpp"
+#include "nse/transport/track_recorder.hpp"
 #include "nse/transport/transport_loop.hpp"
 
 #include <cstddef>
@@ -233,6 +234,38 @@ struct TallySpec
   friend bool operator==(const TallySpec &, const TallySpec &) = default;
 };
 
+// What a scenario asks the track recorder for (G4-D12), as plain data.
+//
+// NOT PART OF TallySpec, AND THE FORMAT SAYS SO TOO (G4-D11): a TallySpec is
+// the list of tallies, and a recorder scores nothing. Putting it there would
+// make the scenario - and the file - assert something about the engine that the
+// engine deliberately does not say. It is a sibling of `tallies` for the same
+// reason `[tracks]` is a top-level section rather than a `[tally.*]` one.
+//
+// THE CAPS ARE TAKEN, NOT RESTATED, which is G3c-D4's argument one level up.
+// The mesh spec takes the ONE number tally::MeshTally's own refusal quotes; a
+// TrackSpec that spelled out three integers of its own would be a second
+// definition of the whole cap set, and compile() would then transcribe them one
+// by one - three chances to transpose two caps, in a struct whose fields are
+// all counts. Here compile() hands `caps` over whole and cannot.
+//
+// The cost of that is worth writing down rather than discovering: a cap ADDED
+// to transport::TrackCaps is a Scenario field with no key in the file format,
+// so it would round-trip as its default and no rule here would notice. Adding
+// one therefore means adding a key in scenario_io.cpp and a rule beside R31 -
+// exactly the edit adding a field to this struct would have needed anyway.
+//
+// THE DEFAULTS ARE CONSTRUCTIBLE ON PURPOSE, the argument G3-D9 made for the
+// mesh and TrackCaps repeats for itself: flipping `enabled` on a defaulted
+// section yields a usable handful of tracks rather than a refusal.
+struct TrackSpec
+{
+  bool enabled = false;
+  transport::TrackCaps caps;
+
+  friend bool operator==(const TrackSpec &, const TrackSpec &) = default;
+};
+
 struct Scenario
 {
   std::string name;
@@ -243,6 +276,7 @@ struct Scenario
   PhysicsSpec physics;
   VrSpec vr;
   TallySpec tallies;
+  TrackSpec tracks;
 
   friend bool operator==(const Scenario &, const Scenario &) = default;
 };
