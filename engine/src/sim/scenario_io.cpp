@@ -198,6 +198,7 @@ constexpr const char *const kSectionNames[] = {
     "tally.flux.neutron",
     "tally.flux.electron",
     "tally.mesh",
+    "tracks",
 };
 
 bool known_section(std::string_view name)
@@ -715,6 +716,12 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
   // is the whole of the additive promise: a version-1 file written before this
   // section existed loads with the mesh at its defaults.
   const RawSection *mesh_section = nullptr;
+  // OPTIONAL for the same reason and under the same promise (G4-D12): a
+  // version-1 file written before the recorder existed loads with recording
+  // off. It is the SECOND such section, which is why the two are named together
+  // in docs/scenario_format.md 3 rather than the mesh being called "the
+  // optional one".
+  const RawSection *tracks_section = nullptr;
   struct RawShell
   {
     const RawSection *shell = nullptr;
@@ -753,6 +760,8 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
       once(flux_electron, s);
     else if(s.name == "tally.mesh")
       once(mesh_section, s);
+    else if(s.name == "tracks")
+      once(tracks_section, s);
     else if(s.name == "shell")
     {
       shells.push_back({&s, nullptr});
@@ -928,6 +937,25 @@ Scenario read_scenario(const std::string &text, const std::string &origin)
     m.edges_MeV = r.require("edges_MeV").list();
     m.dose_table = r.require("dose_table").string_value();
     m.max_accumulators = count_value(r.require("max_accumulators"));
+  }
+
+  // OPTIONAL ON READ, COMPLETE WHEN PRESENT (docs/scenario_format.md 3.10),
+  // exactly as [tally.mesh] above is - and it carries no enum, no double and no
+  // text, so a bool and three counts are the whole of it. The RANGE of those
+  // counts is validate()'s R31, not the reader's: a `0` here is a well-formed
+  // integer, and "which values mean something" is the other rule set's half of
+  // the split this format keeps everywhere else (docs/scenario_format.md 2).
+  if(tracks_section != nullptr)
+  {
+    SectionReader r(
+        cursor, *tracks_section,
+        {"enabled", "max_histories", "max_vertices_per_track", "max_vertices"});
+    TrackSpec &t = out.tracks;
+    t.enabled = r.require("enabled").boolean();
+    t.caps.max_histories = r.require("max_histories").integer();
+    t.caps.max_vertices_per_track =
+        count_value(r.require("max_vertices_per_track"));
+    t.caps.max_vertices = count_value(r.require("max_vertices"));
   }
 
   return out;
@@ -1114,6 +1142,28 @@ void write_scenario(std::ostream &out, const Scenario &s)
   klist("edges_MeV", mesh.edges_MeV);
   kv("dose_table", mesh.dose_table);
   kv("max_accumulators", std::to_string(mesh.max_accumulators));
+
+  // ALSO ALWAYS, and after the mesh, so `[tracks]` is now the tail of a
+  // canonical file (G4-D12). The two reasons are the mesh's unchanged: a
+  // section that appeared only when recording was on would be a file whose
+  // SHAPE depends on a switch, and appending rather than inserting is what
+  // keeps the writer's change to every committed file a pure append.
+  //
+  // `enabled` FIRST is load-bearing beyond taste, and it is worth saying so
+  // where someone would reshuffle the keys: the mesh-off process fixture is
+  // derived at configure time by an ASSERTED string(REPLACE) over the literal
+  // "[tally.mesh]\nenabled = true" (tests/CMakeLists.txt), and the tracks-ON
+  // fixture G4e adds is derived the same way from "[tracks]\nenabled = false".
+  // The assertion means a reshuffle FAILS the configure rather than silently
+  // building the wrong fixture - but it is still a moved key that has to move
+  // a substitution with it.
+  const TrackSpec &tracks = s.tracks;
+  out << "\n[tracks]\n";
+  kb("enabled", tracks.enabled);
+  kv("max_histories", std::to_string(tracks.caps.max_histories));
+  kv("max_vertices_per_track",
+     std::to_string(tracks.caps.max_vertices_per_track));
+  kv("max_vertices", std::to_string(tracks.caps.max_vertices));
 }
 
 std::string write_scenario(const Scenario &scenario)

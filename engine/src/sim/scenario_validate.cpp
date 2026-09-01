@@ -643,6 +643,51 @@ void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
   }
 }
 
+// R31: the track recorder's three caps (G4-D12).
+//
+// ONE RULE, THREE KEYS, and the grouping is the mesh's: R25 is "the box" over
+// six components and R26 "the counts" over three, because a rule is a subject
+// rather than a field. All three keys here are the same subject - what this run
+// records - and all three have the same range and the same failure.
+//
+// UNSCOPED BY `enabled`, on R27's first half exactly: the canonical form writes
+// every key whether recording is on or off, so a `0` in the file is wrong in
+// the file. `enabled` scopes what the section MEANS, never what it may hold -
+// and here there is nothing else to scope, because a cap carries no
+// representability question of its own (no enum to spell, no double to write,
+// no text to trim).
+//
+// WHAT IT IS FOR: TrackRecorder's constructor refuses a zero cap
+// (track_recorder.hpp) with the argument that a recording run that records
+// nothing is the same run as `enabled = false` under a second spelling. Without
+// this rule that refusal comes out of compile() on a scenario validate() has
+// already called fine - the contract check_mesh_tally is held to, applied to
+// the one throw site the recorder has.
+//
+// AND THE ONE THAT IS NOT COVERED, for the same reason the mesh's cap paragraph
+// gives: a `max_vertices` no machine can allocate. The two arrays are reserved
+// from it at construction, so a large enough value fails inside compile() -
+// std::bad_alloc, or std::length_error above what a vector can index at all.
+// Both are resource failures rather than defects in the scenario: the number is
+// the mechanism a user has for saying how much memory they meant, no rule
+// stated over the file's own values can predict where a given machine gives
+// out, and the length_error band sits far inside the bad_alloc one on any real
+// host. The CLI reports either as a run failure.
+void check_tracks(const TrackSpec &spec, std::vector<std::string> &out)
+{
+  const std::string label = "track recorder";
+  const auto cap = [&](const char *key, std::uint64_t value) {
+    if(value < 1)
+      out.push_back(label + ": " + key +
+                    " is 0, must be at least 1. A cap of zero is a recording "
+                    "run that records nothing - switch recording off with "
+                    "'enabled = false' instead.");
+  };
+  cap("max_histories", spec.caps.max_histories);
+  cap("max_vertices_per_track", spec.caps.max_vertices_per_track);
+  cap("max_vertices", spec.caps.max_vertices);
+}
+
 // R5, applied to one shell's material.
 void check_material(const ShellSpec &shell, std::size_t index,
                     std::vector<std::string> &out)
@@ -1205,6 +1250,12 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
   // answer to a legitimate question. Adding it for the mesh alone would make
   // the two tally families disagree about the same situation.
   check_mesh_tally(s.tallies.mesh, out);
+
+  // --- R31: the track recorder -------------------------------------------
+  // NOT under the tallies above, and the placement is the decision (G4-D11): a
+  // recorder scores nothing, so it is a sibling of the tally block rather than
+  // a member of it, here as in Scenario and as in the file format.
+  check_tracks(s.tracks, out);
 
   return out;
 }
