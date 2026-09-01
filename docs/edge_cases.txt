@@ -2951,7 +2951,7 @@ PHASE 9 G4c — THE RECORDER THROUGH THE REDUCTION
 
 * THE FOLD REFUSES A RECORDER PRESENT ON ONE SIDE AND NOT THE OTHER, IN BOTH
   DIRECTIONS, and that refusal is what makes `merge_into`'s trailing defaulted
-  `instr` safe rather than a trap. The argument is defaulted so that all 32
+  `instr` safe rather than a trap. The argument is defaulted so that all 29
   pre-G4 call sites compile unchanged (G4-D14, T3's precedent); the failure
   mode a default brings is a caller that simply forgot it, and for a recorder
   that failure is SILENT - a partial holding a chunk's tracks folded into a

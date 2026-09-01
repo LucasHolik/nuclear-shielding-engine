@@ -27,9 +27,16 @@
 // COMPLETE AND UNCHANGING from the first callback after the last recording
 // chunk merged. That moment is arithmetic rather than a callback number -
 // recording is gated on `history < max_histories` and chunks merge in ascending
-// index, so it is `(max_histories - 1) / chunk` - and the case computes it,
-// because the cadence is a race above one thread (G2-O7) and the case wants to
-// run above one.
+// index, so it is `(min(max_histories, n_histories) - 1) / chunk`
+// (run_options.hpp is where that formula is spelled) - and the cases compute
+// it, because the cadence is a race above one thread (G2-O7) and they want to
+// run above one. BOTH BRANCHES OF THE `min` ARE DRIVEN, and they are two
+// different pictures rather than one: a run LONGER than its gate freezes
+// mid-run, which is what makes the read a LIVE one, and a run SHORTER than its
+// gate records to its last chunk and freezes with the final callback. The
+// second is the branch the G4c review's correction is about, and a case that
+// only drove the first would have left the corrected half a promise with
+// nothing behind it.
 //
 // THE CAPS ARE CHOSEN, NOT DEFAULTED, and that is the point RP3 makes: at the
 // default caps every recorded history lands in chunk 0, so a case built on them
@@ -61,6 +68,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -237,11 +245,15 @@ TEST_CASE("G4 T7 - an observer sees a track set that stops changing once the "
   //
   // The moment is COMPUTED rather than hard-coded (RP4). Recording is gated on
   // `history < max_histories` and chunks merge in ascending index, so the last
-  // chunk that can carry a recorded history is `(max_histories - 1) / chunk`
-  // and the set is complete from the first callback with `chunks_done` past it.
-  // A hard-coded callback number would be a fiction above one thread, where the
-  // cadence is a race (G2-O7) - and above one thread is where this case wants
-  // to run.
+  // chunk that can carry a recorded history is
+  // `(min(max_histories, n_histories) - 1) / chunk` and the set is complete
+  // from the first callback with `chunks_done` past it. A hard-coded callback
+  // number would be a fiction above one thread, where the cadence is a race
+  // (G2-O7) - and above one thread is where this case wants to run.
+  //
+  // THIS RUN IS LONGER THAN ITS GATE, so the `min` is inert here and the moment
+  // falls MID-RUN, which is what makes the read a live one. The case below
+  // drives the other branch.
   constexpr std::uint64_t kHistories = 240;
   constexpr std::uint64_t kChunk = 8; // 30 chunks
   constexpr std::uint64_t kRecorded = 20;
@@ -285,6 +297,90 @@ TEST_CASE("G4 T7 - an observer sees a track set that stops changing once the "
       REQUIRE(watcher.snapshot_at_chunk < r.histories / kChunk);
       // ...and the set was still growing before it: chunk 0 alone cannot hold
       // all twenty recorded histories, so an earlier callback saw fewer.
+      REQUIRE(watcher.calls > watcher.calls_after_freeze);
+    }
+  }
+}
+
+TEST_CASE("G4 T7 - a run shorter than its own history gate freezes with the "
+          "final callback",
+          "[sim][reduction][tracks][observer][threads][committed]")
+{
+  // THE OTHER BRANCH OF THE `min`, and the reason it is in the formula at all.
+  // The G4c review corrected run_options.hpp's freeze moment from
+  // `(max_histories - 1) / chunk` to `(min(max_histories, n_histories) - 1) /
+  // chunk`, because for a run SHORTER than its gate the first form names a
+  // chunk index no run ever reaches - which makes the promise read as vacuous
+  // rather than as what actually happens. The correction was prose; this is
+  // the case that stands behind it.
+  //
+  // The caps here are the ordinary ones a caller who just wants "record this
+  // run" would write: a gate well above the history count, and vertex budgets
+  // nothing comes near. That is exactly the shape the old formula was wrong
+  // about, which is why it is worth a case of its own rather than a sentence.
+  constexpr std::uint64_t kHistories = 20;
+  constexpr std::uint64_t kChunk = 8; // 3 chunks, the last one short
+  constexpr std::uint64_t kGate = 200;
+  constexpr std::uint64_t kChunks = (kHistories + kChunk - 1) / kChunk;
+  static_assert(kGate > kHistories,
+                "the gate must be above the run, or this is the case above");
+  static_assert((kGate - 1) / kChunk >= kChunks,
+                "the UNCORRECTED form must name a chunk index this run never "
+                "reaches, or the case is not about the correction: with "
+                "last_recording_chunk set from it, chunks_done never passes it "
+                "and calls_after_freeze stays 0");
+
+  for(unsigned threads : {1u, 4u})
+  {
+    INFO("threads " << threads);
+    Wiring w;
+    TrackRecorder rec(TrackCaps{kGate, 4096, 20000});
+    FrozenWatcher watcher;
+    watcher.last_recording_chunk =
+        (std::min(kGate, kHistories) - 1) / kChunk; // = 2, the LAST chunk
+    const sim::RunResult r =
+        run_arm(w, rec, kHistories, kChunk, threads, &watcher);
+
+    REQUIRE(r.histories == kHistories);
+    REQUIRE_FALSE(rec.open());
+    // The gate never bit: every history of the run is in the picture, which is
+    // what "shorter than its gate" has to mean before the freeze claim means
+    // anything.
+    REQUIRE(rec.tracks_dropped() == 0);
+    REQUIRE(rec.vertices_dropped() == 0);
+    std::vector<bool> seen(kHistories, false);
+    for(const transport::Track &t : rec.tracks())
+    {
+      REQUIRE(t.history < kHistories);
+      seen[static_cast<std::size_t>(t.history)] = true;
+    }
+    for(std::uint64_t h = 0; h < kHistories; ++h)
+    {
+      INFO("history " << h);
+      CHECK(seen[static_cast<std::size_t>(h)]);
+    }
+
+    REQUIRE(watcher.calls > 0);
+    REQUIRE_FALSE(watcher.saw_null);
+    REQUIRE_FALSE(watcher.shrank);
+
+    // AND THE PROPERTY ARRIVES - which is the whole point. Under the
+    // uncorrected formula the static_assert above says `chunks_done` never
+    // passes the moment, so this is the assertion that goes red on it.
+    REQUIRE(watcher.calls_after_freeze > 0);
+    REQUIRE(watcher.snapshot.has_value());
+    REQUIRE_FALSE(watcher.changed_after_freeze);
+    INFO(track_state_difference(*watcher.snapshot, rec));
+    CHECK(same_state(*watcher.snapshot, rec));
+
+    // ...WITH THE FINAL CALLBACK AND NOT BEFORE IT, which is the difference
+    // from the case above: every chunk of this run is a recording chunk, so
+    // the set is complete only once the last one has merged. Asserted at one
+    // thread only, for the reason the case above gives - above one the cadence
+    // is a race.
+    if(threads == 1)
+    {
+      REQUIRE(watcher.snapshot_at_chunk == kChunks);
       REQUIRE(watcher.calls > watcher.calls_after_freeze);
     }
   }
