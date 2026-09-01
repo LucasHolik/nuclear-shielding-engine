@@ -75,8 +75,9 @@ struct RunProgress
 // reads them through the same typed accessors.
 //
 // THE THIRD PARAMETER IS THE RUN'S INSTRUMENTS (Phase 9 G4-D15), and it is the
-// SAME LOCK AND THE SAME WINDOW, so it is the same three clauses again rather
-// than a second contract:
+// SAME LOCK AND THE SAME WINDOW, so it is the clauses above again rather than a
+// second contract - the two below that repeat them, plus the one the recorder
+// brings and the tallies do not:
 //   * the recorder is valid FOR THE CALL'S DURATION ONLY. It is the run's
 //     master recorder mid-fold - the caller's own object; do not store the
 //     pointer and do not read it after returning;
