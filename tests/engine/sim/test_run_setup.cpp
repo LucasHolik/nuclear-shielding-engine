@@ -29,6 +29,7 @@
 #include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 #include "nse/transport/source.hpp"
+#include "nse/transport/track_recorder.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -1490,4 +1491,233 @@ TEST_CASE("compile: a mesh validate() accepts never throws out of compile()",
   s.tallies.mesh.lo_cm.x = 0.0;
   s.tallies.mesh.hi_cm.x = 1e-120;
   accepts_and_compiles(s);
+}
+
+// ===========================================================================
+// G4d T11 - the recorder reaches the loops through RunSetup::instrumentation()
+// ===========================================================================
+
+namespace
+{
+
+// water_shell_scenario() with recording on, at caps small enough to be read
+// assertion by assertion and DISTINCT from each other, so that a compile() or
+// a RunSetup that paired two of them would fail rather than pass symmetrically.
+//
+// COUPLED, and that is the point rather than a detail: under kerma a photon run
+// records photon primaries and nothing else, so the instrument would reach ONE
+// of the three loops and the A/B below would still be green. Coupled, the same
+// eight histories produce electron secondaries too, so the recorder RunSetup
+// owns is asked for by two loops rather than one. It costs an electron bind and
+// milliseconds.
+Scenario recording_scenario()
+{
+  Scenario s = water_shell_scenario();
+  s.name = "recording water shell";
+  s.physics.coupling = CouplingMode::coupled;
+  s.histories = 8;
+  s.tracks.enabled = true;
+  s.tracks.caps.max_histories = 3;
+  s.tracks.caps.max_vertices_per_track = 64;
+  s.tracks.caps.max_vertices = 4096;
+  return s;
+}
+
+// Two recorders hold the same picture: the same tracks in the same order, each
+// with the same vertices in the same order, and the same drop counters.
+void require_same_tracks(const nse::transport::TrackRecorder &a,
+                         const nse::transport::TrackRecorder &b)
+{
+  REQUIRE(a.tracks().size() == b.tracks().size());
+  REQUIRE(a.vertices().size() == b.vertices().size());
+  CHECK(a.tracks_dropped() == b.tracks_dropped());
+  CHECK(a.vertices_dropped() == b.vertices_dropped());
+  for(std::size_t t = 0; t < a.tracks().size(); ++t)
+  {
+    INFO("track " << t);
+    const nse::transport::Track &x = a.tracks()[t];
+    const nse::transport::Track &y = b.tracks()[t];
+    CHECK(x.history == y.history);
+    CHECK(x.species == y.species);
+    CHECK(x.end == y.end);
+    CHECK(x.truncated == y.truncated);
+    CHECK(x.start_energy == y.start_energy);
+    CHECK(x.start_weight == y.start_weight);
+    REQUIRE(x.vertex_count == y.vertex_count);
+    for(std::size_t v = 0; v < x.vertex_count; ++v)
+    {
+      INFO("vertex " << v);
+      // BIT-EXACT, not within a tolerance: a track is a RECORD rather than a
+      // sample, so the polyline either is where the particle went or it is not.
+      CHECK(a.vertices()[x.first_vertex + v].position ==
+            b.vertices()[y.first_vertex + v].position);
+      CHECK(a.vertices()[x.first_vertex + v].energy ==
+            b.vertices()[y.first_vertex + v].energy);
+    }
+  }
+}
+
+} // namespace
+
+TEST_CASE("compile: a scenario that does not ask for tracks wires no recorder",
+          "[sim][compile][tracks]")
+{
+  // OFF IS A NULL POINTER, which is what makes every pre-G4 scenario compile to
+  // the run it compiled to before the stage: the loops take the all-null
+  // Instrumentation they have accepted and ignored since G4a.
+  const std::unique_ptr<RunSetup> setup =
+      compile(water_shell_scenario(), repo_data());
+  REQUIRE_FALSE(setup->scenario().tracks.enabled);
+  CHECK(setup->recorder() == nullptr);
+  CHECK(setup->instrumentation().tracks == nullptr);
+}
+
+TEST_CASE("compile: `[tracks]` builds the recorder, caps and all",
+          "[sim][compile][tracks]")
+{
+  const Scenario s = recording_scenario();
+  const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+  REQUIRE(setup->recorder() != nullptr);
+  CHECK(setup->instrumentation().tracks == setup->recorder());
+
+  // The caps arrive whole and unpermuted - the property TrackSpec holds a
+  // TrackCaps rather than three integers of its own in order to get for free,
+  // asserted anyway because "for free" is a claim about code that could change.
+  CHECK(setup->recorder()->caps() == s.tracks.caps);
+  CHECK(setup->recorder()->caps().max_histories == 3);
+  CHECK(setup->recorder()->caps().max_vertices_per_track == 64);
+  CHECK(setup->recorder()->caps().max_vertices == 4096);
+
+  // Nothing has run, so the picture is empty and closed - which is also what
+  // the merge door demands of anything folded into it.
+  CHECK(setup->recorder()->tracks().empty());
+  CHECK_FALSE(setup->recorder()->open());
+}
+
+TEST_CASE("compile: a compiled recording run equals a hand-wired one",
+          "[sim][compile][tracks][validation]")
+{
+  // THE A/B THIS FILE EXISTS FOR, extended to the recorder the way it already
+  // reaches the mesh: the instrument the seam builds from a spec must record
+  // what someone wiring it by hand would have recorded - track for track and
+  // vertex for vertex, not to a tolerance.
+  const Scenario s = recording_scenario();
+  const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+  const nse::sim::RunResult compiled_result =
+      make_simulation(*setup).run(s.histories);
+  const nse::transport::TrackRecorder *compiled = setup->recorder();
+  REQUIRE(compiled != nullptr);
+
+  // Arm B: the same caps, wired by hand into the Simulation's trailing
+  // argument. EVERYTHING ELSE COMES FROM A COMPILED SETUP, deliberately, so a
+  // difference here is attributable to the seam under test rather than to a
+  // re-derived geometry or a re-bound material. Arm B's own compiled recorder
+  // is left unwired and therefore stays empty.
+  std::unique_ptr<RunSetup> setup_b = compile(s, repo_data());
+  nse::transport::TrackRecorder by_hand(s.tracks.caps);
+  const nse::sim::RunResult hand_result =
+      nse::sim::Simulation(setup_b->navigator(), setup_b->photon_processes(),
+                           setup_b->source(), setup_b->config(),
+                           setup_b->tallies().view(), setup_b->scenario().seed,
+                           setup_b->electron_processes(),
+                           setup_b->neutron_processes(),
+                           nse::transport::Instrumentation{&by_hand})
+          .run(s.histories);
+  REQUIRE(hand_result.histories == compiled_result.histories);
+  REQUIRE(setup_b->recorder()->tracks().empty());
+
+  // An empty picture would satisfy every comparison below without testing one,
+  // and a photon-only one would leave two of the three loops unasked. MORE
+  // tracks than in-scope histories means secondaries were recorded, and more
+  // than one species means the electron loop reached the same recorder.
+  REQUIRE(compiled->tracks().size() > s.tracks.caps.max_histories);
+  REQUIRE(compiled->vertices().size() > compiled->tracks().size());
+  bool photon = false, electron = false;
+  for(const nse::transport::Track &t : compiled->tracks())
+  {
+    photon = photon || t.species == ParticleType::photon;
+    electron = electron || t.species == ParticleType::electron;
+  }
+  REQUIRE(photon);
+  REQUIRE(electron);
+  require_same_tracks(*compiled, by_hand);
+
+  // And the history gate did what it says: only histories below the cap, and
+  // the cap is BELOW the run's history count, so the gate is being exercised
+  // rather than merely satisfied.
+  REQUIRE(s.tracks.caps.max_histories < s.histories);
+  for(const nse::transport::Track &t : compiled->tracks())
+    CHECK(t.history < s.tracks.caps.max_histories);
+}
+
+TEST_CASE("compile: recording changes no number a tally reports",
+          "[sim][compile][tracks][validation]")
+{
+  // The scenario seam's half of the claim G4c pinned at loop level: a recorder
+  // scores into no tally and draws no random number, so turning it ON in the
+  // FILE must move nothing. Same scenario twice, one key apart.
+  Scenario on = recording_scenario();
+  Scenario off = on;
+  off.tracks.enabled = false;
+
+  const std::unique_ptr<RunSetup> setup_on = compile(on, repo_data());
+  const std::unique_ptr<RunSetup> setup_off = compile(off, repo_data());
+  const nse::sim::RunResult r_on = make_simulation(*setup_on).run(on.histories);
+  const nse::sim::RunResult r_off =
+      make_simulation(*setup_off).run(off.histories);
+
+  CHECK(r_on.mean_source_energy == r_off.mean_source_energy);
+  CHECK(r_on.mean_deposited_energy == r_off.mean_deposited_energy);
+  CHECK(r_on.mean_escaped_energy == r_off.mean_escaped_energy);
+  const nse::tally::EnergyDepositionTally *dep_on =
+      setup_on->tallies().deposition();
+  const nse::tally::EnergyDepositionTally *dep_off =
+      setup_off->tallies().deposition();
+  REQUIRE(dep_on != nullptr);
+  REQUIRE(dep_off != nullptr);
+  require_same_moments(dep_on->results(0), dep_off->results(0));
+  // A run that deposited nothing would pass the line above for the wrong
+  // reason.
+  REQUIRE(dep_on->results(0).mean() > 0.0);
+  // And the recording arm did record.
+  REQUIRE(setup_on->recorder() != nullptr);
+  REQUIRE_FALSE(setup_on->recorder()->tracks().empty());
+}
+
+TEST_CASE("ONE SETUP, ONE RUN: a second run appends the same tracks again",
+          "[sim][compile][tracks]")
+{
+  // THE RECORDER JOINS A SENTENCE THE TALLIES ALREADY CARRY, and the shape of
+  // what it does there is different enough to be worth pinning rather than
+  // inferring. A TallySet re-scores the identical sample into the same
+  // accumulators - the means hold still and the error bars shrink. A recorder
+  // has no accumulator, so the second pass APPENDS a second copy of the same
+  // tracks, truncated by the total cap wherever it lands.
+  //
+  // It is not a defect and nothing refuses it: the master's tracks are all
+  // closed, so the merge door has nothing to object to. It is invisible to
+  // nse_cli, which compiles once and runs once, and it is exactly what a GUI
+  // pressing Run twice would hit - which is why it is written down here, in
+  // run_setup.hpp and in docs/edge_cases.txt rather than discovered in G5.
+  const Scenario s = recording_scenario();
+  const std::unique_ptr<RunSetup> setup = compile(s, repo_data());
+  nse::sim::Simulation sim = make_simulation(*setup);
+
+  sim.run(s.histories);
+  const std::size_t tracks_once = setup->recorder()->tracks().size();
+  const std::size_t vertices_once = setup->recorder()->vertices().size();
+  REQUIRE(tracks_once > 0);
+
+  sim.run(s.histories);
+  CHECK(setup->recorder()->tracks().size() == 2 * tracks_once);
+  CHECK(setup->recorder()->vertices().size() == 2 * vertices_once);
+  // The SAME tracks, in the same order: the second half repeats the first.
+  for(std::size_t t = 0; t < tracks_once; ++t)
+  {
+    INFO("track " << t);
+    CHECK(setup->recorder()->tracks()[t].history ==
+          setup->recorder()->tracks()[tracks_once + t].history);
+    CHECK(setup->recorder()->tracks()[t].vertex_count ==
+          setup->recorder()->tracks()[tracks_once + t].vertex_count);
+  }
 }

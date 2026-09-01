@@ -372,6 +372,22 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
   setup->tallies_ =
       std::make_unique<TallySet>(scenario.tallies, setup->volumes_);
 
+  // The recorder is built HERE and not in the TallySet (G4-D11): a track sink
+  // scores nothing, so it is a sibling of the tallies rather than one of them,
+  // the same line the Scenario and the file format both draw. Off is
+  // std::nullopt, which reaches the loops as the all-null Instrumentation they
+  // have accepted and ignored since G4a - so a scenario that does not ask for
+  // tracks compiles to the run it compiled to before this stage, branch for
+  // branch.
+  //
+  // The caps go over WHOLE. There is no field-by-field transcription here to
+  // get wrong, which is the whole reason TrackSpec holds a TrackCaps rather
+  // than three integers of its own (scenario.hpp). R31 has already refused a
+  // zero cap, so the constructor's own refusal cannot fire on a scenario that
+  // reached this line.
+  if(scenario.tracks.enabled)
+    setup->recorder_.emplace(scenario.tracks.caps);
+
   setup->inner_source_ = make_inner_source(scenario.source);
   if(scenario.source.spectrum == SpectrumKind::watt)
     setup->watt_source_ = std::make_unique<transport::WattSpectrumSource>(
@@ -411,7 +427,7 @@ Simulation make_simulation(RunSetup &setup)
   return Simulation(setup.navigator(), setup.photon_processes(), setup.source(),
                     setup.config(), setup.tallies().view(),
                     setup.scenario().seed, setup.electron_processes(),
-                    setup.neutron_processes());
+                    setup.neutron_processes(), setup.instrumentation());
 }
 
 } // namespace nse::sim
