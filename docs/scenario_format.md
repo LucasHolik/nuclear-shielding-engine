@@ -185,11 +185,12 @@ else by the photon window.
 `format_version = 1` must be the **first non-comment, non-empty line** of the
 file, before any section header. It is not inside a section.
 
-Every section below except `[shell]` / `[shell.material]` and `[tally.mesh]`
-appears exactly once and is required. `[tally.mesh]` (section 3.9) is optional
-on read — a version-1 file written before it existed still loads — and, when
-present, appears once and carries every one of its keys. Every key listed under
-a section that is present is required. Sections may appear in any order;
+Every section below except `[shell]` / `[shell.material]`, `[tally.mesh]` and
+`[tracks]` appears exactly once and is required. `[tally.mesh]` (section 3.9)
+and `[tracks]` (section 3.10) are optional on read — a version-1 file written
+before either existed still loads — and, when present, each appears once and
+carries every one of its keys. Every key listed under a section that is present
+is required. Sections may appear in any order;
 `[shell]` sections are read **in file order**, which is the geometry order
 (innermost first).
 
@@ -382,7 +383,7 @@ the additive promise of section 6 made concrete: version 1 files written before
 this section existed keep loading unchanged, and there is no half-specified
 mesh. The canonical writer always emits it (section 5), so a file that has been
 through `nse_cli print` has it whether or not the mesh is on. `[tracks]`
-(stage G4) will take the same shape.
+(section 3.10) took the same shape.
 
 **One mesh per scenario**, and `species` picks which particles score into it.
 The engine carries four mesh slots (species-blind, photon, neutron, electron);
@@ -530,6 +531,78 @@ matters: a box that *contained* the geometry would have corner voxels in
 unclaimed space, where a flight crosses with no cell to score from, and those
 voxels would read exactly zero forever.
 
+### 3.10 `[tracks]` (optional)
+
+An **instrument**, not a tally. Every tally in this format reduces: a history's
+whole journey collapses into a number in a bin, and by the time the run is over
+the journey is gone. A track is the journey itself — the ordered list of
+positions one particle visited — kept so that a viewer can draw the thing the
+numbers are about. It scores nothing, it has no error bar, and its correctness
+criterion is literal rather than statistical: the polyline either is where the
+particle went or it is not.
+
+**It is top-level and not under `[tally]`**, for that reason exactly. The
+`[tally.*]` sections are the list of tallies, and a recorder that appeared among
+them would make the format assert something about the engine that the engine
+deliberately does not say.
+
+**This section is OPTIONAL ON READ and complete when present**, the same shape
+section 3.9 has: a file without it loads with recording off and every key at the
+default below; a file with it must carry *every* key. The canonical writer
+always emits it (section 5) and emits it **last**, after `[tally.mesh]`, so the
+writer's change to every file already committed is again a pure append.
+
+| key                      | type   | meaning                                                                         |
+| ------------------------ | ------ | ------------------------------------------------------------------------------- |
+| `enabled`                | `bool` | record tracks                                                                    |
+| `max_histories`          | `int`  | record only particles whose history index is below this, `>= 1`                  |
+| `max_vertices_per_track` | `int`  | a track that reaches this stops appending and is marked truncated, `>= 1`        |
+| `max_vertices`           | `int`  | the total across every track, `>= 1`; the cap that makes the footprint a bound   |
+
+The defaults, which are what a disabled section carries:
+
+```
+[tracks]
+enabled = false
+max_histories = 8
+max_vertices_per_track = 2048
+max_vertices = 20000
+```
+
+**The defaults are constructible on purpose**, the argument section 3.9 makes
+for the mesh: flipping `enabled = true` on a defaulted section yields a usable
+handful of tracks rather than a refusal, so the one edit a user is most likely
+to make by hand is not the one that fails.
+
+**Every cap is at least 1, recording or not.** A cap of `0` is a recording run
+that records nothing, which is what `enabled = false` already says — the same
+run with two spellings, one of which looks like it is recording. As with
+`max_accumulators` in section 3.9 the rule holds whether or not `enabled` is
+set: the canonical form writes every key regardless, so a `0` in the file is
+wrong in the file. `enabled` scopes what the section **means**, never what it
+may hold.
+
+**`max_histories` is a gate on the history INDEX, not a count of tracks.** A
+history is a set of tracks — the primary plus every secondary — so a run gated
+at 8 records however many tracks those eight histories produce. Gating by index
+is what makes the recorded set independent of how the work was divided: which
+tracks exist is a function of the three caps alone, whatever the thread count
+and whatever the chunk size.
+
+**Truncation is never silent.** A track that hits either vertex cap is marked as
+truncated and the run reports how many tracks and how many vertices were
+dropped, so a picture that is missing something says so.
+
+**What the caps cost.** A recording run reserves its two arrays from
+`max_vertices` at construction and never grows them, so that number *is* the
+memory bound — and, like a tally, the recorder is cloned once per slot of the
+chunked reduction, so the run's total is that bound times
+`sim::reduction_pool_slots()` (one per pool slot plus the master) — the same
+multiple section 3.9 quotes for a mesh. The arithmetic is stated here and the
+byte figure is not, deliberately: it follows the two record sizes rather than
+this format, and a prose number that drifts from its own arithmetic is worse
+than none.
+
 ## 4. Named catalogues
 
 Names are matched **exactly** (case- and space-sensitive). An unknown name is a
@@ -558,9 +631,10 @@ The writer emits a **canonical** file:
 2. sections in this fixed order: `[scenario]`, each `[shell]` (in geometry
    order, each optionally followed by its `[shell.material]`), `[source]`,
    `[physics]`, `[vr]`, `[tally]`, `[tally.flux.photon]`,
-   `[tally.flux.neutron]`, `[tally.flux.electron]`, `[tally.mesh]`;
-   `[tally.mesh]` is emitted **always**, mesh or no mesh, and comes **last** —
-   so the writer's change to every file already committed is a pure append;
+   `[tally.flux.neutron]`, `[tally.flux.electron]`, `[tally.mesh]`, `[tracks]`;
+   the two optional sections are emitted **always**, mesh or no mesh and
+   recording or not, and come **last** in that order — so the writer's change to
+   every file already committed is a pure append;
 3. keys within a section in the order this document lists them;
 4. every key emitted explicitly — no key is omitted because it holds a
    default. The single exception is the `material` / `[shell.material]` pair,
@@ -640,16 +714,22 @@ The rule, fixed now so the first real break cannot be argued about later:
 Within Phase 9 this means the mesh tally's `[tally.mesh]` (stage G3) and the
 track recorder's `[tracks]` (stage G4) land as version 1 additions.
 
-`[tally.mesh]` has now landed under exactly that rule, and it is worth stating
-what made it additive rather than a version bump, because `[tracks]` has to
-clear the same bar. Nothing that existed changed meaning: no key was removed or
-renamed, and no value reads differently than it did. A file written before the
-section existed loads with the mesh off. The one visible effect on an old file
-is that re-writing it appends the section — which is a change to the *file*,
-not to the *format*, and the byte-exact guarantee of section 5 is stated over
-canonical files, of which that appended one is now the canonical form. An older
-engine handed a newer file still fails loudly on the unknown section name and
-its line, which is the whole reason the rule is safe.
+**Both have now landed under exactly that rule**, and it is worth stating what
+made them additive rather than a version bump. Nothing that existed changed
+meaning: no key was removed or renamed, and no value reads differently than it
+did. A file written before either section existed loads with the mesh off and
+recording off. The one visible effect on an old file is that re-writing it
+appends the section — which is a change to the *file*, not to the *format*, and
+the byte-exact guarantee of section 5 is stated over canonical files, of which
+that appended one is now the canonical form. An older engine handed a newer file
+still fails loudly on the unknown section name and its line, which is the whole
+reason the rule is safe.
+
+`[tracks]` cleared that bar on the same evidence, with one thing worth naming
+because it is what the bar is *for*: the section it appends is `enabled =
+false`, so a file that gains it gains no behaviour. The promise was that an
+addition costs an existing scenario nothing, and a run of a re-written file is
+bit-for-bit the run of the file it was written from.
 
 ## 7. Worked example
 
