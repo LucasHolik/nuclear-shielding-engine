@@ -34,6 +34,7 @@
 #include "nse/sim/simulation.hpp"
 #include "nse/sim/tally_set.hpp"
 #include "nse/transport/source.hpp"
+#include "nse/transport/track_recorder.hpp"
 #include "nse/transport/transport_loop.hpp"
 
 #include <cstddef>
@@ -111,6 +112,32 @@ public:
   TallySet &tallies() { return *tallies_; }
   const TallySet &tallies() const { return *tallies_; }
 
+  // The track recorder, and it is OWNED HERE RATHER THAN BY THE TallySet
+  // (G4-D11). tally_set.hpp says what a TallySet is for in one line - it OWNS
+  // and it VIEWS, tallies - and a recorder is the thing this phase has twice
+  // declared is not one: it scores nothing, has no variance and never settles.
+  // RunSetup is the owning bundle for everything else a run needs, so it is
+  // where the recorder belongs.
+  //
+  // THE PAYOFF IS THAT AsyncRun DOES NOT CHANGE AT ALL. It calls
+  // make_simulation(setup).run(n, opts) and holds no tallies of its own, so a
+  // recorder owned by the setup reaches a live run with zero edits to the
+  // G2-D12 seam. Any other owner would have had to touch it.
+  //
+  // Null - `std::nullopt`, and an all-null Instrumentation - when the scenario
+  // does not ask for tracks, which is the same "off is a null pointer" the
+  // loops already pay for the four mesh slots.
+  const transport::TrackRecorder *recorder() const
+  {
+    return recorder_ ? &*recorder_ : nullptr;
+  }
+  // The instrument wiring the loops take, beside tallies().view() and used the
+  // same way. Non-const because the loops write through it.
+  transport::Instrumentation instrumentation()
+  {
+    return transport::Instrumentation{recorder_ ? &*recorder_ : nullptr};
+  }
+
 private:
   RunSetup() = default;
   // compile() is the only constructor: RunSetup has no public one, so a
@@ -133,6 +160,11 @@ private:
   std::unique_ptr<transport::WattSpectrumSource> watt_source_;
   transport::LoopConfig config_;
   std::unique_ptr<TallySet> tallies_;
+  // By value rather than behind a unique_ptr, unlike the Materials above: the
+  // reason those are heap-owned is that CompiledCell holds a `const Material *`
+  // into them, and nothing points into this. The reserved arrays are the
+  // recorder's own and move with it.
+  std::optional<transport::TrackRecorder> recorder_;
 };
 
 // Assemble the run `scenario` describes against `data`.
@@ -165,6 +197,14 @@ std::unique_ptr<RunSetup> compile(const Scenario &scenario,
 // means hold still while the error bars shrink by 1/sqrt(passes). Compile
 // again for a second run until G2 says otherwise — see tally_set.hpp and
 // docs/edge_cases.txt.
+//
+// SINCE G4d THE RECORDER IS IN THAT SENTENCE TOO, and it is worth spelling out
+// because it does not merely shrink an error bar: a second run APPENDS A SECOND
+// COPY of the same tracks, truncated by the total cap wherever it lands. That
+// is consistent with the tallies and it is not a defect - the master's tracks
+// are all closed, so nothing at the merge door has anything to object to - and
+// it is exactly what a GUI pressing Run twice would hit. `nse_cli` cannot: it
+// compiles once and runs once.
 Simulation make_simulation(RunSetup &setup);
 
 } // namespace nse::sim

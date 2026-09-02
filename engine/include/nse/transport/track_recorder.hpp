@@ -187,6 +187,15 @@ struct TrackCaps
   // BOUND rather than a hope, and the one that has to truncate a PREFIX for
   // the output to stay chunk-invariant.
   std::size_t max_vertices = 20000;
+
+  // Three integers ARE a value, so comparing two of them is the operation this
+  // type was missing rather than one added for a caller. It arrived at G4d,
+  // where sim::TrackSpec holds a TrackCaps whole rather than restating its
+  // fields (scenario.hpp) and therefore needs one to compare a scenario by
+  // value; the merge door's own gate check compares one field and is unchanged.
+  // Declared as a hidden friend, so this stays an aggregate: `TrackCaps{8, 512,
+  // 4096}` is how nearly every test spells one.
+  friend bool operator==(const TrackCaps &, const TrackCaps &) = default;
 };
 
 class TrackRecorder final
