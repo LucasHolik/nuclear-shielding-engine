@@ -254,6 +254,12 @@ struct TallySpec
 // so it would round-trip as its default and no rule here would notice. Adding
 // one therefore means adding a key in scenario_io.cpp and a rule beside R31 -
 // exactly the edit adding a field to this struct would have needed anyway.
+// THAT IS A BUILD ERROR AND NOT A CONVENTION: a static_assert over
+// sizeof(TrackCaps) in scenario_io.cpp - the TU holding both the reader and the
+// writer - refuses the fourth cap until it has a key, on chunk_partial.hpp's
+// precedent for the same class of drift. Written down here as well because this
+// is where someone reads why the caps are held whole, and a cost is only paid
+// if the reader knows what pays it.
 //
 // THE DEFAULTS ARE CONSTRUCTIBLE ON PURPOSE, the argument G3-D9 made for the
 // mesh and TrackCaps repeats for itself: flipping `enabled` on a defaulted

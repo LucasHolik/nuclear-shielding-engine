@@ -5878,11 +5878,54 @@ reviews but ONE RELEASE, and the G4 STAGE GATE is not met.
 HOW IT LANDED
 -------------
 T9, T10, T11, one commit per work package in the plan's order and inside the
-plan's scope check, on one branch. UNLIKE G4a, G4b AND G4c THERE IS NO REVIEW
-BRANCH IN THIS RECORD, and that is a statement of fact rather than a claim that
-none was needed: those three parts each earned their reviews, and what this
-record can say is that the part's own gate was met and driven, not that a
-second pass found nothing.
+plan's scope check, on one branch, WHICH MERGED BEFORE ITS REVIEW RATHER THAN
+AFTER - the one way this part's shape differs from G4a's, G4b's and G4c's, and
+it is recorded because it changes what the review could do rather than whether
+one happened. The review ran over the merged result and its fixes are a second
+branch off main; nothing it found needed a revert, which is luck as much as
+anything and not a reason to repeat the order.
+
+THE REVIEW OF G4d, AND WHAT IT CORRECTED
+----------------------------------------
+It found NO CORRECTNESS DEFECT in the code - the argument order, the reader's
+`.integer()`/`count_value()` split against the two field widths, the null
+instrument when recording is off, the bound on every path that can append a
+vertex, and RunSetup's non-movability all hold, and the appended `[tracks]`
+block in examples/cask.nse byte-matches what the writer emits. What it found
+was one guard the part left to convention and two documents that overstated.
+
+  * THE DRIFT THE "CAPS HELD WHOLE" DECISION PAYS FOR WAS LEFT TO A COMMENT,
+    and is now a BUILD ERROR. A fourth cap on transport::TrackCaps would become
+    a Scenario field with no key in the format: written by nobody, read by
+    nobody, back as its default - and NO EXISTING TEST WOULD SEE IT, because
+    the round-trip cases compare a written scenario against the one read back
+    and both sides would hold the same default, validate() has no rule to fail,
+    and the byte-exact fixed point still holds since the writer and the
+    committed cask would agree about a key neither has. The only symptom would
+    be a GUI setting a cap that silently did not survive a save.
+    A `static_assert` over `sizeof(transport::TrackCaps)` now stands in
+    scenario_io.cpp - the TU holding both halves of the format - spelled as the
+    sum of the members so it says which three fields it counts, on
+    chunk_partial.hpp's precedent for exactly this class of defect. Driven
+    against a mutation: a fourth cap fails the build with the message naming
+    the reader, the writer, R31, section 3.10 and the fixture.
+  * docs/scenario_format.md 3.10 SAID TRUNCATION HAS ONE SHAPE AND IT HAS TWO.
+    "A track that hits either vertex cap is marked as truncated" is false for a
+    track that finds no room AT ALL: `begin_track` pushes no Track, so there is
+    nothing to mark, and the drop counters are the only trace. The paragraph
+    now says both shapes and why a consumer needs the counters as well as the
+    flag - a consumer reading only the flag would report a whole picture for a
+    run whose tracks never started. The same sentence also claimed "the run
+    reports" the counters, which nothing outside the engine does until T12;
+    corrected to say what the recorder carries.
+  * THE edge_cases.txt ENTRY WAS OWED IN THIS CHANGE, not at T13. The plan
+    deferred it and CLAUDE.md does not: an edge-case behaviour is written down
+    in the change that introduces it. Worse, G4c's own entry still ended "what
+    is owed is the seam ... where the re-run behaviour has to be decided" while
+    this part decided it, and a comment in test_run_setup.cpp pointed readers
+    at a file that did not carry the sentence. Two entries now: the compiled
+    setup run twice, and the two shapes of truncation. RP12's T13 checklist
+    loses both.
 
 THE PART IN ONE PARAGRAPH. T9 wrote the format section BEFORE the parser, on
 the M9 precedent, and fixed the two places the document contradicted itself the
@@ -5984,8 +6027,9 @@ WHAT G4e INHERITS
     test_scenario_io.cpp asserts the literal the substitution will match.
   * RP8's RE-RUN BEHAVIOUR IS PINNED BY A CASE, not merely described: one setup
     run twice appends the same tracks again, and the case says so track for
-    track. The sentence in run_setup.hpp landed with it. WHAT IS STILL OWED IS
-    THE edge_cases.txt ENTRY, at T13, and it joins RP12's checklist.
+    track. The sentence in run_setup.hpp landed with it, and the
+    edge_cases.txt entry landed in the review rather than at T13 - the plan
+    deferred it and CLAUDE.md does not. It is off RP12's checklist.
   * THE DOCUMENT DEBT IS UNCHANGED AND STILL RP12's. ARCHITECTURE.md has no
     entry for `track_recorder` or `Instrumentation` as seams, and this part
     added no seam of its own to it - RunSetup and compile() are existing seams
@@ -6023,6 +6067,9 @@ Linux container, g++ 13.3.0, NSE_WERROR=ON throughout.
     exactly, which is what the `print` process case asserts and what the
     section was generated by in the first place - it was not hand-written.
   * clang-format 22.1.8 clean over every changed C++ file.
+  * THE REVIEW, on the merged result: Release app OFF 662/662 unchanged (its
+    three fixes are two documents and one static_assert, so the case count does
+    not move), the new guard driven against a mutation, and clang-format clean.
   * NOT RUN AT ANY POINT IN G4d: every non-Linux platform, both arm64 runners,
     ruff (no Python changed), app-smoke (the app builds and its process cases
     pass; the 60-frame xvfb run was not made, and this part edits no app code),
