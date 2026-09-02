@@ -209,6 +209,36 @@ bool known_section(std::string_view name)
   return false;
 }
 
+// ADDING A CAP TO `transport::TrackCaps` MUST BREAK THIS BUILD until this file
+// carries a key for it, and the guard is here because this TU is the one that
+// holds BOTH halves of the format - the reader below and the writer at the foot
+// of the file.
+//
+// `sim::TrackSpec` holds a TrackCaps whole rather than restating its fields
+// (scenario.hpp), which is what stops compile() transposing two caps - and the
+// price of that is exactly this drift: a fourth cap would become a Scenario
+// field with no key in the .nse format, so it would be written by nobody, read
+// by nobody, and come back as its default. NO EXISTING TEST WOULD SEE IT. The
+// round-trip cases compare a written scenario against the one read back, and
+// both sides would hold the same default; validate() has no rule to fail; the
+// byte-exact fixed point still holds, because the writer and examples/cask.nse
+// would agree about a key neither has. The only visible symptom would be a GUI
+// setting a cap that silently did not survive a save.
+//
+// Spelled as the SUM OF THE MEMBERS rather than as a magic number, so it says
+// which three fields it is counting, and follows chunk_partial.hpp's two
+// assertions over `transport::Tallies` and `transport::Instrumentation` - the
+// same idiom against the same class of defect, a wiring struct growing a slot
+// nobody taught the layer above about.
+static_assert(sizeof(transport::TrackCaps) ==
+                  sizeof(std::uint64_t) + 2 * sizeof(std::size_t),
+              "transport::TrackCaps grew or lost a cap: give it a key in this "
+              "file's [tracks] reader AND writer, a range rule beside R31 "
+              "(engine/src/sim/scenario_validate.cpp), a line in section 3.10 "
+              "of docs/scenario_format.md, and a value in the round-trip "
+              "fixture - then update this assertion. A cap with no key is a "
+              "scenario field that no file can carry and no test can see.");
+
 // --- value parsers ---------------------------------------------------------
 // Every one takes the entry so a failure can name the key, the offending text
 // and the line.
