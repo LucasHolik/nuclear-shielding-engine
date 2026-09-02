@@ -239,6 +239,38 @@ static_assert(sizeof(transport::TrackCaps) ==
               "fixture - then update this assertion. A cap with no key is a "
               "scenario field that no file can carry and no test can see.");
 
+// AND THE SAME GUARD OVER `sim::TrackSpec` ITSELF, which is the half the
+// assertion above cannot see. A cap added to TrackCaps and a field added to
+// TrackSpec are the SAME drift under two spellings - a scenario field with no
+// key, written by nobody and read by nobody - and plan.txt's G4d record says so
+// when it calls them one edit. Only one of the two was being refused: a
+// `record_secondaries` on TrackSpec was driven through the whole suite and left
+// all 662 cases green, for every reason the paragraph above gives.
+//
+// IT IS NOT A `sizeof`, AND THAT IS THE POINT RATHER THAN A DIFFERENCE IN
+// TASTE. TrackCaps is three integers with no padding, so any member added to it
+// grows it and a size assertion is exact. TrackSpec is a `bool` followed by a
+// TrackCaps, so it carries seven bytes of padding after `enabled` and a second
+// `bool` field lands INSIDE them - `sizeof` stays 32 and a size assertion sees
+// nothing at all. Measured, not assumed. A structured binding names EVERY
+// non-static member of an aggregate, so it fails on a field of any width,
+// padding or none; the cost is that the arity failure is the compiler's own
+// diagnostic on the line below rather than this message, which is why the
+// instruction is written here beside it.
+constexpr bool track_spec_fields_all_have_keys()
+{
+  const auto &[enabled, caps] = TrackSpec{};
+  return !enabled && caps == transport::TrackCaps{};
+}
+static_assert(track_spec_fields_all_have_keys(),
+              "sim::TrackSpec grew, lost or re-defaulted a field: give it a "
+              "key in this file's [tracks] reader AND writer, a rule beside "
+              "R31 (engine/src/sim/scenario_validate.cpp), a line in section "
+              "3.10 of docs/scenario_format.md, and a value in the round-trip "
+              "fixture (tests/engine/sim/test_scenario_io.cpp) - then name it "
+              "in the binding above. A field with no key is a scenario field "
+              "that no file can carry and no test can see.");
+
 // --- value parsers ---------------------------------------------------------
 // Every one takes the entry so a failure can name the key, the offending text
 // and the line.
