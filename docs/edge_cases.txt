@@ -2994,7 +2994,48 @@ PHASE 9 G4c — THE RECORDER THROUGH THE REDUCTION
   already full records nothing at all and inflates the drop counters instead.
   ACCEPTABLE AT THIS STAGE, and named rather than left to be found: a
   hand-wired caller owns the recorder it built and can clear() it between
-  runs, which is the same freedom it has over its tallies. What is owed is the
-  seam that takes the choice away from the caller - a `RunSetup` that OWNS a
-  recorder (G4d T11), where the re-run behaviour has to be decided rather than
-  inherited, together with its sentence in run_setup.hpp.
+  runs, which is the same freedom it has over its tallies. The seam that takes
+  the choice away from the caller arrived at G4d T11 - see the entry below,
+  which is where the decision itself is recorded.
+
+* A COMPILED SETUP RUN TWICE APPENDS ITS TRACKS A SECOND TIME (G4d T11). The
+  entry above is the same behaviour one layer down, where a hand-wired caller
+  owns the recorder and can clear() it; here the recorder belongs to the
+  `RunSetup`, so the choice is the seam's and this is the choice it made.
+  `make_simulation(setup).run(n)` twice leaves the master holding two copies of
+  the same tracks, in history order within each pass, truncated by the total
+  cap wherever the second pass runs into it.
+  IT IS THE TALLIES' OWN RULE, NOT A NEW ONE. "ONE SETUP, ONE RUN"
+  (tally_set.hpp) already says a second run re-scores the identical sample into
+  the same accumulators - the means hold still and the error bars shrink - and
+  a recorder has no accumulator to fold into, so the only thing "again" can
+  mean for it is "again in the list". Nothing refuses it and nothing should:
+  the master's tracks are all closed, so the merge door has nothing to object
+  to, and refusing here would be the seam inventing a rule the tallies beside
+  it do not have.
+  WHO CAN SEE IT: not `nse_cli`, which compiles once and runs once; a GUI
+  pressing Run twice over one setup can, which is why it is written down now
+  rather than met in G5. Pinned by "ONE SETUP, ONE RUN: a second run appends
+  the same tracks again" (test_run_setup.cpp), which asserts the doubled track
+  and vertex counts and that the second half repeats the first history for
+  history.
+
+* A TRACK THAT NEVER FITS IS DROPPED WHOLE; ONE THAT RUNS OUT PART-WAY IS
+  MARKED TRUNCATED. The two vertex caps produce two different visible
+  outcomes and only the second sets `Track::truncated`:
+    - `begin_track` on a full recorder (`vertices_.size() >= max_vertices`)
+      pushes no `Track` at all - there is no object to mark - and counts one
+      dropped track plus the entry vertex it never got, then every later vertex
+      of that track as it arrives;
+    - `vertex()` hitting either cap mid-track keeps what it has, sets
+      `truncated`, and counts the rest;
+    - `merge()` does both: an arriving track with no room at all is refused
+      whole and counted as a dropped track, one that is cut short is copied
+      with `truncated` set.
+  So "how much is missing" is the two DROP COUNTERS, and "which tracks are
+  incomplete" is the flag - a consumer needs both, and a consumer that read
+  only the flag would report a whole picture for a run whose tracks never
+  started. Kept + dropped is the same number of ATTEMPTED vertices however the
+  caps and the chunk size split the work, which is what makes the counters
+  comparable across runs. Nothing outside the engine reads either yet; the
+  CLI's three summary rows are G4e T12.
