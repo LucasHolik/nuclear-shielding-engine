@@ -589,9 +589,14 @@ is what makes the recorded set independent of how the work was divided: which
 tracks exist is a function of the three caps alone, whatever the thread count
 and whatever the chunk size.
 
-**Truncation is never silent.** A track that hits either vertex cap is marked as
-truncated and the run reports how many tracks and how many vertices were
-dropped, so a picture that is missing something says so.
+**Truncation is never silent, and it has two shapes.** A track that runs out of
+budget *part-way* keeps what it has and is marked truncated; a track that finds
+no room at all — the total cap was already spent when it began — is dropped
+whole, and there is no truncated track to mark because there is no track. Both
+are counted: the recorder carries a dropped-track and a dropped-vertex total,
+and kept plus dropped is the same number of attempted vertices however the caps
+and the thread count split the work. A consumer therefore needs the counters as
+well as the flag, because the flag alone cannot see a track that never started.
 
 **What the caps cost.** A recording run reserves its two arrays from
 `max_vertices` at construction and never grows them, so that number *is* the
