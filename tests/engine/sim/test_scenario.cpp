@@ -1,6 +1,6 @@
 // nse::sim::validate (Phase 9 G1-D6): one test per semantic rule.
 //
-// The rules are numbered R1-R24 in scenario_validate.cpp and their current
+// The rules are numbered R1-R31 in scenario_validate.cpp and their current
 // statement is docs/scenario_format.md's key table; R15 was RETIRED by the G1
 // review's P4 (the two rules that remain say the whole of what it said, and
 // one half of it was wrong), so the numbering has a hole rather than being
@@ -26,6 +26,7 @@
 #include "nse/tally/dose_tables.hpp"
 #include "nse/tally/mesh_tally.hpp"
 #include "nse/transport/source.hpp"
+#include "nse/transport/track_recorder.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1745,4 +1746,79 @@ TEST_CASE("validate: a mesh species the run does not transport is legal",
   s.tallies.mesh.species = nse::sim::MeshSpecies::electron;
   REQUIRE_FALSE(transports_electrons(s));
   REQUIRE(validate(s, repo_data()).empty());
+}
+
+// ===========================================================================
+// R31 - the track recorder (stage G4d)
+// ===========================================================================
+
+TEST_CASE("validate R31: every track cap is at least one",
+          "[sim][scenario][tracks]")
+{
+  // The rule exists to keep a promise the mesh rules make too: a scenario
+  // validate() accepts must not throw out of compile(). TrackRecorder's
+  // constructor is the recorder's ONE refusal, so it is the one throw R31 has
+  // to stand in front of - asserted here rather than assumed, because a rule
+  // whose engine refusal has quietly moved is a rule guarding nothing.
+  CHECK_THROWS_AS(
+      nse::transport::TrackRecorder(nse::transport::TrackCaps{0, 2048, 20000}),
+      std::invalid_argument);
+  CHECK_THROWS_AS(
+      nse::transport::TrackRecorder(nse::transport::TrackCaps{8, 0, 20000}),
+      std::invalid_argument);
+  CHECK_THROWS_AS(
+      nse::transport::TrackRecorder(nse::transport::TrackCaps{8, 2048, 0}),
+      std::invalid_argument);
+
+  // One rule, three keys - and each names ITSELF, which is the whole argument
+  // for three scalar keys over one triple (R26's, for the voxel counts).
+  struct Case
+  {
+    const char *key;
+    void (*breaks)(nse::sim::TrackSpec &);
+  };
+  const Case cases[] = {
+      {"max_histories",
+       [](nse::sim::TrackSpec &t) { t.caps.max_histories = 0; }},
+      {"max_vertices_per_track",
+       [](nse::sim::TrackSpec &t) { t.caps.max_vertices_per_track = 0; }},
+      {"max_vertices", [](nse::sim::TrackSpec &t) { t.caps.max_vertices = 0; }},
+  };
+  for(const Case &c : cases)
+  {
+    INFO("key " << c.key);
+    // UNSCOPED BY `enabled`, on R27's first half: the canonical form writes
+    // every key whether recording is on or off, so a 0 in the file is wrong in
+    // the file - and a user who then flips `enabled` would otherwise get a
+    // refusal from a value they never touched.
+    for(bool enabled : {true, false})
+    {
+      INFO("enabled = " << enabled);
+      Scenario s = clean();
+      s.tracks.enabled = enabled;
+      c.breaks(s.tracks);
+      // ONE problem, naming the key that is wrong - stated as the whole
+      // message rather than as a substring search, because `max_vertices` is a
+      // prefix of `max_vertices_per_track` and a search would report the wrong
+      // key as named for the right reason.
+      const std::vector<std::string> problems = validate(s, repo_data());
+      REQUIRE(problems.size() == 1);
+      CHECK(problems[0].rfind(std::string("track recorder: ") + c.key + " is 0",
+                              0) == 0);
+    }
+  }
+}
+
+TEST_CASE("validate: the track caps' defaults are constructible, switched on",
+          "[sim][scenario][tracks]")
+{
+  // The mesh's argument, for the recorder (docs/scenario_format.md 3.10):
+  // flipping `enabled` on an otherwise untouched section must yield a usable
+  // handful of tracks rather than the refusal that would greet the single edit
+  // a user is most likely to make by hand.
+  Scenario s = clean();
+  REQUIRE(validate(s, repo_data()).empty());
+  s.tracks.enabled = true;
+  REQUIRE(validate(s, repo_data()).empty());
+  REQUIRE(s.tracks.caps == nse::transport::TrackCaps{});
 }

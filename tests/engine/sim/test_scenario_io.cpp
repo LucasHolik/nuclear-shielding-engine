@@ -15,6 +15,7 @@
 #include "nse/data/data_set.hpp"
 #include "nse/data/presets.hpp"
 #include "nse/tally/mesh_tally.hpp"
+#include "nse/transport/track_recorder.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -140,6 +141,16 @@ Scenario sample()
   // tally::kDefaultMeshAccumulatorCap because the reader dropped the key
   // would look identical to one read correctly.
   mesh.max_accumulators = 4096;
+
+  // Recording on, with THREE DIFFERENT non-default caps, for the reason the
+  // mesh's three voxel counts differ: a reader or writer that paired
+  // max_vertices with max_vertices_per_track would round-trip symmetrically
+  // and pass. All three are also distinct from their defaults, so a dropped
+  // key comes back as a default rather than as the value written.
+  s.tracks.enabled = true;
+  s.tracks.caps.max_histories = 3;
+  s.tracks.caps.max_vertices_per_track = 5;
+  s.tracks.caps.max_vertices = 7;
   return s;
 }
 
@@ -1005,22 +1016,29 @@ TEST_CASE("[tally.mesh] is optional on read: a file without it still loads",
   CHECK(m == nse::sim::MeshTallySpec{});
 }
 
-TEST_CASE("[tally.mesh] is written ALWAYS, and last",
+TEST_CASE("[tally.mesh] is written ALWAYS, after the flux sections",
           "[sim][scenario_io][mesh]")
 {
   // Always, because a section that appeared only when the mesh was on would be
   // a file whose SHAPE depends on a switch - which is what section 5 exists to
   // rule out, and what every consumer downstream would then have to
-  // special-case. Last, because that makes the writer's change to every file
-  // already committed a pure append.
+  // special-case.
+  //
+  // IT USED TO BE THE TAIL OF THE FILE, and this case used to say so
+  // ("[tally.mesh] is written ALWAYS, and last", with nothing after it but its
+  // own keys). G4d T10 made that false ON PURPOSE: `[tracks]` is appended after
+  // it, which is what keeps the writer's change to every committed file a pure
+  // append. What the mesh still owes is its POSITION RELATIVE TO WHAT CAME
+  // BEFORE IT, which is what a pure append means and is what is checked here;
+  // that it is now followed by exactly one section, and which, is the
+  // `[tracks]` case's to say.
   Scenario off = sample();
   off.tallies.mesh = nse::sim::MeshTallySpec{};
   const std::string text = write_scenario(off);
   REQUIRE_THAT(text, Catch::Matchers::ContainsSubstring("[tally.mesh]"));
   REQUIRE_THAT(text, Catch::Matchers::ContainsSubstring("enabled = false"));
   CHECK(text.find("[tally.mesh]") > text.find("[tally.flux.electron]"));
-  // Nothing after it but its own keys: it is the tail of the file.
-  CHECK(text.find('[', text.find("[tally.mesh]") + 1) == std::string::npos);
+  CHECK(text.find("[tally.mesh]") < text.find("[tracks]"));
 
   // And a defaulted section survives the trip, so `nse_cli print` on a file
   // that never had one is idempotent from the second write on.
@@ -1125,5 +1143,153 @@ TEST_CASE("[tally.mesh]'s enums list what they accept",
   {
     CHECK_THAT(ex.detail(), Catch::Matchers::ContainsSubstring(
                                 "response_weighted, energy_binned"));
+  }
+}
+
+// ===========================================================================
+// [tracks] (stage G4d): the second optional section, and the tail of the file
+// ===========================================================================
+
+TEST_CASE("[tracks] is optional on read: a file without it still loads",
+          "[sim][scenario_io][tracks]")
+{
+  // THE ADDITIVE PROMISE AGAIN, and kMinimal is the fixture that carries it for
+  // both optional sections at once (docs/scenario_format.md 6): it is a
+  // version-1 file written before either existed, so it MUST NOT GAIN EITHER.
+  REQUIRE(std::string(kMinimal).find("[tracks]") == std::string::npos);
+
+  const Scenario back = read_scenario(kMinimal, "<memory>");
+  const nse::sim::TrackSpec &t = back.tracks;
+  CHECK_FALSE(t.enabled);
+  CHECK(t.caps.max_histories == nse::transport::TrackCaps{}.max_histories);
+  CHECK(t.caps.max_vertices_per_track ==
+        nse::transport::TrackCaps{}.max_vertices_per_track);
+  CHECK(t.caps.max_vertices == nse::transport::TrackCaps{}.max_vertices);
+  // Whole-struct, so a cap added to TrackCaps without a default here is caught
+  // by this case rather than by the first run that reads it.
+  CHECK(t == nse::sim::TrackSpec{});
+}
+
+TEST_CASE("[tracks] is written ALWAYS, and is now the tail of the file",
+          "[sim][scenario_io][tracks]")
+{
+  // Always, for [tally.mesh]'s reason unchanged: a section that appeared only
+  // when recording was on would be a file whose SHAPE depends on a switch.
+  // LAST is the half that moved - the mesh held this position until T10, and
+  // handing it over is what makes the writer's change to every committed file
+  // an append rather than an insertion into the tail.
+  Scenario off = sample();
+  off.tracks = nse::sim::TrackSpec{};
+  const std::string text = write_scenario(off);
+  REQUIRE_THAT(text, Catch::Matchers::ContainsSubstring("[tracks]"));
+  CHECK(text.find("[tracks]") > text.find("[tally.mesh]"));
+  // Nothing after it but its own keys: it is the tail of the file.
+  CHECK(text.find('[', text.find("[tracks]") + 1) == std::string::npos);
+
+  // `enabled` is the FIRST key it writes, and that is not cosmetic: the
+  // tracks-ON process fixture is derived at configure time by an asserted
+  // string(REPLACE) over exactly this literal, so the coupling is pinned from
+  // this side too rather than living only in a CMake substitution.
+  CHECK_THAT(text,
+             Catch::Matchers::ContainsSubstring("[tracks]\nenabled = false"));
+
+  // And a defaulted section survives the trip, so `nse_cli print` on a file
+  // that never had one is idempotent from the second write on.
+  CHECK(read_scenario(text, "<memory>").tracks == nse::sim::TrackSpec{});
+  CHECK(write_scenario(read_scenario(text, "<memory>")) == text);
+}
+
+TEST_CASE("[tracks] round-trips every key", "[sim][scenario_io][tracks]")
+{
+  const std::string text = write_scenario(sample());
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("enabled = true"));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("max_histories = 3"));
+  CHECK_THAT(text,
+             Catch::Matchers::ContainsSubstring("max_vertices_per_track = 5"));
+  CHECK_THAT(text, Catch::Matchers::ContainsSubstring("max_vertices = 7"));
+
+  const nse::sim::TrackSpec &back = read_scenario(text, "<memory>").tracks;
+  CHECK(back == sample().tracks);
+  // Named one by one as well as by value, because the three caps are the one
+  // place in this section where a transposition is both easy and silent.
+  CHECK(back.caps.max_histories == 3);
+  CHECK(back.caps.max_vertices_per_track == 5);
+  CHECK(back.caps.max_vertices == 7);
+}
+
+TEST_CASE("[tracks] is complete when present", "[sim][scenario_io][tracks]")
+{
+  // OPTIONAL ON READ, COMPLETE WHEN PRESENT - the asymmetry the mesh case
+  // states, driven for the second section that has it.
+  const std::string base = write_scenario(sample());
+  const std::size_t at = base.find("max_vertices_per_track = 5\n");
+  REQUIRE(at != std::string::npos);
+  std::string missing = base;
+  missing.erase(at, std::string("max_vertices_per_track = 5\n").size());
+  try
+  {
+    read_scenario(missing, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(),
+               Catch::Matchers::ContainsSubstring(
+                   "missing required key 'max_vertices_per_track'"));
+  }
+
+  // S4 and S6 reach it like any other section: an unknown key, and a repeat.
+  std::string unknown = base;
+  unknown.replace(unknown.find("max_vertices = 7"), 12, "max_vertexes");
+  try
+  {
+    read_scenario(unknown, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(), Catch::Matchers::ContainsSubstring(
+                                "unknown key 'max_vertexes'"));
+  }
+
+  try
+  {
+    read_scenario(base + "\n[tracks]\n", "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(),
+               Catch::Matchers::ContainsSubstring("appears more than once"));
+  }
+}
+
+TEST_CASE("[tracks] caps are integers, and their RANGE is validate()'s",
+          "[sim][scenario_io][tracks]")
+{
+  // The split this format keeps everywhere (docs/scenario_format.md 2): the
+  // reader decides what is well FORMED and validate() what is meaningful. A
+  // cap of 0 is a well-formed integer, so it parses - and R31 is what refuses
+  // it. Stated from this side because the two halves are easy to confuse when
+  // the same key has a rule in each.
+  const std::string base = write_scenario(sample());
+  std::string zero = base;
+  zero.replace(zero.find("max_vertices = 7"), 16, "max_vertices = 0");
+  const Scenario parsed = read_scenario(zero, "<memory>");
+  CHECK(parsed.tracks.caps.max_vertices == 0);
+
+  // What the reader DOES refuse is a value that is not an integer at all.
+  std::string signed_value = base;
+  signed_value.replace(signed_value.find("max_histories = 3"), 17,
+                       "max_histories = -1");
+  try
+  {
+    read_scenario(signed_value, "<memory>");
+    FAIL("expected a ScenarioSyntaxError");
+  }
+  catch(const ScenarioSyntaxError &ex)
+  {
+    CHECK_THAT(ex.detail(), Catch::Matchers::ContainsSubstring(
+                                "expected a decimal integer"));
   }
 }
