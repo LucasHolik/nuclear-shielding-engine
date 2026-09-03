@@ -36,7 +36,11 @@ favour of the NIST dry-air mixture, rounded to three decimals (G1-D3, recorded
 with its deviations in `docs/edge_cases.txt`). Threading (G2) has landed since,
 and so has the mesh estimator (G3a standalone, G3b wired into the loops, G3c
 into the scenario, the CLI and the CSV export) — all described in their own
-sections below. Track capture and the GUI panels are the rest of G4–G6.
+sections below. So has **track capture** (G4a the recorder standalone, G4b the
+two hot-loop push sites, G4c the reduction and the live read, G4d the `[tracks]`
+scenario section, G4e the `tracks.csv` export), which took the same route from
+standalone type to scenario key to exported file. The GUI panels are the rest of
+G5–G6.
 
 The previous milestone, **Phase 8 stage N5 (integral validation + close-out)** —
 the storage cask runs its design case end to end: a Cf-252-like Watt source in
@@ -666,6 +670,42 @@ soft loss via `data::sample_soft_loss`; the audit books the sampled loss,
 so V4 stays exact per history). The hard free-path total became
 type-aware (in-flight annihilation is positron-only).
 
+Since Phase 9 G4 this namespace holds something that is neither a loop nor one
+of the value types above: `TrackRecorder`, plus the `Instrumentation` wiring
+struct that carries it into the loops. A recorder is an **instrument**, not a
+tally — it reduces nothing, has no
+variance and never settles, and its correctness criterion is literal rather than
+statistical: the polyline either is where the particle went or it is not. It is
+CONCRETE rather than an interface (G4-D1) because `vertex()` is called once per
+scored move, which CLAUDE.md's hot-path rule puts out of reach of a virtual
+call; off is a null pointer, exactly as the tally slots are. What it keeps is
+the tallies' **merge chain** — `clone_empty()` / `merge()` / `clear()` — which
+is what lets it ride the chunked reduction as a `sim::ChunkPartial` member. Two
+flat arrays, one of vertices and one of tracks naming ranges in it (G4-D9), both
+reserved from the caps at construction, so a recording run allocates once and
+neither array can reallocate under a push in the hot path. A vertex is the end
+of a **scored move** and not of every position assignment (G4-D4): the skipped
+assignments — void hops, the split copy's boundary bump — all move the particle
+along its current direction with no rotation, so every skipped position lies on
+the segment between the two recorded vertices bracketing it and the polyline
+stays geometrically exact. Its determinism is stronger than any tally's: tracks
+accumulate in history order and partials fold in ascending chunk index, and
+truncation keeps a PREFIX of that order, so the recorded set is a function of
+the three caps alone — invariant under the chunk size as well as the thread
+count, which no tally is, because the chunk selects a tally's summation order.
+
+`Instrumentation` is the SEAM, and it is the reason a second instrument will
+cost no signature. The three loops and `Simulation` take it as a trailing
+defaulted parameter beside `Tallies` — a wiring struct with a slot list, not a
+`TrackRecorder *` — for the same reason `Tallies` is not four tally pointers. It
+is also the third parameter of `sim::RunObserver::on_progress` (G4-D15), which
+is the only race-free way to read a run's state WHILE IT RUNS: that callback is
+made from inside the merge critical section, so an out-of-callback read of a
+recorder the workers are merging into is a data race in fact and not merely in
+type. `RunSetup` owns the recorder (G4-D11) rather than `TallySet`, whose one
+line says it owns and views *tallies* — which is also what leaves `AsyncRun`
+untouched by the whole stage.
+
 ### Tallies — `nse/tally/` (built; SRP)
 
 `MomentAccumulator` is the one home of the statistics (mean, variance, std
@@ -953,7 +993,17 @@ which is the stage's headline seam:
   of the setup alone (the mode plus the dose table), so it is named in
   `summary.csv`'s `mesh_quantity` row rather than in a column whose unit
   changes — a deliberate addition to that file's contract, on G2-D10's
-  precedent, pinned by row rather than by header.
+  precedent, pinned by row rather than by header. Since G4e it also carries the
+  **track export**, `write_tracks_csv` — one row per vertex, the track's own six
+  fields repeated down its rows — and three more summary rows,
+  `tracks_recorded` / `tracks_dropped` / `vertices_dropped`. Those two halves
+  are one promise: the counters say how much of the picture is missing and the
+  export's `truncated` column says which tracks it went from, and a consumer
+  needs both because the flag alone cannot see a track that never started. Like
+  the mesh slice it is written whenever `--csv` is, header and no rows when the
+  scenario asked for no tracks. It is the only writer here with no user text in
+  any column, so nothing in it goes through the RFC 4180 quoting the label and
+  material columns need.
 
 ## Build & target topology
 

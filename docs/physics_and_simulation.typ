@@ -1163,6 +1163,83 @@ to be inferred from a column whose unit moves. In the binned mode the
 slice is folded with the named conversion table on the way out, so one
 file means one thing throughout.
 
+== The record, not the sample: track capture <sec:tracks>
+
+Everything above this line *reduces*. A history's whole journey — every
+flight, every scatter, every metre of path — collapses into a number in a
+bin, and by the time the run is over the journey itself is gone. That is
+what an estimator is for, and it is why the numbers converge. But it
+leaves a shielding calculation with nothing to look at: the answer is a
+column of figures about a geometry the user drew, with no way to see
+whether the particles went where the drawing says they should.
+
+A *track recorder* keeps the journey. It is not an estimator and shares
+almost nothing with one: it scores into no bin, carries no variance,
+needs no normalisation, and its correctness criterion is not statistical
+but literal — the polyline either is where the particle went or it is
+not. Its output is a debugging and communication instrument, and the
+honest way to describe it is that it answers a different question from
+every estimator in this chapter: not *how much*, but *where*.
+
+*What counts as a point on the path.* A loop assigns a particle's
+position at more places than it scores at — a hop across unclaimed space,
+the boundary bump a split copy takes — so "every position the code
+touched" would be both larger than needed and, worse, not a curve anyone
+should draw. The recorded vertices are instead the *endpoints of the
+segments the flux estimator booked*, in order, after the entry point.
+That choice is exact rather than approximate, and for a reason worth
+stating: every skipped assignment moves the particle along its current
+direction with no rotation before the next scored move, so each skipped
+point lies *on* the straight segment joining the two recorded vertices
+that bracket it. Nothing is lost by not recording it. The one visible
+consequence is that a track crossing a void is drawn as a single straight
+segment through a region every estimator reads exactly zero in — which is
+where the particle was, and is the one place the record is deliberately
+richer than the estimator.
+
+Each vertex carries a position and an energy, and the energy is the one
+the flux estimator booked for the segment *arriving* at that vertex —
+which is what lets a viewer colour segment $i$ by vertex $i$'s energy and
+have the colours agree, bin for bin, with @eq:tracklength folded over the
+same polyline. After a Compton scatter the outgoing segment is booked at
+a lower energy than the one that arrived at the same point, so the
+distinction is not a formality. Weight is kept per *track* rather than per
+vertex: it changes mid-flight under implicit capture, roulette and
+splitting (@sec:vr), and carrying it per vertex would grow the record by a
+quarter for a reader nobody has, where the entry weight is what a filter —
+"show me the tracks that mattered" — actually needs.
+
+*Bounding it, and saying so when it bites.* A single cask history can
+visit thousands of points, and a converged run is millions of histories,
+so a recorder that kept everything would exhaust memory long before the
+statistics were any good. Three caps bound it: how many histories are in
+scope, how many vertices one track may hold, and how many vertices there
+are in total. The first is a gate on the history *index*, not a count, and
+that is what makes the recorded set reproducible: which tracks exist is a
+function of the caps alone, independent of how many workers ran and of how
+the histories were divided among them. Truncation keeps a *prefix* of the
+merged order, so the same three numbers give the same picture at any
+thread count and any chunk size — a stronger guarantee than any estimator
+in this chapter can offer, since the chunk size selects a tally's
+summation order and moves its last few bits.
+
+Truncation is never silent, and it has two shapes that a consumer has to
+be able to tell apart. A track that runs out of budget part-way keeps what
+it has and is *marked*; a track that finds no room at all is dropped
+whole, and there is no object left to mark. So the export carries both: a
+per-track flag saying which paths are incomplete, and two counters — of
+dropped tracks and dropped vertices — saying how much went. Neither
+answers the other's question, and a picture that reported only one of them
+would be a truncated picture that looked whole.
+
+*Getting it out.* The natural tabular form is one row per vertex, grouped
+by track, with the track's own fields repeated down its rows: history,
+species, how the track ended, whether it was truncated, the weight it
+started with, then the vertex's index within the track and its position
+and energy. The counters go with the run's other headline numbers, not
+into the track file, for the same reason the mesh's unit does: they are
+properties of the run rather than of a row.
+
 == Statistics done honestly
 
 Per @eq:stats, every tally accumulates first and second moments *per
@@ -1339,7 +1416,7 @@ milestone ladder in `rough_plan.txt`:
   [6], [Full photon cascade: relaxation, annihilation photons, kerma-approximation dose], [@sec:photons, @sec:coupling],
   [7], [Electron/positron transport, stages E1--E5], [@sec:electrons],
   [8], [Neutron transport; capture gammas feed the photon field], [@sec:neutrons, @sec:coupling],
-  [9], [GUI/visualisation polish: live tracks, heatmaps, spectra], [—],
+  [9], [GUI/visualisation polish: live tracks, heatmaps, spectra], [@sec:mesh-tally, @sec:tracks],
 )
 
 Two emphases this document and the plan agree on: the data pipeline is

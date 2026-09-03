@@ -139,7 +139,7 @@ examples below use POSIX paths; on Windows the executable is
 ./build/cli/nse_cli run examples/cask.nse --histories 500 > out.txt
 
 # Overrides and CSV export (summary, per-cell deposition, per-species spectra,
-# and one plane of the mesh tally).
+# one plane of the mesh tally, and the recorded tracks).
 ./build/cli/nse_cli run examples/cask.nse \
     --histories 2000 --seed 12345 --csv out/ --quiet
 
@@ -186,6 +186,24 @@ dose — is a function of the scenario alone and is named in `summary.csv`'s
 `mesh_quantity` row rather than in a column that changes unit. The flag needs
 `--csv` (without it there is no file to select a plane of) and refuses an index
 past the mesh before the run rather than after it.
+
+`out/tracks.csv` is the **track export** — the ordered list of positions the
+particles actually visited, which is a record rather than a sample: it scores
+nothing and has no error bar, and it exists so that a viewer can draw the thing
+the numbers are about. A scenario asks for it with `[tracks] enabled = true`
+(the committed cask ships with it off), and the three caps in that section are
+the whole of what decides what a run records. One row per **vertex**, grouped by
+track: the track's own fields — history, species, how it ended, whether it was
+truncated, the weight it started with — repeat down its rows, then the vertex
+index within the track and the position and energy. Like `mesh_slice.csv` it is
+written **whenever `--csv` is**, with its header and no rows when the scenario
+asked for no tracks, so the `--csv` file list never depends on the scenario.
+Truncation is never silent: `summary.csv` carries `tracks_recorded`,
+`tracks_dropped` and `vertices_dropped`, which say how much of the picture is
+missing, and the `truncated` column says which tracks it went from. A recording
+run reserves its arrays up front and prints what that costs before it starts,
+including the multiple the chunked reduction clones — the same line a meshed run
+prints for its tally.
 
 Scenarios may be edited by hand — the reader is strict and reports the line
 number of anything it rejects — but run `nse_cli print` over the result before
