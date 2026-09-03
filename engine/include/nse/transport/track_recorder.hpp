@@ -44,8 +44,10 @@
 //
 // WHAT A VERTEX CARRIES (G4-D5): position and energy, not weight. Weight
 // changes mid-track under implicit capture, roulette and splitting, so a
-// per-vertex weight would be honest and would also grow the vertex by a third
-// for a consumer nobody has. The track's START weight is on the track, which is
+// per-vertex weight would be honest and would also grow the vertex by a QUARTER
+// for a consumer nobody has - 32 bytes to 40, measured at G4e T13, where the
+// figure this comment used to give ("a third") was checked against sizeof for
+// the first time. The track's START weight is on the track, which is
 // what a filter ("show me the tracks that mattered") needs.
 //
 // A SEGMENT'S ENERGY IS ITS LAST VERTEX'S - and G4-D5 says FIRST, which is one
