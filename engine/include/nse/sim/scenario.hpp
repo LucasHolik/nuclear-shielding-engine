@@ -254,12 +254,19 @@ struct TallySpec
 // so it would round-trip as its default and no rule here would notice. Adding
 // one therefore means adding a key in scenario_io.cpp and a rule beside R31 -
 // exactly the edit adding a field to this struct would have needed anyway.
-// THAT IS A BUILD ERROR AND NOT A CONVENTION: a static_assert over
-// sizeof(TrackCaps) in scenario_io.cpp - the TU holding both the reader and the
-// writer - refuses the fourth cap until it has a key, on chunk_partial.hpp's
-// precedent for the same class of drift. Written down here as well because this
-// is where someone reads why the caps are held whole, and a cost is only paid
-// if the reader knows what pays it.
+// THAT IS A BUILD ERROR AND NOT A CONVENTION: two assertions in
+// scenario_io.cpp - the TU holding both the reader and the writer - refuse the
+// fourth cap until it has a key, on chunk_partial.hpp's precedent for the same
+// class of drift. Written down here as well because this is where someone reads
+// why the caps are held whole, and a cost is only paid if the reader knows what
+// pays it.
+//
+// A FIELD ADDED TO THIS STRUCT IS REFUSED THE SAME WAY, and by the second of
+// those two: the drift is identical - a scenario field the format has no key
+// for - so guarding only the type one level down would have left the nearer
+// half open. It is spelled as a structured binding rather than as a sizeof,
+// because this struct has padding a `bool` would hide in; see the comment
+// there.
 //
 // THE DEFAULTS ARE CONSTRUCTIBLE ON PURPOSE, the argument G3-D9 made for the
 // mesh and TrackCaps repeats for itself: flipping `enabled` on a defaulted
