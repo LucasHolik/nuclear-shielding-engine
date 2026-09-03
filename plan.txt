@@ -7079,5 +7079,12 @@ Numbers RUN in the session that records them - the G1/G2 rule. Linux container,
     "Statistics done honestly" following as 11.4 (typst 0.15.0 via the Python
     package - the network policy blocks the GitHub release binary, which is
     what CLAUDE.md says to do here). 26 pages to 28.
+  * FULL DEBUG SUITE, app OFF: 667/667 in 797 s, with the per-history energy
+    audit live. Taken on the tree as T13 committed it bar one comment.
+  * RELEASE, app ON: 670/670 in 151 s, the three extra being the nse_app
+    process cases, as at G4a-G4d. The GUI dependencies needed xorg-dev,
+    libwayland-dev, libxkbcommon-dev and wayland-protocols installing in this
+    container before GLFW would configure - the same four ci.yml installs, so
+    it is this container's baseline rather than anything about the change.
   * NOT RUN AT ANY POINT IN G4e: every non-Linux platform, both arm64 runners,
     app-smoke's 60-frame xvfb run (this part edits no app code).
