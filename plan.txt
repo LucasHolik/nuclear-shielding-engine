@@ -6942,15 +6942,16 @@ THE DECISIONS THAT ARE NOT PLUMBING
     cask runs in the ordinary suite on every platform, for a claim T8 already
     asserts over both axes against the whole recorded state.
 
-THE TWO MEASUREMENTS - RECORDED, NOT GATED (the Phase 6 / M13 precedent)
-------------------------------------------------------------------------
+THE FOUR MEASUREMENTS - RECORDED, NOT GATED (the Phase 6 / M13 precedent)
+-------------------------------------------------------------------------
 Run in the session that records them. This container (x86-64 Linux, g++ 13.3.0,
 -O2, Release), through standalone drivers that are NOT committed - a benchmark
 in the suite is a number CI has to keep true. No test asserts any of them.
 
-RP17's correction is why there are two figures and not one: at the default caps
-recording is off after eight histories, so an A/B on a run long enough to time
-measures a predicate rather than a vertex push.
+RP17's correction is why the TIMING is two figures (1 and 2) and not one: at the
+default caps recording is off after eight histories, so an A/B on a run long
+enough to time measures a predicate rather than a vertex push. Items 3 and 4 are
+the footprint, reserved and resident.
 
 1. THE PER-SCORED-MOVE COST, caps opened so the recorder is live throughout.
    Cask, 400 histories, chunk 1024, one thread; three arms rotated so no arm is
@@ -7101,19 +7102,14 @@ Numbers RUN in the session that records them - the G1/G2 rule. Linux container,
     would link - the package the runner's own prerequisites paragraph warns is
     a Recommends of clang and not a dependency. Recorded because the next
     session in a fresh container pays it too.
-  * ALL THREE THREAD-SAFETY DRIVERS green through
-    scripts/lint/check_thread_safety_all.py (218 classifier assertions, 124
-    engine sources over 47 TUs, 75 self-test assertions; clang 18.1.1) - and
-    the self-test that failed on G4d's container passed here, so that failure
-    was that environment's clang layout as G4d's record judged it.
-  * clang-format 22.1.8 clean over all 228 files, ruff 0.16.1 format and check
-    clean over tools/data_pipeline and scripts/lint.
-  * THE CROSS-THREAD CSV COMPARISON, run as the ci-linux runner runs it: 4
-    files byte-identical at --threads 1 and 4 over 400 histories in 8 chunks.
-    tracks.csv is written by both arms and compared by neither, which is RP9's
-    decision and is now a comment at the script.
   * NOT RUN AT ANY POINT IN G4e: every non-Linux platform, both arm64 runners,
     app-smoke's 60-frame xvfb run (this part edits no app code).
+  (Three bullets stood here TWICE - the thread-safety drivers, the two
+  formatters and the cross-thread CSV comparison - because the two later gate-
+  leg commits appended their own copy of a list the T13 commit had already
+  written. The duplicates are removed at the G4e review; the surviving copy of
+  each is the one above, which is the fuller of the two. No figure differed
+  between the pairs.)
 
 THE G4 STAGE GATE, ITEM BY ITEM
 -------------------------------

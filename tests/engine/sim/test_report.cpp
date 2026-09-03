@@ -143,6 +143,27 @@ std::string full_string(double v)
   return out.str();
 }
 
+// The one word each species is written as in a CSV column, spelled here
+// INDEPENDENTLY of report.cpp's own `species_name` - which is in that file's
+// anonymous namespace and could not be reused anyway, and should not be: a
+// round-trip case that read the column back through the writer's own table
+// would agree with it however wrong the table was.
+std::string species_column(ParticleType species)
+{
+  switch(species)
+  {
+  case ParticleType::photon:
+    return "photon";
+  case ParticleType::electron:
+    return "electron";
+  case ParticleType::positron:
+    return "positron";
+  case ParticleType::neutron:
+    return "neutron";
+  }
+  return "<unnamed>";
+}
+
 // RFC 4180 field splitting, written here rather than reused from the writer:
 // the point is to read the CSV back the way a CONSUMER would, so a field that
 // the writer failed to quote shows up as an extra column.
@@ -471,6 +492,14 @@ TEST_CASE("the tracks CSV is one row per vertex, in the recorder's own order",
       REQUIRE(f.size() == 11);
       CHECK(f[0] == std::to_string(t));
       CHECK(f[1] == std::to_string(track.history));
+      // SPELLED OUT HERE rather than taken from the writer, because the writer
+      // is what is under test: `species_name` lives in report.cpp's anonymous
+      // namespace, so comparing this column against it would be comparing the
+      // export to itself. A track that came out of the loops as a photon and
+      // reached the file as a neutron is invisible to every other assertion in
+      // this case, which is what makes the omission of this ONE column worth a
+      // line of its own.
+      CHECK(f[2] == species_column(track.species));
       CHECK(f[3] == nse::transport::track_end_name(track.end));
       // 0/1 and not "true"/"false" - the spelling `cancelled` already uses on
       // the summary, so this format has one way of saying a bool.
