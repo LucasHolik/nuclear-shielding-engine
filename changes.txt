@@ -1,0 +1,527 @@
+STAGE G4e - THE SURFACE AND CLOSE-OUT (T12-T13 of G4)
+=====================================================
+
+WHAT THIS FILE IS. The working record of G4e, in the place G1, G2, G3a-c, G4a,
+G4b, G4c and G4d kept theirs. It is not a second copy of plan.txt: plan.txt's
+"STAGE G4e - AS LANDED" is the SUMMARY a later stage reads, and this is the
+seam-by-seam detail behind it - the division every record before this one made.
+It RETIRES the way they did: whatever here is still worth keeping goes into
+plan.txt and this file goes away. Unlike its four predecessors it retires at the
+close of a STAGE rather than of a part, so the retirement that follows it is the
+one that also condenses RP9-RP18.
+
+ONE THING ABOUT ITS TIMING, said rather than left to be inferred. THIS FILE WAS
+WRITTEN LAST, after the four commits below had merged into the branch and the
+pull request was open - later even than G4d's, which at least preceded its
+review. Nothing here is reconstructed from memory: every commit, diff and
+measurement is from the session that produced them, and plan.txt's record was
+written commit by commit as the work went. But the ORDER was not the usual one,
+and where this file and plan.txt disagree, PLAN.TXT IS THE RECORD, because
+plan.txt is what survives.
+
+ONE BRANCH, `claude/part-g4e-implementation-5rbpqx`, four commits, no review
+branch yet. G4a, G4b, G4c and G4d each had one or two review passes on the
+merged result; this part has had none at the time of writing, and that is a gap
+in the record rather than a claim that none is needed.
+
+READ THE HEADING. This is PART FIVE OF FIVE AND IT CLOSES THE STAGE. After it a
+user can put `[tracks] enabled = true` in a scenario, run it from a shell, and
+get a file holding the polyline every particle walked - at any thread count and
+any chunk size, with the same list every time, and with the picture's own
+completeness reported beside it. G4d and G4e were two branches and two reviews
+but ONE RELEASE, which is what G4-D13 means by a format that must not ship
+without a consumer.
+
+WHAT THIS PART EXISTS TO CATCH. Nothing here can move a physics number - it is a
+writer, a CLI branch, a test-harness feature and four documents, and the
+recorder scores into no tally and draws no random number. The failures it exists
+to catch are two, and they are not the same shape:
+  * A FILE THAT LOOKS RIGHT AND IS NOT. Every column of tracks.csv is a number
+    or a word; nothing in it is a total anything cross-checks, so a permuted
+    column, a wrong index or a stale field would be invisible to the whole
+    suite. The instrument is a case that reads the file back and compares it to
+    the recorder object FIELD BY FIELD, which is the only check that can see it.
+  * A CHECK THAT ASSERTS NOTHING. Two of the four defects below are of exactly
+    that kind, and one of them was already in the tree.
+
+
+THE PART IN ONE PARAGRAPH
+-------------------------
+
+G4d left an engine that records what a scenario asks for and a tree in which
+nothing reads a track out. T12 gave nse::sim::report a `write_tracks_csv` and
+three summary rows, the CLI a sixth --csv file and a footprint line of its own,
+track_recorder.hpp the reserved-bytes arithmetic those lines need, and the
+process-case harness the ability to look at a FILE at all - which it could not
+do, and without which the part's own gate could not have been met. T13 is the
+close-out: ARCHITECTURE.md, docs/edge_cases.txt, a new write-up section with its
+rebuilt PDF, README.md, the record in plan.txt, and four measurements RUN.
+
+
+THE COMMITS
+-----------
+
+T12  82c86a2  G4e T12: the CLI exports tracks, and the process harness can see
+              a file
+T13  1e7368d  G4e T13: close-out - the documents, and the two measurements RUN
+     58deca3  G4e: record the Debug and app-ON gate legs, which have now
+              reported
+     652e7c3  G4e: the sanitiser leg reported green, and the stage gate is met
+
+One commit per work package, in the plan's order and within the plan's scope
+check. The suite is green at both. THE LAST TWO ARE NOT WORK PACKAGES AND ARE
+NOT PRESENTED AS ANY: they are the gate legs arriving, written down when they
+arrived rather than promised in advance. T13's own text names three legs as
+still running, and the rule that made it say so is the same one that made these
+two commits exist - a number is recorded in the session that ran it, and a
+number not yet run is not recorded at all.
+
+THE READINESS PASS CARRIED THIS PART, as it carried G4c and G4d, and this is the
+last time that sentence can be written for G4. Nine findings were ahead of this
+part and every one was used as written:
+  RP9   tracks.csv cannot join the cross-thread comparison. Taken verbatim; it
+        needed only the comment it asked for.
+  RP10  the CLI's footprint line is inside `if(mesh != nullptr)`. Exactly where
+        it said, and both its record sizes reproduced to the byte.
+  RP11  (as CORRECTED 2026-09-03) there is no slack in the process-case floor.
+        Right, and it is why the floor moved by exactly two.
+  RP12  (as RE-CUT) the document debt. Two entries owed rather than four; the
+        ":875" line is at :39; the write-up owes a prose passage.
+  RP13  the header drops `truncated` and `start_weight`. The one thing this part
+        would otherwise have argued about at the keyboard, decided before it.
+  RP14  the process harness cannot see a file. Named a hole no gate could have
+        been met around.
+  RP15  the footprint figure has no owner.
+  RP16  `write_csv`'s trailing `else` is an electron spectrum.
+  RP17  "cost per scored move at its default caps" measures a predicate.
+Two of them - RP14 and RP16 - are things no amount of care at the keyboard would
+have surfaced in the right ORDER: both are defects in code the part opens for
+another reason, and both would have been found only after the thing they break
+had been built on top of them.
+
+RP18 IS THE ONE FINDING NOT USED, AND DECLINING IT WAS THE POINT. It costed a
+process-level invariance pin at four extra cask runs in the ordinary suite on
+every platform and recommended DECLINE; T8 already asserts that claim over both
+axes against the whole recorded state. Declined as recommended.
+
+
+THE DECISIONS THAT ARE NOT PLUMBING
+-----------------------------------
+
+1. THE HEADER IS G4-D13's AS CORRECTED, AND THE CORRECTION IS THE PART OF IT
+   WORTH READING. The plan writes the header out:
+
+     track,history,species,end_reason,vertex,x_cm,y_cm,z_cm,energy_MeV
+
+   and what ships is
+
+     track,history,species,end_reason,truncated,start_weight,vertex,
+     x_cm,y_cm,z_cm,energy_MeV
+
+   `truncated` is one column and it is half a promise. The recorder's two drop
+   counters say HOW MUCH of the picture is missing; `Track::truncated` says
+   WHICH TRACKS it went from. docs/scenario_format.md 3.10 ends "a consumer
+   therefore needs the counters as well as the flag, because the flag alone
+   cannot see a track that never started", and the edge_cases.txt entry that
+   landed with G4c says it the other way round. Giving the only consumer in the
+   tree the counters and not the flag would have finished the stage with one
+   half of a promise both documents make in as many words.
+   `start_weight` is the field G4-D5 put on the TRACK rather than on the vertex,
+   for exactly one named consumer - a filter over the tracks that mattered.
+   Exported nowhere, it would have finished the stage that introduced it with no
+   reader at all, which is G4-D3's own rule failing from the other side.
+   `start_energy` IS DELIBERATELY ABSENT, and the reason is why the header is
+   not simply "every field": the entry vertex carries it by construction, so a
+   column would be the same number written twice.
+   The bool is `0`/`1`, the spelling `cancelled` already uses on summary.csv, so
+   the interchange format has ONE way of saying a bool.
+
+2. THREE SUMMARY ROWS AND NOT FOUR. A `tracks_enabled` row was considered and is
+   not wanted. 0/0/0 with no rows in tracks.csv is a complete picture of nothing
+   whether recording was off or on with nothing in scope, and no consumer would
+   do anything different with the two. `mesh_quantity` exists for the opposite
+   reason - a mesh's UNIT is not inferable from its own file - and a recorder
+   has no unit. Row names are the accessors' own, so there is one spelling.
+
+3. THE FOOTPRINT ARITHMETIC GOT AN OWNER IN THE LAYER THAT OWNS THE CAPS, and
+   what was NOT unified is as much of the decision as what was. RP15's half:
+   `track_reserved_bytes()` is the constructor's own two `reserve()` calls said
+   once, so a third reserved array is what goes wrong there rather than in a
+   literal `20000 * (48 + 32)` in the CLI - the third transcription G3c-D11
+   exists to prevent, one seam over.
+   THE OTHER HALF: the "N MiB" RENDERING stays spelled twice, once in
+   `tally::accumulator_mebibytes` and once in the CLI's new `mebibytes()`.
+   Unifying it means editing engine/src/tally/mesh_tally.cpp, and G4-D14 fences
+   G4 out of the tally layer - "any tally, including the accumulator". The fence
+   is worth more than the duplication: two DIFFERENT figures rendered in the same
+   unit is a far weaker coupling than one figure computed twice, which is what
+   G3c-D11 is actually about. If it is ever unified it is a tally-layer change.
+
+4. THE HARNESS GAINS TWO KEYS AND A REFUSAL, NOT ONE COMPOUND KEY. RP14 decided
+   the shape and the reason is portability rather than taste: a `<name>:<regex>`
+   compound value is the spelling a Windows path breaks, and this harness runs
+   on three OSes. So `EXPECT_PATH` for existence and `EXPECT_FILE` +
+   `EXPECT_FILE_HAS` / `EXPECT_FILE_LINES` for content - one key one thing,
+   which every existing check already follows.
+   THE REFUSAL IS THE PART THAT WAS NOT IN THE FINDING. A half-spelled pair -
+   content keys naming no file, or a file with nothing claimed about it - is a
+   FATAL_ERROR before the process runs. Both are the same failure the file
+   checks exist to stop: a case that reports a pass having looked at nothing.
+
+5. THE ROW COUNT OF THE ON ARM IS NOT PINNED AT PROCESS LEVEL. `EXPECT_FILE_HAS
+   =,neutron,` says rows exist and are TRACK rows (the header carries no such
+   text), and the exact count is left alone: it is a function of the physics and
+   the caps, and a golden number in a process case would be a process case
+   asserting a transport result. The count IS asserted at unit level, against
+   the recorder object, which is where it can be compared to something rather
+   than to a literal.
+
+6. THE TRACKS-ON FIXTURE IS DERIVED, NOT COMMITTED. The same asserted
+   `string(REPLACE)` the mesh-off fixture uses, over the literal
+   "[tracks]\nenabled = false", with the same FATAL_ERROR if it matches nothing.
+   A second committed .nse would be a second file to keep canonical. G4d left
+   this literal pinned from both sides on purpose - the writer's comment in
+   scenario_io.cpp and a case in test_scenario_io.cpp - and this is the thing
+   that pinning was for.
+
+7. THE WRITE-UP PASSAGE WENT IN THE TALLIES CHAPTER, beside the mesh estimator,
+   rather than in the transport chapter where the push sites live. The passage
+   is ABOUT the contrast - every estimator in that chapter reduces and this does
+   not - so it belongs where the thing it contrasts with is, and a reader asking
+   "what does the engine keep from a history" is reading that chapter. It is
+   section 11.3, "The record, not the sample", on G3c-M13's model.
+
+
+WHAT CHANGED, BY SEAM
+---------------------
+
+engine/include/nse/transport/track_recorder.hpp        (T12, and T13)
+    T12: `inline constexpr std::size_t track_reserved_bytes(const TrackCaps &)`
+    beside TrackCaps, returning `max_vertices * (sizeof(Track) +
+    sizeof(TrackVertex))` - the constructor's two `reserve()` calls said once,
+    with the comment saying it is the RESERVATION and not the occupancy and why
+    it is not computed by its consumer. Behaviour-free; nothing in the loops
+    calls it. THIS FILE IS NOT IN T12's PLANNED INVENTORY - see DIVERGENCES,
+    where RP15 puts it.
+    T13: one word in the G4-D5 comment block. "would grow the vertex by a third"
+    is wrong - sizeof(TrackVertex) is 32 and a fourth double makes it 40, which
+    is a QUARTER - and it was about to be copied into two more documents as
+    written. See DIVERGENCES.
+
+engine/include/nse/sim/report.hpp                      (T12)
+    `write_tracks_csv(std::ostream &, const RunSetup &)` declared between the
+    mesh slice and the summary, with the header block that IS this file's job:
+    the column list, one row per vertex with the per-track block repeated, why
+    `truncated` and `start_weight` are columns and `start_energy` is not, the
+    "always written" promise, and the one fact a maintainer of this module needs
+    - NO COLUMN HERE IS USER TEXT, so nothing in it goes through `csv_field`.
+    `write_summary_csv`'s contract paragraph gains the three rows, marked a
+    deliberate change on G2-D10's precedent rather than a tidy-up.
+
+engine/src/sim/report.cpp                              (T12)
+    `write_tracks_csv`: header, early return on a null recorder, then two nested
+    loops over tracks and their vertex ranges. The track's six fields are
+    rendered ONCE per track into a string and repeated down its rows, which is
+    the shape of the export rather than an optimisation. Doubles through the
+    module's `full()` (17 significant figures, classic locale); the whole
+    function under the module's `ImbueClassic` guard, so the integer columns are
+    covered too.
+    `write_summary_csv`: three rows after `mesh_quantity` and before the
+    variable-length dose rows, reading the recorder's own accessors or 0 when
+    there is none. One include added.
+
+cli/src/main.cpp                                       (T12)
+    FOUR EDITS, and only the first is the feature.
+    (a) `{"tracks", "tracks.csv"}` on the --csv file list, and a `tracks` branch
+        in `write_csv`.
+    (b) THE TRAILING `else` NOW NAMES A KIND. It wrote an electron spectrum, so
+        (a) alone would have produced a tracks.csv containing one. The last
+        branch is `else if(kind == "electron")` and the new final `else` reports
+        the unknown kind on stderr and returns false.
+    (c) THE FOOTPRINT LINE. `reduction_pool_slots(...)` hoisted out of the mesh
+        branch - two things are cloned per slot now - and a second block under
+        its own `if(setup->recorder() != nullptr)`, printing the caps and
+        `track_reserved_bytes` per recorder and across the copies. A new local
+        `mebibytes()` renders it, with the comment carrying decision 3's other
+        half.
+    (d) The usage text: the --csv list gains tracks.csv and gains the sentence
+        that every one of those files is written whatever the scenario asked
+        for, which is the property a reader of that flag most needs.
+
+tests/process/run_process_case.cmake                   (T12)
+    `EXPECT_PATH` (the positive mirror of FORBID_PATH) and the content pair
+    `EXPECT_FILE` + `EXPECT_FILE_HAS` / `EXPECT_FILE_LINES`, with the two
+    half-spelled combinations refused up front. Lines are counted by SUBTRACTING
+    the file's length with newlines removed from its length with them - not by
+    turning the file into a CMake list, which drops empty elements, and not by a
+    regex, so a file holding a `;` or a `]==]` cannot disturb it. A missing
+    EXPECT_FILE is its own failure message rather than a `file(READ)` error,
+    because "not there" and "says the wrong thing" are two different defects.
+    The header block says what the keys are for AND what the harness could not
+    do before them, since that is the reason they exist.
+
+tests/CMakeLists.txt                                   (T12)
+    The derived tracks-ON fixture, on the mesh-off block's model with its own
+    FATAL_ERROR. Two process cases: the off arm over the committed cask
+    (header pinned in full, exactly one line) and the on arm over the fixture
+    (`,neutron,`, which a header-only file cannot match). The mesh-off case
+    gains what its name always claimed plus an `EXPECT_PATH` on tracks.csv -
+    that scenario has neither a mesh nor tracks, so it is the one run in the
+    suite that proves "always" for both files at once.
+    `NSE_PROCESS_CASE_FLOOR` 36 -> 38, with the paragraph saying there was no
+    slack to absorb the two. `NSE_THREADS_CASE_FLOOR` does not move and should
+    not: T12 adds no threaded Catch2 case.
+
+tests/engine/sim/test_report.cpp                       (T12)
+    A `recording_run(caps, histories)` fixture beside `tiny_run()`, because
+    tiny_run reads the COMMITTED cask and that file's `[tracks]` is off - which
+    is itself one of the two arms, so the off fixture is the committed one and
+    this is the other. Its `caps` parameter is what lets a case choose a picture
+    that does not fit.
+    The golden-header case gains tracks.csv. Three new cases:
+      * "the tracks CSV is one row per vertex, in the recorder's own order" -
+        row count against the recorder's vertex total, then every row against
+        the object it came from, field by field, plus ascending history order
+        and the assertion that the entry vertex's energy IS `start_energy`,
+        which is what makes the missing column right rather than an omission;
+      * "a run that recorded nothing writes the tracks header and no rows" -
+        one line, no data rows, and the three counters at 0;
+      * "a truncated picture says how much is missing and which tracks" - caps
+        (2, 3, 12) chosen so BOTH shapes of loss happen, the three summary rows
+        against the recorder's counters, the flag on the rows it belongs to, and
+        `marked > 0` so the case cannot pass over a run where every loss was a
+        whole dropped track and the column was 0 throughout.
+
+scripts/check_cross_thread_csv.cmake                   (T12)
+    Comment only: RP9's exclusion, written beside electron_spectrum.csv's and
+    giving the second reason as well as the first. THIS FILE IS IN NEITHER
+    INVENTORY - see DIVERGENCES.
+
+ARCHITECTURE.md                                        (T13)
+    THREE PLACES, which is RP12's re-cut list. The overview line that said track
+    capture was still ahead now says how it landed, part by part. The `###
+    Transport` section did not know `TrackRecorder` or `Instrumentation` existed
+    and now carries both as seams - instrument not tally, concrete because the
+    hot-path rule forbids a virtual call per scored move, the merge chain it
+    keeps, the two flat arrays, what a vertex is, and the determinism that is
+    stronger than any tally's; then `Instrumentation` as the seam, the
+    observer's third parameter, and RunSetup's ownership. The `report` bullet
+    gains tracks.csv and the three summary rows.
+
+docs/edge_cases.txt                                    (T13)
+    FIVE BEHAVIOURS under a new "PHASE 9 G4e" heading. Two were owed from
+    earlier parts (RP12): an out-of-scope history is counted NOWHERE, so
+    recorded + dropped is the number of tracks the picture was ASKED for and not
+    the number a run produced; and the start-weight-only convention, with the
+    concrete way it can mislead - a viewer scaling opacity by it along a whole
+    polyline over-draws the tail of a track whose weight decayed under implicit
+    capture. Three are this part's own: tracks.csv written by both arms of the
+    cross-thread check and compared by neither; the pre-run memory lines being
+    stderr and so absent under --quiet; and the reserve-versus-resident finding
+    the T13 measurements turned up.
+
+docs/physics_and_simulation.typ  + .pdf                (T13)
+    New section 11.3, "The record, not the sample: track capture", ~80 lines in
+    the tallies chapter after the mesh estimator: what a recorder is and is not,
+    what counts as a point on the path and why the choice is exact, the energy
+    and weight conventions, the three caps and what makes the set reproducible,
+    the two shapes of truncation, and the export's shape. Plus one cell of the
+    roadmap table - Phase 9's "Chapters exercised" said "-", which stopped being
+    true the moment @sec:mesh-tally and @sec:tracks existed.
+    The PDF is COMMITTED and is rebuilt: 26 pages to 28.
+
+README.md                                              (T13)
+    The --csv comment in the worked example, and a paragraph on tracks.csv after
+    the --mesh-slice one: what the export is, how a scenario asks, the row
+    shape, the always-written promise, and where truncation is reported.
+
+plan.txt                                               (T13, 58deca3, 652e7c3)
+    "STAGE G4e - AS LANDED" and "THE G4 STAGE GATE, ITEM BY ITEM" at the foot,
+    plus the head-note line marking RP9-RP18 spent and saying why they are NOT
+    condensed in this part's own commit: a finding is condensed against the
+    landed source by a LATER reader, and condensing one's own work is how a
+    record comes to say what its author meant rather than what happened.
+    The two later commits add the gate legs as they reported.
+
+
+WHAT WAS NOT TOUCHED
+--------------------
+
+Every file under app/, engine/src/tally and engine/src/physics; tally_set and
+async_run; the reduction; the loops; the recorder's hot path. Every workflow and
+every runner, so `ci parity` is untouched - G4 adds no job and edits no runner
+(G4-D14). The scenario seam: no reader, writer, rule or example file changed,
+because examples/cask.nse gained its `[tracks]` section at T10 and gaining it
+twice is the failure mode that inventory line exists to prevent.
+
+NO PHYSICS NUMBER MOVED, and here it is structural rather than asserted, which
+is worth being straight about: this part adds a writer, a CLI branch, a comment,
+a constexpr function nothing in the loops calls, and four documents. There is no
+A/B to run because there is nothing that could have moved one. The suite being
+bit-identical where it was bit-identical before is the whole of the evidence,
+and it is enough for a diff of this shape and would not be for G4b's.
+
+
+DIVERGENCES FROM THE PLAN, ALL DECLARED
+---------------------------------------
+
+1. T12 TOUCHED TWO FILES ITS ORIGINAL INVENTORY DOES NOT LIST, and the readiness
+   pass put both there before the keyboard did:
+   engine/include/nse/transport/track_recorder.hpp (RP15) and
+   tests/process/run_process_case.cmake (RP14). Neither is optional - the first
+   is where the arithmetic belongs and the second is what the gate's two arms
+   are checked with.
+
+2. T12 TOUCHED A THIRD FILE NEITHER INVENTORY LISTS AT ALL:
+   scripts/check_cross_thread_csv.cmake, for the comment the G4e gate asks for
+   in as many words ("the exclusion written at the script beside
+   electron_spectrum.csv's and for the same reason"). Comment-only; no runner
+   and no workflow changed.
+
+3. T12 ADDED ONE CHECK BEYOND RP14's "two lines" TO THE MESH-OFF CASE: an
+   `EXPECT_PATH=csv/tracks.csv`. It is what gives that key a driver of its own
+   rather than a use redundant with EXPECT_FILE's, and that scenario is the one
+   run in the suite with neither a mesh nor tracks.
+
+4. T13 EDITED THE ROADMAP TABLE AFTER ALL, one cell. RP12's re-cut says the row
+   needs no edit and that is right about the DELIVERABLE column; the "Chapters
+   exercised" column is the half that stopped being true.
+
+5. T13 TOUCHED track_recorder.hpp, WHICH ITS LIST DOES NOT NAME, for one word in
+   a comment. G4-D5's "would grow the vertex by a third" is wrong - it is a
+   quarter, 32 bytes to 40 - and nobody had checked it against `sizeof` until
+   the T13 measurements put every record size in front of the author, by which
+   point it was about to be copied into the write-up and edge_cases.txt as
+   written. THE POINT IS NOT THE EIGHT PERCENT: a figure quoted in three places
+   from an estimate made once is exactly the drift RP15's whole finding is
+   about, one layer down.
+
+6. THE PART'S RECORD IN plan.txt SPANS THREE COMMITS RATHER THAN ONE. T13's own
+   text named three gate legs as still running and did not claim them; two
+   arrived in 58deca3 and the last in 652e7c3. That is the "numbers are recorded
+   in the session that ran them" rule costing two extra commits, which is the
+   right way round.
+
+7. NO REVIEW PASS, at the time of writing. Every earlier part of this stage had
+   one or two on the merged result, and G4c's and G4d's second passes each found
+   something a first pass had not. This one is open.
+
+
+VERIFICATION
+------------
+
+Numbers were RUN, in the session that recorded them - the G1/G2 rule. x86-64
+Linux container, 4 cores, g++ 13.3.0 and clang 18.1.3, NSE_WERROR=ON where the
+configure sets it.
+
+  * RELEASE, app OFF: 667/667, against 662 before the branch - three new Catch2
+    cases and two new process cases.
+  * FULL DEBUG SUITE, app OFF: 667/667 in 797 s, per-history energy audit live.
+  * RELEASE, app ON: 670/670 in 151 s, the three extra being the nse_app process
+    cases, as at G4a-G4d.
+  * THE SANITISER LEG, BOTH JOBS, dispatched once here as the STAGE gate says.
+    asan-ubsan 667/667 plus nse_cli over the cask under both sanitisers; tsan
+    19/19 over `ctest -L threads --no-tests=error` plus a short threaded
+    nse_cli run. Those 19 are the [threads] floor exactly and three are G4c's
+    recording cases, so the one check that can see a data race has run a
+    RECORDING threaded reduction.
+  * ALL THREE THREAD-SAFETY DRIVERS green through check_thread_safety_all.py
+    (218 classifier assertions; 124 engine sources over 47 TUs; 75 self-test
+    assertions; clang 18.1.1). The self-test that failed on G4d's container
+    PASSED here, so that failure was that environment's clang layout, as G4d's
+    record judged it.
+  * clang-format 22.1.8 clean over all 228 files; ruff 0.16.1 format and check
+    clean over tools/data_pipeline and scripts/lint.
+  * THE CROSS-THREAD CSV COMPARISON as ci-linux runs it: 4 files byte-identical
+    at --threads 1 and 4 over 400 histories in 8 chunks. tracks.csv written by
+    both arms, compared by neither.
+  * THE NEW HARNESS KEYS DRIVEN AGAINST MUTATIONS, one each, because a check
+    that has never failed is a check nobody has tested: a wrong line count, a
+    missing EXPECT_PATH target, a missing EXPECT_FILE target, an unmatched
+    EXPECT_FILE_HAS, and both half-spelled pairs. All six failed with the
+    message they should.
+
+THE FOUR MEASUREMENTS - RECORDED, NOT GATED (the Phase 6 / M13 precedent).
+Through standalone drivers that are NOT committed: a benchmark in the suite is a
+number CI has to keep true. No test asserts any of them.
+
+  1. PER SCORED MOVE, caps opened so the recorder is live throughout. Cask, 400
+     histories, chunk 1024, one thread; three arms rotated so no arm is always
+     the cold one, best-of-9:
+         recorder off                  11.0085 s
+         live throughout (1794648 vx)  11.2547 s   +0.2461 s = +2.24%
+         caps as shipped (20000 vx)    11.0761 s   +0.0675 s = +0.61%
+     The first delta over the vertices recorded is 137 ns per scored move.
+     AND THAT FIGURE IS NOT WHAT IT LOOKS LIKE. Run-to-run spread here is
+     4.4-6.3% over nine readings per arm, so a 2.2% delta is inside a single
+     run's noise and survives only as a min-of-9. Timed ALONE at the same shape
+     - 483718 tracks holding 1794599 vertices - the recorder's begin/vertex/end
+     calls cost 0.0435 s from a fresh recorder (24.2 ns per stored vertex) and
+     0.0153 s from a cleared one whose pages are already faulted (8.5 ns). So AT
+     MOST about a fifth of the 0.246 s is the recorder's CODE; the rest is what
+     a 57 MiB write stream does to the transport's cache, or noise. The useful
+     reading is the one the hot-path rule wants: single-digit nanoseconds of
+     logic per scored move, bounded above by ~2% of a coupled cask run even with
+     every history in scope.
+  2. WHAT A DEFAULTED RUN PAYS: +0.61%, itself below that noise floor. Near zero
+     BY DESIGN - max_histories is 8, so 392 of the 400 histories take the scope
+     branch in begin_track() and push nothing. This is the number a user meets,
+     and it is reported as that and never as (1).
+  3. THE FOOTPRINT, re-measured rather than quoted (RP10's arithmetic
+     reproduced exactly): sizeof(Track) 48, sizeof(TrackVertex) 32,
+     sizeof(TrackCaps) 24, so track_reserved_bytes at the default caps is
+     20000 x 80 = 1600000 bytes = 1.5259 MiB per recorder, and 11 slots (eight
+     threads plus the master) is 16.78 MiB.
+  4. AND WHAT THAT RESERVE COSTS RESIDENT, which is M13 item 5's check over the
+     recorder and does NOT come out the same way. 400 histories at chunk 25,
+     cap raised to 1000.0 MiB per slot: peak RSS 181.4 / 181.6 MiB with
+     recording off at 1 / 4 threads, 264.8 / 293.6 with it on - deltas of 83.4
+     and 112.0 MiB against RESERVES of 4000 and 7000 MiB. reserve() touches no
+     page, so what is resident is what the run recorded (~80 MiB at one thread)
+     plus what the partials had touched before merging (~29 MiB more at four).
+     A mesh's printed line predicts RSS to within 1%; a recorder's is a bound on
+     the commitment. Both halves are in edge_cases.txt.
+
+TWO MEASUREMENTS WERE RUN TWICE, and the first run of each is the shape of a
+benchmark that measures the wrong thing - the same failure M13 recorded and
+corrected twice:
+  * THE FIRST A/B RAN ITS ARMS IN A FIXED ORDER, off first every time, and came
+    out with the recorder-ON arm FASTER than the recorder-off arm. The first arm
+    of each rep pays for every cold cache and every clock ramp; it was worth
+    about 1%, which is the size of the effect being measured. Rotating the arms
+    is the correction.
+  * THE FIRST ISOLATED TIMING BUILT A FRESH RECORDER PER REP and charged the
+    recorder's calls for the first touch of 90 MiB of reserved pages. Both arms
+    are reported above rather than one, because the two answer different
+    questions and neither is the whole answer.
+
+NOT RUN AT ANY POINT IN G4e, named rather than implied: every non-Linux
+platform, both arm64 runners, and app-smoke's 60-frame xvfb run - this part
+edits no app code, and the three nse_app process cases pass in the app-ON leg.
+
+TWO CONTAINER PREREQUISITES, recorded because the next fresh session pays them:
+`libclang-rt-18-dev` before either sanitiser job will LINK (a Recommends of
+clang and not a dependency - the whole tree compiles and then fails at the first
+link, which is what happened), and `xorg-dev libwayland-dev libxkbcommon-dev
+wayland-protocols` before GLFW will configure for the app-ON leg. Both are what
+ci.yml installs for those jobs, so both are this container's baseline rather
+than anything about G4e. The `git lfs install && git lfs pull` the readiness
+pass recorded was needed here too.
+
+
+THE G4 STAGE GATE
+-----------------
+
+Met, and checked item by item in plan.txt's own section rather than restated
+here. One item is met by a JUDGEMENT rather than by an edit and says so in both
+places: docs/scenario_format.md needed nothing at G4e. G4d's review already
+corrected 3.10's truncation paragraph to say both shapes, and that document
+describes the .nse FORMAT, where tracks.csv is an export - its consumer is named
+in README.md and in ARCHITECTURE.md's `report` bullet instead.
+
+WHAT IS TRUE AT THE CLOSE THAT WAS NOT TRUE AT THE START OF G4. A user can put
+`[tracks] enabled = true` in a scenario, run it from a shell, and get a file
+holding the polyline every particle walked - at any thread count and any chunk
+size, with the same list every time, and with the picture's own completeness
+reported beside it. G5 starts from a finished recorder and an observer that can
+already read one mid-run.
