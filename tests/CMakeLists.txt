@@ -486,14 +486,22 @@ endif()
 # mesh still writes. So the lean count went 25 -> 36 and the floor moves with
 # it, which is the rule the paragraph above states: adding never BREAKS this,
 # but a change that moves the lean count carries it, or the slack it leaves is
-# exactly the room a platform needs to drop cases unnoticed. Counted rather
-# than said: this host, Linux with /dev/full and NSE_BUILD_APP=OFF, registers
-# 38, and a floor of 39 fails the configure naming the shortfall.
+# exactly the room a platform needs to drop cases unnoticed.
 #
 # G4e ADDED TWO, both unconditional: tracks.csv's off arm and its on arm. There
 # was NO SLACK left to absorb them - the lean count was 36 against a floor of 36
 # - so the floor moves by exactly what was added, which is the rule above with
 # nothing to decide. Lean count 38, floor 38.
+#
+# COUNTED RATHER THAN SAID, and the count is kept HERE, once, at the bottom of
+# the ladder rather than restated in each stage's paragraph: this host - Linux,
+# /dev/full present, NSE_BUILD_APP=OFF - registers 40, being the 38
+# unconditional cases plus the two under `if(EXISTS "/dev/full")`, and a floor
+# of 41 fails the configure naming the shortfall. The demonstration used to sit
+# in G3c's paragraph above quoting 38, which is what the number WAS before G4e
+# added two: a per-stage restatement of a running total goes stale on the next
+# stage that moves it, which is the drift this file's own G4e entry is about
+# one seam over.
 set(NSE_PROCESS_CASE_FLOOR 38)
 set(NSE_CATCH_CASE_FLOOR 450)
 
