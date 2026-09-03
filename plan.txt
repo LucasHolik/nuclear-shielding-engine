@@ -5863,17 +5863,25 @@ Linux containers, g++ 13.3.0, NSE_WERROR=ON throughout.
 STAGE G4d - AS LANDED (T9-T11 only; G4 IS NOT CLOSED)
 ====================================================
 
-What this section is: the record on G4a's, G4b's and G4c's model. Every claim
-below is pinned by a case in the suite or by a file in the tree; the
-defect-by-defect account is in the three commit messages.
+What this section is: the record that used to live in changes.txt, retired into
+the plan on G1's, G2's, G3's, G4a's, G4b's and G4c's model now that the three
+branches it described have merged. The working file is gone; what a G4e reader
+needs is here, and the detail it carried is where that model puts it - the
+defect-by-defect account in the FIVE commit messages (T9, T10, T11 and the two
+reviews), the behaviours it discovered in docs/edge_cases.txt, and every claim
+below pinned by a case in the suite or by a file in the tree rather than by
+prose. What was DROPPED in the retirement is the scaffolding the condensation
+rule at the head of this file names: the per-file "what changed, by seam"
+inventory, which is the diff, and the commit hashes, which are git.
 
 READ THE HEADING. This is PART FOUR OF FIVE. A SCENARIO FILE CAN NOW ASK FOR
 TRACKS AND A COMPILED RUN HONOURS IT. That is the whole of it. Nothing in the
 tree reads a track out: no CSV carries a vertex, the CLI's flags and usage text
 are untouched, and the app is untouched. THAT IS THE ONE PART BOUNDARY THIS
 STAGE SAID IS NOT A PLACE TO STOP - a format exposed with no consumer is
-precisely what G4-D13 says ships wrong. G4d and G4e are two branches and two
-reviews but ONE RELEASE, and the G4 STAGE GATE is not met.
+precisely what G4-D13 says ships wrong. G4d and G4e are separate branches with
+separate reviews - G4d took three branches and two reviews in the end - but
+they are ONE RELEASE, and the G4 STAGE GATE is not met.
 
 HOW IT LANDED
 -------------
@@ -5883,7 +5891,17 @@ AFTER - the one way this part's shape differs from G4a's, G4b's and G4c's, and
 it is recorded because it changes what the review could do rather than whether
 one happened. The review ran over the merged result and its fixes are a second
 branch off main; nothing it found needed a revert, which is luck as much as
-anything and not a reason to repeat the order.
+anything and not a reason to repeat the order. A SECOND review followed on a
+third branch, after that one merged - see its own section below.
+
+THE READINESS PASS CARRIED THIS PART, as it carried G4c, and that is worth one
+sentence here because RP9-RP12 are still ahead and a next-pass reader should
+know whether the last one held: RP6 named the two document edits the plan's
+list of three omitted, RP7 gave the rule numbering its starting point and said
+why the writer's key order is load-bearing at T12, and RP8 named the behaviour
+the seam would create before the seam existed. All three were used as written
+and none was wrong at the keyboard; the only correction was to RP7's scope, and
+it is recorded under DIVERGENCES rather than as a fault in the finding.
 
 THE REVIEW OF G4d, AND WHAT IT CORRECTED
 ----------------------------------------
@@ -5926,6 +5944,79 @@ was one guard the part left to convention and two documents that overstated.
     at a file that did not carry the sentence. Two entries now: the compiled
     setup run twice, and the two shapes of truncation. RP12's T13 checklist
     loses both.
+
+AND THE SECOND REVIEW, WHICH FOUND THE FIRST ONE'S GUARD HALF-INSTALLED
+-----------------------------------------------------------------------
+A second pass over the merged result of both branches, on the G4c model - G4c
+had two reviews for the same reason, that a second reading of a merged part is
+a different instrument from a first reading of a branch. IT FOUND NO
+CORRECTNESS DEFECT EITHER, and none of the first review's "checked and held"
+list came apart. What it found was that the guard the first review installed
+covers ONE OF THE TWO STRUCTS the drift can happen in.
+
+  * THE GUARD WENT ON `transport::TrackCaps` AND NOT ON `sim::TrackSpec`, AND
+    THE SECOND IS THE NEARER HALF. Finding 1 above is stated over "a fourth cap
+    on TrackCaps"; the identical drift is a FIELD ADDED TO TrackSpec - a
+    scenario field with no key in the format, written by nobody and read by
+    nobody - and it was unguarded. This record's own bullet under THE DECISIONS
+    THAT ARE NOT PLUMBING calls the two ONE EDIT ("the same edit adding a field
+    to TrackSpec would have needed"), which is what makes guarding one and not
+    the other a gap rather than a scope choice.
+    DRIVEN, NOT ARGUED: a `record_secondaries` on TrackSpec builds clean under
+    NSE_WERROR=ON and leaves ALL 662 CASES GREEN, for every reason finding 1
+    gives - the round-trip cases compare a written scenario against the one read
+    back and both sides hold the same default, validate() has no rule to fail,
+    and the byte-exact cask still holds because the writer and the file agree
+    about a key neither has.
+    AND IT IS THE WORSE HALF, WHICH IS WHAT DECIDED THE INSTRUMENT. A `sizeof`
+    assertion is exact over TrackCaps because three integers have no padding.
+    TrackSpec is a `bool` followed by a TrackCaps, so it carries seven bytes of
+    padding after `enabled` and A SECOND `bool` LANDS INSIDE THEM: sizeof is 32
+    before and 32 after, MEASURED. The same idiom copied one struct across would
+    have been a guard that passes. So this one is a STRUCTURED BINDING, which
+    names every non-static member of an aggregate and therefore fails on a field
+    of any width. Its cost is named at the code: the arity failure is the
+    compiler's own diagnostic rather than the assertion's message, which is why
+    the instruction sits in the comment beside it. Driven against the mutation
+    it exists for - the padding-hiding `bool` now fails the build.
+    THE GENERAL RULE THIS LEAVES, and it is the transferable half: a `sizeof`
+    assertion is exact only over a struct with NO INTERIOR OR TRAILING PADDING.
+    TrackCaps has neither, so it is the right idiom there and stays. A struct
+    that begins with a `bool` has both, and the same assertion over it would
+    pass on exactly the field most likely to be added. Check the layout before
+    copying the idiom, or the guard is decoration. CHECKED HERE FOR THE OTHER
+    TWO the project already has: chunk_partial.hpp's assertions are over
+    `transport::Tallies` (eleven pointers) and `transport::Instrumentation`
+    (one), both all-pointer and therefore unpadded, so both are exact and
+    neither needs changing. The rule is for the NEXT one.
+  * `check_tracks` USES `std::uint64_t` AND scenario_validate.cpp DID NOT
+    INCLUDE `<cstdint>`. It compiled only through scenario.hpp ->
+    track_recorder.hpp, so it was a latent break rather than a live one - and
+    this TU had no `uint64_t` at all before T10, so the omission arrived with
+    the rule.
+
+WHAT THE SECOND REVIEW RE-DROVE RATHER THAN RE-READ, because a number in a
+record is worth what it was measured at and this one was measured in a
+different session from the first: the suite from a clean configure (662/662);
+the T11 mutation (exactly three of the five new cases red, the two named
+controls green); the first review's own guard (a fourth cap fails the build);
+and the A/B fixture's coupling (five tracks over two species - three photon
+primaries and two electron secondaries, 136 vertices, the figure the decision
+bullet quotes). All four reproduced as recorded, which is the useful half of
+the result: this part's record does not overstate.
+
+ALSO CHECKED AND HELD by the second pass, beyond the first review's list: R31's
+numbering against R30 as the previous highest; the reader's three SectionReader
+keys against the writer's three, in section 3.10's order; `integer()`'s refusal
+of a sign and `count_value()`'s 32-bit narrowing guard; that compile() calls
+validate() FIRST, which is what makes "the constructor's refusal cannot fire
+here" true rather than hopeful; both documents' arithmetic, since
+reduction_pool_slots() does include the master, so 3.10's multiple and 3.9's
+"eleven copies on eight threads" agree with simulation.cpp; that ChunkPartial
+really does clone the recorder per slot, which is what that arithmetic is
+about; every new TEST_CASE name against the ASCII and semicolon rules; and that
+`recorder()` adds no thread-safety hazard `tallies()` did not already have,
+AsyncRun documenting no safe mid-run read of either.
 
 THE PART IN ONE PARAGRAPH. T9 wrote the format section BEFORE the parser, on
 the M9 precedent, and fixed the two places the document contradicted itself the
@@ -6067,9 +6158,37 @@ Linux container, g++ 13.3.0, NSE_WERROR=ON throughout.
     exactly, which is what the `print` process case asserts and what the
     section was generated by in the first place - it was not hand-written.
   * clang-format 22.1.8 clean over every changed C++ file.
-  * THE REVIEW, on the merged result: Release app OFF 662/662 unchanged (its
-    three fixes are two documents and one static_assert, so the case count does
-    not move), the new guard driven against a mutation, and clang-format clean.
+  * THE FIRST REVIEW, on the merged result: Release app OFF 662/662 unchanged
+    (its three fixes are two documents and one static_assert, so the case count
+    does not move), the new guard driven against a mutation, and clang-format
+    clean.
+  * THE SECOND REVIEW, in a later session and therefore re-measuring rather
+    than citing: Release app OFF 662/662, unchanged again - one assertion and
+    one include move no case count. Both guards driven against their mutations,
+    the new one against the padding-hiding `bool` a sizeof would have passed.
+    clang-format 22.1.8 clean over all 228 files it formats, not merely the
+    changed ones. The four figures it re-drove are listed at its section above
+    and all reproduced.
+    THREAD SAFETY THERE, AND THE HONEST VERSION: the two drivers that read the
+    tree were green at the recorded figures (218 classifier assertions; 124
+    engine sources over 47 TUs; clang 18.1.3), and the THIRD - the checker's own
+    self-test - failed one assertion ("a resource directory that exists but is
+    not one must still be exit 2"). It failed IDENTICALLY ON THE UNMODIFIED
+    TREE, checked by stashing, so it is that container's clang layout (a
+    libclang symlinked out of llvm-18 with no matching resource directory) and
+    not anything G4d did. Recorded rather than dropped, and it is NOT a claim
+    that the leg is green in that environment.
+  * THE G4d GATE'S TWO REMAINING LEGS, RE-RUN AT THE RETIREMENT, on the merged
+    main and therefore over BOTH reviews' fixes rather than over the branch the
+    original figures were taken on. The gate asks for "the full suite green in
+    Debug and Release, app ON and OFF", and after two review branches the
+    original Debug and app-ON figures were measured on a tree that no longer
+    existed. Both re-measured here, g++ 13.3.0, NSE_WERROR=ON:
+      - FULL DEBUG SUITE, app OFF: 662/662, per-history energy audit live.
+      - RELEASE, app ON: 665/665, the three extra being the nse_app process
+        cases, as at G4a-G4c.
+    So all four legs of that clause are green ON THE TREE G4e STARTS FROM, which
+    is the only tree the claim is useful about.
   * NOT RUN AT ANY POINT IN G4d: every non-Linux platform, both arm64 runners,
     ruff (no Python changed), app-smoke (the app builds and its process cases
     pass; the 60-frame xvfb run was not made, and this part edits no app code),
