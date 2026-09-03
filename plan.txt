@@ -7086,5 +7086,74 @@ Numbers RUN in the session that records them - the G1/G2 rule. Linux container,
     libwayland-dev, libxkbcommon-dev and wayland-protocols installing in this
     container before GLFW would configure - the same four ci.yml installs, so
     it is this container's baseline rather than anything about the change.
+  * THE SANITISER LEG, BOTH JOBS, dispatched once here as the G4 STAGE gate
+    says rather than at a part gate - the cadence argument CLAUDE.md gives.
+    clang 18.1.3, native (not --docker), on this 4-core x86-64 container:
+      - asan-ubsan (Debug, no GUI, -fsanitize=address,undefined): 667/667,
+        plus nse_cli over examples/cask.nse under both sanitisers.
+      - tsan (Debug, no GUI, -fsanitize=thread): 19/19 over `ctest -L threads`
+        with --no-tests=error, plus a short threaded nse_cli run. Those 19 are
+        the [threads] floor exactly, and three of them are G4c's recording
+        cases - so the one check in this project that can see a data race has
+        run a RECORDING threaded reduction, which is the half of the stage
+        gate's sanitiser clause that is about G4 rather than about hygiene.
+    The container needed `libclang-rt-18-dev` installing before either job
+    would link - the package the runner's own prerequisites paragraph warns is
+    a Recommends of clang and not a dependency. Recorded because the next
+    session in a fresh container pays it too.
+  * ALL THREE THREAD-SAFETY DRIVERS green through
+    scripts/lint/check_thread_safety_all.py (218 classifier assertions, 124
+    engine sources over 47 TUs, 75 self-test assertions; clang 18.1.1) - and
+    the self-test that failed on G4d's container passed here, so that failure
+    was that environment's clang layout as G4d's record judged it.
+  * clang-format 22.1.8 clean over all 228 files, ruff 0.16.1 format and check
+    clean over tools/data_pipeline and scripts/lint.
+  * THE CROSS-THREAD CSV COMPARISON, run as the ci-linux runner runs it: 4
+    files byte-identical at --threads 1 and 4 over 400 histories in 8 chunks.
+    tracks.csv is written by both arms and compared by neither, which is RP9's
+    decision and is now a comment at the script.
   * NOT RUN AT ANY POINT IN G4e: every non-Linux platform, both arm64 runners,
     app-smoke's 60-frame xvfb run (this part edits no app code).
+
+THE G4 STAGE GATE, ITEM BY ITEM
+-------------------------------
+Checked at the close on the source the stage lands on, which is what the gate
+asks for rather than on the commits that introduced each item.
+
+  * V-P9e IN ITS REFINED FORM (G4-D4): green. Recorder off is bit-for-bit and
+    draw-index-identical (G4b's two A/B arms); recorder on reproduces the
+    booked segments vertex for vertex, with the collinear-skip rule asserted as
+    its own case; drops are counted and now REPORTED, which is what T12 added;
+    the recorded set is identical across thread counts AND chunk sizes (T8,
+    at caps chosen so the histories span three chunks and max_vertices bites).
+  * A SCENARIO CAN ASK, THE CLI CAN EXPORT, THE CASK ROUND-TRIPS: green.
+    `nse_cli print examples/cask.nse` is still a byte-exact fixed point with the
+    `[tracks]` section appended, asserted by its own process case.
+  * THE OBSERVER HANDS OVER THE MASTER RECORDER (G4-D15) under the tallies'
+    contract, and the frozen-track-set property is green (T7, plus the G4c
+    review's second case for the shorter-than-its-gate branch).
+  * FULL SUITE GREEN IN DEBUG AND RELEASE, APP ON AND OFF: 667/667 Release app
+    OFF, 667/667 Debug app OFF with the per-history audit live, 670/670 Release
+    app ON. Figures at VERIFICATION above.
+  * THE SANITISER LEG GREEN ON BOTH JOBS, with the tsan selection covering a
+    recording threaded case: green, above.
+  * `ci parity` UNTOUCHED and the floors consistent: G4 added no job and edited
+    no runner, the parity case passes, and the process-case floor moved 36 -> 38
+    by exactly the two cases T12 added. The [threads] floor did not move and
+    should not have - T12 added no threaded Catch2 case.
+  * ARCHITECTURE.md, scenario_format.md AND edge_cases.txt UPDATED IN THE SAME
+    CHANGE AS THE CODE: ARCHITECTURE.md and edge_cases.txt at T13 with this
+    record; scenario_format.md needed nothing at G4e and that is a judgement
+    rather than an omission - G4d's review already corrected 3.10's truncation
+    paragraph to say both shapes, and that document describes the .nse FORMAT,
+    where tracks.csv is an export. Its consumer is named in README.md and in
+    ARCHITECTURE.md's `report` bullet instead.
+  * THE MEASUREMENTS EXIST, RUN RATHER THAN ESTIMATED: four of them, above,
+    and nothing gates on their values.
+
+WHAT IS TRUE AT THE CLOSE THAT WAS NOT TRUE AT THE START OF G4. A user can put
+`[tracks] enabled = true` in a scenario, run it from a shell, and get a file
+holding the polyline every particle walked - at any thread count and any chunk
+size, with the same list every time, and with the picture's own completeness
+reported beside it. G5 starts from a finished recorder and an observer that can
+already read one mid-run.
