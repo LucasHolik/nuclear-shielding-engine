@@ -166,6 +166,19 @@ endif()
 # elsewhere in this file, and it was rule 3 that found it. If that tally is ever
 # enabled in the committed scenario, add the file back here.
 #
+# AND NEITHER IS tracks.csv (G4e), for exactly that reason and for a second one
+# rule 3 alone would not have caught. examples/cask.nse declares
+# `[tracks] enabled = false`, so that file too is one header line and no data
+# rows in both arms - a fifth green tick over nothing. The second reason is why
+# it is not enough to enable tracks in a derived fixture and add it back: rule 3
+# reads the SECOND-TO-LAST column of a data row as "the score", and on a track
+# row that column is a COORDINATE. A z of exactly 0 is an ordinary place for a
+# particle to be, so the non-zero scan would be asserting something untrue about
+# a file it had misread. The thread- and chunk-invariance of the recorded set is
+# asserted where it can be asserted properly, over BOTH axes and against the
+# whole recorded state, inside the test binary (test_reduction.cpp, G4c T8) -
+# which is a stronger check than this one, not a substitute for it.
+#
 # mesh_slice.csv IS here, and it is the file this comparison buys the most
 # from: a mesh is a PER-VOXEL reduction, which is the hardest thing in the
 # tally stack to keep thread-count-invariant, and a mesh's zero samples are

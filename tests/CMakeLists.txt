@@ -361,9 +361,61 @@ nse_add_process_test("cli refuses --mesh-slice when the scenario has no mesh"
 # rows (G3c-D7). A --csv directory whose file list depends on the scenario is a
 # shape every consumer downstream has to special-case, so "off" changes the
 # file's contents and never its existence.
+#
+# AND SINCE G4e T12 IT SAYS SO ABOUT THE FILE. This case is where the harness's
+# blindness to files showed: its NAME claimed a header and no rows, and what it
+# asserted was exit 0, an empty stderr and a non-empty stdout - the run
+# FINISHED, which is a different sentence. It is fixed here rather than left as
+# the precedent the tracks cases below would copy. EXPECT_PATH earns its place
+# in the same breath: this scenario has neither a mesh nor tracks, so it is the
+# one run in the suite that proves "always" for both files at once.
 nse_add_process_test("cli writes a header-only mesh slice when there is no mesh"
   ARGS run ${NSE_CASK_NO_MESH} --histories 5 --quiet --csv csv CODE 0
-  CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1")
+  CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1"
+         "EXPECT_PATH=csv/tracks.csv"
+         "EXPECT_FILE=csv/mesh_slice.csv"
+         "EXPECT_FILE_HAS=^i,j,axis,slice_index,x_cm,y_cm,z_cm,value,rel_error"
+         "EXPECT_FILE_LINES=1")
+
+# --- tracks.csv: written ALWAYS under --csv, in both arms (G4-D13) ----------
+# The committed cask carries `[tracks]` DISABLED (it gained the section with the
+# writer at G4d T10), so it is the off arm as it stands and the on arm is
+# DERIVED from it at configure time - the same asserted `string(REPLACE)` the
+# mesh-off fixture above uses, and for the same reason: a second committed .nse
+# would be a second file to keep canonical. Both arms are wanted because the
+# file exists either way and only its CONTENTS depend on the switch, which is
+# the whole of what G4-D13 promises a consumer.
+set(NSE_CASK_TRACKS "${CMAKE_CURRENT_BINARY_DIR}/fixtures/cask_tracks.nse")
+string(REPLACE "[tracks]\nenabled = false" "[tracks]\nenabled = true"
+       nse_cask_tracks_text "${nse_cask_text}")
+if(nse_cask_tracks_text STREQUAL nse_cask_text)
+  message(FATAL_ERROR
+    "examples/cask.nse no longer contains '[tracks]' followed by "
+    "'enabled = false', so the tracks-on fixture is a copy of it and the case "
+    "below would assert a recording run against a scenario that records "
+    "nothing. Update the substitution here.")
+endif()
+file(WRITE "${NSE_CASK_TRACKS}" "${nse_cask_tracks_text}")
+
+# THE OFF ARM, and it is the gate's own sentence: header, and no rows. The
+# header is pinned in full here as well as by the golden-string case in
+# test_report.cpp, because this is the only place the bytes are read back out
+# of a FILE a process wrote rather than out of a stringstream.
+nse_add_process_test("cli writes a header-only tracks csv when recording is off"
+  ARGS run <CASK> --histories 8 --quiet --csv csv CODE 0
+  CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1"
+         "EXPECT_FILE=csv/tracks.csv"
+         "EXPECT_FILE_HAS=^track,history,species,end_reason,truncated,start_weight,vertex,x_cm,y_cm,z_cm,energy_MeV"
+         "EXPECT_FILE_LINES=1")
+# THE ON ARM. The row count is NOT pinned - it is a function of the physics and
+# of the caps, and a golden number here would be a process case asserting a
+# transport result. What is pinned is that rows exist and that they are TRACK
+# rows: `neutron` is the cask's source species and appears nowhere in the
+# header, so this regex cannot be satisfied by a header-only file.
+nse_add_process_test("cli exports the tracks a recording scenario asks for"
+  ARGS run ${NSE_CASK_TRACKS} --histories 8 --quiet --csv csv CODE 0
+  CHECKS "EXPECT_STDERR_EMPTY=1" "EXPECT_STDOUT_NONEMPTY=1"
+         "EXPECT_FILE=csv/tracks.csv" "EXPECT_FILE_HAS=,neutron,")
 
 # --- a failed write to stdout is an I/O failure, not success ---------------
 # /dev/full accepts the open and fails every write - the only way to reach that
@@ -437,7 +489,12 @@ endif()
 # exactly the room a platform needs to drop cases unnoticed. Counted rather
 # than said: this host, Linux with /dev/full and NSE_BUILD_APP=OFF, registers
 # 38, and a floor of 39 fails the configure naming the shortfall.
-set(NSE_PROCESS_CASE_FLOOR 36)
+#
+# G4e ADDED TWO, both unconditional: tracks.csv's off arm and its on arm. There
+# was NO SLACK left to absorb them - the lean count was 36 against a floor of 36
+# - so the floor moves by exactly what was added, which is the rule above with
+# nothing to decide. Lean count 38, floor 38.
+set(NSE_PROCESS_CASE_FLOOR 38)
 set(NSE_CATCH_CASE_FLOOR 450)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's

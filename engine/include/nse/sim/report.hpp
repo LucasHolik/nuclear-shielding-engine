@@ -137,6 +137,45 @@ std::string mesh_quantity(const RunSetup &setup);
 void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
                           MeshAxis axis, std::size_t index);
 
+// --- the track export (G4-D13) ---------------------------------------------
+
+// Header:
+//   track,history,species,end_reason,truncated,start_weight,vertex,
+//   x_cm,y_cm,z_cm,energy_MeV
+//
+// ONE ROW PER VERTEX, tracks in the recorder's own merged order (ascending
+// history, whatever the thread count and whatever the chunk size) and vertices
+// in path order. `track` is the track's index in that order and `vertex` the
+// vertex's index WITHIN its track, starting at 0 for the entry vertex - so a
+// consumer rebuilds a polyline by grouping on `track` without having to trust
+// the row order it was handed.
+//
+// THE FIRST SIX COLUMNS ARE PER-TRACK AND REPEAT ON EVERY ROW, which is the
+// shape of a one-row-per-vertex export rather than a cost: it is what
+// `history` already did. `truncated` is written 0/1, the spelling `cancelled`
+// uses on the summary, so this format has one way of saying a bool.
+//
+// WHY `truncated` AND `start_weight` ARE COLUMNS AND `start_energy` IS NOT.
+// The recorder's two drop counters (on the summary CSV) say HOW MUCH of the
+// picture is missing and `Track::truncated` says WHICH TRACKS it went from - a
+// consumer needs both, because the flag alone cannot see a track that never
+// started and the counters alone cannot say where the gap is. `start_weight`
+// is on the track rather than on the vertex for one named consumer, a filter
+// over the tracks that mattered (G4-D5), and a field exported nowhere is a
+// field with no reader. `start_energy` is already here: the entry vertex, which
+// no segment arrives at, carries the energy the track started with, so a column
+// would be the same number written twice.
+//
+// ALWAYS WRITTEN UNDER --csv, header and no rows when the scenario asked for no
+// tracks - the same promise write_mesh_slice_csv makes for a scenario with no
+// mesh, and for the same reason: a --csv directory whose file list depends on
+// the scenario is a shape every consumer downstream has to special-case.
+//
+// NO COLUMN HERE IS USER TEXT. Every one is a number or a word from
+// `transport::track_end_name` / the species name, so nothing goes through the
+// quoting the label and material columns elsewhere in this module need.
+void write_tracks_csv(std::ostream &out, const RunSetup &setup);
+
 // Header:
 //   quantity,value
 // The RunResult fields plus the energy-balance residual, one per row - so a
@@ -145,6 +184,14 @@ void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
 // a DELIBERATE CHANGE TO THIS CONTRACT (G2-D10) rather than a tidy-up: a
 // summary that does not carry the chunk size cannot be reproduced from its own
 // contents, because the chunk size selects the summation order.
+//
+// AND THREE MORE AT G4e, on the same precedent and for the same kind of reason:
+// `tracks_recorded`, `tracks_dropped` and `vertices_dropped` are how a reader
+// of tracks.csv learns whether it is looking at a whole picture. A track export
+// whose truncation is invisible is the "never silently truncate the picture
+// without saying so" half of G4-D7 lost at the last step. Always written, 0/0/0
+// when the scenario asked for no tracks, which is a complete picture of nothing
+// and is what a file list that does not depend on the scenario costs.
 void write_summary_csv(std::ostream &out, const RunSetup &setup,
                        const RunResult &result);
 
