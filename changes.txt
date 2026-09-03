@@ -76,11 +76,13 @@ T11  1ac73a2  G4d T11: a compiled run honours the scenario's `[tracks]`
               for the file
      a55d75c  G4d review: a guard left to convention, and two documents that
               overstated
+     8f7a708  G4d second review: the guard installed on one of the two structs
+              it needed
 
 One commit per work package, in the plan's order and within the plan's scope
 check. The suite is green at all three. The fourth is the plan bookkeeping the
-part owed plus a condensation the same session was asked for; the fifth is the
-review and has its own section at the foot.
+part owed plus a condensation the same session was asked for; the fifth and
+sixth are the two reviews, each with its own section at the foot.
 
 THE READINESS PASS CARRIED THIS PART, as it carried G4c. RP6 named the two
 document edits the plan's list of three omitted - both places where
@@ -434,6 +436,107 @@ fixed, none a revert.
 REVIEW VERIFICATION: Release app OFF 662/662, unchanged - two documents and one
 static_assert move no case count. The new guard driven against a mutation.
 clang-format 22.1.8 clean.
+
+
+===========================================================================
+THE SECOND REVIEW (8f7a708, on the merged result of both branches)
+===========================================================================
+
+THE G4c MODEL, ONE PART LATER: a second pass over everything G4d landed,
+INCLUDING the first review's own fix. It found NO CORRECTNESS DEFECT either -
+nothing here moves a physics number, and none of the first review's "checked
+and held" list came apart on a second reading. What it found was that the guard
+the first review installed covers ONE OF THE TWO STRUCTS the drift can happen
+in, and that the drift is worse in the half left open.
+
+WHAT WAS RE-DRIVEN RATHER THAN RE-READ, because a claim in a record is worth
+what it was measured at:
+
+  * THE SUITE, from a clean configure: Release, app OFF, g++ 13.3.0,
+    NSE_WERROR=ON - 662/662, which is the number the first record claims.
+  * THE T11 MUTATION: dropping `setup.instrumentation()` from make_simulation()
+    turns exactly three of the five new T11 cases red, and the two that stay
+    green are the two named as the control. Reproduced exactly as recorded.
+  * THE FIRST REVIEW'S GUARD: a fourth cap on TrackCaps fails the build with
+    the message naming the reader, the writer, R31, section 3.10 and the
+    fixture. Reproduced.
+  * THE A/B'S FIXTURE COUNTS: five tracks over two species, three photon
+    primaries and two electron secondaries, 136 vertices. The figure decision 5
+    quotes is the figure the case produces.
+
+1. THE GUARD WAS INSTALLED ON `transport::TrackCaps` AND NOT ON
+   `sim::TrackSpec`, AND THE SECOND IS THE NEARER HALF. Finding 1 of the first
+   review is stated over "a fourth cap on TrackCaps"; the identical drift is a
+   FIELD ADDED TO TrackSpec - a scenario field with no key in the format,
+   written by nobody, read by nobody, back as its default - and it was
+   unguarded. plan.txt's own G4d record calls the two one edit ("the same edit
+   adding a field to TrackSpec would have needed"), which is what makes
+   guarding one of them and not the other a gap rather than a scope choice.
+   DRIVEN, not argued: a `bool record_secondaries` on TrackSpec builds clean
+   under NSE_WERROR=ON and leaves ALL 662 CASES GREEN, for every reason finding
+   1 gives - the round-trip cases compare a written scenario against the one
+   read back and both sides hold the same default, validate() has no rule to
+   fail, and the byte-exact cask still holds because the writer and the file
+   agree about a key neither has.
+   AND IT IS THE WORSE HALF, which is the part that decided the instrument. A
+   `sizeof` assertion is exact over TrackCaps because three integers have no
+   padding. TrackSpec is a `bool` followed by a TrackCaps, so it carries seven
+   bytes of padding after `enabled` and A SECOND `bool` LANDS INSIDE THEM:
+   sizeof is 32 before and 32 after, MEASURED. The same idiom copied one struct
+   across would have been a guard that passes. So this one is a structured
+   binding, which names every non-static member of an aggregate and therefore
+   fails on a field of any width. Its cost is named at the code: the arity
+   failure is the compiler's own diagnostic rather than the assertion's message,
+   which is why the instruction sits in the comment beside it.
+   DRIVEN AGAINST THE MUTATION IT EXISTS FOR: the padding-hiding `bool` now
+   fails the build at that line.
+
+2. `check_tracks` USES `std::uint64_t` AND scenario_validate.cpp DID NOT
+   INCLUDE `<cstdint>`. It compiles today only through
+   scenario.hpp -> track_recorder.hpp, so it is a latent break rather than a
+   live one - and this TU had no `uint64_t` at all before T10, so the omission
+   arrived with the rule. The file's include list is otherwise curated to what
+   it uses. One line.
+
+WHAT WAS CHECKED AND HELD, beyond the first review's list: R31's numbering (R30
+was the previous highest, in both the file and the case file's header); the
+reader's three `SectionReader` keys against the writer's three, in the order
+section 3.10 lists them; `integer()`'s refusal of a sign and `count_value()`'s
+32-bit narrowing guard; that compile() calls validate() FIRST (line 176, before
+the emplace at step 5), which is what makes "the constructor's refusal cannot
+fire here" true rather than hopeful; the two documents' arithmetic -
+`reduction_pool_slots()` does include the master, so 3.10's "times
+reduction_pool_slots()" and 3.9's "eleven copies on eight threads" agree with
+simulation.cpp; that ChunkPartial really does clone the recorder per slot, which
+is what that arithmetic is about; every new TEST_CASE name against the ASCII and
+semicolon rules; and that `recorder()` adds no thread-safety hazard `tallies()`
+did not already have, AsyncRun documenting no safe mid-run read of either.
+
+WHAT WAS NOT DONE HERE, deliberately: the `sizeof` guard over TrackCaps was left
+as it is rather than converted to a binding for symmetry. It is exact for that
+type - no padding - and its failure carries the better message. Also untouched:
+everything G4e owns. This pass adds no case, because a static_assert cannot be
+pinned by a runtime one; it is driven by mutation, which is how the first
+review's guard was driven and how chunk_partial.hpp's two are.
+
+SECOND-REVIEW VERIFICATION: Release, app OFF, g++ 13.3.0, NSE_WERROR=ON -
+662/662, unchanged, because one assertion and one include move no case count.
+Both guards driven against their mutations, the new one against the padding-
+hiding `bool` a sizeof would have passed. clang-format 22.1.8 clean over all 228
+files it formats, not merely the changed ones.
+THREAD SAFETY, and the honest version of the result: the two drivers that read
+the tree are green at the recorded figures - 218 classifier assertions, 124
+engine sources over 47 translation units, clang 18.1.3 - and the THIRD, the
+checker's own self-test, fails one assertion here ("a resource directory that
+exists but is not one must still be exit 2"). It fails IDENTICALLY ON THE
+UNMODIFIED TREE, checked by stashing: it is this container's clang layout
+(a libclang symlinked out of llvm-18 with no matching resource directory) and
+not anything G4d or this pass did. Recorded rather than quietly dropped, and it
+is not a claim that the leg is green here.
+NOT RUN: Debug, the app build, every non-Linux platform, both arm64 runners,
+ruff (no Python changed), and the sanitiser leg - this change is two lines of
+compile-time text and one include, none of it on the hot path and none of it
+concurrent.
 
 
 WHAT G4e INHERITS
