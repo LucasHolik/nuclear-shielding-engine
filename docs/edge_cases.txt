@@ -3039,3 +3039,98 @@ PHASE 9 G4c — THE RECORDER THROUGH THE REDUCTION
   caps and the chunk size split the work, which is what makes the counters
   comparable across runs. Nothing outside the engine reads either yet; the
   CLI's three summary rows are G4e T12.
+
+
+PHASE 9 G4e — THE TRACK EXPORT AND THE STAGE'S CLOSE-OUT
+---------------------------------------------------------
+
+* AN OUT-OF-SCOPE HISTORY IS COUNTED NOWHERE, so `tracks_recorded +
+  tracks_dropped` is NOT the number of tracks a run produced - it is the number
+  the picture was ASKED for. `begin_track()` on a particle whose history index
+  is at or above `max_histories` returns having pushed nothing and touched no
+  counter: that particle is out of scope, which is not the same thing as
+  dropped. A 400-history cask run at the default `max_histories = 8` therefore
+  reports whatever the first eight histories produced, and says nothing at all
+  about the other 392.
+  ACCEPTABLE, and it is the only reading that makes the two drop counters mean
+  anything. Counting an out-of-scope history as a drop would make them a
+  function of the RUN'S SIZE rather than of the picture's completeness - the
+  same eight tracks would report 0 drops at 8 histories and 392 at 400, so
+  "is this picture whole?" could no longer be answered from the numbers that
+  exist to answer it. What the counters mean is "of what this recorder was asked
+  to keep, how much did not fit", and that is stable across run lengths.
+  WHO CAN SEE IT: anyone reading summary.csv beside `histories`. The two are
+  about different populations on purpose, and this is the note that says so.
+  Pinned by the recorder's own scope cases (test_track_recorder.cpp) and by
+  tracks_recorded/tracks_dropped reaching the summary unchanged
+  (test_report.cpp).
+
+* A TRACK CARRIES THE WEIGHT IT STARTED WITH AND NOTHING ABOUT WHERE THAT WENT.
+  `start_weight` is on the TRACK, not on the vertex (G4-D5), and tracks.csv
+  exports it in that shape: one number per track, repeated down its rows. Under
+  implicit capture the weight decays at every collision, and roulette and the
+  per-cell importance split move it in jumps - so a long track's later segments
+  can carry a small fraction of the weight the column names, and a viewer that
+  scaled a polyline's opacity by `start_weight` along its whole length would
+  over-draw the tail.
+  ACCEPTABLE, and the alternative was measured against a consumer rather than
+  against tidiness: a per-vertex weight grows `TrackVertex` by a quarter - 32
+  bytes to 40, MEASURED rather than eyeballed, and the total cap is a memory
+  bound multiplied by the reduction pool - for a reader nobody has. The reader that does exist is a FILTER ("show
+  me the tracks that mattered"), which needs the weight a track entered with and
+  not its history. If a consumer ever needs the decay, the vertex is where it
+  goes and the cap arithmetic in `track_reserved_bytes()` moves with it, which
+  is the one place that has to.
+  The energy column has no such caveat and the difference is worth stating:
+  energy IS per vertex, because a segment's energy is what the flux tally booked
+  for it and that is the number a coloured polyline needs.
+
+* tracks.csv IS WRITTEN BY BOTH ARMS OF THE CROSS-THREAD CSV CHECK AND COMPARED
+  BY NEITHER, deliberately, and it is the second file in that directory the
+  check skips. Two reasons, and only the first is electron_spectrum.csv's:
+  examples/cask.nse records nothing, so the file is one header line in both arms
+  and byte-comparing it would add a green tick over no data. The second is the
+  one that survives someone enabling `[tracks]` in the committed scenario -
+  check_cross_thread_csv.cmake's rule 3 reads a data row's SECOND-TO-LAST column
+  as "the score" and requires it non-zero somewhere, and on a track row that
+  column is `z_cm`. A z of exactly 0 is an ordinary place for a particle to be,
+  so the scan would be asserting something untrue about a file it had misread.
+  ACCEPTABLE because the claim is asserted properly elsewhere and more strongly:
+  the recorded set's invariance is pinned across TWO axes - thread count and
+  chunk size - against the whole recorded state rather than against bytes, in
+  the test binary (test_reduction.cpp, G4c T8). A process-level pin was costed
+  at G4e and declined: four more cask runs in the ordinary suite on every
+  platform, for "and the CLI wrote out what the engine held", which the two
+  process arms and the golden-header case already say.
+
+* THE PRE-RUN MEMORY LINES ARE STDERR AND ARE THEREFORE ABSENT UNDER --quiet.
+  Both the mesh's and, since G4e, the recorder's sit inside `if(!options.quiet)`
+  with the rest of the progress block, so a `--quiet` run reserves exactly the
+  same memory and says nothing about it. ACCEPTABLE and not worth an exception:
+  --quiet's whole contract is that stderr stays empty (a process case asserts
+  it), and a memory figure is progress information rather than a result - the
+  caps that produced it are in the scenario file the run was given. Worth
+  writing down only because it is the obvious place to look for the line and not
+  finding it looks like a defect: a scripted run in a CI arm is exactly the one
+  that will be --quiet.
+
+* THE RECORDER'S RESERVE IS AN ADDRESS-SPACE BOUND AND ITS RESIDENT FOOTPRINT
+  IS WHAT IT ACTUALLY RECORDED - which is NOT how a mesh behaves, and the CLI
+  prints the same shape of line for both. A recording run reserves both arrays
+  from `max_vertices` at construction and never grows them, so
+  `track_reserved_bytes()` x `reduction_pool_slots()` is what the run
+  COMMITS; but `reserve()` touches no page, so only the prefix a run fills is
+  ever resident. MEASURED at G4e T13, 400 cask histories at chunk 25 with the
+  recorder's cap raised to 1000.0 MiB per slot: peak RSS rose by 83.4 MiB at
+  one thread and 112.0 MiB at four, against reserves of 4000 and 7000 MiB - the
+  83.4 being almost exactly the ~80 MiB the run's 1.79M vertices and 484k tracks
+  occupy, and the extra 28.6 MiB at four threads being what the partials had
+  touched before they merged.
+  ACCEPTABLE, and the CLI's line is right as it stands: it is labelled as what
+  is reserved, and a bound that a run happens not to reach is still the bound
+  the caps promise. Recorded because a MESH's line predicts RSS almost exactly
+  (the settle sweep touches every accumulator, measured to within 1% at G3c
+  M13) and this one does not, so a reader who has learned to trust the first
+  would mis-read the second. Where the difference bites is a machine with
+  overcommit off, where the reserve has to be satisfiable whether or not it is
+  ever touched - which is the case the caps exist to let a user control.

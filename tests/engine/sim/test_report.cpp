@@ -13,12 +13,14 @@
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario_io.hpp"
 #include "nse/tally/mesh_tally.hpp"
+#include "nse/transport/track_recorder.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
@@ -66,6 +68,25 @@ const Run &tiny_run()
     return r;
   }();
   return run;
+}
+
+// A recording run, because tiny_run() reads the COMMITTED cask and that file's
+// `[tracks]` is off - which is itself one of the two arms G4-D13 promises, so
+// the off fixture is the committed one and this is the other. `caps` lets a
+// case choose a picture that does not fit, which is the only way to see the
+// truncation machinery from out here.
+Run recording_run(nse::transport::TrackCaps caps = {},
+                  std::uint64_t histories = 4)
+{
+  Scenario scenario = nse::sim::read_scenario_file(
+      std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse");
+  scenario.histories = histories;
+  scenario.tracks.enabled = true;
+  scenario.tracks.caps = caps;
+  Run r;
+  r.setup = compile(scenario, repo_data());
+  r.result = make_simulation(*r.setup).run(scenario.histories);
+  return r;
 }
 
 std::string first_line(const std::string &text)
@@ -225,6 +246,21 @@ TEST_CASE("CSV headers are the pinned interchange contract",
   nse::sim::write_mesh_slice_csv(mesh, *run.setup, nse::sim::MeshAxis::z, 0);
   REQUIRE(first_line(mesh.str()) ==
           "i,j,axis,slice_index,x_cm,y_cm,z_cm,value,rel_error");
+
+  // THE TRACK EXPORT (G4-D13), and this header is the one in that decision as
+  // CORRECTED rather than as first written: `truncated` and `start_weight` are
+  // columns, and `start_energy` is not. Two of those three are the reason this
+  // assertion is worth reading rather than skimming - the flag is how a
+  // consumer learns WHICH tracks are incomplete, where the summary's two drop
+  // counters only say how much went; the weight is the one field G4-D5 put on
+  // the track for a named consumer, and a field exported nowhere has no reader
+  // at all. `start_energy` is absent because the entry vertex already carries
+  // it, and a column would be the same number twice.
+  std::ostringstream tracks;
+  nse::sim::write_tracks_csv(tracks, *run.setup);
+  REQUIRE(first_line(tracks.str()) ==
+          "track,history,species,end_reason,truncated,start_weight,vertex,"
+          "x_cm,y_cm,z_cm,energy_MeV");
 }
 
 TEST_CASE("the summary carries the parameters that shaped the run",
@@ -393,6 +429,153 @@ TEST_CASE("the summary says what the mesh slice's `value` column means",
   nse::sim::write_summary_csv(off, *no_mesh, run.result);
   CHECK_THAT(off.str(),
              Catch::Matchers::ContainsSubstring("\nmesh_quantity,none\n"));
+}
+
+TEST_CASE("the tracks CSV is one row per vertex, in the recorder's own order",
+          "[sim][report][tracks][committed]")
+{
+  const Run run = recording_run();
+  const nse::transport::TrackRecorder *recorder = run.setup->recorder();
+  REQUIRE(recorder != nullptr);
+  REQUIRE(recorder->tracks_recorded() > 0);
+
+  std::ostringstream csv;
+  nse::sim::write_tracks_csv(csv, *run.setup);
+  const std::vector<std::string> rows = data_rows(csv.str());
+
+  // ONE ROW PER VERTEX and not one per track: the file's length is the
+  // recorder's vertex count, which is what makes a polyline reconstructable.
+  std::size_t vertices = 0;
+  for(const nse::transport::Track &t : recorder->tracks())
+    vertices += t.vertex_count;
+  REQUIRE(rows.size() == vertices);
+
+  // Then every row against the object it came from, field by field - the
+  // export is a RECORD and its correctness criterion is literal, so there is
+  // nothing here to check within a tolerance.
+  std::size_t row = 0;
+  std::uint64_t previous_history = 0;
+  for(std::size_t t = 0; t < recorder->tracks().size(); ++t)
+  {
+    const nse::transport::Track &track = recorder->tracks()[t];
+    // Ascending history order, which the recorder's merge guarantees whatever
+    // the chunk size and the thread count (G4-D6) and which a consumer reading
+    // this file is entitled to.
+    CHECK(track.history >= previous_history);
+    previous_history = track.history;
+    for(std::size_t v = 0; v < track.vertex_count; ++v)
+    {
+      const nse::transport::TrackVertex &vertex =
+          recorder->vertices()[track.first_vertex + v];
+      const std::vector<std::string> f = csv_split(rows[row++]);
+      REQUIRE(f.size() == 11);
+      CHECK(f[0] == std::to_string(t));
+      CHECK(f[1] == std::to_string(track.history));
+      CHECK(f[3] == nse::transport::track_end_name(track.end));
+      // 0/1 and not "true"/"false" - the spelling `cancelled` already uses on
+      // the summary, so this format has one way of saying a bool.
+      CHECK(f[4] == (track.truncated ? "1" : "0"));
+      CHECK(f[5] == full_string(track.start_weight));
+      // The vertex index restarts at 0 on every track, so grouping on column 0
+      // is all a consumer needs and the row ORDER is a convenience rather than
+      // part of the contract.
+      CHECK(f[6] == std::to_string(v));
+      CHECK(f[7] == full_string(vertex.position.x));
+      CHECK(f[8] == full_string(vertex.position.y));
+      CHECK(f[9] == full_string(vertex.position.z));
+      CHECK(f[10] == full_string(vertex.energy));
+    }
+    // `start_energy` HAS NO COLUMN AND NEEDS NONE - this is the assertion that
+    // says so rather than the header case's silence: the entry vertex carries
+    // it, so a column would be the same number written twice.
+    CHECK(recorder->vertices()[track.first_vertex].energy ==
+          track.start_energy);
+  }
+  CHECK(row == rows.size());
+}
+
+TEST_CASE("a run that recorded nothing writes the tracks header and no rows",
+          "[sim][report][tracks][committed]")
+{
+  // The other arm of G4-D13's "always", and the one the committed cask is:
+  // recording off changes the file's CONTENTS, never its existence. A --csv
+  // directory whose file list depended on the scenario is a shape every
+  // consumer downstream would have to special-case.
+  const Run &run = tiny_run();
+  REQUIRE(run.setup->recorder() == nullptr);
+
+  std::ostringstream csv;
+  nse::sim::write_tracks_csv(csv, *run.setup);
+  CHECK(count_lines(csv.str()) == 1);
+  CHECK(data_rows(csv.str()).empty());
+
+  // And the three counters are still THERE, reading zero. 0/0/0 with no rows
+  // is a complete picture of nothing, which is the same thing a recording run
+  // with nothing in scope reports - so a consumer needs no fourth row to tell
+  // it whether recording was on.
+  std::ostringstream summary;
+  nse::sim::write_summary_csv(summary, *run.setup, run.result);
+  CHECK_THAT(summary.str(),
+             Catch::Matchers::ContainsSubstring("\ntracks_recorded,0\n"));
+  CHECK_THAT(summary.str(),
+             Catch::Matchers::ContainsSubstring("\ntracks_dropped,0\n"));
+  CHECK_THAT(summary.str(),
+             Catch::Matchers::ContainsSubstring("\nvertices_dropped,0\n"));
+}
+
+TEST_CASE("a truncated picture says how much is missing and which tracks",
+          "[sim][report][tracks][committed]")
+{
+  // THE TWO HALVES OF THE PROMISE, in the two files that carry them. The
+  // recorder's two drop counters say HOW MUCH went and `Track::truncated` says
+  // WHICH TRACKS it went from; docs/scenario_format.md 3.10 and
+  // docs/edge_cases.txt each say in as many words that a consumer needs both,
+  // and until G4e T12 the CLI gave it the counters alone.
+  //
+  // Caps chosen so that BOTH shapes of loss happen: a per-track budget small
+  // enough that a real cask track runs out of it part-way (truncated, kept),
+  // and a total small enough that later tracks find no room at all (dropped
+  // whole, with no object to mark).
+  const Run run = recording_run(nse::transport::TrackCaps{2, 3, 12});
+  const nse::transport::TrackRecorder *recorder = run.setup->recorder();
+  REQUIRE(recorder != nullptr);
+  REQUIRE(recorder->tracks_dropped() > 0);
+  REQUIRE(recorder->vertices_dropped() > 0);
+
+  std::ostringstream summary;
+  nse::sim::write_summary_csv(summary, *run.setup, run.result);
+  CHECK_THAT(summary.str(),
+             Catch::Matchers::ContainsSubstring(
+                 "\ntracks_recorded," +
+                 std::to_string(recorder->tracks_recorded()) + "\n"));
+  CHECK_THAT(summary.str(),
+             Catch::Matchers::ContainsSubstring(
+                 "\ntracks_dropped," +
+                 std::to_string(recorder->tracks_dropped()) + "\n"));
+  CHECK_THAT(summary.str(),
+             Catch::Matchers::ContainsSubstring(
+                 "\nvertices_dropped," +
+                 std::to_string(recorder->vertices_dropped()) + "\n"));
+
+  // And the flag, in the export, on the rows of the tracks it belongs to. The
+  // counters above cannot say this and the flag cannot say what they say.
+  std::ostringstream csv;
+  nse::sim::write_tracks_csv(csv, *run.setup);
+  const std::vector<std::string> rows = data_rows(csv.str());
+  REQUIRE(!rows.empty());
+  std::size_t marked = 0;
+  std::size_t row = 0;
+  for(const nse::transport::Track &track : recorder->tracks())
+  {
+    if(track.truncated)
+      ++marked;
+    for(std::size_t v = 0; v < track.vertex_count; ++v)
+      CHECK(csv_split(rows[row++])[4] == (track.truncated ? "1" : "0"));
+  }
+  // At least one track ran out of budget PART-WAY, which is the shape the flag
+  // exists for - without this the case would pass over a run where every loss
+  // was a whole dropped track and the column was `0` throughout.
+  CHECK(marked > 0);
 }
 
 TEST_CASE("CSV values are full precision and locale independent",

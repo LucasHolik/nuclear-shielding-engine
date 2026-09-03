@@ -37,6 +37,7 @@
 #include "nse/sim/scenario_io.hpp"
 #include "nse/sim/simulation.hpp"
 #include "nse/tally/mesh_tally.hpp"
+#include "nse/transport/track_recorder.hpp"
 #include "nse/version.hpp"
 
 #include <charconv>
@@ -44,7 +45,10 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -74,8 +78,11 @@ int usage(std::string_view message = {})
          "    --seed S       override the scenario's RNG seed\n"
          "    --data-dir P   nuclear-data directory (contains processed/)\n"
          "    --csv DIR      also write summary.csv, deposition.csv,\n"
-         "                   <species>_spectrum.csv and mesh_slice.csv into\n"
-         "                   DIR\n"
+         "                   <species>_spectrum.csv, mesh_slice.csv and\n"
+         "                   tracks.csv into DIR. Every one is written\n"
+         "                   whatever the scenario asked for: a switched-off\n"
+         "                   tally or recorder changes a file's contents,\n"
+         "                   never the file list.\n"
          "    --mesh-slice AXIS:INDEX\n"
          "                   which plane of the mesh tally mesh_slice.csv\n"
          "                   holds: x, y or z and a 0-based voxel index\n"
@@ -483,6 +490,32 @@ const char *axis_name(nse::sim::MeshAxis axis)
                                          : "z";
 }
 
+// A byte count as MiB, e.g. "1.5 MiB". One decimal, because the figures this
+// renders are single-digit where the mesh's are hundreds.
+//
+// SPELLED HERE RATHER THAN REUSED FROM tally::accumulator_mebibytes, and it is
+// a decision rather than an oversight. That function renders a count of
+// ACCUMULATORS - it multiplies by kBytesPerAccumulator, which a recorder has
+// none of - so the only way to share it is to change the tally layer, and G4's
+// scope fence (G4-D14) puts every tally, the accumulator included, out of this
+// stage's reach. Two DIFFERENT figures rendered in the same unit is a far
+// weaker coupling than one figure computed twice, which is what G3c-D11 is
+// about: the arithmetic each figure follows has exactly one home, and only the
+// "N MiB" spelling is here twice. Unifying it is a tally-layer change and
+// belongs to whatever stage next opens that file.
+//
+// Through the classic locale for the reason every CSV column is: a GUI process
+// may have imbued a comma-decimal global locale, and this is a diagnostic a
+// user reads beside a number they typed.
+std::string mebibytes(double bytes)
+{
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::fixed << std::setprecision(1) << bytes / (1024.0 * 1024.0)
+      << " MiB";
+  return out.str();
+}
+
 bool write_csv(const std::filesystem::path &path,
                const nse::sim::RunSetup &setup,
                const nse::sim::RunResult &result, const char *which,
@@ -507,9 +540,28 @@ bool write_csv(const std::filesystem::path &path,
   else if(kind == "neutron")
     nse::sim::write_spectrum_csv(out, setup,
                                  nse::transport::ParticleType::neutron);
-  else
+  else if(kind == "electron")
     nse::sim::write_spectrum_csv(out, setup,
                                  nse::transport::ParticleType::electron);
+  else if(kind == "tracks")
+    nse::sim::write_tracks_csv(out, setup);
+  else
+  {
+    // THE LAST BRANCH NAMES A KIND RATHER THAN BEING ONE. Until G4e this chain
+    // ended in a BARE `else` that wrote the electron spectrum, which made the
+    // file list below and this dispatch two lists that have to agree with
+    // nothing making them: appending one entry there without a branch here
+    // produced a file with the right NAME and another file's contents, at exit
+    // 0, with every check in the tree green. That is the accepted-and-silently
+    // -wrong shape this tool refuses everywhere in its flag handling, and it
+    // has no business sitting one function away from the flags. A mismatch is
+    // now a FAILED run naming the file it could not write.
+    std::cerr << "nse_cli: no writer for csv '" << kind << "' ("
+              << path.string()
+              << "). The --csv file list and write_csv's dispatch are one\n"
+                 "         statement in two places and have come apart.\n";
+    return false;
+  }
   return static_cast<bool>(out);
 }
 
@@ -601,10 +653,14 @@ int command_run(const Options &options)
     // the master, so a 78 MiB mesh is 860 MiB on eight threads. The multiple
     // comes from sim::reduction_pool_slots - the same function the reduction
     // itself sizes the pool with, not a third transcription of it (G3c-D11).
+    //
+    // TWO THINGS ARE CLONED PER SLOT NOW, so the multiple is computed once out
+    // here rather than inside either branch: a mesh and, since G4, a track
+    // recorder.
+    const std::uint64_t copies = nse::sim::reduction_pool_slots(
+        opts.threads, nse::sim::chunk_count(scenario.histories, opts.chunk));
     if(mesh != nullptr)
     {
-      const std::uint64_t copies = nse::sim::reduction_pool_slots(
-          opts.threads, nse::sim::chunk_count(scenario.histories, opts.chunk));
       // BOTH HALVES OF THE FIGURE COME FROM THE TALLY LAYER, not just the
       // multiple: accumulator_mebibytes is the same function MeshTally's cap
       // refusal quotes, so the number a user is refused with and the number
@@ -622,6 +678,24 @@ int command_run(const Options &options)
                 << nse::tally::accumulator_mebibytes(
                        accumulators * static_cast<double>(copies))
                 << " across " << copies << " copies)\n";
+    }
+    // AND A RECORDING RUN SAYS THE SAME THING, under its OWN condition rather
+    // than as part of the mesh's. Until G4e this arithmetic did not exist and
+    // the only memory line there was sat inside `if(mesh != nullptr)`, so a
+    // scenario that recorded tracks and had no mesh printed nothing at all
+    // about what it was about to reserve - which is the one case where the
+    // recorder is the whole of the run's footprint.
+    if(const nse::transport::TrackRecorder *recorder = setup->recorder();
+       recorder != nullptr)
+    {
+      const nse::transport::TrackCaps &caps = recorder->caps();
+      const double bytes =
+          static_cast<double>(nse::transport::track_reserved_bytes(caps));
+      std::cerr << "  tracks   : histories under " << caps.max_histories << ", "
+                << caps.max_vertices << " vertices (" << mebibytes(bytes)
+                << " per recorder, "
+                << mebibytes(bytes * static_cast<double>(copies)) << " across "
+                << copies << " copies)\n";
     }
   }
 
@@ -658,6 +732,11 @@ int command_run(const Options &options)
         // consumer downstream has to special-case, and the suite already pins
         // the opposite for a switched-off species.
         {"mesh", "mesh_slice.csv"},
+        // ALWAYS, header-only when the scenario asked for no tracks (G4-D13),
+        // for that same reason a third time. This is G4's consumer: without
+        // one the stage would ship a recorder and a scenario key that nothing
+        // in the tree reads.
+        {"tracks", "tracks.csv"},
     };
     for(const auto &[which, name] : files)
       if(!write_csv(dir / name, *setup, result, which, options.mesh_axis,

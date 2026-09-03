@@ -44,8 +44,10 @@
 //
 // WHAT A VERTEX CARRIES (G4-D5): position and energy, not weight. Weight
 // changes mid-track under implicit capture, roulette and splitting, so a
-// per-vertex weight would be honest and would also grow the vertex by a third
-// for a consumer nobody has. The track's START weight is on the track, which is
+// per-vertex weight would be honest and would also grow the vertex by a QUARTER
+// for a consumer nobody has - 32 bytes to 40, measured at G4e T13, where the
+// figure this comment used to give ("a third") was checked against sizeof for
+// the first time. The track's START weight is on the track, which is
 // what a filter ("show me the tracks that mattered") needs.
 //
 // A SEGMENT'S ENERGY IS ITS LAST VERTEX'S - and G4-D5 says FIRST, which is one
@@ -197,6 +199,27 @@ struct TrackCaps
   // 4096}` is how nearly every test spells one.
   friend bool operator==(const TrackCaps &, const TrackCaps &) = default;
 };
+
+// What one recorder RESERVES at these caps, in bytes - the constructor's two
+// `reserve()` calls said once, in the layer that owns the caps.
+//
+// IT IS NOT COMPUTED BY ITS CONSUMER, and that is the whole reason it exists.
+// The CLI prints this figure before a recording run exactly as it prints a
+// mesh's, and the tally layer already answered this question for itself
+// (`kBytesPerAccumulator`, mesh_tally.hpp): a byte count spelled once in the
+// layer that owns the type and again in the tool that reports it is a figure
+// free to disagree the day a record grows a field. Both arrays are reserved to
+// `max_vertices` - see the constructor for why the TRACK array is too - so if a
+// third array is ever reserved beside them, this is what goes wrong, where a
+// literal in a CLI would have stayed quietly right-looking and short.
+//
+// It is the RESERVATION and not the occupancy: a recorder allocates this much
+// at construction whatever it goes on to record, which is what makes the caps a
+// memory BOUND rather than a hope (G4-O2).
+inline constexpr std::size_t track_reserved_bytes(const TrackCaps &caps)
+{
+  return caps.max_vertices * (sizeof(Track) + sizeof(TrackVertex));
+}
 
 class TrackRecorder final
 {
