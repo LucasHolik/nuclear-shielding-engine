@@ -3,6 +3,7 @@
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
 #include "nse/tally/mesh_tally.hpp"
+#include "nse/transport/track_recorder.hpp"
 #include "sim/classic_locale.hpp"
 
 #include <algorithm>
@@ -424,6 +425,37 @@ void write_mesh_slice_csv(std::ostream &out, const RunSetup &setup,
     }
 }
 
+void write_tracks_csv(std::ostream &out, const RunSetup &setup)
+{
+  const ImbueClassic classic(out);
+  out << "track,history,species,end_reason,truncated,start_weight,vertex,"
+         "x_cm,y_cm,z_cm,energy_MeV"
+      << '\n';
+  const transport::TrackRecorder *recorder = setup.recorder();
+  if(recorder == nullptr)
+    return;
+  const std::vector<transport::Track> &tracks = recorder->tracks();
+  const std::vector<transport::TrackVertex> &vertices = recorder->vertices();
+  for(std::size_t t = 0; t < tracks.size(); ++t)
+  {
+    const transport::Track &track = tracks[t];
+    // The track's own six fields, rendered once and repeated down its rows -
+    // the per-track block the header groups first.
+    const std::string per_track =
+        std::to_string(t) + ',' + std::to_string(track.history) + ',' +
+        species_name(track.species) + ',' +
+        transport::track_end_name(track.end) + ',' +
+        (track.truncated ? "1" : "0") + ',' + full(track.start_weight) + ',';
+    for(std::size_t v = 0; v < track.vertex_count; ++v)
+    {
+      const transport::TrackVertex &vertex = vertices[track.first_vertex + v];
+      out << per_track << v << ',' << full(vertex.position.x) << ','
+          << full(vertex.position.y) << ',' << full(vertex.position.z) << ','
+          << full(vertex.energy) << '\n';
+    }
+  }
+}
+
 void write_summary_csv(std::ostream &out, const RunSetup &setup,
                        const RunResult &result)
 {
@@ -457,6 +489,25 @@ void write_summary_csv(std::ostream &out, const RunSetup &setup,
       // Always written, "none" when the scenario has no mesh, for the same
       // reason the slice file itself always is.
       << "mesh_quantity," << csv_field(mesh_quantity(setup)) << '\n';
+  // WHETHER tracks.csv IS A WHOLE PICTURE (G4-D13). Three rows, not four: a
+  // `tracks_enabled` row was considered and is not wanted, because 0/0/0 with
+  // no rows in tracks.csv is a complete picture of nothing whether recording
+  // was off or on with nothing in scope, and nothing downstream would do
+  // anything different with the two. `mesh_quantity` above exists for the
+  // opposite reason - a mesh's UNIT is not inferable from its own file - and a
+  // recorder has no unit.
+  //
+  // The names are the accessors' own, so there is one spelling of each; the
+  // rows go here, after the fixed block and before the variable-length dose
+  // rows below, which is where a reader of a fixed-shape prefix expects them.
+  const transport::TrackRecorder *recorder = setup.recorder();
+  const std::size_t kNone = 0;
+  out << "tracks_recorded,"
+      << (recorder != nullptr ? recorder->tracks_recorded() : kNone) << '\n'
+      << "tracks_dropped,"
+      << (recorder != nullptr ? recorder->tracks_dropped() : kNone) << '\n'
+      << "vertices_dropped,"
+      << (recorder != nullptr ? recorder->vertices_dropped() : kNone) << '\n';
   // Folded doses, one row per (cell, species) that has one - the numbers a
   // shielding run exists to produce, in the same file as the audit.
   const ParticleType kSpecies[] = {ParticleType::photon, ParticleType::neutron,
