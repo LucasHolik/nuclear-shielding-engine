@@ -15,7 +15,29 @@
 #           [-DEXPECT_STDERR_HAS=<regex>] [-DEXPECT_STDOUT_EMPTY=1]
 #           [-DEXPECT_STDERR_EMPTY=1] [-DEXPECT_STDOUT_NONEMPTY=1]
 #           [-DSTDOUT_TO=<path>] [-DCOMPARE_STDOUT_TO=<file>]
-#           [-DFORBID_PATH=<name>] -DWORKDIR=<dir> -P run_process_case.cmake
+#           [-DFORBID_PATH=<name>] [-DEXPECT_PATH=<relpath>]
+#           [-DEXPECT_FILE=<relpath> -DEXPECT_FILE_HAS=<regex>
+#            -DEXPECT_FILE_LINES=<n>]
+#           -DWORKDIR=<dir> -P run_process_case.cmake
+#
+# THE FILE CHECKS ARRIVED AT G4e AND THEY CLOSE A HOLE, so what they are for is
+# worth stating rather than leaving to the key names. Until then this harness
+# could see an exit code, four things about the two streams, one byte
+# comparison OF STDOUT, and FORBID_PATH - a file that must NOT exist. There was
+# no positive existence check and no way to read a file a case had produced, so
+# "cli writes a header-only mesh slice when there is no mesh" asserted exit 0,
+# an empty stderr and a non-empty stdout AND NOTHING WHATEVER about
+# mesh_slice.csv: its NAME claimed a file was written with a header and no rows,
+# and what it checked was that the run finished. That is the class of defect the
+# SUCCEED() scan and the two anti-vanishing floors in this suite exist to keep
+# out, arriving through a case name instead of through a macro.
+#
+# EXPECT_PATH is the positive mirror of FORBID_PATH and is the whole claim where
+# existence is the whole claim. EXPECT_FILE plus EXPECT_FILE_HAS /
+# EXPECT_FILE_LINES is the content pair: one names the file, the others say what
+# must be true of it. ONE KEY ONE THING, which is what every check above already
+# follows - a `<name>:<regex>` compound value is the spelling a Windows path
+# breaks, and this harness runs on three OSes.
 #
 # CASE_ARGS is a CMake list. Two spellings survive the round trip through -D
 # that a bare value would not: <EMPTY> is an empty argument (a CMake list drops
@@ -26,6 +48,25 @@
 if(NOT DEFINED NSE_EXE OR NOT DEFINED EXPECT_CODE OR NOT DEFINED WORKDIR)
   message(FATAL_ERROR
     "run_process_case.cmake: NSE_EXE, EXPECT_CODE and WORKDIR are required")
+endif()
+
+# THE CONTENT PAIR IS A PAIR, and a half-spelled one is refused HERE rather than
+# passed vacuously. Both halves of this are the same failure the file checks
+# themselves exist to stop: a content check with no file to read, or a file
+# named with nothing claimed about it, is a case that reports a pass having
+# looked at nothing.
+if((DEFINED EXPECT_FILE_HAS OR DEFINED EXPECT_FILE_LINES)
+   AND NOT DEFINED EXPECT_FILE)
+  message(FATAL_ERROR
+    "run_process_case.cmake: EXPECT_FILE_HAS/EXPECT_FILE_LINES name no file - "
+    "add EXPECT_FILE=<relpath>.")
+endif()
+if(DEFINED EXPECT_FILE
+   AND NOT DEFINED EXPECT_FILE_HAS AND NOT DEFINED EXPECT_FILE_LINES)
+  message(FATAL_ERROR
+    "run_process_case.cmake: EXPECT_FILE=${EXPECT_FILE} claims nothing about "
+    "that file - add EXPECT_FILE_HAS and/or EXPECT_FILE_LINES, or use "
+    "EXPECT_PATH if its existence is the whole claim.")
 endif()
 
 # Every argument becomes its own BRACKET LITERAL in a generated script, which
@@ -123,6 +164,40 @@ if(DEFINED COMPARE_STDOUT_TO)
 endif()
 if(DEFINED FORBID_PATH AND EXISTS "${WORKDIR}/${FORBID_PATH}")
   list(APPEND failures "'${FORBID_PATH}' was created and should not have been")
+endif()
+if(DEFINED EXPECT_PATH AND NOT EXISTS "${WORKDIR}/${EXPECT_PATH}")
+  list(APPEND failures "'${EXPECT_PATH}' was not created and should have been")
+endif()
+if(DEFINED EXPECT_FILE)
+  if(NOT EXISTS "${WORKDIR}/${EXPECT_FILE}")
+    # Said as its own failure rather than left to a file(READ) error, because
+    # "the file is not there" and "the file says the wrong thing" are two
+    # different defects and a case should not have to be re-run to tell them
+    # apart.
+    list(APPEND failures
+      "'${EXPECT_FILE}' was not created, so nothing in it could be checked")
+  else()
+    file(READ "${WORKDIR}/${EXPECT_FILE}" file_content)
+    if(DEFINED EXPECT_FILE_HAS AND NOT file_content MATCHES "${EXPECT_FILE_HAS}")
+      list(APPEND failures
+        "'${EXPECT_FILE}' does not match '${EXPECT_FILE_HAS}'")
+    endif()
+    if(DEFINED EXPECT_FILE_LINES)
+      # COUNTED AS NEWLINES, by subtracting the length with them removed from
+      # the length with them - not by turning the file into a CMake list. A list
+      # drops empty elements, and "the header and no rows" is exactly the count
+      # a swallowed trailing element would get wrong. It also needs no regex, so
+      # a file holding a `;` or a `]==]` cannot disturb it.
+      string(LENGTH "${file_content}" nse_bytes)
+      string(REPLACE "\n" "" file_without_newlines "${file_content}")
+      string(LENGTH "${file_without_newlines}" nse_bytes_without_newlines)
+      math(EXPR nse_lines "${nse_bytes} - ${nse_bytes_without_newlines}")
+      if(NOT nse_lines EQUAL EXPECT_FILE_LINES)
+        list(APPEND failures
+          "'${EXPECT_FILE}' has ${nse_lines} line(s), expected ${EXPECT_FILE_LINES}")
+      endif()
+    endif()
+  endif()
 endif()
 
 if(NOT failures STREQUAL "")
