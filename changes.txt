@@ -23,6 +23,10 @@ ONE BRANCH, `claude/part-g4e-implementation-5rbpqx`, four commits, no review
 branch yet. G4a, G4b, G4c and G4d each had one or two review passes on the
 merged result; this part has had none at the time of writing, and that is a gap
 in the record rather than a claim that none is needed.
+    THAT SENTENCE HAS SINCE BEEN OVERTAKEN and is left standing because it is
+    what was true when it was written: the review happened on
+    `claude/review-changes-txt-hmr14c` and has its own section at the foot.
+    Divergence 7 below says the same thing and is left the same way.
 
 READ THE HEADING. This is PART FIVE OF FIVE AND IT CLOSES THE STAGE. After it a
 user can put `[tracks] enabled = true` in a scenario, run it from a shell, and
@@ -67,14 +71,17 @@ T13  1e7368d  G4e T13: close-out - the documents, and the two measurements RUN
      58deca3  G4e: record the Debug and app-ON gate legs, which have now
               reported
      652e7c3  G4e: the sanitiser leg reported green, and the stage gate is met
+     5de0fb7  G4e review: two columns of the export nothing compared, and a
+              figure with no check
 
 One commit per work package, in the plan's order and within the plan's scope
-check. The suite is green at both. THE LAST TWO ARE NOT WORK PACKAGES AND ARE
-NOT PRESENTED AS ANY: they are the gate legs arriving, written down when they
-arrived rather than promised in advance. T13's own text names three legs as
+check. The suite is green at both. THE THIRD AND FOURTH ARE NOT WORK PACKAGES
+AND ARE NOT PRESENTED AS ANY: they are the gate legs arriving, written down when
+they arrived rather than promised in advance. T13's own text names three legs as
 still running, and the rule that made it say so is the same one that made these
 two commits exist - a number is recorded in the session that ran it, and a
-number not yet run is not recorded at all.
+number not yet run is not recorded at all. The fifth is the review, and it has
+its own section at the foot.
 
 THE READINESS PASS CARRIED THIS PART, as it carried G4c and G4d, and this is the
 last time that sentence can be written for G4. Nine findings were ahead of this
@@ -405,6 +412,10 @@ DIVERGENCES FROM THE PLAN, ALL DECLARED
 7. NO REVIEW PASS, at the time of writing. Every earlier part of this stage had
    one or two on the merged result, and G4c's and G4d's second passes each found
    something a first pass had not. This one is open.
+   NO LONGER OPEN, and the sentence above is left as written because that is
+   what a divergence list is for. The first pass is 5de0fb7 and its section is
+   at the foot; like G4c's and G4d's it found no correctness defect and two
+   checks asserting less than their names claimed.
 
 
 VERIFICATION
@@ -525,3 +536,144 @@ holding the polyline every particle walked - at any thread count and any chunk
 size, with the same list every time, and with the picture's own completeness
 reported beside it. G5 starts from a finished recorder and an observer that can
 already read one mid-run.
+
+
+===========================================================================
+THE REVIEW (5de0fb7, on the merged result)
+===========================================================================
+
+THE GAP THIS FILE NAMED AS A GAP IS NOW CLOSED. The head of this record says
+"no review branch yet ... that is a gap in the record rather than a claim that
+none is needed". This is that pass, over the merged result of
+`claude/part-g4e-implementation-5rbpqx`.
+
+IT FOUND NO CORRECTNESS DEFECT. Nothing here moves a physics number - the head
+of this file is right that there is nothing in a writer, a CLI branch and four
+documents that could - and the export itself is right. What it found is TWO
+CHECKS THAT ASSERT LESS THAN THEIR NAMES CLAIM, which is the second of the two
+failure modes this part opened by naming for itself, and three records that had
+gone stale or said more than is true.
+
+WHAT WAS DRIVEN RATHER THAN RE-READ, because a claim in a record is worth what
+it was measured at. x86-64 Linux container, 4 cores, g++ 13.3.0, Release,
+NSE_BUILD_APP=OFF, NSE_WERROR=ON:
+
+  * THE SUITE AS G4e LEFT IT: 667/667, which is the number this file's
+    VERIFICATION section claims. From a clean configure, with the LFS objects
+    pulled (`apt-get install git-lfs && git lfs install && git lfs pull` - this
+    container ships without it, as the readiness pass recorded).
+  * THE EXPORT AGAINST A REAL RUN, which is the check this part says is the
+    only one that can see a permuted column, made from outside the suite:
+    `nse_cli run` over the tracks-on fixture at 3 histories writes 2648 tracks
+    holding 9852 vertices, 11 columns on EVERY row, vertex indices contiguous
+    from 0 within each track, the track index monotone to 2647, `history`
+    non-decreasing across the file, and every species and end_reason a word
+    from its own enum table. summary.csv carries tracks_recorded 2648 with both
+    drop counters at 0, in the fixed block after `mesh_quantity`.
+  * THE FOOTPRINT LINE, which no case in the suite prints: at the default caps
+    the CLI says "1.5 MiB per recorder, 3.1 MiB across 2 copies", which is
+    RP10's arithmetic (20000 x 80 bytes) at the pool size a one-chunk run has.
+  * THE PROCESS-CASE COUNT: 38 unconditional, 40 on this host, against the
+    floor of 38 - the two numbers this file and plan.txt claim.
+  * clang-format clean over every file this part changed. NOT the pinned
+    22.1.8: this container has 18.1.3, and the only difference it reports is a
+    pre-existing comment indentation beside a `#if` in cli/src/main.cpp, in
+    code G4e did not touch. Recorded as what it is rather than as a clean run
+    under the pinned formatter.
+
+1. THE FIELD-BY-FIELD CASE NEVER COMPARED THE SPECIES COLUMN, and the case is
+   the whole instrument this part built for the failure it named first. "Every
+   column of tracks.csv is a number or a word; nothing in it is a total
+   anything cross-checks, so a permuted column, a wrong index or a stale field
+   would be invisible to the whole suite. The instrument is a case that reads
+   the file back and compares it to the recorder object FIELD BY FIELD." It
+   compared nine of the ten data columns. Column 2 - the species - was not one
+   of them.
+   DRIVEN, and the demonstration is the point: swapping `photon` and `neutron`
+   in report.cpp's `species_name` leaves the ENTIRE SUITE GREEN, the tracks-on
+   process case included, because that case's `,neutron,` regex is still
+   satisfied - by the photon tracks, now spelled `neutron`. With the column
+   compared, that mutation turns 10610 assertions red.
+   The expectation is spelled INDEPENDENTLY in the test rather than taken from
+   the writer: `species_name` is in report.cpp's anonymous namespace and could
+   not be reused anyway, and should not be - a round trip that read the column
+   back through the writer's own table would agree with it however wrong the
+   table was.
+
+2. `track_reserved_bytes()` SHIPPED WITH A CONSUMER AND NO CHECK, which is the
+   one piece of new arithmetic in the part. Its comment states a claim about
+   the CONSTRUCTOR - "the constructor's two `reserve()` calls said once", "if a
+   third array is ever reserved beside them, this is what goes wrong" - and
+   nothing in the suite asked the constructor anything. Nor does the CLI line
+   that consumes it have a case: it is stderr under `if(!options.quiet)`, and
+   no process case runs a recording scenario without `--quiet`.
+   A case now pins the PREMISE the arithmetic rests on - both arrays reserved
+   to the TOTAL cap, and the figure covering both of them - over four cap sets
+   including the defaults. Driven against a mutation narrowing the track
+   array's reserve to a quarter: three assertions go red.
+   WHAT IS NOT ASSERTED, deliberately: the formula. Repeating
+   `max_vertices * (sizeof(Track) + sizeof(TrackVertex))` in the test would be
+   the function's own body written twice and would agree with it however wrong
+   it became, which is the shape of check this pass is here to find.
+
+3. THE PROCESS-CASE DEMONSTRATION IN tests/CMakeLists.txt HAD GONE STALE, and
+   it went stale ON THIS PART. G3c's paragraph ends "this host, Linux with
+   /dev/full and NSE_BUILD_APP=OFF, registers 38, and a floor of 39 fails the
+   configure naming the shortfall" - true when it was written, and false the
+   moment G4e added two unconditional cases. plan.txt's own verification
+   section records 40 on the same host in the same session, so the two halves
+   of the record disagreed. Corrected and MOVED to the foot of the ladder,
+   because a running total restated inside each stage's paragraph is a figure
+   that goes stale on the next stage that moves it - which is divergence 5's
+   finding one seam over, arriving in the file that argues it.
+
+4. ARCHITECTURE.md SAID MORE THAN IS TRUE: "It is the only writer here with no
+   user text in any column." mesh_slice.csv has none either - i, j, an axis
+   letter, a slice index, three coordinates, a value and a relative error. The
+   sentence is now about the property that matters, which is that nothing in
+   the file goes through the RFC 4180 quoting, and it names the two files that
+   DO need it instead of claiming a uniqueness the tree contradicts.
+
+5. plan.txt's OWN RECORD, two things. Its measurement section is headed "THE
+   TWO MEASUREMENTS" over a list of four - this file says four - and its
+   verification list carries three bullets TWICE, the thread-safety drivers,
+   the two formatters and the cross-thread CSV comparison. The duplication has
+   an innocent cause named in divergence 6: the two later gate-leg commits
+   appended their own copy of a list T13 had already written. No figure differs
+   between the pairs; the fuller copy of each survives, with a line saying what
+   was removed and why.
+
+CHECKED AND HELD, so this list is not only wins:
+  * The header, the column order and the "always written" promise, against the
+    file a process wrote and against the golden string.
+  * `start_energy`'s absence: the entry vertex carries it after a merge as well
+    as before one, because the prefix a truncating merge keeps always includes
+    the entry vertex.
+  * The hoisted `copies` in the CLI cannot divide by zero - `chunk_count`
+    answers 0 rather than dividing, and `--chunk 0` is refused two hundred
+    lines earlier - and its value is unchanged for the mesh line that used to
+    own it.
+  * `EXPECT_FILE_LINES` counts newlines and the CLI opens every CSV
+    `std::ios::binary`, so the count is exact on Windows too, where a text-mode
+    write would have made it a byte count of something else.
+  * RP9's exclusion reads the file right: the second-to-last column of a track
+    row IS `z_cm`.
+  * The write-up's new section renders as 11.3 and the committed PDF is 28
+    pages, as claimed.
+
+WHAT THIS PASS DID NOT DO, named rather than implied:
+  * NO PROCESS CASE FOR THE CLI's `tracks   :` LINE. It has no automated cover
+    at all - but neither has the mesh's line beside it, so this is a standing
+    precedent rather than something G4e introduced, and closing it for one line
+    and not the other would be the worse record. Named here so the next stage
+    that opens that block can take both.
+  * `write_csv`'s new unknown-kind branch OPENS THE FILE BEFORE IT REFUSES, so
+    a mismatch leaves a zero-byte file behind beside the exit 1. Left alone: it
+    is one line inside a branch nothing in the tree can currently reach, and
+    the refusal itself is the part that matters.
+  * The harness takes ONE `EXPECT_FILE` per case, so the mesh-off case can
+    claim tracks.csv exists but not what is in it. That is why the tracks-off
+    arm is its own case, and it is a limit of the keys rather than a defect.
+  * NOT RE-RUN HERE: the Debug leg, the app-ON leg, the sanitiser leg, every
+    non-Linux platform and both arm64 runners. The change is two test cases and
+    four comment blocks, which moves none of them.
