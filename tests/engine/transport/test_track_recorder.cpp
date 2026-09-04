@@ -416,6 +416,43 @@ TEST_CASE("TrackRecorder clone_empty carries the caps and nothing else",
   CHECK(same_state(clone, TrackRecorder(caps)));
 }
 
+TEST_CASE("track_reserved_bytes is the constructor's own two reservations",
+          "[transport][tracks]")
+{
+  // THE FIGURE HAS ONE HOME AND NOTHING SAID SO. `track_reserved_bytes()`
+  // arrived at G4e with a consumer (the CLI's pre-run footprint line) and no
+  // check: its comment says it is "the constructor's two `reserve()` calls
+  // said once" and that "if a third array is ever reserved beside them, this
+  // is what goes wrong", which is a claim about the CONSTRUCTOR that only the
+  // constructor can be asked. A reserve dropped or narrowed to a different cap
+  // would leave a CLI reporting a bound the recorder does not hold, at exit 0,
+  // with every other case in this file green.
+  //
+  // WHAT IS ASSERTED IS THE PREMISE, not the formula. Repeating
+  // `max_vertices * (sizeof(Track) + sizeof(TrackVertex))` here would be the
+  // function's own body written twice and would agree with it however wrong it
+  // became; the thing the function cannot check about itself is that BOTH
+  // arrays really are reserved to the TOTAL cap, which is the sentence its
+  // arithmetic is built on. `>=` rather than equality because a vector may
+  // reserve more than it was asked for and still be right - what must not
+  // happen is an array reserved to less, which would make the printed figure a
+  // hope rather than a bound.
+  for(const TrackCaps caps : {TrackCaps{}, TrackCaps{2, 3, 12},
+                              TrackCaps{5, 7, 11}, TrackCaps{1, 1, 1}})
+  {
+    const TrackRecorder recorder(caps);
+    INFO("max_vertices " << caps.max_vertices);
+    CHECK(recorder.vertices().capacity() >= caps.max_vertices);
+    CHECK(recorder.tracks().capacity() >= caps.max_vertices);
+    // And the figure covers both of them: a formula that had lost one array
+    // would come out at or below what that one array alone occupies.
+    CHECK(nse::transport::track_reserved_bytes(caps) >
+          caps.max_vertices * sizeof(Track));
+    CHECK(nse::transport::track_reserved_bytes(caps) >
+          caps.max_vertices * sizeof(TrackVertex));
+  }
+}
+
 TEST_CASE("TrackEnd names one word per reason, all distinct",
           "[transport][tracks]")
 {

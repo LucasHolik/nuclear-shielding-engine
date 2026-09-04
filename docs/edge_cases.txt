@@ -3076,9 +3076,9 @@ PHASE 9 G4e — THE TRACK EXPORT AND THE STAGE'S CLOSE-OUT
   ACCEPTABLE, and the alternative was measured against a consumer rather than
   against tidiness: a per-vertex weight grows `TrackVertex` by a quarter - 32
   bytes to 40, MEASURED rather than eyeballed, and the total cap is a memory
-  bound multiplied by the reduction pool - for a reader nobody has. The reader that does exist is a FILTER ("show
-  me the tracks that mattered"), which needs the weight a track entered with and
-  not its history. If a consumer ever needs the decay, the vertex is where it
+  bound multiplied by the reduction pool - for a reader nobody has. The reader
+  that does exist is a FILTER ("show me the tracks that mattered"), which needs
+  the weight a track entered with and not its history. If a consumer ever needs the decay, the vertex is where it
   goes and the cap arithmetic in `track_reserved_bytes()` moves with it, which
   is the one place that has to.
   The energy column has no such caveat and the difference is worth stating:
