@@ -673,9 +673,9 @@ type-aware (in-flight annihilation is positron-only).
 Since Phase 9 G4 this namespace holds something that is neither a loop nor one
 of the value types above: `TrackRecorder`, plus the `Instrumentation` wiring
 struct that carries it into the loops. A recorder is an **instrument**, not a
-tally — it reduces nothing, has no
-variance and never settles, and its correctness criterion is literal rather than
-statistical: the polyline either is where the particle went or it is not. It is
+tally — it reduces nothing, has no variance and never settles, and its
+correctness criterion is literal rather than statistical: the polyline either is
+where the particle went or it is not. It is
 CONCRETE rather than an interface (G4-D1) because `vertex()` is called once per
 scored move, which CLAUDE.md's hot-path rule puts out of reach of a virtual
 call; off is a null pointer, exactly as the tally slots are. What it keeps is
@@ -1001,9 +1001,10 @@ which is the stage's headline seam:
   export's `truncated` column says which tracks it went from, and a consumer
   needs both because the flag alone cannot see a track that never started. Like
   the mesh slice it is written whenever `--csv` is, header and no rows when the
-  scenario asked for no tracks. It is the only writer here with no user text in
-  any column, so nothing in it goes through the RFC 4180 quoting the label and
-  material columns need.
+  scenario asked for no tracks. Like the mesh slice, too, it carries no user
+  text in any column — every field is a number or an engine-controlled word —
+  so nothing in it goes through the RFC 4180 quoting the label and material
+  columns of the deposition and spectrum files need.
 
 ## Build & target topology
 
