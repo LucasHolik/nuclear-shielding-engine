@@ -167,10 +167,28 @@ public:
     const double cell[3] = {cell_.x, cell_.y, cell_.z};
     const std::size_t n[3] = {nx_, ny_, nz_};
 
-    constexpr double kInf = std::numeric_limits<double>::infinity();
+    // NAMED FOR WHAT THE INFINITY MEANS, and the name is load-bearing in a way
+    // a local constant's name normally is not. It was `kInf`, and this is a
+    // HEADER: a local in a header shadows whatever the INCLUDING translation
+    // unit happens to have at namespace scope, and MSVC's /W4 says so (C4459,
+    // "declaration hides global declaration"), which under this project's
+    // warnings-as-errors is a failed build. `kInf` is a name a physics test
+    // reaches for unprompted - four files in tests/ define one at file scope -
+    // so the collision was not hypothetical: tests/engine/transport/
+    // test_electron_e5.cpp declares one and reaches this header through
+    // sim/simulation.hpp -> transport_loop.hpp -> mesh_tally.hpp, and
+    // build-test failed on it on both Windows runners. GCC and Clang warn
+    // about none of this, so it sat green on Linux and macOS from G3 M1 on
+    // 2026-08-23 (which introduced this local; the test's has been there since
+    // 2026-08-17) until the first Windows dispatch after it, on 2026-09-04.
+    // Nothing compiled it on Windows in between: ci.yml runs only on dispatch
+    // and on tags, and none of the local runners is a Windows machine.
+    // A name a consumer would not independently invent is the fix; keep it
+    // that way rather than shortening it back.
+    constexpr double kNeverCrossed = std::numeric_limits<double>::infinity();
     int step[3] = {0, 0, 0};
-    double t_max[3] = {kInf, kInf, kInf};
-    double t_delta[3] = {kInf, kInf, kInf};
+    double t_max[3] = {kNeverCrossed, kNeverCrossed, kNeverCrossed};
+    double t_delta[3] = {kNeverCrossed, kNeverCrossed, kNeverCrossed};
     for(int a = 0; a < 3; ++a)
     {
       if(d[a] > 0.0)

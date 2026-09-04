@@ -661,6 +661,61 @@ CHECKED AND HELD, so this list is not only wins:
   * The write-up's new section renders as 11.3 and the committed PDF is 28
     pages, as claimed.
 
+6. AND THE ONE THE REVIEW DID NOT FIND BY READING - CI FOUND IT, ON THE
+   PLATFORM NOTHING RUNS. The review's own dispatch of ci.yml over this branch
+   came back green everywhere except `build-test` on BOTH Windows runners,
+   which failed to compile nse_tests:
+
+     mesh_grid.hpp(170,22): error C2220: the following warning is treated as
+     an error
+     mesh_grid.hpp(170,22): warning C4459: declaration of 'kInf' hides global
+     declaration
+       test_electron_e5.cpp(70,18): see declaration of
+       '`anonymous-namespace'::kInf'
+
+   NOT THIS BRANCH'S, and that was established before anything was touched:
+   this branch changes seven files and neither of the two MSVC names is among
+   them, and both declarations are present on origin/main at exactly the lines
+   quoted. `MeshGrid::walk` has had a function-local `kInf` since G3 M1
+   (2026-08-23); test_electron_e5.cpp has had a file-scope one since
+   2026-08-17 and reaches the header through sim/simulation.hpp ->
+   transport_loop.hpp -> mesh_tally.hpp. GCC and Clang warn about neither, so
+   it was green on Linux and macOS throughout.
+   WHY IT SAT LATENT, which is the part worth keeping: ci.yml runs only on
+   dispatch and on tags, and NONE OF THE LOCAL RUNNERS IS A WINDOWS MACHINE.
+   CLAUDE.md's parity argument is that a job in one place and not the other is
+   a check nobody runs; this is the same failure one axis over - a PLATFORM
+   nobody dispatches hides a defect for as long as nobody dispatches it. Two
+   weeks here; there is nothing in the design that bounds it.
+   FIXED IN THE ENGINE HEADER rather than in the test, and the choice matters:
+   the header is the party shadowing a consumer's name, so renaming the test's
+   constant would have cleared this TU and left the trap set - four files in
+   tests/ declare a file-scope `kInf`, and any of them trips the moment it
+   pulls in the mesh headers. The local is now `kNeverCrossed`, which says
+   what the infinity MEANS there (an axis with no motion is never crossed) and
+   is a name no consumer would independently invent.
+   IT CROSSES G4-D14's TALLY FENCE, declared rather than slipped in: G4 fenced
+   itself out of the tally layer, and engine/include/nse/tally/mesh_grid.hpp is
+   in it. Kept on this branch at the author's explicit direction rather than
+   split out, since the alternative was a PR that could never show green on
+   Windows. It is a rename of a function-local constant and touches no tally
+   arithmetic.
+   CHECKED FOUR WAYS, because the warning cannot be reproduced on this host:
+     * The generated object code for engine/src/tally/mesh_tally.cpp is
+       BYTE-IDENTICAL before and after (same md5), so the rename provably
+       changes no machine code.
+     * An include-aware scan of the whole tree for the same defect class -
+       every function-local in engine/include/**.hpp against every
+       namespace-scope name in each of the 134 TUs that transitively includes
+       it - reports ZERO remaining collisions. The scan was VALIDATED against
+       the un-fixed tree first, where it reports exactly one and names the
+       same two file:line pairs MSVC did.
+     * 668/668 green, clang-format clean.
+     * NOT reproduced locally, and this is the honest limit: C4459 is MSVC's
+       own warning, and gcc's -Wshadow does not fire on it even for a minimal
+       reproducer written to provoke it. Confirmation is another Windows
+       dispatch.
+
 WHAT THIS PASS DID NOT DO, named rather than implied:
   * NO PROCESS CASE FOR THE CLI's `tracks   :` LINE. It has no automated cover
     at all - but neither has the mesh's line beside it, so this is a standing
@@ -674,6 +729,11 @@ WHAT THIS PASS DID NOT DO, named rather than implied:
   * The harness takes ONE `EXPECT_FILE` per case, so the mesh-off case can
     claim tracks.csv exists but not what is in it. That is why the tracks-off
     arm is its own case, and it is a limit of the keys rather than a defect.
-  * NOT RE-RUN HERE: the Debug leg, the app-ON leg, the sanitiser leg, every
-    non-Linux platform and both arm64 runners. The change is two test cases and
-    four comment blocks, which moves none of them.
+  * NOT RE-RUN HERE: the Debug leg, the app-ON leg and the sanitiser leg. The
+    hosted legs WERE run, once, over this branch - see finding 6 - and every
+    one was green but the two Windows `build-test` jobs.
+  * WINDOWS IS UNBLOCKED, NOT PROVEN. Finding 6's fix clears the compile error
+    that stopped nse_tests being built there; nothing past that point has run
+    on Windows since 2026-08-23, so the link and the test RUN are still
+    unexercised on that platform. A second dispatch is what would say. Anything
+    it turns up is a fresh finding rather than a regression from this branch.
