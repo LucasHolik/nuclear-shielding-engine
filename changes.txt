@@ -715,6 +715,38 @@ CHECKED AND HELD, so this list is not only wins:
        own warning, and gcc's -Wshadow does not fire on it even for a minimal
        reproducer written to provoke it. Confirmation is another Windows
        dispatch.
+   AND THAT DISPATCH HAS NOW RUN AND IS GREEN - run 33856474122 over ba7ae43,
+   `jobs: build-test`, `platforms: windows-all`. It confirms more than the
+   compile: the Test step RAN, which is the thing that had not happened on
+   Windows since 2026-08-23.
+     windows-latest   669/669, ctest 341.69 s (build 8m06, test 5m44)
+     windows-11-arm   669/669, ctest 275.00 s (build 6m40, test 4m36)
+   669 IS THE RIGHT NUMBER AND THE ARITHMETIC CLOSES: this host's app-OFF 668,
+   minus the two `if(EXISTS "/dev/full")` cases Windows cannot register, plus
+   the three nse_app cases, because build-test configures with the app ON.
+   Both of T12's process cases ran there and passed - #660 "cli writes a
+   header-only tracks csv when recording is off" (1.01 s) and #661 "cli exports
+   the tracks a recording scenario asks for" (1.14 s) - so the track export is
+   now exercised end to end on a platform it had never been built on. The
+   `tracks` label carries 54 cases and `threads` 19, the floor exactly; `ci
+   parity` and the inventory case are green there; and the CLI step's
+   print-idempotence check - the byte comparison that exists FOR Windows,
+   because text-mode stdout is the one place it can fail - passed on both.
+   ONE ANOMALY, RECORDED RATHER THAN DROPPED, because it is the shape of thing
+   this suite's floors exist for. The two Windows runners disagree on two LABEL
+   counts for the same commit: x86-64 reports `attenuation` 13 and `material`
+   31, arm64 reports 14 and 30. This host reports 14 and 30, agreeing with
+   arm64, so x86-64 is the odd one. NOTHING VANISHED - the total is 669 on
+   both, `threads` is 19 on both, and "test inventory: nothing vanished between
+   the binary and ctest" is green on both - so one case is being labelled
+   differently there rather than lost. It is NEITHER of the two discovery
+   hazards CLAUDE.md documents: all 597 TEST_CASE names and tags were checked
+   and none carries a non-ASCII byte or a semicolon. Unexplained from here, not
+   blocking, and worth a look by someone who can read the full x86-64 listing.
+   WHAT IS STILL UNCONFIRMED ON WINDOWS: `engine-headless` and `debug-build`,
+   which the narrowed dispatch skipped. Both build the same binary with the
+   same /W4 /WX, so both were failing for this reason before and both should
+   pass now - but that is inference, not a run.
 
 WHAT THIS PASS DID NOT DO, named rather than implied:
   * NO PROCESS CASE FOR THE CLI's `tracks   :` LINE. It has no automated cover
@@ -732,8 +764,10 @@ WHAT THIS PASS DID NOT DO, named rather than implied:
   * NOT RE-RUN HERE: the Debug leg, the app-ON leg and the sanitiser leg. The
     hosted legs WERE run, once, over this branch - see finding 6 - and every
     one was green but the two Windows `build-test` jobs.
-  * WINDOWS IS UNBLOCKED, NOT PROVEN. Finding 6's fix clears the compile error
-    that stopped nse_tests being built there; nothing past that point has run
-    on Windows since 2026-08-23, so the link and the test RUN are still
-    unexercised on that platform. A second dispatch is what would say. Anything
-    it turns up is a fresh finding rather than a regression from this branch.
+  * WINDOWS WAS UNBLOCKED AND IS NOW PROVEN, which is a correction to what
+    this bullet said when it was written. It read "unblocked, not proven - the
+    link and the test RUN are still unexercised on that platform. A second
+    dispatch is what would say." The second dispatch has said: 669/669 on both
+    Windows runners, with the figures and the one anomaly under finding 6.
+    Left as a correction rather than a rewrite, on this file's own rule.
+    `engine-headless` and `debug-build` on Windows are still inference only.
