@@ -501,8 +501,15 @@ const char *axis_name(nse::sim::MeshAxis axis)
 // stage's reach. Two DIFFERENT figures rendered in the same unit is a far
 // weaker coupling than one figure computed twice, which is what G3c-D11 is
 // about: the arithmetic each figure follows has exactly one home, and only the
-// "N MiB" spelling is here twice. Unifying it is a tally-layer change and
-// belongs to whatever stage next opens that file.
+// rendering of a byte count as "N MiB" happens in both. Unifying it is a
+// tally-layer change and belongs to whatever stage next opens that file.
+//
+// AND IT WOULD BE A CHOICE THERE, NOT A MERGE, which is worth saying so that
+// nobody arrives at it expecting a no-op: the two do not produce the same
+// string. accumulator_mebibytes rounds to a WHOLE number of MiB, which is right
+// for a mesh's hundreds; this one keeps a decimal, because 1600000 bytes is
+// 1.5259 MiB and "2 MiB" is the wrong answer at a recorder's size. Unifying on
+// either spelling changes the other caller's user-facing output.
 //
 // Through the classic locale for the reason every CSV column is: a GUI process
 // may have imbued a comma-decimal global locale, and this is a diagnostic a

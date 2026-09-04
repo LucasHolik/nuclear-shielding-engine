@@ -167,7 +167,9 @@ set(NSE_PROCESS_CASE_SCRIPT
 #                      [CHECKS <KEY=value>...])
 # EXE defaults to nse_cli. <KEY> is any of the EXPECT_*/STDOUT_TO/
 # COMPARE_STDOUT_TO/FORBID_PATH options run_process_case.cmake documents;
-# they are forwarded verbatim.
+# they are forwarded verbatim - and that script refuses a key it does not read,
+# so a typo here is a red case rather than a check that quietly stopped being
+# made.
 function(nse_add_process_test name)
   # Counted so the inventory case below can assert that every one of them
   # reached ctest, and so a guard that quietly drops cases on one platform

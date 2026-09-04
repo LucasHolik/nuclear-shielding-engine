@@ -39,6 +39,12 @@
 # follows - a `<name>:<regex>` compound value is the spelling a Windows path
 # breaks, and this harness runs on three OSes.
 #
+# AND THE KEY NAMES THEMSELVES ARE CHECKED, which is the same argument one level
+# up and arrived one review later: a key this script does not read is a claim
+# the case never makes, so a misspelled one is a FATAL_ERROR before the process
+# runs rather than a silently smaller check. See the list at the head of the
+# body; adding a key means adding a name there.
+#
 # CASE_ARGS is a CMake list. Two spellings survive the round trip through -D
 # that a bare value would not: <EMPTY> is an empty argument (a CMake list drops
 # an empty element, and an empty one is exactly what three of these cases are
@@ -48,6 +54,52 @@
 if(NOT DEFINED NSE_EXE OR NOT DEFINED EXPECT_CODE OR NOT DEFINED WORKDIR)
   message(FATAL_ERROR
     "run_process_case.cmake: NSE_EXE, EXPECT_CODE and WORKDIR are required")
+endif()
+
+# EVERY CHECK KEY IS A KEY THIS SCRIPT KNOWS, and a misspelled one is refused
+# rather than ignored. nse_add_process_test forwards CHECKS VERBATIM as -D
+# arguments and this script reads each by name, so until here
+# `EXPECT_STDERR_HSA=...` or `EXPECT_PATH2=...` set a variable nothing ever
+# looked at and the case PASSED having checked one thing less than its author
+# wrote - which is the same defect as the half-spelled content pair below, and
+# the same defect the file checks were added to close in the first place. G4e
+# added four keys to this set in one change; a set that grows is a set where a
+# typo has somewhere to hide.
+#
+# Matched on the PREFIXES the keys use rather than against a pattern per key,
+# so a new key is a name in the list below and nothing else. The four names the
+# caller always passes are in it because two of them share those prefixes.
+set(nse_known_keys
+    NSE_EXE NSE_CASK CASE_ARGS WORKDIR
+    EXPECT_CODE
+    EXPECT_STDOUT_HAS EXPECT_STDERR_HAS
+    EXPECT_STDOUT_EMPTY EXPECT_STDERR_EMPTY EXPECT_STDOUT_NONEMPTY
+    STDOUT_TO COMPARE_STDOUT_TO
+    FORBID_PATH EXPECT_PATH
+    EXPECT_FILE EXPECT_FILE_HAS EXPECT_FILE_LINES)
+get_cmake_property(nse_all_variables VARIABLES)
+set(nse_unknown_keys "")
+foreach(nse_var IN LISTS nse_all_variables)
+  if(nse_var MATCHES "^(EXPECT|FORBID|COMPARE|STDOUT|CASE)_")
+    # list(FIND) rather than `IN_LIST`, and not by preference: this script is
+    # run with `cmake -P` and states no cmake_minimum_required, so CMP0057 is
+    # unset and IN_LIST is not an operator here - it parses as three stray
+    # arguments and the `if` is an error on every case.
+    list(FIND nse_known_keys "${nse_var}" nse_found)
+    if(nse_found EQUAL -1)
+      list(APPEND nse_unknown_keys "${nse_var}")
+    endif()
+  endif()
+endforeach()
+if(NOT nse_unknown_keys STREQUAL "")
+  string(REPLACE ";" ", " nse_unknown_keys "${nse_unknown_keys}")
+  string(REPLACE ";" ", " nse_known_keys "${nse_known_keys}")
+  message(FATAL_ERROR
+    "run_process_case.cmake: nothing here reads ${nse_unknown_keys}. A check "
+    "key this script does not know is a claim the case never makes, so it is "
+    "refused rather than ignored - fix the spelling, or add the key to this "
+    "script and to nse_add_process_test's documented list.\n"
+    "  known: ${nse_known_keys}")
 endif()
 
 # THE CONTENT PAIR IS A PAIR, and a half-spelled one is refused HERE rather than
@@ -183,15 +235,29 @@ if(DEFINED EXPECT_FILE)
         "'${EXPECT_FILE}' does not match '${EXPECT_FILE_HAS}'")
     endif()
     if(DEFINED EXPECT_FILE_LINES)
-      # COUNTED AS NEWLINES, by subtracting the length with them removed from
-      # the length with them - not by turning the file into a CMake list. A list
-      # drops empty elements, and "the header and no rows" is exactly the count
-      # a swallowed trailing element would get wrong. It also needs no regex, so
-      # a file holding a `;` or a `]==]` cannot disturb it.
+      # COUNTED FROM THE NEWLINES, by subtracting the length with them removed
+      # from the length with them - not by turning the file into a CMake list. A
+      # list drops empty elements, and "the header and no rows" is exactly the
+      # count a swallowed trailing element would get wrong. It also needs no
+      # regex, so a file holding a `;` or a `]==]` cannot disturb it.
       string(LENGTH "${file_content}" nse_bytes)
       string(REPLACE "\n" "" file_without_newlines "${file_content}")
       string(LENGTH "${file_without_newlines}" nse_bytes_without_newlines)
       math(EXPR nse_lines "${nse_bytes} - ${nse_bytes_without_newlines}")
+      # PLUS AN UNTERMINATED LAST LINE, which the newline count alone cannot
+      # see. Every writer in this tree ends its last row with '\n', so today
+      # this branch never fires - but the file this key exists to inspect is a
+      # file a PROCESS wrote, and a run cut off mid-row is precisely one of the
+      # things it should catch. Without this, a truncated final line is invisible
+      # and the check reads a damaged file as the right length, which is the
+      # weaker-than-it-looks shape the whole block was added to stop.
+      if(NOT file_content STREQUAL "")
+        math(EXPR nse_last "${nse_bytes} - 1")
+        string(SUBSTRING "${file_content}" ${nse_last} 1 nse_last_byte)
+        if(NOT nse_last_byte STREQUAL "\n")
+          math(EXPR nse_lines "${nse_lines} + 1")
+        endif()
+      endif()
       if(NOT nse_lines EQUAL EXPECT_FILE_LINES)
         list(APPEND failures
           "'${EXPECT_FILE}' has ${nse_lines} line(s), expected ${EXPECT_FILE_LINES}")
