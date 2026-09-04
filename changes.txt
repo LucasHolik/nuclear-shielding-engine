@@ -156,13 +156,21 @@ THE DECISIONS THAT ARE NOT PLUMBING
    once, so a third reserved array is what goes wrong there rather than in a
    literal `20000 * (48 + 32)` in the CLI - the third transcription G3c-D11
    exists to prevent, one seam over.
-   THE OTHER HALF: the "N MiB" RENDERING stays spelled twice, once in
-   `tally::accumulator_mebibytes` and once in the CLI's new `mebibytes()`.
+   THE OTHER HALF: rendering a byte count as "N MiB" still happens twice, once
+   in `tally::accumulator_mebibytes` and once in the CLI's new `mebibytes()`.
    Unifying it means editing engine/src/tally/mesh_tally.cpp, and G4-D14 fences
    G4 out of the tally layer - "any tally, including the accumulator". The fence
    is worth more than the duplication: two DIFFERENT figures rendered in the same
    unit is a far weaker coupling than one figure computed twice, which is what
    G3c-D11 is actually about. If it is ever unified it is a tally-layer change.
+   AND THIS PARAGRAPH USED TO SAY "the 'N MiB' RENDERING stays spelled twice",
+   which is wrong and is corrected here rather than rewritten away: they are two
+   DIFFERENT renderings. The tally's rounds to a whole number of MiB (a mesh's
+   figure is hundreds); the CLI's keeps one decimal (a recorder's is
+   single-digit, and "2 MiB" for 1.5259 is the wrong answer at that size). So
+   the stage that inherits the unification inherits a choice between two
+   user-facing outputs, not a merge - see plan.txt RP15, where the correction
+   also lands, because that is the copy that survives.
 
 4. THE HARNESS GAINS TWO KEYS AND A REFUSAL, NOT ONE COMPOUND KEY. RP14 decided
    the shape and the reason is portability rather than taste: a `<name>:<regex>`
@@ -771,3 +779,146 @@ WHAT THIS PASS DID NOT DO, named rather than implied:
     Windows runners, with the figures and the one anomaly under finding 6.
     Left as a correction rather than a rewrite, on this file's own rule.
     `engine-headless` and `debug-build` on Windows are still inference only.
+
+
+===========================================================================
+THE SECOND REVIEW (on the merged result of the first)
+===========================================================================
+
+WHAT IT WAS ASKED: read changes.txt, check every change in it for bugs, keep to
+the design philosophy. So the subject is the whole of G4e as it now stands -
+T12, T13, the two gate-leg commits and the first review's own four fixes - and
+not only what the first pass left open.
+
+IT FOUND NO CORRECTNESS DEFECT EITHER, and this time the export was DRIVEN
+rather than only read. What it found is ONE RECORD THAT SAYS SOMETHING UNTRUE
+about code a later stage is explicitly told to change, and TWO PLACES IN THE
+NEW HARNESS where a check can be weaker than its name - both of them the same
+shape as the two the first pass found, arriving one seam further out.
+
+WHAT WAS DRIVEN RATHER THAN RE-READ. x86-64 Linux container, 4 cores,
+g++ 13.3.0, Release, NSE_BUILD_APP=OFF, NSE_WERROR=ON, LFS objects pulled:
+
+  * THE SUITE: 668/668 in 107 s, which is the first review's own number (667
+    plus the track_reserved_bytes case it added). Green again after this pass's
+    harness change, over all 40 registered process cases.
+  * THE EXPORT ACROSS BOTH INVARIANCE AXES AT PROCESS LEVEL, which is the pin
+    RP18 costed and DECLINED - so it is run here once as a review action rather
+    than added to the suite, and the decline still stands. The tracks-on
+    fixture at 40 histories: tracks.csv is md5-identical across --threads 1 and
+    4 crossed with --chunk 5, 7 and 50, all six arms. The file itself: 20000
+    rows, 11 columns on every one, track indices contiguous from 0, vertex
+    indices contiguous from 0 within each track, history non-decreasing, the
+    six per-track fields constant down each block, and every species and
+    end_reason a word from its own enum. summary.csv agrees with it - 5078
+    tracks recorded against 5078 blocks, 20000 vertices against 20000 rows.
+  * THE `truncated` COLUMN, which the committed caps do not exercise: at
+    max_vertices 20000 the cask fills the array exactly at a track boundary, so
+    every row reads 0 and only the drop counters move. Driven down through five
+    cap sets to be sure that is a coincidence and not a dead column - 5000
+    marks 1, 3333 marks 1, (1000, per-track 7) marks 30, (777, per-track 3)
+    marks 93. It is a coincidence.
+  * THE RECORD SIZES, against `sizeof` rather than against the record: Track
+    48, TrackVertex 32, TrackCaps 24, track_reserved_bytes at the default caps
+    1600000. The CLI prints "1.5 MiB per recorder, 3.1 MiB across 2 copies",
+    which is that figure.
+  * clang-format UNDER THE PINNED 22.1.8, clean over all 228 files. The first
+    pass could not do this - that container had 18.1.3 and it said so - so the
+    check it recorded as not-under-the-pinned-formatter has now been run.
+  * THE COMMITTED PDF IS THE BUILD OF THE COMMITTED .typ, which no check in the
+    tree asserts: recompiled under Typst 0.15.0 and byte-compared. 64 bytes
+    differ out of 461433, all of them ModDate/CreationDate and the two XMP ids.
+    28 pages, as claimed.
+
+1. "THE 'N MiB' RENDERING STAYS SPELLED TWICE" IS NOT TRUE, and it is the one
+   finding here that could cost someone something. The DECISION is right and is
+   not disturbed: the fence (G4-D14) is worth more than the duplication, and two
+   different figures in the same unit is a weaker coupling than one figure
+   computed twice. What is wrong is the description of what was duplicated.
+   `tally::accumulator_mebibytes` renders a byte count as a WHOLE number of MiB
+   (`std::to_string(uint64(mib + 0.5))`); the CLI's new `mebibytes()` renders it
+   with ONE DECIMAL. They do not agree on any input that is not a whole MiB -
+   the recorder's own default figure is 1.5259 MiB, which is "1.5 MiB" from one
+   and "2 MiB" from the other.
+   WHY IT MATTERS RATHER THAN BEING A WORDING NIT: all three copies of the
+   sentence end by handing the unification to "whatever stage next opens that
+   file", and a stage that arrives expecting to delete a duplicate finds instead
+   that either direction changes a user-facing string - the mesh's pre-run line,
+   or the accumulator cap's refusal message. Corrected in plan.txt (RP15 and the
+   AS-LANDED bullet), in this file's decision 3, and in the comment at
+   `mebibytes()` itself, which is the copy a maintainer reads first.
+
+2. A MISSPELLED CHECK KEY WAS SILENTLY IGNORED BY THE PROCESS HARNESS, which is
+   the first pass's second failure mode one level out. `nse_add_process_test`
+   forwards CHECKS VERBATIM as `-D` arguments and run_process_case.cmake reads
+   each by name, so `EXPECT_STDERR_HSA=...` set a variable nothing looked at and
+   the case PASSED having made one claim fewer than its author wrote. That is
+   exactly what the half-spelled content pair G4e refuses, and exactly what "cli
+   writes a header-only mesh slice when there is no mesh" did for two stages - a
+   name claiming more than the body asserts.
+   THE HOLE IS PRE-EXISTING; WHAT MAKES IT THIS PART'S IS THAT G4e ADDED FOUR
+   KEYS TO THE SET IN ONE CHANGE. A set that grows is a set where a typo has
+   somewhere to hide, and the change that grew it is the one that should close
+   it. Every key the script reads is now named in one list, and any variable
+   matching the check prefixes that is not in it is a FATAL_ERROR before the
+   process runs. Driven both ways: two misspellings refused, all 40 registered
+   cases still green - which is also the evidence that none of them was passing
+   a key that did nothing.
+   `list(FIND)` AND NOT `IN_LIST`, which is not a preference: this script is run
+   with `cmake -P` and states no cmake_minimum_required, so CMP0057 is unset,
+   IN_LIST is not an operator here, and the `if` is a hard error on EVERY case.
+   Found by driving it, which is the only way it shows.
+
+3. `EXPECT_FILE_LINES` COULD NOT SEE AN UNTERMINATED LAST LINE. It counted
+   newline bytes, so a file whose final row has no '\n' came out one short - and
+   the file this key exists to inspect is a file a PROCESS wrote, where a run
+   cut off mid-row is one of the things the count should catch. No writer in the
+   tree ends without one today, so the branch never fires on a green run; the
+   point is what happens on a red one, where the check would have read a
+   truncated file as the right length. Now counted as lines: newlines, plus one
+   for a non-empty file that does not end in a newline. Driven against a file of
+   each shape.
+
+CHECKED AND HELD, so this list is not only findings:
+  * The header, the column order, the 0/1 bool, `start_energy`'s absence and the
+    always-written promise, against files three separate processes wrote.
+  * The `copies` hoist out of `if(mesh != nullptr)`: `chunk_count` answers 0
+    rather than dividing, `--chunk 0` is refused at parse, `--threads 0` is the
+    documented "every core" and `reduction_workers` handles it - so the
+    unconditional evaluation cannot fail where the conditional one could not.
+  * `track_reserved_bytes` cannot overflow in practice: the constructor's own
+    `reserve(max_vertices)` of a 32-byte element has already succeeded by the
+    time the CLI can call it, so a product 2.5x that size cannot wrap a
+    std::size_t.
+  * The three new summary rows sit in the one file check_cross_thread_csv
+    EXCLUDES, so they cannot disturb its rule 3; and no consumer outside the CLI
+    reads any of these files - app/ contains no CSV reader at all.
+  * The derived tracks-on fixture and the mesh-off one both depend on the
+    committed cask's exact bytes and both FATAL_ERROR if the substitution
+    misses; the Windows dispatch under finding 6 above configured and ran them,
+    which is the arm a CRLF checkout would have broken.
+  * The MSVC rename: no `kInf` remains anywhere in engine/include, and the whole
+    tree compiled clean under /W4 /WX on both Windows runners - stronger
+    evidence than the include-aware scan the first pass ran.
+
+WHAT THIS PASS DID NOT DO, named rather than implied:
+  * `write_csv`'s unknown-kind branch STILL OPENS THE FILE BEFORE IT REFUSES.
+    Re-examined rather than inherited, and the first pass's judgement is upheld:
+    moving the open below the dispatch means either a second copy of the kind
+    list or a two-stage function, and both are worse than a zero-byte file on a
+    branch nothing in the tree can reach.
+  * NO PROCESS CASE FOR THE CLI's `tracks   :` LINE, and none added, for the
+    reason the first pass gave: the mesh's line beside it has none either.
+  * NO SELF-TEST FOR THE PROCESS HARNESS ITSELF, which is now the largest
+    standing gap in it. check_cross_thread_csv.cmake has one
+    (check_cross_thread_csv_rules.cmake) on exactly this argument, and
+    run_process_case.cmake - 40 cases, thirteen keys, three refusals and a
+    prefix scan - has none. The mutations above were driven BY HAND and are
+    worth what a hand-run is worth. Named as work rather than done here: it is a
+    case of its own and belongs beside the rules case, not smuggled into a
+    review pass.
+  * NOT RUN HERE: the Debug leg, the app-ON leg, the sanitiser leg, and every
+    non-Linux platform. This pass changes one CMake script, three records and
+    one C++ comment. The comment is provably free: cli/src/main.cpp's object is
+    md5-identical before and after it. The script change is exercised by all 40
+    process cases on this host, but no Windows or macOS leg has seen it.
