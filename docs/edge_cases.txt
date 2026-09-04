@@ -3078,9 +3078,9 @@ PHASE 9 G4e — THE TRACK EXPORT AND THE STAGE'S CLOSE-OUT
   bytes to 40, MEASURED rather than eyeballed, and the total cap is a memory
   bound multiplied by the reduction pool - for a reader nobody has. The reader
   that does exist is a FILTER ("show me the tracks that mattered"), which needs
-  the weight a track entered with and not its history. If a consumer ever needs the decay, the vertex is where it
-  goes and the cap arithmetic in `track_reserved_bytes()` moves with it, which
-  is the one place that has to.
+  the weight a track entered with and not its history. If a consumer ever needs
+  the decay, the vertex is where it goes and the cap arithmetic in
+  `track_reserved_bytes()` moves with it, which is the one place that has to.
   The energy column has no such caveat and the difference is worth stating:
   energy IS per vertex, because a segment's energy is what the flux tally booked
   for it and that is the number a coloured polyline needs.

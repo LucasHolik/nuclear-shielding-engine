@@ -6474,15 +6474,26 @@ RP15. THE RECORDER'S FOOTPRINT FIGURE HAS NO OWNER, AND THE CLI IS THE ONE
     FILE. T10 already touched it off-inventory for `operator==` and declared it;
     this is the same class of edit - behaviour-free, in-stage, in the layer that
     owns the type.
-    WHAT IS NOT DONE, AND WHY, so it is a decision and not an omission: the
-    "N MiB" RENDERING stays spelled twice - once in `accumulator_mebibytes` and
-    once in the CLI's new line - because unifying it means editing
+    WHAT IS NOT DONE, AND WHY, so it is a decision and not an omission: a byte
+    count is rendered as "N MiB" in two places - in `accumulator_mebibytes` and
+    in the CLI's new line - because unifying it means editing
     engine/src/tally/mesh_tally.cpp, and G4-D14 fences G4 out of the tally layer
     ("any tally, including the accumulator"). The fence is worth more than the
     duplication: two DIFFERENT figures rendered in the same unit is a far weaker
     coupling than one figure computed twice, which is what G3c-D11 is about. If
     it is ever unified it is a tally-layer change and belongs to whatever stage
     next opens that file.
+    AND THAT UNIFICATION IS NOT A NO-OP, WHICH THIS ENTRY USED TO IMPLY BY
+    CALLING THEM ONE RENDERING SPELLED TWICE (corrected by the G4e review's
+    second pass, against the two functions rather than against the sentence):
+    they do not produce the same string. `accumulator_mebibytes` rounds to a
+    WHOLE number of MiB - `std::to_string(uint64(mib + 0.5))`, because a mesh's
+    figure is hundreds - and the CLI's `mebibytes()` prints ONE DECIMAL, because
+    a recorder's is single-digit and "2 MiB" for 1.5259 is the wrong answer at
+    that size. So whatever stage next opens mesh_tally.cpp inherits a CHOICE,
+    not a merge: unifying on the tally's spelling changes the mesh line's
+    user-facing output, and unifying on the CLI's changes the accumulator cap's
+    refusal message. Both are fine to make deliberately and neither is a tidy-up.
 
 RP16. `write_csv`'s TRAILING `else` IS AN ELECTRON SPECTRUM, so the one edit T12
     makes to cli/src/main.cpp's file list can silently write the wrong contents.
@@ -6933,11 +6944,14 @@ THE DECISIONS THAT ARE NOT PLUMBING
   * THE FOOTPRINT ARITHMETIC WENT TO THE LAYER THAT OWNS THE CAPS, not to the
     CLI. `track_reserved_bytes()` is the constructor's two `reserve()` calls
     said once, which is what goes wrong if a third array is ever reserved. What
-    was NOT unified, and deliberately: the "N MiB" rendering, which stays
-    spelled once in `tally::accumulator_mebibytes` and once in the CLI, because
+    was NOT unified, and deliberately: rendering a byte count as "N MiB", which
+    happens once in `tally::accumulator_mebibytes` and once in the CLI, because
     unifying it means editing the tally layer and G4-D14 fences this stage out
     of it. Two different figures in the same unit is a weaker coupling than one
-    figure computed twice.
+    figure computed twice. They are not even the same rendering, which RP15
+    above now says at length: the tally's rounds to whole MiB and the CLI's
+    prints one decimal, so unifying them is a choice between two user-facing
+    outputs rather than a merge.
   * RP18's PROCESS-LEVEL INVARIANCE PIN WAS DECLINED, as recommended. Four more
     cask runs in the ordinary suite on every platform, for a claim T8 already
     asserts over both axes against the whole recorded state.
