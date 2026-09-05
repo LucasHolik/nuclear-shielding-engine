@@ -1,8 +1,8 @@
 #include "ui/attenuation_panel.hpp"
 
-#include "model/preset_materials.hpp"
 #include "nse/data/errors.hpp"
 #include "nse/physics/attenuation.hpp"
+#include "preset_materials.hpp"
 
 #include <imgui.h>
 #include <implot.h>

@@ -18,9 +18,9 @@
 // scenario file or a compile failure leaves `setup` null and `error` set. The
 // cask still renders and the panel still lists it.
 
-#include "model/preset_materials.hpp"
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario.hpp"
+#include "preset_materials.hpp"
 
 #include <array>
 #include <filesystem>

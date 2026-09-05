@@ -75,6 +75,7 @@ add_executable(nse_tests
   engine/sim/test_scenario_io.cpp
   engine/sim/test_report.cpp
   cli/test_cli_io.cpp
+  app/test_storage_cask.cpp
 )
 # Threads::Threads for the TESTS' OWN threads - the engine has had its since
 # G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
@@ -85,8 +86,16 @@ add_executable(nse_tests
 # under review, and the foreign-thread canceller the reduction's V-P9d case
 # needs.
 find_package(Threads REQUIRED)
+# nse_app_core is here on nse_cli_io's precedent one target over: it is a front
+# end's library, built in every configuration (Phase 9 G5-D1), so linking it
+# into the test binary needs no new plumbing and no `if(TARGET ...)` guard -
+# which is what keeps the Catch and [threads] floors below counting the suite
+# that actually runs rather than a smaller conditional one. NSE_TEST_DATA_DIR
+# and NSE_EXAMPLES_DIR are already compiled in below, and are what tests/app/
+# reads.
 target_link_libraries(nse_tests PRIVATE
-  nse::engine nse_cli_io nse_warnings Catch2::Catch2WithMain Threads::Threads)
+  nse::engine nse_cli_io nse_app_core nse_warnings Catch2::Catch2WithMain
+  Threads::Threads)
 
 # The synthetic NSDB builder (nsdb_builder.hpp) lives beside the data tests.
 target_include_directories(nse_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/data)
@@ -504,8 +513,25 @@ endif()
 # added two: a per-stage restatement of a running total goes stale on the next
 # stage that moves it, which is the drift this file's own G4e entry is about
 # one seam over.
+# G5a ADDS NO PROCESS CASE AT ALL, and saying so is what stops a well-meant
+# bump. The part adds Catch cases (tests/app/) and one SCRIPT case (the no-GUI
+# scan), and the inventory case counts script cases through NSE_SCRIPT_CASES on
+# its own - there is no floor here for them to move. The process-case floor
+# moves again when `--autorun`'s refusals land at A6, and even then only if
+# they are unconditional, which they will not be: a flag of the GUI binary sits
+# under `if(TARGET nse_app)` exactly as `--frames`' three do, and this number is
+# stated for the configuration where those do not exist.
 set(NSE_PROCESS_CASE_FLOOR 38)
-set(NSE_CATCH_CASE_FLOOR 450)
+# THE CATCH FLOOR IS RECOMPUTED HERE RATHER THAN NUDGED (Phase 9 G5-O7), and
+# what it cost to leave it alone is the reason: 450 was set when it was the lean
+# count, and by G5a the binary registered 626 - 176 cases of slack in the guard
+# whose entire job is to notice a platform, or a stage, silently dropping them.
+# Every Catch case in this project is unconditional (nse_tests is the same
+# binary in every configuration, and since G5-D1 tests/app/ is inside it too),
+# so the lean count IS the count: 626 on this host after A1, counted with
+# `nse_tests --list-tests` rather than estimated from a diff. It moves again at
+# A3 with the publisher's cases, and once more at the stage's close.
+set(NSE_CATCH_CASE_FLOOR 626)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -597,6 +623,22 @@ nse_add_script_test("LFS pointer guard: a checkout without the data is refused"
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
     "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/lfs-pointer-guard"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_lfs_pointer_guard.cmake")
+
+# That the app's core cannot take a GUI dependency (Phase 9 G5-D1). The scan
+# itself (cmake/no_gui_includes.cmake) runs at every configure of app/core; this
+# is the other half - a check whose rules are part of the check. Two-sided for
+# the LFS guard's reason: it must refuse a planted `#include <imgui.h>` AND
+# leave the tree as it stands alone, since a scan that fired on healthy sources
+# would block every build rather than catch anything. One plant per pattern, and
+# the samples come out of the module beside the patterns, so a pattern added
+# without one fails here rather than joining the rule set unexercised.
+#
+# It is a SCRIPT case and not a process case, so no floor moves for it: the
+# inventory case below counts it through NSE_SCRIPT_CASES.
+nse_add_script_test("no-GUI scan: the app's core cannot include a GUI header"
+  "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
+    "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/no-gui-includes"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_no_gui_includes.cmake")
 
 # And the same rule applied to the CI step that compares two thread counts'
 # CSVs (Phase 9 G2c C7). That script states three things it must not get wrong,

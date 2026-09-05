@@ -1,4 +1,4 @@
-#include "model/storage_cask.hpp"
+#include "storage_cask.hpp"
 
 #include "nse/sim/scenario_io.hpp"
 
