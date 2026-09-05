@@ -7415,13 +7415,24 @@ G5-D1. THE APP'S CORE IS A LIBRARY THE ENGINE-ONLY BUILD ALSO COMPILES
           GUI dependencies are declared only inside the `if(NSE_BUILD_APP)`
           branch, so a core that builds outside it CANNOT include ImGui: the
           headers are not there.
-    (c) is checked rather than trusted, because "cannot" is a property of one
-    configuration and the developer's build is the other one: a configure-time
-    scan (the `SUCCEED()` scan's idiom, at the foot of tests/CMakeLists.txt)
-    rejects any `#include` of imgui/implot/GLFW/glad/GL under app/core. THE
-    SCAN GETS ITS OWN NEGATIVE CASE - a planted include must fail the
-    configure - because a check whose rules are part of the check is this
-    project's own rule, twice learned.
+    (c) HOLDS FOR THREE OF THE FIVE NAMES AND FOR A DIFFERENT REASON FOR THE
+    OTHER TWO, which is worth the sentence because it is why the scan lists
+    all of them. ImGui, ImPlot and GLFW are FetchContent'd inside that branch
+    and are not downloaded at all outside it - absence, as stated. GLAD IS
+    VENDORED (`app/third_party/glad/include`), so its headers sit in the tree
+    in every configuration, and what keeps the core off them is the include
+    PATH: `nse_glad` carries that directory and the core does not link it. A
+    system `<GL/gl.h>` is the same case on any host with the dev packages.
+    (c) is in any case checked rather than trusted, because "cannot" is a
+    property of one configuration and the developer's build is the other one:
+    a configure-time scan (the `SUCCEED()` scan's idiom, at the foot of
+    tests/CMakeLists.txt) rejects any `#include` of imgui/implot/GLFW/glad/GL
+    under app/core. THE SCAN GETS ITS OWN NEGATIVE CASE - a planted include
+    must fail the configure - because a check whose rules are part of the check
+    is this project's own rule, twice learned; and the case is TWO-SIDED, on
+    the LFS-pointer guard's own argument, because a scan that fired on the
+    healthy tree would block every build rather than catch anything. A1 says
+    where the module and its case live.
     WHAT IT COSTS, said out loud: NSE_BUILD_APP=OFF stops meaning "no app code
     is compiled" and starts meaning "no GUI code is compiled". The guarantee
     people actually rely on - the engine has no GUI dependency, and nothing
@@ -7660,8 +7671,9 @@ consumer defect wearing different clothes. Two branches, two reviews, one
 release.
 
 WHAT EACH PART LEAVES:
-  * after G5a the app is the same program it is today - the core is linked in
-    and nothing calls it - plus a test directory that runs in every
+  * after G5a the app is the same program it is today - it calls the core for
+    exactly what it called the two moved files for, and nothing anywhere calls
+    A2's or A3's code - plus a test directory that runs in every
     configuration. The fifth deliberate resting place of this phase;
   * after G5b the app can run the scenario it opened, show progress, and stop -
     with no way to see a result beyond the progress line, and no way to change
@@ -7696,15 +7708,62 @@ G5a - THE GUI-FREE CORE (A1-A3)
   A1  `nse_app_core`: the target, added unconditionally next to `cli/`
       (G5-D1), holding the two model files that are already GUI-free -
       `preset_materials` and `storage_cask` - MOVED, not rewritten.
+      HOW IT IS ADDED, because the tree does not allow the obvious spelling:
+      `app/` is reached only from INSIDE the root's `if(NSE_BUILD_APP)`
+      branch, and that branch is also where the GUI dependencies are
+      `include()`d - which is the structural guarantee G5-D1 (c) rests on, so
+      it does not move. The root gains one line ABOVE it beside
+      `add_subdirectory(cli)`: `add_subdirectory(app/core)`. `app/core/`
+      carries its own CMakeLists (the target, and the scan below);
+      `app/CMakeLists.txt` drops the two sources from `nse_app` and links
+      `nse_app_core` instead.
+      MOVED IS NOT FREE, AND THE INVENTORY BELOW SAYS SO: the two files are
+      included as `"model/..."` off `nse_app`'s `PRIVATE src` directory, so
+      the move re-spells them and the three GUI translation units that include
+      them move with it - `app/src/main.cpp` and the attenuation and geometry
+      panels' .cpp files. NO HEADER CHANGES: ui.hpp and both panel headers
+      forward-declare `PresetMaterials` / `StorageCask` rather than including
+      them, which is what keeps this an include-line commit rather than a
+      refactor.
       `tests/app/` joins `nse_tests` with its first real case (the committed
       cask loads and compiles, and reports its error string when the data
-      directory is absent). The no-GUI configure scan lands here with its
-      negative case. ARCHITECTURE.md gains the target's row in this commit,
-      because a new CMake target is a seam (CLAUDE.md).
-  A2  `RunSnapshot` + `decimate`: plain data plus pure functions from
-      (`RunProgress`, `transport::Tallies`, `transport::Instrumentation`) to a
-      snapshot, with the reduced payload and its full totals side by side
-      (G5-D3). Track decimation is FIRST-N-BY-HISTORY, never every k-th: the
+      directory is absent), and it needs no new test plumbing:
+      `NSE_TEST_DATA_DIR` and `NSE_EXAMPLES_DIR` are already compiled into
+      `nse_tests`, and linking a front end's library into that binary is
+      `nse_cli_io`'s precedent one target over.
+      The no-GUI configure scan lands here, AS A MODULE BOTH HALVES CALL
+      rather than as a loop written inline: `cmake/no_gui_includes.cmake`,
+      `include()`d by `app/core/CMakeLists.txt` for the real scan and driven
+      with `cmake -P` over a planted file by the negative case, which is a
+      SCRIPT case (`tests/process/check_no_gui_includes.cmake`) registered the
+      way the LFS-pointer guard's is. TWO-SIDED for that guard's own stated
+      reason: a planted include must FAIL the configure, and the tree as it
+      stands must PASS, because a scan that fired on healthy sources would
+      block every build rather than catch anything.
+      ARCHITECTURE.md gains the target's row in this commit, because a new
+      CMake target is a seam (CLAUDE.md).
+  A2  `RunSnapshot` + `decimate`: plain data plus pure functions to a snapshot,
+      with the reduced payload and its full totals side by side (G5-D3).
+      THE INPUTS ARE FOUR, NOT THE THREE THE CALLBACK CARRIES, and this is a
+      correction against the code rather than a widening. `RunProgress`,
+      `transport::Tallies` and `transport::Instrumentation` carry the run's
+      NUMBERS and none of the INVARIANTS a panel needs to label them:
+      `TrackLengthTally` keeps its energy edges PRIVATE (it exposes `bins()`,
+      `region_flux()` and `volume()`, and nothing else), so a spectrum's x-axis
+      is not reachable from the tally at all, and the dose figures G5-D3 lists
+      need the `FluxTallySpec`'s `edges_MeV` and `dose_table` besides. Every
+      one of them is already on the compiled run - `setup.tallies().spec()`,
+      `setup.cell_volumes()`, `setup.scenario().shells[c].label`,
+      `mesh_quantity(setup)` - so the builder takes `const RunSetup &` as its
+      fourth input and NO ENGINE CHANGE IS NEEDED. That last clause is the
+      point: an `edges()` accessor added to `TrackLengthTally` would be an
+      engine change, and the stage gate allows exactly one (A10's).
+      READ ONCE, NOT PER CALLBACK: the invariants cannot change during a run,
+      so the publisher takes them when it is constructed and the per-call
+      numbers keep coming from the callback's own parameters - G5-O3's rule,
+      since what this costs is paid by every worker waiting to fold. A7's
+      results view-model inherits the same need for the same reason.
+      Track decimation is FIRST-N-BY-HISTORY, never every k-th: the
       picture must not reshuffle itself as the run grows. Cases: totals
       preserved under every decimation budget including 0 and "more than
       exist"; an out-of-range slice request answers empty; a snapshot built
@@ -7714,15 +7773,37 @@ G5a - THE GUI-FREE CORE (A1-A3)
       formula, and the atomic slice/budget requests. Cases carry `[threads]`
       and drive a real threaded `Simulation::run` through it: the published
       snapshot is never torn, the vertices are copied exactly once (counted by
-      a test hook, not inferred), and the final published snapshot's numbers
-      equal the `RunResult`'s (the one thing the observer's stream guarantees,
-      G2-O7).
+      a test hook, not inferred), and the final published snapshot agrees with
+      the `RunResult` ON THE NUMBERS THE STREAM ACTUALLY PINS -
+      `histories_done`, `seconds`, and `cancelled` in its stopped-short sense,
+      which is what G2-O7 promises and what run_options.hpp spells out at the
+      callback.
+      THE ENERGY AUDIT IS NOT AMONG THEM: `mean_source_energy` and its three
+      siblings are the driver's, not any tally's, and no observer is ever
+      handed them - they reach the app on the `RunResult` when the run ends,
+      which is where A7 reads the energy-balance readout from. A case written
+      to assert "every number" would be asserting something the engine does
+      not offer.
 
-G5a GATE: the four configurations (Debug/Release x app ON/OFF) all build and
-all run `tests/app/`; the no-GUI scan fails the configure on a planted ImGui
-include; the process-case, Catch and `[threads]` floors move by exactly what
+G5a GATE, and it starts with the configurations, because the four this part
+claims are not four jobs. THREE ARE STANDING JOBS and they are where
+`tests/app/` has to come up green, each of them running ctest: `build-test`
+(Release, app ON), `engine-headless` (Release, app OFF), `debug-build` (Debug,
+app ON). THE FOURTH - Debug x app OFF - IS NOBODY'S CI JOB. It is the
+sanitiser leg's configure and only that (`-DCMAKE_BUILD_TYPE=Debug
+-DNSE_BUILD_APP=OFF`, sanitise-linux.sh:369-370 and :387-388,
+sanitisers.yml:137 and :212), and that leg runs on demand. So it is RUN at
+this part's close rather than assumed: the `asan-ubsan` job takes the whole
+ctest suite, so one dispatch is the fourth configuration and the publisher's
+first sanitised run at once, and NO JOB IS ADDED for it - which the stage gate
+forbids anyway.
+Then: the no-GUI scan fails the configure on a planted ImGui include AND passes
+on the tree as it stands; the Catch and `[threads]` floors move by exactly what
 was added, with the lean count recomputed rather than estimated (the rule at
-the foot of tests/CMakeLists.txt); `nse_app` is the same program it was - the
+the foot of tests/CMakeLists.txt). THE PROCESS-CASE FLOOR DOES NOT MOVE IN THIS
+PART: G5a registers no process case at all, and the scan's negative case is a
+SCRIPT case, which the inventory case counts through `NSE_SCRIPT_CASES` on its
+own and which has no floor to bump. `nse_app` is the same program it was - the
 existing 60-frame smoke still passes unchanged, which is this part's A/B.
 
 G5b - RUN CONTROL (A4-A6)
@@ -7846,8 +7927,13 @@ Scaffolding, in the sense the head of this file defines: it is spent the moment
 the part lands and is condensed then.
 
 G5a
-  A1  app/core/ (new, holding app/src/model/'s two files), app/CMakeLists.txt,
-      CMakeLists.txt, tests/app/ (new), tests/CMakeLists.txt, ARCHITECTURE.md.
+  A1  app/core/ (new: app/src/model/'s two files and the target),
+      app/CMakeLists.txt, CMakeLists.txt, app/src/main.cpp,
+      app/src/ui/attenuation_panel.cpp, app/src/ui/geometry_panel.cpp (the
+      three includers of the moved files - the panel HEADERS forward-declare
+      and do not change), cmake/no_gui_includes.cmake (new),
+      tests/process/check_no_gui_includes.cmake (new), tests/app/ (new),
+      tests/CMakeLists.txt, ARCHITECTURE.md.
   A2  app/core/run_snapshot.{hpp,cpp}, tests/app/.
   A3  app/core/snapshot_publisher.{hpp,cpp}, tests/app/.
 G5b
@@ -7964,11 +8050,21 @@ G5-O6. NSE_BUILD_APP=OFF STOPS MEANING WHAT IT MEANT. Under G5-D1 the headless
 G5-O7. THE FLOORS MOVE MORE IN THIS STAGE THAN IN ANY BEFORE IT. `tests/app/`
     is a new source of Catch cases, the `--autorun` refusals are new process
     cases, and the publisher and edit cases are new `[threads]` cases. All three
-    floors are stated for the leanest configuration and all three become
-    unconditional under G5-D1, so the lean count must be RECOMPUTED at A1 and
-    again at the close, never estimated - the rule the foot of
-    tests/CMakeLists.txt states, and the slack it warns about is exactly what a
-    stage this size would leave.
+    floors are stated for the leanest configuration, and TWO of the three -
+    Catch and `[threads]` - become unconditional under G5-D1, so their lean
+    counts must be RECOMPUTED at A1 and again at the close, never estimated:
+    the rule the foot of tests/CMakeLists.txt states, and the slack it warns
+    about is exactly what a stage this size would leave.
+    THE PROCESS-CASE FLOOR IS THE ONE THAT DOES NOT, and saying so here is what
+    stops a well-meant bump. `--autorun` is a flag of the GUI BINARY, so its
+    refusals sit under `if(TARGET nse_app)` exactly as `--frames`' three
+    already do, and the floor's number is stated for NSE_BUILD_APP=OFF, where
+    those cases do not exist. So the lean count does not move for them and
+    neither does the floor - and a bump "to cover" them would put the floor
+    above what the leanest configuration registers and fail the configure on
+    the very job the number is written for (tests/CMakeLists.txt says as much
+    in its own worked example: 40 registered there today, and a floor of 41
+    fails naming the shortfall).
 G5-O8. G2-O8 / G3-O7 / G4-O6 (do the standalone drivers retire into nse_cli?)
     is untouched again and is still G6's.
 
