@@ -1,0 +1,103 @@
+// The app's startup model, with no window anywhere near it (Phase 9 G5-A1).
+//
+// This is the first case in tests/app/, and the directory's whole premise is
+// here: `PresetMaterials` and `StorageCask` are the two files the app already
+// had that compute rather than draw, so they are the two that moved into
+// `nse_app_core` - a library built in EVERY configuration, linked into
+// nse_tests exactly as `nse_cli_io` is one target over. Nothing here opens a
+// window, because nothing here can: the core cannot even include a GUI header
+// (cmake/no_gui_includes.cmake).
+//
+// WHAT IT PINS is the app's oldest promise, the NON-FATAL LOAD (G1-D2): the
+// window opens whether or not the nuclear data is there, and the reason is a
+// string the user can read rather than an exception. The committed cask is the
+// happy arm; a data directory that does not exist is the other, and it is the
+// arm the app-smoke job runs in CI.
+
+#include "preset_materials.hpp"
+#include "storage_cask.hpp"
+
+#include "nse/sim/scenario.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <filesystem>
+#include <string>
+
+namespace
+{
+
+std::filesystem::path cask_path()
+{
+  return std::filesystem::path(NSE_EXAMPLES_DIR) / "cask.nse";
+}
+
+} // namespace
+
+TEST_CASE("app core: the committed cask loads and compiles", "[app][cask]")
+{
+  const nse::app::PresetMaterials materials(NSE_TEST_DATA_DIR);
+  // The data is committed, so its absence is a broken checkout and this is a
+  // failure rather than a skip - the rule the data tests are written to.
+  REQUIRE(materials.ok());
+
+  const nse::app::StorageCask cask =
+      nse::app::make_storage_cask(materials, cask_path());
+
+  INFO("cask error: " << cask.error);
+  REQUIRE(cask.error.empty());
+  REQUIRE(cask.complete());
+
+  // The cells are the scenario's shells, in order and 1:1 - which is what the
+  // Geometry panel lists and what the scene view draws, and what a reordering
+  // edit in G5d must not be able to break silently.
+  REQUIRE(cask.cells.size() == cask.scenario.shells.size());
+  REQUIRE(cask.cells.size() == cask.setup->cell_volumes().size());
+  for(std::size_t i = 0; i < cask.cells.size(); ++i)
+  {
+    CHECK(cask.cells[i].name == cask.scenario.shells[i].label);
+    CHECK(cask.cells[i].outer_radius_cm ==
+          cask.scenario.shells[i].outer_radius_cm);
+    CHECK(cask.cells[i].half_height_cm ==
+          cask.scenario.shells[i].half_height_cm);
+    CHECK(cask.cells[i].importance == cask.scenario.shells[i].importance);
+  }
+}
+
+TEST_CASE("app core: a missing data directory is a message, not a throw",
+          "[app][cask]")
+{
+  // Never created, and inside the build tree rather than beside the sources.
+  const std::filesystem::path absent =
+      std::filesystem::temp_directory_path() / "nse-no-such-data-dir";
+  REQUIRE_FALSE(std::filesystem::exists(absent));
+
+  const nse::app::PresetMaterials materials(absent);
+  CHECK_FALSE(materials.ok());
+  CHECK_FALSE(materials.error().empty());
+
+  // And the cask still carries its geometry: the shells come out of the
+  // scenario file, which needs no nuclear data at all. This is the arm the
+  // headless smoke run exercises - the window opens, the wireframe draws, and
+  // the panel says why there are no numbers.
+  const nse::app::StorageCask cask =
+      nse::app::make_storage_cask(materials, cask_path());
+  CHECK_FALSE(cask.complete());
+  CHECK_FALSE(cask.error.empty());
+  CHECK(cask.cells.size() == cask.scenario.shells.size());
+  CHECK_FALSE(cask.cells.empty());
+}
+
+TEST_CASE("app core: an unreadable scenario is a message, not a throw",
+          "[app][cask]")
+{
+  const nse::app::PresetMaterials materials(NSE_TEST_DATA_DIR);
+  const nse::app::StorageCask cask = nse::app::make_storage_cask(
+      materials, std::filesystem::path(NSE_EXAMPLES_DIR) / "no-such-file.nse");
+
+  CHECK_FALSE(cask.complete());
+  CHECK_FALSE(cask.error.empty());
+  // Nothing parsed, so there is nothing to draw either - and that is the one
+  // state the panels have to handle rather than the one they crash in.
+  CHECK(cask.cells.empty());
+}

@@ -1,10 +1,10 @@
 #include <glad/gl.h>
 
-#include "model/preset_materials.hpp"
-#include "model/storage_cask.hpp"
 #include "nse/version.hpp"
 #include "platform/window.hpp"
+#include "preset_materials.hpp"
 #include "render/scene_view.hpp"
+#include "storage_cask.hpp"
 #include "ui/ui.hpp"
 
 #include <cerrno>
