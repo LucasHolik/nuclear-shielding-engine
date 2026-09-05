@@ -77,6 +77,7 @@ add_executable(nse_tests
   cli/test_cli_io.cpp
   app/test_storage_cask.cpp
   app/test_run_snapshot.cpp
+  app/test_snapshot_publisher.cpp
 )
 # Threads::Threads for the TESTS' OWN threads - the engine has had its since
 # G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
@@ -537,9 +538,9 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # binary in every configuration, and since G5-D1 tests/app/ is inside it too),
 # so the lean count IS the count: 626 on this host after A1, counted with
 # `nse_tests --list-tests` rather than estimated from a diff. A2's snapshot
-# cases took it to 634. It moves again at A3 with the publisher's cases, and
-# once more at the stage's close.
-set(NSE_CATCH_CASE_FLOOR 634)
+# cases took it to 634 and A3's publisher cases to 639. It moves again at the
+# stage's close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 639)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -572,7 +573,17 @@ set(NSE_CATCH_CASE_FLOOR 634)
 # pass added the third, for the same reason and at the same two thread counts:
 # the OTHER branch of the observer's freeze moment, where the run is shorter
 # than its own history gate.
-set(NSE_THREADS_CASE_FLOOR 19)
+#
+# G5a ADDS FIVE, and they are the ones this floor exists for more than any
+# before them: until now every [threads] case was an ENGINE case, and the
+# object they cover - the app's snapshot publisher - is the first thing in the
+# project deliberately holding shared mutable state behind a mutex. The
+# thread-safety checker cannot have an opinion about it (its rule is that the
+# ENGINE declares none, and app/core is outside its scan roots on purpose), so
+# TSan by way of this tag is the only instrument that can see a race in it -
+# which is what G5-D1's unconditional core is for. 24 cases carry the tag: the
+# 19 above plus 5 in tests/app/test_snapshot_publisher.cpp.
+set(NSE_THREADS_CASE_FLOOR 24)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
