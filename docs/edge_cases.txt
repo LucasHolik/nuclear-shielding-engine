@@ -3141,9 +3141,11 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
 
 * NSE_BUILD_APP=OFF NO LONGER MEANS "NO APP CODE IS COMPILED" — it means no GUI
   code is compiled (G5-D1, G5-O6). `nse_app_core` holds the app's logic and is
-  added beside `cli/` in every configuration, which is nse_cli's own argument
-  one seam over: it is the part of a front end that can be exercised with no
-  window. What that buys is not tidiness - it is the only way the sanitiser
+  added OUTSIDE that branch, which is nse_cli's own argument one seam over: it
+  is the part of a front end that can be exercised with no window. It is built
+  whenever something LINKS it - the GUI, or the tests - so the engine-headless
+  and sanitiser configurations compile it (their test binary links it) and a
+  CLI-only build does not. What that buys is not tidiness - it is the only way the sanitiser
   leg, which configures the app OFF for a good reason (the GUI's driver stack
   is not ours to sanitise), can ever see the stage's threaded code.
   ACCEPTABLE, and the guarantee people actually rely on is untouched: the

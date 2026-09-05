@@ -1,22 +1,22 @@
 # nse_app_core: the app's logic, with the GUI taken off (Phase 9 G5-D1).
 #
 # It links `nse::engine` and the standard library and NOTHING ELSE - no ImGui,
-# no ImPlot, no GLFW, no glad - and it is added from the ROOT CMakeLists
-# unconditionally, beside `cli/` rather than inside the `if(NSE_BUILD_APP)`
-# branch. That is nse_cli's own argument one seam over ("built in EVERY
-# configuration, where it is the headless exercise of the exact run path the
-# GUI drives"), and it buys three things a core behind the GUI switch could
-# not:
+# no ImPlot, no GLFW, no glad - and the ROOT CMakeLists adds it OUTSIDE the
+# `if(NSE_BUILD_APP)` branch, whenever something links it: the GUI, or the
+# tests. (Not `nse_cli`, which links the engine and nse_cli_io and nothing
+# else - so a CLI-only build compiles none of this.) Being outside that branch
+# buys three things a core behind the GUI switch could not:
 #   * the sanitiser leg reaches it. Both halves of that leg configure
 #     NSE_BUILD_APP=OFF for a good reason - the GUI's driver stack is not ours
 #     to sanitise - and the publisher this stage adds is the only new threaded
 #     object in it, so TSan is the only instrument that can see a race there;
-#   * the test floors stay unconditional. `tests/app/` joins `nse_tests` in
-#     every configuration, so the Catch and [threads] floors guard the suite
-#     that actually runs rather than a smaller conditional one;
+#   * the test floors stay unconditional. `tests/app/` joins `nse_tests`
+#     wherever there are tests at all, so the Catch and [threads] floors guard
+#     the suite that actually runs rather than a smaller conditional one;
 #   * the dependency direction becomes structural. The GUI dependencies are
-#     declared only inside that branch, so in the OFF configuration the headers
-#     are not on disk at all.
+#     declared only inside that branch, so in the app-OFF configuration - which
+#     both sanitiser jobs and the headless CI job use - the headers are not on
+#     disk at all.
 #
 # The last of those is CHECKED and not merely stated, because it is a property
 # of one configuration and the developer's build is the other one: see
