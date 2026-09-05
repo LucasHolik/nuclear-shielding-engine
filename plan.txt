@@ -7283,6 +7283,51 @@ G4 each had, for the same reason - and the seam is the same one: G5 ships the
 MODEL and the NUMBERS, G6 ships the PICTURES.
 
 
+WHAT future_work.txt SAYS, AND WHY NONE OF IT BLOCKS THIS STAGE
+---------------------------------------------------------------
+Checked entry by entry before the split was written (2026-09-05), so that "is
+any of the register a prerequisite?" is answered once here rather than asked
+again at the branch point. NOTHING IN IT IS A PREREQUISITE FOR G5. Two entries
+touch the stage and neither gates it; the rest are untouched in both
+directions - G5 neither needs them nor makes them worse.
+
+  FW-1 (the pipeline does not run on Windows, and CI never runs it) - G5 reads
+    no raw evaluated data and regenerates nothing; the app consumes the same
+    committed data/processed/*.bin the CLI and the tests already do. The
+    "data absent" arm of G5-D8's smoke is about the non-fatal LOAD contract
+    (G1-D2), not about the pipeline that produced the files.
+  FW-4 and FW-6 (soft spots in the thread-safety checker's self-tests; its
+    wrapper pinned by no test) - both are about the checker, and G5 adds no
+    engine file for it to read. THE STAGE'S NEW THREADED CODE IS DELIBERATELY
+    OUTSIDE ITS SCAN ROOTS (engine/include, engine/src), and that is a
+    decision rather than an omission: the checker's rule is "the ENGINE
+    declares no shared mutable state", and `SnapshotPublisher` exists to hold
+    shared mutable state behind a mutex. Extending the checker to app/core
+    would ask it a question whose right answer is "yes, on purpose". What
+    covers the publisher instead is TSan, which is what G5-D1 is for.
+  FW-5 (the local-CI image name in five places) - G5 adds no sixth front end.
+    A6 edits job BODIES inside runners that already exist, so the entry's own
+    trigger ("worth doing WITH the next front end") is not pulled.
+  FW-7 (no static analyser) - the only entry with a real before-or-after
+    argument, because G5 is the largest single addition of new C++ since Phase
+    7 and FW-7's own recipe is cheaper on a smaller tree: land a narrow
+    .clang-tidy, fix the tree in a commit that does nothing else, widen a
+    family at a time. It is still not a prerequisite, and the recommendation
+    is to do it AFTER: the argument FW-7 makes for its value here is about
+    numerical narrowing, index walks and a flat hot path, and app code is glue
+    and widgets - the part of the tree where that argument has least purchase.
+    If it is wanted first it is its own change before A1 and never a commit
+    inside this stage.
+  FW-8 (nothing measures which code the tests run) - the one entry that would
+    ADD evidence to a claim this stage makes. G5-D2 says every number a panel
+    draws comes from a tested function and G5-O2 admits the coverage counter
+    proves only that a panel DREW; a coverage report over app/core is exactly
+    how a core function nothing exercises would be found. Still not a
+    prerequisite, on FW-8's own terms - it is a local tool read once per phase
+    and explicitly not a gate - and it is booked as optional evidence at A15
+    rather than as work this stage owns.
+
+
 READINESS PASS - WHAT THE CODE SAYS, AND WHERE D9 AND D15 DO NOT MATCH IT
 -------------------------------------------------------------------------
 
@@ -7514,12 +7559,22 @@ G5-D8. THE SCRIPTED HEADLESS PASS IS THE STAGE'S INSTRUMENT, AND IT ARRIVES IN
     the scripted form. Every part after that is driven by an instrument that
     already exists, instead of by one written at the close to bless what
     shipped.
-    THE JOB MOVES IN BOTH HALVES IN ONE COMMIT: ci.yml:423, ci-linux.sh:181 and
-    ci-mac.sh:146 are the three places `--frames 60` appears (the two
-    ci-linux-docker front ends re-enter ci-linux.sh, so the job body exists
-    once, and ci-windows.bat has no app-smoke). Same job name, same platforms,
-    no new job - so `ci parity` is unaffected by construction, which is the
-    point of doing it in one commit rather than three.
+    THE JOB MOVES IN EVERY HALF IN ONE COMMIT, AND THERE ARE FOUR OF THEM, NOT
+    TWO. `--frames 60` is executed in ci.yml:423, ci-linux.sh:181,
+    ci-linux-docker.sh:177 and ci-mac.sh:146 - the DOCKER runner holds its own
+    job bodies (it is the `.bat` that ports the host half and re-enters the
+    `.sh` inside the container, so the pair is one runner, but that runner is
+    not ci-linux.sh) - and it is QUOTED in three more places that tell a
+    Windows user how to smoke by hand: scripts/README.md:366 and
+    ci-windows.bat:20 and :207, which have no app-smoke job to move but do have
+    a sentence that goes stale. Seven sites, four of them live.
+    ONE COMMIT BECAUSE NOTHING WOULD CATCH THE MISS. `ci parity` reads job
+    NAMES and platforms and never a job's BODY - the property CLAUDE.md states
+    at the thread-safety wrapper - so a runner left on the old 60-frame smoke
+    stays green while quietly no longer reproducing ci.yml, which is the exact
+    drift the parity rule exists to prevent and the one shape of it the check
+    cannot see. Same job name, same platforms, no new job: parity is unaffected
+    by construction, and the four bodies are made to agree by hand, together.
     BOTH DATA ARMS, because V-P9j asks for "data present AND absent" and
     because the non-fatal contract (G1-D2) is the app's oldest promise: the
     smoke runs twice, once against `data/` and once against a directory that
@@ -7773,7 +7828,9 @@ G5f - THE GATE AND CLOSE-OUT (A14-A16)
       deleted, with the commit message saying which and why (readiness item 7)
       - and the measurements RUN: frame time during a live run at the cask's
       rate, the publisher's cost per callback (G5-O3's number), and validate()'s
-      cost per frame at the cask's shell count.
+      cost per frame at the cask's shell count. IF FW-8's local coverage script
+      exists by then, a read over app/core goes in the record beside them - as
+      evidence for G5-D2's claim, never as a gate, which is FW-8's own term.
   A16 Close-out: ARCHITECTURE.md (the app's core/GUI split and the panel
       growth), docs/edge_cases.txt (the behaviours this stage introduces -
       refuse-over-budget, the copy-once track rule's visible consequence, the
@@ -7798,7 +7855,9 @@ G5b
   A5  app/src/ui/run_panel.{hpp,cpp}, app/src/ui/ui.{hpp,cpp},
       app/src/main.cpp, app/CMakeLists.txt.
   A6  app/src/main.cpp, app/src/ui/ui.cpp, .github/workflows/ci.yml,
-      scripts/ci-linux.sh, scripts/ci-mac.sh, tests/CMakeLists.txt.
+      scripts/ci-linux.sh, scripts/ci-linux-docker.sh, scripts/ci-mac.sh,
+      scripts/README.md, scripts/ci-windows.bat (the last two are the by-hand
+      smoke line, not a job), tests/CMakeLists.txt.
 G5c
   A7  app/core/results_view.{hpp,cpp}, tests/app/.
   A8  app/src/ui/results_panel.{hpp,cpp}, app/src/ui/ui.{hpp,cpp},
@@ -7816,8 +7875,8 @@ G5e
   A12 app/core/file_model.{hpp,cpp}, tests/app/.
   A13 app/src/ui/ui.{hpp,cpp}, app/src/main.cpp, tests/CMakeLists.txt.
 G5f
-  A14 .github/workflows/ci.yml, scripts/ci-linux.sh, scripts/ci-mac.sh,
-      app/src/ui/ui.cpp.
+  A14 .github/workflows/ci.yml, scripts/ci-linux.sh, scripts/ci-linux-docker.sh,
+      scripts/ci-mac.sh, app/src/ui/ui.cpp.
   A15 app/core/preset_materials.{hpp,cpp} (or its deletion), app/src/ui/,
       plan.txt.
   A16 ARCHITECTURE.md, docs/edge_cases.txt, README.md, plan.txt.
