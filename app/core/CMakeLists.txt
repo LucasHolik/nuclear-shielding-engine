@@ -33,6 +33,7 @@
 add_library(nse_app_core STATIC
   preset_materials.cpp
   run_snapshot.cpp
+  snapshot_publisher.cpp
   storage_cask.cpp
 )
 
