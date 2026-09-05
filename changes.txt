@@ -578,3 +578,102 @@ hosted runners, and the sanitiser leg (this pass changes no threading rule -
 the new work happens on the observer's own side of the mutex, which the merge
 lock already serialises - but "it did not need TSan" is an argument, and the
 leg is the check).
+
+
+THE SECOND REVIEW PASS
+----------------------
+
+WHEN, AND AGAINST WHAT. After PR #145 merged, on the merged result, in a
+separate session on one x86-64 Linux container. It reads the whole part - the
+five commits and the first review's - rather than only what that review
+touched.
+
+NO DEFECT REACHABLE TODAY. Every number this part computes was checked against
+the engine's own and is right, and the threading is right: the three-buffer
+exchange never has one buffer in two threads, the observer-side members are
+serialised by the merge lock the engine already holds, and the shared track set
+is immutable once published. What this pass found instead is that THE FIFTH
+COMMIT'S SWEEP STOPPED SHORT, and one hole in the suite.
+
+1. THE FIFTH COMMIT SWEPT THE INDEX READS AND LEFT THE THROW SITES. Its rule -
+   take the length from the object being read, because an out-of-range index
+   inside the merge critical section is a throw and a throw there is a RUN
+   failure (G2-D9) - applies with MORE force to a read that throws by design
+   than to one that throws by accident, and three of those were still asking
+   the invariants:
+     * `fill_mesh_slice` chose the mesh MODE from `invariants.mesh_energy_
+       binned` and then called `MeshTally::voxel_spectrum`, which REFUSES a
+       mode-A tally by design (std::logic_error, and rightly - it is G3-D11's
+       "no quiet type change");
+     * the same branch folded with `invariants.mesh_edges_MeV` against a
+       spectrum sized by the tally's own `bins()`, and `fold_flux_to_dose`
+       refuses an edge list that is not bins+1;
+     * `fill_species` folded with `axis.edges_MeV` against the CALLBACK tally's
+       bin count, while the pairing had been checked in `read_axis` against the
+       SETUP's tally - the same test, one seam away from the fold it protects.
+   FIXED, and the mesh's two are fixed by REMOVING the question rather than
+   guarding it: a mode-B MeshTally is built as `MeshTally(grid,
+   spec.edges_MeV)`, so its own `mode()` and `energy_edges()` are the spec's and
+   its constructor has already checked them against its bin count. Asking the
+   tally costs nothing (both are member reads, so G5-O3's read-once rule is
+   untouched) and leaves no unreachable branch behind. The species fold has no
+   such door - `TrackLengthTally` keeps its edges private, which is the whole
+   reason `RunInvariants` exists - so it gets `fold_cell_dose`'s own guard,
+   restated where the fold happens, and falls back to "not folded", a state the
+   header already promises a panel draws. It is pinned from the other side
+   exactly as fold_cell_dose's is, by the invariants case's `edges == bins + 1`.
+   `mesh_energy_binned` and `mesh_edges_MeV` STAY on the invariants: a panel
+   needs the mode and the fold grid to label an axis with no tally to ask.
+
+2. THE MODE-B MESH BRANCH HAD NO CALLER IN THE SUITE AT ALL. The committed
+   cask's mesh is mode A, so the folding half of `fill_mesh_slice` - which is
+   the half that duplicates `write_mesh_slice_csv`, and the duplication this
+   part accepted with its pin booked at A7 - was never once executed by a case.
+   The mode-A half above it would have passed whatever the other did.
+   NEW CASE ("a mode-B mesh slice folds the voxel spectrum"): the committed
+   scenario with `mode` flipped, which is all it takes, since `edges_MeV` serves
+   both modes (G3c-D2). It asserts the folded value and the worst-contributing-
+   bin error bar voxel by voxel from the SPEC's side of the identity, that the
+   spec's edges and the tally's are one list (the argument for reading them off
+   the tally, asserted rather than assumed), and that the slice is not all
+   zeros. It is NOT A7's case and does not pre-empt it: A7 compares the app's
+   slice against `write_mesh_slice_csv`'s own output.
+   DRIVEN, on this project's rule about a check whose failure nobody has seen:
+   with the mode test inverted it fails on 124 of its 136 assertions.
+
+3. `decimate_tracks` RESERVED ONE OF ITS TWO OUTPUTS. `into.tracks` was
+   reserved and `into.vertices` was not, so the vertex array grew by doubling -
+   several reallocations and copies of the whole picture inside the merge
+   critical section, which is the window G5-O3 exists to bound and the same
+   reason `reset` assigns into existing capacity two functions up. One pass over
+   at most `keep` tracks buys the exact figure.
+
+FOUND AND STILL NOT FIXED: the mode-B per-voxel `std::vector<double>` the first
+review recorded. The new case above now runs that path, so it is measured
+rather than only reasoned about when A15 gets to it; the reason not to fix it
+here is unchanged (the clean fix is an engine change this stage allows exactly
+one of).
+
+WHAT WAS RUN HERE, and nothing is quoted that was not:
+  * Release, app OFF (`engine-headless`): 686 tests, 100% passed, before any
+    change - the baseline this pass is against - and 687, 100% passed after.
+    The one added test is the new Catch case.
+  * Debug, app ON (`debug-build`): 690 tests, 100% passed, with the per-history
+    energy-conservation assertion live.
+  * `nse_tests --list-tests`: 640 before, 641 after. THE CATCH FLOOR MOVED WITH
+    IT, recomputed rather than nudged. The [threads] floor did NOT move and the
+    new case does not carry the tag: it is a single-threaded read of a finished
+    run.
+  * the new case DRIVEN with the mode test inverted, as above.
+  * `scripts/format.sh --check` in full: clang-format 22.1.8 over 236 files and
+    ruff 0.16.1 over 55, both clean.
+  * `ci parity` and the no-GUI scan's own case are inside both suites above and
+    passed there - no job, platform or floor beyond the Catch one moved.
+
+NOT RUN HERE, named rather than implied: macOS, Windows, both architectures'
+hosted runners, the sanitiser leg, and the `lint` job's THIRD driver (the
+thread-safety check, which reads engine sources and needs libclang - the diff
+over engine/ is still empty, which is an argument and not the check). Nothing
+in this pass changes a threading rule either: all three fixes are on the
+observer's own side of the mutex, which the merge lock already serialises - but
+that too is an argument, and the leg is the check.
