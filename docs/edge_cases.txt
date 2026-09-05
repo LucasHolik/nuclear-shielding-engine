@@ -3134,3 +3134,80 @@ PHASE 9 G4e — THE TRACK EXPORT AND THE STAGE'S CLOSE-OUT
   would mis-read the second. Where the difference bites is a machine with
   overcommit off, where the reserve has to be satisfiable whether or not it is
   ever touched - which is the case the caps exist to let a user control.
+
+
+PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
+----------------------------------------------------------------------
+
+* NSE_BUILD_APP=OFF NO LONGER MEANS "NO APP CODE IS COMPILED" — it means no GUI
+  code is compiled (G5-D1, G5-O6). `nse_app_core` holds the app's logic and is
+  added beside `cli/` in every configuration, which is nse_cli's own argument
+  one seam over: it is the part of a front end that can be exercised with no
+  window. What that buys is not tidiness - it is the only way the sanitiser
+  leg, which configures the app OFF for a good reason (the GUI's driver stack
+  is not ours to sanitise), can ever see the stage's threaded code.
+  ACCEPTABLE, and the guarantee people actually rely on is untouched: the
+  engine has no GUI dependency, and NSE_BUILD_APP=OFF still never downloads
+  GLFW/ImGui/ImPlot. Recorded because the option's NAME now says slightly less
+  than it used to, and a future reader will assume the old meaning: the option's
+  help text and the root CMakeLists' comment both say so at the line.
+
+* THE APP'S THREADED CODE IS OUTSIDE THE THREAD-SAFETY CHECKER'S SCAN ROOTS,
+  and that is a decision rather than an omission. `scripts/lint/
+  check_thread_safety.py` asks whether the ENGINE declares anything writable
+  that two workers would share; its roots are engine/include and engine/src.
+  `SnapshotPublisher` EXISTS to hold shared mutable state behind a mutex, so
+  extending the checker over app/core would ask it a question whose right
+  answer is "yes, on purpose".
+  ACCEPTABLE because the instrument that fits is the one this stage arranged
+  for: the publisher's cases carry `[threads]`, which is the tsan job's entire
+  selection, and the [threads] floor at the foot of tests/CMakeLists.txt is what
+  stops a case quietly losing the tag.
+
+* A TRACK BUDGET COUNTS TRACKS, SO IT CAN CUT A HISTORY IN HALF. A history is a
+  set of tracks (the primary plus every secondary), and `decimate_tracks` keeps
+  the first N in the recorder's own ascending-history order - so a budget that
+  lands mid-history draws some of that history's tracks and not the rest.
+  ACCEPTABLE, and the alternative is worse: keeping whole histories would make
+  the picture's size depend on how many secondaries the physics happened to
+  produce, and a budget of 1 could then draw nothing at all. What makes it
+  honest is the rule the recorder already set (G4-D7, "never silently truncate
+  the picture without saying so"): the snapshot carries `total_tracks` and
+  `total_vertices` beside what it kept, plus the recorder's own two drop
+  counters, so a panel can say "200 of 4812". Pinned in tests/app/
+  test_run_snapshot.cpp at every budget including 0 and one larger than the set.
+
+* THE MESH SLICE REQUEST IS TWO ATOMICS AND CAN BE READ HALF CHANGED. The UI
+  writes the axis and the index without a lock, deliberately, so that a frame's
+  request never waits on a merge; a callback that reads them between the two
+  writes gets the older axis with the newer index, for at most one callback.
+  ACCEPTABLE because both outcomes are ones a panel already handles: either a
+  valid slice of a plane nobody asked for, redrawn correctly on the next
+  callback, or an out-of-range request, which is ANSWERED with an unavailable
+  slice carrying the plane count rather than thrown (`fold_cell_dose`'s
+  precedent for a stale selection). A lock here would be one the UI thread then
+  contends for with the merge, which is the cost G5-O3 is about.
+
+* A CANCELLED RUN CAN COPY THE TRACK SET MORE THAN ONCE, and an ordinary run
+  never does. The copy-once rule keys on G4-D15's frozen-set formula - the set
+  is complete once chunk `(min(max_histories, n_histories) - 1) / chunk` has
+  merged - and a run cancelled BEFORE that chunk never reaches it. Rather than
+  leave the picture blank because the user pressed Stop, the publisher re-takes
+  the set on each callback that reports a cancel.
+  ACCEPTABLE and bounded: a cancel stops CLAIMING, so what is left to merge is
+  what was already claimed - a handful of chunks - and the last copy is the
+  final picture. The count is reported rather than argued
+  (`SnapshotPublisher::track_copies()`) and the ordinary path is pinned at
+  exactly 1 by a `[threads]` case that was driven: made to copy per callback,
+  it fails.
+
+* A MESH SLICE IS UNAVAILABLE, NOT AN EXCEPTION, WHEN THE MASTER TALLY HAS NOT
+  SETTLED. Every MeshTally reader refuses an unsettled accumulator, and the
+  publisher reads the master mid-fold - inside the merge critical section,
+  where a throwing observer is a RUN failure (G2-D9). A merge settles the
+  master, so this is true on every ordinary callback; where it is not, the
+  snapshot reports the slice as unavailable, which is exactly what an
+  out-of-range request already gets.
+  ACCEPTABLE because a panel has to draw the unavailable case anyway (a run
+  with no mesh, a stale index), and the alternative - a run killed by its own
+  progress bar - is not a trade worth making for one frame of a heatmap.
