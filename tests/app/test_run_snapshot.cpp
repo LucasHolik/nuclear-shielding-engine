@@ -26,12 +26,14 @@
 #include "track_state.hpp"
 
 #include "nse/sim/report.hpp"
+#include "nse/tally/dose.hpp"
 #include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/track_length_tally.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -205,6 +207,74 @@ TEST_CASE("snapshot: a mesh slice carries the planes it is one of",
       CHECK(slice.relative_error[i * slice.cols + j] ==
             mesh->voxel_relative_error(voxel));
     }
+}
+
+TEST_CASE("snapshot: a mode-B mesh slice folds the voxel spectrum",
+          "[app][snapshot]")
+{
+  // THE OTHER MESH MODE, which the committed cask does not use - so without
+  // this case the folding half of fill_mesh_slice has no caller in the suite
+  // at all, and the mode-A half above would pass whatever it did. The scenario
+  // is the committed one with `mode` flipped: `edges_MeV` serves both modes
+  // (G3c-D2), so nothing else moves.
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(64);
+  scenario.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  const std::unique_ptr<nse::sim::RunSetup> setup =
+      nse_test_app::compile_cask(scenario);
+  const nse::sim::RunResult result =
+      nse::sim::make_simulation(*setup).run(scenario.histories);
+
+  const RunInvariants inv = read_invariants(*setup, scenario.histories, 1024);
+  REQUIRE(inv.has_mesh);
+  REQUIRE(inv.mesh_energy_binned);
+  REQUIRE(inv.mesh_table != nullptr); // the committed spec names one
+
+  SnapshotRequest request;
+  request.mesh_axis = nse::sim::MeshAxis::z;
+  request.mesh_index = 4;
+  RunSnapshot snapshot;
+  nse::sim::RunProgress progress;
+  progress.histories_done = result.histories;
+  progress.histories_requested = scenario.histories;
+  fill_snapshot(snapshot, inv, progress, setup->tallies().view(), request);
+  REQUIRE(snapshot.mesh.available);
+
+  // THE SPEC'S EDGES AND THE TALLY'S ARE ONE LIST, which is what lets the fold
+  // ask the tally being read rather than the copy on the invariants: a mode-B
+  // MeshTally is built as MeshTally(grid, spec.edges_MeV), and its constructor
+  // is what checked them against its own bin count. Asserted rather than
+  // assumed, because it is the whole argument for reading them there.
+  const nse::tally::MeshTally *mesh = setup->tallies().mesh();
+  REQUIRE(mesh != nullptr);
+  CHECK(mesh->energy_edges() == scenario.tallies.mesh.edges_MeV);
+  CHECK(mesh->bins() == mesh->energy_edges().size() - 1);
+
+  // The value is the folded spectrum and the error bar is the worst among the
+  // bins that CONTRIBUTED - write_mesh_slice_csv's own two rules, computed here
+  // from the SPEC's side of that identity. The full comparison against that
+  // writer's output is A7's.
+  double slice_total = 0.0;
+  for(std::size_t i = 0; i < snapshot.mesh.rows; ++i)
+    for(std::size_t j = 0; j < snapshot.mesh.cols; ++j)
+    {
+      const std::size_t voxel = mesh->grid().index(i, j, request.mesh_index);
+      const std::vector<double> spectrum = mesh->voxel_spectrum(voxel);
+      const double folded = nse::tally::fold_flux_to_dose(
+          scenario.tallies.mesh.edges_MeV, spectrum, *inv.mesh_table);
+      double worst = 0.0;
+      for(std::size_t bin = 0; bin < mesh->bins(); ++bin)
+        if(spectrum[bin] > 0.0)
+          worst = std::max(worst, mesh->voxel_relative_error(voxel, bin));
+
+      const std::size_t at = i * snapshot.mesh.cols + j;
+      CHECK(snapshot.mesh.value[at] == folded);
+      CHECK(snapshot.mesh.relative_error[at] == worst);
+      slice_total += snapshot.mesh.value[at];
+    }
+  // NOT A SLICE OF ZEROS: an identity over an untouched plane would hold for
+  // any arithmetic at all, which is the vacuous half every check here has to
+  // rule out.
+  CHECK(slice_total > 0.0);
 }
 
 TEST_CASE("snapshot: an out-of-range slice request answers empty",

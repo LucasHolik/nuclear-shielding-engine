@@ -111,7 +111,21 @@ void fill_species(SpeciesSnapshot &into, const SpeciesAxis &axis,
       into.relative_error[at] = flux->region_relative_error(cell, bin);
     }
 
-  into.dose_available = axis.table != nullptr;
+  // fold_cell_dose's SECOND guard, restated against the tally actually being
+  // folded. read_axis has already made this test - against the RunSetup's
+  // tally, which is where the edges come from - and this is the same test one
+  // seam later, against the callback's. The two tallies are one object for
+  // every run an observer can be handed, and the difference only matters if
+  // they ever were not: `fold_flux_to_dose` throws on an edge list that is not
+  // bins+1, and a throw here is raised inside the merge critical section, where
+  // a throwing observer is a RUN failure (G2-D9). The edges cannot be taken
+  // from the tally the way the mesh's are - TrackLengthTally keeps them
+  // private, which is the whole reason RunInvariants exists - so the pairing is
+  // checked where it is used instead. Pinned from the other side, exactly as
+  // fold_cell_dose's is: "the invariants come off the compiled run" asserts
+  // edges == bins + 1.
+  into.dose_available =
+      axis.table != nullptr && axis.edges_MeV.size() == into.bins + 1;
   if(!into.dose_available)
   {
     into.dose.clear();
@@ -367,7 +381,21 @@ void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
       // error bar of a real quantity (sim::write_mesh_slice_csv says the rest).
       // Pinned against that writer at A7, which is where the identity case
       // lives.
-      if(!invariants.mesh_energy_binned)
+      //
+      // THE MODE AND THE EDGES ARE THE TALLY'S OWN, for the reason the bound
+      // above is: both have a mirror in the invariants beside them, both agree
+      // for every run this can be handed, and both are THROW SITES if they ever
+      // did not - `voxel_spectrum` refuses a mode-A tally by design, and
+      // `fold_flux_to_dose` refuses an edge list that is not bins+1. A throw
+      // here is raised inside the merge critical section, where a throwing
+      // observer is a RUN failure (G2-D9). A mode-B tally is built as
+      // MeshTally(grid, spec.edges_MeV), so its own edges ARE the spec's and
+      // its constructor has already checked them against its bin count; asking
+      // it rather than the copy removes the question instead of guarding it.
+      // `mesh_energy_binned` and `mesh_edges_MeV` stay on the invariants
+      // because a panel needs the mode and the fold grid to LABEL an axis, with
+      // no tally to ask.
+      if(mesh->mode() != tally::MeshMode::EnergyBinned)
       {
         into.value[at] = mesh->voxel_flux(voxel);
         into.relative_error[at] = mesh->voxel_relative_error(voxel);
@@ -377,7 +405,7 @@ void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
         const std::vector<double> spectrum = mesh->voxel_spectrum(voxel);
         into.value[at] =
             invariants.mesh_table != nullptr
-                ? tally::fold_flux_to_dose(invariants.mesh_edges_MeV, spectrum,
+                ? tally::fold_flux_to_dose(mesh->energy_edges(), spectrum,
                                            *invariants.mesh_table)
                 : std::accumulate(spectrum.begin(), spectrum.end(), 0.0);
         double worst = 0.0;
@@ -408,6 +436,16 @@ void decimate_tracks(TracksSnapshot &into,
   into.tracks.clear();
   into.vertices.clear();
   into.tracks.reserve(keep);
+  // BOTH OUTPUTS ARE RESERVED, not just the small one. This runs inside the
+  // merge critical section, so growing the vertex array by doubling would put
+  // several reallocations and copies of the whole picture in the window every
+  // worker waiting to fold is paying for - which is the cost G5-O3 is about,
+  // and the same reason `reset` above assigns into existing capacity. One pass
+  // over at most `keep` tracks buys the exact figure.
+  std::size_t vertices_kept = 0;
+  for(std::size_t t = 0; t < keep; ++t)
+    vertices_kept += tracks[t].vertex_count;
+  into.vertices.reserve(vertices_kept);
 
   // A PREFIX OF THE RECORDER'S OWN ORDER, which is ascending history (G4-D6) -
   // never every k-th and never a sample. That order is a function of the caps
