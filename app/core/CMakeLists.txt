@@ -23,13 +23,16 @@
 # cmake/no_gui_includes.cmake, included below, and its negative case in
 # tests/process/check_no_gui_includes.cmake.
 #
-# WHAT IS HERE TODAY is the two model files that were already GUI-free, MOVED
-# out of app/src/model/ rather than rewritten: the nuclear-data adapter
-# (`preset_materials`) and the cask the app opens with (`storage_cask`). The
-# panels that consume them forward-declare both, which is what kept the move an
-# include-line change rather than a refactor.
+# WHAT IS HERE TODAY. The two model files that were already GUI-free, MOVED out
+# of app/src/model/ rather than rewritten - the nuclear-data adapter
+# (`preset_materials`) and the cask the app opens with (`storage_cask`), whose
+# consumers forward-declare both, which is what kept the move an include-line
+# change rather than a refactor - plus the run snapshot (`run_snapshot`): the
+# plain data one frame of the GUI is allowed to see of a live run, and the pure
+# functions that fill it.
 add_library(nse_app_core STATIC
   preset_materials.cpp
+  run_snapshot.cpp
   storage_cask.cpp
 )
 

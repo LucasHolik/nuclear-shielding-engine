@@ -76,6 +76,7 @@ add_executable(nse_tests
   engine/sim/test_report.cpp
   cli/test_cli_io.cpp
   app/test_storage_cask.cpp
+  app/test_run_snapshot.cpp
 )
 # Threads::Threads for the TESTS' OWN threads - the engine has had its since
 # G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
@@ -97,8 +98,14 @@ target_link_libraries(nse_tests PRIVATE
   nse::engine nse_cli_io nse_app_core nse_warnings Catch2::Catch2WithMain
   Threads::Threads)
 
-# The synthetic NSDB builder (nsdb_builder.hpp) lives beside the data tests.
-target_include_directories(nse_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/data)
+# The synthetic NSDB builder (nsdb_builder.hpp) lives beside the data tests, and
+# the recorder helpers (track_state.hpp) beside the transport ones. The second
+# is here since G5a: "one synthetic track" and "the same tracks" are single
+# claims (that header says so at length), and the app's snapshot decimation is
+# the fourth caller of them rather than a fourth spelling.
+target_include_directories(nse_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/engine/data
+  ${CMAKE_CURRENT_SOURCE_DIR}/engine/transport)
 
 # The configured project version, compiled into the test only, so the test
 # can cross-check it against the value compiled into the engine.
@@ -529,9 +536,10 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # Every Catch case in this project is unconditional (nse_tests is the same
 # binary in every configuration, and since G5-D1 tests/app/ is inside it too),
 # so the lean count IS the count: 626 on this host after A1, counted with
-# `nse_tests --list-tests` rather than estimated from a diff. It moves again at
-# A3 with the publisher's cases, and once more at the stage's close.
-set(NSE_CATCH_CASE_FLOOR 626)
+# `nse_tests --list-tests` rather than estimated from a diff. A2's snapshot
+# cases took it to 634. It moves again at A3 with the publisher's cases, and
+# once more at the stage's close.
+set(NSE_CATCH_CASE_FLOOR 634)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
