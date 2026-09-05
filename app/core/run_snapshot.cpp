@@ -245,7 +245,13 @@ void fill_snapshot(RunSnapshot &into, const RunInvariants &invariants,
   }
   else
   {
-    const std::size_t cells = invariants.cell_volumes.size();
+    // THE TALLY'S OWN REGION COUNT, not the invariants' cell count. They agree
+    // for every scenario compile() builds - a TallySet takes the same volume
+    // column - and the read is inside the merge critical section, where being
+    // wrong is an out-of-range throw and a throw is a RUN failure (G2-D9). An
+    // index taken from the object being indexed cannot be the one that is
+    // wrong.
+    const std::size_t cells = deposition->regions();
     reset(into.deposited_MeV, cells);
     reset(into.deposited_relative_error, cells);
     for(std::size_t c = 0; c < cells; ++c)
@@ -298,27 +304,43 @@ void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
   // available yet, which is exactly what the out-of-range request below gets.
   if(!mesh->settled())
     return;
-  if(request.mesh_index >= into.planes)
-    return;
 
   const tally::MeshGrid &grid = mesh->grid();
   // The in-plane extents and where the index goes, as ONE mapping rather than
   // three near-identical loops - `sim::write_mesh_slice_csv`'s own shape, so
   // that "row outermost" means the same thing in the panel and in the CSV.
+  //
+  // THE BOUND IS THE GRID'S OWN, taken from the tally being read rather than
+  // from the invariants beside it. The two agree for every run this can be
+  // handed, and the difference only matters if they ever did not: the walk
+  // below indexes the grid, and an out-of-range index there is a throw inside
+  // the merge critical section, where a throwing observer is a RUN failure
+  // (G2-D9). `planes` above is the invariants' answer because a panel needs it
+  // even when there is no tally to ask.
+  std::size_t planes = 0;
   switch(request.mesh_axis)
   {
   case sim::MeshAxis::x:
+    planes = grid.nx();
     into.rows = grid.ny();
     into.cols = grid.nz();
     break;
   case sim::MeshAxis::y:
+    planes = grid.ny();
     into.rows = grid.nx();
     into.cols = grid.nz();
     break;
   case sim::MeshAxis::z:
+    planes = grid.nz();
     into.rows = grid.nx();
     into.cols = grid.ny();
     break;
+  }
+  if(request.mesh_index >= planes)
+  {
+    into.rows = 0;
+    into.cols = 0;
+    return;
   }
 
   reset(into.value, into.rows * into.cols);
