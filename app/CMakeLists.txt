@@ -1,6 +1,12 @@
 # nse_app: the GUI application. Window/context plumbing (platform/), UI
 # panels (ui/), and 3D scene rendering (render/) are separate modules with
 # one reason to change each.
+#
+# THE MODEL IS NO LONGER HERE (Phase 9 G5-D1): app/core/ holds the app's
+# GUI-free logic as `nse_app_core`, a target the ROOT CMakeLists adds in every
+# configuration. This file is the GUI half alone, and it LINKS that core rather
+# than compiling it — which is what makes "a panel may format, lay out and
+# call; it may not derive" a build-level fact and not a habit.
 enable_language(C) # for the vendored glad loader
 
 add_library(nse_glad STATIC third_party/glad/src/gl.c)
@@ -9,8 +15,6 @@ target_include_directories(nse_glad SYSTEM PUBLIC third_party/glad/include)
 add_executable(nse_app
   src/main.cpp
   src/platform/window.cpp
-  src/model/preset_materials.cpp
-  src/model/storage_cask.cpp
   src/ui/ui.cpp
   src/ui/attenuation_panel.cpp
   src/ui/geometry_panel.cpp
@@ -20,6 +24,7 @@ add_executable(nse_app
 target_include_directories(nse_app PRIVATE src)
 target_link_libraries(nse_app PRIVATE
   nse::engine
+  nse_app_core
   nse_glad
   nse::implot # pulls in nse::imgui and glfw
   nse_warnings
