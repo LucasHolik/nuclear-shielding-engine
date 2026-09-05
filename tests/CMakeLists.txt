@@ -540,10 +540,10 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # too),
 # so the lean count IS the count: 626 on this host after A1, counted with
 # `nse_tests --list-tests` rather than estimated from a diff. A2's snapshot
-# cases took it to 634, A3's publisher cases to 639, and G5a's review pass to
-# 640 (the track budget's own case). It moves again at the stage's close,
-# recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 640)
+# cases took it to 634, A3's publisher cases to 639, and G5a's review passes to
+# 640 (the track budget's own case) and 641 (the mode-B mesh slice's). It moves
+# again at the stage's close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 641)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
