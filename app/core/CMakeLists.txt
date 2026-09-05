@@ -27,9 +27,11 @@
 # of app/src/model/ rather than rewritten - the nuclear-data adapter
 # (`preset_materials`) and the cask the app opens with (`storage_cask`), whose
 # consumers forward-declare both, which is what kept the move an include-line
-# change rather than a refactor - plus the run snapshot (`run_snapshot`): the
-# plain data one frame of the GUI is allowed to see of a live run, and the pure
-# functions that fill it.
+# change rather than a refactor - plus the two pieces G5a adds: the run
+# snapshot (`run_snapshot`), the plain data one frame of the GUI is allowed to
+# see of a live run together with the pure functions that fill it, and the
+# `snapshot_publisher` that fills it from inside the engine's merge critical
+# section, which is the stage's only threaded object.
 add_library(nse_app_core STATIC
   preset_materials.cpp
   run_snapshot.cpp

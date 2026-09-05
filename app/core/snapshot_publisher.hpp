@@ -21,7 +21,11 @@
 //     1) / chunk` merged (G4-D15), so the sizes and counters are read every
 //     call and the vertices are taken at that callback - not per call, which
 //     is the exact cost G4-O4 warns about, and not at the end, which would
-//     leave the picture blank for the whole run.
+//     leave the picture blank for the whole run. THE ONE THING THAT TAKES THEM
+//     AGAIN is the UI moving its track BUDGET: the set stops changing, but
+//     what the UI asked to SEE of it does not, and a budget answered once and
+//     ignored thereafter would be a request in name only. One re-copy, only
+//     when the number actually moved.
 //
 // THREE BUFFERS, NOT TWO, and the third one is the caller's. A publisher that
 // swapped two buffers under a mutex would hand the worker the very buffer the
@@ -83,6 +87,17 @@ public:
   // an index the mesh does not have comes back as an unavailable slice
   // carrying the plane count, and a budget larger than the track set comes
   // back as the whole set.
+  //
+  // A MOVED BUDGET COSTS ONE RE-COPY, and only when it moved. The track set is
+  // taken once and then held, so honouring a new budget means taking it again;
+  // that is the price of the control being a control, it is bounded by how
+  // often a hand moves a slider, and an unchanged budget after the freeze
+  // still costs nothing - which is what keeps the ordinary run at exactly one
+  // copy (`track_copies()`).
+  //
+  // AND IT IS THE NEXT CALLBACK, WHICH A FINISHED RUN HAS NONE OF: a budget
+  // set after the last callback changes nothing, and the picture stays the
+  // run's last. Recorded in docs/edge_cases.txt rather than left to be found.
   void request_mesh_slice(sim::MeshAxis axis, std::size_t index);
   void request_track_budget(std::size_t max_tracks);
 
@@ -115,10 +130,16 @@ private:
   // correct rather than lucky. The mutex below covers only the exchange.
   std::unique_ptr<RunSnapshot> scratch_;
   std::shared_ptr<const TracksSnapshot> tracks_;
-  // Has the FROZEN set been taken? Once it has, nothing is copied again: the
-  // recorder's set is complete and unchanging from that callback on, so a
-  // second copy would be the per-call cost G4-O4 warns about, arriving late.
+  // Has the FROZEN set been taken? Once it has, the same picture is never
+  // copied again: the recorder's set is complete and unchanging from that
+  // callback on, so a second copy of it would be the per-call cost G4-O4 warns
+  // about, arriving late.
   bool frozen_ = false;
+  // The budget the standing copy was taken AT, which is what makes "the same
+  // picture" a comparison rather than an assumption: a request that did not
+  // move costs nothing, and one that did is answered by re-taking the set.
+  // Observer-side, like the two above.
+  std::size_t copied_budget_ = 0;
 
   mutable std::mutex mu_;
   std::unique_ptr<RunSnapshot> published_;

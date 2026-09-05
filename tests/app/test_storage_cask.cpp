@@ -67,9 +67,13 @@ TEST_CASE("app core: the committed cask loads and compiles", "[app][cask]")
 TEST_CASE("app core: a missing data directory is a message, not a throw",
           "[app][cask]")
 {
-  // Never created, and inside the build tree rather than beside the sources.
+  // Never created, and UNDER THE REPOSITORY'S OWN DATA DIRECTORY rather than
+  // in the system temp directory: /tmp is shared, so a name there is one any
+  // other process - a crashed earlier run, a parallel CI job, another user on
+  // the same runner - can create underneath this REQUIRE. A path inside a
+  // directory only this project writes cannot be taken from outside it.
   const std::filesystem::path absent =
-      std::filesystem::temp_directory_path() / "nse-no-such-data-dir";
+      std::filesystem::path(NSE_TEST_DATA_DIR) / "nse-no-such-data-dir";
   REQUIRE_FALSE(std::filesystem::exists(absent));
 
   const nse::app::PresetMaterials materials(absent);
