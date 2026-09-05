@@ -2,8 +2,9 @@
 #
 # WHY THIS EXISTS AT ALL (Phase 9 G5-D1). `nse_app_core` holds the app's LOGIC
 # - the snapshot, the publisher, the run controller, the edit model, the
-# results view-model, the file model - and is added unconditionally beside
-# `cli/`, so it is compiled in the NSE_BUILD_APP=OFF configuration too. That is
+# results view-model, the file model - and is added OUTSIDE the root's
+# `if(NSE_BUILD_APP)` branch, whenever something links it (the GUI, or the
+# tests), so it is compiled in the NSE_BUILD_APP=OFF configuration too. That is
 # what puts the stage's only threaded code inside the sanitiser leg's reach and
 # what keeps the test floors unconditional; it also makes the dependency
 # direction STRUCTURAL rather than stated, because the GUI dependencies are

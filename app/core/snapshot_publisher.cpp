@@ -55,6 +55,16 @@ void SnapshotPublisher::on_progress(const sim::RunProgress &progress,
     // `chunks_done` counts merged chunks - so chunk f has merged when
     // chunks_done > f (G4-D15).
     const bool frozen = progress.chunks_done > invariants_.track_freeze_chunk;
+    // A FROZEN SET IS A REASON NOT TO COPY THE SAME PICTURE TWICE; IT IS NOT A
+    // REASON TO IGNORE THE UI. The recorder's tracks stop changing at the
+    // freeze - what the UI asked to SEE of them does not, and a budget the
+    // publisher answered once and then ignored would leave
+    // `request_track_budget` a request in name only. So a budget that MOVED
+    // since the standing copy is answered by taking the set again; one that
+    // did not still costs nothing, which is what keeps an ordinary run at
+    // exactly one copy.
+    const bool budget_moved =
+        tracks_ != nullptr && asked.max_tracks != copied_budget_;
     // A CANCELLED RUN NEVER REACHES THAT CHUNK, and a picture that stayed
     // blank because the user pressed Stop would be the copy-once rule costing
     // exactly the thing it exists to serve. Claiming has stopped by then, so
@@ -62,12 +72,13 @@ void SnapshotPublisher::on_progress(const sim::RunProgress &progress,
     // handful, bounded by the chunks in flight, and the last of them is the
     // final picture. The count is reported (track_copies()) rather than
     // claimed, and the case for an ordinary run requires it to be 1.
-    if(!frozen_ && (frozen || progress.cancelled))
+    if((!frozen_ && (frozen || progress.cancelled)) || budget_moved)
     {
       auto copied = std::make_shared<TracksSnapshot>();
       decimate_tracks(*copied, *instr.tracks, asked.max_tracks);
       copied->complete = frozen;
       tracks_ = std::move(copied);
+      copied_budget_ = asked.max_tracks;
       frozen_ = frozen;
       track_copies_.fetch_add(1, std::memory_order_relaxed);
     }

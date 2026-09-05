@@ -27,9 +27,11 @@
 #include "snapshot_publisher.hpp"
 
 #include "app_run_fixture.hpp"
+#include "track_state.hpp"
 
 #include "nse/sim/async_run.hpp"
 #include "nse/transport/track_recorder.hpp"
+#include "nse/transport/transport_loop.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -248,6 +250,86 @@ TEST_CASE("publisher: the track vertices are copied exactly once",
   // reshuffling itself as the run grows.
   for(std::size_t t = 1; t < tracks.tracks.size(); ++t)
     CHECK(tracks.tracks[t - 1].history <= tracks.tracks[t].history);
+}
+
+TEST_CASE("publisher: a track budget that moves is answered by the next "
+          "callback",
+          "[app][publisher][tracks]")
+{
+  // THE ONE CASE IN THIS FILE THAT IS NOT A THREADED RUN, and G2-O7 is the
+  // reason: above one thread the callback cadence is a race, so a claim about
+  // WHICH callback answers a request cannot be written against one. The
+  // observer's three parameters are handed in by the case instead - a compiled
+  // cask's own tallies, a recorder holding twelve synthetic tracks, and a
+  // progress the case chooses - which puts the freeze moment and the budget
+  // change exactly where they are asserted. No history is run, deliberately:
+  // this is about which callback answers a request, not about numbers.
+  Scenario scenario = nse_test_app::cask_scenario(8);
+  scenario.tracks.enabled = true;
+  scenario.tracks.caps = nse::transport::TrackCaps{8, 256, 4096};
+  const std::unique_ptr<RunSetup> setup = nse_test_app::compile_cask(scenario);
+
+  constexpr std::uint64_t kChunk = 4;
+  SnapshotPublisher publisher(
+      read_invariants(*setup, scenario.histories, kChunk));
+  // (min(8, 8) - 1) / 4: the set is complete once chunk 1 has MERGED, so the
+  // first callback that can copy is the one reporting chunks_done == 2.
+  REQUIRE(publisher.invariants().track_freeze_chunk == 1);
+
+  nse::transport::TrackRecorder recorder(
+      nse::transport::TrackCaps{32, 64, 4096});
+  constexpr std::size_t kTracks = 12;
+  for(std::uint64_t h = 0; h < kTracks; ++h)
+    nse_test::record_track(recorder, h, 3);
+  const nse::transport::Instrumentation instruments{&recorder};
+
+  const auto callback = [&](std::uint64_t chunks_done) {
+    nse::sim::RunProgress progress;
+    progress.histories_done = chunks_done * kChunk;
+    progress.histories_requested = scenario.histories;
+    progress.chunks_done = chunks_done;
+    progress.chunks_total = 2;
+    publisher.on_progress(progress, setup->tallies().view(), instruments);
+  };
+
+  std::unique_ptr<RunSnapshot> frame;
+  publisher.request_track_budget(3);
+
+  // Before the freeze chunk has merged, nothing is copied - the first half of
+  // the copy-once rule, and the reason a panel draws "tracks arriving".
+  callback(1);
+  REQUIRE(publisher.take(frame));
+  CHECK(publisher.track_copies() == 0);
+  CHECK_FALSE(frame->has_tracks());
+
+  // At the freeze it is copied once, at the budget standing then.
+  callback(2);
+  REQUIRE(publisher.take(frame));
+  REQUIRE(publisher.track_copies() == 1);
+  REQUIRE(frame->has_tracks());
+  CHECK(frame->tracks->tracks.size() == 3);
+  CHECK(frame->tracks->total_tracks == kTracks);
+  CHECK(frame->tracks->complete);
+
+  // A further callback with the budget UNCHANGED copies nothing again, which
+  // is the cost rule the threaded case above pins from the other side.
+  callback(2);
+  REQUIRE(publisher.take(frame));
+  CHECK(publisher.track_copies() == 1);
+  CHECK(frame->tracks->tracks.size() == 3);
+
+  // AND A BUDGET THAT MOVED IS ANSWERED. A frozen set is a reason not to copy
+  // the same picture twice; it is not a reason to leave the slider inert.
+  publisher.request_track_budget(7);
+  callback(2);
+  REQUIRE(publisher.take(frame));
+  CHECK(publisher.track_copies() == 2);
+  REQUIRE(frame->has_tracks());
+  CHECK(frame->tracks->tracks.size() == 7);
+  // ... with the totals still the run's own rather than the picture's.
+  CHECK(frame->tracks->total_tracks == kTracks);
+  CHECK(frame->tracks->total_vertices == recorder.vertices().size());
+  CHECK(frame->tracks->complete);
 }
 
 TEST_CASE("publisher: a run with no recorder publishes no tracks",
