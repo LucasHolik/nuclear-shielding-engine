@@ -14,9 +14,10 @@ quoted was RUN in the session that produced the code, and where a leg was run
 twice (see "the ASan run was restarted" below) the number quoted is the second
 run's, on the tree as it stands.
 
-ONE BRANCH, `claude/part-g5a-implementation-8fcs9f`, five commits, no review
-pass yet. That is a gap in the record rather than a claim that none is needed:
-G4a-G4e each had one or two review passes on the merged result.
+ONE BRANCH, `claude/part-g5a-implementation-8fcs9f`, five commits. The gap this
+paragraph used to record - no review pass - has since been closed: see "THE
+REVIEW PASS" at the foot of this file, which is written against the MERGED
+result the way G4a-G4e's were.
 
 READ THE HEADING. This is PART ONE OF SIX and it ships no feature. After it the
 app is the same program it was - same window, same two panels, same wireframe -
@@ -482,3 +483,98 @@ what it needs: a snapshot to publish into, a publisher to hand the engine, and
 a test directory that runs in every configuration. The first engine call inside
 the frame loop is A5's, and the scripted headless pass every later part is
 driven by is A6's.
+
+
+THE REVIEW PASS
+---------------
+
+WHEN, AND AGAINST WHAT. After the five commits above were merged (PR #144), on
+the merged result, in a separate session on one x86-64 Linux container. Its own
+commits are on `claude/review-changes-txt-ttwy2a`. This is the pass whose
+absence the top of this file used to record as a gap.
+
+ONE DEFECT AND THREE PIECES OF DRIFT.
+
+1. THE TRACK BUDGET WAS ANSWERED ONCE AND THEN IGNORED. This is the defect, and
+   it is a behaviour one rather than a comment one. `request_track_budget` is
+   documented at its declaration as "what the next callback will answer"; the
+   copy-once rule made that false from the freeze callback onwards, because
+   `frozen_` gated the only call to `decimate_tracks`. Every later budget was
+   read into `asked` and dropped. For a recording run the freeze is EARLY - the
+   caps gate recording on the history index, so A3's own copy-once case (96
+   histories, chunk 8, max_histories 8) freezes once the FIRST of its twelve
+   chunks has merged - so almost the whole of a run sits on the wrong side of
+   it, and A5's Tracks panel is where it would have surfaced: a slider that
+   moves and changes nothing.
+   FIXED by asking whether the budget MOVED since the standing copy rather than
+   only whether the set is frozen. A re-copy costs what the first one cost, it
+   happens only when the number actually changed, and an ordinary run - nobody
+   touching the slider - is still exactly one copy, which is what A3's threaded
+   case asserts and what still passes.
+   ITS CASE WAS DRIVEN, on this project's own rule about a check whose failure
+   nobody has seen: with the fix reverted it fails on both halves (copies
+   1 != 2, kept 3 != 7). It is the one case in that file that is NOT a threaded
+   run, and the reason is G2-O7 - above one thread the cadence is a race, so a
+   claim about WHICH callback answers a request cannot be written against one.
+   The observer's three parameters are handed in by the case instead.
+   WHAT IS STILL TRUE AND IS NOW WRITTEN DOWN: it is the NEXT CALLBACK that
+   answers, and a finished run has none, so a budget moved after the run leaves
+   the last picture standing. New entry in docs/edge_cases.txt.
+
+2. `cmake/no_gui_includes.cmake` STILL SAID THE CORE IS "ADDED UNCONDITIONALLY
+   beside `cli/`". The fifth commit made that false and swept four other places
+   that said it (the option's help text, ARCHITECTURE.md, edge_cases.txt, this
+   file); the scan's own header block was missed, which is the one place a
+   reader goes to find out why the check exists at all. Corrected.
+
+3. `app/core/CMakeLists.txt`'s "WHAT IS HERE TODAY" listed three of the four
+   translation units in the `add_library` call five lines below it - the
+   publisher, the stage's only threaded object, was absent from the prose.
+   Corrected.
+
+4. THE MISSING-DATA-DIRECTORY CASE ASKED /tmp FOR A NAME THAT DOES NOT EXIST.
+   `test_storage_cask.cpp` built its absent path from
+   `std::filesystem::temp_directory_path()` and REQUIREd it absent, with a
+   comment saying it was "inside the build tree" - which it was not. /tmp is
+   shared, so any other process (a crashed earlier run, a parallel job, another
+   user on the same runner) can create that name underneath the REQUIRE. Moved
+   under the repository's own data directory, which nothing outside this
+   project writes, and the comment now says what the path is for.
+
+FOUND AND DELIBERATELY NOT FIXED, so it is a decision rather than an oversight:
+
+* A MODE-B MESH SLICE ALLOCATES ONE `std::vector<double>` PER VOXEL, INSIDE THE
+  MERGE CRITICAL SECTION. `fill_mesh_slice`'s energy-binned branch calls
+  `MeshTally::voxel_spectrum`, which returns by value, once per voxel of the
+  plane - rows x cols heap allocations per callback, in the window G5-O3 exists
+  to bound and in the same function whose own comment says it reuses capacity
+  "because this runs inside the merge critical section". It is not wrong, and
+  it is not on today's path: the committed cask's mesh is mode A, which reads
+  one number per voxel and allocates nothing. It is not fixed here because the
+  cheap fix - a reusable buffer filled with `voxel_flux(voxel, bin)` - is a
+  second spelling of `voxel_spectrum`'s body, and the clean one is a
+  span-taking overload on the engine's tally, which is an ENGINE change this
+  stage allows exactly one of (A10's). A15 is the work package that MEASURES
+  what the callback costs; this belongs there, with a number attached, rather
+  than in a review pass with an argument attached.
+
+WHAT WAS RUN HERE, and nothing is quoted that was not:
+  * Release, app OFF (`engine-headless`): 685 tests, 100% passed, before any
+    change - the baseline this pass is against - and again after: 686, 100%
+    passed. The one added test is the new Catch case.
+  * Debug, app ON (`debug-build`): 689 tests, 100% passed, with the per-history
+    energy-conservation assertion live.
+  * `nse_tests --list-tests`: 639 before, 640 after. THE CATCH FLOOR MOVED WITH
+    IT, recomputed rather than nudged, as G5-O7 requires. The [threads] floor
+    did NOT move and the new case does not carry the tag: it is deliberately
+    single-threaded, and tagging a case TSan cannot learn anything from would
+    cost the leg's budget for nothing.
+  * clang-format 22.1.8 clean over every file touched.
+  * the no-GUI scan reports 8 files under app/core and its ctest case passes,
+    as does `ci parity` - no job, platform or floor beyond the Catch one moved.
+
+NOT RUN HERE, named rather than implied: macOS, Windows, both architectures'
+hosted runners, and the sanitiser leg (this pass changes no threading rule -
+the new work happens on the observer's own side of the mutex, which the merge
+lock already serialises - but "it did not need TSan" is an argument, and the
+leg is the check).

@@ -3201,7 +3201,26 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   final picture. The count is reported rather than argued
   (`SnapshotPublisher::track_copies()`) and the ordinary path is pinned at
   exactly 1 by a `[threads]` case that was driven: made to copy per callback,
-  it fails.
+  it fails. The OTHER thing that costs a second copy is the UI moving its track
+  budget, which is deliberate and is the entry below.
+
+* A TRACK BUDGET CHANGED AFTER THE RUN HAS FINISHED CHANGES NOTHING. The
+  publisher answers the budget on the next CALLBACK - it re-takes the track set
+  when the number has moved since the standing copy, which is what stops a
+  frozen set turning `request_track_budget` into a request in name only - and a
+  finished run makes no further callbacks. So a slider moved while a run is
+  live redraws at the next merge, and one moved after it has ended leaves the
+  last picture standing.
+  ACCEPTABLE, and the alternative is worse in the direction this stage cares
+  about: honouring it after the run would mean the UI thread reaching into the
+  recorder itself, which is the engine's object and is only lent to an observer
+  for the duration of one call (run_options.hpp). What the app can do instead
+  it already has - the snapshot carries `total_tracks` beside what it kept
+  (see the budget entry above), so a panel can say "200 of 4812" rather than
+  silently showing a stale fraction. Pinned in tests/app/
+  test_snapshot_publisher.cpp, which drives the callbacks by hand for exactly
+  this reason: above one thread the cadence is a race (G2-O7), so a claim about
+  WHICH callback answers a request cannot be written against a threaded run.
 
 * A MESH SLICE IS UNAVAILABLE, NOT AN EXCEPTION, WHEN THE MASTER TALLY HAS NOT
   SETTLED. Every MeshTally reader refuses an unsettled accumulator, and the
