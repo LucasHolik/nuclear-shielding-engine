@@ -571,15 +571,29 @@ G4 - TRACK CAPTURE (DETAILED PLAN in its own section below, "STAGE G4 -
         GUI stage to edit an engine seam.   [G4c]
   Gate: V-P9e, as refined at G4-D4.
 
-G5 - APP: RUN CONTROL + EDITING
+G5 - APP: RUN CONTROL + EDITING (DETAILED PLAN in its own section at the FOOT
+     of this file, "STAGE G5 - DETAILED IMPLEMENTATION PLAN", which is where an
+     implementer should start; its readiness pass corrects seven things in D9,
+     D15 and V-P9f against the code as it now stands, each marked in place
+     there, and it splits V-P9f between this stage and G6 - see G5-D9. It lands
+     in SIX PARTS, one branch and one review each, split at the risk
+     boundaries: G5a the GUI-free core, G5b run control, G5c results, G5d
+     editing, G5e files, G5f the gate and close-out. Each part has its own
+     gate, stated with it; the one below is the stage's.)
   P9.14 Run panel (histories, seed, threads, chunk, start/stop, progress bar,
         rate, elapsed/ETA) over AsyncRun; snapshot plumbing (D9).
+        [G5a snapshot half, G5b panel half]
   P9.15 Results panel: per-cell spectra with error bars (ImPlot), folded
         doses, FOM, R, largest-score diagnostic, energy-balance readout, CSV
-        export.
+        export.   [G5c]
   P9.16 Geometry / Source / Physics & VR panels with live validation, the
         named presets (D13), scenario new/open/save, recent files.
-  Gate: V-P9f, V-P9j.
+        [G5d editing half, G5e files half]
+  P9.16b The GUI's memory enforcement, promised to G5 by G3-O4 and by D6's "a
+        GUI must not be able to OOM the machine by typing 512 into a box", and
+        named here so the stage's one engine commit is a work package rather
+        than an inference.   [G5d, at A10]
+  Gate: V-P9f (its G5 half, as split at G5-D9), V-P9j.
 
 G6 - APP: 3D VISUALISATION + CLOSE-OUT
   P9.17 Camera (orbit/pan/zoom/reset) + scenario-driven shell rendering.
@@ -6484,6 +6498,15 @@ V-P9e  TRACK FIDELITY. Recorder off = bit-for-bit and RNG-draw-identical
        function of the chunk.
 V-P9f  APP LOGIC. nse_app_core unit tests (camera invariants, colormap
        monotonicity + endpoints, snapshot decimation preserves totals).
+       SPLIT BETWEEN G5 AND G6 AT G5-D9, because two of the three name code
+       that does not exist until G6: the camera and the colormap are D10's,
+       and no wording lets the stage that ships the panels green a test of the
+       renderer it does not ship. G5's half is decimation plus everything
+       G5-D2 pushes out of the panels and into tested functions - the
+       progress arithmetic, the results view-model's identity with the engine's
+       own writers, the edit and validation rules, the footprint, the file
+       round-trips - which is a LARGER half than the wording above suggests.
+       G6 closes the gate whole.
 V-P9g  SCENARIO ROUND-TRIP. write(read(f)) byte-exact on canonical files,
        read(write(s)) field-exact including bit-exact doubles, one hard-error
        test per validation rule, and examples/cask.nse compiles to a geometry
@@ -6497,6 +6520,14 @@ V-P9j  HEADLESS SCRIPTED GUI PASS. nse_app --frames 200 --scenario
        examples/cask.nse --autorun 200 exits 0 with zero GL errors, having
        drawn every new panel at least once (asserted by a frame-coverage
        counter printed at exit), with data present AND absent.
+       IT IS GREEN TWICE, AND THAT IS NOT A WEAKENING (G5-D8). "Every new
+       panel" means every panel that EXISTS, so G5 greens it over the Run,
+       Results, Geometry, Source and Physics & VR panels and G6 greens it
+       again with the Heatmap and Tracks panels added. The mechanism -
+       `--autorun`, the coverage counter, and the app-smoke job running the
+       scripted form in both data arms - lands once, at G5b's A6, so that
+       every part after it is driven by an instrument that already exists
+       rather than by one written at the close to bless what shipped.
 
 Performance (measured and recorded, NOT gated - the Phase 6 precedent):
 thread scaling on the cask kerma arm at 1/2/4/8 threads (expect near-linear;
@@ -7168,3 +7199,805 @@ holding the polyline every particle walked - at any thread count and any chunk
 size, with the same list every time, and with the picture's own completeness
 reported beside it. G5 starts from a finished recorder and an observer that can
 already read one mid-run.
+
+
+
+STAGE G5 - DETAILED IMPLEMENTATION PLAN (part 5 of Phase 9)
+==========================================================
+
+Where the stage sits, in one paragraph. G1 gave the engine a scenario and a
+compile(); G2 gave it a threaded run with progress and cancellation; G3 gave it
+a mesh estimator; G4 gave it a recorder and an observer that can read one while
+the run is still going. Every one of those has exactly ONE consumer today and
+it is nse_cli. G5 is where the second consumer arrives: the app stops being a
+read-only picture of a committed cask and becomes the thing the phase promised
+- edit the scenario, press Run, watch it develop, read the numbers with their
+error bars, save it, and get the identical numbers back from the command line.
+
+WHAT MAKES THIS STAGE DIFFERENT FROM THE FOUR BEFORE IT, and it decides the
+whole shape of the split: NO COMMIT IN G5 CAN MOVE A PHYSICS NUMBER. The app
+scores nothing, samples nothing and touches no loop; the one engine commit in
+the stage (A10) adds a function that multiplies three existing ones. So the
+instrument every earlier stage leaned on - an A/B against the feature switched
+off, bit-for-bit - has nothing to say here, and a plan that just carried the
+old shape forward would ship six parts with no driver.
+
+The claim G5 has to defend instead is a DIFFERENT one, and it is defensible by
+exactly the same standard: THE NUMBERS THE APP DISPLAYS ARE THE NUMBERS THE CLI
+PRINTS, produced by the same engine writers over the same run, and the app's
+CSV export is byte-identical to `nse_cli run --csv` for the same scenario, seed,
+chunk and thread count. That is available because D4 made it available - the
+summation order is a function of (N, C) alone, so the GUI and the CLI are not
+"close", they are equal - and it is what turns "how do you test a GUI phase"
+from a shrug into a case. Everything in this stage is arranged so that as much
+as possible of the app is code that can answer that question with no window
+open.
+
+The failure modes G5 actually has, since they are not the ones the earlier
+gates were built for:
+  * a race between the worker publishing and the frame loop reading;
+  * a use-after-free - a RunSetup replaced or destroyed under a live run, which
+    is what "Apply while running" is if nobody wrote the rule down;
+  * an exception from an engine call reaching the frame loop (G1-O4);
+  * a GUI that lets a user allocate the machine away (D6's "must not be able to
+    OOM by typing 512 into a box", handed over unresolved as G3-O4);
+  * a panel that draws a number nothing produced but the panel itself, which is
+    untestable by construction and is how a GUI comes to disagree with its own
+    engine.
+Each part below owns one of those, and the parts are drawn so that "what can go
+wrong here?" is answered once per PART rather than once per commit.
+
+
+WHAT G5 INHERITS
+----------------
+  * an engine boundary that is already the right width: `AsyncRun` (a run on a
+    thread of its own, cancel flag owned, joins in its destructor, rethrows on
+    wait()), `RunOptions`/`RunProgress`/`RunObserver` (three parameters since
+    G4-D15), `validate()` and `compile()`, and `nse::sim::report`'s writers.
+    None of it needs widening for G5; the stage is a CONSUMER of a seam, not a
+    stage that moves one;
+  * the frozen-track-set property (G4-D15): the recorder's track list is
+    complete and unchanging from the first callback after chunk
+    `(min(max_histories, n_histories) - 1) / chunk` merged. That is the
+    property the copy-once snapshot rule rests on, and it is already asserted
+    engine-side;
+  * the reduction's own arithmetic as functions (G3c-D11): `chunk_count`,
+    `reduction_workers`, `reduction_pool_slots` in `sim`, and
+    `tally::accumulator_mebibytes` / `kBytesPerAccumulator` /
+    `transport::track_reserved_bytes` beside them. G5's memory police is a
+    fourth READER of those, never a fourth transcription;
+  * an app that already loads its cask from `examples/cask.nse` and compiles it
+    to a `sim::RunSetup` non-fatally (G1's C10), with the lifetime rule written
+    at the top of `storage_cask.hpp` in a paragraph that names "a G5 reload
+    path" as the thing that must not get it wrong;
+  * `nse_cli` as a working reference implementation of every number this stage
+    displays - which is what makes G5c's identity test a comparison rather than
+    a fresh derivation;
+  * the review rules the last three stages were held to: A CHECK'S RULES ARE
+    PART OF THE CHECK; A FIX TO A GUARD IS A NEW GUARD; and DRIVE IT.
+
+WHAT G5 LEAVES: an app a user can run a real scenario in, edit, save and read
+numbers out of, with no 3D beyond the wireframe it already draws. G6 draws the
+tracks, the heatmap and the camera. That is the same resting place G2, G3 and
+G4 each had, for the same reason - and the seam is the same one: G5 ships the
+MODEL and the NUMBERS, G6 ships the PICTURES.
+
+
+WHAT future_work.txt SAYS, AND WHY NONE OF IT BLOCKS THIS STAGE
+---------------------------------------------------------------
+Checked entry by entry before the split was written (2026-09-05), so that "is
+any of the register a prerequisite?" is answered once here rather than asked
+again at the branch point. NOTHING IN IT IS A PREREQUISITE FOR G5. Two entries
+touch the stage and neither gates it; the rest are untouched in both
+directions - G5 neither needs them nor makes them worse.
+
+  FW-1 (the pipeline does not run on Windows, and CI never runs it) - G5 reads
+    no raw evaluated data and regenerates nothing; the app consumes the same
+    committed data/processed/*.bin the CLI and the tests already do. The
+    "data absent" arm of G5-D8's smoke is about the non-fatal LOAD contract
+    (G1-D2), not about the pipeline that produced the files.
+  FW-4 and FW-6 (soft spots in the thread-safety checker's self-tests; its
+    wrapper pinned by no test) - both are about the checker, and G5 adds no
+    engine file for it to read. THE STAGE'S NEW THREADED CODE IS DELIBERATELY
+    OUTSIDE ITS SCAN ROOTS (engine/include, engine/src), and that is a
+    decision rather than an omission: the checker's rule is "the ENGINE
+    declares no shared mutable state", and `SnapshotPublisher` exists to hold
+    shared mutable state behind a mutex. Extending the checker to app/core
+    would ask it a question whose right answer is "yes, on purpose". What
+    covers the publisher instead is TSan, which is what G5-D1 is for.
+  FW-5 (the local-CI image name in five places) - G5 adds no sixth front end.
+    A6 edits job BODIES inside runners that already exist, so the entry's own
+    trigger ("worth doing WITH the next front end") is not pulled.
+  FW-7 (no static analyser) - the only entry with a real before-or-after
+    argument, because G5 is the largest single addition of new C++ since Phase
+    7 and FW-7's own recipe is cheaper on a smaller tree: land a narrow
+    .clang-tidy, fix the tree in a commit that does nothing else, widen a
+    family at a time. It is still not a prerequisite, and the recommendation
+    is to do it AFTER: the argument FW-7 makes for its value here is about
+    numerical narrowing, index walks and a flat hot path, and app code is glue
+    and widgets - the part of the tree where that argument has least purchase.
+    If it is wanted first it is its own change before A1 and never a commit
+    inside this stage.
+  FW-8 (nothing measures which code the tests run) - the one entry that would
+    ADD evidence to a claim this stage makes. G5-D2 says every number a panel
+    draws comes from a tested function and G5-O2 admits the coverage counter
+    proves only that a panel DREW; a coverage report over app/core is exactly
+    how a core function nothing exercises would be found. Still not a
+    prerequisite, on FW-8's own terms - it is a local tool read once per phase
+    and explicitly not a gate - and it is booked as optional evidence at A15
+    rather than as work this stage owns.
+
+
+READINESS PASS - WHAT THE CODE SAYS, AND WHERE D9 AND D15 DO NOT MATCH IT
+-------------------------------------------------------------------------
+
+D9, D10, D13 and D15 were written in July, before G2's observer, before G3's
+cap and before G4 gave the observer a third parameter. They have held up better
+than D6 did, but seven things are either wrong against the tree as it stands or
+under-specified in a way that would be settled badly at the keyboard. They are
+listed once here and answered by the decisions below.
+
+  1. D15: "a small nse_app_core static library ... built only under
+     NSE_BUILD_APP=ON, with tests in tests/app/ added to the same nse_tests
+     binary under the same condition". Both halves of the sanitiser leg
+     configure `-DNSE_BUILD_APP=OFF` (sanitise-linux.sh:370 and :388,
+     sanitisers.yml:137 and :212), for a reason that is written at the job and
+     is a good one - the GUI's driver stack is not ours to sanitise. So under
+     D15 as written, the ONE piece of threaded code G5 adds is the one piece of
+     threaded code in the project that TSan can never see. Answered by G5-D1.
+  2. D9: "the observer (worker side) builds an app-side RunSnapshot ... under a
+     mutex". True and no longer sufficient. Since G4-D15 the callback also gets
+     the recorder, it runs INSIDE the merge critical section, and G4-O4 says in
+     as many words that an observer which copies the track set per call turns a
+     progress read into a serialisation point. The rule the snapshot has to be
+     built to is "sizes and counters every call, vertices once". Answered by
+     G5-D3.
+  3. D9 lists seven new panels - Run, Results, Geometry, Source, Physics & VR,
+     Heatmap, Tracks - and does not say which stage each lands in, while the
+     ladder gives G5 three work packages that name four of them and gives G6
+     the rendering. The boundary that actually works is not "which panel" but
+     WHICH HALF OF A PANEL: G5 owns every SPEC (a mesh's extent, resolution and
+     mode are scenario fields, and a resolution box is exactly what G3-O3 says
+     must not ship before the cap is re-checked) and every NUMBER; G6 owns
+     every picture. Answered by G5-D10.
+  4. V-P9f names three things - camera invariants, colormap monotonicity,
+     snapshot decimation preserves totals - and the first two are code that
+     does not exist until G6 (D10's camera and colormap). A gate a stage cannot
+     meet with the code it ships is a gate that gets quietly reinterpreted at
+     the close. Answered by G5-D9, which splits it in writing instead.
+  5. G1-O4 is still open and G5 is where it lands: "compile() throws; the app
+     must never let an exception reach the frame loop". Today the app makes its
+     one engine call BEFORE the window opens (main.cpp constructs
+     PresetMaterials and the cask, then enters the loop), so the risk has never
+     been live. The Run button is the first engine call inside the loop.
+     Answered by G5-D4.
+  6. G3-O4 was handed to G5 explicitly: the pool multiple is REPORTED by the
+     CLI and not ENFORCED anywhere, and enforcement is the GUI's. The engine
+     has every part of the arithmetic (see WHAT G5 INHERITS) but only as
+     functions over a COMPILED run - `mesh->accumulators()`, `recorder->caps()`
+     - and a GUI has to answer "what will this cost" while the user is still
+     typing, which is before there is anything compiled to ask. Answered by
+     G5-D6.
+  7. `app::PresetMaterials` carries five accessors (`relaxation`,
+     `relaxation_error`, `neutron`, `neutron_thermal`, `neutron_error`) that
+     nothing reads, kept at G1 with a comment saying they exist for the G5
+     panels. G5 is that stage: they are consumed or they are deleted, and
+     leaving them is not a third option. Booked at A15.
+
+Everything else in D9 stands as written, including the two halves that matter
+most: ImGui draws only on the main thread and only from a snapshot, and the
+worker never touches ImGui. G5-D1's scan is what makes the second one
+structural rather than a habit.
+
+
+G5 DESIGN DECISIONS (G5-D1 - G5-D10)
+------------------------------------
+
+G5-D1. THE APP'S CORE IS A LIBRARY THE ENGINE-ONLY BUILD ALSO COMPILES
+    (refines D15, whose "built only under NSE_BUILD_APP=ON" is the half that
+    changes).
+    `nse_app_core` holds the app's logic - the snapshot and its decimation, the
+    publisher, the run controller, the edit model, the results view-model, the
+    file model - and depends on `nse::engine` and the standard library and
+    NOTHING ELSE. It is added unconditionally, next to `cli/`, for the reason
+    written at that line of the root CMakeLists: nse_cli "is built in EVERY
+    configuration - including NSE_BUILD_APP=OFF, where it is the headless
+    exercise of the exact run path the GUI drives". The core is the same
+    argument one seam over, and it buys three things D15's spelling cannot:
+      (a) the sanitiser leg reaches it. The publisher is the only new threaded
+          code in the stage and TSan is the only instrument that can see a race
+          in it; the leg is app-OFF and is right to be (readiness item 1);
+      (b) the test floors stay unconditional. Today three process cases sit
+          under `if(TARGET nse_app)` and the floor is stated for the leanest
+          configuration; a stage that added forty conditional Catch cases would
+          push the real inventory a long way above the number that guards it;
+      (c) it makes the dependency direction structural instead of stated. The
+          GUI dependencies are declared only inside the `if(NSE_BUILD_APP)`
+          branch, so a core that builds outside it CANNOT include ImGui: the
+          headers are not there.
+    (c) is checked rather than trusted, because "cannot" is a property of one
+    configuration and the developer's build is the other one: a configure-time
+    scan (the `SUCCEED()` scan's idiom, at the foot of tests/CMakeLists.txt)
+    rejects any `#include` of imgui/implot/GLFW/glad/GL under app/core. THE
+    SCAN GETS ITS OWN NEGATIVE CASE - a planted include must fail the
+    configure - because a check whose rules are part of the check is this
+    project's own rule, twice learned.
+    WHAT IT COSTS, said out loud: NSE_BUILD_APP=OFF stops meaning "no app code
+    is compiled" and starts meaning "no GUI code is compiled". The guarantee
+    people actually rely on - the engine has no GUI dependency, and nothing
+    fetches GLFW in the headless configuration - is untouched, and is the one
+    the root CMakeLists' comment states.
+
+G5-D2. A PANEL IS WIDGETS, AND EVERY NUMBER IT DRAWS CAME FROM A TESTED
+    FUNCTION. This is the SRP line for the stage and the reason G5-D1 is worth
+    the CMake work: if a panel computes, the computation can only be exercised
+    with a window open, and the project's standing convention forbids a test
+    that opens one. So a panel may format, lay out, and call; it may not
+    derive. Progress percentages, ETAs, rates, error bars, folded doses, the
+    footprint figure, the validation message list, the recent-file list -
+    every one of them is a function in `nse_app_core` with a case in
+    `tests/app/`, and the ImGui file is the thin part.
+    THE REVIEW TEST, since "thin" is not a criterion: a panel's `draw()` may
+    contain no arithmetic on engine data beyond formatting for display, and no
+    branch on run state that the controller does not already expose as a named
+    query. A number a reviewer cannot trace to a case in `tests/app/` is a
+    finding, not a style note.
+
+G5-D3. THE SNAPSHOT IS DOUBLE-BUFFERED, AND THE TRACK SET IS COPIED ONCE
+    (discharges G4-O4's residual, and answers readiness item 2).
+    `SnapshotPublisher` implements `sim::RunObserver`. Inside `on_progress` it
+    fills a scratch snapshot and swaps it under its own mutex; the UI thread
+    takes the published one at frame start and owns it for that frame. The
+    contract the engine states is honoured exactly: nothing is stored past the
+    call, nothing is written through the pointers, and it never calls back into
+    the run.
+    WHAT IT COPIES, PER CALL:  progress, the per-cell spectra and their moments
+    (the cask's are ~210 accumulators - this is not the expensive one), the
+    dose figures, and the mesh reduced to THE SLICE THE UI ASKED FOR.
+    WHAT IT COPIES ONCE:  the track vertices. The recorder's set is frozen from
+    a callback the engine can name (G4-D15's formula), so the publisher takes
+    sizes and counters every call and takes the vertices on the first call at
+    which the set is complete - not per callback, which is the exact cost
+    G4-O4 warns about, and not at the end, which would leave the picture blank
+    for the whole run.
+    WHAT TRAVELS THE OTHER WAY:  the slice request (axis + index) and the track
+    budget, as atomics the UI writes and the publisher reads. Nothing else
+    crosses; a request that is out of range when it is honoured is ANSWERED
+    (an empty slice), never thrown - `fold_cell_dose`'s precedent for a stale
+    selection in a panel.
+    DECIMATION CARRIES ITS OWN TOTALS, and that is what V-P9f's "preserves
+    totals" means here: a snapshot showing 200 of 4812 tracks carries both
+    numbers, and so does a mesh slice that dropped 63 of 64 planes. A picture
+    that quietly shows part of the answer is the failure D7 already refused for
+    the recorder ("never silently truncate the picture without saying so"), and
+    the app inherits the rule rather than reinventing it.
+    AND THE CADENCE IS NOT DETERMINISTIC (G2-O7, stated in run_options.hpp for
+    exactly this reader): no panel may derive anything from HOW MANY callbacks
+    arrived, or treat two callbacks as a time base. `RunProgress::seconds` is
+    the clock.
+
+G5-D4. THE FRAME LOOP NEVER SEES AN EXCEPTION (discharges G1-O4).
+    Every engine call the app makes from inside the loop - compile(), start(),
+    wait(), the report writers, the scenario reader and writer - is made by
+    `RunController` or the file model, both of which convert a throw into a
+    message on the model and a state the panel can draw. The panels call only
+    those. `main()` keeps a try/catch around the whole loop as a BACKSTOP that
+    reports and exits non-zero; it is not the policy, and a fix that ends up
+    relying on it is a fix in the wrong place.
+    DRIVEN, NOT ASSERTED: the core's cases inject each failure - a scenario
+    that will not parse, one that parses and will not compile, a data
+    directory with no files, a run that throws mid-flight (AsyncRun rethrows on
+    wait(), G2-D9), and start() called twice - and check that the controller
+    ends in a named state with a message, and that a subsequent Run still
+    works. The last clause is the one that catches a controller that survives
+    the throw by wedging itself.
+
+G5-D5. ONE OWNER OF THE COMPILED RUN, AND APPLY IS THE ONLY PLACE THE POINTER
+    MOVES (D11 spelled out against the lifetime rule).
+    The dangerous thing in this stage is not a wrong number, it is a
+    use-after-free: `AsyncRun` holds `RunSetup&` and the worker writes through
+    it, and every bound Material in that RunSetup is a VIEW into the DataSet
+    (`storage_cask.hpp`'s lifetime paragraph, which names this exact path). So:
+      * the controller owns the `unique_ptr<RunSetup>` and the DataSet outlives
+        it as a class invariant, not as a declaration order in main.cpp;
+      * while a run is in flight the pointer is IMMOVABLE. Editing is allowed
+        and goes to a PENDING scenario (D11); Apply while running is
+        confirm -> request_cancel() -> wait() -> replace -> restart, in that
+        order, with no window in which a live worker holds a replaced setup;
+      * closing, opening another scenario and quitting take the same path.
+    Pinned by cases in `tests/app/`, tagged `[threads]` and therefore inside
+    the tsan job's selection under G5-D1: apply-while-running, open-while-
+    running, destroy-while-running, and cancel-then-apply-then-run-again.
+
+G5-D6. THE FOOTPRINT IS A FUNCTION OF THE SCENARIO, AND THE CLI'S LINE MOVES
+    ONTO IT (discharges G3-O4; answers readiness item 6).
+    New engine free function, beside the three it is made of:
+      struct RunFootprint { std::uint64_t mesh_accumulators; double
+                            bytes_per_copy; std::uint64_t copies;
+                            double total_bytes; };
+      RunFootprint run_footprint(const Scenario &, const RunOptions &);
+    It multiplies `reduction_pool_slots(threads, chunk_count(N, chunk))` by the
+    mesh's accumulators from the SPEC (nx*ny*nz*bins) at
+    `tally::kBytesPerAccumulator`, plus `track_reserved_bytes(caps)` when the
+    scenario records. `nse_cli`'s pre-run block is rewritten to print from it,
+    so the figure a user is refused with, the figure they are told before a
+    run, and the number the pool actually allocates are ONE definition with
+    three readers - which is G3c-D11's rule, applied to the reader G3c-D11
+    could not have: the GUI needs the answer BEFORE compile(), and every
+    existing function takes a compiled object.
+    THE PIN THAT KEEPS THE TWO PATHS HONEST: a case compiles a meshed scenario
+    and asserts `run_footprint(scenario, opts).mesh_accumulators ==
+    setup.tallies().mesh()->accumulators()`, so the spec-side arithmetic and
+    the tally's own cannot drift. The CLI's existing "accurate to under 1%"
+    claim is inherited by that equality rather than re-measured.
+    ENFORCEMENT, which is the half G3-O4 is actually about: the GUI refuses to
+    START a run whose footprint exceeds a budget, and says the number and the
+    thread count that produced it ("6.7 GiB across 17 copies at 16 threads").
+    Refuse, not warn: a warning a user clicks through is D6's box with an extra
+    step. The budget's default and whether it is a fraction of physical memory
+    or a fixed figure is G5-Q2.
+    AND G3-O3 IS RE-CHECKED HERE, IN WRITING: the 2M accumulator default
+    becomes a compatibility constant the moment a resolution box ships, which
+    is A11. G3's close-out already re-checked it against M13's measurements and
+    let it stand; A10 records that re-check as done rather than leaving the
+    obligation to be discovered as an omission at the close.
+
+G5-D7. NO NATIVE FILE DIALOGUE, AND NO NEW DEPENDENCY. Open/Save-As are a path
+    field plus the recent list, drawn in ImGui. Two reasons, either sufficient:
+    the dependency policy (GLFW/ImGui/ImPlot, MIT/zlib, and the engine has
+    none at all), and V-P9j - a native modal opened in a scripted headless pass
+    is a HANG, which is a CI timeout rather than a failure, and the whole point
+    of the scripted pass is that it terminates. The reader's errors already
+    carry line numbers (G1-D7's strictness), so the failure surface is a
+    message, not a dialogue.
+
+G5-D8. THE SCRIPTED HEADLESS PASS IS THE STAGE'S INSTRUMENT, AND IT ARRIVES IN
+    THE SECOND PART RATHER THAN THE LAST. `--autorun N` (run N histories once
+    the window is up, then continue the frame budget) and a FRAME-COVERAGE
+    COUNTER printed at exit - one line per panel with how many frames it drew -
+    land at A6, together with the app-smoke job moving from `--frames 60` to
+    the scripted form. Every part after that is driven by an instrument that
+    already exists, instead of by one written at the close to bless what
+    shipped.
+    THE JOB MOVES IN EVERY HALF IN ONE COMMIT, AND THERE ARE FOUR OF THEM, NOT
+    TWO. `--frames 60` is executed in ci.yml:423, ci-linux.sh:181,
+    ci-linux-docker.sh:177 and ci-mac.sh:146 - the DOCKER runner holds its own
+    job bodies (it is the `.bat` that ports the host half and re-enters the
+    `.sh` inside the container, so the pair is one runner, but that runner is
+    not ci-linux.sh) - and it is QUOTED in three more places that tell a
+    Windows user how to smoke by hand: scripts/README.md:366 and
+    ci-windows.bat:20 and :207, which have no app-smoke job to move but do have
+    a sentence that goes stale. Seven sites, four of them live.
+    ONE COMMIT BECAUSE NOTHING WOULD CATCH THE MISS. `ci parity` reads job
+    NAMES and platforms and never a job's BODY - the property CLAUDE.md states
+    at the thread-safety wrapper - so a runner left on the old 60-frame smoke
+    stays green while quietly no longer reproducing ci.yml, which is the exact
+    drift the parity rule exists to prevent and the one shape of it the check
+    cannot see. Same job name, same platforms, no new job: parity is unaffected
+    by construction, and the four bodies are made to agree by hand, together.
+    BOTH DATA ARMS, because V-P9j asks for "data present AND absent" and
+    because the non-fatal contract (G1-D2) is the app's oldest promise: the
+    smoke runs twice, once against `data/` and once against a directory that
+    does not exist, and both must exit 0 with zero GL errors and full panel
+    coverage.
+
+G5-D9. V-P9f IS SPLIT BETWEEN G5 AND G6, AND THE SPLIT IS WRITTEN DOWN RATHER
+    THAN DISCOVERED (answers readiness item 4). The gate names three things.
+    Snapshot decimation preserving totals is G5's and is green at G5a. Camera
+    invariants and colormap monotonicity are tests of D10's code, which G6
+    writes; nothing in G5 can green them and no wording will change that.
+    G5's half of V-P9f is therefore: decimation preserves totals (A2), the
+    progress/ETA arithmetic (A4), the results view-model's identity with the
+    engine's writers (A7), the edit model's validation and Apply rules (A9),
+    the footprint arithmetic (A10) and the file model's round-trips (A12) - a
+    LARGER half than the gate's wording suggests, because everything G5-D2
+    pushes out of the panels lands in it. The G5 stage gate below names that
+    half; the phase gate keeps V-P9f whole and is G6's to close.
+
+G5-D10. WHAT G5 DOES NOT TOUCH (scope fence; each has its own stage or is
+    already someone's).
+      * No physics, no process, no sampler, no data change. No loop is edited
+        and no tally is added.
+      * No rendering. The camera, the track polylines, the heatmap slice quad
+        and the colormap are D10, and D10 is G6 (P9.17-P9.19). The scene view
+        keeps drawing exactly the wireframe it draws today, from whatever
+        shells the scenario currently holds.
+      * The read-only compiled-tree view (D11's hook) is G6's, at P9.19 where
+        the plan puts it.
+      * The Heatmap and Tracks panels of D9 are G6's as PICTURES; their SPEC
+        editing and their numeric readouts are G5's (readiness item 3).
+      * One engine commit, and it is declared: A10's `run_footprint` plus the
+        CLI line that moves onto it. Nothing else under engine/ or cli/
+        changes in this stage.
+      * O5 / G2-O8 / G3-O7 / G4-O6 (do the standalone drivers retire into
+        nse_cli?) stays G6's, untouched again.
+
+
+G5 IN SIX PARTS (G5a - G5f)
+---------------------------
+
+The criterion is G3's, unchanged and now stated for a stage where it bites
+differently: EACH PART HAS ONE KIND OF FAILURE AND ONE WAY OF BEING DRIVEN.
+G5's five failure kinds are listed at the head of this section; the sixth part
+is the gate and the close-out, which G2c, G3c and G4e each earned the hard way.
+
+  G5a - THE GUI-FREE CORE (A1-A3). The library, its no-GUI scan, `tests/app/`
+        wired into `nse_tests`, and the two pieces of pure logic the whole
+        stage rests on: the snapshot with its decimation, and the publisher
+        that fills it from inside the merge critical section. No panel, no
+        window, no ImGui. Driven by unit tests and, for the publisher, by real
+        threaded runs under `[threads]`.
+  G5b - RUN CONTROL (A4-A6). The controller (the state machine, the AsyncRun
+        lifetime, the exception fence), the Run panel over it, and the scripted
+        headless pass that every later part is driven by. This is the part
+        where an engine call first happens inside the frame loop.
+  G5c - RESULTS (A7-A8). The results view-model and its identity with
+        `nse::sim::report`, then the panel and the CSV export. The failure this
+        part exists to catch is a GUI that disagrees with its own CLI, and the
+        driver is a byte comparison rather than an opinion.
+  G5d - EDITING (A9-A11). The edit model with live validation and D11's Apply
+        semantics, the footprint function and the memory police, and the three
+        editing panels. Two failure kinds meet here and they are the same kind
+        underneath - both are "the user changed something at the wrong moment":
+        a setup replaced under a live run, and a scenario that would allocate
+        the machine away.
+  G5e - FILES (A12-A13). New / open / save / save-as / recent files, over the
+        canonical writer G1 already committed to. Driven by round-trips and by
+        one refusal per failure mode.
+  G5f - THE GATE AND CLOSE-OUT (A14-A16). V-P9j in full over every panel in
+        both data arms, PresetMaterials' five accessors settled, the
+        measurements RUN rather than estimated, and the documents.
+
+G5a BEFORE EVERYTHING for G4a's reason: the thing every later part consumes is
+built and driven standalone first. G5b BEFORE G5c AND G5d because a Results
+panel with no run to show and an Apply that has no run to stop are both
+surfaces without a driver. G5e AFTER G5d because a file model saves an edit
+model, and there is nothing to save before it exists.
+
+G5d AND G5e ARE ONE RELEASE, the way G4d and G4e were: a stage that shipped
+editing with no way to save what was edited would ship the format-with-no-
+consumer defect wearing different clothes. Two branches, two reviews, one
+release.
+
+WHAT EACH PART LEAVES:
+  * after G5a the app is the same program it is today - the core is linked in
+    and nothing calls it - plus a test directory that runs in every
+    configuration. The fifth deliberate resting place of this phase;
+  * after G5b the app can run the scenario it opened, show progress, and stop -
+    with no way to see a result beyond the progress line, and no way to change
+    what is run. This is a legitimate place to stop;
+  * after G5c the numbers are there and provably the CLI's, and the scenario is
+    still whatever the file said;
+  * after G5d the scenario is editable and every edit is policed, and the app
+    cannot yet write one out. NOT a place to stop the stage (see above);
+  * after G5e the loop closes: open, edit, run, read, save, and reproduce from
+    the command line;
+  * after G5f the stage is closed and G6 starts from a working app with a
+    snapshot that already carries decimated tracks and a mesh slice - which is
+    exactly what its renderers consume.
+
+
+G5 WORK PACKAGES, IN COMMIT ORDER (A1 - A16)
+--------------------------------------------
+
+Each numbered item is ONE COMMIT, at the granularity every stage before this
+one used: each either adds a file nothing includes yet, or changes one seam
+with something that says it changed nothing else. The suite is green at every
+commit, in every configuration.
+
+NO COMMIT HERE CAN MOVE A PHYSICS NUMBER, and A10 is the only one that touches
+the engine at all. What replaces the per-commit "can this move a number?"
+question is stated once per part in the gates below: what this part can break,
+and what would catch it.
+
+G5a - THE GUI-FREE CORE (A1-A3)
+...............................
+
+  A1  `nse_app_core`: the target, added unconditionally next to `cli/`
+      (G5-D1), holding the two model files that are already GUI-free -
+      `preset_materials` and `storage_cask` - MOVED, not rewritten.
+      `tests/app/` joins `nse_tests` with its first real case (the committed
+      cask loads and compiles, and reports its error string when the data
+      directory is absent). The no-GUI configure scan lands here with its
+      negative case. ARCHITECTURE.md gains the target's row in this commit,
+      because a new CMake target is a seam (CLAUDE.md).
+  A2  `RunSnapshot` + `decimate`: plain data plus pure functions from
+      (`RunProgress`, `transport::Tallies`, `transport::Instrumentation`) to a
+      snapshot, with the reduced payload and its full totals side by side
+      (G5-D3). Track decimation is FIRST-N-BY-HISTORY, never every k-th: the
+      picture must not reshuffle itself as the run grows. Cases: totals
+      preserved under every decimation budget including 0 and "more than
+      exist"; an out-of-range slice request answers empty; a snapshot built
+      from a run with no mesh and no recorder is valid and says so.
+  A3  `SnapshotPublisher`: the `sim::RunObserver` implementation, the double
+      buffer, the mutex, the copy-once track rule keyed on G4-D15's frozen-set
+      formula, and the atomic slice/budget requests. Cases carry `[threads]`
+      and drive a real threaded `Simulation::run` through it: the published
+      snapshot is never torn, the vertices are copied exactly once (counted by
+      a test hook, not inferred), and the final published snapshot's numbers
+      equal the `RunResult`'s (the one thing the observer's stream guarantees,
+      G2-O7).
+
+G5a GATE: the four configurations (Debug/Release x app ON/OFF) all build and
+all run `tests/app/`; the no-GUI scan fails the configure on a planted ImGui
+include; the process-case, Catch and `[threads]` floors move by exactly what
+was added, with the lean count recomputed rather than estimated (the rule at
+the foot of tests/CMakeLists.txt); `nse_app` is the same program it was - the
+existing 60-frame smoke still passes unchanged, which is this part's A/B.
+
+G5b - RUN CONTROL (A4-A6)
+.........................
+
+  A4  `RunController` in the core: the state machine (idle / compiling /
+      running / cancelling / finished / failed), ownership of the RunSetup and
+      the AsyncRun under G5-D5's invariant, the progress/rate/ETA arithmetic,
+      and the exception fence of G5-D4 with its injected-failure cases. No
+      ImGui: this is the Run button with the button taken off.
+  A5  The Run panel and the frame loop: `main.cpp` restructured so the loop
+      swaps in a snapshot at frame start and hands it to the panels;
+      histories / seed / threads / chunk widgets, start and stop, the progress
+      bar, rate, elapsed and ETA. Widgets only (G5-D2).
+  A6  `--autorun N`, the frame-coverage counter, and the app-smoke job moved to
+      the scripted form in ci.yml, ci-linux.sh and ci-mac.sh in this one commit
+      (G5-D8), plus process cases for the new flag mirroring `--frames`' three
+      refusals.
+
+G5b GATE: an engine call now happens inside the frame loop and no failure of it
+can reach the loop - driven by A4's injected failures and by an `--autorun` run
+against a data directory that does not exist, which must still exit 0 with full
+panel coverage; the scripted pass exists and runs in CI on Linux and macOS in
+BOTH data arms; `ci parity` green with no job added or renamed; the app
+terminates under `--frames`/`--autorun` in every case, because a GUI job that
+hangs costs a whole runner.
+
+G5c - RESULTS (A7-A8)
+.....................
+
+  A7  The results view-model in the core: per-cell rows, per-species spectra
+      with error bars, folded doses, FOM, R, the largest-score diagnostic and
+      the energy-balance readout - each one a function over the snapshot or the
+      RunResult. THE CASE THAT MATTERS is the identity: for a committed
+      scenario at a fixed seed, every value the view-model produces equals the
+      value `nse::sim::report`'s writers produce for the same run, field by
+      field. Not "within a tolerance" - equal, because it is the same
+      accumulator read twice.
+  A8  The Results panel (ImPlot spectra with error bars, the cell table, the
+      readouts) and the CSV export, which calls the ENGINE writers and writes
+      the same files `nse_cli run --csv` writes. The export path itself is a
+      core function taking a directory, so the case can call it with no window;
+      the button calls the same function.
+
+G5c GATE: every number the panel can draw is produced by a core function that
+has a case comparing it to the engine's own writer; the app's export directory
+is BYTE-IDENTICAL to `nse_cli run --csv`'s for the same scenario, seed, chunk
+and thread count (available by D4, and this is the stage's clearest use of it);
+a run that produced nothing (zero histories, or a tally switched off) draws
+empty rather than drawing zeros that look like measurements.
+
+G5d - EDITING (A9-A11)
+......................
+
+  A9  The edit model in the core: the working `Scenario`, the dirty flag, live
+      `validate()` with its message list, revert, and D11's pending-while-
+      running rule with Apply's confirm -> cancel -> wait -> replace -> restart
+      sequence. Cases per G5-D5, tagged `[threads]`: apply-while-running,
+      open-while-running, destroy-while-running, cancel-then-apply-then-run.
+  A10 `sim::run_footprint` (the stage's one engine commit) with the CLI's
+      pre-run block rewritten onto it and the spec-vs-compiled equality case;
+      the GUI's budget policy in the core, refusing rather than warning; and
+      G3-O3's re-check of the 2M default recorded as done (G5-D6).
+  A11 The Geometry, Source and Physics & VR panels over the edit model:
+      add / remove / reorder shells with radius, half height, material and
+      importance; source kind, species, spectrum and geometry; the physics and
+      VR switches with D13's recommended electron set as a ONE-CLICK NAMED
+      PRESET; and the mesh and track spec boxes, policed by A10's budget.
+
+G5d GATE: no edit sequence can replace or destroy a RunSetup a run holds, and
+the four `[threads]` cases say so rather than the design saying so; Apply's
+sequence is a case, not a claim; a scenario over budget is refused with the
+same number the CLI prints for it; D13's preset sets exactly the switch set the
+decision names, asserted field by field against the scenario; validate() runs
+every frame and the frame time says it can (measured at A15, not gated here).
+
+G5e - FILES (A12-A13)
+.....................
+
+  A12 The file model in the core over `sim::read_scenario` / `write_scenario`:
+      new, open, save, save-as, the dirty-close guard, and the recent list
+      (cap, de-duplicate, prune what no longer exists). THE ROUND-TRIP RULE:
+      what the app saves is what `nse_cli print` emits for the same scenario,
+      byte for byte - G1 already committed to a canonical form and this stage
+      does not get a second writer.
+  A13 The menu bar, the path field and the recent list (G5-D7), and the error
+      surface: a reader error reaches the user with its line number and the app
+      keeps the model it had. Headless runs (`--frames` / `--autorun`) never
+      write the recent file.
+
+G5e GATE: save-then-reopen is field-exact including bit-exact doubles, and the
+saved bytes equal `nse_cli print`'s; every reader failure is a message with a
+line number and a model left standing, one case per failure mode; a headless
+run leaves no file behind, asserted by a process case rather than by intent.
+
+G5f - THE GATE AND CLOSE-OUT (A14-A16)
+......................................
+
+  A14 V-P9j in full: the coverage counter asserts that EVERY panel this stage
+      ships drew at least once, in both data arms, and the smoke invocations in
+      ci.yml and both runners assert it rather than printing it.
+  A15 `PresetMaterials`' five accessors settled - consumed by the panels or
+      deleted, with the commit message saying which and why (readiness item 7)
+      - and the measurements RUN: frame time during a live run at the cask's
+      rate, the publisher's cost per callback (G5-O3's number), and validate()'s
+      cost per frame at the cask's shell count. IF FW-8's local coverage script
+      exists by then, a read over app/core goes in the record beside them - as
+      evidence for G5-D2's claim, never as a gate, which is FW-8's own term.
+  A16 Close-out: ARCHITECTURE.md (the app's core/GUI split and the panel
+      growth), docs/edge_cases.txt (the behaviours this stage introduces -
+      refuse-over-budget, the copy-once track rule's visible consequence, the
+      headless no-write rule), README run instructions, and this plan's
+      G5 AS-LANDED record.
+
+G5f GATE: the stage gate below, item by item.
+
+
+THE FILE INVENTORY, PER COMMIT
+------------------------------
+Scaffolding, in the sense the head of this file defines: it is spent the moment
+the part lands and is condensed then.
+
+G5a
+  A1  app/core/ (new, holding app/src/model/'s two files), app/CMakeLists.txt,
+      CMakeLists.txt, tests/app/ (new), tests/CMakeLists.txt, ARCHITECTURE.md.
+  A2  app/core/run_snapshot.{hpp,cpp}, tests/app/.
+  A3  app/core/snapshot_publisher.{hpp,cpp}, tests/app/.
+G5b
+  A4  app/core/run_controller.{hpp,cpp}, tests/app/.
+  A5  app/src/ui/run_panel.{hpp,cpp}, app/src/ui/ui.{hpp,cpp},
+      app/src/main.cpp, app/CMakeLists.txt.
+  A6  app/src/main.cpp, app/src/ui/ui.cpp, .github/workflows/ci.yml,
+      scripts/ci-linux.sh, scripts/ci-linux-docker.sh, scripts/ci-mac.sh,
+      scripts/README.md, scripts/ci-windows.bat (the last two are the by-hand
+      smoke line, not a job), tests/CMakeLists.txt.
+G5c
+  A7  app/core/results_view.{hpp,cpp}, tests/app/.
+  A8  app/src/ui/results_panel.{hpp,cpp}, app/src/ui/ui.{hpp,cpp},
+      app/core/results_export.{hpp,cpp}, app/CMakeLists.txt, tests/app/.
+G5d
+  A9  app/core/edit_model.{hpp,cpp}, app/core/run_controller.{hpp,cpp},
+      tests/app/.
+  A10 engine/include/nse/sim/simulation.hpp, engine/src/sim/simulation.cpp,
+      cli/src/main.cpp, app/core/budget.{hpp,cpp}, tests/engine/sim/,
+      tests/app/.
+  A11 app/src/ui/geometry_panel.{hpp,cpp}, app/src/ui/source_panel.{hpp,cpp},
+      app/src/ui/physics_panel.{hpp,cpp}, app/src/ui/ui.{hpp,cpp},
+      app/CMakeLists.txt.
+G5e
+  A12 app/core/file_model.{hpp,cpp}, tests/app/.
+  A13 app/src/ui/ui.{hpp,cpp}, app/src/main.cpp, tests/CMakeLists.txt.
+G5f
+  A14 .github/workflows/ci.yml, scripts/ci-linux.sh, scripts/ci-linux-docker.sh,
+      scripts/ci-mac.sh, app/src/ui/ui.cpp.
+  A15 app/core/preset_materials.{hpp,cpp} (or its deletion), app/src/ui/,
+      plan.txt.
+  A16 ARCHITECTURE.md, docs/edge_cases.txt, README.md, plan.txt.
+
+
+G5 STAGE GATE
+-------------
+
+G5 is done when all six part gates are green AND, re-checked at the close on
+the source the stage lands on:
+  * V-P9f's G5 HALF is green as G5-D9 names it - decimation, the progress
+    arithmetic, the results identity, the edit and validation rules, the
+    footprint, the file round-trips - with the camera and colormap halves named
+    as G6's rather than quietly dropped;
+  * V-P9j is green in full for the panels this stage ships: `nse_app
+    --frames 200 --scenario examples/cask.nse --autorun 200` exits 0 with zero
+    GL errors and full panel coverage, in BOTH data arms, on Linux and macOS;
+  * the full suite is green in Debug and Release with NSE_BUILD_APP ON and OFF,
+    and `tests/app/` runs in all four;
+  * the sanitiser leg is green on both jobs, with the tsan job's `-L threads`
+    selection now covering the publisher and the apply-while-running cases -
+    the thing G5-D1 exists to make possible;
+  * `ci parity` is green, with app-smoke's body changed in both halves and no
+    job added, renamed or moved between platforms;
+  * the app's CSV export is byte-identical to `nse_cli run --csv` for the
+    committed cask at a fixed seed, chunk and thread count, and the app's saved
+    scenario is byte-identical to `nse_cli print`'s;
+  * no engine change beyond A10's declared one, verified by reading the stage's
+    diff over engine/ and cli/ rather than by remembering;
+  * the measurements exist and were run;
+  * ARCHITECTURE.md, docs/edge_cases.txt and README.md are updated in the same
+    change as the code they describe.
+
+WHAT IS TRUE AT THE CLOSE THAT IS NOT TRUE NOW: a user opens the app with no
+arguments, edits the cask and its source, presses Run, watches the progress and
+the spectra develop with their error bars, stops it, saves the scenario, and
+gets the identical numbers back from `nse_cli run`. What is still missing is
+every PICTURE - tracks, the heatmap, the camera - and that is G6.
+
+
+G5 RISKS / OPEN QUESTIONS (G5-O1 - G5-O8)
+-----------------------------------------
+
+G5-O1. THE PUBLISHER IS THE STAGE'S ONLY RACE, AND TODAY'S SANITISER LEG CANNOT
+    SEE IT. Both halves of the leg configure NSE_BUILD_APP=OFF for a reason
+    that is sound (the GUI's driver stack is not ours to sanitise), so under
+    D15's spelling the one new threaded object in Phase 9's last engine-facing
+    stage would be swept by nothing. G5-D1 is the mitigation and it is
+    structural: the core builds in the OFF configuration, so `ctest -L threads`
+    reaches it with no change to the leg at all. IF G5-Q1 GOES THE OTHER WAY
+    this risk is unmitigated, and the honest consequence - stated here so it is
+    a decision and not an oversight - is that the publisher's races would be
+    caught only by review.
+G5-O2. THE COVERAGE COUNTER PROVES A PANEL DREW, NOT THAT IT DREW THE RIGHT
+    THING. This is G1's residual restated at the stage that inherits it: no
+    test asserts what a panel DISPLAYS. G5-D2 is the whole answer available -
+    push everything a panel could get wrong into a function that has a case,
+    and leave the panel with nothing but formatting - and it is a mitigation
+    rather than a discharge. What remains uncovered is layout, widget wiring
+    and the mapping from a widget to the field it edits; the last of those is
+    the one that could silently edit the wrong shell, and A11's review should
+    treat it as the place to look.
+G5-O3. THE OBSERVER RUNS INSIDE THE MERGE CRITICAL SECTION, SO THE SNAPSHOT'S
+    COST IS THE REDUCTION'S. G4-O4's residual, now owned. The design bounds it
+    (copy-once tracks, a slice rather than a mesh, ~210 accumulators of
+    spectra) but the number is not known until it is measured at A15, and the
+    knob if it is wrong is `observer_interval_seconds`, not a redesign. A fast
+    photon-only run is the stressing case, not the cask.
+G5-O4. THE 2M CAP BECOMES A COMPATIBILITY CONSTANT AT A11. G3-O3 has said so
+    twice; A10 records the re-check. After that, changing it changes what
+    committed scenarios mean.
+G5-O5. A SCENARIO CAN BE EDITED INTO SOMETHING THE DATA CANNOT SERVE. The app
+    is non-fatal about missing libraries (G1-D2) and the edit model lets a user
+    select a material or switch on neutrons that the loaded DataSet cannot
+    bind. validate() is a scenario check, not a data check, so the refusal must
+    come from compile() and be reported as a message - the same fence as
+    G5-D4's. Named here because "it validated and then failed to compile" looks
+    like a bug in validate() and is not.
+G5-O6. NSE_BUILD_APP=OFF STOPS MEANING WHAT IT MEANT. Under G5-D1 the headless
+    configuration compiles app code (not GUI code). The guarantee that matters
+    is untouched and is checked by the scan and by the dependency gating, but
+    the NAME is now slightly wrong, and a future reader will assume the old
+    meaning. The option's help text and the root CMakeLists' comment are
+    corrected at A1 rather than left to be inferred.
+G5-O7. THE FLOORS MOVE MORE IN THIS STAGE THAN IN ANY BEFORE IT. `tests/app/`
+    is a new source of Catch cases, the `--autorun` refusals are new process
+    cases, and the publisher and edit cases are new `[threads]` cases. All three
+    floors are stated for the leanest configuration and all three become
+    unconditional under G5-D1, so the lean count must be RECOMPUTED at A1 and
+    again at the close, never estimated - the rule the foot of
+    tests/CMakeLists.txt states, and the slack it warns about is exactly what a
+    stage this size would leave.
+G5-O8. G2-O8 / G3-O7 / G4-O6 (do the standalone drivers retire into nse_cli?)
+    is untouched again and is still G6's.
+
+
+STILL OPEN, AND THEY ARE LUCAS'S
+--------------------------------
+
+G5-Q1. DOES `nse_app_core` BUILD IN EVERY CONFIGURATION (G5-D1), OR STAY BEHIND
+    NSE_BUILD_APP=ON AS D15 WROTE IT? The plan above is written to the first
+    answer and the argument is at G5-D1: it is nse_cli's argument one seam
+    over, it is what puts the stage's only threaded code inside the sanitiser
+    leg's reach, and it keeps three test floors unconditional. What changes if
+    the answer is the second: A1 shrinks (the core goes under the existing
+    branch), G5-O1 is unmitigated, and every case in `tests/app/` becomes
+    conditional - which means the floors guard a smaller suite than the one
+    that runs. Answer before A1, since it is A1.
+G5-Q2. WHAT IS THE MEMORY BUDGET THE GUI REFUSES ABOVE (G5-D6)? Three
+    candidates: a fixed figure (simple, wrong on both a laptop and a
+    workstation), a fraction of physical memory (right in spirit, and a new
+    platform query in a project that has none), or the cap already in the
+    scenario - `max_accumulators` x the pool multiple - which needs no new
+    input at all and refuses exactly what G3-D6 already decided was too much,
+    scaled by the thread count the user chose. The plan assumes the third
+    unless told otherwise, and A10 is where it is spelled.
+G5-Q3. DO RECENT FILES PERSIST BETWEEN SESSIONS, AND WHERE? Persisting means a
+    file in a user config directory and therefore a small platform surface
+    (XDG_CONFIG_HOME / %APPDATA% / ~/Library/Application Support) that nothing
+    in this project currently has. The plan assumes YES with two rules that
+    keep it testable: the path is overridable by an environment variable the
+    way the data directory already is, and a headless run (`--frames` or
+    `--autorun`) never writes it. If the answer is no, A12 keeps the list
+    in-session and A13's process case becomes trivial.
