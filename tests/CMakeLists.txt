@@ -89,11 +89,12 @@ add_executable(nse_tests
 # needs.
 find_package(Threads REQUIRED)
 # nse_app_core is here on nse_cli_io's precedent one target over: it is a front
-# end's library, built in every configuration (Phase 9 G5-D1), so linking it
-# into the test binary needs no new plumbing and no `if(TARGET ...)` guard -
-# which is what keeps the Catch and [threads] floors below counting the suite
-# that actually runs rather than a smaller conditional one. NSE_TEST_DATA_DIR
-# and NSE_EXAMPLES_DIR are already compiled in below, and are what tests/app/
+# end's library with no GUI in it (Phase 9 G5-D1), and the root CMakeLists
+# builds it whenever the GUI or the tests need it - so linking it into the test
+# binary needs no new plumbing and no `if(TARGET ...)` guard, which is what
+# keeps the Catch and [threads] floors below counting the suite that actually
+# runs rather than a smaller conditional one. NSE_TEST_DATA_DIR and
+# NSE_EXAMPLES_DIR are already compiled in below, and are what tests/app/
 # reads.
 target_link_libraries(nse_tests PRIVATE
   nse::engine nse_cli_io nse_app_core nse_warnings Catch2::Catch2WithMain
@@ -535,7 +536,8 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # count, and by G5a the binary registered 626 - 176 cases of slack in the guard
 # whose entire job is to notice a platform, or a stage, silently dropping them.
 # Every Catch case in this project is unconditional (nse_tests is the same
-# binary in every configuration, and since G5-D1 tests/app/ is inside it too),
+# binary wherever tests are built, and since G5-D1 tests/app/ is inside it
+# too),
 # so the lean count IS the count: 626 on this host after A1, counted with
 # `nse_tests --list-tests` rather than estimated from a diff. A2's snapshot
 # cases took it to 634 and A3's publisher cases to 639. It moves again at the

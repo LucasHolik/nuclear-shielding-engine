@@ -1050,9 +1050,13 @@ support libraries, `nse_cli_io` and `nse_app_core`):
   can drive, which needs no device and behaves identically on every platform.
   The process cases against `/dev/full` remain, and pin the other half: that
   `main()` actually routes each command's exit through it.
-- `nse_app_core` — the app with the GUI taken off (Phase 9 G5-D1), and the
-  second target added **unconditionally** beside `nse_cli` for the same reason
-  that one is: it is the part of a front end that can be exercised headlessly.
+- `nse_app_core` — the app with the GUI taken off (Phase 9 G5-D1), added
+  **outside** the `NSE_BUILD_APP` branch for the same reason `nse_cli` sits
+  outside it: it is the part of a front end that can be exercised headlessly.
+  It is built whenever something links it — the GUI, or the tests — and by
+  nothing else: `nse_cli` links the engine and `nse_cli_io` alone, so a
+  CLI-only build (`-DNSE_BUILD_APP=OFF -DNSE_BUILD_TESTS=OFF`) compiles no app
+  code at all.
   It links `nse::engine` and the standard library and nothing else, and it buys
   three things a core behind `NSE_BUILD_APP` could not — the **sanitiser leg
   reaches it** (both halves of that leg configure the app OFF, deliberately, and

@@ -34,8 +34,9 @@ user runs, edits and saves. Everything later in the stage consumes two things
 that do not exist yet - a SNAPSHOT of a live run, and the PUBLISHER that fills
 it from inside the engine's merge critical section - and both are threaded,
 GUI-free logic that can be driven with no window open. G5a builds the place
-they live (a library the engine-only build also compiles), proves that place
-cannot take a GUI dependency, and lands the two pieces with their cases.
+they live (a library the headless build compiles too, which is what the
+sanitisers need), proves that place cannot take a GUI dependency, and lands the
+two pieces with their cases.
 
 
 THE COMMITS
@@ -48,6 +49,7 @@ A2  a0842aa  G5a A2: the run snapshot, its decimation, and the totals it
 A3  5e9b1aa  G5a A3: the snapshot publisher, driven by real threaded runs
     f324a7e  G5a: the edge-case behaviours this part introduces
     b7db31e  G5a: index each tally by its own bound, not by the one beside it
+    (this) G5a: build the app's core only where something links it
 
 One commit per work package, in the plan's order and within the plan's scope
 check; the suite is green at each. THE LAST TWO ARE NOT WORK PACKAGES AND ARE
@@ -71,11 +73,35 @@ buys three things a core behind the GUI switch could not:
     NSE_BUILD_APP=OFF, for a reason written at the job and a good one, and A3's
     publisher is the only new threaded object in the stage - TSan is the only
     instrument in this project that can see a race in it;
-  * the test floors stay unconditional. `tests/app/` is inside `nse_tests` in
-    every configuration, so the Catch and [threads] floors guard the suite that
-    actually runs rather than a smaller conditional one;
+  * the test floors stay unconditional. `tests/app/` is inside `nse_tests`
+    wherever tests are built at all, so the Catch and [threads] floors guard
+    the suite that actually runs rather than a smaller conditional one;
   * the dependency direction becomes structural: with the app OFF the GUI
     headers are not on disk at all.
+
+BUILT WHEN SOMETHING LINKS IT, WHICH IS THE GUI OR THE TESTS. Outside the GUI
+branch is not the same as unconditional, and the difference is Lucas's, taken
+during the review of this part: `nse_cli` does not link this library - its link
+line is `libnse_engine.a` and `libnse_cli_io.a`, read off the generated build
+rather than assumed - so a build that has neither the GUI nor the tests has no
+consumer for it and now compiles none of it. The root CMakeLists spells the two
+consumers out (`if(NSE_BUILD_APP OR NSE_BUILD_TESTS)`), so adding a third means
+naming it there. What that leaves is the table below, verified by configuring
+all four:
+
+  app ON,  tests ON   core compiled, linked by nse_app and nse_tests
+  app OFF, tests ON   core compiled, linked by nse_tests - the headless CI job
+                      and BOTH sanitiser jobs, which is what keeps the leg's
+                      reach over the publisher
+  app ON,  tests OFF  core compiled, linked by nse_app
+  app OFF, tests OFF  NOT COMPILED - no app/ directory in the build tree at
+                      all, and the build is engine + CLI
+
+The sanitiser argument survives intact because that leg builds tests; what goes
+away is four translation units compiled into a CLI-only build that would never
+have linked them (3.4 s on four cores, a 191 KB archive - measured, not
+estimated, and small either way: the point is that it had no consumer, not that
+it was expensive).
 
 WHAT THE MOVE COST, since "moved" is not free. The two files were included as
 `"model/..."` off `nse_app`'s private `src` directory, so the move re-spells
@@ -297,17 +323,24 @@ nobody has ever seen.
 DIVERGENCES FROM THE PLAN, AND DECISIONS TAKEN WITHOUT AN ANSWER
 ----------------------------------------------------------------
 
-1. G5-Q1 IS LUCAS'S AND WAS NOT ANSWERED BEFORE A1. The plan says "Answer
-   before A1, since it is A1", and offers two spellings: the core built in
-   every configuration (G5-D1) or kept behind NSE_BUILD_APP=ON (D15 as
-   written). THE PLAN IS WRITTEN TO THE FIRST and this part implements the
-   first. That is the plan's own default and its argument is at G5-D1, but it
-   was a decision taken in the absence of the answer and it is the one thing
-   here that would be expensive to reverse: A1 shrinks, every case in
-   tests/app/ becomes conditional, the two floors guard a smaller suite than
-   the one that runs, and G5-O1 - the publisher's races caught by review alone
-   - goes unmitigated. If the answer is the second, this part is where it has
-   to change.
+1. G5-Q1 IS LUCAS'S, AND IT HAS NOW BEEN ANSWERED - but not before A1, and the
+   answer is a THIRD spelling rather than either of the two the plan offers.
+   The plan gives "built in every configuration" (G5-D1) or "behind
+   NSE_BUILD_APP=ON" (D15 as written), says "answer before A1, since it is A1",
+   and is written to the first; A1 landed as the first, in the absence of the
+   answer. The question put back was the right one - if the CLI does not link
+   it, why compile it there at all - and the answer taken is: OUTSIDE the GUI
+   branch, so the sanitiser leg keeps its reach, but built only when something
+   LINKS it, which is the GUI or the tests. A CLI-only build now compiles no
+   app code.
+   WHAT WAS WEIGHED AND NOT TAKEN, so the decision is not re-litigated later:
+   moving the sanitiser leg to NSE_BUILD_APP=ON would also have worked - the
+   leg never RUNS the GUI, so the reason written at that job (software GL
+   leaks by design and would bury the report) does not bite - but it would put
+   GLFW/ImGui/ImPlot inside an instrumented build that executes none of them,
+   need the GUI packages installed in a workflow that installs none, and be an
+   edit to both halves of a leg this part otherwise leaves untouched. The
+   conditional costs one `if`.
 
 2. THE CATCH FLOOR MOVED BY MORE THAN WHAT WAS ADDED: 450 to 639. That is
    G5-O7's instruction ("RECOMPUTED at A1 and again at the close, never
@@ -397,6 +430,11 @@ above is the SECOND run's, on the final tree, and its job exited 0.
 THE REST OF THE GATE:
   * the no-GUI scan fails the configure on a planted ImGui include AND passes
     on the tree as it stands - by the case, on six patterns, and by hand;
+  * all four combinations of the two build switches configure, and the two
+    standing ones run: app OFF/tests ON 685 and app ON/tests ON 688, both 100%
+    passed after the conditional above; app ON/tests OFF and app OFF/tests OFF
+    configure clean, and the last builds engine + CLI with no app/ directory in
+    the build tree;
   * the Catch and [threads] floors moved with the lean count RECOMPUTED (see
     divergence 2); the process-case floor did not move;
   * `nse_app` is the same program it was, which is this part's A/B: the
