@@ -1,6 +1,6 @@
 #include "ui/geometry_panel.hpp"
 
-#include "model/storage_cask.hpp"
+#include "storage_cask.hpp"
 
 #include <imgui.h>
 

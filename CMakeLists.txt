@@ -9,7 +9,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(NSE_BUILD_APP "Build the GUI application (pulls in GLFW/ImGui/ImPlot)" ON)
+# OFF means "no GUI code is compiled", NOT "no app code is compiled" (G5-D1,
+# and G5-O6 is the note about what that costs the name). What this switch
+# decides is whether the window, the panels and the renderer are built and
+# whether GLFW/ImGui/ImPlot are fetched at all. The app's GUI-free core is
+# built whenever something links it — the GUI, or the tests — so with both
+# switches OFF no app code is compiled at all; see the branch further down.
+option(NSE_BUILD_APP "Build the GUI application (pulls in GLFW/ImGui/ImPlot; the app's GUI-free core in app/core/ is also built when the tests are)" ON)
 option(NSE_BUILD_TESTS "Build the engine unit tests" ON)
 option(NSE_WERROR "Treat warnings as errors (ON in CI)" OFF)
 option(NSE_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
@@ -231,10 +237,34 @@ add_subdirectory(engine)
 # run path the GUI drives.
 add_subdirectory(cli)
 
+# nse_app_core (Phase 9 G5-D1): the app's LOGIC, with no GUI in it. OUTSIDE the
+# GUI branch below, because the thing that needs it there is the SANITISER LEG:
+# both of its jobs configure NSE_BUILD_APP=OFF, deliberately, and the app's
+# snapshot publisher is the only new threaded object in stage G5 — so a core
+# hidden behind that switch would be the one piece of threaded code in the
+# project TSan could never see. It also keeps tests/app/ inside the test floors
+# in every configuration that has tests at all.
+#
+# BUILT WHEN SOMETHING LINKS IT, WHICH IS THE GUI OR THE TESTS, and not
+# otherwise. `nse_cli` does not link it — its link line is the engine and
+# nse_cli_io, and nothing else — so a CLI-only build
+# (-DNSE_BUILD_APP=OFF -DNSE_BUILD_TESTS=OFF) compiles no app code at all,
+# rather than compiling four translation units nothing in that build consumes.
+# The condition is therefore the two consumers, spelled out: adding a third
+# means naming it here.
+#
+# app/core/CMakeLists.txt says the rest, and CHECKS the GUI-free claim rather
+# than stating it.
+if(NSE_BUILD_APP OR NSE_BUILD_TESTS)
+  add_subdirectory(app/core)
+endif()
+
 if(NSE_BUILD_APP)
   # GUI dependencies are declared only inside this branch: with
   # NSE_BUILD_APP=OFF they are never even downloaded, which is the
-  # structural guarantee that the engine has no GUI dependencies.
+  # structural guarantee that the engine has no GUI dependencies — and, since
+  # G5-D1, what makes app/core's GUI-freedom structural too: a library compiled
+  # outside this branch cannot include a header that was never fetched.
   include(cmake/glfw.cmake)
   include(cmake/imgui.cmake)
   include(cmake/implot.cmake)

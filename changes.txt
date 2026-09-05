@@ -1,0 +1,484 @@
+STAGE G5a - THE GUI-FREE CORE (A1-A3 of G5)
+===========================================
+
+WHAT THIS FILE IS. The working record of G5a, in the place G1, G2, G3a-c and
+G4a-e kept theirs. It is not a second copy of plan.txt: plan.txt's stage record
+is the SUMMARY a later stage reads, and this is the seam-by-seam detail behind
+it. It RETIRES the way its predecessors did - whatever here is still worth
+keeping goes into plan.txt at the stage's close (A16) and this file goes away.
+
+WHEN IT WAS WRITTEN, said rather than left to be inferred: after the five
+commits below were on the branch and every gate leg had reported, but before
+the pull request was opened. Nothing in it is reconstructed - every number
+quoted was RUN in the session that produced the code, and where a leg was run
+twice (see "the ASan run was restarted" below) the number quoted is the second
+run's, on the tree as it stands.
+
+ONE BRANCH, `claude/part-g5a-implementation-8fcs9f`, five commits, no review
+pass yet. That is a gap in the record rather than a claim that none is needed:
+G4a-G4e each had one or two review passes on the merged result.
+
+READ THE HEADING. This is PART ONE OF SIX and it ships no feature. After it the
+app is the same program it was - same window, same two panels, same wireframe -
+and nothing anywhere calls the two new pieces of code. That is the plan's own
+description of this part's resting place, and it is what makes the part
+reviewable: everything in it is either structure or a tested function with no
+caller yet.
+
+
+THE PART IN ONE PARAGRAPH
+-------------------------
+
+G5 is where the app stops being a read-only picture and becomes something a
+user runs, edits and saves. Everything later in the stage consumes two things
+that do not exist yet - a SNAPSHOT of a live run, and the PUBLISHER that fills
+it from inside the engine's merge critical section - and both are threaded,
+GUI-free logic that can be driven with no window open. G5a builds the place
+they live (a library the headless build compiles too, which is what the
+sanitisers need), proves that place cannot take a GUI dependency, and lands the
+two pieces with their cases.
+
+
+THE COMMITS
+-----------
+
+A1  064a708  G5a A1: nse_app_core, the app's GUI-free core, in every
+             configuration
+A2  a0842aa  G5a A2: the run snapshot, its decimation, and the totals it
+             carries
+A3  5e9b1aa  G5a A3: the snapshot publisher, driven by real threaded runs
+    f324a7e  G5a: the edge-case behaviours this part introduces
+    b7db31e  G5a: index each tally by its own bound, not by the one beside it
+    (this) G5a: build the app's core only where something links it
+
+One commit per work package, in the plan's order and within the plan's scope
+check; the suite is green at each. THE LAST TWO ARE NOT WORK PACKAGES AND ARE
+NOT PRESENTED AS ANY - see "divergences" (3) and (6).
+
+
+A1 - THE LIBRARY, THE MOVE, AND THE SCAN
+----------------------------------------
+
+WHAT LANDED. `nse_app_core`: a static library at `app/core/`, added from the
+ROOT CMakeLists beside `add_subdirectory(cli)` rather than inside the
+`if(NSE_BUILD_APP)` branch, linking `nse::engine` and the standard library and
+nothing else. `app/CMakeLists.txt` drops the two model sources and links the
+core instead. The two files that moved - `preset_materials` and `storage_cask`
+- are MOVED, not rewritten (git records both as renames).
+
+WHY IT IS OUTSIDE THE BRANCH, which is the whole of G5-D1 and the decision the
+rest of the stage rests on. It is nse_cli's own argument one seam over, and it
+buys three things a core behind the GUI switch could not:
+  * the sanitiser leg reaches it. Both halves of that leg configure
+    NSE_BUILD_APP=OFF, for a reason written at the job and a good one, and A3's
+    publisher is the only new threaded object in the stage - TSan is the only
+    instrument in this project that can see a race in it;
+  * the test floors stay unconditional. `tests/app/` is inside `nse_tests`
+    wherever tests are built at all, so the Catch and [threads] floors guard
+    the suite that actually runs rather than a smaller conditional one;
+  * the dependency direction becomes structural: with the app OFF the GUI
+    headers are not on disk at all.
+
+BUILT WHEN SOMETHING LINKS IT, WHICH IS THE GUI OR THE TESTS. Outside the GUI
+branch is not the same as unconditional, and the difference is Lucas's, taken
+during the review of this part: `nse_cli` does not link this library - its link
+line is `libnse_engine.a` and `libnse_cli_io.a`, read off the generated build
+rather than assumed - so a build that has neither the GUI nor the tests has no
+consumer for it and now compiles none of it. The root CMakeLists spells the two
+consumers out (`if(NSE_BUILD_APP OR NSE_BUILD_TESTS)`), so adding a third means
+naming it there. What that leaves is the table below, verified by configuring
+all four:
+
+  app ON,  tests ON   core compiled, linked by nse_app and nse_tests
+  app OFF, tests ON   core compiled, linked by nse_tests - the headless CI job
+                      and BOTH sanitiser jobs, which is what keeps the leg's
+                      reach over the publisher
+  app ON,  tests OFF  core compiled, linked by nse_app
+  app OFF, tests OFF  NOT COMPILED - no app/ directory in the build tree at
+                      all, and the build is engine + CLI
+
+The sanitiser argument survives intact because that leg builds tests; what goes
+away is four translation units compiled into a CLI-only build that would never
+have linked them (3.4 s on four cores, a 191 KB archive - measured, not
+estimated, and small either way: the point is that it had no consumer, not that
+it was expensive).
+
+WHAT THE MOVE COST, since "moved" is not free. The two files were included as
+`"model/..."` off `nse_app`'s private `src` directory, so the move re-spells
+them. Four files carry that: the two moved files themselves and the three GUI
+translation units that read them (`app/src/main.cpp`, `attenuation_panel.cpp`,
+`geometry_panel.cpp`). NO HEADER CHANGED - `ui.hpp` and both panel headers
+forward-declare `PresetMaterials` / `StorageCask` rather than including them,
+which is exactly what kept this an include-line commit rather than a refactor.
+The spelling chosen is UNPREFIXED (`#include "storage_cask.hpp"`), on
+`nse_cli_io`'s precedent one target over: that library also publishes its one
+header on a PUBLIC include directory and both its consumers spell it bare.
+
+THE SCAN, and why it exists at all. (c) above - "it cannot include ImGui" - is
+a property of ONE configuration, and the developer's build is the other one:
+with the app ON the headers ARE present, glad is VENDORED in the tree in every
+configuration, and a system `<GL/gl.h>` is there on any host with the dev
+packages. So `cmake/no_gui_includes.cmake` scans `app/core` at every configure
+and fails it on an `#include` of imgui / implot / GLFW / glad / GL / OpenGL,
+naming the file and the offending line. It reports the number of files it read
+(8 as this part lands), which is not decoration - see the negative case.
+
+THE SCAN'S OWN CASE, because a check's rules are part of the check.
+`tests/process/check_no_gui_includes.cmake` drives the module in a subprocess
+(the refusal is a FATAL_ERROR, so a same-scope call would end the case rather
+than be observed by it) and asserts:
+  * ONE PLANT PER PATTERN. The module carries the patterns and one sample
+    include for each, side by side, and the case asserts the two lists are the
+    same length before walking them - so a pattern added without its sample is
+    a red case rather than a rule nothing exercises. Each plant sits beside an
+    innocent file in the same directory, so a scan that refused any directory
+    containing any file would not satisfy this half;
+  * each refusal NAMES the offending file, and exits non-zero;
+  * THE TREE AS IT STANDS PASSES. Two-sided on the LFS-pointer guard's own
+    argument: a scan that fired on healthy sources would block every build
+    rather than catch anything;
+  * ... AND READ SOMETHING WHILE PASSING. An absence is satisfied by a scan
+    that globbed nothing, so the file count the scan reports is the anchor,
+    exactly as the LFS guard's healthy half anchors on reaching the guard.
+It is a SCRIPT case (`nse_add_script_test`), so no floor moves for it: the
+inventory case counts script cases through `NSE_SCRIPT_CASES` on its own.
+
+DRIVEN BY HAND AS WELL AS BY THE CASE. `#include <imgui.h>` appended to
+`app/core/preset_materials.cpp` fails the real configure with the real message,
+naming the file and `app/core/CMakeLists.txt:47` as the call site. Reverted.
+
+`tests/app/` joins `nse_tests` with three cases: the committed cask loads and
+compiles (cells 1:1 with the scenario's shells, and with the compiled run's
+volume column), a data directory that does not exist is a MESSAGE with the
+geometry still standing, and an unreadable scenario is the same. That is the
+app's oldest promise (G1-D2's non-fatal load) asserted from inside the test
+binary for the first time; it needed no new plumbing, because NSE_TEST_DATA_DIR
+and NSE_EXAMPLES_DIR were already compiled into `nse_tests`.
+
+ARCHITECTURE.md gains the target's row, the `app/` row's rewrite, and the
+`cmake/` and `tests/` rows' one-line additions, because a new CMake target is a
+seam.
+
+
+A2 - THE SNAPSHOT AND ITS DECIMATION
+------------------------------------
+
+WHAT LANDED. `app/core/run_snapshot.{hpp,cpp}`: plain data plus pure functions.
+Nothing calls it.
+
+THE INPUTS ARE FOUR, NOT THE CALLBACK'S THREE, and the plan says why: this is a
+correction against the code rather than a widening. `RunProgress`,
+`transport::Tallies` and `transport::Instrumentation` carry the run's NUMBERS
+and none of the INVARIANTS a panel needs to LABEL them - `TrackLengthTally`
+keeps its energy edges private, so a spectrum's x-axis is not reachable from
+the tally at all, and a folded dose needs the `FluxTallySpec`'s edges and its
+table besides. All of it is on the compiled run, so `read_invariants()` takes a
+`const RunSetup &` and NO ENGINE CHANGE WAS NEEDED. That clause is the point:
+an `edges()` accessor on the tally would have been an engine change, and this
+stage allows exactly one (A10's `run_footprint`).
+
+READ ONCE, NOT PER CALLBACK (G5-O3). Labels, materials, volumes, edges, dose
+tables, the mesh's geometry and its quantity string, the track caps and the
+freeze chunk are all read when the invariants are built; only numbers come from
+the callback. What the observer does inside the merge critical section is paid
+for by every worker waiting to fold, which is why this split exists at all.
+
+WHAT THE SNAPSHOT HOLDS: the progress verbatim (`sim::RunProgress`, not a
+transcription of it); per species, the per-cell spectrum with its relative
+error and the folded dose; the deposition column with its error bar; the mesh
+reduced to the one slice asked for; and the decimated track set. Every number
+has an error bar beside it where the tally has one - the project's standing
+convention, not a choice made here.
+
+TWO ARITHMETICS ARE DUPLICATED FROM THE ENGINE, DELIBERATELY AND WITH THE PIN
+NAMED. The folded dose goes through `tally::fold_flux_to_dose` over the same
+edges and the same per-bin values `fold_cell_dose` uses, and the mesh slice's
+`value` reproduces `write_mesh_slice_csv`'s column, mode for mode (mode A's own
+number; mode B folded with the table the SPEC names, or energy-integrated when
+it names none, with the worst contributing bin's error). Both could have been
+had by calling the engine's own functions with the RunSetup the publisher
+holds - and are not, because the contract at run_options.hpp is stated about
+the CALLBACK'S parameters, valid for that call and no longer, and reaching
+around them would rest on an identity nothing asserts. The cost is a second
+copy of two folds; what pays for it is that A2's cases already compare both to
+the engine's own answer by EQUALITY rather than by tolerance, and A7's identity
+case is the same comparison one seam up.
+
+DECIMATION CARRIES ITS OWN TOTALS - V-P9f's "preserves totals" for the app, and
+G4-D7's "never silently truncate the picture without saying so" inherited
+rather than reinvented. A snapshot showing 5 tracks of 12 carries both numbers
+and the recorder's own two drop counters; a slice of one plane carries the
+plane count. Tracks are kept FIRST-N in the recorder's own ascending-history
+order, never every k-th, so the kept set is a PREFIX that does not reshuffle
+itself as the run grows.
+
+NOTHING HERE THROWS FOR A LIVE RUN, and that is a hard requirement rather than
+a nicety: this code runs inside the merge critical section, where a throwing
+observer is a RUN failure (G2-D9) - a progress bar that can kill the run it
+reports on. An out-of-range slice request is ANSWERED with an unavailable slice
+carrying the plane count (`fold_cell_dose`'s precedent for a stale selection in
+a panel); an unsettled master mesh leaves the slice unavailable rather than
+raising; every length is taken from the object being read (see the fifth
+commit).
+
+THE CASES (tests/app/test_run_snapshot.cpp), all offline and windowless:
+  * the invariants come off the compiled run - labels, edges, bins+1, dose
+    tables, mesh extents, and `mesh_quantity` compared against the ENGINE's own
+    function rather than against a string written here;
+  * the numbers are the tallies' own, cell by cell and bin by bin, by equality;
+    and the folded dose equals `fold_cell_dose` per cell;
+  * a mesh slice's values are the tally's own voxel for voxel, in the
+    i-outermost order `write_mesh_slice_csv` walks;
+  * an out-of-range slice answers empty, on all three axes, and still reports
+    the plane count a panel needs to clamp the box back into range;
+  * a run with no mesh and no recorder makes a VALID snapshot that SAYS so -
+    the spectra still there, the two absences stated rather than inferred from
+    an empty vector;
+  * decimation preserves the totals at budgets 0, 1, 5, 11, 12, 13 and 1000
+    over a 12-track recorder, with every kept track compared field by field and
+    every vertex bit for bit;
+  * decimation is repeatable and the picture only grows: the same recorder at 4
+    tracks and again at 9, budget 5, must show the same first four in the same
+    order - the property first-N buys and every-k-th would not;
+  * the freeze chunk is the engine's own formula, including the `min` branch a
+    run shorter than its own history gate takes.
+
+
+A3 - THE PUBLISHER
+------------------
+
+WHAT LANDED. `app/core/snapshot_publisher.{hpp,cpp}`: the `sim::RunObserver`
+implementation. Nothing calls it. It is the stage's only race.
+
+THREE BUFFERS, NOT TWO. A publisher that swapped two under a mutex would hand
+the worker the very buffer the UI is drawing from, the moment the UI kept it
+across a swap. So `take()` is an EXCHANGE - the caller hands back the buffer it
+owned last frame and gets the newest - and no buffer is ever owned by two
+threads at once. The mutex covers the exchange and nothing else, so a frame
+never waits on a fill and a merge never waits on a frame.
+
+THE VERTICES ARE COPIED ONCE, on G4-D15's frozen-set formula: the recorder's
+set is complete and unchanging from the first callback after chunk
+`(min(max_histories, n_histories) - 1) / chunk` has merged, and `chunks_done`
+counts merged chunks, so the test is `chunks_done > freeze_chunk`. Sizes and
+counters are read every call; the vertices are taken at that callback - not per
+call, which is the exact cost G4-O4 warns about, and not at the end, which
+would leave the picture blank for the whole run.
+
+THE COPIED SET IS SHARED AND IMMUTABLE (`shared_ptr<const TracksSnapshot>` on
+the snapshot), so publishing it into either buffer costs a reference count
+rather than the vertices. Without that, the double buffer would have made
+"copied once" mean "copied once per buffer", which is not what the rule says.
+
+ONE BRANCH THE FORMULA DOES NOT COVER, and it is written down rather than
+discovered: a run CANCELLED before the freeze chunk never reaches it, and a
+picture that stayed blank because the user pressed Stop would be the copy-once
+rule costing exactly the thing it exists to serve. Claiming has stopped by
+then, so what is left to merge is what was already claimed - a handful of
+chunks - and the last re-copy is the final picture. The ordinary path is still
+exactly one copy, and the count is REPORTED (`track_copies()`) rather than
+argued.
+
+WHAT TRAVELS THE OTHER WAY: the slice request (axis + index) and the track
+budget, as three atomics the UI writes and the publisher reads. Read
+independently rather than under the mutex, so a frame's request never waits on
+a merge - which means the axis and index can be read HALF CHANGED for at most
+one callback. Both outcomes are ones a panel already draws, and the entry is in
+docs/edge_cases.txt rather than papered over with a lock the UI would then
+contend for.
+
+THE CASES (tests/app/test_snapshot_publisher.cpp) carry `[threads]` and drive
+REAL threaded runs - `AsyncRun` over the committed cask at two, three and four
+workers with a reader thread taking snapshots while the run folds, and
+`observer_interval_seconds = 0` so the two really do interleave. No mocks,
+because the arrangement IS the app's.
+  * NEVER TORN: every snapshot the reader takes is checked for internal
+    consistency - a flux vector whose length disagrees with the cells x bins
+    beside it, a slice longer than its own extents, a track whose vertex range
+    falls outside the vertex array, progress going backwards - and the first
+    complaint is carried out of the run and asserted on;
+  * COPIED EXACTLY ONCE, counted by the hook rather than inferred, with the
+    kept set compared against the recorder's own first-N and asserted
+    ascending by history;
+  * a run with no recorder publishes no tracks and copies nothing - the null
+    `instruments.tracks` an observer must handle rather than assume away;
+  * THE LAST WORD IS THE RUN'S OWN: the final published snapshot equals the
+    RunResult on `histories_done`, `seconds` and `cancelled` - the three
+    numbers G2-O7 pins - for a complete run and for a cancelled one;
+  * the slice a panel asks for is the slice it gets, extents and plane count
+    included, and a second `take()` with nothing new published answers false
+    and leaves the caller's frame alone.
+
+THE ENERGY AUDIT IS NOT AMONG THEM, deliberately and stated in the file:
+`mean_source_energy` and its three siblings are the driver's, not any tally's,
+and no observer is ever handed them. They reach the app on the RunResult, which
+is where A7 will read the energy-balance readout from. A case written to assert
+"every number" would be asserting something the engine does not offer.
+
+THE COPY-ONCE CASE WAS DRIVEN, not merely written: made to copy on every
+callback, it fails. That is the project's own rule about a check whose failure
+nobody has ever seen.
+
+
+DIVERGENCES FROM THE PLAN, AND DECISIONS TAKEN WITHOUT AN ANSWER
+----------------------------------------------------------------
+
+1. G5-Q1 IS LUCAS'S, AND IT HAS NOW BEEN ANSWERED - but not before A1, and the
+   answer is a THIRD spelling rather than either of the two the plan offers.
+   The plan gives "built in every configuration" (G5-D1) or "behind
+   NSE_BUILD_APP=ON" (D15 as written), says "answer before A1, since it is A1",
+   and is written to the first; A1 landed as the first, in the absence of the
+   answer. The question put back was the right one - if the CLI does not link
+   it, why compile it there at all - and the answer taken is: OUTSIDE the GUI
+   branch, so the sanitiser leg keeps its reach, but built only when something
+   LINKS it, which is the GUI or the tests. A CLI-only build now compiles no
+   app code.
+   WHAT WAS WEIGHED AND NOT TAKEN, so the decision is not re-litigated later:
+   moving the sanitiser leg to NSE_BUILD_APP=ON would also have worked - the
+   leg never RUNS the GUI, so the reason written at that job (software GL
+   leaks by design and would bury the report) does not bite - but it would put
+   GLFW/ImGui/ImPlot inside an instrumented build that executes none of them,
+   need the GUI packages installed in a workflow that installs none, and be an
+   edit to both halves of a leg this part otherwise leaves untouched. The
+   conditional costs one `if`.
+
+2. THE CATCH FLOOR MOVED BY MORE THAN WHAT WAS ADDED: 450 to 639. That is
+   G5-O7's instruction ("RECOMPUTED at A1 and again at the close, never
+   estimated") rather than a bump: 450 was the lean count when it was set, the
+   binary registered 626 before this part added a case, and 176 cases of slack
+   in the guard whose entire job is to notice cases vanishing is exactly the
+   room a stage this size grows into unnoticed. Counted with
+   `nse_tests --list-tests`, in the leanest configuration, three times: 626
+   after A1, 634 after A2, 639 after A3.
+   THE [threads] FLOOR MOVED BY EXACTLY WHAT WAS ADDED: 19 to 24.
+   THE PROCESS-CASE FLOOR DID NOT MOVE, and the plan says why in advance: this
+   part registers no process case at all, and the scan's negative case is a
+   script case the inventory counts on its own.
+
+3. docs/edge_cases.txt LANDED HERE, NOT AT A16. The plan books the stage's
+   edge-case entries at A16 and names "the copy-once track rule's visible
+   consequence" among them; CLAUDE.md says an entry goes in the same change
+   that introduces the behaviour, and overrides. Six entries landed in their
+   own commit at the close of this part rather than inside A1-A3, which is a
+   compromise between the two and is itself a small divergence. A16 keeps its
+   booking for what G5d and G5e introduce, and can condense these.
+
+4. A2's SNAPSHOT SHAPE WAS AMENDED AFTER ITS FIRST COMMIT. The track set began
+   as a member by value and became `shared_ptr<const TracksSnapshot>` once A3's
+   double buffer made "copied once" mean "copied once per buffer". The change
+   was folded into A2 by amend rather than landed as a sixth commit, so the
+   history reads as one shape rather than as a shape and its correction; the
+   pushed A2 is the amended one. Recorded here because the commit message does
+   not say it.
+
+5. TWO SMALL CMAKE CHANGES ARE NOT IN THE PLAN'S FILE INVENTORY. `nse_tests`
+   gained `tests/engine/transport` on its include path, so tests/app/ can use
+   the synthetic-track helpers in `track_state.hpp` rather than write a fourth
+   spelling of "one synthetic track" - that header says at length why it exists
+   as one definition. And `nse_tests` links `nse_app_core`, which the plan does
+   describe.
+
+6. THE FIFTH COMMIT IS NOT A WORK PACKAGE. Two reads took their length from the
+   invariants where the object being read could answer for itself (the
+   deposition column used the cell count; the mesh slice checked the request
+   against the invariants' plane count while indexing the grid). Both agree for
+   every run compile() builds, so it moves no number - it is worth the edit
+   because of WHERE it runs: an out-of-range index inside the merge critical
+   section is a throw, and a throw there is a run failure.
+
+7. THE INCLUDE SPELLING WAS A DECISION, not a plan instruction. `app/core` is
+   published as a PUBLIC include directory and its headers are spelled bare
+   (`#include "run_snapshot.hpp"`), on nse_cli_io's precedent. The alternative
+   - `app/` as the root and `"core/run_snapshot.hpp"` - would have put
+   `app/src/` on the include path of every consumer, which is a wart in the
+   other direction.
+
+
+THE GATE, LEG BY LEG, WITH THE NUMBERS THAT WERE RUN
+-----------------------------------------------------
+
+The plan's G5a gate starts with the configurations, because the four this part
+claims are not four jobs. All four were RUN in the session that produced the
+code, on Linux x86-64, gcc 13.3 except where clang is named.
+
+  build-test        Release, app ON     685 + 3 nse_app process cases = 688,
+                                        100% passed
+  engine-headless   Release, app OFF    685, 100% passed
+  debug-build       Debug,   app ON     688, 100% passed
+  (the fourth)      Debug,   app OFF    685, 100% passed - see below
+
+THE FOURTH IS NOBODY'S CI JOB and the plan says so: Debug x app OFF is the
+sanitiser leg's configure and only that, and that leg runs on demand. It was
+RUN rather than assumed, as the plan requires, and no job was added for it:
+  * `scripts/sanitiser/sanitise-linux.sh asan-ubsan` (clang 18.1.3, Debug, app
+    OFF, -fsanitize=address,undefined): 685 tests, 100% passed, 3694.69 s of
+    test time on 4 cores, plus the leg's own nse_cli checks. That is the fourth
+    configuration and the publisher's first sanitised run at once.
+  * `scripts/sanitiser/sanitise-linux.sh tsan` (clang, -fsanitize=thread):
+    `ctest -L threads` selected 24 cases including all five of the publisher's,
+    100% passed, plus the leg's short threaded `nse_cli run`. NO RACE REPORTED.
+    This is the leg G5-D1 exists to make possible, and it is the closest thing
+    this part has to a proof rather than an argument.
+
+THE ASan RUN WAS RESTARTED, and the reason is worth a sentence because the log
+carries both. The first run was started before the fifth commit and was stopped
+part-way so the leg would test the tree as it stands; the stop did not reach
+the ctest child, which ran to completion and wrote its own summary (also 685,
+100% passed) into a log the second run had already truncated. The number quoted
+above is the SECOND run's, on the final tree, and its job exited 0.
+
+THE REST OF THE GATE:
+  * the no-GUI scan fails the configure on a planted ImGui include AND passes
+    on the tree as it stands - by the case, on six patterns, and by hand;
+  * all four combinations of the two build switches configure, and the two
+    standing ones run: app OFF/tests ON 685 and app ON/tests ON 688, both 100%
+    passed after the conditional above; app ON/tests OFF and app OFF/tests OFF
+    configure clean, and the last builds engine + CLI with no app/ directory in
+    the build tree;
+  * the Catch and [threads] floors moved with the lean count RECOMPUTED (see
+    divergence 2); the process-case floor did not move;
+  * `nse_app` is the same program it was, which is this part's A/B: the
+    existing 60-frame smoke passes unchanged, exit 0, in BOTH data arms - with
+    `data/` and with a `--data-dir` that does not exist, where it prints the
+    non-fatal reason and still runs its 60 frames (xvfb + llvmpipe);
+  * `ci parity` green, with no job added, renamed or moved between platforms;
+  * the `lint` job green in full: clang-format 22.1.8 over 236 files, ruff
+    0.16.1 over 55, and the thread-safety check's three drivers through
+    `check_thread_safety_all.py` - 218 classifier assertions, 124 engine
+    sources over 47 translation units with no un-allowlisted shared state, and
+    75 self-test assertions.
+
+NOT RUN HERE, and named rather than implied: macOS and Windows, both
+architectures of each platform, and the arm64 Linux runner. This session is one
+x86-64 Linux container. Nothing in this part is platform-shaped - no new
+process case, no new job, no locale or device dependency, and the one new CMake
+module is a text scan - but "it passed on Linux" is not "it passed", and the
+hosted matrix is what says the rest.
+
+
+WHAT THIS PART DOES NOT DO
+--------------------------
+
+  * NO PHYSICS. No process, no sampler, no loop, no tally, no data change. The
+    diff over `engine/` is EMPTY, which is stronger than the stage's "one
+    engine commit" allowance and is checked by reading the diff rather than by
+    remembering: the one engine commit the stage allows is A10's, in G5d.
+  * NO RENDERING, NO PANEL, NO IMGUI. The scene view draws exactly the
+    wireframe it drew before.
+  * NOTHING CALLS A2 OR A3. The app calls the core for exactly what it called
+    the two moved files for, and no more. That is the plan's own description of
+    this resting place, and it is why the part can be reviewed as structure
+    plus tested functions rather than as behaviour.
+  * NO ANSWER TO G5-Q2 OR G5-Q3 (the memory budget, and whether recent files
+    persist). Both are G5d's and G5e's, and neither is touched.
+
+
+WHAT THE NEXT PART INHERITS
+---------------------------
+
+A run controller (A4) that owns the RunSetup and the AsyncRun under G5-D5's
+invariant, with the exception fence of G5-D4, is the next commit, and it has
+what it needs: a snapshot to publish into, a publisher to hand the engine, and
+a test directory that runs in every configuration. The first engine call inside
+the frame loop is A5's, and the scripted headless pass every later part is
+driven by is A6's.
