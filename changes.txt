@@ -1,3 +1,310 @@
+STAGE G5b - RUN CONTROL (A4-A6 of G5)
+=====================================
+
+WHAT THIS FILE IS. The working record of G5b, in the place every part before it
+kept one. It is not a second copy of plan.txt: plan.txt's stage record is the
+SUMMARY a later stage reads, and this is the seam-by-seam detail behind it.
+
+IT NOW HOLDS TWO PARTS' RECORDS, and that is deliberate rather than an
+oversight. G5a's record is BELOW this one, unchanged: its own header says it
+retires into plan.txt at the stage's close (A16), not at the part's, which is a
+change from G4's per-part retirement. Deleting it here would retire it three
+parts early and take G5a's review passes with it.
+
+WHEN IT WAS WRITTEN: after the three commits below were on the branch and every
+leg that could be run on this container had reported, but before the pull
+request was opened. Nothing in it is reconstructed - every number quoted was RUN
+in the session that produced the code, and what was NOT run is named at the
+foot rather than implied.
+
+ONE BRANCH, `claude/part-g5b-implementation-tw33nf`. No review pass yet; the
+G5a record below is what that looks like when it happens.
+
+READ THE HEADING. This is PART TWO OF SIX. After it the app can run the
+scenario it opened, show progress and stop - and there is still no way to see a
+result beyond the progress line, and no way to change what is run. The plan
+calls that a legitimate place to stop, and it is: Results is G5c, editing is
+G5d.
+
+
+THE PART IN ONE PARAGRAPH
+-------------------------
+
+This is where an engine call first happens inside the frame loop. Until now the
+app made its one compile() before the window opened, so G1-O4 ("compile()
+throws; the app must never let an exception reach the frame loop") had never
+been live. A4 builds the object that makes it never live again - the run
+controller, which owns the compiled run and the worker thread and turns every
+engine failure into a state and a message - A5 puts the widgets on it and moves
+the app's one compiled run into it, and A6 gives the stage the instrument every
+later part is driven by: a scripted headless pass that starts a real run and
+reports, per panel, how many frames actually drew.
+
+
+THE COMMITS
+-----------
+
+A4  3aadbfc  G5b A4: the run controller, and what a second Run means
+A5  f7c3bc2  G5b A5: the Run panel, and one owner for the compiled run
+A6  (this)   G5b A6: the scripted pass, and the coverage it reports
+
+One commit per work package, in the plan's order and within the plan's scope
+check; the suite is green at each.
+
+
+A4 - THE CONTROLLER
+-------------------
+
+WHAT LANDED. `app/core/run_controller.{hpp,cpp}`: the state machine (idle /
+compiling / running / cancelling / finished / failed), ownership of the
+RunSetup and the AsyncRun, the progress/rate/ETA arithmetic, and G5-D4's
+exception fence. No ImGui - A5 is where a widget first calls it.
+
+WHAT A SECOND RUN MEANS, which is the question this commit exists to answer.
+A TallySet accumulates and is never cleared, so a second run over one compiled
+setup replays the identical histories into the same accumulators: the means
+hold still, the relative error falls by 1/sqrt(passes) on no new information,
+and a recording run appends the same tracks a second time. Three places in the
+tree had already written that down and named a GUI Run button as the consumer
+that would meet it (tally_set.hpp, run_setup.hpp's "ONE SETUP, ONE RUN", and
+two entries in docs/edge_cases.txt). The controller marks a setup SPENT the
+moment a run can have folded into it and compiles a fresh one on the next Run,
+RELEASING the old one first so the peak stays at one compiled run rather than
+two.
+  ITS CASE WAS DRIVEN, on this project's rule about a check whose failure
+  nobody has seen: with the spent test removed (`if(setup_ == nullptr)` alone),
+  the identity case fails on the flux, on the error bars and on the changed-seed
+  arm together.
+  THE PIN IS NOT A POINTER COMPARISON, and the first attempt at it was. Because
+  the old setup is released BEFORE the new one is compiled, the allocator hands
+  the same address straight back - `setup() != first_setup` failed on a correct
+  implementation. What a fresh compile is observable AS is the numbers: the
+  second run's flux and relative errors bit-identical to the first's, and a
+  third run at a changed SEED producing a different sample, which is only true
+  if a recompile really happened (the seed is a Scenario field and reaches a run
+  only through compile()).
+
+THE FENCE, AND WHICH OF G5-D4'S FIVE FAILURES ARE THIS COMMIT'S. Four, as the
+plan says; a scenario that will not PARSE is the file model's, at A12.
+  * a data directory with nothing in it - which arrives as a BIND failure
+    rather than a load failure, because PresetMaterials is non-fatal (G1-D2);
+  * a scenario validate() refuses (histories 0), where compile() throws the
+    rule's own sentence and the user reads that rather than an exception from
+    somewhere deeper;
+  * a run that threw. INJECTED AS THE ENGINE'S OWN CHUNK-OF-ZERO REFUSAL rather
+    than as a throwing observer, and this is the one place the commit does not
+    do what the plan's wording suggests. The plan says "injected the way the
+    engine's own case injects it (a throwing observer ...)", which would need
+    the controller to accept an observer it has no production caller for. A
+    chunk of zero is refused by `Simulation::run` INSIDE the worker, so
+    `AsyncRun` catches it there and `wait()` rethrows it - which is the same
+    path the controller sees, arriving through the same door, with no test-only
+    API added. The engine's own `test_async_run.cpp` covers the other origin;
+  * start() called twice. REFUSED BY THE CONTROLLER rather than met as
+    AsyncRun's std::logic_error, so a second press leaves the live run alone
+    instead of failing it.
+Each asserts the same third thing, which is the clause that catches a
+controller surviving a throw by wedging itself: a subsequent Run still works.
+
+STOP DOES NOT WAIT, which is why `cancelling` is a state and not a moment. A
+cancel is polled before each chunk claim (G2-D8), so a run ends on a chunk
+boundary - ~26 s on the committed cask at the default chunk. request_stop()
+raises the flag and returns; poll() collects once AsyncRun::running() goes
+false, which is what that class's own contract asks for. The case presses Stop
+mid-run at a chunk of 32 (~0.8 s of transport, measured at ~25 ms a history on
+this container) and requires the call itself to return in under 0.4 s - a
+margin of about two against a wait() that would have blocked for the rest of
+the chunk.
+
+THE LIFETIME IS THE MEMBER ORDER, and it is written at the members. The AsyncRun
+is declared LAST, so it is destroyed FIRST and its destructor cancels and joins
+before the publisher and the RunSetup the worker writes through go away. The
+destroy-under-a-live-run case carries [threads] for that reason: a detached
+worker would be a use-after-free rather than a wrong number, and TSan is the
+instrument for it.
+
+RATE AND ETA, with both degenerate inputs answered rather than divided by:
+nothing merged yet (the first callback of every run) and a clock that has not
+moved (a run short enough to finish inside the timer's resolution, which the
+suite's own eight-history runs are). A cancelled run has a rate and NO ETA -
+claiming has stopped, so the outstanding histories are never going to run and a
+time to their completion is a number nothing produced.
+
+FLOORS. Catch 641 -> 651 and [threads] 24 -> 29, both RECOMPUTED with
+`--list-tests` rather than nudged (G5-O7). The process-case floor did not move:
+this commit registers none.
+
+
+A5 - THE PANEL, AND ONE OWNER FOR THE COMPILED RUN
+--------------------------------------------------
+
+WHAT LANDED. `app/src/ui/run_panel.{hpp,cpp}` and the frame loop's restructure:
+`controller.poll()` at frame start, before anything draws.
+
+THE COMPILED RUN MOVED OUT OF THE CASK. `StorageCask` compiled a RunSetup at
+startup and the Geometry panel read its cell, surface and material counts off
+it, so the moment the controller compiled its own the app would have held TWO
+compiled runs over one DataSet - two TallySets, two meshes, two sets of bound
+Materials - which is exactly what the lifetime paragraph at the top of
+storage_cask.hpp warned "a G5 reload path" about. The cask now keeps the
+scenario, the cells, the colours and the labels, and takes NO DataSet at all;
+the Geometry panel reads its counts from the controller and says there is none
+before the first Run.
+  WHAT THAT COSTS, said out loud: the app no longer reports a scenario that
+  cannot BIND until Run is pressed. It is a load the app had no reason to make
+  - it needs no compiled run to draw a wireframe - and the reason now arrives
+  through the controller's message, which is the only place G5-D4 allows an
+  engine failure to surface.
+
+THE DataSet INVARIANT GOT ITS SPELLING. `PresetMaterials` holds a
+`shared_ptr<const DataSet>` and hands the controller a copy of the handle.
+Every bound Material in a RunSetup views those libraries; until this commit
+"the data outlives the setup" was the ORDER two locals were declared in at the
+top of main(), with a comment asking the next reader to keep it. It is a
+property of the types now, which is the difference between a rule and an
+invariant.
+
+THE PANEL IS WIDGETS (G5-D2). Four input boxes, two buttons, a bar and some
+text; every number in it - the state's name, the fraction, the rate, the ETA,
+the elapsed time, the message - is a core function with a case in tests/app/.
+The two facts the tooltips carry are the engine's, not the panel's: threads do
+not change the answer (V-P9a) and the chunk SELECTS the summation order.
+
+LAYOUT, WHICH IS NOT ONLY LAYOUT. The Run panel is docked into a node of its
+own rather than into the Stats / Attenuation / Geometry tab bar, because ImGui
+SKIPS a docked window that is not the selected tab and Run is the panel a user
+watches while something else is happening. A6's coverage counter is where that
+choice becomes visible.
+
+While app/CMakeLists.txt was open, its header said the root adds the core "in
+every configuration", which G5a's own fifth commit made false. Corrected, and
+ARCHITECTURE.md's app row corrected the same way for the cask's compile - the
+one sentence in it that this commit made untrue.
+
+
+A6 - THE SCRIPTED PASS
+----------------------
+
+WHAT LANDED. `--autorun N`, the frame-coverage counter, the app-smoke job body
+in all four live places, and the seven sentences that quote or describe it.
+
+`--autorun` HAS ITS OWN READER, AND HAS TO. `nse_app` does not link
+`nse_cli_io`, so the CLI's `parse_u64` is not reachable. Its refusals are
+`--frames`' three (too large for the type, empty, not a number) plus TWO that
+flag does not need. `strtoull` WRAPS a leading minus, so `-1` would arrive as
+18446744073709551615 histories where `strtol` simply returns a negative the
+existing guard already rejects. And `--autorun 0` READS CLEANLY: it would start
+no run at all and say nothing, which is the accepted-and-silently-ignored shape
+this project refuses everywhere else in its flag handling, and validate() rules
+a run of no histories out in any case. Five process cases, all under
+`if(TARGET nse_app)`.
+  THE PROCESS-CASE FLOOR DID NOT MOVE, exactly as tests/CMakeLists.txt
+  predicted in writing before these cases existed: they are flags of the GUI
+  binary, so the lean configuration (NSE_BUILD_APP=OFF) never registers them,
+  and a bump "to cover" them would put the floor above what that configuration
+  has and fail the configure on the very job the number is written for. The
+  guard now holds eight cases rather than three, which is the only line in that
+  paragraph that changed.
+
+THE COUNTER COUNTS BODIES, NOT CALLS - and reports both. ImGui skips a docked
+window that is not the selected tab: `Begin` returns false and the body never
+runs. A counter of draw() CALLS would come back green over panels that drew
+nothing, which is this project's oldest refusal wearing a new hat. Both numbers
+are printed because their DIFFERENCE is what tells a reader whether a zero
+means "not drawn" or "not reached".
+  HOW A PANEL REPORTS ITS BODY: `draw()` returns whether Begin succeeded. That
+  is three files the plan's inventory for A6 did not list (the three panel
+  headers and their .cpp), and it is the honest mechanism - only the panel
+  knows, because only the panel calls Begin. The alternative was reaching into
+  imgui_internal for a window's hidden-frame state, which is a private detail
+  of a pinned dependency.
+  AND THE PASS CYCLES THE PANELS, focusing each in turn (five frames each) so
+  every one is the selected tab several times over a 200-frame budget. Only in
+  a scripted pass: stealing focus from a user five times a second is not a
+  diagnostic.
+
+THE FRAME BUDGET IS THE HARD BOUND AND `--autorun` NEVER EXTENDS IT. The loop
+ends on `--frames` whether the run is over or not, the controller's destructor
+cancels and joins on the way out, the exit code stays 0, and the exit line
+names the run's TERMINAL STATE so a run that did not finish says so rather than
+passing in silence. On this container the data-present arm reports
+`run running: 0 / 200 histories` - 200 histories is ~5 s of transport against a
+frame budget llvmpipe spends in about one, and at the default chunk of 1024 it
+is ONE chunk and so one callback, the final one. Both facts are in
+docs/edge_cases.txt rather than left to be rediscovered; both were considered
+and neither is worth buying off (a smaller app chunk would make the app
+disagree with nse_cli at exactly the settings G5c's byte-identity compares, and
+more histories cost ~26 s of runner per arm).
+
+THE JOB MOVED IN ONE COMMIT, IN EVERY HALF, because nothing would catch the
+miss: `ci parity` reads job NAMES and platforms and never a job's BODY, so a
+runner left on the old 60-frame smoke would stay green while quietly no longer
+reproducing ci.yml. Four live sites - ci.yml, ci-linux.sh, ci-linux-docker.sh
+(which holds its own job bodies; the .bat ports only the host half) and
+ci-mac.sh - each now running BOTH DATA ARMS, which is what V-P9j asks for and
+what the non-fatal load contract has promised since G1-D2. Five more sites
+describe it rather than execute it (ci-windows.bat twice, scripts/README.md
+three times) plus README.md's flag description and ci-linux-docker.bat's usage
+block, all moved with it: a description that goes stale is the same defect as a
+command that does, one remove.
+
+
+WHAT THIS PART DOES NOT DO
+--------------------------
+
+  * NO PHYSICS, AND NO ENGINE CHANGE AT ALL. The diff over `engine/` and `cli/`
+    is EMPTY - checked with `git diff --stat` over both directories rather than
+    remembered. The one engine commit
+    the stage allows is A10's, in G5d.
+  * NO RENDERING. The scene view draws exactly the wireframe it drew before.
+  * NO RESULTS AND NO EDITING. The Run panel shows the run's history count,
+    wall clock and energy-balance residual and nothing else; the spectra, the
+    cell table, the CSV export and every editing control are G5c and G5d.
+  * NO ANSWER TO G5-Q2 OR G5-Q3 (the memory budget, whether recent files
+    persist). Both are G5d's and G5e's.
+  * THE COVERAGE LINES ARE PRINTED, NOT ASSERTED. A14 is where the smoke
+    invocations assert them; this part is where they exist to be asserted.
+
+
+WHAT WAS RUN HERE, and nothing is quoted that was not
+-----------------------------------------------------
+
+  * Release, app ON (`build-test`): 705 tests, 100% passed. The baseline before
+    any of this was 690.
+  * Release, app OFF (`engine-headless`): 697 tests, 100% passed, plus the
+    cross-thread CSV comparison (4 files byte-identical at --threads 1 and 4).
+  * Debug, app ON (`debug-build`): 705 tests, 100% passed, with the per-history
+    energy-conservation assertion live.
+  * `nse_tests --list-tests`: 641 before, 651 after; `[threads]`: 24 before,
+    29 after. Both floors recomputed from those, not nudged.
+  * `scripts/ci-linux.sh app-smoke` in full, which is the moved job body: both
+    data arms, exit 0, every panel with a non-zero body count (Viewport 200,
+    Run 200, Stats 81, Geometry 80, Attenuation 41 of 200 frames).
+  * the five `--autorun` refusals as ctest process cases, and `ci parity` and
+    the no-GUI scan's case inside the suites above.
+  * `scripts/format.sh --check` in full: clang-format 22.1.8 over 241 files and
+    ruff 0.16.1 over 55, both clean.
+  * the identity case DRIVEN with the spent-setup rule removed, as above.
+
+NOT RUN HERE, named rather than implied: macOS, Windows, both architectures'
+hosted runners, and the sanitiser leg. The macOS arm of app-smoke is the one
+the G5b gate asks for BY HAND (`scripts/ci-mac.sh app-smoke`) because ci.yml
+declares it a local-only gap, and this container is not a Mac - so it is owed.
+The tsan job now has five more cases to run (the controller's) and they are
+exactly the ones it exists for: the object that starts the worker, holds what
+the worker writes through, and can be destroyed while it is still going.
+
+
+WHAT THE NEXT PART INHERITS
+---------------------------
+
+A controller that runs, stops and reports, a panel over it, and an instrument
+that drives the app headlessly with a real run in it. G5c's results view-model
+reads the same snapshot the Run panel already draws from, and its identity case
+compares against `nse::sim::report`'s writers over a run this controller
+produces.
+
+
 STAGE G5a - THE GUI-FREE CORE (A1-A3 of G5)
 ===========================================
 
