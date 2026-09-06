@@ -46,10 +46,14 @@ THE COMMITS
 
 A4  3aadbfc  G5b A4: the run controller, and what a second Run means
 A5  f7c3bc2  G5b A5: the Run panel, and one owner for the compiled run
-A6  (this)   G5b A6: the scripted pass, and the coverage it reports
+A6  e6f22f0  G5b A6: the scripted pass, and the coverage it reports
+    ee7d92d  G5b: the edge-case behaviours this part introduces
+    (this)   G5b: the part's working record in changes.txt
 
 One commit per work package, in the plan's order and within the plan's scope
-check; the suite is green at each.
+check; the suite is green at each. THE LAST TWO ARE NOT WORK PACKAGES AND ARE
+NOT PRESENTED AS ANY - they are the two documents CLAUDE.md requires in the
+same change as the code, and G5a landed its pair the same way.
 
 
 A4 - THE CONTROLLER
@@ -134,6 +138,16 @@ FLOORS. Catch 641 -> 651 and [threads] 24 -> 29, both RECOMPUTED with
 `--list-tests` rather than nudged (G5-O7). The process-case floor did not move:
 this commit registers none.
 
+THE TWO SMALLER EDITS, named rather than left to the diff.
+`app/core/CMakeLists.txt` gains the translation unit and the paragraph that
+says what it is - the same "WHAT IS HERE TODAY" block G5a's first review found
+one file short, so it is kept current rather than allowed to drift again.
+`tests/app/app_run_fixture.hpp` hands the repo's DataSet out as a
+`shared_ptr<const DataSet>` beside the reference it already offered: that is
+the shape the controller takes, and one static handle keeps the load-once
+property (a DataSet memory-maps five libraries and verifies their digests)
+exactly as it was.
+
 
 A5 - THE PANEL, AND ONE OWNER FOR THE COMPILED RUN
 --------------------------------------------------
@@ -176,10 +190,21 @@ SKIPS a docked window that is not the selected tab and Run is the panel a user
 watches while something else is happening. A6's coverage counter is where that
 choice becomes visible.
 
+THE CASK'S CASES SPLIT WITH IT. `tests/app/test_storage_cask.cpp` asserted
+"the committed cask loads AND compiles" in one case and read the compiled run's
+volume column; the compiling half is the controller's now and is driven in
+test_run_controller.cpp, so what is left here is the scenario half - which the
+move made STRONGER rather than weaker: the missing-data-directory case now
+requires the cask to be intact rather than degraded, because nothing it does
+waits on a library any more.
+
 While app/CMakeLists.txt was open, its header said the root adds the core "in
 every configuration", which G5a's own fifth commit made false. Corrected, and
 ARCHITECTURE.md's app row corrected the same way for the cask's compile - the
-one sentence in it that this commit made untrue.
+one sentence in it that this commit made untrue. ARCHITECTURE.md is booked at
+A16 for the stage's close and that is where its REWRITE belongs; leaving a
+sentence that this commit made factually wrong standing for three parts is a
+different thing from leaving it incomplete.
 
 
 A6 - THE SCRIPTED PASS
@@ -249,6 +274,92 @@ block, all moved with it: a description that goes stale is the same defect as a
 command that does, one remove.
 
 
+WHERE THIS DIVERGES FROM THE PLAN
+---------------------------------
+
+Six, each a decision taken at the keyboard against what the plan's wording
+says, written down here rather than left for a reviewer to notice. None of them
+changes what the part is for; three are the plan being short by a file or a
+case, and three are choices it left open.
+
+1. THE MID-FLIGHT THROW IS INJECTED AS THE ENGINE'S OWN CHUNK-OF-ZERO REFUSAL,
+   NOT AS A THROWING OBSERVER. This is the one that matters, and A4 says why in
+   place. The plan asks for the failure "injected the way the engine's own case
+   injects it (a throwing observer is a run failure, G2-D9, and
+   test_async_run.cpp already drives it)". The controller OWNS its observer -
+   it constructs the publisher between compile() and start(), which G5-O3
+   forces - so injecting one would mean production API with no production
+   caller: a settable extra observer, or a virtual the test subclasses. A chunk
+   of zero is refused by `Simulation::run` INSIDE the worker, so `AsyncRun`
+   catches it there and `wait()` rethrows it, which is the same door, the same
+   state and the same message path. What the controller has to survive is a
+   run that threw, not a particular thrower, and the engine's own case covers
+   the other origin. WHAT THIS DOES NOT COVER, said out loud: a throw raised
+   DURING transport, after some chunks have merged, where the master tallies
+   hold half a run. The controller clears the result on any throw, so the
+   behaviour is the same either way, but no case in this part reaches that
+   state with real partial data in it.
+
+2. A6 TOUCHED THREE FILES ITS INVENTORY DOES NOT LIST - the Run, Attenuation
+   and Geometry panels' headers and .cpp. The coverage counter counts BODIES,
+   and only a panel knows whether its own `Begin` returned true, so `draw()`
+   returns it. The alternative kept the inventory honest and the check dishonest
+   (reaching into `imgui_internal` for a window's hidden-frame state, a private
+   detail of a pinned dependency). The plan's own inventory has been short by a
+   file before and says so at A5 in as many words.
+
+3. A FIFTH `--autorun` REFUSAL, past the "three refusals" the plan names.
+   `--frames`' three are parse failures; `strtoull` adds a fourth by wrapping a
+   leading minus, and `--autorun 0` adds a fifth that is not a parse failure at
+   all - it reads cleanly and would start no run while saying nothing. Refusing
+   it is this project's own standing call (accepted-and-refused beats ignored),
+   and validate() rules a run of no histories out in any case. The floor did
+   not move for any of them.
+
+4. THE RUN PANEL IS DOCKED IN A NODE OF ITS OWN. The plan leaves this open
+   ("THE RUN PANEL IS A TAB IF IT IS DOCKED WITH THE OTHERS, which is a layout
+   detail here and is not one at A6"). It is not a tab: ImGui skips a docked
+   window that is not the selected one, and Run is the panel a user watches
+   while something else is happening. A6's cycling still walks all five, so the
+   choice costs the coverage counter nothing - it is visible in the numbers
+   (Run 200 bodies of 200 frames, against 41-81 for the three that share a tab
+   bar).
+
+5. THE THREAD DEFAULT IS THE ENGINE'S (one), NOT "every core". The plan fixes
+   the CHUNK default and is silent on threads. One is what `RunOptions` says
+   and what `nse_cli` runs at, so the app and the CLI agree out of the box -
+   which is the pair G5c's byte-identity case compares. The box accepts 0 for
+   every core and says so. If this is wrong it is wrong as UX, not as
+   arithmetic: threads do not change the answer (V-P9a).
+
+6. THIS FILE KEEPS G5a's RECORD BELOW IT rather than replacing it. G4's parts
+   retired theirs one at a time; G5a's own header says it retires into plan.txt
+   at the STAGE's close (A16), so replacing it here would retire it three parts
+   early and take its two review passes with it.
+
+
+THE FOUR EDGE-CASE ENTRIES
+--------------------------
+
+Appended to docs/edge_cases.txt in the same change as the code (CLAUDE.md's
+rule), each with what happens, why it is acceptable and where it is pinned.
+Listed here so the record says what this part added to that file rather than
+leaving a reader to diff it:
+
+  * STOP TAKES A CHUNK TO LAND, so the panel says "stopping" rather than
+    "stopped" - the behaviour A4's design forces, with its timing case named;
+  * A SECOND RUN COMPILES A SECOND TIME, which is the fix rather than the cost,
+    and which retires the obligation tally_set.hpp and run_setup.hpp have been
+    carrying since G1;
+  * THE SCRIPTED PASS'S RUN USUALLY DOES NOT FINISH and the exit code is still
+    0 - the frame budget is the hard bound, deliberately;
+  * AT THE DEFAULT CHUNK THAT PASS SEES ONE CALLBACK, the final one, and
+    neither way out (a smaller app chunk, more histories) is worth buying.
+
+The first two are A4's and the last two are A6's; A5 introduces no behaviour
+that needed one.
+
+
 WHAT THIS PART DOES NOT DO
 --------------------------
 
@@ -269,6 +380,12 @@ WHAT THIS PART DOES NOT DO
 WHAT WAS RUN HERE, and nothing is quoted that was not
 -----------------------------------------------------
 
+EVERY NUMBER BELOW IS FROM THE TREE AS IT LANDS, re-run after the last change
+rather than carried forward from the run that first produced it. That matters
+because the part was polished after its legs first went green (the fifth
+`--autorun` refusal, a missing `<cstdio>`, one duplicated constant), and a
+count quoted from before a change is a count of something else.
+
   * Release, app ON (`build-test`): 705 tests, 100% passed. The baseline before
     any of this was 690.
   * Release, app OFF (`engine-headless`): 697 tests, 100% passed, plus the
@@ -285,6 +402,9 @@ WHAT WAS RUN HERE, and nothing is quoted that was not
   * `scripts/format.sh --check` in full: clang-format 22.1.8 over 241 files and
     ruff 0.16.1 over 55, both clean.
   * the identity case DRIVEN with the spent-setup rule removed, as above.
+  * `git diff --stat c1b34a3..HEAD -- engine cli`, which is EMPTY - the stage
+    gate's "no engine change beyond A10's declared one" checked by reading the
+    diff rather than by remembering.
 
 NOT RUN HERE, named rather than implied: macOS, Windows, both architectures'
 hosted runners, and the sanitiser leg. The macOS arm of app-smoke is the one
