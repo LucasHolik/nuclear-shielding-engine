@@ -5,6 +5,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 namespace nse::app
@@ -23,12 +24,12 @@ void u64_input(const char *label, std::uint64_t *value, std::uint64_t step)
 
 } // namespace
 
-void RunPanel::draw(RunController &controller)
+bool RunPanel::draw(RunController &controller)
 {
   if(!ImGui::Begin("Run"))
   {
     ImGui::End();
-    return;
+    return false;
   }
 
   const bool busy = controller.busy();
@@ -128,6 +129,7 @@ void RunPanel::draw(RunController &controller)
   }
 
   ImGui::End();
+  return true;
 }
 
 } // namespace nse::app

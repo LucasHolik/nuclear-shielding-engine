@@ -92,7 +92,9 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
     ImGui::EndMainMenuBar();
   }
 
-  if(ImGui::Begin("Viewport"))
+  const bool viewport_body = ImGui::Begin("Viewport");
+  count(kViewport, viewport_body);
+  if(viewport_body)
   {
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     viewport_width_ = std::max(1, static_cast<int>(avail.x));
@@ -112,7 +114,9 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   history_count_ =
       std::min(history_count_ + 1, static_cast<int>(frame_times_ms_.size()));
 
-  if(ImGui::Begin("Stats"))
+  const bool stats_body = ImGui::Begin("Stats");
+  count(kStats, stats_body);
+  if(stats_body)
   {
     ImGui::Text("frame time: %.2f ms (%.0f FPS)",
                 static_cast<double>(frame_time_seconds) * 1000.0,
@@ -134,9 +138,11 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   }
   ImGui::End();
 
-  run_panel_.draw(controller);
-  attenuation_panel_.draw(materials);
-  geometry_panel_.draw(cask, controller);
+  // THE PANELS REPORT THEIR OWN BODIES, because only they know: each calls
+  // Begin itself, and Begin's answer is the thing being counted.
+  count(kRun, run_panel_.draw(controller));
+  count(kAttenuation, attenuation_panel_.draw(materials));
+  count(kGeometry, geometry_panel_.draw(cask, controller));
 
   if(show_imgui_demo_)
   {
@@ -152,6 +158,27 @@ void Ui::end_frame()
 {
   ImGui::Render();
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+void Ui::count(Panel panel, bool body)
+{
+  PanelCoverage &entry = coverage_[static_cast<std::size_t>(panel)];
+  ++entry.calls;
+  if(body)
+    ++entry.bodies;
+}
+
+void Ui::cycle_focus()
+{
+  // SetWindowFocus by NAME selects a docked window's TAB, which is exactly what
+  // this has to do: the three panels sharing the right column's lower node are
+  // a tab bar, and only the selected one runs its body. Focusing the two that
+  // have nodes of their own costs nothing and keeps the walk uniform.
+  const int panel =
+      (focus_frame_ / kFocusDwellFrames) % static_cast<int>(kPanelCount);
+  if(focus_frame_ % kFocusDwellFrames == 0)
+    ImGui::SetWindowFocus(coverage_[static_cast<std::size_t>(panel)].name);
+  ++focus_frame_;
 }
 
 } // namespace nse::app

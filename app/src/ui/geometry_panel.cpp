@@ -8,13 +8,13 @@
 namespace nse::app
 {
 
-void GeometryPanel::draw(const StorageCask &cask,
+bool GeometryPanel::draw(const StorageCask &cask,
                          const RunController &controller)
 {
   if(!ImGui::Begin("Geometry"))
   {
     ImGui::End();
-    return;
+    return false;
   }
 
   // ASCII only: ImGui's default font has no glyphs beyond Latin-1.
@@ -80,6 +80,7 @@ void GeometryPanel::draw(const StorageCask &cask,
   }
 
   ImGui::End();
+  return true;
 }
 
 } // namespace nse::app
