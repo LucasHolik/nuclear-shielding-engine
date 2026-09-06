@@ -4,6 +4,7 @@
 #include "platform/window.hpp"
 #include "preset_materials.hpp"
 #include "render/scene_view.hpp"
+#include "run_controller.hpp"
 #include "storage_cask.hpp"
 #include "ui/ui.hpp"
 
@@ -132,16 +133,28 @@ int main(int argc, char **argv)
   // Load nuclear data before opening the window; failure is non-fatal so
   // the window still opens (the Attenuation panel shows the reason). This
   // keeps the headless smoke run green with or without data present.
+  //
+  // THIS IS NOW THE ONLY ENGINE CALL THE APP MAKES BEFORE THE WINDOW (G5-D4).
+  // Everything else - validate(), compile(), the run itself - happens inside
+  // the frame loop and inside the RunController's fence.
   const nse::app::PresetMaterials materials(resolve_data_dir(data_dir_arg));
 
   // The storage cask, loaded from examples/cask.nse (Phase 9 G1-D11 - the ONE
-  // cask, shared with the tests and nse_cli): rendered by the scene view,
-  // listed by the Geometry panel, and compiled to a full RunSetup when the
-  // data loaded. Non-fatal throughout - the shells still draw with no data.
+  // cask, shared with the tests and nse_cli): rendered by the scene view and
+  // listed by the Geometry panel. Since G5b it does not compile anything - the
+  // shells, their colours and their labels come out of the file and need no
+  // nuclear data at all.
   const nse::app::StorageCask cask =
-      nse::app::make_storage_cask(materials, resolve_scenario(scenario_arg));
+      nse::app::make_storage_cask(resolve_scenario(scenario_arg));
   if(!cask.error.empty())
     std::fprintf(stderr, "scenario: %s\n", cask.error.c_str());
+
+  // THE ONE OWNER OF THE ONE COMPILED RUN (G5-D5). It takes a SHARED handle on
+  // the data rather than a reference, so "the data outlives every RunSetup
+  // compiled against it" is a property of the types instead of the order these
+  // two locals are declared in - which is what the paragraph that used to sit
+  // at the top of storage_cask.hpp asked the next reader to preserve by hand.
+  nse::app::RunController controller(materials.data_handle(), cask.scenario);
 
   try
   {
@@ -166,6 +179,11 @@ int main(int argc, char **argv)
     {
       window.poll_events();
 
+      // AT FRAME START, BEFORE ANYTHING DRAWS: collect a run that has ended and
+      // swap in the newest published snapshot, which the panels then own for
+      // this frame (G5-D3). It never throws - that is the whole of G5-D4.
+      controller.poll();
+
       const double now = window.time();
       const float frame_time = static_cast<float>(now - last_time);
       last_time = now;
@@ -175,7 +193,7 @@ int main(int argc, char **argv)
       scene.render(ui.viewport_width(), ui.viewport_height(), now);
 
       ui.begin_frame();
-      ui.draw(scene.texture(), frame_time, materials, cask);
+      ui.draw(scene.texture(), frame_time, materials, cask, controller);
 
       int fb_width = 0;
       int fb_height = 0;

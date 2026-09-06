@@ -42,7 +42,8 @@ void Ui::begin_frame()
 }
 
 void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
-              const PresetMaterials &materials, const StorageCask &cask)
+              const PresetMaterials &materials, const StorageCask &cask,
+              RunController &controller)
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
@@ -61,11 +62,21 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
       ImGuiID center = dockspace_id;
       const ImGuiID right = ImGui::DockBuilderSplitNode(
           center, ImGuiDir_Right, 0.32f, nullptr, &center);
+      // THE RUN PANEL GETS A NODE OF ITS OWN, and that is a layout choice with
+      // a consequence at A6: ImGui SKIPS a docked window that is not the
+      // selected tab (Begin returns false and the body never runs), so a panel
+      // sharing a tab bar draws only when it is selected. Run is the one panel
+      // a user watches while something else is happening, so it sits above the
+      // tab bar rather than in it.
+      ImGuiID right_top = right;
+      const ImGuiID right_bottom = ImGui::DockBuilderSplitNode(
+          right, ImGuiDir_Down, 0.62f, nullptr, &right_top);
       ImGui::DockBuilderDockWindow("Viewport", center);
-      // Stats, Attenuation and Geometry share the right column as tabs.
-      ImGui::DockBuilderDockWindow("Stats", right);
-      ImGui::DockBuilderDockWindow("Attenuation", right);
-      ImGui::DockBuilderDockWindow("Geometry", right);
+      ImGui::DockBuilderDockWindow("Run", right_top);
+      // Stats, Attenuation and Geometry share the rest of the column as tabs.
+      ImGui::DockBuilderDockWindow("Stats", right_bottom);
+      ImGui::DockBuilderDockWindow("Attenuation", right_bottom);
+      ImGui::DockBuilderDockWindow("Geometry", right_bottom);
       ImGui::DockBuilderFinish(dockspace_id);
     }
   }
@@ -123,8 +134,9 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   }
   ImGui::End();
 
+  run_panel_.draw(controller);
   attenuation_panel_.draw(materials);
-  geometry_panel_.draw(cask);
+  geometry_panel_.draw(cask, controller);
 
   if(show_imgui_demo_)
   {
