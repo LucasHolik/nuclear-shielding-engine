@@ -121,8 +121,12 @@ build\app\Release\nse_app.exe               :: open the GUI
 ```
 
 `nse_app --frames N` renders exactly N frames and exits — the headless CI
-smoke hook, and a quick sanity check. `nse_app --scenario FILE` selects a
-scenario; the default is `examples/cask.nse`.
+smoke hook, and a quick sanity check. `nse_app --autorun N` starts a run of N
+histories once the window is up, and at exit the app prints how many frames
+each panel drew plus the run's terminal state; `--frames` stays the hard bound
+and `--autorun` never extends it, so a run the budget cut short says so rather
+than hanging. `nse_app --scenario FILE` selects a scenario; the default is
+`examples/cask.nse`.
 
 ## Running a scenario from the command line
 

@@ -343,8 +343,8 @@ native is higher fidelity anyway (Apple clang + libc++ + real GL is exactly the
 combination that has caught bugs the Linux jobs are structurally blind to:
 libc++-only link errors, newer-CMake test discovery). Runs all four macOS jobs
 natively: `build-test` (Release + `-Werror`), `engine-headless`, `debug-build`
-— the three ci.yml runs on macOS — plus `app-smoke` (a real window opens for 60
-frames, so it needs a logged-in GUI session), which ci.yml declares as a
+— the three ci.yml runs on macOS — plus `app-smoke` (a real window opens for the
+scripted pass, so it needs a logged-in GUI session), which ci.yml declares as a
 local-only macOS gap. `lint` is ubuntu-only and so is not here. Build dirs are
 `build-ci/mac*`, separate from your dev trees.
 
@@ -363,7 +363,8 @@ cannot run in Docker from a Mac. Reproduces the `windows-latest` CI leg
 (`build-test`: Release + `/WX`) plus `debug-build` (sharing one
 multi-config build tree) and `engine-headless`. Build dirs are
 `build-ci\win*`. There is no app-smoke job (CI doesn't run one on Windows
-either); smoke by hand with `build-ci\win\app\Release\nse_app.exe --frames 60`.
+either); smoke by hand with the scripted form the other platforms run:
+`build-ci\win\app\Release\nse_app.exe --frames 200 --scenario examples\cask.nse --autorun 200`.
 
 ```bat
 scripts\ci-windows.bat            :: build-test + engine-headless + debug-build
@@ -386,4 +387,6 @@ scripts\ci-windows.bat --help
   committed, regenerable cache validated by `ctest` (SHA-256). Regenerate via
   the offline Python pipeline in `tools/data_pipeline/`, not this script.
 - **`--run` needs a display.** For a headless smoke check use
-  `./build/app/nse_app --frames N` instead.
+  `./build/app/nse_app --frames N --autorun N` instead: `--frames` is the hard
+  bound that makes the app terminate, `--autorun` starts a real run once the
+  window is up, and the app prints a frame-coverage line per panel at exit.

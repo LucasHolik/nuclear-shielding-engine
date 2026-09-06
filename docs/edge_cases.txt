@@ -3232,3 +3232,60 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   ACCEPTABLE because a panel has to draw the unavailable case anyway (a run
   with no mesh, a stale index), and the alternative - a run killed by its own
   progress bar - is not a trade worth making for one frame of a heatmap.
+
+* STOP TAKES A CHUNK TO LAND, AND THE PANEL SAYS "stopping" RATHER THAN
+  "stopped" (Phase 9 G5b A4). A cancel is polled BEFORE EACH CHUNK CLAIM
+  (G2-D8), so a run ends on a chunk boundary: on the committed cask at ~25 ms
+  a history, a 1024-history chunk is ~26 s. `RunController::request_stop()`
+  therefore raises the flag and returns - it does NOT call `wait()` - and
+  `cancelling` is a STATE the panel draws for as long as the chunk in flight
+  takes to merge, with `poll()` collecting the run once `AsyncRun::running()`
+  goes false.
+  ACCEPTABLE, and the alternative is not: a Stop that waited would freeze the
+  window for the rest of the chunk and be indistinguishable from the hang the
+  smoke run exists to catch. Pinned in tests/app/test_run_controller.cpp, which
+  presses Stop mid-run at a chunk of 32 (~0.8 s of transport) and requires the
+  call itself to return in under 0.4 s.
+
+* A SECOND RUN COMPILES A SECOND TIME, AND THAT IS THE FIX RATHER THAN THE COST
+  (Phase 9 G5b A4). A TallySet accumulates and is never cleared, so a second
+  run over one compiled setup replays the identical histories into the same
+  accumulators: the means hold still, the relative error falls by
+  1/sqrt(passes) on no new information, and a recording run appends the same
+  tracks a second time. Three places in the tree had already written that down
+  and named a GUI Run button as the consumer that would meet it
+  (tally_set.hpp, run_setup.hpp's "ONE SETUP, ONE RUN", and two entries above).
+  The controller marks a setup SPENT the moment a run can have folded into it
+  and compiles a fresh one on the next Run.
+  ACCEPTABLE: a compile is milliseconds against a run's seconds-to-hours, and
+  the old setup is RELEASED BEFORE the new one is built, so the peak stays at
+  one compiled run rather than two. The visible consequence is that a second
+  Run over an unchanged scenario reproduces the first exactly, which is what
+  the case asserts - flux and error bars bit for bit.
+
+* THE SCRIPTED PASS'S RUN USUALLY DOES NOT FINISH, AND THE EXIT CODE IS STILL 0
+  (Phase 9 G5b A6). `--frames` is the app's HARD BOUND and `--autorun` never
+  extends it: the loop ends on the frame budget whether the run is over or not,
+  and the RunController's destructor cancels and joins on the way out. On the
+  committed cask a 200-history run is ~5 s of transport against a 200-frame
+  budget a headless llvmpipe loop spends in about one, so the smoke's run is
+  still going when the window closes.
+  ACCEPTABLE, and deliberately so: a check whose greenness depended on which of
+  the transport and the frame budget won on a shared runner would be a flake,
+  and a GUI job that hangs costs a whole runner. What the pass asserts instead
+  is the WIRING - a run starts, every panel draws it, the app exits 0 - and the
+  exit line names the run's TERMINAL STATE so a run that did not finish says so
+  rather than passing in silence. The live publish path stays where it already
+  is: tests/app's `[threads]` cases.
+
+* AT THE DEFAULT CHUNK THE SCRIPTED PASS SEES ONE CALLBACK, THE FINAL ONE
+  (Phase 9 G5b A6). 1024 is a compatibility constant (run_options.hpp - it
+  selects the summation order), so a 200-history autorun is ONE chunk and the
+  progress line reads 0 / 200 for the whole pass.
+  ACCEPTABLE because the two ways out are both worse: lowering the app's
+  default chunk to buy a livelier smoke would make the app disagree with
+  `nse_cli` at exactly the settings G5c's byte-identity case compares, and
+  raising the history count to reach a second chunk costs ~26 s of runner per
+  arm. The CLI's cross-thread check learned the same arithmetic one seam over
+  (scripts/check_cross_thread_csv.cmake: "at the default chunk of 1024 a few
+  hundred histories is ONE chunk").

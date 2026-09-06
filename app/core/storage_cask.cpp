@@ -27,8 +27,7 @@ constexpr std::size_t kPaletteSize = std::size(kPalette);
 
 } // namespace
 
-StorageCask make_storage_cask(const PresetMaterials &materials,
-                              const std::filesystem::path &scenario_path)
+StorageCask make_storage_cask(const std::filesystem::path &scenario_path)
 {
   StorageCask cask;
 
@@ -63,26 +62,9 @@ StorageCask make_storage_cask(const PresetMaterials &materials,
     cask.cells.push_back(std::move(cell));
   }
 
-  // validate() first, so the reason is a sentence a user can act on rather
-  // than an exception message — and so compile() never throws into the frame
-  // loop (G1-O4). compile() is still wrapped: a bad bind is a library problem
-  // validate() cannot see.
-  const std::vector<std::string> problems =
-      nse::sim::validate(cask.scenario, materials.data());
-  if(!problems.empty())
-  {
-    cask.error = problems.front();
-    return cask;
-  }
-  try
-  {
-    cask.setup = nse::sim::compile(cask.scenario, materials.data());
-  }
-  catch(const std::exception &ex)
-  {
-    cask.setup.reset();
-    cask.error = ex.what();
-  }
+  // AND THAT IS ALL IT DOES SINCE G5b. validate() and compile() used to run
+  // here; they belong to the RunController now (G5-D5), which owns the app's
+  // one compiled run and reports what those two say through G5-D4's fence.
   return cask;
 }
 
