@@ -13,6 +13,13 @@
 // string the user can read rather than an exception. The committed cask is the
 // happy arm; a data directory that does not exist is the other, and it is the
 // arm the app-smoke job runs in CI.
+//
+// SINCE G5b THE CASK COMPILES NOTHING (A5's ownership move, G5-D5), so the two
+// halves that used to be one case are two: the cask is the SCENARIO half, which
+// needs no nuclear data at all, and the compiled half belongs to the
+// RunController and is driven in test_run_controller.cpp. The pair of them is
+// still the same promise - what changed is that the cask now keeps ITS half
+// with the data absent as well as present.
 
 #include "preset_materials.hpp"
 #include "storage_cask.hpp"
@@ -34,25 +41,19 @@ std::filesystem::path cask_path()
 
 } // namespace
 
-TEST_CASE("app core: the committed cask loads and compiles", "[app][cask]")
+TEST_CASE("app core: the committed cask loads", "[app][cask]")
 {
-  const nse::app::PresetMaterials materials(NSE_TEST_DATA_DIR);
-  // The data is committed, so its absence is a broken checkout and this is a
-  // failure rather than a skip - the rule the data tests are written to.
-  REQUIRE(materials.ok());
-
-  const nse::app::StorageCask cask =
-      nse::app::make_storage_cask(materials, cask_path());
+  const nse::app::StorageCask cask = nse::app::make_storage_cask(cask_path());
 
   INFO("cask error: " << cask.error);
   REQUIRE(cask.error.empty());
-  REQUIRE(cask.complete());
+  REQUIRE(cask.loaded());
 
   // The cells are the scenario's shells, in order and 1:1 - which is what the
   // Geometry panel lists and what the scene view draws, and what a reordering
   // edit in G5d must not be able to break silently.
   REQUIRE(cask.cells.size() == cask.scenario.shells.size());
-  REQUIRE(cask.cells.size() == cask.setup->cell_volumes().size());
+  REQUIRE_FALSE(cask.cells.empty());
   for(std::size_t i = 0; i < cask.cells.size(); ++i)
   {
     CHECK(cask.cells[i].name == cask.scenario.shells[i].label);
@@ -79,15 +80,18 @@ TEST_CASE("app core: a missing data directory is a message, not a throw",
   const nse::app::PresetMaterials materials(absent);
   CHECK_FALSE(materials.ok());
   CHECK_FALSE(materials.error().empty());
+  // The handle is good even when the load was not - a DataSet that could open
+  // nothing is still an object, and it is what the controller compiles against
+  // and fails with a reason rather than being handed nothing.
+  CHECK(materials.data_handle() != nullptr);
 
-  // And the cask still carries its geometry: the shells come out of the
-  // scenario file, which needs no nuclear data at all. This is the arm the
-  // headless smoke run exercises - the window opens, the wireframe draws, and
-  // the panel says why there are no numbers.
-  const nse::app::StorageCask cask =
-      nse::app::make_storage_cask(materials, cask_path());
-  CHECK_FALSE(cask.complete());
-  CHECK_FALSE(cask.error.empty());
+  // And the cask is UNTOUCHED by any of that, which is what A5's ownership move
+  // bought: the shells come out of the scenario file and no longer wait on a
+  // library. This is the arm the headless smoke run exercises - the window
+  // opens, the wireframe draws, and the panels say why there are no numbers.
+  const nse::app::StorageCask cask = nse::app::make_storage_cask(cask_path());
+  CHECK(cask.loaded());
+  CHECK(cask.error.empty());
   CHECK(cask.cells.size() == cask.scenario.shells.size());
   CHECK_FALSE(cask.cells.empty());
 }
@@ -95,11 +99,10 @@ TEST_CASE("app core: a missing data directory is a message, not a throw",
 TEST_CASE("app core: an unreadable scenario is a message, not a throw",
           "[app][cask]")
 {
-  const nse::app::PresetMaterials materials(NSE_TEST_DATA_DIR);
   const nse::app::StorageCask cask = nse::app::make_storage_cask(
-      materials, std::filesystem::path(NSE_EXAMPLES_DIR) / "no-such-file.nse");
+      std::filesystem::path(NSE_EXAMPLES_DIR) / "no-such-file.nse");
 
-  CHECK_FALSE(cask.complete());
+  CHECK_FALSE(cask.loaded());
   CHECK_FALSE(cask.error.empty());
   // Nothing parsed, so there is nothing to draw either - and that is the one
   // state the panels have to handle rather than the one they crash in.

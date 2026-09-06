@@ -26,6 +26,14 @@
 //
 // Lifetime: the DataSet is heap-owned and non-movable, and every bound Material
 // views its libraries — so it lives here, with them.
+//
+// AND SINCE G5b IT IS HANDED OUT AS A SHARED HANDLE (G5-D5). The RunController
+// compiles RunSetups against this data, and every bound Material in one of
+// those is a view into these libraries (the Phase 2 lifetime rule): before
+// this, "the data outlives the run" was the ORDER two locals were declared in
+// at the top of main(), with a comment asking the next reader to keep it. A
+// `shared_ptr<const DataSet>` makes it a property of the types instead, which
+// is the difference between a rule and an invariant.
 
 #include "nse/data/data_set.hpp"
 #include "nse/data/material.hpp"
@@ -51,9 +59,17 @@ public:
   // any failure the affected part is left empty with its error set.
   explicit PresetMaterials(const std::filesystem::path &data_dir);
 
-  // The loaded libraries, for anything that needs to compile a run against
-  // them (the storage-cask preset does).
+  // The loaded libraries, for anything that needs to READ them.
   const nse::data::DataSet &data() const { return *data_; }
+
+  // The libraries as a SHARED HANDLE, for anything that needs to compile a run
+  // against them and outlive nothing in particular - which is the
+  // RunController. Every bound Material in a compiled RunSetup views this
+  // data, so a holder of the setup holds this too.
+  std::shared_ptr<const nse::data::DataSet> data_handle() const
+  {
+    return data_;
+  }
 
   bool ok() const { return error_.empty(); }
   const std::string &error() const { return error_; }
@@ -101,8 +117,9 @@ public:
   const std::string &neutron_error() const { return neutron_error_; }
 
 private:
-  // Heap-owned and non-movable: the Materials below hold views into it.
-  std::unique_ptr<nse::data::DataSet> data_;
+  // Heap-owned, non-movable and SHARED: the Materials below hold views into it,
+  // and so does every RunSetup the controller compiles against it.
+  std::shared_ptr<const nse::data::DataSet> data_;
   std::vector<Entry> entries_;
   // Photon failure (fatal to the list) and neutron failure (not) are separate
   // strings because they are separate stages — see the constructor.

@@ -24,7 +24,7 @@ std::string no_presets(const std::string &photon_error)
 } // namespace
 
 PresetMaterials::PresetMaterials(const std::filesystem::path &data_dir)
-    : data_(std::make_unique<nse::data::DataSet>(data_dir))
+    : data_(std::make_shared<const nse::data::DataSet>(data_dir))
 {
   if(!data_->has_photon())
   {
