@@ -7399,8 +7399,12 @@ G5-D1. THE APP'S CORE IS A LIBRARY THE ENGINE-ONLY BUILD ALSO COMPILES
     `nse_app_core` holds the app's logic - the snapshot and its decimation, the
     publisher, the run controller, the edit model, the results view-model, the
     file model - and depends on `nse::engine` and the standard library and
-    NOTHING ELSE. It is added unconditionally, next to `cli/`, for the reason
-    written at that line of the root CMakeLists: nse_cli "is built in EVERY
+    NOTHING ELSE. It is added OUTSIDE the `if(NSE_BUILD_APP)` branch, next to
+    `cli/` - as landed at G5a, where "outside that branch" turned out not to
+    mean "unconditional": it is added where something LINKS it, which is the
+    GUI or the tests and is not `nse_cli` (G5-Q1 records the spelling) - for
+    the reason written at that line of the root CMakeLists: nse_cli "is built
+    in EVERY
     configuration - including NSE_BUILD_APP=OFF, where it is the headless
     exercise of the exact run path the GUI drives". The core is the same
     argument one seam over, and it buys three things D15's spelling cannot:
@@ -7503,19 +7507,41 @@ G5-D4. THE FRAME LOOP NEVER SEES AN EXCEPTION (discharges G1-O4).
     works. The last clause is the one that catches a controller that survives
     the throw by wedging itself.
 
-G5-D5. ONE OWNER OF THE COMPILED RUN, AND APPLY IS THE ONLY PLACE THE POINTER
-    MOVES (D11 spelled out against the lifetime rule).
+G5-D5. ONE OWNER OF THE COMPILED RUN, AND THE POINTER NEVER MOVES UNDER A LIVE
+    RUN (D11 spelled out against the lifetime rule).
     The dangerous thing in this stage is not a wrong number, it is a
     use-after-free: `AsyncRun` holds `RunSetup&` and the worker writes through
     it, and every bound Material in that RunSetup is a VIEW into the DataSet
     (`storage_cask.hpp`'s lifetime paragraph, which names this exact path). So:
       * the controller owns the `unique_ptr<RunSetup>` and the DataSet outlives
-        it as a class invariant, not as a declaration order in main.cpp;
+        it as a class invariant, not as a declaration order in main.cpp. A5
+        says how that is spelled, because today it IS a declaration order and
+        the fix is one handle rather than a rule;
       * while a run is in flight the pointer is IMMOVABLE. Editing is allowed
         and goes to a PENDING scenario (D11); Apply while running is
         confirm -> request_cancel() -> wait() -> replace -> restart, in that
         order, with no window in which a live worker holds a replaced setup;
       * closing, opening another scenario and quitting take the same path.
+    A RUN IS ONE SETUP AND ONE RUN, WHICH IS WHY THE HEADLINE IS NOT "APPLY IS
+    THE ONLY PLACE THE POINTER MOVES" - Run moves it too, and has to. A
+    TallySet accumulates and is never cleared, so a second run over the same
+    setup replays the identical histories: the means do not move and the
+    relative error falls by 1/sqrt(passes) on no new information, and a
+    recording run appends the same tracks a second time. That is stated in
+    three places already (`tally_set.hpp`, `run_setup.hpp`'s "ONE SETUP, ONE
+    RUN", and two entries in docs/edge_cases.txt), and ALL THREE NAME A GUI RUN
+    BUTTON as the consumer that would meet it - "written down now rather than
+    met in G5". So the controller marks a setup SPENT the moment a run has
+    folded into it, and Run over a spent setup compiles a fresh one first:
+    that is what the `compiling` state is for, and it is the answer those three
+    entries have been waiting for. THE OLD SETUP IS RELEASED BEFORE THE NEW ONE
+    IS COMPILED, so the peak is one compiled run and not two - a scenario near
+    A10's budget ceiling would otherwise be refused for a doubling nothing
+    needs - and a compile that then fails leaves the app in exactly the state a
+    missing library already leaves it in: no setup, a message, and the window
+    still up. What is left of the original rule is the half that was always the
+    dangerous one: EVERY move of the pointer happens from the idle side, and
+    none of them happens under a live worker.
     Pinned by cases in `tests/app/`, tagged `[threads]` and therefore inside
     the tsan job's selection under G5-D1: apply-while-running, open-while-
     running, destroy-while-running, and cancel-then-apply-then-run-again.
@@ -7814,22 +7840,170 @@ G5b - RUN CONTROL (A4-A6)
       the AsyncRun under G5-D5's invariant, the progress/rate/ETA arithmetic,
       and the exception fence of G5-D4 with its injected-failure cases. No
       ImGui: this is the Run button with the button taken off.
+      IT COMPILES, AND ON A SECOND PRESS IT COMPILES AGAIN (G5-D5's spent-setup
+      rule). This is the commit that answers "what does a second Run mean",
+      which `run_setup.hpp` and two edge-case entries have been asking G5 for
+      since G1; without it the app's second run halves an error bar on no new
+      information and doubles a track list, and NOTHING DOWNSTREAM CAN TELL -
+      the numbers stay plausible and the panel draws them.
+      IT ALSO OWNS THE PUBLISHER, and the order is forced rather than chosen:
+      `read_invariants(setup, n_histories, chunk)` needs the history count and
+      the chunk, which are not known until Run is pressed, so the publisher is
+      constructed between compile() and start() and dies with the run's
+      collection. That is G5-O3's "read once, not per callback" arriving where
+      it has to.
+      THE RUN PARAMETERS ARE THE CONTROLLER'S UNTIL A9, and two of the four are
+      not RunOptions at all: `histories` and `seed` are Scenario fields
+      (scenario.hpp) and reach a run only through compile(), while `threads`
+      and `chunk` are RunOptions and change nothing that is compiled. So the
+      controller keeps the scenario it was opened with, applies the panel's
+      histories and seed to a COPY, and compiles that - which is `nse_cli`'s
+      own shape (it overrides `scenario.histories` before compile) and
+      therefore the shape G5c's byte-identity needs. It also means the seed box
+      costs a recompile and the thread box does not, which is a fact about the
+      engine and not a choice this part gets to make. THE CHUNK DEFAULT STAYS
+      1024: it selects the summation order and is a compatibility constant
+      (run_options.hpp), so an app defaulting elsewhere would disagree with the
+      CLI at exactly the settings the identity case compares.
+      STOP DOES NOT WAIT, and that is why `cancelling` is a STATE rather than a
+      moment. A cancel is polled BEFORE EACH CHUNK CLAIM (G2-D8), so a run ends
+      on a chunk boundary; on the committed cask at ~26 ms/history (measured,
+      recorded at scripts/check_cross_thread_csv.cmake) a 1024-history chunk is
+      ~26 s. A Stop that called `wait()` in the frame it was pressed in would
+      freeze the window for that long and be indistinguishable from the hang
+      the smoke exists to catch. So Stop is `request_cancel()` and nothing
+      else; the controller polls `running()` at frame start and calls `wait()`
+      only once it is false, which is what AsyncRun's own contract asks for
+      (`running()` goes false BEFORE the thread is joined, so a poller still
+      has to wait()). The visible consequence - a Stop that can take a chunk to
+      land, and a Run panel that has to say "stopping" rather than "stopped" -
+      is this part's entry in docs/edge_cases.txt.
+      WHICH OF G5-D4'S FIVE FAILURES ARE THIS COMMIT'S: four. A scenario that
+      will not PARSE is the file model's (A12) - nothing in G5b reads a file
+      the app was not started with. A4 owns compile() throwing on a scenario
+      validate() passed (run_setup.hpp's neutron-ceiling rule is exactly that,
+      knowable only after a bind, and is G5-O5's shape); a data directory with
+      no files, which arrives as a BIND failure rather than a load failure
+      because PresetMaterials is non-fatal (G1-D2); a run that throws
+      mid-flight, injected the way the engine's own case injects it (a throwing
+      observer is a run failure, G2-D9, and test_async_run.cpp already drives
+      it); and start() called twice, which AsyncRun refuses with
+      std::logic_error. AND THE CANCEL FLAG IS NOT THE CONTROLLER'S TO HOLD:
+      AsyncRun owns its own and REFUSES a caller-supplied `RunOptions::cancel`
+      (std::invalid_argument), so there is one way to stop a run and this is
+      the object that uses it.
+      CASES, beyond the fence's four: a second Run over one scenario produces
+      the IDENTICAL numbers rather than a shrunken error bar (the pin on the
+      spent-setup rule, and the one a reviewer should look for first); the
+      rate/ETA arithmetic including its two degenerate inputs (nothing merged
+      yet, and a run whose clock has not moved); and one real run driven start
+      to finish through the publisher, tagged `[threads]` so the tsan job takes
+      it.
   A5  The Run panel and the frame loop: `main.cpp` restructured so the loop
       swaps in a snapshot at frame start and hands it to the panels;
       histories / seed / threads / chunk widgets, start and stop, the progress
       bar, rate, elapsed and ETA. Widgets only (G5-D2).
+      THE COMPILED RUN MOVES OUT OF THE CASK, AND IT MOVES HERE. `StorageCask`
+      compiles a RunSetup today and the Geometry panel reads its cell, surface
+      and material counts off it (geometry_panel.cpp), so leaving it there
+      would give the app TWO compiled runs the moment the controller compiles
+      its own - two TallySets, two meshes, and the lifetime paragraph at the
+      top of storage_cask.hpp, which names "a G5 reload path" as the thing that
+      must not get this wrong. So the cask keeps exactly what the renderer and
+      the panel need with no nuclear data at all - the scenario, the cells,
+      the colours, the error string - and stops compiling; the controller is
+      the one owner (G5-D5), and the Geometry panel reads its counts from the
+      controller when there is a compiled run and says there is none when there
+      is not. It also moves the app's last pre-loop COMPILE inside the fence:
+      after this commit every compile() the app makes is the controller's, and
+      the only engine call left before the window is the data load, which is
+      non-fatal by construction and has been since G1-D2.
+      AND THE DataSet INVARIANT GETS ITS SPELLING, since G5-D5 asks for a class
+      invariant and what the tree has is a declaration order in main.cpp
+      (`materials` before `cask`, with a comment asking the next reader to keep
+      it). `PresetMaterials` holds its DataSet as a `shared_ptr<const DataSet>`
+      and hands the controller a copy of the handle; every bound Material in a
+      RunSetup is a view into that data (the Phase 2 lifetime rule), and a
+      shared handle makes "the data outlives the setup" a property of the type
+      rather than of the order two locals were declared in. It is three lines
+      in a file this part is already opening, and it is the difference between
+      a rule and an invariant.
+      THE RUN PANEL IS A TAB IF IT IS DOCKED WITH THE OTHERS, which is a layout
+      detail here and is not one at A6 - see there for what a tab costs the
+      coverage counter.
   A6  `--autorun N`, the frame-coverage counter, and the app-smoke job moved to
-      the scripted form in ci.yml, ci-linux.sh and ci-mac.sh in this one commit
-      (G5-D8), plus process cases for the new flag mirroring `--frames`' three
-      refusals.
+      the scripted form in ci.yml, ci-linux.sh, ci-linux-docker.sh and
+      ci-mac.sh in this one commit - FOUR live sites, not the three this line
+      used to name, because the docker runner holds its own job bodies (G5-D8
+      says so and the inventory below has always listed it; the one-line
+      summary was the half that was short, which is precisely the drift `ci
+      parity` cannot see). Plus process cases for the new flag mirroring
+      `--frames`' three refusals, over the app's OWN parse: `nse_app` does not
+      link `nse_cli_io`, so the CLI's `parse_u64` is not reachable and a
+      history count needs its own reader with the same three refusals (too
+      large for the type, empty, not a number).
+      THE SITES THAT ARE SENTENCES RATHER THAN COMMANDS MOVE TOO. Three quote
+      the 60-frame line for a Windows user to run by hand (scripts/README.md,
+      ci-windows.bat twice) and six more DESCRIBE the job as "60 frames" in a
+      usage block or an echo (ci-linux.sh, ci-linux-docker.sh and ci-mac.sh,
+      twice each), with README.md and scripts/README.md describing the flag
+      itself. A description that goes stale is the same defect as a command
+      that does, one remove - and this is the commit that can see all of them
+      at once.
+      WHAT THE COUNTER COUNTS, AND THE DEFAULT LAYOUT DECIDES IT. ImGui SKIPS a
+      docked window that is not the selected tab: `Begin` returns false and the
+      body never runs. The default layout docks Stats, Attenuation and Geometry
+      into ONE node (ui.cpp), so they are a tab bar, and a headless pass that
+      touches nothing draws exactly one of the three. A counter of `draw()`
+      CALLS would therefore come back green over panels that drew nothing,
+      which is this project's oldest refusal wearing a new hat - so it counts
+      BODIES (`Begin` returned true), and the scripted pass CYCLES the panels,
+      focusing each in turn over the frame budget, so every panel is the
+      selected tab at least once. Both numbers are printed, calls and bodies:
+      their difference is the thing that would otherwise be invisible, and it
+      is what tells a reader at A14 whether a zero means "not drawn" or "not
+      reached".
+      THE FRAME BUDGET IS THE HARD BOUND AND `--autorun` NEVER EXTENDS IT. A
+      GUI job that hangs costs a whole runner - the same call G5-D7 makes about
+      native dialogues - so `--frames` ends the loop whether the run finished
+      or not, and AsyncRun's destructor cancels and joins on the way out. That
+      is not a failure, the exit code stays 0, and what the exit line adds is
+      the controller's TERMINAL STATE, so a run that did not finish says so
+      rather than passing in silence. It is also why the gate asserts coverage
+      and exit 0 and NOT that the run completed: on the cask at ~26 ms/history
+      a 200-history autorun is ~5 s of transport against a 200-frame budget a
+      headless llvmpipe loop can spend faster, and a check whose greenness
+      depends on which of the two wins on a shared runner is a flake.
+      WHAT THE SMOKE THEREFORE DOES NOT COVER, said rather than assumed: at the
+      default chunk of 1024 a 200-history run is ONE chunk and so ONE callback,
+      the final one. The scripted pass exercises the WIRING - a run starts, the
+      panel draws it, the app exits 0 - and not the live publish path. The
+      CLI's cross-thread check learned the same arithmetic one seam over
+      (check_cross_thread_csv.cmake: "at the default chunk of 1024 a few
+      hundred histories is ONE chunk"). Lowering the app's default chunk to buy
+      a livelier smoke is REFUSED for A4's reason - 1024 selects the summation
+      order and is a compatibility constant - and raising the history count to
+      reach a second chunk costs ~26 s of runner per arm. The live path stays
+      where it already is: tests/app's `[threads]` cases.
 
 G5b GATE: an engine call now happens inside the frame loop and no failure of it
 can reach the loop - driven by A4's injected failures and by an `--autorun` run
 against a data directory that does not exist, which must still exit 0 with full
-panel coverage; the scripted pass exists and runs in CI on Linux and macOS in
-BOTH data arms; `ci parity` green with no job added or renamed; the app
-terminates under `--frames`/`--autorun` in every case, because a GUI job that
-hangs costs a whole runner.
+panel coverage; a second Run over one scenario produces the identical numbers
+rather than a shrunken error bar; Stop returns in the frame it is pressed in
+and the run ends on the next chunk boundary; the scripted pass exists and runs
+in BOTH data arms - IN HOSTED CI ON LINUX ALONE, because app-smoke is
+Linux-only there and declared so at the job (`ci-parity: local-only macos`,
+with the GL-provisioning reason written out beside it), so the macOS arm is RUN
+BY HAND at this part's close through `scripts/ci-mac.sh app-smoke`, the way G5a
+ran its fourth configuration rather than assuming a job that does not exist;
+`ci parity` green with no job added or renamed; the Catch and `[threads]`
+floors RECOMPUTED with `--list-tests` rather than nudged (G5-O7), and the
+PROCESS floor left alone, because the `--autorun` refusals sit under
+`if(TARGET nse_app)` where the lean count does not see them - which
+tests/CMakeLists.txt already says in writing, against exactly the well-meant
+bump this part is the occasion for; the app terminates under `--frames` and
+`--autorun` in every case, because a GUI job that hangs costs a whole runner.
 
 G5c - RESULTS (A7-A8)
 .....................
@@ -7937,9 +8111,17 @@ G5a
   A2  app/core/run_snapshot.{hpp,cpp}, tests/app/.
   A3  app/core/snapshot_publisher.{hpp,cpp}, tests/app/.
 G5b
-  A4  app/core/run_controller.{hpp,cpp}, tests/app/.
+  A4  app/core/run_controller.{hpp,cpp}, app/core/CMakeLists.txt, tests/app/.
   A5  app/src/ui/run_panel.{hpp,cpp}, app/src/ui/ui.{hpp,cpp},
-      app/src/main.cpp, app/CMakeLists.txt.
+      app/src/main.cpp, app/CMakeLists.txt, plus the three the ownership move
+      pulls in and the inventory used to be short by:
+      app/core/storage_cask.{hpp,cpp} (it stops compiling and keeps its cells),
+      app/core/preset_materials.{hpp,cpp} (the shared DataSet handle) and
+      app/src/ui/geometry_panel.{hpp,cpp} (its counts come from the
+      controller), tests/app/. While app/CMakeLists.txt is open: its header
+      still says the root adds the core "in every configuration", which G5a's
+      own fifth commit made false (`if(NSE_BUILD_APP OR NSE_BUILD_TESTS)`) -
+      corrected here rather than left for a reader to trip over.
   A6  app/src/main.cpp, app/src/ui/ui.cpp, .github/workflows/ci.yml,
       scripts/ci-linux.sh, scripts/ci-linux-docker.sh, scripts/ci-mac.sh,
       scripts/README.md, scripts/ci-windows.bat (the last two are the by-hand
@@ -8081,6 +8263,17 @@ G5-Q1. DOES `nse_app_core` BUILD IN EVERY CONFIGURATION (G5-D1), OR STAY BEHIND
     branch), G5-O1 is unmitigated, and every case in `tests/app/` becomes
     conditional - which means the floors guard a smaller suite than the one
     that runs. Answer before A1, since it is A1.
+    ANSWERED AT G5a, AND WITH A THIRD SPELLING (as landed; changes.txt carries
+    the record). The core sits OUTSIDE the `if(NSE_BUILD_APP)` branch, which is
+    the half the sanitiser leg needs - but "outside that branch" is not
+    "unconditional", and it is added only where something LINKS it:
+    `if(NSE_BUILD_APP OR NSE_BUILD_TESTS)`. `nse_cli` links the engine and
+    `nse_cli_io` and nothing else, so a build with neither the GUI nor the
+    tests was compiling four translation units no binary in it would ever take.
+    G5-O1's mitigation is untouched (that leg builds tests) and so are the
+    floors (every Catch case is unconditional wherever there are tests at all).
+    Nothing in G5b re-asks it, and the sentences above that still say
+    "unconditional" are read against this one.
 G5-Q2. WHAT IS THE MEMORY BUDGET THE GUI REFUSES ABOVE (G5-D6)? Three
     candidates: a fixed figure (simple, wrong on both a laptop and a
     workstation), a fraction of physical memory (right in spirit, and a new
