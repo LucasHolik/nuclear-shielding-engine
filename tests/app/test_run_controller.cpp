@@ -22,8 +22,14 @@
 //
 // THE COMMITTED CASK COSTS ~25 ms PER HISTORY on the machine this was written
 // on, so every history count here is chosen against that: a case that drives a
-// real run uses tens of histories, not thousands, and the ones that need no
-// transport at all use none.
+// real run to COMPLETION uses tens of histories, not thousands, and the ones
+// that need no transport at all use none.
+//
+// THE TWO THAT ARE ABOUT A RUN STILL GOING DO THE OPPOSITE, and the review pass
+// that changed them says why: Stop and destroy-under-a-live-run are claims
+// about a run IN FLIGHT, so a count the host can finish makes the host's speed
+// the thing under test. Both use a count nothing can reach and end on the next
+// chunk boundary instead - which costs one chunk, not the count.
 
 #include "app_run_fixture.hpp"
 #include "run_controller.hpp"
@@ -275,6 +281,106 @@ TEST_CASE("controller: a second Run produces the identical numbers, not a "
   CHECK(controller.frame()->neutron.flux != first_flux);
 }
 
+TEST_CASE("controller: the shape the Geometry panel lists is the compiled "
+          "run's own",
+          "[app][controller]")
+{
+  // THE THREE NUMBERS THE PANEL DRAWS, and this is the case that lets it draw
+  // them without walking into `sim::Geometry` itself (run_panel.hpp's review
+  // test, applied to the panel next door). Compared against the setup's own
+  // accessors by EQUALITY rather than against numbers written here, so a
+  // scenario edit moves both sides at once.
+  RunController controller(nse_test_app::repo_data_handle(),
+                           nse_test_app::cask_scenario(8));
+
+  // Before the first Run there is no compiled run, and that is an ANSWER: the
+  // panel says "not compiled yet" rather than being handed a null to walk.
+  const nse::app::RunShape before = controller.shape();
+  CHECK_FALSE(before.compiled);
+  CHECK(before.cells == 0);
+  CHECK(before.surfaces == 0);
+  CHECK(before.materials == 0);
+
+  REQUIRE(controller.start());
+  REQUIRE(drain(controller));
+  REQUIRE(controller.setup() != nullptr);
+
+  const nse::app::RunShape after = controller.shape();
+  CHECK(after.compiled);
+  CHECK(after.cells == controller.setup()->geometry().num_cells());
+  CHECK(after.surfaces == controller.setup()->geometry().num_surfaces());
+  CHECK(after.materials == controller.setup()->material_count());
+  // And the cells are the scenario's shells 1:1, which is what the panel's
+  // table lists a row per.
+  CHECK(after.cells == static_cast<int>(controller.scenario().shells.size()));
+  CHECK(after.surfaces > 0);
+  CHECK(after.materials > 0);
+}
+
+TEST_CASE("controller: a box that read a minus sign is refused, not run",
+          "[app][controller]")
+{
+  // WHAT AN ImGui U64 BOX HANDS BACK FOR "-1". It parses with
+  // `sscanf("%llu")`, which is strtoull's reading of a leading minus, so the
+  // panel's four boxes can each produce 18446744073709551615 from one
+  // keystroke - the wrap `--autorun`'s own reader refuses in as many words
+  // (main.cpp). Neither of the two that matter is harmless: that many
+  // histories is a run nothing finishes, and a chunk that large is ONE chunk,
+  // so Stop never lands and the window's close blocks in the join for the rest
+  // of the run.
+  constexpr std::uint64_t kWrapped =
+      static_cast<std::uint64_t>(-1); // what "-1" becomes
+
+  RunController controller(nse_test_app::repo_data_handle(),
+                           nse_test_app::cask_scenario(8));
+
+  SECTION("histories")
+  {
+    controller.parameters().histories = kWrapped;
+    CHECK_FALSE(controller.start());
+    CHECK(controller.message().find("histories") != std::string::npos);
+  }
+
+  SECTION("chunk")
+  {
+    controller.parameters().chunk = kWrapped;
+    CHECK_FALSE(controller.start());
+    CHECK(controller.message().find("chunk") != std::string::npos);
+  }
+
+  // REFUSED BEFORE THE ENGINE IS ASKED, and the null setup is what says so:
+  // nothing was compiled for a run that was never going to be startable.
+  CHECK(controller.state() == RunState::failed);
+  CHECK(controller.setup() == nullptr);
+  CHECK_FALSE(controller.result().has_value());
+
+  // AND NOT WEDGED: the same controller runs once the box holds a number.
+  controller.parameters() = nse::app::run_parameters(controller.scenario());
+  REQUIRE(controller.start());
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::finished);
+  CHECK(controller.message().empty());
+}
+
+TEST_CASE("controller: a seed that read a minus sign is a different run, not a "
+          "refusal",
+          "[app][controller]")
+{
+  // THE OTHER HALF OF THE RULE, so the refusal above is a decision rather than
+  // a blanket. A seed is an ARBITRARY BIT PATTERN - there is no such thing as
+  // one out of range - so a wrapped seed is simply a different run, and
+  // refusing it would take a legal seed away for the sake of symmetry.
+  RunController controller(nse_test_app::repo_data_handle(),
+                           nse_test_app::cask_scenario(8));
+  controller.parameters().seed = static_cast<std::uint64_t>(-1);
+
+  REQUIRE(controller.start());
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::finished);
+  REQUIRE(controller.setup() != nullptr);
+  CHECK(controller.setup()->scenario().seed == static_cast<std::uint64_t>(-1));
+}
+
 TEST_CASE("controller: a scenario that cannot bind is a message, not a throw",
           "[app][controller]")
 {
@@ -385,8 +491,21 @@ TEST_CASE("controller: Stop returns in the frame it is pressed in",
   // below something to discriminate: a Stop that called wait() would block for
   // the rest of the chunk in flight, which is hundreds of milliseconds, and a
   // Stop that only raises a flag is two stores.
+  //
+  // AND THE HISTORY COUNT IS ONE THE RUN CANNOT REACH, which is a correction
+  // rather than a taste: this case is about a run that is STILL GOING when Stop
+  // is pressed, and with a count the machine can finish it was the machine's
+  // speed that decided whether it was. The controller runs at the engine's
+  // default observer interval (0.25 s), so on a host fast enough to do the
+  // whole run inside it the only callback is the FINAL one - `poll()` collects
+  // the finished run, `request_stop()` correctly does nothing, and
+  // `state() == cancelling` below fails on a controller that is behaving
+  // perfectly. A count nothing can finish removes the host from the question
+  // altogether; the cancel lands on the next chunk boundary, so the case still
+  // costs one chunk, not a hundred thousand histories.
+  constexpr std::uint64_t kUnreachable = 100000;
   RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(96));
+                           nse_test_app::cask_scenario(kUnreachable));
   controller.parameters().chunk = 32;
   controller.parameters().threads = 1;
 
@@ -424,7 +543,10 @@ TEST_CASE("controller: Stop returns in the frame it is pressed in",
   // this equality says without depending on WHICH prefix, a race above one
   // chunk in flight and not supposed to be otherwise.
   CHECK(controller.result()->histories % 32 == 0);
-  CHECK(controller.result()->histories <= 96);
+  // AND IT REALLY STOPPED SHORT, which is the clause the unreachable count
+  // above buys: a "cancelled" run that had finished anyway proves nothing.
+  CHECK(controller.result()->histories < kUnreachable);
+  CHECK(controller.result()->cancelled);
 }
 
 TEST_CASE("controller: destroying it under a live run cancels and joins",
@@ -436,10 +558,23 @@ TEST_CASE("controller: destroying it under a live run cancels and joins",
   // its destructor cancels and joins before either of them goes away. A
   // detached worker would go on writing through freed memory, which is why
   // this case carries [threads] and is inside the tsan job's selection.
+  //
+  // THE HISTORY COUNT IS ONE THE RUN CANNOT REACH, for this case's own reason:
+  // "mid-run" has to be a FACT rather than a hope. With a count the machine can
+  // finish, `seen > 0` was satisfied just as well by a run that had already
+  // ENDED - the loop below leaves on `!busy()` too, and the final callback
+  // carries the full history count - so the case could go quietly vacuous on a
+  // fast host while still passing, which is the failure mode this project
+  // refuses one level up (a check that reports a pass without having run).
+  // 100000 histories of the committed cask is minutes of transport; the
+  // destructor's cancel still ends it on the next chunk boundary, so the case
+  // costs one chunk of 8.
+  constexpr std::uint64_t kUnreachable = 100000;
   std::uint64_t seen = 0;
+  bool still_running = false;
   {
     RunController controller(nse_test_app::repo_data_handle(),
-                             nse_test_app::cask_scenario(96));
+                             nse_test_app::cask_scenario(kUnreachable));
     controller.parameters().chunk = 8;
     controller.parameters().threads = 2;
     REQUIRE(controller.start());
@@ -452,9 +587,13 @@ TEST_CASE("controller: destroying it under a live run cancels and joins",
       std::this_thread::yield();
     }
     seen = controller.progress().histories_done;
+    still_running = controller.busy();
     // ... and out of scope, mid-run.
   }
-  // Reaching here at all is the assertion; the check says the run was really
-  // going rather than already over, which would have made the case vacuous.
+  // Reaching here at all is the assertion. These two are what make it an
+  // assertion about a LIVE run: histories had merged, and the run was still
+  // going when the controller went out of scope underneath it.
   CHECK(seen > 0);
+  CHECK(seen < kUnreachable);
+  CHECK(still_running);
 }

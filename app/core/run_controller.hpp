@@ -115,6 +115,35 @@ struct RunParameters
 // and the engine's reduction defaults.
 RunParameters run_parameters(const sim::Scenario &scenario);
 
+// Empty when these are parameters a run can be given; otherwise the reason, in
+// the user's terms, for `start()` to fail with.
+//
+// WHY THERE IS ANYTHING TO REFUSE. The Run panel's boxes are ImGui's U64 boxes,
+// and ImGui parses one with `sscanf("%llu")` - which is `strtoull`'s reading of
+// a leading minus, so a typed "-1" arrives as 18446744073709551615. That is the
+// wrap `--autorun`'s own reader refuses in as many words (main.cpp: "never
+// guess, hard-error instead"), and the two numbers it lands on are not equally
+// harmless:
+//   * `histories` that large is a run nothing ever finishes;
+//   * `chunk` that large is ONE chunk (`chunk_count` in simulation.cpp), and a
+//     cancel is polled before each chunk CLAIM (G2-D8) - so Stop becomes a
+//     no-op and closing the window blocks in AsyncRun's join for the rest of
+//     the run. A hang, from one keystroke.
+//
+// THE BOUND IS THE SIGN BIT, WHICH IS NOT A MAGIC NUMBER: it is exactly the set
+// a signed box would have read as negative, and a run of 9.2e18 histories is
+// not a number this takes away from anybody. REFUSED rather than clamped,
+// because a value silently replaced is the accepted-and-ignored shape this
+// project turns down everywhere else in its input handling.
+//
+// TWO THINGS ARE DELIBERATELY NOT REFUSED HERE. `seed` is an arbitrary bit
+// pattern, so there is no such thing as a seed out of range and a wrapped one
+// is simply a different run. And `chunk == 0` is the ENGINE's own refusal
+// (G2-D6, raised inside the worker) - meeting it here would replace the
+// engine's sentence with ours and take away the one door a run that throws
+// mid-flight is injected through.
+std::string refuse_parameters(const RunParameters &parameters);
+
 // What a progress line says beyond the raw counters. Every field is derived
 // here and none of it in a panel (G5-D2), including the two degenerate inputs
 // a live run really does present: nothing merged yet, and a run whose clock has
@@ -140,6 +169,25 @@ struct RunRates
 // own wall clock, and never counts callbacks or treats two of them as an
 // interval.
 RunRates run_rates(const sim::RunProgress &progress);
+
+// What the engine made of the scenario, as the Geometry panel lists it.
+//
+// IT IS A CORE FUNCTION BECAUSE THE THREE NUMBERS ARE NUMBERS. The panel used
+// to reach through to `setup->geometry().num_cells()` and its two siblings,
+// which is the GUI reading engine internals rather than the narrow
+// run/read/report interface it is supposed to see (Interface Segregation), and
+// three numbers on screen with no case behind them - the thing run_panel.hpp
+// calls a finding rather than a style note, one panel over. Null setup is the
+// answer `compiled == false`, not a crash: there is no compiled run before the
+// first Run.
+struct RunShape
+{
+  bool compiled = false;
+  int cells = 0;
+  std::size_t surfaces = 0;
+  std::size_t materials = 0;
+};
+RunShape run_shape(const sim::RunSetup *setup);
 
 // Seconds as a panel shows them: "0.4 s", "12 s", "3m 07s", "2h 05m". Here
 // rather than in the panel for G5-D2's reason - it is divmod arithmetic, which
@@ -207,6 +255,10 @@ public:
   // reads its cell, surface and material counts off it, and says there is none
   // when there is not.
   const sim::RunSetup *setup() const { return setup_.get(); }
+
+  // ... and what the Geometry panel actually draws off it, so the panel never
+  // has to walk into the engine to find a number (see RunShape).
+  RunShape shape() const { return run_shape(setup_.get()); }
 
   // The finished run's own numbers - the energy audit among them, which no
   // observer is ever handed (it is the driver's, not a tally's). Empty until a

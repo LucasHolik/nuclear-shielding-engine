@@ -24,13 +24,14 @@ bool GeometryPanel::draw(const StorageCask &cask,
 
   // THE APP'S ONE COMPILED RUN, and it is the controller's (G5-D5). Before the
   // first Run there is none, and the panel says so rather than drawing counts
-  // from a second compile of its own.
-  const sim::RunSetup *setup = controller.setup();
-  if(setup != nullptr)
+  // from a second compile of its own. The three numbers come off a CORE
+  // function with a case in tests/app/, not out of the engine's geometry: a
+  // panel may format, lay out and call, and it may not derive.
+  const RunShape shape = controller.shape();
+  if(shape.compiled)
   {
     ImGui::Text("Engine geometry: %d cells, %zu surfaces, %zu materials.",
-                setup->geometry().num_cells(), setup->geometry().num_surfaces(),
-                setup->material_count());
+                shape.cells, shape.surfaces, shape.materials);
   }
   else
   {
@@ -61,7 +62,7 @@ bool GeometryPanel::draw(const StorageCask &cask,
       ImGui::TextColored(ImVec4(c.color[0], c.color[1], c.color[2], 1.0f), "%s",
                          c.name.c_str());
       ImGui::TableNextColumn();
-      if(setup != nullptr)
+      if(shape.compiled)
       {
         ImGui::TextUnformatted(c.material_name.c_str());
       }
