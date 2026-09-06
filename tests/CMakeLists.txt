@@ -78,6 +78,7 @@ add_executable(nse_tests
   app/test_storage_cask.cpp
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
+  app/test_run_controller.cpp
 )
 # Threads::Threads for the TESTS' OWN threads - the engine has had its since
 # G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
@@ -541,9 +542,11 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # so the lean count IS the count: 626 on this host after A1, counted with
 # `nse_tests --list-tests` rather than estimated from a diff. A2's snapshot
 # cases took it to 634, A3's publisher cases to 639, and G5a's review passes to
-# 640 (the track budget's own case) and 641 (the mode-B mesh slice's). It moves
-# again at the stage's close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 641)
+# 640 (the track budget's own case) and 641 (the mode-B mesh slice's). G5b's A4
+# adds the run controller's ten - the rate/ETA arithmetic and its degenerate
+# inputs, the duration format, and G5-D4's injected failures one at a time -
+# for 651. It moves again at the stage's close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 651)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -586,7 +589,18 @@ set(NSE_CATCH_CASE_FLOOR 641)
 # TSan by way of this tag is the only instrument that can see a race in it -
 # which is what G5-D1's unconditional core is for. 24 cases carry the tag: the
 # 19 above plus 5 in tests/app/test_snapshot_publisher.cpp.
-set(NSE_THREADS_CASE_FLOOR 24)
+#
+# G5b ADDS FIVE MORE, and they are the OTHER half of the same argument. The
+# publisher is the object two threads touch; the RUN CONTROLLER is the object
+# that owns the thread - it starts the worker, holds the RunSetup the worker
+# writes through, and is destroyed while that worker may still be going. The
+# five are the ones where those two facts meet: a real run driven start to
+# finish, a run that threw, a second start refused under a live one, Stop
+# pressed mid-run, and the controller destroyed mid-run - which is the
+# use-after-free G5-D5 exists to prevent and the one TSan can actually see.
+# 29 cases carry the tag: the 24 above plus 5 in
+# tests/app/test_run_controller.cpp.
+set(NSE_THREADS_CASE_FLOOR 29)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
