@@ -23,7 +23,8 @@ rem Jobs (default: all five):
 rem     build-test       Release + -Werror, engine + app + tests
 rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement),
 rem                      plus the cross-thread-count CSV comparison (~16 s)
-rem     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
+rem     app-smoke        scripted headless-X GL pass (xvfb + software GL), both
+rem                      data arms
 rem     debug-build      Debug + -Werror (per-history energy-conservation audit)
 rem     lint             formatting (C++ AND Python) + the Python lint rules
 rem app-smoke needs NOTHING from the Windows host - no display, no GL driver:

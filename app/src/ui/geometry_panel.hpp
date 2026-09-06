@@ -19,7 +19,10 @@ class RunController;
 class GeometryPanel
 {
 public:
-  void draw(const StorageCask &cask, const RunController &controller);
+  // Returns whether the BODY ran - ImGui skips a docked window that is not
+  // the selected tab, and the coverage counter (G5-D8) counts bodies rather
+  // than calls for exactly that reason.
+  bool draw(const StorageCask &cask, const RunController &controller);
 };
 
 } // namespace nse::app

@@ -39,12 +39,12 @@ std::string thickness_str(double cm)
 
 } // namespace
 
-void AttenuationPanel::draw(const PresetMaterials &materials)
+bool AttenuationPanel::draw(const PresetMaterials &materials)
 {
   if(!ImGui::Begin("Attenuation"))
   {
     ImGui::End();
-    return;
+    return false;
   }
 
   if(!materials.ok())
@@ -60,7 +60,7 @@ void AttenuationPanel::draw(const PresetMaterials &materials)
         "Pass --data-dir PATH or set NSE_DATA_DIR to point at the data "
         "directory.");
     ImGui::End();
-    return;
+    return true;
   }
 
   const auto &entries = materials.materials();
@@ -70,7 +70,7 @@ void AttenuationPanel::draw(const PresetMaterials &materials)
     // below (std::clamp with hi < lo is UB) rather than trust it.
     ImGui::TextWrapped("No preset materials available.");
     ImGui::End();
-    return;
+    return true;
   }
   material_index_ =
       std::clamp(material_index_, 0, static_cast<int>(entries.size()) - 1);
@@ -199,6 +199,7 @@ void AttenuationPanel::draw(const PresetMaterials &materials)
   }
 
   ImGui::End();
+  return true;
 }
 
 } // namespace nse::app

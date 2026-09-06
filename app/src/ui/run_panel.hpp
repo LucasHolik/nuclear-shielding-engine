@@ -25,7 +25,10 @@ public:
   // Non-const: the four parameter boxes write to the controller's parameters
   // and the two buttons call start() / request_stop(). Neither can throw -
   // that is what the controller is for (G5-D4).
-  void draw(RunController &controller);
+  // Returns whether the BODY ran (see G5-D8's coverage counter: a docked
+  // window that is not the selected tab has Begin return false and never runs
+  // its body).
+  bool draw(RunController &controller);
 };
 
 } // namespace nse::app

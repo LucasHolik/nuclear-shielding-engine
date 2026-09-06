@@ -21,7 +21,11 @@ class AttenuationPanel
 public:
   // Draw the "Attenuation" window for this frame against `materials`. If
   // the data failed to load, shows the error string instead of plots.
-  void draw(const PresetMaterials &materials);
+  // Returns whether the BODY ran - the coverage counter (G5-D8) counts
+  // bodies rather than calls, because ImGui skips a docked window that is not
+  // the selected tab. The two early returns INSIDE the body are bodies: they
+  // drew the sentence the non-fatal contract requires.
+  bool draw(const PresetMaterials &materials);
 
 private:
   int material_index_ = 0;
