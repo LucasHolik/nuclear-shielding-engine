@@ -4,6 +4,7 @@
 #include "platform/window.hpp"
 #include "preset_materials.hpp"
 #include "render/scene_view.hpp"
+#include "run_controller.hpp"
 #include "storage_cask.hpp"
 #include "ui/ui.hpp"
 
@@ -22,15 +23,52 @@ namespace
 int usage(const char *argv0)
 {
   std::fprintf(stderr,
-               "usage: %s [--frames N] [--data-dir PATH] [--scenario FILE]\n"
+               "usage: %s [--frames N] [--autorun N] [--data-dir PATH] "
+               "[--scenario FILE]\n"
                "  --frames N      render exactly N frames then exit "
                "(headless smoke-test hook)\n"
+               "  --autorun N     start a run of N histories once the window "
+               "is up (scripted pass)\n"
                "  --data-dir PATH nuclear-data directory (contains "
                "processed/photon.bin)\n"
                "  --scenario FILE .nse scenario to open (default: "
                "examples/cask.nse)\n",
                argv0);
   return 2;
+}
+
+// A history count off the command line, with the SAME THREE REFUSALS
+// `--frames` makes - too large for the type, empty, not a number - plus two
+// this flag needs and that one does not (see below).
+//
+// IT IS THE APP'S OWN READER AND HAS TO BE. `nse_app` does not link
+// `nse_cli_io`, so the CLI's `parse_u64` is not reachable from here, and the
+// alternative - widening a library so two front ends can share nine lines - is
+// a seam nobody asked for. What is NOT negotiable is the refusals: strtoull
+// substitutes ULLONG_MAX for a number too large, returns 0 for one it could not
+// read at all, and cheerfully WRAPS a leading minus sign, so "-1" would arrive
+// as 18446744073709551615 histories. Never guess, hard-error instead.
+bool parse_histories(const char *text, unsigned long long &out)
+{
+  if(text == nullptr || *text == '\0')
+    return false;
+  // Rejected before strtoull sees it, because strtoull's own answer for a
+  // negative is a very large positive.
+  if(*text == '-')
+    return false;
+  char *end = nullptr;
+  errno = 0;
+  const unsigned long long value = std::strtoull(text, &end, 10);
+  if(end == nullptr || end == text || *end != '\0' || errno == ERANGE)
+    return false;
+  // AND ZERO IS REFUSED RATHER THAN IGNORED. `--autorun 0` would otherwise
+  // start no run at all and say nothing, which is the accepted-and-silently-
+  // ignored shape this project refuses everywhere else in its flag handling -
+  // and validate() rules a run of no histories out in any case.
+  if(value == 0)
+    return false;
+  out = value;
+  return true;
 }
 
 // Resolve the data directory: --data-dir wins, then the NSE_DATA_DIR env
@@ -86,11 +124,46 @@ std::filesystem::path resolve_scenario(const char *cli_scenario)
 #endif
 }
 
+// WHAT THE SCRIPTED PASS LEAVES BEHIND (G5-D8). One line per panel with how
+// many frames it drew, plus the run's terminal state - printed at exit, to
+// stdout, because it is a report rather than a complaint (the GL error count
+// keeps stderr).
+//
+// BOTH NUMBERS ARE PRINTED, and their difference is the point: a panel that was
+// never the selected tab has `calls` frames and no `bodies`, which is
+// indistinguishable from "not drawn at all" if only one of them is reported.
+// A14 is where these become assertions; here they are printed.
+void report_coverage(const nse::app::Ui &ui, long frames,
+                     const nse::app::RunController &controller)
+{
+  std::printf("frame coverage over %ld frame(s):\n", frames);
+  for(const nse::app::Ui::PanelCoverage &panel : ui.coverage())
+  {
+    std::printf("  panel %-12s calls %ld bodies %ld\n", panel.name, panel.calls,
+                panel.bodies);
+  }
+  // THE RUN'S TERMINAL STATE, so a run the frame budget cut short says so
+  // rather than passing in silence. It is not a failure and the exit code
+  // stays 0: on the committed cask a 200-history run is ~5 s of transport
+  // against a 200-frame budget a headless llvmpipe loop can spend faster, and
+  // a check whose greenness depended on which of the two won would be a flake.
+  std::printf(
+      "run %s: %llu / %llu histories\n",
+      nse::app::run_state_name(controller.state()),
+      static_cast<unsigned long long>(controller.progress().histories_done),
+      static_cast<unsigned long long>(
+          controller.progress().histories_requested));
+  if(!controller.message().empty())
+    std::printf("run message: %s\n", controller.message().c_str());
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
   long frames = -1; // < 0: run until the window is closed
+  // 0: start no run. The scripted pass sets it; nothing else does.
+  unsigned long long autorun = 0;
   const char *data_dir_arg = nullptr;
   const char *scenario_arg = nullptr;
   for(int i = 1; i < argc; ++i)
@@ -115,6 +188,11 @@ int main(int argc, char **argv)
         return usage(argv[0]);
       }
     }
+    else if(std::strcmp(argv[i], "--autorun") == 0 && i + 1 < argc)
+    {
+      if(!parse_histories(argv[++i], autorun))
+        return usage(argv[0]);
+    }
     else if(std::strcmp(argv[i], "--data-dir") == 0 && i + 1 < argc)
     {
       data_dir_arg = argv[++i];
@@ -132,16 +210,28 @@ int main(int argc, char **argv)
   // Load nuclear data before opening the window; failure is non-fatal so
   // the window still opens (the Attenuation panel shows the reason). This
   // keeps the headless smoke run green with or without data present.
+  //
+  // THIS IS NOW THE ONLY ENGINE CALL THE APP MAKES BEFORE THE WINDOW (G5-D4).
+  // Everything else - validate(), compile(), the run itself - happens inside
+  // the frame loop and inside the RunController's fence.
   const nse::app::PresetMaterials materials(resolve_data_dir(data_dir_arg));
 
   // The storage cask, loaded from examples/cask.nse (Phase 9 G1-D11 - the ONE
-  // cask, shared with the tests and nse_cli): rendered by the scene view,
-  // listed by the Geometry panel, and compiled to a full RunSetup when the
-  // data loaded. Non-fatal throughout - the shells still draw with no data.
+  // cask, shared with the tests and nse_cli): rendered by the scene view and
+  // listed by the Geometry panel. Since G5b it does not compile anything - the
+  // shells, their colours and their labels come out of the file and need no
+  // nuclear data at all.
   const nse::app::StorageCask cask =
-      nse::app::make_storage_cask(materials, resolve_scenario(scenario_arg));
+      nse::app::make_storage_cask(resolve_scenario(scenario_arg));
   if(!cask.error.empty())
     std::fprintf(stderr, "scenario: %s\n", cask.error.c_str());
+
+  // THE ONE OWNER OF THE ONE COMPILED RUN (G5-D5). It takes a SHARED handle on
+  // the data rather than a reference, so "the data outlives every RunSetup
+  // compiled against it" is a property of the types instead of the order these
+  // two locals are declared in - which is what the paragraph that used to sit
+  // at the top of storage_cask.hpp asked the next reader to preserve by hand.
+  nse::app::RunController controller(materials.data_handle(), cask.scenario);
 
   try
   {
@@ -160,11 +250,27 @@ int main(int argc, char **argv)
     }
     scene.set_cylinders(cylinders);
 
+    // THE SCRIPTED PASS'S RUN, started once the window is up (G5-D8). It goes
+    // through the same start() the button does, so a scripted pass exercises
+    // the wiring rather than a path of its own - and a failure to start is a
+    // message on the controller, which the Run panel then draws, rather than
+    // anything that stops the pass.
+    if(autorun > 0)
+    {
+      controller.parameters().histories = autorun;
+      controller.start();
+    }
+
     long rendered = 0;
     double last_time = window.time();
     while(!window.should_close() && (frames < 0 || rendered < frames))
     {
       window.poll_events();
+
+      // AT FRAME START, BEFORE ANYTHING DRAWS: collect a run that has ended and
+      // swap in the newest published snapshot, which the panels then own for
+      // this frame (G5-D3). It never throws - that is the whole of G5-D4.
+      controller.poll();
 
       const double now = window.time();
       const float frame_time = static_cast<float>(now - last_time);
@@ -175,7 +281,14 @@ int main(int argc, char **argv)
       scene.render(ui.viewport_width(), ui.viewport_height(), now);
 
       ui.begin_frame();
-      ui.draw(scene.texture(), frame_time, materials, cask);
+      // A HEADLESS PASS TOUCHES NOTHING, so without this it would draw exactly
+      // one of the three panels sharing a tab bar and the coverage counter
+      // would come back green over panels that never ran (G5-D8). Interactive
+      // sessions are left alone: stealing focus from a user five times a second
+      // is not a diagnostic, it is a bug.
+      if(frames >= 0)
+        ui.cycle_focus();
+      ui.draw(scene.texture(), frame_time, materials, cask, controller);
 
       int fb_width = 0;
       int fb_height = 0;
@@ -188,6 +301,15 @@ int main(int argc, char **argv)
       window.swap_buffers();
       ++rendered;
     }
+
+    // THE FRAME BUDGET IS THE HARD BOUND AND `--autorun` NEVER EXTENDS IT
+    // (G5-D8). A GUI job that hangs costs a whole runner, so `--frames` ends
+    // the loop whether the run finished or not; the controller's destructor
+    // cancels and joins on the way out. That is not a failure and the exit code
+    // stays 0 - what the report below adds is the run's TERMINAL STATE, so a
+    // run that did not finish says so rather than passing in silence.
+    controller.poll();
+    report_coverage(ui, rendered, controller);
 
     if(nse::app::Window::gl_error_count() > 0)
     {

@@ -419,8 +419,23 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
       - name: Build
         run: cmake --build build --parallel ${{ env.NSE_BUILD_JOBS }}
-      - name: Smoke run (60 frames, headless X)
-        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 60
+      # THE SCRIPTED PASS (Phase 9 G5-D8), in BOTH DATA ARMS. `--autorun` starts
+      # a real run through the same start() the Run button calls once the window
+      # is up, and the app prints a frame-coverage line per panel at exit
+      # (calls and bodies, because ImGui skips a docked window that is not the
+      # selected tab). `--frames` stays the HARD BOUND and --autorun never
+      # extends it: the exit code is 0 whether the run finished or not, because
+      # a check whose greenness depends on which of the transport and the frame
+      # budget wins on a shared runner is a flake. A14 turns the coverage lines
+      # into assertions; this step runs them.
+      #
+      # The second arm is a data directory that does not exist, which is the
+      # app's oldest promise (G1-D2): the window still opens, every panel still
+      # draws, and the reason reaches the user as a message.
+      - name: Smoke run (scripted pass, headless X, data present)
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --scenario examples/cask.nse --autorun 200
+      - name: Smoke run (scripted pass, headless X, data absent)
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --scenario examples/cask.nse --autorun 200 --data-dir no-such-data-dir
 
   # The static checks over committed text, in one job, asking two questions:
   #

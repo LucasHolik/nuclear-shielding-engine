@@ -3,10 +3,15 @@
 # one reason to change each.
 #
 # THE MODEL IS NO LONGER HERE (Phase 9 G5-D1): app/core/ holds the app's
-# GUI-free logic as `nse_app_core`, a target the ROOT CMakeLists adds in every
-# configuration. This file is the GUI half alone, and it LINKS that core rather
-# than compiling it — which is what makes "a panel may format, lay out and
-# call; it may not derive" a build-level fact and not a habit.
+# GUI-free logic as `nse_app_core`, a target the ROOT CMakeLists adds OUTSIDE
+# the `if(NSE_BUILD_APP)` branch — which is not the same as unconditionally, and
+# this line used to say the wrong one of those. It is added wherever something
+# LINKS it: `if(NSE_BUILD_APP OR NSE_BUILD_TESTS)`, the spelling G5a's own
+# fifth commit landed (a build with neither the GUI nor the tests was compiling
+# translation units no binary in it would ever take). This file is the GUI half
+# alone, and it LINKS that core rather than compiling it — which is what makes
+# "a panel may format, lay out and call; it may not derive" a build-level fact
+# and not a habit.
 enable_language(C) # for the vendored glad loader
 
 add_library(nse_glad STATIC third_party/glad/src/gl.c)
@@ -18,6 +23,7 @@ add_executable(nse_app
   src/ui/ui.cpp
   src/ui/attenuation_panel.cpp
   src/ui/geometry_panel.cpp
+  src/ui/run_panel.cpp
   src/render/shader.cpp
   src/render/scene_view.cpp
 )

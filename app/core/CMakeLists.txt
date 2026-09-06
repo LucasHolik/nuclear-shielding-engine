@@ -32,8 +32,16 @@
 # see of a live run together with the pure functions that fill it, and the
 # `snapshot_publisher` that fills it from inside the engine's merge critical
 # section, which is the stage's only threaded object.
+#
+# G5b ADDS THE `run_controller`: the Run button with the button taken off - the
+# state machine, the compiled run's ownership, the AsyncRun's lifetime and the
+# exception fence that keeps an engine failure out of the frame loop. It is the
+# first thing in here that CALLS the engine rather than reading it, and it is
+# in the core for the same reason the rest is: every one of those failures has
+# a case in tests/app/, and none of them needs a window.
 add_library(nse_app_core STATIC
   preset_materials.cpp
+  run_controller.cpp
   run_snapshot.cpp
   snapshot_publisher.cpp
   storage_cask.cpp

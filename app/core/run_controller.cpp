@@ -1,0 +1,265 @@
+#include "run_controller.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <utility>
+
+namespace nse::app
+{
+
+const char *run_state_name(RunState state)
+{
+  switch(state)
+  {
+  case RunState::idle:
+    return "idle";
+  case RunState::compiling:
+    return "compiling";
+  case RunState::running:
+    return "running";
+  case RunState::cancelling:
+    return "stopping";
+  case RunState::finished:
+    return "finished";
+  case RunState::failed:
+    return "failed";
+  }
+  return "unknown";
+}
+
+RunParameters run_parameters(const sim::Scenario &scenario)
+{
+  RunParameters parameters;
+  parameters.histories = scenario.histories;
+  parameters.seed = scenario.seed;
+  return parameters;
+}
+
+RunRates run_rates(const sim::RunProgress &progress)
+{
+  RunRates rates;
+
+  rates.fraction =
+      progress.histories_requested == 0
+          ? 1.0
+          : std::min(1.0,
+                     static_cast<double>(progress.histories_done) /
+                         static_cast<double>(progress.histories_requested));
+
+  // BOTH DEGENERATE INPUTS ANSWERED RATHER THAN DIVIDED BY. Nothing merged yet
+  // is the first callback of every run; a clock that has not moved is a run
+  // short enough to finish inside the timer's resolution, which the suite's own
+  // eight-history runs are.
+  if(progress.seconds > 0.0 && progress.histories_done > 0)
+  {
+    rates.rate_available = true;
+    rates.histories_per_second =
+        static_cast<double>(progress.histories_done) / progress.seconds;
+  }
+
+  if(rates.rate_available && !progress.cancelled &&
+     progress.histories_done < progress.histories_requested)
+  {
+    rates.eta_available = true;
+    rates.eta_seconds = static_cast<double>(progress.histories_requested -
+                                            progress.histories_done) /
+                        rates.histories_per_second;
+  }
+  return rates;
+}
+
+std::string format_duration(double seconds)
+{
+  // A number a panel cannot draw is not a duration. NaN and the infinities
+  // cannot arrive from `RunProgress::seconds` (a steady clock difference) but
+  // CAN from an ETA, whose divisor is a measured rate - so they are answered
+  // here rather than printed as "nan s".
+  if(!std::isfinite(seconds) || seconds < 0.0)
+    return "-";
+
+  char text[32] = {};
+  if(seconds < 10.0)
+    std::snprintf(text, sizeof(text), "%.1f s", seconds);
+  else if(seconds < 60.0)
+    std::snprintf(text, sizeof(text), "%.0f s", seconds);
+  else if(seconds < 3600.0)
+  {
+    const long total = static_cast<long>(seconds);
+    std::snprintf(text, sizeof(text), "%ldm %02lds", total / 60, total % 60);
+  }
+  else
+  {
+    // Hours do not roll over into days: a run measured in days is a number a
+    // user reads once, and "51h 20m" is clearer than "2d 03h".
+    const long total = static_cast<long>(std::min(seconds, 1.0e9));
+    std::snprintf(text, sizeof(text), "%ldh %02ldm", total / 3600,
+                  (total % 3600) / 60);
+  }
+  return text;
+}
+
+RunController::RunController(std::shared_ptr<const data::DataSet> data,
+                             sim::Scenario scenario)
+    : data_(std::move(data)), scenario_(std::move(scenario)),
+      parameters_(run_parameters(scenario_))
+{
+  progress_.histories_requested = parameters_.histories;
+}
+
+RunController::~RunController() = default;
+
+bool RunController::busy() const
+{
+  return state_ == RunState::compiling || state_ == RunState::running ||
+         state_ == RunState::cancelling;
+}
+
+void RunController::poll()
+{
+  // COLLECT FIRST, THEN TAKE. The final callback is published BEFORE
+  // `running()` goes false (async_run.cpp says so at the store), so collecting
+  // first means the run's last picture is taken in the same frame the run ends
+  // in rather than in the one after it.
+  if(in_flight_ && !async_.running())
+    collect();
+
+  if(publisher_ != nullptr && publisher_->take(frame_))
+    progress_ = frame_->progress;
+}
+
+void RunController::collect()
+{
+  in_flight_ = false;
+  try
+  {
+    result_ = async_.wait();
+    state_ = RunState::finished;
+  }
+  catch(const std::exception &ex)
+  {
+    // A RUN THAT THREW HAS NO RESULT, and the master tallies hold however many
+    // chunks had merged (G2-D9, said out loud in simulation.hpp for exactly
+    // this reader). So the result is cleared rather than left holding the
+    // previous run's, and the setup stays SPENT - a Run after this compiles a
+    // fresh one rather than adding a second pass to half a run.
+    result_.reset();
+    message_ = ex.what();
+    state_ = RunState::failed;
+  }
+  catch(...)
+  {
+    result_.reset();
+    message_ = "the run failed with an exception that is not a std::exception";
+    state_ = RunState::failed;
+  }
+}
+
+bool RunController::start()
+{
+  // A run that has ENDED but not been collected is not a run in flight, and
+  // AsyncRun refuses a start over one (std::logic_error). Polling first is how
+  // the frame loop already reaches this state; doing it here as well is what
+  // keeps a caller that pressed Run twice in one frame out of that refusal.
+  poll();
+  if(busy())
+  {
+    message_ = "a run is already in flight - stop it before starting another";
+    return false;
+  }
+
+  state_ = RunState::compiling;
+  message_.clear();
+  result_.reset();
+  // The previous run's picture is not this run's, and a panel that kept drawing
+  // it would be showing a measurement of something else.
+  frame_.reset();
+  publisher_.reset();
+  progress_ = sim::RunProgress{};
+  progress_.histories_requested = parameters_.histories;
+
+  try
+  {
+    if(setup_ == nullptr || spent_)
+    {
+      // RELEASED BEFORE THE NEW ONE IS COMPILED (G5-D5), so the peak is one
+      // compiled run and not two: a scenario near the budget ceiling would
+      // otherwise be refused for a doubling nothing needs.
+      setup_.reset();
+      spent_ = false;
+      // The panel's histories and seed go to a COPY, which is `nse_cli`'s own
+      // shape (it overrides scenario.histories before compile) and therefore
+      // the shape G5c's byte-identity needs. The controller's own scenario is
+      // what the file said and stays that way until G5d's edit model.
+      sim::Scenario run_scenario = scenario_;
+      run_scenario.histories = parameters_.histories;
+      run_scenario.seed = parameters_.seed;
+      setup_ = sim::compile(run_scenario, *data_);
+    }
+
+    // BETWEEN compile() AND start(), AND THE ORDER IS FORCED RATHER THAN
+    // CHOSEN: read_invariants needs the history count and the chunk, which are
+    // not known until Run is pressed, and it reads them off a compiled run.
+    // That is G5-O3's "read once, not per callback" arriving where it has to.
+    publisher_ = std::make_unique<SnapshotPublisher>(
+        read_invariants(*setup_, parameters_.histories, parameters_.chunk));
+    publisher_->request_mesh_slice(request_.mesh_axis, request_.mesh_index);
+    publisher_->request_track_budget(request_.max_tracks);
+
+    sim::RunOptions options;
+    options.chunk = parameters_.chunk;
+    options.threads = parameters_.threads;
+    options.observer = publisher_.get();
+    // The cancel flag is NOT set here and must not be: AsyncRun owns its own
+    // and refuses a caller-supplied one (std::invalid_argument), so there is
+    // one way to stop a run and this is the object that uses it.
+
+    // SPENT BEFORE THE WORKER EXISTS, not after it ends. A start that throws
+    // may still have folded nothing, but the safe direction is to recompile a
+    // setup that might have been run rather than to re-run one that was.
+    spent_ = true;
+    async_.start(*setup_, parameters_.histories, std::move(options));
+    in_flight_ = true;
+    state_ = RunState::running;
+    return true;
+  }
+  catch(const std::exception &ex)
+  {
+    // EVERY ENGINE FAILURE THE APP CAN MEET INSIDE THE FRAME LOOP LANDS HERE
+    // (G5-D4): a scenario that compiles no longer (a bind the loaded libraries
+    // cannot serve - G5-O5's "it validated and then failed to compile"), a data
+    // directory with nothing in it, and a start over a run that is already
+    // going. The publisher goes with it, so nothing points at a run that never
+    // began.
+    publisher_.reset();
+    message_ = ex.what();
+    state_ = RunState::failed;
+    return false;
+  }
+}
+
+void RunController::request_stop()
+{
+  if(state_ != RunState::running && state_ != RunState::cancelling)
+    return;
+  async_.request_cancel();
+  state_ = RunState::cancelling;
+}
+
+void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
+{
+  request_.mesh_axis = axis;
+  request_.mesh_index = index;
+  if(publisher_ != nullptr)
+    publisher_->request_mesh_slice(axis, index);
+}
+
+void RunController::request_track_budget(std::size_t max_tracks)
+{
+  request_.max_tracks = max_tracks;
+  if(publisher_ != nullptr)
+    publisher_->request_track_budget(max_tracks);
+}
+
+} // namespace nse::app

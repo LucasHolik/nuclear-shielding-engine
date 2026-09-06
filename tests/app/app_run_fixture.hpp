@@ -16,6 +16,12 @@
 // milliseconds. It is `const` and shared, which is exactly the arrangement the
 // engine's own threaded cases rest on (nothing a run reaches is writable), so
 // the publisher's `[threads]` cases can use it too.
+//
+// IT IS HANDED OUT AS A shared_ptr SINCE G5b, because that is the shape the
+// RunController takes: a compiled RunSetup holds bound Materials that VIEW the
+// DataSet's libraries, so "the data outlives the setup" is an invariant of the
+// controller's type rather than a declaration order somewhere (G5-D5). One
+// static handle keeps the load-once property exactly as it was.
 
 #include "nse/data/data_set.hpp"
 #include "nse/sim/run_setup.hpp"
@@ -30,12 +36,15 @@
 namespace nse_test_app
 {
 
-inline const nse::data::DataSet &repo_data()
+inline std::shared_ptr<const nse::data::DataSet> repo_data_handle()
 {
-  static const nse::data::DataSet data{
-      std::filesystem::path(NSE_TEST_DATA_DIR)};
+  static const std::shared_ptr<const nse::data::DataSet> data =
+      std::make_shared<const nse::data::DataSet>(
+          std::filesystem::path(NSE_TEST_DATA_DIR));
   return data;
 }
+
+inline const nse::data::DataSet &repo_data() { return *repo_data_handle(); }
 
 // The committed cask, cut to `histories`. Everything else is the file's.
 inline nse::sim::Scenario cask_scenario(std::uint64_t histories = 8)

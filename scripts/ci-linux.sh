@@ -13,7 +13,8 @@
 #     build-test       Release + -Werror, engine + app + tests
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
 #                      plus the cross-thread-count CSV comparison (~16 s)
-#     app-smoke        60-frame headless-X GL smoke run (xvfb + software GL)
+#     app-smoke        scripted headless-X GL pass (xvfb + software GL), both
+#                      data arms
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #
@@ -161,7 +162,7 @@ run_engine_headless() {
 }
 
 run_app_smoke() {
-  echo "::: app-smoke (60 frames, headless X, software GL) :::"
+  echo "::: app-smoke (scripted pass, headless X, software GL) :::"
   # The smoke run is headless by design (matches the CI job): xvfb provides a
   # display and llvmpipe provides GL 3.3 core, so it works over SSH / in a TTY.
   command -v xvfb-run >/dev/null 2>&1 || {
@@ -178,7 +179,20 @@ run_app_smoke() {
   # uses X11 via the DISPLAY xvfb-run sets (no compositor -> no Wayland).
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-runtime-nse}"
   mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
-  LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" --frames 60
+  # THE SCRIPTED PASS (Phase 9 G5-D8), in BOTH DATA ARMS, and it reproduces
+  # ci.yml's app-smoke step for step. `--autorun` starts a real run through the
+  # same start() the Run button calls; the app prints a frame-coverage line per
+  # panel at exit (calls AND bodies - ImGui skips a docked window that is not
+  # the selected tab, so a count of calls alone would come back green over
+  # panels that drew nothing). `--frames` stays the HARD BOUND and --autorun
+  # never extends it: exit 0 whether the run finished or not.
+  LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" \
+    --frames 200 --scenario examples/cask.nse --autorun 200
+  # And the arm the non-fatal load contract is about (G1-D2): no data at all,
+  # the window still opens, every panel still draws.
+  LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" \
+    --frames 200 --scenario examples/cask.nse --autorun 200 \
+    --data-dir no-such-data-dir
 }
 
 run_debug_build() {

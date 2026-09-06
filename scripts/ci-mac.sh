@@ -18,8 +18,8 @@
 #     build-test       Release + -Werror, engine + app + tests  (the macOS CI leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
 #                      plus the cross-thread-count CSV comparison (~16 s)
-#     app-smoke        60-frame windowed GL smoke run (needs a logged-in GUI
-#                      session — it opens a real window briefly)
+#     app-smoke        scripted windowed GL pass, both data arms (needs a
+#                      logged-in GUI session — it opens a real window briefly)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #
 # Build dirs are nested under build-ci/ (build-ci/mac*), matching the
@@ -137,13 +137,27 @@ run_engine_headless() {
 }
 
 run_app_smoke() {
-  echo "::: app-smoke (60 frames, native GL — a window opens briefly) :::"
+  echo "::: app-smoke (scripted pass, native GL — a window opens briefly) :::"
   # Reuse the build-test tree if present; otherwise build it (same config).
   if [[ ! -x "$DIR_MAIN/app/nse_app" ]]; then
     cmake -B "$DIR_MAIN" -DCMAKE_BUILD_TYPE=Release -DNSE_WERROR=ON
     cmake --build "$DIR_MAIN" --config Release --parallel "$N"
   fi
-  "./$DIR_MAIN/app/nse_app" --frames 60
+  # THE SCRIPTED PASS (Phase 9 G5-D8), in BOTH DATA ARMS, and it reproduces
+  # ci.yml's app-smoke step for step - which is what makes this the macOS
+  # coverage of a job ci.yml declares as a local-only gap. `--autorun` starts a
+  # real run through the same start() the Run button calls; the app prints a
+  # frame-coverage line per panel at exit (calls AND bodies - ImGui skips a
+  # docked window that is not the selected tab, so a count of calls alone would
+  # come back green over panels that drew nothing). `--frames` stays the HARD
+  # BOUND and --autorun never extends it: exit 0 whether the run finished or
+  # not.
+  "./$DIR_MAIN/app/nse_app" --frames 200 --scenario examples/cask.nse \
+    --autorun 200
+  # And the arm the non-fatal load contract is about (G1-D2): no data at all,
+  # the window still opens, every panel still draws.
+  "./$DIR_MAIN/app/nse_app" --frames 200 --scenario examples/cask.nse \
+    --autorun 200 --data-dir no-such-data-dir
 }
 
 run_debug_build() {
