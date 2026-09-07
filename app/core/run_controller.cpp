@@ -199,6 +199,27 @@ bool RunController::start()
     return false;
   }
 
+  // BEFORE THE ENGINE IS ASKED, because these two are refusals about the BOX
+  // rather than about the scenario, and the engine would take both without
+  // complaint (see refuse_parameters). It lands in the same state and the same
+  // message a compile failure does, so a panel draws it the way it draws every
+  // other reason a run did not start.
+  //
+  // AND BEFORE THE LAST RUN'S NUMBERS ARE CLEARED, which is the difference
+  // between this refusal and a compile that failed: a compile failure is a run
+  // that was ATTEMPTED, so the previous run's result and picture are stale and
+  // go; a refusal is a press that never became a run, and the last run's
+  // numbers are still the truth. Clearing first also republished the refused
+  // number as the run's own - `histories_requested` came off the very box being
+  // turned down, so the progress line read `0 / 18446744073709551615
+  // histories`, which is a denominator nothing ever asked for.
+  if(std::string refusal = refuse_parameters(parameters_); !refusal.empty())
+  {
+    message_ = std::move(refusal);
+    state_ = RunState::failed;
+    return false;
+  }
+
   state_ = RunState::compiling;
   message_.clear();
   result_.reset();
@@ -208,18 +229,6 @@ bool RunController::start()
   publisher_.reset();
   progress_ = sim::RunProgress{};
   progress_.histories_requested = parameters_.histories;
-
-  // BEFORE THE ENGINE IS ASKED, because these two are refusals about the BOX
-  // rather than about the scenario, and the engine would take both without
-  // complaint (see refuse_parameters). It lands in the same state and the same
-  // message a compile failure does, so a panel draws it the way it draws every
-  // other reason a run did not start.
-  if(std::string refusal = refuse_parameters(parameters_); !refusal.empty())
-  {
-    message_ = std::move(refusal);
-    state_ = RunState::failed;
-    return false;
-  }
 
   try
   {

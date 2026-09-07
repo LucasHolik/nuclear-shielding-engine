@@ -581,6 +581,154 @@ instead of a ninety-six-history one - the same code path, cancelled at the same
 boundary, but it is the leg that says so.
 
 
+THE SECOND G5b REVIEW PASS
+--------------------------
+
+WHEN, AND AGAINST WHAT. After PR #149 merged, on the merged result, in a
+separate session on one x86-64 Linux container. It reads the whole part - A4,
+A5, A6, the two document commits and the first review's own five fixes - rather
+than only what that review touched. Its own commits are on
+`claude/review-changes-txt-ayxdu1`.
+
+WHAT IT IS MOSTLY, AND THIS IS THE HONEST HEADLINE: the leg this part twice
+recorded as OWED, actually run. The part's own record and the review after it
+both end with the sanitiser leg named as not-run and the tsan job named as the
+instrument the controller exists for; this session had the container for it, and
+both of its jobs are green. What the reading found beside that is ONE SMALL
+DEFECT and ONE COMMENT THE FIRST REVIEW MADE FALSE - no wrong number, no race,
+and no engine failure that gets through the fence.
+
+1. A REFUSED PRESS THREW THE LAST RUN AWAY AND REPUBLISHED THE NUMBER IT HAD
+   JUST TURNED DOWN. This is the defect, and it is the first review's own fix
+   seen one step further on. `start()` cleared the run state - the result, the
+   published frame, the progress - and THEN asked `refuse_parameters`, so a
+   press that never became a run still discarded the finished run's numbers and
+   its picture, and still set `histories_requested` from the very box being
+   refused. Reproduced here rather than argued: `nse_app --frames 3 --autorun
+   18446744073709551615` exits with
+   `run failed: 0 / 18446744073709551615 histories` - a denominator nothing ever
+   asked for, over a run that was never started. In the panel it is the progress
+   bar's overlay and the Results block going blank on a rejected keystroke.
+     WHY THE ORDER WAS THAT WAY, because it was not careless: the refusal was
+     written to land "in the same state and the same message a compile failure
+     does", and a compile failure clears because a run was ATTEMPTED and what is
+     on screen is now stale. A refusal is the case that is not that - nothing
+     was attempted, so the last run's numbers are still the truth.
+     FIXED by asking before clearing rather than after. The state, the message
+     and the panel's drawing of it are unchanged; what changed is that a
+     refusal now leaves the last run standing. The exit line above reads
+     `0 / 2000 histories` - the scenario's own count, which is what the app
+     opened with and what no run has moved.
+     ITS CASE WAS DRIVEN, on this project's rule about a check whose failure
+     nobody has seen: with the old order restored the new clauses fail on the
+     result the refused press had already discarded. No new TEST_CASE - the
+     clauses are the tail of the refusal case that already exists - so the
+     Catch floor does not move, which is the right answer rather than a
+     convenient one.
+
+2. `setup()`'s COMMENT STILL SAID THE GEOMETRY PANEL READS ITS COUNTS OFF IT.
+   The first review moved exactly that read behind `run_shape()` - its finding
+   (4), on Interface Segregation - and left the sentence at the accessor
+   promising the thing it had just stopped being true of. It is the one place a
+   reader looking for "may a panel use this?" would land. Corrected, and it now
+   says what the accessor IS for: the cases' handle, the other side of
+   `shape()`'s identity, and not a panel's.
+
+FOUND AND DELIBERATELY NOT FIXED, so each is a decision rather than an omission:
+
+* `poll()` IS THE ONE OF THE THREE THAT IS NOT INSIDE THE FENCE. `start()` and
+  `collect()` both catch `std::exception` and `...`; `poll()` catches nothing of
+  its own, and the two things in it that can throw are `std::bad_alloc` from the
+  first frame's snapshot allocation inside `take()` and `std::system_error` from
+  the mutex. Both are "the machine is broken" rather than any of G5-D4's five
+  engine failures, and main()'s backstop prints them; a catch-all here would
+  have to invent a state for a run that is still going and would swallow an OOM
+  to do it. The header's claim is about engine failures and stays true of them.
+  Recorded so the next reader knows it was looked at.
+
+* THE THREADS BOX CLAMPS A NEGATIVE TO ZERO, WHICH MEANS "EVERY CORE".
+  `InputInt` is signed, so "-1" arrives as -1 and the panel replaces it with 0 -
+  a value silently substituted, which is the shape `refuse_parameters` refuses
+  in as many words one file over, and it is panel-side policy with no case
+  behind it (G5-D2). It is not fixed HERE because the honest fix is the same one
+  the first review named for the other boxes: the panel reading TEXT through the
+  app's own reader, promoted into the core, at G5d's edit model where every
+  input box lands. A second spelling of the rule for one box now would be the
+  thing that then has to be unpicked.
+
+* AN ABSURD THREAD COUNT IS THE ENGINE'S TO BOUND, AND IT ALREADY DOES SOMETHING
+  WITH IT. `reduction_workers` caps workers at the CHUNK COUNT, so a typed
+  2000000000 asks for as many threads as the run has chunks; a thread that
+  cannot be created is a `std::system_error` the fence turns into a message, so
+  the failure mode is a failed run rather than the hang the chunk refusal exists
+  for. It is reachable from `nse_cli --threads` identically, which is what makes
+  it the engine's question and not this panel's - and this stage allows exactly
+  one engine commit (A10's).
+
+* THE APP-SMOKE BODIES' RELATIVE `--scenario` PATH, unchanged and for the
+  reason the first review gave: A14 is where those invocations become
+  assertions, and a sixth spelling of the command line now is the drift A6 spent
+  a commit avoiding. Worth adding to what it already says: the flag is
+  REDUNDANT - the compile-time default is the same file by ABSOLUTE path - so
+  the cheapest fix at A14 may be to drop it rather than to make it robust.
+
+WHAT WAS RUN HERE, and nothing is quoted that was not:
+  * THE `tsan` JOB, WHICH IS THE OWED ONE: `scripts/sanitiser/sanitise-linux.sh
+    tsan` (clang 18.1.3, Debug, app OFF, -fsanitize=thread). `ctest -L threads`
+    selected 29 cases - the floor's own number - including all five of the
+    controller's, 100% passed in 673 s, plus the leg's short threaded `nse_cli
+    run`. NO RACE REPORTED. The controller's five cost 228 s of that, and they
+    are the ones the leg exists for: the object that starts the worker, holds
+    what the worker writes through, and can be destroyed while it is still
+    going. The two cases the first review re-cut to a hundred thousand histories
+    are among them, and the instrumented times say the re-cut cost the leg
+    nothing it was not already paying: Stop 83 s and destroy-under-a-live-run
+    30 s, against 57 s for the 32-history run driven to COMPLETION beside them.
+    A cancel still lands on the next chunk boundary; the count is not what
+    either case pays for.
+    RE-RUN AFTER THIS PASS'S OWN CHANGE, on the tree as it lands: the five
+    controller cases again, 100% passed in 233 s.
+  * AND THE LEG'S OTHER JOB, `asan-ubsan`, which is owed for the same reason and
+    had never seen the controller either: clang 18.1.3, Debug, app OFF,
+    -fsanitize=address,undefined over the WHOLE suite - 700 tests, 100% passed,
+    2578 s of ctest on four cores, plus the leg's own `nse_cli` checks. That is
+    the whole sanitiser leg discharged for this part, not half of it.
+  * Release, app OFF (`engine-headless`): 700 tests, 100% passed BEFORE any
+    change - the baseline this pass is against - and 700 after, because this
+    pass adds no case, only clauses.
+  * Release, app ON (`build-test`): 708 tests, 100% passed - the 700 plus the
+    eight process cases under `if(TARGET nse_app)`.
+  * Debug, app ON (`debug-build`): 708 tests, 100% passed, with the per-history
+    energy-conservation assertion live.
+  * `nse_tests --list-tests`: 654 before and 654 after, `[threads]` 29 both
+    ways. NO FLOOR MOVED, and none should have.
+  * THE app-smoke JOB'S BODY BY HAND, both arms, under xvfb + llvmpipe: exit 0,
+    and the coverage numbers the part's own record quotes reproduced exactly on
+    this host - Viewport 200, Run 200, Stats 81, Geometry 80, Attenuation 41 of
+    200 frames - with the absent-data arm reporting the bind failure as the
+    controller's message. Re-run after the fix: identical.
+  * the five `--autorun` refusals by hand (too large, empty, not a number,
+    negative, zero), all exit 2 with `usage:`.
+  * the fix DRIVEN with the old order restored, as above.
+  * THE `lint` JOB IN FULL, which is the OTHER thing three passes running have
+    recorded as owed - `scripts/ci-linux.sh lint`, all of it: clang-format
+    22.1.8 over 241 files, ruff 0.16.1's format check over 55 and its RULE SET
+    over the same, and the thread-safety check's three drivers through
+    `check_thread_safety_all.py` - 218 classifier assertions, 124 engine sources
+    over 47 translation units with no un-allowlisted shared state, and 75
+    self-test assertions. The engine diff being empty was the ARGUMENT the last
+    three passes offered in its place; this is the check.
+  * `ci parity`, the no-GUI scan's case (10 files under app/core) and the
+    inventory case are inside the suites above and passed there - no job,
+    platform or floor moved.
+
+NOT RUN HERE, named rather than implied: macOS, Windows, and both
+architectures' hosted runners. The macOS arm of app-smoke is still owed by the
+G5b gate for the reason the part's record gives - ci.yml declares it a
+local-only gap and this container is not a Mac - and it is now the only leg of
+this part that is.
+
+
 STAGE G5a - THE GUI-FREE CORE (A1-A3 of G5)
 ===========================================
 
