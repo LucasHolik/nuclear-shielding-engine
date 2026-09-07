@@ -72,6 +72,13 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
       const ImGuiID right_bottom = ImGui::DockBuilderSplitNode(
           right, ImGuiDir_Down, 0.62f, nullptr, &right_top);
       ImGui::DockBuilderDockWindow("Viewport", center);
+      // RESULTS SHARES THE CENTRE WITH THE VIEWPORT rather than joining the
+      // right column's tab bar, and that is a layout choice with a reason: it
+      // draws two tables and a spectrum, and the right column is a third of
+      // the window. It is a TAB of the centre node, so it draws when it is
+      // selected - which the scripted pass's focus cycle reaches, exactly as
+      // it does for the three sharing the column below.
+      ImGui::DockBuilderDockWindow("Results", center);
       ImGui::DockBuilderDockWindow("Run", right_top);
       // Stats, Attenuation and Geometry share the rest of the column as tabs.
       ImGui::DockBuilderDockWindow("Stats", right_bottom);
@@ -141,6 +148,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   // THE PANELS REPORT THEIR OWN BODIES, because only they know: each calls
   // Begin itself, and Begin's answer is the thing being counted.
   count(kRun, run_panel_.draw(controller));
+  count(kResults, results_panel_.draw(controller));
   count(kAttenuation, attenuation_panel_.draw(materials));
   count(kGeometry, geometry_panel_.draw(cask, controller));
 
@@ -171,9 +179,11 @@ void Ui::count(Panel panel, bool body)
 void Ui::cycle_focus()
 {
   // SetWindowFocus by NAME selects a docked window's TAB, which is exactly what
-  // this has to do: the three panels sharing the right column's lower node are
-  // a tab bar, and only the selected one runs its body. Focusing the two that
-  // have nodes of their own costs nothing and keeps the walk uniform.
+  // this has to do: since G5c there are TWO tab bars - Viewport and Results
+  // share the centre node, and Stats, Attenuation and Geometry share the right
+  // column's lower one - and only the selected tab of each runs its body.
+  // Focusing the one panel that has a node to itself costs nothing and keeps
+  // the walk uniform.
   const int panel =
       (focus_frame_ / kFocusDwellFrames) % static_cast<int>(kPanelCount);
   if(focus_frame_ % kFocusDwellFrames == 0)

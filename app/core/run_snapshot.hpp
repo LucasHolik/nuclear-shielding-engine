@@ -234,6 +234,25 @@ struct RunSnapshot
   bool deposition_available = false;
   std::vector<double> deposited_MeV;
   std::vector<double> deposited_relative_error;
+  // The two diagnostics that are NOT DERIVABLE from the four arrays above
+  // (Phase 9 G5c-D3), taken from the accumulator behind each cell:
+  //   * the figure of merit, `1/(R^2 T)`, which needs the accumulator AND the
+  //     run's own elapsed seconds. Re-spelling that here would be a second
+  //     definition of `MomentAccumulator::figure_of_merit` - the drift
+  //     G3c-D11 exists to prevent - so it is the accumulator's own function,
+  //     called with `progress.seconds`;
+  //   * the largest single-history score, which has no derivation at all and
+  //     is printed and exported nowhere else in the project. It is the "no
+  //     one history dominates this answer" diagnostic.
+  // Both are the DEPOSITION tally's and not the spectra's, and the reason is
+  // what the numbers are FOR rather than what is reachable:
+  // `TrackLengthTally` exposes `region_results()` too, so a per-BIN FOM is
+  // available - and it would double the two largest arrays in this struct to
+  // label a spectrum bin with a diagnostic nobody reads per bin. The FOM the
+  // engine's own report prints is the deposition tally's, and the headline
+  // tally is the one the dominance question is asked of.
+  std::vector<double> deposited_fom;
+  std::vector<double> deposited_max_score;
 
   MeshSliceSnapshot mesh;
 

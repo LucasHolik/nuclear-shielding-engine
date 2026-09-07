@@ -1,0 +1,635 @@
+STAGE G5c - RESULTS (A7-A8 of G5)
+=================================
+
+WHAT THIS FILE IS. The working record of G5c, in the place every part before it
+kept one. It is not a second copy of plan.txt: plan.txt's "STAGE G5c - AS
+LANDED" is the SUMMARY a later stage reads, and this is the seam-by-seam detail
+behind it.
+
+IT HOLDS ONE PART'S RECORD, WHICH IS A CHANGE FROM THE LAST TWO. G5a's and
+G5b's records shared this file until G5b merged, when both retired into plan.txt
+together; the file was deleted with them. This is a fresh one, and it retires
+the same way at G5c's merge.
+
+WHEN IT WAS WRITTEN: after the five commits below were on the branch and every
+leg that can be run on this container had reported, but before the pull request
+was opened. Nothing in it is reconstructed - every number quoted was RUN in the
+session that produced the code, and what was NOT run is named at the foot
+rather than implied.
+
+ONE BRANCH, `claude/part-g5c-implementation-90ychr`.
+
+READ THE HEADING. This is PART THREE OF SIX. After it the numbers are there and
+provably the CLI's, and the scenario is still whatever the file said - there is
+no way to change it and no way to save one. Editing is G5d, files are G5e.
+
+
+THE PART IN ONE PARAGRAPH
+-------------------------
+
+G5 has no A/B to run. The app scores nothing, samples nothing and touches no
+loop, so the instrument every earlier stage leaned on - the feature switched
+off, bit for bit - has nothing to say. The claim this stage defends instead is
+that THE NUMBERS THE APP DISPLAYS ARE THE NUMBERS THE CLI PRINTS, and G5c is
+where that claim is made and tested. A7 builds the view-model - every number a
+Results panel can draw, as plain data over a published frame - and pins each
+field against the `nse::sim::report` writer that owns it, at `==` rather than a
+tolerance. A8 puts the widgets on it and adds the export, whose files are the
+same files `nse_cli run --csv` writes because since this part there is ONE
+definition of that set and both binaries read it.
+
+
+THE COMMITS
+-----------
+
+A8e 5539029  G5c A8 (engine half): the --csv file set is one definition, not
+             two lists
+A7  5cd2dac  G5c A7: the results view-model, and its identity with the
+             engine's writers
+A8a dd3dff5  G5c A8 (app half): the Results panel and the CSV export
+    851281a  G5c self-review: the Export button was assembling the refusal's
+             own condition
+    290cafe  G5c: the working record, and the scaffolding this part spent
+    (this)   G5c: the part's working record in changes.txt
+
+FIVE COMMITS FOR TWO WORK PACKAGES, AND A8's SPLIT WAS DECLARED IN ADVANCE. The
+plan says so in as many words ("IT LANDS AS TWO COMMITS AND THE NUMBERING DOES
+NOT GROW FOR IT"): the engine half goes first and ALONE, because moving the CLI
+onto a definition the app does not read yet is a change that says it changed
+nothing else, and `nse_cli`'s existing `--csv` process cases are the thing that
+says it. The app half follows over a definition that is already green. The last
+two are not work packages and are not presented as any - one is a review pass's
+finding and one is the plan's own record, which CLAUDE.md requires in the same
+change as the code it describes.
+
+The suite is green at every commit, in every configuration.
+
+
+A8's ENGINE HALF - THE `--csv` FILE SET
+---------------------------------------
+
+WHAT LANDED. `nse::sim::report` gained four things:
+
+    enum class CsvFile { summary, deposition, photon_spectrum,
+                         neutron_spectrum, electron_spectrum, mesh_slice,
+                         tracks };
+    std::span<const CsvFile> csv_files();
+    const char *csv_file_name(CsvFile);
+    void write_csv(std::ostream &, CsvFile, const RunSetup &,
+                   const RunResult &, MeshAxis, std::size_t);
+
+and `nse_cli` lost its own copies of the first two. What is left in the CLI is
+the only half that was ever the CLI's: `write_csv_file` opens a stream and says
+which path it could not write.
+
+WHAT WAS WRONG WITH TWO LISTS, and this is a defect with a history rather than
+a hypothetical. `--csv`'s file set was a seven-entry table of (kind, filename)
+in `command_run`, and the mapping from a kind to a writer was a chain of string
+comparisons in a function 200 lines away. They are ONE STATEMENT, and the last
+time they came apart - appending a file to the table without a branch in the
+chain - the run wrote a file with the right NAME and another file's CONTENTS,
+at exit 0, with every check in the tree green. G4e added the chain's final
+`else` to catch that AT RUNTIME. A8 as originally written would have added a
+THIRD transcription, in a third target, and asked a gate to notice if it
+drifted.
+
+THE RUNTIME REFUSAL IS NOW A BUILD FAILURE, and the switch carrying NO
+`default:` label is the whole of what makes that true. An enumerator with no
+case is `-Wswitch` (MSVC's C4062), and every CI job and both local runners
+configure `NSE_WERROR=ON` - so a file added without a name, or without a
+writer, stops the build in the CLI and the app both rather than being reported
+by whichever one happened to run. That is the one implementation detail G5c-D5
+fixes rather than leaves, and it is stated at both switches so a later edit
+does not "tidy" a `default:` back in.
+
+IT WRITES NO FILES, which is what keeps it inside report.hpp's own contract at
+the top ("no files - the caller supplies the stream"). Each reader opens its
+own stream and reports a failure in its own idiom: for `nse_cli` the message
+and exit code it printed before, and for the app G5-D4's fence.
+
+WHAT DID NOT CHANGE, and the CLI's own cases are what say so: no writer's
+signature, no column, no header, no byte of any CSV. The `--csv` process cases
+- the file list, both header-only arms, the byte comparison of `print` - are
+all already in the suite, and none of them moved.
+
+THE SECOND OF THE STAGE'S TWO DECLARED ENGINE COMMITS, and it is declared: G5-D10
+carries the amendment beside the fence it moves, and G5c-Q1 carries Lucas's
+answer and what the rejected answer would have cost. A10's `run_footprint` is
+the other, and is G5d's.
+
+TESTS. One Catch case, `the --csv file set is one definition its readers cannot
+disagree on`: the set and its order pinned as a literal list (a contract two
+binaries read, so changing it should require changing that file, deliberately),
+that every enumerator IS in the set - which a switch cannot check, since
+`-Wswitch` sees a file with no name and no writer but nothing sees one that was
+named and then left out of `csv_files()` - that no two files share a name, and
+that `write_csv`'s bytes equal each writer's own for the same run. That last is
+taken at a NON-DEFAULT mesh plane (`y:1`), so a dispatch that ignored the axis
+and index and wrote the middle z plane would fail rather than agree by
+coincidence.
+
+FLOORS. Catch 654 -> 655, recomputed with `--list-tests` (G5-O7), never nudged.
+
+
+A7 - THE VIEW-MODEL AND THE IDENTITY
+------------------------------------
+
+WHAT LANDED. `app/core/results_view.{hpp,cpp}`: plain data plus pure functions
+over (`RunInvariants`, `RunSnapshot`, `RunState`, `optional<RunResult>`).
+Per-cell rows, per-species spectra as staircases with error bars, folded doses,
+the FOM, R, the largest-score diagnostic and the energy-balance readout. No
+ImGui - A8's app half is where a widget first calls it.
+
+THE LAST SNAPSHOT IS THE RESULT (G5c-D1), and that is what removes the second
+code path a "the run has stopped" branch would have been. The engine's final
+callback is made after every worker has joined, unthrottled, and it is HANDED
+`r.seconds` rather than left to read a clock again (simulation.cpp says so at
+the cadence). So the master tallies behind that last snapshot are complete and
+`progress.seconds` IS `RunResult::seconds` to the bit, and the view-model over
+the final frame IS the view-model over the finished run.
+
+THE ENERGY AUDIT IS THE ONE EXCEPTION AND ALWAYS WAS. A3 said so before this
+file existed: `mean_source_energy` and its three siblings are the DRIVER's, no
+observer is ever handed them, and they reach the app on the `RunResult`. So
+they arrive through the fourth parameter and are unavailable whenever there is
+no result - which includes a run that threw, because a run that threw makes no
+final callback at all.
+
+THE IDENTITY IS FIELD BY FIELD AND IT IS `==`, NOT A TOLERANCE. The CSV writers
+print at seventeen significant digits (`full()`), which round-trips a binary64
+exactly, so the case PARSES the writer's own field back and compares with `==`.
+That is A7's "the same accumulator read twice", literally. The references are
+three because the engine's writers are three (G5c-D2):
+
+  * THE CSV WRITERS, for everything they carry. `deposition.csv` column for
+    column (cell index, label, material, volume, deposited energy, R); each
+    `<species>_spectrum.csv` bin for bin (the two edges, the flux, the relative
+    error); `summary.csv`'s dose rows, its audit rows and its parameter rows.
+  * THE ACCUMULATOR ITSELF, for the figure of merit and the largest single
+    history score, because NO CSV carries either. `write_cell_table` prints the
+    FOM through `brief()` at six digits and no CSV has it at all; `max_score`
+    is printed and exported nowhere in the project. What the case pins is that
+    the view-model is handed the RIGHT accumulator and the RIGHT seconds -
+    `result.seconds`, which the final callback makes the same number as
+    `progress.seconds`, and the case asserts that equality too - rather than an
+    arithmetic it re-spells.
+  * `write_cell_table`'s SIX-DIGIT RENDERING, for the FOM a second time and as
+    a weaker check BY CONSTRUCTION. Six digits cannot distinguish two
+    accumulators that differ, which is the entire failure this part exists to
+    catch. It is worth having because it is the only thing tying the panel's
+    FOM to the number a user reads in `nse_cli`'s report, and worth saying out
+    loud that it is weaker so nobody later mistakes it for the identity.
+
+THE INTEGRATED FLUX IS THE ONE PLACE THIS FILE DOES ARITHMETIC NO ENGINE
+FUNCTION OWNS, and it is summed in the writer's own ascending-bin ORDER. A sum
+is an order, and a different one is a different last ulp - so the case parses
+`<species>_spectrum.csv`, adds the column up the same way, and requires `==`
+rather than a tolerance. (`integrated_flux` in report.cpp is in an anonymous
+namespace and is not reachable; exporting it would have been an engine change
+this stage does not allow.)
+
+THE DOSE PAIRING IS ASSERTED IN BOTH DIRECTIONS, which one direction alone
+would not catch: a dose the writer emitted is a dose the view has, AND a dose
+the view says it does not have is one the writer did not emit. A view-model
+that folded nothing at all would pass the second half trivially, so the case
+also counts: the committed cask folds photon and neutron in every cell and has
+its electron tally off, so the total is `2 * cells`.
+
+TWO SUPPORTING CHANGES, BOTH NAMED IN THE PLAN BEFORE THE CODE EXISTED:
+
+  * THE SNAPSHOT GREW TWO PER-CELL ARRAYS (G5c-D3). `deposited_fom` and
+    `deposited_max_score`, filled in `fill_snapshot` from `dep->results(cell)`
+    by calling `figure_of_merit(progress.seconds)` and `max_score()`. Neither
+    is derivable from the four arrays already there: the FOM needs an
+    accumulator AND the run's elapsed seconds, and re-spelling `1/(R^2 T)` in
+    app/core would be a second definition of `MomentAccumulator::
+    figure_of_merit` - the drift G3c-D11 exists to prevent, in the one file of
+    this stage where the engine already owns the arithmetic. `max_score` has no
+    derivation at all. Two doubles per cell per callback, against the ~210
+    accumulators already copied there.
+    THE DEPOSITION TALLY AND NOT THE SPECTRA, and the reason is what the
+    numbers are FOR rather than what is reachable. `TrackLengthTally` exposes
+    `region_results()` too, so a per-bin FOM is available - and it would double
+    the two largest arrays in the snapshot to label a spectrum bin with a
+    diagnostic nobody reads per bin.
+  * `RunController::invariants()` (G5c-D4). The labels, the energy edges, the
+    dose-table names and the cell volumes live on `RunInvariants`, which the
+    publisher held and nothing handed out, so a panel could not label a
+    spectrum's x-axis or name a cell. `setup()` is not the answer - its own
+    header says it is the cases' handle and not a panel's. It returns
+    `const RunInvariants *`, null before the first Run, and it is safe as a
+    PAIR with `frame()` by construction: both come off the publisher, `start()`
+    drops the frame and the publisher together before it compiles anything, and
+    a compile that throws drops the publisher again on the way out.
+
+WHAT "EMPTY RATHER THAN ZEROS" MEANS, IN THE FOUR SENSES IT MEANS SOMETHING
+DIFFERENT IN (G5c-D8). All four are answered in the view-model and none in a
+panel:
+
+  * NO RUN YET - `available == false`. No frame and no invariants; the panel
+    says so and draws no table.
+  * A TALLY SWITCHED OFF - `enabled` / `deposition_available` /
+    `dose_available`. The snapshot already carried these for exactly this, and
+    the row says "off" or "not folded", never 0.
+  * A RUN OF NO HISTORIES - `measured == false`. An accumulator with no scores
+    reports a mean of 0 and an R of 0, which is a pair of numbers no history
+    produced and is indistinguishable from a real all-zero tally. Every `Value`
+    is then unmeasured and the panel draws a dash. This is the one the gate
+    names and the only one nothing in the tree already flagged.
+  * A RELATIVE ERROR OF +INF - a zero mean with a real spread, which
+    `MomentAccumulator::relative_error` returns deliberately and says so. It is
+    a REAL answer ("this estimate is untrustworthy"), not a missing one, so it
+    is kept as the number it is and rendered "inf". What it may never do is
+    reach a plot's error bar: `flux_error` is ZERO wherever R is not finite,
+    because a bar of infinite length is a plot that draws nothing at all.
+
+A SPECTRUM SERIES IS HANDED OVER PLOT-READY, and that is G5-D2 rather than a
+convenience. The error bars are named in that decision as a core function, and
+ImPlot takes contiguous arrays - so the view-model produces bins+1 edges,
+bins+1 stair values with the last repeated (which is what a post-step staircase
+takes), a centre per bin, the flux, the relative error as measured, and the
+ABSOLUTE error a bar takes. The panel passes pointers.
+
+THE CENTRE IS GEOMETRIC WHEN BOTH EDGES ARE POSITIVE and arithmetic otherwise.
+A shielding spectrum is read on a log axis, where the arithmetic mid-point of a
+decade-wide bin sits at 55% of the way across and looks like a mistake. Both
+answers are inside the bin, which is the only property anything downstream
+depends on, and the case asserts exactly that.
+
+THE ZERO-HISTORIES ARM IS DRIVEN FROM THE ENGINE, not from hand-written
+numbers, and it had to be: `validate()` refuses `histories < 1`, so a run of
+no histories cannot be STARTED. The
+case compiles the committed cask and does not run it, then fills a snapshot
+from `setup->tallies().view()` with a zeroed `RunProgress` - a real snapshot of
+real accumulators with nothing in them. That is the state, not a contrivance.
+
+THE FAILED-RUN ARM IS DRIVEN THROUGH THE PURE FUNCTION, with a REAL frame from
+a finished run and `state = failed, result = nullopt` - which is exactly the
+pair a thrown run leaves behind. A live throw mid-transport is not reachable
+from a case (G5b's own record says so: the injected failure is the engine's
+chunk-of-zero refusal, which fires before any callback), so building the state
+from its four inputs is the honest way to reach the branch rather than the
+convenient one.
+
+TESTS: ELEVEN CASES. The identity (five sections), the dose tables a row names,
+and one per degenerate arm - no run yet, a run of no histories, a switched-off
+tally, a cell index past the last, an infinite relative error, a failed run's
+fragment, the staircase over the bin edges, the value formatter's non-finite
+rule, and the frame/labels pairing.
+
+FLOORS. Catch 655 -> 665 (this package) and one more at A8's app half for the
+formatter. Recomputed, not nudged.
+
+
+A8's APP HALF - THE PANEL AND THE EXPORT
+----------------------------------------
+
+WHAT LANDED. `app/core/results_export.{hpp,cpp}`,
+`RunController::export_results`, and `app/src/ui/results_panel.{hpp,cpp}`, plus
+the sixth panel's wiring in `ui.{hpp,cpp}`.
+
+THE EXPORT IS A CORE FUNCTION AND NOT A BUTTON, which is what makes it
+testable: it takes a directory, writes the whole `--csv` set through the
+engine's own definition of it, and a case calls it with no window. The button
+calls the same function through the controller.
+
+IT NEVER THROWS. `std::filesystem` throws on the paths with no `error_code`
+overload, `std::ofstream` can throw building its buffer, and this is called
+from inside the frame loop by a button - so the whole body is fenced and every
+failure comes back as a message. It STOPS AT THE FIRST FAILURE exactly as
+`nse_cli` does: a half-written export reporting success is the shape this
+project refuses everywhere.
+
+TWO DETAILS THAT ARE NOT DECORATION. The streams are opened `std::ios::binary`,
+because a text stream on Windows turns every '\n' into "\r\n" and the app's
+export would differ from `nse_cli`'s on that platform alone - the CLI opens
+these binary for exactly this reason. And the close is CHECKED, because a
+stream's error state may not surface until the buffer is flushed; a report a
+full disk silently truncated is worse than one that never appeared, which is
+the rule `nse_cli_io` exists for one target over.
+
+IT IS AN IDLE-SIDE OPERATION AND THAT IS A RACE, NOT A TIDINESS RULE (G5c-D6).
+The engine's writers read the MASTER tallies with no lock
+(`setup.tallies().flux(...)`, `mesh->voxel_flux(...)`) and a worker folds into
+those same objects under the merge lock, which a UI-thread writer does not
+hold. `RunController::export_results` refuses while `busy()`, with a message
+rather than an exception - the shape a second `start()` already has - and the
+Export button greys on the same query.
+
+IT ALSO REFUSES A RUN THAT THREW, and that goes beyond what G5c-D6 names. It
+follows from G5c-D1 one step on: a failed run's tallies hold however many
+chunks had merged and there is no `RunResult`, so what an export would write is
+a FRAGMENT in files whose whole purpose is a finished run's numbers. The PANEL
+still draws that frame and labels it partial - a picture a user is looking at
+can be labelled, and a CSV in a directory cannot.
+
+THE SLICE IS THE UI'S (G5c-D7). `write_mesh_slice_csv` needs an axis and an
+index because a 3D array has no natural CSV, and the plane the export passes is
+the one the user is looking at - the only answer that is not a surprise. So
+"byte-identical" is a sentence about a plane both sides were TOLD. An
+out-of-range request is answered by the writer itself (header, no rows) exactly
+as it is for the CLI, so nothing new refuses.
+
+THE PANEL IS WIDGETS (G5-D2). Two tables and an ImPlot spectrum, and the review
+test is met: `draw()` contains no arithmetic on engine data beyond formatting,
+and no branch on run state that the view-model or the controller does not
+already expose as a named query. A spectrum is a STAIRCASE over the bin edges
+and not a line through the centres - a bin is a measurement over an interval
+and a line draws a slope nothing measured - with ImPlot's own error bars at the
+centres.
+
+A LOG AXIS AND A ZERO-FLUX BIN DO NOT MIX, so whether each axis is log is the
+panel's switch rather than a decision made once. Which bins are empty is the
+view-model's business.
+
+`format_value` JOINED THE CORE on `format_duration`'s precedent one file over:
+a dash for what nothing measured, "inf"/"-inf" for the deliberate infinity,
+"nan" for a number that is none, and the number otherwise - through the CLASSIC
+locale, for the reason every number this project prints is. The non-finite rule
+is the half of "format" that can be wrong, and "inf" printed as a number is
+exactly what G5c-D8 refuses.
+
+IT IS THE SIXTH PANEL, in all four places readiness item 10 names: the
+`kPanelCount` constant, the `Panel` enum behind its `static_assert`, the
+coverage array initialised in the same order, and the focus cycle A14 will
+count.
+
+IT SHARES THE CENTRE NODE WITH THE VIEWPORT rather than joining the right
+column's tab bar, and that is a layout choice with a reason: it draws two
+tables and a plot, and the right column is a third of the window. Both are tabs
+of that node, so both are reached by the focus cycle exactly as the three in
+the column below are - and `cycle_focus`'s comment was corrected, because there
+are TWO tab bars now and it said there was one.
+
+TESTS: SEVEN CASES, six of them ordinary and one tagged `[threads]`. Each
+exported file against its own writer's bytes at a non-default plane; the file
+SET in both directions (nothing the definition names is missing, and nothing
+else is present - the second is what catches an export that quietly wrote
+something extra); the controller adding only the refusal, by comparing its
+directory against a direct call to the core function; the slice the UI asked
+for, by exporting one run at two planes and requiring exactly one file to
+differ; an out-of-range plane answered rather than refused; nothing to export
+before a run, WITH the directory asserted absent, because a refusal that had
+already made the directory would leave a consumer looking at an empty export
+rather than at no export; and a directory that cannot be made.
+
+THE UNMAKEABLE DIRECTORY GATES ON THE CAPABILITY, NOT ON A PLATFORM. The path's
+PARENT is an ordinary file, so creation fails on every platform without needing
+a permission the test process may or may not have - which is this suite's own
+rule (`if(EXISTS "/dev/full")`, never `if(UNIX)`).
+
+THE REFUSAL IS THE `[threads]` CASE, because it is only a refusal while a
+worker is running. It starts a real run at a history count NOTHING CAN REACH -
+G5b's own review finding, that a case asserting something about a run IN FLIGHT
+over a count the host can finish makes the host's speed the thing under test -
+has the export turned down, stops the run, and takes the same export once the
+run has been collected, asserting `cancelled,1` in the summary it wrote. It
+costs one chunk, not the count.
+
+tests/CMakeLists.txt GAINED A WRITABLE DIRECTORY, which `tests/app/` has never
+needed: `NSE_TEST_WORK_DIR`, under the BUILD tree. NOT
+`std::filesystem::temp_directory_path()` and not `/tmp`, which is shared - a
+name there is one any other process can create underneath a REQUIRE, and G5a's
+first review pass already moved a case off it for that reason. Each case makes
+and clears a subdirectory of its own, because two cases sharing a directory is
+the same problem one scope in.
+
+FLOORS. Catch 665 -> 672 here and -> 673 with the review pass below;
+`[threads]` 29 -> 30. Both recomputed with `--list-tests`. THE PROCESS-CASE
+FLOOR DID NOT MOVE, exactly as A8 and G5-O7 both predicted in writing before
+the code existed: this part adds no flag to either binary and therefore no
+process case at all.
+
+
+THE SELF-REVIEW PASS - ONE FINDING
+----------------------------------
+
+THE EXPORT BUTTON WAS ASSEMBLING THE REFUSAL'S OWN CONDITION. It greyed on
+`controller.busy() || !controller.result().has_value()` - half of what
+`export_results` refuses on, re-spelled in a file that cannot be exercised with
+a window shut. That is the two-lists defect this part spent its first commit
+removing at `--csv`, in a smaller register and with a smaller consequence: a
+button greyed when an export was available, or offered when it was not and then
+answered with a message, which is the shape a user reads as a bug.
+
+FIXED with `RunController::can_export()` - one function, read by the button and
+by the refusal. The refusal still takes it apart into two arms so that each can
+say WHICH of them turned the press down, because "a run is in flight" and
+"there is no finished run" are different sentences to the person reading them.
+A case walks the query and the refusal together through the three states that
+matter.
+
+Also dropped an unused `<cstddef>` from results_panel.hpp.
+
+
+WHERE THIS DIVERGES FROM THE PLAN
+---------------------------------
+
+Four, each a decision taken at the keyboard against what the plan's wording
+implied, and each written here rather than left in a diff.
+
+1. THE EXPORT REFUSES A RUN THAT THREW, AND G5c-D6 NAMES ONLY A RUN IN FLIGHT.
+   The decision is about the race; this is about what a file MEANS. It follows
+   from G5c-D1 rather than extending G5c-D6, and the asymmetry with the panel -
+   which still draws that frame, labelled - is the point.
+
+2. `partial` IS TESTED ON THE RESULT, NOT ON THE STATE, and the plan's wording
+   ("the view-model therefore takes the run's STATE, and in `failed` it reports
+   the numbers as PARTIAL") reads as the state alone. That would have been
+   wrong, and G5b's second review is why: `failed` ALSO covers a press the
+   controller REFUSED, and that pass changed `start()` to ask before it clears
+   precisely so a refused press leaves the previous run's numbers standing. A
+   failed state with a result still there is a FINISHED run, and labelling its
+   numbers partial would undo what that fix bought. Both arms have a case.
+
+3. THE IDENTITY CASE IS NOT `[threads]` TAGGED AND RUNS AT ONE THREAD. The plan
+   says it "runs ONE real run through a publisher" without naming a thread
+   count. One is the CLI's default and therefore the pair the byte-identity
+   compares; the publisher's own threading is what G5a's five tagged cases
+   already cover, and tagging this one would cost the tsan leg's budget to
+   re-exercise them. The `[threads]` floor moves by exactly one, for the export
+   refusal, which is the only case here that IS about a worker.
+
+4. THE `drain` HELPER MOVED INTO `tests/app/app_run_fixture.hpp`. G5c's file
+   inventory does not list that file - it was short in six places by the
+   readiness pass's own count, corrected there, and short once more here. The
+   alternative was a second spelling of the frame loop with the frames taken
+   out, in a second file, which is the thing that header exists to prevent for
+   the compiled cask.
+
+
+THE FOUR EDGE-CASE ENTRIES
+--------------------------
+
+Appended to docs/edge_cases.txt in the same change as the code (CLAUDE.md's
+rule, which overrides A16's booking - G5a found the same and landed six).
+
+  * THE EXPORT IS BYTE-IDENTICAL IN EVERY FILE BUT ONE ROW, AND THAT ROW IS A
+    WALL CLOCK. See the measurement below.
+  * AN EXPORT IS REFUSED WHILE A RUN IS IN FLIGHT, AND THAT IS A RACE AND NOT A
+    TIDINESS RULE.
+  * A RUN THAT THREW CANNOT BE EXPORTED, THOUGH ITS NUMBERS ARE STILL SHOWN.
+  * A RESULTS PANEL DRAWS A DASH FOR A RUN THAT MEASURED NOTHING, with the
+    three neighbouring states that read differently on purpose.
+
+The first three are A8's and the fourth is A7's.
+
+
+THE GATE'S BYTE-IDENTITY, RUN BY HAND - AND IT IS NOT A CLEAN DIFF
+------------------------------------------------------------------
+
+THE GATE ASKS FOR IT BY HAND AT THE PART'S CLOSE, "recorded with the numbers it
+was run at". These are those numbers.
+
+WHAT WAS RUN. The committed cask, 200 histories, seed 1312148059, chunk 1024,
+one thread, plane `y:3`, exported twice:
+
+    ./build/cli/nse_cli run examples/cask.nse --histories 200 \
+        --seed 1312148059 --chunk 1024 --threads 1 --quiet \
+        --csv <dirA> --mesh-slice y:3
+
+    <driver> examples/cask.nse 200 1312148059 1024 1 <dirB> 3
+
+THE SECOND IS A SCRATCH DRIVER, not `nse_app`, and that is a limitation of the
+check rather than a choice: driving the app itself needs a window and a button
+press. The driver calls `RunController::start` / `poll` / `export_results` -
+the app's own path with the button taken off, which is the whole reason A8 put
+the export in the core. It was not committed; it is the export path plus a
+`main`.
+
+THE RESULT:
+
+    deposition.csv          identical
+    photon_spectrum.csv     identical
+    neutron_spectrum.csv    identical
+    electron_spectrum.csv   identical
+    mesh_slice.csv          identical
+    tracks.csv              identical
+    summary.csv             ONE LINE DIFFERS
+
+and the line is:
+
+    < seconds,4.4650074919999998        (nse_cli)
+    > seconds,4.1525580250000003        (the app's export path)
+
+`seconds` is `RunResult::seconds`, a measured elapsed time. Two processes
+cannot produce the same one, and a summary that dropped the field could not
+report a run's duration at all - it is also what the FOM is computed against,
+which is why the report warns that a FOM is comparable only at equal thread
+counts. Every other row of that file matches: the audit, the residual, the
+folded doses, the history counts, the cancelled flag, the chunk and the thread
+count.
+
+REPRODUCED on the final tree after the review pass, at the same settings, with
+the same single-row difference (`4.7194594060000004` against
+`5.1384496100000003`).
+
+SO THE GATE IS MET IN SUBSTANCE AND NOT LITERALLY, and that is said here rather
+than rounded off. What the identity is ABOUT - every physics number, every
+error bar, every folded dose, and the parameters that make a run reproducible
+from its own contents - is exact. What differs is a measurement of how long two
+different processes took. The alternative reading, that the gate requires
+`diff` to be silent, would be met only by removing or quantising a real
+measurement, which is worse. The entry in docs/edge_cases.txt says the same so
+a consumer diffing two exports expects that row and no other; the per-file
+assertion in the suite is the same claim without the second process.
+
+
+WHAT THIS PART DOES NOT DO
+--------------------------
+
+Named because a part that ships a Results panel invites the assumption that the
+pictures came with it.
+
+  * NO HEATMAP AND NO TRACK PICTURE. The snapshot has carried a decimated track
+    set and a mesh slice since G5a, and nothing draws them. D10's renderers are
+    G6's (P9.17-P9.19).
+  * NO MESH OR TRACK SPEC BOXES. The export takes the slice REQUEST, and the
+    only thing that moves that request today is a case. The boxes are G5d's
+    A11.
+  * NO EDITING AND NO SAVING. The scenario is whatever the file said. G5d and
+    G5e.
+  * NO NEW FLAG ON EITHER BINARY, which is why the process-case floor did not
+    move and why the export cannot be driven from the smoke pass.
+  * NO PHYSICS NUMBER MOVED. The engine diff is `report.{hpp,cpp}` and
+    `cli/src/main.cpp`, verified by reading the stage's diff over engine/ and
+    cli/ rather than by remembering:
+
+        git diff origin/main --stat -- engine/ cli/
+        cli/src/main.cpp                  | 89 +++++++++++++--------------------
+        engine/include/nse/sim/report.hpp | 59 ++++++++++++++++++++++++++
+        engine/src/sim/report.cpp         | 79 ++++++++++++++++++++++++++++++++
+        3 files changed, 168 insertions(+), 59 deletions(-)
+
+
+WHAT WAS RUN HERE, and nothing is quoted that was not
+-----------------------------------------------------
+
+EVERY NUMBER BELOW IS FROM THE TREE AS IT LANDS, re-run after the last change
+rather than carried forward from an earlier state.
+
+THE FULL SUITE, ALL FOUR CONFIGURATIONS:
+
+    Release, NSE_BUILD_APP=OFF   719/719 passed
+    Release, NSE_BUILD_APP=ON    727/727 passed
+    Debug,   NSE_BUILD_APP=ON    727/727 passed
+    Debug,   NSE_BUILD_APP=OFF   719/719 passed
+
+The last is nobody's CI job and is the sanitiser leg's own configure; G5a's
+record makes the same point about running it anyway.
+
+THE SANITISER LEG'S `tsan` JOB: 30/30 passed, no race reported, 764.8 s*proc
+over the `threads` label, on the FINAL tree (it was run twice - once before the
+review pass and once after, both green). The export refusal is among the 30,
+which is what the `[threads]` floor moving to 30 is for.
+
+THE `lint` JOB IN FULL:
+
+    clang-format 22.1.8   249 files, clean
+    ruff 0.16.1           55 files formatted, all checks passed
+    thread safety         218 assertions over 64 declarations and 15 rules
+                          files; 124 engine sources (47 translation units), no
+                          mutable members and no un-allowlisted shared state
+                          [clang 18.1.1]; self-test 75 assertions. 64.1 s.
+
+All three drivers, through `check_thread_safety_all.py` rather than by path.
+
+THE app-smoke BODY BY HAND, IN BOTH DATA ARMS, at ci.yml's own invocation
+(`--frames 200 --scenario examples/cask.nse --autorun 200`, the second arm with
+`--data-dir no-such-data-dir`). Both exit 0. One run's coverage, with Results
+in it:
+
+    panel Viewport     calls 200 bodies  91
+    panel Stats        calls 200 bodies 107
+    panel Run          calls 200 bodies 200
+    panel Results      calls 200 bodies 110
+    panel Attenuation  calls 200 bodies  31
+    panel Geometry     calls 200 bodies  64
+
+QUOTED AS ONE RUN'S FIGURES AND NOT AS A NUMBER TO ASSERT. G5b's first review
+found these are not bit-repeatable across runs of the same command line, and an
+earlier run in this session gave 105/106/200/96/31/65 for the same arm. A14
+asserts NON-ZERO bodies per panel, never a number, and this part leaves no
+number for it to assert.
+
+`ci parity` is green (it is a ctest case and ran in all four suites above). No
+job was added, renamed or moved between platforms - this part touches no CI
+file at all.
+
+
+NOT RUN HERE, named rather than implied
+---------------------------------------
+
+  * macOS, Windows, and both architectures' hosted jobs. This container is
+    linux/x86-64.
+  * THE macOS ARM OF app-smoke, which ci.yml declares a local-only gap and
+    which G5b's record already carries as owed. Still owed.
+  * THE SANITISER LEG'S `asan-ubsan` JOB. It is ~50 minutes on a 4-core box
+    against tsan's few, it is the STAGE gate's rather than this part's, and
+    nothing in this part is a new allocation path - the export's `std::ofstream`
+    and the view-model's vectors are the only new allocations, both on the
+    idle side.
+  * THE FULL HOSTED `ci.yml` SWEEP. Not dispatchable from here.
+
+The `asan-ubsan` job and the macOS smoke arm are both G5f's to close, and G5's
+stage gate names them.

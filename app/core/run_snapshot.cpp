@@ -4,6 +4,7 @@
 #include "nse/tally/energy_deposition_tally.hpp"
 #include "nse/tally/mesh_grid.hpp"
 #include "nse/tally/mesh_tally.hpp"
+#include "nse/tally/moment_accumulator.hpp"
 #include "nse/tally/track_length_tally.hpp"
 
 #include <algorithm>
@@ -256,6 +257,8 @@ void fill_snapshot(RunSnapshot &into, const RunInvariants &invariants,
   {
     into.deposited_MeV.clear();
     into.deposited_relative_error.clear();
+    into.deposited_fom.clear();
+    into.deposited_max_score.clear();
   }
   else
   {
@@ -268,10 +271,23 @@ void fill_snapshot(RunSnapshot &into, const RunInvariants &invariants,
     const std::size_t cells = deposition->regions();
     reset(into.deposited_MeV, cells);
     reset(into.deposited_relative_error, cells);
+    reset(into.deposited_fom, cells);
+    reset(into.deposited_max_score, cells);
     for(std::size_t c = 0; c < cells; ++c)
     {
+      // THE ENGINE'S OWN FUNCTIONS, called rather than re-spelled (G5c-D3).
+      // `figure_of_merit` is `1/(R^2 T)` and lives on the accumulator; the
+      // elapsed seconds it takes are the RUN's own, which is what
+      // `progress.seconds` is - and on the final callback that is
+      // `RunResult::seconds` to the bit, because the driver hands the observer
+      // its own figure rather than letting it read the clock again. So the
+      // FOM in the last snapshot IS the FOM `write_cell_table` prints for the
+      // finished run, which is what makes A7's identity a comparison.
+      const tally::MomentAccumulator &scores = deposition->results(c);
       into.deposited_MeV[c] = deposition->deposited(c);
       into.deposited_relative_error[c] = deposition->relative_error(c);
+      into.deposited_fom[c] = scores.figure_of_merit(progress.seconds);
+      into.deposited_max_score[c] = scores.max_score();
     }
   }
 
