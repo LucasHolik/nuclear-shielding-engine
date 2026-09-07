@@ -360,6 +360,32 @@ TEST_CASE("controller: a box that read a minus sign is refused, not run",
   REQUIRE(drain(controller));
   CHECK(controller.state() == RunState::finished);
   CHECK(controller.message().empty());
+
+  // AND A REFUSAL LEAVES THE LAST RUN'S NUMBERS STANDING, which is where a
+  // refusal and a compile FAILURE part company: a compile failure is a run that
+  // was attempted, so the previous run's result and picture are stale and go; a
+  // refusal is a press that never became a run, and what is on screen is still
+  // the truth. The clause that catches the other order is `histories_requested`
+  // - taken from the very box being turned down, it made the progress line read
+  // `0 / 18446744073709551615 histories`, a denominator nothing ever asked for.
+  REQUIRE(controller.result().has_value());
+  REQUIRE(controller.frame() != nullptr);
+  const std::uint64_t ran = controller.result()->histories;
+  const std::uint64_t requested = controller.progress().histories_requested;
+  // The picture is compared by its CONTENTS rather than by its address: a
+  // pointer kept across the call under test would be a dangling one to compare
+  // if the call freed it, which is the failure this asserts against.
+  const std::uint64_t drawn = controller.frame()->progress.histories_done;
+
+  controller.parameters().chunk = kWrapped;
+  CHECK_FALSE(controller.start());
+  CHECK(controller.state() == RunState::failed);
+  CHECK(controller.message().find("chunk") != std::string::npos);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->histories == ran);
+  CHECK(controller.progress().histories_requested == requested);
+  REQUIRE(controller.frame() != nullptr);
+  CHECK(controller.frame()->progress.histories_done == drawn);
 }
 
 TEST_CASE("controller: a seed that read a minus sign is a different run, not a "
