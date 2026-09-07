@@ -23,15 +23,19 @@
 // controller's type rather than a declaration order somewhere (G5-D5). One
 // static handle keeps the load-once property exactly as it was.
 
+#include "run_controller.hpp"
+
 #include "nse/data/data_set.hpp"
 #include "nse/sim/run_setup.hpp"
 #include "nse/sim/scenario.hpp"
 #include "nse/sim/scenario_io.hpp"
 #include "nse/sim/simulation.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <thread>
 
 namespace nse_test_app
 {
@@ -59,6 +63,33 @@ inline std::unique_ptr<nse::sim::RunSetup>
 compile_cask(const nse::sim::Scenario &scenario)
 {
   return nse::sim::compile(scenario, repo_data());
+}
+
+// THE FRAME LOOP, WITH THE FRAMES TAKEN OUT: poll until the controller stops
+// being busy, then poll once more so the run's final published snapshot is
+// taken the way a frame would take it.
+//
+// `limit` is a RUNAWAY GUARD rather than a timeout - a controller that never
+// leaves `running` is the defect this loop would otherwise hang on, and a hung
+// case costs a whole CI job (the same call G5-D7 makes about native
+// dialogues). It is here rather than in one test file because G5c's results
+// cases drive a real run exactly as G5b's controller cases do, and "drive a
+// run to completion the way the frame loop does" is one claim, not two.
+inline bool drain(nse::app::RunController &controller,
+                  double limit_seconds = 120.0)
+{
+  const auto started = std::chrono::steady_clock::now();
+  while(controller.busy())
+  {
+    controller.poll();
+    std::this_thread::yield();
+    const std::chrono::duration<double> elapsed =
+        std::chrono::steady_clock::now() - started;
+    if(elapsed.count() > limit_seconds)
+      return false;
+  }
+  controller.poll();
+  return true;
 }
 
 } // namespace nse_test_app

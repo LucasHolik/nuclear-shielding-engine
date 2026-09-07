@@ -57,28 +57,11 @@ using nse::sim::Scenario;
 namespace
 {
 
-// The frame loop, with the frames taken out: poll until the controller stops
-// being busy. `limit` is a runaway guard rather than a timeout - a controller
-// that never leaves `running` is the defect this loop would otherwise hang on,
-// and a hung case costs a whole CI job (the same call G5-D7 makes about native
-// dialogues).
-bool drain(RunController &controller, double limit_seconds = 120.0)
-{
-  const auto started = std::chrono::steady_clock::now();
-  while(controller.busy())
-  {
-    controller.poll();
-    std::this_thread::yield();
-    const std::chrono::duration<double> elapsed =
-        std::chrono::steady_clock::now() - started;
-    if(elapsed.count() > limit_seconds)
-      return false;
-  }
-  // One more, so the final published snapshot is taken the way a frame would
-  // take it.
-  controller.poll();
-  return true;
-}
+// The frame loop with the frames taken out, SHARED rather than spelled twice:
+// it moved into app_run_fixture.hpp when G5c's results cases needed the same
+// thing, on the same argument the fixture's own header makes about the
+// compiled cask.
+using nse_test_app::drain;
 
 // A data directory that was never created, UNDER THE REPOSITORY'S OWN data/
 // rather than in the system temp directory: /tmp is shared, so a name there is

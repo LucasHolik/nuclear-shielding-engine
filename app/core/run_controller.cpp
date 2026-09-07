@@ -302,6 +302,15 @@ bool RunController::start()
   }
 }
 
+const RunInvariants *RunController::invariants() const
+{
+  // THE PUBLISHER IS THE PAIRING (G5c-D4). The frame comes out of it and the
+  // invariants were handed to it when it was built, so a publisher that exists
+  // is a run whose numbers and whose labels are the same run's; one that does
+  // not is a state in which there is no frame either.
+  return publisher_ == nullptr ? nullptr : &publisher_->invariants();
+}
+
 void RunController::request_stop()
 {
   if(state_ != RunState::running && state_ != RunState::cancelling)

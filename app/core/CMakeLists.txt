@@ -39,8 +39,16 @@
 # first thing in here that CALLS the engine rather than reading it, and it is
 # in the core for the same reason the rest is: every one of those failures has
 # a case in tests/app/, and none of them needs a window.
+# G5c ADDS THE `results_view`: the numbers a Results panel draws, as plain data
+# over (invariants, snapshot, state, result) - and the identity that makes them
+# worth trusting, which is that every one of them equals what
+# `nse::sim::report`'s own writers produce for the same run. It computes
+# nothing the engine already computes: the figure of merit is the
+# accumulator's own function called by the snapshot, and the folded dose is
+# `tally::fold_flux_to_dose` called there too.
 add_library(nse_app_core STATIC
   preset_materials.cpp
+  results_view.cpp
   run_controller.cpp
   run_snapshot.cpp
   snapshot_publisher.cpp
