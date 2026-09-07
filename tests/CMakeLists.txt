@@ -560,13 +560,18 @@ endif()
 # they are unconditional, which they will not be: a flag of the GUI binary sits
 # under `if(TARGET nse_app)` exactly as `--frames`' three do, and this number is
 # stated for the configuration where those do not exist.
-# G5b A6 LANDED THOSE FOUR AND THE FLOOR DID NOT MOVE, exactly as the paragraph
-# above predicted: every one of them is a flag of `nse_app`, so all four sit
-# under `if(TARGET nse_app)` where the lean configuration never registers them.
-# Bumping this to 42 "to cover" them would put the floor above what
-# NSE_BUILD_APP=OFF registers and fail the configure on the very job the number
-# is written for. The guard under `if(TARGET nse_app)` now holds eight cases
-# rather than three, which is the only line in this paragraph that changed.
+# G5b A6 LANDED FIVE, NOT THE FOUR THE PARAGRAPH ABOVE EXPECTED, AND THE FLOOR
+# STILL DID NOT MOVE - which is the half that mattered and is why the miscount
+# survived the part. `--autorun` refuses `--frames`' three, plus a leading minus
+# (strtoull WRAPS one, where strtol returns a negative the --frames guard
+# already rejects), plus a zero that is not a parse failure at all. Every one of
+# them is a flag of `nse_app`, so all five sit under `if(TARGET nse_app)` where
+# the lean configuration never registers them: bumping this to 43 "to cover"
+# them would put the floor above what NSE_BUILD_APP=OFF registers and fail the
+# configure on the very job the number is written for. The guard under
+# `if(TARGET nse_app)` now holds eight cases rather than three - three plus
+# five - which is the only line in this paragraph that changed, and the
+# arithmetic it has to agree with.
 set(NSE_PROCESS_CASE_FLOOR 38)
 # THE CATCH FLOOR IS RECOMPUTED HERE RATHER THAN NUDGED (Phase 9 G5-O7), and
 # what it cost to leave it alone is the reason: 450 was set when it was the lean
@@ -581,8 +586,11 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # 640 (the track budget's own case) and 641 (the mode-B mesh slice's). G5b's A4
 # adds the run controller's ten - the rate/ETA arithmetic and its degenerate
 # inputs, the duration format, and G5-D4's injected failures one at a time -
-# for 651. It moves again at the stage's close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 651)
+# for 651, and G5b's review pass three more - a parameter box that read a minus
+# sign (refused), the seed (deliberately NOT refused) and the shape the Geometry
+# panel lists - for 654. It moves again at the stage's close, recomputed the
+# same way.
+set(NSE_CATCH_CASE_FLOOR 654)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

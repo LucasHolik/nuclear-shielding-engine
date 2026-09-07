@@ -37,6 +37,24 @@ RunParameters run_parameters(const sim::Scenario &scenario)
   return parameters;
 }
 
+std::string refuse_parameters(const RunParameters &parameters)
+{
+  // The sign bit, and the header says why it is the bound: a value with it set
+  // is exactly what a signed box would have read as negative, which is what an
+  // ImGui U64 box hands back for a typed "-1".
+  constexpr std::uint64_t kSignBit = std::uint64_t{1} << 63;
+
+  if((parameters.histories & kSignBit) != 0)
+    return "histories is 9.2e18 or more, which is not a run - a box that reads "
+           "'-1' as 18446744073709551615 is the wrap this refuses rather than "
+           "starts.";
+  if((parameters.chunk & kSignBit) != 0)
+    return "chunk is 9.2e18 or more, which is one chunk for the whole run - "
+           "and a cancel is polled before each chunk claim, so Stop would "
+           "never land. Refused rather than started.";
+  return {};
+}
+
 RunRates run_rates(const sim::RunProgress &progress)
 {
   RunRates rates;
@@ -68,6 +86,18 @@ RunRates run_rates(const sim::RunProgress &progress)
                         rates.histories_per_second;
   }
   return rates;
+}
+
+RunShape run_shape(const sim::RunSetup *setup)
+{
+  RunShape shape;
+  if(setup == nullptr)
+    return shape;
+  shape.compiled = true;
+  shape.cells = setup->geometry().num_cells();
+  shape.surfaces = setup->geometry().num_surfaces();
+  shape.materials = setup->material_count();
+  return shape;
 }
 
 std::string format_duration(double seconds)
@@ -179,6 +209,18 @@ bool RunController::start()
   progress_ = sim::RunProgress{};
   progress_.histories_requested = parameters_.histories;
 
+  // BEFORE THE ENGINE IS ASKED, because these two are refusals about the BOX
+  // rather than about the scenario, and the engine would take both without
+  // complaint (see refuse_parameters). It lands in the same state and the same
+  // message a compile failure does, so a panel draws it the way it draws every
+  // other reason a run did not start.
+  if(std::string refusal = refuse_parameters(parameters_); !refusal.empty())
+  {
+    message_ = std::move(refusal);
+    state_ = RunState::failed;
+    return false;
+  }
+
   try
   {
     if(setup_ == nullptr || spent_)
@@ -234,6 +276,18 @@ bool RunController::start()
     // began.
     publisher_.reset();
     message_ = ex.what();
+    state_ = RunState::failed;
+    return false;
+  }
+  catch(...)
+  {
+    // THE SAME BACKSTOP collect() CARRIES, and for the same reason: this
+    // file's headline is that the frame loop calls three things and NONE of
+    // them throws (G5-D4), and a fence with one hole in it is a fence that
+    // holds until the day something throws through the hole.
+    publisher_.reset();
+    message_ = "the run could not be started: an exception that is not a "
+               "std::exception";
     state_ = RunState::failed;
     return false;
   }
