@@ -312,6 +312,14 @@ public:
   // whole purpose is to be a finished run's numbers.
   CsvExport export_results(const std::filesystem::path &directory);
 
+  // Would an export be taken? A NAMED QUERY rather than a predicate a panel
+  // assembles, and that is the point: the Export button greys on this and
+  // `export_results` refuses on the same function, so the affordance and the
+  // refusal cannot come apart. (A panel re-spelling half the refusal's
+  // condition is the two-lists defect this stage spent a commit removing one
+  // seam over.)
+  bool can_export() const;
+
   // --- what the UI asks the next callback for -------------------------------
   //
   // Held here rather than only on the publisher, because the publisher lives

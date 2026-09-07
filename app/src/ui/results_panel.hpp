@@ -28,7 +28,6 @@
 // which bins are empty is the view-model's.
 
 #include <array>
-#include <cstddef>
 #include <string>
 
 namespace nse::app

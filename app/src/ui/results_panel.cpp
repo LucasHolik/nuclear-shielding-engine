@@ -280,7 +280,7 @@ bool ResultsPanel::draw(RunController &controller)
   // safety property - the engine's writers read the master tallies with no
   // lock - and this is only the affordance: pressing it anyway is answered
   // with a message, not a race.
-  ImGui::BeginDisabled(controller.busy() || !controller.result().has_value());
+  ImGui::BeginDisabled(!controller.can_export());
   if(ImGui::Button("Export CSV"))
   {
     const CsvExport wrote =
