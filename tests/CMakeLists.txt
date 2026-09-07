@@ -588,9 +588,11 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # inputs, the duration format, and G5-D4's injected failures one at a time -
 # for 651, and G5b's review pass three more - a parameter box that read a minus
 # sign (refused), the seed (deliberately NOT refused) and the shape the Geometry
-# panel lists - for 654. It moves again at the stage's close, recomputed the
-# same way.
-set(NSE_CATCH_CASE_FLOOR 654)
+# panel lists - for 654. G5c's A8 ENGINE half adds one - the `--csv` file set
+# and its dispatch, now one definition in `nse::sim::report` that the CLI and
+# the app both read (G5c-D5) - for 655. It moves again at the stage's close,
+# recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 655)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
