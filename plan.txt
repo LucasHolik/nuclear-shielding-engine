@@ -599,8 +599,10 @@ G5 - APP: RUN CONTROL + EDITING (DETAILED PLAN in its own section at the FOOT
         [G5d editing half, G5e files half]
   P9.16b The GUI's memory enforcement, promised to G5 by G3-O4 and by D6's "a
         GUI must not be able to OOM the machine by typing 512 into a box", and
-        named here so the stage's one engine commit is a work package rather
-        than an inference.   [G5d, at A10]
+        named here so the stage's engine commits are work packages rather
+        than inferences. TWO of them since G5c-Q1 was answered - the other is
+        A8's `--csv` file set (G5c-D5) - and both are declared at G5-D10.
+        [G5d, at A10]
   Gate: V-P9f (its G5 half, as split at G5-D9), V-P9j.
 
 G6 - APP: 3D VISUALISATION + CLOSE-OUT
@@ -7224,8 +7226,10 @@ error bars, save it, and get the identical numbers back from the command line.
 
 WHAT MAKES THIS STAGE DIFFERENT FROM THE FOUR BEFORE IT, and it decides the
 whole shape of the split: NO COMMIT IN G5 CAN MOVE A PHYSICS NUMBER. The app
-scores nothing, samples nothing and touches no loop; the one engine commit in
-the stage (A10) adds a function that multiplies three existing ones. So the
+scores nothing, samples nothing and touches no loop; of the stage's two engine
+commits, A10's adds a function that multiplies three existing ones and A8's
+(G5c-D5, declared once G5c-Q1 was answered) gives the CSV writers one list and
+one dispatch without touching a writer, a column or a byte. So the
 instrument every earlier stage leaned on - an A/B against the feature switched
 off, bit-for-bit - has nothing to say here, and a plan that just carried the
 old shape forward would ship six parts with no driver.
@@ -7662,9 +7666,10 @@ G5-D10. WHAT G5 DOES NOT TOUCH (scope fence; each has its own stage or is
         third transcription of a list whose last divergence produced a file
         with the right name and another file's contents. It moves no number,
         adds no tally and touches no loop, which is what the four bullets
-        above are actually protecting. IT IS G5c-Q1 AND IT IS LUCAS'S; if the
-        answer is no, the count of declared engine commits stays at one and
-        G5c-Q1 carries what that costs.]
+        above are actually protecting. ANSWERED YES BY LUCAS (2026-09-07), so
+        this stage has TWO declared engine commits and not one: A8's `--csv`
+        file set and A10's `run_footprint`. G5c-Q1 carries the answer and what
+        the other one would have cost.]
       * O5 / G2-O8 / G3-O7 / G4-O6 (do the standalone drivers retire into
         nse_cli?) stays G6's, untouched again.
 
@@ -7855,10 +7860,12 @@ that the tree has since made untrue (items 1, 2 and 6 below) and the rest
 questions the plan does not answer. Every one of them is answered by a
 decision below; the work packages after it are rewritten to those answers.
 
-Nothing here is code and nothing here has been measured. ONE ITEM IS LUCAS'S
-AND NOT AN IMPLEMENTER'S - G5c-Q1, the second engine commit - and the plan
-below is written to its recommended answer with the other answer's cost
-stated, which is G5-Q1's own precedent.
+Nothing here is code and nothing here has been measured. ONE ITEM WAS LUCAS'S
+AND NOT AN IMPLEMENTER'S - G5c-Q1, the second engine commit - and it is
+ANSWERED YES (2026-09-07), which is the answer this pass was written to.
+NOTHING BELOW IS CONDITIONAL ANY MORE: G5c-Q1 keeps the argument and the
+rejected answer's cost, on G5-Q1's precedent, and every other sentence in this
+part reads as decided.
 
 WHAT THE CODE SAYS, AND WHERE A7 AND A8 DO NOT MATCH IT
 
@@ -7907,7 +7914,8 @@ WHAT THE CODE SAYS, AND WHERE A7 AND A8 DO NOT MATCH IT
      NAME and another file's contents, at exit 0, with every check in the tree
      green. A8 as written adds a THIRD transcription of the same statement, in
      a different target, and asks a gate to notice if it drifts. Answered by
-     G5c-D5, which is the one item that needs G5c-Q1 first.
+     G5c-D5, which is the one item that needed a decision of Lucas's first
+     (G5c-Q1, answered yes) because it is the one that moves a scope fence.
   7. AN EXPORT TAKEN WHILE A RUN IS IN FLIGHT IS A DATA RACE, and it is the
      one race in this part. The writers read the MASTER tallies directly
      (`setup.tallies().flux(...)`, `mesh->voxel_flux(...)`); the worker folds
@@ -7948,8 +7956,8 @@ WHAT THE CODE SAYS, AND WHERE A7 AND A8 DO NOT MATCH IT
      because any other process can create underneath it; ARCHITECTURE.md moves
      with the seams and docs/edge_cases.txt with the behaviours, both in the
      same change as the code (CLAUDE.md requires it and overrides A16's
-     booking, exactly as G5a found). The engine and CLI files are on top of
-     that and only if G5c-Q1 is answered yes.
+     booking, exactly as G5a found). `report.{hpp,cpp}` and `cli/src/main.cpp`
+     are on top of that, since G5c-Q1 is answered yes.
 
 
 G5c DECISIONS (G5c-D1 - G5c-D8)
@@ -8028,8 +8036,8 @@ G5c-D4. THE CONTROLLER HANDS OUT THE INVARIANTS, AND THEY MOVE WITH THE FRAME
     parts each described something a review then found a hole in.
 
 G5c-D5. THE `--csv` FILE SET IS ONE DEFINITION WITH THREE READERS (answers
-    readiness item 6; WRITTEN TO G5c-Q1's RECOMMENDED ANSWER, and the other
-    answer's cost is at that question).
+    readiness item 6; DECIDED by G5c-Q1, answered yes, which is what makes
+    this stage's second engine commit a declared one - see G5-D10).
     `nse::sim::report` gains the LIST and the DISPATCH, and neither the CLI
     nor the app keeps a copy:
       enum class CsvFile { summary, deposition, photon_spectrum,
@@ -8122,6 +8130,18 @@ G5c-D8. WHAT "EMPTY RATHER THAN ZEROS" MEANS, IN THE FOUR CASES IT MEANS
       (`app/core/results_export.{hpp,cpp}`), so the case can call it with no
       window; the button calls the same function, and both go through the
       controller's refusal while a run is in flight (G5c-D6).
+      IT LANDS AS TWO COMMITS AND THE NUMBERING DOES NOT GROW FOR IT. The
+      ENGINE half goes first and alone - `nse::sim::report` gains the file set
+      and the dispatch, `nse_cli` moves onto them and loses its own copies -
+      because that is a change that says it changed nothing else, and the
+      CLI's existing `--csv` process cases are the thing that says it: the
+      file list, the header-only arms and the byte comparison of `print` are
+      all already there, and none of them may move. The app half follows over
+      a definition that is already green. This is the granularity rule at the
+      head of this section applied rather than bent - the rule asks each
+      commit to change one seam and prove it changed nothing else, and one
+      commit doing both halves could not - and G5a's precedent is that a part
+      lands the commits it needs (three work packages, five commits).
       THE PANEL IS WIDGETS (G5-D2): a spectrum is a STAIRCASE over the bin
       edges the invariants carry, not a line through bin centres, and its
       error bars are ImPlot's own; a log axis and a zero-flux bin do not mix,
@@ -8160,8 +8180,9 @@ G5d - EDITING (A9-A11)
       running rule with Apply's confirm -> cancel -> wait -> replace -> restart
       sequence. Cases per G5-D5, tagged `[threads]`: apply-while-running,
       open-while-running, destroy-while-running, cancel-then-apply-then-run.
-  A10 `sim::run_footprint` (the stage's one engine commit - the SECOND, if
-      G5c-Q1 is answered yes; see the amendment at G5-D10) with the CLI's
+  A10 `sim::run_footprint` (the SECOND of the stage's two declared engine
+      commits, A8's being the first - see the amendment at G5-D10, and note
+      that this line used to say "the one") with the CLI's
       pre-run block rewritten onto it and the spec-vs-compiled equality case;
       the GUI's budget policy in the core, refusing rather than warning; and
       G3-O3's re-check of the 2M default recorded as done (G5-D6).
@@ -8245,10 +8266,14 @@ G5c  [CORRECTED 2026-09-07 by the readiness pass, item 11: the two lines
       (G5c-D6's refusal), app/core/CMakeLists.txt, app/CMakeLists.txt,
       tests/app/, tests/CMakeLists.txt (the sources, the floor, and the
       writable directory the export case needs - NOT the system temp
-      directory), ARCHITECTURE.md, docs/edge_cases.txt, and - IF G5c-Q1 IS
-      ANSWERED YES - engine/include/nse/sim/report.hpp,
+      directory), ARCHITECTURE.md, docs/edge_cases.txt, and - G5c-Q1 being
+      answered yes - engine/include/nse/sim/report.hpp,
       engine/src/sim/report.cpp and cli/src/main.cpp for G5c-D5's one
-      definition.
+      definition. THE ENGINE HALF IS ITS OWN COMMIT, ahead of the panel and
+      the export, on this stage's own granularity rule: it moves the CLI onto
+      a definition the app does not read yet, so it is a change that says it
+      changed nothing else, and `nse_cli`'s existing `--csv` process cases are
+      what say so.
 G5d
   A9  app/core/edit_model.{hpp,cpp}, app/core/run_controller.{hpp,cpp},
       tests/app/.
@@ -8291,8 +8316,8 @@ the source the stage lands on:
   * the app's CSV export is byte-identical to `nse_cli run --csv` for the
     committed cask at a fixed seed, chunk and thread count, and the app's saved
     scenario is byte-identical to `nse_cli print`'s;
-  * no engine change beyond the DECLARED ones - A10's `run_footprint`, and
-    A8's `--csv` file set if G5c-Q1 is answered yes (G5-D10's amendment) -
+  * no engine change beyond the TWO DECLARED ones - A8's `--csv` file set
+    (G5c-Q1, answered yes; G5-D10's amendment) and A10's `run_footprint` -
     verified by reading the stage's diff over engine/ and cli/ rather than by
     remembering;
   * the measurements exist and were run;
@@ -8437,6 +8462,19 @@ G5c-Q1. DOES THE `--csv` FILE SET MOVE INTO THE ENGINE (G5c-D5), MAKING A
     `nse_app` needs a window, so it would be a test-only driver: more new
     surface than the engine change it was avoiding, to get a weaker guarantee.
     The plan above is written to YES.
+    ANSWERED YES (Lucas, 2026-09-07), and what that settles, so nothing has to
+    be inferred back from the prose above: THIS STAGE HAS TWO DECLARED ENGINE
+    COMMITS, A8's file set and A10's footprint, and G5-D10 carries the
+    amendment beside the fence it moves. The rejected answer stays written
+    down because it is the reason the accepted one is worth its scope change,
+    which is the same reason G5-Q1 kept both of its arms after G5a chose a
+    third.
+    WHAT THE ANSWER DOES NOT WIDEN, since a fence that moves once is the kind
+    that moves twice: it is `report.{hpp,cpp}` and `cli/src/main.cpp` and
+    nothing else. No tally, no loop, no sampler, no data change, no second
+    writer, and not one column of any existing CSV - the writers keep their
+    signatures and their bytes, which is exactly what the CLI's existing
+    `--csv` process cases will be holding the commit to.
 
 
 STAGE G5a - AS LANDED (A1-A3 only; G5 IS NOT CLOSED)
