@@ -30,16 +30,29 @@ CsvExport export_results_csv(const std::filesystem::path &directory,
       return out;
     }
 
-    std::error_code ec;
-    std::filesystem::create_directories(directory, ec);
-    // NOT `if(ec)` ALONE: create_directories reports "already there" by
+    std::error_code created;
+    std::filesystem::create_directories(directory, created);
+    // NOT `if(created)` ALONE: create_directories reports "already there" by
     // creating nothing and setting no error, and a path that exists as a FILE
     // reports no error on some implementations either. What the caller
     // actually needs is a directory, so that is what is asked.
-    if(!std::filesystem::is_directory(directory, ec))
+    //
+    // TWO CODES AND NOT ONE (Phase 9, the G5c review pass), because the
+    // message below reports a REASON and only one of these calls has one.
+    // They were a single `std::error_code`, which the query then overwrote -
+    // and it overwrites it with SUCCESS in exactly the case the sentence above
+    // is about: for a path that already EXISTS AS A FILE, `is_directory` looks,
+    // finds it, and answers `false` with nothing wrong, so the "Not a
+    // directory" `create_directories` had just reported was gone by the time
+    // the message was built and the user got a bare path. (The neighbouring
+    // failure - a path whose PARENT is a file - hid it: there the query fails
+    // too and hands over the same ENOTDIR, so one variable reads correctly by
+    // accident. The case carries both arms for that reason.)
+    std::error_code query;
+    if(!std::filesystem::is_directory(directory, query))
     {
       out.message = "cannot create the export directory " + directory.string() +
-                    (ec ? " (" + ec.message() + ")" : "");
+                    (created ? " (" + created.message() + ")" : "");
       return out;
     }
 
