@@ -614,11 +614,12 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # switched-off tally, a cell past the last, an infinite relative error, a
 # failed run's fragment, the staircase over the bin edges, and the
 # frame/labels pairing) for 665, one more for the value formatter's
-# non-finite rule, and A8's APP half six (the export's byte identity per file,
+# non-finite rule, and A8's APP half seven (the export's byte identity per file,
 # the slice it takes, an out-of-range plane, nothing to export, a directory
-# that cannot be made, and the refusal while a run is in flight) for 672. It
-# moves again at the stage's close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 672)
+# that cannot be made, the button's query being the refusal's own function, and
+# the refusal while a run is in flight) for 673. It moves again at the stage's
+# close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 673)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

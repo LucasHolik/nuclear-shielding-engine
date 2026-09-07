@@ -311,6 +311,11 @@ const RunInvariants *RunController::invariants() const
   return publisher_ == nullptr ? nullptr : &publisher_->invariants();
 }
 
+bool RunController::can_export() const
+{
+  return !busy() && setup_ != nullptr && result_.has_value();
+}
+
 CsvExport RunController::export_results(const std::filesystem::path &directory)
 {
   CsvExport out;
@@ -319,7 +324,9 @@ CsvExport RunController::export_results(const std::filesystem::path &directory)
   // REFUSED, NOT QUEUED, and the refusal is the whole safety property
   // (G5c-D6): the writers read the master tallies with no lock and a worker is
   // folding into them under one. A message rather than an exception, which is
-  // the shape a second `start()` already has.
+  // the shape a second `start()` already has. The two arms below are
+  // `can_export()` taken apart so that each can say WHICH of them turned the
+  // press down; the button greys on the whole of it.
   if(busy())
   {
     out.message = "a run is in flight - stop it and let it finish before "

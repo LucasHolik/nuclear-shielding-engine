@@ -227,6 +227,31 @@ TEST_CASE("export: with no finished run there is nothing to export",
   CHECK_FALSE(std::filesystem::exists(dir));
 }
 
+TEST_CASE("export: the button's query and the refusal are one function",
+          "[app][export][committed]")
+{
+  // A PANEL MAY NOT ASSEMBLE A PREDICATE THE CONTROLLER ALREADY OWNS. The
+  // Export button greys on `can_export()` and `export_results` refuses on the
+  // same function, so the affordance and the refusal cannot come apart - which
+  // is the two-lists defect this part spent a commit removing one seam over,
+  // in a smaller register.
+  RunController controller(nse_test_app::repo_data_handle(),
+                           nse_test_app::cask_scenario(8));
+  const std::filesystem::path dir = work_dir("export-can");
+
+  CHECK_FALSE(controller.can_export()); // no run yet
+  CHECK_FALSE(controller.export_results(dir).ok);
+
+  REQUIRE(controller.start());
+  CHECK_FALSE(controller.can_export()); // in flight
+  CHECK_FALSE(controller.export_results(dir).ok);
+
+  REQUIRE(nse_test_app::drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  CHECK(controller.can_export());
+  CHECK(controller.export_results(dir).ok);
+}
+
 TEST_CASE("export: a directory that cannot be made is a message, not a throw",
           "[app][export][committed]")
 {
