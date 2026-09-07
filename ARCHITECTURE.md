@@ -238,7 +238,7 @@ neutron transport) is marked _(planned)_.
 | Path                   | Owns                                                                                                                                                                                                                                                           | Seam                                                                                         |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `engine/`              | The `nse::engine` static library (`nse::engine` alias, public headers under `engine/include/nse/`). Pure C++20, **no GUI dependencies**.                                                                                                                       | The whole physics core; the engine/GUI boundary (Dependency Inversion).                      |
-| `app/`                 | The GUI application, in two halves since Phase 9 G5-D1. `app/core/` is `nse_app_core`, the app's **GUI-free logic**: the startup model (a thin adapter over `nse::data::DataSet` + the engine preset catalogue, plus the storage cask LOADED from `examples/cask.nse` — non-fatal on missing data or an unreadable scenario), the run snapshot and its publisher, and the **run controller**, which since G5b owns the app's ONE compiled `sim::RunSetup` (the cask no longer compiles one: two would be two TallySets and two sets of bound Materials over one DataSet). Still to come here: the results view-model, the edit model and the file model. `app/src/` is `nse_app` itself: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation panel and the read-only Geometry panel), and our own 3D scene renderer (`render/`, drawing the cask cells as wireframe cylinders). A panel may format, lay out and call; it may not derive — every number it draws comes from a core function with a case in `tests/app/`. | Consumes the engine only through a narrow run/read/report interface (Interface Segregation); the core/GUI cut is what makes that testable with no window. |
+| `app/`                 | The GUI application, in two halves since Phase 9 G5-D1. `app/core/` is `nse_app_core`, the app's **GUI-free logic**: the startup model (a thin adapter over `nse::data::DataSet` + the engine preset catalogue, plus the storage cask LOADED from `examples/cask.nse` — non-fatal on missing data or an unreadable scenario), the run snapshot and its publisher, the **run controller**, which since G5b owns the app's ONE compiled `sim::RunSetup` (the cask no longer compiles one: two would be two TallySets and two sets of bound Materials over one DataSet), and since G5c the **results view-model** — every number the Results panel draws, as plain data over (invariants, snapshot, state, result), with each field pinned against the engine writer that owns it. Still to come here: the edit model and the file model. `app/src/` is `nse_app` itself: GLFW/GL context (`platform/`), ImGui/ImPlot panels (`ui/`, incl. the live Attenuation panel and the read-only Geometry panel), and our own 3D scene renderer (`render/`, drawing the cask cells as wireframe cylinders). A panel may format, lay out and call; it may not derive — every number it draws comes from a core function with a case in `tests/app/`. | Consumes the engine only through a narrow run/read/report interface (Interface Segregation); the core/GUI cut is what makes that testable with no window. |
 | `cli/`                 | The `nse_cli` executable (Phase 9 D14): `run` / `validate` / `print` over a `.nse` scenario, linking `nse::engine` only. Built in **every** configuration, including `NSE_BUILD_APP=OFF`, where CI also RUNS it — the headless exercise of the exact run path the GUI drives. | The engine/consumer boundary, proven without a GUI. |
 | `examples/`            | Committed `.nse` scenarios, canonical form. `cask.nse` is the project's ONE reference scenario (Phase 9 G1-D11) — the tests, the CLI and the app all read it. | The reference input; changing it changes all three. |
 | `tools/data_pipeline/` | Offline Python preprocessor. The **only** place raw evaluated formats (ENDF-6/ACE/HDF5, via `openmc.data`) are read; emits the `.bin`/`.json` cache and the generated `atomic_weights.hpp`.                                                                    | Keeps raw-format parsing out of the engine entirely (Dependency Inversion).                  |
@@ -1075,6 +1075,23 @@ support libraries, `nse_cli_io` and `nse_app_core`):
   compiled" rather than "no app code is compiled"; the guarantee people rely on
   — the engine has no GUI dependency, and nothing fetches GLFW headlessly — is
   untouched, and the option's own help text says so.
+  What is IN it, by seam: `preset_materials` and `storage_cask` (the startup
+  model), `run_snapshot` (what one frame may see of a run, as plain data plus
+  pure functions), `snapshot_publisher` (the stage's one threaded object,
+  filling that from inside the engine's merge critical section),
+  `run_controller` (the state machine, the compiled run's ownership and the
+  exception fence), and since G5c `results_view` — **the numbers a Results
+  panel draws**. That last one is where the stage's central claim is made
+  testable: it is a pure function over (`RunInvariants`, `RunSnapshot`,
+  `RunState`, `optional<RunResult>`), and every field it produces has a case
+  comparing it to the `nse::sim::report` writer that owns that number — the
+  CSV writers for everything they carry, at `==` rather than a tolerance,
+  because those print seventeen significant digits and a binary64 round-trips
+  through that; the `MomentAccumulator` itself for the figure of merit and the
+  largest single-history score, which no CSV carries. It derives nothing the
+  engine already computes, and every value it carries says whether a run
+  MEASURED it, so a run of no histories draws dashes rather than an
+  accumulator's zeros.
 - `nse_app` — built only when `NSE_BUILD_APP=ON` (default). GUI deps are
   `include()`d **only inside that branch**, so `-DNSE_BUILD_APP=OFF` never even
   downloads them — the structural guarantee that the engine has no GUI

@@ -250,6 +250,24 @@ public:
   // exchange), so a panel may keep the pointer for the frame and no longer.
   const RunSnapshot *frame() const { return frame_.get(); }
 
+  // WHAT THE FRAME'S NUMBERS MEAN (Phase 9 G5c-D4): the labels, the energy
+  // edges, the dose-table names, the cell volumes and the mesh's geometry.
+  // Null before the first Run, and after a compile that failed.
+  //
+  // IT IS SAFE AS A PAIR WITH frame() BY CONSTRUCTION RATHER THAN BY CARE.
+  // Both come off the run in flight and both are reset TOGETHER: start()
+  // clears the frame and drops the publisher before it compiles anything, and
+  // a compile that throws drops the publisher again on the way out. So there
+  // is no state in which a panel holds one run's numbers and another run's
+  // labels - and because "by construction" is what the previous two parts each
+  // said about something a review then found a hole in, a case asserts the
+  // pairing directly rather than reading this paragraph.
+  //
+  // A PANEL READS IT, WHICH setup() ABOVE IS NOT FOR. This is the narrow
+  // read side of the interface: names, edges and volumes as plain data, with
+  // no engine type behind them.
+  const RunInvariants *invariants() const;
+
   // The compiled run, or null before the first Run and after a compile that
   // failed. This is the app's ONE compiled run (G5-D5).
   //

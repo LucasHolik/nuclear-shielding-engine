@@ -79,6 +79,7 @@ add_executable(nse_tests
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
   app/test_run_controller.cpp
+  app/test_results_view.cpp
 )
 # Threads::Threads for the TESTS' OWN threads - the engine has had its since
 # G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
@@ -590,9 +591,14 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # sign (refused), the seed (deliberately NOT refused) and the shape the Geometry
 # panel lists - for 654. G5c's A8 ENGINE half adds one - the `--csv` file set
 # and its dispatch, now one definition in `nse::sim::report` that the CLI and
-# the app both read (G5c-D5) - for 655. It moves again at the stage's close,
+# the app both read (G5c-D5) - for 655, and A7's results view-model ten (the
+# identity against the engine's writers field by field, the dose tables a row
+# names, and one per degenerate arm: no run yet, a run of no histories, a
+# switched-off tally, a cell past the last, an infinite relative error, a
+# failed run's fragment, the staircase over the bin edges, and the
+# frame/labels pairing) for 665. It moves again at the stage's close,
 # recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 655)
+set(NSE_CATCH_CASE_FLOOR 665)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
