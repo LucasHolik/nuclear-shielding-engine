@@ -39,8 +39,24 @@
 # first thing in here that CALLS the engine rather than reading it, and it is
 # in the core for the same reason the rest is: every one of those failures has
 # a case in tests/app/, and none of them needs a window.
+# G5c ADDS THE `results_view`: the numbers a Results panel draws, as plain data
+# over (invariants, snapshot, state, result) - and the identity that makes them
+# worth trusting, which is that every one of them equals what
+# `nse::sim::report`'s own writers produce for the same run. It computes
+# nothing the engine already computes: the figure of merit is the
+# accumulator's own function called by the snapshot, and the folded dose is
+# `tally::fold_flux_to_dose` called there too.
+# ... and the `results_export`: the same CSV files `nse_cli run --csv` writes,
+# the same SET and the same BYTES, because since G5c-D5 the set and the
+# dispatch are one definition in `nse::sim::report` that both readers share.
+# It is here rather than in a button so a case can call it with no window, and
+# it is an IDLE-SIDE operation: the engine's writers read the master tallies
+# with no lock, so the controller's refusal while a run is in flight is the one
+# thing between a button press and a torn read.
 add_library(nse_app_core STATIC
   preset_materials.cpp
+  results_export.cpp
+  results_view.cpp
   run_controller.cpp
   run_snapshot.cpp
   snapshot_publisher.cpp

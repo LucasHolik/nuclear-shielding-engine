@@ -523,10 +523,24 @@ std::string mebibytes(double bytes)
   return out.str();
 }
 
-bool write_csv(const std::filesystem::path &path,
-               const nse::sim::RunSetup &setup,
-               const nse::sim::RunResult &result, const char *which,
-               nse::sim::MeshAxis mesh_axis, std::size_t mesh_index)
+// Open one file of the `--csv` set and let the ENGINE fill it.
+//
+// THE FILE LIST AND THE DISPATCH ARE NOT HERE ANY MORE (Phase 9 G5c-D5), and
+// what is left is the only half that was ever the CLI's: opening a stream and
+// saying which path could not be written. Until G5c this function held a chain
+// of string comparisons and the caller below held a seven-entry table of
+// (kind, filename), and the two were one statement in two places - which came
+// apart once already, appending a file to the table without a branch here and
+// producing a file with the right NAME and another file's contents, at exit 0,
+// with every check in the tree green. The chain's last branch existed to catch
+// that AT RUNTIME. It is now unreachable by construction: `nse::sim::write_csv`
+// is a switch over `nse::sim::CsvFile` with no `default:`, so a file added
+// without a writer is a BUILD failure here and in the app both, rather than a
+// refusal one of them prints.
+bool write_csv_file(const std::filesystem::path &path,
+                    const nse::sim::RunSetup &setup,
+                    const nse::sim::RunResult &result, nse::sim::CsvFile which,
+                    nse::sim::MeshAxis mesh_axis, std::size_t mesh_index)
 {
   std::ofstream out(path, std::ios::binary);
   if(!out)
@@ -534,41 +548,7 @@ bool write_csv(const std::filesystem::path &path,
     std::cerr << "nse_cli: cannot write " << path.string() << '\n';
     return false;
   }
-  const std::string_view kind = which;
-  if(kind == "summary")
-    nse::sim::write_summary_csv(out, setup, result);
-  else if(kind == "deposition")
-    nse::sim::write_deposition_csv(out, setup);
-  else if(kind == "mesh")
-    nse::sim::write_mesh_slice_csv(out, setup, mesh_axis, mesh_index);
-  else if(kind == "photon")
-    nse::sim::write_spectrum_csv(out, setup,
-                                 nse::transport::ParticleType::photon);
-  else if(kind == "neutron")
-    nse::sim::write_spectrum_csv(out, setup,
-                                 nse::transport::ParticleType::neutron);
-  else if(kind == "electron")
-    nse::sim::write_spectrum_csv(out, setup,
-                                 nse::transport::ParticleType::electron);
-  else if(kind == "tracks")
-    nse::sim::write_tracks_csv(out, setup);
-  else
-  {
-    // THE LAST BRANCH NAMES A KIND RATHER THAN BEING ONE. Until G4e this chain
-    // ended in a BARE `else` that wrote the electron spectrum, which made the
-    // file list below and this dispatch two lists that have to agree with
-    // nothing making them: appending one entry there without a branch here
-    // produced a file with the right NAME and another file's contents, at exit
-    // 0, with every check in the tree green. That is the accepted-and-silently
-    // -wrong shape this tool refuses everywhere in its flag handling, and it
-    // has no business sitting one function away from the flags. A mismatch is
-    // now a FAILED run naming the file it could not write.
-    std::cerr << "nse_cli: no writer for csv '" << kind << "' ("
-              << path.string()
-              << "). The --csv file list and write_csv's dispatch are one\n"
-                 "         statement in two places and have come apart.\n";
-    return false;
-  }
+  nse::sim::write_csv(out, which, setup, result, mesh_axis, mesh_index);
   return static_cast<bool>(out);
 }
 
@@ -728,26 +708,17 @@ int command_run(const Options &options)
     const std::filesystem::path dir(options.csv_dir);
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    const std::pair<const char *, const char *> files[] = {
-        {"summary", "summary.csv"},
-        {"deposition", "deposition.csv"},
-        {"photon", "photon_spectrum.csv"},
-        {"neutron", "neutron_spectrum.csv"},
-        {"electron", "electron_spectrum.csv"},
-        // ALWAYS, header-only when the scenario has no mesh (G3c-D7). A --csv
-        // directory whose file list depends on the scenario is a shape every
-        // consumer downstream has to special-case, and the suite already pins
-        // the opposite for a switched-off species.
-        {"mesh", "mesh_slice.csv"},
-        // ALWAYS, header-only when the scenario asked for no tracks (G4-D13),
-        // for that same reason a third time. This is G4's consumer: without
-        // one the stage would ship a recorder and a scenario key that nothing
-        // in the tree reads.
-        {"tracks", "tracks.csv"},
-    };
-    for(const auto &[which, name] : files)
-      if(!write_csv(dir / name, *setup, result, which, options.mesh_axis,
-                    mesh_index))
+    // THE SET AND THE NAMES ARE THE ENGINE'S (G5c-D5), so this loop cannot
+    // disagree with the Results panel's export about which files a `--csv`
+    // directory holds - there is one list and both read it. Every file is
+    // written whatever the scenario asked for: a switched-off tally, a
+    // scenario with no mesh (G3c-D7) or one that recorded no tracks (G4-D13)
+    // changes a file's CONTENTS to a header and no rows, never the file list,
+    // because a directory whose shape depends on the scenario is one every
+    // consumer downstream has to special-case.
+    for(const nse::sim::CsvFile which : nse::sim::csv_files())
+      if(!write_csv_file(dir / nse::sim::csv_file_name(which), *setup, result,
+                         which, options.mesh_axis, mesh_index))
         return kFailure;
     if(!options.quiet)
       std::cerr << "  csv written to " << dir.string() << '\n';

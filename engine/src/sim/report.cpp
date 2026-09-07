@@ -11,6 +11,7 @@
 #include <locale>
 #include <numeric>
 #include <ostream>
+#include <span>
 #include <sstream>
 #include <vector>
 
@@ -520,6 +521,84 @@ void write_summary_csv(std::ostream &out, const RunSetup &setup,
         out << "dose_" << species_name(species) << "_cell" << cell << ','
             << full(dose.value) << '\n';
     }
+}
+
+std::span<const CsvFile> csv_files()
+{
+  // THE ORDER IS `--csv`'s OWN, unchanged: the two files that are written for
+  // every scenario whatever it asked for (mesh_slice, tracks) sit last, where
+  // they have been since G3c and G4e respectively. Nothing downstream depends
+  // on the order - each file is opened by name - but a set with an order is a
+  // set two readers list identically, which is what makes a byte comparison of
+  // two export directories a comparison of contents rather than of orderings.
+  static constexpr CsvFile kFiles[] = {
+      CsvFile::summary,
+      CsvFile::deposition,
+      CsvFile::photon_spectrum,
+      CsvFile::neutron_spectrum,
+      CsvFile::electron_spectrum,
+      CsvFile::mesh_slice,
+      CsvFile::tracks,
+  };
+  return kFiles;
+}
+
+const char *csv_file_name(CsvFile file)
+{
+  // NO `default:` LABEL, here or in write_csv below - see the header. An
+  // enumerator added without a name here is a build failure under the
+  // `NSE_WERROR=ON` every job configures, which is the whole point of moving
+  // this out of a string-keyed table.
+  switch(file)
+  {
+  case CsvFile::summary:
+    return "summary.csv";
+  case CsvFile::deposition:
+    return "deposition.csv";
+  case CsvFile::photon_spectrum:
+    return "photon_spectrum.csv";
+  case CsvFile::neutron_spectrum:
+    return "neutron_spectrum.csv";
+  case CsvFile::electron_spectrum:
+    return "electron_spectrum.csv";
+  case CsvFile::mesh_slice:
+    return "mesh_slice.csv";
+  case CsvFile::tracks:
+    return "tracks.csv";
+  }
+  // Unreachable for every value of the enum, and present because a function
+  // with a declared return type has to return: a switch that covers the enum
+  // leaves the compiler wanting one more statement here.
+  return "";
+}
+
+void write_csv(std::ostream &out, CsvFile file, const RunSetup &setup,
+               const RunResult &result, MeshAxis axis, std::size_t index)
+{
+  switch(file)
+  {
+  case CsvFile::summary:
+    write_summary_csv(out, setup, result);
+    return;
+  case CsvFile::deposition:
+    write_deposition_csv(out, setup);
+    return;
+  case CsvFile::photon_spectrum:
+    write_spectrum_csv(out, setup, ParticleType::photon);
+    return;
+  case CsvFile::neutron_spectrum:
+    write_spectrum_csv(out, setup, ParticleType::neutron);
+    return;
+  case CsvFile::electron_spectrum:
+    write_spectrum_csv(out, setup, ParticleType::electron);
+    return;
+  case CsvFile::mesh_slice:
+    write_mesh_slice_csv(out, setup, axis, index);
+    return;
+  case CsvFile::tracks:
+    write_tracks_csv(out, setup);
+    return;
+  }
 }
 
 } // namespace nse::sim

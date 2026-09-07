@@ -27,6 +27,7 @@
 
 #include <cstddef>
 #include <iosfwd>
+#include <span>
 #include <string>
 
 namespace nse::sim
@@ -194,5 +195,63 @@ void write_tracks_csv(std::ostream &out, const RunSetup &setup);
 // and is what a file list that does not depend on the scenario costs.
 void write_summary_csv(std::ostream &out, const RunSetup &setup,
                        const RunResult &result);
+
+// --- the `--csv` file set: ONE definition, several readers (G5c-D5) --------
+//
+// WHAT THIS IS FOR, and it is not tidiness. "Which files does a CSV export
+// write, and which writer fills each one?" is ONE statement, and until G5c it
+// was two lists in `nse_cli`'s main() with nothing making them agree - a
+// seven-entry table of (kind, filename) and a chain of string comparisons that
+// mapped a kind to a writer. That file's own comment records what it cost the
+// last time they came apart: appending a file to the list without a branch in
+// the dispatch produced a file with the right NAME and another file's
+// CONTENTS, at exit 0, with every check in the tree green. The GUI's export
+// (Phase 9 A8) is the SECOND reader of that statement, and a third
+// transcription of it in a third target is the same defect waiting for its
+// second outing.
+//
+// SO A MISMATCH IS A BUILD FAILURE RATHER THAN A RUNTIME REFUSAL. The
+// dispatch below is a switch over this enum with NO `default:` label, which is
+// the whole of what makes that true: an enumerator with no case is `-Wswitch`
+// (MSVC's C4062), and every CI job and both local runners configure
+// `NSE_WERROR=ON`. Adding a file means adding an enumerator, and the compiler
+// then names every place that has not caught up.
+//
+// IT STILL WRITES NO FILES, which is what keeps it inside this header's own
+// contract at the top ("no files - the caller supplies the stream"). Each
+// reader opens its own stream and reports a failure in its own idiom: for
+// `nse_cli` that is the message and exit code it prints today, and for the app
+// it is the controller's fence (G5-D4). The writers above keep their
+// signatures and their bytes; `write_csv` is a switch over them and nothing
+// else.
+enum class CsvFile
+{
+  summary,
+  deposition,
+  photon_spectrum,
+  neutron_spectrum,
+  electron_spectrum,
+  mesh_slice,
+  tracks,
+};
+
+// The set, in the order `--csv` writes it. Every file is written for every
+// scenario - a `--csv` directory whose file list depends on the scenario is a
+// shape every consumer downstream has to special-case, which is the promise
+// `write_mesh_slice_csv` and `write_tracks_csv` each make in their own words
+// above.
+std::span<const CsvFile> csv_files();
+
+// The file's name inside the export directory ("summary.csv", ...). A name,
+// never a path: the caller decides the directory.
+const char *csv_file_name(CsvFile file);
+
+// Write one of them. `axis` and `index` select the plane for `mesh_slice` and
+// are ignored by every other file - the mesh's export is a PLANE (see
+// `write_mesh_slice_csv`), so a caller that writes the set has to have chosen
+// one. An out-of-range plane is ANSWERED by that writer, header and no rows,
+// exactly as it is for a direct call.
+void write_csv(std::ostream &out, CsvFile file, const RunSetup &setup,
+               const RunResult &result, MeshAxis axis, std::size_t index);
 
 } // namespace nse::sim

@@ -19,12 +19,14 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <locale>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -282,6 +284,90 @@ TEST_CASE("CSV headers are the pinned interchange contract",
   REQUIRE(first_line(tracks.str()) ==
           "track,history,species,end_reason,truncated,start_weight,vertex,"
           "x_cm,y_cm,z_cm,energy_MeV");
+}
+
+TEST_CASE("the --csv file set is one definition its readers cannot disagree on",
+          "[sim][report][committed]")
+{
+  const Run &run = tiny_run();
+  const std::span<const nse::sim::CsvFile> files = nse::sim::csv_files();
+
+  // THE SET AND ITS ORDER, as `--csv` has written it since G4e. Pinned as a
+  // literal list for the reason the CSV headers above are: it is a CONTRACT
+  // two binaries and every downstream consumer read, so changing it should
+  // require changing this file, deliberately.
+  const std::vector<std::string> names = [&] {
+    std::vector<std::string> out;
+    for(const nse::sim::CsvFile file : files)
+      out.emplace_back(nse::sim::csv_file_name(file));
+    return out;
+  }();
+  CHECK(names == std::vector<std::string>{
+                     "summary.csv", "deposition.csv", "photon_spectrum.csv",
+                     "neutron_spectrum.csv", "electron_spectrum.csv",
+                     "mesh_slice.csv", "tracks.csv"});
+
+  // EVERY ENUMERATOR IS IN THE SET, which is the half a switch cannot check
+  // for us: `-Wswitch` catches a file with no NAME and no WRITER, and nothing
+  // but a count catches one that was named and then left out of csv_files().
+  CHECK(files.size() ==
+        static_cast<std::size_t>(nse::sim::CsvFile::tracks) + 1);
+
+  SECTION("the dispatch writes each file's own writer, byte for byte")
+  {
+    // WHAT A MISMATCH USED TO LOOK LIKE: a file with the right NAME and
+    // another file's contents. This is the assertion that says it cannot,
+    // taken one file at a time against the writer that owns it.
+    const auto direct = [&](nse::sim::CsvFile file) {
+      std::ostringstream out;
+      switch(file)
+      {
+      case nse::sim::CsvFile::summary:
+        nse::sim::write_summary_csv(out, *run.setup, run.result);
+        break;
+      case nse::sim::CsvFile::deposition:
+        nse::sim::write_deposition_csv(out, *run.setup);
+        break;
+      case nse::sim::CsvFile::photon_spectrum:
+        nse::sim::write_spectrum_csv(out, *run.setup, ParticleType::photon);
+        break;
+      case nse::sim::CsvFile::neutron_spectrum:
+        nse::sim::write_spectrum_csv(out, *run.setup, ParticleType::neutron);
+        break;
+      case nse::sim::CsvFile::electron_spectrum:
+        nse::sim::write_spectrum_csv(out, *run.setup, ParticleType::electron);
+        break;
+      case nse::sim::CsvFile::mesh_slice:
+        nse::sim::write_mesh_slice_csv(out, *run.setup, nse::sim::MeshAxis::y,
+                                       1);
+        break;
+      case nse::sim::CsvFile::tracks:
+        nse::sim::write_tracks_csv(out, *run.setup);
+        break;
+      }
+      return out.str();
+    };
+
+    for(const nse::sim::CsvFile file : files)
+    {
+      INFO("file: " << nse::sim::csv_file_name(file));
+      std::ostringstream dispatched;
+      // A NON-DEFAULT PLANE, so a mesh dispatch that ignored the axis and the
+      // index and wrote the middle z plane would fail here rather than agree
+      // by coincidence.
+      nse::sim::write_csv(dispatched, file, *run.setup, run.result,
+                          nse::sim::MeshAxis::y, 1);
+      CHECK(dispatched.str() == direct(file));
+      CHECK_FALSE(dispatched.str().empty());
+    }
+  }
+
+  SECTION("no two files share a name")
+  {
+    std::vector<std::string> sorted = names;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
+  }
 }
 
 TEST_CASE("the summary carries the parameters that shaped the run",

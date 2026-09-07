@@ -2,6 +2,7 @@
 
 #include "ui/attenuation_panel.hpp"
 #include "ui/geometry_panel.hpp"
+#include "ui/results_panel.hpp"
 #include "ui/run_panel.hpp"
 
 #include <array>
@@ -18,8 +19,9 @@ struct StorageCask;
 
 // ImGui + ImPlot lifetime and the application's panels: the Viewport
 // (3D scene texture), Stats (frame-time readout + rolling ImPlot graph),
-// the Run panel over the controller, the Attenuation baseline panel, the
-// read-only Geometry (cask) panel, and the demo windows behind a Debug menu.
+// the Run panel over the controller, the Results panel over the view-model,
+// the Attenuation baseline panel, the read-only Geometry (cask) panel, and the
+// demo windows behind a Debug menu.
 class Ui
 {
 public:
@@ -34,9 +36,9 @@ public:
   // Builds all panels. `scene_texture` is the scene FBO's colour texture,
   // shown in the Viewport panel; `materials` feeds the Attenuation panel;
   // `cask` feeds the Geometry panel and the scene; `controller` feeds the Run
-  // panel and is the ONE thing here that is not const - the Run and Stop
-  // buttons call into it, and it converts every engine failure into a state
-  // and a message rather than an exception (G5-D4).
+  // and Results panels and is the ONE thing here that is not const - the Run,
+  // Stop and Export buttons call into it, and it converts every engine failure
+  // into a state and a message rather than an exception (G5-D4).
   void draw(unsigned int scene_texture, float frame_time_seconds,
             const PresetMaterials &materials, const StorageCask &cask,
             RunController &controller);
@@ -72,7 +74,7 @@ public:
     long calls = 0;
     long bodies = 0;
   };
-  static constexpr std::size_t kPanelCount = 5;
+  static constexpr std::size_t kPanelCount = 6;
   const std::array<PanelCoverage, kPanelCount> &coverage() const
   {
     return coverage_;
@@ -88,6 +90,7 @@ private:
     kViewport,
     kStats,
     kRun,
+    kResults,
     kAttenuation,
     kGeometry,
     kPanelEnumCount
@@ -101,6 +104,7 @@ private:
   bool dock_layout_checked_ = false;
 
   RunPanel run_panel_;
+  ResultsPanel results_panel_;
   AttenuationPanel attenuation_panel_;
   GeometryPanel geometry_panel_;
 
@@ -112,6 +116,7 @@ private:
   std::array<PanelCoverage, kPanelCount> coverage_{{{"Viewport", 0, 0},
                                                     {"Stats", 0, 0},
                                                     {"Run", 0, 0},
+                                                    {"Results", 0, 0},
                                                     {"Attenuation", 0, 0},
                                                     {"Geometry", 0, 0}}};
   // Frames spent on each panel before the focus moves on. Long enough that a

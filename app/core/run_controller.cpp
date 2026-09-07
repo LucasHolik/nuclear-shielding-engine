@@ -302,6 +302,50 @@ bool RunController::start()
   }
 }
 
+const RunInvariants *RunController::invariants() const
+{
+  // THE PUBLISHER IS THE PAIRING (G5c-D4). The frame comes out of it and the
+  // invariants were handed to it when it was built, so a publisher that exists
+  // is a run whose numbers and whose labels are the same run's; one that does
+  // not is a state in which there is no frame either.
+  return publisher_ == nullptr ? nullptr : &publisher_->invariants();
+}
+
+bool RunController::can_export() const
+{
+  return !busy() && setup_ != nullptr && result_.has_value();
+}
+
+CsvExport RunController::export_results(const std::filesystem::path &directory)
+{
+  CsvExport out;
+  out.directory = directory;
+
+  // REFUSED, NOT QUEUED, and the refusal is the whole safety property
+  // (G5c-D6): the writers read the master tallies with no lock and a worker is
+  // folding into them under one. A message rather than an exception, which is
+  // the shape a second `start()` already has. The two arms below are
+  // `can_export()` taken apart so that each can say WHICH of them turned the
+  // press down; the button greys on the whole of it.
+  if(busy())
+  {
+    out.message = "a run is in flight - stop it and let it finish before "
+                  "exporting, or the export would read tallies a worker is "
+                  "still folding into.";
+    return out;
+  }
+  if(setup_ == nullptr || !result_.has_value())
+  {
+    // A RUN THAT THREW LANDS HERE TOO, and deliberately: its master tallies
+    // hold however many chunks had merged and it has no result, so what an
+    // export would write is a FRAGMENT in files whose whole purpose is a
+    // finished run's numbers (G5c-D1).
+    out.message = "there is no finished run to export - press Run first.";
+    return out;
+  }
+  return export_results_csv(directory, *setup_, *result_, request_);
+}
+
 void RunController::request_stop()
 {
   if(state_ != RunState::running && state_ != RunState::cancelling)
