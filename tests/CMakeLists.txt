@@ -80,6 +80,7 @@ add_executable(nse_tests
   app/test_snapshot_publisher.cpp
   app/test_run_controller.cpp
   app/test_results_view.cpp
+  app/test_results_export.cpp
 )
 # Threads::Threads for the TESTS' OWN threads - the engine has had its since
 # G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
@@ -125,7 +126,23 @@ target_compile_definitions(nse_tests PRIVATE
   # examples/cask.nse rather than hand-writing a cask, which keeps them
   # offline and headless AND exercises the parser on every run.
   NSE_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/examples"
+  # A DIRECTORY A CASE MAY WRITE INTO (Phase 9 G5c A8). The results export
+  # writes files, and until now nothing in tests/app/ needed anywhere to put
+  # them: the two directories above are the repository's own and are read-only
+  # by intent.
+  #
+  # NOT `std::filesystem::temp_directory_path()`, and that is a rule this
+  # suite already learned the hard way one part back: /tmp is SHARED, so a name
+  # under it is one any other process on the box can create underneath a
+  # REQUIRE - G5a's first review pass moved a case off it for exactly that
+  # reason. Under the BUILD tree instead, which is this build's own, is emptied
+  # by a clean and is gitignored.
+  #
+  # The cases still make a subdirectory of their own per case and clear it,
+  # because two cases sharing a directory is the same problem one scope in.
+  NSE_TEST_WORK_DIR="${CMAKE_CURRENT_BINARY_DIR}/work"
 )
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/work")
 
 include(Catch)
 # ADD_TAGS_AS_LABELS turns each case's Catch2 TAGS into ctest LABELS, which is
@@ -596,9 +613,12 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # names, and one per degenerate arm: no run yet, a run of no histories, a
 # switched-off tally, a cell past the last, an infinite relative error, a
 # failed run's fragment, the staircase over the bin edges, and the
-# frame/labels pairing) for 665. It moves again at the stage's close,
-# recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 665)
+# frame/labels pairing) for 665, one more for the value formatter's
+# non-finite rule, and A8's APP half six (the export's byte identity per file,
+# the slice it takes, an out-of-range plane, nothing to export, a directory
+# that cannot be made, and the refusal while a run is in flight) for 672. It
+# moves again at the stage's close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 672)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -652,7 +672,19 @@ set(NSE_CATCH_CASE_FLOOR 665)
 # use-after-free G5-D5 exists to prevent and the one TSan can actually see.
 # 29 cases carry the tag: the 24 above plus 5 in
 # tests/app/test_run_controller.cpp.
-set(NSE_THREADS_CASE_FLOOR 29)
+#
+# G5c ADDS ONE, and it is the only case in the part that needs the tag: the
+# results EXPORT refused while a run is in flight (G5c-D6). The engine's CSV
+# writers read the MASTER tallies with no lock, and a worker folds into those
+# same objects under the merge lock which a UI-thread writer does not hold - so
+# an export taken mid-flight is a torn read, and the controller's refusal is
+# the only thing standing between that and a button press. No ordinary case
+# would produce it by accident, because only a button press produces it. The
+# view-model's own cases are NOT tagged and deliberately: they are pure
+# functions over a frame that has already been published, and the publishing is
+# what the five above already cover. 30 cases carry the tag: the 29 above plus
+# 1 in tests/app/test_results_export.cpp.
+set(NSE_THREADS_CASE_FLOOR 30)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
