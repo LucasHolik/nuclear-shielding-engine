@@ -17,7 +17,10 @@ was opened. Nothing in it is reconstructed - every number quoted was RUN in the
 session that produced the code, and what was NOT run is named at the foot
 rather than implied.
 
-ONE BRANCH, `claude/part-g5c-implementation-90ychr`.
+ONE BRANCH, `claude/part-g5c-implementation-90ychr`. TWO SINCE THE REVIEW PASS
+AT THE FOOT OF THIS FILE, which reads the part after it merged and carries its
+own two fixes on `claude/review-changes-txt-v3p7cb` - the paragraph above is
+about the part's own five commits and stays true of them.
 
 READ THE HEADING. This is PART THREE OF SIX. After it the numbers are there and
 provably the CLI's, and the scenario is still whatever the file said - there is
@@ -633,3 +636,134 @@ NOT RUN HERE, named rather than implied
 
 The `asan-ubsan` job and the macOS smoke arm are both G5f's to close, and G5's
 stage gate names them.
+
+
+THE G5c REVIEW PASS - TWO FINDINGS
+----------------------------------
+
+WHEN, AND AGAINST WHAT. After PR #153 merged, on the merged result, in a
+separate session on one x86-64 Linux container. It reads the whole part - the
+engine half, A7, A8's app half and the self-review's own fix - rather than only
+this file, because a record can only be checked against the tree it describes.
+Its own commits are on `claude/review-changes-txt-v3p7cb`.
+
+WHAT IT FOUND. Two defects, both the part's OWN shape one register smaller:
+something that SAYS it holds and does not. Neither moves a physics number, a
+column, or a byte of any CSV, and neither is a race. The claims this part is
+about - the identity field by field, the one definition of the `--csv` set, the
+refusals - hold as written.
+
+1. THE EXPORT'S REFUSAL LOST THE REASON IT WAS WRITTEN TO CARRY. "cannot create
+   the export directory <path>" ends in a parenthetical naming the failure, and
+   the code behind that parenthetical was read back from the `is_directory`
+   QUERY the function makes afterwards rather than from the
+   `create_directories` that failed - both wrote into one `std::error_code`.
+   A query that answers "no" is not an error, and for the path that matters
+   most (one that already EXISTS AS A FILE, which is what typing a filename
+   into the box gives you) it looks, finds the file, and answers `false` with
+   nothing wrong. So "Not a directory" was overwritten with SUCCESS and the
+   message came out as a bare path with no reason beside it. Two codes now, and
+   the reason is quoted from the call that actually failed.
+
+   THE ARM THAT CAN SEE IT IS THE ONE THE CASE DID NOT HAVE. Its existing arm
+   exports into a path whose PARENT is a file, and there the query fails too
+   and hands over the same ENOTDIR - so one variable reads correctly by
+   accident and the defect is invisible. The new arm exports onto the file
+   ITSELF. The expected text is DERIVED, by asking `create_directories` the
+   same question on the same box, rather than spelled as a string no two
+   platforms agree on - this suite's own rule about capabilities and proxies.
+   Checked BOTH ways: the new arm fails on the tree as G5c landed it and passes
+   with the fix.
+
+2. THE `--csv` SET'S MEMBERSHIP CHECK COULD NOT SEE A FILE ADDED AT THE END.
+   A8's engine half rests on two halves of one statement: a switch with no
+   `default:` makes a file with no name or no writer a BUILD failure, and this
+   case is what catches the other direction - a file that has both and was
+   never put in `csv_files()`. It asked that question as
+   `files.size() == tracks + 1`, and that arithmetic answers YES to the
+   likeliest way of adding a file: append an enumerator after `tracks`, and the
+   last enumerator's value grows with the set, so the two stay equal however
+   the set was left. It only ever caught one INSERTED before the last.
+
+   PROVED RATHER THAN ARGUED: an eighth file was added to the enum with a name
+   and a writer and left out of the set, and the old check passed. What such a
+   file costs is worth being exact about, because it is not the drift the part
+   is named for - both readers share the one list, so the CLI and the app still
+   agree with each other. What is lost is the FILE: named, dispatched, compiled
+   into both binaries, and written by neither. The scan that replaces the
+   arithmetic asks each VALUE the question directly, named against listed in
+   both directions - well defined rather than clever, since `CsvFile` is scoped
+   and `csv_file_name` already answers "" for a value that is not an
+   enumerator. It fails on the eighth file and passes on the seven.
+
+WHAT WAS CHECKED AND FOUND SOUND, named because a review that lists only what
+it changed says nothing about what it looked at:
+
+  * THE ENGINE HALF. The set, the names and the order are the CLI's own,
+    unchanged; the dispatch matches the chain it replaced writer for writer;
+    the span is over a function-local `static constexpr` array, so it outlives
+    every caller.
+  * THE PAIRING BEHIND `invariants()`. The frame and the publisher are dropped
+    together at the one place either is dropped, and no path drops the
+    publisher alone - so a panel cannot hold one run's numbers under another
+    run's labels. The invariants are written once, before the run starts, and
+    only read afterwards, on either thread.
+  * THE REFUSALS. `can_export()` is the whole of what `export_results` refuses
+    on, and the button is greyed on the same call.
+  * THE STAIRCASE. `stair_flux` is bins+1 long wherever `edges_MeV` is, for
+    every tally a scenario can carry: an enabled flux tally has at least two
+    edges (R17), so the one-edge shape that would hand ImPlot a count of 1 over
+    an empty array cannot be compiled from a file.
+  * THE DEFAULT DOCK LAYOUT, which is the one thing here no case can see.
+    Putting a second window in the centre node raises the question of which tab
+    a first launch opens on, and ImGui selects newly added tabs. RUN rather
+    than reasoned about: `nse_app --frames 4` in a directory with no imgui.ini
+    draws the Viewport's body in all four frames and the Results panel's in one
+    (the frame every docked window runs once before the tab bar hides it), so
+    the app still opens on the 3D scene.
+
+AND ONE THING FOUND AND DELIBERATELY NOT CHANGED, because it is the next
+part's. THE APP'S DEFAULT MESH PLANE IS NOT THE CLI'S: `nse_cli --csv` with no
+`--mesh-slice` writes the MIDDLE plane along z, and the app's `SnapshotRequest`
+starts at index 0 with nothing in this part moving it - so two exports of one
+run taken at each side's own default differ in `mesh_slice.csv` as well as in
+`seconds`. That is inside what G5c-D7 says (the plane is the UI's, and
+"byte-identical" is a sentence about a plane both sides were TOLD, which is how
+the gate above was run), and the Export button's tooltip is the one place it
+reads as more: it offers "the mesh plane this app is showing", and today the
+app shows none. The boxes are G5d's A11 and the choice of a default belongs
+beside them; making the controller pick a middle plane here would change a
+request default G5a pinned, in a part that ships no way to see the result.
+
+WHAT WAS RUN HERE, and nothing is quoted that was not. All of it on this
+container, x86-64 Linux, gcc 13.3.0:
+
+  * THE FULL LINUX LEG, `scripts/ci-linux.sh` with no job named - build-test,
+    engine-headless, app-smoke, debug-build and lint, in that order, all green.
+    build-test 727/727 and engine-headless 719/719, which are the part's own
+    two numbers unchanged: this pass adds arms to two existing cases and no
+    case at all, so no floor moves and none should.
+  * THE TWO CASES THIS PASS TOUCHES, DRIVEN AGAINST THE OLD CODE as well as the
+    new one, which is the only way a fix's case is worth anything: each fails
+    on the tree as G5c landed it and passes after. For finding 2 that meant
+    adding the eighth file to `CsvFile` and taking it out again.
+  * THE app-smoke BODY BY HAND at a four-frame budget, for the dock-layout
+    question above.
+  * `nse_tests --list-tests` ON THE TREE AS IT LANDS: 673 cases and 30
+    `[threads]`, which are the floors this part recomputed - unchanged, because
+    this pass adds ARMS to two existing cases and no case at all.
+  * AND THE WHOLE SUITE ONCE MORE AFTER THE LAST EDIT, Release with the app on:
+    727/727. The leg above had compiled two comments earlier than their final
+    wording, and a record that says "green on the tree as it lands" should mean
+    the tree that lands.
+  * THE SANITISER LEG'S `tsan` JOB, because the case one of these findings
+    touches is the one `[threads]` case in the part: `ctest -L threads`
+    selected 30 - the floor's own number - 30/30, NO RACE REPORTED, 697.2
+    s*proc, plus the leg's short threaded `nse_cli run`. The export refusal is
+    17.8 s*proc of that.
+
+NOT RUN HERE, named rather than implied: the sanitiser leg's `asan-ubsan` job,
+macOS, Windows, and both architectures' hosted jobs - the same list the part's
+own record ends with, and for the same reasons. This pass adds no allocation
+path and no thread of any kind; its whole diff is one `std::error_code`, two
+test arms and their comments.

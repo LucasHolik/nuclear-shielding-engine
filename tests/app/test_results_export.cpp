@@ -41,6 +41,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 using nse::app::CsvExport;
@@ -274,6 +275,32 @@ TEST_CASE("export: a directory that cannot be made is a message, not a throw",
   CHECK_FALSE(wrote.ok);
   CHECK(wrote.message.find("export directory") != std::string::npos);
   CHECK(wrote.files.empty());
+
+  // AND A PATH THAT IS ITSELF A FILE, which is the arm that carries the
+  // REASON - and the one the G5c review pass found the message losing it in.
+  // The two arms fail the same way and report differently: for a path whose
+  // PARENT is a file the `is_directory` query fails too and has ENOTDIR to
+  // give, but for a path that IS a file the query simply answers "no, and no
+  // error" - it looked, and what it found was a file. The export therefore has
+  // to have kept `create_directories`' own code rather than the query's, which
+  // is a distinction only this arm can see: reusing one `std::error_code`
+  // across both calls passes above and prints a bare path here.
+  //
+  // THE REASON IS DERIVED, NOT SPELLED, because the text is the platform's
+  // own: asking the same question the export asked, on the same box, is what
+  // makes the assertion platform-independent without gating on a platform.
+  const CsvExport onto_a_file = controller->export_results(blocker);
+  CHECK_FALSE(onto_a_file.ok);
+  CHECK(onto_a_file.message.find("export directory") != std::string::npos);
+  CHECK(onto_a_file.files.empty());
+  std::error_code why;
+  std::filesystem::create_directories(blocker, why);
+  INFO("create_directories said: " << why.message());
+  REQUIRE(why); // the export's own failure, reproduced
+  CHECK(onto_a_file.message.find(why.message()) != std::string::npos);
+  // The file is still a file: a refused export writes nothing, and least of
+  // all over the thing that refused it.
+  CHECK(std::filesystem::is_regular_file(blocker));
 
   // AND AN EMPTY PATH IS ITS OWN REFUSAL, because the panel's path box starts
   // empty and a press with nothing typed must not write into the working
