@@ -251,13 +251,19 @@ public:
   const RunSnapshot *frame() const { return frame_.get(); }
 
   // The compiled run, or null before the first Run and after a compile that
-  // failed. This is the app's ONE compiled run (G5-D5): the Geometry panel
-  // reads its cell, surface and material counts off it, and says there is none
-  // when there is not.
+  // failed. This is the app's ONE compiled run (G5-D5).
+  //
+  // IT IS THE CASES' HANDLE, NOT A PANEL'S. A panel that reads a number off
+  // this is the GUI walking into the engine rather than seeing the narrow
+  // run/read/report interface it is supposed to (Interface Segregation) - which
+  // is exactly what the Geometry panel used to do and what `shape()` below
+  // exists to answer. What tests/app/ uses it for is the other side of that
+  // identity: `shape()` is compared against these accessors rather than against
+  // numbers written in a test.
   const sim::RunSetup *setup() const { return setup_.get(); }
 
-  // ... and what the Geometry panel actually draws off it, so the panel never
-  // has to walk into the engine to find a number (see RunShape).
+  // What the Geometry panel actually draws, so the panel never has to walk into
+  // the engine to find a number (see RunShape).
   RunShape shape() const { return run_shape(setup_.get()); }
 
   // The finished run's own numbers - the energy audit among them, which no
