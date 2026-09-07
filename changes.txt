@@ -17,8 +17,9 @@ request was opened. Nothing in it is reconstructed - every number quoted was RUN
 in the session that produced the code, and what was NOT run is named at the
 foot rather than implied.
 
-ONE BRANCH, `claude/part-g5b-implementation-tw33nf`. No review pass yet; the
-G5a record below is what that looks like when it happens.
+ONE BRANCH, `claude/part-g5b-implementation-tw33nf`, plus the review pass whose
+record is at the foot of this section - written after the part merged, the way
+G5a's two below it were.
 
 READ THE HEADING. This is PART TWO OF SIX. After it the app can run the
 scenario it opened, show progress and stop - and there is still no way to see a
@@ -423,6 +424,161 @@ that drives the app headlessly with a real run in it. G5c's results view-model
 reads the same snapshot the Run panel already draws from, and its identity case
 compares against `nse::sim::report`'s writers over a run this controller
 produces.
+
+
+THE G5b REVIEW PASS
+-------------------
+
+WHEN, AND AGAINST WHAT. After PR #148 merged, on the merged result, in a
+separate session on one x86-64 Linux container. It reads the whole part - A4,
+A5, A6 and the two document commits - rather than only the code. Its own commits
+are on `claude/review-changes-txt-th9ajo`.
+
+ONE DEFECT THAT HANGS, ONE HOLE IN THE FENCE, TWO CASES THAT MEASURED THE HOST,
+ONE PANEL DERIVING, AND ONE MISCOUNT.
+
+1. A PARAMETER BOX THAT READ A MINUS SIGN STARTED THE RUN ANYWAY. This is the
+   defect, and it is the same wrap this part's own `--autorun` reader refuses in
+   as many words five files away. `ImGui::InputScalar` parses a U64 box with
+   `sscanf("%llu")`, which is strtoull's reading of a leading minus, so a typed
+   "-1" reaches `RunParameters` as 18446744073709551615 - verified here rather
+   than assumed, both in ImGui's own source (`DataTypeApplyFromText`) and by
+   running the conversion. The STEP BUTTONS are safe (this ImGui clamps them
+   with `ImSubClampOverflow`); the typed value is not.
+     WHAT IT COSTS, and the two numbers are not the same size. `histories` that
+     large is a run nothing ever finishes - annoying, and Stop still works.
+     `chunk` that large is ONE chunk (`chunk_count`, simulation.cpp), and a
+     cancel is polled BEFORE EACH CHUNK CLAIM (G2-D8): Stop becomes a no-op, and
+     closing the window blocks in `~AsyncRun`'s join for the rest of the run. A
+     hang, from one keystroke, in the stage whose whole subject is being able to
+     stop a run.
+     FIXED by a refusal in the core - `refuse_parameters`, called by start()
+     before the engine is asked, landing in the same `failed` state and the same
+     message a compile failure does, so the panel draws it with no change of its
+     own. THE BOUND IS THE SIGN BIT and it is not a magic number: it is exactly
+     the set a signed box would have read as negative, and a run of 9.2e18
+     histories is not a number this takes away from anybody. REFUSED rather than
+     clamped, on this project's standing call that accepted-and-refused beats a
+     value silently replaced.
+     ITS CASE WAS DRIVEN, on the rule about a check whose failure nobody has
+     seen: with the refusal removed, `start()` returns true and the controller
+     sits in `running` over 1.8e19 histories, and the case fails on ten of its
+     twelve assertions.
+     THE SEED IS DELIBERATELY NOT REFUSED, and has a case of its own so the
+     asymmetry is a decision rather than an oversight: a seed is an arbitrary bit
+     pattern, so there is no such thing as one out of range and a wrapped one is
+     simply a different run. `chunk == 0` is left alone for a second reason - it
+     is the ENGINE's refusal (G2-D6), and meeting it here would take away the
+     door A4's mid-flight-throw case is injected through.
+
+2. THE EXCEPTION FENCE HAD ONE HOLE IN IT. `collect()` catches `std::exception`
+   AND `...`; `start()` caught only the first, under a header whose first
+   paragraph is "the frame loop calls three things and none of them throws". A
+   fence with a hole holds until the day something throws through the hole.
+   Fixed, with the same shape and message collect()'s second handler has.
+
+3. TWO `[threads]` CASES MEASURED THE HOST RATHER THAN THE CONTROLLER. Both
+   waited for the first callback and then asserted something about a run IN
+   FLIGHT, over a history count the host can finish. The controller runs at the
+   engine's DEFAULT observer interval (0.25 s, run_options.hpp), so on a host
+   fast enough to do the whole run inside it the only callback is the FINAL one:
+     * "Stop returns in the frame it is pressed in" would then have `poll()`
+       collect a finished run, `request_stop()` correctly do nothing, and
+       `CHECK(state() == cancelling)` FAIL over a controller behaving perfectly
+       - a flake, not on this container (~8.5 ms a history measured here, so 96
+       histories is ~0.8 s) but on one about three times faster;
+     * "destroying it under a live run" was worse than flaky, it was quietly
+       VACUOUS: its `CHECK(seen > 0)` is satisfied by a run that had already
+       ENDED - the loop leaves on `!busy()` too and the final callback carries
+       the full count - so the comment claiming it "says the run was really
+       going rather than already over" was not true of the check beneath it.
+   FIXED by giving both a history count nothing can reach (100000) instead of
+   one the host races. Neither case pays for it: a cancel lands on the next
+   chunk boundary, so both still cost ONE CHUNK, and the Stop case got FASTER
+   (1.52 s before, 1.55 s after - within the noise, on a scenario a thousand
+   times larger).
+   Both now assert what they were about: the Stop case that the result really is
+   `cancelled` and short of the count, the destroy case that the run was still
+   going when the controller went out of scope underneath it.
+   DRIVEN by shrinking the count to 4, which is a run any host finishes: the new
+   clauses fail (`cancelled` false; `seen < N` false) exactly where the old ones
+   passed.
+
+4. THE GEOMETRY PANEL DERIVED THREE NUMBERS OUT OF THE ENGINE. It read
+   `controller.setup()->geometry().num_cells()` and its two siblings - the GUI
+   walking into `sim::Geometry` rather than seeing the narrow run/read/report
+   interface it is supposed to (Interface Segregation), and three numbers on
+   screen with no case behind them, which is what run_panel.hpp calls a finding
+   rather than a style note one panel over. The move is A5's, but the reach
+   predates it (it read the same three off the cask). FIXED with `run_shape()`
+   in the core and its case, comparing against the setup's own accessors by
+   equality rather than against numbers written in a test.
+
+5. DRIFT: tests/CMakeLists.txt COUNTS A6's `--autorun` REFUSALS AS FOUR, in the
+   same paragraph that counts the guard's contents as eight. Five landed - this
+   file's own divergence 3 says so - so the hypothetical bump it warns against
+   is 43 and not 42, and 3 + 5 = 8 is the arithmetic the rest of the paragraph
+   already had right. Corrected.
+
+FOUND AND DELIBERATELY NOT FIXED, so each is a decision rather than an omission:
+
+* THE BOXES STILL ACCEPT THE WRAPPED VALUE; what changed in (1) is that the RUN
+  is refused rather than started. Filtering the keystroke is not reachable
+  through `ImGui::InputScalar` - it forwards no InputText callback, and
+  `CharsDecimal` permits '-' - and the honest fix is the panel reading TEXT
+  through the app's own reader, the one main.cpp already has and apologises for
+  owning. That is G5d's edit model, where every other input box lands, and
+  where the reader can be promoted into the core for both front ends at once
+  rather than for one box now.
+
+* THE APP-SMOKE BODIES PASS `--scenario examples/cask.nse`, A RELATIVE PATH,
+  where the compile-time default they replaced is absolute. So the job now
+  depends on its working directory, and the failure mode is not loud: run from
+  elsewhere it prints `scenario: ... cannot open`, every panel still draws, the
+  run fails to validate, and the EXIT CODE IS STILL 0 - checked here by running
+  it. All four callers `cd` to the repo root, so nothing is broken today. A14 is
+  the work package that turns the coverage lines into assertions and is the
+  right place to assert the run's TERMINAL STATE alongside them; a fifth
+  spelling of the invocation now would be the drift this part spent a commit
+  avoiding.
+
+* THE COVERAGE NUMBERS ARE NOT BIT-REPEATABLE, and A14 should not assert them as
+  equalities. Seven runs of the same command line here gave Stats 81 /
+  Attenuation 41 / Geometry 80 six times and 82 / 41 / 79 once - the same total
+  across the tab bar, one frame either side of a boundary. The counter is doing
+  its job; which frame a focus change lands on is not something the frame INDEX
+  alone fixes. Assert non-zero bodies per panel, not a number.
+
+WHAT WAS RUN HERE, and nothing is quoted that was not:
+  * Release, app OFF (`engine-headless`): 697 tests, 100% passed BEFORE any
+    change - the baseline this pass is against - and 700 after, 100% passed.
+    The three added tests are the three new Catch cases.
+  * Debug, app ON (`debug-build`): 708 tests, 100% passed, with the per-history
+    energy-conservation assertion live.
+  * `nse_tests --list-tests`: 651 before, 654 after. THE CATCH FLOOR MOVED WITH
+    IT, recomputed rather than nudged (G5-O7). The `[threads]` floor did NOT
+    move and stands at 29: none of the three new cases carries the tag, and the
+    two that DO were changed in their history count only.
+  * the two new refusal cases DRIVEN with the rule removed, and the two
+    `[threads]` cases DRIVEN with the count shrunk to 4, both as above.
+  * the app-smoke job's BODY by hand - its two invocations rather than the
+    runner around them, under xvfb + llvmpipe, in both data arms: exit 0, every
+    panel with a non-zero body count, and the absent-data arm reporting the
+    bind failure as the controller's message.
+  * `scripts/format.sh --check` in full: clang-format 22.1.8 over 241 files and
+    ruff 0.16.1 over 55, both clean.
+  * `ci parity`, the no-GUI scan's case (10 files under app/core) and the
+    inventory case are inside the suites above and passed there - no job,
+    platform, process-case floor or `[threads]` floor moved.
+
+NOT RUN HERE, named rather than implied: macOS, Windows, both architectures'
+hosted runners, the sanitiser leg, and the `lint` job's thread-safety driver
+(it reads engine sources, and the diff over engine/ is still empty - which is an
+argument and not the check). The sanitiser leg is owed for a second reason this
+time: the two `[threads]` cases this pass changed are two of the five the tsan
+job runs for this part, and they now run a hundred thousand-history scenario
+instead of a ninety-six-history one - the same code path, cancelled at the same
+boundary, but it is the leg that says so.
 
 
 STAGE G5a - THE GUI-FREE CORE (A1-A3 of G5)
