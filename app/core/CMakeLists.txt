@@ -46,8 +46,16 @@
 # nothing the engine already computes: the figure of merit is the
 # accumulator's own function called by the snapshot, and the folded dose is
 # `tally::fold_flux_to_dose` called there too.
+# ... and the `results_export`: the same CSV files `nse_cli run --csv` writes,
+# the same SET and the same BYTES, because since G5c-D5 the set and the
+# dispatch are one definition in `nse::sim::report` that both readers share.
+# It is here rather than in a button so a case can call it with no window, and
+# it is an IDLE-SIDE operation: the engine's writers read the master tallies
+# with no lock, so the controller's refusal while a run is in flight is the one
+# thing between a button press and a torn read.
 add_library(nse_app_core STATIC
   preset_materials.cpp
+  results_export.cpp
   results_view.cpp
   run_controller.cpp
   run_snapshot.cpp

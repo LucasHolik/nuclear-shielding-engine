@@ -229,4 +229,17 @@ ResultsView results_view(const RunInvariants *invariants,
                          const RunSnapshot *frame, RunState state,
                          const std::optional<sim::RunResult> &result);
 
+// A value as a table cell shows it: "-" when nothing measured it, "inf" or
+// "-inf" for the deliberate infinity, "nan" for a number that is none, and
+// otherwise `precision` significant digits.
+//
+// HERE RATHER THAN IN THE PANEL, on `format_duration`'s precedent one file
+// over: the non-finite rule is the half of "format" that can be wrong, and
+// "inf" printed as a number is exactly the thing G5c-D8 refuses. Through the
+// CLASSIC locale for the reason every number this project prints is - a GUI
+// process may have imbued a comma-decimal global locale, and a readout beside
+// a CSV export that disagrees with it about the decimal point is a readout
+// nobody can check.
+std::string format_value(const Value &value, int precision = 4);
+
 } // namespace nse::app

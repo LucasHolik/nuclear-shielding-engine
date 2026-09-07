@@ -1,6 +1,9 @@
 #include "results_view.hpp"
 
 #include <cmath>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 
 namespace nse::app
 {
@@ -143,6 +146,20 @@ SpectrumView read_spectrum(const SpeciesAxis &axis,
 } // namespace
 
 bool Value::plottable() const { return measured && std::isfinite(value); }
+
+std::string format_value(const Value &value, int precision)
+{
+  if(!value.measured)
+    return "-";
+  if(std::isnan(value.value))
+    return "nan";
+  if(std::isinf(value.value))
+    return value.value > 0.0 ? "inf" : "-inf";
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(precision) << value.value;
+  return out.str();
+}
 
 const CellSpecies &CellRow::species(ParticleType s) const
 {

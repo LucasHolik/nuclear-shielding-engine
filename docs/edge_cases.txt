@@ -3289,3 +3289,61 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   arm. The CLI's cross-thread check learned the same arithmetic one seam over
   (scripts/check_cross_thread_csv.cmake: "at the default chunk of 1024 a few
   hundred histories is ONE chunk").
+
+* THE APP'S CSV EXPORT IS BYTE-IDENTICAL TO `nse_cli run --csv`'s IN EVERY FILE
+  BUT ONE ROW, AND THAT ROW IS A WALL CLOCK (Phase 9 G5c A8). The gate for this
+  part is that the two directories match for the same scenario, seed, chunk,
+  thread count and `--mesh-slice`, and RUN by hand at the part's close they do:
+  six of the seven files compare equal byte for byte, and `summary.csv` differs
+  in exactly one line, `seconds`. That figure is `RunResult::seconds`, a
+  measured elapsed time, so two processes cannot produce the same one - and a
+  summary that did not carry it could not report the run's own duration at all
+  (it is also what the FOM is computed against, which is why the report warns
+  that a FOM is comparable only at equal thread counts).
+  ACCEPTABLE, and the alternative is worse: rounding, quantising or dropping
+  the field to make a diff clean would either lose the number or make two
+  genuinely different runs compare equal. What the identity is ABOUT - every
+  physics number, every error bar, every folded dose, the audit, and the
+  parameters that make a run reproducible from its own contents - is exact, and
+  that is what tests/app/test_results_export.cpp asserts file by file against
+  the engine's own writers. A consumer diffing two exports should expect the
+  `seconds` row to differ and nothing else.
+
+* AN EXPORT IS REFUSED WHILE A RUN IS IN FLIGHT, AND THAT IS A RACE AND NOT A
+  TIDINESS RULE (Phase 9 G5c-D6). `nse::sim::report`'s writers read the MASTER
+  tallies directly (`setup.tallies().flux(...)`, `mesh->voxel_flux(...)`), and
+  a worker folds into those same objects under the engine's merge lock, which a
+  UI-thread writer does not hold. `RunController::export_results` therefore
+  refuses while `busy()`, with a message rather than an exception, and the
+  Export button is greyed on the same query.
+  ACCEPTABLE: the numbers a mid-run export would write are a snapshot nobody
+  asked for, and the panel is already showing the live ones. The visible
+  consequence is that Export is unavailable until the run has been collected -
+  a cancelled run counts as collected, and its export carries `cancelled,1`.
+  Pinned by a `[threads]` case that starts a real run, has the export turned
+  down, stops the run, and takes the same export.
+
+* A RUN THAT THREW CANNOT BE EXPORTED, THOUGH ITS NUMBERS ARE STILL SHOWN
+  (Phase 9 G5c-D1). A run that throws makes no final callback and the
+  controller clears its result, so the master tallies hold however many chunks
+  had merged. The Results panel still draws that last frame - it is the only
+  account of how far the run got - and LABELS it as not a result; the export
+  refuses, because the files it writes are a finished run's numbers and a
+  consumer has no way to tell a fragment from a run.
+  ACCEPTABLE, and the asymmetry is the point: a picture a user is looking at
+  can be labelled, and a CSV written into a directory cannot.
+
+* A RESULTS PANEL DRAWS A DASH FOR A RUN THAT MEASURED NOTHING (Phase 9
+  G5c-D8). An accumulator with no scores in it reports a mean of 0 and a
+  relative error of 0, which is indistinguishable from a real all-zero tally.
+  So the view-model marks every value UNMEASURED while `histories_done == 0`
+  and the panel draws "-" rather than a column of zeros. Three neighbouring
+  states read differently on purpose: a tally switched off says "off", a dose
+  with no table named says "not folded", and a relative error of +inf - which
+  `MomentAccumulator::relative_error` returns deliberately for a zero mean with
+  a real spread - is printed as "inf", because it is a REAL answer ("this
+  estimate is untrustworthy") rather than a missing one.
+  ACCEPTABLE and intended: the one thing a results panel must never do is show
+  a number no history produced. An infinite R never reaches an error bar
+  either - the view-model's `flux_error` is zero wherever R is not finite,
+  because a bar of infinite length is a plot that draws nothing at all.

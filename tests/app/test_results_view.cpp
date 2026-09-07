@@ -663,6 +663,34 @@ TEST_CASE("results: an infinite relative error is reported, never plotted",
   CHECK(finite.plottable());
 }
 
+TEST_CASE("results: a value reads as a dash, a word or a number",
+          "[app][results]")
+{
+  // The rendering half of G5c-D8, in the core on `format_duration`'s
+  // precedent: the non-finite rule is the part of "format" that can be wrong,
+  // and an infinity printed as a number is exactly what that decision refuses.
+  const auto value = [](double v, bool measured) {
+    Value out;
+    out.value = v;
+    out.measured = measured;
+    return out;
+  };
+  CHECK(nse::app::format_value(value(1.5, false)) == "-");
+  // Unmeasured wins over everything, including a number that looks fine.
+  CHECK(nse::app::format_value(value(0.0, false)) == "-");
+  CHECK(nse::app::format_value(
+            value(std::numeric_limits<double>::infinity(), true)) == "inf");
+  CHECK(nse::app::format_value(
+            value(-std::numeric_limits<double>::infinity(), true)) == "-inf");
+  CHECK(nse::app::format_value(
+            value(std::numeric_limits<double>::quiet_NaN(), true)) == "nan");
+  CHECK(nse::app::format_value(value(0.0, true)) == "0");
+  CHECK(nse::app::format_value(value(1.5, true)) == "1.5");
+  CHECK(nse::app::format_value(value(1.0 / 3.0, true)) == "0.3333");
+  CHECK(nse::app::format_value(value(1.0 / 3.0, true), 6) == "0.333333");
+  CHECK(nse::app::format_value(value(1.25e-9, true)) == "1.25e-09");
+}
+
 TEST_CASE("results: a spectrum's staircase spans the bin edges",
           "[app][results][committed]")
 {

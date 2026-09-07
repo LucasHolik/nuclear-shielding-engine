@@ -50,6 +50,7 @@
 // once `AsyncRun::running()` goes false, which is what that class's own
 // contract asks for.
 
+#include "results_export.hpp"
 #include "run_snapshot.hpp"
 #include "snapshot_publisher.hpp"
 
@@ -62,6 +63,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -288,6 +290,27 @@ public:
   // observer is ever handed (it is the driver's, not a tally's). Empty until a
   // run completes, and cleared by the next start().
   const std::optional<sim::RunResult> &result() const { return result_; }
+
+  // --- the export, which is an IDLE-SIDE operation (G5c-D6) -----------------
+
+  // Write the finished run's results as the same CSV files `nse_cli run --csv`
+  // writes, into `directory`. The slice is the UI's current request (G5c-D7),
+  // which is the plane the user is looking at.
+  //
+  // IT REFUSES WHILE A RUN IS IN FLIGHT, and that is not a policy about tidy
+  // state. The engine's writers read the MASTER tallies with no lock, and a
+  // worker folds into those same objects under the merge lock, which a
+  // UI-thread writer does not hold - so this refusal is the only thing between
+  // a button press and a torn read of a tally mid-fold. It refuses with a
+  // MESSAGE rather than an exception, exactly as a second `start()` does, and
+  // the Export button is greyed on the same `busy()` query.
+  //
+  // IT ALSO REFUSES WHEN THERE IS NOTHING TO EXPORT: before the first run, and
+  // after a run that threw. A run that threw leaves the master tallies holding
+  // however many chunks had merged and no RunResult at all (the controller
+  // clears it), so exporting then would write a FRAGMENT into files whose
+  // whole purpose is to be a finished run's numbers.
+  CsvExport export_results(const std::filesystem::path &directory);
 
   // --- what the UI asks the next callback for -------------------------------
   //
