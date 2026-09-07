@@ -309,9 +309,32 @@ TEST_CASE("the --csv file set is one definition its readers cannot disagree on",
 
   // EVERY ENUMERATOR IS IN THE SET, which is the half a switch cannot check
   // for us: `-Wswitch` catches a file with no NAME and no WRITER, and nothing
-  // but a count catches one that was named and then left out of csv_files().
-  CHECK(files.size() ==
-        static_cast<std::size_t>(nse::sim::CsvFile::tracks) + 1);
+  // but this catches one that was named and then left out of `csv_files()` -
+  // a file the compiler forced a writer for and that no `--csv` directory ever
+  // holds.
+  //
+  // AND IT CANNOT BE ANCHORED TO `tracks` (this asked whether the set's SIZE
+  // was `tracks + 1` until the G5c review pass). That question is answered
+  // `yes` by an enumerator APPENDED after `tracks` and left out of the set,
+  // which is the likeliest way to add a file: the last enumerator's value
+  // grows with the set and the two stay equal. It only ever caught one
+  // INSERTED before it. So the scan below asks each VALUE the question
+  // directly - named and not listed, or listed and not named, either way. It
+  // is well defined rather than clever: `CsvFile` is scoped, so its underlying
+  // type is fixed and every value below is a value of the type, and
+  // `csv_file_name` answers "" for one that is not an enumerator (the
+  // statement its own switch leaves it wanting). The bound is a deliberately
+  // loose 64 - `CsvFile` takes the compiler's own 0..n and report.hpp assigns
+  // no value of its own - so a set that grows never outruns the scan.
+  for(int value = 0; value < 64; ++value)
+  {
+    const auto file = static_cast<nse::sim::CsvFile>(value);
+    INFO("enumerator value " << value);
+    const bool named = nse::sim::csv_file_name(file)[0] != '\0';
+    const bool listed =
+        std::find(files.begin(), files.end(), file) != files.end();
+    CHECK(named == listed);
+  }
 
   SECTION("the dispatch writes each file's own writer, byte for byte")
   {
