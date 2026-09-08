@@ -138,8 +138,10 @@ struct NumberBox
   // should still be showing the model's value.
   bool focused = false;
 
-  // Replace the text, truncating at the buffer (nothing this app formats
-  // reaches it).
+  // Replace the text, truncating at the buffer. Nothing this app FORMATS
+  // reaches it - but a name or a label read from a file can, which is why the
+  // text widget checks the length itself and shows an over-long value rather
+  // than drawing a box that would write the truncation back.
   void set(std::string_view value);
   // The characters up to the terminator - what the reader is handed.
   std::string_view view() const;
@@ -208,8 +210,11 @@ void swap_shell_contents(sim::Scenario &scenario, std::size_t a, std::size_t b);
 // makes for their own reasons.
 void apply_recommended_electron_switches(sim::Scenario &scenario);
 
-// Are the scenario's electron switches exactly that set? The button says so,
-// so a user can tell whether they are looking at it.
+// Would applying that preset change anything? The button says so, so a user can
+// tell whether they are looking at it. It asks about the fields the preset
+// WRITES and no others: `f_max` and `s_max` are step-size controls the preset
+// deliberately leaves alone, and the panel puts a box on each - so a user who
+// tuned one has not stopped having the recommended set.
 bool has_recommended_electron_switches(const sim::Scenario &scenario);
 
 // --- the split validate() already makes ------------------------------------
