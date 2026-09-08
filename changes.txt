@@ -1,0 +1,416 @@
+STAGE G5d - EDITING (A9-A11 of G5)
+==================================
+
+WHAT THIS FILE IS. The working record of G5d, in the place every part before it
+kept one. It is not a second copy of plan.txt: plan.txt's "STAGE G5d - AS
+LANDED" is the SUMMARY a later stage reads, and this is the seam-by-seam detail
+behind it. It retires into that section the way G5a's, G5b's and G5c's did -
+and NOT at this part's merge, because G5d and G5e are ONE RELEASE (two
+branches, two reviews, one release): G5e keeps its own record in this file
+beside this one, and both retire together.
+
+WHEN IT WAS WRITTEN: after the four commits below were on the branch and every
+leg that could be run on this container had reported, but before the pull
+request was opened. Nothing in it is reconstructed - every number quoted was RUN
+in the session that produced the code, and what was NOT run is named at the foot
+rather than implied.
+
+ONE BRANCH, `claude/part-g5d-implementation-pol39p`.
+
+READ THE HEADING. This is PART FOUR OF SIX and HALF A RELEASE. After it the
+scenario is editable and every edit is policed, and the app still cannot write
+one out. Files are G5e; the pictures are G6.
+
+
+THE PART IN ONE PARAGRAPH
+-------------------------
+
+G5d is where the app stops being a viewer. Until it, the scenario the app ran
+was whatever the file said, and the three copies of it in the tree were honest
+only because none of them could be edited. A9 makes ONE of them the truth and
+hands the run a copy of it, which turns G5-D5's dangerous case - a compiled
+RunSetup replaced under a live worker - from a rule somebody has to keep into a
+state that cannot be reached. A10 answers the question a GUI has to answer
+before it compiles anything ("what will this run cost?") by moving the
+spec-side arithmetic into the engine beside the reduction's own, and refuses to
+START a run above a fixed ceiling - which is the enforcement G3-O4 handed to
+this stage and left unowned for three parts. A11 puts the widgets on all of it,
+and every box in the app is now a TEXT box over one reader that refuses what it
+cannot read rather than wrapping or clamping it.
+
+
+THE COMMITS
+-----------
+
+A9   5cc80ec  G5d A9: the edit model - one working scenario, live validation, a
+              reader every box goes through
+A10  a283237  G5d A10: the footprint as a function of the SPEC, and the GUI's
+              memory police
+A11  916aa11  G5d A11: the editing panels - Geometry, Source, Physics & VR,
+              Tallies
+     8e1e94f  G5d: correct the as-landed record to what was actually run
+     (this)   G5d: the part's working record in changes.txt
+
+THREE COMMITS FOR THREE WORK PACKAGES, AND A FOURTH THAT IS A CORRECTION TO
+PROSE. The fourth is worth its own line rather than a squash: the as-landed
+record A11 committed claimed the full suite had run in Debug as well as
+Release, and it had not (the Debug leg ran as a build plus 154 selected cases).
+That is the overstated-stage-log failure this project has documented once
+already, so the correction is a commit of its own with the reason in its
+message rather than a quiet edit.
+
+
+A9 - THE EDIT MODEL
+-------------------
+
+`app/core/edit_model.{hpp,cpp}` is new. What moved around it is the interesting
+half.
+
+ONE WORKING SCENARIO, AND THE CONTROLLER STOPPED HOLDING ONE. `RunController`
+lost its own `sim::Scenario` member and `start()` grew a by-value parameter.
+That is not a new mechanism - `start()` already took a run-local COPY of the
+scenario so it could write the panel's `histories` and `seed` into it before
+compiling - it is the same mechanism applied to the whole value instead of two
+fields. THE CONSEQUENCE IS THE POINT: an edit lands in the model and cannot
+reach a compiled RunSetup, whatever the run is doing, so D11's "pending
+scenario" needs no second buffer. What makes the model pending while a run is in
+flight is that nothing has copied it yet.
+
+`RunParameters` LOST `histories` AND `seed` (G5d-D2). They were a second
+spelling of two Scenario fields, copied out at construction with nothing
+re-reading them - right while nothing could edit a scenario, and two numbers
+with one meaning the moment a panel could. `refuse_parameters` STAYS and now
+takes the scenario as well, because it is the fence at `start()` and `--autorun`
+reaches `histories` through no box at all.
+
+THE READER (G5d-D3), which discharges both of G5b's deferred findings:
+  * `read_u64` / `read_unsigned` / `read_size` / `read_double`, plus
+    `number_text` for the text a box starts from. A count refuses a leading
+    sign; a measurement takes one, because a box corner at -50 cm is an
+    ordinary value and a count of -1 is not. Both refuse trailing rubbish, an
+    empty box and a magnitude the type cannot hold; the double reader also
+    refuses "inf" and "nan", which no scenario file can carry in any field but
+    the three that have a switch of their own.
+  * `NumberBox` / `NumberBoxes` hold the typed characters and the refusal.
+    They are CORE state, not panel state, because "a refused keystroke leaves
+    the model alone and says so" is a rule about the model.
+  * THE ROUND TRIP IS THE PROPERTY THAT MAKES A BOX SAFE TO TAB THROUGH:
+    `number_text` renders at 17 significant digits through a classic-locale
+    stream, so reading its output back gives the identical bits. A case walks
+    seven doubles including 1e-300, the largest finite double and -0.0.
+
+VALIDATION IS LIVE AND SPLIT IN TWO (G5d-D4). `refresh()` calls
+`sim::validate()` every frame with no cache, and files each message into
+`problems()` (a rule about the scenario - Run and Apply grey on this alone) or
+`unavailable()` (a rule about this installation). See the divergence note below
+for how the split is made and what that costs.
+
+APPLY (G5-D5). `request_apply(scenario)` takes the scenario NOW, cancels, and
+`poll()` starts the new run in the frame the old one is collected in. The
+confirm is the panel's. See the divergence note below on the wait.
+
+THE CASK'S CELLS BECAME A FUNCTION. `scenario_cells(const Scenario &)` is what
+`make_storage_cask` now calls, and what the frame loop calls again when the
+shells move - the half of G5-D10's fence ("from whatever shells the scenario
+currently holds") that a list built once at startup could not keep.
+
+FOUR `[threads]` CASES, FOUR SUBJECTS, as G5-D5 asks by name: Apply while
+running (the sequence, in order, with the old setup still the one in flight at
+the moment the request is made); the whole scenario REPLACED mid-run, which is
+what G5e's Open will take; cancel-then-apply-then-run-again, which catches a
+controller that survives a cancel by wedging itself; and the MODEL destroyed
+under a live run with an Apply outstanding - the one where a controller holding
+a reference to the model's value rather than a copy would read freed memory.
+
+
+A10 - THE FOOTPRINT AND THE POLICE
+----------------------------------
+
+THE STAGE'S SECOND DECLARED ENGINE COMMIT (G5-D10's two amendments; A8's was
+the first). It moves no number, adds no tally and touches no loop.
+
+`sim::mesh_footprint(const MeshTallySpec &)` and
+`sim::run_footprint(const Scenario &, const RunOptions &)` sit beside
+`chunk_count` / `reduction_workers` / `reduction_pool_slots` in
+`simulation.hpp`, and both existing readers moved onto them:
+
+  * `scenario_validate.cpp`'s R27 second half READS the first (G5d-Q1, answered
+    yes). Its three messages are unchanged word for word - which is why the
+    struct hands back voxels, bins and the product separately - and R27's own
+    cases are the A/B for the rewrite;
+  * `nse_cli`'s pre-run block prints from the second. What it still reads off
+    the compiled mesh is its SHAPE (the grid, the bin count), which is a
+    description and not a cost.
+
+`bins` IS TAKEN FROM THE MODE AND NEVER FROM WHETHER EDGES ARE PRESENT. That is
+the branch a paraphrase gets wrong, and the committed cask cannot exercise it
+because it IS the mode-A case: a response_weighted 8x8x8 mesh carrying 14 edges
+is 512 accumulators and not 7168. So the spec-vs-compiled equality case runs in
+BOTH modes, which is what G5d-D7 asks for.
+
+TOTAL OVER A SPEC NOTHING HAS VALIDATED, on `validate()`'s own contract: a
+mode-B mesh with no edge grid has NO bins (the arithmetic a paraphrase writes as
+`edges.size() - 1`, which on an empty vector is 2^64 - 1), a zero count is zero
+voxels, and each overflow guard is a flag rather than a throw. An
+unrepresentable mesh reaches `run_footprint` as +inf bytes - a number the
+budget's `>` answers rather than a state its caller must branch on.
+
+THE POLICE ARE `app/core/budget.{hpp,cpp}`: a fixed 4 GiB ceiling (G5-Q2's first
+candidate), overridable by `NSE_MEMORY_BUDGET_MIB` on the data directory's own
+idiom, counting tracks as well as mesh, REFUSING rather than warning, and naming
+the figure, the copies and the RESOLVED thread count - because the number is
+host-dependent at `threads = 0` and "it ran on the machine next to me" has to be
+a sentence a user can answer. `RunController::refuse_footprint` is the fence at
+`start()` and the Run button greys on the SAME function, which is
+`can_export()`'s argument one seam over.
+
+THE TRACK HALF IS COMPUTED IN DOUBLE, and through `track_reserved_bytes` itself
+for the per-slot cost so there is still one definition of it: that function
+multiplies in `std::size_t`, and R31 declines to bound `max_vertices` on
+purpose, so a big enough cap comes back as a SMALL number - exactly the case a
+budget fed from the wrapped result would wave through. A case drives a cap that
+really does wrap and requires the double figure to exceed it.
+
+THE ENVIRONMENT VARIABLE IS PARSED BY A SEPARATE FUNCTION from the lookup
+(`memory_budget_from_text` beside `memory_budget_from_environment`), so the
+RULES have a case that needs no environment - a case that had to set a variable
+in its own process would be testing the host as much as the policy, and would
+leave it set for whatever ran next in the same binary.
+
+G3-O3's RE-CHECK IS RECORDED AS DONE: after A11's resolution box the 2M
+accumulator default is a compatibility constant, and changing it changes what
+committed scenarios mean.
+
+
+A11 - THE PANELS
+----------------
+
+FOUR PANELS, `Ui::kPanelCount` 6 -> 9 in the four places it is written (the
+constant, the `Panel` enum, the coverage array and the focus cycle that walks
+it, tied together by the `static_assert` that was already there):
+
+  * GEOMETRY, REWRITTEN rather than added - its own text said "Read-only;
+    editing arrives in stage G5d". The shell stack with add / remove / move, a
+    material combo over the engine's catalogue, per-shell radius, half height
+    and importance, and the scenario's name;
+  * SOURCE (D12): kind x species x spectrum over the engine classes that
+    already exist, with the fields a mode does not read shown only in the mode
+    that reads them;
+  * PHYSICS & VR (D13): the switches that already exist, with the Phase 7
+    recommended production set as a ONE-CLICK NAMED PRESET and the two electron
+    cuts and the step cap behind a checkbox each rather than a typed "inf";
+  * TALLIES: the flux tallies, the mesh SPEC (extent, resolution, mode, cap,
+    edges), the recorder's three caps and the slice request - the spec half of
+    D9's Heatmap and Tracks panels, whose PICTURES are G6's (G5-D10).
+
+THE THREE EDITS WITH A RULE IN THEM ARE CORE FUNCTIONS WITH CASES, not code in
+a panel (G5-D2, and G5-O2's warning that the widget-to-field mapping is the
+thing to look hardest at in this part): `add_shell` (clear of the shell inside
+it, so it validates the moment it appears - a button that produces an error is
+not an edit), `swap_shell_contents` (see the divergence note), and
+`apply_recommended_electron_switches` with `has_recommended_electron_switches`
+beside it, so the panel's "(in force)" label is the model's own answer rather
+than a flag the panel keeps.
+
+THE SLICE DEFAULT IS THE CLI'S MIDDLE PLANE (G5d-D8), which discharges both of
+G5c's deferred findings. The controller resolves it at `start()`, where the
+plane count first exists - `SnapshotRequest`'s zero is a request made before
+there is a mesh to index - and `request_mesh_slice` records that the user has
+CHOSEN, so no later recompile overrides it. The other half of that finding is a
+sentence in the panel: after a run ends no further callback is made, so a slice
+moved then changes the label and the export and the picture not at all, and the
+panel says which plane its picture is of.
+
+THE SCENE'S CYLINDERS ARE REBUILT FROM THE MODEL when the shells move
+(G5d-D9), through the `set_cylinders` call that already existed. NOT ONE LINE OF
+`app/src/render/` CHANGED: the renderer stays the model-agnostic thing that
+draws the primitives it is handed, and what changed is who hands them to it and
+how often. The trigger is a COMPARISON of the shells (`ShellSpec` has
+`operator==`) rather than a dirty flag an edit path could forget to set.
+
+TWO STRUCTURAL DEFECTS WERE DESIGNED OUT RATHER THAN FIXED LATER, both of the
+same family:
+  * a row's remove / move button records WHAT to do and the model is changed
+    ONCE, after the table. Erasing from the vector being drawn re-indexes every
+    button after it, which is how a press on one row comes to act on another;
+  * the boxes are FORGOTTEN when a list changes shape (`NumberBoxes::clear`),
+    because they are keyed by row: after a removal "##r_out2" is a different
+    shell's box, and a refused entry left in it would appear against its
+    successor.
+
+
+WHERE THIS DIVERGES FROM THE PLAN
+---------------------------------
+
+Seven, each a decision taken at the keyboard against what the plan's wording
+implied, and each written here rather than left in a diff.
+
+1. APPLY'S WAIT IS SPREAD OVER FRAMES, AND G5-D5 SPELLS A BLOCKING SEQUENCE
+   ("confirm -> request_cancel() -> wait() -> replace -> restart, in that
+   order"). Every step of that ORDER is kept and nothing is replaced under a
+   live worker; what moved is the waiting. A `wait()` inside the frame the
+   button was pressed in freezes the window for a chunk - on the committed cask
+   tens of seconds at the default chunk - which is the argument
+   `run_controller.hpp` already makes for why STOP does not wait either, and it
+   would be indistinguishable from the hang the smoke run exists to catch.
+   G5-D5 was written in July, before G5b made `cancelling` a state for exactly
+   this reason.
+
+2. THE VALIDATOR'S SPLIT IS MADE ON THE ENGINE'S OWN SENTENCE, and that is the
+   weakest seam in the part. A structured API from `validate()` would have been
+   a THIRD engine change in a stage that has declared two, so
+   `is_availability_message` matches the phrase every availability rule carries
+   ("did not load") and no scenario rule can, since a scenario cannot fail to
+   load. WHAT MAKES IT SAFE RATHER THAN CLEVER: on a COMPLETE DataSet no
+   availability rule can fire at all, so the split is exact by CONSTRUCTION
+   everywhere but the app-smoke job's second arm - and a case validates the
+   committed cask against a data directory that does not exist and requires the
+   two lists together to be exactly what `validate()` returned, message for
+   message. A reworded engine message would move one message between the lists
+   and that case would say so.
+
+3. THERE IS A FOURTH PANEL, AND THE PLAN NAMES THREE. A11's text says "The
+   Geometry, Source and Physics & VR panels" and, two sentences later, "Three
+   panels take `Ui::kPanelCount` from 6 to 9" - which cannot both be true,
+   because Geometry is one of the six. The mesh and track spec boxes that same
+   work package books need a home, so the third NEW panel is Tallies. This is
+   the file inventory being short again rather than a scope change; plan.txt's
+   inventory bracket now records it with the other two shortfalls.
+
+4. `app/src/ui/edit_widgets.{hpp,cpp}` IS A FILE THE INVENTORY DOES NOT NAME.
+   It is the GUI half of G5d-D3's reader - seed the text, draw the box, draw
+   the refusal, write the field when it reads - shared by the five panels that have a box in
+   them (Run, Geometry, Source, Physics & VR, Tallies). The
+   alternative was that logic spelled once per panel, which is the two-lists
+   defect this stage has spent commits removing twice.
+
+5. MOVING A SHELL SWAPS WHAT IT IS MADE OF AND LEAVES ITS RADII. The plan says
+   "add / remove / reorder shells" and the obvious reading of "reorder" - swap
+   the whole `ShellSpec` - carries the radii along and produces a stack that no
+   longer increases outward, which R3 refuses. It is the one reading that
+   ALWAYS yields an invalid scenario, and it is not what "put the lead inside
+   the concrete" means. The radii stay editable in their own boxes, so a
+   genuine change of dimensions is two numbers rather than a hidden consequence
+   of a button.
+
+6. THE MATERIAL COMBO IS PRESETS ONLY, and a shell carrying an INLINE
+   composition is shown as one rather than offered a list. Replacing it would
+   delete a whole material - elements, fractions, density, a thermal law - on
+   one click, silently. Editing an inline composition is not in this stage;
+   saying which shells have one is.
+
+7. THE THREE EDITS WITH A RULE IN THEM LIVE IN `edit_model.{hpp,cpp}`, which is
+   A9's file being touched by A11. Same release, and the alternative was a
+   fourth core file for three functions or - worse - the rules in the panel,
+   which G5-D2 forbids.
+
+
+THE EDGE-CASE ENTRIES
+---------------------
+
+Eight, appended to docs/edge_cases.txt in the same change as the code
+(CLAUDE.md's rule, which overrides A16's booking - G5a found the same).
+
+  A9:  APPLY WHILE A RUN IS GOING DISCARDS THE HISTORIES ALREADY RUN, AND ASKS
+       FIRST (with the wait-over-frames note, per divergence 1).
+       A NUMERIC BOX THAT DOES NOT READ KEEPS THE TEXT AND CHANGES NOTHING.
+       THE VALIDATOR'S MESSAGES ARE SPLIT IN TWO BY THE SENTENCE THEY CARRY
+       (with the exposure in divergence 2 named in the entry itself).
+  A10: A RUN OVER THE MEMORY CEILING IS REFUSED, NOT WARNED ABOUT.
+       THE FOOTPRINT IS HOST-DEPENDENT AT `threads = 0`.
+       A MESH THIS MACHINE CANNOT INDEX COSTS +INF BYTES RATHER THAN A BRANCH.
+       THE TRACK CAPS ARE COUNTED IN DOUBLE, BECAUSE THE ENGINE'S OWN FIGURE
+       WRAPS.
+  A11: MOVING A LAYER MOVES WHAT IT IS MADE OF, NOT ITS RADII.
+       A SLICE MOVED AFTER A RUN HAS ENDED CHANGES THE LABEL AND THE EXPORT,
+       NOT THE PICTURE.
+       THE APP'S DEFAULT MESH PLANE IS THE MIDDLE ONE, RESOLVED AT `start()`.
+       SWITCHING A RESTRICTED ELECTRON CUT OFF FORGETS ITS VALUE.
+
+
+THE FLOORS
+----------
+
+RECOMPUTED WITH `--list-tests` RATHER THAN NUDGED (G5-O7, never nudged yet):
+
+    Catch cases     673 -> 686 (A9, thirteen)
+                        -> 698 (A10, twelve)
+                        -> 702 (A11, four)
+    [threads] cases  30 ->  34 (A9's four; A10 and A11 add none)
+    process cases    38 ->  38 (unchanged: this part adds no flag to either
+                                binary, which A11 said in writing before the
+                                code existed)
+
+The app-OFF configuration registers 748 ctest cases against app-ON's 756, and
+the difference is exactly the eight process cases under `if(TARGET nse_app)` -
+which is G5-D1's unconditional core observed rather than asserted.
+
+
+WHAT WAS RUN, AND WHAT WAS NOT
+------------------------------
+
+RUN:
+  * the FULL suite in Release, `NSE_BUILD_APP=ON`: 756 ctest cases, all green;
+  * the FULL suite in Release, `NSE_BUILD_APP=OFF`: 748, all green;
+  * the Debug build, `NSE_BUILD_APP=ON`, under `-Werror`: clean, no warnings;
+    and 154 SELECTED cases in it - everything this part touches (the edit
+    model, the budget, the footprint, the controller, the results and export
+    cases, the publisher and the snapshot) plus validate/scenario, the
+    inventory case, `ci parity` and the no-GUI scan - all green;
+  * the app-smoke body by hand in BOTH data arms (`--frames 200 --autorun 200`,
+    against `data/` and against a directory that does not exist). All NINE
+    panels drew a non-zero body count in both, both exited 0, no GL errors. The
+    second arm's run failed as it should, with the message
+    "photon data (photon.bin) is required for every run but did not load";
+  * the `lint` job in full: clang-format 22.1.8 and ruff 0.16.1 (both pinned
+    versions, so the refusal in format.sh means the pinned pair really ran),
+    ruff's rule set over tools/data_pipeline and scripts/lint, and the
+    thread-safety check's three drivers through their wrapper - 218 classifier
+    assertions, 124 engine sources scanned with no un-allowlisted shared state,
+    75 self-test assertions.
+
+NOT RUN, and owed rather than glossed:
+  * the FULL Debug suite. Only the 154 above ran there. This box is a 4-core
+    container on which the Release app-OFF sweep alone took the better part of
+    an hour; the Debug transport is several times slower again;
+  * the Debug x `NSE_BUILD_APP=OFF` configuration;
+  * the sanitiser leg's `tsan` job - which is the instrument that would put
+    A9's four new `[threads]` cases under a race detector, and the one this
+    part most wants. G5c's close DID run it, so this is a step BACK in coverage
+    and is recorded as one rather than inherited quietly;
+  * the sanitiser leg's `asan-ubsan` job and the macOS arm of app-smoke, both
+    of which G5b and G5c already owed;
+  * a hosted CI dispatch. G5c's second review pass named this as the larger
+    thing three parts had gone without; it is now four, and no part of G5 has
+    ever been compiled on Windows or macOS.
+
+All of the not-run items are the STAGE gate's rather than this part's, and G5f
+is where they are owed from - but the part gate does not excuse them, so they
+are listed here where a reviewer decides what to trust.
+
+
+WHAT THIS PART DOES NOT DO
+--------------------------
+
+Named because a part that ships four editing panels invites the assumption that
+the rest of the loop came with them.
+
+  * NO SAVING AND NO OPENING. The file model is G5e - new / open / save /
+    save-as / recent, over the canonical writer G1 already committed to. The
+    dirty flag and `mark_saved()` / `revert()` / `replace()` ship here because
+    the model owns them; the thing that CLEARS the flag does not exist yet.
+    This is the half of the release that makes G5d not a place to stop.
+  * NO PICTURES. The snapshot has carried a decimated track set and a mesh
+    slice since G5a and nothing draws either. D10's renderers are G6's
+    (P9.17-P9.19); this part edits their SPECS and reads their numbers.
+  * NO INLINE-MATERIAL EDITOR and no general CSG tree. Both are deliberate
+    (divergence 6; D11 for the tree, whose read-only compiled view is G6's).
+  * NO NEW FLAG ON EITHER BINARY, which is why the process-case floor did not
+    move.
+  * NO PHYSICS NUMBER MOVED. The engine diff for the whole part is
+    `sim/simulation.{hpp,cpp}` (two new functions), `sim/scenario_validate.cpp`
+    (R27's second half reading one of them, messages unchanged) and
+    `cli/src/main.cpp` (the pre-run block printing from the other, plus a
+    comment beside `mesh_plane`) - verified by reading the stage's diff over
+    engine/ and cli/ rather than by remembering. No tally, no loop, no sampler,
+    no data change, and not one column of any CSV.

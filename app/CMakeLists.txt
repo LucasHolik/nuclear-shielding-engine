@@ -22,9 +22,13 @@ add_executable(nse_app
   src/platform/window.cpp
   src/ui/ui.cpp
   src/ui/attenuation_panel.cpp
+  src/ui/edit_widgets.cpp
   src/ui/geometry_panel.cpp
+  src/ui/physics_panel.cpp
   src/ui/run_panel.cpp
   src/ui/results_panel.cpp
+  src/ui/source_panel.cpp
+  src/ui/tallies_panel.cpp
   src/render/shader.cpp
   src/render/scene_view.cpp
 )

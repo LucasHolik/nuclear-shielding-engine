@@ -3347,3 +3347,161 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   a number no history produced. An infinite R never reaches an error bar
   either - the view-model's `flux_error` is zero wherever R is not finite,
   because a bar of infinite length is a plot that draws nothing at all.
+
+* APPLY WHILE A RUN IS GOING DISCARDS THE HISTORIES ALREADY RUN, AND ASKS FIRST
+  (Phase 9 G5d, D11 / G5-D5). The edit model owns THE scenario the app is
+  editing and `RunController::start()` takes a COPY of it, so an edit made
+  during a run reaches nothing the worker is holding - it is the pending
+  scenario D11 asks for, and what makes it pending is that nothing has copied
+  it yet. Pressing "Apply & restart" therefore cancels the run in flight and
+  starts the edited scenario once that cancel has landed: the partial run's
+  histories are thrown away rather than mixed into a result belonging to a
+  different scenario.
+  ACCEPTABLE and the alternative is not: a TallySet accumulates and is never
+  cleared, so folding a second scenario's histories into the first's tallies
+  would produce a mean of two different runs under one confident error bar,
+  which is the defect the spent-setup rule exists to prevent one seam over. The
+  confirm dialogue is what makes the cost visible; the cancel is polled before
+  each chunk claim, so the restart happens on the next chunk boundary rather
+  than at once.
+  THE WAIT IS SPREAD OVER FRAMES rather than taken inside the frame the button
+  was pressed in, which is Stop's own argument (a wait() there would freeze the
+  window for a chunk and be indistinguishable from a hang). The ORDER G5-D5
+  asks for is unchanged - cancel, wait, replace, restart - and no scenario is
+  ever replaced under a live worker.
+
+* A NUMERIC BOX THAT DOES NOT READ KEEPS THE TEXT AND CHANGES NOTHING (Phase 9
+  G5d-D3). Every numeric box in the app is a TEXT box over one reader in
+  `nse_app_core`, because `ImGui::InputScalar` cannot be made to refuse - it
+  parses a U64 box with `sscanf("%llu")`, so a typed "-1" arrived as
+  18446744073709551615, and the threads box CLAMPED one to 0, which means
+  "every core". A refused entry now leaves the model exactly as it was, keeps
+  the characters the user typed, and shows the reader's reason under the box.
+  ACCEPTABLE and deliberate in three visible ways: nothing is filtered as it is
+  typed (a filter that swallowed the minus sign would be the same substitution
+  one layer earlier); the box keeps a refused entry until it reads, so it does
+  not silently snap back to the model's value; and a leading minus is
+  legitimate in a MEASUREMENT box (a corner at -50 cm) and refused in a COUNT
+  box, which is why the reader has two entry points rather than one with a
+  flag. The non-finite spellings ("inf", "nan") are refused everywhere, because
+  no scenario file can carry one.
+
+* THE VALIDATOR'S MESSAGES ARE SPLIT IN TWO BY THE SENTENCE THEY CARRY (Phase 9
+  G5d-D4). `sim::validate()` consults the DataSet "only for availability
+  questions ... never for physics", and the app shows those separately: a rule
+  about the SCENARIO greys the Run button, a rule about this INSTALLATION
+  ("neutron.bin ... did not load") does not, because a user cannot fix it by
+  typing and the refusal for it comes from compile(). The split is read out of
+  the messages - every availability rule says "did not load", and no scenario
+  rule can, since a scenario cannot fail to load.
+  ACCEPTABLE, with the exposure named: on a COMPLETE DataSet the question does
+  not arise at all (no availability rule can fire, so the split is exact by
+  construction), and that is every ordinary installation and every CI job but
+  the app-smoke run's second arm. Where a library really is missing, a reworded
+  engine message would move a message from one list to the other rather than
+  lose it - so a case validates the committed cask against a data directory
+  that does not exist and requires the two lists together to be exactly what
+  validate() returned, with every "did not load" message in the second.
+
+* A RUN OVER THE MEMORY CEILING IS REFUSED, NOT WARNED ABOUT (Phase 9 G5-D6,
+  G5d-D6; the discharge of G3-O4). The reduction allocates one copy of every
+  mesh and every recorder per pool slot as well as the master, so what a
+  scenario costs is a function of the THREAD COUNT and not of the scenario
+  alone: a mesh at the 2M default cap is 313 MiB across 4 copies at one thread
+  and 10.0 GiB across 131 at a hundred and twenty-eight, and every one of those
+  is validate-clean, because `max_accumulators` bounds ONE copy. The app
+  therefore refuses to START a run whose whole-run footprint exceeds a fixed 4
+  GiB ceiling, and says the figure, the copies and the thread count that
+  produced it.
+  ACCEPTABLE, and the alternatives are worse in writing: a warning a user
+  clicks through is the same dialogue box with an extra step; a fraction of
+  physical memory is right in spirit and needs three platform paths inside a
+  library that depends on the engine and the standard library and nothing else;
+  and the cap-based ceiling the plan assumed cannot fire at all, because the
+  footprint is under it by construction. 4 GiB sits above a default-capped mesh
+  on an ordinary desktop (860 MiB at eight threads, 1.45 GiB at sixteen) and
+  refuses it at sixty-four - a workstation whose owner can raise the ceiling
+  with NSE_MEMORY_BUDGET_MIB. The CLI is unchanged and unpoliced: it prints the
+  same figure and runs anyway, which is right for a tool whose user typed the
+  thread count on the command line they are watching.
+
+* THE FOOTPRINT IS HOST-DEPENDENT AT `threads = 0`, SO THE SAME SCENARIO CAN BE
+  REFUSED ON ONE MACHINE AND RUN ON ANOTHER (Phase 9 G5d-D7). "Every core"
+  means this machine's, and the pool multiple is computed from the worker count
+  it resolves to, so `run_footprint` is not a pure function of its arguments
+  there - which is correct, and is why the refusal names the copies and the
+  resolved thread count rather than only the bytes.
+  ACCEPTABLE: the number a user needs is what this run will cost HERE. The
+  sentence they get is one they can act on ("6.7 GiB across 17 copies at 16
+  threads (every core)"), and typing a thread count makes the figure
+  reproducible.
+
+* A MESH THIS MACHINE CANNOT INDEX COSTS +INF BYTES RATHER THAN A BRANCH (Phase
+  9 G5d-D5, G5d-D7). `mesh_footprint` is total over a spec nothing has
+  validated - the GUI asks while the user is still typing - so a voxel product
+  that overflows `std::size_t` comes back marked unrepresentable, and
+  `run_footprint` turns that into an infinite byte count. The budget's `>`
+  answers it exactly as it answers 82 GiB, and `format_bytes` renders it as
+  "more memory than this machine can address" rather than "inf GiB".
+  ACCEPTABLE: R27 refuses the same mesh in the user's own terms the moment
+  validate() runs, so the infinite figure is a belt-and-braces answer for the
+  frame in between rather than the only report of the problem.
+
+* THE TRACK CAPS ARE COUNTED IN DOUBLE, BECAUSE THE ENGINE'S OWN FIGURE WRAPS
+  (Phase 9 G5d-D6). `transport::track_reserved_bytes` multiplies in
+  `std::size_t`, and R31 declines to bound `max_vertices` on purpose ("a
+  resource failure rather than a defect in the scenario"), so a large enough
+  cap comes back as a SMALL number - which is precisely the case a budget fed
+  from that result would wave through. The footprint computes the recorder's
+  reservation in double from the caps, using `track_reserved_bytes` itself for
+  the per-slot cost so there is still one definition of it.
+  ACCEPTABLE and asserted both ways: below the wrap the two agree exactly, and
+  above it the double figure is the one that gets the run refused.
+
+* MOVING A LAYER MOVES WHAT IT IS MADE OF, NOT ITS RADII (Phase 9 G5d A11). The
+  Geometry panel's up/down buttons swap two shells' label, material and
+  importance and leave their outer radius and half height where they are.
+  Swapping the whole ShellSpec would carry the radii along and produce a stack
+  that no longer increases outward, which R3 refuses - so the obvious reading
+  of "reorder" is one that always yields an invalid scenario.
+  ACCEPTABLE and it is what a user means: "put the lead inside the concrete" is
+  a statement about the materials, not a request to turn the geometry inside
+  out. The radii stay editable in their own boxes, so a genuine change of
+  dimensions is two numbers rather than a hidden consequence of a button.
+
+* A SLICE MOVED AFTER A RUN HAS ENDED CHANGES THE LABEL AND THE EXPORT, NOT THE
+  PICTURE (Phase 9 G5d-D8). The mesh slice is a REQUEST the next observer
+  callback honours, and after a run ends no further callback is made - so the
+  Tallies panel's slice box moves what an export writes while the drawn frame
+  keeps the plane it was filled at. The panel says which plane its picture is
+  of, and says so explicitly when the request has moved past it.
+  ACCEPTABLE, and the alternative is worse: re-slicing a finished run's mesh
+  from the UI thread is a read of the MASTER tallies with no lock, which is
+  exactly what the export refuses to do mid-run for the same reason. The
+  request is what the export follows because the export is the thing a consumer
+  reads; the picture is what the user is looking at, and it is labelled.
+
+* THE APP'S DEFAULT MESH PLANE IS THE MIDDLE ONE, RESOLVED AT `start()` (Phase
+  9 G5d-D8). `nse_cli --csv` with no `--mesh-slice` writes the middle plane
+  along z; the app's request struct starts at z:0, because the middle plane is
+  a function of a grid that does not exist until something is compiled. The
+  controller therefore fills the default in when it reads the invariants off a
+  compiled run, and only when the user has not chosen a plane - an explicit
+  choice is never overridden by a recompile.
+  ACCEPTABLE: two exports of one run at each side's own default now differ in
+  `seconds` and in nothing else, which is what the byte-identity gate says. The
+  equality with the CLI is ASSERTED by a case rather than shared as a function,
+  because `nse_cli` does not link `nse_app_core` and the two sides do not take
+  the same input (a compiled `MeshGrid` there, the snapshot's plane counts
+  here); the reason is written at both.
+
+* SWITCHING A RESTRICTED ELECTRON CUT OFF FORGETS ITS VALUE (Phase 9 G5d A11).
+  `w_cut`, `k_cut` and `electron_s_max` are the only three scenario fields that
+  may carry +inf, which means "no restriction" rather than a magnitude, so the
+  panel gives each a checkbox and a box. Unticking the box writes +inf, and
+  ticking it again starts from the recommended 0.01 MeV rather than from
+  whatever was there before.
+  ACCEPTABLE: a scenario file has nowhere to keep the value of a switch that is
+  off, so remembering it would be app state that a save-and-reopen would lose -
+  a control that behaves differently in a fresh session is worse than one that
+  always starts from the same place.

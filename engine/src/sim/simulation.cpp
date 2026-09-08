@@ -2,9 +2,11 @@
 
 #include "nse/core/constants.hpp"
 #include "nse/sim/chunk_partial.hpp"
+#include "nse/tally/mesh_tally.hpp"
 #include "nse/tally/moment_accumulator.hpp"
 #include "nse/transport/electron_loop.hpp"
 #include "nse/transport/neutron_loop.hpp"
+#include "nse/transport/track_recorder.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -12,7 +14,9 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstddef>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -164,6 +168,102 @@ std::uint64_t reduction_pool_slots(unsigned threads, std::uint64_t chunks)
       std::min<std::uint64_t>(reduction_workers(threads, chunks) + kSlack,
                               std::max<std::uint64_t>(chunks, 1));
   return pool + 1; // + the master tally the chunks merge into
+}
+
+// --- what a run will cost, from the spec side (G5d-D5, G5-D6) --------------
+
+MeshFootprint mesh_footprint(const MeshTallySpec &spec)
+{
+  MeshFootprint out;
+
+  // MODE DECIDES THE BINS, NOT THE EDGE LIST. A response is a WEIGHTING and not
+  // a dimension, so a mode-A mesh holds one accumulator per voxel however many
+  // edges its response is built over - the committed cask being exactly that
+  // case (8x8x8 with 14 edges is 512 accumulators, not 7168). This is the
+  // sentence R27 has always carried in a comment; since G5d it is the code.
+  //
+  // TOTAL OVER A SPEC NOTHING HAS VALIDATED, which is the other half of why
+  // this function exists: a mode-B mesh with fewer than two edges has no bins
+  // at all, and `edges.size() - 1` on an empty vector is a very large number.
+  if(spec.mode == tally::MeshMode::EnergyBinned)
+    out.bins = spec.edges_MeV.size() >= 2 ? spec.edges_MeV.size() - 1 : 0;
+
+  // THE SAME OVERFLOW TESTS `MeshTally::checked_size` MAKES, in the same order,
+  // and the reason they are TESTS rather than a wider type: `std::size_t` is
+  // what a mesh is indexed by, so a product that does not fit is not a big
+  // mesh, it is a mesh this machine cannot address.
+  constexpr std::size_t kLimit = static_cast<std::size_t>(-1);
+  if(spec.nx == 0 || spec.ny == 0 || spec.nz == 0)
+  {
+    out.voxels = 0;
+    out.accumulators = 0;
+    return out; // representable, and empty - a count of 0 is R26's to refuse
+  }
+  if(spec.nx > kLimit / spec.ny || spec.nx * spec.ny > kLimit / spec.nz)
+  {
+    out.voxels_representable = false;
+    out.representable = false;
+    return out;
+  }
+  out.voxels = spec.nx * spec.ny * spec.nz;
+  if(out.bins == 0)
+    return out; // 0 accumulators, and nothing to overflow
+  if(out.voxels > kLimit / out.bins)
+  {
+    out.representable = false;
+    return out;
+  }
+  out.accumulators = out.voxels * out.bins;
+  return out;
+}
+
+RunFootprint run_footprint(const Scenario &scenario, const RunOptions &opts)
+{
+  RunFootprint out;
+
+  // THE POOL MULTIPLE, THROUGH THE FUNCTION THE REDUCTION ITSELF SIZES THE POOL
+  // WITH (G3c-D11). This is its fourth reader and not a fourth transcription.
+  out.copies = reduction_pool_slots(
+      opts.threads, chunk_count(scenario.histories, opts.chunk));
+
+  if(scenario.tallies.mesh.enabled)
+  {
+    const MeshFootprint mesh = mesh_footprint(scenario.tallies.mesh);
+    if(mesh.representable)
+    {
+      out.mesh_accumulators = static_cast<std::uint64_t>(mesh.accumulators);
+      out.mesh_bytes_per_copy =
+          static_cast<double>(mesh.accumulators) *
+          static_cast<double>(tally::kBytesPerAccumulator);
+    }
+    else
+    {
+      // A NUMBER THE COMPARISON ANSWERS, not a state the caller branches on: a
+      // mesh this machine cannot index is refused by the same `>` that refuses
+      // 82 GiB, and R27 reports it in the user's own terms elsewhere.
+      out.mesh_bytes_per_copy = std::numeric_limits<double>::infinity();
+    }
+  }
+
+  if(scenario.tracks.enabled)
+  {
+    // IN DOUBLE, FROM `track_reserved_bytes`' OWN PER-SLOT COST rather than
+    // from its std::size_t result: one vertex slot IS what that function
+    // returns for a cap of one, so this is the same arithmetic widened rather
+    // than a second spelling of `sizeof(Track) + sizeof(TrackVertex)`. R31
+    // declines to bound `max_vertices` on purpose, so the wrap is reachable
+    // from one keystroke and the case that wraps is the case a budget must
+    // refuse.
+    constexpr transport::TrackCaps kOneSlot{1, 1, 1};
+    const double bytes_per_slot =
+        static_cast<double>(transport::track_reserved_bytes(kOneSlot));
+    out.track_bytes_per_copy =
+        static_cast<double>(scenario.tracks.caps.max_vertices) * bytes_per_slot;
+  }
+
+  out.total_bytes = (out.mesh_bytes_per_copy + out.track_bytes_per_copy) *
+                    static_cast<double>(out.copies);
+  return out;
 }
 
 RunResult Simulation::run(std::uint64_t n_histories) const

@@ -1,6 +1,9 @@
 #include "nse/sim/scenario.hpp"
 
 #include "nse/data/data_set.hpp"
+// For `mesh_footprint` - R27's second half reads the spec-side arithmetic
+// rather than spelling it a third time (G5d-D5).
+#include "nse/sim/simulation.hpp"
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
 
@@ -574,8 +577,16 @@ void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
   // paraphrase here would be a second definition of the one number whose
   // refusal message is the first, in the decision (G3-D6) that exists because
   // a prose figure drifted from its own arithmetic.
-  const std::size_t limit = static_cast<std::size_t>(-1);
-  if(spec.nx > limit / spec.ny || spec.nx * spec.ny > limit / spec.nz)
+  //
+  // SINCE G5d IT IS `sim::mesh_footprint` (G5d-D5, G5d-Q1) AND NOT A THIRD
+  // SPELLING. The GUI has to answer "what will this cost" while the user is
+  // still typing - before there is anything compiled to ask - so the spec-side
+  // arithmetic became a function, and the rule that used to own it now reads
+  // it. Every message below is unchanged word for word, and this rule's own
+  // cases are the A/B for that: the struct hands back voxels, bins and the
+  // product separately because these three messages quote all three.
+  const MeshFootprint footprint = mesh_footprint(spec);
+  if(!footprint.voxels_representable)
   {
     out.push_back(label + ": " + std::to_string(spec.nx) + " x " +
                   std::to_string(spec.ny) + " x " + std::to_string(spec.nz) +
@@ -585,24 +596,23 @@ void check_mesh_tally(const MeshTallySpec &spec, std::vector<std::string> &out)
                   ") is far below it anyway.");
     return;
   }
-  const std::size_t voxels = spec.nx * spec.ny * spec.nz;
+  const std::size_t voxels = footprint.voxels;
   // Mode A holds ONE accumulator per voxel; mode B holds one per bin. Taken
   // from the mode rather than from whether edges are present, which is what
   // makes a mode-A mesh with a fourteen-bin response cost 1 per voxel and not
-  // 14 - the response is a weighting, not a dimension.
-  const std::size_t bins = spec.mode == tally::MeshMode::EnergyBinned
-                               ? spec.edges_MeV.size() - 1
-                               : 1;
-  if(voxels > limit / bins)
+  // 14 - the response is a weighting, not a dimension. `mesh_footprint` is
+  // where that sentence lives now.
+  const std::size_t bins = footprint.bins;
+  if(!footprint.representable)
   {
     out.push_back(label + ": " + std::to_string(voxels) + " voxels x " +
                   std::to_string(bins) +
                   " energy bins is more than this machine can index.");
     return;
   }
-  if(voxels * bins > spec.max_accumulators)
+  if(footprint.accumulators > spec.max_accumulators)
   {
-    out.push_back(label + ": " + std::to_string(voxels * bins) +
+    out.push_back(label + ": " + std::to_string(footprint.accumulators) +
                   " accumulators (" + std::to_string(spec.nx) + " x " +
                   std::to_string(spec.ny) + " x " + std::to_string(spec.nz) +
                   " voxels x " + std::to_string(bins) + " energy bin" +

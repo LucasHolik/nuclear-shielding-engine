@@ -24,9 +24,11 @@
 #include "nse/physics/neutron_process_manager.hpp"
 #include "nse/physics/process_manager.hpp"
 #include "nse/sim/run_options.hpp"
+#include "nse/sim/scenario.hpp"
 #include "nse/transport/source.hpp"
 #include "nse/transport/transport_loop.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace nse::sim
@@ -196,5 +198,82 @@ unsigned reduction_workers(unsigned threads, std::uint64_t chunks);
 // it - a caller asking "what will this cost" is not asking about the pool
 // alone.
 std::uint64_t reduction_pool_slots(unsigned threads, std::uint64_t chunks);
+
+// --- what a run will COST, from the SPEC side (Phase 9 G5d-D5, G5-D6) -------
+//
+// A THIRD READER APPEARED AND IT ASKS EARLIER THAN THE OTHER TWO. The CLI
+// prints a meshed run's footprint before starting it and MeshTally's own
+// refusal quotes one, and both have a COMPILED object to ask
+// (`mesh->accumulators()`, `recorder->caps()`). A GUI has to answer "what will
+// this cost" while the user is still typing - before there is anything compiled
+// to ask, and over scenarios R25-R31 would reject - which is what these two
+// functions are for and why they take a spec and a Scenario rather than a
+// RunSetup. G3-O4 handed the ENFORCEMENT to the app; this is the arithmetic it
+// enforces on, in the family that already owns the rest of it.
+//
+// PURE AND TOTAL, on validate()'s own contract and for validate()'s own reason:
+// they never throw, whatever they are handed. What they cannot represent they
+// SAY (`representable`, and an infinite byte count), because a caller that must
+// answer every frame cannot have a branch that does not.
+
+// How many accumulators one copy of a mesh holds, and the two products that
+// have to fit in a std::size_t for the question to mean anything.
+//
+// `bins` IS TAKEN FROM THE MODE AND NEVER FROM WHETHER EDGES ARE PRESENT, which
+// is the branch a paraphrase gets wrong: mode A holds ONE accumulator per voxel
+// whatever its edge list carries, because a response is a WEIGHTING and not a
+// dimension - and the committed cask is exactly that mesh (a response_weighted
+// 8x8x8 carrying 14 edges: 512 accumulators, not 7168).
+struct MeshFootprint
+{
+  std::size_t voxels = 0; // nx*ny*nz; meaningful when voxels_representable
+  std::size_t bins = 1;   // always meaningful
+  std::size_t accumulators = 0; // voxels*bins; meaningful when representable
+  bool voxels_representable = true; // nx*ny*nz fits in a std::size_t
+  bool representable = true;        // ... and so does voxels*bins
+};
+
+// THE SPEC-SIDE DEFINITION, AND THERE IS EXACTLY ONE (G5d-D5). It is the same
+// arithmetic `MeshGrid` and `MeshTally::checked_size` use on the compiled side,
+// and `scenario_validate.cpp`'s R27 second half - which used to spell it out,
+// with a comment saying a paraphrase would be a second definition - now READS
+// it. Its overflow guards are the two flags above, so a caller that must not
+// throw does not have to multiply.
+MeshFootprint mesh_footprint(const MeshTallySpec &spec);
+
+// What a whole run allocates, in bytes, at these options.
+//
+// TWO BYTE FIGURES AND NOT ONE, because the CLI prints two LINES at two
+// roundings - a mesh's through `tally::accumulator_mebibytes` (whole MiB, right
+// at a mesh's hundreds) and a recorder's through the CLI's own `mebibytes` (one
+// decimal, because 1600000 bytes is 1.5 MiB and "2 MiB" is the wrong answer at
+// that size). A single `bytes_per_copy` would have left the CLI computing the
+// halves itself, which is the transcription this exists to remove.
+//
+// IN DOUBLE THROUGHOUT, and that is not a style choice: `track_reserved_bytes`
+// returns a std::size_t, so a `max_vertices` big enough WRAPS to a small number
+// before anything can widen it - and R31 declines to bound that value on
+// purpose ("a resource failure rather than a defect in the scenario"). A budget
+// fed from the wrapped figure would wave through exactly the case it exists to
+// refuse.
+struct RunFootprint
+{
+  std::uint64_t mesh_accumulators = 0; // 0 when the scenario has no mesh
+  double mesh_bytes_per_copy = 0.0;    // accumulators x kBytesPerAccumulator
+  double track_bytes_per_copy = 0.0;   // track_reserved_bytes, in DOUBLE
+  std::uint64_t copies = 0;            // reduction_pool_slots
+  double total_bytes = 0.0;            // (mesh + track) x copies
+};
+
+// HOST-DEPENDENT AT `threads == 0`, and correctly so: `reduction_workers` asks
+// `hardware_concurrency()`, so "every core" means this machine's. That is why a
+// caller refusing on this number has to name the copies and the thread count
+// and not only the bytes - the same scenario refused on one machine and run on
+// another is a sentence a user has to be able to read.
+//
+// AN UNREPRESENTABLE MESH IS AN INFINITE FOOTPRINT rather than a state the
+// caller branches on: +inf compares exactly as 82 GiB does, and a budget
+// answers both with the same comparison.
+RunFootprint run_footprint(const Scenario &scenario, const RunOptions &opts);
 
 } // namespace nse::sim

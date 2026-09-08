@@ -29,22 +29,15 @@ const char *run_state_name(RunState state)
   return "unknown";
 }
 
-RunParameters run_parameters(const sim::Scenario &scenario)
-{
-  RunParameters parameters;
-  parameters.histories = scenario.histories;
-  parameters.seed = scenario.seed;
-  return parameters;
-}
-
-std::string refuse_parameters(const RunParameters &parameters)
+std::string refuse_parameters(const RunParameters &parameters,
+                              const sim::Scenario &scenario)
 {
   // The sign bit, and the header says why it is the bound: a value with it set
   // is exactly what a signed box would have read as negative, which is what an
   // ImGui U64 box hands back for a typed "-1".
   constexpr std::uint64_t kSignBit = std::uint64_t{1} << 63;
 
-  if((parameters.histories & kSignBit) != 0)
+  if((scenario.histories & kSignBit) != 0)
     return "histories is 9.2e18 or more, which is not a run - a box that reads "
            "'-1' as 18446744073709551615 is the wrap this refuses rather than "
            "starts.";
@@ -130,15 +123,24 @@ std::string format_duration(double seconds)
   return text;
 }
 
-RunController::RunController(std::shared_ptr<const data::DataSet> data,
-                             sim::Scenario scenario)
-    : data_(std::move(data)), scenario_(std::move(scenario)),
-      parameters_(run_parameters(scenario_))
-{
-  progress_.histories_requested = parameters_.histories;
-}
+RunController::RunController(std::shared_ptr<const data::DataSet> data)
+    : data_(std::move(data))
+{}
 
 RunController::~RunController() = default;
+
+std::string RunController::refuse_footprint(const sim::Scenario &scenario) const
+{
+  return refuse_over_budget(scenario, options(), budget_);
+}
+
+sim::RunOptions RunController::options() const
+{
+  sim::RunOptions options;
+  options.chunk = parameters_.chunk;
+  options.threads = parameters_.threads;
+  return options;
+}
 
 bool RunController::busy() const
 {
@@ -157,6 +159,22 @@ void RunController::poll()
 
   if(publisher_ != nullptr && publisher_->take(frame_))
     progress_ = frame_->progress;
+
+  // AN OUTSTANDING APPLY IS TAKEN THE MOMENT THE OLD RUN IS COLLECTED, and not
+  // one step earlier: `busy()` is false only once `collect()` has run, so the
+  // worker is joined, its result is folded and nothing holds the old setup by
+  // the time the new one is compiled. That is G5-D5's order with the wait
+  // spread over frames rather than taken inside one.
+  //
+  // TAKEN OUT OF `pending_` BEFORE start(), so a start that fails leaves no
+  // Apply outstanding to be retried silently on the next poll - the failure is
+  // a message, exactly as a Run's is.
+  if(pending_.has_value() && !busy())
+  {
+    sim::Scenario scenario = std::move(*pending_);
+    pending_.reset();
+    start(std::move(scenario));
+  }
 }
 
 void RunController::collect()
@@ -186,7 +204,7 @@ void RunController::collect()
   }
 }
 
-bool RunController::start()
+bool RunController::start(sim::Scenario scenario)
 {
   // A run that has ENDED but not been collected is not a run in flight, and
   // AsyncRun refuses a start over one (std::logic_error). Polling first is how
@@ -213,7 +231,22 @@ bool RunController::start()
   // number as the run's own - `histories_requested` came off the very box being
   // turned down, so the progress line read `0 / 18446744073709551615
   // histories`, which is a denominator nothing ever asked for.
-  if(std::string refusal = refuse_parameters(parameters_); !refusal.empty())
+  if(std::string refusal = refuse_parameters(parameters_, scenario);
+     !refusal.empty())
+  {
+    message_ = std::move(refusal);
+    state_ = RunState::failed;
+    return false;
+  }
+
+  // AND THE MEMORY POLICE, WHICH IS ALSO A REFUSAL ABOUT THE PRESS RATHER THAN
+  // A FAILURE OF THE RUN (G5-D6, G5d-D6). It sits with `refuse_parameters`
+  // above and BEFORE the last run's numbers are cleared for the same reason:
+  // this press never became a run, so what is on screen is still the truth. It
+  // is here rather than only on the button because a fence that holds only
+  // while every caller in front of it is well behaved is not a fence -
+  // `--autorun` reaches start() through no button at all.
+  if(std::string refusal = refuse_footprint(scenario); !refusal.empty())
   {
     message_ = std::move(refusal);
     state_ = RunState::failed;
@@ -228,39 +261,42 @@ bool RunController::start()
   frame_.reset();
   publisher_.reset();
   progress_ = sim::RunProgress{};
-  progress_.histories_requested = parameters_.histories;
+  progress_.histories_requested = scenario.histories;
 
   try
   {
-    if(setup_ == nullptr || spent_)
+    // RECOMPILED WHEN THE SCENARIO MOVED, as well as when the setup is spent.
+    // The question is asked of the COMPILED RUN - `RunSetup` carries the
+    // scenario it was built from, verbatim - rather than of a copy kept beside
+    // it, so there is no second record of "what is compiled" to fall out of
+    // step. `Scenario::operator==` is the file's own equality (G1-D4).
+    if(setup_ == nullptr || spent_ || !(setup_->scenario() == scenario))
     {
       // RELEASED BEFORE THE NEW ONE IS COMPILED (G5-D5), so the peak is one
       // compiled run and not two: a scenario near the budget ceiling would
       // otherwise be refused for a doubling nothing needs.
       setup_.reset();
       spent_ = false;
-      // The panel's histories and seed go to a COPY, which is `nse_cli`'s own
-      // shape (it overrides scenario.histories before compile) and therefore
-      // the shape G5c's byte-identity needs. The controller's own scenario is
-      // what the file said and stays that way until G5d's edit model.
-      sim::Scenario run_scenario = scenario_;
-      run_scenario.histories = parameters_.histories;
-      run_scenario.seed = parameters_.seed;
-      setup_ = sim::compile(run_scenario, *data_);
+      setup_ = sim::compile(scenario, *data_);
     }
 
     // BETWEEN compile() AND start(), AND THE ORDER IS FORCED RATHER THAN
     // CHOSEN: read_invariants needs the history count and the chunk, which are
     // not known until Run is pressed, and it reads them off a compiled run.
     // That is G5-O3's "read once, not per callback" arriving where it has to.
-    publisher_ = std::make_unique<SnapshotPublisher>(
-        read_invariants(*setup_, parameters_.histories, parameters_.chunk));
+    RunInvariants invariants =
+        read_invariants(*setup_, scenario.histories, parameters_.chunk);
+    // THE DEFAULT PLANE IS THE CLI'S MIDDLE ONE (G5d-D8), resolved HERE because
+    // this is the first moment the plane count exists - it is a function of a
+    // compiled grid, and `SnapshotRequest`'s zero is a request made before
+    // there was one. An explicit choice is never overridden by a recompile.
+    if(!mesh_index_chosen_ && invariants.has_mesh)
+      request_.mesh_index = mesh_planes(invariants, request_.mesh_axis) / 2;
+    publisher_ = std::make_unique<SnapshotPublisher>(std::move(invariants));
     publisher_->request_mesh_slice(request_.mesh_axis, request_.mesh_index);
     publisher_->request_track_budget(request_.max_tracks);
 
-    sim::RunOptions options;
-    options.chunk = parameters_.chunk;
-    options.threads = parameters_.threads;
+    sim::RunOptions options = this->options();
     options.observer = publisher_.get();
     // The cancel flag is NOT set here and must not be: AsyncRun owns its own
     // and refuses a caller-supplied one (std::invalid_argument), so there is
@@ -270,7 +306,7 @@ bool RunController::start()
     // may still have folded nothing, but the safe direction is to recompile a
     // setup that might have been run rather than to re-run one that was.
     spent_ = true;
-    async_.start(*setup_, parameters_.histories, std::move(options));
+    async_.start(*setup_, scenario.histories, std::move(options));
     in_flight_ = true;
     state_ = RunState::running;
     return true;
@@ -354,10 +390,29 @@ void RunController::request_stop()
   state_ = RunState::cancelling;
 }
 
+void RunController::request_apply(sim::Scenario scenario)
+{
+  // NOTHING TO STOP IS SIMPLY A START. `compiling` is a transient inside
+  // start() that nothing on this thread can observe, so `busy()` here is a run
+  // that is actually going.
+  if(!busy())
+  {
+    start(std::move(scenario));
+    return;
+  }
+  // THE SCENARIO IS TAKEN NOW AND THE RUN IS STARTED LATER, which is what makes
+  // this Apply rather than "restart with whatever the model says when the run
+  // happens to end": a user who edits again while the old run winds down has
+  // made a further edit, not changed the one they applied.
+  pending_ = std::move(scenario);
+  request_stop();
+}
+
 void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
 {
   request_.mesh_axis = axis;
   request_.mesh_index = index;
+  mesh_index_chosen_ = true;
   if(publisher_ != nullptr)
     publisher_->request_mesh_slice(axis, index);
 }

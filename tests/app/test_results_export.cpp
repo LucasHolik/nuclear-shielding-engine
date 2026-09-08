@@ -80,10 +80,10 @@ std::string read_file(const std::filesystem::path &path)
 // One finished run, driven exactly as the frame loop drives it.
 std::unique_ptr<RunController> finished_controller(std::uint64_t histories = 16)
 {
-  auto controller = std::make_unique<RunController>(
-      nse_test_app::repo_data_handle(), nse_test_app::cask_scenario(histories));
+  auto controller =
+      std::make_unique<RunController>(nse_test_app::repo_data_handle());
   controller->parameters().chunk = 8;
-  REQUIRE(controller->start());
+  REQUIRE(controller->start(nse_test_app::cask_scenario(histories)));
   REQUIRE(nse_test_app::drain(*controller));
   REQUIRE(controller->state() == RunState::finished);
   return controller;
@@ -215,8 +215,7 @@ TEST_CASE("export: an out-of-range plane is answered, not refused",
 TEST_CASE("export: with no finished run there is nothing to export",
           "[app][export][committed]")
 {
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(4));
+  RunController controller(nse_test_app::repo_data_handle());
   const std::filesystem::path dir = work_dir("export-no-run");
   const CsvExport before = controller.export_results(dir);
   CHECK_FALSE(before.ok);
@@ -236,14 +235,13 @@ TEST_CASE("export: the button's query and the refusal are one function",
   // same function, so the affordance and the refusal cannot come apart - which
   // is the two-lists defect this part spent a commit removing one seam over,
   // in a smaller register.
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(8));
+  RunController controller(nse_test_app::repo_data_handle());
   const std::filesystem::path dir = work_dir("export-can");
 
   CHECK_FALSE(controller.can_export()); // no run yet
   CHECK_FALSE(controller.export_results(dir).ok);
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(nse_test_app::cask_scenario(8)));
   CHECK_FALSE(controller.can_export()); // in flight
   CHECK_FALSE(controller.export_results(dir).ok);
 
@@ -322,10 +320,9 @@ TEST_CASE("export: refused while a run is in flight, taken once it is not",
   // that asserts something about a run IN FLIGHT over a count the host can
   // finish makes the host's speed the thing under test. This costs one chunk,
   // not the count - a cancel lands on the next chunk boundary.
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(1'000'000));
+  RunController controller(nse_test_app::repo_data_handle());
   controller.parameters().chunk = 4;
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(nse_test_app::cask_scenario(1'000'000)));
   REQUIRE(controller.busy());
 
   const std::filesystem::path dir = work_dir("export-in-flight");
