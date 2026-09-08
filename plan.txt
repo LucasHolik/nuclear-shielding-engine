@@ -46,10 +46,24 @@ its own and G5b kept both records in it rather than retiring G5a's early; both
 retired at once, into "STAGE G5a - AS LANDED" and "STAGE G5b - AS LANDED" at
 the foot of this file, each with its two review passes beside it. Their spent
 forward-looking sections and their file inventory carry brackets in the same
-change, on the rule two paragraphs up. THERE IS NO WORKING RECORD OPEN AS THIS
-IS WRITTEN, and the next one opens with G5c. What is still owed by a part that
-has landed is stated in its record and nowhere else: for G5b it is one thing,
-the macOS arm of app-smoke.
+change, on the rule two paragraphs up. What is still owed by a part that has
+landed is stated in its record and nowhere else: for G5b it is one thing, the
+macOS arm of app-smoke. (That paragraph also said there was no working record
+open and that the next would open with G5c. The first half was true when it was
+written and was overtaken the same day; the next paragraph is what overtook it.)
+
+AND AGAIN ON 2026-09-08, for G5c. It opened a working file of its own, as its
+own header booked, and retired it at its merge rather than at the stage's: into
+"STAGE G5c - AS LANDED" and "G5c - THE TWO REVIEW PASSES" at the foot of this
+file, on exactly the model the paragraph above sets. Its spent forward-looking
+sections carried their brackets earlier, at the part's own close, so this
+retirement is the file and the review passes and nothing else. THERE IS NO
+WORKING RECORD OPEN AS THIS IS WRITTEN, and the next one opens with G5d. What
+G5c leaves owed is in its record: the macOS arm of app-smoke (G5b's, still), the
+sanitiser leg's `asan-ubsan` job, and - found by its second review pass and
+larger than either - that NO PART OF G5 HAS EVER BEEN COMPILED ON WINDOWS OR
+macOS, because ci.yml fires on dispatch and on tags and the last hosted run
+predates G5a. All three are G5f's.
 
 WHAT IS DELIBERATELY NOT CONDENSED, so the next pass does not take it as an
 oversight: every stage gate and part gate, because a gate states what was
@@ -8103,12 +8117,16 @@ G5c-D8. WHAT "EMPTY RATHER THAN ZEROS" MEANS, IN THE FOUR CASES IT MEANS
         this rule's twin for a non-finite ETA.
 
 
-[CONDENSED 2026-09-07, G5c LANDED. The readiness pass and the eight decisions
-above are KEPT - they are what the plan decided before the code existed and
-what G5d and G5f still read it for. What is spent is the instruction below: A7
-and A8 are AS LANDED in "STAGE G5c - AS LANDED" at the foot of this file, and
-the two bullets are left standing only because they name the claims that record
-is measured against.]
+[CONDENSED 2026-09-07 AND AGAIN 2026-09-08, G5c LANDED AND ITS WORKING RECORD
+RETIRED. The readiness pass and the eight decisions above are KEPT - they are
+what the plan decided before the code existed and what G5d, G6 and G5f still
+read it for. What is spent is the instruction below: A7's identity case, A8's
+two-commit split and its floors are AS LANDED in "STAGE G5c - AS LANDED" at the
+foot of this file, with the two review passes beside it. The first bracket left
+the two bullets standing in full because they named the claims that record is
+measured against; now that the record exists they are the second copy this file
+condenses on principle, so what is kept here is what the plan DECIDED and what a
+later part still reads it for.]
 
   A7  The results view-model in the core (`app/core/results_view.{hpp,cpp}`):
       per-cell rows, per-species spectra with error bars, folded doses, FOM,
@@ -8119,36 +8137,14 @@ is measured against.]
       does. Every value carries whether it was MEASURED (G5c-D8) and no
       function derives anything the engine already computes (G5c-D2's second
       reference).
-      THE CASE THAT MATTERS is the identity: for a committed scenario at a
-      fixed seed, every value the view-model produces equals the value
-      `nse::sim::report`'s writers produce for the same run, field by field.
-      Not "within a tolerance" - equal, because it is the same accumulator
-      read twice. It runs ONE real run through a publisher, keeps the FINAL
-      snapshot, and compares against the reference G5c-D2 names for each
-      field. The degenerate arms are cases of their own and they are the ones
-      a panel gets wrong: zero histories, a switched-off species, a cell index
-      past the last, and a failed run's partial frame.
-  A8  The Results panel (`app/src/ui/results_panel.{hpp,cpp}`: ImPlot spectra
-      with error bars, the cell table, the readouts) and the CSV export, which
-      calls the ENGINE writers and writes the same files `nse_cli run --csv`
-      writes - the same SET and the same bytes, because under G5c-D5 there is
-      one definition of that set and the CLI reads it too. The export path
-      itself is a core function taking a directory
-      (`app/core/results_export.{hpp,cpp}`), so the case can call it with no
+  A8  The Results panel (`app/src/ui/results_panel.{hpp,cpp}`) and the CSV
+      export, which calls the ENGINE writers and writes the same files
+      `nse_cli run --csv` writes - the same SET and the same bytes, because
+      under G5c-D5 there is one definition of that set and the CLI reads it
+      too. The export path itself is a core function taking a directory
+      (`app/core/results_export.{hpp,cpp}`), so a case can call it with no
       window; the button calls the same function, and both go through the
       controller's refusal while a run is in flight (G5c-D6).
-      IT LANDS AS TWO COMMITS AND THE NUMBERING DOES NOT GROW FOR IT. The
-      ENGINE half goes first and alone - `nse::sim::report` gains the file set
-      and the dispatch, `nse_cli` moves onto them and loses its own copies -
-      because that is a change that says it changed nothing else, and the
-      CLI's existing `--csv` process cases are the thing that says it: the
-      file list, the header-only arms and the byte comparison of `print` are
-      all already there, and none of them may move. The app half follows over
-      a definition that is already green. This is the granularity rule at the
-      head of this section applied rather than bent - the rule asks each
-      commit to change one seam and prove it changed nothing else, and one
-      commit doing both halves could not - and G5a's precedent is that a part
-      lands the commits it needs (three work packages, five commits).
       THE PANEL IS WIDGETS (G5-D2): a spectrum is a STAIRCASE over the bin
       edges the invariants carry, not a line through bin centres, and its
       error bars are ImPlot's own; a log axis and a zero-flux bin do not mix,
@@ -8156,14 +8152,6 @@ is measured against.]
       are the view-model's business (G5c-D8). Nothing here computes.
       IT IS THE SIXTH PANEL, in all four places readiness item 10 names, and
       it joins the focus cycle so A14 has something to count.
-      AND THE REFUSAL IS A `[threads]` CASE, because it is only a refusal
-      while a worker is running: a real threaded run, an export attempted
-      mid-flight and turned down, and the same export succeeding once the run
-      has been collected. So this part moves TWO floors and neither is nudged
-      (G5-O7): Catch and `[threads]`, both recomputed with `--list-tests`.
-      THE PROCESS-CASE FLOOR DOES NOT MOVE, and saying so is what stops a
-      well-meant bump: G5c adds no flag to either binary and therefore no
-      process case at all.
 
 G5c GATE: every number the panel can draw is produced by a core function that
 has a case comparing it to the reference G5c-D2 names for that number - the
@@ -8857,6 +8845,12 @@ commit hashes, which are git.
 READ THE HEADING. This is PART THREE OF SIX. After it the numbers are there and
 provably the CLI's, and the scenario is still whatever the file said - there is
 no way to change it, and no way to save one. Editing is G5d, files are G5e.
+AND THE PICTURES DID NOT COME WITH THE NUMBERS, which a part that ships a
+Results panel invites the assumption of: the snapshot has carried a decimated
+TRACK SET and a MESH SLICE since G5a and nothing in the tree draws either.
+D10's renderers are G6's (P9.17-P9.19), and the boxes that would move the slice
+are G5d's A11 - so the export takes the slice REQUEST and the only thing that
+moves that request today is a case.
 
 A8's ENGINE HALF - THE `--csv` FILE SET (the first of two declared engine
 commits, G5c-Q1 answered yes). `nse::sim::report` gained `CsvFile`,
@@ -8979,4 +8973,114 @@ WHAT THIS PART LEFT OWING: the macOS arm of app-smoke, which G5b already owed
 and which ci.yml declares a local-only gap, and the sanitiser leg's
 `asan-ubsan` job, which is ~50 minutes on a 4-core box and is the stage gate's
 rather than this part's. Neither is in G5c's gate; both are in G5's, and G5f is
-where they are owed from.
+where they are owed from. The second review pass below adds a third and larger
+one, which is neither of these and had gone unnamed for three parts.
+
+
+G5c - THE TWO REVIEW PASSES
+---------------------------
+
+Beside the record rather than folded into it, on the standing rule that what a
+part claimed when it landed and what a later pass found are two different facts.
+(The part also carried a SELF-review inside its own commits, whose one finding -
+`can_export()` - is in the record above where it belongs, because the part
+fixed it before it landed.)
+
+FIRST PASS (after PR #153). TWO DEFECTS, BOTH THE PART'S OWN SHAPE ONE REGISTER
+SMALLER: something that SAYS it holds and does not. Neither moves a physics
+number, a column or a byte of any CSV, and neither is a race.
+  * THE EXPORT'S REFUSAL LOST THE REASON IT WAS WRITTEN TO CARRY. "cannot
+    create the export directory <path>" ends in a parenthetical naming the
+    failure, and that code was read back from the `is_directory` QUERY the
+    function makes afterwards rather than from the `create_directories` that
+    failed - both wrote into ONE `std::error_code`. A query that answers "no"
+    is not an error, and for the path that matters most (one that already
+    EXISTS AS A FILE, which is what typing a filename into the box gives you)
+    it looks, finds the file and answers `false` with nothing wrong - so
+    "Not a directory" was overwritten with SUCCESS and the message came out as
+    a bare path. Two codes now, and the reason is quoted from the call that
+    actually failed.
+    THE ARM THAT CAN SEE IT IS THE ONE THE CASE DID NOT HAVE: the existing arm
+    exports into a path whose PARENT is a file, and there the query fails too
+    and hands over the same ENOTDIR, so one variable reads correctly by
+    accident. The new arm exports onto the file ITSELF, and its expected text
+    is DERIVED - by asking `create_directories` the same question on the same
+    box - rather than spelled as a string no two platforms agree on.
+  * THE `--csv` SET'S MEMBERSHIP CHECK COULD NOT SEE A FILE ADDED AT THE END.
+    A8's engine half rests on two halves of one statement: a switch with no
+    `default:` makes a file with no name or no writer a BUILD failure, and a
+    case is what catches the other direction - a file that has both and was
+    never put in `csv_files()`. It asked that as `files.size() == tracks + 1`,
+    and that arithmetic answers YES to the likeliest way of adding a file:
+    append an enumerator after `tracks` and the last enumerator's value grows
+    with the set, so the two stay equal however the set was left. PROVED rather
+    than argued - an eighth file was added with a name and a writer and left
+    out of the set, and the old check passed. WHAT SUCH A FILE COSTS is worth
+    being exact about, because it is not the drift the part is named for: both
+    readers share the one list, so the CLI and the app still agree with each
+    other. What is lost is the FILE - named, dispatched, compiled into both
+    binaries, and written by neither. The scan that replaces the arithmetic
+    asks each VALUE the question directly, in both directions.
+  * FOUND AND DELIBERATELY NOT CHANGED, because it is the next part's: THE
+    APP'S DEFAULT MESH PLANE IS NOT THE CLI'S. `nse_cli --csv` with no
+    `--mesh-slice` writes the MIDDLE plane along z; the app's `SnapshotRequest`
+    starts at index 0 and nothing in G5c moves it, so two exports of one run at
+    each side's own default differ in `mesh_slice.csv` as well as in `seconds`.
+    That is inside what G5c-D7 says, and the Export button's tooltip is the one
+    place it reads as more - it offers "the mesh plane this app is showing",
+    and today the app shows none. The choice of a default belongs beside A11's
+    boxes in G5d; making the controller pick a middle plane here would change a
+    request default G5a pinned, in a part that ships no way to see the result.
+
+SECOND PASS (after PR #154). NO DEFECT. The value of it is what it RE-RAN
+rather than read, and one structural fact it turned up that is bigger than
+anything in the part.
+  * IT RE-RAN THE PART'S OWN GATE rather than the record of it: the committed
+    cask at 200 histories, seed 1312148059, chunk 1024, one thread and the
+    plane `y:3`, exported by `nse_cli run --csv` and by a scratch driver over
+    `RunController::start` / `poll` / `export_results`. Six of seven files
+    byte-identical and `summary.csv` differing in the one `seconds` row, at a
+    third pair of wall clocks. It also re-ran the two checks the record settles
+    by hand - the app-smoke body in both data arms, and the default dock layout
+    at four frames (the app still opens on the 3D scene, not on the new tab) -
+    and the thread-safety check, which the engine half's function-local
+    `static constexpr` array is exactly the shape it exists to have an opinion
+    about. Suite green, Release with the app on.
+  * FOUR CLAIMS CHECKED AT THE SOURCE rather than taken from the record: the
+    `-Wswitch` argument against the flags the root CMakeLists.txt actually sets
+    under `NSE_WERROR`; the one shape that would hand ImPlot a count over an
+    empty array (a ONE-EDGE flux tally, where `bins()` is 0 and `binned` is
+    still true) which R17 refuses at the validator, so the guard is one the
+    engine already supplies; `can_export()` against `export_results`' two arms
+    and against the controller states in which `failed` sits beside a real
+    result; and the MSVC-shadow defect class this project has been bitten by
+    once, by compiling the translation units the part adds or touches with
+    `-Wshadow`. Zero - and named as the PROXY for C4459 that it is, not the
+    warning itself.
+  * AND THE ONE THAT IS NOT ABOUT G5c AT ALL: NOTHING IN G5a, G5b OR G5c HAS
+    EVER BEEN COMPILED ON WINDOWS OR macOS. ci.yml fires on `workflow_dispatch`
+    and on tags only, and the most recent hosted run predates G5a - so three
+    parts of engine, core, panel and test code have been through six review
+    passes on Linux alone. This is the same failure CLAUDE.md's parity argument
+    is about, one axis over: a platform nobody dispatches hides a defect for as
+    long as nobody dispatches it, and it has already cost this project once
+    (the C4459 that stopped `nse_tests` compiling on both Windows runners for
+    two weeks). A dispatch is cheap and is owed before G5 closes; G5f.
+  * FOUND AND NOT FIXED: `Value::plottable()` is called by no production code -
+    only by its own case. Its comment names it as the kind of number "a plot's
+    error bar or a log axis may be handed", and the guard that actually runs is
+    the zeroed `flux_error` beside it; nothing non-finite can reach ImPlot
+    anyway, since a flux is an accumulator's mean and a bin centre is built
+    from a validated edge grid. A surplus accessor rather than a missing guard,
+    left because G6's renderers are the next thing that would plot from that
+    file and deleting an accessor one part before its user is the churn.
+  * FOUND AND NOT FIXED: THE EXPORT'S PLANE AND THE DRAWN FRAME'S PLANE COME
+    APART ONCE A RUN ENDS - the first pass's finding from the other side.
+    `request_mesh_slice` updates the request and the publisher, but a finished
+    run makes no further callback, so the frame keeps the plane it was filled
+    at while the export follows the request. Unreachable today; it belongs with
+    A11's boxes in G5d, which is where the default already went.
+  * FOUND AND NOT FIXED: `RunController::invariants()` returns a pointer into
+    the publisher and therefore has `frame()`'s lifetime, which `frame()`
+    states in as many words and this one does not. Its single caller uses it
+    inside one `results_view()` call.
