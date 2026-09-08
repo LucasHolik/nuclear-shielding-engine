@@ -458,5 +458,49 @@ like this one.
 
 
 -------------------------------------------------------------------------------
-FW-9  (next entry goes here)
+FW-9  THE GUI'S MEMORY CEILING IS A FIXED FIGURE WITH NO WAY TO SET IT FROM
+      THE APP
+-------------------------------------------------------------------------------
+Status:   open, scheduled for after Phase 9 G5 - decided WITH the code it is
+          about, not discovered later
+Owner:    unassigned
+Raised:   2026-09-08 (Phase 9 G5d readiness pass; Lucas answered G5-Q2 with
+          this as the intended next step)
+See also: plan.txt G5-Q2 and G5d-D6, app/core/budget.{hpp,cpp} (from G5d A10)
+
+G5d's A10 refuses to START a run whose whole-run memory footprint exceeds a
+ceiling, because nothing else in the project bounds the pool multiplication (a
+default-capped 2M-accumulator mesh is 313 MiB across 4 copies at one thread and
+10 GiB across 131 at a hundred and twenty-eight, and every one of those passes
+validate()) or the track caps (which R31's own comment declines to bound on
+purpose, on the grounds that the CLI reports the failure - an answer a GUI does
+not have, because in a GUI the box IS the machine).
+
+The ceiling ships as a FIXED 4 GiB, overridable by an environment variable on
+the data directory's idiom. That figure is defensible - above a legitimate
+default-capped mesh on an ordinary desktop, below what would swap a 16 GiB
+laptop - and it is still a number chosen for somebody else's machine. A user on
+a 128 GiB workstation has to set an environment variable before starting the
+app to run something their machine would take comfortably, and a user on an
+8 GiB laptop is allowed to ask for something it will not.
+
+WHAT IT WOULD TAKE: a settings surface in the app with a box that sets the
+ceiling, persisted the way G5e's recent-file list is persisted (G5-Q3 settles
+where that lives, so this entry inherits the answer rather than needing one).
+The ceiling is a VALUE on the budget policy object precisely so that this is
+additive: no other file changes, and the refusal, its message and its cases are
+untouched.
+
+AND THE SECOND STEP, IF IT IS EVER WANTED: default the ceiling to a fraction of
+physical memory rather than to a figure. That was G5-Q2's second candidate and
+it was rejected for the right reasons at the time - three platform paths plus a
+fallback, in a library (`nse_app_core`) that depends on the engine and the
+standard library and nothing else, and a query that has to become a fakeable
+seam before a case can reach the refusal through it. It gets cheaper once there
+is a settings surface to override it from, because the query stops being the
+only thing standing between a user and a wrong answer. Do the box first.
+
+
+-------------------------------------------------------------------------------
+FW-10 (next entry goes here)
 -------------------------------------------------------------------------------
