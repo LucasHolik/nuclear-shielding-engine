@@ -8693,7 +8693,7 @@ G5d  [CORRECTED 2026-09-08 BY THE G5d READINESS PASS, ITEM 11, on G5c's
      the foot of this file. The corrected lists below were still short in three
      places, which is the fourth part in a row and is now simply the rule: the
      numeric box WIDGET (app/src/ui/edit_widgets.{hpp,cpp}, the GUI half of
-     G5d-D3's reader, which three panels share), the Tallies panel
+     G5d-D3's reader, which all five panels with a box in them share), the Tallies panel
      (app/src/ui/tallies_panel.{hpp,cpp} - A11's inventory names three panel
      FILES for what its own text calls three NEW panels beside a rewritten
      Geometry, and the mesh and track spec boxes it also books need a home),
