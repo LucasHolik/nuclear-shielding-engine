@@ -67,6 +67,7 @@
 // old one ends in. Nothing is replaced under a live worker at any point in that
 // - which is the property the sequence was written for.
 
+#include "budget.hpp"
 #include "results_export.hpp"
 #include "run_snapshot.hpp"
 #include "snapshot_publisher.hpp"
@@ -269,6 +270,21 @@ public:
   // this as "restarting" rather than as "stopping".
   bool apply_pending() const { return pending_.has_value(); }
 
+  // --- the memory police (G5-D6, G5d-D6; discharges G3-O4) ------------------
+
+  // The ceiling a run is refused above. Held here because `start()` is the
+  // fence - the panel greys the button on the same function, so the affordance
+  // and the refusal cannot come apart, which is `can_export()`'s argument one
+  // seam over. Set from the environment by main(); the default is 4 GiB, and a
+  // case can set whatever it needs.
+  const MemoryBudget &budget() const { return budget_; }
+  void set_budget(MemoryBudget budget) { budget_ = std::move(budget); }
+
+  // Empty when `scenario` would fit at the current parameters; otherwise the
+  // refusal `start()` would fail with, naming the figure, the copies and the
+  // thread count.
+  std::string refuse_footprint(const sim::Scenario &scenario) const;
+
   // --- what a panel reads ---------------------------------------------------
 
   RunState state() const { return state_; }
@@ -381,6 +397,7 @@ private:
 
   std::shared_ptr<const data::DataSet> data_;
   RunParameters parameters_;
+  MemoryBudget budget_;
   SnapshotRequest request_;
 
   // The scenario an Apply is waiting for the current run to end to start

@@ -469,6 +469,18 @@ int command_validate(const Options &options)
 // How many voxels the chosen axis has, and the middle plane along it. Both
 // are questions only the compiled mesh can answer, which is why the flag's
 // range check happens after the scenario is read rather than at parse.
+//
+// THE APP DEFAULTS TO THE SAME PLANE AND ASSERTS IT RATHER THAN SHARING THIS
+// (Phase 9 G5d-D8), which is the one place that decision does not follow
+// G3c-D11's "one definition, both readers call it". `nse_cli` links the engine
+// and `nse_cli_io` and NOT `nse_app_core` (G5-Q1), so a shared home would have
+// to be the engine - a third engine change in a stage that has declared two,
+// for one division - and the two sides do not take the same input: this reads a
+// compiled `MeshGrid`, the app's reads the plane counts its snapshot already
+// carries. So a case in tests/app/ asserts the app's default index equals this
+// one for the committed cask, and an export at each side's default differs in
+// `seconds` and in nothing else. Same argument `mebibytes` above makes for
+// keeping its own rendering, one seam over.
 struct MeshPlane
 {
   std::size_t count = 0; // voxels along the sliced axis
@@ -637,29 +649,35 @@ int command_run(const Options &options)
     // A MESHED RUN SAYS WHAT IT WILL COST, because a mesh is the first tally
     // whose size is part of the design and the number a user needs is the
     // WHOLE-RUN one: the reduction allocates one copy per pool slot as well as
-    // the master, so a 78 MiB mesh is 860 MiB on eight threads. The multiple
-    // comes from sim::reduction_pool_slots - the same function the reduction
-    // itself sizes the pool with, not a third transcription of it (G3c-D11).
+    // the master, so a 78 MiB mesh is 860 MiB on eight threads.
     //
-    // TWO THINGS ARE CLONED PER SLOT NOW, so the multiple is computed once out
-    // here rather than inside either branch: a mesh and, since G4, a track
-    // recorder.
-    const std::uint64_t copies = nse::sim::reduction_pool_slots(
-        opts.threads, nse::sim::chunk_count(scenario.histories, opts.chunk));
+    // SINCE G5d THE WHOLE FIGURE COMES OFF `sim::run_footprint` (G5d-D5), and
+    // that is what this commit is for. The GUI refuses a run over a memory
+    // budget and has to answer BEFORE compile(), so the arithmetic moved to the
+    // spec side; the figure a user is refused with, the figure they are told
+    // before a run and the number the pool actually allocates are now one
+    // definition with three readers, which is G3c-D11's rule applied to the
+    // reader G3c-D11 could not have. What is still read off the COMPILED mesh
+    // here is its SHAPE - the grid and the bin count - which is a description
+    // and not a cost.
+    const nse::sim::RunFootprint footprint =
+        nse::sim::run_footprint(scenario, opts);
+    const std::uint64_t copies = footprint.copies;
     if(mesh != nullptr)
     {
-      // BOTH HALVES OF THE FIGURE COME FROM THE TALLY LAYER, not just the
-      // multiple: accumulator_mebibytes is the same function MeshTally's cap
-      // refusal quotes, so the number a user is refused with and the number
-      // they are told before a run cannot drift apart the day an accumulator's
-      // size changes. Re-deriving `41` here would have been the third
-      // transcription G3c-D11 exists to prevent, one seam over.
-      const double accumulators = static_cast<double>(mesh->accumulators());
+      // THE RENDERING IS STILL THE TALLY LAYER'S: accumulator_mebibytes is the
+      // same function MeshTally's cap refusal quotes, so the number a user is
+      // refused with and the number they are told before a run cannot drift
+      // apart the day an accumulator's size changes. It takes a COUNT of
+      // accumulators, which is why the footprint hands one back beside its two
+      // byte figures.
+      const double accumulators =
+          static_cast<double>(footprint.mesh_accumulators);
       std::cerr << "  mesh     : " << mesh->grid().nx() << " x "
                 << mesh->grid().ny() << " x " << mesh->grid().nz()
                 << " voxels x " << mesh->bins() << " bin"
                 << (mesh->bins() == 1 ? "" : "s") << ", "
-                << mesh->accumulators() << " accumulators ("
+                << footprint.mesh_accumulators << " accumulators ("
                 << nse::tally::accumulator_mebibytes(accumulators)
                 << " per tally, "
                 << nse::tally::accumulator_mebibytes(
@@ -672,12 +690,15 @@ int command_run(const Options &options)
     // scenario that recorded tracks and had no mesh printed nothing at all
     // about what it was about to reserve - which is the one case where the
     // recorder is the whole of the run's footprint.
+    //
+    // TWO ROUNDINGS AND TWO LINES, which is why the footprint carries the mesh
+    // and the recorder separately: this one keeps a decimal, because 1600000
+    // bytes is 1.5 MiB and "2 MiB" is the wrong answer at a recorder's size.
     if(const nse::transport::TrackRecorder *recorder = setup->recorder();
        recorder != nullptr)
     {
       const nse::transport::TrackCaps &caps = recorder->caps();
-      const double bytes =
-          static_cast<double>(nse::transport::track_reserved_bytes(caps));
+      const double bytes = footprint.track_bytes_per_copy;
       std::cerr << "  tracks   : histories under " << caps.max_histories << ", "
                 << caps.max_vertices << " vertices (" << mebibytes(bytes)
                 << " per recorder, "

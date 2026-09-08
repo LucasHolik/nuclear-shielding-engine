@@ -58,7 +58,13 @@
 # reader every box in the app goes through (G5d-D3). It is in the core for the
 # reason the controller is - a box that refuses a typed "-1" rather than wrapping
 # it to 18446744073709551615 is a rule with a case, and the case needs no window.
+# ... and the `budget`: the GUI's memory police (G5d-D6), which refuses to START
+# a run whose whole-run footprint is over a fixed ceiling. G3-O4 handed the
+# ENFORCEMENT of the pool multiplication to this stage; the arithmetic it
+# enforces on is `sim::run_footprint`, so this file is a policy over an engine
+# function rather than a fourth transcription of it.
 add_library(nse_app_core STATIC
+  budget.cpp
   edit_model.cpp
   preset_materials.cpp
   results_export.cpp

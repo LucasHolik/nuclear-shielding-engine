@@ -1,5 +1,6 @@
 #include <glad/gl.h>
 
+#include "budget.hpp"
 #include "edit_model.hpp"
 #include "nse/version.hpp"
 #include "platform/window.hpp"
@@ -240,6 +241,15 @@ int main(int argc, char **argv)
   // at the top of storage_cask.hpp asked the next reader to preserve by hand.
   // It holds no scenario of its own since G5d: start() takes the model's.
   nse::app::RunController controller(materials.data_handle());
+  // THE MEMORY CEILING A RUN IS REFUSED ABOVE (G5d-D6), read from the
+  // environment here rather than inside the controller, so a case sets a value
+  // instead of a variable. A variable that does not read leaves the default and
+  // carries a message, which the Run panel shows.
+  const nse::app::MemoryBudget budget =
+      nse::app::memory_budget_from_environment();
+  if(!budget.message.empty())
+    std::fprintf(stderr, "budget: %s\n", budget.message.c_str());
+  controller.set_budget(budget);
 
   try
   {

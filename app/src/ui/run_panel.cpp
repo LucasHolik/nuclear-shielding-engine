@@ -1,5 +1,6 @@
 #include "ui/run_panel.hpp"
 
+#include "budget.hpp"
 #include "edit_model.hpp"
 #include "run_controller.hpp"
 #include "ui/edit_widgets.hpp"
@@ -59,11 +60,40 @@ bool RunPanel::draw(EditModel &model, RunController &controller)
 
   ImGui::Separator();
 
+  // WHAT THIS RUN WILL COST, BEFORE IT IS STARTED (G5-D6, G5d-D6). Every figure
+  // here is `sim::run_footprint`'s - the same function the CLI's pre-run block
+  // prints from and the same one the refusal below is computed on, so the
+  // number a user is told and the number they are refused with cannot differ.
+  const sim::RunFootprint footprint =
+      sim::run_footprint(model.scenario(), controller.options());
+  if(footprint.total_bytes > 0.0)
+  {
+    ImGui::Text("footprint: %s across %llu copies",
+                format_bytes(footprint.total_bytes).c_str(),
+                static_cast<unsigned long long>(footprint.copies));
+    ImGui::SetItemTooltip("The reduction holds one copy of every mesh and "
+                          "recorder per pool slot as well as the master, so "
+                          "the thread count multiplies what a mesh costs.");
+  }
+  // REFUSED, NOT WARNED: the button is greyed on the same function `start()`
+  // fails with, so the affordance and the refusal cannot come apart.
+  const std::string over_budget = controller.refuse_footprint(model.scenario());
+  if(!over_budget.empty())
+  {
+    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
+                       over_budget.c_str());
+  }
+  if(!controller.budget().message.empty())
+    ImGui::TextWrapped("%s", controller.budget().message.c_str());
+
+  ImGui::Separator();
+
   // RUN IS GREYED ON THE SCENARIO'S OWN PROBLEMS AND NOT ON THE OTHER LIST
   // (G5d-D4): a rule the user can fix by typing blocks the button; a library
   // that did not load is a condition of this installation, and the refusal for
-  // it comes from compile(), through the controller's message.
-  const bool runnable = model.runnable();
+  // it comes from compile(), through the controller's message. It is greyed on
+  // the memory ceiling too, which is the enforcement G3-O4 handed to the GUI.
+  const bool runnable = model.runnable() && over_budget.empty();
   ImGui::BeginDisabled(busy || !runnable);
   if(ImGui::Button("Run"))
     controller.start(model.scenario());
