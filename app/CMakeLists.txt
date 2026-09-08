@@ -22,6 +22,7 @@ add_executable(nse_app
   src/platform/window.cpp
   src/ui/ui.cpp
   src/ui/attenuation_panel.cpp
+  src/ui/edit_widgets.cpp
   src/ui/geometry_panel.cpp
   src/ui/run_panel.cpp
   src/ui/results_panel.cpp

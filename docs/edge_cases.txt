@@ -3347,3 +3347,58 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   a number no history produced. An infinite R never reaches an error bar
   either - the view-model's `flux_error` is zero wherever R is not finite,
   because a bar of infinite length is a plot that draws nothing at all.
+
+* APPLY WHILE A RUN IS GOING DISCARDS THE HISTORIES ALREADY RUN, AND ASKS FIRST
+  (Phase 9 G5d, D11 / G5-D5). The edit model owns THE scenario the app is
+  editing and `RunController::start()` takes a COPY of it, so an edit made
+  during a run reaches nothing the worker is holding - it is the pending
+  scenario D11 asks for, and what makes it pending is that nothing has copied
+  it yet. Pressing "Apply & restart" therefore cancels the run in flight and
+  starts the edited scenario once that cancel has landed: the partial run's
+  histories are thrown away rather than mixed into a result belonging to a
+  different scenario.
+  ACCEPTABLE and the alternative is not: a TallySet accumulates and is never
+  cleared, so folding a second scenario's histories into the first's tallies
+  would produce a mean of two different runs under one confident error bar,
+  which is the defect the spent-setup rule exists to prevent one seam over. The
+  confirm dialogue is what makes the cost visible; the cancel is polled before
+  each chunk claim, so the restart happens on the next chunk boundary rather
+  than at once.
+  THE WAIT IS SPREAD OVER FRAMES rather than taken inside the frame the button
+  was pressed in, which is Stop's own argument (a wait() there would freeze the
+  window for a chunk and be indistinguishable from a hang). The ORDER G5-D5
+  asks for is unchanged - cancel, wait, replace, restart - and no scenario is
+  ever replaced under a live worker.
+
+* A NUMERIC BOX THAT DOES NOT READ KEEPS THE TEXT AND CHANGES NOTHING (Phase 9
+  G5d-D3). Every numeric box in the app is a TEXT box over one reader in
+  `nse_app_core`, because `ImGui::InputScalar` cannot be made to refuse - it
+  parses a U64 box with `sscanf("%llu")`, so a typed "-1" arrived as
+  18446744073709551615, and the threads box CLAMPED one to 0, which means
+  "every core". A refused entry now leaves the model exactly as it was, keeps
+  the characters the user typed, and shows the reader's reason under the box.
+  ACCEPTABLE and deliberate in three visible ways: nothing is filtered as it is
+  typed (a filter that swallowed the minus sign would be the same substitution
+  one layer earlier); the box keeps a refused entry until it reads, so it does
+  not silently snap back to the model's value; and a leading minus is
+  legitimate in a MEASUREMENT box (a corner at -50 cm) and refused in a COUNT
+  box, which is why the reader has two entry points rather than one with a
+  flag. The non-finite spellings ("inf", "nan") are refused everywhere, because
+  no scenario file can carry one.
+
+* THE VALIDATOR'S MESSAGES ARE SPLIT IN TWO BY THE SENTENCE THEY CARRY (Phase 9
+  G5d-D4). `sim::validate()` consults the DataSet "only for availability
+  questions ... never for physics", and the app shows those separately: a rule
+  about the SCENARIO greys the Run button, a rule about this INSTALLATION
+  ("neutron.bin ... did not load") does not, because a user cannot fix it by
+  typing and the refusal for it comes from compile(). The split is read out of
+  the messages - every availability rule says "did not load", and no scenario
+  rule can, since a scenario cannot fail to load.
+  ACCEPTABLE, with the exposure named: on a COMPLETE DataSet the question does
+  not arise at all (no availability rule can fire, so the split is exact by
+  construction), and that is every ordinary installation and every CI job but
+  the app-smoke run's second arm. Where a library really is missing, a reworded
+  engine message would move a message from one list to the other rather than
+  lose it - so a case validates the committed cask against a data directory
+  that does not exist and requires the two lists together to be exactly what
+  validate() returned, with every "did not load" message in the second.

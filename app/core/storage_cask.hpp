@@ -52,9 +52,16 @@ struct StorageCask
     std::array<float, 3> color{}; // wireframe colour in the scene view
   };
 
-  // The scenario as loaded, verbatim. The editable model in G5d starts here,
-  // and the RunController is handed a copy of it.
+  // The scenario as loaded, verbatim. SINCE G5d IT IS THE EDIT MODEL'S SEED
+  // AND NOT THE APP'S WORKING COPY (G5d-D1): the model owns the scenario the
+  // app edits and runs, and what is left here is the load - this value, and
+  // why it failed.
   nse::sim::Scenario scenario;
+  // The cells as the renderer and the table need them. DERIVED, and re-derived
+  // whenever the model's shells move (G5d-D9): a list built once at startup
+  // would keep drawing the file's geometry while every panel showed the edited
+  // one, which is the half of G5-D10's fence ("from whatever shells the
+  // scenario currently holds") that a startup-time list cannot keep.
   std::vector<Cell> cells;
 
   // Why there is nothing to draw, in the user's terms. Empty when the file
@@ -72,5 +79,16 @@ struct StorageCask
 // listing are available in exactly the configuration the app-smoke job's second
 // arm runs in - a data directory that does not exist.
 StorageCask make_storage_cask(const std::filesystem::path &scenario_path);
+
+// The cells a scenario describes: one per shell, in scenario order, with the
+// display colour that shell index carries. Pure and total - it resolves
+// material names and reads fields, and asks nothing of a DataSet.
+//
+// IT IS A FUNCTION SINCE G5d BECAUSE THE ANSWER MOVES (G5d-D9). `make_storage_
+// cask` calls it once at load; the frame loop calls it again whenever the edit
+// model's shells differ from the ones the picture was built from, which is what
+// keeps the wireframe and the table showing the scenario the app would run.
+std::vector<StorageCask::Cell>
+scenario_cells(const nse::sim::Scenario &scenario);
 
 } // namespace nse::app

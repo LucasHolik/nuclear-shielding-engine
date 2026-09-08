@@ -1,0 +1,229 @@
+#pragma once
+
+// EditModel (Phase 9 G5d-D1 - G5d-D4): THE scenario the app is editing, the
+// live validation over it, and the reader every numeric box goes through.
+//
+// ONE WORKING SCENARIO, AND THIS IS IT (G5d-D1). Until G5d the app carried
+// three copies of one value - the cask's verbatim load, the controller's copy
+// taken at construction, and the cylinder list main() built once before the
+// loop - and none of them could be edited, which is what kept that arrangement
+// honest. The moment a panel can type into one, three copies are three answers
+// to "what is this app about to run". So: the model owns the scenario, the
+// cask keeps only what it DERIVES from one (cells, colours, labels - re-derived
+// when it changes), and `RunController::start()` takes the model's scenario BY
+// VALUE. That is not a new mechanism; it is the one start() already used for
+// `histories` and `seed`, applied to the whole value.
+//
+// WHICH MAKES THE PENDING SCENARIO A CONSEQUENCE RATHER THAN A SECOND BUFFER.
+// D11 asks that an edit made during a run stage into a PENDING scenario, so a
+// run's results belong to exactly one scenario. Here the model IS the pending
+// scenario while a run is in flight, and what makes it pending is that nothing
+// has copied it yet: an edit lands here and reaches no compiled RunSetup,
+// whatever the run is doing. G5-D5's dangerous case - a setup replaced under a
+// live worker - is therefore not a rule anybody has to keep, it is a state that
+// cannot be reached from here.
+//
+// THE DIRTY FLAG IS AGAINST THE LAST SAVED VALUE, not against the running one
+// (G5d-D1), because `Scenario` has `operator==` and the file model at A12 is
+// the thing that needs the answer. This file ships the comparison; A12 ships
+// the thing that clears it.
+//
+// VALIDATION IS LIVE, TOTAL AND SPLIT IN TWO (G5d-D4). `sim::validate()` runs
+// every frame - no caching, because a cached validation is a rule about when
+// to invalidate, which is a second thing to get wrong - and its messages land
+// in one of TWO lists:
+//   * PROBLEMS: rules about the SCENARIO ("shell 3's outer radius does not
+//     exceed shell 2's"), which the user can fix by typing. Run and Apply are
+//     greyed on this list alone;
+//   * UNAVAILABLE: rules about this INSTALLATION ("this scenario needs
+//     neutron.bin, which did not load"), which they cannot. In the app-smoke
+//     job's second arm every scenario carries these, and a list that presented
+//     "neutron.bin did not load" beside "shell 3 has no volume" would show a
+//     machine problem and a typing mistake as the same kind of thing. A run is
+//     still refused - by compile(), through the controller's message, which is
+//     where G5-D4 puts every engine failure (G5-O5's other direction).
+// IT IS THE ENGINE'S SPLIT AND NOT A NEW ONE: `validate()`'s own header says
+// `data` is consulted "only for availability questions ... never for physics",
+// and `is_availability_message` below reads that distinction out of the
+// messages rather than restating the seven rules that produce them.
+
+#include "nse/data/data_set.hpp"
+#include "nse/sim/scenario.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nse::app
+{
+
+// --- the numeric reader every box goes through (G5d-D3) --------------------
+//
+// WHY A READER AND NOT A WIDGET SETTING. `ImGui::InputScalar` cannot be made to
+// refuse: it parses a U64 box with `sscanf("%llu")`, which is `strtoull`'s
+// reading of a leading minus, so a typed "-1" arrives as
+// 18446744073709551615 - the wrap `refuse_parameters` turns down one file away
+// and the one `--autorun`'s own reader refuses in as many words ("never guess,
+// hard-error instead"). Its sibling defect is the threads box, which CLAMPED a
+// negative to 0 and 0 means "every core": a value silently substituted, which
+// is the same defect wearing the opposite sign.
+//
+// So every numeric box in this app is a TEXT box over these functions. A
+// refused keystroke leaves the model alone, keeps the characters the user
+// typed, and carries the reader's message; nothing is ever clamped and nothing
+// is ever substituted.
+//
+// THE MESSAGE NAMES NO FIELD, deliberately: a panel prefixes it with the label
+// it drew, so one reader serves the source's eleven boxes, the mesh's ten and
+// three per shell without knowing what any of them is called.
+
+struct NumberRead
+{
+  bool ok = false;
+  // Why the text does not read, in the user's terms. Empty when it does.
+  std::string message;
+};
+
+// A count. Refuses: empty, a leading sign, trailing rubbish, and a value past
+// the top of the type - never wrapped, never clamped.
+NumberRead read_u64(std::string_view text, std::uint64_t &out);
+// The same reader, held to a narrower type. `read_unsigned` is the threads
+// box's and refuses what it cannot hold rather than taking the low bits.
+NumberRead read_unsigned(std::string_view text, unsigned &out);
+NumberRead read_size(std::string_view text, std::size_t &out);
+
+// A measurement. A LEADING MINUS IS LEGITIMATE HERE and that is the whole
+// difference from the three above: a box corner at -50 cm and a source at
+// z = -3 are ordinary values, where a count of -1 is not. Refuses: empty,
+// trailing rubbish, a magnitude no double can hold, and the non-finite
+// spellings ("inf", "nan"), which no scenario file can carry (R25, R17) and
+// which a box is the only way to type.
+//
+// LOCALE-PROOF, on the scenario writer's own argument: the text is read
+// through a classic-locale stream rather than `strtod`, because a GUI process
+// may be running under a comma-decimal global locale and this is a number the
+// user typed beside one the app printed.
+NumberRead read_double(std::string_view text, double &out);
+
+// The text a box starts from - the model's value, rendered so that reading it
+// back gives the same bits. Written here rather than shared with
+// `scenario_io.cpp`'s formatter, which is file-private, and on the CLI's own
+// precedent for its `mebibytes`: this is a DISPLAY spelling, and the property
+// it has to keep is the round trip below, which a case asserts.
+std::string number_text(std::uint64_t value);
+std::string number_text(double value);
+
+// One numeric box's state: the characters the user has typed and the reader's
+// refusal, if they do not read.
+//
+// IT IS CORE STATE AND NOT PANEL STATE, because the rule "a refused keystroke
+// leaves the field alone and says so" is a rule about the MODEL, and a panel
+// that held the buffer would be the place that rule could be forgotten.
+struct NumberBox
+{
+  // Long enough for any number this app edits (a 17-digit double plus its
+  // exponent, or a 20-digit u64) and short enough to live in the map by value.
+  std::array<char, 64> text{};
+  std::string message;
+  // Was this box the focused widget when it was last drawn? The seeding rule
+  // needs the answer and ImGui's own is in its INTERNAL header, which app/src
+  // is welcome to but this file is not going near for one bool - so the widget
+  // records what it saw and the rule reads it. One frame behind, which is the
+  // right side to be on: the frame a user clicks INTO a box is a frame the box
+  // should still be showing the model's value.
+  bool focused = false;
+
+  // Replace the text, truncating at the buffer (nothing this app formats
+  // reaches it).
+  void set(std::string_view value);
+  // The characters up to the terminator - what the reader is handed.
+  std::string_view view() const;
+};
+
+// The boxes one panel is showing, keyed by the label it drew them with. A box
+// appears on first use, so a panel adds a field by drawing it.
+class NumberBoxes
+{
+public:
+  NumberBox &box(std::string_view key);
+
+private:
+  std::map<std::string, NumberBox, std::less<>> boxes_;
+};
+
+// --- the split validate() already makes ------------------------------------
+
+// Is this message about what this INSTALLATION has, rather than about what the
+// scenario says? The seven rules that consult the DataSet all report a library
+// that "did not load" (validate()'s availability half, scenario_validate.cpp
+// R9/R11/R13/R14), and this is that marker read out.
+//
+// ON A COMPLETE DataSet THE QUESTION DOES NOT ARISE, and `EditModel` uses that
+// rather than this: a DataSet with every library open produces no availability
+// message at all, so the split is exact by construction wherever the data is
+// present, which is every ordinary install and every job but the smoke run's
+// second arm.
+bool is_availability_message(std::string_view message);
+
+// --- the model -------------------------------------------------------------
+
+class EditModel
+{
+public:
+  // `data` is SHARED with the RunController, from `PresetMaterials`, which is
+  // where that invariant already lives. It may be a DataSet that failed to
+  // load - that is the app's non-fatal contract (G1-D2), and it surfaces here
+  // as the `unavailable()` list rather than as a constructor that throws.
+  EditModel(std::shared_ptr<const data::DataSet> data, sim::Scenario scenario);
+
+  // What the app is about to run, and what a panel draws.
+  const sim::Scenario &scenario() const { return scenario_; }
+
+  // What a widget writes through. NO BOOKKEEPING, AND THAT IS DELIBERATE:
+  // `dirty()` is a comparison against the saved value and the derived cells are
+  // compared too, so there is no "changed" flag for a caller to forget to set
+  // and none to be set spuriously by a panel that hands this out every frame.
+  sim::Scenario &edit() { return scenario_; }
+
+  // Re-run validate() over the current scenario. Called once per frame, at
+  // frame start, before anything draws (G5d-D4).
+  void refresh();
+
+  // What the user can fix by typing. Run and Apply are greyed on this.
+  const std::vector<std::string> &problems() const { return problems_; }
+  // What this installation cannot serve. Reported as what it is; a run is
+  // refused by compile() rather than here.
+  const std::vector<std::string> &unavailable() const { return unavailable_; }
+  // Would a run be allowed to start, as far as the SCENARIO is concerned?
+  bool runnable() const { return problems_.empty(); }
+
+  // --- the file model's half (A12 clears it, A9 computes it) ---------------
+
+  // Against the LAST SAVED VALUE, not against the running one.
+  bool dirty() const { return !(scenario_ == saved_); }
+  const sim::Scenario &saved() const { return saved_; }
+  // The scenario was written out (or opened): this value is now the file's.
+  void mark_saved();
+  // Back to the last saved value, messages included.
+  void revert();
+  // A different scenario entirely - Open, at A12. It arrives SAVED, because it
+  // is what the file says.
+  void replace(sim::Scenario scenario);
+
+private:
+  std::shared_ptr<const data::DataSet> data_;
+  sim::Scenario scenario_;
+  sim::Scenario saved_;
+  std::vector<std::string> problems_;
+  std::vector<std::string> unavailable_;
+  // Every library open? Then no message validate() produces is an availability
+  // one, and the split needs no marker at all.
+  bool data_complete_ = false;
+};
+
+} // namespace nse::app

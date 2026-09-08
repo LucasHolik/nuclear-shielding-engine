@@ -1,5 +1,6 @@
 #include <glad/gl.h>
 
+#include "edit_model.hpp"
 #include "nse/version.hpp"
 #include "platform/window.hpp"
 #include "preset_materials.hpp"
@@ -226,12 +227,19 @@ int main(int argc, char **argv)
   if(!cask.error.empty())
     std::fprintf(stderr, "scenario: %s\n", cask.error.c_str());
 
+  // THE ONE WORKING SCENARIO (G5d-D1). The cask is the LOAD - its verbatim
+  // scenario and why it failed - and this is the value the app edits, runs and
+  // (at G5e) saves. It holds the same DataSet handle the controller does, which
+  // is what lets it call validate() every frame.
+  nse::app::EditModel model(materials.data_handle(), cask.scenario);
+
   // THE ONE OWNER OF THE ONE COMPILED RUN (G5-D5). It takes a SHARED handle on
   // the data rather than a reference, so "the data outlives every RunSetup
   // compiled against it" is a property of the types instead of the order these
   // two locals are declared in - which is what the paragraph that used to sit
   // at the top of storage_cask.hpp asked the next reader to preserve by hand.
-  nse::app::RunController controller(materials.data_handle(), cask.scenario);
+  // It holds no scenario of its own since G5d: start() takes the model's.
+  nse::app::RunController controller(materials.data_handle());
 
   try
   {
@@ -257,8 +265,11 @@ int main(int argc, char **argv)
     // anything that stops the pass.
     if(autorun > 0)
     {
-      controller.parameters().histories = autorun;
-      controller.start();
+      // ON THE MODEL, because `histories` is a SCENARIO field (G5d-D2) and this
+      // flag reaches it through no box at all - which is the case
+      // `refuse_parameters` is still the fence for.
+      model.edit().histories = autorun;
+      controller.start(model.scenario());
     }
 
     long rendered = 0;
@@ -271,6 +282,10 @@ int main(int argc, char **argv)
       // swap in the newest published snapshot, which the panels then own for
       // this frame (G5-D3). It never throws - that is the whole of G5-D4.
       controller.poll();
+      // AND THE SCENARIO IS RE-VALIDATED, every frame and with no cache
+      // (G5d-D4): the panels then draw two message lists that are this frame's
+      // answer rather than one taken when something last remembered to ask.
+      model.refresh();
 
       const double now = window.time();
       const float frame_time = static_cast<float>(now - last_time);
@@ -288,7 +303,7 @@ int main(int argc, char **argv)
       // is not a diagnostic, it is a bug.
       if(frames >= 0)
         ui.cycle_focus();
-      ui.draw(scene.texture(), frame_time, materials, cask, controller);
+      ui.draw(scene.texture(), frame_time, materials, cask, model, controller);
 
       int fb_width = 0;
       int fb_height = 0;

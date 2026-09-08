@@ -1,0 +1,558 @@
+// The edit model, its reader and its two message lists (Phase 9 G5d A9).
+//
+// THREE CLAIMS ARE UNDER TEST HERE and they are worth naming, because two of
+// them are refusals that only ever fire on a keystroke:
+//
+//   * EVERY NUMERIC BOX IN THE APP REFUSES WHAT `refuse_parameters` REFUSES, AT
+//     THE BOX (G5d-D3). ImGui's U64 box read a typed "-1" as
+//     18446744073709551615 and the threads box CLAMPED one to 0, which means
+//     "every core" - two of G5b's review findings, both booked here by name.
+//     Neither is a clamp now and neither is a wrap: the reader says why, and
+//     the model keeps the value it had;
+//   * THE WORKING SCENARIO IS THE MODEL'S (G5d-D1), so an edit cannot reach a
+//     run already going. The four `[threads]` cases at the foot of this file
+//     are that claim driven rather than argued - Apply while running, the
+//     scenario replaced under a live run, cancel-then-apply-then-run-again, and
+//     the model destroyed with an edit outstanding;
+//   * A MACHINE PROBLEM IS NOT A TYPING MISTAKE (G5d-D4). validate() consults
+//     the DataSet "only for availability questions", and the model reads that
+//     distinction out into two lists: Run is greyed on the first alone.
+//
+// THE COMMITTED CASK IS THE FIXTURE, as everywhere else in this directory, and
+// the history counts are chosen against its ~25 ms a history: the cases that
+// drive a run to completion use tens, and the ones about a run STILL GOING use
+// a count nothing can reach and end on the next chunk boundary.
+
+#include "app_run_fixture.hpp"
+#include "edit_model.hpp"
+#include "run_controller.hpp"
+
+#include "nse/data/data_set.hpp"
+#include "nse/sim/run_options.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+using nse::app::EditModel;
+using nse::app::NumberBox;
+using nse::app::NumberBoxes;
+using nse::app::NumberRead;
+using nse::app::RunController;
+using nse::app::RunState;
+using nse::sim::Scenario;
+
+namespace
+{
+
+using nse_test_app::drain;
+
+// A data directory that was never created, UNDER THE REPOSITORY'S OWN data/
+// rather than in the system temp directory: /tmp is shared, so a name there is
+// one any other process can create underneath a REQUIRE.
+std::filesystem::path absent_data_dir()
+{
+  return std::filesystem::path(NSE_TEST_DATA_DIR) / "nse-no-such-data-dir";
+}
+
+// Run until the controller reports it is transporting, or give up. The runaway
+// guard is `drain`'s argument: a case that hung would cost a whole CI job.
+bool wait_for_progress(RunController &controller)
+{
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while(controller.progress().histories_done == 0 && controller.busy() &&
+        std::chrono::steady_clock::now() < deadline)
+  {
+    controller.poll();
+    std::this_thread::yield();
+  }
+  return controller.progress().histories_done > 0;
+}
+
+} // namespace
+
+TEST_CASE("edit model: a count box refuses what it cannot read", "[app][edit]")
+{
+  std::uint64_t value = 7;
+
+  SECTION("a leading minus is refused, not wrapped")
+  {
+    // WHAT AN ImGui U64 BOX USED TO DO WITH THIS EXACT TEXT: parse it with
+    // sscanf("%llu") and hand back 18446744073709551615.
+    const NumberRead read = nse::app::read_u64("-1", value);
+    CHECK_FALSE(read.ok);
+    CHECK(read.message.find("negative") != std::string::npos);
+    CHECK(value == 7); // the model is not written while the text does not read
+  }
+
+  SECTION("empty is a message rather than a zero")
+  {
+    const NumberRead read = nse::app::read_u64("", value);
+    CHECK_FALSE(read.ok);
+    CHECK_FALSE(read.message.empty());
+    CHECK(value == 7);
+  }
+
+  SECTION("trailing rubbish is refused rather than truncated")
+  {
+    const NumberRead read = nse::app::read_u64("12x", value);
+    CHECK_FALSE(read.ok);
+    CHECK(read.message.find("trailing") != std::string::npos);
+    CHECK(value == 7);
+  }
+
+  SECTION("past the top of the type is refused rather than saturated")
+  {
+    // strtoull SUBSTITUTES ULLONG_MAX here and sets ERANGE, which is the
+    // silently-substituted value this project turns down everywhere in its
+    // input handling.
+    const NumberRead read =
+        nse::app::read_u64("18446744073709551616", value); // 2^64
+    CHECK_FALSE(read.ok);
+    CHECK(read.message.find("larger") != std::string::npos);
+    CHECK(value == 7);
+  }
+
+  SECTION("the largest value a box can hold reads")
+  {
+    const NumberRead read = nse::app::read_u64("18446744073709551615", value);
+    CHECK(read.ok);
+    CHECK(read.message.empty());
+    CHECK(value == std::numeric_limits<std::uint64_t>::max());
+  }
+
+  SECTION("surrounding space is the user's typing, not their intent")
+  {
+    const NumberRead read = nse::app::read_u64("  1024  ", value);
+    CHECK(read.ok);
+    CHECK(value == 1024);
+  }
+}
+
+TEST_CASE("edit model: a threads box refuses a negative rather than making it "
+          "every core",
+          "[app][edit]")
+{
+  // G5b's OTHER deferred finding, and it is the same defect wearing the
+  // opposite sign: the panel used to CLAMP a negative to 0, and 0 means "every
+  // core" (reduction_workers). A value the user did not type, chosen for them.
+  unsigned threads = 4;
+  const NumberRead negative = nse::app::read_unsigned("-1", threads);
+  CHECK_FALSE(negative.ok);
+  CHECK(threads == 4);
+
+  // AND REFUSED RATHER THAN TRUNCATED at the narrower type: taking the low bits
+  // of a number that does not fit is the same substitution one width down.
+  unsigned narrow = 4;
+  const NumberRead wide = nse::app::read_unsigned("4294967296", narrow); // 2^32
+  CHECK_FALSE(wide.ok);
+  CHECK(narrow == 4);
+
+  CHECK(nse::app::read_unsigned("0", threads).ok);
+  CHECK(threads == 0); // typed on purpose, which is what "every core" is
+
+  std::size_t voxels = 8;
+  CHECK_FALSE(nse::app::read_size("-2", voxels).ok);
+  CHECK(voxels == 8);
+  CHECK(nse::app::read_size("64", voxels).ok);
+  CHECK(voxels == 64);
+}
+
+TEST_CASE("edit model: a measurement box takes a minus sign and refuses the "
+          "rest",
+          "[app][edit]")
+{
+  // THE ONE PLACE A MINUS IS LEGITIMATE. A box corner at -50 cm and a source at
+  // z = -3 are ordinary values, which is why the double reader is a different
+  // function rather than the same one with a flag.
+  double value = 1.0;
+  REQUIRE(nse::app::read_double("-50", value).ok);
+  CHECK(value == -50.0);
+  REQUIRE(nse::app::read_double("6.25e-3", value).ok);
+  CHECK(value == 6.25e-3);
+
+  value = 1.0;
+  CHECK_FALSE(nse::app::read_double("", value).ok);
+  CHECK_FALSE(nse::app::read_double("abc", value).ok);
+  CHECK_FALSE(nse::app::read_double("1.5 cm", value).ok);
+  // A MAGNITUDE NO DOUBLE HOLDS, and the two non-finite spellings a box is the
+  // only way to type: validate() refuses a non-finite in every field that
+  // carries one (R17, R25, R28) because no scenario file can spell it, so the
+  // box refuses it where it is typed.
+  CHECK_FALSE(nse::app::read_double("1e999", value).ok);
+  CHECK_FALSE(nse::app::read_double("inf", value).ok);
+  CHECK_FALSE(nse::app::read_double("nan", value).ok);
+  CHECK(value == 1.0);
+}
+
+TEST_CASE("edit model: the text a box starts from reads back as the same "
+          "number",
+          "[app][edit]")
+{
+  // THE PROPERTY THAT MAKES A BOX SAFE TO TAB THROUGH: the model's value is
+  // rendered, and reading that text back gives the identical bits. Without it,
+  // clicking into a field and out again would quietly round a scenario.
+  for(const double original : {0.1, 1.0 / 3.0, 1e-300, 1.7976931348623157e308,
+                               -6.02214076e23, 0.0, -0.0})
+  {
+    double round_tripped = 42.0;
+    const std::string text = nse::app::number_text(original);
+    INFO("text: " << text);
+    REQUIRE(nse::app::read_double(text, round_tripped).ok);
+    CHECK(round_tripped == original);
+  }
+
+  std::uint64_t count = 0;
+  const std::uint64_t big = std::numeric_limits<std::uint64_t>::max();
+  REQUIRE(nse::app::read_u64(nse::app::number_text(big), count).ok);
+  CHECK(count == big);
+
+  // AND THE BOX ITSELF CARRIES THE TEXT, terminated, whatever it was handed.
+  NumberBoxes boxes;
+  NumberBox &box = boxes.box("histories");
+  box.set("123456");
+  CHECK(box.view() == "123456");
+  box.set("");
+  CHECK(box.view().empty());
+  // The same key is the same box: a panel's buffer survives the frame.
+  boxes.box("histories").set("77");
+  CHECK(boxes.box("histories").view() == "77");
+  CHECK(boxes.box("seed").view().empty());
+}
+
+TEST_CASE("edit model: the working scenario is the model's, and dirty is "
+          "against the last save",
+          "[app][edit][committed]")
+{
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  CHECK_FALSE(model.dirty());
+  CHECK(model.scenario() == model.saved());
+
+  model.edit().histories = 64;
+  CHECK(model.dirty());
+  CHECK(model.scenario().histories == 64);
+  CHECK(model.saved().histories == 8); // the file's value, untouched
+
+  // REVERT IS AGAINST THE SAVED VALUE, which is the whole reason the flag is
+  // computed that way rather than against whatever is running.
+  model.revert();
+  CHECK_FALSE(model.dirty());
+  CHECK(model.scenario().histories == 8);
+
+  model.edit().histories = 64;
+  model.mark_saved();
+  CHECK_FALSE(model.dirty());
+  CHECK(model.saved().histories == 64);
+
+  // A different scenario entirely arrives SAVED, because it is what a file
+  // says (A12's Open takes this path).
+  Scenario other = nse_test_app::cask_scenario(2);
+  other.name = "other";
+  model.replace(other);
+  CHECK_FALSE(model.dirty());
+  CHECK(model.scenario().name == "other");
+}
+
+TEST_CASE("edit model: validation is live, and it is the engine's own",
+          "[app][edit][committed]")
+{
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  CHECK(model.problems().empty());
+  CHECK(model.runnable());
+
+  // A TYPING MISTAKE, of the kind D11 asks Apply to be greyed on.
+  REQUIRE_FALSE(model.scenario().shells.empty());
+  model.edit().shells.front().outer_radius_cm = 0.0;
+  model.refresh();
+  CHECK_FALSE(model.problems().empty());
+  CHECK_FALSE(model.runnable());
+
+  // AND IT IS validate()'s OWN LIST, not a paraphrase: the same scenario put
+  // to the engine gives the same messages in the same order.
+  const std::vector<std::string> engine =
+      nse::sim::validate(model.scenario(), nse_test_app::repo_data());
+  CHECK(model.problems() == engine);
+
+  model.revert();
+  CHECK(model.problems().empty());
+  CHECK(model.runnable());
+}
+
+TEST_CASE("edit model: a machine problem is not a typing mistake",
+          "[app][edit][committed]")
+{
+  // G5d-D4, driven in the configuration it exists for: the app-smoke job's
+  // second arm, where the data directory does not exist and EVERY scenario
+  // carries availability messages.
+  const std::filesystem::path absent = absent_data_dir();
+  REQUIRE_FALSE(std::filesystem::exists(absent));
+  auto data = std::make_shared<const nse::data::DataSet>(absent);
+
+  EditModel model(data, nse_test_app::cask_scenario(8));
+  // The committed cask is a perfectly good scenario; what it cannot get here
+  // is data. So the second list is not empty and the first one is.
+  CHECK_FALSE(model.unavailable().empty());
+  CHECK(model.problems().empty());
+  // AND RUN IS NOT GREYED FOR IT: a library that did not load is refused by
+  // compile(), through the controller's message, which is where G5-D4 puts
+  // every engine failure.
+  CHECK(model.runnable());
+
+  // BOTH LISTS TOGETHER ARE validate()'s, exactly - nothing is dropped in the
+  // split and nothing is invented by it.
+  std::vector<std::string> both = model.problems();
+  both.insert(both.end(), model.unavailable().begin(),
+              model.unavailable().end());
+  const std::vector<std::string> engine =
+      nse::sim::validate(model.scenario(), *data);
+  CHECK(both.size() == engine.size());
+  for(const std::string &message : engine)
+  {
+    INFO("message: " << message);
+    const bool availability = nse::app::is_availability_message(message);
+    const std::vector<std::string> &expected =
+        availability ? model.unavailable() : model.problems();
+    CHECK(std::find(expected.begin(), expected.end(), message) !=
+          expected.end());
+  }
+
+  // AND THE TWO KINDS SIDE BY SIDE, which is the sentence the split exists to
+  // stop being one list: a typing mistake and a missing library at once.
+  model.edit().shells.front().outer_radius_cm = 0.0;
+  model.refresh();
+  CHECK_FALSE(model.problems().empty());
+  CHECK_FALSE(model.unavailable().empty());
+  CHECK_FALSE(model.runnable());
+}
+
+TEST_CASE("edit model: a complete data set has nothing to be unavailable",
+          "[app][edit][committed]")
+{
+  // THE OTHER SIDE OF THE SPLIT, and the reason it is exact where it matters:
+  // every library in the repository's data directory opens, so no rule that
+  // consults the DataSet can fire and the availability list is empty by
+  // construction rather than by matching a sentence.
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  CHECK(model.unavailable().empty());
+
+  // Including for a scenario that asks for everything at once.
+  model.edit().physics.neutrons = true;
+  model.edit().physics.photon_cascade = true;
+  model.edit().physics.coupling = nse::sim::CouplingMode::coupled;
+  model.refresh();
+  CHECK(model.unavailable().empty());
+}
+
+TEST_CASE("edit model: a run takes the scenario by value, so an edit cannot "
+          "reach it",
+          "[app][edit][committed]")
+{
+  // G5d-D1's headline, driven with no threads in sight: what start() compiled
+  // is what start() was handed, and the model moving afterwards moves nothing
+  // the run holds.
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  RunController controller(nse_test_app::repo_data_handle());
+
+  REQUIRE(controller.start(model.scenario()));
+  model.edit().histories = 4096;
+  model.edit().name = "edited";
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.setup() != nullptr);
+  CHECK(controller.setup()->scenario().histories == 8);
+  CHECK(controller.setup()->scenario().name != "edited");
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->histories == 8);
+
+  // AND THE NEXT RUN IS THE EDITED ONE, recompiled because the scenario moved
+  // rather than because anything kept a flag saying so.
+  model.edit().histories = 16;
+  REQUIRE(controller.start(model.scenario()));
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  CHECK(controller.setup()->scenario().name == "edited");
+  CHECK(controller.result()->histories == 16);
+}
+
+TEST_CASE("edit model: Apply stops the run and starts the edited scenario",
+          "[app][edit][threads]")
+{
+  // THE SEQUENCE, IN ORDER, WITH NOTHING REPLACED UNDER A LIVE WORKER (G5-D5).
+  // A history count nothing can reach, so "while it is running" is a fact
+  // rather than a hope; the cancel lands on the next chunk boundary, so this
+  // costs one chunk of 8.
+  constexpr std::uint64_t kUnreachable = 100000;
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(kUnreachable));
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 8;
+  controller.parameters().threads = 2;
+
+  REQUIRE(controller.start(model.scenario()));
+  REQUIRE(wait_for_progress(controller));
+
+  // The edit lands in the model while the worker is going, and reaches nothing
+  // it holds - which is what makes the model the PENDING scenario D11 asks for
+  // rather than a second buffer.
+  model.edit().histories = 16;
+  model.edit().name = "applied";
+  CHECK(controller.setup()->scenario().histories == kUnreachable);
+
+  controller.request_apply(model.scenario());
+  CHECK(controller.apply_pending());
+  CHECK(controller.state() == RunState::cancelling);
+  // The old run is still the one in flight: Apply cancels, it does not replace.
+  CHECK(controller.setup()->scenario().histories == kUnreachable);
+
+  // The frame loop takes it from here: poll() collects the cancelled run and
+  // starts the new one in the frame the old one ends in.
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(120);
+  while((controller.apply_pending() || controller.setup() == nullptr ||
+         controller.setup()->scenario().histories == kUnreachable) &&
+        std::chrono::steady_clock::now() < deadline)
+  {
+    controller.poll();
+    std::this_thread::yield();
+  }
+  REQUIRE_FALSE(controller.apply_pending());
+  REQUIRE(drain(controller));
+
+  CHECK(controller.state() == RunState::finished);
+  CHECK(controller.message().empty());
+  REQUIRE(controller.setup() != nullptr);
+  CHECK(controller.setup()->scenario().name == "applied");
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->histories == 16);
+  CHECK_FALSE(controller.result()->cancelled);
+}
+
+TEST_CASE("edit model: the scenario replaced under a live run is the model's, "
+          "not the run's",
+          "[app][edit][threads]")
+{
+  // WHAT G5e's OPEN WILL TAKE, booked here rather than at A12 because the
+  // dangerous half is the run, not the file: replacing the whole working
+  // scenario mid-run must leave the worker's compiled setup exactly where it
+  // was, and the run must finish as itself.
+  constexpr std::uint64_t kHistories = 32;
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(kHistories));
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 4;
+  controller.parameters().threads = 2;
+
+  REQUIRE(controller.start(model.scenario()));
+
+  Scenario opened = nse_test_app::cask_scenario(4);
+  opened.name = "opened";
+  model.replace(opened);
+  CHECK_FALSE(model.dirty());
+  CHECK(controller.setup()->scenario().histories == kHistories);
+
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->histories == kHistories);
+  CHECK(controller.setup()->scenario().name != "opened");
+}
+
+TEST_CASE("edit model: cancel then apply then run again",
+          "[app][edit][threads]")
+{
+  // THE ONE THAT CATCHES A CONTROLLER THAT SURVIVES A CANCEL BY WEDGING
+  // ITSELF. Stop by hand, let it land, THEN apply an edit, then run once more:
+  // three transitions through the same state machine with a live worker in the
+  // middle of the first.
+  constexpr std::uint64_t kUnreachable = 100000;
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(kUnreachable));
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 8;
+  controller.parameters().threads = 2;
+
+  REQUIRE(controller.start(model.scenario()));
+  REQUIRE(wait_for_progress(controller));
+  controller.request_stop();
+  CHECK_FALSE(controller.apply_pending()); // a Stop is not an Apply
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->cancelled);
+
+  // APPLY WITH NOTHING TO STOP IS SIMPLY A START, which is the arm that would
+  // otherwise sit in `pending_` waiting for a run that already ended.
+  model.edit().histories = 8;
+  controller.request_apply(model.scenario());
+  CHECK_FALSE(controller.apply_pending());
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->histories == 8);
+  CHECK_FALSE(controller.result()->cancelled);
+
+  // And a plain Run after all that still works.
+  model.edit().histories = 16;
+  REQUIRE(controller.start(model.scenario()));
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::finished);
+  CHECK(controller.result()->histories == 16);
+}
+
+TEST_CASE("edit model: the model goes away under a live run with an edit "
+          "outstanding",
+          "[app][edit][threads]")
+{
+  // G5b's A4 already drives the CONTROLLER destroyed mid-run; what this adds is
+  // the MODEL going away underneath it, with an Apply outstanding that names a
+  // scenario the controller has taken a copy of. If the controller held a
+  // reference to the model's value rather than a copy, this is where it would
+  // read freed memory - which is why the case carries [threads] and sits inside
+  // the tsan job's selection.
+  constexpr std::uint64_t kUnreachable = 100000;
+  std::uint64_t seen = 0;
+  bool still_running = false;
+  {
+    RunController controller(nse_test_app::repo_data_handle());
+    controller.parameters().chunk = 8;
+    controller.parameters().threads = 2;
+    {
+      EditModel model(nse_test_app::repo_data_handle(),
+                      nse_test_app::cask_scenario(kUnreachable));
+      REQUIRE(controller.start(model.scenario()));
+      REQUIRE(wait_for_progress(controller));
+      // A SHORT RUN TO RESTART INTO: the first run is one nothing can reach so
+      // that "mid-run" is a fact, and the second is eight histories so that
+      // driving it to the end costs a chunk rather than an afternoon.
+      model.edit().name = "pending";
+      model.edit().histories = 8;
+      controller.request_apply(model.scenario());
+      seen = controller.progress().histories_done;
+      still_running = controller.busy();
+      // ... and the model is gone, with the Apply still outstanding.
+    }
+    CHECK(controller.apply_pending());
+    // The pending scenario is the controller's own copy, so the restart it
+    // drives is a run of a value nothing else owns any more.
+    REQUIRE(drain(controller, 300.0));
+    REQUIRE(controller.setup() != nullptr);
+    CHECK(controller.setup()->scenario().name == "pending");
+  }
+  CHECK(seen > 0);
+  CHECK(seen < kUnreachable);
+  CHECK(still_running);
+}

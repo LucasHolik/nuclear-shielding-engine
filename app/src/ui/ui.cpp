@@ -43,7 +43,7 @@ void Ui::begin_frame()
 
 void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
               const PresetMaterials &materials, const StorageCask &cask,
-              RunController &controller)
+              EditModel &model, RunController &controller)
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
@@ -147,7 +147,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
 
   // THE PANELS REPORT THEIR OWN BODIES, because only they know: each calls
   // Begin itself, and Begin's answer is the thing being counted.
-  count(kRun, run_panel_.draw(controller));
+  count(kRun, run_panel_.draw(model, controller));
   count(kResults, results_panel_.draw(controller));
   count(kAttenuation, attenuation_panel_.draw(materials));
   count(kGeometry, geometry_panel_.draw(cask, controller));

@@ -202,13 +202,13 @@ struct FinishedRun
 FinishedRun finished_run(std::uint64_t histories = 24)
 {
   FinishedRun run;
-  run.controller = std::make_unique<RunController>(
-      nse_test_app::repo_data_handle(), nse_test_app::cask_scenario(histories));
+  run.controller =
+      std::make_unique<RunController>(nse_test_app::repo_data_handle());
   // THE CLI's OWN DEFAULTS, and that is the point rather than a convenience:
   // one thread and the engine's chunk are what `nse_cli run` uses, which is
   // the pair the byte-identity at this part's close compares.
   run.controller->parameters().chunk = 8;
-  REQUIRE(run.controller->start());
+  REQUIRE(run.controller->start(nse_test_app::cask_scenario(histories)));
   REQUIRE(nse_test_app::drain(*run.controller));
   REQUIRE(run.controller->state() == RunState::finished);
   REQUIRE(run.controller->frame() != nullptr);
@@ -479,8 +479,7 @@ TEST_CASE("results: no run yet is empty rather than zero", "[app][results]")
   CHECK(std::string(view.state_name) == "idle");
 
   // And the controller before its first Run is exactly that pair of nulls.
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(4));
+  RunController controller(nse_test_app::repo_data_handle());
   CHECK(controller.frame() == nullptr);
   CHECK(controller.invariants() == nullptr);
 }
@@ -727,12 +726,11 @@ TEST_CASE("results: the frame and its labels are always the same run's",
   // is what the previous two parts each said about something a review then
   // found a hole in. There must be no state in which a panel holds one run's
   // numbers and another run's labels.
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(8));
+  RunController controller(nse_test_app::repo_data_handle());
   CHECK(controller.frame() == nullptr);
   CHECK(controller.invariants() == nullptr);
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(nse_test_app::cask_scenario(8)));
   // From the moment a run exists the labels do, whether or not a callback has
   // landed yet - so a frame without invariants is unreachable in either order.
   REQUIRE(controller.invariants() != nullptr);
@@ -748,11 +746,9 @@ TEST_CASE("results: the frame and its labels are always the same run's",
   // created, under the repository's own data/ rather than the system temp
   // directory - /tmp is shared, so a name there is one any other process can
   // create underneath a REQUIRE.
-  RunController broken(
-      std::make_shared<const nse::data::DataSet>(
-          std::filesystem::path(NSE_TEST_DATA_DIR) / "nse-no-such-data-dir"),
-      nse_test_app::cask_scenario(4));
-  CHECK_FALSE(broken.start());
+  RunController broken(std::make_shared<const nse::data::DataSet>(
+      std::filesystem::path(NSE_TEST_DATA_DIR) / "nse-no-such-data-dir"));
+  CHECK_FALSE(broken.start(nse_test_app::cask_scenario(4)));
   CHECK(broken.state() == RunState::failed);
   CHECK(broken.frame() == nullptr);
   CHECK(broken.invariants() == nullptr);
