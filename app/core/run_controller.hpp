@@ -255,6 +255,11 @@ public:
 
   // Raise the cancel flag. Returns in the frame it is called in; the run ends
   // on the next chunk boundary and `poll()` collects it then.
+  //
+  // AND IT CANCELS AN OUTSTANDING APPLY, because after `request_apply()` has
+  // raised the flag the restart is the only part of that press still to happen:
+  // a Stop that left it standing would be a button whose press is followed by
+  // the run starting again.
   void request_stop();
 
   // Apply while running (G5-D5, G5d-D1): cancel the run in flight and start

@@ -120,6 +120,25 @@ bool size_box(NumberBoxes &boxes, const char *label, std::size_t &field)
 bool string_box(NumberBoxes &boxes, const char *label, std::string &field)
 {
   NumberBox &box = prepare(boxes, label, field);
+  // A VALUE THE BUFFER CANNOT HOLD IS SHOWN, NOT OFFERED - the material combo's
+  // own rule one file over, and for the same reason. `NumberBox::set` truncates
+  // at the buffer, which is true of nothing this app FORMATS (a 17-digit double
+  // and its exponent fit twice over) and is not true of text: a name or a label
+  // that arrived from a file longer than the box holds would be drawn
+  // truncated, and the first keystroke in it would write that truncation back
+  // and delete the rest. Editing one is not something this box can do; saying
+  // so is.
+  if(field.size() >= box.text.size())
+  {
+    // The label is empty for the boxes a table draws with an id alone
+    // ("##label2"), so it is a PREFIX rather than a format argument.
+    const std::string named = visible_label(label);
+    const std::string prefix = named.empty() ? std::string() : named + ": ";
+    ImGui::TextDisabled("%s%zu characters, too long to edit here (edit it in "
+                        "the file)",
+                        prefix.c_str(), field.size());
+    return false;
+  }
   bool written = false;
   if(draw(box, label))
   {

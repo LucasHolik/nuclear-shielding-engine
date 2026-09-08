@@ -384,6 +384,15 @@ CsvExport RunController::export_results(const std::filesystem::path &directory)
 
 void RunController::request_stop()
 {
+  // AND STOP MEANS STOP, WHICH INCLUDES AN APPLY THAT HAS NOT STARTED YET. Once
+  // `request_apply` has cancelled the run, the only thing left of it is
+  // `pending_` - so a Stop pressed while the app says "Restarting" would
+  // otherwise raise a cancel flag that is already up and then watch the edited
+  // run start anyway, which is the "a control that quietly does nothing" shape
+  // this project turns down everywhere else. Cleared unconditionally, before
+  // the state test: an Apply outstanding over a run that has already ended is
+  // still an Apply this press is cancelling.
+  pending_.reset();
   if(state_ != RunState::running && state_ != RunState::cancelling)
     return;
   async_.request_cancel();
@@ -404,8 +413,12 @@ void RunController::request_apply(sim::Scenario scenario)
   // this Apply rather than "restart with whatever the model says when the run
   // happens to end": a user who edits again while the old run winds down has
   // made a further edit, not changed the one they applied.
-  pending_ = std::move(scenario);
+  //
+  // THE CANCEL GOES FIRST, because `request_stop()` is also how a Stop cancels
+  // an outstanding Apply - so recording the scenario after it is what keeps
+  // this press from cancelling itself.
   request_stop();
+  pending_ = std::move(scenario);
 }
 
 void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)

@@ -3369,6 +3369,12 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   window for a chunk and be indistinguishable from a hang). The ORDER G5-D5
   asks for is unchanged - cancel, wait, replace, restart - and no scenario is
   ever replaced under a live worker.
+  AND STOP TAKES AN APPLY BACK. Because the wait is spread over frames, an Apply
+  that has raised the cancel flag has one thing of it left - the restart - and
+  Stop clears it, so a user who changes their mind while the panel says
+  "Restarting" gets the run stopped rather than the edited one started. Found in
+  the G5d review pass, where the flag was raised and the restart went ahead
+  anyway.
 
 * A NUMERIC BOX THAT DOES NOT READ KEEPS THE TEXT AND CHANGES NOTHING (Phase 9
   G5d-D3). Every numeric box in the app is a TEXT box over one reader in
@@ -3505,3 +3511,18 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   off, so remembering it would be app state that a save-and-reopen would lose -
   a control that behaves differently in a fresh session is worse than one that
   always starts from the same place.
+
+* A NAME TOO LONG FOR THE BOX IS SHOWN RATHER THAN OFFERED (Phase 9 G5d, found
+  in the review pass). The app's text boxes share the numeric boxes' fixed
+  64-byte buffer, which nothing this app FORMATS can reach - a double at 17
+  significant digits and its exponent fit twice over - and which a scenario
+  NAME or a shell LABEL read from a file can. So a field of 64 characters or
+  more is drawn as a disabled line saying how long it is, and the panel offers
+  no box for it.
+  ACCEPTABLE, and it is the material combo's rule one file over (a shell
+  carrying an inline composition is shown rather than offered a preset list):
+  the alternative is a box seeded with the truncation, whose first keystroke
+  writes that truncation back and deletes the rest of the name silently. What
+  the format allows is unchanged - R1 and R3 bound a name's CHARACTERS and not
+  its length, the writer and the reader carry any length, and editing one of
+  these in the file still works.
