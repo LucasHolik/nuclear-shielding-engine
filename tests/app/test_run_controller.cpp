@@ -172,13 +172,13 @@ TEST_CASE("controller: a run goes idle to finished and the numbers are the "
           "[app][controller][threads]")
 {
   const unsigned threads = GENERATE(unsigned{1}, 4);
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(32));
+  const Scenario scenario = nse_test_app::cask_scenario(32);
+  RunController controller(nse_test_app::repo_data_handle());
 
-  // The parameters open as the scenario's own history count and seed, with the
-  // ENGINE's reduction defaults beside them - the chunk especially, which
-  // selects the summation order and is a compatibility constant.
-  CHECK(controller.parameters().histories == 32);
+  // The parameters are the ENGINE's reduction defaults - the chunk especially,
+  // which selects the summation order and is a compatibility constant. The
+  // history count and the seed are NOT here since G5d-D2: they are the
+  // scenario's own fields, and reach a run through the value start() takes.
   CHECK(controller.parameters().chunk == nse::sim::RunOptions{}.chunk);
   CHECK(controller.state() == RunState::idle);
   CHECK(controller.setup() == nullptr);
@@ -186,7 +186,7 @@ TEST_CASE("controller: a run goes idle to finished and the numbers are the "
 
   controller.parameters().threads = threads;
   controller.parameters().chunk = 8;
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   CHECK(controller.state() == RunState::running);
   // The compiled run exists the moment the run does, which is what the
   // Geometry panel reads its counts off.
@@ -220,10 +220,10 @@ TEST_CASE("controller: a second Run produces the identical numbers, not a "
           "shrunken error bar",
           "[app][controller]")
 {
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(8));
+  Scenario scenario = nse_test_app::cask_scenario(8);
+  RunController controller(nse_test_app::repo_data_handle());
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   REQUIRE(controller.state() == RunState::finished);
   REQUIRE(controller.frame() != nullptr);
@@ -233,7 +233,7 @@ TEST_CASE("controller: a second Run produces the identical numbers, not a "
   const double first_deposited = controller.result()->mean_deposited_energy;
   REQUIRE_FALSE(first_flux.empty());
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   REQUIRE(controller.state() == RunState::finished);
   REQUIRE(controller.frame() != nullptr);
@@ -255,12 +255,12 @@ TEST_CASE("controller: a second Run produces the identical numbers, not a "
   // THAT A RECOMPILE REALLY HAPPENS is visible from the other side: the seed is
   // a SCENARIO field and reaches a run only through compile(), so a new seed
   // that produced the same sample would mean the setup was reused.
-  controller.parameters().seed = controller.parameters().seed + 1;
-  REQUIRE(controller.start());
+  scenario.seed = scenario.seed + 1;
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   REQUIRE(controller.state() == RunState::finished);
   REQUIRE(controller.setup() != nullptr);
-  CHECK(controller.setup()->scenario().seed == controller.parameters().seed);
+  CHECK(controller.setup()->scenario().seed == scenario.seed);
   CHECK(controller.frame()->neutron.flux != first_flux);
 }
 
@@ -273,8 +273,8 @@ TEST_CASE("controller: the shape the Geometry panel lists is the compiled "
   // test, applied to the panel next door). Compared against the setup's own
   // accessors by EQUALITY rather than against numbers written here, so a
   // scenario edit moves both sides at once.
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(8));
+  const Scenario scenario = nse_test_app::cask_scenario(8);
+  RunController controller(nse_test_app::repo_data_handle());
 
   // Before the first Run there is no compiled run, and that is an ANSWER: the
   // panel says "not compiled yet" rather than being handed a null to walk.
@@ -284,7 +284,7 @@ TEST_CASE("controller: the shape the Geometry panel lists is the compiled "
   CHECK(before.surfaces == 0);
   CHECK(before.materials == 0);
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   REQUIRE(controller.setup() != nullptr);
 
@@ -295,7 +295,7 @@ TEST_CASE("controller: the shape the Geometry panel lists is the compiled "
   CHECK(after.materials == controller.setup()->material_count());
   // And the cells are the scenario's shells 1:1, which is what the panel's
   // table lists a row per.
-  CHECK(after.cells == static_cast<int>(controller.scenario().shells.size()));
+  CHECK(after.cells == static_cast<int>(scenario.shells.size()));
   CHECK(after.surfaces > 0);
   CHECK(after.materials > 0);
 }
@@ -314,20 +314,20 @@ TEST_CASE("controller: a box that read a minus sign is refused, not run",
   constexpr std::uint64_t kWrapped =
       static_cast<std::uint64_t>(-1); // what "-1" becomes
 
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(8));
+  Scenario scenario = nse_test_app::cask_scenario(8);
+  RunController controller(nse_test_app::repo_data_handle());
 
   SECTION("histories")
   {
-    controller.parameters().histories = kWrapped;
-    CHECK_FALSE(controller.start());
+    scenario.histories = kWrapped;
+    CHECK_FALSE(controller.start(scenario));
     CHECK(controller.message().find("histories") != std::string::npos);
   }
 
   SECTION("chunk")
   {
     controller.parameters().chunk = kWrapped;
-    CHECK_FALSE(controller.start());
+    CHECK_FALSE(controller.start(scenario));
     CHECK(controller.message().find("chunk") != std::string::npos);
   }
 
@@ -337,9 +337,10 @@ TEST_CASE("controller: a box that read a minus sign is refused, not run",
   CHECK(controller.setup() == nullptr);
   CHECK_FALSE(controller.result().has_value());
 
-  // AND NOT WEDGED: the same controller runs once the box holds a number.
-  controller.parameters() = nse::app::run_parameters(controller.scenario());
-  REQUIRE(controller.start());
+  // AND NOT WEDGED: the same controller runs once the boxes hold numbers.
+  scenario = nse_test_app::cask_scenario(8);
+  controller.parameters() = nse::app::RunParameters{};
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   CHECK(controller.state() == RunState::finished);
   CHECK(controller.message().empty());
@@ -361,7 +362,7 @@ TEST_CASE("controller: a box that read a minus sign is refused, not run",
   const std::uint64_t drawn = controller.frame()->progress.histories_done;
 
   controller.parameters().chunk = kWrapped;
-  CHECK_FALSE(controller.start());
+  CHECK_FALSE(controller.start(scenario));
   CHECK(controller.state() == RunState::failed);
   CHECK(controller.message().find("chunk") != std::string::npos);
   REQUIRE(controller.result().has_value());
@@ -379,11 +380,11 @@ TEST_CASE("controller: a seed that read a minus sign is a different run, not a "
   // a blanket. A seed is an ARBITRARY BIT PATTERN - there is no such thing as
   // one out of range - so a wrapped seed is simply a different run, and
   // refusing it would take a legal seed away for the sake of symmetry.
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(8));
-  controller.parameters().seed = static_cast<std::uint64_t>(-1);
+  Scenario scenario = nse_test_app::cask_scenario(8);
+  scenario.seed = static_cast<std::uint64_t>(-1);
+  RunController controller(nse_test_app::repo_data_handle());
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   CHECK(controller.state() == RunState::finished);
   REQUIRE(controller.setup() != nullptr);
@@ -400,8 +401,9 @@ TEST_CASE("controller: a scenario that cannot bind is a message, not a throw",
   REQUIRE_FALSE(std::filesystem::exists(absent));
   auto data = std::make_shared<const nse::data::DataSet>(absent);
 
-  RunController controller(data, nse_test_app::cask_scenario(8));
-  CHECK_FALSE(controller.start());
+  const Scenario scenario = nse_test_app::cask_scenario(8);
+  RunController controller(data);
+  CHECK_FALSE(controller.start(scenario));
   CHECK(controller.state() == RunState::failed);
   CHECK_FALSE(controller.message().empty());
   CHECK(controller.setup() == nullptr);
@@ -410,7 +412,7 @@ TEST_CASE("controller: a scenario that cannot bind is a message, not a throw",
   // NOT WEDGED: a second press fails the same way rather than throwing, or
   // refusing on the strength of the first failure.
   const std::string first = controller.message();
-  CHECK_FALSE(controller.start());
+  CHECK_FALSE(controller.start(scenario));
   CHECK(controller.state() == RunState::failed);
   CHECK(controller.message() == first);
 }
@@ -419,19 +421,19 @@ TEST_CASE("controller: a scenario validate() refuses never reaches the engine",
           "[app][controller]")
 {
   Scenario scenario = nse_test_app::cask_scenario(8);
-  RunController controller(nse_test_app::repo_data_handle(), scenario);
+  RunController controller(nse_test_app::repo_data_handle());
   // compile() calls validate() first and throws the FIRST message, so the
   // reason a user reads is the rule's own sentence rather than an exception
   // from somewhere deeper (run_setup.hpp).
-  controller.parameters().histories = 0;
+  scenario.histories = 0;
 
-  CHECK_FALSE(controller.start());
+  CHECK_FALSE(controller.start(scenario));
   CHECK(controller.state() == RunState::failed);
   CHECK(controller.message().find("histories") != std::string::npos);
 
   // And the same controller runs once the number is one it accepts.
-  controller.parameters().histories = 8;
-  REQUIRE(controller.start());
+  scenario.histories = 8;
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   CHECK(controller.state() == RunState::finished);
   CHECK(controller.message().empty());
@@ -441,8 +443,8 @@ TEST_CASE("controller: a run that throws is a message, and the next run still "
           "works",
           "[app][controller][threads]")
 {
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(8));
+  const Scenario scenario = nse_test_app::cask_scenario(8);
+  RunController controller(nse_test_app::repo_data_handle());
 
   // A CHUNK OF ZERO IS THE ENGINE'S OWN REFUSAL (G2-D6), and it is raised
   // INSIDE the worker: AsyncRun catches it there and rethrows it from wait().
@@ -451,7 +453,8 @@ TEST_CASE("controller: a run that throws is a message, and the next run still "
   // observer (test_async_run.cpp) exercises the other origin of the identical
   // path. What must not happen is the exception reaching a frame.
   controller.parameters().chunk = 0;
-  REQUIRE(controller.start()); // the failure is the RUN's, not the start's
+  // the failure is the RUN's, not the start's
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
 
   CHECK(controller.state() == RunState::failed);
@@ -462,7 +465,7 @@ TEST_CASE("controller: a run that throws is a message, and the next run still "
   CHECK_FALSE(controller.result().has_value());
 
   controller.parameters().chunk = nse::sim::RunOptions{}.chunk;
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   CHECK(controller.state() == RunState::finished);
   CHECK(controller.message().empty());
@@ -473,15 +476,15 @@ TEST_CASE("controller: a run that throws is a message, and the next run still "
 TEST_CASE("controller: a second start while a run is in flight is refused",
           "[app][controller][threads]")
 {
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(32));
+  const Scenario scenario = nse_test_app::cask_scenario(32);
+  RunController controller(nse_test_app::repo_data_handle());
   controller.parameters().chunk = 8;
   controller.parameters().threads = 2;
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   // REFUSED, NOT OBEYED, and refused HERE rather than by AsyncRun's
   // std::logic_error: a second press must leave the live run alone.
-  CHECK_FALSE(controller.start());
+  CHECK_FALSE(controller.start(scenario));
   CHECK(controller.state() == RunState::running);
   CHECK_FALSE(controller.message().empty());
 
@@ -513,8 +516,8 @@ TEST_CASE("controller: Stop returns in the frame it is pressed in",
   // altogether; the cancel lands on the next chunk boundary, so the case still
   // costs one chunk, not a hundred thousand histories.
   constexpr std::uint64_t kUnreachable = 100000;
-  RunController controller(nse_test_app::repo_data_handle(),
-                           nse_test_app::cask_scenario(kUnreachable));
+  const Scenario scenario = nse_test_app::cask_scenario(kUnreachable);
+  RunController controller(nse_test_app::repo_data_handle());
   controller.parameters().chunk = 32;
   controller.parameters().threads = 1;
 
@@ -523,7 +526,7 @@ TEST_CASE("controller: Stop returns in the frame it is pressed in",
   controller.request_stop();
   CHECK(controller.state() == RunState::idle);
 
-  REQUIRE(controller.start());
+  REQUIRE(controller.start(scenario));
   // Wait for the run to actually be transporting before stopping it, so the
   // cancel has something to stop.
   const auto deadline =
@@ -582,11 +585,10 @@ TEST_CASE("controller: destroying it under a live run cancels and joins",
   std::uint64_t seen = 0;
   bool still_running = false;
   {
-    RunController controller(nse_test_app::repo_data_handle(),
-                             nse_test_app::cask_scenario(kUnreachable));
+    RunController controller(nse_test_app::repo_data_handle());
     controller.parameters().chunk = 8;
     controller.parameters().threads = 2;
-    REQUIRE(controller.start());
+    REQUIRE(controller.start(nse_test_app::cask_scenario(kUnreachable)));
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(60);
     while(controller.progress().histories_done == 0 && controller.busy() &&

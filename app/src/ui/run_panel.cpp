@@ -1,6 +1,8 @@
 #include "ui/run_panel.hpp"
 
+#include "edit_model.hpp"
 #include "run_controller.hpp"
+#include "ui/edit_widgets.hpp"
 
 #include <imgui.h>
 
@@ -11,20 +13,7 @@
 namespace nse::app
 {
 
-namespace
-{
-
-// A u64 box. ImGui's InputScalar writes through the pointer, which is exactly
-// what `controller.parameters()` hands out, so nothing is copied back and forth
-// and there is no second place a typed number can be lost.
-void u64_input(const char *label, std::uint64_t *value, std::uint64_t step)
-{
-  ImGui::InputScalar(label, ImGuiDataType_U64, value, &step, nullptr, "%llu");
-}
-
-} // namespace
-
-bool RunPanel::draw(RunController &controller)
+bool RunPanel::draw(EditModel &model, RunController &controller)
 {
   if(!ImGui::Begin("Run"))
   {
@@ -38,26 +27,31 @@ bool RunPanel::draw(RunController &controller)
 
   // ASCII only: ImGui's default font is built with GetGlyphRangesDefault()
   // (0x20-0xFF), so anything above Latin-1 renders as the fallback glyph.
-  ImGui::TextWrapped("Scenario '%s'", controller.scenario().name.c_str());
+  ImGui::TextWrapped("Scenario '%s'%s", model.scenario().name.c_str(),
+                     model.dirty() ? " *" : "");
   ImGui::Text("State: %s", run_state_name(controller.state()));
 
   ImGui::Separator();
 
-  // The four parameters. Two of them are SCENARIO fields and two are
-  // RunOptions, which is why the seed box costs a recompile and the thread box
-  // does not - a fact about the engine, stated at RunParameters. None of them
-  // is editable while a run is in flight: the controller reads them once, at
-  // start().
+  // THE FOUR PARAMETERS, AND TWO OF THEM ARE THE SCENARIO'S (G5d-D2).
+  // `histories` and `seed` are fields of the model - the same fields the file
+  // carries and the same two an edit writes - so the seed box costs a recompile
+  // and the thread box does not. All four go through G5d-D3's reader: a typed
+  // "-1" is refused at the box, never wrapped and never clamped.
+  //
+  // THE SCENARIO'S TWO STAY EDITABLE WHILE A RUN IS IN FLIGHT, because editing
+  // during a run is what Apply is for (D11): the edit lands in the model, which
+  // IS the pending scenario, and reaches nothing the worker is holding. The
+  // RunOptions two are greyed, because the controller read them at start() and
+  // a box that pretended otherwise would be a control that does nothing.
+  u64_box(boxes_, "histories", model.edit().histories);
+  u64_box(boxes_, "seed", model.edit().seed);
   ImGui::BeginDisabled(busy);
   RunParameters &parameters = controller.parameters();
-  u64_input("histories", &parameters.histories, 1000);
-  u64_input("seed", &parameters.seed, 1);
-  int threads = static_cast<int>(parameters.threads);
-  if(ImGui::InputInt("threads", &threads))
-    parameters.threads = static_cast<unsigned>(threads < 0 ? 0 : threads);
+  unsigned_box(boxes_, "threads", parameters.threads);
   ImGui::SetItemTooltip("0 uses every core. Threads do not change the answer "
                         "(V-P9a) - only how long it takes.");
-  u64_input("chunk", &parameters.chunk, 128);
+  u64_box(boxes_, "chunk", parameters.chunk);
   ImGui::SetItemTooltip("Histories per chunk. This SELECTS the summation "
                         "order: two runs at different chunk sizes differ in "
                         "the last ulps of every error bar.");
@@ -65,9 +59,14 @@ bool RunPanel::draw(RunController &controller)
 
   ImGui::Separator();
 
-  ImGui::BeginDisabled(busy);
+  // RUN IS GREYED ON THE SCENARIO'S OWN PROBLEMS AND NOT ON THE OTHER LIST
+  // (G5d-D4): a rule the user can fix by typing blocks the button; a library
+  // that did not load is a condition of this installation, and the refusal for
+  // it comes from compile(), through the controller's message.
+  const bool runnable = model.runnable();
+  ImGui::BeginDisabled(busy || !runnable);
   if(ImGui::Button("Run"))
-    controller.start();
+    controller.start(model.scenario());
   ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::BeginDisabled(!busy);
@@ -77,6 +76,35 @@ bool RunPanel::draw(RunController &controller)
   ImGui::SetItemTooltip("A cancel is polled before each chunk claim, so the "
                         "run ends on the next chunk boundary rather than at "
                         "once.");
+  ImGui::SameLine();
+
+  // APPLY, WITH THE CONFIRM D11 ASKS FOR. Results belong to exactly one
+  // scenario, so restarting is the honest answer to an edit made mid-run - and
+  // it throws away a run that is under way, which is what the popup is for. The
+  // sequence after the confirm is the controller's (cancel, wait, replace,
+  // restart, in that order, spread over frames rather than blocking one).
+  ImGui::BeginDisabled(!busy || !runnable);
+  if(ImGui::Button("Apply & restart"))
+    ImGui::OpenPopup("Apply?");
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Stop this run and start again with the edited "
+                        "scenario. The run in flight is discarded.");
+  if(ImGui::BeginPopupModal("Apply?", nullptr,
+                            ImGuiWindowFlags_AlwaysAutoResize))
+  {
+    ImGui::TextWrapped("Stop the run in flight and start again with the "
+                       "edited scenario? The histories run so far are "
+                       "discarded - a result belongs to one scenario.");
+    if(ImGui::Button("Apply"))
+    {
+      controller.request_apply(model.scenario());
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Cancel"))
+      ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
 
   // The bar and its own label, which is the counter rather than a percentage
   // the bar already draws.
@@ -103,14 +131,36 @@ bool RunPanel::draw(RunController &controller)
 
   if(controller.state() == RunState::cancelling)
   {
-    ImGui::TextWrapped("Stopping - the run ends when the chunk in flight has "
-                       "merged.");
+    ImGui::TextWrapped(
+        "%s", controller.apply_pending()
+                  ? "Restarting - the edited scenario starts when the chunk in "
+                    "flight has merged."
+                  : "Stopping - the run ends when the chunk in flight has "
+                    "merged.");
   }
 
   if(!controller.message().empty())
   {
     ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
                        controller.message().c_str());
+  }
+
+  // THE TWO LISTS, DRAWN AS THE TWO DIFFERENT THINGS THEY ARE (G5d-D4). The
+  // first is what a user can fix by typing and is what greys Run; the second is
+  // what this installation cannot serve, and reads as the machine problem it
+  // is. Both come off the model, which recomputes them every frame - the panel
+  // lists them and decides nothing.
+  if(!model.problems().empty())
+  {
+    ImGui::SeparatorText("Scenario problems");
+    for(const std::string &problem : model.problems())
+      ImGui::TextWrapped("- %s", problem.c_str());
+  }
+  if(!model.unavailable().empty())
+  {
+    ImGui::SeparatorText("Not available in this installation");
+    for(const std::string &missing : model.unavailable())
+      ImGui::TextWrapped("- %s", missing.c_str());
   }
 
   // The run's own numbers, which no observer is ever handed: the energy audit

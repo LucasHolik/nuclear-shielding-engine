@@ -53,7 +53,13 @@
 # it is an IDLE-SIDE operation: the engine's writers read the master tallies
 # with no lock, so the controller's refusal while a run is in flight is the one
 # thing between a button press and a torn read.
+# G5d ADDS THE `edit_model`: THE scenario the app is editing (G5d-D1), the live
+# validation over it split into the two lists G5d-D4 names, and the numeric
+# reader every box in the app goes through (G5d-D3). It is in the core for the
+# reason the controller is - a box that refuses a typed "-1" rather than wrapping
+# it to 18446744073709551615 is a rule with a case, and the case needs no window.
 add_library(nse_app_core STATIC
+  edit_model.cpp
   preset_materials.cpp
   results_export.cpp
   results_view.cpp

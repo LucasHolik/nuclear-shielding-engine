@@ -14,6 +14,8 @@
 // a reviewer cannot trace to a case in tests/app/ is a finding, not a style
 // note.
 
+#include "edit_model.hpp"
+
 namespace nse::app
 {
 
@@ -22,13 +24,21 @@ class RunController;
 class RunPanel
 {
 public:
-  // Non-const: the four parameter boxes write to the controller's parameters
-  // and the two buttons call start() / request_stop(). Neither can throw -
-  // that is what the controller is for (G5-D4).
+  // Non-const in both: two of the four parameter boxes write SCENARIO fields
+  // on the model (G5d-D2) and two write the controller's RunOptions, and the
+  // buttons call start() / request_stop() / request_apply(). None of them can
+  // throw - that is what the controller is for (G5-D4).
   // Returns whether the BODY ran (see G5-D8's coverage counter: a docked
   // window that is not the selected tab has Begin return false and never runs
   // its body).
-  bool draw(RunController &controller);
+  bool draw(EditModel &model, RunController &controller);
+
+private:
+  // The typed text of this panel's boxes, one store per panel so that two
+  // panels drawing a box called "seed" cannot share one buffer. The state is a
+  // core type and the parsing is a core function (G5d-D3); what is here is the
+  // storage that has to outlive a frame.
+  NumberBoxes boxes_;
 };
 
 } // namespace nse::app

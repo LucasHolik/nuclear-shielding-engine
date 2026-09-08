@@ -13,6 +13,7 @@ struct GLFWwindow;
 namespace nse::app
 {
 
+class EditModel;
 class PresetMaterials;
 class RunController;
 struct StorageCask;
@@ -35,13 +36,15 @@ public:
 
   // Builds all panels. `scene_texture` is the scene FBO's colour texture,
   // shown in the Viewport panel; `materials` feeds the Attenuation panel;
-  // `cask` feeds the Geometry panel and the scene; `controller` feeds the Run
-  // and Results panels and is the ONE thing here that is not const - the Run,
-  // Stop and Export buttons call into it, and it converts every engine failure
-  // into a state and a message rather than an exception (G5-D4).
+  // `cask` feeds the Geometry panel and the scene; `model` is THE scenario the
+  // app is editing (G5d-D1), which the Run panel's two scenario boxes write to;
+  // `controller` feeds the Run and Results panels. The last two are the only
+  // things here that are not const - the Run, Stop, Apply and Export buttons
+  // call into the controller, and it converts every engine failure into a state
+  // and a message rather than an exception (G5-D4).
   void draw(unsigned int scene_texture, float frame_time_seconds,
             const PresetMaterials &materials, const StorageCask &cask,
-            RunController &controller);
+            EditModel &model, RunController &controller);
 
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();
