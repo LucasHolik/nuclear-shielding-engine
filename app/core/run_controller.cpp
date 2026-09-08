@@ -129,6 +129,11 @@ RunController::RunController(std::shared_ptr<const data::DataSet> data)
 
 RunController::~RunController() = default;
 
+std::string RunController::refuse_footprint(const sim::Scenario &scenario) const
+{
+  return refuse_over_budget(scenario, options(), budget_);
+}
+
 sim::RunOptions RunController::options() const
 {
   sim::RunOptions options;
@@ -228,6 +233,20 @@ bool RunController::start(sim::Scenario scenario)
   // histories`, which is a denominator nothing ever asked for.
   if(std::string refusal = refuse_parameters(parameters_, scenario);
      !refusal.empty())
+  {
+    message_ = std::move(refusal);
+    state_ = RunState::failed;
+    return false;
+  }
+
+  // AND THE MEMORY POLICE, WHICH IS ALSO A REFUSAL ABOUT THE PRESS RATHER THAN
+  // A FAILURE OF THE RUN (G5-D6, G5d-D6). It sits with `refuse_parameters`
+  // above and BEFORE the last run's numbers are cleared for the same reason:
+  // this press never became a run, so what is on screen is still the truth. It
+  // is here rather than only on the button because a fence that holds only
+  // while every caller in front of it is well behaved is not a fence -
+  // `--autorun` reaches start() through no button at all.
+  if(std::string refusal = refuse_footprint(scenario); !refusal.empty())
   {
     message_ = std::move(refusal);
     state_ = RunState::failed;

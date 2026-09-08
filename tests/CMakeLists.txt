@@ -74,7 +74,9 @@ add_executable(nse_tests
   engine/sim/test_shared_graph_threads.cpp
   engine/sim/test_scenario_io.cpp
   engine/sim/test_report.cpp
+  engine/sim/test_footprint.cpp
   cli/test_cli_io.cpp
+  app/test_budget.cpp
   app/test_edit_model.cpp
   app/test_storage_cask.cpp
   app/test_run_snapshot.cpp
@@ -621,9 +623,16 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # the refusal while a run is in flight) for 673. G5d's A9 adds thirteen - the
 # numeric reader's four refusals and its round trip, the working scenario and
 # its dirty flag, live validation and its two message lists, a run taking the
-# scenario by value, and the four `[threads]` cases below - for 686. It moves
-# again at the stage's close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 686)
+# scenario by value, and the four `[threads]` cases below - for 686. A10 adds
+# twelve: five for the footprint (the spec-vs-compiled equality in BOTH mesh
+# modes, totality over a spec nothing validated, the two overflow guards, the
+# pool multiple and the track half that does not wrap, and a scenario with
+# neither mesh nor recorder) and seven for the budget (the refusal and what it
+# names, the track caps, an unrepresentable mesh, the byte rendering, the
+# controller's fence being the panel's own query, the ceiling as a value, and
+# the environment variable's refusals) - for 698. It moves again at the stage's
+# close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 698)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

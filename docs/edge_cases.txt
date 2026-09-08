@@ -3402,3 +3402,58 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   lose it - so a case validates the committed cask against a data directory
   that does not exist and requires the two lists together to be exactly what
   validate() returned, with every "did not load" message in the second.
+
+* A RUN OVER THE MEMORY CEILING IS REFUSED, NOT WARNED ABOUT (Phase 9 G5-D6,
+  G5d-D6; the discharge of G3-O4). The reduction allocates one copy of every
+  mesh and every recorder per pool slot as well as the master, so what a
+  scenario costs is a function of the THREAD COUNT and not of the scenario
+  alone: a mesh at the 2M default cap is 313 MiB across 4 copies at one thread
+  and 10.0 GiB across 131 at a hundred and twenty-eight, and every one of those
+  is validate-clean, because `max_accumulators` bounds ONE copy. The app
+  therefore refuses to START a run whose whole-run footprint exceeds a fixed 4
+  GiB ceiling, and says the figure, the copies and the thread count that
+  produced it.
+  ACCEPTABLE, and the alternatives are worse in writing: a warning a user
+  clicks through is the same dialogue box with an extra step; a fraction of
+  physical memory is right in spirit and needs three platform paths inside a
+  library that depends on the engine and the standard library and nothing else;
+  and the cap-based ceiling the plan assumed cannot fire at all, because the
+  footprint is under it by construction. 4 GiB sits above a default-capped mesh
+  on an ordinary desktop (860 MiB at eight threads, 1.45 GiB at sixteen) and
+  refuses it at sixty-four - a workstation whose owner can raise the ceiling
+  with NSE_MEMORY_BUDGET_MIB. The CLI is unchanged and unpoliced: it prints the
+  same figure and runs anyway, which is right for a tool whose user typed the
+  thread count on the command line they are watching.
+
+* THE FOOTPRINT IS HOST-DEPENDENT AT `threads = 0`, SO THE SAME SCENARIO CAN BE
+  REFUSED ON ONE MACHINE AND RUN ON ANOTHER (Phase 9 G5d-D7). "Every core"
+  means this machine's, and the pool multiple is computed from the worker count
+  it resolves to, so `run_footprint` is not a pure function of its arguments
+  there - which is correct, and is why the refusal names the copies and the
+  resolved thread count rather than only the bytes.
+  ACCEPTABLE: the number a user needs is what this run will cost HERE. The
+  sentence they get is one they can act on ("6.7 GiB across 17 copies at 16
+  threads (every core)"), and typing a thread count makes the figure
+  reproducible.
+
+* A MESH THIS MACHINE CANNOT INDEX COSTS +INF BYTES RATHER THAN A BRANCH (Phase
+  9 G5d-D5, G5d-D7). `mesh_footprint` is total over a spec nothing has
+  validated - the GUI asks while the user is still typing - so a voxel product
+  that overflows `std::size_t` comes back marked unrepresentable, and
+  `run_footprint` turns that into an infinite byte count. The budget's `>`
+  answers it exactly as it answers 82 GiB, and `format_bytes` renders it as
+  "more memory than this machine can address" rather than "inf GiB".
+  ACCEPTABLE: R27 refuses the same mesh in the user's own terms the moment
+  validate() runs, so the infinite figure is a belt-and-braces answer for the
+  frame in between rather than the only report of the problem.
+
+* THE TRACK CAPS ARE COUNTED IN DOUBLE, BECAUSE THE ENGINE'S OWN FIGURE WRAPS
+  (Phase 9 G5d-D6). `transport::track_reserved_bytes` multiplies in
+  `std::size_t`, and R31 declines to bound `max_vertices` on purpose ("a
+  resource failure rather than a defect in the scenario"), so a large enough
+  cap comes back as a SMALL number - which is precisely the case a budget fed
+  from that result would wave through. The footprint computes the recorder's
+  reservation in double from the caps, using `track_reserved_bytes` itself for
+  the per-slot cost so there is still one definition of it.
+  ACCEPTABLE and asserted both ways: below the wrap the two agree exactly, and
+  above it the double figure is the one that gets the run refused.
