@@ -632,7 +632,6 @@ TEST_CASE("edit model: moving a layer moves what it is made of, not the "
   CHECK(after[0].material == before[1].material);
   CHECK(after[1].material == before[0].material);
   CHECK(after[0].label == before[1].label);
-  CHECK(after[0].importance == before[1].importance);
   // The geometry did not move, so the scenario still validates.
   CHECK(after[0].outer_radius_cm == before[0].outer_radius_cm);
   CHECK(after[1].outer_radius_cm == before[1].outer_radius_cm);
@@ -641,6 +640,36 @@ TEST_CASE("edit model: moving a layer moves what it is made of, not the "
 
   // Swapping back is the identity.
   nse::app::swap_shell_contents(model.edit(), 1, 0);
+  CHECK(model.scenario().shells == before);
+
+  // AND THE SPLITTING LADDER DOES NOT MOVE EITHER, which is the second review
+  // pass's finding. `importance` is a schedule over DEPTH - the committed cask
+  // reads 1, 1, 2, 4, 8, 16 outward - so a rung carried along with its material
+  // leaves a ladder that steps DOWN somewhere on the way out, and R4 asks only
+  // that an importance be finite and positive, so nothing refuses it and the
+  // run is simply much noisier for the same seconds.
+  //
+  // SHELLS 2 AND 3 AND NOT 0 AND 1, deliberately: the cask's first two rungs
+  // are both 1, so the swap this is about is invisible there - which is how it
+  // survived A11's own case. These two are 2 and 4.
+  const std::size_t inner = 2;
+  const std::size_t outer = 3;
+  REQUIRE(before.size() > outer);
+  REQUIRE(before[inner].importance != before[outer].importance);
+  nse::app::swap_shell_contents(model.edit(), inner, outer);
+  model.refresh();
+  const std::vector<nse::sim::ShellSpec> &ladder = model.scenario().shells;
+  CHECK(ladder[inner].material == before[outer].material);
+  CHECK(ladder[inner].importance == before[inner].importance);
+  CHECK(ladder[outer].importance == before[outer].importance);
+  // Which is to say the ladder still only ever climbs outward.
+  for(std::size_t i = 1; i < ladder.size(); ++i)
+  {
+    INFO("shell " << i);
+    CHECK(ladder[i].importance >= ladder[i - 1].importance);
+  }
+  CHECK(model.problems().empty());
+  nse::app::swap_shell_contents(model.edit(), outer, inner);
   CHECK(model.scenario().shells == before);
 
   // AN INDEX PAST THE LAST IS A NO-OP, not a crash: a panel's buttons and the
