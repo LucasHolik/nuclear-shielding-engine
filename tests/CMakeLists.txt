@@ -633,9 +633,13 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # the environment variable's refusals) - for 698. A11 adds four: a shell added
 # is one that validates, moving a layer moves what it is MADE OF rather than
 # the nesting, D13's preset field by field, and the app's default mesh plane
-# being the CLI's middle one - for 702. It moves again at the stage's close,
-# recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 702)
+# being the CLI's middle one - for 702. G5d's SECOND review pass adds one, and
+# only one: choosing a slice AXIS is not choosing a plane, which takes a mesh
+# that is NOT a cube to see at all (on the committed 8x8x8 every axis has the
+# same middle plane) - for 703. The pass's other two fixes are arms on cases
+# that already existed. It moves again at the stage's close, recomputed the same
+# way.
+set(NSE_CATCH_CASE_FLOOR 703)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

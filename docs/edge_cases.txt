@@ -3464,16 +3464,27 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   ACCEPTABLE and asserted both ways: below the wrap the two agree exactly, and
   above it the double figure is the one that gets the run refused.
 
-* MOVING A LAYER MOVES WHAT IT IS MADE OF, NOT ITS RADII (Phase 9 G5d A11). The
-  Geometry panel's up/down buttons swap two shells' label, material and
-  importance and leave their outer radius and half height where they are.
-  Swapping the whole ShellSpec would carry the radii along and produce a stack
-  that no longer increases outward, which R3 refuses - so the obvious reading
-  of "reorder" is one that always yields an invalid scenario.
+* MOVING A LAYER MOVES WHAT IT IS MADE OF, NOT ITS RADII AND NOT ITS IMPORTANCE
+  (Phase 9 G5d A11; the importance half corrected in the second review pass).
+  The Geometry panel's up/down buttons swap two shells' label and material and
+  leave their outer radius, their half height and their importance where they
+  are. Swapping the whole ShellSpec would carry the radii along and produce a
+  stack that no longer increases outward, which R3 refuses - so the obvious
+  reading of "reorder" is one that always yields an invalid scenario.
   ACCEPTABLE and it is what a user means: "put the lead inside the concrete" is
   a statement about the materials, not a request to turn the geometry inside
   out. The radii stay editable in their own boxes, so a genuine change of
   dimensions is two numbers rather than a hidden consequence of a button.
+  AND THE IMPORTANCE IS PART OF THE NESTING, which A11 did not see: it is the
+  cell's GEOMETRY-SPLITTING importance, a schedule over DEPTH with one rung per
+  layer (the committed cask reads 1, 1, 2, 4, 8, 16 outward). Carried along with
+  its material it leaves a ladder that steps DOWN somewhere on the way out, so
+  particles are rouletted at the interface where the shield begins. That is not
+  a wrong ANSWER - splitting and roulette are weight-preserving, so the run
+  stays unbiased - and it is worse than one that is refused: R4 asks only that
+  an importance be finite and positive, so nothing complains and the run is
+  simply much noisier for the same seconds. The rung belongs to the position;
+  what a layer is made of moves without it.
 
 * A SLICE MOVED AFTER A RUN HAS ENDED CHANGES THE LABEL AND THE EXPORT, NOT THE
   PICTURE (Phase 9 G5d-D8). The mesh slice is a REQUEST the next observer
@@ -3494,6 +3505,14 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   controller therefore fills the default in when it reads the invariants off a
   compiled run, and only when the user has not chosen a plane - an explicit
   choice is never overridden by a recompile.
+  AN AXIS IS NOT A PLANE, and the second review pass had to say so in code: the
+  Tallies panel's two slice controls both went through `request_mesh_slice`, so
+  turning the mesh a different way up recorded a choice the user had not made
+  and froze the index at whatever the z default had left there. On the committed
+  8x8x8 cask that is invisible (every axis has the same middle plane); on a mesh
+  that is not a cube it is a picture of plane 0, or of a plane past the end of
+  the axis being looked at, and an export to match. The axis has its own entry
+  point now and it spends no default.
   ACCEPTABLE: two exports of one run at each side's own default now differ in
   `seconds` and in nothing else, which is what the byte-identity gate says. The
   equality with the CLI is ASSERTED by a case rather than shared as a function,
@@ -3505,8 +3524,11 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   `w_cut`, `k_cut` and `electron_s_max` are the only three scenario fields that
   may carry +inf, which means "no restriction" rather than a magnitude, so the
   panel gives each a checkbox and a box. Unticking the box writes +inf, and
-  ticking it again starts from the recommended 0.01 MeV rather than from
-  whatever was there before.
+  ticking it again starts from a fixed value rather than from whatever was
+  there before - the recommended 0.01 MeV for the two cuts, and the ENGINE's own
+  default for the step cap, which is 0.3 TRANSPORT MEAN FREE PATHS and not a
+  length (the box says so since the second review pass, where the label read
+  "cm").
   ACCEPTABLE: a scenario file has nowhere to keep the value of a switch that is
   off, so remembering it would be app state that a save-and-reopen would lose -
   a control that behaves differently in a fresh session is worse than one that

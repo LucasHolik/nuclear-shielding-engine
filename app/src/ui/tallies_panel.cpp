@@ -213,9 +213,15 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
   // where the plane count is first known; a choice here is never overridden by
   // a later recompile.
   SnapshotRequest request = controller.request();
-  bool moved = enum_combo("slice axis", kAxes, request.mesh_axis);
-  moved = size_box(boxes_, "slice index", request.mesh_index) || moved;
-  if(moved)
+  // TWO CONTROLS AND TWO CALLS, because they are two different statements: an
+  // AXIS turns the mesh a different way up and a PLANE is a choice that stops
+  // the default being resolved (G5d-D8). Both went through
+  // `request_mesh_slice` until the second review pass, so picking x recorded a
+  // plane the user had not picked and the run drew index 0 instead of the
+  // middle one.
+  if(enum_combo("slice axis", kAxes, request.mesh_axis))
+    controller.request_mesh_axis(request.mesh_axis);
+  if(size_box(boxes_, "slice index", request.mesh_index))
     controller.request_mesh_slice(request.mesh_axis, request.mesh_index);
   if(const RunSnapshot *frame = controller.frame();
      frame != nullptr && frame->mesh.available)

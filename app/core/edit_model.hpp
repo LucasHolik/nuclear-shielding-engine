@@ -185,8 +185,8 @@ void add_shell(sim::Scenario &scenario);
 // buttons and the model can be a frame apart.
 void remove_shell(sim::Scenario &scenario, std::size_t index);
 
-// Swap what shells `a` and `b` are MADE OF - label, material and importance -
-// and leave their radii where they are.
+// Swap what shells `a` and `b` are MADE OF - their label and their material -
+// and leave the radii and the importance where they are.
 //
 // WHY NOT THE WHOLE ShellSpec, which is what "swap two entries" would mean: the
 // radii are the NESTING. Carrying them along would produce a stack that no
@@ -195,6 +195,17 @@ void remove_shell(sim::Scenario &scenario, std::size_t index);
 // not that the geometry should turn inside out. Written down here because the
 // alternative reading is the one that "silently measured the wrong material" if
 // the swap were half done.
+//
+// AND THE IMPORTANCE IS THE NESTING TOO, which is the half this used to carry
+// along (found in the second review pass). `importance` is the cell's
+// GEOMETRY-SPLITTING importance (docs/scenario_format.md 3.2): a schedule over
+// DEPTH, one rung per layer, which is why the committed cask reads 1, 1, 2, 4,
+// 8, 16 outward. Moving what a layer is made of and taking its rung with it
+// leaves a ladder that steps DOWN somewhere on the way out - photons rouletted
+// at the interface where the shield begins - and unlike an inverted radius, no
+// rule refuses it: R4 asks only that an importance be finite and positive. So
+// the run stays correct and quietly gets much noisier, which is the one failure
+// a user cannot see. The material moves; the rung it stood on does not.
 void swap_shell_contents(sim::Scenario &scenario, std::size_t a, std::size_t b);
 
 // D13's recommended production electron set, as a ONE-CLICK NAMED PRESET:

@@ -244,9 +244,14 @@ void swap_shell_contents(sim::Scenario &scenario, std::size_t a, std::size_t b)
   // THE RADII STAY WHERE THEY ARE - they are the nesting, and carrying them
   // along would turn the stack inside out (see the header). What moves is what
   // a shell is MADE OF, which is what "put the lead inside the concrete" means.
+  //
+  // AND THE IMPORTANCE STAYS TOO, for the same reason one register quieter: it
+  // is a splitting schedule over DEPTH (1, 1, 2, 4, 8, 16 outward on the
+  // committed cask), so a rung that travelled with its material would leave a
+  // ladder that steps down on the way out - and R4 does not refuse that, where
+  // R3 refuses an inverted radius. See the header.
   std::swap(first.label, second.label);
   std::swap(first.material, second.material);
-  std::swap(first.importance, second.importance);
 }
 
 void apply_recommended_electron_switches(sim::Scenario &scenario)
