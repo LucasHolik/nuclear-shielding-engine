@@ -48,6 +48,11 @@ bool double_box(NumberBoxes &boxes, const char *label, double &field);
 // business (R1 and R3 want non-empty printable ASCII with no edge spaces), so a
 // refused name is a message in the model's problem list rather than a box that
 // will not take the keystroke.
+//
+// AND A VALUE LONGER THAN THE BUFFER IS SHOWN RATHER THAN OFFERED, which is the
+// one thing this shares with nothing above it: a number never reaches the
+// buffer's length and a name read from a file can, and a box that drew it
+// truncated would delete the rest of it on the first keystroke.
 bool string_box(NumberBoxes &boxes, const char *label, std::string &field);
 
 // --- one combo per enum, and the table is the mapping ----------------------

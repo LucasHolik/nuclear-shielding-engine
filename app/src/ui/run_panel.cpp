@@ -138,12 +138,25 @@ bool RunPanel::draw(EditModel &model, RunController &controller)
 
   // The bar and its own label, which is the counter rather than a percentage
   // the bar already draws.
+  //
+  // BEFORE THE FIRST RUN THERE IS NO PROGRESS TO DRAW, and that is not the same
+  // question `run_rates` answers. `histories_requested` is filled in by
+  // `start()`, so a zero denominator here means "nothing has been asked for
+  // yet" - where `run_rates` reads a zero denominator as a run OF no histories
+  // and calls it complete (a case pins that, and it is right for a run). Drawn
+  // straight through, the app opened on a full bar reading "0 / 0 histories".
+  // So the denominator falls back to the box above it, which is the count a Run
+  // would ask for, and the bar to empty. The controller held this number itself
+  // until G5d-D2 retired `histories` from `RunParameters`.
+  const bool asked = progress.histories_requested > 0;
   char overlay[64];
-  std::snprintf(overlay, sizeof(overlay), "%llu / %llu histories",
-                static_cast<unsigned long long>(progress.histories_done),
-                static_cast<unsigned long long>(progress.histories_requested));
-  ImGui::ProgressBar(static_cast<float>(rates.fraction), ImVec2(-1.0f, 0.0f),
-                     overlay);
+  std::snprintf(
+      overlay, sizeof(overlay), "%llu / %llu histories",
+      static_cast<unsigned long long>(progress.histories_done),
+      static_cast<unsigned long long>(asked ? progress.histories_requested
+                                            : model.scenario().histories));
+  ImGui::ProgressBar(asked ? static_cast<float>(rates.fraction) : 0.0f,
+                     ImVec2(-1.0f, 0.0f), overlay);
 
   ImGui::Text("elapsed: %s", format_duration(progress.seconds).c_str());
   ImGui::SameLine();

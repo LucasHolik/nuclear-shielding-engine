@@ -15,7 +15,10 @@ request was opened. Nothing in it is reconstructed - every number quoted was RUN
 in the session that produced the code, and what was NOT run is named at the foot
 rather than implied.
 
-ONE BRANCH, `claude/part-g5d-implementation-pol39p`.
+ONE BRANCH, `claude/part-g5d-implementation-pol39p`. TWO SINCE THE REVIEW PASS
+AT THE FOOT OF THIS FILE, which reads the part after it merged and carries its
+own fixes on `claude/review-changes-txt-o7d40m` - the paragraph above is about
+the part's own four commits and stays true of them.
 
 READ THE HEADING. This is PART FOUR OF SIX and HALF A RELEASE. After it the
 scenario is editable and every edit is policed, and the app still cannot write
@@ -414,3 +417,198 @@ the rest of the loop came with them.
     comment beside `mesh_plane`) - verified by reading the stage's diff over
     engine/ and cli/ rather than by remembering. No tally, no loop, no sampler,
     no data change, and not one column of any CSV.
+
+
+THE G5d REVIEW PASS - SIX FINDINGS
+----------------------------------
+
+WHEN, AND AGAINST WHAT. After PR #157 merged, on the merged result, in a
+separate session on one x86-64 Linux container. It reads the whole part - the
+engine half, A9, A10 and A11 - rather than only this file, because a record can
+only be checked against the tree it describes. Its own commits are on
+`claude/review-changes-txt-o7d40m`.
+
+WHAT IT FOUND. Six defects. One of them is a BUILD FAILURE on a platform this
+stage has never been compiled on and the other five are the part's own shape one
+register smaller - something that SAYS it holds and does not. None moves a
+physics number, a column, or a byte of any CSV, and none is a race. The claims
+this part is about - the footprint's one arithmetic with three readers, the
+budget's refusal, the scenario taken by value, the two message lists - hold as
+written.
+
+1. THE TRACK RECORDER'S TWO VERTEX BOXES DO NOT COMPILE ON macOS. A11's Tallies
+   panel draws all three track caps with `u64_box`, and only ONE of them is a
+   `std::uint64_t`: `TrackCaps::max_histories` is, and
+   `max_vertices_per_track` and `max_vertices` are `std::size_t`
+   (track_recorder.hpp, and the difference is deliberate there - a history index
+   is a count the format carries, a vertex cap is a length something is reserved
+   to). The two spellings are THE SAME TYPE on Linux (`unsigned long` both) and
+   on Windows (`unsigned long long` both) and are NOT on macOS, where `size_t`
+   is `unsigned long` and `uint64_t` is `unsigned long long` - so there is no
+   conversion to a `std::uint64_t &` and the translation unit is rejected. That
+   fails `build-test` and `app-smoke` on `macos-latest`, and it is invisible
+   from here for the reason this file's own foot names: no part of G5 has ever
+   been compiled on Windows or macOS.
+
+   PROVED RATHER THAN REASONED ABOUT, because "I think macOS differs here" is
+   not a finding. `clang -dM -E` on each target says which types the ABI picks
+   (`__SIZE_TYPE__` and `__UINT64_TYPE__`), and a four-line reproduction of the
+   two declarations and the three calls, compiled at `-fsyntax-only` for
+   `x86_64-linux-gnu`, `arm64-apple-darwin` and `x86_64-pc-windows-msvc`, is
+   rejected on darwin alone with exactly that note - and compiles on all three
+   once the two are `size_box`, which is the fix. Every other box in the app was
+   checked the same way against its field's type; these two were the only pair
+   that disagreed.
+
+2. THE "RECOMMENDED PRODUCTION SET" LABEL COULD NOT BE MADE TO SAY YES. D13's
+   preset writes eight electron switches and deliberately leaves `f_max` and
+   `s_max` alone - they are step-size controls a user tunes for their own
+   geometry, and a preset that reset them would undo an unrelated decision.
+   `has_recommended_electron_switches` then asked its question by applying the
+   preset to a DEFAULT scenario and comparing the whole `ElectronSwitches`
+   struct, which puts those two fields back into the question: a user who
+   pressed the button and then touched `f_max` - a box the same panel draws
+   immediately under it - was told "(not in force)" about a set that was
+   entirely in force, and pressing the button again could not change the answer,
+   because the button does not write `f_max` either. The probe is seeded from
+   the scenario's own switches now, so the fields the setter does not write are
+   equal by construction and the comparison asks only about the ones it does.
+   The property the original arrangement was for - a preset that GREW a switch
+   cannot report itself applied - is unchanged, because it still compares
+   through the setter rather than against a second list.
+
+3. THE STEP CAP HAD NO OFF SWITCH, AND THREE FILES SAY IT HAS ONE. `w_cut`,
+   `k_cut` and `electron_s_max` are the only three scenario fields that may
+   carry +inf, where it means "no restriction" rather than a magnitude, and
+   `read_double` refuses a typed "inf" everywhere precisely so that those three
+   get a control instead. `physics_panel.hpp`'s own header ("TWO CUTS AND A STEP
+   CAP ADMIT +INF, and each has a switch"), this file's A11 paragraph and the
+   edge-case entry all say so; the panel gave the two cuts a checkbox and the
+   step cap a plain box. The consequence is a value the format carries that the
+   app could read and not write: a scenario arriving with no step cap showed
+   "inf" in a box, and the first finite number typed into it could never be
+   taken back. `s_max` goes through the same `optional_cut` as the two cuts now,
+   starting from the ENGINE's default when switched on rather than a
+   transcription of it.
+
+4. STOP AFTER APPLY STARTED THE RUN ANYWAY. Apply's wait is spread over frames
+   (divergence 1), so between the press and the restart there is a window - one
+   chunk long, and the panel labels it "Restarting" - in which the only thing
+   left of that press is the pending scenario. `request_stop()` did not touch
+   it, so Stop raised a cancel flag that was already up and then watched the
+   edited run start: a button that did nothing, which is the shape this project
+   turns down everywhere in its input handling. Stop clears the pending scenario
+   now, and `request_apply` cancels BEFORE recording its own so that it does not
+   cancel itself. The case that catches it is an arm on the existing
+   cancel-then-apply-then-run-again `[threads]` case, and it fails on the tree
+   as G5d landed it.
+
+5. THE APP OPENED ON A FULL PROGRESS BAR. G5d-D2 retired `histories` from
+   `RunParameters`, and with it the constructor line that seeded
+   `progress_.histories_requested` from the scenario - so before the first Run
+   the denominator is 0, and `run_rates` answers a zero denominator with
+   fraction 1.0. That answer is right and is pinned by a case ("a run of no
+   histories is complete rather than nowhere"), but it is an answer about a RUN
+   of no histories, and the app's opening state is a run that has not been asked
+   for. The Run panel showed a full bar reading "0 / 0 histories" on launch,
+   where before the part it read "0 / 100000" and was empty. The panel now falls
+   back to the count in the box above it and draws the bar empty until a run has
+   asked for something. Nothing in the core moved: this is the panel formatting,
+   which is what a panel is allowed to do.
+
+6. A NAME TOO LONG FOR THE BOX WAS TRUNCATED BY THE FIRST KEYSTROKE. `NumberBox`
+   is a fixed 64-byte buffer and `set()` truncates at it, which its comment
+   justified as "nothing this app formats reaches it" - true of every NUMBER (a
+   double at 17 significant digits and its exponent fit twice over) and not true
+   of `string_box`, which A11 added over the same buffer for the scenario's name
+   and each shell's label. Neither has a length rule in the format (R1 and R3
+   bound the CHARACTERS), so a name of 64 characters or more read from a file
+   was drawn truncated and the first keystroke in that box wrote the truncation
+   back, deleting the rest silently. It is now shown rather than offered - the
+   material combo's own rule one file over, where a shell carrying an inline
+   composition is displayed instead of being handed a preset list that would
+   delete it on one click. A new edge-case entry records it.
+
+WHAT WAS CHECKED AND FOUND SOUND, named because a review that lists only what it
+changed says nothing about what it looked at:
+
+  * THE FOOTPRINT ARITHMETIC. `mesh_footprint` makes the same two overflow tests
+    `MeshTally::checked_size` makes, in the same order, and takes the bins from
+    the mode; the zero-count and zero-bin early returns are the totality the GUI
+    needs and are unreachable from R27, which refuses a zero count (R26) and a
+    mode-B mesh with fewer than two edges (R28) before it. So R27's three
+    messages are unchanged in text AND in when they fire, which is what the
+    rewrite claimed.
+  * THE TRACK HALF IN DOUBLE. `track_reserved_bytes({1,1,1})` is exactly the
+    per-slot cost, and the recorder reserves BOTH its arrays to `max_vertices`,
+    so the widened figure is the same arithmetic and not a second spelling.
+  * THE CLI's PRE-RUN BLOCK. `run_footprint` is handed the same
+    `scenario.histories` and the same `opts` the old expression read, after
+    `--histories` has been applied, so `copies` is the number it always was.
+  * APPLY'S ORDER. `poll()` takes a pending scenario only once `busy()` is
+    false, which is after `collect()` has joined the worker and folded its
+    result - nothing is replaced under a live worker at any point. The
+    `start()` -> `poll()` -> `start()` recursion a pending Apply makes possible
+    is one level deep and cannot loop, because `pending_` is emptied before the
+    inner call.
+  * THE TWO MESSAGE LISTS. `is_availability_message` matches a phrase every
+    availability rule carries and no scenario rule can, and on a complete
+    DataSet the question cannot arise - both halves are asserted by cases, and
+    the second arm of the smoke run is the configuration that exercises the
+    matcher.
+  * THE DEFERRED EDITS. Both tables record what to do and change the model once,
+    after the loop, and both forget their boxes when the list changes shape.
+    `add_shell` appends, so the row keys keep their meaning and no clear is
+    needed there.
+  * EVERY BOX AGAINST ITS FIELD'S TYPE, which is finding 1's sweep: the mesh's
+    counts and cap and the slice index are `size_box` over `std::size_t`, the
+    scenario's two counts and the chunk are `u64_box` over `std::uint64_t`, and
+    the thread count is `unsigned_box` over `unsigned`.
+
+WHAT WAS RUN HERE, and nothing is quoted that was not. All of it on this
+container, x86-64 Linux, gcc 13.3.0, on the tree as it lands:
+
+  * THE FULL SUITE IN RELEASE, `NSE_BUILD_APP=ON`: 756/756, all green.
+  * THE FULL SUITE IN RELEASE, `NSE_BUILD_APP=OFF`: 748/748, all green.
+  * THE DEBUG BUILD, `NSE_BUILD_APP=ON`, under `-Werror`: clean, no first-party
+    warning (the only warnings are ImPlot's own deprecated enum-enum
+    conversions, in a fetched dependency `-Werror` is not applied to), and 84
+    SELECTED cases in it - everything under the `app`, `footprint`, `budget` and
+    `edit` labels, which is what this pass and the part it reviews touch - all
+    green. NOT the full Debug suite: see below.
+  * THE TWO CASES THIS PASS ADDS ARMS TO, DRIVEN AGAINST THE OLD CODE as well as
+    the new one, which is the only way a fix's case is worth anything: with
+    `edit_model.cpp` and `run_controller.cpp` reverted to the tree as G5d landed
+    it, 4 assertions fail across 2 cases - the "(in force)" answer and the three
+    the Stop-after-Apply arm makes - and all 209 pass with the fixes back.
+  * THE macOS BUILD FAILURE AND ITS FIX, at `-fsyntax-only` for
+    `arm64-apple-darwin`, `x86_64-linux-gnu` and `x86_64-pc-windows-msvc`, as
+    finding 1 describes. This is NOT a macOS build of the project - there is no
+    SDK here - it is the type question the failure is, asked of the same
+    compiler CI would ask.
+  * THE app-smoke BODY BY HAND IN BOTH DATA ARMS (`--frames 200 --autorun 200`,
+    against `data/` and against a directory that does not exist). All NINE
+    panels drew a non-zero body count in both, both exited 0. The second arm's
+    run failed as it should, with the message "photon data (photon.bin) is
+    required for every run but did not load".
+  * THE `lint` JOB IN FULL: clang-format 22.1.8 and ruff 0.16.1 (both pinned
+    versions, so the refusal in format.sh means the pinned pair really ran),
+    ruff's rule set over tools/data_pipeline and scripts/lint, and the
+    thread-safety check's three drivers through their wrapper - 218 classifier
+    assertions, 124 engine sources scanned, 75 self-test assertions.
+  * `nse_tests --list-tests` ON THE TREE AS IT LANDS: 702 cases and 34
+    `[threads]`, which are the part's own recomputed numbers - unchanged,
+    because this pass adds ARMS to two existing cases and no case at all. No
+    floor moves and none should.
+
+NOT RUN HERE, named rather than implied. All of it was already owed by the part
+and is the STAGE gate's, and this pass adds nothing to the list:
+
+  * the FULL Debug suite, and the Debug x `NSE_BUILD_APP=OFF` configuration;
+  * the sanitiser leg, either job. The `tsan` job is the one this pass most
+    wants, because finding 4 is a change to the controller's cancel path and
+    the case for it carries `[threads]`;
+  * a hosted CI dispatch - which is what would have caught finding 1, and is now
+    five parts owed rather than four. Finding 1 is the argument for it: a defect
+    that is a hard build failure on a platform, invisible to every check that
+    can be run from here, and cheap to find the moment anything compiles there.
