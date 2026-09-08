@@ -608,3 +608,44 @@ TEST_CASE("controller: destroying it under a live run cancels and joins",
   CHECK(seen < kUnreachable);
   CHECK(still_running);
 }
+
+TEST_CASE("controller: the default mesh plane is the CLI's middle one",
+          "[app][controller][committed]")
+{
+  // G5d-D8, and it is ASSERTED against the CLI rather than shared with it -
+  // the one place this stage does not follow "one definition, both readers call
+  // it". `nse_cli` links the engine and `nse_cli_io` and NOT `nse_app_core`, so
+  // a shared home would have to be the engine (a third engine change in a stage
+  // that has declared two, for one division), and the two sides do not even
+  // take the same input: the CLI's `mesh_plane()` reads a compiled `MeshGrid`,
+  // the app's reads the plane counts its snapshot already carries. So: the same
+  // answer, checked.
+  const Scenario scenario = nse_test_app::cask_scenario(8);
+  REQUIRE(scenario.tallies.mesh.enabled);
+
+  RunController controller(nse_test_app::repo_data_handle());
+  // Before a run there is no mesh to index, which is why the default cannot be
+  // resolved in the request struct.
+  CHECK(controller.request().mesh_index == 0);
+
+  REQUIRE(controller.start(scenario));
+  REQUIRE(controller.setup() != nullptr);
+  const nse::tally::MeshTally *mesh = controller.setup()->tallies().mesh();
+  REQUIRE(mesh != nullptr);
+  // `mesh_plane(grid, z).middle` is `nz / 2` - the CLI's own expression, over
+  // the same compiled grid.
+  CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::z);
+  CHECK(controller.request().mesh_index == mesh->grid().nz() / 2);
+  REQUIRE(drain(controller));
+  REQUIRE(controller.frame() != nullptr);
+  CHECK(controller.frame()->mesh.available);
+  CHECK(controller.frame()->mesh.index == mesh->grid().nz() / 2);
+
+  // AN EXPLICIT CHOICE IS NEVER OVERRIDDEN BY A RECOMPILE, which is the other
+  // half of the decision: the default applies until the user picks a plane.
+  controller.request_mesh_slice(nse::sim::MeshAxis::x, 1);
+  REQUIRE(controller.start(scenario));
+  CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
+  CHECK(controller.request().mesh_index == 1);
+  REQUIRE(drain(controller));
+}

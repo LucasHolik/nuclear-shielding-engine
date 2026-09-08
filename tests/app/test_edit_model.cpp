@@ -556,3 +556,128 @@ TEST_CASE("edit model: the model goes away under a live run with an edit "
   CHECK(seen < kUnreachable);
   CHECK(still_running);
 }
+
+TEST_CASE("edit model: a shell added is a shell that validates",
+          "[app][edit][committed]")
+{
+  // A BUTTON THAT PRODUCES AN ERROR IS NOT AN EDIT. R3 wants both dimensions
+  // strictly increasing outward, so a new shell at the inner one's radius would
+  // grey the Run button the moment it appeared.
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  REQUIRE(model.problems().empty());
+  const std::size_t before = model.scenario().shells.size();
+  const nse::sim::ShellSpec inner = model.scenario().shells.back();
+
+  nse::app::add_shell(model.edit());
+  model.refresh();
+  REQUIRE(model.scenario().shells.size() == before + 1);
+  const nse::sim::ShellSpec &added = model.scenario().shells.back();
+  CHECK(added.outer_radius_cm > inner.outer_radius_cm);
+  CHECK(added.half_height_cm > inner.half_height_cm);
+  CHECK(added.material == inner.material); // a new layer of the same stuff
+  INFO("first problem: " << (model.problems().empty()
+                                 ? std::string("(none)")
+                                 : model.problems().front()));
+  CHECK(model.problems().empty());
+
+  // AND THE FIRST SHELL OF AN EMPTY SCENARIO IS ALSO ONE THAT VALIDATES: a
+  // material from the catalogue, and both dimensions positive.
+  model.edit().shells.clear();
+  nse::app::add_shell(model.edit());
+  model.refresh();
+  REQUIRE(model.scenario().shells.size() == 1);
+  const nse::sim::ShellSpec &only = model.scenario().shells.front();
+  CHECK(only.outer_radius_cm > 0.0);
+  CHECK(only.half_height_cm > 0.0);
+  CHECK(nse::sim::resolve_material(only.material) != nullptr);
+}
+
+TEST_CASE("edit model: moving a layer moves what it is made of, not the "
+          "nesting",
+          "[app][edit][committed]")
+{
+  // THE RULE WITH THE DEFECT IN IT (see the header). Swapping the whole
+  // ShellSpec would carry the RADII along, producing a stack that no longer
+  // increases outward - which R3 refuses and which nobody means by "put the
+  // lead inside the concrete".
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  REQUIRE(model.scenario().shells.size() >= 3);
+  const std::vector<nse::sim::ShellSpec> before = model.scenario().shells;
+
+  nse::app::swap_shell_contents(model.edit(), 0, 1);
+  model.refresh();
+  const std::vector<nse::sim::ShellSpec> &after = model.scenario().shells;
+  CHECK(after[0].material == before[1].material);
+  CHECK(after[1].material == before[0].material);
+  CHECK(after[0].label == before[1].label);
+  CHECK(after[0].importance == before[1].importance);
+  // The geometry did not move, so the scenario still validates.
+  CHECK(after[0].outer_radius_cm == before[0].outer_radius_cm);
+  CHECK(after[1].outer_radius_cm == before[1].outer_radius_cm);
+  CHECK(after[0].half_height_cm == before[0].half_height_cm);
+  CHECK(model.problems().empty());
+
+  // Swapping back is the identity.
+  nse::app::swap_shell_contents(model.edit(), 1, 0);
+  CHECK(model.scenario().shells == before);
+
+  // AN INDEX PAST THE LAST IS A NO-OP, not a crash: a panel's buttons and the
+  // model can be a frame apart.
+  nse::app::swap_shell_contents(model.edit(), 0, 99);
+  nse::app::swap_shell_contents(model.edit(), 99, 0);
+  nse::app::swap_shell_contents(model.edit(), 1, 1);
+  CHECK(model.scenario().shells == before);
+  nse::app::remove_shell(model.edit(), 99);
+  CHECK(model.scenario().shells == before);
+
+  nse::app::remove_shell(model.edit(), 0);
+  CHECK(model.scenario().shells.size() == before.size() - 1);
+  CHECK(model.scenario().shells.front().label == before[1].label);
+}
+
+TEST_CASE("edit model: the recommended electron set is D13's, field by field",
+          "[app][edit][committed]")
+{
+  // D13 NAMES THE SET, so the case names it too rather than comparing against
+  // whatever the function happens to write: w_cut = k_cut = 0.01 MeV,
+  // Goudsmit-Saunderson with the mixed split at mu_cut = 0.9, exact
+  // boundaries, straggling and in-flight annihilation.
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario(8));
+  const nse::sim::Scenario before = model.scenario();
+  CHECK_FALSE(nse::app::has_recommended_electron_switches(model.scenario()));
+
+  nse::app::apply_recommended_electron_switches(model.edit());
+  const nse::sim::ElectronSwitches &e = model.scenario().physics.electrons;
+  CHECK(e.w_cut_MeV == 0.01);
+  CHECK(e.k_cut_MeV == 0.01);
+  CHECK(e.ms);
+  CHECK(e.ms_model == nse::transport::MsModel::goudsmit_saunderson);
+  CHECK(e.mu_cut == 0.9);
+  CHECK(e.exact_boundaries);
+  CHECK(e.straggling);
+  CHECK(e.in_flight_annihilation);
+  CHECK(nse::app::has_recommended_electron_switches(model.scenario()));
+
+  // IT IS A PRESET AND NOT A MODE: it touches the electron switches and
+  // nothing else - not the coupling, not the cutoffs, not the tallies - because
+  // those are separate decisions a user makes for their own reasons.
+  CHECK(model.scenario().physics.coupling == before.physics.coupling);
+  CHECK(model.scenario().physics.neutrons == before.physics.neutrons);
+  CHECK(model.scenario().physics.energy_cutoff_MeV ==
+        before.physics.energy_cutoff_MeV);
+  CHECK(model.scenario().physics.production_cutoff_MeV ==
+        before.physics.production_cutoff_MeV);
+  CHECK(model.scenario().tallies == before.tallies);
+  CHECK(model.scenario().shells == before.shells);
+  // The two step-size controls are left where the user had them.
+  CHECK(e.f_max == before.physics.electrons.f_max);
+  CHECK(e.s_max == before.physics.electrons.s_max);
+
+  // AND THE ENGINE DEFAULTS ARE NOT THIS, which is the whole point of it being
+  // a button: every committed regression keeps its meaning.
+  CHECK_FALSE(
+      nse::app::has_recommended_electron_switches(nse::sim::Scenario{}));
+}

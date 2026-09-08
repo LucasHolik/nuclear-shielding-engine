@@ -284,8 +284,15 @@ bool RunController::start(sim::Scenario scenario)
     // CHOSEN: read_invariants needs the history count and the chunk, which are
     // not known until Run is pressed, and it reads them off a compiled run.
     // That is G5-O3's "read once, not per callback" arriving where it has to.
-    publisher_ = std::make_unique<SnapshotPublisher>(
-        read_invariants(*setup_, scenario.histories, parameters_.chunk));
+    RunInvariants invariants =
+        read_invariants(*setup_, scenario.histories, parameters_.chunk);
+    // THE DEFAULT PLANE IS THE CLI'S MIDDLE ONE (G5d-D8), resolved HERE because
+    // this is the first moment the plane count exists - it is a function of a
+    // compiled grid, and `SnapshotRequest`'s zero is a request made before
+    // there was one. An explicit choice is never overridden by a recompile.
+    if(!mesh_index_chosen_ && invariants.has_mesh)
+      request_.mesh_index = mesh_planes(invariants, request_.mesh_axis) / 2;
+    publisher_ = std::make_unique<SnapshotPublisher>(std::move(invariants));
     publisher_->request_mesh_slice(request_.mesh_axis, request_.mesh_index);
     publisher_->request_track_budget(request_.max_tracks);
 
@@ -405,6 +412,7 @@ void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
 {
   request_.mesh_axis = axis;
   request_.mesh_index = index;
+  mesh_index_chosen_ = true;
   if(publisher_ != nullptr)
     publisher_->request_mesh_slice(axis, index);
 }

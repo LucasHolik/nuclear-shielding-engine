@@ -43,7 +43,8 @@ void Ui::begin_frame()
 
 void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
               const PresetMaterials &materials, const StorageCask &cask,
-              EditModel &model, RunController &controller)
+              const std::vector<StorageCask::Cell> &cells, EditModel &model,
+              RunController &controller)
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
@@ -80,10 +81,18 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
       // it does for the three sharing the column below.
       ImGui::DockBuilderDockWindow("Results", center);
       ImGui::DockBuilderDockWindow("Run", right_top);
-      // Stats, Attenuation and Geometry share the rest of the column as tabs.
+      // Stats, Attenuation and the four editing panels share the rest of the
+      // column as tabs. Six tabs in one node is a lot, and the alternative is
+      // worse: a second column would take the Viewport below a third of the
+      // window, and the panels a user edits in are the ones they open one at a
+      // time. The scripted pass's focus cycle reaches every one of them, which
+      // is what A14's coverage assertion rests on.
       ImGui::DockBuilderDockWindow("Stats", right_bottom);
       ImGui::DockBuilderDockWindow("Attenuation", right_bottom);
       ImGui::DockBuilderDockWindow("Geometry", right_bottom);
+      ImGui::DockBuilderDockWindow("Source", right_bottom);
+      ImGui::DockBuilderDockWindow("Physics & VR", right_bottom);
+      ImGui::DockBuilderDockWindow("Tallies", right_bottom);
       ImGui::DockBuilderFinish(dockspace_id);
     }
   }
@@ -150,7 +159,10 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   count(kRun, run_panel_.draw(model, controller));
   count(kResults, results_panel_.draw(controller));
   count(kAttenuation, attenuation_panel_.draw(materials));
-  count(kGeometry, geometry_panel_.draw(cask, controller));
+  count(kGeometry, geometry_panel_.draw(model, cells, cask, controller));
+  count(kSource, source_panel_.draw(model));
+  count(kPhysics, physics_panel_.draw(model));
+  count(kTallies, tallies_panel_.draw(model, controller));
 
   if(show_imgui_demo_)
   {

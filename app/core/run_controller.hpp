@@ -386,6 +386,17 @@ public:
   // Held here rather than only on the publisher, because the publisher lives
   // for one run and a control does not: a slice chosen before Run is honoured
   // by the run that follows it.
+  //
+  // AND THE DEFAULT IS RESOLVED WHERE THE PLANE COUNT IS KNOWN, WHICH IS NOT
+  // THE STRUCT (G5d-D8). `SnapshotRequest::mesh_index = 0` is a request made
+  // before there is a mesh to index; the middle plane is a function of a grid
+  // nothing has yet, so `start()` fills it in from the invariants it has just
+  // read off the compiled run - and only when the user has not chosen.
+  // AN EXPLICIT CHOICE, and that is what it records as well as what it sets
+  // (G5d-D8): until a user picks a plane, `start()` resolves the DEFAULT to the
+  // middle one - the plane `nse_cli --csv` writes with no `--mesh-slice` - so
+  // two exports of one run at each side's default differ in `seconds` and in
+  // nothing else. After a choice, a recompile never overrides it.
   void request_mesh_slice(sim::MeshAxis axis, std::size_t index);
   void request_track_budget(std::size_t max_tracks);
   const SnapshotRequest &request() const { return request_; }
@@ -399,6 +410,10 @@ private:
   RunParameters parameters_;
   MemoryBudget budget_;
   SnapshotRequest request_;
+
+  // Has the user picked a plane? Until they have, `start()` resolves the middle
+  // one; after they have, nothing overrides it.
+  bool mesh_index_chosen_ = false;
 
   // The scenario an Apply is waiting for the current run to end to start
   // (G5-D5's sequence, with the wait spread over frames). Empty when no Apply

@@ -117,6 +117,22 @@ bool size_box(NumberBoxes &boxes, const char *label, std::size_t &field)
   return written;
 }
 
+bool string_box(NumberBoxes &boxes, const char *label, std::string &field)
+{
+  NumberBox &box = prepare(boxes, label, field);
+  bool written = false;
+  if(draw(box, label))
+  {
+    const std::string_view typed = box.view();
+    if(typed != field)
+    {
+      field = std::string(typed);
+      written = true;
+    }
+  }
+  return written;
+}
+
 bool double_box(NumberBoxes &boxes, const char *label, double &field)
 {
   NumberBox &box = prepare(boxes, label, number_text(field));

@@ -2,13 +2,60 @@
 
 #include "run_controller.hpp"
 #include "storage_cask.hpp"
+#include "ui/edit_widgets.hpp"
+
+#include "nse/data/presets.hpp"
 
 #include <imgui.h>
+
+#include <cstddef>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace nse::app
 {
 
-bool GeometryPanel::draw(const StorageCask &cask,
+namespace
+{
+
+// The material combo, over the engine's own catalogue.
+//
+// PRESETS ONLY, AND AN INLINE COMPOSITION IS SHOWN RATHER THAN OFFERED
+// (docs/scenario_format.md S13: exactly one of the two is in force). A shell
+// carrying an inline composition has a whole material written into the file -
+// elements, fractions, density, a thermal law - and a combo that replaced it
+// with a preset name would delete all of that on one click, silently. Editing
+// one is not in this stage; saying which shells have one is.
+void material_combo(sim::ShellSpec &shell, std::size_t index)
+{
+  if(shell.material.preset.empty())
+  {
+    ImGui::TextDisabled("%s: inline composition (edit it in the file)",
+                        shell.material.inline_spec.name.c_str());
+    return;
+  }
+
+  const std::span<const data::MaterialComposition> catalogue = data::presets();
+  const std::string id = "##material" + std::to_string(index);
+  if(!ImGui::BeginCombo(id.c_str(), shell.material.preset.c_str()))
+    return;
+  for(const data::MaterialComposition &preset : catalogue)
+  {
+    const bool selected = preset.name == shell.material.preset;
+    if(ImGui::Selectable(preset.name.c_str(), selected))
+      shell.material.preset = preset.name;
+    if(selected)
+      ImGui::SetItemDefaultFocus();
+  }
+  ImGui::EndCombo();
+}
+
+} // namespace
+
+bool GeometryPanel::draw(EditModel &model,
+                         const std::vector<StorageCask::Cell> &cells,
+                         const StorageCask &cask,
                          const RunController &controller)
 {
   if(!ImGui::Begin("Geometry"))
@@ -18,9 +65,9 @@ bool GeometryPanel::draw(const StorageCask &cask,
   }
 
   // ASCII only: ImGui's default font has no glyphs beyond Latin-1.
-  ImGui::TextWrapped("Scenario '%s' - nested cylinders (cm). "
-                     "Read-only; editing arrives in stage G5d.",
-                     cask.scenario.name.c_str());
+  ImGui::TextWrapped("Nested cylinders about the origin, in cm. Shell i is the "
+                     "space inside cylinder i and outside cylinder i-1.");
+  string_box(boxes_, "scenario name", model.edit().name);
 
   // THE APP'S ONE COMPILED RUN, and it is the controller's (G5-D5). Before the
   // first Run there is none, and the panel says so rather than drawing counts
@@ -35,49 +82,125 @@ bool GeometryPanel::draw(const StorageCask &cask,
   }
   else
   {
-    ImGui::TextWrapped("Not compiled yet - press Run. The wireframe below "
-                       "comes from the scenario file and needs no data.");
+    ImGui::TextWrapped("Not compiled yet - press Run. The wireframe comes from "
+                       "the scenario and needs no data.");
     if(!cask.error.empty())
-      ImGui::TextWrapped("Scenario: %s", cask.error.c_str());
+      ImGui::TextWrapped("Scenario file: %s", cask.error.c_str());
     if(!controller.message().empty())
       ImGui::TextWrapped("Reason: %s", controller.message().c_str());
   }
   ImGui::Separator();
 
+  // THE EDITS ARE DEFERRED TO THE END OF THE FRAME, and that is not tidiness:
+  // removing a row inside the loop that is drawing the rows invalidates the
+  // iteration and re-indexes every button after it - which is exactly how a
+  // press on one row comes to act on another (G5-O2 names the widget-to-field
+  // mapping as the thing to look hardest at). So a button records WHAT to do
+  // and the model is changed once, after the table.
+  std::size_t remove_index = model.scenario().shells.size();
+  std::size_t swap_a = model.scenario().shells.size();
+  std::size_t swap_b = model.scenario().shells.size();
+
   const ImGuiTableFlags flags = ImGuiTableFlags_Borders |
                                 ImGuiTableFlags_RowBg |
                                 ImGuiTableFlags_SizingStretchProp;
-  if(ImGui::BeginTable("cask_cells", 5, flags))
+  if(ImGui::BeginTable("cask_cells", 6, flags))
   {
     ImGui::TableSetupColumn("Cell");
     ImGui::TableSetupColumn("Material");
     ImGui::TableSetupColumn("r_out");
     ImGui::TableSetupColumn("half-h");
     ImGui::TableSetupColumn("Importance");
+    ImGui::TableSetupColumn("Order");
     ImGui::TableHeadersRow();
-    for(const StorageCask::Cell &c : cask.cells)
+
+    const std::size_t count = model.scenario().shells.size();
+    for(std::size_t i = 0; i < count; ++i)
     {
+      sim::ShellSpec &shell = model.edit().shells[i];
+      ImGui::PushID(static_cast<int>(i));
       ImGui::TableNextRow();
+
       ImGui::TableNextColumn();
-      ImGui::TextColored(ImVec4(c.color[0], c.color[1], c.color[2], 1.0f), "%s",
-                         c.name.c_str());
-      ImGui::TableNextColumn();
-      if(shape.compiled)
+      // The colour is the DERIVED cell's, which is the same colour the
+      // wireframe draws that shell in - one list, two consumers. A model with
+      // more shells than the picture was derived from for one frame simply
+      // draws that row uncoloured.
+      if(i < cells.size())
       {
-        ImGui::TextUnformatted(c.material_name.c_str());
+        const StorageCask::Cell &cell = cells[i];
+        ImGui::TextColored(
+            ImVec4(cell.color[0], cell.color[1], cell.color[2], 1.0f), "%zu",
+            i + 1);
+        ImGui::SameLine();
       }
-      else
+      string_box(boxes_, ("##label" + std::to_string(i)).c_str(), shell.label);
+
+      ImGui::TableNextColumn();
+      material_combo(shell, i);
+      if(i < cells.size() && !shape.compiled)
+        ImGui::TextDisabled("%s (not bound)", cells[i].material_name.c_str());
+
+      ImGui::TableNextColumn();
+      double_box(boxes_, ("##r_out" + std::to_string(i)).c_str(),
+                 shell.outer_radius_cm);
+
+      ImGui::TableNextColumn();
+      double_box(boxes_, ("##half_h" + std::to_string(i)).c_str(),
+                 shell.half_height_cm);
+
+      ImGui::TableNextColumn();
+      double_box(boxes_, ("##importance" + std::to_string(i)).c_str(),
+                 shell.importance);
+
+      ImGui::TableNextColumn();
+      ImGui::BeginDisabled(i == 0);
+      if(ImGui::SmallButton("up"))
       {
-        ImGui::TextDisabled("%s (not bound)", c.material_name.c_str());
+        swap_a = i;
+        swap_b = i - 1;
       }
-      ImGui::TableNextColumn();
-      ImGui::Text("%.0f", c.outer_radius_cm);
-      ImGui::TableNextColumn();
-      ImGui::Text("%.0f", c.half_height_cm);
-      ImGui::TableNextColumn();
-      ImGui::Text("%.0f", c.importance);
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      ImGui::BeginDisabled(i + 1 >= count);
+      if(ImGui::SmallButton("down"))
+      {
+        swap_a = i;
+        swap_b = i + 1;
+      }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      if(ImGui::SmallButton("remove"))
+        remove_index = i;
+      ImGui::PopID();
     }
     ImGui::EndTable();
+  }
+
+  if(ImGui::Button("Add shell"))
+    add_shell(model.edit());
+  ImGui::SetItemTooltip("A new outermost shell, clear of the one inside it and "
+                        "made of the same material - so it validates the "
+                        "moment it appears.");
+  ImGui::SameLine();
+  ImGui::TextDisabled("up/down move a layer's MATERIAL, not its radii");
+  ImGui::SetItemTooltip("The radii are the nesting: carrying them along would "
+                        "produce a stack that no longer increases outward, "
+                        "which is not what moving a layer means.");
+
+  // AND THE BOXES ARE FORGOTTEN WHEN THE LIST CHANGES SHAPE, because they are
+  // keyed by row: after a removal "##r_out2" is a different shell's box, and a
+  // refused entry left in it would appear against its successor.
+  if(remove_index < model.scenario().shells.size())
+  {
+    remove_shell(model.edit(), remove_index);
+    boxes_.clear();
+  }
+  else if(swap_a < model.scenario().shells.size() &&
+          swap_b < model.scenario().shells.size())
+  {
+    swap_shell_contents(model.edit(), swap_a, swap_b);
+    boxes_.clear();
   }
 
   ImGui::End();
