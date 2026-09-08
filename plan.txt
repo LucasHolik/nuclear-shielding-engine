@@ -9695,17 +9695,38 @@ and touching the electron switches and nothing else.
   line of app/src/render/ changed, and the trigger is a COMPARISON of the
   shells rather than a dirty flag something could forget to set.
 
-WHAT WAS RUN AT THIS PART'S CLOSE, and these are the ones that were run rather
-than argued: the full suite in Release and in Debug with `NSE_BUILD_APP` ON and
-OFF; the app-smoke body by hand in BOTH data arms, where all NINE panels drew a
-non-zero body count and both runs exited 0 with no GL errors; and the Catch
-floor recomputed with `--list-tests` rather than nudged (702), with the
-`[threads]` floor moved by exactly the four A9 adds (34). THE PROCESS-CASE FLOOR
-DID NOT MOVE, exactly as A11 said before the code existed: this part adds no
-flag to either binary.
+WHAT WAS RUN AT THIS PART'S CLOSE, listed as RUN or NOT RUN rather than
+summarised, because a record that rounds a partial sweep up to "the suite is
+green" is the overstated-stage-log failure this file already documented once:
+  * RUN: the FULL suite in Release with `NSE_BUILD_APP=ON` (756 ctest cases,
+    all green) and with `NSE_BUILD_APP=OFF` (748 - the same Catch cases minus
+    the eight process cases that sit under `if(TARGET nse_app)`, which is
+    G5-D1's unconditional core observed rather than asserted);
+  * RUN: the Debug build with `NSE_BUILD_APP=ON` under `-Werror`, and 154
+    selected cases in it - everything this part touches (the edit model, the
+    budget, the footprint, the controller, the results and export cases, the
+    publisher and the snapshot) plus validate/scenario, the inventory case,
+    `ci parity` and the no-GUI scan - all green;
+  * RUN: the app-smoke body by hand in BOTH data arms, where all NINE panels
+    drew a non-zero body count and both runs exited 0 with no GL errors;
+  * RUN: the `lint` job in full - both pinned formatters, ruff's rule set over
+    tools/data_pipeline and scripts/lint, and the thread-safety check's three
+    drivers through their wrapper;
+  * NOT RUN, and owed rather than glossed: the FULL Debug suite (only the 154
+    above ran there), the Debug x app-OFF configuration, and the sanitiser
+    leg's `tsan` job - which is what would put A9's four new `[threads]` cases
+    under a race detector. All three are the STAGE gate's rather than this
+    part's and G5f is where they are owed from, but G5c's close DID run tsan,
+    so this part is a step back in coverage and says so.
+The Catch floor was recomputed with `--list-tests` rather than nudged (702),
+with the `[threads]` floor moved by exactly the four A9 adds (34). THE
+PROCESS-CASE FLOOR DID NOT MOVE, exactly as A11 said before the code existed:
+this part adds no flag to either binary.
 
 WHAT THIS PART LEFT OWING: G5e, which is the other half of the release; the
-macOS arm of app-smoke and the sanitiser leg's `asan-ubsan` job, both of which
-G5b and G5c already owed and both of which are the STAGE gate's rather than this
-part's; and a hosted CI dispatch, which G5c's second review pass named as the
-larger thing three parts had gone without.
+macOS arm of app-smoke and BOTH sanitiser jobs - `asan-ubsan`, which G5b and
+G5c already owed, and `tsan`, which this part is the first to skip - all of
+which are the STAGE gate's rather than this part's; the full Debug suite and
+the Debug x app-OFF configuration, on the same gate and for the same reason;
+and a hosted CI dispatch, which G5c's second review pass named as the larger
+thing three parts had gone without, and which is now four.
