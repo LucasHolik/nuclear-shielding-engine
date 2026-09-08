@@ -24,8 +24,11 @@
 
 #include "edit_model.hpp"
 
+#include <imgui.h>
+
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace nse::app
 {
@@ -38,5 +41,62 @@ bool u64_box(NumberBoxes &boxes, const char *label, std::uint64_t &field);
 bool unsigned_box(NumberBoxes &boxes, const char *label, unsigned &field);
 bool size_box(NumberBoxes &boxes, const char *label, std::size_t &field);
 bool double_box(NumberBoxes &boxes, const char *label, double &field);
+
+// A TEXT field - a scenario's name, a shell's label - through the same buffer,
+// because the STATE is the same thing (the characters the user typed) even
+// though there is nothing to parse. What a name may hold is validate()'s
+// business (R1 and R3 want non-empty printable ASCII with no edge spaces), so a
+// refused name is a message in the model's problem list rather than a box that
+// will not take the keystroke.
+bool string_box(NumberBoxes &boxes, const char *label, std::string &field);
+
+// --- one combo per enum, and the table is the mapping ----------------------
+//
+// VALUE AND NAME SIDE BY SIDE, walked in order. The alternative - an array of
+// names indexed by the enum's own integer value - is the arrangement where
+// adding an enumerator in the middle silently re-labels everything after it,
+// which is the widget-to-field defect G5-O2 names as the thing to look hardest
+// at in this part.
+template <class E> struct Choice
+{
+  E value;
+  const char *name;
+};
+
+// The name a value carries, or a placeholder for one no table knows - which is
+// R24's case (an enum holding something the format cannot spell). A combo that
+// showed an empty label for it would hide the very thing validate() is
+// complaining about.
+template <class E, std::size_t N>
+const char *choice_name(const Choice<E> (&table)[N], E value)
+{
+  for(const Choice<E> &choice : table)
+    if(choice.value == value)
+      return choice.name;
+  return "(not a value this build knows)";
+}
+
+// Draw a combo over `table` and write `field` when the selection moves.
+// Returns whether the model was written.
+template <class E, std::size_t N>
+bool enum_combo(const char *label, const Choice<E> (&table)[N], E &field)
+{
+  bool written = false;
+  if(!ImGui::BeginCombo(label, choice_name(table, field)))
+    return written;
+  for(const Choice<E> &choice : table)
+  {
+    const bool selected = choice.value == field;
+    if(ImGui::Selectable(choice.name, selected) && !selected)
+    {
+      field = choice.value;
+      written = true;
+    }
+    if(selected)
+      ImGui::SetItemDefaultFocus();
+  }
+  ImGui::EndCombo();
+  return written;
+}
 
 } // namespace nse::app

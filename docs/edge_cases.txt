@@ -3457,3 +3457,51 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   the per-slot cost so there is still one definition of it.
   ACCEPTABLE and asserted both ways: below the wrap the two agree exactly, and
   above it the double figure is the one that gets the run refused.
+
+* MOVING A LAYER MOVES WHAT IT IS MADE OF, NOT ITS RADII (Phase 9 G5d A11). The
+  Geometry panel's up/down buttons swap two shells' label, material and
+  importance and leave their outer radius and half height where they are.
+  Swapping the whole ShellSpec would carry the radii along and produce a stack
+  that no longer increases outward, which R3 refuses - so the obvious reading
+  of "reorder" is one that always yields an invalid scenario.
+  ACCEPTABLE and it is what a user means: "put the lead inside the concrete" is
+  a statement about the materials, not a request to turn the geometry inside
+  out. The radii stay editable in their own boxes, so a genuine change of
+  dimensions is two numbers rather than a hidden consequence of a button.
+
+* A SLICE MOVED AFTER A RUN HAS ENDED CHANGES THE LABEL AND THE EXPORT, NOT THE
+  PICTURE (Phase 9 G5d-D8). The mesh slice is a REQUEST the next observer
+  callback honours, and after a run ends no further callback is made - so the
+  Tallies panel's slice box moves what an export writes while the drawn frame
+  keeps the plane it was filled at. The panel says which plane its picture is
+  of, and says so explicitly when the request has moved past it.
+  ACCEPTABLE, and the alternative is worse: re-slicing a finished run's mesh
+  from the UI thread is a read of the MASTER tallies with no lock, which is
+  exactly what the export refuses to do mid-run for the same reason. The
+  request is what the export follows because the export is the thing a consumer
+  reads; the picture is what the user is looking at, and it is labelled.
+
+* THE APP'S DEFAULT MESH PLANE IS THE MIDDLE ONE, RESOLVED AT `start()` (Phase
+  9 G5d-D8). `nse_cli --csv` with no `--mesh-slice` writes the middle plane
+  along z; the app's request struct starts at z:0, because the middle plane is
+  a function of a grid that does not exist until something is compiled. The
+  controller therefore fills the default in when it reads the invariants off a
+  compiled run, and only when the user has not chosen a plane - an explicit
+  choice is never overridden by a recompile.
+  ACCEPTABLE: two exports of one run at each side's own default now differ in
+  `seconds` and in nothing else, which is what the byte-identity gate says. The
+  equality with the CLI is ASSERTED by a case rather than shared as a function,
+  because `nse_cli` does not link `nse_app_core` and the two sides do not take
+  the same input (a compiled `MeshGrid` there, the snapshot's plane counts
+  here); the reason is written at both.
+
+* SWITCHING A RESTRICTED ELECTRON CUT OFF FORGETS ITS VALUE (Phase 9 G5d A11).
+  `w_cut`, `k_cut` and `electron_s_max` are the only three scenario fields that
+  may carry +inf, which means "no restriction" rather than a magnitude, so the
+  panel gives each a checkbox and a box. Unticking the box writes +inf, and
+  ticking it again starts from the recommended 0.01 MeV rather than from
+  whatever was there before.
+  ACCEPTABLE: a scenario file has nowhere to keep the value of a switch that is
+  off, so remembering it would be app state that a save-and-reopen would lose -
+  a control that behaves differently in a fresh session is worse than one that
+  always starts from the same place.

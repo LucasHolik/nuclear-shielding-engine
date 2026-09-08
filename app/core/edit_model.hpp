@@ -152,9 +152,65 @@ class NumberBoxes
 public:
   NumberBox &box(std::string_view key);
 
+  // Forget every box. Called when a LIST the boxes are keyed by index into has
+  // changed shape - a shell removed, an energy edge dropped - because after
+  // that the box named "##r_out2" belongs to a different shell than it did.
+  // A box whose text READS re-seeds itself from the model on the next frame
+  // anyway; what this is for is the one that does not, whose refused text and
+  // message would otherwise appear against its successor.
+  void clear() { boxes_.clear(); }
+
 private:
   std::map<std::string, NumberBox, std::less<>> boxes_;
 };
+
+// --- the edits that have a RULE in them (G5-D2) ----------------------------
+//
+// A panel may format, lay out and call, and it may not derive. "Add a shell",
+// "move this layer inward" and "switch on the recommended electron set" are
+// each a rule about a scenario rather than a widget, so they are functions
+// here with cases in `tests/app/` and the panels are the buttons.
+
+// A new outermost shell, at a radius and half height that CLEAR the shell
+// inside it - so adding one yields a scenario that validates (R3 wants both
+// dimensions strictly increasing outward), rather than one that must be typed
+// into before the Run button comes back. Its material is the outermost shell's,
+// because a new layer of the same stuff is the edit a user then changes; the
+// first shell of an empty scenario gets the first preset in the catalogue.
+void add_shell(sim::Scenario &scenario);
+
+// Remove shell `index`. Out of range is a no-op, not a crash: a panel's
+// buttons and the model can be a frame apart.
+void remove_shell(sim::Scenario &scenario, std::size_t index);
+
+// Swap what shells `a` and `b` are MADE OF - label, material and importance -
+// and leave their radii where they are.
+//
+// WHY NOT THE WHOLE ShellSpec, which is what "swap two entries" would mean: the
+// radii are the NESTING. Carrying them along would produce a stack that no
+// longer increases outward, which R3 refuses and which is not what anyone means
+// by moving a layer inward - they mean the lead should be inside the concrete,
+// not that the geometry should turn inside out. Written down here because the
+// alternative reading is the one that "silently measured the wrong material" if
+// the swap were half done.
+void swap_shell_contents(sim::Scenario &scenario, std::size_t a, std::size_t b);
+
+// D13's recommended production electron set, as a ONE-CLICK NAMED PRESET:
+// w_cut = k_cut = 0.01 MeV, Goudsmit-Saunderson multiple scattering with the
+// mixed/class-II split at mu_cut = 0.9, exact boundaries, straggling and
+// in-flight annihilation.
+//
+// A PRESET AND NOT A DEFAULT, which is the Phase 7 close-out's own answer to
+// "should the recommended set flip on by default": the ENGINE defaults stay as
+// they are, so every committed regression keeps its meaning, and this is the
+// discoverable button. It touches the electron switches and NOTHING else - not
+// the coupling, not the cutoffs - because those are separate decisions a user
+// makes for their own reasons.
+void apply_recommended_electron_switches(sim::Scenario &scenario);
+
+// Are the scenario's electron switches exactly that set? The button says so,
+// so a user can tell whether they are looking at it.
+bool has_recommended_electron_switches(const sim::Scenario &scenario);
 
 // --- the split validate() already makes ------------------------------------
 

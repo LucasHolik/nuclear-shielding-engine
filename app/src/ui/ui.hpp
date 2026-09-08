@@ -2,11 +2,15 @@
 
 #include "ui/attenuation_panel.hpp"
 #include "ui/geometry_panel.hpp"
+#include "ui/physics_panel.hpp"
 #include "ui/results_panel.hpp"
 #include "ui/run_panel.hpp"
+#include "ui/source_panel.hpp"
+#include "ui/tallies_panel.hpp"
 
 #include <array>
 #include <cstddef>
+#include <vector>
 
 struct GLFWwindow;
 
@@ -21,8 +25,9 @@ struct StorageCask;
 // ImGui + ImPlot lifetime and the application's panels: the Viewport
 // (3D scene texture), Stats (frame-time readout + rolling ImPlot graph),
 // the Run panel over the controller, the Results panel over the view-model,
-// the Attenuation baseline panel, the read-only Geometry (cask) panel, and the
-// demo windows behind a Debug menu.
+// the Attenuation baseline panel, and - since G5d - the four EDITING panels
+// over the edit model (Geometry, Source, Physics & VR, Tallies), plus the demo
+// windows behind a Debug menu.
 class Ui
 {
 public:
@@ -44,7 +49,8 @@ public:
   // and a message rather than an exception (G5-D4).
   void draw(unsigned int scene_texture, float frame_time_seconds,
             const PresetMaterials &materials, const StorageCask &cask,
-            EditModel &model, RunController &controller);
+            const std::vector<StorageCask::Cell> &cells, EditModel &model,
+            RunController &controller);
 
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();
@@ -77,7 +83,7 @@ public:
     long calls = 0;
     long bodies = 0;
   };
-  static constexpr std::size_t kPanelCount = 6;
+  static constexpr std::size_t kPanelCount = 9;
   const std::array<PanelCoverage, kPanelCount> &coverage() const
   {
     return coverage_;
@@ -96,6 +102,9 @@ private:
     kResults,
     kAttenuation,
     kGeometry,
+    kSource,
+    kPhysics,
+    kTallies,
     kPanelEnumCount
   };
   static_assert(static_cast<std::size_t>(kPanelEnumCount) == kPanelCount);
@@ -110,6 +119,9 @@ private:
   ResultsPanel results_panel_;
   AttenuationPanel attenuation_panel_;
   GeometryPanel geometry_panel_;
+  SourcePanel source_panel_;
+  PhysicsPanel physics_panel_;
+  TalliesPanel tallies_panel_;
 
   // Rolling frame-time history (milliseconds).
   std::array<float, 512> frame_times_ms_{};
@@ -121,7 +133,10 @@ private:
                                                     {"Run", 0, 0},
                                                     {"Results", 0, 0},
                                                     {"Attenuation", 0, 0},
-                                                    {"Geometry", 0, 0}}};
+                                                    {"Geometry", 0, 0},
+                                                    {"Source", 0, 0},
+                                                    {"Physics & VR", 0, 0},
+                                                    {"Tallies", 0, 0}}};
   // Frames spent on each panel before the focus moves on. Long enough that a
   // panel is genuinely the selected tab for a few frames, short enough that a
   // 200-frame budget walks the whole set several times.

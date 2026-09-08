@@ -1,14 +1,20 @@
 #include "edit_model.hpp"
 
+#include "nse/data/presets.hpp"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <iomanip>
 #include <ios>
+#include <iterator>
 #include <limits>
 #include <locale>
+#include <span>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace nse::app
 {
@@ -185,6 +191,91 @@ NumberBox &NumberBoxes::box(std::string_view key)
   if(const auto it = boxes_.find(key); it != boxes_.end())
     return it->second;
   return boxes_.emplace(std::string(key), NumberBox{}).first->second;
+}
+
+void add_shell(sim::Scenario &scenario)
+{
+  sim::ShellSpec shell;
+  if(scenario.shells.empty())
+  {
+    // A first shell that VALIDATES: R3 wants both dimensions finite and
+    // positive, and the catalogue's first entry is a material that resolves.
+    shell.label = "shell 1";
+    shell.outer_radius_cm = 10.0;
+    shell.half_height_cm = 10.0;
+    const std::span<const data::MaterialComposition> catalogue =
+        data::presets();
+    if(!catalogue.empty())
+      shell.material.preset = catalogue.front().name;
+  }
+  else
+  {
+    // CLEAR OF THE ONE INSIDE IT, because R3 wants both dimensions strictly
+    // increasing outward: a new shell at the same radius is a scenario the Run
+    // button is greyed on the moment it is added, which is a button that
+    // produces an error rather than an edit.
+    const sim::ShellSpec &inner = scenario.shells.back();
+    shell.label = "shell " + std::to_string(scenario.shells.size() + 1);
+    shell.material = inner.material;
+    shell.importance = inner.importance;
+    shell.outer_radius_cm = inner.outer_radius_cm + 10.0;
+    shell.half_height_cm = inner.half_height_cm + 10.0;
+  }
+  scenario.shells.push_back(std::move(shell));
+}
+
+void remove_shell(sim::Scenario &scenario, std::size_t index)
+{
+  // OUT OF RANGE IS A NO-OP. A panel's buttons and the model can be a frame
+  // apart (a row removed while another row's button was already pressed), and
+  // that is a mis-click rather than a defect to crash on.
+  if(index >= scenario.shells.size())
+    return;
+  scenario.shells.erase(scenario.shells.begin() +
+                        static_cast<std::ptrdiff_t>(index));
+}
+
+void swap_shell_contents(sim::Scenario &scenario, std::size_t a, std::size_t b)
+{
+  if(a >= scenario.shells.size() || b >= scenario.shells.size() || a == b)
+    return;
+  sim::ShellSpec &first = scenario.shells[a];
+  sim::ShellSpec &second = scenario.shells[b];
+  // THE RADII STAY WHERE THEY ARE - they are the nesting, and carrying them
+  // along would turn the stack inside out (see the header). What moves is what
+  // a shell is MADE OF, which is what "put the lead inside the concrete" means.
+  std::swap(first.label, second.label);
+  std::swap(first.material, second.material);
+  std::swap(first.importance, second.importance);
+}
+
+void apply_recommended_electron_switches(sim::Scenario &scenario)
+{
+  sim::ElectronSwitches &e = scenario.physics.electrons;
+  e.w_cut_MeV = 0.01;
+  e.k_cut_MeV = 0.01;
+  e.ms = true;
+  e.ms_model = transport::MsModel::goudsmit_saunderson;
+  e.mu_cut = 0.9;
+  e.exact_boundaries = true;
+  e.straggling = true;
+  e.in_flight_annihilation = true;
+  // f_max AND s_max ARE LEFT AS THEY ARE, deliberately: D13 names six switches
+  // and two thresholds, and those two are step-size controls a user tunes for
+  // their own geometry. A preset that quietly reset them would be a preset
+  // that undoes an unrelated decision.
+}
+
+bool has_recommended_electron_switches(const sim::Scenario &scenario)
+{
+  // COMPARED THROUGH THE SETTER rather than against a second list of the same
+  // eight values: a preset that grew a switch would otherwise report itself
+  // applied while one field was still the engine's default. Over a DEFAULT
+  // scenario rather than a copy of this one, because the answer is a property
+  // of the switches alone and this is asked once a frame.
+  sim::Scenario probe;
+  apply_recommended_electron_switches(probe);
+  return probe.physics.electrons == scenario.physics.electrons;
 }
 
 bool is_availability_message(std::string_view message)

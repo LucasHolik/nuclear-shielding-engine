@@ -8688,7 +8688,17 @@ G5c  [CONDENSED 2026-09-07: LANDED, with G5a's and G5b's and for the same
 G5d  [CORRECTED 2026-09-08 BY THE G5d READINESS PASS, ITEM 11, on G5c's
      precedent: the pass found the three lists short in eleven places, and the
      rule a later reader wants from that is the one G5a set - a short inventory
-     is a note in the record, not a reason not to touch the file.]
+     is a note in the record, not a reason not to touch the file.
+     AND LANDED, 2026-09-08: A9-A11 are AS LANDED in "STAGE G5d - AS LANDED" at
+     the foot of this file. The corrected lists below were still short in three
+     places, which is the fourth part in a row and is now simply the rule: the
+     numeric box WIDGET (app/src/ui/edit_widgets.{hpp,cpp}, the GUI half of
+     G5d-D3's reader, which three panels share), the Tallies panel
+     (app/src/ui/tallies_panel.{hpp,cpp} - A11's inventory names three panel
+     FILES for what its own text calls three NEW panels beside a rewritten
+     Geometry, and the mesh and track spec boxes it also books need a home),
+     and app/core/edit_model.{hpp,cpp} again at A11, where the three edits with
+     a rule in them live because a panel may not derive.]
   A9  app/core/edit_model.{hpp,cpp}, app/core/run_controller.{hpp,cpp} (loses
       its scenario and two RunParameters fields - G5d-D1, G5d-D2),
       app/core/storage_cask.{hpp,cpp} (the cells are re-derived, not loaded
@@ -9595,3 +9605,107 @@ anything in the part.
     the publisher and therefore has `frame()`'s lifetime, which `frame()`
     states in as many words and this one does not. Its single caller uses it
     inside one `results_view()` call.
+
+
+STAGE G5d - AS LANDED (A9-A11 only; G5 IS NOT CLOSED)
+=====================================================
+
+What this section is: as G5a's, G5b's and G5c's above, and on the same model.
+The detail is where that model puts it - the defect-by-defect account in the
+commit messages, the seams in ARCHITECTURE.md, the behaviours in
+docs/edge_cases.txt, and every claim below pinned by a case in the suite rather
+than by prose. Dropped, as the rule says: the per-file inventory, which is the
+diff, and the commit hashes, which are git.
+
+READ THE HEADING. This is PART FOUR OF SIX and it is HALF A RELEASE: after it
+the scenario is editable and every edit is policed, and the app still cannot
+write one out. G5e is the other half (new / open / save / save-as / recent), and
+the plan says in as many words that a stage which shipped editing with no way to
+save what was edited would ship the format-with-no-consumer defect wearing
+different clothes.
+
+A9 - THE EDIT MODEL. `app/core/edit_model.{hpp,cpp}` owns THE scenario; the
+controller lost its own and `start()` takes the model's BY VALUE, which is the
+mechanism start() already used for `histories` and `seed` applied to the whole
+value. THAT MAKES G5-D5's DANGEROUS CASE UNREACHABLE RATHER THAN FORBIDDEN: an
+edit lands in the model and cannot reach a compiled RunSetup, whatever the run
+is doing, which is also D11's PENDING scenario with no second buffer.
+`RunParameters` lost `histories` and `seed` (G5d-D2) and `refuse_parameters`
+took the scenario, because it is still the fence at start() and `--autorun`
+reaches that field through no box at all. The cask's cells became a FUNCTION of
+a scenario, which is what lets A11 re-derive them.
+  EVERY NUMERIC BOX IS A TEXT BOX OVER ONE READER (G5d-D3), which discharges
+  both of G5b's deferred findings: the U64 box that read "-1" as
+  18446744073709551615 and the threads box that clamped one to 0 ("every
+  core"). Nothing is filtered as it is typed - a filter that swallowed the
+  minus sign is the same substitution one layer earlier - and a refused entry
+  keeps the characters, keeps the model, and carries the reader's sentence.
+  VALIDATION IS LIVE AND SPLIT IN TWO (G5d-D4), and the split is the ENGINE's
+  read out rather than a new one: every availability rule reports a library
+  that "did not load", and on a complete DataSet none of them can fire, so the
+  split is exact by construction everywhere but the app-smoke job's second arm.
+  APPLY KEPT G5-D5's ORDER AND MOVED ONLY THE WAITING. Confirm, cancel, wait,
+  replace, restart - with the wait spread over frames rather than taken inside
+  the frame the button was pressed in, for the reason Stop already does not
+  call wait(): a wait there freezes the window for a chunk and is
+  indistinguishable from the hang the smoke run exists to catch. Nothing is
+  replaced under a live worker at any point.
+  FOUR `[threads]` CASES AND FOUR SUBJECTS, as G5-D5 asked: Apply while
+  running, the whole scenario replaced mid-run (what G5e's Open will take),
+  cancel-then-apply-then-run-again, and the MODEL destroyed under a live run
+  with an Apply outstanding - the one where a controller holding a reference
+  rather than a copy would read freed memory.
+
+A10 - THE FOOTPRINT AND THE POLICE (the stage's SECOND declared engine commit;
+A8's was the first). `sim::mesh_footprint` and `sim::run_footprint` joined the
+reduction's own arithmetic, and both existing readers moved onto them:
+`scenario_validate.cpp`'s R27 second half READS the first (G5d-Q1, answered
+yes) with its three messages unchanged word for word, and `nse_cli`'s pre-run
+block prints from the second. `bins` is taken from the MODE and never from
+whether edges are present, which is the branch a paraphrase gets wrong and the
+one the committed cask cannot exercise - it IS the mode-A case - so the
+spec-vs-compiled equality case runs in BOTH modes.
+  THE BUDGET IS A FIXED 4 GiB CEILING (`app/core/budget.{hpp,cpp}`, G5-Q2's
+  first candidate), overridable by NSE_MEMORY_BUDGET_MIB, counting tracks as
+  well as mesh, refusing rather than warning, and naming the figure, the copies
+  and the RESOLVED thread count - because the number is host-dependent at
+  `threads = 0`. The fence is at `start()` and the Run button greys on the SAME
+  function. The track half is computed in DOUBLE from the caps, through
+  `track_reserved_bytes` itself for the per-slot cost: its `std::size_t` result
+  WRAPS for a big enough cap, which is exactly the case a budget must refuse.
+  G3-O3's RE-CHECK IS RECORDED AS DONE: after A11's resolution box the 2M
+  accumulator default is a compatibility constant, and changing it changes what
+  committed scenarios mean.
+
+A11 - THE PANELS. Geometry (rewritten: the shell stack with add / remove / move
+and the scenario's name), Source, Physics & VR and Tallies - `kPanelCount` 6 ->
+9 in the four places it is written, with the focus cycle and the coverage array.
+THE THREE EDITS WITH A RULE IN THEM ARE CORE FUNCTIONS with cases, not code in a
+panel (G5-D2): add a shell (clear of the one inside it, so it validates the
+moment it appears), move a layer (which swaps what a shell is MADE OF and leaves
+the radii, because carrying them would turn the nesting inside out), and D13's
+recommended electron set as a ONE-CLICK NAMED PRESET, asserted field by field
+and touching the electron switches and nothing else.
+  THE SLICE DEFAULT IS THE CLI'S MIDDLE PLANE (G5d-D8), resolved by the
+  controller at `start()` where the plane count is first known and never
+  overridden by a recompile once a user has chosen. It is ASSERTED against the
+  CLI rather than shared with it, and the reason is written at both ends.
+  THE SCENE'S CYLINDERS ARE REBUILT FROM THE MODEL when the shells move
+  (G5d-D9), through the `set_cylinders` call that already existed - not one
+  line of app/src/render/ changed, and the trigger is a COMPARISON of the
+  shells rather than a dirty flag something could forget to set.
+
+WHAT WAS RUN AT THIS PART'S CLOSE, and these are the ones that were run rather
+than argued: the full suite in Release and in Debug with `NSE_BUILD_APP` ON and
+OFF; the app-smoke body by hand in BOTH data arms, where all NINE panels drew a
+non-zero body count and both runs exited 0 with no GL errors; and the Catch
+floor recomputed with `--list-tests` rather than nudged (702), with the
+`[threads]` floor moved by exactly the four A9 adds (34). THE PROCESS-CASE FLOOR
+DID NOT MOVE, exactly as A11 said before the code existed: this part adds no
+flag to either binary.
+
+WHAT THIS PART LEFT OWING: G5e, which is the other half of the release; the
+macOS arm of app-smoke and the sanitiser leg's `asan-ubsan` job, both of which
+G5b and G5c already owed and both of which are the STAGE gate's rather than this
+part's; and a hosted CI dispatch, which G5c's second review pass named as the
+larger thing three parts had gone without.
