@@ -511,6 +511,26 @@ TEST_CASE("edit model: cancel then apply then run again",
   REQUIRE(drain(controller));
   CHECK(controller.state() == RunState::finished);
   CHECK(controller.result()->histories == 16);
+
+  // STOP AFTER APPLY IS A STOP. Once the Apply has raised the cancel flag, the
+  // restart is the only part of that press still to happen - so a Stop pressed
+  // while the panel says "Restarting" has to take it back, or it is a button
+  // whose press is followed by the run starting again.
+  model.edit().histories = kUnreachable;
+  REQUIRE(controller.start(model.scenario()));
+  REQUIRE(wait_for_progress(controller));
+  model.edit().histories = 8;
+  controller.request_apply(model.scenario());
+  CHECK(controller.apply_pending());
+  controller.request_stop();
+  CHECK_FALSE(controller.apply_pending());
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->cancelled);
+  // The cancelled run is the one that was going, and nothing started after it.
+  CHECK(controller.result()->histories < kUnreachable);
+  CHECK(controller.setup()->scenario().histories == kUnreachable);
 }
 
 TEST_CASE("edit model: the model goes away under a live run with an edit "
@@ -680,4 +700,18 @@ TEST_CASE("edit model: the recommended electron set is D13's, field by field",
   // a button: every committed regression keeps its meaning.
   CHECK_FALSE(
       nse::app::has_recommended_electron_switches(nse::sim::Scenario{}));
+
+  // AND THE TWO FIELDS THE PRESET LEAVES ALONE ARE NOT PART OF THE QUESTION.
+  // The panel puts a box on `f_max` and a switch on `s_max` directly under the
+  // button, so tuning either is an ordinary thing to do next - and the label
+  // said "(not in force)" for it while every switch the button sets was exactly
+  // what the button had set, with a second press unable to change the answer
+  // because the button does not touch those two either.
+  model.edit().physics.electrons.f_max = 0.02;
+  model.edit().physics.electrons.s_max =
+      std::numeric_limits<double>::infinity();
+  CHECK(nse::app::has_recommended_electron_switches(model.scenario()));
+  // A switch the preset DOES write, moved, is still the answer it always was.
+  model.edit().physics.electrons.mu_cut = 0.5;
+  CHECK_FALSE(nse::app::has_recommended_electron_switches(model.scenario()));
 }

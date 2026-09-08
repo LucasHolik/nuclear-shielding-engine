@@ -111,7 +111,17 @@ bool PhysicsPanel::draw(EditModel &model)
     ImGui::Checkbox("multiple scattering", &e.ms);
     ImGui::BeginDisabled(!e.ms);
     enum_combo("MS model", kMsModels, e.ms_model);
-    double_box(boxes_, "s_max (cm)", e.s_max);
+    // THE THIRD FIELD THAT ADMITS +INF, and it gets the same control as the two
+    // above rather than a plain box: +inf here is "no step cap" and is the
+    // third key the file format spells as `inf` (scenario_validate.cpp, and
+    // this file's own header says so). `read_double` refuses a typed "inf"
+    // everywhere, so a plain box could show a scenario that arrived with no
+    // step cap and could never put one back once the number had been touched -
+    // a value the format carries that the app could read and not write. What it
+    // starts from when switched on is the ENGINE's default, read rather than
+    // transcribed.
+    optional_cut(boxes_, "restrict s_max (cm)", e.s_max,
+                 sim::ElectronSwitches{}.s_max);
     double_box(boxes_, "mu_cut", e.mu_cut);
     ImGui::SetItemTooltip("-1 is the documented 'off'. Above it, the elastic "
                           "channel splits into a condensed soft cone and hard "

@@ -270,10 +270,21 @@ bool has_recommended_electron_switches(const sim::Scenario &scenario)
 {
   // COMPARED THROUGH THE SETTER rather than against a second list of the same
   // eight values: a preset that grew a switch would otherwise report itself
-  // applied while one field was still the engine's default. Over a DEFAULT
-  // scenario rather than a copy of this one, because the answer is a property
-  // of the switches alone and this is asked once a frame.
+  // applied while one field was still the engine's default.
+  //
+  // OVER A COPY OF THIS SCENARIO'S OWN SWITCHES, and that is the whole of what
+  // makes the answer mean what the label says. The setter deliberately leaves
+  // `f_max` and `s_max` alone - they are step-size controls a user tunes for
+  // their own geometry - and the panel puts a box on both, right under the
+  // button. Probing a DEFAULT scenario made those two part of the question, so
+  // a user who applied the preset and then touched f_max was told "(not in
+  // force)" about switches that were all exactly what the button sets - and
+  // pressing the button again did not change the label, because the button does
+  // not touch f_max either. Seeded from the scenario, the fields the setter
+  // does not write are equal by construction and the comparison asks only about
+  // the ones it does.
   sim::Scenario probe;
+  probe.physics.electrons = scenario.physics.electrons;
   apply_recommended_electron_switches(probe);
   return probe.physics.electrons == scenario.physics.electrons;
 }

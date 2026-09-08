@@ -244,9 +244,17 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
   sim::TrackSpec &tracks = model.edit().tracks;
   ImGui::Checkbox("record tracks", &tracks.enabled);
   ImGui::BeginDisabled(!tracks.enabled);
+  // ONE BOX PER FIELD'S OWN TYPE, and the two vertex caps are `std::size_t`
+  // where `max_histories` is a `std::uint64_t` (track_recorder.hpp): a history
+  // index is a count the format carries, and a vertex cap is a length something
+  // is reserved to. The two spellings are the SAME TYPE on Linux and on Windows
+  // and are NOT on macOS, where `size_t` is `unsigned long` and `uint64_t` is
+  // `unsigned long long` - so a `size_t` field handed to `u64_box` is a
+  // compile error on the one platform this stage has never been built on.
   u64_box(boxes_, "max histories", tracks.caps.max_histories);
-  u64_box(boxes_, "max vertices per track", tracks.caps.max_vertices_per_track);
-  u64_box(boxes_, "max vertices", tracks.caps.max_vertices);
+  size_box(boxes_, "max vertices per track",
+           tracks.caps.max_vertices_per_track);
+  size_box(boxes_, "max vertices", tracks.caps.max_vertices);
   ImGui::SetItemTooltip("Both of the recorder's arrays are reserved from this, "
                         "and the reduction holds one recorder per pool slot as "
                         "well as the master - so this box is the one that can "
