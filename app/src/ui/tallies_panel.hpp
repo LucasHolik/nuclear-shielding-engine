@@ -1,0 +1,44 @@
+#pragma once
+
+// TalliesPanel: what the run MEASURES, and what that will cost (Phase 9 G5d
+// A11).
+//
+// THE SPEC HALF OF THE HEATMAP AND TRACKS PANELS D9 NAMES, which is the split
+// G5-D10 draws: G5 owns every SPEC and every NUMBER, G6 owns every PICTURE. So
+// a mesh's extent, resolution, mode and cap are edited here and the heatmap
+// that draws it is G6's; the recorder's three caps are edited here and the
+// track polylines are G6's.
+//
+// AND THE RESOLUTION BOX IS WHY G3-O3 MATTERS. `max_accumulators` becomes a
+// COMPATIBILITY CONSTANT the moment this ships: changing the default changes
+// what committed scenarios mean. G3's close-out re-checked the 2M figure
+// against M13's measurements and let it stand; A10 recorded that re-check as
+// done, and this panel is the thing it was waiting for.
+//
+// THE SLICE BOX IS A REQUEST, NOT A RE-SLICE (G5d-D8). It says which plane the
+// next callback should fill and which plane an export writes - and after a run
+// ends there are no more callbacks, so it moves the export and the LABEL while
+// the picture stays the one it was filled at. The panel says so rather than
+// pretending the picture moved.
+
+#include "edit_model.hpp"
+
+namespace nse::app
+{
+
+class RunController;
+
+class TalliesPanel
+{
+public:
+  // Non-const controller: the slice box calls `request_mesh_slice` (which is
+  // also what records that the user has CHOSEN a plane, so no later recompile
+  // overrides it with the middle one).
+  // Returns whether the BODY ran (G5-D8's coverage counter).
+  bool draw(EditModel &model, RunController &controller);
+
+private:
+  NumberBoxes boxes_;
+};
+
+} // namespace nse::app

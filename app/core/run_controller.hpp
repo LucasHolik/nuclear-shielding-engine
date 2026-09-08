@@ -49,7 +49,25 @@
 // to catch. So Stop raises the flag and nothing else; `poll()` collects the run
 // once `AsyncRun::running()` goes false, which is what that class's own
 // contract asks for.
+//
+// SINCE G5d IT HOLDS NO SCENARIO OF ITS OWN (G5d-D1). The edit model owns THE
+// scenario and `start()` takes a copy of it, which is the shape start() already
+// had for `histories` and `seed` (G5d-D2 retires those two from
+// `RunParameters`, where they were a second spelling of two scenario fields).
+// What that buys is the whole of G5-D5's dangerous case: an edit lands in the
+// model and cannot reach a compiled RunSetup, so there is no state in which a
+// live worker holds a setup something else replaced.
+//
+// AND APPLY IS A REQUEST, NOT A BLOCKING SEQUENCE, for Stop's reason exactly.
+// G5-D5 spells Apply-while-running as confirm -> cancel -> wait -> replace ->
+// restart; every step of that order is kept here and only the WAITING is spread
+// over frames, because a wait() inside the frame it was pressed in freezes the
+// window for a chunk. `request_apply()` cancels and remembers the scenario;
+// `poll()` collects the finished run and starts the new one in the frame the
+// old one ends in. Nothing is replaced under a live worker at any point in that
+// - which is the property the sequence was written for.
 
+#include "budget.hpp"
 #include "results_export.hpp"
 #include "run_snapshot.hpp"
 #include "snapshot_publisher.hpp"
@@ -94,11 +112,13 @@ enum class RunState
 // not derive (G5-D2), and because the smoke run has no panels at all.
 const char *run_state_name(RunState state);
 
-// The four numbers the Run panel edits, and TWO OF THEM ARE NOT RunOptions.
-// `histories` and `seed` are Scenario fields and reach a run only through
-// compile(); `threads` and `chunk` are RunOptions and change nothing that is
-// compiled. So the seed box costs a recompile and the thread box does not,
-// which is a fact about the engine rather than a choice this class makes.
+// The two numbers the Run panel edits that are NOT the scenario's (G5d-D2).
+// `threads` and `chunk` are `RunOptions`: they belong to no scenario, change
+// nothing that is compiled and are written to no file. `histories` and `seed`
+// used to sit here too, copied out of the scenario at construction with nothing
+// re-reading them - which was right while nothing could edit a scenario, and is
+// two numbers with one meaning the moment a panel can. They are the model's
+// fields now, and the Run panel's two boxes write them there.
 //
 // THE DEFAULTS ARE THE ENGINE'S, READ RATHER THAN TRANSCRIBED. `chunk` selects
 // the summation order and 1024 is a compatibility constant (run_options.hpp),
@@ -107,18 +127,13 @@ const char *run_state_name(RunState state);
 // second copy of the number that says so.
 struct RunParameters
 {
-  std::uint64_t histories = 0;
-  std::uint64_t seed = 0;
   unsigned threads = sim::RunOptions{}.threads;
   std::uint64_t chunk = sim::RunOptions{}.chunk;
 };
 
-// The run parameters a scenario opens with: its own history count and seed,
-// and the engine's reduction defaults.
-RunParameters run_parameters(const sim::Scenario &scenario);
-
-// Empty when these are parameters a run can be given; otherwise the reason, in
-// the user's terms, for `start()` to fail with.
+// Empty when this is a run that can be started; otherwise the reason, in the
+// user's terms, for `start()` to fail with. Takes the SCENARIO as well since
+// G5d-D2, because one of the two numbers it refuses lives there now.
 //
 // WHY THERE IS ANYTHING TO REFUSE. The Run panel's boxes are ImGui's U64 boxes,
 // and ImGui parses one with `sscanf("%llu")` - which is `strtoull`'s reading of
@@ -138,13 +153,20 @@ RunParameters run_parameters(const sim::Scenario &scenario);
 // because a value silently replaced is the accepted-and-ignored shape this
 // project turns down everywhere else in its input handling.
 //
+// IT STAYS AFTER G5d-D3 MADE EVERY BOX A CHECKED TEXT BOX, and that is the
+// point of it: this is the fence at `start()`, and a fence that holds only
+// because every caller in front of it is well behaved is not a fence.
+// `--autorun` reaches `histories` through no box at all, and its own reader
+// refuses ERANGE rather than the sign bit.
+//
 // TWO THINGS ARE DELIBERATELY NOT REFUSED HERE. `seed` is an arbitrary bit
 // pattern, so there is no such thing as a seed out of range and a wrapped one
 // is simply a different run. And `chunk == 0` is the ENGINE's own refusal
 // (G2-D6, raised inside the worker) - meeting it here would replace the
 // engine's sentence with ours and take away the one door a run that throws
 // mid-flight is injected through.
-std::string refuse_parameters(const RunParameters &parameters);
+std::string refuse_parameters(const RunParameters &parameters,
+                              const sim::Scenario &scenario);
 
 // What a progress line says beyond the raw counters. Every field is derived
 // here and none of it in a panel (G5-D2), including the two degenerate inputs
@@ -204,8 +226,10 @@ public:
   // this type. It may be a DataSet that failed to load - that is the app's
   // non-fatal contract (G1-D2), and it surfaces here as a compile that fails
   // with the reason, not as a constructor that throws.
-  RunController(std::shared_ptr<const data::DataSet> data,
-                sim::Scenario scenario);
+  //
+  // NO SCENARIO SINCE G5d (G5d-D1): the edit model owns it and `start()` takes
+  // a copy.
+  explicit RunController(std::shared_ptr<const data::DataSet> data);
   ~RunController();
 
   RunController(const RunController &) = delete;
@@ -217,15 +241,49 @@ public:
   // Called at frame start, before anything draws.
   void poll();
 
-  // Compile if needed and start a run. False when it did not start, with
-  // `message()` saying why and `state()` either `failed` (the run could not be
-  // built) or unchanged (a run is already in flight, which is a refusal rather
-  // than a failure).
-  bool start();
+  // Compile if needed and start a run over `scenario` - the edit model's, BY
+  // VALUE, which is what makes an edit unable to reach a run already going
+  // (G5d-D1). False when it did not start, with `message()` saying why and
+  // `state()` either `failed` (the run could not be built) or unchanged (a run
+  // is already in flight, which is a refusal rather than a failure).
+  //
+  // A SCENARIO THAT DIFFERS FROM THE COMPILED ONE IS RECOMPILED, on the same
+  // footing as a SPENT setup: `RunSetup` carries the scenario it was built
+  // from, so the question is asked of the compiled run rather than of a copy
+  // kept beside it.
+  bool start(sim::Scenario scenario);
 
   // Raise the cancel flag. Returns in the frame it is called in; the run ends
   // on the next chunk boundary and `poll()` collects it then.
   void request_stop();
+
+  // Apply while running (G5-D5, G5d-D1): cancel the run in flight and start
+  // `scenario` as soon as it has been collected - which `poll()` does, in the
+  // frame the old run ends in. The CONFIRM is the panel's; everything after it
+  // is here.
+  //
+  // WITH NO RUN IN FLIGHT IT IS SIMPLY A START, because that is what Apply
+  // means when there is nothing to stop.
+  void request_apply(sim::Scenario scenario);
+
+  // Is a cancelled run being waited out on an Apply's behalf? A panel draws
+  // this as "restarting" rather than as "stopping".
+  bool apply_pending() const { return pending_.has_value(); }
+
+  // --- the memory police (G5-D6, G5d-D6; discharges G3-O4) ------------------
+
+  // The ceiling a run is refused above. Held here because `start()` is the
+  // fence - the panel greys the button on the same function, so the affordance
+  // and the refusal cannot come apart, which is `can_export()`'s argument one
+  // seam over. Set from the environment by main(); the default is 4 GiB, and a
+  // case can set whatever it needs.
+  const MemoryBudget &budget() const { return budget_; }
+  void set_budget(MemoryBudget budget) { budget_ = std::move(budget); }
+
+  // Empty when `scenario` would fit at the current parameters; otherwise the
+  // refusal `start()` would fail with, naming the figure, the copies and the
+  // thread count.
+  std::string refuse_footprint(const sim::Scenario &scenario) const;
 
   // --- what a panel reads ---------------------------------------------------
 
@@ -240,7 +298,10 @@ public:
   RunParameters &parameters() { return parameters_; }
   const RunParameters &parameters() const { return parameters_; }
 
-  const sim::Scenario &scenario() const { return scenario_; }
+  // The reduction options a run would be given, as `start()` builds them: the
+  // two parameters above, and nothing else. A panel and the memory police ask
+  // the same question through it rather than assembling one each.
+  sim::RunOptions options() const;
 
   // The last progress the run published, or a zeroed one carrying the history
   // count a start() asked for.
@@ -325,6 +386,17 @@ public:
   // Held here rather than only on the publisher, because the publisher lives
   // for one run and a control does not: a slice chosen before Run is honoured
   // by the run that follows it.
+  //
+  // AND THE DEFAULT IS RESOLVED WHERE THE PLANE COUNT IS KNOWN, WHICH IS NOT
+  // THE STRUCT (G5d-D8). `SnapshotRequest::mesh_index = 0` is a request made
+  // before there is a mesh to index; the middle plane is a function of a grid
+  // nothing has yet, so `start()` fills it in from the invariants it has just
+  // read off the compiled run - and only when the user has not chosen.
+  // AN EXPLICIT CHOICE, and that is what it records as well as what it sets
+  // (G5d-D8): until a user picks a plane, `start()` resolves the DEFAULT to the
+  // middle one - the plane `nse_cli --csv` writes with no `--mesh-slice` - so
+  // two exports of one run at each side's default differ in `seconds` and in
+  // nothing else. After a choice, a recompile never overrides it.
   void request_mesh_slice(sim::MeshAxis axis, std::size_t index);
   void request_track_budget(std::size_t max_tracks);
   const SnapshotRequest &request() const { return request_; }
@@ -335,9 +407,18 @@ private:
   void collect();
 
   std::shared_ptr<const data::DataSet> data_;
-  sim::Scenario scenario_;
   RunParameters parameters_;
+  MemoryBudget budget_;
   SnapshotRequest request_;
+
+  // Has the user picked a plane? Until they have, `start()` resolves the middle
+  // one; after they have, nothing overrides it.
+  bool mesh_index_chosen_ = false;
+
+  // The scenario an Apply is waiting for the current run to end to start
+  // (G5-D5's sequence, with the wait spread over frames). Empty when no Apply
+  // is outstanding.
+  std::optional<sim::Scenario> pending_;
 
   RunState state_ = RunState::idle;
   std::string message_;

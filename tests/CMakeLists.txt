@@ -74,7 +74,10 @@ add_executable(nse_tests
   engine/sim/test_shared_graph_threads.cpp
   engine/sim/test_scenario_io.cpp
   engine/sim/test_report.cpp
+  engine/sim/test_footprint.cpp
   cli/test_cli_io.cpp
+  app/test_budget.cpp
+  app/test_edit_model.cpp
   app/test_storage_cask.cpp
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
@@ -617,9 +620,22 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # non-finite rule, and A8's APP half seven (the export's byte identity per file,
 # the slice it takes, an out-of-range plane, nothing to export, a directory
 # that cannot be made, the button's query being the refusal's own function, and
-# the refusal while a run is in flight) for 673. It moves again at the stage's
-# close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 673)
+# the refusal while a run is in flight) for 673. G5d's A9 adds thirteen - the
+# numeric reader's four refusals and its round trip, the working scenario and
+# its dirty flag, live validation and its two message lists, a run taking the
+# scenario by value, and the four `[threads]` cases below - for 686. A10 adds
+# twelve: five for the footprint (the spec-vs-compiled equality in BOTH mesh
+# modes, totality over a spec nothing validated, the two overflow guards, the
+# pool multiple and the track half that does not wrap, and a scenario with
+# neither mesh nor recorder) and seven for the budget (the refusal and what it
+# names, the track caps, an unrepresentable mesh, the byte rendering, the
+# controller's fence being the panel's own query, the ceiling as a value, and
+# the environment variable's refusals) - for 698. A11 adds four: a shell added
+# is one that validates, moving a layer moves what it is MADE OF rather than
+# the nesting, D13's preset field by field, and the app's default mesh plane
+# being the CLI's middle one - for 702. It moves again at the stage's close,
+# recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 702)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -685,7 +701,17 @@ set(NSE_CATCH_CASE_FLOOR 673)
 # functions over a frame that has already been published, and the publishing is
 # what the five above already cover. 30 cases carry the tag: the 29 above plus
 # 1 in tests/app/test_results_export.cpp.
-set(NSE_THREADS_CASE_FLOOR 30)
+#
+# G5d ADDS FOUR, AND THEY ARE FOUR DIFFERENT SUBJECTS (G5-D5's list, which is
+# why the plan names them one by one rather than as "the edit cases"). Apply
+# while running - the sequence in order, with nothing replaced under a live
+# worker; the whole working scenario REPLACED mid-run, which is what G5e's Open
+# will take; cancel-then-apply-then-run-again, the one that catches a controller
+# that survives a cancel by wedging itself; and the model destroyed under a live
+# run with an Apply outstanding, which is where a controller holding a REFERENCE
+# to the model's scenario rather than a copy would read freed memory. 34 cases
+# carry the tag: the 30 above plus 4 in tests/app/test_edit_model.cpp.
+set(NSE_THREADS_CASE_FLOOR 34)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
