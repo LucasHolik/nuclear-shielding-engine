@@ -3548,3 +3548,44 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   the format allows is unchanged - R1 and R3 bound a name's CHARACTERS and not
   its length, the writer and the reader carry any length, and editing one of
   these in the file still works.
+
+* THE macOS LINKER WARNS THAT THE ENGINE IS NAMED TWICE, AND BOTH NAMES ARE
+  CORRECT (Phase 9 G5d, after the second review pass merged). Linking
+  `nse_tests` and `nse_app` on macOS prints, once per binary:
+      ld: warning: ignoring duplicate libraries: '../engine/libnse_engine.a'
+  Both targets name `nse::engine` themselves, because both use it directly, and
+  both also link `nse_app_core`, whose own engine link is PUBLIC - it has to be:
+  `edit_model.hpp` includes `nse/sim/scenario.hpp`, so an `EditModel` puts
+  engine types into the translation unit of anyone who includes it. Two paths to
+  one archive, so CMake emits it twice: once where the target asked for it, and
+  again after `nse_app_core`, because a dependency must follow everything that
+  depends on it for a linker that scans each archive once and never looks back.
+  Measured on the Linux tree rather than inferred: `nse_tests`' link line lists
+  libnse_engine.a first and fifth of six archives, and `nse_cli` - whose only
+  path to the engine is the direct one, since `nse_cli_io` links no engine -
+  lists it once and warns nowhere.
+  ACCEPTABLE, and the binaries are identical either way: the second encounter
+  with an archive resolves nothing, because every member the link needs was
+  pulled on the first pass. GNU ld rescans in silence; Apple's newer linker
+  de-duplicates up front and says that it did.
+  THE DECLARATIONS STAY AS THEY ARE. Dropping the direct `nse::engine` from
+  either target would silence the warning by making the build say something
+  untrue - `nse_tests` is mostly ENGINE tests, and would then be getting the
+  engine only because an app library happens to re-export it. The build files
+  are the seam map in executable form; a quieter link line is not worth a false
+  entry in it.
+  THE LEVER EXISTS AND IS NOT PULLED YET. CMake's CMP0156 (3.29) generates the
+  link line from the linker's capabilities, and the 3.31 modules say what that
+  means here: `Platform/Linker/Apple-AppleClang.cmake` sets `ORDER=REVERSE
+  DEDUPLICATION=ALL`, so on macOS the policy would drop the repeat and the
+  warning with it, while `Platform/Linker/GNU.cmake` sets no profile at all, so
+  the default SHARED_ONLY de-duplication stands and static archives keep their
+  repeats. Measured with CMake 3.31.6 on this container: configured with
+  `-DCMAKE_POLICY_DEFAULT_CMP0156=NEW` the Linux link line does not move - two
+  entries before and two after, with CMP0179 NEW as well - which is the point.
+  The change would act ONLY on macOS and Windows, the two platforms no part of
+  G5 has ever been compiled on, and blind changes to those are what the first
+  review pass's macOS build failure was. So it waits for a hosted CI run to be
+  checked against. The floor stays at 3.24: ubuntu-24.04 ships CMake 3.28, where
+  the policy does not exist, so a guarded `if(POLICY CMP0156)` would be inert on
+  the hosted Linux jobs anyway.
