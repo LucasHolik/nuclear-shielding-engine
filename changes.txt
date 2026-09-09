@@ -781,3 +781,140 @@ Debug suite off it:
     parts owed rather than five. The first review pass's macOS build failure is
     still the argument for it: a defect invisible to every check that can be run
     from here, and cheap to find the moment anything compiles there.
+
+
+THE THIRD G5d REVIEW PASS - ONE FINDING
+---------------------------------------
+
+WHEN, AND AGAINST WHAT. After PR #160 merged - the second pass, with its three
+fixes - on the merged result, in a separate session on one x86-64 Linux
+container. THE FINDING IS NOT THIS PASS'S: it was reported against the second
+pass's own fix, and what this pass did was confirm it against the code, fix it,
+prove the case fails without the fix, and re-read the ground around it. Its
+commits are on `claude/mesh-slice-axis-bug-0rq06x`.
+
+WHAT IT FOUND. One defect, and it is the SECOND PASS'S FINDING 3 HALF-FIXED -
+which is the most useful kind of thing a later pass can find, because a fix that
+covers one route and not the other reads exactly like a fix that covers both.
+It moves no physics number, no column and no byte of any run's arithmetic; it is
+a control that puts the app into a state where a file the user asks for comes
+out empty.
+
+1. PICKING A SLICE AXIS AFTER A RUN EXPORTED AN EMPTY MESH. The second pass
+   gave the axis its own entry point (`request_mesh_axis`, so an axis no longer
+   spends the default) and left the DEFAULT resolved at `start()` alone. That
+   fixes the axis chosen BEFORE a run and nothing else. Choose one after a run
+   has finished - which is the ordinary way round, since the picture is the
+   thing that makes a user want to turn the mesh - and the index just carried
+   across is the one the OLD axis's default left there: on a 4x8x16 mesh the z
+   default is 8, and x has four planes. No further observer callback is ever
+   made once a run has ended, so nothing corrects it, and the request is what
+   the EXPORT follows (G5c-D7): `write_mesh_slice_csv` answers a plane that does
+   not exist with its header and no rows. A user turns the mesh, presses Export
+   and gets a mesh_slice.csv that reads as a mesh with nothing in it. The same
+   index mid-run makes the picture disappear instead - the snapshot answers with
+   a slice that is not available, so the panel says "no mesh slice yet - press
+   Run" during a run that is going.
+
+   THE FIX IS WHERE THE FIRST HALF ALREADY WAS. The default is resolved when the
+   AXIS moves as well as at `start()`, from the compiled run's own plane counts,
+   and still records no choice - so `mesh_index_chosen_` keeps meaning what
+   G5d-D8 says it means. The two callers share one private function rather than
+   spelling `planes / 2` twice, which is the drift G3c-D11 exists to prevent and
+   the reason the fix is four lines and one call rather than a line in each.
+
+   WHAT IS STILL ANSWERED RATHER THAN REFUSED, deliberately: an index the USER
+   typed that the mesh does not have. That is the caller's index and both the
+   snapshot and the writer answer it - an unavailable slice, a header with no
+   rows - exactly as they do for `nse_cli`, and a case has pinned that since
+   G5c ("an out-of-range plane is answered, not refused"). The difference is who
+   chose: a default this app resolved for the user must name a plane that
+   exists. Clamping their choice instead would be the accepted-and-substituted
+   shape this project turns down everywhere in its input handling.
+
+   THE COMMITTED CASK CANNOT SHOW IT, for the second pass's reason exactly: the
+   8x8x8 mesh gives every axis the same middle plane. Both cases below run a
+   4x8x16 one.
+
+WHAT WAS CHECKED AND FOUND SOUND, named because a review that lists only what it
+changed says nothing about what it looked at:
+
+  * THE REST OF THE SLICE PATH. `request_mesh_slice` still records the choice
+    and still overrides nothing else; `start()` still resolves the default at
+    the first moment a plane count exists; an explicit choice still survives
+    both an axis change and a recompile (the case asserts all three). The
+    publisher's two atomics and the "half changed" window they can be read in
+    are unchanged and unaffected - this pass moves an index in the CONTROLLER,
+    which is UI-thread state.
+  * THE ENGINE HALF, from the top and independently of the two passes before
+    it. `mesh_footprint` makes the same two overflow tests `MeshTally::
+    checked_size` makes, in the same order, and takes its bins from the MODE;
+    its zero-count and zero-bin early returns are unreachable from R27, which
+    refuses a zero count and a mode-B mesh with fewer than two edges before
+    reaching it - so R27's three messages fire on exactly the specs they always
+    did. `track_reserved_bytes({1,1,1})` is exactly the per-vertex-slot cost and
+    the recorder reserves BOTH its arrays to `max_vertices`, so the budget's
+    double figure is that arithmetic widened rather than a second spelling.
+  * THE BUDGET. The ceiling comparison answers +inf and NaN by refusing;
+    `format_bytes` renders a non-finite as a sentence; the environment
+    variable's refusals leave the default standing and carry a message.
+  * THE EDIT MODEL'S SEAMS. `saved_` is initialised from `scenario_` in
+    declaration order (so the dirty flag starts false rather than reading a
+    moved-from value); the reader refuses a leading sign for counts and takes
+    one for measurements; `has_recommended_electron_switches` seeds its probe
+    from the scenario, so the two fields the setter does not write cannot make
+    the answer no.
+  * EVERY BOX'S KEY AND EVERY BOX'S TYPE, again. No two fields in one panel
+    share a key; the two lists that can change shape forget their boxes when
+    they do; the three track caps go through the box that matches their field's
+    type; `optional_cut`'s "on" value for the step cap is the engine's own
+    default and is finite, so the checkbox cannot tick itself straight back off.
+  * THE FRAME LOOP'S OWN EDITS. The geometry table records what to do and
+    changes the model once, after the table; the scene is rebuilt on a
+    COMPARISON of the shells rather than a flag; `--autorun` writes the model's
+    `histories` and reaches `start()` through the same fence a button does.
+
+WHAT WAS RUN HERE, and nothing is quoted that was not. All of it on this
+container, x86-64 Linux, gcc 13.3.0, through `scripts/ci-linux.sh` rather than
+by hand, on the tree as it lands:
+
+  * THE FULL SUITE IN RELEASE under `-Werror`, `build-test`: 758/758, all green.
+  * THE FULL SUITE IN DEBUG under `-Werror`, `debug-build`: 758/758, all green,
+    in 828 s, with the per-history energy-conservation assertion live.
+  * THE FULL SUITE IN RELEASE, `NSE_BUILD_APP=OFF`, `engine-headless`: 750/750,
+    all green - the same eight-case difference the part observed, moved by
+    exactly the case this pass adds (it is an `nse_app_core` case, not a process
+    one), plus the cross-thread-count CSV comparison.
+  * THE TWO CASES THIS PASS TOUCHES, DRIVEN AGAINST THE OLD CODE as well as the
+    new one, which is the only way a fix's case is worth anything: with
+    `run_controller.{cpp,hpp}` reverted to the tree as the second pass left it,
+    4 assertions fail across the 2 cases - the axis arm's index (8, where 2 is
+    the middle of x) and its range check, and the export's row count against the
+    writer's own bytes - and all 27 pass with the fix in.
+  * THE app-smoke JOB IN BOTH DATA ARMS (`--frames 200 --autorun 200`, against
+    `data/` and against a directory that does not exist). All NINE panels drew a
+    non-zero body count in both, both exited 0. The second arm's run failed as
+    it should, with the message "photon data (photon.bin) is required for every
+    run but did not load".
+  * THE `lint` JOB IN FULL: clang-format 22.1.8 and ruff 0.16.1 (both pinned
+    versions, so the refusal in format.sh means the pinned pair really ran) over
+    264 C++ files and 55 Python ones, ruff's rule set over tools/data_pipeline
+    and scripts/lint, and the thread-safety check's three drivers through their
+    wrapper - 218 classifier assertions, 124 engine sources scanned with no
+    un-allowlisted shared state, and the self-test.
+  * `nse_tests --list-tests` ON THE TREE AS IT LANDS: 704 cases and 34
+    `[threads]`. The Catch floor is recomputed rather than nudged (703 -> 704,
+    the one case this pass adds); the `[threads]` floor does not move, because
+    nothing this pass adds is threaded.
+
+NOT RUN HERE, named rather than implied. All of it was already owed by the part
+and is the STAGE gate's; this pass adds nothing to the list:
+
+  * the Debug x `NSE_BUILD_APP=OFF` configuration;
+  * the sanitiser leg, either job - `asan-ubsan` and `tsan`. Nothing in this
+    pass is threaded (the change is to UI-thread state read from the UI thread),
+    so it is the part's own [threads] cases that are still waiting on that
+    instrument;
+  * the macOS and Windows arms of anything, and a hosted CI dispatch - now seven
+    parts owed rather than six. The first review pass's macOS build failure is
+    still the argument for it.

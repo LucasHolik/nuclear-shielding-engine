@@ -37,7 +37,10 @@ public:
   // `request_mesh_axis`, which deliberately records nothing, because turning
   // the mesh a different way up is not picking a plane in it (the second review
   // pass; both went through the first call, so choosing an axis spent the
-  // default).
+  // default). What that call DOES do, since the third pass, is re-resolve an
+  // unchosen plane for the axis now being looked at - otherwise the index left
+  // over from the old axis is one the new one may not have, which the label
+  // shows and the export writes as a file with no rows.
   // Returns whether the BODY ran (G5-D8's coverage counter).
   bool draw(EditModel &model, RunController &controller);
 
