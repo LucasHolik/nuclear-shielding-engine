@@ -65,6 +65,26 @@ larger than either - that NO PART OF G5 HAS EVER BEEN COMPILED ON WINDOWS OR
 macOS, because ci.yml fires on dispatch and on tags and the last hosted run
 predates G5a. All three are G5f's.
 
+AND AGAIN ON 2026-09-09, for G5d - EARLY, AND THE DEPARTURE IS THE FIRST THING
+TO SAY. That file's own header booked its retirement for G5e's close rather
+than its own, on the ground that G5d and G5e are ONE RELEASE and that G5e would
+keep its record beside it; it is retired here instead, at the maintainer's
+direction, with G5d's three review passes done and its branch green. Nothing
+about the release changes - G5e is still the other half and still owes
+everything the record says it owes - so what a later reader should take from
+this is only that G5e opens a FRESH working file rather than adding to G5d's.
+Into "STAGE G5d - AS LANDED", which the part wrote at its own close, and "G5d -
+THE THREE REVIEW PASSES" beside it at the foot of this file, on the model the
+two paragraphs above set. Its spent scaffolding - the A9-A11 instruction and
+the per-commit file lists - is condensed in the same change. THERE IS NO
+WORKING RECORD OPEN AS THIS IS WRITTEN, and the next one opens with G5e. What
+G5d leaves owed is in its record and in its review passes: G5e itself; the
+macOS arm of app-smoke; both sanitiser jobs (`asan-ubsan`, which G5b and G5c
+already owed, and `tsan`, which G5d was the first part to skip); the Debug x
+app-OFF configuration; and a hosted CI dispatch, which is now seven parts owed
+and which the first review pass's macOS build failure is the standing argument
+for. All of them are G5f's.
+
 WHAT IS DELIBERATELY NOT CONDENSED, so the next pass does not take it as an
 oversight: every stage gate and part gate, because a gate states what was
 REQUIRED and the landed record only states that it was met; every numbered risk
@@ -8566,6 +8586,15 @@ G5d-D9. WHAT ELSE MOVES, AND WHY THE RENDERING FENCE IS NOT MOVED BY IT
     wireframe it draws today" reads, wrongly, as "nothing in the scene's wiring
     is touched".
 
+[CONDENSED 2026-09-09, G5d LANDED AND ITS WORKING RECORD RETIRED. The
+readiness pass and the nine decisions above are KEPT - they are what the plan
+decided before the code existed and what G5e, G6 and G5f still read it for.
+What is spent is the instruction below: A9-A11 are AS LANDED in "STAGE G5d - AS
+LANDED" at the foot of this file, with the three review passes beside it. What
+is kept here is what the plan DECIDED and what a later part still reads it for
+- G5e's Open inherits A9's replace-the-scenario case, and G6 inherits the
+slice, the panel count and the fence at G5d-D9.]
+
   A9  The edit model in the core (`app/core/edit_model.{hpp,cpp}`): THE working
       `Scenario` (G5d-D1), the dirty flag against the last saved value, live
       `validate()` split into its two message lists (G5d-D4), revert, the
@@ -8574,16 +8603,11 @@ G5d-D9. WHAT ELSE MOVES, AND WHY THE RENDERING FENCE IS NOT MOVED BY IT
       replace -> restart sequence. `RunController` loses its own scenario and
       takes the model's by value at `start()`, and `RunParameters` loses
       `histories` and `seed` (G5d-D2).
-      FOUR `[threads]` CASES, per G5-D5, AND THEY ARE FOUR DIFFERENT SUBJECTS -
-      worth saying because one of the plan's original four already has a case.
-      Apply-while-running (the sequence, in order, with no window in which a
-      live worker holds a replaced setup); replace-the-scenario-while-running,
-      which is what G5e's Open will take and is the reason that case is booked
-      here rather than at A12; cancel-then-apply-then-run-again, which is the
-      one that catches a controller that survives a cancel by wedging itself;
-      and destroy-while-running WITH A PENDING EDIT, which is the new half -
-      G5b's A4 already drives the controller destroyed mid-run, and what this
-      adds is the model going away underneath it.
+      FOUR `[threads]` CASES, per G5-D5, AND THEY ARE FOUR DIFFERENT SUBJECTS.
+      One of them is booked here rather than at A12 and stays worth saying:
+      replace-the-scenario-while-running is what G5e's Open will take, so the
+      dangerous half of that part is already under a case before A12 is
+      written.
   A10 `sim::mesh_footprint` and `sim::run_footprint` (the SECOND of the stage's
       two declared engine commits, A8's being the first - see the two
       amendments at G5-D10, and note that this line used to say "the one"),
@@ -8594,16 +8618,16 @@ G5d-D9. WHAT ELSE MOVES, AND WHY THE RENDERING FENCE IS NOT MOVED BY IT
       well as mesh, refusing rather than warning and naming the copies and the
       thread count (G5d-D6); and G3-O3's re-check of the 2M default recorded as
       done (G5-D6).
-  A11 The Geometry, Source and Physics & VR panels over the edit model:
-      add / remove / reorder shells with radius, half height, material and
-      importance; source kind, species, spectrum and geometry; the physics and
-      VR switches with D13's recommended electron set as a ONE-CLICK NAMED
-      PRESET; and the mesh and track spec boxes, policed by A10's budget. Every
-      numeric box goes through G5d-D3's reader; the slice box defaults to the
-      middle plane and labels the picture it is of (G5d-D8); the scene's
-      cylinders are rebuilt from the model (G5d-D9). Three panels take
-      `Ui::kPanelCount` from 6 to 9, in the four places it is written, with the
-      focus cycle and the coverage array moving with it.
+  A11 The panels over the edit model - Geometry, Source, Physics & VR and (the
+      inventory bracket below says why it is a fourth) Tallies: the shell
+      stack, the source, the physics and VR switches with D13's recommended
+      electron set as a ONE-CLICK NAMED PRESET, and the mesh and track spec
+      boxes, policed by A10's budget. Every numeric box goes through G5d-D3's
+      reader; the slice box defaults to the middle plane and labels the picture
+      it is of (G5d-D8); the scene's cylinders are rebuilt from the model
+      (G5d-D9). `Ui::kPanelCount` goes 6 -> 9, in the four places it is
+      written, with the focus cycle and the coverage array moving with it -
+      which is the count A14 asserts and G6 adds to.
 
 G5d GATE: no edit sequence can replace or destroy a RunSetup a run holds, and
 the four `[threads]` cases say so rather than the design saying so; Apply's
@@ -8698,34 +8722,13 @@ G5d  [CORRECTED 2026-09-08 BY THE G5d READINESS PASS, ITEM 11, on G5c's
      FILES for what its own text calls three NEW panels beside a rewritten
      Geometry, and the mesh and track spec boxes it also books need a home),
      and app/core/edit_model.{hpp,cpp} again at A11, where the three edits with
-     a rule in them live because a panel may not derive.]
-  A9  app/core/edit_model.{hpp,cpp}, app/core/run_controller.{hpp,cpp} (loses
-      its scenario and two RunParameters fields - G5d-D1, G5d-D2),
-      app/core/storage_cask.{hpp,cpp} (the cells are re-derived, not loaded
-      once), app/core/CMakeLists.txt, app/src/main.cpp and app/src/ui/
-      (every `parameters().histories` caller moves), tests/app/,
-      tests/CMakeLists.txt (new sources, a RECOMPUTED Catch floor and a
-      `[threads]` floor moved by exactly what A9 adds), ARCHITECTURE.md (line
-      241 says "Still to come here: the edit model and the file model" - half
-      of that stops being true) and docs/edge_cases.txt, both in the same
-      change as the code, which CLAUDE.md requires and which overrides A16's
-      booking exactly as G5a found.
-  A10 engine/include/nse/sim/simulation.hpp, engine/src/sim/simulation.cpp,
-      engine/src/sim/scenario_validate.cpp (R27's second half onto
-      `mesh_footprint` - G5d-Q1, answered yes), cli/src/main.cpp,
-      app/core/budget.{hpp,cpp}, app/core/CMakeLists.txt, tests/engine/sim/,
-      tests/app/, tests/CMakeLists.txt, ARCHITECTURE.md (the budget is a new
-      seam in the core) and docs/edge_cases.txt (refuse-over-budget, and the
-      host-dependent figure at `threads == 0`).
-  A11 app/src/ui/geometry_panel.{hpp,cpp} (REWRITTEN, not added - its own text
-      currently says "Read-only; editing arrives in stage G5d"),
-      app/src/ui/source_panel.{hpp,cpp}, app/src/ui/physics_panel.{hpp,cpp},
-      app/src/ui/ui.{hpp,cpp} (`kPanelCount` 6 -> 9 in the four places it is
-      written, with the focus cycle and the coverage array), app/src/main.cpp
-      (the scene's cylinders rebuilt from the model - G5d-D9),
-      app/src/ui/run_panel.cpp (its four boxes move to G5d-D3's reader),
-      app/CMakeLists.txt, tests/app/, tests/CMakeLists.txt. The process-case
-      floor does NOT move: this part adds no flag to either binary.
+     a rule in them live because a panel may not derive.
+     AND CONDENSED 2026-09-09, WITH THE WORKING RECORD'S RETIREMENT: A9's, A10's
+     and A11's lists are the diff, like every part's before them. The half worth
+     keeping is above - a short inventory is a note in the record and not a
+     reason not to touch the file - and one number that outlived the lists: the
+     PROCESS-CASE FLOOR DID NOT MOVE, exactly as A11 said before the code
+     existed, because this part adds no flag to either binary.]
 G5e
   A12 app/core/file_model.{hpp,cpp}, tests/app/.
   A13 app/src/ui/ui.{hpp,cpp}, app/src/main.cpp, tests/CMakeLists.txt.
@@ -9730,3 +9733,113 @@ which are the STAGE gate's rather than this part's; the full Debug suite and
 the Debug x app-OFF configuration, on the same gate and for the same reason;
 and a hosted CI dispatch, which G5c's second review pass named as the larger
 thing three parts had gone without, and which is now four.
+
+
+G5d - THE THREE REVIEW PASSES
+-----------------------------
+
+Beside the record rather than folded into it, on the standing rule that what a
+part claimed when it landed and what a later pass found are two different
+facts. Each pass read the merged result of the one before it, on one x86-64
+Linux container, and each drove its own cases against the OLD code before
+trusting them. Ten findings across the three; none moves a physics number, a
+column or a byte of any CSV, and none is a race.
+
+FIRST PASS (after PR #157). SIX DEFECTS. One is a BUILD FAILURE on a platform
+this stage has never been compiled on; the other five are the part's own shape
+one register smaller - something that SAYS it holds and does not.
+  * THE TRACK RECORDER'S TWO VERTEX BOXES DO NOT COMPILE ON macOS. All three
+    track caps were drawn with `u64_box`, and only `max_histories` is a
+    `std::uint64_t` - the two vertex caps are `std::size_t`, which is the SAME
+    TYPE on Linux and on Windows and is NOT on macOS, so there is no conversion
+    to a `std::uint64_t &` and the translation unit is rejected. PROVED rather
+    than reasoned about, at `-fsyntax-only` for three targets, because "I think
+    macOS differs here" is not a finding. This is the standing argument for the
+    hosted dispatch: a hard build failure, invisible to every check runnable
+    from this container, and cheap to find the moment anything compiles there.
+  * THE "RECOMMENDED PRODUCTION SET" LABEL COULD NOT BE MADE TO SAY YES. The
+    preset deliberately leaves `f_max` and `s_max` alone, and the check applied
+    it to a DEFAULT scenario and compared the whole struct - so touching
+    `f_max`, a box the same panel draws under the button, reported "(not in
+    force)" for a set that was entirely in force, and pressing the button again
+    could not change the answer. The probe is seeded from the scenario now.
+  * THE STEP CAP HAD NO OFF SWITCH, AND THREE FILES SAID IT HAD ONE. `w_cut`,
+    `k_cut` and `electron_s_max` are the only three fields that may carry +inf,
+    and `read_double` refuses a typed "inf" everywhere precisely so those get a
+    control instead; the panel gave the two cuts a checkbox and the step cap a
+    plain box, so a scenario arriving with no step cap could be read and never
+    written back.
+  * STOP AFTER APPLY STARTED THE RUN ANYWAY. Apply's wait is spread over frames,
+    and in that window the only thing left of the press is the pending scenario;
+    `request_stop` did not touch it, so Stop raised a flag that was already up
+    and then watched the edited run start.
+  * THE APP OPENED ON A FULL PROGRESS BAR. G5d-D2 took `histories` out of
+    `RunParameters` and with it the line that seeded `histories_requested`, and
+    `run_rates` answers a zero denominator with 1.0 - right for a run OF no
+    histories, wrong for a run nobody has asked for yet.
+  * A NAME TOO LONG FOR THE BOX WAS TRUNCATED BY THE FIRST KEYSTROKE.
+    `string_box` shares the numeric boxes' fixed 64-byte buffer, which no
+    formatted number reaches and a name read from a file can. Shown rather than
+    offered now, which is the material combo's own rule one file over.
+
+SECOND PASS (after PR #158). THREE DEFECTS. Two are a control that does
+something other than what it says; the third is a rung of the variance ladder
+travelling with the wrong thing.
+  * MOVING A LAYER MOVED ITS SPLITTING RUNG WITH IT. A11 asked the right
+    question of the up/down buttons - what belongs to the LAYER and what to the
+    POSITION - and got the radii right for a reason it wrote down twice, then
+    carried `importance` along, which is the same kind of thing as a radius: a
+    schedule over DEPTH, one rung per layer (1, 1, 2, 4, 8, 16 outward on the
+    committed cask). WHY IT IS WORSE THAN THE INVERTED RADIUS A11 DESIGNED OUT:
+    R3 refuses that one at the next frame's validate() and R4 asks only that an
+    importance be finite and positive, and splitting is weight-preserving - so
+    the run stays UNBIASED and simply gets much noisier for the same seconds. A
+    wrong answer that says so is a better failure than a right answer that costs
+    four times the histories.
+  * THE STEP CAP'S BOX ASKED FOR CENTIMETRES. `electron_s_max` is a cap on path
+    length in TRANSPORT MEAN FREE PATHS, so the engine's 0.3 is a third of a
+    transport mfp and a cm label invites a user to type a shield thickness into
+    it - valid, wrong by whatever the local mfp is, and refused by nothing.
+  * PICKING A SLICE AXIS SPENT THE DEFAULT PLANE. Both slice controls went
+    through `request_mesh_slice`, the call that records a CHOICE, so turning the
+    mesh a different way up recorded a plane nobody had picked. The axis has its
+    own entry point now and records nothing.
+
+THIRD PASS (after PR #160, and its finding was REPORTED rather than found here -
+confirmed against the code, fixed, and its cases driven against the old code).
+ONE DEFECT, and it is the second pass's third finding HALF-FIXED, which is the
+most useful thing a later pass can find: a fix that covers one route and not the
+other reads exactly like a fix that covers both.
+  * PICKING AN AXIS AFTER A RUN EXPORTED AN EMPTY MESH SLICE. The second pass
+    left the DEFAULT resolved at `start()` alone, which covers the axis chosen
+    before a run and nothing else. On a 4x8x16 mesh the z default is plane 8 and
+    x has four planes, so choosing x once the run has finished leaves x:8 - and
+    no observer callback is ever made after a run ends, so nothing corrects it.
+    The request is what the EXPORT follows (G5c-D7), and `write_mesh_slice_csv`
+    answers a plane that does not exist with its header and no rows: the user
+    turns the mesh, presses Export, and gets a CSV that reads as a mesh with
+    nothing in it. Mid-run the same index makes the picture disappear instead.
+    The default is resolved when the AXIS moves as well, from the compiled run's
+    own plane counts, and still records no choice - and `start()` and the axis
+    change share one function rather than spelling `planes / 2` twice.
+    WHAT IS STILL ANSWERED RATHER THAN REFUSED, deliberately: an index the USER
+    typed that the mesh does not have. That is the caller's index, as it is for
+    `nse_cli`, and a case has pinned it since G5c. The difference is who chose.
+  * AND IT RE-READ THE PART FROM THE TOP - the engine half's two overflow tests
+    and its bins-from-the-mode branch, the budget's totality, the edit model's
+    seams, every box against its field's type and its key, and the frame loop's
+    deferred edits. Nothing else found.
+
+WHAT THE PASSES RAN THAT THE PART'S OWN CLOSE DID NOT, which is why two of the
+debts in the record above are discharged rather than outstanding: the SECOND
+pass ran the FULL Debug suite under `-Werror` (757/757, 1190 s) - the item both
+G5d's close and the first pass owed - and the third ran it again after its fix
+(758/758, 828 s) along with Release app-ON (758/758), Release app-OFF (750/750),
+both app-smoke arms with all nine panels non-zero, and lint in full. The Catch
+floor moved twice, recomputed with `--list-tests` and never nudged: 702 -> 703
+(the second pass's one case) -> 704 (the third's). The `[threads]` floor stayed
+at 34 throughout - nothing either pass added is threaded.
+
+WHAT THE PASSES LEAVE OWING, which is the record's list minus what they ran: the
+Debug x app-OFF configuration, both sanitiser jobs, the macOS arm of app-smoke,
+and a hosted CI dispatch. All four are G5f's.
