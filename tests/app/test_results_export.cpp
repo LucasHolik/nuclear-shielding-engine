@@ -212,6 +212,52 @@ TEST_CASE("export: an out-of-range plane is answered, not refused",
   CHECK(std::count(written.begin(), written.end(), '\n') == 1);
 }
 
+TEST_CASE("export: turning a finished mesh a different way up still writes a "
+          "plane",
+          "[app][export][committed]")
+{
+  // THE THIRD REVIEW PASS'S FINDING, in the place a user meets it: the CSV.
+  // The default plane used to be resolved at `start()` alone, so an axis chosen
+  // after a run had ENDED carried the old axis's index across - and on a mesh
+  // that is not a cube that index can be past the end of the new axis. No
+  // further callback is made once a run has ended, so nothing corrected it and
+  // the export followed the request into a file with a header and no rows.
+  //
+  // A MESH THAT IS NOT A CUBE, for the reason the controller's own case gives:
+  // on the committed 8x8x8 every axis has the same middle plane and a carried
+  // index is right by coincidence. 4 x 8 x 16 makes the z default (8) a plane
+  // x does not have.
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(16);
+  REQUIRE(scenario.tallies.mesh.enabled);
+  scenario.tallies.mesh.nx = 4;
+  scenario.tallies.mesh.ny = 8;
+  scenario.tallies.mesh.nz = 16;
+
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 8;
+  REQUIRE(controller.start(scenario));
+  REQUIRE(nse_test_app::drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  // The default the run resolved: the middle plane along z.
+  REQUIRE(controller.request().mesh_index == 8);
+
+  controller.request_mesh_axis(nse::sim::MeshAxis::x);
+  const std::filesystem::path dir = work_dir("export-axis-after-run");
+  const CsvExport wrote = controller.export_results(dir);
+  INFO("export message: " << wrote.message);
+  REQUIRE(wrote.ok);
+
+  // THE ASSERTION IS THE ROWS. The plane is x's middle one (4 planes, so 2),
+  // and the file holds the header plus one row per voxel of that plane -
+  // ny x nz = 128 - rather than the header alone.
+  const std::string written = read_file(dir / "mesh_slice.csv");
+  CHECK(std::count(written.begin(), written.end(), '\n') == 1 + 8 * 16);
+  std::ostringstream reference;
+  nse::sim::write_mesh_slice_csv(reference, *controller.setup(),
+                                 nse::sim::MeshAxis::x, 2);
+  CHECK(written == reference.str());
+}
+
 TEST_CASE("export: with no finished run there is nothing to export",
           "[app][export][committed]")
 {

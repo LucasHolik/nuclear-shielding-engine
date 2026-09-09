@@ -637,9 +637,15 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # only one: choosing a slice AXIS is not choosing a plane, which takes a mesh
 # that is NOT a cube to see at all (on the committed 8x8x8 every axis has the
 # same middle plane) - for 703. The pass's other two fixes are arms on cases
-# that already existed. It moves again at the stage's close, recomputed the same
-# way.
-set(NSE_CATCH_CASE_FLOOR 703)
+# that already existed. G5d's THIRD review pass adds one, and only one: turning
+# a finished mesh a different way up still writes a PLANE, which is the same
+# defect one seam further on - the second pass resolved the default at
+# `start()` alone, so an axis chosen after a run had ended left an index the new
+# axis does not have and the export wrote a header with no rows. It is an
+# EXPORT case because the CSV is where a user meets it; the controller's own
+# case grew an arm rather than a case. For 704. It moves again at the stage's
+# close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 704)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

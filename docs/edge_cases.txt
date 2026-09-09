@@ -3513,6 +3513,24 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   that is not a cube it is a picture of plane 0, or of a plane past the end of
   the axis being looked at, and an export to match. The axis has its own entry
   point now and it spends no default.
+  AND THE DEFAULT IS RESOLVED WHEN THE AXIS MOVES, NOT ONLY AT THE NEXT
+  `start()`, which is the third review pass's finding and the half the second
+  pass left standing. Resolving it at start() alone fixed the axis chosen BEFORE
+  a run and nothing else: on a finished 4x8x16 run the request sits at the z
+  default of 8, and choosing x leaves x:8 - a plane x does not have. A run that
+  has ended publishes no further callback, so nothing corrects it; the panel
+  says the export will write x:8 and `write_mesh_slice_csv` answers that with a
+  header and no rows, which is a CSV a consumer reads as a mesh with nothing in
+  it. The controller resolves the middle plane of the NEW axis in the same
+  press now, from the compiled run's own plane counts, and still records no
+  choice.
+  WHAT IS STILL ANSWERED RATHER THAN REFUSED is an index the USER typed that the
+  mesh does not have (a plane chosen on z, carried onto x by a later axis
+  change, or a mesh spec edited under it): that is the caller's index, and both
+  the snapshot and the writer answer it - an unavailable slice, and a header
+  with no rows - exactly as they do for `nse_cli`. A case pins each. The
+  difference is who chose: a default this app resolved must name a plane that
+  exists.
   ACCEPTABLE: two exports of one run at each side's own default now differ in
   `seconds` and in nothing else, which is what the byte-identity gate says. The
   equality with the CLI is ASSERTED by a case rather than shared as a function,
