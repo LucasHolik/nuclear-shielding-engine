@@ -403,6 +403,14 @@ public:
   // two exports of one run at each side's default differ in `seconds` and in
   // nothing else. After a choice, a recompile never overrides it.
   void request_mesh_slice(sim::MeshAxis axis, std::size_t index);
+  // Turn the mesh a different way up WITHOUT claiming a plane (found in the
+  // second review pass). Picking an AXIS is not picking a plane: the panel's
+  // two controls used to go through `request_mesh_slice` alike, so choosing x
+  // recorded a choice the user had not made and froze the slice at whatever
+  // index the z default had left behind - plane 0 before any run, and an index
+  // past the end of a mesh that is not a cube. The default is still resolved at
+  // the next `start()`, now for the axis actually being looked at.
+  void request_mesh_axis(sim::MeshAxis axis);
   void request_track_budget(std::size_t max_tracks);
   const SnapshotRequest &request() const { return request_; }
 
@@ -416,8 +424,10 @@ private:
   MemoryBudget budget_;
   SnapshotRequest request_;
 
-  // Has the user picked a plane? Until they have, `start()` resolves the middle
-  // one; after they have, nothing overrides it.
+  // Has the user picked a PLANE? Until they have, `start()` resolves the middle
+  // one; after they have, nothing overrides it. Set by `request_mesh_slice` and
+  // deliberately NOT by `request_mesh_axis`, which is the difference between
+  // choosing a plane and turning the mesh a different way up.
   bool mesh_index_chosen_ = false;
 
   // The scenario an Apply is waiting for the current run to end to start

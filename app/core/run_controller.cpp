@@ -430,6 +430,18 @@ void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
     publisher_->request_mesh_slice(axis, index);
 }
 
+void RunController::request_mesh_axis(sim::MeshAxis axis)
+{
+  // NO `mesh_index_chosen_` HERE, and that is the whole of it: an axis is not a
+  // plane. The index in flight is carried over so the run that is going keeps
+  // showing something, and the next start() resolves the middle plane OF THIS
+  // AXIS unless the user has picked one - which is what G5d-D8 says and what
+  // routing this through request_mesh_slice quietly stopped being true.
+  request_.mesh_axis = axis;
+  if(publisher_ != nullptr)
+    publisher_->request_mesh_slice(axis, request_.mesh_index);
+}
+
 void RunController::request_track_budget(std::size_t max_tracks)
 {
   request_.max_tracks = max_tracks;

@@ -612,3 +612,172 @@ and is the STAGE gate's, and this pass adds nothing to the list:
     five parts owed rather than four. Finding 1 is the argument for it: a defect
     that is a hard build failure on a platform, invisible to every check that
     can be run from here, and cheap to find the moment anything compiles there.
+
+
+THE SECOND G5d REVIEW PASS - THREE FINDINGS
+-------------------------------------------
+
+WHEN, AND AGAINST WHAT. After PR #158 merged - the pass above, with its six
+fixes - on the merged result, in a separate session on one x86-64 Linux
+container. It reads the same ground the first pass did (the engine half, A9,
+A10 and A11) AND that pass's own six fixes, because a fix is code and code is
+what a review reads. Its commits are on `claude/review-changes-txt-210wvk`.
+
+WHAT IT FOUND. Three defects. None moves a physics number, a column or a byte of
+any CSV, none is a race, and none is a build failure. Two are a control that
+does something other than what it says, and the third is a rung of the variance
+ladder travelling with the wrong thing - which is this part's own family again
+(a widget-to-field mapping that reads plausibly and is not what the field
+means). Everything the part is ABOUT still holds as written: the footprint's one
+arithmetic with three readers, the budget's refusal and its fence at `start()`,
+the scenario taken by value, the two message lists, and all six of the first
+pass's fixes.
+
+1. MOVING A LAYER MOVED ITS SPLITTING RUNG WITH IT. A11 designed the up/down
+   buttons around one question - what belongs to the LAYER and what belongs to
+   the POSITION - and got the radii right for a reason it wrote down twice: they
+   are the nesting, and carrying them along yields a stack R3 refuses.
+   `importance` was carried along, and it is the same kind of thing as a radius.
+   It is the cell's GEOMETRY-SPLITTING importance (docs/scenario_format.md 3.2):
+   a schedule over DEPTH, one rung per layer, which is why the committed cask
+   reads 1, 1, 2, 4, 8, 16 outward. Swap the lead inward and its rung goes with
+   it, and the ladder now steps DOWN somewhere on the way out - so particles are
+   rouletted at the interface where the shield begins and split again behind it.
+
+   WHY IT IS WORSE THAN AN INVERTED RADIUS, WHICH IS WHAT MAKES IT WORTH A
+   COMMIT. R3 refuses the radius case at the next frame's validate(), in the
+   user's own terms, and the Run button greys. Nothing refuses this one: R4 asks
+   only that an importance be finite and positive, and splitting and roulette
+   are weight-preserving, so the run stays UNBIASED and simply gets much noisier
+   for the same seconds. A wrong answer that says so is a better failure than a
+   right answer that costs four times the histories, and this was the second.
+   The rung stays with the position now; the label and the material move.
+   A11's own case could not see it: it swaps shells 0 and 1, whose rungs are
+   both 1 on the committed cask. The case swaps 2 and 3 (2 and 4) as well, and
+   asserts the ladder still only ever climbs outward.
+
+2. THE STEP CAP'S BOX ASKED FOR CENTIMETRES. The first pass gave `s_max` the
+   checkbox it was owed (finding 3 above) and labelled the box it switches
+   "restrict s_max (cm)". It is not a length: `electron_s_max` is "the maximum
+   path length per step in transport mean-free-path units" (transport_loop.hpp),
+   equivalently a cap on <1 - cos theta> per step, and docs/scenario_format.md
+   3.5 says the same in its own row. The engine's 0.3 is a THIRD OF A TRANSPORT
+   MEAN FREE PATH, and a box that says cm invites a user to type the thickness
+   of their shield into it - a number that would be perfectly valid, off by
+   whatever the local transport mfp happens to be, and never refused by
+   anything. Every other box in the panel was re-checked against its field's
+   documented units at the same time; this was the only one that disagreed.
+
+3. PICKING A SLICE AXIS SPENT THE DEFAULT PLANE. G5d-D8 says the middle plane is
+   the default "until a user picks a plane", and the Tallies panel put BOTH of
+   its slice controls through `request_mesh_slice` - the one call that records
+   the choice. So turning the mesh a different way up recorded a plane the user
+   had not picked, and the index stayed at whatever the z default had left
+   behind: 0 before any run (so the app draws and exports the mesh's FIRST
+   plane - its edge - rather than the middle one), or, on a mesh that is not a
+   cube, an index past the end of the axis now being looked at - which the
+   snapshot answers
+   with a slice that is not available, so the panel says "no mesh slice yet -
+   press Run" after a run that had just finished. The axis has its own entry
+   point on the controller now (`request_mesh_axis`), and it spends no default:
+   `start()` still resolves the middle plane, for the axis actually being
+   looked at.
+
+   THE COMMITTED CASK CANNOT SHOW THIS, which is why it needed a case of its
+   own rather than an arm: its mesh is 8x8x8, so every axis has the same middle
+   plane and an index carried across an axis change is right by coincidence. The
+   new case runs a 4x8x16 mesh and asks for x, then z, then a plane by hand.
+
+WHAT WAS CHECKED AND FOUND SOUND, named because a review that lists only what it
+changed says nothing about what it looked at:
+
+  * THE FIRST PASS'S SIX FIXES, one by one. `request_stop` clears the pending
+    scenario BEFORE its state test and `request_apply` cancels before recording
+    its own, so neither press cancels itself and Stop cannot be followed by the
+    edited run starting; `has_recommended_electron_switches` seeds its probe
+    from the scenario's own switches, so the two fields the setter does not
+    write are equal by construction; `s_max` goes through `optional_cut` (its
+    LABEL is finding 2 and its control is right); the progress bar falls back to
+    the box above it; `string_box` shows an over-long name rather than offering
+    a box that would truncate it; and all three track caps are drawn with the
+    box that matches their field's type - the two `std::size_t` vertex caps
+    through `size_box`, `max_histories` through `u64_box`.
+  * THE ENGINE HALF, AGAIN AND FROM THE TOP. `mesh_footprint` makes the same two
+    overflow tests `MeshTally::checked_size` makes, in the same order, takes the
+    bins from the MODE, and is total where R27 is not - its zero-count and
+    zero-bin early returns are unreachable from R27, which refuses both before
+    it, so R27's three messages fire on exactly the specs they always did.
+    `chunk_count` answers a zero chunk rather than dividing by it, which is what
+    keeps `run_footprint` total for a GUI that calls it every frame off a box a
+    user can empty. `track_reserved_bytes({1,1,1})` is exactly the per-slot
+    cost, so the double figure is the same arithmetic widened.
+  * THE CLI'S PRE-RUN BLOCK. The recorder line's BYTE figure now comes off the
+    SPEC's caps where it used to come off the compiled recorder's (the caps it
+    quotes beside it are still the recorder's own); `scenario_compile.cpp`
+    passes the caps over whole ("there is no field-by-field transcription here
+    to get wrong"), and the block runs after `--histories` has been applied, so
+    both figures are the ones they always were.
+  * THE BUDGET'S TOTALITY. `reduction_pool_slots` is at least 1, so an
+    unrepresentable mesh reaches the ceiling comparison as +inf and never as
+    inf x 0; `format_bytes` renders a non-finite as a sentence; and the
+    environment variable's refusals are a message with the default standing.
+  * THE APPLY PATH'S RE-ENTRANCY. `start()` polls first and `poll()` may take a
+    pending Apply and call `start()` again, which is one level deep and cannot
+    loop because `pending_` is emptied before the inner call - and the outer
+    press is then refused with a message rather than starting a second run.
+  * THE BOX KEYS. Every panel owns its own `NumberBoxes`, every key inside one
+    is distinct, and the two lists that can change shape (the shells and each
+    energy-edge grid) forget their boxes when they do. A box that stops being
+    drawn keeps a stale `focused` for one frame and re-seeds on the next, so a
+    control hidden by a mode switch cannot show a value the model does not have
+    for longer than that.
+
+WHAT WAS RUN HERE, and nothing is quoted that was not. All of it on this
+container, x86-64 Linux, gcc 13.3.0, on the tree as it lands - and it is MORE
+than either pass before it ran, because the full Debug suite finally fitted:
+
+  * THE FULL SUITE IN RELEASE under `-Werror`, through the `build-test` job of
+    `scripts/ci-linux.sh`: 757/757, all green.
+  * THE FULL SUITE IN DEBUG under `-Werror`, through the `debug-build` job:
+    757/757, all green, in 1190 s. THIS IS THE ITEM BOTH EARLIER PASSES OWED -
+    G5d's close ran 154 selected cases in Debug and the first review pass ran
+    84; this is every case, with the per-history energy-conservation assertion
+    live.
+  * THE FULL SUITE IN RELEASE, `NSE_BUILD_APP=OFF`: 749/749, all green - the
+    same eight-case difference G5d observed (757 - 749), unmoved by the case
+    this pass adds, which is an `nse_app_core` case and not a process one.
+  * THE THREE CASES THIS PASS TOUCHES, DRIVEN AGAINST THE OLD CODE as well as
+    the new one, which is the only way a fix's case is worth anything: with the
+    importance swap put back, 3 assertions fail in "moving a layer moves what it
+    is made of"; with `request_mesh_axis` routed through `request_mesh_slice`
+    again, 3 fail in "choosing a slice axis is not choosing a plane". All 39
+    pass with the fixes in.
+  * THE app-smoke JOB IN BOTH DATA ARMS (`--frames 200 --autorun 200`, against
+    `data/` and against a directory that does not exist), through the runner
+    rather than by hand. All NINE panels drew a non-zero body count in both,
+    both exited 0. The second arm's run failed as it should, with the message
+    "photon data (photon.bin) is required for every run but did not load".
+  * THE `lint` JOB IN FULL: clang-format 22.1.8 and ruff 0.16.1 (both pinned
+    versions, so the refusal in format.sh means the pinned pair really ran),
+    ruff's rule set over tools/data_pipeline and scripts/lint, and the
+    thread-safety check's three drivers through their wrapper - 218 classifier
+    assertions, 124 engine sources scanned with no un-allowlisted shared state,
+    75 self-test assertions.
+  * `nse_tests --list-tests` ON THE TREE AS IT LANDS: 703 cases and 34
+    `[threads]`. The Catch floor is recomputed rather than nudged (702 -> 703,
+    one case); the `[threads]` floor does not move, because nothing this pass
+    adds is threaded.
+
+NOT RUN HERE, named rather than implied. All of it was already owed by the part
+and is the STAGE gate's; this pass adds nothing to the list and takes the full
+Debug suite off it:
+
+  * the Debug x `NSE_BUILD_APP=OFF` configuration;
+  * the sanitiser leg, either job - `asan-ubsan`, which G5b and G5c already
+    owed, and `tsan`, which G5d was the first part to skip. Nothing in this pass
+    is threaded, so it is the part's [threads] cases rather than this pass's
+    changes that are waiting on that instrument;
+  * the macOS and Windows arms of anything, and a hosted CI dispatch - now six
+    parts owed rather than five. The first review pass's macOS build failure is
+    still the argument for it: a defect invisible to every check that can be run
+    from here, and cheap to find the moment anything compiles there.
