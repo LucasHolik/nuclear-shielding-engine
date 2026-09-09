@@ -192,8 +192,9 @@ void Ui::cycle_focus()
 {
   // SetWindowFocus by NAME selects a docked window's TAB, which is exactly what
   // this has to do: since G5c there are TWO tab bars - Viewport and Results
-  // share the centre node, and Stats, Attenuation and Geometry share the right
-  // column's lower one - and only the selected tab of each runs its body.
+  // share the centre node, and since G5d SIX windows share the right column's
+  // lower one (Stats, Attenuation and the four editing panels) - and only the
+  // selected tab of each runs its body.
   // Focusing the one panel that has a node to itself costs nothing and keeps
   // the walk uniform.
   const int panel =

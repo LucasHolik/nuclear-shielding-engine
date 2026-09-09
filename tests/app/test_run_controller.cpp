@@ -649,3 +649,47 @@ TEST_CASE("controller: the default mesh plane is the CLI's middle one",
   CHECK(controller.request().mesh_index == 1);
   REQUIRE(drain(controller));
 }
+
+TEST_CASE("controller: choosing a slice axis is not choosing a plane",
+          "[app][controller][committed]")
+{
+  // THE SECOND REVIEW PASS'S FINDING, and it needs a mesh that is NOT A CUBE to
+  // see: the committed cask is 8x8x8, so every axis has the same middle plane
+  // and an index carried across an axis change looks right by coincidence. The
+  // Tallies panel's two controls both went through `request_mesh_slice`, which
+  // records that the user has CHOSEN - so picking an axis spent the default
+  // (G5d-D8) and the run drew plane 0, or a plane past the end of the axis
+  // actually being looked at.
+  Scenario scenario = nse_test_app::cask_scenario(8);
+  scenario.tallies.mesh.nx = 4;
+  scenario.tallies.mesh.ny = 8;
+  scenario.tallies.mesh.nz = 16;
+
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.request_mesh_axis(nse::sim::MeshAxis::x);
+  REQUIRE(controller.start(scenario));
+  CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
+  // The middle plane OF THIS AXIS - not 0, and not the z default's 8.
+  CHECK(controller.request().mesh_index == 2);
+  REQUIRE(drain(controller));
+  REQUIRE(controller.frame() != nullptr);
+  CHECK(controller.frame()->mesh.available);
+  CHECK(controller.frame()->mesh.index == 2);
+
+  // AND IT RE-RESOLVES, rather than keeping an index that means something else
+  // on the new axis: 2 is a legal x plane and the middle of nothing in z.
+  controller.request_mesh_axis(nse::sim::MeshAxis::z);
+  REQUIRE(controller.start(scenario));
+  CHECK(controller.request().mesh_index == 8);
+  REQUIRE(drain(controller));
+
+  // A PLANE THE USER PICKED STILL SURVIVES ONE, which is the half that was
+  // already right: an axis change carries an explicit choice across and start()
+  // leaves it alone.
+  controller.request_mesh_slice(nse::sim::MeshAxis::y, 3);
+  controller.request_mesh_axis(nse::sim::MeshAxis::x);
+  REQUIRE(controller.start(scenario));
+  CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
+  CHECK(controller.request().mesh_index == 3);
+  REQUIRE(drain(controller));
+}

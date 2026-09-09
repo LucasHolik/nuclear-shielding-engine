@@ -120,7 +120,16 @@ bool PhysicsPanel::draw(EditModel &model)
     // a value the format carries that the app could read and not write. What it
     // starts from when switched on is the ENGINE's default, read rather than
     // transcribed.
-    optional_cut(boxes_, "restrict s_max (cm)", e.s_max,
+    //
+    // IN TRANSPORT MEAN FREE PATHS AND NOT IN cm, which is what the label said
+    // until the second review pass. `electron_s_max` is "the maximum path
+    // length per step in transport mean-free-path units" (transport_loop.hpp,
+    // and docs/scenario_format.md 3.5 says the same in its own row) -
+    // equivalently a cap on <1 - cos theta> per step. A length unit on it
+    // invites a user to type the thickness of their shield into a box that
+    // means something else entirely, and 0.3 is the engine's default because it
+    // is a THIRD of a transport mfp, not three millimetres.
+    optional_cut(boxes_, "restrict s_max (transport mfp)", e.s_max,
                  sim::ElectronSwitches{}.s_max);
     double_box(boxes_, "mu_cut", e.mu_cut);
     ImGui::SetItemTooltip("-1 is the documented 'off'. Above it, the elastic "

@@ -183,10 +183,16 @@ bool GeometryPanel::draw(EditModel &model,
                         "made of the same material - so it validates the "
                         "moment it appears.");
   ImGui::SameLine();
-  ImGui::TextDisabled("up/down move a layer's MATERIAL, not its radii");
+  ImGui::TextDisabled("up/down move a layer's MATERIAL, not its radii or its "
+                      "importance");
   ImGui::SetItemTooltip("The radii are the nesting: carrying them along would "
                         "produce a stack that no longer increases outward, "
-                        "which is not what moving a layer means.");
+                        "which is not what moving a layer means. The "
+                        "importance is a splitting schedule over depth, so it "
+                        "belongs to the position as well - a rung that "
+                        "travelled with its material would leave a ladder that "
+                        "steps down on the way out, which nothing refuses and "
+                        "nobody wants.");
 
   // AND THE BOXES ARE FORGOTTEN WHEN THE LIST CHANGES SHAPE, because they are
   // keyed by row: after a removal "##r_out2" is a different shell's box, and a

@@ -31,9 +31,13 @@ class RunController;
 class TalliesPanel
 {
 public:
-  // Non-const controller: the slice box calls `request_mesh_slice` (which is
-  // also what records that the user has CHOSEN a plane, so no later recompile
-  // overrides it with the middle one).
+  // Non-const controller: the slice INDEX box calls `request_mesh_slice`, which
+  // is also what records that the user has CHOSEN a plane, so no later
+  // recompile overrides it with the middle one - and the AXIS combo calls
+  // `request_mesh_axis`, which deliberately records nothing, because turning
+  // the mesh a different way up is not picking a plane in it (the second review
+  // pass; both went through the first call, so choosing an axis spent the
+  // default).
   // Returns whether the BODY ran (G5-D8's coverage counter).
   bool draw(EditModel &model, RunController &controller);
 
