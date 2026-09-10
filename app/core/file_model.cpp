@@ -129,6 +129,29 @@ std::string flux_difference(const std::string &what,
 
 } // namespace
 
+std::string path_text(const std::filesystem::path &path)
+{
+  // THE HOST'S NARROW SPELLING FIRST, because that is the one a user recognises
+  // - it is what their shell, their file manager and `nse_cli` all show.
+  try
+  {
+    return path.string();
+  }
+  catch(...)
+  {}
+  // THEN OUR OWN, which is the encoding the recent file is written in and
+  // cannot fail for the reason the one above does.
+  try
+  {
+    return to_utf8(path);
+  }
+  catch(...)
+  {}
+  // AND A PHRASE RATHER THAN AN EXCEPTION. Reached only by a path neither
+  // conversion will spell, which is a path nothing here could print anyway.
+  return "(a path this system cannot show)";
+}
+
 sim::Scenario new_scenario()
 {
   sim::Scenario scenario;
@@ -239,8 +262,19 @@ FileOutcome save_scenario(const std::filesystem::path &path,
   // file over: `std::filesystem` throws on the paths with no `error_code`
   // overload, `std::ofstream` can throw building its buffer, and this is
   // called from inside the frame loop by a button.
+  //
+  // AND THE NAME IS TAKEN THROUGH `path_text`, WHICH IS NOT DECORATION. Every
+  // message below carries the path, and the LAST of them is composed after the
+  // file is on disk - so a `path::string()` there would be caught by the fence
+  // and turn a save that SUCCEEDED into `ok == false`, which leaves the model
+  // dirty and the close guard insisting the work is unsaved. A name is not
+  // worth an operation.
   try
   {
+    // 0. THE NAME EVERY MESSAGE BELOW USES, taken once and inside the fence
+    //    like everything else.
+    const std::string shown = path_text(path);
+
     // 1. THE CANONICAL BYTES, BUILT ONCE. This is what `nse_cli print` emits
     //    verbatim, and the bytes verified below are the identical object that
     //    reaches the file - not a second call to the same writer.
@@ -255,8 +289,7 @@ FileOutcome save_scenario(const std::filesystem::path &path,
       // deliberately emits no placeholder: a file the reader would reject is
       // worse than a refusal (scenario_io.hpp).
       out.message = std::string("this scenario cannot be written to a file: ") +
-                    ex.what() + " Nothing was written to " + path.string() +
-                    ".";
+                    ex.what() + " Nothing was written to " + shown + ".";
       return out;
     }
 
@@ -272,8 +305,7 @@ FileOutcome save_scenario(const std::filesystem::path &path,
     {
       out.message = std::string("this scenario would not read back after "
                                 "being saved: ") +
-                    ex.what() + " Nothing was written to " + path.string() +
-                    ".";
+                    ex.what() + " Nothing was written to " + shown + ".";
       return out;
     }
 
@@ -284,7 +316,7 @@ FileOutcome save_scenario(const std::filesystem::path &path,
     {
       out.message = "this scenario would not survive being saved and read "
                     "back: " +
-                    lost + " Nothing was written to " + path.string() + ".";
+                    lost + " Nothing was written to " + shown + ".";
       return out;
     }
 
@@ -300,7 +332,7 @@ FileOutcome save_scenario(const std::filesystem::path &path,
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     if(!stream)
     {
-      out.message = "cannot write " + path.string();
+      out.message = "cannot write " + shown;
       return out;
     }
     stream.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -310,12 +342,12 @@ FileOutcome save_scenario(const std::filesystem::path &path,
       // A WRITE THAT FAILED AT THE CLOSE IS A FAILURE: a stream's error state
       // may not surface until the buffer is flushed, and a scenario a full
       // disk silently truncated is worse than one that never appeared.
-      out.message = "failed while writing " + path.string();
+      out.message = "failed while writing " + shown;
       return out;
     }
 
     out.ok = true;
-    out.message = "saved " + path.string();
+    out.message = "saved " + shown;
     return out;
   }
   catch(const std::exception &ex)
@@ -434,7 +466,10 @@ bool FileModel::open(const std::filesystem::path &path, EditModel &model,
   catch(...)
   {
     outcome_.ok = false;
-    outcome_.message = "could not read " + path.string() +
+    // `path_text` and not `path::string()`: an exception thrown INSIDE a catch
+    // block leaves this function, and a handler that can itself throw is not a
+    // handler.
+    outcome_.message = "could not read " + path_text(path) +
                        ": an exception that is not a std::exception";
     return false;
   }
@@ -442,16 +477,17 @@ bool FileModel::open(const std::filesystem::path &path, EditModel &model,
   // Only now is anything replaced - a failed open changes nothing at all.
   controller.discard_run();
   model.replace(std::move(scenario));
-  // FENCED TOO, and not only the read (G5-D4). `path::string()` converts a
-  // native path to the host's narrow encoding and can THROW on Windows for one
-  // it cannot represent, which is a path a user can reach a file with; the
-  // scenario is already in the model by then, so the failure is a message about
-  // the NAME rather than a lost load.
+  // FENCED TOO, AND NOT ONLY THE READ (G5-D4). `adopt` resolves the path
+  // against the filesystem and rewrites the recent file, and `weakly_canonical`
+  // is not the only thing under it that can throw; the scenario is already in
+  // the model by then, so a failure here is a message about the BOOKKEEPING
+  // rather than a lost load, and `ok` stays true. The NAME cannot fail -
+  // `path_text` is what makes that true rather than the fence.
   try
   {
     adopt(path);
     outcome_.ok = true;
-    outcome_.message = "opened " + path_.string();
+    outcome_.message = "opened " + path_text(path_);
   }
   catch(const std::exception &ex)
   {
