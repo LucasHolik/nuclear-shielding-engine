@@ -141,15 +141,14 @@ A REPLACED SCENARIO FORGETS EVERY BOX (G5e-D3). `EditModel` carries a
 every field at once - and a `BoxScope`, built from the model at the top of a
 panel's `draw()`, drops every box when it has moved. THE ENFORCEMENT IS THE
 POINT: `NumberBoxes` has NO PUBLIC INTERFACE AT ALL and `BoxScope` is its one
-friend, so a
-panel that draws a box gets the rule whether or not its author knew about it,
-and a panel that tried to skip it would not compile. Without it a refused
-"12abc" and its message would sit indefinitely against whatever field followed
-it into the same panel, because a box that is REFUSING is deliberately never
-re-seeded - which is the whole of "a refused keystroke leaves the field alone".
-The Geometry panel's own list-shape `clear()` stays, and the reason is the seam:
-`remove_shell` is a free function over a `sim::Scenario` and cannot bump a
-counter on a model it never sees.
+friend, so a panel that draws a box gets the rule whether or not its author knew
+about it, and a panel that tried to skip it would not compile. Without it a
+refused "12abc" and its message would sit indefinitely against whatever field
+followed it into the same panel, because a box that is REFUSING is deliberately
+never re-seeded - which is the whole of "a refused keystroke leaves the field
+alone". The Geometry panel's own list-shape `clear()` stays, and the reason is
+the seam: `remove_shell` is a free function over a `sim::Scenario` and cannot
+bump a counter on a model it never sees.
 
 AND THE LAST RUN'S NUMBERS GO WITH THE SCENARIO (G5e-D8).
 `RunController::discard_run()` drops the result, the frame, the publisher and
@@ -222,6 +221,96 @@ THE FRAME BUDGET IS NOT A CLOSE REQUEST AND THE GUARD NEVER SEES IT (G5-D8).
 makes the headless pass terminate; a guard that could intercept it would be a CI
 timeout. Worth saying out loud because `--autorun` writes `histories` into the
 model at startup, so the scripted pass is DIRTY from its first frame.
+
+
+THE SEVEN FIXES, ONE BY ONE
+---------------------------
+
+Three commits, no failing test behind any of them. Named individually because a
+paragraph that says "and some fixes" is the shape this project's records exist
+to avoid.
+
+FOUND BY DRIVING WHAT THE SUITE CANNOT REACH (commit three):
+
+  1. A CONFIRM DISMISSED WITHOUT AN ANSWER LEFT ITS REQUEST STANDING. Escape
+     closes an ImGui popup and so does anything that moves the focus, so the
+     "discard the run?" modal could go away with `pending_file_command_` still
+     holding a New or an Open. Inert as the code stood - the request is re-set
+     before it is next read - but a request nothing answered is not one a later
+     frame should be able to pick up, so it is cleared whenever the popup is not
+     open. THE PROBE THAT FOUND IT also established the other half: the close
+     guard needs no such clearing, because it RE-OPENS while it is unanswered,
+     which is what a guard has to do. Neither fact was reasoned about; both were
+     read off a headless run that printed each modal's body count.
+  2. `Ui::draw_menu_bar` TOOK A `RunController &` IT NEVER READ. Release builds
+     without `-Werror`, so only the Debug leg turned it down. (New and Open are
+     not greyed while a run is in flight - they raise a confirm - so there was
+     nothing for the parameter to do.)
+  3. `save()` HANDED ITS OWN MEMBER TO A FUNCTION THAT ASSIGNS IT.
+     `save_as(path_, model)` adopts the path it is given, so `path_` was
+     assigned from a reference to itself. Defined behaviour, and one word to
+     make it say what it means.
+
+FOUND BY READING THE DIFF AS AN ADVERSARY (commits four and five):
+
+  4. ONE COMMAND BEHAVED DIFFERENTLY ON TWO SURFACES. The File menu's Save was
+     greyed on `dirty()` and the Files panel's button was not - which is exactly
+     what recording a command rather than doing it exists to prevent. Neither is
+     greyed now: a Save with nothing to save costs one verified write, and a
+     Save with no path is refused with the sentence that says to use Save As,
+     on whichever surface it was pressed.
+  5. THE CLOSE GUARD SHOWED SOMEBODY ELSE'S ERROR. It drew `files.message()`
+     whenever the last operation had failed, so a refusal from ten minutes
+     earlier appeared in red inside a modal about closing the window, reading as
+     this guard's complaint. It now reports only a save PRESSED IN THE GUARD,
+     which is the one failure the guard has to surface.
+  6. A PATH'S NAME COULD THROW OUT OF THE FRAME LOOP. `path::string()` converts
+  a
+     native path to the host's narrow encoding and can throw on Windows for one
+     it cannot represent - a path a user can genuinely reach a file with - and
+     `open()` and `save_as()` both used it OUTSIDE their fences. G5-D4's
+     headline ("the frame loop calls three things and none of them throws")
+     therefore rested on the host's codepage. Both tails are fenced now, and
+     written so they cannot turn a SUCCESSFUL load or write into a reported
+     failure: the scenario is in the model and the file is on disk by the time
+     either can fire, so what they report is the NAME, not the operation. Same
+     class of seam as the macOS build failure G5d's first review found, equally
+     uncompilable from this container, and closed by construction instead.
+  7. `NumberBoxes::clear` WAS STILL PUBLIC. G5e-D3's whole argument is that
+     `BoxScope` is the ONLY way to a box; one public member meant it was not.
+     Nothing was reaching through it - both callers already went through the
+     scope - and that is the point: the door was open. `NumberBoxes` now has no
+     public interface at all, so the rule is a compile error rather than a
+     claim.
+
+
+THE DOCUMENTS
+-------------
+
+Changed in the same commits as the code they describe, which is CLAUDE.md's rule
+rather than A16's booking:
+
+  * ARCHITECTURE.md's app row - the file model as a SEAM (the one loader, the
+    verified save, `new_scenario()`, the recent list as a value the app is
+    handed) and the Files panel in the `app/src/` half, with the reason the
+    close guard sits on the menu bar rather than in it. CLAUDE.md puts a seam in
+    the same change as the code, and that row has ended "Still to come here: the
+    file model" since G5d;
+  * docs/edge_cases.txt - the three entries above;
+  * future_work.txt's FW-9, which said the memory ceiling's settings surface
+    would be "persisted the way G5e's recent-file list is persisted (G5-Q3
+    settles where that lives)". That is a FACT now rather than an answer, so the
+    entry names the three platform paths that landed, says what a settings file
+    needs that one-path-per-line does not (a key/value grammar), and picks up
+    the second control such a surface would carry: the recent-file path itself,
+    left as an environment variable on FW-9's own precedent;
+  * plan.txt - "STAGE G5e - AS LANDED", the summary a later stage reads. The
+    exact figures live in THIS file alone rather than in both, because two
+    copies of a measurement are two copies that can drift.
+
+NOT TOUCHED: README.md, whose run instructions are A16's, and
+docs/physics_and_simulation.typ, which this part says nothing about - no physics
+number, no column and no byte of any CSV moves in it.
 
 
 WHERE THIS DIVERGES FROM THE PLAN
