@@ -107,9 +107,14 @@ sim::Scenario new_scenario();
 // frame loop, and in both places a throw is the wrong answer twice over: it
 // would report a save that is safely on disk as a failure, and it would take
 // the window down over the SPELLING of a name rather than over anything to do
-// with the file. So this falls back to the path's own UTF-8 spelling and, if
-// even that will not convert, to a fixed phrase - a message that names the file
-// less exactly is still a message, and an exception out of a panel is not.
+// with the file. So this answers in the path's own UTF-8 spelling - which is
+// what every reader of the answer (ImGui, and the recent file) reads - falls
+// back to the host's narrow spelling for a path the UTF-8 conversion will not
+// take, and if even that will not convert, to a fixed phrase: a message that
+// names the file less exactly is still a message, and an exception out of a
+// panel is not. UTF-8 IS FIRST BECAUSE THE OTHER ORDER WAS WRONG ON WINDOWS
+// (found by the G5f dispatch): `string()` there does not throw for an accented
+// name, it converts it to the ANSI code page, which ImGui then cannot draw.
 //
 // IT IS A CORE FUNCTION AND NOT A PANEL'S HELPER, on G5-D2's review test: the
 // Files panel draws paths it was handed, and the answer to "what does this path
