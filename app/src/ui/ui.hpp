@@ -139,7 +139,7 @@ private:
   static_assert(static_cast<std::size_t>(kPanelEnumCount) == kPanelCount);
   void count(Panel panel, bool body);
   // The File and Debug menus, on the one block that runs every frame.
-  void draw_menu_bar(EditModel &model, RunController &controller);
+  void draw_menu_bar(EditModel &model);
   // ONE PLACE EXECUTES A FILE COMMAND, whichever surface asked for it, with the
   // run-in-flight confirm in front of it (G5e-D8) - so the confirm and the
   // refusals are written once rather than once per surface.
