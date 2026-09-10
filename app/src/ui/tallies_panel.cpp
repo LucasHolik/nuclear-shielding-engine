@@ -100,7 +100,7 @@ void edges_editor(const BoxScope &boxes, const char *id,
   {
     edges.erase(edges.begin() + static_cast<std::ptrdiff_t>(remove_index));
     // The boxes are keyed by row, so dropping one re-points every box after it
-    // (see NumberBoxes::clear).
+    // (see BoxScope::clear).
     boxes.clear();
   }
   ImGui::PopID();
