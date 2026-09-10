@@ -218,16 +218,79 @@ TEST_CASE("edit model: the text a box starts from reads back as the same "
   CHECK(count == big);
 
   // AND THE BOX ITSELF CARRIES THE TEXT, terminated, whatever it was handed.
+  // Reached through a `BoxScope` because that is the only way to a box since
+  // G5e-D3 - the scope is what ties one to the scenario it was typed against.
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario());
   NumberBoxes boxes;
-  NumberBox &box = boxes.box("histories");
+  const nse::app::BoxScope scope(boxes, model);
+  NumberBox &box = scope.box("histories");
   box.set("123456");
   CHECK(box.view() == "123456");
   box.set("");
   CHECK(box.view().empty());
   // The same key is the same box: a panel's buffer survives the frame.
-  boxes.box("histories").set("77");
-  CHECK(boxes.box("histories").view() == "77");
-  CHECK(boxes.box("seed").view().empty());
+  scope.box("histories").set("77");
+  CHECK(scope.box("histories").view() == "77");
+  CHECK(scope.box("seed").view().empty());
+}
+
+TEST_CASE("edit model: a replaced scenario forgets every box", "[app][edit]")
+{
+  // G5e-D3, AND THE FAILURE IT IS AGAINST. `prepare()` re-seeds a box from the
+  // model only when it is NEITHER focused NOR refusing, which is the whole of
+  // "a refused keystroke leaves the field alone" - so a box holding "12abc"
+  // keeps that text and its message indefinitely. Open, New and Revert change
+  // EVERY field at once, across five panels that each hold a private
+  // `NumberBoxes`, and there is no call that reaches all of them: without this
+  // the refusal typed against one file would sit against the next one.
+  EditModel model(nse_test_app::repo_data_handle(),
+                  nse_test_app::cask_scenario());
+  NumberBoxes boxes;
+
+  const std::uint64_t first = model.generation();
+  {
+    const nse::app::BoxScope scope(boxes, model);
+    scope.box("##r_out0").set("12abc");
+    scope.box("##r_out0").message = "is not a number.";
+    CHECK(scope.box("##r_out0").view() == "12abc");
+  }
+
+  // AN ORDINARY EDIT IS NOT A REPLACEMENT: the box over the field a user is
+  // typing in must keep what they typed, which is what the generation NOT
+  // moving here means.
+  model.edit().histories = 99;
+  CHECK(model.generation() == first);
+  {
+    const nse::app::BoxScope scope(boxes, model);
+    CHECK(scope.box("##r_out0").view() == "12abc");
+    CHECK_FALSE(scope.box("##r_out0").message.empty());
+  }
+
+  // A DIFFERENT SCENARIO ENTIRELY - what Open does - and the box is gone with
+  // its message.
+  model.replace(nse_test_app::cask_scenario(16));
+  CHECK(model.generation() != first);
+  {
+    const nse::app::BoxScope scope(boxes, model);
+    CHECK(scope.box("##r_out0").view().empty());
+    CHECK(scope.box("##r_out0").message.empty());
+  }
+
+  // AND SO DOES REVERT, the other call that changes every field at once.
+  const std::uint64_t second = model.generation();
+  {
+    const nse::app::BoxScope scope(boxes, model);
+    scope.box("##half_h0").set("oops");
+    scope.box("##half_h0").message = "is not a number.";
+  }
+  model.revert();
+  CHECK(model.generation() != second);
+  {
+    const nse::app::BoxScope scope(boxes, model);
+    CHECK(scope.box("##half_h0").view().empty());
+    CHECK(scope.box("##half_h0").message.empty());
+  }
 }
 
 TEST_CASE("edit model: the working scenario is the model's, and dirty is "

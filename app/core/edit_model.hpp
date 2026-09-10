@@ -24,9 +24,9 @@
 // cannot be reached from here.
 //
 // THE DIRTY FLAG IS AGAINST THE LAST SAVED VALUE, not against the running one
-// (G5d-D1), because `Scenario` has `operator==` and the file model at A12 is
-// the thing that needs the answer. This file ships the comparison; A12 ships
-// the thing that clears it.
+// (G5d-D1), because `Scenario` has `operator==` and the file model needs the
+// answer. This file ships the comparison; `file_model.hpp` ships the thing
+// that clears it - a save, an open and a New all mark the value saved.
 //
 // VALIDATION IS LIVE, TOTAL AND SPLIT IN TWO (G5d-D4). `sim::validate()` runs
 // every frame - no caching, because a cached validation is a rule about when
@@ -149,21 +149,44 @@ struct NumberBox
 
 // The boxes one panel is showing, keyed by the label it drew them with. A box
 // appears on first use, so a panel adds a field by drawing it.
+//
+// A BOX IS REACHED THROUGH A `BoxScope` AND NOT DIRECTLY (G5e-D3, below): the
+// scope is what carries the model generation these boxes belong to, and a
+// lookup that could be made without one is a lookup that could outlive the
+// scenario its text was typed against.
 class NumberBoxes
 {
 public:
-  NumberBox &box(std::string_view key);
-
   // Forget every box. Called when a LIST the boxes are keyed by index into has
   // changed shape - a shell removed, an energy edge dropped - because after
   // that the box named "##r_out2" belongs to a different shell than it did.
   // A box whose text READS re-seeds itself from the model on the next frame
   // anyway; what this is for is the one that does not, whose refused text and
   // message would otherwise appear against its successor.
+  //
+  // IT IS STILL HERE AFTER G5e-D3, and the reason is the seam rather than
+  // tidiness: `remove_shell` and `swap_shell_contents` are free functions over
+  // a `sim::Scenario` (they have to be - a panel may not derive, and a
+  // Scenario has no member functions by G1-D4's containment rule), so they
+  // cannot bump a counter on a model they never see. This answers the narrower
+  // question - the list changed shape - and the generation answers the wider
+  // one.
   void clear() { boxes_.clear(); }
 
 private:
+  friend class BoxScope;
+
+  NumberBox &box(std::string_view key);
+
+  // Drop every box if `generation` is not the one they were last used at.
+  // Called by `BoxScope`'s constructor and by nothing else.
+  void sync(std::uint64_t generation);
+
   std::map<std::string, NumberBox, std::less<>> boxes_;
+  // The generation these boxes were last drawn at. 0 is "never drawn", which
+  // is also `EditModel`'s first generation - a panel's boxes are empty then, so
+  // the two agreeing costs nothing.
+  std::uint64_t generation_ = 0;
 };
 
 // --- the edits that have a RULE in them (G5-D2) ----------------------------
@@ -283,9 +306,26 @@ public:
   void mark_saved();
   // Back to the last saved value, messages included.
   void revert();
-  // A different scenario entirely - Open, at A12. It arrives SAVED, because it
-  // is what the file says.
+  // A different scenario entirely - New and Open. It arrives SAVED, because it
+  // is what the file says (and, for New, because a scenario nobody has edited
+  // has nothing to lose - G5e-D9).
   void replace(sim::Scenario scenario);
+
+  // WHICH SCENARIO THE FIELDS ON SCREEN BELONG TO (G5e-D3). Bumped by
+  // `replace()` and `revert()` - the two calls that change EVERY field at once
+  // - and by nothing else, because every other edit goes through one field and
+  // the box over it is the one that made it.
+  //
+  // WHAT IT IS FOR. A numeric box that is refusing keeps the characters the
+  // user typed and its message indefinitely: that is the whole of "a refused
+  // keystroke leaves the field alone", and it is right while the box is drawn
+  // over the field it was typed against. Open, New and Revert change every
+  // field at once, across five panels that each hold a private `NumberBoxes`,
+  // and there is no call that reaches all of them - so a "12abc" typed against
+  // one file would sit there, with its message, against the next one. The
+  // model is what remembers, and `BoxScope` below is how the answer reaches a
+  // panel that never asked.
+  std::uint64_t generation() const { return generation_; }
 
 private:
   std::shared_ptr<const data::DataSet> data_;
@@ -296,6 +336,45 @@ private:
   // Every library open? Then no message validate() produces is an availability
   // one, and the split needs no marker at all.
   bool data_complete_ = false;
+  std::uint64_t generation_ = 0;
+};
+
+// --- one frame's view of one panel's boxes (G5e-D3) ------------------------
+//
+// A REPLACED SCENARIO FORGETS EVERY BOX, AND NO PANEL HAS TO SAY SO. A panel
+// builds one of these at the top of its `draw()` and hands it to every widget
+// it draws; building it is what checks the model's generation against the one
+// those boxes were last used at, and drops them when it has moved.
+//
+// IT IS THE ONLY WAY TO A BOX, deliberately: `NumberBoxes::box` is private and
+// this is its one friend, so a panel that draws a box gets the rule whether or
+// not its author knew about it - and a panel that tried to skip it would not
+// compile rather than quietly showing the previous file's refusals. That is the
+// difference between this and five `clear()` calls in five panels.
+//
+// IT IS BUILT FROM THE MODEL rather than from a number, so there is no
+// generation for a caller to invent.
+class BoxScope
+{
+public:
+  BoxScope(NumberBoxes &boxes, const EditModel &model);
+
+  BoxScope(const BoxScope &) = delete;
+  BoxScope &operator=(const BoxScope &) = delete;
+
+  // The box `key` names, created empty on first use - so a panel adds a field
+  // by drawing it.
+  NumberBox &box(std::string_view key) const { return boxes_.box(key); }
+
+  // The NARROWER clear, forwarded: a LIST the boxes are keyed by index into
+  // has changed shape, so "##r_out2" is a different shell's box than it was.
+  // The generation answers the wider question (every field replaced at once);
+  // this one stays because `remove_shell` and the edge editor change a list
+  // without replacing the scenario.
+  void clear() const { boxes_.clear(); }
+
+private:
+  NumberBoxes &boxes_;
 };
 
 } // namespace nse::app

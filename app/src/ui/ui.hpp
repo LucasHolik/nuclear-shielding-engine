@@ -41,14 +41,16 @@ public:
 
   // Builds all panels. `scene_texture` is the scene FBO's colour texture,
   // shown in the Viewport panel; `materials` feeds the Attenuation panel;
-  // `cask` feeds the Geometry panel and the scene; `model` is THE scenario the
+  // `cells` are the shells as the Geometry table and the scene view need them,
+  // re-derived by the frame loop when the model's shells move (G5d-D9);
+  // `model` is THE scenario the
   // app is editing (G5d-D1), which the Run panel's two scenario boxes write to;
   // `controller` feeds the Run and Results panels. The last two are the only
   // things here that are not const - the Run, Stop, Apply and Export buttons
   // call into the controller, and it converts every engine failure into a state
   // and a message rather than an exception (G5-D4).
   void draw(unsigned int scene_texture, float frame_time_seconds,
-            const PresetMaterials &materials, const StorageCask &cask,
+            const PresetMaterials &materials,
             const std::vector<StorageCask::Cell> &cells, EditModel &model,
             RunController &controller);
 
