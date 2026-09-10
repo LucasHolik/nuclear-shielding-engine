@@ -19,7 +19,10 @@ std::filesystem::path FilesPanel::typed_path() const
 
 void FilesPanel::set_path_field(const std::filesystem::path &path)
 {
-  const std::string text = path.string();
+  // THROUGH THE MODEL'S OWN SPELLING, which never throws: `path::string()` can,
+  // on Windows, for a path a user can genuinely reach a file with, and this
+  // runs inside the frame loop (G5-D4).
+  const std::string text = path_text(path);
   // TRUNCATED RATHER THAN OVERRUN, and a path this long is one nobody typed:
   // it came off a recent list or off `--scenario`. The model keeps the real
   // one; this is the field a user edits.
@@ -49,7 +52,7 @@ bool FilesPanel::draw(const FileModel &files, const EditModel &model,
   if(files.path().empty())
     ImGui::TextWrapped("untitled - not saved anywhere yet");
   else
-    ImGui::TextWrapped("%s", files.path().string().c_str());
+    ImGui::TextWrapped("%s", path_text(files.path()).c_str());
   // THE DIRTY ANSWER IS THE EDIT MODEL'S (G5d-D1), against the last saved
   // value. This panel reads it; it does not compute it.
   if(model.dirty())
@@ -105,13 +108,15 @@ bool FilesPanel::draw(const FileModel &files, const EditModel &model,
       // The FILENAME on the button and the whole path in the tooltip: a column
       // a third of the window wide cannot show an absolute path, and a button
       // labelled with a truncated one is a button a user cannot tell apart
-      // from its neighbour.
-      if(ImGui::Button(path.filename().string().c_str()))
+      // from its neighbour. BOTH through the model's spelling, for the reason
+      // `set_path_field` gives - a recent entry came off a FILE, so it is
+      // exactly the path the narrow conversion can turn down.
+      if(ImGui::Button(path_text(path.filename()).c_str()))
       {
         set_path_field(path);
         command_ = FileCommand::open;
       }
-      ImGui::SetItemTooltip("%s", path.string().c_str());
+      ImGui::SetItemTooltip("%s", path_text(path).c_str());
       ImGui::PopID();
     }
   }

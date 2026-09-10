@@ -71,8 +71,10 @@ public:
   // Open or a Save As leaves behind so the field agrees with the title.
   void set_path_field(const std::filesystem::path &path);
 
-  // Ask for a command from somewhere that is not this panel's body: the File
-  // menu, and the close guard.
+  // Ask for a command from somewhere that is not this panel's body - the File
+  // menu. The close guard does not come through here: it is answering a
+  // question it asked, so it calls the save it offered directly rather than
+  // recording a press for the next frame to pick up.
   void request(FileCommand command) { command_ = command; }
 
 private:

@@ -97,6 +97,20 @@ EditModel cask_model(std::uint64_t histories = 8)
   return EditModel(repo_data_handle(), cask_scenario(histories));
 }
 
+// How many entries of a recent list carry this filename. The list holds
+// RESOLVED paths, so a case that built its own absolute path would be asserting
+// on `weakly_canonical`'s answer rather than on the list - the filename is the
+// part this directory's fixtures make unique.
+std::size_t count_named(const std::vector<std::filesystem::path> &paths,
+                        const std::filesystem::path &filename)
+{
+  std::size_t found = 0;
+  for(const std::filesystem::path &path : paths)
+    if(path.filename() == filename)
+      ++found;
+  return found;
+}
+
 } // namespace
 
 TEST_CASE("file model: a save is written, read back and compared before the "
@@ -501,7 +515,23 @@ TEST_CASE("file model: the recent list caps, de-duplicates and prunes",
 
     // DE-DUPLICATED BY RESOLVED PATH: the same file reached a second way is
     // one entry, moved to the head rather than added.
+    //
+    // OVER AN ENTRY THE CAP HAS NOT ALREADY DROPPED, and that is the whole
+    // point of picking this one: re-saving a path that fell off the end would
+    // leave the size equal whether or not anything de-duplicates, because the
+    // cap accounts for it - an assertion that passes over a broken `adopt` is
+    // not an assertion.
+    const std::filesystem::path listed = written[written.size() - 2];
+    REQUIRE(count_named(files.recent(), listed.filename()) == 1);
     const std::size_t before = files.recent().size();
+    REQUIRE(files.save_as(dir / "." / listed.filename(), model));
+    CHECK(files.recent().size() == before);
+    CHECK(files.recent().front().filename() == listed.filename());
+    CHECK(count_named(files.recent(), listed.filename()) == 1);
+
+    // AND AN ENTRY THE CAP DROPPED COMES BACK AT THE HEAD, which is what the
+    // two blocks below then read.
+    REQUIRE(count_named(files.recent(), written.front().filename()) == 0);
     REQUIRE(files.save_as(dir / "." / written.front().filename(), model));
     CHECK(files.recent().size() == before);
     CHECK(files.recent().front().filename() == written.front().filename());
@@ -551,6 +581,50 @@ TEST_CASE("file model: an entry that is not one line is dropped, not mangled",
   REQUIRE(parsed.size() == 2);
   CHECK(parsed[0] == std::filesystem::path("one.nse"));
   CHECK(parsed[1] == std::filesystem::path("three.nse"));
+}
+
+TEST_CASE("file model: a path is named in a message without an exception",
+          "[app][files][committed]")
+{
+  // G5-D4, ON THE ONE CONVERSION THAT IS NOT AN ENGINE CALL. Every message this
+  // model composes carries a path, the LAST of them is composed after the file
+  // is already on disk, and the panel draws the same paths inside the frame
+  // loop - so `path::string()`, which converts to the host's narrow encoding
+  // and throws on Windows for a path it cannot represent, is the wrong thing in
+  // all three places. `path_text` is the one that answers instead.
+  //
+  // THE FALLBACK ARM IS NOT REACHABLE FROM THIS HOST and is not pretended to
+  // be: on a POSIX system a path is bytes and `string()` cannot turn one down.
+  // What IS asserted everywhere is that the function is total, that it is the
+  // identity on the paths a user actually has, and that the save's messages go
+  // through it rather than round the side of it.
+  CHECK(nse::app::path_text(std::filesystem::path()).empty());
+  CHECK(nse::app::path_text("cask.nse") == "cask.nse");
+
+  // A NON-ASCII NAME COMES BACK AS ITS OWN BYTES. On Linux that is `string()`
+  // passing bytes through; on Windows it is the wide path converted back. The
+  // two are the same answer, which is what a recent list written on one machine
+  // and read on it depends on. Spelled with an ESCAPE rather than with the
+  // character itself, so the answer does not depend on this file's own encoding
+  // reaching the compiler intact.
+  const std::filesystem::path accented =
+      std::filesystem::path(std::u8string(u8"r\u00e9acteur.nse"));
+  CHECK(nse::app::path_text(accented) == "r\xc3\xa9"
+                                         "acteur.nse");
+
+  // AND THE SAVE'S OWN MESSAGES NAME THE FILE THROUGH IT - the success message
+  // included, which is the one composed after the write.
+  const std::filesystem::path dir = work_dir("file-model-path-text");
+  const std::filesystem::path target = dir / "named.nse";
+  const FileOutcome wrote =
+      nse::app::save_scenario(target, nse::app::new_scenario());
+  REQUIRE(wrote.ok);
+  CHECK(wrote.message.find(nse::app::path_text(target)) != std::string::npos);
+
+  const FileOutcome refused = nse::app::save_scenario(
+      dir / "no-such-directory" / "named.nse", nse::app::new_scenario());
+  CHECK_FALSE(refused.ok);
+  CHECK_FALSE(refused.message.empty());
 }
 
 TEST_CASE("file model: an unreadable recent file is an empty list, not an "

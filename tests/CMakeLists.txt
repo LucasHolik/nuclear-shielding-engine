@@ -661,9 +661,18 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # file that is an empty list rather than an error; and the headless model that
 # is handed no path and writes nothing. The edit model's one is the box
 # generation (G5e-D3): a refused "12abc" cannot outlive the scenario it was
-# typed against, and an ordinary edit does not clear it. For 719. It moves again
-# at the stage's close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 719)
+# typed against, and an ordinary edit does not clear it. For 719.
+#
+# AND G5e's REVIEW PASS ADDS ONE: that a path is NAMED in a message without an
+# exception (`path_text`). `path::string()` converts to the host's narrow
+# encoding and throws on Windows for a path a user can genuinely reach a file
+# with, and the part shipped it composing the save's SUCCESS message - after the
+# file was on disk and inside the fence, so a throw there turned a completed
+# save into `ok == false` and left the model dirty - and drawing it, unfenced,
+# in the Files panel and the close guard. One function answers all three now,
+# and the case pins that it is total and that the save's messages go through it.
+# For 720. It moves again at the stage's close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 720)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
