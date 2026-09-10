@@ -3671,10 +3671,18 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   NARROW encoding and, on Windows, throws for one it cannot represent - a path a
   user can genuinely reach a file with. Every message the file model composes
   carries a path, and the Files panel and the close guard draw one every frame,
-  so the conversion goes through `path_text`, which tries the narrow spelling,
-  then the path's own UTF-8, and finally returns "(a path this system cannot
-  show)". A path that reaches the last of those three is named less exactly than
-  it might be, in a message, on a button and in that button's tooltip.
+  so the conversion goes through `path_text`, which answers in the path's own
+  UTF-8, then tries the host's narrow spelling, and finally returns "(a path
+  this system cannot show)". A path that reaches the last of those three is
+  named less exactly than it might be, in a message, on a button and in that
+  button's tooltip. (THE ORDER WAS THE OTHER WAY ROUND AS G5e SHIPPED IT, and
+  the G5f close-out's hosted dispatch - CI run #57, the first hosted run over
+  any of G5 - found it on `windows-11-arm`: `string()` on Windows does not
+  throw for "réacteur.nse", it converts it to the process's ANSI code page, so
+  the é came back as one byte 0xE9 and the case pinning "a non-ASCII name comes
+  back as its own bytes" failed. Every reader of the text draws UTF-8, so UTF-8
+  is now first. The Linux jobs could not see it: on POSIX the two spellings are
+  the same bytes.)
   ACCEPTABLE, and the alternative is what makes it so. The last message a save
   composes is written AFTER the file is on disk, so a throw there would be
   caught by the save's own fence and report a completed save as a failure -

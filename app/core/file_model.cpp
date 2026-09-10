@@ -131,19 +131,30 @@ std::string flux_difference(const std::string &what,
 
 std::string path_text(const std::filesystem::path &path)
 {
-  // THE HOST'S NARROW SPELLING FIRST, because that is the one a user recognises
-  // - it is what their shell, their file manager and `nse_cli` all show.
-  try
-  {
-    return path.string();
-  }
-  catch(...)
-  {}
-  // THEN OUR OWN, which is the encoding the recent file is written in and
-  // cannot fail for the reason the one above does.
+  // UTF-8 FIRST, AND THE ORDER IS THE FIX (found by the G5f close-out's hosted
+  // dispatch, CI run #57, `engine-headless (windows-11-arm)`). This shipped
+  // the other way round - `path.string()` first, "because that is the one a
+  // user recognises" - and on Windows `string()` does not throw for
+  // "réacteur.nse": it SUCCEEDS, in the process's ANSI code page, so the é
+  // came back as the one byte 0xE9. Every consumer of this text is ImGui,
+  // which draws UTF-8, so that byte is the fallback glyph on screen, and the
+  // case that pinned "a non-ASCII name comes back as its own bytes" failed on
+  // exactly it. On POSIX `u8string()` is the native bytes passed through, so
+  // nothing changes there; on Windows it is the wide path converted to the one
+  // encoding every reader of this string - the panels, the guard, the recent
+  // file (G5e-D7) - actually reads.
   try
   {
     return to_utf8(path);
+  }
+  catch(...)
+  {}
+  // THEN THE HOST'S NARROW SPELLING, for a path the wide-to-UTF-8 conversion
+  // will not take (an unpaired surrogate, on Windows), which is a path a user
+  // is unlikely to recognise in any spelling.
+  try
+  {
+    return path.string();
   }
   catch(...)
   {}
