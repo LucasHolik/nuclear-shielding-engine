@@ -36,7 +36,7 @@ constexpr Choice<transport::MsModel> kMsModels[] = {
 // thing to know: turning it back on starts from the default below rather than
 // from what was there before, because a scenario file has nowhere to keep the
 // value of a switch that is off.
-void optional_cut(NumberBoxes &boxes, const char *label, double &field,
+void optional_cut(const BoxScope &boxes, const char *label, double &field,
                   double when_switched_on)
 {
   bool restricted = std::isfinite(field);
@@ -65,6 +65,12 @@ bool PhysicsPanel::draw(EditModel &model)
     return false;
   }
 
+  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
+  // (G5e-D3). Building the scope is what drops a refused entry and its message
+  // when a Revert, a New or an Open has replaced every field at once; it is
+  // also the only way to reach a box, so this is a rule a panel cannot forget.
+  const BoxScope boxes(boxes_, model);
+
   sim::PhysicsSpec &physics = model.edit().physics;
 
   ImGui::SeparatorText("Transport");
@@ -77,8 +83,8 @@ bool PhysicsPanel::draw(EditModel &model)
                         "neutron source with this off is a contradiction the "
                         "Run panel lists rather than a run that quietly does "
                         "nothing.");
-  double_box(boxes_, "energy cutoff (MeV)", physics.energy_cutoff_MeV);
-  double_box(boxes_, "production cutoff (MeV)", physics.production_cutoff_MeV);
+  double_box(boxes, "energy cutoff (MeV)", physics.energy_cutoff_MeV);
+  double_box(boxes, "production cutoff (MeV)", physics.production_cutoff_MeV);
 
   // THE ELECTRON SET, UNDER ITS OWN HEADER because it is consumed only when the
   // run actually transports charged particles - a coupled run, or an
@@ -105,9 +111,9 @@ bool PhysicsPanel::draw(EditModel &model)
     else
       ImGui::TextDisabled("(not in force)");
 
-    optional_cut(boxes_, "restrict w_cut", e.w_cut_MeV, 0.01);
-    optional_cut(boxes_, "restrict k_cut", e.k_cut_MeV, 0.01);
-    double_box(boxes_, "f_max", e.f_max);
+    optional_cut(boxes, "restrict w_cut", e.w_cut_MeV, 0.01);
+    optional_cut(boxes, "restrict k_cut", e.k_cut_MeV, 0.01);
+    double_box(boxes, "f_max", e.f_max);
     ImGui::Checkbox("multiple scattering", &e.ms);
     ImGui::BeginDisabled(!e.ms);
     enum_combo("MS model", kMsModels, e.ms_model);
@@ -129,9 +135,9 @@ bool PhysicsPanel::draw(EditModel &model)
     // invites a user to type the thickness of their shield into a box that
     // means something else entirely, and 0.3 is the engine's default because it
     // is a THIRD of a transport mfp, not three millimetres.
-    optional_cut(boxes_, "restrict s_max (transport mfp)", e.s_max,
+    optional_cut(boxes, "restrict s_max (transport mfp)", e.s_max,
                  sim::ElectronSwitches{}.s_max);
-    double_box(boxes_, "mu_cut", e.mu_cut);
+    double_box(boxes, "mu_cut", e.mu_cut);
     ImGui::SetItemTooltip("-1 is the documented 'off'. Above it, the elastic "
                           "channel splits into a condensed soft cone and hard "
                           "single scatters - which needs Goudsmit-Saunderson "
@@ -147,10 +153,10 @@ bool PhysicsPanel::draw(EditModel &model)
   ImGui::Checkbox("implicit capture", &vr.implicit_capture);
   ImGui::Checkbox("roulette", &vr.roulette);
   ImGui::BeginDisabled(!vr.roulette);
-  double_box(boxes_, "roulette weight", vr.roulette_weight);
-  double_box(boxes_, "roulette survival", vr.roulette_survival);
+  double_box(boxes, "roulette weight", vr.roulette_weight);
+  double_box(boxes, "roulette survival", vr.roulette_survival);
   ImGui::EndDisabled();
-  double_box(boxes_, "weight cutoff", vr.weight_cutoff);
+  double_box(boxes, "weight cutoff", vr.weight_cutoff);
   ImGui::TextDisabled("Per-cell importances are edited in Geometry, where a "
                       "user thinks about them.");
 

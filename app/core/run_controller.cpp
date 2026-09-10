@@ -160,6 +160,18 @@ void RunController::poll()
   if(publisher_ != nullptr && publisher_->take(frame_))
     progress_ = frame_->progress;
 
+  // AN OUTSTANDING DISCARD IS TAKEN FIRST, and for the same reason an Apply is
+  // taken at all here (G5e-D8): `busy()` is false only once `collect()` has
+  // run, so the worker is joined and nothing holds the setup by the time it is
+  // dropped. Before the Apply below because a discard that arrived first is
+  // the older request, and dropping a spent setup a `start()` would recompile
+  // anyway costs nothing.
+  if(discard_pending_ && !busy())
+  {
+    discard_pending_ = false;
+    drop_run();
+  }
+
   // AN OUTSTANDING APPLY IS TAKEN THE MOMENT THE OLD RUN IS COLLECTED, and not
   // one step earlier: `busy()` is false only once `collect()` has run, so the
   // worker is joined, its result is folded and nothing holds the old setup by
@@ -418,6 +430,40 @@ void RunController::request_apply(sim::Scenario scenario)
   // this press from cancelling itself.
   request_stop();
   pending_ = std::move(scenario);
+}
+
+void RunController::discard_run()
+{
+  if(busy())
+  {
+    // CANCEL NOW, DROP LATER (G5e-D8). The worker writes through the setup, so
+    // nothing can go until it has been collected - which `poll()` does, in the
+    // frame the run ends in.
+    //
+    // `request_stop()` CLEARS AN OUTSTANDING APPLY, which is exactly right
+    // here: a New or an Open discards the run, and restarting the applied
+    // scenario afterwards would be the very thing being discarded starting up
+    // again.
+    request_stop();
+    discard_pending_ = true;
+    return;
+  }
+  drop_run();
+}
+
+void RunController::drop_run()
+{
+  result_.reset();
+  frame_.reset();
+  publisher_.reset();
+  setup_.reset();
+  spent_ = false;
+  progress_ = sim::RunProgress{};
+  // THE MESSAGE GOES TOO, because every message this object carries is about
+  // the last run or the press that failed to become one - and both belonged to
+  // the scenario that has just been replaced.
+  message_.clear();
+  state_ = RunState::idle;
 }
 
 void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)

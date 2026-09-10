@@ -21,6 +21,14 @@
 // REFUSING, which is what keeps a box showing a value some other control moved
 // (a revert, an Open, a preset) while leaving a half-typed or refused entry
 // exactly as the user left it.
+//
+// AND A BOX THAT IS REFUSING DOES NOT OUTLIVE THE SCENARIO IT WAS TYPED
+// AGAINST (G5e-D3). Every box below is reached through a `BoxScope`, which a
+// panel builds from the edit model at the top of its `draw()`: building it
+// checks the model's generation and drops every box when a Revert, a New or an
+// Open has moved it. That is why these take a scope rather than a
+// `NumberBoxes` - the rule reaches a panel whether or not its author knew
+// about it, and a panel that tried to skip it would not compile.
 
 #include "edit_model.hpp"
 
@@ -37,10 +45,10 @@ namespace nse::app
 // was WRITTEN - that is, the text read, and the value it read differs from what
 // the field already held. A refused text writes nothing and leaves the message
 // under the box.
-bool u64_box(NumberBoxes &boxes, const char *label, std::uint64_t &field);
-bool unsigned_box(NumberBoxes &boxes, const char *label, unsigned &field);
-bool size_box(NumberBoxes &boxes, const char *label, std::size_t &field);
-bool double_box(NumberBoxes &boxes, const char *label, double &field);
+bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field);
+bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field);
+bool size_box(const BoxScope &boxes, const char *label, std::size_t &field);
+bool double_box(const BoxScope &boxes, const char *label, double &field);
 
 // A TEXT field - a scenario's name, a shell's label - through the same buffer,
 // because the STATE is the same thing (the characters the user typed) even
@@ -53,7 +61,7 @@ bool double_box(NumberBoxes &boxes, const char *label, double &field);
 // one thing this shares with nothing above it: a number never reaches the
 // buffer's length and a name read from a file can, and a box that drew it
 // truncated would delete the rest of it on the first keystroke.
-bool string_box(NumberBoxes &boxes, const char *label, std::string &field);
+bool string_box(const BoxScope &boxes, const char *label, std::string &field);
 
 // --- one combo per enum, and the table is the mapping ----------------------
 //

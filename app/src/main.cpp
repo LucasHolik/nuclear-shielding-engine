@@ -2,6 +2,7 @@
 
 #include "budget.hpp"
 #include "edit_model.hpp"
+#include "file_model.hpp"
 #include "nse/version.hpp"
 #include "platform/window.hpp"
 #include "preset_materials.hpp"
@@ -126,6 +127,58 @@ std::filesystem::path resolve_scenario(const char *cli_scenario)
 #endif
 }
 
+// The environment, read the one way this file already reads it. MSVC
+// deprecates std::getenv in favour of _dupenv_s and (under /WX) errors on
+// C4996; silenced just here rather than defining _CRT_SECURE_NO_WARNINGS
+// across the build.
+const char *env_or_null(const char *name)
+{
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+  const char *const value = std::getenv(name);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+  return value != nullptr && *value != '\0' ? value : nullptr;
+}
+
+// Where the recent-file list lives (Phase 9 G5e-D7).
+//
+// THE THREE PLATFORM BRANCHES AND THE GETENV ARE HERE, AND THAT IS THE WHOLE
+// POINT OF THEM BEING HERE. `nse_app_core` depends on `nse::engine` and the
+// standard library and nothing else (G5-D1), and G5-Q2's rejected candidate
+// was rejected for exactly this: a platform query inside that library would
+// have to become a fakeable seam before any case could reach the behaviour
+// through it. The budget is the precedent already spent on that argument -
+// `memory_budget_from_environment` is called here and the VALUE is set on the
+// controller, so a case sets a value instead of a variable. The file model is
+// handed a resolved path in the same way.
+//
+// AN EMPTY RESULT IS "REMEMBER NOTHING", which is what a machine with none of
+// these variables set gets, and it is the same value a HEADLESS run is handed
+// on purpose (G5e-D6).
+std::filesystem::path resolve_recent_file()
+{
+  if(const char *override_path = env_or_null(nse::app::kRecentFileEnvVar))
+    return override_path;
+#if defined(_WIN32)
+  if(const char *appdata = env_or_null("APPDATA"))
+    return std::filesystem::path(appdata) / "nse" / "recent";
+#elif defined(__APPLE__)
+  if(const char *home = env_or_null("HOME"))
+    return std::filesystem::path(home) / "Library" / "Application Support" /
+           "nse" / "recent";
+#else
+  if(const char *config = env_or_null("XDG_CONFIG_HOME"))
+    return std::filesystem::path(config) / "nse" / "recent";
+  if(const char *home = env_or_null("HOME"))
+    return std::filesystem::path(home) / ".config" / "nse" / "recent";
+#endif
+  return {};
+}
+
 // WHAT THE SCRIPTED PASS LEAVES BEHIND (G5-D8). One line per panel with how
 // many frames it drew, plus the run's terminal state - printed at exit, to
 // stdout, because it is a report rather than a complaint (the GL error count
@@ -218,21 +271,12 @@ int main(int argc, char **argv)
   // the frame loop and inside the RunController's fence.
   const nse::app::PresetMaterials materials(resolve_data_dir(data_dir_arg));
 
-  // The storage cask, loaded from examples/cask.nse (Phase 9 G1-D11 - the ONE
-  // cask, shared with the tests and nse_cli): rendered by the scene view and
-  // listed by the Geometry panel. Since G5b it does not compile anything - the
-  // shells, their colours and their labels come out of the file and need no
-  // nuclear data at all.
-  const nse::app::StorageCask cask =
-      nse::app::make_storage_cask(resolve_scenario(scenario_arg));
-  if(!cask.error.empty())
-    std::fprintf(stderr, "scenario: %s\n", cask.error.c_str());
-
-  // THE ONE WORKING SCENARIO (G5d-D1). The cask is the LOAD - its verbatim
-  // scenario and why it failed - and this is the value the app edits, runs and
-  // (at G5e) saves. It holds the same DataSet handle the controller does, which
+  // THE ONE WORKING SCENARIO (G5d-D1), and it starts EMPTY: the file model
+  // below is what puts a scenario in it, because the startup load and a load a
+  // user asks for an hour later are the same operation and there is one of
+  // them (G5e-D2). It holds the same DataSet handle the controller does, which
   // is what lets it call validate() every frame.
-  nse::app::EditModel model(materials.data_handle(), cask.scenario);
+  nse::app::EditModel model(materials.data_handle(), nse::sim::Scenario{});
 
   // THE ONE OWNER OF THE ONE COMPILED RUN (G5-D5). It takes a SHARED handle on
   // the data rather than a reference, so "the data outlives every RunSetup
@@ -250,6 +294,27 @@ int main(int argc, char **argv)
   if(!budget.message.empty())
     std::fprintf(stderr, "budget: %s\n", budget.message.c_str());
   controller.set_budget(budget);
+
+  // THE FILE MODEL, AND THE RECENT LIST IS A VALUE IT IS HANDED (G5e-D7).
+  //
+  // A HEADLESS RUN IS HANDED NO PATH AT ALL (G5e-D6), which is what makes
+  // "a scripted pass never writes the recent file" a property of the object
+  // rather than a branch inside a write: a model with no recent-file path
+  // writes nothing, whatever is done to it. `--frames` is the flag that says
+  // this is a scripted pass, and it is the only thing that makes the app
+  // terminate on its own.
+  nse::app::FileModel files(frames < 0 ? resolve_recent_file()
+                                       : std::filesystem::path{});
+
+  // The scenario the app opens with - examples/cask.nse by default (Phase 9
+  // G1-D11, the ONE cask shared with the tests and nse_cli), or whatever
+  // --scenario / NSE_SCENARIO names. THROUGH THE FILE MODEL'S OWN `open`
+  // (G5e-D2), so a file that will not parse is the same message here as it is
+  // an hour later: non-fatal, carrying its line number, and the window opens
+  // anyway (G1-D2). Nothing is compiled - the shells, their colours and their
+  // labels come out of the file and need no nuclear data at all.
+  if(!files.open(resolve_scenario(scenario_arg), model, controller))
+    std::fprintf(stderr, "scenario: %s\n", files.message().c_str());
 
   try
   {
@@ -335,8 +400,7 @@ int main(int argc, char **argv)
       // is not a diagnostic, it is a bug.
       if(frames >= 0)
         ui.cycle_focus();
-      ui.draw(scene.texture(), frame_time, materials, cask, cells, model,
-              controller);
+      ui.draw(scene.texture(), frame_time, materials, cells, model, controller);
 
       int fb_width = 0;
       int fb_height = 0;

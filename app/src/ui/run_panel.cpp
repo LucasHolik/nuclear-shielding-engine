@@ -22,6 +22,12 @@ bool RunPanel::draw(EditModel &model, RunController &controller)
     return false;
   }
 
+  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
+  // (G5e-D3). Building the scope is what drops a refused entry and its message
+  // when a Revert, a New or an Open has replaced every field at once; it is
+  // also the only way to reach a box, so this is a rule a panel cannot forget.
+  const BoxScope boxes(boxes_, model);
+
   const bool busy = controller.busy();
   const RunRates rates = controller.rates();
   const sim::RunProgress &progress = controller.progress();
@@ -45,14 +51,14 @@ bool RunPanel::draw(EditModel &model, RunController &controller)
   // IS the pending scenario, and reaches nothing the worker is holding. The
   // RunOptions two are greyed, because the controller read them at start() and
   // a box that pretended otherwise would be a control that does nothing.
-  u64_box(boxes_, "histories", model.edit().histories);
-  u64_box(boxes_, "seed", model.edit().seed);
+  u64_box(boxes, "histories", model.edit().histories);
+  u64_box(boxes, "seed", model.edit().seed);
   ImGui::BeginDisabled(busy);
   RunParameters &parameters = controller.parameters();
-  unsigned_box(boxes_, "threads", parameters.threads);
+  unsigned_box(boxes, "threads", parameters.threads);
   ImGui::SetItemTooltip("0 uses every core. Threads do not change the answer "
                         "(V-P9a) - only how long it takes.");
-  u64_box(boxes_, "chunk", parameters.chunk);
+  u64_box(boxes, "chunk", parameters.chunk);
   ImGui::SetItemTooltip("Histories per chunk. This SELECTS the summation "
                         "order: two runs at different chunk sizes differ in "
                         "the last ulps of every error bar.");

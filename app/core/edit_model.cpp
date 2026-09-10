@@ -193,6 +193,23 @@ NumberBox &NumberBoxes::box(std::string_view key)
   return boxes_.emplace(std::string(key), NumberBox{}).first->second;
 }
 
+void NumberBoxes::sync(std::uint64_t generation)
+{
+  if(generation_ == generation)
+    return;
+  generation_ = generation;
+  // EVERYTHING, not only the boxes that are refusing (G5e-D3). A box whose
+  // text reads re-seeds itself from the model on the next frame anyway, so
+  // dropping it costs one lookup; a box that is REFUSING would otherwise keep
+  // its characters and its message against a field it was never typed over.
+  boxes_.clear();
+}
+
+BoxScope::BoxScope(NumberBoxes &boxes, const EditModel &model) : boxes_(boxes)
+{
+  boxes_.sync(model.generation());
+}
+
 void add_shell(sim::Scenario &scenario)
 {
   sim::ShellSpec shell;
@@ -344,6 +361,8 @@ void EditModel::mark_saved() { saved_ = scenario_; }
 void EditModel::revert()
 {
   scenario_ = saved_;
+  // EVERY FIELD AT ONCE, so every box forgets what was typed into it (G5e-D3).
+  ++generation_;
   refresh();
 }
 
@@ -351,6 +370,9 @@ void EditModel::replace(sim::Scenario scenario)
 {
   scenario_ = std::move(scenario);
   saved_ = scenario_;
+  // The other of the two calls that change every field at once - Open and New
+  // both arrive here.
+  ++generation_;
   refresh();
 }
 

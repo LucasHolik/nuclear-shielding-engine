@@ -275,6 +275,38 @@ public:
   // this as "restarting" rather than as "stopping".
   bool apply_pending() const { return pending_.has_value(); }
 
+  // --- the scenario replaced with no run asked for (G5e-D8) -----------------
+
+  // Throw the last run away: the result, the frame, the publisher and the
+  // compiled setup. The file model calls it on every New and every Open.
+  //
+  // WHY A RESULT DOES NOT OUTLIVE ITS SCENARIO. The controller holds
+  // `result_`, `frame_`, `invariants()` and a compiled `setup_` until the next
+  // `start()`, so after an Open the Results panel would draw one file's
+  // numbers under another file's name - and `Export CSV`, which greys on
+  // `can_export()` and which a finished run passes, would WRITE them into a
+  // directory the user believes holds the scenario they are looking at.
+  //
+  // WITH A RUN IN FLIGHT IT IS A REQUEST, and that is the SECOND kind this
+  // object carries: `pending_` means "start this when the current run ends",
+  // and this means "collect the current run and start nothing" - G5-D5's
+  // sequence (cancel, wait, replace) with the restart taken off, because
+  // opening a file is not asking for a run. The waiting is spread over frames
+  // for Stop's reason exactly: the worker writes through the setup, so nothing
+  // can be dropped until it has been collected, and a `wait()` in the frame a
+  // menu item was clicked in freezes the window for a chunk.
+  //
+  // THE REJECTED ALTERNATIVE was to grey New and Open on `busy()` - the
+  // export's own refusal, no new state at all - and the door it leaves is Stop
+  // plus a wait of up to a chunk before the file surface comes back, which on
+  // the committed cask is tens of seconds of a disabled button with no
+  // explanation attached to it.
+  void discard_run();
+
+  // Is a cancelled run being waited out on a discard's behalf? True from the
+  // press until `poll()` collects the run.
+  bool discard_pending() const { return discard_pending_; }
+
   // --- the memory police (G5-D6, G5d-D6; discharges G3-O4) ------------------
 
   // The ceiling a run is refused above. Held here because `start()` is the
@@ -428,6 +460,11 @@ private:
   // into a state and a message. Never throws.
   void collect();
 
+  // Drop the last run's result, picture and compiled setup. Called only when
+  // nothing is in flight - by `discard_run()` when there is no run, and by
+  // `poll()` in the frame a cancelled one is collected in.
+  void drop_run();
+
   // The default plane, for the axis currently requested, from a compiled run's
   // plane counts - and nothing at all when the user has chosen a plane or the
   // scenario has no mesh. ONE DEFINITION, called from the two places that hold
@@ -450,6 +487,11 @@ private:
   // (G5-D5's sequence, with the wait spread over frames). Empty when no Apply
   // is outstanding.
   std::optional<sim::Scenario> pending_;
+
+  // Is a DISCARD waiting for the current run to end (G5e-D8)? The other kind
+  // of pending request, and the difference between the two is the whole of
+  // G5e-D8: this one collects the run and starts nothing.
+  bool discard_pending_ = false;
 
   RunState state_ = RunState::idle;
   std::string message_;
