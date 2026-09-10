@@ -3,6 +3,7 @@
 #include "budget.hpp"
 #include "edit_model.hpp"
 #include "file_model.hpp"
+#include "frame_stats.hpp"
 #include "nse/version.hpp"
 #include "platform/window.hpp"
 #include "preset_materials.hpp"
@@ -192,6 +193,7 @@ std::filesystem::path resolve_recent_file()
 // The report is printed FIRST AND IN FULL, so a red run still shows the whole
 // table; `report_uncovered` below is the assertion over it.
 void report_coverage(const nse::app::Ui &ui, long frames,
+                     const nse::app::FrameStats &frame_stats,
                      const nse::app::RunController &controller)
 {
   std::printf("frame coverage over %ld frame(s), the first not counted:\n",
@@ -201,6 +203,20 @@ void report_coverage(const nse::app::Ui &ui, long frames,
     std::printf("  panel %-12s calls %ld bodies %ld\n", panel.name, panel.calls,
                 panel.bodies);
   }
+  // THE FRAME TIME (G5f-D2), from an accumulator in the core with a case, not
+  // from arithmetic here. Three figures: the whole pass, the worst frame, and
+  // the steady state over the last hundred - which is the one a pass that
+  // starts a run mid-way is about. WHAT IT MEANS depends on where it ran: under
+  // xvfb this is the software rasteriser's figure, and the measurement G5f-D2
+  // defines is the DIFFERENCE between two passes on one machine, with and
+  // without `--autorun` (docs/edge_cases.txt says so, because every hosted
+  // smoke prints this line).
+  std::printf("frame time: mean %.2f ms, max %.2f ms, last-%zu mean %.2f ms "
+              "over %zu frames\n",
+              1e3 * frame_stats.mean_seconds(), 1e3 * frame_stats.max_seconds(),
+              frame_stats.last_window_count(),
+              1e3 * frame_stats.last_window_mean_seconds(),
+              frame_stats.count());
   // THE RUN'S TERMINAL STATE, so a run the frame budget cut short says so
   // rather than passing in silence. It is not a failure and the exit code
   // stays 0: on the committed cask a 200-history run is ~5 s of transport
@@ -407,6 +423,11 @@ int main(int argc, char **argv)
 
     long rendered = 0;
     double last_time = window.time();
+    // Every frame's duration, for the exit report (G5f-D2). The first sample
+    // is the time from just above to the first frame's read of the clock,
+    // which is not a frame - it is recorded as it is, because the report's
+    // last-hundred mean is the figure that matters and it never includes it.
+    nse::app::FrameStats frame_stats;
     // THE CLOSE REQUEST IS ANSWERED, NOT OBSERVED (G5e-D5). `close_confirmed()`
     // is the guard's answer, so the loop runs one more frame after Save or
     // Discard and the modal is drawn out rather than vanishing with the window.
@@ -444,8 +465,10 @@ int main(int argc, char **argv)
         rebuild_scene();
 
       const double now = window.time();
-      const float frame_time = static_cast<float>(now - last_time);
+      const double frame_seconds = now - last_time;
+      const float frame_time = static_cast<float>(frame_seconds);
       last_time = now;
+      frame_stats.add(frame_seconds);
 
       // FBO pass first, at the size the Viewport panel reported last
       // frame; the UI then displays the resulting texture.
@@ -481,7 +504,7 @@ int main(int argc, char **argv)
     // stays 0 - what the report below adds is the run's TERMINAL STATE, so a
     // run that did not finish says so rather than passing in silence.
     controller.poll();
-    report_coverage(ui, rendered, controller);
+    report_coverage(ui, rendered, frame_stats, controller);
 
     // THE TWO THINGS A SCRIPTED PASS CAN FAIL ON, both reported before either
     // returns, so a run that did both says both. The coverage assertion is

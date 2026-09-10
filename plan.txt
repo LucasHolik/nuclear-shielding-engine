@@ -1297,6 +1297,10 @@ WHAT G1 LEFT OPEN, WITH ITS OWNER
     first engine call inside the frame loop (G1-O4).
   * G5: app::PresetMaterials is still a thin adapter with five accessors no
     caller uses yet; they exist for the G5 panels and retire with them.
+    [CLOSED 2026-09-10 AT G5f A15 (G5f-D4): DELETED, not consumed - there were
+    six, nothing ever read any of them, and the neutron bind that served only
+    them went too. The question they were kept for is answered per frame by
+    validate() through EditModel::unavailable() (G5d-D4).]
   * O5 (do the standalone drivers retire into nse_cli?) stays open per plan.
   * BETWEEN G1 AND G2, and therefore not this phase's work: the
     Windows leg has never been RUN on Windows (G1's Windows decisions are all
@@ -7448,6 +7452,12 @@ listed once here and answered by the decisions below.
      nothing reads, kept at G1 with a comment saying they exist for the G5
      panels. G5 is that stage: they are consumed or they are deleted, and
      leaving them is not a third option. Booked at A15.
+     [CLOSED 2026-09-10 AT G5f A15: DELETED (G5f-D4). Six, not five - `data()`
+     had no reader either - and the constructor's second stage went with them,
+     because its only observable outputs were what they forwarded. The G1-review
+     edge-case entry that described the two-stage shape is marked RETIRED in
+     place; tests/app/test_storage_cask.cpp needed no change because it never
+     read any of the six.]
 
 Everything else in D9 stands as written, including the two halves that matter
 most: ImGui draws only on the main thread and only from a snapshot, and the
