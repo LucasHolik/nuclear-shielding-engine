@@ -156,7 +156,14 @@ struct NumberBox
 // scenario its text was typed against.
 class NumberBoxes
 {
-public:
+private:
+  // NOTHING PUBLIC, and that is the enforcement rather than a style: a panel
+  // holds one of these as a member and reaches it ONLY through a `BoxScope`,
+  // which is what carries the model generation these boxes belong to.
+  friend class BoxScope;
+
+  NumberBox &box(std::string_view key);
+
   // Forget every box. Called when a LIST the boxes are keyed by index into has
   // changed shape - a shell removed, an energy edge dropped - because after
   // that the box named "##r_out2" belongs to a different shell than it did.
@@ -172,11 +179,6 @@ public:
   // question - the list changed shape - and the generation answers the wider
   // one.
   void clear() { boxes_.clear(); }
-
-private:
-  friend class BoxScope;
-
-  NumberBox &box(std::string_view key);
 
   // Drop every box if `generation` is not the one they were last used at.
   // Called by `BoxScope`'s constructor and by nothing else.
@@ -366,11 +368,11 @@ public:
   // by drawing it.
   NumberBox &box(std::string_view key) const { return boxes_.box(key); }
 
-  // The NARROWER clear, forwarded: a LIST the boxes are keyed by index into
-  // has changed shape, so "##r_out2" is a different shell's box than it was.
-  // The generation answers the wider question (every field replaced at once);
-  // this one stays because `remove_shell` and the edge editor change a list
-  // without replacing the scenario.
+  // The NARROWER clear: a LIST the boxes are keyed by index into has changed
+  // shape, so "##r_out2" is a different shell's box than it was. The generation
+  // answers the wider question (every field replaced at once); this one stays
+  // because `remove_shell` and the edge editor change a list without replacing
+  // the scenario.
   void clear() const { boxes_.clear(); }
 
 private:
