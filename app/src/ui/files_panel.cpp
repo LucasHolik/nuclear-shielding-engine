@@ -8,13 +8,27 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 namespace nse::app
 {
 
 std::filesystem::path FilesPanel::typed_path() const
 {
-  return std::filesystem::path(std::string(path_.data()));
+  // AND IT NEVER THROWS, which is `path_text`'s contract in the other direction
+  // and for the same reason (G5-D4). Building a `path` from a NARROW string is
+  // a conversion out of the host's own encoding, and on Windows it can turn
+  // down bytes it cannot read; this runs inside the frame loop, and a field
+  // nobody can convert is a field with no file in it - which is a refusal the
+  // file model already has a sentence for.
+  try
+  {
+    return std::filesystem::path(std::string(path_.data()));
+  }
+  catch(...)
+  {
+    return {};
+  }
 }
 
 void FilesPanel::set_path_field(const std::filesystem::path &path)
@@ -31,11 +45,11 @@ void FilesPanel::set_path_field(const std::filesystem::path &path)
   path_[n] = '\0';
 }
 
-FileCommand FilesPanel::take_command()
+FileRequest FilesPanel::take_request()
 {
-  const FileCommand command = command_;
-  command_ = FileCommand::none;
-  return command;
+  FileRequest taken = std::move(request_);
+  request_ = FileRequest{};
+  return taken;
 }
 
 bool FilesPanel::draw(const FileModel &files, const EditModel &model,
@@ -76,23 +90,28 @@ bool FilesPanel::draw(const FileModel &files, const EditModel &model,
   // before the file surface comes back, which on the committed cask is tens of
   // seconds of a disabled button with no explanation attached to it. So they
   // stay live and raise a confirm instead.
+  //
+  // AND NONE OF THE FOUR NAMES A FILE, so each records an empty path - which is
+  // "whatever is in the field above" for Open and Save As, and nothing at all
+  // for New and Save, neither of which reads one (see `FileRequest`). The
+  // recent list below is the one surface here that DOES name a file.
   if(ImGui::Button("New"))
-    command_ = FileCommand::create;
+    request(FileCommand::create);
   ImGui::SetItemTooltip("A scenario that already validates: one shell, a "
                         "photon source at the origin, the engine's default "
                         "physics.");
   ImGui::SameLine();
   if(ImGui::Button("Open"))
-    command_ = FileCommand::open;
+    request(FileCommand::open);
   ImGui::SameLine();
   if(ImGui::Button("Save"))
-    command_ = FileCommand::save;
+    request(FileCommand::save);
   ImGui::SetItemTooltip("Writes the same bytes `nse_cli print` emits for this "
                         "scenario. A scenario that would not read back the way "
                         "it went out is refused rather than written.");
   ImGui::SameLine();
   if(ImGui::Button("Save As"))
-    command_ = FileCommand::save_as;
+    request(FileCommand::save_as);
 
   ImGui::SeparatorText("Recent");
   if(files.recent().empty())
@@ -113,8 +132,15 @@ bool FilesPanel::draw(const FileModel &files, const EditModel &model,
       // exactly the path the narrow conversion can turn down.
       if(ImGui::Button(path_text(path.filename()).c_str()))
       {
+        // THE REQUEST CARRIES THE PATH ITSELF and the field is only brought
+        // into agreement with it. A recent entry is a `std::filesystem::path`
+        // this panel already holds; putting it in the field and reading it back
+        // would spell it (`path_text` degrades to UTF-8 and then to a phrase
+        // for one the host cannot represent) and truncate that spelling at 512
+        // characters, and a path re-read from either is a DIFFERENT file - the
+        // very outcome `is_one_line_path` refuses one file over.
+        request_ = {FileCommand::open, path};
         set_path_field(path);
-        command_ = FileCommand::open;
       }
       ImGui::SetItemTooltip("%s", path_text(path).c_str());
       ImGui::PopID();

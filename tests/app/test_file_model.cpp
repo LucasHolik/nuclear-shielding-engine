@@ -35,6 +35,7 @@
 #include "edit_model.hpp"
 #include "file_model.hpp"
 #include "run_controller.hpp"
+#include "run_snapshot.hpp"
 
 #include "nse/sim/scenario.hpp"
 #include "nse/sim/scenario_io.hpp"
@@ -443,6 +444,61 @@ TEST_CASE("file model: an Open leaves nothing of the last run to export",
   REQUIRE(controller.can_export());
   files.create(model, controller);
   CHECK_FALSE(controller.can_export());
+}
+
+TEST_CASE("file model: the plane a user picked goes with the scenario",
+          "[app][files][committed]")
+{
+  // G5e-D8's THIRD half, found by the second review pass. `discard_run()` drops
+  // the result, the picture and the compiled setup - and left standing the one
+  // thing that says WHICH PART of them was being looked at: the plane the user
+  // picked out of the mesh. "An explicit choice is never overridden" (G5d-D8)
+  // is a rule about one scenario being recompiled, and a plane is an INDEX into
+  // a mesh, so across an Open it indexes a mesh that no longer exists.
+  //
+  // WHAT THAT COSTS IS THE SILENCE G5d's THIRD REVIEW PASS ALREADY CLOSED ONCE,
+  // reached from the other side: a plane past the end of the new mesh is a
+  // slice the Results panel draws nothing of and one `write_mesh_slice_csv`
+  // answers with a header and no rows.
+  const std::filesystem::path dir = work_dir("file-model-discard-plane");
+  const std::filesystem::path target = dir / "shallow.nse";
+
+  // TWO MESHES OF DIFFERENT DEPTHS, and the second is the shallower: 12 is a
+  // legal plane of the first and past the end of the second.
+  Scenario deep = cask_scenario(8);
+  REQUIRE(deep.tallies.mesh.enabled);
+  deep.tallies.mesh.nz = 32;
+  Scenario shallow = deep;
+  shallow.name = "the file on disk";
+  shallow.tallies.mesh.nz = 4;
+  REQUIRE(nse::app::save_scenario(target, shallow).ok);
+
+  EditModel model(repo_data_handle(), deep);
+  RunController controller(repo_data_handle());
+  FileModel files;
+
+  REQUIRE(controller.start(model.scenario()));
+  REQUIRE(drain(controller));
+  controller.request_mesh_slice(nse::sim::MeshAxis::z, 12);
+  REQUIRE(controller.request().mesh_index == 12);
+
+  REQUIRE(files.open(target, model, controller));
+  // THE CHOICE IS SPENT, so the next run resolves the middle plane OF THE NEW
+  // MESH rather than keeping one the new mesh does not have.
+  CHECK(controller.request().mesh_index == 0);
+  // AND THE AXIS STAYS: it is a way up rather than a plane, and legal for every
+  // mesh.
+  CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::z);
+
+  REQUIRE(controller.start(model.scenario()));
+  CHECK(controller.request().mesh_index == shallow.tallies.mesh.nz / 2);
+  REQUIRE(drain(controller));
+  REQUIRE(controller.frame() != nullptr);
+  // WHICH IS A SLICE WITH ROWS IN IT - the assertion that fails when the plane
+  // travels: 12 planes into a mesh of 4 is `available == false` and no rows at
+  // all, in the panel and in the CSV alike.
+  CHECK(controller.frame()->mesh.available);
+  CHECK(controller.frame()->mesh.index == shallow.tallies.mesh.nz / 2);
 }
 
 TEST_CASE("file model: an Open during a live run cancels it and starts nothing",

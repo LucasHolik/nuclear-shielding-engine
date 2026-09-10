@@ -85,6 +85,25 @@ app-OFF configuration; and a hosted CI dispatch, which is now seven parts owed
 and which the first review pass's macOS build failure is the standing argument
 for. All of them are G5f's.
 
+AND AGAIN ON 2026-09-10, for G5e - which is the file G5d's paragraph said would
+open next, and it opened and closed exactly as booked. Into "STAGE G5e - AS
+LANDED" and "G5e - THE TWO REVIEW PASSES" at the foot of this file, on the model
+the four paragraphs above set. Two things about this one are worth a later
+reader's attention. FIRST, the figures: the as-landed record used to point at
+changes.txt for "what was run and what was not" rather than repeat it, so this
+retirement MOVES that list into the record instead of dropping it - a measurement
+with nowhere to live is a measurement nobody can check. SECOND, what the passes
+found is not what the part claimed, which is why they sit beside the record and
+not inside it: five findings across the two, and the second pass's pair both land
+where the part had already reasoned about the class and stopped one step short of
+it. Its spent scaffolding - the A12-A13 instruction and their file lists - is
+condensed in the same change; the readiness pass, the nine decisions and the G5e
+gate are KEPT, on the rule two paragraphs down. THERE IS NO WORKING RECORD OPEN
+AS THIS IS WRITTEN, and the next one opens with G5f. What G5e leaves owed is in
+its record: G5f itself; the macOS arm of app-smoke; both sanitiser jobs; the
+Debug leg's test run outside `[app]` and the Debug x app-OFF configuration; and a
+hosted CI dispatch, which is now eight parts owed. All of them are G5f's.
+
 WHAT IS DELIBERATELY NOT CONDENSED, so the next pass does not take it as an
 oversight: every stage gate and part gate, because a gate states what was
 REQUIRED and the landed record only states that it was met; every numbered risk
@@ -9031,31 +9050,24 @@ G5e-D9. NEW IS A SCENARIO THAT VALIDATES (answers readiness item 10).
     because a scenario nobody has edited has nothing to lose - so New followed
     by a close does not raise the guard.
 
-  A12 The file model in the core (`app/core/file_model.{hpp,cpp}`) over
-      `sim::read_scenario_file` / `write_scenario`: new (G5e-D9), open, save,
-      save-as, the dirty answer the edit model already computes, and the recent
-      list (cap, de-duplicate, prune what no longer exists) as a value the app
-      is handed rather than a path it looks up (G5e-D7). It is the app's ONE
-      loader (G5e-D2) and its save is VERIFIED - written, read back, and
-      compared to what it was handed before the target file is opened
-      (G5e-D1). Every failure is `ok == false` and a message in the user's
-      terms, `CsvExport`'s shape one file over, because an engine call from
-      inside the frame loop may not throw (G5-D4).
-      THE ROUND-TRIP RULE, restated with the qualifier the engine attaches to
-      it: what the app saves is what `nse_cli print` emits for the same
-      scenario, byte for byte, because it is the same writer and there is no
-      second one; and what it reads back is field-exact including bit-exact
-      doubles, which is the engine's own property for every scenario validate()
-      accepts and is CHECKED PER SAVE for the ones it does not.
-      Also here: `EditModel`'s box generation (G5e-D3) and
-      `RunController::discard_run()` (G5e-D8), because both are rules about a
-      replaced scenario and a panel may not derive.
+[CONDENSED 2026-09-10, G5e LANDED AND ITS WORKING RECORD RETIRED. The readiness
+pass and the nine decisions above are KEPT - they are what the plan decided
+before the code existed, and what G5f and G6 still read it for. What is spent is
+the instruction below: A12 and A13 are AS LANDED in "STAGE G5e - AS LANDED" at
+the foot of this file, with the two review passes beside it. What is kept here
+is what a LATER PART still reads it for, which is two things and both are
+G5f's.]
+
+  A12 The file model in the core (`app/core/file_model.{hpp,cpp}`): the app's
+      ONE loader (G5e-D2) and its ONE writer, whose save is VERIFIED (G5e-D1).
+      The half A14 inherits: headless runs (`--frames` / `--autorun`) are handed
+      no recent-file path at all, so they CANNOT write one (G5e-D6) - asserted
+      as a core case here, and end to end in the smoke bodies at A14.
   A13 The Files panel, the File menu and the dirty-close guard (G5e-D4,
-      G5e-D5), the error surface - a reader failure reaches the user with its
-      line number and the model it had is still standing - and the confirm that
-      turns an Open during a run into cancel-wait-replace (G5e-D8). Headless
-      runs (`--frames` / `--autorun`) are handed no recent-file path at all, so
-      they cannot write one (G5e-D6).
+      G5e-D5). The half A14 inherits: `Ui::kPanelCount` goes 9 -> 10, in the
+      four places it is written, and the focus cycle walks the coverage array so
+      it reaches the new panel with no edit at all - which is the count A14's
+      coverage assertion rests on and the one G6 adds to.
 
 G5e GATE: save-then-reopen is field-exact including bit-exact doubles, checked
 BY THE SAVE ITSELF and not only by a case, with the one scenario a G5d box can
@@ -9137,31 +9149,22 @@ G5d  [CORRECTED 2026-09-08 BY THE G5d READINESS PASS, ITEM 11, on G5c's
      PROCESS-CASE FLOOR DID NOT MOVE, exactly as A11 said before the code
      existed, because this part adds no flag to either binary.]
 G5e  [CORRECTED 2026-09-10 BY THE G5e READINESS PASS, ITEM 11, on G5c's and
-     G5d's precedent: the two lists below were short in nine places, which is
-     the fifth part in a row and is simply the rule G5a set - a short inventory
-     is a note in the record, not a reason not to touch the file. The ones that
-     are not obvious are named at item 11; the rest are here.]
-  A12 app/core/file_model.{hpp,cpp}, app/core/CMakeLists.txt,
-      app/core/storage_cask.{hpp,cpp} (the loader retires into the file model,
-      G5e-D2; `scenario_cells` and the `Cell` type stay),
-      app/core/edit_model.{hpp,cpp} (the box generation, G5e-D3),
-      app/core/run_controller.{hpp,cpp} (`discard_run()`, G5e-D8),
-      tests/app/test_file_model.cpp, tests/app/test_storage_cask.cpp (it drives
-      `make_storage_cask` today), tests/CMakeLists.txt (the new case file, and
-      the Catch and `[threads]` floors RECOMPUTED with `--list-tests`),
-      ARCHITECTURE.md (its app row ends "Still to come here: the file model" -
-      a seam, so CLAUDE.md's rule puts it in this change and not at A16).
-  A13 app/src/ui/files_panel.{hpp,cpp} (new - the tenth panel, G5e-D4),
-      app/src/ui/ui.{hpp,cpp} (the File menu, the guard's modal, and
-      `kPanelCount` 9 -> 10 in its four checked places),
-      app/src/ui/geometry_panel.{hpp,cpp} and app/src/ui/ui.{hpp,cpp} again
-      (both lose their `const StorageCask &`, G5e-D2),
-      app/src/platform/window.{hpp,cpp} (`clear_close_request()`, G5e-D5),
-      app/src/main.cpp (the recent-file path resolved and PASSED, the startup
-      load through `open()`, the close guard in the loop condition),
-      app/CMakeLists.txt (the new panel's source), tests/CMakeLists.txt.
-      NO NEW FLAG ON EITHER BINARY, so THE PROCESS-CASE FLOOR DOES NOT MOVE -
-      and the one case that might have moved it cannot exist (item 7).
+     G5d's precedent: the two lists were short in nine places, which is the
+     fifth part in a row and is simply the rule G5a set - a short inventory is a
+     note in the record, not a reason not to touch the file.
+     AND CONDENSED 2026-09-10, WITH THE WORKING RECORD'S RETIREMENT: A12's and
+     A13's lists are the diff, like every part's before them. Two things
+     outlived them. THE PROCESS-CASE FLOOR DID NOT MOVE, exactly as A13 said
+     before the code existed, because this part adds no flag to either binary
+     and the one case that might have moved it cannot exist (item 7). And the
+     `const StorageCask &` LEAVES AT A12 WHILE THE INVENTORY BOOKS IT AT A13,
+     which cannot be otherwise - A12 is what removes `StorageCask::error`, so
+     the two signatures stop compiling in the same commit. The consequence is
+     stated rather than glossed: for exactly one commit a load that FAILED
+     reaches the user on stderr and in no panel, because the Geometry panel's
+     line is gone and the Files panel does not exist yet. The two commits are
+     one push and one review; a reader bisecting to the first of them alone
+     should know why.]
 G5f
   A14 .github/workflows/ci.yml, scripts/ci-linux.sh, scripts/ci-linux-docker.sh,
       scripts/ci-mac.sh, app/src/ui/ui.cpp.
@@ -10300,9 +10303,12 @@ STAGE G5e - AS LANDED (A12-A13 only; G5 IS NOT CLOSED)
 What this section is: as G5a's through G5d's above, and on the same model. The
 detail is where that model puts it - the defect-by-defect account in the commit
 messages, the seams in ARCHITECTURE.md, the behaviours in docs/edge_cases.txt,
-the seam-by-seam working record in changes.txt, and every claim below pinned by
-a case in the suite rather than by prose. Dropped, as the rule says: the
-per-file inventory, which is the diff, and the commit hashes, which are git.
+and every claim below pinned by a case in the suite rather than by prose.
+Dropped, as the rule says: the per-file inventory, which is the diff, and the
+commit hashes, which are git. The two REVIEW PASSES have their own section
+beside this one rather than being folded into it, on the standing rule that what
+a part claimed when it landed and what a later pass found are two different
+facts.
 
 READ THE HEADING. This is PART FIVE OF SIX and the OTHER HALF of G5d's release.
 After it the loop closes: open, edit, run, read, save, and reproduce from the
@@ -10383,13 +10389,29 @@ A14's coverage assertion rests on), the File menu, and the dirty-close guard.
   unanswered, which is what a guard has to do.
 
 WHAT WAS RUN AT THIS PART'S CLOSE, listed as RUN or NOT RUN rather than
-summarised, on the rule the record above states: the Release suite in full with
-`NSE_BUILD_APP=ON` and with `NSE_BUILD_APP=OFF`, the Debug build under
-`-Werror`, the app-smoke body by hand in BOTH data arms with all TEN panels
-non-zero, the interactive/headless recent-file behaviour end to end, and lint in
-full. The exact figures, and the list of what was NOT run, are in changes.txt
-under "WHAT WAS RUN, AND WHAT WAS NOT" - written once rather than twice, because
-two copies of a measurement are two copies that can drift.
+summarised. One x86-64 Linux container, four cores, GCC 13.3.
+  RUN: the full Release suite with `NSE_BUILD_APP=ON` (773 ctest cases, green)
+  and with `NSE_BUILD_APP=OFF` (765 - the same Catch cases minus the eight
+  process cases under `if(TARGET nse_app)`, which is G5-D1's unconditional core
+  observed rather than asserted); the full Debug suite under `-Werror` with the
+  app on (773, green - the debt G5d's own close booked as owed); the app-smoke
+  body by hand in BOTH data arms, all TEN panels with a non-zero body count in
+  each, both exit 0, no GL errors; a THIRD arm this part adds, `--scenario
+  no-such-file.nse`, which prints its message and opens the window anyway -
+  G1-D2's oldest promise, now met through the file model's `open()`; the
+  recent-file rule END TO END in both directions (a `--frames` pass wrote no
+  file at `NSE_RECENT_FILE`; an interactive run of the same binary wrote it with
+  the cask's absolute path in it); BOTH MODALS, forced open by a temporary probe
+  in a headless run, each reporting that its body ran, the probe reverted; the
+  `lint` job in full under the pinned formatters; and `engine-headless` in full.
+  NOT RUN, and owed rather than glossed: the Debug x app-OFF configuration,
+  which G5d also owed; BOTH sanitiser jobs - `tsan` is the one this part most
+  wants, because the `[threads]` case A12 adds drops a compiled RunSetup a
+  worker is writing through; the macOS arm of app-smoke and any compilation at
+  all on Windows or macOS, which G5d's first review pass proved is not a
+  theoretical debt and which THIS PART TOUCHES THE SAME KIND OF SEAM AS
+  (`path::u8string()`, `path::string()` and three platform branches in
+  `main()`); and a hosted CI dispatch.
 The Catch floor was recomputed with `--list-tests` rather than nudged (704 ->
 719), with the `[threads]` floor moved by exactly the one case A12 adds (34 ->
 35). THE PROCESS-CASE FLOOR DID NOT MOVE, exactly as A13 said before the code
@@ -10402,34 +10424,105 @@ Debug x app-OFF configuration; and a hosted CI dispatch, which is now eight
 parts owed and which G5d's first review pass's macOS build failure remains the
 standing argument for. All of them are G5f's.
 
-A REVIEW PASS AFTER THE PART, over its whole diff and against its own claims.
-Three findings, none from a failing test, and the shape of the first two is one
-shape: the part identified a class of defect (fix 6, `path::string()` outside a
-fence), fixed it in one file, and recorded the class as closed - and it was not.
-  A SAVE THAT SUCCEEDED COULD BE REPORTED AS A FAILURE. `save_scenario` composed
-  "saved <path>" AFTER the bytes were on disk and INSIDE its fence, so on
-  Windows a path the narrow conversion cannot spell would take a completed save
-  to `ok == false` - the model left dirty, the close guard still insisting, the
-  file written.
-  AND THE PANEL DREW THE SAME PATHS UNFENCED, every frame: the current file, the
-  recent entries and their tooltips, the text put in the path field, and the
-  close guard's own line. A throw there reaches `main()`'s outermost handler,
-  which prints "fatal:" and exits - the window goes, and with it the unsaved
-  scenario. G5-D4 is about that loop precisely.
-  ONE FUNCTION ANSWERS BOTH, and it is a core function rather than a third
-  fence: `path_text` never throws - the host's narrow spelling, then the path's
-  own UTF-8, then a phrase - and the save's messages, the panel and the guard
-  all go through it. A fence would have been the wrong answer in both places: in
-  the save it still refuses a written file, and in the panel there is nothing to
-  do with the exception once it is caught. The degradation is booked in
-  docs/edge_cases.txt.
-  AND THE RECENT LIST'S DE-DUPLICATION WAS NOT ACTUALLY ASSERTED: the case
-  re-saved an entry the CAP had already dropped, so its two checks passed over
-  an `adopt` that de-duplicated nothing. It now re-saves one still in the list
-  and counts the occurrences.
-The Catch floor moved by the one case that pins `path_text` (719 -> 720); the
-`[threads]` and process floors did not move. RUN: the Release suite in full with
-`NSE_BUILD_APP=ON` before and after, and all five Linux jobs on the result.
-WHAT IT LEAVES OWING is the part's list unchanged - and the two findings above
-bite on WINDOWS, which is the platform in that list, so they are closed by
-construction here exactly as fix 6 was.
+
+G5e - THE TWO REVIEW PASSES
+---------------------------
+
+Beside the record rather than folded into it, on the standing rule that what a
+part claimed when it landed and what a later pass found are two different facts.
+Each pass read the merged result of the one before it, on one x86-64 Linux
+container. Five findings across the two; none moves a physics number, a column
+or a byte of any CSV, and none is a race.
+
+FIRST PASS (after PR #163). THREE FINDINGS, none from a failing test. The shape
+of the first two is one shape, and it is the shape this section exists to
+record: the part identified a class of defect (its own sixth fix,
+`path::string()` outside a fence), fixed it in one file, and wrote the class
+down as CLOSED - and it was not.
+  * A SAVE THAT SUCCEEDED COULD BE REPORTED AS A FAILURE. `save_scenario`
+    composed "saved <path>" AFTER the bytes were on disk and INSIDE its fence, so
+    on Windows a path the narrow conversion cannot spell would take a completed
+    save to `ok == false`: `save_as` returns false, `mark_saved()` never runs,
+    and the user is told the save failed while the close guard goes on insisting
+    the scenario is unsaved - about a file that is written.
+  * AND THE PANEL DREW THE SAME PATHS WITH NO FENCE AT ALL, every frame: the
+    current file, the recent entries and their tooltips, the text put in the path
+    field, and the close guard's own line. A throw there is caught only by
+    `main()`'s outermost handler, which prints "fatal:" and exits - the window
+    goes, and with it whatever was not saved. G5-D4's headline is about that loop
+    precisely.
+    ONE FUNCTION ANSWERS BOTH, and it is a CORE function rather than a third
+    fence: `path_text` never throws - the host's narrow spelling, then the path's
+    own UTF-8, then a phrase - and the save's messages, the panel and the guard
+    all go through it. A fence would have been wrong in both places: in the save
+    it still refuses a written file, and in the panel there is nothing sensible
+    to do with the exception once it is caught. The degradation is booked in
+    docs/edge_cases.txt, because a path drawn as a phrase IS an edge-case
+    behaviour even though what caused it was a bug.
+  * AND THE RECENT LIST'S DE-DUPLICATION WAS NOT ACTUALLY ASSERTED. The case
+    re-saved an entry the CAP had already dropped, so "the size did not grow" was
+    true because of the cap and not because of `adopt`, and both of its checks
+    passed over an `adopt` that de-duplicated nothing. It now re-saves an entry
+    still in the list and counts the occurrences.
+Catch floor 719 -> 720; the `[threads]` and process floors did not move. RUN:
+the Release suite in full with the app on, before and after, and all five Linux
+jobs on the result.
+
+SECOND PASS (after PR #164), against the CODE rather than against the record.
+TWO FINDINGS, neither from a failing test. They are not one shape and are not
+written as one - the first is a value that outlived the scenario it belonged to,
+the second a path that lost its identity by being routed through its own
+rendering - but each lands where the part had already reasoned about the class
+and stopped one step short of it.
+  * THE PLANE A USER PICKED SURVIVED THE SCENARIO IT WAS PICKED OUT OF.
+    `discard_run()` drops the result, the frame, the publisher and the compiled
+    setup, and left `mesh_index_chosen_` standing. "An explicit choice is never
+    overridden" (G5d-D8) is a rule about ONE scenario being recompiled; a plane
+    is an INDEX INTO A MESH, so across a New or an Open it indexes a mesh that no
+    longer exists. Plane 12 carried into a 4-plane mesh is `available == false`
+    and no rows: a Results slice that draws nothing and a mesh-slice CSV with a
+    header and no rows, unexplained. THAT IS THE SILENCE G5d's THIRD REVIEW PASS
+    CLOSED, reached from the other side - that one was the axis moving under a
+    fixed mesh, this is the mesh moving under a fixed plane. The plane now goes
+    with the run; the AXIS stays, on `request_mesh_axis`'s own distinction
+    between a way up and a plane, so the next start() resolves the middle plane
+    OF IT.
+  * AND A RECENT ENTRY OPENED THE SPELLING OF ITS PATH RATHER THAN THE PATH. The
+    press put the entry through `set_path_field` - `path_text` into a
+    512-character buffer - and recorded a bare `open`, so the target was read
+    back out of the field with `typed_path()`. That is a round trip through the
+    one conversion this stage already knows can fail: `path_text` degrades to the
+    path's own UTF-8 and then to a fixed phrase, so on Windows the button would
+    open a file named after the phrase, and the truncation is the same defect
+    with a second cause and reachable on every platform. It is exactly what
+    `is_one_line_path` refuses one file over ("a recent entry that opens
+    something else"): the list took care not to hold a path it could not spell,
+    and the panel then spelled every path anyway. A press now records the FILE as
+    well as the command (`FileRequest`, an empty path meaning "whatever is in the
+    field"), the field is the display half alone, the pending confirm holds the
+    whole request so an answer three frames later is about the file that was
+    pressed, and `typed_path()` is TOTAL - `path_text`'s contract in the other
+    direction, and G5-D4's rule in the one place the first pass did not reach.
+Catch floor 720 -> 721, and THAT CASE FAILS OVER THE IMPLEMENTATION AS IT
+SHIPPED - all four of its checks, `mesh.available` included. Stated because the
+first pass's own third finding was an assertion that passed over a broken
+implementation, and a case for a defect that is not run against the defect is the
+same mistake with better intentions. The `[threads]` and process floors did not
+move.
+RUN: the Release suite app-OFF before (766 ctest, green) and app-ON under
+`-Werror` after (775 ctest, 721 Catch, 35 `[threads]`, green); `engine-headless`
+in full; the Debug BUILD under `-Werror` and that binary's `[app]` cases (92,
+5579 assertions, green, with the energy-conservation assertion compiled in);
+app-smoke by hand in both data arms with all TEN panels non-zero; the
+recent-file rule end to end; and `lint` in full.
+NOT RUN, and named rather than rounded up: the REST of the Debug leg's test run
+- everything outside `[app]`. The full run was started and left going; on that
+container it was 83 cases into 775 after twenty-five minutes, which is hours
+rather than minutes, so it is recorded as owed rather than waited out. Nothing
+this pass touched lives outside `[app]`: the two changes are a pair of field
+assignments in `drop_run()` and a struct passed by value in the panel layer,
+neither of them arithmetic. Also not run, and it is the part's list unchanged:
+both sanitiser jobs, the Debug x app-OFF configuration, any compilation on
+Windows or macOS - which is where the second finding's worse half bites, so it
+is closed by construction exactly as the part's own sixth fix was - and a hosted
+CI dispatch.
