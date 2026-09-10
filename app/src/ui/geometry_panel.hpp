@@ -35,11 +35,17 @@ public:
   // `cells` are the DERIVED cells - colours and resolved material names -
   // re-derived by the frame loop when the model's shells move (G5d-D9), so the
   // table and the wireframe are always of the same scenario.
+  //
+  // IT TOOK A `const StorageCask &` UNTIL G5e, for one member - the load's
+  // error message - and that message is the file model's now (G5e-D2), drawn
+  // by the Files panel beside the path it failed on. A parameter retired
+  // rather than one added.
+  //
   // Returns whether the BODY ran - ImGui skips a docked window that is not
   // the selected tab, and the coverage counter (G5-D8) counts bodies rather
   // than calls for exactly that reason.
   bool draw(EditModel &model, const std::vector<StorageCask::Cell> &cells,
-            const StorageCask &cask, const RunController &controller);
+            const RunController &controller);
 
 private:
   NumberBoxes boxes_;

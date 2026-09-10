@@ -25,7 +25,7 @@ std::string visible_label(const char *label)
 // Seed the box from the model unless the user is IN it or it is refusing
 // something. Those two exceptions are the whole of "a refused keystroke leaves
 // the field alone": the characters stay as typed until they read.
-NumberBox &prepare(NumberBoxes &boxes, const char *label,
+NumberBox &prepare(const BoxScope &boxes, const char *label,
                    const std::string &canonical)
 {
   NumberBox &box = boxes.box(label);
@@ -59,7 +59,7 @@ void draw_message(const NumberBox &box, const char *label)
 
 } // namespace
 
-bool u64_box(NumberBoxes &boxes, const char *label, std::uint64_t &field)
+bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field)
 {
   NumberBox &box = prepare(boxes, label, number_text(field));
   bool written = false;
@@ -78,7 +78,7 @@ bool u64_box(NumberBoxes &boxes, const char *label, std::uint64_t &field)
   return written;
 }
 
-bool unsigned_box(NumberBoxes &boxes, const char *label, unsigned &field)
+bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field)
 {
   NumberBox &box = prepare(boxes, label, number_text(std::uint64_t{field}));
   bool written = false;
@@ -97,7 +97,7 @@ bool unsigned_box(NumberBoxes &boxes, const char *label, unsigned &field)
   return written;
 }
 
-bool size_box(NumberBoxes &boxes, const char *label, std::size_t &field)
+bool size_box(const BoxScope &boxes, const char *label, std::size_t &field)
 {
   NumberBox &box =
       prepare(boxes, label, number_text(static_cast<std::uint64_t>(field)));
@@ -117,7 +117,7 @@ bool size_box(NumberBoxes &boxes, const char *label, std::size_t &field)
   return written;
 }
 
-bool string_box(NumberBoxes &boxes, const char *label, std::string &field)
+bool string_box(const BoxScope &boxes, const char *label, std::string &field)
 {
   NumberBox &box = prepare(boxes, label, field);
   // A VALUE THE BUFFER CANNOT HOLD IS SHOWN, NOT OFFERED - the material combo's
@@ -152,7 +152,7 @@ bool string_box(NumberBoxes &boxes, const char *label, std::string &field)
   return written;
 }
 
-bool double_box(NumberBoxes &boxes, const char *label, double &field)
+bool double_box(const BoxScope &boxes, const char *label, double &field)
 {
   NumberBox &box = prepare(boxes, label, number_text(field));
   bool written = false;

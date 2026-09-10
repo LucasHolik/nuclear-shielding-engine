@@ -10292,3 +10292,112 @@ at 34 throughout - nothing either pass added is threaded.
 WHAT THE PASSES LEAVE OWING, which is the record's list minus what they ran: the
 Debug x app-OFF configuration, both sanitiser jobs, the macOS arm of app-smoke,
 and a hosted CI dispatch. All four are G5f's.
+
+
+STAGE G5e - AS LANDED (A12-A13 only; G5 IS NOT CLOSED)
+======================================================
+
+What this section is: as G5a's through G5d's above, and on the same model. The
+detail is where that model puts it - the defect-by-defect account in the commit
+messages, the seams in ARCHITECTURE.md, the behaviours in docs/edge_cases.txt,
+the seam-by-seam working record in changes.txt, and every claim below pinned by
+a case in the suite rather than by prose. Dropped, as the rule says: the
+per-file inventory, which is the diff, and the commit hashes, which are git.
+
+READ THE HEADING. This is PART FIVE OF SIX and the OTHER HALF of G5d's release.
+After it the loop closes: open, edit, run, read, save, and reproduce from the
+command line. The stage's gate and close-out are G5f's, and every picture is
+G6's.
+
+A12 - THE FILE MODEL. `app/core/file_model.{hpp,cpp}` is new: new, open, save,
+save-as and the recent list, over `sim::read_scenario_file` and
+`sim::write_scenario`.
+  THE SAVE IS VERIFIED, WHICH MAKES THE ROUND TRIP A PROPERTY OF EVERY SAVE
+  RATHER THAN OF ONE CASE (G5e-D1). Canonical bytes to a STRING, read back,
+  compared with `Scenario::operator==` (field-exact, bit-exact on doubles), and
+  only then is the file opened - so a refusal leaves an existing target
+  untouched rather than truncated. The engine's guarantee carries a qualifier
+  ("for every `s` that validate() accepts") and G5d's text boxes are the first
+  thing in this project that can produce an `s` outside that set: exactly ONE of
+  the four unexpressible things is reachable from the controls G5d shipped, and
+  it is the quiet one - the reader TRIMS, so a name with an edge space comes
+  back as a different scenario. It is refused with a message naming the field.
+  GATING SAVE ON validate() WAS REJECTED, twice over: it refuses the wrong thing
+  (a half-edited shell stack round-trips perfectly), and naming the four rules
+  would put a copy of scenario_io.hpp's list in app code.
+  THE BYTES ARE `nse_cli print`'s BY CONSTRUCTION - that command is
+  `std::cout << write_scenario(scenario)` and nothing else, and the app formats
+  no key, no section and no newline - so the gate's byte-identity clause is a
+  comparison of two strings in `tests/app/`, which is G5c-Q1's rejected arm
+  answered from the tree.
+  ONE LOADER, AND `make_storage_cask` RETIRED INTO IT (G5e-D2). The startup load
+  goes through the same `open()` a user's does, so a scenario that will not
+  parse is one message with one line number wherever it arrives.
+  `StorageCask` keeps its `Cell` type and `scenario_cells` and lost its three
+  members, which RETIRED a parameter from `Ui::draw` and `GeometryPanel::draw`
+  rather than adding one.
+  A REPLACED SCENARIO FORGETS EVERY BOX (G5e-D3). `EditModel::generation()` is
+  bumped by `replace()` and `revert()`, and `BoxScope` - built from the model at
+  the top of a panel's draw, and the ONLY route to a box - drops them all when
+  it moves. `NumberBoxes` has NO PUBLIC INTERFACE at all and the scope is its
+  one friend, so a panel that tried to skip the rule would not compile, which
+  is the difference between this and five `clear()` calls in five panels. The
+  Geometry panel's list-shape clear stays, for the seam reason G5e-D3 gives,
+  and reaches the boxes through the same scope.
+  AND THE LAST RUN'S NUMBERS GO WITH THE SCENARIO (G5e-D8).
+  `RunController::discard_run()` drops the result, the frame, the publisher and
+  the compiled setup, on every New and every Open, so `can_export()` is false
+  after an Open and the Results panel cannot draw one file's numbers under
+  another file's name. With a run in flight it is a REQUEST - cancel, wait, drop
+  - which is the SECOND kind of pending request the controller carries, and the
+  cost G5e-D8 states rather than hides.
+  NEW IS A SCENARIO THAT VALIDATES (G5e-D9), built through `add_shell` rather
+  than as a second literal, untitled and CLEAN.
+  THE RECENT LIST IS A VALUE THE APP IS HANDED (G5e-D7): the platform branches
+  and the getenv are `main()`'s, on the budget's precedent, so a case sets a
+  value instead of a variable. Cap 8, de-duplicated by RESOLVED path, pruned on
+  load, UTF-8 - and an entry that is not one line is DROPPED rather than
+  mangled, because POSIX permits a newline in a path.
+
+A13 - THE SURFACE. The Files panel (`kPanelCount` 9 -> 10 in the four places it
+is written; the focus cycle walks the array and needed no edit, which is what
+A14's coverage assertion rests on), the File menu, and the dirty-close guard.
+  THE PANEL DERIVES NOTHING and takes the model and the controller CONST: a
+  press RECORDS a command and ONE place executes it, so the run-in-flight
+  confirm and the refusals are written once rather than once per surface.
+  BOTH MODALS LIVE BESIDE THE MENU BAR AND NOT IN THE PANEL (G5e-D4), because
+  ImGui skips a docked window that is not the selected tab: a guard drawn in a
+  panel would cancel the close and show nothing.
+  THE CLOSE REQUEST IS ANSWERED, NOT OBSERVED (G5e-D5). `Window` grew
+  `clear_close_request()` because GLFW's flag is sticky; the guard's Save takes
+  the ordinary save path (and Save As's field when there is no path yet), so a
+  REFUSED save leaves the window up with its message rather than quietly
+  discarding what it could not write. The frame budget is not a close request
+  and the guard never sees it.
+  THE TWO MODALS WERE DRIVEN, NOT REASONED ABOUT. No automated case in this
+  project can click one, so each was forced open by a temporary probe in a
+  headless run and its body count read back. That found one thing: a confirm
+  dismissed without an answer (Escape closes an ImGui popup, and so does
+  anything that moves the focus) left its pending New/Open standing. It is
+  cleared now; the close guard needed nothing, because it re-opens while it is
+  unanswered, which is what a guard has to do.
+
+WHAT WAS RUN AT THIS PART'S CLOSE, listed as RUN or NOT RUN rather than
+summarised, on the rule the record above states: the Release suite in full with
+`NSE_BUILD_APP=ON` and with `NSE_BUILD_APP=OFF`, the Debug build under
+`-Werror`, the app-smoke body by hand in BOTH data arms with all TEN panels
+non-zero, the interactive/headless recent-file behaviour end to end, and lint in
+full. The exact figures, and the list of what was NOT run, are in changes.txt
+under "WHAT WAS RUN, AND WHAT WAS NOT" - written once rather than twice, because
+two copies of a measurement are two copies that can drift.
+The Catch floor was recomputed with `--list-tests` rather than nudged (704 ->
+719), with the `[threads]` floor moved by exactly the one case A12 adds (34 ->
+35). THE PROCESS-CASE FLOOR DID NOT MOVE, exactly as A13 said before the code
+existed: this part adds no flag to either binary, and the one case that might
+have moved it cannot exist (readiness item 7).
+
+WHAT THIS PART LEFT OWING: G5f itself, which is the stage's gate and close-out;
+the macOS arm of app-smoke and BOTH sanitiser jobs, which G5d already owed; the
+Debug x app-OFF configuration; and a hosted CI dispatch, which is now eight
+parts owed and which G5d's first review pass's macOS build failure remains the
+standing argument for. All of them are G5f's.

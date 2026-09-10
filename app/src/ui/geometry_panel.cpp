@@ -55,7 +55,6 @@ void material_combo(sim::ShellSpec &shell, std::size_t index)
 
 bool GeometryPanel::draw(EditModel &model,
                          const std::vector<StorageCask::Cell> &cells,
-                         const StorageCask &cask,
                          const RunController &controller)
 {
   if(!ImGui::Begin("Geometry"))
@@ -64,10 +63,16 @@ bool GeometryPanel::draw(EditModel &model,
     return false;
   }
 
+  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
+  // (G5e-D3). Building the scope is what drops a refused entry and its message
+  // when a Revert, a New or an Open has replaced every field at once; it is
+  // also the only way to reach a box, so this is a rule a panel cannot forget.
+  const BoxScope boxes(boxes_, model);
+
   // ASCII only: ImGui's default font has no glyphs beyond Latin-1.
   ImGui::TextWrapped("Nested cylinders about the origin, in cm. Shell i is the "
                      "space inside cylinder i and outside cylinder i-1.");
-  string_box(boxes_, "scenario name", model.edit().name);
+  string_box(boxes, "scenario name", model.edit().name);
 
   // THE APP'S ONE COMPILED RUN, and it is the controller's (G5-D5). Before the
   // first Run there is none, and the panel says so rather than drawing counts
@@ -84,8 +89,8 @@ bool GeometryPanel::draw(EditModel &model,
   {
     ImGui::TextWrapped("Not compiled yet - press Run. The wireframe comes from "
                        "the scenario and needs no data.");
-    if(!cask.error.empty())
-      ImGui::TextWrapped("Scenario file: %s", cask.error.c_str());
+    // A LOAD THAT FAILED IS THE FILES PANEL'S TO SAY (G5e-D2), beside the path
+    // it failed on. What is left here is the reason a RUN did not happen.
     if(!controller.message().empty())
       ImGui::TextWrapped("Reason: %s", controller.message().c_str());
   }
@@ -134,7 +139,7 @@ bool GeometryPanel::draw(EditModel &model,
             i + 1);
         ImGui::SameLine();
       }
-      string_box(boxes_, ("##label" + std::to_string(i)).c_str(), shell.label);
+      string_box(boxes, ("##label" + std::to_string(i)).c_str(), shell.label);
 
       ImGui::TableNextColumn();
       material_combo(shell, i);
@@ -142,15 +147,15 @@ bool GeometryPanel::draw(EditModel &model,
         ImGui::TextDisabled("%s (not bound)", cells[i].material_name.c_str());
 
       ImGui::TableNextColumn();
-      double_box(boxes_, ("##r_out" + std::to_string(i)).c_str(),
+      double_box(boxes, ("##r_out" + std::to_string(i)).c_str(),
                  shell.outer_radius_cm);
 
       ImGui::TableNextColumn();
-      double_box(boxes_, ("##half_h" + std::to_string(i)).c_str(),
+      double_box(boxes, ("##half_h" + std::to_string(i)).c_str(),
                  shell.half_height_cm);
 
       ImGui::TableNextColumn();
-      double_box(boxes_, ("##importance" + std::to_string(i)).c_str(),
+      double_box(boxes, ("##importance" + std::to_string(i)).c_str(),
                  shell.importance);
 
       ImGui::TableNextColumn();
@@ -200,13 +205,13 @@ bool GeometryPanel::draw(EditModel &model,
   if(remove_index < model.scenario().shells.size())
   {
     remove_shell(model.edit(), remove_index);
-    boxes_.clear();
+    boxes.clear();
   }
   else if(swap_a < model.scenario().shells.size() &&
           swap_b < model.scenario().shells.size())
   {
     swap_shell_contents(model.edit(), swap_a, swap_b);
-    boxes_.clear();
+    boxes.clear();
   }
 
   ImGui::End();

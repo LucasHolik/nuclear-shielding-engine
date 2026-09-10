@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/attenuation_panel.hpp"
+#include "ui/files_panel.hpp"
 #include "ui/geometry_panel.hpp"
 #include "ui/physics_panel.hpp"
 #include "ui/results_panel.hpp"
@@ -18,6 +19,7 @@ namespace nse::app
 {
 
 class EditModel;
+class FileModel;
 class PresetMaterials;
 class RunController;
 struct StorageCask;
@@ -26,8 +28,9 @@ struct StorageCask;
 // (3D scene texture), Stats (frame-time readout + rolling ImPlot graph),
 // the Run panel over the controller, the Results panel over the view-model,
 // the Attenuation baseline panel, and - since G5d - the four EDITING panels
-// over the edit model (Geometry, Source, Physics & VR, Tallies), plus the demo
-// windows behind a Debug menu.
+// over the edit model (Geometry, Source, Physics & VR, Tallies), and - since
+// G5e - the Files panel with the File menu and the dirty-close guard beside it,
+// plus the demo windows behind a Debug menu.
 class Ui
 {
 public:
@@ -41,16 +44,18 @@ public:
 
   // Builds all panels. `scene_texture` is the scene FBO's colour texture,
   // shown in the Viewport panel; `materials` feeds the Attenuation panel;
-  // `cask` feeds the Geometry panel and the scene; `model` is THE scenario the
+  // `cells` are the shells as the Geometry table and the scene view need them,
+  // re-derived by the frame loop when the model's shells move (G5d-D9);
+  // `model` is THE scenario the
   // app is editing (G5d-D1), which the Run panel's two scenario boxes write to;
   // `controller` feeds the Run and Results panels. The last two are the only
   // things here that are not const - the Run, Stop, Apply and Export buttons
   // call into the controller, and it converts every engine failure into a state
   // and a message rather than an exception (G5-D4).
   void draw(unsigned int scene_texture, float frame_time_seconds,
-            const PresetMaterials &materials, const StorageCask &cask,
+            const PresetMaterials &materials,
             const std::vector<StorageCask::Cell> &cells, EditModel &model,
-            RunController &controller);
+            RunController &controller, FileModel &files);
 
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();
@@ -66,6 +71,29 @@ public:
   // leave every non-selected tab undrawn. Call once per frame, between
   // begin_frame() and draw(), and only in a scripted pass.
   void cycle_focus();
+
+  // --- the dirty-close guard (Phase 9 G5e-D5) -------------------------------
+  //
+  // THE CLOSE REQUEST IS ANSWERED, NOT OBSERVED. GLFW's close flag is sticky
+  // and the frame loop is what lowers it (`Window::clear_close_request`); this
+  // is the other half - the modal that asks Save / Discard / Cancel, raised
+  // from the MENU-BAR block rather than from a panel, because that block runs
+  // every frame while a docked panel's body runs only when its tab is selected.
+  // A guard that lived in the Files panel would cancel the close and draw
+  // nothing: a window that will not shut and says nothing about why.
+
+  // The user asked to close and the scenario is dirty. Idempotent - the frame
+  // loop calls it on every frame the request is outstanding.
+  void request_close_guard();
+
+  // Has the guard been answered with Save or Discard? The frame loop's own
+  // condition, so the modal is drawn out before the window goes.
+  //
+  // THE FRAME BUDGET IS NOT A CLOSE REQUEST AND THE GUARD NEVER SEES IT
+  // (G5-D8): `--frames` ends the loop by its own clause, which is what makes
+  // the headless pass terminate, and a guard that could intercept it would be
+  // a CI timeout.
+  bool close_confirmed() const { return close_confirmed_; }
 
   // What each panel did over the run, so far.
   //
@@ -83,7 +111,7 @@ public:
     long calls = 0;
     long bodies = 0;
   };
-  static constexpr std::size_t kPanelCount = 9;
+  static constexpr std::size_t kPanelCount = 10;
   const std::array<PanelCoverage, kPanelCount> &coverage() const
   {
     return coverage_;
@@ -105,10 +133,19 @@ private:
     kSource,
     kPhysics,
     kTallies,
+    kFiles,
     kPanelEnumCount
   };
   static_assert(static_cast<std::size_t>(kPanelEnumCount) == kPanelCount);
   void count(Panel panel, bool body);
+  // The File and Debug menus, on the one block that runs every frame.
+  void draw_menu_bar();
+  // ONE PLACE EXECUTES A FILE COMMAND, whichever surface asked for it, with the
+  // run-in-flight confirm in front of it (G5e-D8) - so the confirm and the
+  // refusals are written once rather than once per surface.
+  void run_file_command(FileModel &files, EditModel &model,
+                        RunController &controller);
+  void draw_close_guard(FileModel &files, EditModel &model);
   int viewport_width_ = 800;
   int viewport_height_ = 600;
   bool show_imgui_demo_ = false;
@@ -116,6 +153,7 @@ private:
   bool dock_layout_checked_ = false;
 
   RunPanel run_panel_;
+  FilesPanel files_panel_;
   ResultsPanel results_panel_;
   AttenuationPanel attenuation_panel_;
   GeometryPanel geometry_panel_;
@@ -136,12 +174,22 @@ private:
                                                     {"Geometry", 0, 0},
                                                     {"Source", 0, 0},
                                                     {"Physics & VR", 0, 0},
-                                                    {"Tallies", 0, 0}}};
+                                                    {"Tallies", 0, 0},
+                                                    {"Files", 0, 0}}};
   // Frames spent on each panel before the focus moves on. Long enough that a
   // panel is genuinely the selected tab for a few frames, short enough that a
   // 200-frame budget walks the whole set several times.
   static constexpr int kFocusDwellFrames = 5;
   int focus_frame_ = 0;
+
+  // A New or an Open that is waiting for the "discard the run?" confirm.
+  FileCommand pending_file_command_ = FileCommand::none;
+  bool close_guard_open_ = false;
+  bool close_confirmed_ = false;
+  // Did a save PRESSED IN THE GUARD fail? The guard draws the file
+  // model's message only then - `files.message()` is otherwise whatever
+  // the last operation left, which is not this modal's to report.
+  bool close_guard_save_failed_ = false;
 };
 
 } // namespace nse::app
