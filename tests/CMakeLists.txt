@@ -85,6 +85,13 @@ add_executable(nse_tests
   app/test_run_controller.cpp
   app/test_results_view.cpp
   app/test_results_export.cpp
+  app/test_frame_stats.cpp
+  # HIDDEN cases only (`[.][measure]`, Phase 9 G5f-D3): the two measurements the
+  # smoke cannot make, run by name (`nse_tests "[measure]"`) and never by the
+  # suite. Compiled here so they cannot bit-rot; invisible to `--list-tests`,
+  # and therefore to catch_discover_tests, the Catch floor and the inventory
+  # case - checked at A15 rather than assumed (see the floor paragraph below).
+  app/test_measurements.cpp
 )
 # Threads::Threads for the TESTS' OWN threads - the engine has had its since
 # G2b and hands them over anyway (nse_engine links Threads::Threads PUBLIC), so
@@ -692,7 +699,21 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # one and requires the next run's slice to be available at the middle plane -
 # all four of those checks fail over the implementation as it shipped.
 # For 721. It moves again at the stage's close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 721)
+#
+# G5f ADDS FOUR, AND TWO THAT DO NOT COUNT. The four are the frame-time
+# accumulator's (tests/app/test_frame_stats.cpp: nothing recorded, one frame,
+# fewer frames than the window, more than the window with the window forgetting
+# and then wrapping part way) - the arithmetic behind the one line the scripted
+# pass prints about its own speed (G5f-D2). The two that do not count are the
+# hidden measurement cases in tests/app/test_measurements.cpp, tagged `[.]`:
+# CHECKED, not assumed, on the pinned Catch2 3.9.1 - with the file compiled in,
+# a bare `--list-tests` names no `measure:` case and counts 725, `ctest -N`
+# registers 725 plus the non-Catch cases and names no `measure:` case either,
+# and only `nse_tests "[measure]" --list-tests` reports the two - so they are
+# out of this floor, out of the inventory case and out of every job, which is
+# what "run by name and never by the suite" has to mean. For 725, counted with
+# `--list-tests` on this host.
+set(NSE_CATCH_CASE_FLOOR 725)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

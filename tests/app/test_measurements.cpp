@@ -1,0 +1,217 @@
+// THE TWO MEASUREMENTS THE SMOKE CANNOT MAKE (Phase 9 G5f-D3), as HIDDEN cases.
+//
+// Both cases carry `[.]`, Catch2's hidden tag, so they are out of
+// `--list-tests`, out of `catch_discover_tests`, out of the Catch floor and out
+// of the inventory case: NOTHING GATES ON THEM. They are run by name -
+//
+//     nse_tests "[measure]"
+//
+// - and each prints its figures with WARN so they appear without a failure.
+// That is the Phase 6 precedent every stage since has kept: a measurement is a
+// number with a machine and a command beside it in the record, not an
+// assertion that turns red on a slower box.
+//
+// WHY NOT THE SMOKE. The scripted pass at the default chunk sees ONE observer
+// callback (docs/edge_cases.txt, "AT THE DEFAULT CHUNK THE SCRIPTED PASS SEES
+// ONE CALLBACK"), so it cannot measure the publisher's cost per callback; and
+// nothing in it isolates validate() from the rest of a frame. The frame time
+// itself IS on the pass's exit line (G5f-D2) - that is the third measurement,
+// and it is not here.
+//
+// WHY NO CLOCK INSIDE THE PUBLISHER. Instrumenting `SnapshotPublisher::
+// on_progress` with a `steady_clock` read of its own would be a production read
+// of the clock inside the merge critical section, for a one-off number. The
+// clock is read HERE, either side of the call, by a forwarding observer the
+// case owns - which is exactly what the engine's observer seam is for.
+
+#include "app_run_fixture.hpp"
+#include "edit_model.hpp"
+#include "run_snapshot.hpp"
+#include "snapshot_publisher.hpp"
+
+#include "nse/sim/async_run.hpp"
+#include "nse/sim/run_options.hpp"
+#include "nse/sim/scenario.hpp"
+#include "nse/transport/particle.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+using nse::app::SnapshotPublisher;
+using nse::sim::Scenario;
+
+namespace
+{
+
+using Clock = std::chrono::steady_clock;
+
+double seconds_since(Clock::time_point start)
+{
+  return std::chrono::duration<double>(Clock::now() - start).count();
+}
+
+// A RunObserver that forwards to the publisher and times each call. It holds
+// the publisher and nothing else, and it is what `options.observer` points at;
+// the engine serialises callbacks under the merge lock, so the plain members
+// here are correct for the same reason the publisher's own are.
+class TimedForwarder final : public nse::sim::RunObserver
+{
+public:
+  explicit TimedForwarder(SnapshotPublisher &inner) : inner_(inner) {}
+
+  void on_progress(const nse::sim::RunProgress &progress,
+                   const nse::transport::Tallies &tallies,
+                   const nse::transport::Instrumentation &instruments) override
+  {
+    const Clock::time_point start = Clock::now();
+    inner_.on_progress(progress, tallies, instruments);
+    const double dt = seconds_since(start);
+    ++calls_;
+    total_ += dt;
+    max_ = std::max(max_, dt);
+  }
+
+  std::uint64_t calls() const { return calls_; }
+  double mean_seconds() const
+  {
+    return calls_ == 0 ? 0.0 : total_ / static_cast<double>(calls_);
+  }
+  double max_seconds() const { return max_; }
+
+private:
+  SnapshotPublisher &inner_;
+  std::uint64_t calls_ = 0;
+  double total_ = 0.0;
+  double max_ = 0.0;
+};
+
+// Run `scenario` once at ONE thread, calling the publisher at every drain, and
+// report the publisher's cost per callback beside the chunk's own transport
+// time. One thread, deliberately: the cost per callback does not depend on the
+// thread count (each callback is one worker inside the lock), and at one
+// thread `result.seconds / chunks` IS the chunk's transport time, which is the
+// number the fraction is against - the share of a chunk a worker waiting on
+// the merge lock would spend inside somebody else's callback (G5-O3).
+void measure_publisher(const char *label, const Scenario &scenario,
+                       std::uint64_t chunk)
+{
+  const std::unique_ptr<nse::sim::RunSetup> setup =
+      nse_test_app::compile_cask(scenario);
+  SnapshotPublisher publisher(
+      nse::app::read_invariants(*setup, scenario.histories, chunk));
+  TimedForwarder forwarder(publisher);
+
+  nse::sim::RunOptions opts;
+  opts.threads = 1;
+  opts.chunk = chunk;
+  opts.observer = &forwarder;
+  opts.observer_interval_seconds = 0.0; // every drain calls it
+
+  nse::sim::AsyncRun async;
+  async.start(*setup, scenario.histories, opts);
+  const nse::sim::RunResult result = async.wait();
+  REQUIRE(result.histories == scenario.histories);
+  REQUIRE(forwarder.calls() > 0);
+
+  const double chunks =
+      static_cast<double>((scenario.histories + chunk - 1) / chunk);
+  const double chunk_seconds = result.seconds / chunks;
+  const double per_history_ms =
+      1e3 * result.seconds / static_cast<double>(result.histories);
+
+  std::unique_ptr<nse::app::RunSnapshot> frame;
+  REQUIRE(publisher.take(frame));
+
+  WARN("[measure] publisher, "
+       << label << ": " << forwarder.calls() << " callbacks over "
+       << scenario.histories << " histories at chunk " << chunk << " - mean "
+       << 1e6 * forwarder.mean_seconds() << " us, max "
+       << 1e6 * forwarder.max_seconds() << " us per callback; the chunk's "
+       << "own transport is " << 1e3 * chunk_seconds << " ms ("
+       << per_history_ms << " ms a history), so the mean callback is "
+       << 100.0 * forwarder.mean_seconds() / chunk_seconds
+       << " % of a chunk; track copies " << publisher.track_copies()
+       << ", mesh slice " << (frame->mesh.available ? "available" : "absent")
+       << ", tracks " << (frame->has_tracks() ? "published" : "none"));
+}
+
+// The photon-only stressing case G5-O3 names: the committed cask with
+// electrons and neutrons off, the mesh on at its default cap and tracks on -
+// the fast run with the largest slice and the copy-once set.
+Scenario photon_only_cask(std::uint64_t histories)
+{
+  Scenario s = nse_test_app::cask_scenario(histories);
+  s.source.species = nse::transport::ParticleType::photon;
+  s.source.spectrum = nse::sim::SpectrumKind::mono;
+  s.source.energy_MeV = 1.0;
+  s.physics.neutrons = false;
+  // The neutron flux tally is a tally of a species the run no longer
+  // transports; off, edges and table included, so validate() has nothing to
+  // say about it.
+  s.tallies.neutron = nse::sim::FluxTallySpec{};
+  s.tracks.enabled = true;
+  return s;
+}
+
+} // namespace
+
+TEST_CASE("measure: the publisher's cost per callback", "[.][measure]")
+{
+  // The committed cask, and the photon-only stressing case. Chunk 8 so a
+  // thousand histories make ~125 callbacks, which is enough for a mean.
+  measure_publisher("committed cask", nse_test_app::cask_scenario(1000), 8);
+
+  const Scenario photon = photon_only_cask(1000);
+  {
+    // The stressing scenario must be one the engine accepts, or the number is
+    // about nothing.
+    const std::vector<std::string> problems =
+        nse::sim::validate(photon, nse_test_app::repo_data());
+    INFO("first problem: " << (problems.empty() ? std::string("(none)")
+                                                : problems.front()));
+    REQUIRE(problems.empty());
+  }
+  measure_publisher("photon-only cask, mesh on, tracks on", photon, 8);
+}
+
+TEST_CASE("measure: validate()'s cost per frame", "[.][measure]")
+{
+  // `EditModel::refresh()` runs `validate(scenario, data)` once a frame with
+  // no cache (G5d-D4), and G5d's gate deferred its cost to here. A thousand
+  // calls over the committed cask (six shells), then over a cask of sixty
+  // shells built by `add_shell`, so the scaling with the shell count is a
+  // second number rather than an assumption. Against a 16.7 ms frame.
+  constexpr int kCalls = 1000;
+  constexpr double kFrameMs = 1000.0 / 60.0;
+  const nse::data::DataSet &data = nse_test_app::repo_data();
+
+  const auto measure = [&](const char *label, const Scenario &scenario) {
+    REQUIRE(nse::sim::validate(scenario, data).empty());
+    std::size_t messages = 0; // so the calls cannot be optimised away
+    const Clock::time_point start = Clock::now();
+    for(int i = 0; i < kCalls; ++i)
+      messages += nse::sim::validate(scenario, data).size();
+    const double per_call_us = 1e6 * seconds_since(start) / kCalls;
+    CHECK(messages == 0);
+    WARN("[measure] validate(), "
+         << label << " (" << scenario.shells.size()
+         << " shells): " << per_call_us << " us per call over " << kCalls
+         << " calls, which is " << 100.0 * per_call_us / (1e3 * kFrameMs)
+         << " % of a " << kFrameMs << " ms frame");
+  };
+
+  const Scenario six = nse_test_app::cask_scenario(8);
+  measure("committed cask", six);
+
+  Scenario sixty = six;
+  while(sixty.shells.size() < 60)
+    nse::app::add_shell(sixty);
+  measure("sixty-shell cask", sixty);
+}
