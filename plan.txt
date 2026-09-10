@@ -7568,6 +7568,19 @@ G5-D5. ONE OWNER OF THE COMPILED RUN, AND THE POINTER NEVER MOVES UNDER A LIVE
         confirm -> request_cancel() -> wait() -> replace -> restart, in that
         order, with no window in which a live worker holds a replaced setup;
       * closing, opening another scenario and quitting take the same path.
+        [CORRECTED 2026-09-10 BY THE G5e READINESS PASS, ITEM 9. This bullet was
+        written when the app had ONE scenario and a replace could reach a live
+        worker; since G5d-D1 the edit model owns it and `start()` takes a COPY,
+        so an Open mid-run cannot touch a compiled setup at all - A9's own
+        `[threads]` case ("the scenario replaced under a live run is the
+        model's, not the run's") was written for this part and says so. What is
+        left of the bullet is a POLICY rather than a safety rule, and it is
+        ANSWERED (Lucas, 2026-09-10): New and Open with a run in flight take
+        Apply's sequence with the RESTART TAKEN OFF - confirm, cancel, wait,
+        replace, stop there - because opening a file is not asking for a run.
+        Spelled at G5e-D8, with the half that is not about safety at all: the
+        last run's numbers are discarded with it, or the Results panel draws
+        one file's numbers under another file's name and Export writes them.]
     A RUN IS ONE SETUP AND ONE RUN, WHICH IS WHY THE HEADLINE IS NOT "APPLY IS
     THE ONLY PLACE THE POINTER MOVES" - Run moves it too, and has to. A
     TallySet accumulates and is never cleared, so a second run over the same
@@ -8627,7 +8640,9 @@ slice, the panel count and the fence at G5d-D9.]
       it is of (G5d-D8); the scene's cylinders are rebuilt from the model
       (G5d-D9). `Ui::kPanelCount` goes 6 -> 9, in the four places it is
       written, with the focus cycle and the coverage array moving with it -
-      which is the count A14 asserts and G6 adds to.
+      which is the count A14 asserts and G6 adds to. [AND WHICH G5e MOVES ONCE
+      MORE BEFORE A14 EVER READS IT: A13's Files panel takes it to 10
+      (G5e-D4).]
 
 G5d GATE: no edit sequence can replace or destroy a RunSetup a run holds, and
 the four `[threads]` cases say so rather than the design saying so; Apply's
@@ -8646,21 +8661,413 @@ here).
 G5e - FILES (A12-A13)
 .....................
 
-  A12 The file model in the core over `sim::read_scenario` / `write_scenario`:
-      new, open, save, save-as, the dirty-close guard, and the recent list
-      (cap, de-duplicate, prune what no longer exists). THE ROUND-TRIP RULE:
-      what the app saves is what `nse_cli print` emits for the same scenario,
-      byte for byte - G1 already committed to a canonical form and this stage
-      does not get a second writer.
-  A13 The menu bar, the path field and the recent list (G5-D7), and the error
-      surface: a reader error reaches the user with its line number and the app
-      keeps the model it had. Headless runs (`--frames` / `--autorun`) never
-      write the recent file.
+G5e READINESS PASS (2026-09-10, against the source at baa3af0)
+..............................................................
 
-G5e GATE: save-then-reopen is field-exact including bit-exact doubles, and the
-saved bytes equal `nse_cli print`'s; every reader failure is a message with a
-line number and a model left standing, one case per failure mode; a headless
-run leaves no file behind, asserted by a process case rather than by intent.
+WHAT THIS IS, and it is G5c's and G5d's block one part further on. A12 and A13
+rest on G5-D7, on D11's file half - written in July, before the Scenario was a
+value anything could edit - and on four sentences of their own written at the
+split, which was still before the edit model existed and before G5d put a text
+box on every field a file carries.
+NOTHING HERE CHANGES WHAT G5e DELIVERS: new, open, save, save-as, the recent
+list, the dirty-close guard and the error surface are the same seven things.
+What it changes is how much of it is decided at the keyboard: eleven items, two
+of which are sentences in G5-D5 and in A13 and the part's own gate that the tree
+has since made untrue or under-determined (items 9 and 7, each corrected in
+place where it stands), and the rest questions the plan does not answer. Every
+one is answered by a decision below; the work packages after it are rewritten to
+those answers.
+
+TWO ITEMS WERE LUCAS'S AND NOT AN IMPLEMENTER'S, and both are ANSWERED
+(2026-09-10). G5-Q3 - the last of this stage's three open questions - is
+answered YES with the plan's own two rules: the recent list is a small text file
+of the app's own in a user config directory, its path overridable by
+NSE_RECENT_FILE, and a headless run never writes it (item 8). And what Open does
+to a run in flight, which G5-D5 answered in July and which G5d turned into a
+question about POLICY rather than about safety: confirm, cancel, wait, replace -
+Apply's own sequence with the restart taken off (item 9). Nothing below is
+conditional; both keep their rejected arms on G5-Q1's and G5c-Q1's precedent.
+
+NOTHING HERE IS CODE. One thing in it was CHECKED against the panels rather than
+reasoned about - which of the FOUR scenarios the file format cannot express are
+reachable from the controls G5d shipped. Exactly one of the four is, and it is
+the quiet kind (item 1). Nothing here has been measured, and A15 is still where
+the measurements are run.
+
+WHAT THE CODE SAYS, AND WHERE A12 AND A13 DO NOT MATCH IT
+
+  1. THE ROUND-TRIP RULE IS THE ENGINE'S, IT HAS A CONDITION, AND THIS STAGE IS
+     THE FIRST THING THAT CAN BREAK THE CONDITION. `scenario_io.hpp` states it
+     with the qualifier attached: `read(write(s)) == s` field for field with
+     every double bit-identical "for every `s` that validate() accepts", and the
+     FOUR things a file cannot express are validate() rules PRECISELY so that
+     this holds - a case one directory over ("everything validate() accepts
+     survives read(write(s))") is what pins it. So A12's round-trip rule is
+     already true where it is true, and the whole question is what the app does
+     with a scenario OUTSIDE that set. Until G5d nothing in the tree could
+     produce one; a box can. Checked one by one, against the controls A11
+     shipped:
+       * a text field with edge whitespace IS REACHABLE - `string_box` takes any
+         characters, and `has_edge_space` is why R1/R3 refuse them. The reader
+         TRIMS, so the file comes back a different scenario, quietly;
+       * a non-finite double outside the three keys that admit `inf` is NOT -
+         `read_double` refuses the spellings and the three keys that carry one
+         have a checkbox each (the first review pass's third finding);
+       * an enum the format cannot spell is NOT - every combo is drawn over a
+         fixed `Choice` table, which is what `choice_name`'s placeholder exists
+         to display rather than to create;
+       * a shell holding BOTH a preset and an inline composition is NOT -
+         `material_combo` SHOWS an inline composition rather than offering to
+         replace it, and `add_shell` copies a whole `MaterialSpec`.
+     One of four, and it is the one that fails silently rather than throwing.
+     Answered by G5e-D1.
+  2. THE SAVED BYTES ARE `nse_cli print`'s BY CONSTRUCTION, NOT BY COMPARISON.
+     `command_print` is `std::cout << write_scenario(scenario)` and nothing
+     else (plus the Windows binary-mode line that keeps LF from becoming CRLF),
+     and `write_scenario_file` builds the same bytes before it opens anything.
+     So the gate's second clause needs a CASE, not a harness: this is G5c-Q1's
+     rejected arm - two binaries writing two directories and diffing them -
+     with the answer already in the tree, and an implementer reading "byte for
+     byte" should be told so rather than building one. What the app must not do
+     is format a path, a header or a trailing newline of its own anywhere near
+     it. Answered by G5e-D1 (second half).
+  3. THERE IS ALREADY A LOADER, AND A12 IS THE SECOND ONE. `make_storage_cask`
+     is `read_scenario_file` plus a catch plus the derived cells - which is
+     A12's `open()`, one file earlier. Since G5d two thirds of what it
+     returns has moved: `cells` are re-derived every frame by the loop from
+     THE MODEL, and `scenario` is only the model's seed. What is left that
+     anything reads is `error`, drawn by the Geometry panel. This is G5d-D1's
+     item 1 one part later - not a new field beside an existing one, but
+     deciding which of two is the load. Answered by G5e-D2.
+  4. A REFUSED BOX SURVIVES A REPLACED SCENARIO, AND NOTHING CAN REACH ALL OF
+     THEM. `prepare()` re-seeds a box from the model only when it is NEITHER
+     focused NOR refusing, which is the whole of "a refused keystroke leaves the
+     field alone" - so a box holding "12abc" keeps that text and its message
+     indefinitely, against whatever field it is drawn over. The Geometry panel
+     already clears its own for the narrower case (a shell removed re-indexes
+     every box after it), and Open / New / Revert change EVERY field at once,
+     across five panels that each hold a private `NumberBoxes`. There is no
+     call that reaches them. Answered by G5e-D3.
+  5. THE FILE SURFACE IS WIDGETS AND THERE IS NOWHERE TO DRAW THEM. A path
+     field, a recent list and an error line are a panel's worth of controls, and
+     `Ui::kPanelCount` is a CHECKED constant: a `static_assert` ties it to the
+     `Panel` enum, the focus cycle walks it, the `coverage_` array is
+     initialised in its order and the dock layout docks each of those names.
+     A13's inventory names `ui.{hpp,cpp}` and `main.cpp` and no panel file at
+     all. The second half is worse than an omission: a modal raised from a
+     docked panel's BODY only runs when that panel is the selected tab (ImGui
+     skips the rest - the property the coverage counter's two numbers exist to
+     expose), so a dirty-close guard living in a panel would refuse to close
+     the window and show nothing.
+     Answered by G5e-D4.
+  6. THE CLOSE REQUEST CAN BE OBSERVED AND NOT ANSWERED.
+     `Window::should_close()` is a const read of GLFW's flag and there is no
+     way to put it back (`glfwSetWindowShouldClose(w, GLFW_FALSE)`), which is
+     exactly what a guard that asks "save first?" has to do. A13's inventory
+     does not name `app/src/platform/window.{hpp,cpp}`. Answered by G5e-D5.
+  7. "A HEADLESS RUN LEAVES NO FILE BEHIND, ASSERTED BY A PROCESS CASE" IS TWO
+     THINGS THIS TREE CANNOT DO, and both halves are corrected rather than
+     softened. THE CASE: the app's eight process cases are, by the rule written
+     above them, "only cases that refuse BEFORE the window is opened, so they
+     need no display and run on any machine" - they run in the Windows and macOS
+     build jobs, which have no window server, and app-smoke is Linux-only for
+     that same reason. A case that reaches the recent-file path has to get past
+     the window, so it cannot be one of them. THE CLAIM: the app ALREADY writes
+     a file of its own in a headless run - nothing sets `io.IniFilename`, so
+     ImGui's default `imgui.ini` goes into the working directory, which is why
+     `.gitignore` carries it - so "leaves no file behind" is not true as worded
+     and would be read as a promise about the wrong file. Answered by G5e-D6.
+  8. A CONFIG PATH READ INSIDE THE CORE IS A PLATFORM SURFACE IN THE ONE PLACE
+     THAT MUST NOT HAVE ONE, AND G5-Q2's ANSWER ALREADY SETTLED THE SHAPE.
+     `nse_app_core` depends on `nse::engine` and the standard library and
+     nothing else, and G5-Q2's rejected second candidate was rejected for
+     exactly this - "three platform paths plus a fallback, inside
+     `nse_app_core` ... and a query has to become a fakeable seam before any
+     case can reach the refusal through it". The budget's answer is the
+     precedent to copy rather than to re-argue: `memory_budget_from_environment`
+     is called by `main()` and the VALUE is set on the controller, "so a case
+     sets a value instead of a variable". The recent list also needs a grammar,
+     small as it is: an encoding, and an answer for a path that cannot be
+     written as one line, which POSIX permits. Answered by G5e-D7.
+  9. G5-D5's "OPENING ANOTHER SCENARIO TAKES THE SAME PATH" PREDATES THE THING
+     THAT MADE IT SAFE, AND WHAT IS LEFT OF IT IS A POLICY. That sentence was
+     written when the app had one scenario and a replace could reach a live
+     worker. Since G5d-D1 the model owns the scenario, `start()` takes a COPY,
+     and an Open mid-run is pinned by a `[threads]` case A9 already wrote for
+     this part by name ("the scenario replaced under a live run is the model's,
+     not the run's"). So nothing here is unsafe and the question is what the app
+     should DO - answered by Lucas, item above. What IS still live is the other
+     end of it: the controller holds `result_`, `frame_`, `invariants()` and a
+     compiled `setup_` until the next `start()`, so after an Open the Results
+     panel would draw one file's numbers under another file's name and the
+     Export button - which greys on `can_export()`, and a finished run passes it
+     - would WRITE them. Answered by G5e-D8.
+ 10. "NEW" HAS NOTHING TO BE. A default-constructed `Scenario` has an empty
+     name, no shells and no histories, so R1 and its neighbours fire at once:
+     New would open on a red problem list, a greyed Run and a picture with
+     nothing in it, which is the state a user reaches by DELETING everything
+     rather than the one they asked for. Answered by G5e-D9.
+ 11. AND THE FILE INVENTORY IS SHORT AGAIN - the fifth part in a row, which is
+     now simply the rule G5a set (a short inventory is a note in the record, not
+     a reason not to touch the file). Corrected in place at THE FILE INVENTORY
+     below. The ones that are not obvious are the four checked places
+     `kPanelCount` is written (item 5), `app/src/platform/window.{hpp,cpp}`
+     (item 6), `edit_model.{hpp,cpp}` again at A12 (item 4 puts the box
+     generation there, because a panel may not derive and this is a rule about
+     the model), `run_controller.{hpp,cpp}` (item 9's discard), and
+     ARCHITECTURE.md, whose app row ALREADY ends "Still to come here: the file
+     model" - a seam, so CLAUDE.md's rule puts it in the same change as the
+     code rather than at A16. THE PROCESS-CASE FLOOR DOES NOT MOVE: this part
+     adds no flag to either binary (G5-O7's own sentence, and item 7 is why the
+     one case that might have moved it cannot exist). The Catch and `[threads]`
+     floors are RECOMPUTED with `--list-tests` and never nudged.
+
+
+G5e DECISIONS (G5e-D1 - G5e-D9)
+...............................
+
+G5e-D1. THE SAVE IS VERIFIED, AND THAT IS WHAT MAKES THE ROUND TRIP A PROPERTY
+    OF EVERY SAVE RATHER THAN OF ONE CASE (answers readiness items 1 and 2).
+    `save_scenario(path, scenario)` in the file model does three things in this
+    order: `write_scenario` to a STRING, `read_scenario` that string back, and
+    compare it to what it was handed with `Scenario::operator==` - the file's
+    own equality (G1-D4), which is field-exact and, on doubles, bit-exact. Only
+    then is the file opened. A scenario that does not come back is REFUSED,
+    with a message naming what it would have lost, and the target file is left
+    untouched.
+    WHY NOT GATE SAVE ON validate(), which is the obvious alternative and is
+    what Run does. Two reasons, either sufficient. The first is that it refuses
+    the wrong thing: a shell stack half way through being edited does not
+    validate and round-trips perfectly, and a file model whose Save is greyed
+    exactly when a user most wants to keep their work - with a dirty-close guard
+    on the other side of it - is a trap. The second is that it would be a THIRD
+    reading of the validate() message list, after `problems()` and
+    `is_availability_message()`: naming the four rules that happen to be the
+    round-trip's would put a copy of scenario_io.hpp's list in app code, where
+    a rule added to one side would not reach the other.
+    AND IT COSTS ONE PARSE OF A 120-LINE FILE PER PRESS - the committed cask's
+    length - which is nothing beside the write it precedes, and it is the
+    project's own rule that a check's rules are part of the check: the property
+    the gate states is asserted on the value actually being saved rather than
+    assumed from a case about a different one.
+    THE BYTES ARE THE CANONICAL WRITER'S AND THERE IS NO SECOND ONE. The app
+    formats no key, no section, no newline: `write_scenario` is what `nse_cli
+    print` emits verbatim, so the gate's byte-identity is structural and its
+    case is a comparison of two strings in `tests/app/`, not a diff of two
+    directories written by two binaries (which is what G5c-Q1's rejected arm
+    would have cost, and the answer was already in the tree).
+
+G5e-D2. ONE LOADER, AND IT IS THE FILE MODEL'S (answers readiness item 3).
+    `FileModel::open(path)` is the app's only call to `read_scenario_file`, and
+    `make_storage_cask` retires into it: what that function did that is still
+    wanted is `scenario_cells`, which stays exactly as it is because the frame
+    loop calls it every time the shells move (G5d-D9). `StorageCask` keeps its
+    `Cell` type and loses the struct's other three members; the startup load in
+    `main()` becomes an `open()` of the path `--scenario` / `NSE_SCENARIO`
+    resolves, so the file the app opens with and the file a user opens later
+    arrive down ONE path with one error surface.
+    WHICH RETIRES A PARAMETER RATHER THAN ADDING ONE: `Ui::draw` and
+    `GeometryPanel::draw` take a `const StorageCask &` for one member
+    (`cask.error`, the load's message), and that message is the file model's
+    now. This is G5d-D1's move one file over and it has the same shape - three
+    copies of one answer become one - so it is a rewrite of two signatures and
+    not of a panel.
+    NON-FATAL THROUGHOUT, unchanged: a scenario that will not parse leaves the
+    model standing (an empty one at startup, the previous one on a later Open),
+    carries `ScenarioSyntaxError`'s message with its LINE NUMBER, and the window
+    still opens. That is G1-D2's oldest promise and the app-smoke job's second
+    arm is not the only place it is met.
+
+G5e-D3. A REPLACED SCENARIO FORGETS EVERY BOX, AND THE MODEL IS WHAT REMEMBERS
+    (answers readiness item 4).
+    `EditModel` carries a `generation()` counter, bumped by `replace()` and
+    `revert()` - the two calls that change every field at once - and
+    `NumberBoxes` records the generation it was last used at and drops its
+    contents when that moves. So a refused "12abc" and its message cannot
+    outlive the file they were typed against, and no panel has to remember to
+    say so: a panel that draws a box gets the rule whether or not its author
+    knew about it, which is the difference between this and five `clear()`
+    calls in five panels.
+    IT DOES NOT REPLACE THE GEOMETRY PANEL'S OWN CLEAR, and the reason is the
+    seam rather than tidiness: `remove_shell` and `swap_shell_contents` are free
+    functions over a `sim::Scenario` (they have to be - a panel may not derive,
+    and a Scenario has no member functions by G1-D4's containment rule), so they
+    cannot bump a counter on a model they never see. The list-shape clear stays
+    where it is and answers the narrower question; this answers the wider one.
+
+G5e-D4. THE FILE SURFACE IS A PANEL, AND THE GUARD'S MODAL IS NOT (answers
+    readiness item 5).
+    A tenth panel, "Files": the current path, the dirty marker, the path field,
+    New / Open / Save / Save As, the recent list as a column of buttons, and the
+    last operation's message. `kPanelCount` goes 9 -> 10 in the four places it
+    is written - the constant, the `Panel` enum its `static_assert` ties it to,
+    and the `coverage_` initialiser - plus the dock layout, which docks the new
+    name into the right column's lower node with the rest. The focus cycle
+    walks the array and needs no edit, which is what makes it reach the new
+    panel at all, and that is what A14's coverage assertion will rest on.
+    THE MENU BAR IS THE SECOND HALF AND NOT A SUBSTITUTE. A File menu on the
+    existing `BeginMainMenuBar` block carries the same four commands (a menu is
+    where a user looks first), and the DIRTY-CLOSE GUARD's modal is raised
+    there, beside it, because that block runs every frame while a docked panel's
+    body runs only when its tab is selected. A guard that lived in the panel
+    would cancel the close and draw nothing - a window that will not shut and
+    says nothing about why, which is the hang the smoke run exists to catch
+    wearing different clothes.
+    AND THE PANEL DERIVES NOTHING, on G5-D2's review test: the recent list, the
+    dirty answer, the refusals and every message are the file model's, and this
+    file is buttons and an `InputText` over a fixed buffer - the export path
+    field's own shape one panel over (G5-D7: no native dialogue, no new
+    dependency, and a native modal in a scripted pass is a hang rather than a
+    failure).
+
+G5e-D5. THE CLOSE REQUEST IS ANSWERED, NOT OBSERVED (answers readiness item 6).
+    `Window` grows one call - `clear_close_request()`, over
+    `glfwSetWindowShouldClose(w, GLFW_FALSE)` - and the frame loop asks the file
+    model before it lets a close through: clean, or already confirmed, and the
+    loop ends; dirty, and the flag is put back and the guard's modal is opened.
+    Save / Discard / Cancel, with Save taking the ordinary save path (and
+    Save As's field when there is no path yet), so a save that is REFUSED
+    (G5e-D1) leaves the window up with its message rather than quietly
+    discarding what it could not write.
+    THE FRAME BUDGET IS NOT A CLOSE REQUEST AND THE GUARD NEVER SEES IT
+    (G5-D8): `--frames` ends the loop by its own clause in the while condition,
+    which is what makes the headless pass terminate, and a guard that could
+    intercept it would be a CI timeout. Said out loud here because `--autorun`
+    writes `histories` into the model at startup, so the scripted pass is
+    DIRTY from its first frame and would meet the guard on the way out if the
+    two were ever wired together.
+
+G5e-D6. THE HEADLESS RULE IS A VALUE THE APP IS HANDED, AND ITS CHECK IS IN TWO
+    HALVES (answers readiness item 7; corrects the part's gate).
+    The file model is constructed with the recent list's path, and a headless
+    run is handed NO PATH AT ALL - `main()` passes one only when `frames < 0`.
+    So "a headless run never writes the recent file" is not a branch inside a
+    write, it is a value that makes the write impossible, which is the same
+    move G5d-D6 made for the budget and is what lets a case assert it with no
+    window: a model with no recent-file path writes nothing, whatever is done
+    to it.
+    THE END-TO-END HALF IS THE SMOKE JOB's, at A14 where the smoke lines become
+    assertions in four job bodies. It is not a process case and cannot be one -
+    those refuse BEFORE the window opens, by the rule written at them, and the
+    reason is that they run in `build-test` on all five platforms: Windows and
+    macOS build `nse_app` (the option defaults ON) and have no window server,
+    which is the same fact that makes app-smoke Linux-only.
+    AND THE CLAIM NAMES THE RECENT FILE, because the app already has a file of
+    its own that a headless run can leave behind: nothing sets `io.IniFilename`,
+    so ImGui writes its default `imgui.ini` into the working directory whenever
+    the dock layout has changed and its save timer has elapsed - which is why
+    `.gitignore` carries it. That file is the dock layout and it is wanted; a
+    gate that said "no file" would be false about the one file the app really
+    does write and true only about the one nobody was asking after. Booked in
+    `docs/edge_cases.txt` at A16 with the rest.
+
+G5e-D7. THE RECENT LIST IS A VALUE THE APP IS HANDED, AND ITS FILE HAS A GRAMMAR
+    (answers readiness item 8; ANSWERS G5-Q3, Lucas, 2026-09-10).
+    IT PERSISTS. One text file of the app's own, one path per line, newest
+    first: `$XDG_CONFIG_HOME/nse/recent` (falling back to `$HOME/.config`),
+    `%APPDATA%\nse\recent`, `~/Library/Application Support/nse/recent`,
+    overridable by `NSE_RECENT_FILE` the way the data directory and the scenario
+    already are. THE THREE BRANCHES AND THE GETENV ARE IN `main()`, and the file
+    model is handed the resolved path - G5-Q2's rejected candidate is rejected
+    for the reason it names (a platform query inside `nse_app_core` has to
+    become a fakeable seam before any case can reach the behaviour through it),
+    and G5d-D6's budget is the precedent that already spent that argument: a
+    case sets a value, not a variable.
+    THE RULES ON THE LIST are A12's as written - cap (8), de-duplicate by
+    resolved path, prune what no longer exists when it is loaded - plus the two
+    the file itself needs:
+      * PATHS ARE UTF-8 (`path::u8string`), so a list written on one machine
+        means the same thing when it is read back on it, and Windows' native
+        wide paths do not go through a narrow conversion that can throw;
+      * AN ENTRY THAT IS NOT ONE LINE IS DROPPED, NOT MANGLED. POSIX permits a
+        newline in a path; a line-per-entry file cannot hold one, and a file
+        that silently split it would offer a recent entry that opens something
+        else. Dropped means it is simply not remembered - the scenario itself
+        opens fine.
+    AND AN UNREADABLE RECENT FILE IS AN EMPTY LIST, not an error: it is the
+    app's own bookkeeping, not the user's data (G1-D2's non-fatal contract
+    applied to the one file the app owns). A save that fails is likewise a
+    message on the Files panel and never an exception in the frame loop.
+    A SETTINGS CONTROL FOR IT IS NOT G5e's, on FW-9's precedent one decision
+    over: the path is a value on the model, so anything that sets it reaches no
+    other file.
+
+G5e-D8. OPEN IS APPLY WITH THE RESTART TAKEN OFF, AND THE LAST RUN'S NUMBERS GO
+    WITH IT (answers readiness item 9; ANSWERED BY LUCAS, 2026-09-10).
+    New and Open with a run in flight raise the same confirm the Apply button
+    does - the run is discarded, and a result belongs to one scenario - and then
+    take G5-D5's sequence with its last step removed: cancel, wait (spread over
+    frames, for the reason Stop does not call `wait()`), replace, and STOP
+    THERE. Opening a file is not asking for a run.
+    IT IS A SECOND KIND OF PENDING REQUEST ON THE CONTROLLER and that is the
+    cost, stated: `pending_` is an `optional<Scenario>` meaning "start this when
+    the current run ends", and this needs "collect the current run and start
+    nothing". The rejected alternative was to grey New and Open on `busy()` -
+    the export's own refusal, no new state at all - and it was rejected because
+    the door it leaves is Stop plus a wait of up to a chunk before the file
+    surface comes back, which on the committed cask is tens of seconds of a
+    disabled button with no explanation attached to it.
+    AND THE RUN'S NUMBERS ARE DISCARDED WHEN THE SCENARIO IS REPLACED, which is
+    the half that has nothing to do with safety. `RunController::discard_run()`
+    drops the result, the frame, the publisher and the compiled setup, and the
+    file model calls it on every New and every Open. Without it the Results
+    panel draws one file's numbers under another file's name and `Export CSV` -
+    which greys on `can_export()`, and a finished run passes that - writes them
+    into a directory the user believes holds the scenario they are looking at.
+    A case in `tests/app/` asserts that an Open leaves `can_export()` false.
+
+G5e-D9. NEW IS A SCENARIO THAT VALIDATES (answers readiness item 10).
+    `new_scenario()` is a core function returning the smallest scenario that
+    passes `validate()` on a complete DataSet: a name, one shell of the first
+    preset in the catalogue, a point-isotropic photon source at the origin, the
+    engine's default physics, and a history count. It is a FUNCTION with a case
+    asserting `validate()` returns no problems over it, not a literal in a
+    panel - the same rule `add_shell` follows one file over ("a new outermost
+    shell ... so adding one yields a scenario that validates, rather than one
+    that must be typed into before the Run button comes back").
+    ITS PATH IS EMPTY, WHICH IS WHAT "UNTITLED" MEANS HERE: Save with no path is
+    Save As, and the Files panel says so rather than inventing a filename. The
+    dirty flag starts CLEAR - `EditModel::replace` marks the value saved,
+    because a scenario nobody has edited has nothing to lose - so New followed
+    by a close does not raise the guard.
+
+  A12 The file model in the core (`app/core/file_model.{hpp,cpp}`) over
+      `sim::read_scenario_file` / `write_scenario`: new (G5e-D9), open, save,
+      save-as, the dirty answer the edit model already computes, and the recent
+      list (cap, de-duplicate, prune what no longer exists) as a value the app
+      is handed rather than a path it looks up (G5e-D7). It is the app's ONE
+      loader (G5e-D2) and its save is VERIFIED - written, read back, and
+      compared to what it was handed before the target file is opened
+      (G5e-D1). Every failure is `ok == false` and a message in the user's
+      terms, `CsvExport`'s shape one file over, because an engine call from
+      inside the frame loop may not throw (G5-D4).
+      THE ROUND-TRIP RULE, restated with the qualifier the engine attaches to
+      it: what the app saves is what `nse_cli print` emits for the same
+      scenario, byte for byte, because it is the same writer and there is no
+      second one; and what it reads back is field-exact including bit-exact
+      doubles, which is the engine's own property for every scenario validate()
+      accepts and is CHECKED PER SAVE for the ones it does not.
+      Also here: `EditModel`'s box generation (G5e-D3) and
+      `RunController::discard_run()` (G5e-D8), because both are rules about a
+      replaced scenario and a panel may not derive.
+  A13 The Files panel, the File menu and the dirty-close guard (G5e-D4,
+      G5e-D5), the error surface - a reader failure reaches the user with its
+      line number and the model it had is still standing - and the confirm that
+      turns an Open during a run into cancel-wait-replace (G5e-D8). Headless
+      runs (`--frames` / `--autorun`) are handed no recent-file path at all, so
+      they cannot write one (G5e-D6).
+
+G5e GATE: save-then-reopen is field-exact including bit-exact doubles, checked
+BY THE SAVE ITSELF and not only by a case, with the one scenario a G5d box can
+type that would not survive the trip refused and the target file left untouched;
+the saved bytes equal `nse_cli print`'s, asserted against `write_scenario`
+rather than against a second writer, because there is no second writer; every
+reader failure is a message with a line number and a model left standing, one
+case per failure mode; New yields a scenario `validate()` accepts; a replaced
+scenario forgets every numeric box and discards the last run's numbers, so
+`can_export()` is false after an Open; a headless run is handed no recent-file
+path and writes none, asserted as a core case here and end-to-end in the smoke
+bodies at A14; and the tenth panel draws in both data arms.
 
 G5f - THE GATE AND CLOSE-OUT (A14-A16)
 ......................................
@@ -8729,9 +9136,32 @@ G5d  [CORRECTED 2026-09-08 BY THE G5d READINESS PASS, ITEM 11, on G5c's
      reason not to touch the file - and one number that outlived the lists: the
      PROCESS-CASE FLOOR DID NOT MOVE, exactly as A11 said before the code
      existed, because this part adds no flag to either binary.]
-G5e
-  A12 app/core/file_model.{hpp,cpp}, tests/app/.
-  A13 app/src/ui/ui.{hpp,cpp}, app/src/main.cpp, tests/CMakeLists.txt.
+G5e  [CORRECTED 2026-09-10 BY THE G5e READINESS PASS, ITEM 11, on G5c's and
+     G5d's precedent: the two lists below were short in nine places, which is
+     the fifth part in a row and is simply the rule G5a set - a short inventory
+     is a note in the record, not a reason not to touch the file. The ones that
+     are not obvious are named at item 11; the rest are here.]
+  A12 app/core/file_model.{hpp,cpp}, app/core/CMakeLists.txt,
+      app/core/storage_cask.{hpp,cpp} (the loader retires into the file model,
+      G5e-D2; `scenario_cells` and the `Cell` type stay),
+      app/core/edit_model.{hpp,cpp} (the box generation, G5e-D3),
+      app/core/run_controller.{hpp,cpp} (`discard_run()`, G5e-D8),
+      tests/app/test_file_model.cpp, tests/app/test_storage_cask.cpp (it drives
+      `make_storage_cask` today), tests/CMakeLists.txt (the new case file, and
+      the Catch and `[threads]` floors RECOMPUTED with `--list-tests`),
+      ARCHITECTURE.md (its app row ends "Still to come here: the file model" -
+      a seam, so CLAUDE.md's rule puts it in this change and not at A16).
+  A13 app/src/ui/files_panel.{hpp,cpp} (new - the tenth panel, G5e-D4),
+      app/src/ui/ui.{hpp,cpp} (the File menu, the guard's modal, and
+      `kPanelCount` 9 -> 10 in its four checked places),
+      app/src/ui/geometry_panel.{hpp,cpp} and app/src/ui/ui.{hpp,cpp} again
+      (both lose their `const StorageCask &`, G5e-D2),
+      app/src/platform/window.{hpp,cpp} (`clear_close_request()`, G5e-D5),
+      app/src/main.cpp (the recent-file path resolved and PASSED, the startup
+      load through `open()`, the close guard in the loop condition),
+      app/CMakeLists.txt (the new panel's source), tests/CMakeLists.txt.
+      NO NEW FLAG ON EITHER BINARY, so THE PROCESS-CASE FLOOR DOES NOT MOVE -
+      and the one case that might have moved it cannot exist (item 7).
 G5f
   A14 .github/workflows/ci.yml, scripts/ci-linux.sh, scripts/ci-linux-docker.sh,
       scripts/ci-mac.sh, app/src/ui/ui.cpp.
@@ -8919,6 +9349,25 @@ G5-Q3. DO RECENT FILES PERSIST BETWEEN SESSIONS, AND WHERE? Persisting means a
     way the data directory already is, and a headless run (`--frames` or
     `--autorun`) never writes it. If the answer is no, A12 keeps the list
     in-session and A13's process case becomes trivial.
+    ANSWERED YES, WITH BOTH RULES (Lucas, 2026-09-10), and the shape is at
+    G5e-D7: one text file of the app's own, one path per line, under
+    XDG_CONFIG_HOME / %APPDATA% / ~/Library/Application Support, overridable by
+    NSE_RECENT_FILE. THE THREE PLATFORM BRANCHES ARE IN `main()` AND THE MODEL
+    IS HANDED THE RESOLVED PATH, which is not a detail: G5-Q2's second
+    candidate was rejected for putting a platform query inside `nse_app_core`,
+    and G5d-D6's budget already spent that argument - a case sets a value, not
+    an environment variable. The headless rule falls out of the same shape
+    rather than being a branch inside a write: a headless run is handed NO PATH,
+    so it cannot write one (G5e-D6).
+    WHAT THE ANSWER DOES NOT BUY, since a list nobody can lose is not the same
+    as a list nobody can break: the file is the app's own bookkeeping, so an
+    unreadable one is an EMPTY list rather than an error, and an entry that
+    cannot be written as one line (POSIX permits a newline in a path) is
+    dropped rather than mangled. The rejected arm stays written down on
+    G5-Q1's precedent: it is the one a later stage would revisit if the
+    platform surface ever came to cost anything.
+    A SETTINGS CONTROL FOR THE PATH IS NOT G5e's, on FW-9's precedent - the
+    path is a value on the model, so a box that sets it reaches no other file.
 
 G5c-Q1. DOES THE `--csv` FILE SET MOVE INTO THE ENGINE (G5c-D5), MAKING A
     SECOND DECLARED ENGINE COMMIT IN THIS STAGE - OR DOES app/core KEEP ITS
