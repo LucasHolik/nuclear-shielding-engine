@@ -3679,3 +3679,53 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   carries the `std::filesystem::path` the model holds (`FileRequest`), and the
   text field it also fills is the display half alone (Phase 9 G5e, second review
   pass). Before that, pressing such an entry opened the phrase.
+
+PHASE 9 G5f — THE GATE AND CLOSE-OUT
+------------------------------------
+
+* THE SCRIPTED PASS DOES NOT COUNT ITS FIRST FRAME, AND A BUDGET UNDER 46
+  FRAMES FAILS NAMING THE PANELS IT NEVER REACHED (Phase 9 G5f A14, G5f-D1).
+  ImGui's first frame runs EVERY window's body before the dock layout has
+  placed any of them; only from the second frame on does a docked tab that is
+  not selected skip its body. DRIVEN rather than reasoned, on this container:
+  `nse_app --frames 1` at the source G5f started from reported `bodies 1` for
+  all ten panels, with and without an `imgui.ini` in the working directory, so
+  the assertion A14 was written for ("every panel drew at least once") would
+  have been satisfied by frame 0 alone and would have passed a focus cycle that
+  skipped a panel altogether. `Ui::count()` therefore ignores frame 0 for both
+  numbers, so `calls` and `bodies` count frames IN THE DOCKED LAYOUT and the
+  report header says so ("the first not counted"); `calls` reads one short of
+  the frame budget as a consequence. And `cycle_focus` names its panel on EVERY
+  frame of a dwell rather than the first: the first call of all names a window
+  that does not yet exist and is a no-op, which cost the Viewport its first
+  turn and reached it only in the second cycle (a 100-frame probe showed it).
+  With both, one full cycle is kFocusDwellFrames x kPanelCount = 50 frames
+  after the first and the jobs' 200 walks it almost four times. The LAST panel
+  is first named on frame 45, so 46 frames is the smallest budget that passes
+  with no `imgui.ini` in the working directory - driven: `--frames 45` exits 1
+  naming Files and `--frames 46` exits 0 - and a shorter one exits 1 naming
+  each panel it never reached. (With an `imgui.ini` from an earlier pass a
+  shorter budget can pass, because the restored layout already has a tab
+  selected in each node; see the entry below.)
+  ACCEPTABLE, and the two alternatives were both refused. Counting frame 0 makes
+  the assertion vacuous, which was driven. Refusing a short `--frames` at the
+  flag would put a third copy of two private constants of `Ui` in `main()`, for
+  the sake of a pass nobody runs short on purpose - the assertion already says
+  which panels a short budget missed, in as many words. Pinned by the pass
+  itself: a temporary probe that skipped one panel in `cycle_focus` made
+  `--frames 200` exit 1 naming that panel, and `--frames 1` exits 1 naming all
+  ten; both were driven at A14 and the probe reverted.
+
+* THE TWO ARMS OF THE SMOKE REPORT DIFFERENT PER-PANEL COUNTS, AND BOTH ARE
+  RIGHT (Phase 9 G5f A14, readiness item 8). The two arms share a working
+  directory, so the second reads the `imgui.ini` the first wrote (the entry "A
+  HEADLESS RUN LEAVES A FILE BEHIND" above says the file is written), and the
+  restored layout has a tab SELECTED in each node - so the frames between one
+  dwell and the next go to whichever tab the file remembered, and the per-panel
+  counts differ between arms by exactly that (Viewport 60 against 46, Results
+  141 against 155 on one pair of runs at the readiness pass).
+  ACCEPTABLE, because the assertion is "reached" and not a count: every panel is
+  still reached in both arms, and a count that depended on the layout file
+  would be asserting the file rather than the cycle. Recorded so a reader
+  comparing two arms' tables knows why they differ and does not go looking for
+  a panel that lost frames.

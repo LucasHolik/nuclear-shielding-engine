@@ -105,6 +105,17 @@ public:
   // frames in which Begin returned true, and both are reported. Their
   // difference is what tells a reader whether a zero means "not drawn" or "not
   // reached".
+  //
+  // BOTH COUNT FRAMES IN THE DOCKED LAYOUT, WHICH EXCLUDES THE FIRST (Phase 9
+  // G5f-D1). On its first frame ImGui runs EVERY window's body before the dock
+  // layout has placed any of them - `--frames 1` reports `bodies 1` for all
+  // ten panels, driven rather than reasoned - and only from the second frame
+  // on does a docked tab that is not selected skip its body. So an assertion
+  // of "drew at least once" over a count that included frame 0 would pass a
+  // focus cycle that skipped a panel altogether, which is the one defect the
+  // counter exists to catch. `count()` therefore ignores the first frame, for
+  // both numbers alike, so `calls` stays the denominator `bodies` is read
+  // against.
   struct PanelCoverage
   {
     const char *name = "";
@@ -178,9 +189,19 @@ private:
                                                     {"Files", 0, 0}}};
   // Frames spent on each panel before the focus moves on. Long enough that a
   // panel is genuinely the selected tab for a few frames, short enough that a
-  // 200-frame budget walks the whole set several times.
+  // 200-frame budget walks the whole set several times: one full cycle is
+  // kFocusDwellFrames x kPanelCount frames after the first, the last panel is
+  // first named on frame 45, and a budget that never reaches it fails the
+  // coverage assertion in main() naming the panels it never reached (driven at
+  // A14: 45 frames fails, 46 passes). NOT refused at the flag (G5f-D1): the
+  // minimum is a product of two private constants of this class, and a refusal
+  // would put a third copy of the arithmetic in main() for the sake of a pass
+  // nobody runs short on purpose.
   static constexpr int kFocusDwellFrames = 5;
   int focus_frame_ = 0;
+  // How many frames draw() has completed. The first is the one the counter
+  // ignores (see PanelCoverage).
+  long frames_drawn_ = 0;
 
   // A New or an Open that is waiting for the "discard the run?" confirm - the
   // whole request, because a press that named a file has to still be about THAT
