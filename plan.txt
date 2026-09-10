@@ -9084,23 +9084,476 @@ bodies at A14; and the tenth panel draws in both data arms.
 G5f - THE GATE AND CLOSE-OUT (A14-A16)
 ......................................
 
-  A14 V-P9j in full: the coverage counter asserts that EVERY panel this stage
-      ships drew at least once, in both data arms, and the smoke invocations in
-      ci.yml and both runners assert it rather than printing it.
-  A15 `PresetMaterials`' five accessors settled - consumed by the panels or
-      deleted, with the commit message saying which and why (readiness item 7)
-      - and the measurements RUN: frame time during a live run at the cask's
-      rate, the publisher's cost per callback (G5-O3's number), and validate()'s
-      cost per frame at the cask's shell count. IF FW-8's local coverage script
-      exists by then, a read over app/core goes in the record beside them - as
-      evidence for G5-D2's claim, never as a gate, which is FW-8's own term.
-  A16 Close-out: ARCHITECTURE.md (the app's core/GUI split and the panel
-      growth), docs/edge_cases.txt (the behaviours this stage introduces -
-      refuse-over-budget, the copy-once track rule's visible consequence, the
-      headless no-write rule), README run instructions, and this plan's
-      G5 AS-LANDED record.
+G5f READINESS PASS (2026-09-10, against the source at 8833828)
+..............................................................
 
-G5f GATE: the stage gate below, item by item.
+WHAT THIS IS, and it is G5e's block one part further on - the last one this
+stage gets. A14-A16 were written in July as three sentences each, before the
+coverage counter existed (A6 wrote it), before the five accessors had a second
+answer to the question they were kept for (G5d-D4 gave it), and before four
+parts in a row had each appended their own edge-case entries at their own
+close, which is what makes A16's list of three already true.
+NOTHING HERE CHANGES WHAT G5f DELIVERS: the assertion, the accessors settled,
+the three measurements run, and the documents - the same four things. What it
+changes is how much of it is decided at the keyboard: thirteen items, four of
+which are sentences in A14, in A16 and in the stage gate that the tree has
+since made untrue or under-determined (items 1, 7, 8 and 9, each corrected in
+place where it stands), and the rest questions the plan does not answer. Every
+one is answered by a decision below; the work packages after it are rewritten
+to those answers.
+
+NOTHING HERE IS LUCAS'S. Every decision below is inside the stage's own fence -
+app/, tests/app/, the job COMMENTS and the documents - and none moves a number,
+a column, a byte of any CSV or a line under engine/ or cli/. One thing is
+RECOMMENDED to happen before A14 rather than at the close (G5f-D5, the hosted
+dispatch), and it needs an act by someone with the repository's Actions, which
+a Claude session has; it is a recommendation about ORDER and not a question.
+
+NOTHING HERE IS CODE, AND THE ONLY THINGS MEASURED ARE THE ONES A15 DOES NOT
+OWN. The container this was written in could not configure the project as
+found (item 12 says why, and the recipe that fixed it); once it could, the
+source at 8833828 was BUILT here and the scripted pass RUN in both data arms,
+which is what turned item 8 from a claim into a finding. Four things were
+checked against the tree rather than reasoned about: the engine fence, by
+diffing engine/ and cli/ over the whole stage (item 10); the hosted runs, by
+reading the Actions history (item 11); who reads the five accessors, by
+grepping every consumer (item 3); and what the counter counts on the first
+frame, by running the binary at `--frames 1` (item 8). A15's three numbers are
+NOT among them, and the two wall-clock figures quoted at G5f-D2 are there to
+show why a wall clock is the wrong instrument, not as the measurement.
+
+WHAT THE CODE SAYS, AND WHERE A14-A16 DO NOT MATCH IT
+
+  1. THE ASSERTION A14 ASKS FOR HAS NOWHERE TO LIVE IN A JOB BODY WITHOUT
+     BECOMING FOUR COPIES OF ONE RULE. A14 says "the smoke invocations in
+     ci.yml and both runners assert it rather than printing it", and the
+     inventory names the four files that hold a job body. But a body that
+     asserted would be a shell grep over the printed lines - in ci.yml,
+     ci-linux.sh, ci-linux-docker.sh and ci-mac.sh, which is FOUR copies in two
+     dialects, plus a FIFTH spelling of the panel count (`kPanelCount` is
+     already written in four places, and a grep for ten lines is a fifth that
+     no static_assert reaches). G5-D8 already found that `ci parity` reads job
+     names and never a job's body, so a fifth copy that drifted would be caught
+     by nothing - the exact shape that decision exists to prevent. And the two
+     platforms that smoke BY HAND (macOS through ci-mac.sh, Windows through the
+     command ci-windows.bat quotes) would get an assertion only if their
+     sentence was updated too. The binary already holds both numbers per panel
+     (`Ui::coverage()`), already knows whether it is a scripted pass (`frames
+     >= 0` is what gates `cycle_focus`), and already exits 1 on a GL error
+     from the same block. Answered by G5f-D1: the assertion is the binary's,
+     the four bodies do not change, and the wording of A14 is corrected below.
+  2. AND THE INVENTORY NAMES ui.cpp FOR THE WRONG REASON AND MISSES main.cpp.
+     A14 books `app/src/ui/ui.cpp`; the counter and its two hooks are there
+     already (A6), and the exit report that turns into the assertion is
+     `report_coverage` in `app/src/main.cpp`, whose own comment says "A14 is
+     where these become assertions; here they are printed". ui.cpp IS touched,
+     but for item 8's reason - the counter's first frame and the focus call -
+     and not to add an assertion. Corrected at item 13.
+  3. THE FIVE ACCESSORS ARE READ BY NOTHING - NOT A PANEL, NOT A CASE - AND
+     THERE ARE SIX. Readiness item 7 names `relaxation`, `relaxation_error`,
+     `neutron`, `neutron_thermal` and `neutron_error`; a grep over app/, tests/
+     and cli/ finds no reader of any of them. `data()` (the DataSet by const
+     reference) has none either - `main()` takes `data_handle()` - so it is a
+     sixth. The header's sentence that both directions of `neutron_error`'s
+     "only" are "driven, arm by arm, over the fifteen-way data matrix in the
+     P10 findings" names cases that are NOT IN THE TREE: `tests/app/
+     test_storage_cask.cpp` asserts `ok()`, `error()` and `data_handle()` over
+     an absent directory and nothing else, and no other file constructs a
+     `PresetMaterials`. So the header is documenting a driver that does not
+     exist, which is the thing its own paragraph two screens up says it refuses
+     to do.
+  4. THE QUESTION THEY WERE KEPT FOR HAS BEEN ANSWERED BY ANOTHER ROUTE, AND
+     THE STAGE-2 BIND EXISTS ONLY TO SERVE THEM. The accessors were kept at G1
+     for "which of the five libraries do I have, and if not, why not", asked by
+     the G5 panels. G5d-D4 answered it without them: `EditModel::refresh()`
+     runs `validate()` over the DataSet every frame and splits the result into
+     `problems()` and `unavailable()`, and the Run panel draws the second list -
+     so every panel already sees, per frame, exactly which library did not load
+     and why, in the engine's own words. What is left in `PresetMaterials` past
+     the list the Attenuation panel plots is the constructor's SECOND STAGE - a
+     neutron bind of every preset onto copies, committed only on success, whose
+     only outputs are the neutron-bound entries nobody reads for neutrons (the
+     Attenuation panel plots photon cross sections) and `neutron_error_`,
+     which is item 3's unread string. Deleting the accessors and keeping the
+     stage would leave a bind whose result nothing can observe. Answered by
+     G5f-D4: both go, and the G1-review edge-case entry that describes the
+     two-stage shape is retired in place.
+  5. THE THREE MEASUREMENTS HAVE NO INSTRUMENT, AND THE SMOKE CANNOT BE ONE FOR
+     TWO OF THEM. Nothing under app/ reads a clock except the frame loop's own
+     `window.time()` (a grep for `chrono` and `steady_clock` over app/ is
+     empty). The frame time is unreachable from a case - the frame loop is
+     `main()`'s - and the scripted pass at the default chunk sees ONE observer
+     callback (docs/edge_cases.txt, "AT THE DEFAULT CHUNK THE SCRIPTED PASS
+     SEES ONE CALLBACK"), so the smoke cannot measure the publisher's cost per
+     callback either; it CAN measure the frame time, and does not report it.
+     `validate()` runs once a frame with no cache (edit_model.cpp, G5d-D4) and
+     G5d's gate deferred its cost to A15 in as many words. Answered by G5f-D2
+     (the frame time is a line on the pass's own exit report, computed by a
+     core function with a case) and G5f-D3 (the other two are hidden Catch
+     cases in tests/app/, run by name and never by the suite).
+  6. FW-8'S SCRIPT DOES NOT EXIST. A15 says "IF FW-8's local coverage script
+     exists by then"; future_work.txt still lists FW-8 as open and unassigned,
+     and scripts/ holds no coverage script. So the optional read is not made,
+     and A15 records that in one sentence rather than leaving the conditional
+     to be inferred.
+  7. THE THREE EDGE-CASE ENTRIES A16 NAMES ARE ALREADY WRITTEN, AND ONE
+     EXISTING ENTRY BECOMES UNTRUE AT A15. Each part appended its own at its
+     own close, as CLAUDE.md requires: refuse-over-budget is "A RUN OVER THE
+     MEMORY CEILING IS REFUSED, NOT WARNED ABOUT" (G5d); the copy-once rule's
+     visible consequence is two entries, "A CANCELLED RUN CAN COPY THE TRACK
+     SET MORE THAN ONCE" and "A TRACK BUDGET CHANGED AFTER THE RUN HAS FINISHED
+     CHANGES NOTHING" (G5a); the headless no-write rule is "A HEADLESS RUN
+     LEAVES A FILE BEHIND, AND IT IS NOT THE ONE ANYBODY WAS ASKING AFTER"
+     (G5e). A16's edge-case work is therefore G5f's OWN behaviours (item 8, and
+     the two G5f-D2/D3 leave), plus the G1-review entry "the app's preset load
+     fails in two stages, not one", which G5f-D4 makes false and which is
+     marked RETIRED in place on the precedent the file already has (its G2b
+     entry on the retired scan). A16 is rewritten below to say so.
+  8. "DREW AT LEAST ONCE" IS SATISFIED BY THE FIRST FRAME ALONE, SO THE
+     ASSERTION AS A14 WORDS IT WOULD ASSERT NOTHING. DRIVEN, not reasoned: on
+     this container (item 12) `nse_app --frames 1` reports `bodies 1` for all
+     TEN panels, with and without an `imgui.ini` in the working directory -
+     ImGui's first frame runs every window's body before the dock layout has
+     placed it, and only from the second frame on does a docked tab that is
+     not selected skip its body. So `--frames 20 --autorun 5` today reports
+     `bodies 1` for the six panels its budget never reaches and `bodies 5`,
+     `16` and `20` for the four it does, and an assertion of `bodies >= 1`
+     would pass it - and would pass a `cycle_focus` that skipped a panel
+     altogether, which is the one defect the counter exists to catch. Two
+     corrections, both in `Ui` and both in A14: `count()` does not count the
+     first frame, so `bodies` becomes "frames in the docked layout in which
+     the body ran"; and `cycle_focus` calls `SetWindowFocus` on EVERY frame
+     of a dwell rather than its first, because its first call, on frame 0,
+     names a window that does not yet exist and is a no-op - which is why the
+     100-frame probe shows the Viewport reached only in its SECOND cycle.
+     With both, one full cycle is `kFocusDwellFrames` x `kPanelCount` = 50
+     frames after the first, the job's 200 walks it almost four times, and a
+     budget under 51 frames fails naming the panels it never reached. That
+     is NOT refused at the flag: the minimum is a product of two private
+     constants of `Ui`, and a refusal would put a third copy of that
+     arithmetic in `main()` for the sake of a pass nobody runs short on
+     purpose. The exit lines keep `calls` beside `bodies`, which is what tells
+     a reader "not reached" from "not drawn" (A6's reason for printing both).
+     An edge_cases.txt entry, at A14, and the reason ui.cpp is back in the
+     inventory it was wrongly in for another reason (item 2).
+     ALSO SEEN, and recorded rather than acted on: the two arms of the smoke
+     share a working directory, so the second reads the `imgui.ini` the first
+     wrote (the entry "A HEADLESS RUN LEAVES A FILE BEHIND" says the file is
+     written); the per-panel counts differ between arms by exactly the tab
+     the restored layout had selected (Viewport 60 against 46, Results 141
+     against 155 on one pair of runs here), and every panel is still reached.
+     Nothing to fix - the assertion is "reached", not a count - but a reader
+     comparing two arms' tables should know why they differ.
+  9. TWO CLAUSES OF THE STAGE GATE ARE NOT LITERALLY SATISFIABLE AS WRITTEN,
+     and both are amended in place with a bracket rather than reinterpreted at
+     the close. (a) "the app's CSV export is byte-identical to `nse_cli run
+     --csv`": G5c's own record and the edge-case entry "THE APP'S CSV EXPORT IS
+     BYTE-IDENTICAL ... IN EVERY FILE BUT ONE ROW" say `summary.csv` differs in
+     exactly `seconds`, a measured wall clock two processes cannot share; the
+     clause now says so. (b) "`ci parity` is green, with app-smoke's body
+     changed in both halves": under G5f-D1 the body does NOT change in any
+     half - the assertion is the binary's exit code and the four bodies stay
+     identical to what A6 wrote - so the clause inverts: it now requires the
+     bodies UNCHANGED and only their comments moved, which is the property a
+     reader should actually check.
+  10. THE ENGINE FENCE, CHECKED BY THE DIFF RATHER THAN BY MEMORY. `git diff
+     --stat 064a708^ HEAD -- engine cli` (A1's parent to the source this pass
+     reads) touches six files in two commits and no others: `cli/src/main.cpp`,
+     `engine/include/nse/sim/report.hpp` and `engine/src/sim/report.cpp` (A8,
+     5539029 - the `--csv` file set); `engine/include/nse/sim/simulation.hpp`,
+     `engine/src/sim/simulation.cpp` and `engine/src/sim/scenario_validate.cpp`
+     (A10, a283237 - `mesh_footprint`, `run_footprint` and R27's second half).
+     Both are the declared commits at G5-D10's two amendments. The stage gate's
+     "verified by reading the stage's diff" is therefore already true on this
+     source; A16 re-runs the same command on the source the stage closes on
+     and quotes it, because it is one line and the claim is worth one line.
+  11. THE HOSTED RUNS, READ FROM THE ACTIONS HISTORY RATHER THAN ASSUMED. The
+     last run of ci.yml is #56, dispatched 2026-09-04 on the G4e review branch
+     at ba7ae43 (green, on every platform); nothing has been dispatched since,
+     so no part of G5 has been through it - which is what G5c's second review
+     pass said and is now dated. The sanitiser workflow's last four runs are
+     `schedule` events on 2026-08-14 to 2026-08-17, all over ONE commit
+     (2b9ccd3, G2a's review) and each FAILED in about three seconds, before any
+     job ran; the file today carries `workflow_dispatch:` alone, so those are
+     the tail of a schedule since removed, and there is no hosted sanitiser run
+     over anything from G2b onward. Both hosted legs are owed over the whole of
+     G3-G5, not only G5. Answered by G5f-D5: dispatch FIRST.
+  12. WHAT THIS CONTAINER COULD DO, SAID SO THAT THE NEXT SESSION DOES NOT
+     LEARN IT AGAIN. As found: the checkout holds 133-byte LFS pointers in
+     data/processed/ (the configure refuses it, correctly, by the LFS guard);
+     git-lfs was not installed; of GLFW's X11 build dependencies only
+     libx11-dev was present; clang 18 is present but its TSan runtime
+     (libclang_rt.tsan) was not; and `apt-get install` failed with 404s until
+     `apt-get update` refreshed a stale index, after which xorg-dev,
+     libwayland-dev, libxkbcommon-dev, wayland-protocols, libclang-rt-18-dev
+     and git-lfs all installed. FetchContent's four `GIT_REPOSITORY` clones DO
+     reach GitHub through the session proxy (a plain HTTPS fetch of the same
+     host returns 403; git does not), and so does `git lfs pull` (171 MB,
+     under a minute). So the recipe for a session that wants to build here is:
+     `apt-get update` first, install those six, `git lfs pull`, then
+     configure - and it was FOLLOWED: Release, app ON, `NSE_WERROR=ON`, g++
+     13.3.0, four cores, configured and built clean in about six minutes into
+     build-ci/linux (the runner's own tree, so `scripts/ci-linux.sh app-smoke`
+     reuses it), and the FULL RELEASE SUITE on that tree is green - 775/775
+     in 162 s on four cores, `ci parity` and the inventory case among them -
+     so the source G5f starts from is green here, in the configuration the
+     app-smoke job builds. xvfb and llvmpipe were already present, which is
+     what let item 8 be driven rather than argued. What this container still
+     CANNOT do: the macOS arm, any Windows compile, and a native-GL frame
+     time. Not run here, and owed by G5f as its record already says: Debug in
+     either configuration, Release app-OFF, both sanitiser jobs (the TSan
+     runtime is installed now, so `scripts/sanitiser/sanitise-linux.sh tsan`
+     is runnable in a session that follows the recipe), and `lint`.
+  13. THE FILE INVENTORY IS SHORT IN ELEVEN PLACES, which is the sixth part in
+     a row and is simply the rule G5a set - a short inventory is a note in the
+     record, not a reason not to touch the file. The corrected lists are in
+     "THE FILE INVENTORY, PER COMMIT" below, and the eleven are: at A14,
+     app/src/main.cpp (item 2; ui.hpp/ui.cpp stay listed, for item 8's
+     reason rather than the original one), docs/edge_cases.txt (item 8),
+     scripts/README.md and README.md and scripts/ci-windows.bat (the three
+     sites that DESCRIBE
+     the pass and whose sentence "prints a coverage line per panel" goes stale
+     when it also fails on one - G5-D8's own count of seven sites), and
+     tests/CMakeLists.txt (the per-part floor paragraph, saying this part adds
+     no process case and why); at A15, app/core/CMakeLists.txt and a new
+     app/core/frame_stats.{hpp,cpp} with tests/app/test_frame_stats.cpp
+     (G5f-D2), tests/app/test_measurements.cpp (G5f-D3), app/src/main.cpp (the
+     exit line), docs/edge_cases.txt (item 7's retirement and G5f-D2's
+     llvmpipe caveat), and plan.txt at lines 1295-1299 and at readiness item 7
+     (closed with a bracket each).
+
+G5f DESIGN DECISIONS (G5f-D1 - G5f-D6)
+
+G5f-D1. THE COVERAGE ASSERTION IS THE BINARY'S, AND THE FOUR JOB BODIES DO NOT
+    CHANGE (answers item 1; refines G5-D8's "printed at exit", which stays true
+    - it is printed AND asserted). In a scripted pass (`--frames` given, the
+    same condition that turns `cycle_focus` on), `main()` reads
+    `Ui::coverage()` after the report and, for every panel whose `bodies` is
+    zero, prints one line to stderr naming the panel with both numbers, then
+    returns 1 - the same code a GL error returns from the same block, and
+    distinct from usage's 2. The report on stdout is printed first and in full,
+    so a red run still shows the whole table. An interactive session never
+    asserts: it never cycles, so a tab the user did not open is not a failure.
+    `bodies` MEANS "IN THE DOCKED LAYOUT" (item 8): the first frame, on which
+    ImGui runs every body before any window is docked, is not counted, and
+    `cycle_focus` names its panel on every frame of a dwell so that the
+    first frame's no-op costs no panel its turn. Without the first of those
+    the assertion is vacuous and was DRIVEN to be (`--frames 1` reports
+    `bodies 1` ten times); without the second the Viewport is reached only in
+    the second cycle. Both are in `Ui`, next to the constants they are about.
+    The four job bodies in ci.yml, ci-linux.sh, ci-linux-docker.sh and
+    ci-mac.sh are byte-for-byte what A6 wrote; only the COMMENT above each
+    moves, from "A14 turns the coverage lines into assertions; this step runs
+    them" to the present tense. Five more sites describe the pass rather than
+    run it and their sentence moves too (item 13).
+    REJECTED: a grep in each body. Four copies of one rule in two shell
+    dialects, a fifth copy of the panel count, no reach to the two platforms
+    that smoke by hand, and drift that `ci parity` is structurally blind to
+    (G5-D8). The one thing the rejected arm had over this one - that a body
+    reads as an assertion to someone who never opens main.cpp - is answered by
+    the comment at each body saying where the assertion is.
+    WHAT IT DOES NOT ASSERT, on A6's argument, unchanged: that the run
+    finished. A check whose greenness depends on which of the transport and
+    the frame budget wins on a shared runner is a flake.
+
+G5f-D2. THE FRAME TIME IS A LINE ON THE PASS'S OWN EXIT REPORT, FROM A CORE
+    FUNCTION WITH A CASE (answers item 5's first third). `main()` already has
+    every frame's `frame_time`; it hands each to a small accumulator in
+    `nse_app_core` (`app/core/frame_stats.{hpp,cpp}`: count, mean, max, and
+    the mean over the LAST hundred frames so a pass that starts a run mid-way
+    reports the steady state as well as the whole), and the report prints one
+    line: "frame time: mean X ms, max Y ms, last-100 mean Z ms over N frames".
+    The arithmetic is in the core and not in `main()` because G5-D2's review
+    test does not stop at the panels: a number a reviewer cannot trace to a
+    case is a finding wherever it is printed. Four cases in
+    tests/app/test_frame_stats.cpp - empty, one frame, the window shorter than
+    and longer than a hundred.
+    HOW IT IS MEASURED, and what the number MEANS, both stated so that a later
+    reader does not take the llvmpipe figure for the app's: the measurement is
+    the DIFFERENCE between two scripted passes on one machine - `--frames 200
+    --autorun 200` against `--frames 200` alone - because under xvfb the
+    absolute figure is the software rasteriser's, and the difference is the
+    UI thread's cost of a live run: `poll()`, the snapshot exchange,
+    `refresh()`'s validate() and the panels drawing the spectra. The absolute
+    figure on a native GL context is measured on the Mac at the same time as
+    the macOS arm of app-smoke, by hand, and both go in the record with the
+    machine named. Recorded in docs/edge_cases.txt because the line is
+    printed by every hosted smoke, and a reader of a CI log should be told the
+    number there is llvmpipe's.
+    REJECTED: reading the Stats panel's figure by eye during an interactive
+    run. Not reproducible, not in any log, and the panel's own arithmetic is
+    the one inline computation in app/src that predates G5-D2. ALSO REJECTED,
+    and driven so that nobody tries it at A15: timing the whole process. On
+    this container the 200-frame pass takes 7.1 s wall with `--autorun 200`
+    and 3.3 s without, and almost all of that difference is the controller's
+    DESTRUCTOR joining the chunk in flight after the last frame (a 200-history
+    cask run is one ~5 s chunk, and the exit line reads "run running: 0 /
+    200") - it says nothing about the frames. The per-frame line is the only
+    instrument that measures what G5-O3 asks about.
+
+G5f-D3. THE OTHER TWO MEASUREMENTS ARE HIDDEN CATCH CASES IN tests/app/, RUN
+    BY NAME AND NEVER BY THE SUITE (answers item 5's other two thirds). One
+    file, tests/app/test_measurements.cpp, two cases tagged `[.][measure]` -
+    Catch2's hidden tag, which keeps them out of `--list-tests` and therefore
+    out of `catch_discover_tests`, the Catch floor and the inventory case -
+    each printing its figures with `WARN` so they appear without a failure.
+    Run as `nse_tests "[measure]"` and nothing gates on them, which is the
+    Phase 6 precedent every stage since has kept.
+      * THE PUBLISHER'S COST PER CALLBACK (G5-O3's number). A forwarding
+        `RunObserver` that holds a `SnapshotPublisher`, reads `steady_clock`
+        either side of `on_progress`, and accumulates; `options.observer` is
+        the forwarder, `observer_interval_seconds` is 0 so every drain calls
+        it, and the chunk is 8 so a 1000-history cask run makes ~125 calls.
+        Reported: mean and max microseconds per callback, and that mean as a
+        FRACTION of the chunk's own transport time at the cask's ~25 ms a
+        history, which is the number that says whether a worker waiting on the
+        merge lock can feel it. Two scenarios, because G5-O3 names the
+        stressing case: the committed cask, and the cask with electrons and
+        neutrons off, the mesh on at its default cap and tracks on, which is
+        the fast photon-only run with the largest slice and the copy-once
+        set. The copy is confirmed once by `track_copies()`.
+      * validate()'s COST PER FRAME. `sim::validate(scenario, data)` over the
+        committed cask (six shells) with the repo DataSet, a thousand calls,
+        reported as microseconds per call; and the same over a cask with sixty
+        shells built by `add_shell`, so the scaling with the shell count is a
+        second number rather than an assumption. Against a 16.7 ms frame,
+        which is the figure G5d's gate deferred to here.
+    IF `--list-tests` TURNS OUT TO COUNT HIDDEN CASES on the pinned Catch2 -
+    checked at A15 by comparing the listing before and after, and by `ctest
+    -N` - the fallback is G5c's precedent: a scratch driver, not committed,
+    with the numbers in the record. Stated now so that the choice at the
+    keyboard is between two written arms.
+    REJECTED: instrumenting `SnapshotPublisher::on_progress` or
+    `EditModel::refresh` with a clock of their own. A one-off number does not
+    justify a production read of the clock inside the merge critical section,
+    and a counter "for cases, not for panels" already exists there
+    (`callbacks()`) for the thing that IS worth counting.
+
+G5f-D4. THE SIX ACCESSORS GO, AND THE STAGE-2 NEUTRON BIND GOES WITH THEM
+    (answers items 3 and 4, and readiness item 7 with "deleted"). What
+    `PresetMaterials` is after A15: one heap-owned, SHARED DataSet
+    (`data_handle()`, which the controller and the edit model take), the
+    photon-bound preset list the Attenuation panel plots (`materials()`), and
+    `ok()` / `error()` for that list's non-fatal load. Gone: `data()`,
+    `relaxation()`, `relaxation_error()`, `neutron()`, `neutron_thermal()`,
+    `neutron_error()`, the `neutron_error_` member, the constructor's second
+    stage and the `no_presets` helper that only it needed. The header's
+    thirty-line preamble is rewritten to describe what remains and to say what
+    left and where the question went (G5d-D4's `unavailable()` list).
+    WHY DELETE RATHER THAN CONSUME. A panel that drew "relaxation.bin: absent"
+    from these would be a SECOND answer, beside the one every panel already
+    draws per frame from `validate()`, and the two would be phrased
+    differently about the same file - which is the drift G5d-D4 split the
+    list to avoid. Consuming them would be adding a reader to keep an
+    accessor, not keeping an accessor for a reader.
+    WHY THE STAGE GOES TOO. Its only observable outputs were the neutron-bound
+    entries (read by a panel that plots photon cross sections) and the string
+    item 3 found unread. A bind whose success or failure nothing can see is
+    startup work with no consumer, and the failure it detected early - a
+    neutron library that opens but cannot bind a preset - is reported today
+    where G5-O5 says it must be: by `compile()` when Run is pressed, through
+    the controller's message. What the app LOSES is that early detection at
+    startup, and what it gains is a constructor with one stage and one
+    reason to fail.
+    WHAT IT TOUCHES BESIDE THE TWO FILES: docs/edge_cases.txt's G1-review
+    entry "the app's preset load fails in two stages, not one" is marked
+    RETIRED at G5f in place, on the file's own G2b precedent, with the reason
+    (the consumer it protected never arrived; validate() answers per frame);
+    plan.txt lines 1295-1299 and readiness item 7 get a closing bracket; and
+    tests/app/test_storage_cask.cpp needs NO change, because it never read any
+    of the six - which is item 3 again from the other side.
+    REJECTED: keeping the stage and only deleting the accessors, for item 4's
+    reason - a bind nothing observes. Also rejected: retiring
+    `PresetMaterials` outright. The Attenuation panel still consumes exactly
+    its list, and the DataSet's shared ownership has to live somewhere that
+    outlives the controller and the model; "a thin adapter the Attenuation
+    panel reads" is a fair description of a class that has one reason to
+    change.
+
+G5f-D5. THE HOSTED DISPATCH COMES FIRST, NOT LAST (answers item 11). Before
+    A14 is written, ci.yml is dispatched with `jobs=all`, `platforms=all` on
+    the source G5f starts from, and sanitisers.yml alongside it. The reason is
+    G5d's first review pass: it found a macOS build failure in code that had
+    been green on Linux for a part, and item 11 shows the hosted legs have run
+    over nothing since G4e (ci.yml) and G2a (sanitisers). A red Windows or
+    macOS build on the source G5f starts from is a finding that changes what
+    A14-A16 do first, and it is cheaper to learn before three commits are
+    written on top of it than after. The dispatch is repeated on the source
+    the stage CLOSES on, which is what the gate asks for; the first one is
+    the readiness half of that and not a substitute for it. Either can be
+    triggered from a Claude session (the GitHub tools expose the dispatch) or
+    by Lucas; the record names who and quotes the run number.
+    The macOS arm of app-smoke stays a by-hand run on a Mac (ci.yml declares
+    the gap and says why); G5f-D2's native frame-time figure is taken in the
+    same sitting, so the Mac is visited once.
+
+G5f-D6. WHAT THE CLOSE-OUT WRITES, listed so that A16 is a checklist and not a
+    judgement (answers items 7-9 and the head of this file). In plan.txt:
+    "STAGE G5f - AS LANDED" on the model of the five before it, AND a
+    stage-level "STAGE G5 - AS LANDED" that takes the G5 STAGE GATE item by
+    item on the source the stage closes on (G3's "M1-M13; G3 IS CLOSED"
+    precedent), the head-of-file "AND AGAIN ON ..." paragraph, and the
+    brackets item 13 names. In ARCHITECTURE.md: the app row is CURRENT (G5d
+    and G5e each kept it, so "the panel growth" A16 booked is written), and
+    what is stale is the "Current milestone" paragraph at the top, which still
+    opens "Phase 9 stage G1" and narrates the stages since as afterthoughts -
+    rewritten to G5 closed, with the app's core/GUI split in one sentence and
+    the pictures named as G6's; plus one sentence at the `scripts/` row that
+    the app-smoke job's assertion is the binary's exit code (G5f-D1). In
+    README.md: a paragraph on what the app now DOES with no arguments - open,
+    edit, Run, Stop, Results, export, Save / Save As, the recent list - and
+    the four environment variables the app reads, none of which the README
+    documents today (`NSE_DATA_DIR`, `NSE_SCENARIO`, `NSE_MEMORY_BUDGET_MIB`,
+    `NSE_RECENT_FILE`; only `--data-dir` is mentioned, at the CLI), and the
+    scripted pass's new exit rule beside its existing sentence. In
+    docs/edge_cases.txt: G5f's own three entries (items 7 and 8, G5f-D2) and
+    the one retirement (G5f-D4). The physics write-up is NOT touched, and that
+    is a judgement stated rather than an omission: G5 changed no physics and
+    no algorithm, its two engine commits are a file list and a footprint, and
+    the write-up's Phase 9 row already points at the mesh and tracks chapters;
+    G4e made the same call about scenario_format.md and said so.
+
+WORK PACKAGES, REWRITTEN TO THE DECISIONS ABOVE
+
+  A14 V-P9j in full. `Ui` stops counting the first frame and names its panel
+      on every frame of a dwell (item 8), and `main()` asserts, under
+      `--frames`, that EVERY panel that exists - all ten, not only the ones
+      this stage shipped - ran its body in the docked layout at least once,
+      on G5f-D1: one stderr line per panel that did not, exit 1, the report
+      still printed. In both data arms, because the absent-data arm is the one
+      that would go wrong first. The four job bodies are untouched and their
+      comments and the five descriptive sites move (item 13). No process case,
+      because the assertion needs a window - tests/CMakeLists.txt says so in
+      its per-part paragraph and the floor does not move. DRIVEN, NOT REASONED
+      ABOUT, on G5e's modal precedent, and item 8 is why it matters: a
+      temporary probe that skips one panel in `cycle_focus` must make the pass
+      exit 1 naming that panel, `--frames 1` must exit 1 naming all ten, and
+      both are reverted; the record says they were done. Item 8's entry in
+      docs/edge_cases.txt.
+  A15 `PresetMaterials` cut to what the Attenuation panel reads (G5f-D4), the
+      frame-time accumulator and its exit line (G5f-D2), the two hidden
+      measurement cases (G5f-D3), and then the MEASUREMENTS RUN - on a machine
+      with the data, a display and, for the native frame time, a real GL
+      context, which item 12 says this container is not until its recipe has
+      been followed - with the numbers, the machine and the commands in the
+      record. FW-8's read is recorded as not made because the script does not
+      exist (item 6). The Catch floor is recomputed with `--list-tests` rather
+      than nudged, and the hidden cases' invisibility to it is checked rather
+      than assumed (G5f-D3's fallback).
+  A16 Close-out, as G5f-D6 lists it: the two AS-LANDED records and the head
+      paragraph, ARCHITECTURE.md's milestone paragraph and one sentence at the
+      scripts row, README's workflow and environment variables, the edge-case
+      entries and the one retirement, and the engine-fence diff re-run and
+      quoted (item 10). The stage gate is re-checked item by item on the source
+      the stage closes on, with the two amended clauses (item 9) read as
+      amended.
+
+G5f GATE: the stage gate below, item by item, with its two bracketed
+amendments; plus, for this part alone: the scripted pass exits 1 on a panel it
+never drew and 0 on the tree as it stands, in both arms, and the probe that
+proved the first half is recorded; no reader of the six accessors exists to
+break; the three measurements are numbers with a machine and a command beside
+each; and every hosted leg has a run number on the source the stage closes on.
 
 
 THE FILE INVENTORY, PER COMMIT
@@ -9165,12 +9618,29 @@ G5e  [CORRECTED 2026-09-10 BY THE G5e READINESS PASS, ITEM 11, on G5c's and
      line is gone and the Files panel does not exist yet. The two commits are
      one push and one review; a reader bisecting to the first of them alone
      should know why.]
-G5f
-  A14 .github/workflows/ci.yml, scripts/ci-linux.sh, scripts/ci-linux-docker.sh,
-      scripts/ci-mac.sh, app/src/ui/ui.cpp.
-  A15 app/core/preset_materials.{hpp,cpp} (or its deletion), app/src/ui/,
-      plan.txt.
-  A16 ARCHITECTURE.md, docs/edge_cases.txt, README.md, plan.txt.
+G5f  [CORRECTED 2026-09-10 BY THE G5f READINESS PASS, ITEM 13, on the five
+     parts' precedent: the three lists were short in eleven places, and the
+     rule is G5a's - a short inventory is a note in the record, not a reason
+     not to touch the file. The lists as originally written were: A14 the four
+     job-body files plus app/src/ui/ui.cpp; A15 preset_materials.{hpp,cpp} "or
+     its deletion", app/src/ui/ and plan.txt; A16 the four documents.]
+  A14 app/src/main.cpp (the assertion, G5f-D1); app/src/ui/ui.{hpp,cpp} (the
+      counter's first frame and the per-frame focus call, item 8); the
+      COMMENTS at the four job bodies, .github/workflows/ci.yml,
+      scripts/ci-linux.sh, scripts/ci-linux-docker.sh, scripts/ci-mac.sh
+      (bodies unchanged); the
+      three descriptive sites scripts/README.md, README.md,
+      scripts/ci-windows.bat (twice); docs/edge_cases.txt (item 8);
+      tests/CMakeLists.txt (the per-part floor paragraph).
+  A15 app/core/preset_materials.{hpp,cpp} (cut, not deleted - G5f-D4);
+      app/core/frame_stats.{hpp,cpp} (new), app/core/CMakeLists.txt,
+      tests/app/test_frame_stats.cpp, app/src/main.cpp (G5f-D2);
+      tests/app/test_measurements.cpp (G5f-D3); tests/CMakeLists.txt (the
+      Catch floor, recomputed); docs/edge_cases.txt (the retirement, and the
+      llvmpipe caveat); plan.txt (lines 1295-1299, readiness item 7, and the
+      numbers into the record).
+  A16 ARCHITECTURE.md, docs/edge_cases.txt, README.md, plan.txt - as G5f-D6
+      lists them, which is longer than four names.
 
 
 G5 STAGE GATE
@@ -9192,9 +9662,21 @@ the source the stage lands on:
     the thing G5-D1 exists to make possible;
   * `ci parity` is green, with app-smoke's body changed in both halves and no
     job added, renamed or moved between platforms;
+    [AMENDED 2026-09-10 BY THE G5f READINESS PASS, ITEM 9(b), and amended
+    rather than reinterpreted at the close: under G5f-D1 the assertion is the
+    binary's exit code, so app-smoke's body is UNCHANGED in every half - the
+    four bodies stay byte-for-byte what A6 wrote and only their comments move.
+    Read "changed in both halves" as "identical in all four, with the comment
+    at each saying where the assertion lives"; the rest of the clause stands.]
   * the app's CSV export is byte-identical to `nse_cli run --csv` for the
     committed cask at a fixed seed, chunk and thread count, and the app's saved
     scenario is byte-identical to `nse_cli print`'s;
+    [AMENDED 2026-09-10 BY THE G5f READINESS PASS, ITEM 9(a): six of the seven
+    files byte-identical and `summary.csv` differing in exactly one line,
+    `seconds` - a measured wall clock two processes cannot share, as G5c's
+    record and the edge-case entry "THE APP'S CSV EXPORT IS BYTE-IDENTICAL ...
+    IN EVERY FILE BUT ONE ROW" already state. The saved-scenario half stands
+    unqualified.]
   * no engine change beyond the TWO DECLARED ones - A8's `--csv` file set
     (G5c-Q1, answered yes; G5-D10's amendment) and A10's `run_footprint`,
     which since G5d-Q1 (answered yes; G5-D10's second amendment) also carries
