@@ -550,3 +550,150 @@ RUN HERE, on one x86-64 Linux container, four cores, GCC 13.3:
 NOT RUN HERE, and it is the part's list unchanged: both sanitiser jobs, the
 Debug x app-OFF configuration, any compilation on Windows or macOS, and a hosted
 CI dispatch.
+
+
+THE SECOND REVIEW PASS
+----------------------
+
+WHAT IT WAS. A second read of the whole G5e diff - the part's five commits and
+the first review pass's one - against the code rather than against the record,
+with the Release suite run before and after and the app driven headless in both
+data arms. Two findings, both defects rather than untidiness, and neither from a
+failing test. THEY ARE NOT ONE SHAPE and are not written as one - the first is a
+value that outlived the scenario it belonged to, the second a path that lost its
+identity by being routed through its own rendering - but each lands where the
+part had already reasoned about the class and stopped one step short of it: the
+first where G5e-D8 lists what a replaced scenario takes with it, the second
+where `is_one_line_path` refuses to hold a path it could not give back.
+
+  1. THE PLANE A USER PICKED SURVIVED THE SCENARIO IT WAS PICKED OUT OF.
+     `discard_run()` drops the result, the frame, the publisher and the compiled
+     setup - and left `mesh_index_chosen_` standing, which is the flag that says
+     "the user has chosen a plane, do not resolve a default over it" (G5d-D8).
+     That rule is about ONE scenario's run being recompiled. A plane is an INDEX
+     INTO A MESH, so across a New or an Open it indexes a mesh that no longer
+     exists: pick plane 12 of a 32-plane mesh, open a file whose mesh has 4, and
+     the next run requests a plane the grid does not have. `fill_mesh_slice`
+     answers that with `available == false` and no rows, so the Results panel's
+     slice draws nothing and `Export CSV` writes a mesh-slice file with a header
+     and no rows - WITH NO EXPLANATION ANYWHERE, which is the silence G5d's
+     THIRD review pass already closed once for an axis change. This is the same
+     defect reached from the other side: that pass fixed the axis moving under a
+     fixed mesh, and this is the mesh moving under a fixed plane.
+     THE FIX IS TWO LINES IN `drop_run()` and the reasoning is G5e-D8's own: the
+     plane goes with the run, so the next `start()` resolves the middle plane of
+     the new mesh. THE AXIS STAYS, on `request_mesh_axis`'s own distinction - an
+     axis is a way up rather than a plane, it is legal for every mesh, and the
+     middle plane resolved afterwards is the middle plane OF IT.
+     A CASE PINS IT, and it FAILS over the implementation as it shipped - all
+     four of its checks, `mesh.available` included. That is stated because the
+     first review pass's third finding was an assertion that passed over a
+     broken implementation, and a case for a defect that is not run against the
+     defect is the same mistake with better intentions.
+
+  2. A RECENT ENTRY OPENED THE SPELLING OF ITS PATH RATHER THAN THE PATH.
+     The Files panel holds the recent list as `std::filesystem::path` values.
+     Pressing one put that path through `set_path_field` - which is `path_text`
+     into a 512-character `char` buffer - and recorded a bare `open`, so
+     `Ui::run_file_command` read the target back out of the field with
+     `typed_path()`. That is a round trip through the ONE conversion this stage
+     already knows can fail: `path_text` falls back to the path's own UTF-8 and
+     then to the fixed phrase "(a path this system cannot show)", and a path
+     re-read from either is a DIFFERENT FILE - on Windows, for a path a user can
+     genuinely reach a file with, the button would open a file literally named
+     after the phrase. The truncation is the same defect with a second cause and
+     it is reachable on every platform: a resolved path of 512 characters or
+     more is opened as its first 511.
+     THAT IS PRECISELY WHAT `is_one_line_path` REFUSES one file over - "a file
+     that silently split one would offer a recent entry that opens something
+     else" - so the list took care not to hold a path it could not spell and the
+     panel then spelled every path anyway.
+     THE FIX IS THAT A PRESS RECORDS THE FILE AS WELL AS THE COMMAND.
+     `FileRequest` is a command plus a path, an empty path means "whatever is in
+     the field" (which is what Open, Save As and every File-menu item mean), and
+     a recent entry carries the `path` itself. The field is still filled, and is
+     now the DISPLAY half alone. The pending confirm holds the whole request for
+     the same reason: a New or an Open answered three frames later must be about
+     the file that was pressed, not about whatever the field has been spelled
+     with since.
+     AND `typed_path()` IS NOW TOTAL, which is `path_text`'s contract in the
+     other direction and G5-D4's rule in the place the first pass did not reach:
+     building a `path` from a NARROW string is a conversion out of the host's
+     encoding and can be turned down, this runs inside the frame loop, and a
+     field nobody can convert is a field with no file in it - a refusal the file
+     model already has a sentence for.
+
+WHAT WAS LOOKED AT AND FOUND SOUND, so a later reader knows the pass covered
+them rather than missed them: `discard_run()` against `request_apply` and
+`request_stop` in both orders, and `poll()`'s discard-before-apply ordering;
+everything else `drop_run()` does NOT reset, one member at a time (the axis, the
+track budget, the run parameters and the memory budget are all the MACHINE's or
+a way up rather than the scenario's, and `rates()` is pure over a `progress_`
+that is reset); the confirm's clear against ImGui's popup stack, and the guard
+replacing the confirm when both are raised in one frame; `close_confirmed_`
+against `--frames`; the geometry table's `i < cells.size()` guard; the
+`BoxScope` references taken across the two `clear()` calls; every `ImGui::Text*`
+call in the part passing user text as a `%s` ARGUMENT rather than as a format
+string; and `parse_recent_list` / `format_recent_list` / `load_recent`'s cap,
+prune and de-duplication at their boundaries.
+
+NOT DONE BY THIS PASS, and it inherits the part's list rather than shortening
+it: both sanitiser jobs, the Debug leg's test run outside `[app]` (see the foot
+of this section), the Debug x app-OFF configuration, any compilation on Windows or
+macOS - which is where finding 2's worse half bites, so it is closed by
+construction here exactly as fix 6 and the first pass's two were - and a hosted
+CI dispatch.
+
+    Catch cases   720 -> 721 (the one that pins the discarded plane)
+    [threads]      35 ->  35 (unchanged - nothing this pass touched is threaded)
+    process cases  38 ->  38 (unchanged - no flag on either binary)
+
+RUN HERE, on one x86-64 Linux container, four cores, GCC 13.3:
+
+  * the full Release suite with `NSE_BUILD_APP=OFF` BEFORE the changes - 766
+    ctest cases, all green - which is the first pass's own app-OFF figure plus
+    its one case, reproduced rather than taken on trust;
+  * the full Release suite with `NSE_BUILD_APP=ON` and `-DNSE_WERROR=ON` on the
+    result: 775 ctest cases, 721 Catch cases, 35 carrying `[threads]`, all
+    green;
+  * the `engine-headless` job in full on the result: the app-OFF sweep (767
+    ctest cases, all green) plus `nse_cli validate`, the `print`-is-a-fixed-
+    point byte comparison against the committed cask, a short `run`, and the
+    cross-thread CSV comparison (4 files byte-identical at --threads 1 and 4);
+  * the app-smoke body by hand in BOTH data arms (`--frames 200 --autorun 200`,
+    against `data/` and against a directory that does not exist). All TEN panels
+    drew a non-zero body count in both - Files at 40 and 40 - both exited 0, no
+    GL errors. The second arm failed as it should, with the photon.bin message;
+  * the third arm the part added, `--scenario no-such-file.nse`: the message on
+    stderr and the window open anyway;
+  * the recent-file rule end to end, both directions: a `--frames` pass wrote NO
+    file at `NSE_RECENT_FILE`, and an interactive run of the same binary wrote
+    it with the cask's absolute path in it;
+  * the `lint` job in full: clang-format 22.1.8 over 269 files and ruff 0.16.1
+    over 55 (both PINNED versions, so format.sh's refusal means the pinned pair
+    really ran), ruff's rule set over tools/data_pipeline and scripts/lint, and
+    the thread-safety check's three drivers through their wrapper - 218
+    classifier assertions, 124 engine sources scanned with no un-allowlisted
+    shared state, 75 self-test assertions.
+
+  * the Debug BUILD under `-Werror`, `NSE_BUILD_APP=ON`, which is what would
+    turn down an unread parameter or a narrowing conversion: all 334 targets,
+    clean;
+  * and the Debug binary's `[app]` cases - 92 of them, 5579 assertions, all
+    green. That is not the Debug LEG (see below), but it is the part of it that
+    covers what this pass changed, run WITH the per-history energy-conservation
+    assertion compiled in.
+
+NOT RUN HERE, and named rather than rounded up:
+  * the REST of the Debug leg's test run - everything outside `[app]`. The full
+    run was started and left going; on this container (four cores, and Debug
+    carries the energy-conservation assertion) it was 83 cases into 775 after
+    twenty-five minutes, which is hours rather than minutes, so it is recorded
+    as owed exactly the way G5d's own close recorded it rather than waited out.
+    Nothing this pass touched lives outside `[app]`: the two changes are a pair
+    of field assignments in `drop_run()` and a struct passed by value in the
+    panel layer, neither of them arithmetic;
+  * both sanitiser jobs, any compilation on Windows or macOS - which is where
+    finding 2's worse half bites, so it is closed by construction here exactly
+    as fix 6 and the first pass's two were - and a hosted CI dispatch. That is
+    the part's list unchanged.

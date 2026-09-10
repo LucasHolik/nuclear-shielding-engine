@@ -464,6 +464,21 @@ void RunController::drop_run()
   // the scenario that has just been replaced.
   message_.clear();
   state_ = RunState::idle;
+  // AND SO DOES THE PLANE THE USER PICKED. "An explicit choice is never
+  // overridden" (G5d-D8) is a rule about ONE scenario being recompiled, and
+  // this function exists precisely because the scenario has been REPLACED: a
+  // plane is an index into a mesh, and the new file's mesh is a different one.
+  // Carried across, plane 12 of a mesh with 4 planes is a slice the Results
+  // panel draws nothing of and one `write_mesh_slice_csv` answers with a header
+  // and no rows - which is the same silence G5d's third review pass closed for
+  // an axis change, reached from the other side. Spending the choice here is
+  // what puts the next `start()` back on the middle plane.
+  //
+  // THE AXIS STAYS, and that is the same distinction `request_mesh_axis` makes:
+  // an axis is a way up rather than a plane, it is legal for every mesh, and
+  // the middle plane resolved at the next start() is the middle plane OF IT.
+  request_.mesh_index = 0;
+  mesh_index_chosen_ = false;
 }
 
 void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
