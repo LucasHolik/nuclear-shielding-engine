@@ -457,7 +457,10 @@ bool FileModel::save(EditModel &model)
                        "Save As.";
     return false;
   }
-  return save_as(path_, model);
+  // A COPY OF THE MEMBER, because `save_as` adopts the path it is handed - and
+  // handing it `path_` itself would have that member assigned from a reference
+  // to itself.
+  return save_as(std::filesystem::path(path_), model);
 }
 
 bool FileModel::save_as(const std::filesystem::path &path, EditModel &model)

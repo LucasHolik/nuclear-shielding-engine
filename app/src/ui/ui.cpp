@@ -113,7 +113,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   // (G5e-D4): ImGui skips a docked window that is not the selected tab, so a
   // modal opened from a panel body would never appear on a frame that panel was
   // not showing.
-  draw_menu_bar(model, controller);
+  draw_menu_bar(model);
   run_file_command(files, model, controller);
   draw_close_guard(files, model);
 
@@ -184,7 +184,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   }
 }
 
-void Ui::draw_menu_bar(EditModel &model, RunController &controller)
+void Ui::draw_menu_bar(EditModel &model)
 {
   if(!ImGui::BeginMainMenuBar())
     return;
@@ -218,6 +218,12 @@ void Ui::draw_menu_bar(EditModel &model, RunController &controller)
 void Ui::run_file_command(FileModel &files, EditModel &model,
                           RunController &controller)
 {
+  // TAKEN BEFORE THE PANEL DRAWS, so a button pressed in the Files panel is
+  // acted on at the START of the next frame and a menu item (drawn just above)
+  // in this one. One frame either way is invisible, and what it buys is that
+  // the command lands BEFORE the panels draw: an Open replaces the scenario,
+  // which bumps the model's generation, and every box is then re-seeded from
+  // the new file in the same frame rather than showing the old one once.
   const FileCommand asked = files_panel_.take_command();
 
   // NEW AND OPEN WITH A RUN IN FLIGHT RAISE THE SAME CONFIRM THE APPLY BUTTON
@@ -233,6 +239,15 @@ void Ui::run_file_command(FileModel &files, EditModel &model,
     command = FileCommand::none;
     ImGui::OpenPopup("Discard the run?");
   }
+
+  // A CONFIRM DISMISSED WITHOUT AN ANSWER IS A NO. Escape closes an ImGui
+  // popup, and so does anything that moves the focus, so a request left
+  // standing here would be one a later frame could pick up out of nowhere.
+  // (`OpenPopup` above takes effect at once, so this cannot cancel the press
+  // that raised it.)
+  if(pending_file_command_ != FileCommand::none &&
+     !ImGui::IsPopupOpen("Discard the run?"))
+    pending_file_command_ = FileCommand::none;
 
   if(ImGui::BeginPopupModal("Discard the run?", nullptr,
                             ImGuiWindowFlags_AlwaysAutoResize))
