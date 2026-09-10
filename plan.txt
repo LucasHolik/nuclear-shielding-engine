@@ -10401,3 +10401,35 @@ the macOS arm of app-smoke and BOTH sanitiser jobs, which G5d already owed; the
 Debug x app-OFF configuration; and a hosted CI dispatch, which is now eight
 parts owed and which G5d's first review pass's macOS build failure remains the
 standing argument for. All of them are G5f's.
+
+A REVIEW PASS AFTER THE PART, over its whole diff and against its own claims.
+Three findings, none from a failing test, and the shape of the first two is one
+shape: the part identified a class of defect (fix 6, `path::string()` outside a
+fence), fixed it in one file, and recorded the class as closed - and it was not.
+  A SAVE THAT SUCCEEDED COULD BE REPORTED AS A FAILURE. `save_scenario` composed
+  "saved <path>" AFTER the bytes were on disk and INSIDE its fence, so on
+  Windows a path the narrow conversion cannot spell would take a completed save
+  to `ok == false` - the model left dirty, the close guard still insisting, the
+  file written.
+  AND THE PANEL DREW THE SAME PATHS UNFENCED, every frame: the current file, the
+  recent entries and their tooltips, the text put in the path field, and the
+  close guard's own line. A throw there reaches `main()`'s outermost handler,
+  which prints "fatal:" and exits - the window goes, and with it the unsaved
+  scenario. G5-D4 is about that loop precisely.
+  ONE FUNCTION ANSWERS BOTH, and it is a core function rather than a third
+  fence: `path_text` never throws - the host's narrow spelling, then the path's
+  own UTF-8, then a phrase - and the save's messages, the panel and the guard
+  all go through it. A fence would have been the wrong answer in both places: in
+  the save it still refuses a written file, and in the panel there is nothing to
+  do with the exception once it is caught. The degradation is booked in
+  docs/edge_cases.txt.
+  AND THE RECENT LIST'S DE-DUPLICATION WAS NOT ACTUALLY ASSERTED: the case
+  re-saved an entry the CAP had already dropped, so its two checks passed over
+  an `adopt` that de-duplicated nothing. It now re-saves one still in the list
+  and counts the occurrences.
+The Catch floor moved by the one case that pins `path_text` (719 -> 720); the
+`[threads]` and process floors did not move. RUN: the Release suite in full with
+`NSE_BUILD_APP=ON` before and after, and all five Linux jobs on the result.
+WHAT IT LEAVES OWING is the part's list unchanged - and the two findings above
+bite on WINDOWS, which is the platform in that list, so they are closed by
+construction here exactly as fix 6 was.

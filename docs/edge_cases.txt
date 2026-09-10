@@ -3654,3 +3654,24 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   (`is_one_line_path`) that both the remembering side and the writer go through,
   so the list in memory and the file on disk cannot disagree about which paths
   are holdable.
+
+* A PATH THIS SYSTEM CANNOT SPELL IS SHOWN AS A PHRASE (Phase 9 G5e, review
+  pass). `std::filesystem::path::string()` converts a native path to the host's
+  NARROW encoding and, on Windows, throws for one it cannot represent - a path a
+  user can genuinely reach a file with. Every message the file model composes
+  carries a path, and the Files panel and the close guard draw one every frame,
+  so the conversion goes through `path_text`, which tries the narrow spelling,
+  then the path's own UTF-8, and finally returns "(a path this system cannot
+  show)". A path that reaches the last of those three is named less exactly than
+  it might be, in a message, on a button and in that button's tooltip.
+  ACCEPTABLE, and the alternative is what makes it so. The last message a save
+  composes is written AFTER the file is on disk, so a throw there would be
+  caught by the save's own fence and report a completed save as a failure -
+  leaving the model dirty and the close guard insisting the work is unsaved
+  about work that is safely written. In the panel it would leave the frame loop
+  altogether (G5-D4). Both trade a working operation for the SPELLING of a name,
+  which is the wrong way round: the file is what matters and it is untouched by
+  how well it can be printed. The path itself is never degraded - only its
+  rendering - so opening, saving and remembering such a file all behave
+  normally, and the recent list holds it in UTF-8, which is the encoding that
+  cannot fail for this reason.

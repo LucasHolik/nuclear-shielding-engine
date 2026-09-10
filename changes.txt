@@ -472,3 +472,81 @@ WHAT THIS PART DOES NOT DO
     save now has an opinion about it: a shell that somehow carried BOTH a preset
     and an inline composition would be refused rather than saved with the
     composition dropped.
+
+
+THE REVIEW PASS AFTER THE PART
+------------------------------
+
+WHAT IT WAS. A read of the whole G5e diff against this file's own claims, with
+the Release suite run before and after. Three findings, and the shape of the
+first two is the same: the part identified a class of defect, fixed it in one
+file, and wrote the class down as closed - and it was not closed. The third is
+an assertion that passes over a broken implementation.
+
+  1. A SAVE THAT SUCCEEDED COULD BE REPORTED AS A FAILURE, AND THE WORK LOOKED
+     UNSAVED. `save_scenario` composes every message with `path.string()`,
+     including "saved <path>" - which is written AFTER the bytes are on disk and
+     INSIDE the fence. On Windows that conversion throws for a path it cannot
+     represent, so the outer catch would turn a completed save into
+     `ok == false`; `save_as` then returns false, `mark_saved()` never runs, and
+     the user is told the save failed while the close guard goes on insisting
+     the scenario is unsaved - about a file that is written. This is FIX 6's own
+     rule ("written so they cannot turn a SUCCESSFUL load or write into a
+     reported failure") applied to the one place in the part that fix did not
+     reach.
+  2. THE PANEL DREW THOSE PATHS WITH NO FENCE AT ALL. Fix 6 fenced the file
+     model; the Files panel and the close guard then converted the same paths -
+     the current file, the recent list's entries and their tooltips, and the
+     text `set_path_field` puts in the field - inside the frame loop, unfenced.
+     A throw there is caught only by `main()`'s outermost handler, which prints
+     "fatal:" and exits: the window goes, and with it whatever was not saved.
+     G5-D4's headline is about that loop precisely.
+     THE FIX IS ONE FUNCTION AND NOT A THIRD FENCE. `path_text` is a core
+     function that never throws - the host's narrow spelling, then the path's
+     own UTF-8, then a phrase - and the save's messages, the panel and the guard
+     all go through it. A fence would have been the wrong answer twice: in the
+     save it would still refuse a written file, and in the panel there is
+     nothing sensible to do with the exception once it is caught. The
+     degradation is booked in docs/edge_cases.txt, because a path drawn as a
+     phrase IS an edge-case behaviour even though what caused it was a bug.
+  3. THE RECENT LIST'S DE-DUPLICATION WAS NOT ACTUALLY ASSERTED. The case
+     re-saved `written.front()` - `scenario0.nse`, which the cap had ALREADY
+     dropped by then - so "the size did not grow" was true because of the cap
+     and not because of `adopt`. Both of its CHECKs passed over an `adopt` that
+     de-duplicated nothing. It now re-saves an entry the cap has not dropped and
+     counts the occurrences, which is what fails when the erase goes; the
+     dropped entry's own arm is kept, relabelled as what it tests, because the
+     two blocks below it read the list it leaves.
+
+WHAT WAS LOOKED AT AND FOUND SOUND, so that a later reader knows the pass
+covered them rather than missed them: `discard_run()`'s two pending requests
+against `start()`, `request_stop()` and `request_apply()` in every order the two
+surfaces can produce them; the modal that a dismissal clears and the guard that
+re-opens; the frame loop's close clause against `--frames`; the geometry table's
+`i < cells.size()` guard on the one frame an Open leaves the derived cells a
+scenario behind; and `round_trip_difference` against every member of
+`sim::Scenario` (it names all nine).
+
+NOT DONE BY THIS PASS, and it inherits the part's list rather than shortening
+it: the sanitiser legs, any compilation on Windows or macOS - which is where
+BOTH of the first two findings actually bite, so they are closed by construction
+here exactly as fix 6 was - and a hosted CI dispatch.
+
+    Catch cases   719 -> 720 (the one that pins `path_text`)
+
+RUN HERE, on one x86-64 Linux container, four cores, GCC 13.3:
+
+  * the full Release suite with `NSE_BUILD_APP=ON` BEFORE the changes - 773
+    ctest cases, all green - which is the part's own figure reproduced rather
+    than taken on trust;
+  * ALL FIVE LINUX JOBS on the result, through `scripts/ci-linux.sh`:
+    `build-test` and `debug-build` at 774 cases each, all green;
+    `engine-headless` (the app-OFF sweep plus `nse_cli validate` and the
+    cross-thread CSV comparison); `app-smoke` in both data arms, all TEN panels
+    with a non-zero body count in each; and `lint` in full - clang-format
+    22.1.8, ruff 0.16.1 and the thread-safety check's three drivers through
+    their wrapper.
+
+NOT RUN HERE, and it is the part's list unchanged: both sanitiser jobs, the
+Debug x app-OFF configuration, any compilation on Windows or macOS, and a hosted
+CI dispatch.
