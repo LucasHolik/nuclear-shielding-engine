@@ -277,8 +277,9 @@ public:
 
   // --- the scenario replaced with no run asked for (G5e-D8) -----------------
 
-  // Throw the last run away: the result, the frame, the publisher and the
-  // compiled setup. The file model calls it on every New and every Open.
+  // Throw the last run away: the result, the frame, the publisher, the compiled
+  // setup and the PLANE the user picked of it. The file model calls it on every
+  // New and every Open.
   //
   // WHY A RESULT DOES NOT OUTLIVE ITS SCENARIO. The controller holds
   // `result_`, `frame_`, `invariants()` and a compiled `setup_` until the next
@@ -460,9 +461,11 @@ private:
   // into a state and a message. Never throws.
   void collect();
 
-  // Drop the last run's result, picture and compiled setup. Called only when
-  // nothing is in flight - by `discard_run()` when there is no run, and by
-  // `poll()` in the frame a cancelled one is collected in.
+  // Drop the last run's result, picture and compiled setup - and the plane the
+  // user picked of it, which is an index into a mesh the replacing scenario
+  // does not have. Called only when nothing is in flight - by `discard_run()`
+  // when there is no run, and by `poll()` in the frame a cancelled one is
+  // collected in.
   void drop_run();
 
   // The default plane, for the axis currently requested, from a compiled run's
@@ -481,6 +484,11 @@ private:
   // one; after they have, nothing overrides it. Set by `request_mesh_slice` and
   // deliberately NOT by `request_mesh_axis`, which is the difference between
   // choosing a plane and turning the mesh a different way up.
+  //
+  // AND SPENT BY `drop_run()`, which is the one thing that DOES override it and
+  // the reason it is not simply "never": that function runs when the SCENARIO
+  // has been replaced, and a plane chosen of one file's mesh is an index into
+  // another file's. See it for the rest.
   bool mesh_index_chosen_ = false;
 
   // The scenario an Apply is waiting for the current run to end to start
