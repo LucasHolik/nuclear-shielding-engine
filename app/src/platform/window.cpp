@@ -135,6 +135,11 @@ Window::~Window()
 
 bool Window::should_close() const { return glfwWindowShouldClose(window_); }
 
+void Window::clear_close_request()
+{
+  glfwSetWindowShouldClose(window_, GLFW_FALSE);
+}
+
 void Window::poll_events() { glfwPollEvents(); }
 
 void Window::swap_buffers() { glfwSwapBuffers(window_); }

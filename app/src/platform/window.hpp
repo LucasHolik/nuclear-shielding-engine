@@ -17,6 +17,14 @@ public:
   Window &operator=(const Window &) = delete;
 
   bool should_close() const;
+
+  // Put GLFW's close flag back down (Phase 9 G5e-D5). The flag is STICKY - a
+  // click on the window's close box raises it and nothing lowers it - so a
+  // guard that asks "save first?" has to be able to answer the request rather
+  // than only observe it. The frame loop calls this when the scenario is dirty
+  // and the guard has not been answered yet.
+  void clear_close_request();
+
   void poll_events();
   void swap_buffers();
   void framebuffer_size(int &width, int &height) const;

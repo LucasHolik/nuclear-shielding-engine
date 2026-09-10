@@ -1,0 +1,163 @@
+#include "ui/files_panel.hpp"
+
+#include "edit_model.hpp"
+#include "file_model.hpp"
+#include "run_controller.hpp"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <string>
+
+namespace nse::app
+{
+
+std::filesystem::path FilesPanel::typed_path() const
+{
+  return std::filesystem::path(std::string(path_.data()));
+}
+
+void FilesPanel::set_path_field(const std::filesystem::path &path)
+{
+  const std::string text = path.string();
+  // TRUNCATED RATHER THAN OVERRUN, and a path this long is one nobody typed:
+  // it came off a recent list or off `--scenario`. The model keeps the real
+  // one; this is the field a user edits.
+  const std::size_t n = std::min(text.size(), path_.size() - 1);
+  std::copy_n(text.begin(), n, path_.begin());
+  path_[n] = '\0';
+}
+
+FileCommand FilesPanel::take_command()
+{
+  const FileCommand command = command_;
+  command_ = FileCommand::none;
+  return command;
+}
+
+bool FilesPanel::draw(const FileModel &files, const EditModel &model,
+                      const RunController &controller)
+{
+  if(!ImGui::Begin("Files"))
+  {
+    ImGui::End();
+    return false;
+  }
+
+  // WHAT THIS SCENARIO IS. An empty path is "untitled" (G5e-D9), said in as
+  // many words rather than by drawing an invented filename.
+  if(files.path().empty())
+    ImGui::TextWrapped("untitled - not saved anywhere yet");
+  else
+    ImGui::TextWrapped("%s", files.path().string().c_str());
+  // THE DIRTY ANSWER IS THE EDIT MODEL'S (G5d-D1), against the last saved
+  // value. This panel reads it; it does not compute it.
+  if(model.dirty())
+    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "unsaved changes");
+  else
+    ImGui::TextDisabled("no unsaved changes");
+
+  ImGui::Separator();
+  // THE FIELD STARTS AT THE CURRENT FILE, so Save As and Open are one keystroke
+  // from what is already open - including the file `--scenario` resolved, which
+  // nothing else would put here. Only when it is EMPTY, so it never fights what
+  // a user is typing.
+  if(path_[0] == '\0' && !files.path().empty())
+    set_path_field(files.path());
+  ImGui::SetNextItemWidth(-1.0f);
+  ImGui::InputTextWithHint("##path", "path to a .nse scenario file",
+                           path_.data(), path_.size());
+
+  // A run in flight is not a reason to grey these (G5e-D8's rejected
+  // alternative): the door that leaves is Stop plus a wait of up to a chunk
+  // before the file surface comes back, which on the committed cask is tens of
+  // seconds of a disabled button with no explanation attached to it. So they
+  // stay live and raise a confirm instead.
+  if(ImGui::Button("New"))
+    command_ = FileCommand::create;
+  ImGui::SetItemTooltip("A scenario that already validates: one shell, a "
+                        "photon source at the origin, the engine's default "
+                        "physics.");
+  ImGui::SameLine();
+  if(ImGui::Button("Open"))
+    command_ = FileCommand::open;
+  ImGui::SameLine();
+  if(ImGui::Button("Save"))
+    command_ = FileCommand::save;
+  ImGui::SetItemTooltip("Writes the same bytes `nse_cli print` emits for this "
+                        "scenario. A scenario that would not read back the way "
+                        "it went out is refused rather than written.");
+  ImGui::SameLine();
+  if(ImGui::Button("Save As"))
+    command_ = FileCommand::save_as;
+
+  ImGui::SeparatorText("Recent");
+  if(files.recent().empty())
+  {
+    ImGui::TextDisabled("nothing yet");
+  }
+  else
+  {
+    for(std::size_t i = 0; i < files.recent().size(); ++i)
+    {
+      const std::filesystem::path &path = files.recent()[i];
+      ImGui::PushID(static_cast<int>(i));
+      // The FILENAME on the button and the whole path in the tooltip: a column
+      // a third of the window wide cannot show an absolute path, and a button
+      // labelled with a truncated one is a button a user cannot tell apart
+      // from its neighbour.
+      if(ImGui::Button(path.filename().string().c_str()))
+      {
+        set_path_field(path);
+        command_ = FileCommand::open;
+      }
+      ImGui::SetItemTooltip("%s", path.string().c_str());
+      ImGui::PopID();
+    }
+  }
+  if(files.recent_file().empty())
+  {
+    // SAID RATHER THAN SILENT. A headless pass is handed no path on purpose
+    // (G5e-D6), and so is a machine with none of the platform variables set -
+    // and a recent list that quietly forgot everything at exit would look like
+    // a defect.
+    ImGui::TextDisabled("(not remembered between sessions here)");
+    ImGui::SetItemTooltip("No recent-file path was resolved. Set %s to choose "
+                          "one.",
+                          kRecentFileEnvVar);
+  }
+
+  ImGui::Separator();
+  if(!files.message().empty())
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text,
+                          files.ok() ? ImVec4(0.55f, 0.9f, 0.55f, 1.0f)
+                                     : ImVec4(1.0f, 0.55f, 0.45f, 1.0f));
+    // WRAPPED, because a reader's message carries a path and a line number and
+    // is routinely longer than this column.
+    ImGui::TextWrapped("%s", files.message().c_str());
+    ImGui::PopStyleColor();
+  }
+
+  // AND WHY SAVING IS NOT THE SAME QUESTION AS RUNNING (G5e-D1). Save is
+  // deliberately NOT gated on validate(): a shell stack half way through being
+  // edited does not validate and round-trips perfectly, and a Save greyed
+  // exactly when a user most wants to keep their work would be a trap. Said
+  // here so a user who sees a red problem list does not assume they cannot
+  // save.
+  if(!model.runnable())
+  {
+    ImGui::TextDisabled("This scenario has problems the Run panel lists - it "
+                        "can still be saved.");
+  }
+  if(controller.busy())
+  {
+    ImGui::TextDisabled("A run is in flight. New and Open will ask before "
+                        "discarding it.");
+  }
+
+  ImGui::End();
+  return true;
+}
+
+} // namespace nse::app

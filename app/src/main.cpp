@@ -369,9 +369,30 @@ int main(int argc, char **argv)
 
     long rendered = 0;
     double last_time = window.time();
-    while(!window.should_close() && (frames < 0 || rendered < frames))
+    // THE CLOSE REQUEST IS ANSWERED, NOT OBSERVED (G5e-D5). `close_confirmed()`
+    // is the guard's answer, so the loop runs one more frame after Save or
+    // Discard and the modal is drawn out rather than vanishing with the window.
+    //
+    // AND THE FRAME BUDGET IS NOT A CLOSE REQUEST (G5-D8): `--frames` ends the
+    // loop by its own clause, which is what makes the headless pass terminate
+    // and what a guard must never be able to intercept - that would be a CI
+    // timeout. (`--autorun` writes `histories` into the model at startup, so
+    // the scripted pass is DIRTY from its first frame and would meet the guard
+    // on the way out if the two were ever wired together.)
+    while(!ui.close_confirmed() && (frames < 0 || rendered < frames))
     {
       window.poll_events();
+
+      if(window.should_close())
+      {
+        // Clean, and the loop ends. Dirty, and GLFW's sticky flag is put back
+        // down and the guard is raised beside the menu bar - the one block that
+        // runs every frame, which a docked panel's body does not.
+        if(!model.dirty())
+          break;
+        window.clear_close_request();
+        ui.request_close_guard();
+      }
 
       // AT FRAME START, BEFORE ANYTHING DRAWS: collect a run that has ended and
       // swap in the newest published snapshot, which the panels then own for
@@ -400,7 +421,8 @@ int main(int argc, char **argv)
       // is not a diagnostic, it is a bug.
       if(frames >= 0)
         ui.cycle_focus();
-      ui.draw(scene.texture(), frame_time, materials, cells, model, controller);
+      ui.draw(scene.texture(), frame_time, materials, cells, model, controller,
+              files);
 
       int fb_width = 0;
       int fb_height = 0;
