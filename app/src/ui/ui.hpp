@@ -139,7 +139,7 @@ private:
   static_assert(static_cast<std::size_t>(kPanelEnumCount) == kPanelCount);
   void count(Panel panel, bool body);
   // The File and Debug menus, on the one block that runs every frame.
-  void draw_menu_bar(EditModel &model);
+  void draw_menu_bar();
   // ONE PLACE EXECUTES A FILE COMMAND, whichever surface asked for it, with the
   // run-in-flight confirm in front of it (G5e-D8) - so the confirm and the
   // refusals are written once rather than once per surface.
@@ -186,6 +186,10 @@ private:
   FileCommand pending_file_command_ = FileCommand::none;
   bool close_guard_open_ = false;
   bool close_confirmed_ = false;
+  // Did a save PRESSED IN THE GUARD fail? The guard draws the file
+  // model's message only then - `files.message()` is otherwise whatever
+  // the last operation left, which is not this modal's to report.
+  bool close_guard_save_failed_ = false;
 };
 
 } // namespace nse::app

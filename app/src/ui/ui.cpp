@@ -113,7 +113,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   // (G5e-D4): ImGui skips a docked window that is not the selected tab, so a
   // modal opened from a panel body would never appear on a frame that panel was
   // not showing.
-  draw_menu_bar(model);
+  draw_menu_bar();
   run_file_command(files, model, controller);
   draw_close_guard(files, model);
 
@@ -184,7 +184,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   }
 }
 
-void Ui::draw_menu_bar(EditModel &model)
+void Ui::draw_menu_bar()
 {
   if(!ImGui::BeginMainMenuBar())
     return;
@@ -200,7 +200,12 @@ void Ui::draw_menu_bar(EditModel &model)
     if(ImGui::MenuItem("Open"))
       files_panel_.request(FileCommand::open);
     ImGui::SetItemTooltip("Opens the path in the Files panel's field.");
-    if(ImGui::MenuItem("Save", nullptr, false, model.dirty()))
+    // NOT GREYED ON `dirty()`, deliberately: the panel's Save button is not,
+    // and one command behaving differently on two surfaces is the thing
+    // recording a command rather than doing it exists to prevent. A Save with
+    // nothing to save costs one verified write; a Save with no path is refused
+    // with the sentence that says to use Save As.
+    if(ImGui::MenuItem("Save"))
       files_panel_.request(FileCommand::save);
     if(ImGui::MenuItem("Save As"))
       files_panel_.request(FileCommand::save_as);
@@ -298,7 +303,14 @@ void Ui::request_close_guard() { close_guard_open_ = true; }
 void Ui::draw_close_guard(FileModel &files, EditModel &model)
 {
   if(close_guard_open_ && !ImGui::IsPopupOpen("Unsaved changes"))
+  {
+    // A FRESH GUARD SHOWS NO MESSAGE. `files.message()` is whatever the last
+    // file operation left - which may be an unrelated refusal from ten minutes
+    // ago - and a red line in a modal about closing would read as this guard's
+    // complaint.
+    close_guard_save_failed_ = false;
     ImGui::OpenPopup("Unsaved changes");
+  }
   if(!ImGui::BeginPopupModal("Unsaved changes", nullptr,
                              ImGuiWindowFlags_AlwaysAutoResize))
     return;
@@ -329,6 +341,7 @@ void Ui::draw_close_guard(FileModel &files, EditModel &model)
     const bool saved = files.path().empty()
                            ? files.save_as(files_panel_.typed_path(), model)
                            : files.save(model);
+    close_guard_save_failed_ = !saved;
     if(saved)
     {
       close_confirmed_ = true;
@@ -350,7 +363,7 @@ void Ui::draw_close_guard(FileModel &files, EditModel &model)
     ImGui::CloseCurrentPopup();
   }
 
-  if(!files.ok() && !files.message().empty())
+  if(close_guard_save_failed_ && !files.message().empty())
   {
     ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
                        files.message().c_str());

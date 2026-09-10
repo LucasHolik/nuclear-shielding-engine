@@ -442,9 +442,29 @@ bool FileModel::open(const std::filesystem::path &path, EditModel &model,
   // Only now is anything replaced - a failed open changes nothing at all.
   controller.discard_run();
   model.replace(std::move(scenario));
-  adopt(path);
-  outcome_.ok = true;
-  outcome_.message = "opened " + path_.string();
+  // FENCED TOO, and not only the read (G5-D4). `path::string()` converts a
+  // native path to the host's narrow encoding and can THROW on Windows for one
+  // it cannot represent, which is a path a user can reach a file with; the
+  // scenario is already in the model by then, so the failure is a message about
+  // the NAME rather than a lost load.
+  try
+  {
+    adopt(path);
+    outcome_.ok = true;
+    outcome_.message = "opened " + path_.string();
+  }
+  catch(const std::exception &ex)
+  {
+    outcome_.ok = true;
+    outcome_.message = std::string("opened, but its path could not be written "
+                                   "out here: ") +
+                       ex.what();
+  }
+  catch(...)
+  {
+    outcome_.ok = true;
+    outcome_.message = "opened, but its path could not be written out here.";
+  }
   return true;
 }
 
@@ -468,12 +488,29 @@ bool FileModel::save_as(const std::filesystem::path &path, EditModel &model)
   outcome_ = save_scenario(path, model.scenario());
   if(!outcome_.ok)
     return false;
-  // MARKED SAVED ONLY WHEN THE FILE WAS WRITTEN, which is the whole point of
-  // doing it here rather than beside the press: a refused save (G5e-D1) leaves
-  // the model dirty, so the close guard still fires and the work is still
-  // there to fix.
-  model.mark_saved();
-  adopt(path);
+  // THE WRITE SUCCEEDED, so what follows may not turn it into a failure: the
+  // file is on disk. Fenced for `adopt`'s filesystem calls and for the copy
+  // `mark_saved` makes (G5-D4).
+  //
+  // AND THE MODEL IS MARKED SAVED HERE rather than beside the press, which is
+  // the whole point of doing it in the model: a refused save (G5e-D1) never
+  // reaches this line, so it leaves the model dirty, the close guard still
+  // fires, and the work is still there to fix.
+  try
+  {
+    model.mark_saved();
+    adopt(path);
+  }
+  catch(const std::exception &ex)
+  {
+    outcome_.message += std::string(" (the file is written; ") + ex.what() +
+                        " getting to the rest)";
+  }
+  catch(...)
+  {
+    outcome_.message += " (the file is written; something went wrong getting "
+                        "to the rest)";
+  }
   return true;
 }
 
