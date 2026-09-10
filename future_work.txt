@@ -485,11 +485,22 @@ app to run something their machine would take comfortably, and a user on an
 8 GiB laptop is allowed to ask for something it will not.
 
 WHAT IT WOULD TAKE: a settings surface in the app with a box that sets the
-ceiling, persisted the way G5e's recent-file list is persisted (G5-Q3 settles
-where that lives, so this entry inherits the answer rather than needing one).
+ceiling, persisted the way G5e's recent-file list is persisted. G5-Q3 settled
+where that lives and G5e LANDED it, so this entry now inherits a fact rather
+than an answer: `$XDG_CONFIG_HOME/nse/recent` (falling back to `$HOME/.config`),
+`%APPDATA%\nse\recent`, `~/Library/Application Support/nse/recent`, resolved in
+`main()` and handed to the model as a VALUE - which is the shape a ceiling would
+take too. What a settings file needs that the recent list does not is a
+key/value grammar; one path per line will not carry a second setting.
 The ceiling is a VALUE on the budget policy object precisely so that this is
 additive: no other file changes, and the refusal, its message and its cases are
 untouched.
+
+AND IT WOULD CARRY A SECOND CONTROL WHEN IT ARRIVES: the recent-file path
+itself, which G5e deliberately left as an environment variable
+(`NSE_RECENT_FILE`) on this entry's own precedent - the path is a value on the
+file model, so anything that sets it reaches no other file. One surface, two
+boxes; neither is worth a settings file on its own.
 
 AND THE SECOND STEP, IF IT IS EVER WANTED: default the ceiling to a fraction of
 physical memory rather than to a figure. That was G5-Q2's second candidate and

@@ -41,6 +41,12 @@ bool SourcePanel::draw(EditModel &model)
     return false;
   }
 
+  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
+  // (G5e-D3). Building the scope is what drops a refused entry and its message
+  // when a Revert, a New or an Open has replaced every field at once; it is
+  // also the only way to reach a box, so this is a rule a panel cannot forget.
+  const BoxScope boxes(boxes_, model);
+
   sim::SourceSpec &source = model.edit().source;
 
   enum_combo("kind", kKinds, source.kind);
@@ -53,31 +59,31 @@ bool SourcePanel::draw(EditModel &model)
   ImGui::SeparatorText("Energy");
   if(source.spectrum == sim::SpectrumKind::mono)
   {
-    double_box(boxes_, "energy (MeV)", source.energy_MeV);
+    double_box(boxes, "energy (MeV)", source.energy_MeV);
   }
   else
   {
     // The three Watt parameters, consumed only by this spectrum - the file
     // carries them either way, so this hides a control and not a value.
-    double_box(boxes_, "Watt a (MeV)", source.watt_a_MeV);
-    double_box(boxes_, "Watt b (1/MeV)", source.watt_b_per_MeV);
-    double_box(boxes_, "Watt e_max (MeV)", source.watt_e_max_MeV);
+    double_box(boxes, "Watt a (MeV)", source.watt_a_MeV);
+    double_box(boxes, "Watt b (1/MeV)", source.watt_b_per_MeV);
+    double_box(boxes, "Watt e_max (MeV)", source.watt_e_max_MeV);
     ImGui::SetItemTooltip("The sampling ceiling. Raising it costs nothing but "
                           "rejections; lowering it below the spectrum's tail "
                           "changes the source.");
   }
 
   ImGui::SeparatorText("Position (cm)");
-  double_box(boxes_, "x##pos", source.position.x);
-  double_box(boxes_, "y##pos", source.position.y);
-  double_box(boxes_, "z##pos", source.position.z);
+  double_box(boxes, "x##pos", source.position.x);
+  double_box(boxes, "y##pos", source.position.y);
+  double_box(boxes, "z##pos", source.position.z);
 
   if(source.kind == sim::SourceKind::pencil_beam)
   {
     ImGui::SeparatorText("Direction");
-    double_box(boxes_, "x##dir", source.direction.x);
-    double_box(boxes_, "y##dir", source.direction.y);
-    double_box(boxes_, "z##dir", source.direction.z);
+    double_box(boxes, "x##dir", source.direction.x);
+    double_box(boxes, "y##dir", source.direction.y);
+    double_box(boxes, "z##dir", source.direction.z);
     ImGui::TextDisabled("Normalised by compile(); a zero vector is refused.");
   }
 

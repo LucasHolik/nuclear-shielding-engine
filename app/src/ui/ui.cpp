@@ -1,5 +1,9 @@
 #include "ui/ui.hpp"
 
+#include "edit_model.hpp"
+#include "file_model.hpp"
+#include "run_controller.hpp"
+
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
@@ -42,9 +46,9 @@ void Ui::begin_frame()
 }
 
 void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
-              const PresetMaterials &materials, const StorageCask &cask,
+              const PresetMaterials &materials,
               const std::vector<StorageCask::Cell> &cells, EditModel &model,
-              RunController &controller)
+              RunController &controller, FileModel &files)
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
@@ -93,20 +97,25 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
       ImGui::DockBuilderDockWindow("Source", right_bottom);
       ImGui::DockBuilderDockWindow("Physics & VR", right_bottom);
       ImGui::DockBuilderDockWindow("Tallies", right_bottom);
+      // The tenth panel joins the same node (G5e-D4). Seven tabs is more than
+      // six and the argument is unchanged: a second column would take the
+      // Viewport below a third of the window, and these are panels a user opens
+      // one at a time. The focus cycle walks the coverage array, so it reaches
+      // this one with no edit at all - which is what A14's coverage assertion
+      // rests on.
+      ImGui::DockBuilderDockWindow("Files", right_bottom);
       ImGui::DockBuilderFinish(dockspace_id);
     }
   }
 
-  if(ImGui::BeginMainMenuBar())
-  {
-    if(ImGui::BeginMenu("Debug"))
-    {
-      ImGui::MenuItem("ImGui demo", nullptr, &show_imgui_demo_);
-      ImGui::MenuItem("ImPlot demo", nullptr, &show_implot_demo_);
-      ImGui::EndMenu();
-    }
-    ImGui::EndMainMenuBar();
-  }
+  // THE MENU BAR AND EVERYTHING RAISED BESIDE IT RUNS EVERY FRAME, which is
+  // exactly why the close guard lives here and not in the Files panel
+  // (G5e-D4): ImGui skips a docked window that is not the selected tab, so a
+  // modal opened from a panel body would never appear on a frame that panel was
+  // not showing.
+  draw_menu_bar();
+  run_file_command(files, model, controller);
+  draw_close_guard(files, model);
 
   const bool viewport_body = ImGui::Begin("Viewport");
   count(kViewport, viewport_body);
@@ -159,10 +168,11 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   count(kRun, run_panel_.draw(model, controller));
   count(kResults, results_panel_.draw(controller));
   count(kAttenuation, attenuation_panel_.draw(materials));
-  count(kGeometry, geometry_panel_.draw(model, cells, cask, controller));
+  count(kGeometry, geometry_panel_.draw(model, cells, controller));
   count(kSource, source_panel_.draw(model));
   count(kPhysics, physics_panel_.draw(model));
   count(kTallies, tallies_panel_.draw(model, controller));
+  count(kFiles, files_panel_.draw(files, model, controller));
 
   if(show_imgui_demo_)
   {
@@ -172,6 +182,193 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   {
     ImPlot::ShowDemoWindow(&show_implot_demo_);
   }
+}
+
+void Ui::draw_menu_bar()
+{
+  if(!ImGui::BeginMainMenuBar())
+    return;
+  if(ImGui::BeginMenu("File"))
+  {
+    // THE SAME FOUR COMMANDS THE PANEL CARRIES, and not a second
+    // implementation of them: a menu item RECORDS the command the panel's
+    // buttons record, and `run_file_command` below is the one place any of
+    // them happens. A menu is where a user looks first; the panel is where the
+    // path, the recent list and the messages are.
+    if(ImGui::MenuItem("New"))
+      files_panel_.request(FileCommand::create);
+    if(ImGui::MenuItem("Open"))
+      files_panel_.request(FileCommand::open);
+    ImGui::SetItemTooltip("Opens the path in the Files panel's field.");
+    // NOT GREYED ON `dirty()`, deliberately: the panel's Save button is not,
+    // and one command behaving differently on two surfaces is the thing
+    // recording a command rather than doing it exists to prevent. A Save with
+    // nothing to save costs one verified write; a Save with no path is refused
+    // with the sentence that says to use Save As.
+    if(ImGui::MenuItem("Save"))
+      files_panel_.request(FileCommand::save);
+    if(ImGui::MenuItem("Save As"))
+      files_panel_.request(FileCommand::save_as);
+    ImGui::EndMenu();
+  }
+  if(ImGui::BeginMenu("Debug"))
+  {
+    ImGui::MenuItem("ImGui demo", nullptr, &show_imgui_demo_);
+    ImGui::MenuItem("ImPlot demo", nullptr, &show_implot_demo_);
+    ImGui::EndMenu();
+  }
+  ImGui::EndMainMenuBar();
+}
+
+void Ui::run_file_command(FileModel &files, EditModel &model,
+                          RunController &controller)
+{
+  // TAKEN BEFORE THE PANEL DRAWS, so a button pressed in the Files panel is
+  // acted on at the START of the next frame and a menu item (drawn just above)
+  // in this one. One frame either way is invisible, and what it buys is that
+  // the command lands BEFORE the panels draw: an Open replaces the scenario,
+  // which bumps the model's generation, and every box is then re-seeded from
+  // the new file in the same frame rather than showing the old one once.
+  const FileCommand asked = files_panel_.take_command();
+
+  // NEW AND OPEN WITH A RUN IN FLIGHT RAISE THE SAME CONFIRM THE APPLY BUTTON
+  // DOES (G5e-D8): the run is discarded, and a result belongs to one scenario.
+  // What follows the confirm is G5-D5's sequence with its last step removed -
+  // cancel, wait, replace, and stop there, because opening a file is not
+  // asking for a run.
+  FileCommand command = asked;
+  if((asked == FileCommand::create || asked == FileCommand::open) &&
+     controller.busy())
+  {
+    pending_file_command_ = asked;
+    command = FileCommand::none;
+    ImGui::OpenPopup("Discard the run?");
+  }
+
+  // A CONFIRM DISMISSED WITHOUT AN ANSWER IS A NO. Escape closes an ImGui
+  // popup, and so does anything that moves the focus, so a request left
+  // standing here would be one a later frame could pick up out of nowhere.
+  // (`OpenPopup` above takes effect at once, so this cannot cancel the press
+  // that raised it.)
+  if(pending_file_command_ != FileCommand::none &&
+     !ImGui::IsPopupOpen("Discard the run?"))
+    pending_file_command_ = FileCommand::none;
+
+  if(ImGui::BeginPopupModal("Discard the run?", nullptr,
+                            ImGuiWindowFlags_AlwaysAutoResize))
+  {
+    ImGui::TextWrapped("A run is in flight. Loading another scenario stops it "
+                       "and throws away the histories run so far - a result "
+                       "belongs to one scenario. Nothing is started in its "
+                       "place.");
+    if(ImGui::Button("Discard the run"))
+    {
+      command = pending_file_command_;
+      pending_file_command_ = FileCommand::none;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Keep running"))
+    {
+      pending_file_command_ = FileCommand::none;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+
+  switch(command)
+  {
+  case FileCommand::none:
+    break;
+  case FileCommand::create:
+    files.create(model, controller);
+    files_panel_.set_path_field({});
+    break;
+  case FileCommand::open:
+    if(files.open(files_panel_.typed_path(), model, controller))
+      files_panel_.set_path_field(files.path());
+    break;
+  case FileCommand::save:
+    files.save(model);
+    break;
+  case FileCommand::save_as:
+    if(files.save_as(files_panel_.typed_path(), model))
+      files_panel_.set_path_field(files.path());
+    break;
+  }
+}
+
+void Ui::request_close_guard() { close_guard_open_ = true; }
+
+void Ui::draw_close_guard(FileModel &files, EditModel &model)
+{
+  if(close_guard_open_ && !ImGui::IsPopupOpen("Unsaved changes"))
+  {
+    // A FRESH GUARD SHOWS NO MESSAGE. `files.message()` is whatever the last
+    // file operation left - which may be an unrelated refusal from ten minutes
+    // ago - and a red line in a modal about closing would read as this guard's
+    // complaint.
+    close_guard_save_failed_ = false;
+    ImGui::OpenPopup("Unsaved changes");
+  }
+  if(!ImGui::BeginPopupModal("Unsaved changes", nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize))
+    return;
+
+  if(files.path().empty())
+    ImGui::TextWrapped("This scenario has never been saved. Type a path to "
+                       "save it to, or discard it.");
+  else
+    ImGui::TextWrapped("%s has unsaved changes.",
+                       files.path().string().c_str());
+
+  // SAVE AS's FIELD WHEN THERE IS NO PATH YET (G5e-D5), over the same buffer
+  // the Files panel edits - so what a user typed there is what this offers to
+  // save to.
+  if(files.path().empty())
+  {
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint(
+        "##close_guard_path", "path to save this scenario to",
+        files_panel_.path_field().data(), files_panel_.path_field().size());
+  }
+
+  if(ImGui::Button("Save"))
+  {
+    // THE ORDINARY SAVE PATH, so a save that is REFUSED (G5e-D1) leaves the
+    // window up with its message rather than quietly discarding what it could
+    // not write.
+    const bool saved = files.path().empty()
+                           ? files.save_as(files_panel_.typed_path(), model)
+                           : files.save(model);
+    close_guard_save_failed_ = !saved;
+    if(saved)
+    {
+      close_confirmed_ = true;
+      close_guard_open_ = false;
+      ImGui::CloseCurrentPopup();
+    }
+  }
+  ImGui::SameLine();
+  if(ImGui::Button("Discard"))
+  {
+    close_confirmed_ = true;
+    close_guard_open_ = false;
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::SameLine();
+  if(ImGui::Button("Cancel"))
+  {
+    close_guard_open_ = false;
+    ImGui::CloseCurrentPopup();
+  }
+
+  if(close_guard_save_failed_ && !files.message().empty())
+  {
+    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s",
+                       files.message().c_str());
+  }
+  ImGui::EndPopup();
 }
 
 void Ui::end_frame()

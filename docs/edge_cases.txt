@@ -3607,3 +3607,50 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   checked against. The floor stays at 3.24: ubuntu-24.04 ships CMake 3.28, where
   the policy does not exist, so a guarded `if(POLICY CMP0156)` would be inert on
   the hosted Linux jobs anyway.
+
+* A HEADLESS RUN LEAVES A FILE BEHIND, AND IT IS NOT THE ONE ANYBODY WAS ASKING
+  AFTER (Phase 9 G5e). The rule the stage ships is that a scripted pass
+  (`--frames`) never writes the app's RECENT-FILE list, and it is kept by
+  handing the file model no recent-file path at all rather than by a branch
+  inside a write - a model with no path writes nothing, whatever is done to it,
+  which is what lets a case assert it with no window. But the app does write a
+  file of its own in that pass: nothing sets `io.IniFilename`, so ImGui writes
+  its default `imgui.ini` into the working directory whenever the dock layout
+  has changed and its save timer has elapsed, which is why `.gitignore` carries
+  it.
+  ACCEPTABLE, and the distinction is the point rather than an evasion: that file
+  is the DOCK LAYOUT and it is wanted - an app that forgot where the user put
+  the panels every time would be worse - while the recent list is a record of
+  what a person opened, which a CI job has no business creating on a shared
+  runner. A gate that said "a headless run leaves no file behind" would be false
+  about the one file the app really does write and true only about the one
+  nobody was asking after, so the claim NAMES the recent file.
+
+* A RECENT-FILE WRITE THAT FAILS IS SILENT (Phase 9 G5e). The recent list is one
+  small text file of the app's own under the platform's config directory. An
+  unreadable one is an empty list rather than an error, and a WRITE that fails -
+  a read-only config directory, a full disk, a path that is a directory - is not
+  reported anywhere.
+  ACCEPTABLE, and it is the one place in this project where a failure is
+  deliberately swallowed, so the reason is written down rather than assumed. It
+  is the app's own bookkeeping and not the user's data (G1-D2's non-fatal
+  contract applied to the one file the app owns), there is nothing a user would
+  do about it, and the alternative is worse in a specific way: the write happens
+  at the END of a save that SUCCEEDED, so reporting it would replace "saved
+  /path/to/cask.nse" with a failure message about a file the user has never
+  heard of, about work that is safely on disk. The user's data is on the other
+  side of that line and is never silent: a scenario save reports every failure,
+  including one that only surfaces at the close of the stream.
+
+* A PATH WITH A NEWLINE IN IT IS NOT REMEMBERED (Phase 9 G5e). POSIX permits a
+  newline inside a filename, and the recent file is one path per line, so such a
+  path cannot be held in it. It is DROPPED rather than escaped or split: the
+  scenario itself opens, saves and runs exactly as any other, and the only
+  consequence is that it does not appear in the recent list.
+  ACCEPTABLE: a line-per-entry file that silently split such a path would offer
+  a recent entry that opens something ELSE, which is the one outcome worth
+  refusing here, and an escaping grammar is a format to get wrong in a file
+  whose whole value is that it is trivial. The rule is one predicate
+  (`is_one_line_path`) that both the remembering side and the writer go through,
+  so the list in memory and the file on disk cannot disagree about which paths
+  are holdable.

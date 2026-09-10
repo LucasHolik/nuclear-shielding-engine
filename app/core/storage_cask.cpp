@@ -1,9 +1,5 @@
 #include "storage_cask.hpp"
 
-#include "nse/sim/scenario_io.hpp"
-
-#include <exception>
-
 namespace nse::app
 {
 
@@ -26,34 +22,6 @@ constexpr std::array<float, 3> kPalette[] = {
 constexpr std::size_t kPaletteSize = std::size(kPalette);
 
 } // namespace
-
-StorageCask make_storage_cask(const std::filesystem::path &scenario_path)
-{
-  StorageCask cask;
-
-  try
-  {
-    cask.scenario = nse::sim::read_scenario_file(scenario_path);
-  }
-  catch(const std::exception &ex)
-  {
-    // No scenario means nothing to draw and nothing to list. The window still
-    // opens; the panel shows this.
-    cask.error = ex.what();
-    return cask;
-  }
-
-  // Everything the renderer and the Geometry panel need, lifted out of the
-  // scenario. Available with no nuclear data at all - and since G5d re-derived
-  // by the frame loop whenever the model's shells move, which is why it is a
-  // function of a Scenario rather than four lines of this one.
-  cask.cells = scenario_cells(cask.scenario);
-
-  // AND THAT IS ALL IT DOES SINCE G5b. validate() and compile() used to run
-  // here; they belong to the RunController now (G5-D5), which owns the app's
-  // one compiled run and reports what those two say through G5-D4's fence.
-  return cask;
-}
 
 std::vector<StorageCask::Cell>
 scenario_cells(const nse::sim::Scenario &scenario)

@@ -63,9 +63,20 @@
 # ENFORCEMENT of the pool multiplication to this stage; the arithmetic it
 # enforces on is `sim::run_footprint`, so this file is a policy over an engine
 # function rather than a fourth transcription of it.
+# G5e ADDS THE `file_model`: new, open, save, save-as and the recent list, over
+# the canonical writer G1 committed to. It is the app's ONE loader - the
+# startup load goes through the same `open()` a user's does, so there is one
+# error surface - and its save is VERIFIED: the canonical bytes are written to a
+# string, read back and compared with `Scenario::operator==` before the target
+# file is opened, so the round-trip property the engine states for every
+# scenario validate() accepts is CHECKED for the ones it does not (a box can
+# type a name with an edge space, and the reader trims). It is in the core for
+# the reason everything else here is: every refusal has a case, and none of them
+# needs a window.
 add_library(nse_app_core STATIC
   budget.cpp
   edit_model.cpp
+  file_model.cpp
   preset_materials.cpp
   results_export.cpp
   results_view.cpp

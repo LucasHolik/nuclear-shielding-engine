@@ -75,7 +75,7 @@ void dose_table_combo(const char *label, std::string &field)
 // least two are validate()'s rules (R28), reported in the Run panel's list -
 // this editor does not silently sort, because a sort would move a number the
 // user typed somewhere they did not put it.
-void edges_editor(NumberBoxes &boxes, const char *id,
+void edges_editor(const BoxScope &boxes, const char *id,
                   std::vector<double> &edges)
 {
   ImGui::PushID(id);
@@ -100,13 +100,14 @@ void edges_editor(NumberBoxes &boxes, const char *id,
   {
     edges.erase(edges.begin() + static_cast<std::ptrdiff_t>(remove_index));
     // The boxes are keyed by row, so dropping one re-points every box after it
-    // (see NumberBoxes::clear).
+    // (see BoxScope::clear).
     boxes.clear();
   }
   ImGui::PopID();
 }
 
-void flux_tally(NumberBoxes &boxes, const char *name, sim::FluxTallySpec &spec)
+void flux_tally(const BoxScope &boxes, const char *name,
+                sim::FluxTallySpec &spec)
 {
   ImGui::PushID(name);
   ImGui::Checkbox(name, &spec.enabled);
@@ -131,13 +132,19 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
     return false;
   }
 
+  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
+  // (G5e-D3). Building the scope is what drops a refused entry and its message
+  // when a Revert, a New or an Open has replaced every field at once; it is
+  // also the only way to reach a box, so this is a rule a panel cannot forget.
+  const BoxScope boxes(boxes_, model);
+
   sim::TallySpec &tallies = model.edit().tallies;
 
   ImGui::SeparatorText("Per-cell");
   ImGui::Checkbox("energy deposition", &tallies.deposition);
-  flux_tally(boxes_, "photon flux", tallies.photon);
-  flux_tally(boxes_, "neutron flux", tallies.neutron);
-  flux_tally(boxes_, "electron flux", tallies.electron);
+  flux_tally(boxes, "photon flux", tallies.photon);
+  flux_tally(boxes, "neutron flux", tallies.neutron);
+  flux_tally(boxes, "electron flux", tallies.electron);
 
   ImGui::SeparatorText("Mesh");
   sim::MeshTallySpec &mesh = tallies.mesh;
@@ -146,17 +153,17 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
   enum_combo("mesh species", kMeshSpecies, mesh.species);
   enum_combo("mesh mode", kMeshModes, mesh.mode);
   ImGui::TextDisabled("low corner (cm)");
-  double_box(boxes_, "x##lo", mesh.lo_cm.x);
-  double_box(boxes_, "y##lo", mesh.lo_cm.y);
-  double_box(boxes_, "z##lo", mesh.lo_cm.z);
+  double_box(boxes, "x##lo", mesh.lo_cm.x);
+  double_box(boxes, "y##lo", mesh.lo_cm.y);
+  double_box(boxes, "z##lo", mesh.lo_cm.z);
   ImGui::TextDisabled("high corner (cm)");
-  double_box(boxes_, "x##hi", mesh.hi_cm.x);
-  double_box(boxes_, "y##hi", mesh.hi_cm.y);
-  double_box(boxes_, "z##hi", mesh.hi_cm.z);
-  size_box(boxes_, "nx", mesh.nx);
-  size_box(boxes_, "ny", mesh.ny);
-  size_box(boxes_, "nz", mesh.nz);
-  size_box(boxes_, "max accumulators", mesh.max_accumulators);
+  double_box(boxes, "x##hi", mesh.hi_cm.x);
+  double_box(boxes, "y##hi", mesh.hi_cm.y);
+  double_box(boxes, "z##hi", mesh.hi_cm.z);
+  size_box(boxes, "nx", mesh.nx);
+  size_box(boxes, "ny", mesh.ny);
+  size_box(boxes, "nz", mesh.nz);
+  size_box(boxes, "max accumulators", mesh.max_accumulators);
   ImGui::SetItemTooltip("A COMPATIBILITY CONSTANT as well as a knob: committed "
                         "scenarios carry the number rather than the word "
                         "'default', so this is what a file says and not what "
@@ -165,7 +172,7 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
   dose_table_combo("mesh dose table", mesh.dose_table);
   if(ImGui::TreeNode("mesh energy edges (MeV)"))
   {
-    edges_editor(boxes_, "mesh", mesh.edges_MeV);
+    edges_editor(boxes, "mesh", mesh.edges_MeV);
     ImGui::TreePop();
   }
 
@@ -221,7 +228,7 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
   // middle one.
   if(enum_combo("slice axis", kAxes, request.mesh_axis))
     controller.request_mesh_axis(request.mesh_axis);
-  if(size_box(boxes_, "slice index", request.mesh_index))
+  if(size_box(boxes, "slice index", request.mesh_index))
     controller.request_mesh_slice(request.mesh_axis, request.mesh_index);
   if(const RunSnapshot *frame = controller.frame();
      frame != nullptr && frame->mesh.available)
@@ -257,10 +264,9 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
   // and are NOT on macOS, where `size_t` is `unsigned long` and `uint64_t` is
   // `unsigned long long` - so a `size_t` field handed to `u64_box` is a
   // compile error on the one platform this stage has never been built on.
-  u64_box(boxes_, "max histories", tracks.caps.max_histories);
-  size_box(boxes_, "max vertices per track",
-           tracks.caps.max_vertices_per_track);
-  size_box(boxes_, "max vertices", tracks.caps.max_vertices);
+  u64_box(boxes, "max histories", tracks.caps.max_histories);
+  size_box(boxes, "max vertices per track", tracks.caps.max_vertices_per_track);
+  size_box(boxes, "max vertices", tracks.caps.max_vertices);
   ImGui::SetItemTooltip("Both of the recorder's arrays are reserved from this, "
                         "and the reduction holds one recorder per pool slot as "
                         "well as the master - so this box is the one that can "

@@ -78,6 +78,7 @@ add_executable(nse_tests
   cli/test_cli_io.cpp
   app/test_budget.cpp
   app/test_edit_model.cpp
+  app/test_file_model.cpp
   app/test_storage_cask.cpp
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
@@ -643,9 +644,26 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # `start()` alone, so an axis chosen after a run had ended left an index the new
 # axis does not have and the export wrote a header with no rows. It is an
 # EXPORT case because the CSV is where a user meets it; the controller's own
-# case grew an arm rather than a case. For 704. It moves again at the stage's
-# close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 704)
+# case grew an arm rather than a case. For 704.
+#
+# G5e ADDS FIFTEEN. Fourteen are the file model's (tests/app/test_file_model.
+# cpp) and one is the edit model's. THE VERIFIED SAVE IS SIX OF THEM, which is
+# the part's whole reason for existing: the round trip through the real
+# filesystem, the open that inverts it, the ONE scenario a G5d box can type that
+# would not survive (a name with an edge space, refused with the target file
+# untouched), the difference message naming a field where it can, the two
+# unwritable scenarios that throw rather than coming back changed, and the
+# reader's four failure modes with the LINE NUMBER on the one that has one. NEW
+# IS TWO - that it validates, compiles and round-trips, and that it is untitled
+# and clean. THE DISCARD IS TWO - that an Open leaves `can_export()` false, and
+# the `[threads]` one below. THE RECENT LIST IS FOUR - the cap, the
+# de-duplication and the prune; the entry that is not one line; the unreadable
+# file that is an empty list rather than an error; and the headless model that
+# is handed no path and writes nothing. The edit model's one is the box
+# generation (G5e-D3): a refused "12abc" cannot outlive the scenario it was
+# typed against, and an ordinary edit does not clear it. For 719. It moves again
+# at the stage's close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 719)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -721,7 +739,17 @@ set(NSE_CATCH_CASE_FLOOR 704)
 # run with an Apply outstanding, which is where a controller holding a REFERENCE
 # to the model's scenario rather than a copy would read freed memory. 34 cases
 # carry the tag: the 30 above plus 4 in tests/app/test_edit_model.cpp.
-set(NSE_THREADS_CASE_FLOOR 34)
+#
+# G5e ADDS ONE, and it is the only case in the part that needs the tag: an OPEN
+# during a live run (G5e-D8). Replacing the scenario is safe by construction
+# since G5d-D1 and the case for that is already above; what is new is the
+# DISCARD, which drops the compiled RunSetup a worker is writing through - so it
+# is a request rather than an act (cancel, wait, drop) and TSan is what can see
+# a version of it that got the order wrong. Nothing else in the part is
+# threaded: a save, a read and a recent list are idle-side operations over a
+# file. 35 cases carry the tag: the 34 above plus 1 in
+# tests/app/test_file_model.cpp.
+set(NSE_THREADS_CASE_FLOOR 35)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
