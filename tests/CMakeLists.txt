@@ -671,8 +671,19 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # save into `ok == false` and left the model dirty - and drawing it, unfenced,
 # in the Files panel and the close guard. One function answers all three now,
 # and the case pins that it is total and that the save's messages go through it.
-# For 720. It moves again at the stage's close, recomputed the same way.
-set(NSE_CATCH_CASE_FLOOR 720)
+# For 720.
+#
+# AND G5e's SECOND REVIEW PASS ADDS ONE: that the PLANE a user picked goes with
+# the scenario it was picked out of. `discard_run()` dropped the result, the
+# picture and the compiled setup and left `mesh_index_chosen_` standing, so an
+# Open carried a plane index into a mesh the new file does not have - which the
+# Results panel draws nothing of and `write_mesh_slice_csv` answers with a
+# header and no rows, the same silence G5d's third review pass closed for an
+# axis change. The case runs a 32-plane mesh, picks plane 12, opens a 4-plane
+# one and requires the next run's slice to be available at the middle plane -
+# all four of those checks fail over the implementation as it shipped.
+# For 721. It moves again at the stage's close, recomputed the same way.
+set(NSE_CATCH_CASE_FLOOR 721)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

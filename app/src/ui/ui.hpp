@@ -182,8 +182,10 @@ private:
   static constexpr int kFocusDwellFrames = 5;
   int focus_frame_ = 0;
 
-  // A New or an Open that is waiting for the "discard the run?" confirm.
-  FileCommand pending_file_command_ = FileCommand::none;
+  // A New or an Open that is waiting for the "discard the run?" confirm - the
+  // whole request, because a press that named a file has to still be about THAT
+  // file when the confirm is answered a few frames later.
+  FileRequest pending_file_request_;
   bool close_guard_open_ = false;
   bool close_confirmed_ = false;
   // Did a save PRESSED IN THE GUARD fail? The guard draws the file

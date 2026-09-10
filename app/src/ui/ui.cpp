@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <utility>
 
 namespace nse::app
 {
@@ -229,19 +231,25 @@ void Ui::run_file_command(FileModel &files, EditModel &model,
   // the command lands BEFORE the panels draw: an Open replaces the scenario,
   // which bumps the model's generation, and every box is then re-seeded from
   // the new file in the same frame rather than showing the old one once.
-  const FileCommand asked = files_panel_.take_command();
+  const FileRequest asked = files_panel_.take_request();
 
   // NEW AND OPEN WITH A RUN IN FLIGHT RAISE THE SAME CONFIRM THE APPLY BUTTON
   // DOES (G5e-D8): the run is discarded, and a result belongs to one scenario.
   // What follows the confirm is G5-D5's sequence with its last step removed -
   // cancel, wait, replace, and stop there, because opening a file is not
   // asking for a run.
-  FileCommand command = asked;
-  if((asked == FileCommand::create || asked == FileCommand::open) &&
+  //
+  // THE WHOLE REQUEST IS HELD, NOT ONLY THE COMMAND, because a recent entry
+  // names its own file (see `FileRequest`) and a confirm answered three frames
+  // later must open THAT file - not whatever the field has been spelled with in
+  // the meantime.
+  FileRequest request = asked;
+  if((asked.command == FileCommand::create ||
+      asked.command == FileCommand::open) &&
      controller.busy())
   {
-    pending_file_command_ = asked;
-    command = FileCommand::none;
+    pending_file_request_ = asked;
+    request = FileRequest{};
     ImGui::OpenPopup("Discard the run?");
   }
 
@@ -250,9 +258,9 @@ void Ui::run_file_command(FileModel &files, EditModel &model,
   // standing here would be one a later frame could pick up out of nowhere.
   // (`OpenPopup` above takes effect at once, so this cannot cancel the press
   // that raised it.)
-  if(pending_file_command_ != FileCommand::none &&
+  if(pending_file_request_.command != FileCommand::none &&
      !ImGui::IsPopupOpen("Discard the run?"))
-    pending_file_command_ = FileCommand::none;
+    pending_file_request_ = FileRequest{};
 
   if(ImGui::BeginPopupModal("Discard the run?", nullptr,
                             ImGuiWindowFlags_AlwaysAutoResize))
@@ -263,20 +271,29 @@ void Ui::run_file_command(FileModel &files, EditModel &model,
                        "place.");
     if(ImGui::Button("Discard the run"))
     {
-      command = pending_file_command_;
-      pending_file_command_ = FileCommand::none;
+      request = std::move(pending_file_request_);
+      pending_file_request_ = FileRequest{};
       ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
     if(ImGui::Button("Keep running"))
     {
-      pending_file_command_ = FileCommand::none;
+      pending_file_request_ = FileRequest{};
       ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
   }
 
-  switch(command)
+  // THE FILE THE PRESS NAMED, or the field when it named none. A press that
+  // carries a path carries the path ITSELF - never its spelling - so a recent
+  // entry opens the file it lists rather than whatever a narrow conversion and
+  // a 512-character buffer make of it. Read where it is USED and not once a
+  // frame: the ordinary frame asks for no file at all.
+  const auto target = [&] {
+    return request.path.empty() ? files_panel_.typed_path() : request.path;
+  };
+
+  switch(request.command)
   {
   case FileCommand::none:
     break;
@@ -285,14 +302,14 @@ void Ui::run_file_command(FileModel &files, EditModel &model,
     files_panel_.set_path_field({});
     break;
   case FileCommand::open:
-    if(files.open(files_panel_.typed_path(), model, controller))
+    if(files.open(target(), model, controller))
       files_panel_.set_path_field(files.path());
     break;
   case FileCommand::save:
     files.save(model);
     break;
   case FileCommand::save_as:
-    if(files.save_as(files_panel_.typed_path(), model))
+    if(files.save_as(target(), model))
       files_panel_.set_path_field(files.path());
     break;
   }

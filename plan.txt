@@ -10433,3 +10433,49 @@ The Catch floor moved by the one case that pins `path_text` (719 -> 720); the
 WHAT IT LEAVES OWING is the part's list unchanged - and the two findings above
 bite on WINDOWS, which is the platform in that list, so they are closed by
 construction here exactly as fix 6 was.
+
+A SECOND REVIEW PASS, over the same diff plus the first pass's own commit, and
+against the CODE rather than against the record. Two findings, neither from a
+failing test, and one shape between them: G5e-D8 says a result does not outlive
+the scenario it belongs to, and the part closed that door for the result, the
+picture and the compiled setup while leaving two things beside them standing.
+  THE PLANE A USER PICKED SURVIVED THE SCENARIO IT WAS PICKED OUT OF.
+  `discard_run()` left `mesh_index_chosen_` set, and "an explicit choice is
+  never overridden" (G5d-D8) is a rule about ONE scenario being recompiled - a
+  plane is an INDEX INTO A MESH, so across a New or an Open it indexes a mesh
+  that no longer exists. Plane 12 carried into a 4-plane mesh is
+  `available == false` and no rows: a Results slice that draws nothing and a
+  mesh-slice CSV with a header and no rows, unexplained. That is the silence
+  G5d's THIRD review pass closed for an axis change, reached from the other side
+  - that one was the axis moving under a fixed mesh, this is the mesh moving
+  under a fixed plane. The plane now goes with the run; the AXIS stays, on
+  `request_mesh_axis`'s own distinction between a way up and a plane.
+  AND A RECENT ENTRY OPENED THE SPELLING OF ITS PATH RATHER THAN THE PATH. The
+  press put the entry through `set_path_field` and recorded a bare `open`, so
+  the target was read back out of the 512-character field with `typed_path()` -
+  a round trip through the one conversion this stage already knows can fail
+  (`path_text` degrades to UTF-8 and then to a fixed phrase), and through a
+  truncation that is reachable on every platform. A path re-read from either is
+  a DIFFERENT FILE, which is exactly what `is_one_line_path` refuses one file
+  over: the list took care not to hold a path it could not spell, and the panel
+  then spelled every path anyway. A press now records the FILE as well as the
+  command (`FileRequest`, an empty path meaning "the field"), the pending
+  confirm holds the whole request so an answer three frames later is about the
+  file that was pressed, and `typed_path()` is total - `path_text`'s contract in
+  the other direction, and G5-D4's rule in the one place the first pass did not
+  reach.
+The Catch floor moved by the one case that pins the discarded plane (720 ->
+721), and that case FAILS over the implementation as it shipped - stated because
+the first pass's own third finding was an assertion that passed over a broken
+one. The `[threads]` and process floors did not move. RUN: the Release suite
+app-OFF before, the Release suite app-ON under `-Werror` after (775 ctest, 721
+Catch, 35 `[threads]`), `engine-headless` in full, the Debug BUILD under
+`-Werror` and that binary's `[app]` cases (92 of them, green, with the
+energy-conservation assertion compiled in), app-smoke by hand in both data arms
+with all TEN panels non-zero, the recent-file rule end to end, and `lint` in
+full. WHAT IT LEAVES OWING is the part's list plus one: the REST of the Debug
+leg's test run, which on this container is hours rather than minutes and is
+recorded as owed rather than waited out (changes.txt says what that does and
+does not leave unchecked); both sanitiser jobs; any
+compilation on Windows or macOS - where finding 2's worse half bites, closed by
+construction here - and a hosted CI dispatch.
