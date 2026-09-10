@@ -594,6 +594,15 @@ endif()
 # `if(TARGET nse_app)` now holds eight cases rather than three - three plus
 # five - which is the only line in this paragraph that changed, and the
 # arithmetic it has to agree with.
+# G5f A14 ADDS NO PROCESS CASE EITHER, and the reason is stated so the absence
+# is not read as an oversight: the part's one behaviour of `nse_app` is the
+# coverage ASSERTION - exit 1 naming every panel that never drew in the docked
+# layout - and asserting it needs a window, a GL context and the panels drawn,
+# which every case in this block is chosen NOT to need ("cases that refuse
+# BEFORE the window is opened"). It is pinned where a window exists: the
+# app-smoke job's two arms, whose exit code IS the assertion (G5f-D1), and the
+# two probes A14 drove and recorded (a panel skipped in the focus cycle, and
+# `--frames 1`). The floor does not move.
 set(NSE_PROCESS_CASE_FLOOR 38)
 # THE CATCH FLOOR IS RECOMPUTED HERE RATHER THAN NUDGED (Phase 9 G5-O7), and
 # what it cost to leave it alone is the reason: 450 was set when it was the lean

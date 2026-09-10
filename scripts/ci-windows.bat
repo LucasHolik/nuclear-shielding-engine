@@ -17,7 +17,8 @@ rem                      plus the cross-thread-count CSV comparison (~16 s)
 rem     debug-build      Debug + /WX (per-history energy-conservation audit)
 rem There is no app-smoke job here (CI does not run one on Windows either);
 rem on a desktop you can smoke it by hand, in the scripted form the Linux and
-rem macOS jobs run (Phase 9 G5-D8 - a real run, then a coverage line per panel):
+rem macOS jobs run (Phase 9 G5-D8 - a real run, then a coverage line per panel,
+rem and since G5f-D1 exit 1 naming any panel that never drew):
 rem     build-ci\win\app\Release\nse_app.exe --frames 200 --scenario examples\cask.nse --autorun 200
 rem
 rem Build dirs (build-ci\win*) match the gitignored build*/ pattern and are
@@ -204,6 +205,7 @@ echo Aliases:  test        headless         debug
 echo Options:  --clean     delete the ci build dirs first (fresh configure)
 echo           --help      show this help
 echo.
-echo Build dirs: build-ci\win, build-ci\win-headless. App smoke by hand:
+echo Build dirs: build-ci\win, build-ci\win-headless. App smoke by hand (exit 1
+echo names any panel that never drew):
 echo     build-ci\win\app\Release\nse_app.exe --frames 200 --scenario examples\cask.nse --autorun 200
 exit /b 0

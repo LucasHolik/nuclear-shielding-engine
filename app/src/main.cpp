@@ -182,16 +182,20 @@ std::filesystem::path resolve_recent_file()
 // WHAT THE SCRIPTED PASS LEAVES BEHIND (G5-D8). One line per panel with how
 // many frames it drew, plus the run's terminal state - printed at exit, to
 // stdout, because it is a report rather than a complaint (the GL error count
-// keeps stderr).
+// and the coverage failures keep stderr).
 //
 // BOTH NUMBERS ARE PRINTED, and their difference is the point: a panel that was
 // never the selected tab has `calls` frames and no `bodies`, which is
 // indistinguishable from "not drawn at all" if only one of them is reported.
-// A14 is where these become assertions; here they are printed.
+// Both count frames IN THE DOCKED LAYOUT, which is every frame but the first
+// (ui.hpp says why), so `calls` reads one short of the frame budget.
+// The report is printed FIRST AND IN FULL, so a red run still shows the whole
+// table; `report_uncovered` below is the assertion over it.
 void report_coverage(const nse::app::Ui &ui, long frames,
                      const nse::app::RunController &controller)
 {
-  std::printf("frame coverage over %ld frame(s):\n", frames);
+  std::printf("frame coverage over %ld frame(s), the first not counted:\n",
+              frames);
   for(const nse::app::Ui::PanelCoverage &panel : ui.coverage())
   {
     std::printf("  panel %-12s calls %ld bodies %ld\n", panel.name, panel.calls,
@@ -210,6 +214,40 @@ void report_coverage(const nse::app::Ui &ui, long frames,
           controller.progress().histories_requested));
   if(!controller.message().empty())
     std::printf("run message: %s\n", controller.message().c_str());
+}
+
+// THE COVERAGE ASSERTION, AND IT IS THE BINARY'S (Phase 9 G5f-D1, V-P9j). In
+// a scripted pass every panel that exists must have run its body in the
+// docked layout at least once; one line to stderr per panel that did not, and
+// the caller exits 1 - the code a GL error exits with, from the same block,
+// and distinct from usage's 2. Returns true when something was uncovered.
+//
+// HERE RATHER THAN IN THE FOUR JOB BODIES that run the pass (ci.yml and the
+// three runners that hold one), because a shell grep over the printed lines
+// would be four copies of one rule in two dialects plus a fifth spelling of
+// the panel count that no static_assert reaches - and `ci parity` reads job
+// names, never a body, so a copy that drifted would be caught by nothing. The
+// binary already holds both numbers per panel and already knows it is a
+// scripted pass. The two platforms that smoke BY HAND (macOS, Windows) get the
+// assertion for free the same way.
+//
+// WHAT IT DOES NOT ASSERT: that the run finished (see report_coverage). And an
+// interactive session never reaches this - it never cycles, so a tab the user
+// did not open is not a failure.
+bool report_uncovered(const nse::app::Ui &ui)
+{
+  bool uncovered = false;
+  for(const nse::app::Ui::PanelCoverage &panel : ui.coverage())
+  {
+    if(panel.bodies > 0)
+      continue;
+    uncovered = true;
+    std::fprintf(stderr,
+                 "panel %s never drew in the docked layout (calls %ld, "
+                 "bodies %ld)\n",
+                 panel.name, panel.calls, panel.bodies);
+  }
+  return uncovered;
 }
 
 } // namespace
@@ -445,12 +483,21 @@ int main(int argc, char **argv)
     controller.poll();
     report_coverage(ui, rendered, controller);
 
+    // THE TWO THINGS A SCRIPTED PASS CAN FAIL ON, both reported before either
+    // returns, so a run that did both says both. The coverage assertion is
+    // made only under `--frames` - the same condition that turned the focus
+    // cycle on - because it is the cycle it checks.
+    bool failed = false;
+    if(frames >= 0 && report_uncovered(ui))
+      failed = true;
     if(nse::app::Window::gl_error_count() > 0)
     {
       std::fprintf(stderr, "%d GL error(s) reported during the run\n",
                    nse::app::Window::gl_error_count());
-      return 1;
+      failed = true;
     }
+    if(failed)
+      return 1;
   }
   catch(const std::exception &e)
   {

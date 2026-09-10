@@ -364,7 +364,9 @@ cannot run in Docker from a Mac. Reproduces the `windows-latest` CI leg
 multi-config build tree) and `engine-headless`. Build dirs are
 `build-ci\win*`. There is no app-smoke job (CI doesn't run one on Windows
 either); smoke by hand with the scripted form the other platforms run:
-`build-ci\win\app\Release\nse_app.exe --frames 200 --scenario examples\cask.nse --autorun 200`.
+`build-ci\win\app\Release\nse_app.exe --frames 200 --scenario examples\cask.nse --autorun 200`
+— the binary itself exits 1 naming any panel that never drew, so the by-hand
+run is the same check the hosted one is.
 
 ```bat
 scripts\ci-windows.bat            :: build-test + engine-headless + debug-build
@@ -389,4 +391,8 @@ scripts\ci-windows.bat --help
 - **`--run` needs a display.** For a headless smoke check use
   `./build/app/nse_app --frames N --autorun N` instead: `--frames` is the hard
   bound that makes the app terminate, `--autorun` starts a real run once the
-  window is up, and the app prints a frame-coverage line per panel at exit.
+  window is up, and the app prints a frame-coverage line per panel at exit —
+  and exits 1 naming any panel that never drew in the docked layout, so the
+  pass is an assertion and not a printout (the focus cycle reaches the last
+  panel on frame 45, so 46 is the smallest budget that passes clean; the CI
+  jobs use 200).

@@ -125,8 +125,12 @@ smoke hook, and a quick sanity check. `nse_app --autorun N` starts a run of N
 histories once the window is up, and at exit the app prints how many frames
 each panel drew plus the run's terminal state; `--frames` stays the hard bound
 and `--autorun` never extends it, so a run the budget cut short says so rather
-than hanging. `nse_app --scenario FILE` selects a scenario; the default is
-`examples/cask.nse`.
+than hanging. A scripted pass also **asserts** that every panel drew at least
+once in the docked layout: one line on stderr per panel that did not, and exit
+1 (the first frame, on which ImGui draws every window before the layout has
+placed it, is not counted; the focus cycle reaches the tenth panel on frame
+45, so a budget under 46 fails). `nse_app --scenario FILE` selects a scenario;
+the default is `examples/cask.nse`.
 
 ## Running a scenario from the command line
 
