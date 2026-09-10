@@ -683,11 +683,31 @@ TEST_CASE("controller: choosing a slice axis is not choosing a plane",
   CHECK(controller.request().mesh_index == 8);
   REQUIRE(drain(controller));
 
+  // AND IT RE-RESOLVES WHEN THE AXIS MOVES, NOT ONLY AT THE NEXT start() - the
+  // third review pass's finding, and the one that reaches a user without any
+  // second run at all. The run above has ENDED at z:8 (the middle of 16), and
+  // once it has, no further callback is ever made: an index left standing
+  // across an axis change is the index the label shows and the index the EXPORT
+  // writes, and 8 is a plane x does not have. So the answer here is the middle
+  // of x, in the same press.
+  controller.request_mesh_axis(nse::sim::MeshAxis::x);
+  CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
+  CHECK(controller.request().mesh_index == 2);
+  // The picture is still the finished run's own plane - a request moved after a
+  // run has ended changes the label and the export and nothing else
+  // (docs/edge_cases.txt) - and what matters is that the request it changes to
+  // is a plane the mesh HAS.
+  REQUIRE(controller.frame() != nullptr);
+  CHECK(controller.request().mesh_index <
+        nse::app::mesh_planes(*controller.invariants(),
+                              controller.request().mesh_axis));
+
   // A PLANE THE USER PICKED STILL SURVIVES ONE, which is the half that was
-  // already right: an axis change carries an explicit choice across and start()
-  // leaves it alone.
+  // already right: an axis change carries an explicit choice across, and
+  // neither the change nor start() overrides it.
   controller.request_mesh_slice(nse::sim::MeshAxis::y, 3);
   controller.request_mesh_axis(nse::sim::MeshAxis::x);
+  CHECK(controller.request().mesh_index == 3);
   REQUIRE(controller.start(scenario));
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_index == 3);

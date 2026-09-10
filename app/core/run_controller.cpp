@@ -287,11 +287,10 @@ bool RunController::start(sim::Scenario scenario)
     RunInvariants invariants =
         read_invariants(*setup_, scenario.histories, parameters_.chunk);
     // THE DEFAULT PLANE IS THE CLI'S MIDDLE ONE (G5d-D8), resolved HERE because
-    // this is the first moment the plane count exists - it is a function of a
+    // this is the FIRST moment the plane count exists - it is a function of a
     // compiled grid, and `SnapshotRequest`'s zero is a request made before
     // there was one. An explicit choice is never overridden by a recompile.
-    if(!mesh_index_chosen_ && invariants.has_mesh)
-      request_.mesh_index = mesh_planes(invariants, request_.mesh_axis) / 2;
+    resolve_default_mesh_index(invariants);
     publisher_ = std::make_unique<SnapshotPublisher>(std::move(invariants));
     publisher_->request_mesh_slice(request_.mesh_axis, request_.mesh_index);
     publisher_->request_track_budget(request_.max_tracks);
@@ -433,13 +432,37 @@ void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
 void RunController::request_mesh_axis(sim::MeshAxis axis)
 {
   // NO `mesh_index_chosen_` HERE, and that is the whole of it: an axis is not a
-  // plane. The index in flight is carried over so the run that is going keeps
-  // showing something, and the next start() resolves the middle plane OF THIS
-  // AXIS unless the user has picked one - which is what G5d-D8 says and what
-  // routing this through request_mesh_slice quietly stopped being true.
+  // plane. What the user has CHOSEN is carried across unchanged; what they have
+  // not chosen is re-resolved for the axis they are now looking at.
   request_.mesh_axis = axis;
+
+  // AND IT IS RESOLVED THE MOMENT THE AXIS MOVES, not only at the next start().
+  // The plane count exists from the first compiled run onwards, so a default
+  // left standing after one is an index that means something else on the new
+  // axis: on a 4x8x16 mesh the z default is 8, and 8 is past the end of x. The
+  // run that has ended publishes no further callback, so nothing would have
+  // corrected it - the label, and the EXPORT that follows the request, would
+  // have carried a plane the mesh does not have, and `write_mesh_slice_csv`
+  // answers one of those with a header and no rows.
+  if(const RunInvariants *compiled = invariants(); compiled != nullptr)
+    resolve_default_mesh_index(*compiled);
+
   if(publisher_ != nullptr)
     publisher_->request_mesh_slice(axis, request_.mesh_index);
+}
+
+void RunController::resolve_default_mesh_index(const RunInvariants &invariants)
+{
+  // ONE DEFINITION OF "THE DEFAULT PLANE", read by start() and by an axis
+  // change alike: the two places that know a plane count are the two places
+  // this can be answered, and a second spelling of `planes / 2` in either of
+  // them is the drift G3c-D11 exists to prevent.
+  //
+  // A CHOICE IS NEVER OVERRIDDEN (G5d-D8), which is what the flag is for, and a
+  // scenario with no mesh has no plane to resolve.
+  if(mesh_index_chosen_ || !invariants.has_mesh)
+    return;
+  request_.mesh_index = mesh_planes(invariants, request_.mesh_axis) / 2;
 }
 
 void RunController::request_track_budget(std::size_t max_tracks)
