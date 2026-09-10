@@ -96,6 +96,26 @@ struct FileOutcome
 // clothes as the empty one above.
 sim::Scenario new_scenario();
 
+// --- naming a path in something a person reads (G5-D4) ---------------------
+
+// The text a MESSAGE, A LABEL OR A FIELD shows for `path`, and it NEVER THROWS.
+//
+// `std::filesystem::path::string()` converts a native path to the host's narrow
+// encoding and can throw on Windows for one it cannot represent - a path a user
+// can genuinely reach a file with. Every caller here is either composing a
+// message about an operation that has ALREADY SUCCEEDED or drawing inside the
+// frame loop, and in both places a throw is the wrong answer twice over: it
+// would report a save that is safely on disk as a failure, and it would take
+// the window down over the SPELLING of a name rather than over anything to do
+// with the file. So this falls back to the path's own UTF-8 spelling and, if
+// even that will not convert, to a fixed phrase - a message that names the file
+// less exactly is still a message, and an exception out of a panel is not.
+//
+// IT IS A CORE FUNCTION AND NOT A PANEL'S HELPER, on G5-D2's review test: the
+// Files panel draws paths it was handed, and the answer to "what does this path
+// look like" is the file model's the way every other answer it draws is.
+std::string path_text(const std::filesystem::path &path);
+
 // --- the verified save (G5e-D1) --------------------------------------------
 
 // Write `scenario` to `path`: canonical bytes, read back, compared, and only

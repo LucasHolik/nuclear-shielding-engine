@@ -320,7 +320,7 @@ void Ui::draw_close_guard(FileModel &files, EditModel &model)
                        "save it to, or discard it.");
   else
     ImGui::TextWrapped("%s has unsaved changes.",
-                       files.path().string().c_str());
+                       path_text(files.path()).c_str());
 
   // SAVE AS's FIELD WHEN THERE IS NO PATH YET (G5e-D5), over the same buffer
   // the Files panel edits - so what a user typed there is what this offers to
@@ -389,9 +389,9 @@ void Ui::cycle_focus()
 {
   // SetWindowFocus by NAME selects a docked window's TAB, which is exactly what
   // this has to do: since G5c there are TWO tab bars - Viewport and Results
-  // share the centre node, and since G5d SIX windows share the right column's
-  // lower one (Stats, Attenuation and the four editing panels) - and only the
-  // selected tab of each runs its body.
+  // share the centre node, and since G5e SEVEN windows share the right column's
+  // lower one (Stats, Attenuation, the four editing panels and Files) - and
+  // only the selected tab of each runs its body.
   // Focusing the one panel that has a node to itself costs nothing and keeps
   // the walk uniform.
   const int panel =
