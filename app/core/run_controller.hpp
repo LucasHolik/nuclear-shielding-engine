@@ -408,8 +408,17 @@ public:
   // two controls used to go through `request_mesh_slice` alike, so choosing x
   // recorded a choice the user had not made and froze the slice at whatever
   // index the z default had left behind - plane 0 before any run, and an index
-  // past the end of a mesh that is not a cube. The default is still resolved at
-  // the next `start()`, now for the axis actually being looked at.
+  // past the end of a mesh that is not a cube.
+  //
+  // AND THE DEFAULT IS RE-RESOLVED HERE AS WELL AS AT `start()` (found in the
+  // third review pass). Resolving it only at the next start() left the same
+  // wrong index standing for the whole of a run and after it: a finished
+  // 4x8x16 run sits at the z default of 8, and choosing x makes that a plane x
+  // does not have. No further callback arrives once a run has ended, so nothing
+  // corrects it - the label says x:8 and the EXPORT writes x:8, which
+  // `write_mesh_slice_csv` answers with a header and no rows. So an axis change
+  // resolves the middle plane OF THIS AXIS whenever a compiled run has told us
+  // how many there are, and still records no choice.
   void request_mesh_axis(sim::MeshAxis axis);
   void request_track_budget(std::size_t max_tracks);
   const SnapshotRequest &request() const { return request_; }
@@ -418,6 +427,13 @@ private:
   // Collect a finished worker: wait(), and turn its result or its exception
   // into a state and a message. Never throws.
   void collect();
+
+  // The default plane, for the axis currently requested, from a compiled run's
+  // plane counts - and nothing at all when the user has chosen a plane or the
+  // scenario has no mesh. ONE DEFINITION, called from the two places that hold
+  // a `RunInvariants`: `start()`, where the count first exists, and
+  // `request_mesh_axis`, where the axis it is a count OF changes.
+  void resolve_default_mesh_index(const RunInvariants &invariants);
 
   std::shared_ptr<const data::DataSet> data_;
   RunParameters parameters_;

@@ -860,7 +860,8 @@ times the pool slots) sit beside those three. `scenario_validate.cpp`'s R27
 second half READS the first rather than spelling it, and the CLI's pre-run
 block prints from the second: one definition, three readers, which is what
 keeps the figure a user is refused with, the figure they are told before a run,
-and the number the pool actually allocates the same arithmetic. A cancel is polled before each claim and never inside
+and the number the pool actually allocates the same arithmetic. A cancel is
+polled before each claim and never inside
 a chunk, so a cancelled run's master is the left fold of a PREFIX and is
 bit-identical to an uncancelled run of the history count it reports; an
 exception is a run-level failure, and the one belonging to the lowest chunk
