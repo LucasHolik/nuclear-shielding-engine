@@ -1294,17 +1294,28 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   inline is still how a Scenario built in CODE spells it, and only the FILE
   makes the empty spelling ambiguous.
 
-* Phase 9 G1 review (the app's preset load fails in two stages, not one): the
+* Phase 9 G1 review (the app's preset load fails in two stages, not one) -
+  RETIRED at G5f (G5f-D4), along with the second stage itself. As written: the
   Attenuation panel plots photon cross sections and nothing else, so a neutron
   library that opens but cannot bind a preset must leave the photon curves
-  standing. PresetMaterials binds photon first and commits, then binds neutron
-  onto COPIES and commits only on success; a stage-2 exception sets
-  neutron_error_ and leaves entries_ alone. Binding both in one pass and
-  clearing the whole list on any exception (which is what the G1 rewire briefly
-  did) turns a neutron-only problem into a blank panel, and also loses the
-  reason: DataSet::neutron_error() is EMPTY in exactly that case, because the
-  file opened fine and it was the bind that threw. Hence PresetMaterials keeps
-  its own neutron_error_ rather than forwarding the DataSet's.
+  standing. PresetMaterials bound photon first and committed, then bound
+  neutron onto COPIES and committed only on success; a stage-2 exception set
+  neutron_error_ and left entries_ alone, and PresetMaterials kept its own
+  neutron_error_ rather than forwarding the DataSet's, because the DataSet's is
+  EMPTY when the file opened fine and it was the bind that threw. WHY IT IS
+  RETIRED: the consumer that string protected never arrived. No panel and no
+  case ever read `neutron_error()` or its five siblings (the G5f readiness pass
+  grepped every consumer), and the question they were kept for - which library
+  do I have, and if not why not - is answered per frame by `validate()` through
+  `EditModel::unavailable()` (G5d-D4), in the engine's own words. A bind whose
+  success or failure nothing can observe is startup work with no consumer, so
+  the stage went with the accessors and the constructor has one stage and one
+  reason to fail. What the app lost is EARLY detection, at startup, of a
+  neutron library that opens but cannot bind a preset; that failure is now
+  reported where G5-O5 says it must be, by `compile()` when Run is pressed,
+  through the controller's message. The photon half of the argument stands and
+  is all that is left: a missing photon.bin still leaves the list empty with a
+  reason, and the window still opens.
 
 * Phase 9 G1 review (committed doubles derived from transcendentals are NOT
   bit-comparable across platforms): examples/cask.nse carries its 35 tally bin
@@ -3660,10 +3671,18 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   NARROW encoding and, on Windows, throws for one it cannot represent - a path a
   user can genuinely reach a file with. Every message the file model composes
   carries a path, and the Files panel and the close guard draw one every frame,
-  so the conversion goes through `path_text`, which tries the narrow spelling,
-  then the path's own UTF-8, and finally returns "(a path this system cannot
-  show)". A path that reaches the last of those three is named less exactly than
-  it might be, in a message, on a button and in that button's tooltip.
+  so the conversion goes through `path_text`, which answers in the path's own
+  UTF-8, then tries the host's narrow spelling, and finally returns "(a path
+  this system cannot show)". A path that reaches the last of those three is
+  named less exactly than it might be, in a message, on a button and in that
+  button's tooltip. (THE ORDER WAS THE OTHER WAY ROUND AS G5e SHIPPED IT, and
+  the G5f close-out's hosted dispatch - CI run #57, the first hosted run over
+  any of G5 - found it on `windows-11-arm`: `string()` on Windows does not
+  throw for "réacteur.nse", it converts it to the process's ANSI code page, so
+  the é came back as one byte 0xE9 and the case pinning "a non-ASCII name comes
+  back as its own bytes" failed. Every reader of the text draws UTF-8, so UTF-8
+  is now first. The Linux jobs could not see it: on POSIX the two spellings are
+  the same bytes.)
   ACCEPTABLE, and the alternative is what makes it so. The last message a save
   composes is written AFTER the file is on disk, so a throw there would be
   caught by the save's own fence and report a completed save as a failure -
@@ -3679,3 +3698,125 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   carries the `std::filesystem::path` the model holds (`FileRequest`), and the
   text field it also fills is the display half alone (Phase 9 G5e, second review
   pass). Before that, pressing such an entry opened the phrase.
+
+PHASE 9 G5f — THE GATE AND CLOSE-OUT
+------------------------------------
+
+* THE SCRIPTED PASS DOES NOT COUNT ITS FIRST FRAME, AND A BUDGET UNDER 46
+  FRAMES FAILS NAMING THE PANELS IT NEVER REACHED (Phase 9 G5f A14, G5f-D1).
+  ImGui's first frame runs EVERY window's body before the dock layout has
+  placed any of them; only from the second frame on does a docked tab that is
+  not selected skip its body. DRIVEN rather than reasoned, on this container:
+  `nse_app --frames 1` at the source G5f started from reported `bodies 1` for
+  all ten panels, with and without an `imgui.ini` in the working directory, so
+  the assertion A14 was written for ("every panel drew at least once") would
+  have been satisfied by frame 0 alone and would have passed a focus cycle that
+  skipped a panel altogether. `Ui::count()` therefore ignores frame 0 for both
+  numbers, so `calls` and `bodies` count frames IN THE DOCKED LAYOUT and the
+  report header says so ("the first not counted"); `calls` reads one short of
+  the frame budget as a consequence. And `cycle_focus` names its panel on EVERY
+  frame of a dwell rather than the first: the first call of all names a window
+  that does not yet exist and is a no-op, which cost the Viewport its first
+  turn and reached it only in the second cycle (a 100-frame probe showed it).
+  With both, one full cycle is kFocusDwellFrames x kPanelCount = 50 frames
+  after the first and the jobs' 200 walks it almost four times. The LAST panel
+  is first named on frame 45, so 46 frames is the smallest budget that passes
+  with no `imgui.ini` in the working directory - driven: `--frames 45` exits 1
+  naming Files and `--frames 46` exits 0 - and a shorter one exits 1 naming
+  each panel it never reached. (With an `imgui.ini` from an earlier pass a
+  shorter budget can pass, because the restored layout already has a tab
+  selected in each node; see the entry below.)
+  ACCEPTABLE, and the two alternatives were both refused. Counting frame 0 makes
+  the assertion vacuous, which was driven. Refusing a short `--frames` at the
+  flag would put a third copy of two private constants of `Ui` in `main()`, for
+  the sake of a pass nobody runs short on purpose - the assertion already says
+  which panels a short budget missed, in as many words. Pinned by the pass
+  itself: a temporary probe that skipped one panel in `cycle_focus` made
+  `--frames 200` exit 1 naming that panel, and `--frames 1` exits 1 naming all
+  ten; both were driven at A14 and the probe reverted.
+
+* THE TWO ARMS OF THE SMOKE REPORT DIFFERENT PER-PANEL COUNTS, AND BOTH ARE
+  RIGHT (Phase 9 G5f A14, readiness item 8). The two arms share a working
+  directory, so the second reads the `imgui.ini` the first wrote (the entry "A
+  HEADLESS RUN LEAVES A FILE BEHIND" above says the file is written), and the
+  restored layout has a tab SELECTED in each node - so the frames between one
+  dwell and the next go to whichever tab the file remembered, and the per-panel
+  counts differ between arms by exactly that (Viewport 60 against 46, Results
+  141 against 155 on one pair of runs at the readiness pass).
+  ACCEPTABLE, because the assertion is "reached" and not a count: every panel is
+  still reached in both arms, and a count that depended on the layout file
+  would be asserting the file rather than the cycle. Recorded so a reader
+  comparing two arms' tables knows why they differ and does not go looking for
+  a panel that lost frames.
+
+* THE FRAME TIME ON A HOSTED SMOKE LOG IS llvmpipe's, NOT THE APP'S (Phase 9
+  G5f A15, G5f-D2). Every scripted pass prints one line at exit - "frame time:
+  mean X ms, max Y ms, last-100 mean Z ms over N frames" - from a core
+  accumulator with a case, so every hosted app-smoke run leaves the figure in
+  its log. On the hosted Linux runners and in any container the pass runs
+  under xvfb with LIBGL_ALWAYS_SOFTWARE=1, so the ABSOLUTE figure is the cost
+  of a software rasteriser drawing the frame and says nothing about the app on
+  a machine with a GPU. What the line is FOR is the difference between two
+  passes on one machine - `--frames 200 --autorun 200` against `--frames 200`
+  alone. That difference includes the running-state UI work AND contention
+  between transport and software rendering; it does not isolate the cost of
+  `poll()`, snapshot exchange, validation or drawing. Native buffer swaps can
+  also wait for display synchronisation, so a mean near the refresh interval
+  is not a CPU-time measurement. The absolute figure on a native GL context is taken on a Mac by
+  hand, in the same sitting as the macOS arm of app-smoke, and goes in the
+  record with the machine named. The numbers actually measured are in
+  plan.txt's "STAGE G5f - AS LANDED" beside the machine they were measured on.
+  ACCEPTABLE, and the two alternatives were rejected at G5f-D2: reading the
+  Stats panel's figure by eye during an interactive run (not reproducible, in
+  no log, and the panel's own arithmetic is the one inline computation in
+  app/src that predates G5-D2), and timing the whole process (on this container
+  almost all of the wall-clock difference between the two passes was the
+  controller's destructor joining the one ~5 s chunk in flight after the last
+  frame, which says nothing about the frames). Nothing gates on the line, and
+  deliberately: a threshold on a software rasteriser's frame time on a shared
+  runner would be a flake wearing a number.
+
+* THE MEASUREMENTS ARE HIDDEN CASES, AND HIDDEN MEANS UNCOUNTED (Phase 9 G5f
+  A15, G5f-D3). tests/app/test_measurements.cpp holds two cases tagged
+  `[.][measure]` - the publisher's cost per callback and validate()'s cost per
+  frame - run as `nse_tests "[measure]"` and by nothing else. Catch2's hidden
+  tag keeps them out of a bare `--list-tests`, and therefore out of
+  `catch_discover_tests`, the Catch floor and the inventory case: CHECKED on the
+  pinned 3.9.1 rather than assumed, with the file compiled in - the bare
+  listing names neither and `ctest -N` registers neither, while the filtered
+  listing reports both. So the suite's own size guard cannot see them come or
+  go, which is the point (a measurement that turned red on a slower box would
+  be an assertion about the box) and is also a gap: a hidden case that stopped
+  compiling would be caught by the build, and one that stopped RUNNING
+  correctly would be caught by nobody until the next time somebody ran it by
+  name. ACCEPTABLE because the numbers they print are re-taken at each stage's
+  close and recorded with the machine and the command, which is when a broken
+  one would be found, and because the alternative - a gating case with a
+  threshold - is the flake the entry above refuses.
+
+* FRAME TIMING INCLUDES THE WHOLE FRAME (Phase 9 G5f completion). The exit
+  report samples from before event polling through the buffer swap, once per
+  rendered frame. The animation delta remains the interval between its own
+  clock reads. Previously the report reused that interval, counting a partial
+  startup sample and omitting the last render and swap. A one-frame pass now
+  measures its actual frame even though its coverage correctly fails because
+  the initial undocked layout is excluded. FrameStats' empty, single-frame and
+  rolling-window cases pin the arithmetic; native short-frame and 200-frame
+  smoke passes exercise its placement. Window-system and swap waits are
+  included deliberately: this measures elapsed frame time, not CPU usage.
+
+* THE FULL-CAP PUBLISHER MEASUREMENT USES A FLAT MESH (Phase 9 G5f completion).
+  A15's original measurement retained the example's 8x8x8 mesh while labelling
+  it as the stressing case at the default cap. Its historical timing therefore
+  describes only a 64-value slice. The corrected hidden case uses a
+  1000x2000x1 response-weighted photon mesh: exactly 2M accumulators, all in
+  the requested z slice. It asserts the footprint, published slice size and
+  non-empty tracks copied exactly once before reporting its timing. This flat
+  mesh is permitted by the existing rules and deliberately tests the largest
+  slice under the cap; its cost is not typical of a near-cubic mesh. The
+  measurement stays opt-in, with no timing threshold and no production clock
+  inside the publisher. The loaded M5 run found that an every-drain callback
+  for this slice can cost more than its small photon chunk; the existing
+  quarter-second observer throttle therefore still matters. This is a bounded
+  performance cost, not a promise that all legal slices publish cheaply.
+  plan.txt records the figures, load caveat and G6's remaining responsibility.

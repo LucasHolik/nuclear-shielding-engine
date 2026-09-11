@@ -102,6 +102,17 @@ and do not let it drift from the code.
 - Build: CMake; deps via FetchContent (GLFW, Dear ImGui, ImPlot — MIT/zlib).
   Engine library and GUI app are separate targets; the engine must build and
   test headless.
+- **Codex's CI responsibility stops at the local Mac and Linux Docker runners.**
+  Running `bash scripts/ci-mac.sh` natively on this Mac and
+  `bash scripts/ci-linux-docker.sh` with their default job lists is sufficient
+  CI coverage for Codex. Lucas will run the remaining platforms and any other
+  pre-merge checks before merging. Unless Lucas explicitly requests them,
+  Codex need not run or arrange those additional checks, dispatch hosted CI,
+  or wait for their results before completing the work and opening a requested
+  PR. Report which checks actually ran and leave the rest clearly assigned to
+  Lucas; do not repeatedly ask for confirmation of this handoff. This defines
+  responsibility, not a change to the CI matrix, runner parity or the tests
+  performed by either local runner.
 - **CI is one definition in two places, and they move together.**
   `.github/workflows/ci.yml` and the local runners (`scripts/ci-linux.sh`,
   `ci-linux-docker.sh`, `ci-linux-docker.bat`, `ci-mac.sh`, `ci-windows.bat`)

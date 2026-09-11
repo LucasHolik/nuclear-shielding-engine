@@ -426,8 +426,10 @@ jobs:
       # selected tab). `--frames` stays the HARD BOUND and --autorun never
       # extends it: the exit code is 0 whether the run finished or not, because
       # a check whose greenness depends on which of the transport and the frame
-      # budget wins on a shared runner is a flake. A14 turns the coverage lines
-      # into assertions; this step runs them.
+      # budget wins on a shared runner is a flake. THE COVERAGE IS ASSERTED BY
+      # THE BINARY (G5f-D1): a panel that never drew in the docked layout is a
+      # line on stderr and exit 1, from app/src/main.cpp - not from a grep here,
+      # which would be four copies of one rule that `ci parity` cannot see.
       #
       # The second arm is a data directory that does not exist, which is the
       # app's oldest promise (G1-D2): the window still opens, every panel still

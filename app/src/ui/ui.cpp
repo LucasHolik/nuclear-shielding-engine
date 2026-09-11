@@ -184,6 +184,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   {
     ImPlot::ShowDemoWindow(&show_implot_demo_);
   }
+  ++frames_drawn_;
 }
 
 void Ui::draw_menu_bar()
@@ -396,6 +397,12 @@ void Ui::end_frame()
 
 void Ui::count(Panel panel, bool body)
 {
+  // THE FIRST FRAME IS NOT COUNTED (G5f-D1): before the dock layout has placed
+  // anything, ImGui runs every window's body, so a count that included it
+  // would say "drew" about ten panels that were never selected. Both numbers
+  // skip it, so `calls` remains the number of frames `bodies` is out of.
+  if(frames_drawn_ == 0)
+    return;
   PanelCoverage &entry = coverage_[static_cast<std::size_t>(panel)];
   ++entry.calls;
   if(body)
@@ -411,10 +418,16 @@ void Ui::cycle_focus()
   // only the selected tab of each runs its body.
   // Focusing the one panel that has a node to itself costs nothing and keeps
   // the walk uniform.
+  //
+  // NAMED ON EVERY FRAME OF THE DWELL, not on its first alone (G5f-D1). The
+  // first call of all, on frame 0, names a window that does not yet exist and
+  // is a no-op, so a cycle that spoke once per dwell lost the Viewport its
+  // first turn and reached it only in the SECOND cycle - which a 100-frame
+  // probe showed. Repeating the name costs nothing: focusing the tab that is
+  // already selected changes nothing.
   const int panel =
       (focus_frame_ / kFocusDwellFrames) % static_cast<int>(kPanelCount);
-  if(focus_frame_ % kFocusDwellFrames == 0)
-    ImGui::SetWindowFocus(coverage_[static_cast<std::size_t>(panel)].name);
+  ImGui::SetWindowFocus(coverage_[static_cast<std::size_t>(panel)].name);
   ++focus_frame_;
 }
 
