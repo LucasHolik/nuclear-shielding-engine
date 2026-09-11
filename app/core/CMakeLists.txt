@@ -73,10 +73,21 @@
 # type a name with an edge space, and the reader trims). It is in the core for
 # the reason everything else here is: every refusal has a case, and none of them
 # needs a window.
+# G5f ADDS THE `frame_stats`: the frame time as three figures (mean, max, and
+# the mean over the last hundred frames) the scripted pass prints on its exit
+# report (G5f-D2). It is in the core and not in main() for G5-D2's reason - a
+# number a reviewer cannot trace to a case is a finding wherever it is printed -
+# and it is the smallest thing in here: an accumulator with four cases. AND
+# CUTS `preset_materials` TO WHAT IS READ (G5f-D4): the shared DataSet handle,
+# the photon-bound list the Attenuation panel plots and that list's non-fatal
+# error. The six forwarding accessors kept at G1 "for the G5 panels" and the
+# neutron bind that served only them are gone - the question they were kept to
+# answer is answered per frame by `validate()` through the edit model.
 add_library(nse_app_core STATIC
   budget.cpp
   edit_model.cpp
   file_model.cpp
+  frame_stats.cpp
   preset_materials.cpp
   results_export.cpp
   results_view.cpp

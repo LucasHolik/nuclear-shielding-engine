@@ -104,6 +104,19 @@ its record: G5f itself; the macOS arm of app-smoke; both sanitiser jobs; the
 Debug leg's test run outside `[app]` and the Debug x app-OFF configuration; and a
 hosted CI dispatch, which is now eight parts owed. All of them are G5f's.
 
+AND AGAIN ON 2026-09-11, for G5f's resumed completion. A14, A15 and the
+Windows UTF-8 correction were already committed when the prior session ended;
+A16's records had not landed. The implementation and validation record now
+lives in "STAGE G5f - AS LANDED" and the itemised "STAGE G5 - AS LANDED"
+below. Those records distinguish inherited evidence, checks run during this
+completion, and Lucas's native platform results. G5 is closed with native
+validation replacing the unavailable hosted dispatch at Lucas's direction:
+Windows x64, Windows ARM and Linux x64 passed on his machines; macOS and ARM
+Linux, including both sanitiser jobs, passed here. The hosted close-out's
+failed verdict and sanitiser timeouts remain recorded as such. The spent
+A14-A16 work packages and file inventory are condensed in this change; the
+readiness pass, decisions, risks and gates remain.
+
 WHAT IS DELIBERATELY NOT CONDENSED, so the next pass does not take it as an
 oversight: every stage gate and part gate, because a gate states what was
 REQUIRED and the landed record only states that it was met; every numbered risk
@@ -1297,6 +1310,10 @@ WHAT G1 LEFT OPEN, WITH ITS OWNER
     first engine call inside the frame loop (G1-O4).
   * G5: app::PresetMaterials is still a thin adapter with five accessors no
     caller uses yet; they exist for the G5 panels and retire with them.
+    [CLOSED 2026-09-10 AT G5f A15 (G5f-D4): DELETED, not consumed - there were
+    six, nothing ever read any of them, and the neutron bind that served only
+    them went too. The question they were kept for is answered per frame by
+    validate() through EditModel::unavailable() (G5d-D4).]
   * O5 (do the standalone drivers retire into nse_cli?) stays open per plan.
   * BETWEEN G1 AND G2, and therefore not this phase's work: the
     Windows leg has never been RUN on Windows (G1's Windows decisions are all
@@ -7448,6 +7465,12 @@ listed once here and answered by the decisions below.
      nothing reads, kept at G1 with a comment saying they exist for the G5
      panels. G5 is that stage: they are consumed or they are deleted, and
      leaving them is not a third option. Booked at A15.
+     [CLOSED 2026-09-10 AT G5f A15: DELETED (G5f-D4). Six, not five - `data()`
+     had no reader either - and the constructor's second stage went with them,
+     because its only observable outputs were what they forwarded. The G1-review
+     edge-case entry that described the two-stage shape is marked RETIRED in
+     place; tests/app/test_storage_cask.cpp needed no change because it never
+     read any of the six.]
 
 Everything else in D9 stands as written, including the two halves that matter
 most: ImGui draws only on the main thread and only from a snapshot, and the
@@ -9486,6 +9509,12 @@ G5f-D5. THE HOSTED DISPATCH COMES FIRST, NOT LAST (answers item 11). Before
     The macOS arm of app-smoke stays a by-hand run on a Mac (ci.yml declares
     the gap and says why); G5f-D2's native frame-time figure is taken in the
     same sitting, so the Mac is visited once.
+    [COMPLETION DIRECTION, 2026-09-11: Lucas declined paid GitHub CI after the
+    previous verdict was blocked by billing, and offered native platform runs.
+    The close therefore uses the matching native jobs on Windows x64, Windows
+    ARM, Linux x64, ARM Linux and macOS in place of another hosted dispatch.
+    The earlier hosted failure is retained as a failure, not relabelled green.
+    Platform results and their provenance are in the G5f as-landed record.]
 
 G5f-D6. WHAT THE CLOSE-OUT WRITES, listed so that A16 is a checklist and not a
     judgement (answers items 7-9 and the head of this file). In plan.txt:
@@ -9513,40 +9542,13 @@ G5f-D6. WHAT THE CLOSE-OUT WRITES, listed so that A16 is a checklist and not a
     the write-up's Phase 9 row already points at the mesh and tracks chapters;
     G4e made the same call about scenario_format.md and said so.
 
-WORK PACKAGES, REWRITTEN TO THE DECISIONS ABOVE
+WORK PACKAGES - LANDED
 
-  A14 V-P9j in full. `Ui` stops counting the first frame and names its panel
-      on every frame of a dwell (item 8), and `main()` asserts, under
-      `--frames`, that EVERY panel that exists - all ten, not only the ones
-      this stage shipped - ran its body in the docked layout at least once,
-      on G5f-D1: one stderr line per panel that did not, exit 1, the report
-      still printed. In both data arms, because the absent-data arm is the one
-      that would go wrong first. The four job bodies are untouched and their
-      comments and the five descriptive sites move (item 13). No process case,
-      because the assertion needs a window - tests/CMakeLists.txt says so in
-      its per-part paragraph and the floor does not move. DRIVEN, NOT REASONED
-      ABOUT, on G5e's modal precedent, and item 8 is why it matters: a
-      temporary probe that skips one panel in `cycle_focus` must make the pass
-      exit 1 naming that panel, `--frames 1` must exit 1 naming all ten, and
-      both are reverted; the record says they were done. Item 8's entry in
-      docs/edge_cases.txt.
-  A15 `PresetMaterials` cut to what the Attenuation panel reads (G5f-D4), the
-      frame-time accumulator and its exit line (G5f-D2), the two hidden
-      measurement cases (G5f-D3), and then the MEASUREMENTS RUN - on a machine
-      with the data, a display and, for the native frame time, a real GL
-      context, which item 12 says this container is not until its recipe has
-      been followed - with the numbers, the machine and the commands in the
-      record. FW-8's read is recorded as not made because the script does not
-      exist (item 6). The Catch floor is recomputed with `--list-tests` rather
-      than nudged, and the hidden cases' invisibility to it is checked rather
-      than assumed (G5f-D3's fallback).
-  A16 Close-out, as G5f-D6 lists it: the two AS-LANDED records and the head
-      paragraph, ARCHITECTURE.md's milestone paragraph and one sentence at the
-      scripts row, README's workflow and environment variables, the edge-case
-      entries and the one retirement, and the engine-fence diff re-run and
-      quoted (item 10). The stage gate is re-checked item by item on the source
-      the stage closes on, with the two amended clauses (item 9) read as
-      amended.
+[CONDENSED 2026-09-11. A14's coverage assertion, A15's adapter cut and
+measurements, and A16's documents and gate record have landed. Their decisions
+remain above; the implementation and its tests are in the tree, and measured
+results, completion corrections and validation provenance are in "STAGE G5f -
+AS LANDED" below. The complete instruction lists are recoverable from git.]
 
 G5f GATE: the stage gate below, item by item, with its two bracketed
 amendments; plus, for this part alone: the scripted pass exits 1 on a panel it
@@ -9618,29 +9620,10 @@ G5e  [CORRECTED 2026-09-10 BY THE G5e READINESS PASS, ITEM 11, on G5c's and
      line is gone and the Files panel does not exist yet. The two commits are
      one push and one review; a reader bisecting to the first of them alone
      should know why.]
-G5f  [CORRECTED 2026-09-10 BY THE G5f READINESS PASS, ITEM 13, on the five
-     parts' precedent: the three lists were short in eleven places, and the
-     rule is G5a's - a short inventory is a note in the record, not a reason
-     not to touch the file. The lists as originally written were: A14 the four
-     job-body files plus app/src/ui/ui.cpp; A15 preset_materials.{hpp,cpp} "or
-     its deletion", app/src/ui/ and plan.txt; A16 the four documents.]
-  A14 app/src/main.cpp (the assertion, G5f-D1); app/src/ui/ui.{hpp,cpp} (the
-      counter's first frame and the per-frame focus call, item 8); the
-      COMMENTS at the four job bodies, .github/workflows/ci.yml,
-      scripts/ci-linux.sh, scripts/ci-linux-docker.sh, scripts/ci-mac.sh
-      (bodies unchanged); the
-      three descriptive sites scripts/README.md, README.md,
-      scripts/ci-windows.bat (twice); docs/edge_cases.txt (item 8);
-      tests/CMakeLists.txt (the per-part floor paragraph).
-  A15 app/core/preset_materials.{hpp,cpp} (cut, not deleted - G5f-D4);
-      app/core/frame_stats.{hpp,cpp} (new), app/core/CMakeLists.txt,
-      tests/app/test_frame_stats.cpp, app/src/main.cpp (G5f-D2);
-      tests/app/test_measurements.cpp (G5f-D3); tests/CMakeLists.txt (the
-      Catch floor, recomputed); docs/edge_cases.txt (the retirement, and the
-      llvmpipe caveat); plan.txt (lines 1295-1299, readiness item 7, and the
-      numbers into the record).
-  A16 ARCHITECTURE.md, docs/edge_cases.txt, README.md, plan.txt - as G5f-D6
-      lists them, which is longer than four names.
+G5f  [CONDENSED 2026-09-11. The A14-A16 per-file inventory is spent. The
+     seams are in ARCHITECTURE.md, the files in the diff, and the corrected
+     measurement scope and final validation in the G5f as-landed record. The
+     readiness pass's inventory correction remains recoverable from git.]
 
 
 G5 STAGE GATE
@@ -11008,3 +10991,213 @@ both sanitiser jobs, the Debug x app-OFF configuration, any compilation on
 Windows or macOS - which is where the second finding's worse half bites, so it
 is closed by construction exactly as the part's own sixth fix was - and a hosted
 CI dispatch.
+
+
+STAGE G5f - AS LANDED (A14-A16; G5 IS CLOSED)
+=====================================================
+
+The resumed completion read the committed implementation, not just the previous
+agent's messages. A14's coverage assertion and A15's PresetMaterials cut were
+present; A16's records were absent. This section is the durable record. A14's
+skip-a-panel probe and original Linux measurements are inherited evidence from
+their commits, not measurements repeated in this session.
+
+A14: every scripted pass reports all ten panels and fails if any body never
+ran after the initial layout frame. The focus cycle names its panel on every
+frame of its dwell. The assertion is in the binary, so the four smoke job
+bodies retain one rule without a shell-level copy. Native Mac probes in fresh
+working directories confirmed --frames 1 fails naming all ten panels, 45
+fails naming Files, and 46 passes. Both ordinary 200-frame native smoke arms
+passed, including the missing-data arm. The earlier temporary skip-a-panel
+probe is recorded in the A14 commit and docs/edge_cases.txt; it was not repeated
+here because the coverage implementation has not changed.
+
+A15: PresetMaterials now owns the shared DataSet and the photon-bound list the
+Attenuation panel actually reads. The six unused forwarding accessors and the
+unobserved neutron-binding stage are gone. Missing-library explanations come
+from validation and compile failures through the existing app boundary. The
+four FrameStats cases remain ordinary tests; the two measurement cases remain
+hidden and opt-in.
+
+TWO COMPLETION FINDINGS, fixed without changing engine code:
+  * The report timed the interval between animation-clock reads. Its first
+    sample was startup work and its last rendered frame was absent. Samples
+    now cover event polling through buffer swap, once per completed frame;
+    the animation delta is separate. This reports elapsed frame time,
+    including display waits, rather than CPU time.
+  * The stressing measurement labelled an unchanged 8x8x8 mesh as being at the
+    default cap. Its inherited 7.0 us mean is therefore a 64-value-slice
+    measurement, not the promised cap test. The corrected photon-only case
+    uses a 1000x2000x1 response-weighted mesh, exactly 2M accumulators in one
+    z slice, and asserts that footprint, slice size, non-empty tracks and
+    exactly one track copy. Callback time is subtracted from the measured
+    whole-run wall time before calculating the per-chunk comparison; that
+    denominator still includes reduction and thread overhead. Timing has no
+    pass/fail threshold.
+
+The Windows accented-path defect was already fixed before this continuation:
+path_text returns UTF-8 first, matching ImGui. The old Windows failure and
+fix are in the preceding commit. GitHub CI #58 confirms all build-test,
+engine-headless and debug-build jobs passed on both Windows architectures,
+both Linux architectures and macOS at that implementation.
+
+HOSTED EVIDENCE, read with gh during this completion:
+  CI #58, implementation 78722f0:
+  https://github.com/LucasHolik/nuclear-shielding-engine/actions/runs/34518078153
+  Every actual check passed, including lint and both Linux smoke arms. The
+  final verdict job never started: its check annotation reports failed account
+  payments or a spending limit. The workflow's overall result is FAILURE, not
+  green. No claim is made that this ran the later frame/measurement fixes.
+  Sanitisers #13, the same implementation:
+  https://github.com/LucasHolik/nuclear-shielding-engine/actions/runs/34518081200
+  TSan passed. ASan+UBSan exceeded its configured two-hour maximum during the
+  suite and was cancelled; it did not pass. Sanitisers #12 has the same split.
+  Lucas declined paid hosted CI and supplied native platform results instead.
+  Per the completion direction at G5f-D5, matching native jobs replace the
+  final hosted dispatch. Neither failed hosted run is claimed as green.
+
+A16: README documents the complete editing/run/file workflow, all four NSE_
+environment variables and the scripted exit rule. ARCHITECTURE.md now names
+G5 as the implemented milestone, the GUI-free core boundary and the frame-time
+accumulator, with the binary-owned coverage assertion at the scripts seam.
+The edge-case record retains A14/A15's behaviours and retirement and adds the
+timing and stressing-scenario corrections. The physics write-up and scenario
+format are unchanged deliberately: G5 changes no physics or file grammar.
+FW-8's coverage script does not exist, so no coverage-script result is claimed.
+
+COMPLETION MEASUREMENTS, run on the M5 MacBook Pro, macOS 27.0 arm64,
+Apple clang 21.0.0, Release with NSE_WERROR=ON. Other validation jobs were
+running concurrently, so these are loaded-host observations, not isolated
+CPU benchmarks. The commands were `build-ci/mac/tests/nse_tests "[measure]"`
+and three paired `build-ci/mac/app/nse_app --frames 200 --scenario
+<absolute examples/cask.nse>` passes, adding `--autorun 200` for the running
+arm, each from a fresh directory under build-ci/g5f-frame-measurements.
+  * Publisher, committed cask: 126 callbacks over 1000 histories, chunk 8,
+    one thread, interval 0; mean 6.789 us, max 13.041 us. Non-callback elapsed
+    time averaged 779.518 ms per chunk; callback mean was 0.000871% of that.
+    The published slice held 64 values and tracks were disabled.
+  * Publisher, full-cap photon case: 126 callbacks; mean 100345 us, max
+    381278 us, against 68.0994 ms non-callback elapsed time per chunk,
+    or 147.351%. The slice held 2000000 values and tracks were copied once.
+    THIS DOES NOT SUPPORT A CLAIM THAT EVERY PERMITTED SNAPSHOT IS CHEAP.
+    It is the deliberately flat worst case, at every-drain publication;
+    ordinary runs retain the existing 0.25 s throttle. No cadence change is
+    inferred from a loaded-host measurement. G5-O3 is quantified, not erased:
+    a large slice can dominate a small chunk, and G6 must account for that
+    when displaying such meshes. The engine's observer interval remains the
+    available control; no production clock or transport change was added.
+  * validate(): 1000 calls each; six shells 1.29883 us per call (0.007793%
+    of 16.6667 ms), sixty shells 5.70408 us (0.0342245%). No cache is added.
+  * Complete native frame time, idle/running paired means in ms:
+    9.53/9.36, 9.68/9.32, 8.99/9.10. Last-100 means: 10.05/9.84,
+    10.42/9.92, 9.11/9.31. Maxima: 67.72/57.39, 56.43/48.13,
+    51.34/57.49. All six passed panel coverage. The small signed differences
+    are within this loaded host's variability and display synchronisation;
+    they do not establish the CPU cost of an active run.
+  * Both hidden cases passed (21 assertions). A fresh default Catch listing
+    counted 725 ordinary cases, ctest counted 777 on macOS, and neither
+    listed a measurement; the explicit [measure] listing selected exactly two.
+    The existing Catch and threaded floors do not move. macOS omits the two
+    /dev/full capability cases that Linux can register; this is the existing
+    declared platform difference, not missing app tests.
+
+FINAL VALIDATION, implementation 76f21fc (only this close-out prose follows).
+All local job processes returned exit 0, checked after their final log lines:
+  * M5/macOS Release app ON: 777/777, repeated after the timer correction;
+    Release app OFF: 769/769; Debug app ON: 777/777; Debug app OFF: 769/769.
+    The ordinary runner was `bash scripts/ci-mac.sh build-test
+    engine-headless debug-build`, with app-smoke run separately. The extra
+    Debug/OFF tree used `cmake -S . -B build-ci/mac-debug-headless
+    -DCMAKE_BUILD_TYPE=Debug -DNSE_BUILD_APP=OFF -DNSE_WERROR=ON`, reusing
+    the already fetched Catch2 source, then build and full ctest at -j6.
+    This discharges G5d/G5e's full-Debug and Debug/OFF debts.
+  * ARM Linux main leg: Release app ON 779/779, Release app OFF 771/771,
+    Debug app ON 779/779, both smoke arms, CLI checks and cross-thread CSV
+    comparison passed. Commands: `bash scripts/ci-linux-docker.sh lint
+    build-test app-smoke` and `bash scripts/ci-linux-docker.sh
+    engine-headless debug-build`. The lint job passed in full before the
+    two completion corrections; both pinned formatters were checked again
+    after them. No engine or Python source changed between those checks.
+  * ARM Linux sanitisers: `bash scripts/sanitiser/sanitise-linux.sh --docker`
+    passed both jobs, including their CLI checks. ASan+UBSan: 771/771, full
+    suite, 2318.69 s. TSan: 35/35 threaded cases, 441.03 s, then the short
+    threaded CLI run. Clang and the shared sanitiser definitions were used;
+    no weaker native-Mac substitute or flag change was made.
+  * Windows x64, Windows ARM and Linux x64: Lucas reported all three passed
+    after the handoff of branch codex/finish-g5f at 76f21fc. The requested
+    commands were `scripts\ci-windows.bat` in each native developer prompt
+    and `bash scripts/ci-linux-docker.sh` on x64 Linux. These are USER-REPORTED
+    passes; their raw logs were not inspected here and no counts or timings
+    are invented for them.
+
+LOCAL EVIDENCE: the session logs and probe outputs are preserved under the
+ignored build-ci/g5f-evidence directory, with the fresh native frame runs in
+build-ci/g5f-frame-measurements and short-frame probes in
+build-ci/g5f-short-smoke. The checked-in record above is the lasting summary.
+
+WHAT WAS NOT RUN AGAIN: the original temporary skip-a-panel probe (its coverage
+code is unchanged); FW-8's absent script; and another hosted dispatch, replaced
+by the native jobs at Lucas's direction. An additional three-pair Linux frame
+remeasurement was prepared but automatic approval review rejected its Docker
+launch because its usage allowance was exhausted. No result is claimed for
+that unstarted run. A15's historical software-renderer pairs, recorded in its
+commit, were 18.5/14.9, 18.9/14.5 and 17.8/15.6 ms running/idle; those predate
+the complete-frame correction. The corrected native pairs above are this
+completion's frame comparison. Linux's corrected-timer smoke arms did run
+(54.02 ms mean with data and 45.10 ms without data, under concurrent load),
+but missing data is NOT an idle baseline and those are not presented as a
+live-run overhead measurement. No isolated-host performance claim is made.
+
+
+STAGE G5 - AS LANDED (A1-A16; G5 IS CLOSED)
+==========================================
+
+The interactive loop is implemented: open, edit, run, stop, inspect results,
+export, save, and reproduce with nse_cli. G6 still owns the camera, colormap,
+track pictures and mesh heatmap. This stage's validation is recorded item by
+item rather than inferred from that working loop.
+
+  1. V-P9f, G5's half: existing tests cover decimation, progress, results,
+     edits and validation, budgets and file round-trips. Camera and colormap
+     tests remain G6's. All four native Mac configurations passed, with the
+     additional platform results and their provenance recorded above.
+  2. V-P9j: both native Mac 200-frame smoke arms passed on the corrected
+     frame timer; the short-budget failure probes passed as specified above.
+     Both ARM Linux arms also passed, with all ten panels reached and no
+     GL-error diagnostics.
+  3. Full suites: native Release and Debug app ON and OFF passed. ARM Linux
+     Release app ON/OFF and Debug app ON passed as well.
+     tests/app is included in every configuration; no GUI dependency is
+     introduced into the engine or the headless tests.
+  4. Both sanitiser jobs passed on ARM Linux with clang and the repository's
+     unchanged ASan+UBSan/TSan flag definitions, including the threaded CLI
+     run. The inherited ASan timeout debt is discharged by the local full
+     suite; the cancelled hosted run itself remains cancelled.
+  5. CI parity: covered by the full suites. The stage diff changes comments
+     at the four smoke bodies, with the coverage rule in the binary and no
+     job renamed, added or moved. Native platform passes replace the hosted
+     dispatch at Lucas's direction; the failed hosted verdict is still named.
+  6. Interchange: a fresh run of the app core's export case and a separate
+     nse_cli process used the committed cask, seed 1312148059, 16 histories,
+     chunk 8, one thread and y:3. All six non-summary files were byte-identical;
+     summary.csv differed only in seconds. The file-model save case checks
+     canonical scenario bytes against the same writer used by nse_cli print.
+     A separate nse_cli print of that freshly saved file was also compared
+     with cmp and was byte-identical.
+  7. Engine fence: `git diff --stat 064a708^ HEAD -- engine cli` was re-run
+     and its diff read. Exactly the same six files remain: the shared CSV
+     dispatch in cli/src/main.cpp and sim/report.{hpp,cpp}, and the footprint
+     work in sim/simulation.{hpp,cpp} and sim/scenario_validate.cpp. No
+     transport-loop or physics-process change is introduced by G5f.
+  8. Measurements: the corrected cap, validation and complete-frame cases
+     were run and their figures and contention caveat are recorded above.
+     The inherited small-mesh figure is expressly not the cap result.
+  9. Documents: updated in this change. No physics-PDF rebuild is required
+     because neither its source nor the physics has changed.
+
+G5 IS CLOSED on the native-validation basis stated at G5f-D5. Its numerical
+and file behaviour is tested, the app/engine boundary remains intact, and the
+three measurements exist with their limits recorded. G6 inherits the pictures
+and the quantified cost of the largest permitted slice, not an assertion that
+all snapshots are cheap. A PR is recommended on these results; none was opened
+or merged by this completion.

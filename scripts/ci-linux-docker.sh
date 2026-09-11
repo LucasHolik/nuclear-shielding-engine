@@ -181,7 +181,10 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # line per panel at exit (calls AND bodies - ImGui skips a docked window
     # that is not the selected tab, so a count of calls alone would come back
     # green over panels that drew nothing). `--frames` stays the HARD BOUND and
-    # --autorun never extends it: exit 0 whether the run finished or not.
+    # --autorun never extends it: exit 0 whether the run finished or not. THE
+    # COVERAGE IS ASSERTED BY THE BINARY (G5f-D1): a panel that never drew in
+    # the docked layout is a stderr line and exit 1 from app/src/main.cpp, so
+    # this body holds no grep and stays byte-for-byte ci.yml's.
     LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" \
       --frames 200 --scenario examples/cask.nse --autorun 200
     # And the arm the non-fatal load contract is about (G1-D2): no data at all,
