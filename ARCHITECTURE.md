@@ -17,7 +17,7 @@ transport loop is needed to add physics, the design — not this doc — is
 broken (see Open/Closed in CLAUDE.md). Keep entries to a sentence or two of
 _intent_; do not paste signatures.
 
-Current milestone: **Phase 9 stage G5 (run control, editing and files)**.
+Current milestone: **Phase 9 stage G5 (run control, editing and files), complete**.
 The app opens and edits a scenario, runs or stops it, displays results with
 statistical uncertainties, exports the CLI's CSV set, and saves a verified
 scenario for reproduction from the command line. `nse_app_core` owns the
