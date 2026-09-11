@@ -120,6 +120,23 @@ ctest --test-dir build -C Release           :: run the unit tests
 build\app\Release\nse_app.exe               :: open the GUI
 ```
 
+With no arguments, the app opens the committed storage-cask scenario. Use
+Files or the File menu to open another scenario or create a new one, edit its
+geometry, source, physics and tallies, then press Run. Stop cancels the active
+run; Results shows accumulated values with uncertainties and exports CSVs once
+the run has stopped. Save and Save As verify that the scenario survives a
+round trip before writing it. Recent files can be reopened from the Files
+panel, and closing with unsaved edits prompts to save or discard them.
+
+The app reads these environment variables:
+
+| Variable | Effect |
+| --- | --- |
+| `NSE_DATA_DIR` | Directory containing the runtime data, normally the repository's `data/`. `--data-dir` takes precedence. |
+| `NSE_SCENARIO` | Scenario to open at startup, normally `examples/cask.nse`. `--scenario` takes precedence. |
+| `NSE_MEMORY_BUDGET_MIB` | Positive whole-MiB ceiling for the estimated mesh and track allocation across the run's copies, normally 4096 MiB. Invalid values retain the default and show a message. |
+| `NSE_RECENT_FILE` | Override the recent-file list's location. Otherwise it uses `%APPDATA%/nse/recent` on Windows, `~/Library/Application Support/nse/recent` on macOS, or `$XDG_CONFIG_HOME/nse/recent` (falling back to `~/.config/nse/recent`) on Linux. Scripted `--frames` passes do not read or write this list. |
+
 `nse_app --frames N` renders exactly N frames and exits — the headless CI
 smoke hook, and a quick sanity check. `nse_app --autorun N` starts a run of N
 histories once the window is up, and at exit the app prints how many frames
@@ -128,8 +145,10 @@ and `--autorun` never extends it, so a run the budget cut short says so rather
 than hanging. A scripted pass also **asserts** that every panel drew at least
 once in the docked layout: one line on stderr per panel that did not, and exit
 1 (the first frame, on which ImGui draws every window before the layout has
-placed it, is not counted; the focus cycle reaches the tenth panel on frame
-45, so a budget under 46 fails). `nse_app --scenario FILE` selects a scenario;
+placed it, is not counted). A fresh layout needs at least 46 frames to reach
+the tenth panel; a restored layout may reach it sooner. The exit report also
+prints the mean, maximum and last-100 mean frame time, including buffer swaps.
+Use 200 frames for the smoke pass. `nse_app --scenario FILE` selects a scenario;
 the default is `examples/cask.nse`.
 
 ## Running a scenario from the command line

@@ -84,6 +84,7 @@ public:
     return calls_ == 0 ? 0.0 : total_ / static_cast<double>(calls_);
   }
   double max_seconds() const { return max_; }
+  double total_seconds() const { return total_; }
 
 private:
   SnapshotPublisher &inner_;
@@ -95,10 +96,10 @@ private:
 // Run `scenario` once at ONE thread, calling the publisher at every drain, and
 // report the publisher's cost per callback beside the chunk's own transport
 // time. One thread, deliberately: the cost per callback does not depend on the
-// thread count (each callback is one worker inside the lock), and at one
-// thread `result.seconds / chunks` IS the chunk's transport time, which is the
-// number the fraction is against - the share of a chunk a worker waiting on
-// the merge lock would spend inside somebody else's callback (G5-O3).
+// thread count (each callback is one worker inside the lock). Subtract the
+// measured callbacks from the whole run's wall time before dividing by the
+// chunk count. This denominator includes transport, reduction and thread
+// overhead, but not the publisher cost we are comparing against it (G5-O3).
 void measure_publisher(const char *label, const Scenario &scenario,
                        std::uint64_t chunk)
 {
@@ -106,6 +107,8 @@ void measure_publisher(const char *label, const Scenario &scenario,
       nse_test_app::compile_cask(scenario);
   SnapshotPublisher publisher(
       nse::app::read_invariants(*setup, scenario.histories, chunk));
+  publisher.request_mesh_slice(nse::sim::MeshAxis::z,
+                               scenario.tallies.mesh.nz / 2);
   TimedForwarder forwarder(publisher);
 
   nse::sim::RunOptions opts;
@@ -115,36 +118,52 @@ void measure_publisher(const char *label, const Scenario &scenario,
   opts.observer_interval_seconds = 0.0; // every drain calls it
 
   nse::sim::AsyncRun async;
+  const Clock::time_point run_started = Clock::now();
   async.start(*setup, scenario.histories, opts);
   const nse::sim::RunResult result = async.wait();
+  const double non_callback_seconds =
+      seconds_since(run_started) - forwarder.total_seconds();
   REQUIRE(result.histories == scenario.histories);
   REQUIRE(forwarder.calls() > 0);
+  REQUIRE(non_callback_seconds > 0.0);
 
   const double chunks =
       static_cast<double>((scenario.histories + chunk - 1) / chunk);
-  const double chunk_seconds = result.seconds / chunks;
+  const double chunk_seconds = non_callback_seconds / chunks;
   const double per_history_ms =
-      1e3 * result.seconds / static_cast<double>(result.histories);
+      1e3 * non_callback_seconds / static_cast<double>(result.histories);
 
   std::unique_ptr<nse::app::RunSnapshot> frame;
   REQUIRE(publisher.take(frame));
+  REQUIRE(frame->mesh.available);
+  REQUIRE(frame->mesh.value.size() ==
+          scenario.tallies.mesh.nx * scenario.tallies.mesh.ny);
+  if(scenario.tracks.enabled)
+  {
+    REQUIRE(publisher.track_copies() == 1);
+    REQUIRE(frame->has_tracks());
+    REQUIRE_FALSE(frame->tracks->tracks.empty());
+  }
 
   WARN("[measure] publisher, "
        << label << ": " << forwarder.calls() << " callbacks over "
        << scenario.histories << " histories at chunk " << chunk << " - mean "
        << 1e6 * forwarder.mean_seconds() << " us, max "
        << 1e6 * forwarder.max_seconds() << " us per callback; the chunk's "
-       << "own transport is " << 1e3 * chunk_seconds << " ms ("
+       << "non-callback elapsed time is " << 1e3 * chunk_seconds << " ms ("
        << per_history_ms << " ms a history), so the mean callback is "
        << 100.0 * forwarder.mean_seconds() / chunk_seconds
        << " % of a chunk; track copies " << publisher.track_copies()
        << ", mesh slice " << (frame->mesh.available ? "available" : "absent")
+       << " (" << frame->mesh.value.size() << " values)"
        << ", tracks " << (frame->has_tracks() ? "published" : "none"));
 }
 
 // The photon-only stressing case G5-O3 names: the committed cask with
-// electrons and neutrons off, the mesh on at its default cap and tracks on -
-// the fast run with the largest slice and the copy-once set.
+// electrons and neutrons off, the mesh filled to its default cap and tracks
+// on. A flat 1000x2000x1 mesh puts every accumulator in the requested z
+// slice: the largest possible slice under the default cap. A near-cubic
+// full-cap mesh would measure only a small fraction of that permitted cost.
 Scenario photon_only_cask(std::uint64_t histories)
 {
   Scenario s = nse_test_app::cask_scenario(histories);
@@ -152,10 +171,17 @@ Scenario photon_only_cask(std::uint64_t histories)
   s.source.spectrum = nse::sim::SpectrumKind::mono;
   s.source.energy_MeV = 1.0;
   s.physics.neutrons = false;
+  s.physics.coupling = nse::sim::CouplingMode::kerma;
   // The neutron flux tally is a tally of a species the run no longer
   // transports; off, edges and table included, so validate() has nothing to
   // say about it.
   s.tallies.neutron = nse::sim::FluxTallySpec{};
+  s.tallies.mesh.nx = 1000;
+  s.tallies.mesh.ny = 2000;
+  s.tallies.mesh.nz = 1;
+  s.tallies.mesh.max_accumulators = nse::tally::kDefaultMeshAccumulatorCap;
+  REQUIRE(nse::sim::mesh_footprint(s.tallies.mesh).accumulators ==
+          s.tallies.mesh.max_accumulators);
   s.tracks.enabled = true;
   return s;
 }

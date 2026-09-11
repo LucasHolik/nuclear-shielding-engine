@@ -3758,9 +3758,11 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   of a software rasteriser drawing the frame and says nothing about the app on
   a machine with a GPU. What the line is FOR is the difference between two
   passes on one machine - `--frames 200 --autorun 200` against `--frames 200`
-  alone - which is the UI thread's own cost of a live run: `poll()`, the
-  snapshot exchange, `refresh()`'s validate() and the panels drawing the
-  spectra. The absolute figure on a native GL context is taken on a Mac by
+  alone. That difference includes the running-state UI work AND contention
+  between transport and software rendering; it does not isolate the cost of
+  `poll()`, snapshot exchange, validation or drawing. Native buffer swaps can
+  also wait for display synchronisation, so a mean near the refresh interval
+  is not a CPU-time measurement. The absolute figure on a native GL context is taken on a Mac by
   hand, in the same sitting as the macOS arm of app-smoke, and goes in the
   record with the machine named. The numbers actually measured are in
   plan.txt's "STAGE G5f - AS LANDED" beside the machine they were measured on.
@@ -3791,3 +3793,30 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   close and recorded with the machine and the command, which is when a broken
   one would be found, and because the alternative - a gating case with a
   threshold - is the flake the entry above refuses.
+
+* FRAME TIMING INCLUDES THE WHOLE FRAME (Phase 9 G5f completion). The exit
+  report samples from before event polling through the buffer swap, once per
+  rendered frame. The animation delta remains the interval between its own
+  clock reads. Previously the report reused that interval, counting a partial
+  startup sample and omitting the last render and swap. A one-frame pass now
+  measures its actual frame even though its coverage correctly fails because
+  the initial undocked layout is excluded. FrameStats' empty, single-frame and
+  rolling-window cases pin the arithmetic; native short-frame and 200-frame
+  smoke passes exercise its placement. Window-system and swap waits are
+  included deliberately: this measures elapsed frame time, not CPU usage.
+
+* THE FULL-CAP PUBLISHER MEASUREMENT USES A FLAT MESH (Phase 9 G5f completion).
+  A15's original measurement retained the example's 8x8x8 mesh while labelling
+  it as the stressing case at the default cap. Its historical timing therefore
+  describes only a 64-value slice. The corrected hidden case uses a
+  1000x2000x1 response-weighted photon mesh: exactly 2M accumulators, all in
+  the requested z slice. It asserts the footprint, published slice size and
+  non-empty tracks copied exactly once before reporting its timing. This flat
+  mesh is permitted by the existing rules and deliberately tests the largest
+  slice under the cap; its cost is not typical of a near-cubic mesh. The
+  measurement stays opt-in, with no timing threshold and no production clock
+  inside the publisher. The loaded M5 run found that an every-drain callback
+  for this slice can cost more than its small photon chunk; the existing
+  quarter-second observer throttle therefore still matters. This is a bounded
+  performance cost, not a promise that all legal slices publish cheaply.
+  plan.txt records the figures, load caveat and G6's remaining responsibility.

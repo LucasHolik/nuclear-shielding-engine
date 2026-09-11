@@ -423,10 +423,9 @@ int main(int argc, char **argv)
 
     long rendered = 0;
     double last_time = window.time();
-    // Every frame's duration, for the exit report (G5f-D2). The first sample
-    // is the time from just above to the first frame's read of the clock,
-    // which is not a frame - it is recorded as it is, because the report's
-    // last-hundred mean is the figure that matters and it never includes it.
+    // Complete frame durations, including event handling and buffer swap,
+    // for the exit report (G5f-D2). The animation delta remains separate:
+    // measuring that interval would omit the final frame's rendering.
     nse::app::FrameStats frame_stats;
     // THE CLOSE REQUEST IS ANSWERED, NOT OBSERVED (G5e-D5). `close_confirmed()`
     // is the guard's answer, so the loop runs one more frame after Save or
@@ -440,6 +439,7 @@ int main(int argc, char **argv)
     // on the way out if the two were ever wired together.)
     while(!ui.close_confirmed() && (frames < 0 || rendered < frames))
     {
+      const double frame_started = window.time();
       window.poll_events();
 
       if(window.should_close())
@@ -468,7 +468,6 @@ int main(int argc, char **argv)
       const double frame_seconds = now - last_time;
       const float frame_time = static_cast<float>(frame_seconds);
       last_time = now;
-      frame_stats.add(frame_seconds);
 
       // FBO pass first, at the size the Viewport panel reported last
       // frame; the UI then displays the resulting texture.
@@ -494,6 +493,7 @@ int main(int argc, char **argv)
       ui.end_frame();
 
       window.swap_buffers();
+      frame_stats.add(window.time() - frame_started);
       ++rendered;
     }
 
