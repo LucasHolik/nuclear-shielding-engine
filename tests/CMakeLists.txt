@@ -713,7 +713,7 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # out of this floor, out of the inventory case and out of every job, which is
 # what "run by name and never by the suite" has to mean. For 725, counted with
 # `--list-tests` on this host.
-set(NSE_CATCH_CASE_FLOOR 725)
+set(NSE_CATCH_CASE_FLOOR 728)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

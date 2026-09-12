@@ -6,6 +6,7 @@
 #include "nse/sim/simulation.hpp"
 #include "nse/tally/dose.hpp"
 #include "nse/tally/dose_tables.hpp"
+#include "nse/transport/source.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -888,6 +889,13 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
     if(!(shell.importance > 0.0) || !std::isfinite(shell.importance))
       out.push_back(who + ": importance is " + num(shell.importance) +
                     ", must be finite and greater than 0.");
+    else if(i > 0 && s.shells[i - 1].importance > 0.0 &&
+            std::isfinite(s.shells[i - 1].importance) &&
+            !transport::importance_ratio_supported(shell.importance /
+                                                   s.shells[i - 1].importance))
+      out.push_back(who + ": importance differs from shell " + ordinal(i - 1) +
+                    " by more than the supported factor of " +
+                    num(transport::kMaxImportanceRatio) + ".");
 
     // R5
     check_material(shell, i, out);
@@ -1028,6 +1036,23 @@ std::vector<std::string> validate(const Scenario &s, const data::DataSet &data)
      !std::isfinite(s.source.watt_e_max_MeV))
     out.push_back("Watt ceiling e_max is " + num(s.source.watt_e_max_MeV) +
                   " MeV, must be finite and greater than 0.");
+
+  if(s.source.spectrum == SpectrumKind::watt && s.source.watt_a_MeV > 0.0 &&
+     std::isfinite(s.source.watt_a_MeV) && s.source.watt_b_per_MeV >= 0.0 &&
+     std::isfinite(s.source.watt_b_per_MeV) && s.source.watt_e_max_MeV > 0.0 &&
+     std::isfinite(s.source.watt_e_max_MeV))
+  {
+    try
+    {
+      transport::check_watt_parameters(s.source.watt_a_MeV,
+                                       s.source.watt_b_per_MeV,
+                                       s.source.watt_e_max_MeV);
+    }
+    catch(const std::invalid_argument &ex)
+    {
+      out.emplace_back(ex.what());
+    }
+  }
 
   // --- R9: the data the source species needs -----------------------------
   // Every run photon-binds its materials (secondary photons ride the shared

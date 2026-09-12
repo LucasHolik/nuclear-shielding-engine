@@ -25,12 +25,11 @@ struct PhotonPhysics
   {
     return pm->sigma_total(mat, energy);
   }
-  // Photons have no per-material data-window; the entry hook is a no-op, so
-  // the photon flight step is bit-for-bit what it was before the extraction.
-  bool terminate_on_entry(const data::Material & /*mat*/,
-                          double /*energy*/) const
+  // Primaries and secondaries can be born below the cutoff. Stop before any
+  // lookup or flight, using the same strict floor as after a collision.
+  bool terminate_on_entry(const data::Material &mat, double energy) const
   {
-    return false;
+    return below_floor(mat, energy);
   }
   bool below_floor(const data::Material & /*mat*/, double energy) const
   {

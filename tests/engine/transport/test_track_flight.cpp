@@ -329,6 +329,56 @@ TEST_CASE("G4 T4 - a flight across unclaimed space is one straight segment",
         Catch::Matchers::WithinRel(mesh.voxel_results(voxel).mean(), 1e-9));
 }
 
+TEST_CASE("photons born below cutoff deposit without a flight or RNG draw",
+          "[transport][tracks][cutoff][committed]")
+{
+  const data::DataLibrary lib = photon_lib();
+  data::Material material = water(lib);
+  const geometry::SlabGeometry geo =
+      geometry::SlabGeometry::stack({{&material, 1.0}});
+  const physics::ProcessManager pm = physics::make_photon_processes();
+  for(double energy : {0.01, 1e-9})
+  {
+    // The second arm is also below the library floor: no lookup is allowed.
+    // Drain from the same stack the secondary dispatcher uses, and score a
+    // non-unit weight so a locally killed secondary cannot lose its weight.
+    Particle p;
+    p.energy = energy;
+    p.weight = 0.25;
+    p.position = {0.5, 0, 0};
+    p.direction = {1, 0, 0};
+    ParticleStack stack;
+    stack.push(p);
+    p = stack.pop();
+    TrackRecorder recorder(TrackCaps{1, 16, 16});
+    tally::TrackLengthTally flux(1.0);
+    tally::EnergyDepositionTally deposition(1);
+    transport::Tallies tallies;
+    tallies.flux = &flux;
+    tallies.deposition = &deposition;
+    transport::LoopConfig cfg;
+    cfg.energy_cutoff = 0.02;
+    const transport::TransportLoop loop(geo, pm, cfg, tallies,
+                                        Instrumentation{&recorder});
+    random::Rng rng(kSeed, 0), untouched(kSeed, 0);
+    const auto audit = loop.transport(p, rng, stack);
+    CHECK_FALSE(p.alive);
+    CHECK(p.position == core::Vec3{0.5, 0, 0});
+    CHECK(audit.deposited == 0.25 * energy);
+    CHECK(audit.escaped == 0.0);
+    CHECK(audit.vr_delta == 0.0);
+    CHECK(stack.empty());
+    CHECK(rng.next_double() == untouched.next_double());
+    deposition.commit();
+    flux.commit();
+    CHECK(deposition.deposited(0) == 0.25 * energy);
+    CHECK(flux.results().mean() == 0.0);
+    REQUIRE(recorder.tracks().size() == 1);
+    CHECK(recorder.tracks()[0].end == TrackEnd::cutoff);
+    CHECK(recorder.vertices().size() == 1);
+  }
+}
+
 TEST_CASE("G4 T4 - every way the flight loop ends a track names its reason",
           "[transport][tracks][wiring][committed]")
 {

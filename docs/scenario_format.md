@@ -218,6 +218,13 @@ ends are shielded too.
 | `half_height_cm`  | `double` | `> 0`, strictly greater than the previous shell's              |
 | `importance`      | `double` | `> 0`; the cell's geometry-splitting importance                |
 
+Neighbouring importances may differ by at most a factor of **1024** in either
+direction. This bounds copies per crossing and prevents unrepresentable split
+counts. The limit is local, not the largest importance divided by the smallest:
+a graded chain can span a much larger overall ratio. Validation refuses an
+unsupported jump rather than silently clamping it; direct engine callers are
+checked at the actual crossing, including non-shell geometries.
+
 **Every shell must also have a volume**, and strict increase is not enough to
 guarantee one. The volume is `pi r^2 2h` differenced against the shell inside
 it, evaluated in binary64: it **overflows** to `inf` just above `r = 1e102`
@@ -264,6 +271,12 @@ throwing, and the shell silently behaves as vacuum.
 | `watt_a_MeV`     | `double` | `> 0`; Watt parameter *a*. Unused for `mono`                        |
 | `watt_b_per_MeV` | `double` | `>= 0`; Watt parameter *b*, where `0` is the pure Maxwellian. Unused for `mono` |
 | `watt_e_max_MeV` | `double` | `> 0`; the Watt resample ceiling. Unused for `mono`                 |
+
+Active Watt parameters must also keep the sampler's intermediate `a*a` and
+`a*a*b` finite. A non-finite sampled energy fails the run immediately; a ceiling
+with negligible acceptance fails after **65536** rejected draws per emission.
+The sampler never clips an energy or substitutes another spectrum to succeed.
+Ordinary accepted draws retain their existing arithmetic and RNG order.
 | `position_cm`    | `vec3`   | emission point; must lie strictly inside the outermost shell        |
 | `direction`      | `vec3`   | finite; for `pencil_beam` its **length** must additionally be finite and `> 0`. Unused otherwise |
 
