@@ -15,7 +15,7 @@
 #   <path relative to the repo root>|<identifier>|<why it is safe>
 #
 # This is the whole of the engine's shared-object surface as the D16 audit
-# found it (plan.txt, "STAGE G2 - AS LANDED", C1). Adding an entry is a
+# found it (plan_finished.txt, "STAGE G2 - AS LANDED", C1). Adding an entry is a
 # deliberate act with a reason attached.
 # ---------------------------------------------------------------------------
 [allowlist]
@@ -48,4 +48,4 @@ engine/src/tally/dose_tables.cpp|neutron_table|function-local static CONST neutr
 [unscanned]
 engine/src/data/mapped_file.cpp|9-13|the Windows half of the include block (windows.h and its two lead-in defines). Not compilable on a POSIX host, so no AST covers it. It declares no object - three preprocessor directives and an include
 engine/src/data/mapped_file.cpp|65-67|the Windows half of MappedFile::release - a single UnmapViewOfFile call on a member. No declaration of any kind
-engine/src/data/mapped_file.cpp|108-157|the Windows half of MappedFile::map. Reviewed by hand at the D16 audit (plan.txt C1, item 4): it declares only function locals - HANDLE, LARGE_INTEGER, void * - and writes only the MappedFile it returns. The POSIX twin below it IS scanned, and the two are the same shape
+engine/src/data/mapped_file.cpp|108-157|the Windows half of MappedFile::map. Reviewed by hand at the D16 audit (plan_finished.txt C1, item 4): it declares only function locals - HANDLE, LARGE_INTEGER, void * - and writes only the MappedFile it returns. The POSIX twin below it IS scanned, and the two are the same shape

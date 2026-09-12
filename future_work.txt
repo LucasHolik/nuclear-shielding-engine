@@ -8,7 +8,8 @@ and know we still owe.
 
 Distinct from its neighbours, on purpose:
   * rough_plan.txt      - the plan: locked decisions and the milestone ladder.
-  * plan.txt            - the current phase, its stages and their gates.
+  * plan.txt            - shared current-phase decisions, gates and active work.
+  * plan_finished.txt   - completed current-phase work and its review record.
   * docs/edge_cases.txt - behaviours that ARE correct and are staying, with the
                           reason and where they are pinned. Bugs get fixed, not
                           listed there.
@@ -230,7 +231,7 @@ FW-4  THREE TESTS IN THE THREAD-SAFETY CHECKER PROVE LESS THAN THEIR NEIGHBOURS
 Status:   open, not blocking - none is a wrong answer
 Owner:    unassigned
 Raised:   2026-08-19 (Phase 9 G2b-C0e review)
-See also: plan.txt "G2b-C0e", scripts/lint/thread_safety/report.py,
+See also: plan_finished.txt "G2b-C0e", scripts/lint/thread_safety/report.py,
           scripts/lint/check_thread_safety_selftest.py
 
 C0e closed the gaps it went looking for and fixed the three defects behind
@@ -466,7 +467,8 @@ Status:   open, scheduled for after Phase 9 G5 - decided WITH the code it is
 Owner:    unassigned
 Raised:   2026-09-08 (Phase 9 G5d readiness pass; Lucas answered G5-Q2 with
           this as the intended next step)
-See also: plan.txt G5-Q2 and G5d-D6, app/core/budget.{hpp,cpp} (from G5d A10)
+See also: plan_finished.txt G5-Q2 and G5d-D6,
+          app/core/budget.{hpp,cpp} (from G5d A10)
 
 G5d's A10 refuses to START a run whose whole-run memory footprint exceeds a
 ceiling, because nothing else in the project bounds the pool multiplication (a

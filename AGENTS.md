@@ -48,6 +48,9 @@ statistical uncertainties, and variance reduction.
 Authoritative references (read these before large changes):
 
 - `rough_plan.txt` — locked decisions, interaction tables, milestone ladder.
+- `plan.txt` - shared current-phase decisions, gates and unfinished work.
+- `plan_finished.txt` - completed current-phase work packages, outcomes and
+  review records.
 - `docs/physics_and_simulation.typ` / `.pdf` — full physics and algorithms
   write-up; section 7.7 defines the staged electron-transport plan (E1–E5),
   chapter 12 the variance-reduction workstream, chapter 13 the validation
@@ -64,6 +67,8 @@ and do not let it drift from the code.
 
 - `ARCHITECTURE.md` — the repo map / module responsibilities (see above).
 - `rough_plan.txt` — the plan (see above).
+- `plan.txt` / `plan_finished.txt` - active work and its completed record,
+  respectively. Move a part when it closes; do not keep a second copy.
 - `docs/` — the physics write-up (Typst source + compiled PDF), plus
   `edge_cases.txt`: the running list of known edge-case behaviours (raw
   material for the final write-up). When you discover or deliberately
