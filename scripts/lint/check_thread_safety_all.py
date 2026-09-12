@@ -85,9 +85,9 @@ HERE = Path(__file__).resolve().parent
 #     there reorder the hosted run without contradicting anything.
 # The residue is ci.yml's alone and it is deliberate: the complete fix is
 # teaching `ci parity` to compare job BODIES, which is a much larger idea (see
-# plan.txt, G2b-C0f). What this file removes is the three copies of the PATHS
-# and the drift they could carry; what it leaves is one copy of the order, in
-# the one caller that has a reason to enumerate the drivers at all.
+# plan_finished.txt, G2b-C0f). What this file removes is the three copies of the
+# PATHS and the drift they could carry; what it leaves is one copy of the
+# order, in the one caller that has a reason to enumerate the drivers at all.
 DRIVERS: tuple[tuple[str, str, str], ...] = (
     ("units", "check_thread_safety_units.py", "the classifier's own table"),
     (

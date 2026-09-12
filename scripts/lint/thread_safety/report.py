@@ -323,7 +323,8 @@ def render_text(result: Result, out=None, err=None) -> None:
 
     if result.status == "findings":
         print(
-            "the engine grew shared mutable state (plan.txt D16 / G2-D1) - "
+            "the engine grew shared mutable state (plan.txt D16 / "
+            "plan_finished.txt G2-D1) - "
             f"{len(result.entries)} finding(s):\n",
             file=out,
         )

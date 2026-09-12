@@ -1,5 +1,5 @@
 // THE D16 AUDIT'S CENTRAL CLAIM, RUN RATHER THAN READ (plan.txt D16 /
-// G2-D1(c)).
+// plan_finished.txt G2-D1(c)).
 //
 // The audit's result is a NEGATIVE one: the object graph a run touches -
 // Navigator, ProcessManager and every Process, the bound Materials, the
