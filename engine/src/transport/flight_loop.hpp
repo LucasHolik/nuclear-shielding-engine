@@ -87,8 +87,9 @@ public:
         throw std::invalid_argument(
             "FlightLoop: importances must have one entry per cell");
       for(double v : imp)
-        if(!(v > 0.0))
-          throw std::invalid_argument("FlightLoop: importances must be > 0");
+        if(!(v > 0.0) || !std::isfinite(v))
+          throw std::invalid_argument(
+              "FlightLoop: importances must be finite and > 0");
     }
   }
 
@@ -139,8 +140,8 @@ public:
       // Termination on ENTRY (N2-D6): a neutron reaching a material whose
       // data-window floor is above its energy deposits locally and dies; one
       // above the window ceiling is a configuration error (the policy throws).
-      // Photon transport has no per-material entry rule — the hook is a
-      // no-op, so the photon flight step is untouched.
+      // Photons use their configured cutoff here, including tracks born
+      // below it. Both policies stop before cross-section lookup or flight.
       if(phys_.terminate_on_entry(mat, p.energy))
       {
         deposit_locally(audit, p, cell);
@@ -252,6 +253,14 @@ public:
           const double ratio =
               cfg_.vr.importances[static_cast<std::size_t>(next)] /
               cfg_.vr.importances[static_cast<std::size_t>(cell)];
+          // Check the actual crossing, not global extrema: a graded sequence
+          // may span many decades without one excessive neighbouring jump.
+          // Refuse before integer conversion, weight changes or stack growth.
+          if(!importance_ratio_supported(ratio))
+            throw std::invalid_argument(
+                "FlightLoop: importance crossing exceeds the supported "
+                "factor of " +
+                std::to_string(kMaxImportanceRatio));
           if(ratio > 1.0)
           {
             const double rounded = std::round(ratio);

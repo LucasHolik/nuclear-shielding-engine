@@ -9914,3 +9914,109 @@ three measurements exist with their limits recorded. G6 inherits the pictures
 and the quantified cost of the largest permitted slice, not an assertion that
 all snapshots are cheap. A PR is recommended on these results; none was opened
 or merged by this completion.
+
+
+POST-G5 COMPLEX-CODE REVIEW - CORRECTIONS (12 September 2026)
+===========================================================
+
+Scope: fix the four findings from the review of 99b7930 before starting G6,
+at Lucas's explicit request. This is corrective engine/app work, not an
+extension of G5's feature scope or the start of G6. No Process interface,
+Navigator interface, tally interface or GUI dependency was added to the engine.
+
+F1 - A photon born below the configured cutoff could fly and escape, booking
+     its energy to the wrong destination while still passing the energy audit.
+     PhotonPhysics now uses its existing terminate_on_entry policy hook to
+     apply the same strict E < cutoff test used after a collision, before any
+     lookup or flight. Neutron window policy and void-navigation semantics are
+     unchanged. The original one-history Air-cylinder probe (source 0.01 MeV,
+     cutoff 0.02 MeV, seed 1) now reports source=0.01, deposited=0.01, escaped=0
+     and one cutoff vertex instead of an escaped two-vertex track.
+     test_track_flight.cpp pins local weighted deposition, no flux, unchanged
+     position/RNG, an empty secondary stack and the recorded cutoff, including
+     an energy below the library floor. It exercises the common particle loop,
+     not a new photon-specific branch in the simulation driver.
+
+F2 - Finite Watt inputs could cause an endless NaN-rejection loop, and a tiny
+     acceptance window could keep source emission busy indefinitely in practice.
+     The source seam now owns check_watt_parameters, shared with preflight:
+     finite scalar preconditions plus finite a*a and a*a*b. Sampling refuses a
+     non-finite draw and throws after 65536 rejected whole draws per emission.
+     This is a failure policy, not a clipped or replacement spectrum. Ordinary
+     accepted arithmetic and four-draw order are unchanged; b=0 remains valid
+     within the supported numerical range. test_particle_source.cpp covers
+     non-finite inputs, both derived-overflow routes, draw-time overflow,
+     exhaustion with an exact RNG-budget check and valid Maxwellian emission.
+     test_scenario.cpp covers preflight refusal. The original a=1e200, b=0
+     configuration is now refused; a=1, b=0, e_max=1e-12 reaches AsyncRun and
+     propagates a sampling-exhaustion error through wait(), leaving running()
+     false. No cancellation polling was added to physics or the GUI.
+
+F3 - A positive finite importance pair could overflow the integer split count
+     or allocate an impractical number of copies. WeightControl's shared
+     policy now admits a maximum factor of 1024 per crossing, in either
+     direction. Scenario validation checks adjacent nested shells; FlightLoop
+     checks actual Navigator crossings before conversion, weight mutation or
+     stack growth, and its constructor refuses non-finite importances. The
+     local bound permits graded chains spanning more than 1024 globally. It
+     deliberately does NOT promise to cap an entire history's work or silently
+     clamp a ratio. The original 1-to-1e12 shell pair is refused at preflight.
+     test_importance_splitting.cpp covers the maximum accepting split, larger
+     integer/fractional jumps, overflow/underflow ratios and unchanged weight
+     and stack on refusal; test_scenario.cpp pins neighbouring validation and
+     the accepting graded-chain arm. The default factor-of-2 heuristic remains.
+
+F4 - The Results panel treated its UTF-8 export field as a native narrow path
+     on Windows, and converted result paths back through the native code page.
+     It now uses the existing path_from_text/path_text pair, as Files already
+     does. Export failure messages use the same display conversion. No new
+     path abstraction or duplicate CSV writer was introduced. The headless
+     test_results_export.cpp case checks the actual accented directory, its
+     non-empty exported files, the returned path and an accented refusal path.
+     A native Windows non-UTF-8-code-page UI check remains Lucas's platform
+     verification; Mac/Linux cannot reproduce that platform's original failure.
+
+The scenario format, architecture map and deliberate resource-limit entries in
+docs/edge_cases.txt describe the resulting contracts. The physics source was
+updated and its PDF rebuilt with typst compile. No data libraries, CI job lists,
+rendering features, branch, commit, push or PR were added by this correction.
+Git attributes now explicitly mark PDFs binary: the rebuilt file's long plain
+header otherwise made Git attempt text diffs and whitespace checks on compressed
+bytes. This also prevents checkout newline conversion of the compiled artefact.
+
+Validation record (this correction session, not the earlier review's passes):
+  - Targeted regression selection: 7 cases, 9184 assertions, passed.
+  - Targeted UBSan + float-cast-overflow build of the actual photon transport
+    translation unit with the importance regression: 1 case, 9098 assertions,
+    passed, including direct callers that bypass scenario validation.
+  - Instrumented original-scenario rechecks: cutoff, huge importance, Watt
+    derived overflow and tiny-window AsyncRun failure all passed. Only the
+    probe plus photon transport/source translation units were instrumented;
+    this is NOT a claim of a full sanitiser-suite run.
+  - bash scripts/ci-mac.sh, default jobs, exit 0: Release app ON 780/780,
+    Release app OFF 772/772, Debug app ON 780/780, both native app-smoke arms,
+    CLI checks and cross-thread CSV comparison passed.
+  - bash scripts/ci-linux-docker.sh, default jobs, exit 0: Release app ON
+    782/782, Release app OFF 774/774, Debug app ON 782/782, both app-smoke
+    arms, CLI checks, cross-thread CSV comparison and lint passed. Lint
+    included the pinned formatters, ruff and all three thread-safety drivers
+    (classifier 218 assertions, 124 engine sources, self-test 75 assertions).
+  - Each smoke arm reached all ten panel bodies. Linux's data-present run
+    finished 200/200 histories; Mac's short frame budget ended with the run
+    still running at 0/200. Both missing-data arms reported the expected
+    validation failure. These are the existing smoke gates, not G6 renderer
+    acceptance. Cross-thread CSV checks compared four files byte-for-byte at
+    one and four threads, with 400 histories and eight chunks on each host.
+  - Runner logs: /tmp/nse-fix-ci-mac.log and /tmp/nse-fix-ci-linux.log.
+    Targeted probes and the instrumented importance binary are under
+    /tmp/nse-complex-review.JZtVNf/. The original review artefacts there remain
+    separate from fix_probe.cpp and importance-fixed-ubsan.
+  - After the PDF attribute/document-record updates, git diff --check passed
+    and a final 23-case native selection passed, including CI parity, no-GUI
+    enforcement and the test inventory. No functional code changed after CI.
+
+Not done: G6 implementation, native Windows/other hosted platforms, the separate
+full sanitiser leg and Debug with the app off. The project assigns the remaining
+platform checks to Lucas. A PR is recommended: the four findings are corrected,
+regressions and both default local runners are green. Merge remains subject to
+Lucas's remaining platform checks. No PR was opened or branch pushed.

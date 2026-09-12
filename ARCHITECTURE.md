@@ -596,7 +596,10 @@ Source **decorator** (N5-D3): it wraps any inner source and overwrites the
 emitted energy with a closed-form Watt fission-spectrum draw (exact
 Maxwellian-shift construction + a resample above the data-window ceiling), so
 position/direction/species sampling is never duplicated — the Cf-252 cask
-source is `WattSpectrumSource` over `PointIsotropic`.
+source is `WattSpectrumSource` over `PointIsotropic`. The source seam owns
+parameter-arithmetic validation (shared with scenario preflight) and bounded
+rejection failure; neither the GUI nor the transport loop implements sampling
+recovery or substitutes a spectrum.
 
 Since Phase 8 N2 the free-flight/collide inner loop is a compile-time
 template, `detail::FlightLoop<Physics>` (in `engine/src/transport/flight_loop.hpp`
@@ -620,6 +623,10 @@ free (D12). The Navigator stays purely geometric; every stochastic weight game
 books its energy delta into `StepAudit::vr_delta`, and every neutron reaction's
 Q into `StepAudit::q_released`, which is what keeps the driver's per-history
 audit live under VR and the nuclear ledger.
+The VR seam shares its supported crossing-ratio bound with scenario preflight;
+the concrete loop checks actual crossings before split-count conversion. The
+photon policy applies its configured energy floor on entry as well as after
+collisions, so sub-cutoff primaries and secondaries deposit before any flight.
 
 `ElectronLoop` (Phase 7 E1) — the condensed-history sibling: straight-line
 CSDA stepping for electron/positron primaries over the Material electron

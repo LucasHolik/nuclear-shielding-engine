@@ -3825,3 +3825,24 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   performance cost, not a promise that all legal slices publish cheaply.
   plan_finished.txt records the figures and load caveat; plan.txt records
   G6's remaining responsibility.
+
+* WATT FAILURE IS BOUNDED (post-G5 complex-code corrections). Active parameters
+  whose a*a or a*a*b overflows are refused by the source and scenario validator.
+  Even finite derived scales can overflow a draw; this now fails the run rather
+  than rejecting NaN forever. A tiny acceptance window fails after 65536 rejected
+  draws per emission. These are deliberate numerical/resource limits, not a
+  replacement distribution; supported draws keep their arithmetic and RNG order.
+  test_particle_source.cpp pins all three refusals and the b=0 accepting arm;
+  test_scenario.cpp pins preflight overflow refusal. Cancellation is still
+  chunk-granular, but it no longer waits on an unbounded Watt rejection loop.
+
+* IMPORTANCE JUMPS ARE LOCALLY BOUNDED (post-G5 complex-code corrections).
+  Importances are finite and positive and may differ by at most a factor of
+  1024 across a boundary, in either direction. Unsupported ratios throw before
+  integer conversion, weight mutation or copy allocation. The validator checks
+  neighbouring nested shells; the flight loop checks actual crossings for any
+  Navigator. Global extrema are deliberately not compared, so a graded chain
+  remains legal. This bounds one split, not a history's total work. No ratio is
+  silently clamped. test_importance_splitting.cpp pins boundary acceptance,
+  oversized/overflowing/underflowing ratios and unchanged weight/stack on failure;
+  test_scenario.cpp pins preflight refusal and accepting a wider graded span.

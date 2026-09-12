@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <stdexcept>
@@ -163,6 +164,41 @@ TEST_CASE("splitting arithmetic at a crossing (unit level)",
     cfg.vr.importances = {1.0, 0.0};
     REQUIRE_THROWS_AS(transport::TransportLoop(nav, pm, cfg, {}),
                       std::invalid_argument);
+    cfg.vr.importances = {1.0, std::numeric_limits<double>::infinity()};
+    REQUIRE_THROWS_AS(transport::TransportLoop(nav, pm, cfg, {}),
+                      std::invalid_argument);
+  }
+
+  SECTION("unsupported jumps fail before splitting or roulette")
+  {
+    for(const auto &importances :
+        std::vector<std::vector<double>>{{1.0, 1024.5},
+                                         {1024.5, 1.0},
+                                         {1.0, 1e12},
+                                         {1e-300, 1e300},
+                                         {1e300, 1e-300}})
+    {
+      transport::LoopConfig cfg;
+      cfg.vr.importances = importances;
+      const transport::TransportLoop loop(nav, pm, cfg, {});
+      random::Rng rng(kSeed, 0);
+      transport::ParticleStack stack;
+      transport::Particle p;
+      p.energy = 1.0;
+      p.position = {0.5, 0.0, 0.0};
+      p.direction = {1.0, 0.0, 0.0};
+      REQUIRE_THROWS_AS(loop.transport(p, rng, stack), std::invalid_argument);
+      CHECK(stack.empty());
+      CHECK(p.weight == 1.0);
+    }
+  }
+
+  SECTION("the maximum supported split remains exact")
+  {
+    auto [audit, stack] = cross_once({1.0, 1024.0}, 0);
+    CHECK(stack.size() == 1023);
+    CHECK(audit.escaped == 1.0 / 1024.0);
+    CHECK(audit.vr_delta == 0.0);
   }
 }
 

@@ -9,6 +9,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <limits>
+#include <stdexcept>
 #include <type_traits>
 
 using namespace nse::transport;
@@ -18,6 +20,55 @@ using nse::random::Rng;
 
 static_assert(std::is_trivially_copyable_v<Particle>);
 static_assert(std::is_standard_layout_v<Particle>);
+
+TEST_CASE("Watt sampling refuses unsupported arithmetic and bounds rejection",
+          "[transport][source][watt]")
+{
+  const PencilBeam inner(1.0, {}, {1, 0, 0}, ParticleType::neutron);
+  SECTION("direct callers reject non-finite parameters and derived overflow")
+  {
+    for(double bad : {std::numeric_limits<double>::infinity(),
+                      std::numeric_limits<double>::quiet_NaN()})
+    {
+      CHECK_THROWS_AS(WattSpectrumSource(inner, bad, 0.0, 20.0),
+                      std::invalid_argument);
+      CHECK_THROWS_AS(WattSpectrumSource(inner, 1.0, bad, 20.0),
+                      std::invalid_argument);
+      CHECK_THROWS_AS(WattSpectrumSource(inner, 1.0, 0.0, bad),
+                      std::invalid_argument);
+    }
+    CHECK_THROWS_AS(WattSpectrumSource(inner, 1e200, 0.0, 1.0),
+                    std::invalid_argument);
+    CHECK_THROWS_AS(WattSpectrumSource(inner, 1e150, 1e20, 1.0),
+                    std::invalid_argument);
+  }
+  SECTION("a negligible acceptance window fails after the documented budget")
+  {
+    const WattSpectrumSource source(inner, 1.0, 0.0, 1e-12);
+    Rng rng(1, 0), reference(1, 0);
+    REQUIRE_THROWS_AS(source.emit(rng, 0), std::runtime_error);
+    for(unsigned i = 0; i < 4 * kMaxWattAttempts; ++i)
+      (void)reference.next_double();
+    CHECK(rng.next_double() == reference.next_double());
+  }
+  SECTION("overflow in a draw fails rather than endlessly rejecting NaN")
+  {
+    const WattSpectrumSource source(inner, 1e100, 1e100, 20.0);
+    Rng rng(1, 0);
+    REQUIRE_THROWS_AS(source.emit(rng, 0), std::runtime_error);
+  }
+  SECTION("the supported pure Maxwellian still emits a valid neutron")
+  {
+    const WattSpectrumSource source(inner, 1.025, 0.0, 20.0);
+    Rng rng(1, 0);
+    const Particle p = source.emit(rng, 42);
+    CHECK(p.alive);
+    CHECK(p.type == ParticleType::neutron);
+    CHECK(p.history == 42);
+    CHECK(p.energy > 0.0);
+    CHECK(p.energy < 20.0);
+  }
+}
 
 TEST_CASE("Particle defaults are a live, unit-weight photon",
           "[transport][particle]")

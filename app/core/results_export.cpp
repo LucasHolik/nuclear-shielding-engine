@@ -1,5 +1,6 @@
 #include "results_export.hpp"
 
+#include "file_model.hpp"
 #include "nse/sim/report.hpp"
 
 #include <exception>
@@ -51,7 +52,8 @@ CsvExport export_results_csv(const std::filesystem::path &directory,
     std::error_code query;
     if(!std::filesystem::is_directory(directory, query))
     {
-      out.message = "cannot create the export directory " + directory.string() +
+      out.message = "cannot create the export directory " +
+                    path_text(directory) +
                     (created ? " (" + created.message() + ")" : "");
       return out;
     }
@@ -67,7 +69,7 @@ CsvExport export_results_csv(const std::filesystem::path &directory,
       std::ofstream stream(path, std::ios::binary);
       if(!stream)
       {
-        out.message = "cannot write " + path.string();
+        out.message = "cannot write " + path_text(path);
         return out;
       }
       // THE ENGINE'S OWN DISPATCH (G5c-D5): one definition of which writer
@@ -82,7 +84,7 @@ CsvExport export_results_csv(const std::filesystem::path &directory,
         // `cli_io` exists for one target over: a stream's error state may not
         // surface until the buffer is flushed, and a report that a full disk
         // silently truncated is worse than one that never appeared.
-        out.message = "failed while writing " + path.string();
+        out.message = "failed while writing " + path_text(path);
         return out;
       }
       out.files.emplace_back(name);
