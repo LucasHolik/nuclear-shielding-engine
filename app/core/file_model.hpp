@@ -121,6 +121,13 @@ sim::Scenario new_scenario();
 // look like" is the file model's the way every other answer it draws is.
 std::string path_text(const std::filesystem::path &path);
 
+// Read UTF-8 text from an ImGui field back into a native path. This is the
+// inverse direction of `path_text`: using path(string) here would interpret
+// UTF-8 bytes through the Windows ANSI code page and could silently name a
+// different file. Never throws; a conversion failure returns an empty path,
+// which the file model already refuses as a missing filename.
+std::filesystem::path path_from_text(std::string_view text);
+
 // --- the verified save (G5e-D1) --------------------------------------------
 
 // Write `scenario` to `path`: canonical bytes, read back, compared, and only

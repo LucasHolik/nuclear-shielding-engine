@@ -3693,11 +3693,14 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   how well it can be printed. The path itself is never degraded - only its
   rendering - so opening, saving and remembering such a file all behave
   normally, and the recent list holds it in UTF-8, which is the encoding that
-  cannot fail for this reason. What makes the last of those true is that no
-  command reads a path back OUT of what was drawn: a recent entry's press
-  carries the `std::filesystem::path` the model holds (`FileRequest`), and the
-  text field it also fills is the display half alone (Phase 9 G5e, second review
-  pass). Before that, pressing such an entry opened the phrase.
+  cannot fail for this reason. A recent entry's press carries the
+  `std::filesystem::path` the model holds (`FileRequest`), rather than reading
+  back its display text. Open, Save As and the unsaved-file close guard do read
+  the editable field, so that direction goes through `path_from_text`, the
+  UTF-8 inverse of `path_text`; constructing a path directly from the field's
+  narrow string would reinterpret its bytes through the Windows ANSI code page
+  and silently name a different accented file. The round trip is pinned in the
+  GUI-free file-model tests.
 
 PHASE 9 G5f — THE GATE AND CLOSE-OUT
 ------------------------------------
@@ -3765,7 +3768,7 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   is not a CPU-time measurement. The absolute figure on a native GL context is taken on a Mac by
   hand, in the same sitting as the macOS arm of app-smoke, and goes in the
   record with the machine named. The numbers actually measured are in
-  plan.txt's "STAGE G5f - AS LANDED" beside the machine they were measured on.
+  plan.txt's "G5f - CLOSE-OUT" record beside the machine they were measured on.
   ACCEPTABLE, and the two alternatives were rejected at G5f-D2: reading the
   Stats panel's figure by eye during an interactive run (not reproducible, in
   no log, and the panel's own arithmetic is the one inline computation in

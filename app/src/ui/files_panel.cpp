@@ -15,20 +15,10 @@ namespace nse::app
 
 std::filesystem::path FilesPanel::typed_path() const
 {
-  // AND IT NEVER THROWS, which is `path_text`'s contract in the other direction
-  // and for the same reason (G5-D4). Building a `path` from a NARROW string is
-  // a conversion out of the host's own encoding, and on Windows it can turn
-  // down bytes it cannot read; this runs inside the frame loop, and a field
-  // nobody can convert is a field with no file in it - which is a refusal the
-  // file model already has a sentence for.
-  try
-  {
-    return std::filesystem::path(std::string(path_.data()));
-  }
-  catch(...)
-  {
-    return {};
-  }
+  // ImGui edits UTF-8. Decode it through the file model's matching conversion
+  // so an accented path displayed by set_path_field() names the same Windows
+  // file when Open or Save As reads it back.
+  return path_from_text(path_.data());
 }
 
 void FilesPanel::set_path_field(const std::filesystem::path &path)
