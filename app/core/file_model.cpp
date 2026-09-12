@@ -163,6 +163,20 @@ std::string path_text(const std::filesystem::path &path)
   return "(a path this system cannot show)";
 }
 
+std::filesystem::path path_from_text(std::string_view text)
+{
+  if(text.empty())
+    return {};
+  try
+  {
+    return from_utf8(text);
+  }
+  catch(...)
+  {
+    return {};
+  }
+}
+
 sim::Scenario new_scenario()
 {
   sim::Scenario scenario;

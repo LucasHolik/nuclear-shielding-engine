@@ -665,8 +665,14 @@ TEST_CASE("file model: a path is named in a message without an exception",
   // reaching the compiler intact.
   const std::filesystem::path accented =
       std::filesystem::path(std::u8string(u8"r\u00e9acteur.nse"));
-  CHECK(nse::app::path_text(accented) == "r\xc3\xa9"
-                                         "acteur.nse");
+  const std::string accented_text = "r\xc3\xa9"
+                                    "acteur.nse";
+  CHECK(nse::app::path_text(accented) == accented_text);
+  // ImGui fields contain UTF-8. The reverse conversion must use that same
+  // encoding: path(string) uses the Windows ANSI code page and turns C3 A9
+  // into two different characters on the systems this regression targets.
+  CHECK(nse::app::path_from_text(accented_text) == accented);
+  CHECK(nse::app::path_from_text(nse::app::path_text(accented)) == accented);
 
   // AND THE SAVE'S OWN MESSAGES NAME THE FILE THROUGH IT - the success message
   // included, which is the one composed after the write.
