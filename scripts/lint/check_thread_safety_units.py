@@ -20,8 +20,8 @@ THE SNIPPETS CARRY NO `#include`, AND THAT IS A CONSTRAINT, NOT AN ACCIDENT. A
 standard-library header in front of each snippet is most of any AST, and the
 whole cost saving lives in not paying for it - which is why the fixtures here
 declare their own two-field structs instead of reaching for <utility>. The
-measurement is in plan.txt G2b-C0d; the driver prints its own cost on every run
-so the day that stops being true is visible.
+measurement is in plan_finished.txt G2b-C0d; the driver prints its own cost on
+every run so the day that stops being true is visible.
 
 WHAT IT DOES NOT TEST. Reach - which files the checker's verdict is even ABOUT -
 and exit codes. Those need a tree and a process boundary, and they are

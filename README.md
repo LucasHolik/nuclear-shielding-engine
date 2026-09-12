@@ -8,6 +8,8 @@ neutrons) with CSG geometry, tallies with statistical uncertainties, and
 variance reduction.
 
 - `rough_plan.txt` — locked decisions and the milestone ladder.
+- `plan.txt` - the active detailed plan and shared phase gates.
+- `plan_finished.txt` - completed detailed plan parts and review records.
 - `docs/physics_and_simulation.pdf` — full physics and algorithms write-up.
 - Internal units: **MeV** (energy), **cm** (length).
 

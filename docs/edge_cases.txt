@@ -2256,7 +2256,7 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   is a STATED limit, written at the top of check_thread_safety.py where the
   false claim used to be, rather than a gap the file's own prose denied. The
   hazard it leaves uncovered is real, and the thing that catches it is TSan
-  (plan.txt D15, stage G2) plus review, not this check.
+  (plan.txt D15 and plan_finished.txt stage G2) plus review, not this check.
 
 * A DEFEATED INCLUDE GUARD READS AS A PREPROCESSOR-SKIPPED REGION (Phase 9 G2b).
   clang's multiple-include optimisation only recognises a guard that is the
@@ -3768,7 +3768,8 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   is not a CPU-time measurement. The absolute figure on a native GL context is taken on a Mac by
   hand, in the same sitting as the macOS arm of app-smoke, and goes in the
   record with the machine named. The numbers actually measured are in
-  plan.txt's "G5f - CLOSE-OUT" record beside the machine they were measured on.
+  plan_finished.txt's "G5f - CLOSE-OUT" record beside the machine they were
+  measured on.
   ACCEPTABLE, and the two alternatives were rejected at G5f-D2: reading the
   Stats panel's figure by eye during an interactive run (not reproducible, in
   no log, and the panel's own arithmetic is the one inline computation in
@@ -3822,4 +3823,5 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   for this slice can cost more than its small photon chunk; the existing
   quarter-second observer throttle therefore still matters. This is a bounded
   performance cost, not a promise that all legal slices publish cheaply.
-  plan.txt records the figures, load caveat and G6's remaining responsibility.
+  plan_finished.txt records the figures and load caveat; plan.txt records
+  G6's remaining responsibility.

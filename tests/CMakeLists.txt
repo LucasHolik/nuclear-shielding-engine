@@ -892,10 +892,11 @@ nse_add_script_test("cross-thread CSV check: its own rules can be made to fail"
 # note rather than a silent absence. It was two ctest cases (a cmake -P scan of
 # the engine's source text, and a self-test driving it); it is now
 # scripts/lint/check_thread_safety.py, an AST query put to clang, run in the
-# LINT job beside the formatters. The reason is in plan.txt ("THE READING TO
-# CARRY INTO G2b"): the text scan never reported a wrong number about the
-# engine, but it never converged either - five review passes closed twenty-one
-# gaps in it, every one a spelling of C++ its string operations had not been
+# LINT job beside the formatters. The reason is in plan_finished.txt ("THE
+# READING TO CARRY INTO G2b"): the text scan never reported a wrong number
+# about the engine, but it never converged either - five review passes closed
+# twenty-one gaps in it, every one a spelling of C++ its string operations had
+# not been
 # taught, and the only thing that answers those correctly by construction is a
 # compiler. What this costs is honest and recorded: the check now runs on Linux
 # only, like the formatters, instead of everywhere ctest runs.
