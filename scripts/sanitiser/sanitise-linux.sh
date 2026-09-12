@@ -36,7 +36,8 @@
 # directories are what keeps the second `cmake -B` of a default run from finding
 # the first job's option still in the cache and tripping that refusal.
 #
-# WHY tsan RUNS A SELECTION AND asan-ubsan RUNS EVERYTHING (plan.txt G2-D14):
+# WHY tsan RUNS A SELECTION AND asan-ubsan RUNS EVERYTHING
+# (plan_finished.txt G2-D14):
 # TSan sees interleavings, and a single-threaded test has none. The whole suite
 # under TSan would cost this leg's budget twice over to instrument runs that
 # cannot race. The selection is by TAG (`-L threads`) with --no-tests=error, so

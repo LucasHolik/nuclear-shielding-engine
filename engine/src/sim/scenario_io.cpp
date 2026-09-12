@@ -242,7 +242,8 @@ static_assert(sizeof(transport::TrackCaps) ==
 // AND THE SAME GUARD OVER `sim::TrackSpec` ITSELF, which is the half the
 // assertion above cannot see. A cap added to TrackCaps and a field added to
 // TrackSpec are the SAME drift under two spellings - a scenario field with no
-// key, written by nobody and read by nobody - and plan.txt's G4d record says so
+// key, written by nobody and read by nobody - and plan_finished.txt's G4d
+// record says so
 // when it calls them one edit. Only one of the two was being refused: a
 // `record_secondaries` on TrackSpec was driven through the whole suite and left
 // all 662 cases green, for every reason the paragraph above gives.

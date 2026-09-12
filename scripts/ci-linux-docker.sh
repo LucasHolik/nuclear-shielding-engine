@@ -215,7 +215,8 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     #           rule set from scripts/lint/.ruff.toml, which extends the
     #           pipeline's pyproject rather than restating it.
     #   THREADS the engine still declares no shared mutable state (plan.txt D16
-    #           / G2-D1(b)), asked of clang's AST rather than of the source
+    #           / plan_finished.txt G2-D1(b)), asked of clang's AST rather than
+    #           of the source
     #           text. The image carries libclang and clang for it (see
     #           docker/Dockerfile), which is also what the sanitiser leg builds
     #           with.

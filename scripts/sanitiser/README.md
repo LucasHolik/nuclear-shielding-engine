@@ -157,8 +157,8 @@ workers are capped at the chunk count, so at the default chunk a short run
 spawns no thread at all and the one part of this job that exercises the
 executable would be instrumenting a sequential run.
 
-**What it cannot see** stays open and is `plan.txt` G2-O2: a race in a code path
-no threaded test exercises is invisible to it. That is an argument for the
+**What it cannot see** stays open and is `plan_finished.txt` G2-O2: a race in a
+code path no threaded test exercises is invisible to it. That is an argument for the
 threading tests covering the coupled cask arm rather than a photon slab, not an
 argument for running the whole suite under TSan.
 

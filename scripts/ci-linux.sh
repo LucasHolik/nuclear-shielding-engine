@@ -222,7 +222,8 @@ run_lint() {
   #           that pyproject - ruff searches upward, and nothing above this
   #           directory configures it.
   #   THREADS the engine still declares no shared mutable state (plan.txt D16 /
-  #           G2-D1(b)). This one is not a formatter and not a text scan: it
+  #           plan_finished.txt G2-D1(b)). This one is not a formatter and not
+  #           a text scan: it
   #           puts the question to clang's AST, so it needs libclang and a
   #           clang installation. It lives here rather than in ctest because
   #           that dependency has no business in the build - and because the

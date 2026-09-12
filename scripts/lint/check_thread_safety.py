@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """check_thread_safety.py - the engine declares no new shared mutable state.
 
-THE RULE (plan.txt D16 / G2-D1(b)). From stage G2 the engine is run by several
-worker threads over ONE Navigator, ONE ProcessManager, ONE Source and ONE set of
-bound Materials. Every worker's private state is handed to it by the caller -
+THE RULE (plan.txt D16 / plan_finished.txt G2-D1(b)). From stage G2 the engine
+is run by several worker threads over ONE Navigator, ONE ProcessManager, ONE
+Source and ONE set of bound Materials. Every worker's private state is handed
+to it by the caller -
 its Rng, its ParticleStack, its ChunkPartial's tallies - so the shared graph must
 hold nothing writable. The D16 audit found the engine already clean; this is the
 guard that keeps it so, and the drift it is aimed at is a single scratch buffer
