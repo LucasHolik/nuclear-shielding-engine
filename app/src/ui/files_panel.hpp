@@ -57,9 +57,9 @@ enum class FileCommand
 // The path field is a `char[512]` a user types into, so a command that read its
 // target from it would SPELL a path, truncate that spelling at the buffer and
 // read it back - which for a recent entry is a round trip through the one
-// conversion this stage already knows can fail: `path_text` falls back to UTF-8
-// and then to a fixed phrase for a path the host's narrow encoding cannot
-// represent, and a path re-read from either is a DIFFERENT file. That is the
+// conversion this stage already knows can fail: a display fallback can be a
+// fixed phrase for a path the system cannot represent, and a path re-read from
+// that phrase is a DIFFERENT file. That is the
 // outcome `is_one_line_path` refuses one file over ("a recent entry that opens
 // something else"), and a list of `std::filesystem::path` values has no reason
 // to meet it: the panel HOLDS the path a recent button names, so the press
@@ -90,6 +90,7 @@ public:
   // (G5e-D5) - one buffer, so what a user typed here is what the guard offers
   // to save to.
   std::array<char, 512> &path_field() { return path_; }
+  // The field is UTF-8 on every platform, matching ImGui and `path_text()`.
   std::filesystem::path typed_path() const;
   // Put a path in the field - what pressing a recent entry does, and what an
   // Open or a Save As leaves behind so the field agrees with the title.
