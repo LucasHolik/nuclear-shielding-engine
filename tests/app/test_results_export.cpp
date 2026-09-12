@@ -25,6 +25,7 @@
 #include "results_export.hpp"
 
 #include "app_run_fixture.hpp"
+#include "file_model.hpp"
 #include "run_controller.hpp"
 
 #include "nse/sim/report.hpp"
@@ -90,6 +91,37 @@ std::unique_ptr<RunController> finished_controller(std::uint64_t histories = 16)
 }
 
 } // namespace
+
+TEST_CASE("export: UTF-8 directories and failure messages preserve the name",
+          "[app][export][committed]")
+{
+  const auto controller = finished_controller();
+  const auto root = work_dir("export-utf8");
+  const auto expected = root / std::filesystem::path(u8"r\u00e9acteur");
+  const std::string typed = nse::app::path_text(root) + "/r\xc3\xa9"
+                                                        "acteur";
+  const CsvExport wrote =
+      controller->export_results(nse::app::path_from_text(typed));
+  INFO(wrote.message);
+  REQUIRE(wrote.ok);
+  CHECK(wrote.directory == expected);
+  CHECK(nse::app::path_text(wrote.directory) == typed);
+  for(const auto &file : wrote.files)
+    CHECK_FALSE(read_file(expected / file).empty());
+
+  // A file where a directory is wanted must report the same UTF-8 name,
+  // including on Windows where path::string() uses the native code page.
+  const auto blocked = root / std::filesystem::path(u8"bloqu\u00e9");
+  {
+    std::ofstream file(blocked);
+    REQUIRE(file.good());
+    file << "not a directory";
+  }
+  const CsvExport refused = controller->export_results(blocked);
+  CHECK_FALSE(refused.ok);
+  CHECK(refused.message.find(nse::app::path_text(blocked)) !=
+        std::string::npos);
+}
 
 TEST_CASE(
     "export: every file is its own writer's bytes, at the plane asked for",
