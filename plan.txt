@@ -664,7 +664,10 @@ G5 - APP: RUN CONTROL + EDITING (DETAILED PLAN in its own section at the FOOT
         [G5d, at A10]
   Gate: V-P9f (its G5 half, as split at G5-D9), V-P9j.
 
-G6 - APP: 3D VISUALISATION + CLOSE-OUT
+G6 - APP: 3D VISUALISATION + CLOSE-OUT (NEXT; detailed code-checked split at
+     the foot of this file, "STAGE G6 - DETAILED IMPLEMENTATION PLAN".
+     Seven parts: scene identity, camera, interactive snapshots, tracks,
+     heatmap values, heatmap rendering, and the Phase 9 gate. NOT STARTED.)
   P9.17 Camera (orbit/pan/zoom/reset) + scenario-driven shell rendering.
   P9.18 Track rendering (species colours, energy intensity, fade).
   P9.19 Heatmap slice rendering + colormap + legend + log toggle + slice
@@ -10598,3 +10601,370 @@ three measurements exist with their limits recorded. G6 inherits the pictures
 and the quantified cost of the largest permitted slice, not an assertion that
 all snapshots are cheap. A PR is recommended on these results; none was opened
 or merged by this completion.
+
+
+STAGE G6 - DETAILED IMPLEMENTATION PLAN (part 6 of Phase 9)
+==========================================================
+
+Readiness review: 2026-09-12, against e32c564. G5 is closed; G6 is the next
+stage, not a new physics phase. This section is a plan based on source and
+test inspection. No implementation, test run or new measurement is claimed.
+The earlier numbered decisions and landed records remain historical contracts;
+the refinements below say explicitly where G6 needs a more precise reading.
+
+Outcome: a user can navigate the scene, see recorded tracks and a labelled mesh
+slice belonging to the same run, inspect a voxel, and continue exploring after
+Stop or completion. The renderer remains a consumer of plain app data. The
+engine's transport, processes, tallies and numerical results do not change.
+
+READINESS: WHAT THE CODE ACTUALLY PROVIDES
+-----------------------------------------
+
+G6-R1. Shell rendering is ALREADY scenario-driven. main.cpp rebuilds cylinders
+when model.scenario().shells changes, using scenario_cells(); G5d delivered
+that half of P9.17. SceneView still spins them using time_seconds, with local
+matrix functions and an automatic distance. There is no camera input. Finish
+the camera; do not budget another shell-editor or scenario-loading rewrite.
+
+G6-R2. The wireframe is the WORKING scenario, while frame()/invariants() belong
+to the COMPILED run. Drawing tracks over today's wireframe after an unapplied
+geometry edit would place yesterday's result inside a different shield.
+RunInvariants has labels and volumes but no shell picture or mesh box. The
+scene needs run identity and immutable spatial metadata before overlays land.
+
+G6-R3. MeshSliceSnapshot contains values, errors, axis/index and array sizes,
+but no world coordinates. read_invariants() copies grid counts, not its bounds.
+fill_mesh_slice() already defines CSV-compatible indexing: x slices have y/z
+rows/columns, y slices x/z, z slices x/y. The quad, picking and export must use
+that same ordering, including the FBO's vertical flip in Ui::draw().
+
+G6-R4. Slice and track-budget requests are answered only on a callback.
+RunController::request_mesh_slice/axis and request_track_budget forward them
+to SnapshotPublisher; none refreshes a completed run. Tallies explicitly tells
+the user that an export can name a different plane from the standing picture.
+That was a declared G5 limit; an interactive heatmap must remove it through the
+core, after the worker is joined. A panel must not call setup()->tallies().
+
+G6-R5. Tracks are shared immutable snapshots, copied after the history gate
+freezes, with bounded extra copies for cancellation and budget changes.
+SnapshotPublisher already implements this. D10's "one VBO rebuilt per snapshot"
+would re-upload identical tracks on every progress report. Key uploads to the
+track payload and run identity instead. TrackRecorder's header and
+test_track_flight.cpp also correct G4-D5: segment i-1 -> i uses vertex i's
+energy. The first-vertex reading produces the wrong colour after a collision.
+
+G6-R6. Mode B currently publishes only its folded or energy-integrated scalar
+per voxel. No selected-voxel spectrum reaches the GUI. D6's click-a-voxel
+promise therefore needs a bounded request and copied spectrum with per-bin
+errors, not just an ImPlot panel over MeshSliceSnapshot. For the scalar, the
+existing worst-contributing-bin R is a diagnostic, not the folded dose's own
+statistical uncertainty. Preserve that distinction in labels and tests.
+
+G6-R7. fill_mesh_slice() walks the entire selected plane inside the merge
+critical section, and mode B constructs a spectrum per voxel. G5f's recorded
+full-cap measurement exposes a real cost; it is not re-measured by this review.
+Moving colour conversion to a shader cannot reduce that publication work.
+Display sampling must be bounded before the heatmap becomes a live consumer,
+without altering the estimator, full-resolution CSV or selected voxel values.
+
+G6-R8. RunShape reports only total cells, surfaces and materials. The Geometry
+panel has no per-cell compiled inspection. CompiledGeometry already exposes
+flat surfaces, cell surface ranges and postfix tokens in geometry/csg.hpp;
+RunSetup supplies the cell materials and volumes. D11 can be fulfilled by a
+core-built read-only description. There is no retained builder tree to show,
+and no reason to invent one or expose navigator internals to a panel.
+
+G6-R9. V-P9j currently counts ten panel bodies. It does not prove that geometry
+was uploaded, and examples/cask.nse disables tracks. --frames can end before
+an autorun publishes anything. G6 needs both the existing data-present/absent
+workflow smoke and deterministic non-empty rendering checks. Ui builds its
+layout only when the dock root is empty; O7's reset/migration work is still
+needed. A fresh-layout pass alone cannot check an existing user's layout.
+
+G6-R10. Several P9.20 obligations are already implemented: the physics text
+contains the chunked reduction, mesh estimator, track semantics and Phase 9
+roadmap row. Update the remaining product description and any changed display
+limits; do not duplicate these sections. Both standalone benchmark drivers
+still exist. cask_convergence also owns acceptance and FOM comparisons absent
+from a plain CLI run; slab_benchmark still needs geometry the scenario cannot
+express. Keep both at close-out, recording this disposition of O5/G2-O8 and
+its later carry-forwards. Retirement is not necessary for visualisation.
+
+DESIGN RULES FOR THIS STAGE (G6-D1 - G6-D8)
+------------------------------------------
+
+G6-D1. Three responsibilities, three existing homes. app/core owns camera
+math, scene descriptions, presentation rules and copied run data. app/src/ui
+owns widgets and input routing. app/src/render owns GL resources and drawing.
+Use small concrete objects and free functions; no generic scene graph, renderer
+plug-in system, per-vertex polymorphism or new dependency. Keep nse_app_core
+headless and covered by no_gui_includes. main coordinates these seams rather
+than becoming the camera, heatmap or track implementation.
+
+G6-D2. A result picture has one run identity. Build spatial invariants once
+from the controller's compiled setup and copy plain values across the boundary.
+Default to the run geometry whenever result overlays are shown. Offer a clearly
+labelled working-geometry preview with result overlays suppressed; pending edits
+must never relocate a recorded track. Before a run or without nuclear data,
+preview remains available. New/Open, failed compile and Apply reset the payload
+identity and selection coherently. Valid preview primitives must be finite and
+representable by the renderer; invalid edits get a message, not invalid GL data.
+
+G6-D3. Live reads stay inside the observer window. Finished-result reads are
+allowed only in the controller after wait()/collection, using the same pure
+copy functions as the publisher. This refines the G5 limitation in R4 without
+widening the engine API. Refresh only the requested view, not the simulation.
+Coalesce edits to at most one refresh per frame; retain a pending request if
+the run completes between request and callback. Failed runs are labelled as
+failed, with no new finished-result reads or export enabled by this feature.
+Bundle new selection fields coherently so an axis, plane and voxel cannot be
+read as a combination the UI never requested. Keep the request lock separate
+from filling/publishing; never hold it during a mesh walk or GL work.
+
+G6-D4. Bound the display work, and describe what was sampled. Keep the existing
+full-resolution copy functions and their CSV identity tests. Add an explicit
+display request budget, defaulting to the old full-resolution behaviour for
+existing callers; the GUI requests a finite cap. Use a deterministic regular
+sampling of original voxels, carrying original indices, full dimensions and
+shown/total counts. Each displayed value and R remains an actual voxel's value
+and R. No averaging of moments, invented error bars or claim that sampled
+values preserve a plane integral. One selected original voxel is copied exactly,
+including its spectrum in mode B, independently of the sampled picture.
+Sampling can miss a narrow feature: label the reduced picture accordingly,
+and never use its extrema as the extrema of the full mesh. Select indices
+BEFORE reading values; copying the full plane and shrinking it afterwards does
+not address R7. Mode B still costs up to (shown voxels + one selected voxel)
+times its bin count in bin reads. Measure that dimension too; the voxel cap
+is not a claim of constant callback time for every permitted spectrum.
+
+The initial GUI ceiling is 65,536 displayed voxels per plane, a planning choice
+to be measured in G6c, not a performance result or a scenario-format constant.
+The sampler must respect it on non-square and one-cell-wide planes as well as
+square ones. Bound the selected spectrum by the compiled bin count and report
+CPU staging and GPU storage alongside the existing engine footprint, without
+claiming that run_footprint already includes either. Any change to the ceiling
+is recorded with the measurement that motivated it. Full-resolution CSV stays
+on the engine writer and never exports the sampled texture.
+
+G6-D5. Camera, shells, tracks, quad and picking use one transform in cm. Camera
+input is plain deltas plus viewport dimensions in the core; ImGui/GLFW types
+stay outside. Orbit/pan/zoom affect the view, not particle coordinates. Reset
+frames the active scene bounds for the actual aspect ratio. Guard degenerate
+extents, poles, zoom and near/far planes. Check conversion to GPU float data;
+use a common scene origin/scale if required by range, never independently
+rescale an overlay. No automatic spin after the interactive camera lands.
+
+G6-D6. Track appearance is presentation only. Use flat segment buffers with
+explicit track boundaries, species colours and end-vertex energy intensity.
+Never join two tracks or interpolate an energy across a collision as though
+that were the scored segment. TrackEnd and truncation are separate metadata,
+shown in inspection with track_end_name(), not guessed from the final energy.
+Fade is an optional display animation using elapsed presentation time, with
+pause/reset; the recorder stores no physical time. Disable fade by default so
+a frozen set remains useful throughout a long run. Changing fade or camera
+does not copy tracks or rebuild positions. Show the history gate, kept/recorded
+counts, recorder drops and display omissions as distinct quantities.
+
+G6-D7. The heatmap and its legend share one colour lookup table, uploaded to
+the shader from core data. Define monotonicity as monotonic normalised scalar
+position and luminance, not every RGB channel. Linear/log scaling, endpoints,
+constant ranges, zero, non-finite values and unavailable measurements have
+explicit tested results. Log zero is a labelled under-range value; no invented
+positive dose. Use nearest-voxel sampling for quantitative inspection, with the
+exact selected voxel shown separately when the picture is sampled. Colours do
+not replace units, the history count or uncertainty/diagnostic labels.
+
+G6-D8. Rendering tests prove content as well as absence of GL errors. CPU
+helpers are tested headlessly; GL checks run in app-smoke on the supported
+windowed runners. Use synthetic known tracks and a non-symmetric mesh image
+through the production draw path to check transforms, axis orientation, colour
+endpoints and stale-buffer clearing. Compare selected pixels/regions with
+tolerances, not a driver-dependent whole-image golden. Keep a real scenario
+integration arm too. Panel coverage alone cannot satisfy the content gate.
+
+SEVEN PARTS, EACH WITH ITS OWN REVIEW AND ACCEPTANCE GATE
+---------------------------------------------------------
+
+  Part   Outcome                              Depends on   Original scope
+  G6a    Scene identity and compiled view      G5           P9.17 / D11
+  G6b    Interactive camera                   G6a          P9.17
+  G6c    Responsive, bounded snapshot views   G6a          P9.18 / P9.19
+  G6d    Track pictures and controls          G6b, G6c     P9.18
+  G6e    Heatmap values, colours and picking  G6b, G6c     P9.19 / V-P9f
+  G6f    Heatmap drawing and inspection       G6e          P9.19
+  G6g    Integration and Phase 9 close-out    G6d, G6f     P9.20 / V-P9a..j
+
+Suggested implementation order is the table order. G6c does not depend on
+camera implementation, and G6e does not depend on track drawing. Each feature
+part is intended to be two or three focused commits, including its own tests
+and seam docs; G6g has four close-out packages. Work-package identifiers below
+are scoped to G6 (G6-S1 through G6-S17).
+G6e/G6f form one user-facing heatmap feature; G6e alone does not close P9.19.
+
+G6a - SCENE IDENTITY AND THE COMPILED VIEW
+.........................................
+  S1. Add plain run-scene metadata: shells/bounds, mesh box and counts, run
+      identity, and per-cell compiled information. Build it at compile/start,
+      reset it with the controller and expose it without handing panels a
+      RunSetup. Keep editable preview data independent. Test old-run versus
+      pending-edits selection, New/Open, Apply, failed compile and no data.
+  S2. Wire the scene selection into main and the Geometry panel. Show cell
+      labels/materials/volumes, unique surface counts and a read-only expansion
+      of each compiled postfix expression if the user opens that cell. Describe
+      it as compiled geometry, not the original builder tree. Snapshot the
+      description once; no per-frame traversal of engine arrays.
+  Gate: the preview still works without data; unapplied edits cannot change
+      result geometry; compiled values match RunSetup in headless tests; no
+      panel or renderer reads a live tally, recorder or CSG representation.
+
+G6b - CAMERA AND VIEWPORT INPUT
+...............................
+  S3. Extract the minimal camera/transform maths into app/core. Add orbit,
+      pan, bounded zoom, framing reset and projection/unprojection. Pin frame
+      fitting at wide/tall aspect ratios, inverse-transform round trips,
+      distance bounds and finite output at poles/degenerate viewport sizes.
+  S4. Replace SceneView's time rotation with the supplied transform. Route
+      gestures only from the viewport image, respecting active widgets, popups
+      and drags; use actual image bounds and account for framebuffer scaling.
+      Keep resize/input timing explicit: the current FBO is rendered before
+      Ui::draw, using the previous frame's dimensions. Either retain that
+      one-frame contract consistently for picking or rearrange it once here.
+  Gate: camera half of V-P9f passes headlessly; reset frames the entire active
+      bounds; dragging a numeric control does not move the camera; resize and
+      reset render with no GL errors. Inspect the native viewport manually.
+
+G6c - INTERACTIVE SNAPSHOTS, WITH BOUNDED COST
+...........................................
+  S5. Add a coherent display request and completed-run refresh through the
+      controller. Preserve the final progress/results and refresh on selection
+      changes even when no further callback arrives. Tests cover requests
+      before first publication, after completion/cancel, at final collection,
+      and across a different run. Keep out-of-range requests explicit.
+  S6. Add the bounded plane-copy path and exact selected-voxel payload. Mode A
+      returns its scalar/R and says there is no spectrum; mode B returns the
+      bin values/errors and existing fold. Reuse the engine's readers and dose
+      fold; keep the full-resolution snapshot and export contracts unchanged.
+      Exercise non-cubic grids, every slice axis, tiny and zero display budgets,
+      large bin counts and sampled-out voxel selection. Assert the work bound
+      and original-index mapping, not elapsed-time thresholds.
+  S7. Reuse buffers, keep conversion out of the merge lock, and measure ordinary
+      and full-cap publication with the hidden G5f measurement instrument.
+      Include mode B and selected-spectrum cost, CPU copies and retained
+      memory. Run threaded request/publication tests under TSan. Update the
+      old post-finish and split-request edge-case entries when replaced.
+  Gate: live and post-run controls both update the requested picture; stored
+      tally moments and full CSV bytes are unchanged; every sampled value and
+      selected spectrum matches the original voxel; work stays within the
+      declared cap; no UI read overlaps worker writes; costs are recorded.
+
+G6d - TRACK RENDERING AND INSPECTION
+...................................
+  S8. Build flat segments from immutable TracksSnapshot in a core helper.
+      Pin all four species, end-vertex energy, one-vertex tracks, duplicate
+      positions, independent track boundaries and truncated tracks. Reuse the
+      recorder's reason names; preserve positions and vertex order exactly
+      before the documented GPU conversion. No geometrical decimation.
+  S9. Add the track draw resources and Tracks panel. Upload on payload/run
+      change, clear on replacement and use draw uniforms for fade/intensity
+      controls where possible. Budget controls use G6c for live and finished
+      runs. Show waiting-for-recording, recording-off, empty, cancelled and
+      incomplete states honestly. Register the panel in layout and coverage.
+  Gate: track pictures match synthetic known paths, energy and species; GPU
+      upload counts stay unchanged on progress-only frames; old tracks vanish
+      after New/Open; track metadata/drop counters agree with the snapshot and
+      tracks.csv. Exercise a real recorded run as well as the GL fixture.
+
+G6e - HEATMAP VALUES, COLOURS AND PICKING
+.......................................
+  S10. Add the pure heatmap view model and shared colour table. Resolve scale,
+       legend ticks/units, no-histories state and the scalar-error diagnostic
+       from invariants/snapshot. Pin all-zero, constant, extreme-range and
+       unavailable inputs; pin colour endpoints and luminance order. Do not
+       recalculate physical quantities in a panel or shader.
+  S11. Build quad placement and screen-to-voxel mapping over the shared camera
+       transform and mesh geometry. Test all three axes on a translated,
+       non-cubic mesh with distinct voxel values; first/last voxel centres,
+       box edges, parallel rays, outside clicks and FBO orientation. Picking
+       identifies an original voxel even when the displayed plane is sampled.
+  Gate: the remaining colour half of V-P9f passes; selected indices/centres and
+       scalar values match mesh_slice.csv; sampled display cannot silently
+       turn a picked voxel into its nearest sampled neighbour. No GL needed.
+
+G6f - HEATMAP DRAWING AND VOXEL INSPECTION
+........................................
+  S12. Add scalar texture/quad resources and the Heatmap panel with the shared
+       colour texture, legend, linear/log scale and axis/position controls.
+       Move the display slice controls from Tallies here; keep tally setup in
+       Tallies and one selection state in the controller. Label the published
+       plane while a new request is pending; export remains full resolution.
+       Check GL texture limits and allocation-size conversions, and report a
+       graphics limit without changing the simulation or its numerical result.
+  S13. Show exact voxel coordinates, value and R/diagnostic, plus error-barred
+       mode-B spectra on selection. Mode A explicitly has no stored spectrum.
+       Upload changed slices only; changing scale/legend must not re-read the
+       engine. Define depth/blending passes so the transparent slice, shells
+       and tracks remain legible, and restore GL state before ImGui draws.
+       Add Reset layout and a versioned layout migration for the new panels.
+  Gate: all-axis synthetic pixel checks catch transposition/flip and colormap
+       mismatch; real-run heatmaps update live and after Stop; texture and
+       track overlays share the same geometry/transform; existing-layout and
+       fresh-layout smoke reach every panel. Zero GL errors in both data arms.
+
+G6g - INTEGRATION AND PHASE CLOSE-OUT
+....................................
+  S14. Extend the one app-smoke definition with deterministic content coverage,
+       a real tracks-enabled derived fixture, and both existing data arms.
+       Keep --frames a hard bound and do not assume an autorun finishes within
+       it. The content fixture must fail if the draw/upload is omitted; a
+       separate bounded integration check proves a real result reaches it.
+       Apply job changes to ci.yml and every matching local runner together,
+       preferably through a shared helper rather than copied new test bodies.
+       Preserve the binary's panel coverage assertion and short-pass failure.
+  S15. Run and record the default local Mac and Linux Docker runners. These
+       are Codex's CI responsibility under the current AGENTS.md; remaining
+       platforms and additional pre-merge checks belong to Lucas. For the
+       phase's Debug x app-OFF and sanitiser requirements, list fresh evidence
+       or name the outstanding check explicitly; default runners alone do not
+       exercise those configurations. Run TSan for the changed publisher and
+       ASan+UBSan for the new buffer/indexing work on the local sanitiser leg.
+       Do not dispatch hosted CI or wait for other platforms unasked.
+  S16. Demonstrate open/edit/run, camera control, tracks, heatmap, voxel
+       spectrum, stop, save/reopen and CLI reproduction at identical seed,
+       histories, chunk and mesh selection. Compare numeric CSVs, allowing only
+       measured seconds to differ. Record frame times using FrameStats and
+       publication/upload costs at stated caps, workload and host conditions.
+       Reuse historical engine benchmarks with dates, or measure afresh; never
+       label old figures as this session's validation.
+  S17. Update ARCHITECTURE.md with landed seams throughout the parts, then the
+       milestone at close-out. Update README, the physics write-up/PDF when
+       its source changes, and the display-limit entries in edge_cases.txt.
+       Leave scenario_format.md unchanged unless its grammar actually changes.
+       Record V-P9a..j item by item, the standalone-driver decision in R10 and
+       remaining work. Condense spent scaffolding only after a part closes,
+       following this file's opening rule; preserve decisions and gate records.
+  Gate: every preceding part gate and V-P9a..j is accounted for, earlier
+       regressions stay green, and the complete workflow has been exercised.
+       A missing platform or configuration is outstanding evidence, never an
+       inferred pass. Recommend a PR on the checks actually run; open none
+       unless asked. Phase completion is recorded only against satisfied gates.
+
+SCOPE AND REVIEW CHECKLIST
+--------------------------
+
+No new physics, estimator, transport hook, data format or numerical reduction.
+No general CSG editing, volume rendering, physical-time track animation,
+per-vertex weights, GPU transport or new rendering backend. FW-9's settings
+control for the memory ceiling remains separate from the display cap; the
+pipeline, static-analysis and benchmark backlogs remain their own work.
+
+Each part updates its test registration and inventory floors for cases actually
+added. Names/tags remain ASCII and contain no semicolons; tests stay offline
+and headless except the explicitly windowed app-smoke checks. Any added seam
+gets its ARCHITECTURE.md entry in the same implementation change. Any deliberate
+new edge behaviour gets its documented limit and a regression alongside it.
+
+The final design check is simple: a panel formats and calls, the core derives
+and snapshots, the renderer draws. Adding a picture must not cause a physics
+process edit, a virtual call in transport, or a live engine pointer to escape
+into a frame. Flat arrays and bounded copying remain the representation where
+the work scales with tracks, vertices or voxels.
