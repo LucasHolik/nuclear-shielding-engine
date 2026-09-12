@@ -274,6 +274,26 @@ TEST_CASE("validate R4: every shell importance is positive", "[sim][scenario]")
   Scenario s = clean();
   s.shells[1].importance = 0.0;
   expect_problem(s, "importance");
+  for(double importance : {1024.5, 1e12, 1.0 / 1024.5})
+  {
+    s = clean();
+    for(auto &shell : s.shells)
+      shell.importance = 1.0;
+    s.shells[1].importance = importance;
+    expect_problem(s, "supported factor");
+  }
+  // The bound is local. Many supported neighbouring jumps may span a much
+  // larger overall ratio without any excessive allocation at a crossing.
+  s = clean();
+  s.shells.push_back({"third", {"Water", {}}, 30.0, 32.0, 1.0});
+  double importance = 1.0;
+  REQUIRE(s.shells.size() >= 3);
+  for(auto &shell : s.shells)
+  {
+    shell.importance = importance;
+    importance *= 1024.0;
+  }
+  REQUIRE(validate(s, repo_data()).empty());
 }
 
 TEST_CASE("validate R5: the material resolves", "[sim][scenario]")
@@ -467,6 +487,12 @@ TEST_CASE("validate R8: mono energy and Watt parameters", "[sim][scenario]")
   s.source.spectrum = SpectrumKind::watt;
   s.source.watt_e_max_MeV = 0.0;
   expect_problem(s, "e_max");
+
+  s = clean();
+  s.source.spectrum = SpectrumKind::watt;
+  s.source.watt_a_MeV = 1e200;
+  s.source.watt_b_per_MeV = 0.0;
+  expect_problem(s, "Watt parameters overflow");
 }
 
 TEST_CASE("validate R8: the source doubles are checked whether or not this "

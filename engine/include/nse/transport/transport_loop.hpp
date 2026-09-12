@@ -38,6 +38,15 @@
 namespace nse::transport
 {
 
+// Resource bound per crossing, in either direction. No silent clamping: an
+// unsupported jump is a configuration error. Shared by scenario validation
+// and the concrete flight policy, including arbitrary Navigator geometries.
+inline constexpr double kMaxImportanceRatio = 1024.0;
+inline constexpr bool importance_ratio_supported(double ratio) noexcept
+{
+  return ratio >= 1.0 / kMaxImportanceRatio && ratio <= kMaxImportanceRatio;
+}
+
 // Variance-reduction policy the loop consults generically (plan section 5).
 // All-false is analog transport. Implicit capture and roulette are driven by
 // Sigma_a/Sigma_t from the ProcessManager, so enabling them needs no
@@ -69,7 +78,8 @@ struct WeightControl
 
   // Cell importances for geometry splitting / roulette (Phase 5, D6/D7).
   // A transport/VR concern, NOT a geometry one: indexed by the same cell
-  // handles the Navigator hands out, one entry per cell, every value > 0.
+  // handles the Navigator hands out, one entry per cell, every value finite
+  // and > 0. Each actual crossing must satisfy importance_ratio_supported.
   // Empty = feature off. On crossing from importance I1 to I2 the loop
   // splits (I2 > I1) or roulettes (I2 < I1) the particle; the classic
   // starting heuristic is a factor-of-2 ratio per mean free path toward

@@ -71,6 +71,12 @@ private:
   ParticleType type_;
 };
 
+// Shared parameter check for direct source users and scenario validation.
+// Throws invalid_argument for non-finite/invalid scalars or overflowing a^2 b
+// arithmetic in the implemented sampler (including its intermediate a^2).
+void check_watt_parameters(double a, double b, double e_max);
+inline constexpr unsigned kMaxWattAttempts = 65536;
+
 // Watt fission-spectrum energy DECORATOR (Phase 8 N5, N5-D3). Wraps any inner
 // Source (chosen over a subclass so position/direction/species sampling is
 // never duplicated — PointIsotropic under it in the cask, PencilBeam under it
@@ -87,12 +93,16 @@ private:
 // and RESAMPLES the whole draw at or above it; the clipped fraction is
 // negligible for a Cf-252 spectrum at 20 MeV (order 1e-6, edge_cases). The
 // variable draw count is per-history-substream-safe (the free-gas precedent).
+// After kMaxWattAttempts rejected draws, or a non-finite draw, sampling throws
+// runtime_error. No clipping or fallback distribution is substituted.
 class WattSpectrumSource final : public Source
 {
 public:
   // `a` (MeV) and `b` (1/MeV) are the Watt parameters; `e_max` (MeV) is the
   // resample ceiling. Throws std::invalid_argument unless a > 0, b >= 0,
-  // e_max > 0. Holds the inner source by reference — it must outlive this.
+  // e_max > 0, all finite, and the derived arithmetic is representable (see
+  // check_watt_parameters). Holds the inner source by reference; it must
+  // outlive this decorator.
   WattSpectrumSource(const Source &inner, double a, double b, double e_max);
 
   Particle emit(random::Rng &rng, std::uint64_t history) const override;

@@ -518,7 +518,10 @@ process set. This shared stack is the keystone that makes the engine a
 
 *Termination and energy conservation.* A particle dies when absorbed, when
 it escapes the geometry, or when its energy falls below a cutoff
-$E_"cut"$ — at which point its remaining energy is deposited locally. The
+$E_"cut"$ - at which point its remaining energy is deposited locally. For
+photons this includes birth below the cutoff: in material, the floor is
+checked before any cross-section lookup or flight, as well as after a
+collision. Equality with the photon cutoff still permits transport. The
 bookkeeping invariant, checked in debug builds, is that for every history
 $ E_"source" = E_"deposited" + E_"escaped" $
 to within floating-point tolerance. This single assertion catches a
@@ -531,11 +534,17 @@ shielding benchmark configuration. Sampling an isotropic direction:
 
 $ cos theta = 2u_1 - 1, quad phi = 2 pi u_2, $
 
-with $(x,y,z) = (sin theta cos phi, sin theta sin phi, cos theta)$. Energy
-spectra (e.g. a $""^60"Co"$ source with lines at 1.17 and 1.33 MeV, or a
-fission Watt spectrum later) are sampled by discrete selection or
-inverse-transform on the tabulated spectrum. Surface and volume sources
-are straightforward generalisations.
+with $(x,y,z) = (sin theta cos phi, sin theta sin phi, cos theta)$. Line
+spectra (e.g. a $""^60"Co"$ source with lines at 1.17 and 1.33 MeV) can be
+sampled by discrete selection, and tabulated spectra by inverse-transform.
+Surface and volume sources are straightforward generalisations.
+
+The implemented Watt source uses a closed-form Maxwellian draw plus the
+Watt shift, rejecting whole draws outside $(0, E_"max")$. Parameters must
+keep the intermediate $a^2$ and $a^2 b$ finite. A non-finite draw or 65536
+rejections in one emission fails the run explicitly; no clipping or fallback
+spectrum is used. This bounds failure time for impractical truncation windows
+without changing ordinary accepted draws or their RNG order.
 
 // ============================================================
 = Photon physics <sec:photons>
@@ -1328,6 +1337,11 @@ the other way triggers roulette. The particle population is thus kept
 roughly constant with depth instead of decaying exponentially — the
 canonical cure for deep penetration. A factor-of-2 importance ratio per
 mean free path is the classic starting heuristic.
+The implementation accepts at most a factor of 1024 per crossing in either
+direction, refusing larger jumps before conversion to a copy count or any
+weight change. This is a local resource bound, not a global importance-span
+limit; graded geometries can span many such jumps. It does not bound the total
+population of an entire history.
 
 *Weight windows.* The industrial-strength unification: per-cell (and
 optionally per-energy) bounds $[w_"low", w_"high"]$; particles above the

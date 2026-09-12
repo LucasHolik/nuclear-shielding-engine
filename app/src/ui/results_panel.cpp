@@ -1,5 +1,6 @@
 #include "ui/results_panel.hpp"
 
+#include "file_model.hpp"
 #include "results_view.hpp"
 #include "run_controller.hpp"
 
@@ -284,10 +285,10 @@ bool ResultsPanel::draw(RunController &controller)
   if(ImGui::Button("Export CSV"))
   {
     const CsvExport wrote =
-        controller.export_results(std::string(export_dir_.data()));
+        controller.export_results(path_from_text(export_dir_.data()));
     export_ok_ = wrote.ok;
     export_message_ = wrote.ok ? "wrote " + std::to_string(wrote.files.size()) +
-                                     " files to " + wrote.directory.string()
+                                     " files to " + path_text(wrote.directory)
                                : wrote.message;
   }
   ImGui::EndDisabled();
