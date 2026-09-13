@@ -80,6 +80,7 @@ add_executable(nse_tests
   app/test_edit_model.cpp
   app/test_file_model.cpp
   app/test_storage_cask.cpp
+  app/test_run_scene.cpp
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
   app/test_run_controller.cpp
@@ -713,7 +714,8 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # out of this floor, out of the inventory case and out of every job, which is
 # what "run by name and never by the suite" has to mean. For 725, counted with
 # `--list-tests` on this host.
-set(NSE_CATCH_CASE_FLOOR 728)
+# G6a adds seven scene cases, four exercising controller worker lifetimes.
+set(NSE_CATCH_CASE_FLOOR 735)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -799,7 +801,12 @@ set(NSE_CATCH_CASE_FLOOR 728)
 # threaded: a save, a read and a recent list are idle-side operations over a
 # file. 35 cases carry the tag: the 34 above plus 1 in
 # tests/app/test_file_model.cpp.
-set(NSE_THREADS_CASE_FLOOR 35)
+#
+# G6a ADDS FOUR. They exercise the controller's copied scene identity across a
+# live run, Apply, New and Open. Each crosses the worker/UI boundary whose
+# lifetime the tag exists to put under TSan. 39 cases carry the tag: the 35
+# above plus 4 in tests/app/test_run_scene.cpp.
+set(NSE_THREADS_CASE_FLOOR 39)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)

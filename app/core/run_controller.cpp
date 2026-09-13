@@ -81,18 +81,6 @@ RunRates run_rates(const sim::RunProgress &progress)
   return rates;
 }
 
-RunShape run_shape(const sim::RunSetup *setup)
-{
-  RunShape shape;
-  if(setup == nullptr)
-    return shape;
-  shape.compiled = true;
-  shape.cells = setup->geometry().num_cells();
-  shape.surfaces = setup->geometry().num_surfaces();
-  shape.materials = setup->material_count();
-  return shape;
-}
-
 std::string format_duration(double seconds)
 {
   // A number a panel cannot draw is not a duration. NaN and the infinities
@@ -265,6 +253,7 @@ bool RunController::start(sim::Scenario scenario)
     return false;
   }
 
+  working_preview_ = false;
   state_ = RunState::compiling;
   message_.clear();
   result_.reset();
@@ -298,6 +287,7 @@ bool RunController::start(sim::Scenario scenario)
     // That is G5-O3's "read once, not per callback" arriving where it has to.
     RunInvariants invariants =
         read_invariants(*setup_, scenario.histories, parameters_.chunk);
+    invariants.scene.id = ++next_run_id_;
     // THE DEFAULT PLANE IS THE CLI'S MIDDLE ONE (G5d-D8), resolved HERE because
     // this is the FIRST moment the plane count exists - it is a function of a
     // compiled grid, and `SnapshotRequest`'s zero is a request made before
@@ -356,6 +346,12 @@ const RunInvariants *RunController::invariants() const
   // is a run whose numbers and whose labels are the same run's; one that does
   // not is a state in which there is no frame either.
   return publisher_ == nullptr ? nullptr : &publisher_->invariants();
+}
+
+const RunScene *RunController::run_scene() const
+{
+  const auto *inv = invariants();
+  return inv == nullptr || discard_pending_ ? nullptr : &inv->scene;
 }
 
 bool RunController::can_export() const
@@ -434,6 +430,7 @@ void RunController::request_apply(sim::Scenario scenario)
 
 void RunController::discard_run()
 {
+  working_preview_ = false;
   if(busy())
   {
     // CANCEL NOW, DROP LATER (G5e-D8). The worker writes through the setup, so

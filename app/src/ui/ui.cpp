@@ -48,9 +48,8 @@ void Ui::begin_frame()
 }
 
 void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
-              const PresetMaterials &materials,
-              const std::vector<StorageCask::Cell> &cells, EditModel &model,
-              RunController &controller, FileModel &files)
+              const PresetMaterials &materials, const SceneGeometry &preview,
+              EditModel &model, RunController &controller, FileModel &files)
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
@@ -170,7 +169,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   count(kRun, run_panel_.draw(model, controller));
   count(kResults, results_panel_.draw(controller));
   count(kAttenuation, attenuation_panel_.draw(materials));
-  count(kGeometry, geometry_panel_.draw(model, cells, controller));
+  count(kGeometry, geometry_panel_.draw(model, preview, controller));
   count(kSource, source_panel_.draw(model));
   count(kPhysics, physics_panel_.draw(model));
   count(kTallies, tallies_panel_.draw(model, controller));

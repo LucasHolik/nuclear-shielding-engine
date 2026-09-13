@@ -13,8 +13,8 @@ move the durable completed record to `plan_finished.txt`, and leave only any
 still-live dependency, risk or gate here. A decision or measurement has one
 authoritative home. Historical cross-references keep their identifiers.
 
-Current work: Phase 9 G6, 3D visualisation and Phase 9 close-out.
-G1-G5 are complete and live in `plan_finished.txt`.
+Current work: Phase 9 G6b onwards, 3D visualisation and Phase 9 close-out.
+G1-G5 and G6a are complete and live in `plan_finished.txt`.
 
 
 SHARED PHASE CONTEXT AND DECISIONS
@@ -918,7 +918,7 @@ SEVEN PARTS, EACH WITH ITS OWN REVIEW AND ACCEPTANCE GATE
 ---------------------------------------------------------
 
   Part   Outcome                              Depends on   Original scope
-  G6a    Scene identity and compiled view      G5           P9.17 / D11
+  G6a    Scene identity and compiled view DONE G5           P9.17 / D11
   G6b    Interactive camera                   G6a          P9.17
   G6c    Responsive, bounded snapshot views   G6a          P9.18 / P9.19
   G6d    Track pictures and controls          G6b, G6c     P9.18
@@ -933,21 +933,8 @@ and seam docs; G6g has four close-out packages. Work-package identifiers below
 are scoped to G6 (G6-S1 through G6-S17).
 G6e/G6f form one user-facing heatmap feature; G6e alone does not close P9.19.
 
-G6a - SCENE IDENTITY AND THE COMPILED VIEW
-.........................................
-  S1. Add plain run-scene metadata: shells/bounds, mesh box and counts, run
-      identity, and per-cell compiled information. Build it at compile/start,
-      reset it with the controller and expose it without handing panels a
-      RunSetup. Keep editable preview data independent. Test old-run versus
-      pending-edits selection, New/Open, Apply, failed compile and no data.
-  S2. Wire the scene selection into main and the Geometry panel. Show cell
-      labels/materials/volumes, unique surface counts and a read-only expansion
-      of each compiled postfix expression if the user opens that cell. Describe
-      it as compiled geometry, not the original builder tree. Snapshot the
-      description once; no per-frame traversal of engine arrays.
-  Gate: the preview still works without data; unapplied edits cannot change
-      result geometry; compiled values match RunSetup in headless tests; no
-      panel or renderer reads a live tally, recorder or CSG representation.
+G6a (G6-S1/S2) is complete. Its outcomes, review and acceptance evidence
+live in `plan_finished.txt`; G6b and G6c consume its copied scene seam.
 
 G6b - CAMERA AND VIEWPORT INPUT
 ...............................
