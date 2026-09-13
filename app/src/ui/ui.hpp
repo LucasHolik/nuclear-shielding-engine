@@ -44,7 +44,7 @@ public:
 
   // Builds all panels. `scene_texture` is the scene FBO's colour texture,
   // shown in the Viewport panel; `materials` feeds the Attenuation panel;
-  // `cells` are the shells as the Geometry table and the scene view need them,
+  // `preview` describes the editable shells independently of the run scene,
   // re-derived by the frame loop when the model's shells move (G5d-D9);
   // `model` is THE scenario the
   // app is editing (G5d-D1), which the Run panel's two scenario boxes write to;
@@ -53,9 +53,8 @@ public:
   // call into the controller, and it converts every engine failure into a state
   // and a message rather than an exception (G5-D4).
   void draw(unsigned int scene_texture, float frame_time_seconds,
-            const PresetMaterials &materials,
-            const std::vector<StorageCask::Cell> &cells, EditModel &model,
-            RunController &controller, FileModel &files);
+            const PresetMaterials &materials, const SceneGeometry &preview,
+            EditModel &model, RunController &controller, FileModel &files);
 
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();

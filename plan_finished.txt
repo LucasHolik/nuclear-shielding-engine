@@ -10020,3 +10020,103 @@ full sanitiser leg and Debug with the app off. The project assigns the remaining
 platform checks to Lucas. A PR is recommended: the four findings are corrected,
 regressions and both default local runners are green. Merge remains subject to
 Lucas's remaining platform checks. No PR was opened or branch pushed.
+
+
+PHASE 9 G6a - SCENE IDENTITY AND COMPILED VIEW (2026-09-13)
+=========================================================
+
+Scope: G6-S1 and G6-S2, the scene-identity and compiled-inspection portion of
+P9.17 / D11. Camera interaction and result-overlay rendering remain later G6
+parts. No engine physics, transport, estimator, data format or reduction changed.
+
+S1 outcome:
+  - app/core/run_scene builds plain scene metadata once from the compiled
+    RunSetup, before AsyncRun starts. RunInvariants owns shells, bounds, mesh
+    box/counts, cell labels, actual bound materials, volumes, unique surface
+    counts and ordered descriptions of compiled postfix tokens. Descriptions
+    include each referenced surface's parameters and signed sense. Storage is
+    linear in the token count; no original builder tree is invented.
+  - The controller gives each attempted compiled run a monotonically increasing
+    local generation, copied into every result snapshot. Re-running the same
+    scenario gets a new generation. New/Open do not recycle generations, and
+    hide the discarded scene immediately even while cancellation awaits join.
+  - Run geometry is the default before the first callback and after completion.
+    Pending edits remain in an independent, data-free preview. Selecting that
+    preview explicitly disallows result overlays. Apply retains the old run's
+    metadata until collection, then selects the replacement run. A failed
+    compile drops its scene and resets preview selection; a failed Open leaves
+    the existing scene intact. Existing preflight refusals retain the previous
+    run's result and scene, as G5 specifies.
+  - Preview conversion validates finite, positive nested shell extents and
+    the current renderer's float range. Invalid pictures clear completely and
+    carry a message. The display restriction and its reason are recorded in
+    docs/edge_cases.txt; scenario validation and numerical results are unchanged.
+
+S2 outcome:
+  - main selects the run or preview cylinder buffer through the core helper
+    and uploads only when those plain values differ. The renderer's cylinder
+    description now comes from the core; GL resource ownership stays in render.
+  - Geometry offers the explicitly labelled working preview and separate
+    compiled inspection. Cell labels, materials, volumes and unique surface
+    counts are visible; opening a cell expands its copied postfix expression.
+    The panel formats copied values and never traverses a live CSG array.
+  - The former RunShape count reader retired into this snapshot seam, with
+    its existing regression moved to the scene. No parallel count-reading API
+    was retained. ARCHITECTURE.md records the changed responsibilities.
+
+Regression coverage:
+  - Seven new offline headless cases in tests/app/test_run_scene.cpp cover
+    compiled-value identity, translated non-cubic mesh metadata, exact postfix
+    senses/subtraction order, invalid graphics clearing, pending edits, snapshot
+    identity, Apply, New/Open idle and during cancellation, failed compile and
+    missing data. Four are tagged [threads]. The Catch floor is 735 and the
+    threaded floor 39; the existing count-reader case remains registered.
+  - Initial targeted native run: 7 cases, 262 assertions, passed.
+  - bash scripts/ci-mac.sh with its default jobs passed: Release app ON
+    787/787, Release app OFF 779/779, Debug app ON 787/787, both native smoke
+    data arms, CLI checks and the cross-thread CSV comparison. After the final
+    count-reader retirement and wrapped panel labels, the Release app ON/OFF
+    suites and app-smoke were refreshed through the same runner and passed
+    again (787/787 and 779/779). Debug had built the final code already.
+  - The first Linux runner ran concurrently with the Mac runner. Release app
+    ON passed 789/789; headless failed only V-N5c's wall-clock FOM comparison
+    (780/781 passed), exiting 8 before its remaining jobs. The statistical
+    improvement passed (R 0.225551 with importance map, 0.51265 without), but
+    FOM was 0.2923503716 versus 0.3264286225. No engine or acceptance-test code
+    changed. Shared-CPU contention is a suspected cause, not a measured proof;
+    the default Linux runner was repeated with the Mac runner finished.
+  - That standalone bash scripts/ci-linux-docker.sh default run passed:
+    Release app ON 789/789, Release app OFF 781/781, Debug app ON 789/789,
+    both smoke arms, CLI checks, cross-thread CSV comparison and lint.
+    V-N5c passed in every configuration of this rerun. Lint passed the pinned
+    formatters, ruff and all three thread-safety drivers: classifier 218
+    assertions, 124 engine sources, self-test 75 assertions.
+  - On each host the cross-thread check compared four CSV files byte-for-byte
+    at one and four threads, with 400 histories and eight chunks. Each smoke
+    data arm reached all ten panel bodies with no GL errors. Both hosts'
+    data-present smoke passes ended while still running at 0/200 histories;
+    the missing-data arms reported the expected validation failure. These are
+    the existing smoke gates, not a claim of finished overlay content checks.
+  - Logs: /tmp/g6a-ci-mac.log, /tmp/g6a-ci-mac-final.log,
+    /tmp/g6a-ci-linux.log (the failed concurrent attempt) and
+    /tmp/g6a-ci-linux-final.log (the complete passing standalone run).
+
+G6a gate: PASSED. Preview works without data; pending edits cannot change
+selected run geometry; copied compiled values match RunSetup headlessly;
+no panel or renderer reads a live tally, recorder or CSG representation.
+Design review: the core derives and snapshots, widgets format and select, and
+render owns GL resources. No new abstraction or work entered the transport
+hot path. The former count-reading seam was replaced rather than duplicated.
+The remaining G6 parts retain their own acceptance gates.
+
+Not done: G6b-G6g, original builder-tree editing, new rendering content tests
+(the G6g gate), sanitiser legs, Debug app OFF, or other platform checks. The
+remaining platform and additional pre-merge checks belong to Lucas under the
+standing local-runner handoff. The physics source/PDF and scenario format are
+unchanged because this part changes neither physics nor file grammar. No
+branch, commit, push or PR was requested or created.
+
+G6a PR recommendation: yes, the scoped implementation and both local runners
+are green. Merge remains subject to Lucas's remaining platform checks. No
+functional code changed after the final validation; plan bookkeeping and
+this completion record were then updated, with git diff --check passing.

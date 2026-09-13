@@ -45,6 +45,8 @@
 // treats two of them as an interval; `progress.seconds` is the clock, and it
 // is the run's own.
 
+#include "run_scene.hpp"
+
 #include "nse/sim/report.hpp"
 #include "nse/sim/run_options.hpp"
 #include "nse/sim/run_setup.hpp"
@@ -100,6 +102,7 @@ struct SpeciesAxis
 // Everything the snapshot needs that a run's NUMBERS do not carry.
 struct RunInvariants
 {
+  RunScene scene;
   std::string scenario_name;
   // Per cell, in scenario order: the shell's label and its bound material's
   // name, and the volume compile() computed for it.
@@ -223,6 +226,7 @@ struct TracksSnapshot
 // What one frame sees.
 struct RunSnapshot
 {
+  std::uint64_t run_id = 0;
   sim::RunProgress progress;
 
   SpeciesSnapshot photon;

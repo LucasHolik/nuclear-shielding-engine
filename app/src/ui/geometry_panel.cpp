@@ -53,9 +53,8 @@ void material_combo(sim::ShellSpec &shell, std::size_t index)
 
 } // namespace
 
-bool GeometryPanel::draw(EditModel &model,
-                         const std::vector<StorageCask::Cell> &cells,
-                         const RunController &controller)
+bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
+                         RunController &controller)
 {
   if(!ImGui::Begin("Geometry"))
   {
@@ -74,27 +73,57 @@ bool GeometryPanel::draw(EditModel &model,
                      "space inside cylinder i and outside cylinder i-1.");
   string_box(boxes, "scenario name", model.edit().name);
 
-  // THE APP'S ONE COMPILED RUN, and it is the controller's (G5-D5). Before the
-  // first Run there is none, and the panel says so rather than drawing counts
-  // from a second compile of its own. The three numbers come off a CORE
-  // function with a case in tests/app/, not out of the engine's geometry: a
-  // panel may format, lay out and call, and it may not derive.
-  const RunShape shape = controller.shape();
-  if(shape.compiled)
+  bool working_preview = controller.working_preview();
+  if(ImGui::Checkbox("Preview working geometry", &working_preview))
+    controller.show_working_preview(working_preview);
+  ImGui::TextWrapped("Result overlays are hidden in the working preview.");
+  const auto selected = controller.scene_selection(preview);
+  ImGui::TextUnformatted(selected.run_id != 0
+                             ? "Viewport: compiled run geometry"
+                             : "Viewport: working geometry preview");
+  if(!selected.geometry->message.empty())
+    ImGui::TextWrapped("%s", selected.geometry->message.c_str());
+
+  const RunScene *run = controller.run_scene();
+  if(run != nullptr)
   {
-    ImGui::Text("Engine geometry: %d cells, %zu surfaces, %zu materials.",
-                shape.cells, shape.surfaces, shape.materials);
+    ImGui::TextWrapped("Compiled geometry for run %llu: %s",
+                       static_cast<unsigned long long>(run->id),
+                       run->name.c_str());
+    ImGui::TextWrapped("%zu cells, %zu unique surfaces, %zu materials.",
+                       run->cells.size(), run->unique_surfaces, run->materials);
+    ImGui::TextWrapped("These values belong to the run. The editable shells "
+                       "below are working values; Apply starts a new run.");
+    ImGui::TextWrapped(
+        "Compiled postfix expressions, not the original builder "
+        "tree. Read top to bottom; each surface pushes a result. "
+        "Surface indices are zero-based.");
+    for(std::size_t i = 0; i < run->cells.size(); ++i)
+    {
+      const auto &cell = run->cells[i];
+      ImGui::PushID(static_cast<int>(i));
+      ImGui::TextWrapped("Cell %zu: %s | %s | %.9g cm^3 | %zu unique surfaces",
+                         i + 1, cell.label.c_str(), cell.material.c_str(),
+                         cell.volume_cm3, cell.unique_surfaces);
+      if(ImGui::TreeNode("Compiled expression"))
+      {
+        for(const auto &step : cell.expression)
+          ImGui::TextWrapped("%s", step.c_str());
+        ImGui::TreePop();
+      }
+      ImGui::PopID();
+    }
   }
   else
   {
-    ImGui::TextWrapped("Not compiled yet - press Run. The wireframe comes from "
-                       "the scenario and needs no data.");
-    // A LOAD THAT FAILED IS THE FILES PANEL'S TO SAY (G5e-D2), beside the path
-    // it failed on. What is left here is the reason a RUN did not happen.
+    ImGui::TextWrapped("No compiled geometry selected. Press Run to compile; "
+                       "the working preview needs no nuclear data.");
     if(!controller.message().empty())
       ImGui::TextWrapped("Reason: %s", controller.message().c_str());
   }
   ImGui::Separator();
+  ImGui::TextUnformatted("Working shells");
+  const auto &cells = preview.shells;
 
   // THE EDITS ARE DEFERRED TO THE END OF THE FRAME, and that is not tidiness:
   // removing a row inside the loop that is drawing the rows invalidates the
@@ -128,7 +157,7 @@ bool GeometryPanel::draw(EditModel &model,
 
       ImGui::TableNextColumn();
       // The colour is the DERIVED cell's, which is the same colour the
-      // wireframe draws that shell in - one list, two consumers. A model with
+      // working preview draws that shell in. A model with
       // more shells than the picture was derived from for one frame simply
       // draws that row uncoloured.
       if(i < cells.size())
@@ -143,7 +172,7 @@ bool GeometryPanel::draw(EditModel &model,
 
       ImGui::TableNextColumn();
       material_combo(shell, i);
-      if(i < cells.size() && !shape.compiled)
+      if(i < cells.size() && run == nullptr)
         ImGui::TextDisabled("%s (not bound)", cells[i].material_name.c_str());
 
       ImGui::TableNextColumn();
