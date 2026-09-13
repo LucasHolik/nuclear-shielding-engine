@@ -182,6 +182,7 @@ RunInvariants read_invariants(const sim::RunSetup &setup,
 {
   const sim::Scenario &scenario = setup.scenario();
   RunInvariants inv;
+  inv.scene = read_run_scene(setup, 0);
   inv.scenario_name = scenario.name;
 
   const std::size_t cells = setup.cell_volumes().size();
@@ -242,6 +243,7 @@ void fill_snapshot(RunSnapshot &into, const RunInvariants &invariants,
                    const transport::Tallies &tallies,
                    const SnapshotRequest &request)
 {
+  into.run_id = invariants.scene.id;
   into.progress = progress;
 
   fill_species(into.photon, invariants.photon,
