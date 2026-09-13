@@ -194,25 +194,6 @@ struct RunRates
 // interval.
 RunRates run_rates(const sim::RunProgress &progress);
 
-// What the engine made of the scenario, as the Geometry panel lists it.
-//
-// IT IS A CORE FUNCTION BECAUSE THE THREE NUMBERS ARE NUMBERS. The panel used
-// to reach through to `setup->geometry().num_cells()` and its two siblings,
-// which is the GUI reading engine internals rather than the narrow
-// run/read/report interface it is supposed to see (Interface Segregation), and
-// three numbers on screen with no case behind them - the thing run_panel.hpp
-// calls a finding rather than a style note, one panel over. Null setup is the
-// answer `compiled == false`, not a crash: there is no compiled run before the
-// first Run.
-struct RunShape
-{
-  bool compiled = false;
-  int cells = 0;
-  std::size_t surfaces = 0;
-  std::size_t materials = 0;
-};
-RunShape run_shape(const sim::RunSetup *setup);
-
 // Seconds as a panel shows them: "0.4 s", "12 s", "3m 07s", "2h 05m". Here
 // rather than in the panel for G5-D2's reason - it is divmod arithmetic, which
 // is the half of "format" that can be wrong.
@@ -369,21 +350,21 @@ public:
   // no engine type behind them.
   const RunInvariants *invariants() const;
 
+  // Hidden immediately on New/Open, even while the old worker winds down.
+  const RunScene *run_scene() const;
+  bool working_preview() const { return working_preview_; }
+  void show_working_preview(bool show) { working_preview_ = show; }
+  SceneSelection scene_selection(const SceneGeometry &preview) const
+  {
+    return select_scene(run_scene(), preview, working_preview_);
+  }
+
   // The compiled run, or null before the first Run and after a compile that
   // failed. This is the app's ONE compiled run (G5-D5).
   //
-  // IT IS THE CASES' HANDLE, NOT A PANEL'S. A panel that reads a number off
-  // this is the GUI walking into the engine rather than seeing the narrow
-  // run/read/report interface it is supposed to (Interface Segregation) - which
-  // is exactly what the Geometry panel used to do and what `shape()` below
-  // exists to answer. What tests/app/ uses it for is the other side of that
-  // identity: `shape()` is compared against these accessors rather than against
-  // numbers written in a test.
+  // Tests compare the copied scene and result values with the engine through
+  // this handle. Panels use run_scene(), invariants() and frame() instead.
   const sim::RunSetup *setup() const { return setup_.get(); }
-
-  // What the Geometry panel actually draws, so the panel never has to walk into
-  // the engine to find a number (see RunShape).
-  RunShape shape() const { return run_shape(setup_.get()); }
 
   // The finished run's own numbers - the energy audit among them, which no
   // observer is ever handed (it is the driver's, not a tally's). Empty until a
@@ -479,6 +460,8 @@ private:
   RunParameters parameters_;
   MemoryBudget budget_;
   SnapshotRequest request_;
+  std::uint64_t next_run_id_ = 0;
+  bool working_preview_ = false;
 
   // Has the user picked a PLANE? Until they have, `start()` resolves the middle
   // one; after they have, nothing overrides it. Set by `request_mesh_slice` and

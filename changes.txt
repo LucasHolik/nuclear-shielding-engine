@@ -1,0 +1,228 @@
+PHASE 9 G6a - SCENE IDENTITY AND COMPILED VIEW
+===============================================
+
+Date: 2026-09-13
+
+Requested work
+--------------
+
+Implement Part G6a from plan.txt while preserving the project's modified
+SOLID split. G6a covers run-scene identity, an independent editable preview,
+and a read-only view of compiled geometry. It does not include the interactive
+camera, bounded result snapshots, track drawing or heatmap drawing planned for
+G6b onwards.
+
+
+Implementation
+--------------
+
+1. Plain scene data in the GUI-free app core
+
+   Added app/core/run_scene.hpp and app/core/run_scene.cpp. They define and
+   build plain values for the application boundary:
+
+     - SceneBounds: finite world-space bounds in cm;
+     - SceneCylinder: renderer-ready shell dimensions and colour;
+     - SceneGeometry: shell metadata, bounds, cylinders and a display error;
+     - CompiledCellView: label, bound material, volume, AABB, unique-surface
+       count and an expanded postfix expression;
+     - RunScene: controller-local run generation, scenario name, compiled
+       cells, shell geometry, mesh bounds/counts and run-wide counts;
+     - SceneSelection: the selected geometry, its run generation and whether
+       result overlays are allowed.
+
+   read_run_scene() copies this data once from RunSetup after compilation and
+   before AsyncRun starts. Panels and the renderer therefore receive no live
+   RunSetup, tally, recorder, navigator or CSG representation.
+
+   Each postfix token is expanded once into ordered, read-only text. Surface
+   leaves include the compiled surface index, kind, dimensions or position,
+   axis and signed sense. Boolean operations explain their stack action. This
+   is explicitly presented as the compiled postfix expression, not as a
+   reconstruction of the original builder tree.
+
+2. Run identity and lifecycle
+
+   RunInvariants now owns RunScene, and RunSnapshot carries the same run
+   generation. RunController assigns a monotonically increasing local
+   generation whenever a run reaches the compiled scene stage. Re-running an
+   unchanged scenario therefore remains distinguishable from the previous
+   result.
+
+   The controller exposes only the copied RunScene to UI consumers. Its
+   selection rules are:
+
+     - compiled run geometry is selected by default, including before the
+       first observer callback and after completion;
+     - pending shell edits do not move the geometry belonging to a run;
+     - explicitly selecting the working preview sets run identity to zero and
+       suppresses result overlays;
+     - Apply retains the old run scene while cancellation and collection are
+       pending, then selects the newly compiled run;
+     - New and successful Open hide the old scene immediately, including while
+       the old worker is still being collected;
+     - failed compilation clears the attempted run scene and preview choice;
+     - failed Open preserves the existing model and run scene;
+     - preflight refusals continue to preserve the last valid run, matching the
+       existing G5 contract.
+
+   The former RunShape count reader was removed. Its responsibilities and
+   regression now use RunScene, leaving one copied compiled-geometry interface
+   rather than two parallel summaries.
+
+3. Independent working preview
+
+   preview_scene() derives editable shell presentation without compiling or
+   loading nuclear data. It validates that shell extents are finite, positive,
+   strictly nested and representable by the current float renderer and camera
+   range before producing GPU-facing cylinder values.
+
+   Invalid or unrepresentable input clears the entire wireframe and provides a
+   visible reason. It never leaves an old picture in place or draws a valid
+   inner subset as though it were the complete geometry. Editable double values
+   remain intact, and neither scenario validation nor simulation behaviour is
+   changed.
+
+4. Main loop, Geometry panel and renderer boundary
+
+   main.cpp keeps the editable preview and the controller's run scene separate,
+   chooses between them through SceneSelection, and uploads cylinders only when
+   the selected plain values change.
+
+   The Geometry panel now:
+
+     - labels the active viewport as compiled run geometry or working preview;
+     - offers an explicit working-preview control and says that result overlays
+       are hidden there;
+     - shows the compiled run generation and scenario name;
+     - shows cell/material/volume and unique-surface information;
+     - expands each cell's copied postfix expression on request;
+     - keeps the editable shell table separate from the compiled description;
+     - reports unavailable preview geometry without constructing invalid GL
+       data.
+
+   SceneView still owns only GL resources and drawing. Its cylinder input type
+   is the core's plain SceneCylinder. No rendering logic, panel code or engine
+   pointer was moved into the numerical engine.
+
+
+Design and documentation
+------------------------
+
+The implementation follows G6-D1 and the modified SOLID split:
+
+  - app/core derives, copies and selects scene data;
+  - app/src/ui formats values and routes the preview choice;
+  - app/src/render owns GPU resources and draws the supplied flat data;
+  - main coordinates those seams;
+  - transport, physics processes, estimators, scenario grammar and numerical
+    reduction are unchanged.
+
+ARCHITECTURE.md now records the run-scene seam, its ownership and the renderer
+input. docs/edge_cases.txt records run-versus-preview behaviour, reset and
+failure cases, and the current renderer range restriction. plan.txt marks G6a
+complete and leaves G6b-G6g active. plan_finished.txt contains the durable G6a
+outcome, review and validation record.
+
+
+Tests
+-----
+
+Added seven offline, headless cases in tests/app/test_run_scene.cpp. They cover:
+
+  - equality of copied cell values, AABBs, counts and mesh bounds with RunSetup;
+  - a translated, non-cubic mesh and its three dimensions;
+  - exact ordering and signed senses in expanded postfix expressions;
+  - complete clearing for invalid, non-finite, denormal and excessively large
+    graphics extents;
+  - pending edits versus the immutable run scene;
+  - shared identity between RunScene, RunInvariants and RunSnapshot;
+  - Apply cancellation and replacement;
+  - New and Open both idle and while cancellation is pending;
+  - failed Open, failed compilation and operation without nuclear data.
+
+Four lifecycle cases carry the [threads] tag. The Catch case floor moved from
+728 to 735 and the threaded case floor from 35 to 39. The existing controller
+geometry-summary case now checks the copied RunScene and remains registered.
+Test names and tags are ASCII and contain no semicolons.
+
+
+Validation performed
+--------------------
+
+Targeted native scene selection:
+
+  - 7 cases, 262 assertions, all passed.
+
+Default native Mac runner, bash scripts/ci-mac.sh:
+
+  - Release, application enabled: 787/787 passed;
+  - Release, application disabled: 779/779 passed;
+  - Debug, application enabled: 787/787 passed;
+  - both native app-smoke data arms passed and reached all ten panel bodies;
+  - the CLI scenario checks passed;
+  - four CSV files were byte-identical at one and four threads for 400
+    histories in eight chunks.
+
+After the obsolete RunShape reader was removed and long panel labels were
+wrapped, the Release application-enabled and application-disabled suites plus
+both smoke arms were refreshed through the Mac runner and passed again. Debug
+had already compiled and tested the final functional code.
+
+Default Linux Docker runner, bash scripts/ci-linux-docker.sh:
+
+  - Release, application enabled: 789/789 passed;
+  - Release, application disabled: 781/781 passed;
+  - Debug, application enabled: 789/789 passed;
+  - both xvfb/software-GL smoke data arms passed and reached all ten panel
+    bodies;
+  - the CLI scenario checks passed;
+  - four CSV files were byte-identical at one and four threads for 400
+    histories in eight chunks;
+  - pinned clang-format and ruff checks passed;
+  - thread-safety classifier: 218 assertions passed;
+  - engine thread-safety scan: 124 sources passed;
+  - thread-safety checker self-test: 75 assertions passed.
+
+The first Linux attempt ran concurrently with the Mac runner. Its Release suite
+passed 789/789, but its headless V-N5c case passed the statistical improvement
+and failed only the wall-clock FOM comparison: R was 0.225551 with the
+importance map and 0.51265 without, while FOM was 0.2923503716 versus
+0.3264286225. The run exited before smoke, Debug and lint. No engine or
+acceptance-test code was changed. A complete standalone repetition passed
+V-N5c in Release, headless and Debug and then passed every remaining default
+job. Shared CPU contention is the suspected cause of the first failure, not a
+claimed measurement.
+
+The data-present smoke runs ended at their fixed 200-frame bound while the run
+was still active at 0/200 histories. The missing-data arms reported the
+expected validation failure. These are the existing scripted smoke gates; G6g
+still owns deterministic non-empty rendering checks.
+
+Validation logs:
+
+  - /tmp/g6a-ci-mac.log
+  - /tmp/g6a-ci-mac-final.log
+  - /tmp/g6a-ci-linux.log, the failed concurrent attempt
+  - /tmp/g6a-ci-linux-final.log, the complete passing standalone run
+
+git diff --check passed after the final plan and change-log updates.
+
+
+Not included
+------------
+
+G6b-G6g remain open: interactive camera input, bounded live and finished
+snapshots, track rendering, heatmap values/picking/drawing, deterministic GL
+content tests and Phase 9 close-out. General builder-tree editing, new physics,
+new estimators, scenario-format changes, physical-time animation and rendering
+backend changes were not added.
+
+The separate sanitiser leg and Debug with the application disabled were not
+run. Native Windows and other hosted checks remain Lucas's responsibility under
+AGENTS.md. The physics source/PDF and scenario format were not changed because
+G6a changes neither physics nor file grammar.
+
+No pull request was opened. This is a self-contained G6a change and a pull
+request is recommended on the local evidence above, subject to Lucas's
+remaining platform checks.

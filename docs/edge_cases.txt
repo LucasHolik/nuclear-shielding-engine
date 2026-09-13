@@ -3846,3 +3846,27 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   silently clamped. test_importance_splitting.cpp pins boundary acceptance,
   oversized/overflowing/underflowing ratios and unchanged weight/stack on failure;
   test_scenario.cpp pins preflight refusal and accepting a wider graded span.
+
+
+G6a - Working previews and graphics range (2026-09-13)
+---------------------------------------------------
+The viewport defaults to copied compiled-run geometry. Pending shell edits do
+not move that picture. Explicit working preview suppresses result overlays;
+before a run and without nuclear data it is the available view. New/Open hide
+the old scene immediately, including during cancellation, and Apply selects
+the replacement run after collection. Failed Open preserves the existing run;
+failed compilation clears the run scene. Generation IDs are controller-local,
+not saved scenario identifiers, and are not reused by New/Open.
+
+Wireframe conversion currently accepts strictly nested radii and half heights
+in [float min normal, sqrt(float max)/64] cm. The upper bound reserves room for
+the existing float camera's near/far product, not just finite vertex values.
+Non-finite, non-positive, non-nested or unrepresentable extents clear the whole
+wireframe and show a graphics message, retaining editable values. This is a
+display restriction only: no physics or scenario validation limit changes, and
+no valid inner subset is drawn as though it were the complete shield. Float
+rounding remains visual only; copied cell volumes and bounds stay doubles.
+G6b may replace the range restriction with its common camera transform.
+Pinned by tests/app/test_run_scene.cpp. Camera interaction, tracks and heatmap
+drawing remain later G6 parts; the compiled view is ordered postfix text,
+not a reconstruction of the original builder tree.

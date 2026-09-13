@@ -378,34 +378,11 @@ int main(int argc, char **argv)
     nse::app::Ui ui(window.handle());
     nse::app::SceneView scene;
 
-    // THE PICTURE IS REBUILT FROM THE MODEL WHEN THE SHELLS MOVE (G5d-D9), and
-    // the fence is unmoved by it: no camera, no track polylines, no heatmap
-    // quad, no colormap, and not one line of app/src/render/. The renderer
-    // stays the model-agnostic thing that draws the primitives it is handed;
-    // what changes is who hands them to it and how often. Until G5d this list
-    // was built ONCE, before the loop, from a const cask - which was right
-    // while nothing could edit a scenario and would have left the wireframe
-    // showing the file's geometry while every panel showed the edited one.
-    //
-    // THE TRIGGER IS A COMPARISON AND NOT A FLAG, deliberately: `ShellSpec` has
-    // `operator==`, so "the shells moved" is asked of the values themselves and
-    // there is no dirty bit for an edit path to forget to set. Comparing a
-    // handful of shells once a frame is nothing beside the scene it guards.
-    std::vector<nse::sim::ShellSpec> drawn_shells;
-    std::vector<nse::app::StorageCask::Cell> cells;
-    const auto rebuild_scene = [&]() {
-      drawn_shells = model.scenario().shells;
-      cells = nse::app::scenario_cells(model.scenario());
-      std::vector<nse::app::SceneView::CylinderSpec> cylinders;
-      cylinders.reserve(cells.size());
-      for(const nse::app::StorageCask::Cell &c : cells)
-      {
-        cylinders.push_back({static_cast<float>(c.outer_radius_cm),
-                             static_cast<float>(c.half_height_cm), c.color});
-      }
-      scene.set_cylinders(cylinders);
-    };
-    rebuild_scene();
+    // Preview and compiled pictures are independent. Only the selected plain
+    // cylinder buffer crosses the render seam; no engine arrays reach a frame.
+    std::vector<nse::sim::ShellSpec> preview_shells;
+    nse::app::SceneGeometry preview;
+    std::vector<nse::app::SceneCylinder> drawn_cylinders;
 
     // THE SCRIPTED PASS'S RUN, started once the window is up (G5-D8). It goes
     // through the same start() the button does, so a scripted pass exercises
@@ -461,8 +438,17 @@ int main(int argc, char **argv)
       // (G5d-D4): the panels then draw two message lists that are this frame's
       // answer rather than one taken when something last remembered to ask.
       model.refresh();
-      if(model.scenario().shells != drawn_shells)
-        rebuild_scene();
+      if(model.scenario().shells != preview_shells)
+      {
+        preview_shells = model.scenario().shells;
+        preview = nse::app::preview_scene(model.scenario());
+      }
+      const auto selected = controller.scene_selection(preview);
+      if(selected.geometry->cylinders != drawn_cylinders)
+      {
+        drawn_cylinders = selected.geometry->cylinders;
+        scene.set_cylinders(drawn_cylinders);
+      }
 
       const double now = window.time();
       const double frame_seconds = now - last_time;
@@ -481,8 +467,8 @@ int main(int argc, char **argv)
       // is not a diagnostic, it is a bug.
       if(frames >= 0)
         ui.cycle_focus();
-      ui.draw(scene.texture(), frame_time, materials, cells, model, controller,
-              files);
+      ui.draw(scene.texture(), frame_time, materials, preview, model,
+              controller, files);
 
       int fb_width = 0;
       int fb_height = 0;

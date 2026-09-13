@@ -1,5 +1,7 @@
 #pragma once
 
+#include "run_scene.hpp"
+
 #include <glad/gl.h>
 
 #include "render/shader.hpp"
@@ -16,18 +18,13 @@ namespace nse::app
 // which was explicitly seeded for this); Phase 9 adds interaction.
 //
 // The renderer stays model-agnostic: it draws whatever axis-aligned
-// z-cylinders it is given, and the caller (main) maps the cask cells onto
-// CylinderSpecs. Dimensions are in engine units (cm); the camera frames
-// the bounding radius automatically.
+// z-cylinders it is given. The core checks conversion to CylinderSpecs.
+// Dimensions are in engine units (cm); the camera frames the bounding radius
+// automatically.
 class SceneView
 {
 public:
-  struct CylinderSpec
-  {
-    float radius = 1.0f;      // cm
-    float half_height = 1.0f; // cm, along z
-    std::array<float, 3> color{1.0f, 1.0f, 1.0f};
-  };
+  using CylinderSpec = SceneCylinder;
 
   SceneView();
   ~SceneView();

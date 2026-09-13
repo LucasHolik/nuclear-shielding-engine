@@ -278,25 +278,19 @@ TEST_CASE("controller: the shape the Geometry panel lists is the compiled "
 
   // Before the first Run there is no compiled run, and that is an ANSWER: the
   // panel says "not compiled yet" rather than being handed a null to walk.
-  const nse::app::RunShape before = controller.shape();
-  CHECK_FALSE(before.compiled);
-  CHECK(before.cells == 0);
-  CHECK(before.surfaces == 0);
-  CHECK(before.materials == 0);
+  CHECK(controller.run_scene() == nullptr);
 
   REQUIRE(controller.start(scenario));
   REQUIRE(drain(controller));
   REQUIRE(controller.setup() != nullptr);
+  REQUIRE(controller.run_scene() != nullptr);
 
-  const nse::app::RunShape after = controller.shape();
-  CHECK(after.compiled);
-  CHECK(after.cells == controller.setup()->geometry().num_cells());
-  CHECK(after.surfaces == controller.setup()->geometry().num_surfaces());
+  const auto &after = *controller.run_scene();
+  CHECK(after.cells.size() == controller.setup()->geometry().cells.size());
+  CHECK(after.unique_surfaces == controller.setup()->geometry().num_surfaces());
   CHECK(after.materials == controller.setup()->material_count());
-  // And the cells are the scenario's shells 1:1, which is what the panel's
-  // table lists a row per.
-  CHECK(after.cells == static_cast<int>(scenario.shells.size()));
-  CHECK(after.surfaces > 0);
+  CHECK(after.cells.size() == scenario.shells.size());
+  CHECK(after.unique_surfaces > 0);
   CHECK(after.materials > 0);
 }
 

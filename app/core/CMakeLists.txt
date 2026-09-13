@@ -92,6 +92,7 @@ add_library(nse_app_core STATIC
   results_export.cpp
   results_view.cpp
   run_controller.cpp
+  run_scene.cpp
   run_snapshot.cpp
   snapshot_publisher.cpp
   storage_cask.cpp
