@@ -8,6 +8,7 @@
 #include "ui/run_panel.hpp"
 #include "ui/source_panel.hpp"
 #include "ui/tallies_panel.hpp"
+#include "ui/viewport_panel.hpp"
 
 #include <array>
 #include <cstddef>
@@ -52,17 +53,20 @@ public:
   // things here that are not const - the Run, Stop, Apply and Export buttons
   // call into the controller, and it converts every engine failure into a state
   // and a message rather than an exception (G5-D4).
-  void draw(unsigned int scene_texture, float frame_time_seconds,
-            const PresetMaterials &materials, const SceneGeometry &preview,
-            EditModel &model, RunController &controller, FileModel &files);
+  void draw(unsigned int scene_texture, GraphicsLimits limits,
+            float frame_time_seconds, const PresetMaterials &materials,
+            const SceneGeometry &preview, EditModel &model,
+            RunController &controller, FileModel &files);
 
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();
 
-  // Pixel size the Viewport panel wants the scene rendered at (from the
-  // last drawn frame; always >= 1).
-  int viewport_width() const { return viewport_width_; }
-  int viewport_height() const { return viewport_height_; }
+  ViewportRequest viewport_request() const { return viewport_panel_.request(); }
+  void viewport_message(const std::string &text)
+  {
+    viewport_panel_.message(text);
+  }
+  void focus_viewport(); // bounded windowed camera exercise
 
   // --- the scripted pass's two hooks (Phase 9 G5-D8) ------------------------
 
@@ -156,8 +160,7 @@ private:
   void run_file_command(FileModel &files, EditModel &model,
                         RunController &controller);
   void draw_close_guard(FileModel &files, EditModel &model);
-  int viewport_width_ = 800;
-  int viewport_height_ = 600;
+  ViewportPanel viewport_panel_;
   bool show_imgui_demo_ = false;
   bool show_implot_demo_ = false;
   bool dock_layout_checked_ = false;

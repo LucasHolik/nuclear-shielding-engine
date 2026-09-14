@@ -3859,14 +3859,47 @@ failed compilation clears the run scene. Generation IDs are controller-local,
 not saved scenario identifiers, and are not reused by New/Open.
 
 Wireframe conversion currently accepts strictly nested radii and half heights
-in [float min normal, sqrt(float max)/64] cm. The upper bound reserves room for
-the existing float camera's near/far product, not just finite vertex values.
+in [float min normal, sqrt(float max)/64] cm. G6b retains this display policy;
+its original motivation was the old float camera's near/far product. Camera
+and tessellation now normalise in double before checked float conversion.
 Non-finite, non-positive, non-nested or unrepresentable extents clear the whole
 wireframe and show a graphics message, retaining editable values. This is a
 display restriction only: no physics or scenario validation limit changes, and
 no valid inner subset is drawn as though it were the complete shield. Float
 rounding remains visual only; copied cell volumes and bounds stay doubles.
-G6b may replace the range restriction with its common camera transform.
-Pinned by tests/app/test_run_scene.cpp. Camera interaction, tracks and heatmap
-drawing remain later G6 parts; the compiled view is ordered postfix text,
+Mapped non-zero coordinates below float min normal are also refused, including
+very small inner shells relative to an outer shell. This clears the complete
+buffer. Widening the graphics interval is outside G6b. Pinned by
+tests/app/test_run_scene.cpp, test_camera.cpp and the windowed camera fixture.
+Tracks and heatmap drawing remain later G6 parts; the compiled view is ordered postfix text,
 not a reconstruction of the original builder tree.
+
+G6b - Camera and viewport display limits (2026-09-14)
+---------------------------------------------------
+The camera is right-handed and z-up, with a 45-degree vertical field of view.
+Reset fits the enclosing half-diagonal sphere with a 10% margin to the smaller
+view angle. Missing bounds use a finite unit default without visible geometry;
+a point uses a 1 cm radius, while flat boxes use their actual non-zero radius.
+Invalid bounds/arithmetic produce an unavailable frame and preserve finite pose.
+Pitch stops 0.001 radians short of either pole. Orbit uses 0.005 radians per
+logical pixel; wheel distance uses exp(-0.15 * notches), including fractions.
+Zoom is bounded between 0.001 scene radii and max(10000 radii, twice reset
+distance); target pan is bounded to 10000 radii. Pan follows target-depth cm
+per logical pixel. Deliberate close zoom or off-scene pan can clip geometry;
+Reset restores the full bounds. There is no spin, inertia or elapsed-time input.
+
+Only visible shell bounds are framed in G6b. Run identity, preview replacement
+generation and selected bounds control reset; material/label/colour edits and
+progress preserve the pose. While fitted, resize refits for the new logical
+aspect; after a gesture it preserves pose. Scene replacement/reset discards that
+frame's motion. A cancelled drag requires a fresh press, including after popup,
+focus loss, hidden tab or invalid viewport recovery. This prevents stale deltas
+from moving a newly selected scene. Modifier choice is latched at the press.
+
+Targets use rounded logical size times framebuffer scale, checked against all
+three GL size limits before integer conversion or allocation. Hidden/zero views
+do no repeated allocation. Unsupported targets show an unavailable picture and
+recover on a supported resize. Projection uses logical aspect even with unequal
+DPI scales. Image-relative picking rays use a top-left origin and the exact
+float MVP inverse; the FBO UV flip is applied once. CPU/GPU rounding is visual
+only. Tests: test_camera.cpp, test_viewport_input.cpp and --camera-smoke.

@@ -27,8 +27,8 @@ struct SceneBounds
 
 struct SceneCylinder
 {
-  float radius = 0.0f;
-  float half_height = 0.0f;
+  double radius = 0.0;
+  double half_height = 0.0;
   std::array<float, 3> color{};
   bool operator==(const SceneCylinder &) const = default;
 };

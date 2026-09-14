@@ -85,6 +85,7 @@
 # answer is answered per frame by `validate()` through the edit model.
 add_library(nse_app_core STATIC
   budget.cpp
+  camera.cpp
   edit_model.cpp
   file_model.cpp
   frame_stats.cpp
@@ -96,6 +97,7 @@ add_library(nse_app_core STATIC
   run_snapshot.cpp
   snapshot_publisher.cpp
   storage_cask.cpp
+  viewport_input.cpp
 )
 
 # PUBLIC, so nse_app and nse_tests both spell these headers the same way -

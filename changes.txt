@@ -1,0 +1,134 @@
+PHASE 9 G6b - INTERACTIVE CAMERA AND VIEWPORT INPUT
+==================================================
+
+Scope
+-----
+
+Implemented G6b from plan.txt: a deterministic orbit, pan, zoom and reset
+camera; current-frame viewport sizing and input; checked render-coordinate
+conversion; renderer integration; and production-path windowed validation.
+The work follows the existing application boundary: app/core derives plain
+values, app/src/ui translates ImGui interaction, app/src/render owns OpenGL
+resources, and main coordinates them. The engine and numerical hot path are
+unchanged.
+
+
+Application core
+----------------
+
+- Added camera.hpp/camera.cpp. Camera state uses a right-handed, z-up world in
+  centimetres, a 45-degree vertical field of view, double-precision target,
+  distance, yaw and pitch, and deterministic initial orientation.
+- Reset uses the AABB centre and overflow-safe enclosing half-diagonal sphere.
+  It fits the smaller horizontal or vertical view angle with a 10% margin and
+  derives positive clipping distances for the current pose and scene bounds.
+- Orbit, pan and fractional wheel zoom are bounded. Invalid input leaves the
+  existing finite pose intact. Missing, point, flat, invalid and extreme-scale
+  bounds have explicit behaviour.
+- Added one coordinate mapping from centimetres to normalised render space.
+  The returned CameraFrame carries the checked float MVP used by OpenGL and a
+  double inverse of that exact matrix for CPU projection, unprojection and
+  future image-relative picking rays.
+- Added viewport_input.hpp/viewport_input.cpp. It owns selected-presentation
+  identity, scene reset decisions, fit-versus-user-pose resize behaviour,
+  gesture latching and cancellation, checked logical-to-physical target size
+  conversion, and value-plus-mapping geometry upload invalidation.
+- Working previews use EditModel generation as their identity. Compiled scenes
+  use controller-local run identity. Progress, completion and pending edits
+  hidden behind a run picture preserve the pose; replacement scenes and changed
+  preview bounds reset it.
+- Changed SceneCylinder dimensions from float to double so tessellation remains
+  in engine units until the shared render mapping is applied.
+
+
+Viewport and renderer
+---------------------
+
+- Added ViewportPanel. It creates one InvisibleButton over the exact texture
+  rectangle, routes left-drag orbit, right/middle/Shift-left pan and wheel zoom,
+  owns the wheel while appropriate, and exposes Reset view plus concise help.
+- A drag starts only on the viewport item. Its button and modifier are latched.
+  Release, popup/modal, focus loss, hidden or invalid viewport, loss of item
+  ownership, reset and scene replacement cancel it and require a fresh press.
+- Reordered the frame so UI commands and edits are gathered before preview
+  refresh, scene selection, camera reconciliation, changed geometry upload and
+  FBO rendering. New/Open and preview changes therefore reach the picture in
+  the same frame.
+- Viewport requests retain logical image coordinates separately from physical
+  framebuffer pixels. Dimensions use checked finite multiplication and rounding
+  and are bounded by the minimum of GL texture, renderbuffer and viewport
+  limits. Projection uses logical aspect, including under non-uniform DPI.
+- SceneView now consumes a completed CameraFrame. The old elapsed-time spin,
+  renderer-local camera matrices and largest-extent distance rule were removed.
+- The FBO texture name remains stable across storage resize, allowing UI draw
+  commands to be recorded before the scene is rendered.
+- Cylinder vertices are normalised in double and checked before float upload.
+  If any vertex or allocation size is unrepresentable, the complete geometry
+  buffer is cleared so no valid-looking subset is shown as the whole shield.
+- Camera-only changes update uniforms without rebuilding geometry. A mapping
+  change invalidates the upload even when the cylinder values are unchanged.
+- SceneView restores the OpenGL state it changes before ImGui submits its draw
+  data. Invalid camera, geometry or target state produces an unavailable view
+  and recovers when valid values return.
+- Retained the resolved CameraFrame and logical image rectangle as the future
+  G6e picking seam, without storing live scene pointers or implementing voxel
+  selection.
+
+
+Validation and CI
+-----------------
+
+- Added tests/app/test_camera.cpp and test_viewport_input.cpp. Thirteen headless
+  cases cover 1,742 assertions in the final focused runs. They exercise all AABB
+  corners across wide, tall and square aspects; translated, non-cubic and
+  extreme-scale boxes; point, flat, missing and invalid bounds; orbit near the
+  poles; bounded zoom; logical-pixel pan direction and scale; exact-frame
+  projection/unprojection; ray orientation and top/bottom mapping; singular
+  homogeneous division; DPI and graphics-size checks; presentation resets;
+  gesture ownership/cancellation; and upload invalidation.
+- Raised the Catch case floor from 735 to 748. The threaded floor remains 39.
+- Added --camera-smoke, a bounded windowed fixture that runs through the
+  production UI request, camera, upload and rendering path. It verifies
+  non-background content, 128 projected shell regions, orbit, pan, zoom, reset,
+  resize, mapping changes, upload reuse, complete-buffer refusal and recovery.
+  It requires --frames; an insufficient frame budget fails the process.
+- Added the camera fixture to the app-smoke job in ci.yml and to the matching
+  macOS, Linux and Linux-Docker local runners.
+- Default scripts/ci-mac.sh passed: Release app ON 800/800, Release app OFF
+  792/792, Debug app ON 800/800, CLI checks, cross-thread CSV comparison, both
+  data-arm smoke passes and the camera fixture.
+- Default scripts/ci-linux-docker.sh passed: Release app ON 802/802, Release app
+  OFF 794/794, Debug app ON 802/802, CLI checks, cross-thread CSV comparison,
+  both data-arm smoke passes, the camera fixture and lint.
+- Linux lint passed clang-format 22.1.8, ruff, the 218-assertion thread-safety
+  classifier, the scan of 124 engine sources and the 75-assertion checker
+  self-test.
+- The final strengthened camera checks passed in all six existing native/Linux
+  Release, headless and Debug test configurations. The 15-stage fixture passed
+  on macOS at 2x framebuffer scale and Linux at 1x, matching 128/128 projected
+  regions in every drawable stage. Its refusal stage drew zero geometry pixels.
+
+
+Documentation and status
+------------------------
+
+- Updated ARCHITECTURE.md with the camera and viewport responsibilities, the
+  current-frame UI/render flow and the production-path camera validation.
+- Updated README.md with the viewport controls and camera-smoke invocation.
+- Updated docs/edge_cases.txt with the retained graphics range, camera bounds,
+  clipping, gesture cancellation, DPI and unavailable-target behaviour.
+- Updated plan.txt with the implementation, review and measured local evidence.
+- The physics write-up/PDF and scenario format were unchanged because no
+  physics, estimator, transport, reduction or file grammar changed.
+
+
+Outstanding
+-----------
+
+Native hands-on mouse and trackpad inspection could not be performed because
+the desktop-control facility reported that Computer Use permission was not
+granted. The automated native pixel fixture exercised the real window, Retina
+framebuffer scaling, resize and production camera/render path, but it does not
+claim physical gesture, docking, tab or modal inspection. The G6b gate remains
+open in plan.txt for that check. G6c-G6g, other platforms, Debug app OFF and
+sanitiser legs remain outside this part.
