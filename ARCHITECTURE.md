@@ -289,6 +289,8 @@ or graphics dependencies.
 | `RunController` | Owns one compiled run, asynchronous lifetime, start/stop/apply/discard transitions and the UI exception boundary. |
 | `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI. |
 | `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values and selects the active geometry. |
+| `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
+| `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
 | `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
 
@@ -314,8 +316,15 @@ cancellation.
 `app/src/main.cpp` coordinates these seams. `platform/` owns the window
 and GL context, `ui/` formats values and routes input, and `render/` owns
 GL resources and draws supplied flat data. `SceneView` renders the selected
-cylinder buffer; compiled inspection and editable shell controls remain
-separate. File and close guards run independently of docked panel visibility.
+cylinder buffer using a completed `CameraFrame`; it normalises tessellation
+in double before checked float uploads. Camera gestures change uniforms only.
+`ViewportPanel` translates one ImGui image item's input into plain requests;
+main owns the camera and retains the resolved frame and logical image rectangle
+for future picking. UI construction precedes scene selection and FBO rendering,
+so file commands and edits affect the picture in the same frame. The texture
+name remains stable while its storage resizes. Compiled inspection and editable
+shell controls remain separate. File and close guards run independently of
+docked panel visibility.
 
 ## Build and target topology
 
@@ -348,7 +357,9 @@ checks executable behaviour and repository guards through CTest.
 The suite checks its registration inventory and threaded-test population.
 The shared cross-thread CSV check compares deterministic result files while
 excluding elapsed-time metadata. Windowed app-smoke checks cover the GUI
-process, panel execution and GL errors.
+process, panel execution and GL errors. The bounded camera fixture additionally
+drives the production viewport request, camera and render path, checks projected
+pixel regions and measured picture movement, and verifies upload reuse.
 
 Local runners and hosted workflows define matching jobs within two declared
 CI groups: the main checks and the on-demand sanitisers. CI parity checks job

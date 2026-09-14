@@ -196,6 +196,8 @@ run_app_smoke() {
   LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" \
     --frames 200 --scenario examples/cask.nse --autorun 200 \
     --data-dir no-such-data-dir
+  LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" \
+    --frames 200 --camera-smoke --data-dir no-such-data-dir
 }
 
 run_debug_build() {

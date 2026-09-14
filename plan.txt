@@ -13,7 +13,7 @@ move the durable completed record to `plan_finished.txt`, and leave only any
 still-live dependency, risk or gate here. A decision or measurement has one
 authoritative home. Historical cross-references keep their identifiers.
 
-Current work: Phase 9 G6b onwards, 3D visualisation and Phase 9 close-out.
+Current work: G6b native acceptance, then G6c onwards and Phase 9 close-out.
 G1-G5 and G6a are complete and live in `plan_finished.txt`.
 
 
@@ -460,7 +460,8 @@ G6 - APP: 3D VISUALISATION + CLOSE-OUT (IN PROGRESS; detailed code-checked split
      the foot of this file, "STAGE G6 - DETAILED IMPLEMENTATION PLAN".
      Seven parts: scene identity, camera, interactive snapshots, tracks,
      heatmap values, heatmap rendering, and the Phase 9 gate. G6a complete;
-     G6b prepared for implementation, G6b-G6g not implemented.)
+     G6b implemented with native hands-on acceptance outstanding;
+     G6c-G6g not implemented.)
   P9.17 Camera (orbit/pan/zoom/reset) + scenario-driven shell rendering.
   P9.18 Track rendering (species colours, energy intensity, fade).
   P9.19 Heatmap slice rendering + colormap + legend + log toggle + slice
@@ -922,7 +923,7 @@ SEVEN PARTS, EACH WITH ITS OWN REVIEW AND ACCEPTANCE GATE
 
   Part   Outcome                              Depends on   Original scope
   G6a    Scene identity and compiled view DONE G5           P9.17 / D11
-  G6b    Interactive camera                   G6a          P9.17
+  G6b    Interactive camera, acceptance open  G6a          P9.17
   G6c    Responsive, bounded snapshot views   G6a          P9.18 / P9.19
   G6d    Track pictures and controls          G6b, G6c     P9.18
   G6e    Heatmap values, colours and picking  G6b, G6c     P9.19 / V-P9f
@@ -943,7 +944,7 @@ G6b - CAMERA AND VIEWPORT INPUT
 ...............................
 
 Readiness review: 2026-09-13, against b7d2515 and the clean working tree.
-READY FOR IMPLEMENTATION, not implemented or validated. This review inspected
+Historical readiness: READY FOR IMPLEMENTATION at that date. This review inspected
 the source, existing tests, local pinned ImGui source and build/CI definitions;
 it ran no application, numerical suite or performance measurement.
 
@@ -1167,6 +1168,102 @@ Work packages and closure:
       tally, RNG, publisher or simulation-state changes belong in this part.
       G6b closes P9.17's camera work, not all of V-P9f or Phase 9. Move the
       completed record only after these gates are met; open no PR unasked.
+
+Implementation and acceptance record (2026-09-14):
+  S3 IMPLEMENTED. camera owns finite double pose, overflow-safe bounds mapping,
+  sphere fit with margin, z-up orbit/pan/multiplicative zoom and scene-relative
+  clipping. The float MVP and its double inverse are one CameraFrame consumed
+  by rendering, projection and image-relative rays. There is no elapsed-time
+  motion. Camera maths and all policy stay in the GUI-free app core.
+  viewport_input owns checked logical-to-physical target conversion, selected
+  presentation identity, fit-versus-user-pose resize policy, latched gesture
+  ownership/cancellation and the value-plus-mapping upload key. The controller,
+  publisher, simulation state and engine are unchanged.
+
+  S3 review: signs checked against analytic logical-pixel pan movement and
+  z-up ray orientation, not round trips alone; all eight reset corners tested
+  at five aspects and three scales, with translated non-cubic bounds. Pole
+  limits, repeated extreme zoom, point/flat/missing/invalid bounds, singular
+  homogeneous division and invalid deltas are exercised. Thirteen headless
+  cases add 1742 assertions in the final targeted native run. The Catch floor
+  moves from 735 to 748; the threaded floor remains 39. Both app ON and OFF
+  builds include these cases and the configure-time no-GUI dependency guard.
+
+  S4 IMPLEMENTED. ViewportPanel owns one InvisibleButton and texture rectangle,
+  ordinary blocking hover, wheel ownership, Reset view and gesture help.
+  main constructs the UI, refreshes/selects the scene, resolves camera/input,
+  uploads changes and renders before submitting ImGui. SceneView keeps a stable
+  texture name, checks all three graphics size limits and consumes CameraFrame.
+  Cylinder dimensions and tessellation stay double until mapped float upload;
+  any unrepresentable vertex clears the full buffer. Camera gestures do not
+  rebuild geometry. Current-frame unavailable overlays prevent stale pictures.
+  ARCHITECTURE.md, README and docs/edge_cases.txt describe the landed seams,
+  controls and retained graphics policy. Physics/scenario-format claims did
+  not change, so neither their source nor the compiled physics PDF changed.
+
+  Windowed instrument: --camera-smoke requires --frames, uses a deterministic
+  two-shell fixture through the production UI request/camera/render path and
+  checks non-background pixels plus projected regions and measured movement.
+  The same invocation was added to ci.yml and all three app-smoke job bodies.
+  The final native fixture passed 15 stages: orbit, pan, zoom, reset, physical
+  resize, a mapping change with identical cylinders, complete-buffer refusal
+  for an unrepresentable inner shell and recovery. Every drawable stage hit
+  128/128 projected regions; the refusal stage had zero lit pixels. Upload
+  counts prove reuse for gestures and replacement for mapping/refusal/recovery.
+  Input is injected as plain viewport values; this is not evidence of physical
+  mouse/trackpad behaviour or the ImGui input binding. A one-frame invocation
+  failed with exit 1; omitting --frames failed with usage exit 2.
+
+  Local validation:
+    - Default bash scripts/ci-mac.sh PASSED: Release app ON 800/800,
+      Release app OFF 792/792, Debug app ON 800/800, CLI and four CSV files
+      byte-identical at one/four threads (400 histories, eight chunks), both
+      existing smoke data arms and the initial 12-stage camera fixture.
+      Both data arms covered all ten panels with zero reported GL errors.
+      The data-present smoke ended running at 0/200; the missing-data arm
+      produced the expected validation refusal. Neither claims a completed run.
+    - After that full runner, the camera instrument gained the three
+      mapping/refusal/recovery stages, and the existing singular-frame test
+      gained three assertions. Native Release was rebuilt and the final
+      13-case/1742-assertion camera tests plus the 15-stage fixture passed.
+      These changes add validation only; production behaviour did not change.
+    - Default bash scripts/ci-linux-docker.sh PASSED: Release app ON 802/802,
+      Release app OFF 794/794, Debug app ON 802/802, CLI and the four-file
+      cross-thread CSV comparison, both existing smoke data arms, the initial
+      12-stage camera fixture and lint. It started after the default Mac
+      runner finished, as required by the G6a contention record. Lint passed
+      pinned formatting, ruff and all three thread-safety drivers: classifier
+      218 assertions, 124 engine sources and self-test 75 assertions.
+    - Final validation refresh PASSED: all three Linux configurations ran the
+      13 cases with 1742 assertions; the rebuilt Release app passed both data
+      arms and all 15 camera fixture stages. Every drawable stage matched
+      128/128 projected regions at 1x framebuffer scale; refusal cleared the
+      entire picture. Native app-OFF Release and app-ON Debug also rebuilt
+      and passed the final 13 cases/1742 assertions, completing the refresh
+      of all six existing test configurations. No production code changed
+      after the full default runners, only test assertions, fixture coverage
+      and explanatory comments/documentation.
+    - Logs: /tmp/g6b-ci-mac.log, /tmp/g6b-ci-linux.log,
+      /tmp/g6b-camera-final-mac.log, /tmp/g6b-camera-final-linux.log and
+      /tmp/g6b-short-smoke.log. Final focused native tests were reported in
+      the tool output; the full native configurations are in the runner log.
+
+  Native hands-on acceptance BLOCKED: the desktop tool returned "Computer Use
+  permissions are not granted". The executable was also not directly selectable
+  as an application; a temporary app wrapper did not resolve the permission
+  block. The isolated native instance was closed. Actual mouse/trackpad gestures,
+  docking/tab/modal interaction and native New/Open/Apply/numeric-edit inspection
+  remain unverified here, including subjective Retina legibility. The native
+  pixel fixture did exercise 2x framebuffer scaling and a real window resize.
+
+  G6b gate remains OPEN for the native hands-on check. Keep this record here
+  until that gate closes; do not move the part into plan_finished.txt or claim
+  all of V-P9f/Phase 9 complete.
+  G6c-G6g, other platforms, Debug app OFF and sanitiser legs were not run for
+  this part; remaining platform/additional pre-merge checks belong to Lucas.
+  No branch, commit, push or PR was requested or created.
+  Recommendation: ready for PR review on the passing local checks; hold merge
+  and formal G6b closure until the native hands-on acceptance above is recorded.
 
 G6c - INTERACTIVE SNAPSHOTS, WITH BOUNDED COST
 ...........................................
