@@ -438,6 +438,8 @@ jobs:
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --scenario examples/cask.nse --autorun 200
       - name: Smoke run (scripted pass, headless X, data absent)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --scenario examples/cask.nse --autorun 200 --data-dir no-such-data-dir
+      - name: Camera content, gestures and resize
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --camera-smoke --data-dir no-such-data-dir
 
   # The static checks over committed text, in one job, asking two questions:
   #

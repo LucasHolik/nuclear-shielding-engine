@@ -7,6 +7,7 @@
 #include "nse/version.hpp"
 #include "platform/window.hpp"
 #include "preset_materials.hpp"
+#include "render/camera_smoke.hpp"
 #include "render/scene_view.hpp"
 #include "run_controller.hpp"
 #include "storage_cask.hpp"
@@ -26,18 +27,20 @@ namespace
 
 int usage(const char *argv0)
 {
-  std::fprintf(stderr,
-               "usage: %s [--frames N] [--autorun N] [--data-dir PATH] "
-               "[--scenario FILE]\n"
-               "  --frames N      render exactly N frames then exit "
-               "(headless smoke-test hook)\n"
-               "  --autorun N     start a run of N histories once the window "
-               "is up (scripted pass)\n"
-               "  --data-dir PATH nuclear-data directory (contains "
-               "processed/photon.bin)\n"
-               "  --scenario FILE .nse scenario to open (default: "
-               "examples/cask.nse)\n",
-               argv0);
+  std::fprintf(
+      stderr,
+      "usage: %s [--frames N] [--autorun N] [--data-dir PATH] "
+      "[--scenario FILE] [--camera-smoke]\n"
+      "  --frames N      render exactly N frames then exit "
+      "(headless smoke-test hook)\n"
+      "  --autorun N     start a run of N histories once the window "
+      "is up (scripted pass)\n"
+      "  --data-dir PATH nuclear-data directory (contains "
+      "processed/photon.bin)\n"
+      "  --scenario FILE .nse scenario to open (default: "
+      "examples/cask.nse)\n"
+      "  --camera-smoke  bounded camera content check (requires --frames)\n",
+      argv0);
   return 2;
 }
 
@@ -271,6 +274,7 @@ bool report_uncovered(const nse::app::Ui &ui)
 int main(int argc, char **argv)
 {
   long frames = -1; // < 0: run until the window is closed
+  bool camera_smoke = false;
   // 0: start no run. The scripted pass sets it; nothing else does.
   unsigned long long autorun = 0;
   const char *data_dir_arg = nullptr;
@@ -310,11 +314,16 @@ int main(int argc, char **argv)
     {
       scenario_arg = argv[++i];
     }
+    else if(std::strcmp(argv[i], "--camera-smoke") == 0)
+      camera_smoke = true;
     else
     {
       return usage(argv[0]);
     }
   }
+
+  if(camera_smoke && frames < 0)
+    return usage(argv[0]);
 
   // Load nuclear data before opening the window; failure is non-fatal so
   // the window still opens (the Attenuation panel shows the reason). This
@@ -382,7 +391,12 @@ int main(int argc, char **argv)
     // cylinder buffer crosses the render seam; no engine arrays reach a frame.
     std::vector<nse::sim::ShellSpec> preview_shells;
     nse::app::SceneGeometry preview;
-    std::vector<nse::app::SceneCylinder> drawn_cylinders;
+    nse::app::CylinderUploadKey upload_key;
+    nse::app::Camera camera;
+    nse::app::ViewportState viewport_state;
+    nse::app::ResolvedViewport resolved_viewport;
+    nse::app::CameraSmoke smoke;
+    bool smoke_resized = false;
 
     // THE SCRIPTED PASS'S RUN, started once the window is up (G5-D8). It goes
     // through the same start() the button does, so a scripted pass exercises
@@ -401,8 +415,8 @@ int main(int argc, char **argv)
     long rendered = 0;
     double last_time = window.time();
     // Complete frame durations, including event handling and buffer swap,
-    // for the exit report (G5f-D2). The animation delta remains separate:
-    // measuring that interval would omit the final frame's rendering.
+    // for the exit report (G5f-D2). The Stats panel's inter-frame interval
+    // stays separate: it would omit the final frame's rendering.
     nse::app::FrameStats frame_stats;
     // THE CLOSE REQUEST IS ANSWERED, NOT OBSERVED (G5e-D5). `close_confirmed()`
     // is the guard's answer, so the loop runs one more frame after Save or
@@ -417,6 +431,11 @@ int main(int argc, char **argv)
     while(!ui.close_confirmed() && (frames < 0 || rendered < frames))
     {
       const double frame_started = window.time();
+      if(camera_smoke && smoke.resize_due() && !smoke_resized)
+      {
+        window.set_size(1040, 820);
+        smoke_resized = true;
+      }
       window.poll_events();
 
       if(window.should_close())
@@ -443,21 +462,10 @@ int main(int argc, char **argv)
         preview_shells = model.scenario().shells;
         preview = nse::app::preview_scene(model.scenario());
       }
-      const auto selected = controller.scene_selection(preview);
-      if(selected.geometry->cylinders != drawn_cylinders)
-      {
-        drawn_cylinders = selected.geometry->cylinders;
-        scene.set_cylinders(drawn_cylinders);
-      }
-
       const double now = window.time();
       const double frame_seconds = now - last_time;
       const float frame_time = static_cast<float>(frame_seconds);
       last_time = now;
-
-      // FBO pass first, at the size the Viewport panel reported last
-      // frame; the UI then displays the resulting texture.
-      scene.render(ui.viewport_width(), ui.viewport_height(), now);
 
       ui.begin_frame();
       // A HEADLESS PASS TOUCHES NOTHING, so without this it would draw exactly
@@ -467,12 +475,45 @@ int main(int argc, char **argv)
       // is not a diagnostic, it is a bug.
       if(frames >= 0)
         ui.cycle_focus();
-      ui.draw(scene.texture(), frame_time, materials, preview, model,
-              controller, files);
+      if(camera_smoke && rendered >= 70)
+        ui.focus_viewport();
+      ui.draw(scene.texture(), scene.limits(), frame_time, materials, preview,
+              model, controller, files);
 
       int fb_width = 0;
       int fb_height = 0;
       window.framebuffer_size(fb_width, fb_height);
+      // New/Open and editing/preview selection may have changed during UI
+      // construction. Select and render that scene in this very frame.
+      if(model.scenario().shells != preview_shells)
+      {
+        preview_shells = model.scenario().shells;
+        preview = nse::app::preview_scene(model.scenario());
+      }
+      auto selected = controller.scene_selection(preview);
+      if(camera_smoke)
+        selected = {&smoke.fixture(), 0, false};
+      auto request = ui.viewport_request();
+      if(camera_smoke && rendered >= 70)
+        smoke.input(request);
+      if(fb_width <= 0 || fb_height <= 0)
+        request.visible = false;
+      resolved_viewport = viewport_state.resolve(
+          camera,
+          nse::app::presentation_id(selected.run_id, model.generation()),
+          selected.geometry->bounds, request);
+      if(request.visible && request.target.valid)
+      {
+        const auto &frame = resolved_viewport.camera;
+        if(upload_key.update(selected.geometry->cylinders, frame.mapping))
+          scene.set_cylinders(selected.geometry->cylinders, frame.mapping);
+        scene.render(request.target, frame);
+        if(camera_smoke && rendered >= 70)
+          smoke.check(scene, resolved_viewport, request);
+        ui.viewport_message(selected.geometry->message.empty()
+                                ? scene.message()
+                                : selected.geometry->message);
+      }
       glViewport(0, 0, fb_width, fb_height);
       glClearColor(0.06f, 0.06f, 0.07f, 1.0f);
       glClear(GL_COLOR_BUFFER_BIT);
@@ -497,6 +538,12 @@ int main(int argc, char **argv)
     // made only under `--frames` - the same condition that turned the focus
     // cycle on - because it is the cycle it checks.
     bool failed = false;
+    if(camera_smoke && !smoke.complete())
+    {
+      std::fprintf(stderr, "camera smoke: frame budget ended before the camera "
+                           "exercise completed\n");
+      failed = true;
+    }
     if(frames >= 0 && report_uncovered(ui))
       failed = true;
     if(nse::app::Window::gl_error_count() > 0)

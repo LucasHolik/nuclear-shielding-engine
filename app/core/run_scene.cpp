@@ -18,9 +18,9 @@ namespace
 
 bool drawable_extent(double value)
 {
-  // The current float projection multiplies near and far distances. Reserve
-  // room for its 3.2x framing and 10x far plane as well as the vertices.
-  // G6b's common camera transform can replace this display-only restriction.
+  // Retain G6a's accepted display interval. G6b normalises in double before
+  // upload, but widening the graphics policy is a separate decision. The
+  // mapped full buffer must also pass checked float conversion.
   const double maximum = std::sqrt(std::numeric_limits<float>::max()) / 64.0;
   return std::isfinite(value) && value >= std::numeric_limits<float>::min() &&
          value <= maximum;
@@ -89,8 +89,7 @@ SceneGeometry preview_scene(const sim::Scenario &scenario)
     }
     radius = shell.outer_radius_cm;
     height = shell.half_height_cm;
-    result.cylinders.push_back(
-        {static_cast<float>(radius), static_cast<float>(height), shell.color});
+    result.cylinders.push_back({radius, height, shell.color});
   }
   if(!result.shells.empty())
     result.bounds = {

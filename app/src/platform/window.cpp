@@ -153,4 +153,9 @@ double Window::time() const { return glfwGetTime(); }
 
 int Window::gl_error_count() { return g_gl_error_count.load(); }
 
+void Window::set_size(int width, int height)
+{
+  glfwSetWindowSize(window_, width, height);
+}
+
 } // namespace nse::app
