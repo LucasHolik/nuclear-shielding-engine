@@ -77,6 +77,8 @@ add_executable(nse_tests
   engine/sim/test_footprint.cpp
   cli/test_cli_io.cpp
   app/test_budget.cpp
+  app/test_camera.cpp
+  app/test_viewport_input.cpp
   app/test_edit_model.cpp
   app/test_file_model.cpp
   app/test_storage_cask.cpp
@@ -715,7 +717,8 @@ set(NSE_PROCESS_CASE_FLOOR 38)
 # what "run by name and never by the suite" has to mean. For 725, counted with
 # `--list-tests` on this host.
 # G6a adds seven scene cases, four exercising controller worker lifetimes.
-set(NSE_CATCH_CASE_FLOOR 735)
+# G6b adds thirteen headless camera and viewport contract cases.
+set(NSE_CATCH_CASE_FLOOR 748)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

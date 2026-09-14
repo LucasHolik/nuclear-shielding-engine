@@ -28,6 +28,7 @@ public:
   void poll_events();
   void swap_buffers();
   void framebuffer_size(int &width, int &height) const;
+  void set_size(int width, int height); // logical units, windowed smoke resize
 
   // Seconds since GLFW init.
   double time() const;

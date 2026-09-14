@@ -161,6 +161,8 @@ run_app_smoke() {
   # the window still opens, every panel still draws.
   "./$DIR_MAIN/app/nse_app" --frames 200 --scenario examples/cask.nse \
     --autorun 200 --data-dir no-such-data-dir
+  "./$DIR_MAIN/app/nse_app" --frames 200 --camera-smoke \
+    --data-dir no-such-data-dir
 }
 
 run_debug_build() {

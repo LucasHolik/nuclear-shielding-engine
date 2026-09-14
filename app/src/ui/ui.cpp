@@ -47,9 +47,10 @@ void Ui::begin_frame()
   ImGui::NewFrame();
 }
 
-void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
-              const PresetMaterials &materials, const SceneGeometry &preview,
-              EditModel &model, RunController &controller, FileModel &files)
+void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
+              float frame_time_seconds, const PresetMaterials &materials,
+              const SceneGeometry &preview, EditModel &model,
+              RunController &controller, FileModel &files)
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
@@ -118,20 +119,7 @@ void Ui::draw(unsigned int scene_texture, float frame_time_seconds,
   run_file_command(files, model, controller);
   draw_close_guard(files, model);
 
-  const bool viewport_body = ImGui::Begin("Viewport");
-  count(kViewport, viewport_body);
-  if(viewport_body)
-  {
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    viewport_width_ = std::max(1, static_cast<int>(avail.x));
-    viewport_height_ = std::max(1, static_cast<int>(avail.y));
-    // Flip V: FBO textures are bottom-up relative to ImGui's UV space.
-    ImGui::Image(static_cast<ImTextureID>(scene_texture),
-                 ImVec2(static_cast<float>(viewport_width_),
-                        static_cast<float>(viewport_height_)),
-                 ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
-  }
-  ImGui::End();
+  count(kViewport, viewport_panel_.draw(scene_texture, limits));
 
   frame_times_ms_[static_cast<size_t>(history_offset_)] =
       frame_time_seconds * 1000.0f;
@@ -429,5 +417,7 @@ void Ui::cycle_focus()
   ImGui::SetWindowFocus(coverage_[static_cast<std::size_t>(panel)].name);
   ++focus_frame_;
 }
+
+void Ui::focus_viewport() { ImGui::SetWindowFocus("Viewport"); }
 
 } // namespace nse::app
