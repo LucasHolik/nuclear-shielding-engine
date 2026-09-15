@@ -3190,16 +3190,27 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   counters, so a panel can say "200 of 4812". Pinned in tests/app/
   test_run_snapshot.cpp at every budget including 0 and one larger than the set.
 
-* THE MESH SLICE REQUEST IS TWO ATOMICS AND CAN BE READ HALF CHANGED. The UI
-  writes the axis and the index without a lock, deliberately, so that a frame's
-  request never waits on a merge; a callback that reads them between the two
-  writes gets the older axis with the newer index, for at most one callback.
-  ACCEPTABLE because both outcomes are ones a panel already handles: either a
-  valid slice of a plane nobody asked for, redrawn correctly on the next
-  callback, or an out-of-range request, which is ANSWERED with an unavailable
-  slice carrying the plane count rather than thrown (`fold_cell_dose`'s
-  precedent for a stale selection). A lock here would be one the UI thread then
-  contends for with the merge, which is the cost G5-O3 is about.
+* THE SNAPSHOT REQUEST TRAVELS AS ONE VALUE (Phase 9 G6c C-D1, REPLACING THE
+  G5a ENTRY THAT SAID IT WAS TWO ATOMICS READ HALF CHANGED). Until G6c the UI
+  wrote the axis, the plane and the track budget as three independent relaxed
+  atomics, and a callback landing between two of those writes read the older
+  axis with the newer index for at most one callback - which answered with a
+  valid slice of a plane nobody asked for, or an out-of-range request answered
+  as an unavailable slice, both of which a panel already handled. G6c adds a
+  DISPLAY BUDGET and a VOXEL SELECTION to the same request, and those cannot
+  join that: `row` and `col` index (y, z) on x and (x, y) on z, so a voxel read
+  against the other request's axis is a voxel belonging to neither plane, which
+  is the combination G6-D3 says the UI must never be able to see.
+  So there are no atomics left to read half changed. The publisher guards ONE
+  `SnapshotRequest` with its own small mutex, written by the UI's named request
+  calls and copied once at the top of `on_progress`. The cost G5-O3 warned
+  about is not incurred: the window is a struct copy, the lock is never held
+  across a fill, a mesh walk, a track copy or any GL work, it is a DIFFERENT
+  lock from the publish mutex and the two are never nested - so a frame still
+  never waits on a fill and a merge still never waits on a frame. Pinned by a
+  `[threads]` case that alternates between two coherent requests while a
+  threaded run publishes and requires every snapshot taken to be an answer to
+  one of them whole.
 
 * A CANCELLED RUN CAN COPY THE TRACK SET MORE THAN ONCE, and an ordinary run
   never does. The copy-once rule keys on G4-D15's frozen-set formula - the set
@@ -3215,23 +3226,31 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   it fails. The OTHER thing that costs a second copy is the UI moving its track
   budget, which is deliberate and is the entry below.
 
-* A TRACK BUDGET CHANGED AFTER THE RUN HAS FINISHED CHANGES NOTHING. The
-  publisher answers the budget on the next CALLBACK - it re-takes the track set
-  when the number has moved since the standing copy, which is what stops a
-  frozen set turning `request_track_budget` into a request in name only - and a
-  finished run makes no further callbacks. So a slider moved while a run is
-  live redraws at the next merge, and one moved after it has ended leaves the
-  last picture standing.
-  ACCEPTABLE, and the alternative is worse in the direction this stage cares
-  about: honouring it after the run would mean the UI thread reaching into the
-  recorder itself, which is the engine's object and is only lent to an observer
-  for the duration of one call (run_options.hpp). What the app can do instead
-  it already has - the snapshot carries `total_tracks` beside what it kept
-  (see the budget entry above), so a panel can say "200 of 4812" rather than
-  silently showing a stale fraction. Pinned in tests/app/
-  test_snapshot_publisher.cpp, which drives the callbacks by hand for exactly
-  this reason: above one thread the cadence is a race (G2-O7), so a claim about
-  WHICH callback answers a request cannot be written against a threaded run.
+* A TRACK BUDGET CHANGED WHILE A RUN IS LIVE IS ANSWERED BY THE PUBLISHER, AND
+  ONE CHANGED AFTER IT HAS ENDED BY THE CONTROLLER (Phase 9 G6c C-D2, extending
+  the G5a entry that said the second changed nothing). The publisher re-takes
+  the track set on the next CALLBACK when the number has moved since the
+  standing copy, which is what stops a frozen set turning
+  `request_track_budget` into a request in name only; a finished run makes no
+  further callbacks, so until G6c a slider moved then left the last picture
+  standing.
+  THE OBJECTION THAT ENTRY RAISED WAS THE RIGHT ONE and it is what the answer
+  is built on: honouring it after the run means reading the recorder from the
+  UI thread, and the recorder is the engine's object, lent to an OBSERVER for
+  the duration of one call (run_options.hpp). The controller's refresh is not
+  that read: it happens only once `collect()` has joined the worker, which is
+  the same precondition the CSV export has read the master tallies under since
+  G5c-D6, and the recorder of a collected run cannot change - so the copy is
+  COMPLETE. "Cancelled" and "short of the history gate" remain questions for the
+  progress and the invariants, not for that flag.
+  WHAT HAS NOT CHANGED is the honesty rule: the snapshot carries `total_tracks`
+  and `total_vertices` beside what it kept, plus the recorder's own two drop
+  counters, so a picture that shows 200 of 4812 says so rather than showing a
+  stale fraction in silence. Pinned in tests/app/test_snapshot_publisher.cpp,
+  which drives the callbacks by hand for exactly this reason - above one thread
+  the cadence is a race (G2-O7), so a claim about WHICH callback answers a
+  request cannot be written against a threaded run - and in
+  tests/app/test_run_controller.cpp for the post-run half.
 
 * A MESH SLICE IS UNAVAILABLE, NOT AN EXCEPTION, WHEN THE MASTER TALLY HAS NOT
   SETTLED. Every MeshTally reader refuses an unsettled accumulator, and the
@@ -3497,17 +3516,33 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   simply much noisier for the same seconds. The rung belongs to the position;
   what a layer is made of moves without it.
 
-* A SLICE MOVED AFTER A RUN HAS ENDED CHANGES THE LABEL AND THE EXPORT, NOT THE
-  PICTURE (Phase 9 G5d-D8). The mesh slice is a REQUEST the next observer
-  callback honours, and after a run ends no further callback is made - so the
-  Tallies panel's slice box moves what an export writes while the drawn frame
-  keeps the plane it was filled at. The panel says which plane its picture is
-  of, and says so explicitly when the request has moved past it.
-  ACCEPTABLE, and the alternative is worse: re-slicing a finished run's mesh
-  from the UI thread is a read of the MASTER tallies with no lock, which is
-  exactly what the export refuses to do mid-run for the same reason. The
-  request is what the export follows because the export is the thing a consumer
-  reads; the picture is what the user is looking at, and it is labelled.
+* A SLICE MOVED AFTER A RUN HAS ENDED NOW MOVES THE PICTURE TOO, ON THE NEXT
+  FRAME (Phase 9 G6c C-D2, REWRITING THE G5d-D8 ENTRY THAT SAID IT CHANGED THE
+  LABEL AND THE EXPORT AND NOTHING ELSE). That entry was right about the code
+  it described: the slice was a REQUEST the next observer callback honoured, a
+  finished run makes no further callback, and the drawn frame therefore kept the
+  plane it was filled at while the export followed the box. Its stated
+  alternative - "re-slicing a finished run's mesh from the UI thread is a read
+  of the MASTER tallies with no lock" - is exactly the read the export has been
+  making since G5c-D6, under exactly one precondition: NOT `busy()`, so the
+  worker is joined. G6c applies that established rule to a COPY instead of a
+  file. `RunController::poll()` services at most ONE refresh per frame, through
+  the same pure fill functions the publisher uses, for a run that is collected,
+  readable and finished.
+  WHAT DOES NOT MOVE is the run: the refresh re-fills the frame with the
+  RETAINED progress, so the histories, the seconds, the rates, the figure of
+  merit and every spectrum come back bit-identical to the final callback's
+  (asserted field by field). It reads - it starts nothing, re-runs nothing,
+  folds nothing and touches no engine state.
+  A FAILED RUN REFRESHES NOTHING and stays labelled failed: its master tallies
+  hold however many chunks had merged, which is the fragment `export_results`
+  already refuses to write, and a fragment is not a picture either. Neither does
+  a run that has not published, nor one that was discarded - and a request made
+  while a run is still going is answered by the publisher AND leaves the flag
+  standing, so a run whose selection moved gets exactly one refresh when it
+  ends. That is also the answer to "the run completed between the request and
+  the callback". A selection never crosses a scenario: `start()` and
+  `drop_run()` spend the flag, and `drop_run()` spends the voxel with the plane.
 
 * THE APP'S DEFAULT MESH PLANE IS THE MIDDLE ONE, RESOLVED AT `start()` (Phase
   9 G5d-D8). `nse_cli --csv` with no `--mesh-slice` writes the middle plane
@@ -3911,3 +3946,59 @@ recover on a supported resize. Projection uses logical aspect even with unequal
 DPI scales. Image-relative picking rays use a top-left origin and the exact
 float MVP inverse; the FBO UV flip is applied once. CPU/GPU rounding is visual
 only. Tests: test_camera.cpp, test_viewport_input.cpp and --camera-smoke.
+
+G6c - The bounded picture and the finished-run refresh (2026-09-15)
+------------------------------------------------------------------
+A SAMPLED PICTURE IS A PART OF THE PLANE AND SAYS SO. The display budget is a
+number of voxels the drawn plane may show; its default is an explicit no-cap
+value, because 0 is a legitimate request for an empty picture and a sentinel
+meaning both would be an input accepted and ignored. Indices are chosen BEFORE
+any value is read, so the work is bounded by what is shown rather than by the
+plane. Each shown entry is an actual voxel's value and relative error - no
+averaging of moments, no invented error bar, and no claim that a sampled plane
+preserves an integral. The snapshot carries the original in-plane indices, the
+full extents and the shown counts, so a picture can name the voxel the CSV names
+and can say what fraction of the plane it is.
+THE EXTREMA OF A SAMPLED PICTURE ARE THE SHOWN VOXELS' AND NOT THE PLANE'S, and
+a narrow feature lying between two sampled rows is not in the picture at all.
+That is a display limit, stated rather than smoothed away: the full-resolution
+CSV export is unchanged and still goes through the engine's own writer, the
+display budget never reaches it, and one selected voxel is copied exactly
+whether or not the sampler showed it. The spread rule puts the first and last
+voxels of each axis in the picture and never duplicates an index; a single
+sampled position is the first voxel. Neither extent falls to zero while the
+other has room, so a 1 x 4,000,000 plane is one row of sampled columns.
+THE CEILING IS ONE CONSTANT AND NO PANEL SETS IT YET. 65,536 displayed voxels
+per plane is a planning choice a heatmap panel will ask for, spelled once in the
+app's core (`kDisplayVoxelCeiling`) so that the panel and the hidden measurement
+cannot be talking about two different numbers. It is not a scenario-format
+constant and no engine reader knows about it.
+A ZERO BUDGET IS AN EMPTY PICTURE, not a refusal and not an unavailable slice:
+the plane is available, the shown counts are zero, and the selected voxel is
+still copied.
+MODE A HOLDS NO SPECTRUM AND SAYS SO IN WORDS. The engine's `voxel_spectrum`
+throws for a response-weighted tally by design; the selected-voxel payload
+answers that refusal rather than provoking it - it is never called there - and
+carries a sentence a panel can draw instead of an empty vector that could be
+read as a measurement of nothing. In mode B the payload carries every bin's
+flux and its own relative error, the same fold the CSV writes, and the worst
+contributing bin's error LABELLED as the diagnostic it is rather than as the
+folded value's own uncertainty.
+A CONTROL IS SERVICED ON THE NEXT FRAME, NOT IN THE FRAME IT MOVED IN. Requests
+are made inside `ui.draw()` and serviced in `poll()`, which is where every other
+collect-and-swap happens and the one point at which no panel can be holding the
+frame - so a moved control is one frame of latency, and at most one refresh is
+taken however many controls moved in that frame.
+MEASURED, NOT ASSUMED (the ceiling is a planning choice). On this container, at
+one thread and chunk 8 over the photon-only cask with tracks on, publishing a
+flat 1000x2000x1 mode-A mesh - 2,000,000 voxels in the requested plane, the
+largest picture the default accumulator cap permits - costs a mean 37.7 ms per
+callback and retains 32.0 MB of CPU staging; the same run capped at the initial
+65,536-voxel GUI ceiling costs a mean 3.53 ms and 1.05 MB, about a tenth. Mode B
+is the dimension a voxel cap alone does not bound: a 128x128x1 mesh over the
+committed 14 bins costs 7.02 ms per callback at full resolution (16,384 voxels)
+and 1.85 ms capped at 4,096 with a selected spectrum, which is about eight times
+mode A's cost per voxel. Measured with the hidden `[measure]` instrument in
+tests/app/test_measurements.cpp, which gates nothing. GPU storage is a later
+part's and is not claimed here; `run_footprint` is the engine's figure and does
+not include any of this staging.

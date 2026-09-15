@@ -236,16 +236,23 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
     ImGui::Text("showing %s:%zu of %zu planes",
                 choice_name(kAxes, frame->mesh.axis), frame->mesh.index,
                 frame->mesh.planes);
-    if(frame->mesh.axis != controller.request().mesh_axis ||
-       frame->mesh.index != controller.request().mesh_index)
+    // THE LINE THAT USED TO STAND HERE IS GONE WITH THE BEHAVIOUR IT DESCRIBED
+    // (Phase 9 C-D6). It said that a slice moved after a run had ended changed
+    // the label and the export and not the picture, which was true while
+    // nothing refreshed a finished run; since G6c the controller re-fills the
+    // frame from the master tallies once the worker is joined, so the picture
+    // follows the box on the next frame. A control that is one frame behind is
+    // not a control that does nothing, and a warning about the latter would now
+    // be the misleading half.
+    if(frame->mesh.sampled)
     {
-      // AFTER A RUN ENDS THERE ARE NO MORE CALLBACKS, so a slice moved then
-      // changes the label and the export and the picture not at all. Said out
-      // loud rather than left as a surprise in a CSV.
-      ImGui::TextDisabled("the export will write %s:%zu - the picture is of "
-                          "the plane above until the next run",
-                          choice_name(kAxes, controller.request().mesh_axis),
-                          controller.request().mesh_index);
+      // AND A PICTURE THAT IS A PART OF THE PLANE SAYS SO, on the recorder's
+      // own rule (G4-D7): a sampled picture can miss a narrow feature between
+      // two sampled rows, and its extrema are the shown voxels' rather than the
+      // plane's.
+      ImGui::TextDisabled("sampled: %zu x %zu of %zu x %zu voxels",
+                          frame->mesh.shown_rows, frame->mesh.shown_cols,
+                          frame->mesh.rows, frame->mesh.cols);
     }
   }
   else

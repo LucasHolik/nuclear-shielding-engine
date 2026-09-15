@@ -83,10 +83,25 @@ public:
   // `frame` may be null on the first call; it comes back holding a snapshot.
   bool take(std::unique_ptr<RunSnapshot> &frame);
 
-  // What the next callback will answer. Both are ANSWERED rather than obeyed:
-  // an index the mesh does not have comes back as an unavailable slice
-  // carrying the plane count, and a budget larger than the track set comes
-  // back as the whole set.
+  // What the next callback will answer, AS ONE VALUE (Phase 9 C-D1). Every
+  // field is ANSWERED rather than obeyed: an index the mesh does not have comes
+  // back as an unavailable slice carrying the plane count, a budget larger than
+  // the track set comes back as the whole set, and a voxel this plane does not
+  // contain comes back unselected.
+  //
+  // ONE LOCK, NOT FIVE ATOMICS. The axis, the index and the track budget were
+  // three relaxed atomics until G6c, and the axis and index could be read HALF
+  // CHANGED for one callback - which answered with a valid slice of the wrong
+  // plane, a thing a panel already handles. A display budget and a VOXEL
+  // SELECTION cannot join that: a voxel read against the other plane's axis is
+  // a voxel belonging to neither, which is exactly the combination G6-D3 says
+  // the UI must never be able to see. The window is a struct copy, so the lock
+  // is held for a copy and never across a fill, a mesh walk, a track copy or
+  // any GL work - and it is a DIFFERENT lock from the publish mutex, so a frame
+  // still never waits on a fill and a merge still never waits on a frame. The
+  // two are never nested.
+  void set_request(const SnapshotRequest &request);
+  SnapshotRequest request() const;
   //
   // A MOVED BUDGET COSTS ONE RE-COPY, and only when it moved. The track set is
   // taken once and then held, so honouring a new budget means taking it again;
@@ -121,14 +136,16 @@ public:
   }
 
 private:
-  SnapshotRequest request() const;
-
   RunInvariants invariants_;
 
   // Touched only by the observer, whose calls the engine serialises against
   // each other with the merge lock - which is what makes plain members here
   // correct rather than lucky. The mutex below covers only the exchange.
   std::unique_ptr<RunSnapshot> scratch_;
+  // THE FILL'S SCRATCH AND ITS READ COUNTERS, observer-side for the same
+  // reason: a mode-B mesh slice needs a spectrum buffer, and one owned here is
+  // one allocation for the run rather than one per voxel per callback (C-D5).
+  MeshFillWorkspace work_;
   std::shared_ptr<const TracksSnapshot> tracks_;
   // Has the FROZEN set been taken? Once it has, the same picture is never
   // copied again: the recorder's set is complete and unchanging from that
@@ -145,17 +162,11 @@ private:
   std::unique_ptr<RunSnapshot> published_;
   bool have_new_ = false;
 
-  // THE ONLY THINGS THAT TRAVEL FROM THE UI, and they are read as three
-  // independent atomics rather than under the mutex, so a frame's request
-  // never waits on a merge. The axis and the index can therefore be read HALF
-  // CHANGED - the older axis with the newer index - for at most one callback;
-  // the answer is a valid slice of the wrong plane or an empty one, both of
-  // which a panel already handles, and the next callback carries the pair.
-  // Recorded in docs/edge_cases.txt rather than papered over with a lock the
-  // UI would then contend for.
-  std::atomic<int> mesh_axis_;
-  std::atomic<std::size_t> mesh_index_;
-  std::atomic<std::size_t> track_budget_;
+  // THE ONLY THING THAT TRAVELS FROM THE UI, behind its own small mutex and
+  // never the publish one (C-D1). Copied once at the top of `on_progress`, so
+  // the callback works from a value that cannot change under it.
+  mutable std::mutex request_mu_;
+  SnapshotRequest request_;
 
   std::atomic<std::size_t> track_copies_;
   std::atomic<std::uint64_t> callbacks_;

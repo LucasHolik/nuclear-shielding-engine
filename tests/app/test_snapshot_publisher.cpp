@@ -92,10 +92,19 @@ std::string inconsistency(const RunSnapshot &s, const RunInvariants &inv,
     return bad;
   if(s.mesh.available)
   {
-    if(s.mesh.value.size() != s.mesh.rows * s.mesh.cols)
+    // AGAINST THE SHOWN EXTENTS, which are the FULL ones at the default no-cap
+    // budget and fewer under a display budget (G6c C-D3). A torn snapshot shows
+    // up here as a length that disagrees with the shape beside it, whichever of
+    // the two shapes it is.
+    if(s.mesh.value.size() != s.mesh.shown_rows * s.mesh.shown_cols)
       return "mesh slice length disagrees with its own extents";
     if(s.mesh.relative_error.size() != s.mesh.value.size())
       return "mesh error bars and values differ in length";
+    if(s.mesh.row_index.size() != s.mesh.shown_rows ||
+       s.mesh.col_index.size() != s.mesh.shown_cols)
+      return "the sampled index sets disagree with the shown extents";
+    if(s.mesh.shown_rows > s.mesh.rows || s.mesh.shown_cols > s.mesh.cols)
+      return "a picture showing more than the plane it is a part of";
     if(s.mesh.index >= s.mesh.planes)
       return "an available slice is out of its own plane count";
   }
@@ -399,4 +408,102 @@ TEST_CASE("publisher: the slice a panel asks for is the slice it gets",
   const RunSnapshot *before = frame.get();
   CHECK_FALSE(publisher.take(frame));
   CHECK(frame.get() == before);
+}
+
+TEST_CASE("publisher: a request is never read as a combination nothing asked "
+          "for",
+          "[app][publisher][threads]")
+{
+  // THE DEFECT C-R1 NAMES, DRIVEN. The axis, the index and the track budget
+  // were three relaxed atomics until G6c, so a callback landing between two
+  // stores read the older axis with the newer index - which answered with a
+  // valid slice of a plane nobody asked for, and which a panel could live with.
+  // A display budget and a VOXEL cannot join that: a voxel read against the
+  // other plane's axis belongs to neither plane, which is exactly what G6-D3
+  // says the UI must never be able to see. The request travels as one value
+  // under one small lock now, and this is the case that says so.
+  //
+  // TWO COHERENT REQUESTS AND NOTHING IN BETWEEN: a writer thread alternates
+  // between them while a threaded run publishes, and every snapshot a reader
+  // takes must be an answer to ONE of the two.
+  Scenario scenario = nse_test_app::cask_scenario(256);
+  scenario.tallies.mesh.nx = 4;
+  scenario.tallies.mesh.ny = 8;
+  scenario.tallies.mesh.nz = 16;
+  const std::unique_ptr<RunSetup> setup = nse_test_app::compile_cask(scenario);
+  SnapshotPublisher publisher(read_invariants(*setup, scenario.histories, 4));
+
+  nse::app::SnapshotRequest a;
+  a.mesh_axis = nse::sim::MeshAxis::x;
+  a.mesh_index = 3;
+  a.max_display_voxels = 12;
+  a.voxel = nse::app::MeshVoxelSelection{true, 7, 15};
+  nse::app::SnapshotRequest b;
+  b.mesh_axis = nse::sim::MeshAxis::z;
+  b.mesh_index = 9;
+  b.max_display_voxels = 6;
+  b.voxel = nse::app::MeshVoxelSelection{true, 3, 7};
+  publisher.set_request(a);
+
+  RunOptions opts;
+  opts.threads = 3;
+  opts.chunk = 4;
+  opts.observer = &publisher;
+  opts.observer_interval_seconds = 0.0;
+  AsyncRun async;
+  async.start(*setup, scenario.histories, opts);
+
+  std::atomic<bool> stop{false};
+  std::thread writer([&] {
+    for(std::size_t i = 0; !stop.load(std::memory_order_relaxed); ++i)
+    {
+      publisher.set_request(i % 2 == 0 ? a : b);
+      std::this_thread::yield();
+    }
+  });
+
+  std::string complaint;
+  std::unique_ptr<RunSnapshot> frame;
+  std::size_t taken = 0;
+  const auto check = [&] {
+    if(!publisher.take(frame))
+      return;
+    ++taken;
+    const nse::app::MeshSliceSnapshot &mesh = frame->mesh;
+    // ONE OF THE TWO, WHOLE. The axis decides the plane count, the in-plane
+    // extents and what `row`/`col` even mean, so a snapshot mixing one
+    // request's axis with the other's index or voxel fails here.
+    const nse::app::SnapshotRequest &asked =
+        mesh.axis == nse::sim::MeshAxis::x ? a : b;
+    if(complaint.empty() && mesh.index != asked.mesh_index)
+      complaint = "the plane belongs to the other request";
+    if(complaint.empty() &&
+       mesh.shown_rows * mesh.shown_cols > asked.max_display_voxels)
+      complaint = "more voxels shown than that request budgeted for";
+    if(complaint.empty() && mesh.available &&
+       (!mesh.selected.available || mesh.selected.row != asked.voxel.row ||
+        mesh.selected.col != asked.voxel.col))
+      complaint = "the selected voxel belongs to the other request";
+  };
+  while(async.running())
+  {
+    check();
+    std::this_thread::yield();
+  }
+  const RunResult result = async.wait();
+  check();
+  stop.store(true, std::memory_order_relaxed);
+  writer.join();
+
+  CHECK(result.histories == scenario.histories);
+  INFO("reader complaint: " << complaint);
+  CHECK(complaint.empty());
+  // Not vacuous: a case that took no snapshot would have checked nothing.
+  CHECK(taken > 0);
+  CHECK(publisher.callbacks() > 0);
+  // AND BOTH ARMS ARE REACHABLE - each is a legal plane of this mesh, which is
+  // what makes the two a real alternation rather than one request and one
+  // refusal.
+  CHECK(a.mesh_index < scenario.tallies.mesh.nx);
+  CHECK(b.mesh_index < scenario.tallies.mesh.nz);
 }

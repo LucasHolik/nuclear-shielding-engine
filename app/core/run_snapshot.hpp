@@ -66,10 +66,62 @@ namespace nse::app
 
 // --- what the UI asks for -------------------------------------------------
 
-// The two things that travel from the UI to the publisher (G5-D3). They are
-// REQUESTS, not commands: one that cannot be honoured is ANSWERED - an empty
-// slice, a shorter track list - and never thrown, which is
-// `fold_cell_dose`'s own precedent for a stale selection in a panel.
+// NO CAP, SPELLED AS A VALUE (Phase 9 C-D3). The display budget below needs a
+// way to say "all of it", and 0 cannot be it: 0 is a legitimate request for an
+// EMPTY picture (a panel that is drawing no heatmap asks for no voxels), and a
+// sentinel that meant both would be the accepted-and-ignored shape this project
+// turns down everywhere else in its input handling. So the no-cap value is
+// explicit, it is the DEFAULT, and every caller that had no budget before this
+// part keeps the full-resolution behaviour it had.
+inline constexpr std::size_t kNoDisplayCap = static_cast<std::size_t>(-1);
+
+// THE INITIAL GUI CEILING, AND IT IS A PLANNING CHOICE RATHER THAN A
+// PERFORMANCE RESULT (Phase 9 G6-D4, C-D6). It is not a scenario-format
+// constant and no engine reader knows about it: it is what a heatmap panel asks
+// for, spelled ONCE here so that the panel that sets it and the hidden
+// measurement that measures it cannot be talking about two different numbers.
+//
+// MEASURED AT G6c, on that container, at one thread and chunk 8 over the
+// photon-only cask: publishing the flat 1000x2000x1 mode-A mesh - 2,000,000
+// voxels in the requested plane, the largest picture the default accumulator
+// cap permits - costs a mean 37.7 ms per callback and 32.0 MB of CPU staging;
+// the same run at this ceiling costs a mean 3.53 ms and 1.05 MB. A mode-B mesh
+// costs its BIN COUNT per voxel on top (about eight times mode A's per-voxel
+// cost over the committed 14 bins), so a mode-B panel should ask for fewer.
+// docs/edge_cases.txt carries the rest, and any later change to this number
+// carries the measurement that moved it.
+inline constexpr std::size_t kDisplayVoxelCeiling = 65'536;
+
+// THE ONE VOXEL A PICTURE CAN BE ASKED ABOUT, addressed by its IN-PLANE indices
+// in the requested plane - `row` outermost, `col` innermost, which is
+// `sim::write_mesh_slice_csv`'s own `i,j` pair (C-R6). Deliberately NOT a flat
+// index into the drawn picture: the picture may be SAMPLED, and a selection
+// that meant "the 40th thing you drew" would change meaning the moment the
+// budget moved.
+struct MeshVoxelSelection
+{
+  bool selected = false;
+  std::size_t row = 0;
+  std::size_t col = 0;
+
+  friend bool operator==(const MeshVoxelSelection &,
+                         const MeshVoxelSelection &) = default;
+};
+
+// What travels from the UI to the publisher (G5-D3), AS ONE VALUE (C-D1).
+// They are REQUESTS, not commands: one that cannot be honoured is ANSWERED - an
+// empty slice, a shorter track list, an unselected voxel - and never thrown,
+// which is `fold_cell_dose`'s own precedent for a stale selection in a panel.
+//
+// ONE VALUE, AND THAT IS THE WHOLE OF C-D1. Until G6c the publisher held the
+// axis, the index and the track budget as three independent relaxed atomics,
+// and docs/edge_cases.txt recorded that the first two could be read HALF
+// CHANGED for one callback - which answered with a valid slice of the wrong
+// plane, a thing a panel already handles. A VOXEL read half changed against a
+// plane is not that: it is a voxel belonging to neither, which is precisely the
+// combination G6-D3 says the UI must never be able to see. So the request
+// travels as a struct copy under one small lock, and the fields that only make
+// sense together cannot come apart.
 struct SnapshotRequest
 {
   sim::MeshAxis mesh_axis = sim::MeshAxis::z;
@@ -77,6 +129,16 @@ struct SnapshotRequest
   // How many TRACKS the picture may show. Zero is a legitimate answer (draw no
   // tracks), not a refusal.
   std::size_t max_tracks = 200;
+  // How many VOXELS of the requested plane the picture may show. The default is
+  // the full-resolution behaviour every caller had before G6c; a GUI sets a
+  // finite cap. See `choose_mesh_display` for what a cap buys and what it
+  // costs.
+  std::size_t max_display_voxels = kNoDisplayCap;
+  // The one voxel copied EXACTLY, whatever the sampler showed (C-D4).
+  MeshVoxelSelection voxel;
+
+  friend bool operator==(const SnapshotRequest &,
+                         const SnapshotRequest &) = default;
 };
 
 // --- the invariants, read once from the compiled run ----------------------
@@ -170,22 +232,89 @@ struct SpeciesSnapshot
   std::vector<double> dose;
 };
 
+// ONE ORIGINAL VOXEL, COPIED EXACTLY (Phase 9 C-D4). Independent of the
+// sampled picture above it: a voxel the sampler did not show is still copied
+// here, which is what keeps picking honest when the plane is bigger than the
+// budget.
+struct MeshVoxelSnapshot
+{
+  // False when nothing was selected, when the plane has no such voxel, or when
+  // there is no readable mesh. A state a panel draws, never a throw.
+  bool available = false;
+  // What was asked for, echoed back so a panel can say which voxel it is
+  // showing without keeping its own copy of the request.
+  std::size_t row = 0;
+  std::size_t col = 0;
+  // Where it is in the GRID, and where it is in the WORLD - the same
+  // `voxel_centre` call `sim::write_mesh_slice_csv` makes for its own
+  // x_cm/y_cm/z_cm columns, so the two cannot drift.
+  std::size_t i = 0, j = 0, k = 0;
+  double x_cm = 0.0, y_cm = 0.0, z_cm = 0.0;
+  // The same two numbers the picture carries for this voxel, by the same two
+  // rules (the fold in mode B, the voxel's own accumulator in mode A).
+  double value = 0.0;
+  double relative_error = 0.0;
+
+  // MODE B ONLY. `spectrum` is one flux per bin over the mesh's own energy
+  // edges, with its own error bar per bin beside it; in mode A both are empty
+  // and `spectrum_note` says why IN AS MANY WORDS rather than leaving a panel
+  // to infer a refusal from an empty vector. The engine's `voxel_spectrum`
+  // throws for a mode-A tally by design, and this is that refusal ANSWERED
+  // rather than provoked: it is never called there.
+  bool spectrum_available = false;
+  std::vector<double> spectrum;
+  std::vector<double> spectrum_relative_error;
+  std::string spectrum_note;
+  // THE DIAGNOSTIC, AND IT IS LABELLED AS ONE. The worst relative error among
+  // the bins that CONTRIBUTED is what `write_mesh_slice_csv` writes beside a
+  // folded value: not a bound on the folded value's own error - a spectrum's
+  // bins are correlated and the tally keeps no covariances - but a real error
+  // bar of a real quantity. It is `relative_error` above in mode B; it is named
+  // again here so nothing downstream has to remember which of the two it is
+  // holding.
+  double worst_contributing_relative_error = 0.0;
+};
+
 // The mesh, reduced to the ONE PLANE the UI asked for, with the number of
-// planes it is one of.
+// planes it is one of - and, since G6c, to at most the number of VOXELS the UI
+// budgeted for, with the counts that say what it is a part of.
 struct MeshSliceSnapshot
 {
   bool available = false; // false: no mesh, or the request is out of range
   sim::MeshAxis axis = sim::MeshAxis::z;
   std::size_t index = 0;
-  std::size_t rows = 0; // the outer in-plane extent (i)
-  std::size_t cols = 0; // the inner in-plane extent (j)
-  // Row-major [row * cols + col], in `sim::write_mesh_slice_csv`'s own i-outer
-  // order and carrying the same `value` that file's column does.
+  std::size_t rows = 0; // the FULL outer in-plane extent (i)
+  std::size_t cols = 0; // the FULL inner in-plane extent (j)
+  // What was actually copied. Equal to `rows` and `cols` at the default no-cap
+  // budget, which is every caller that predates G6c.
+  std::size_t shown_rows = 0;
+  std::size_t shown_cols = 0;
+  // Row-major [shown_row * shown_cols + shown_col], in
+  // `sim::write_mesh_slice_csv`'s own i-outer order and carrying the same
+  // `value` that file's column does. Each entry is an ACTUAL voxel's value and
+  // R - nothing here is an average of moments or an invented error bar.
   std::vector<double> value;
   std::vector<double> relative_error;
+  // THE ORIGINAL IN-PLANE INDICES of what was shown, one per shown row and one
+  // per shown column, strictly increasing. Without them nothing downstream can
+  // name the voxel the CSV names (C-R6), and a sampled picture would be a
+  // picture of nowhere in particular.
+  std::vector<std::size_t> row_index;
+  std::vector<std::size_t> col_index;
+  // Is this a PART of the plane rather than the plane? The rule G4-D7 set for
+  // the recorder, inherited rather than reinvented: a picture that quietly
+  // shows part of the answer says so. When it is true, the extrema of `value`
+  // are the extrema OF THE SHOWN VOXELS and nothing downstream may present them
+  // as the plane's - a narrow feature between two sampled rows is not in here
+  // at all.
+  bool sampled = false;
   // THE TOTAL THIS IS A PART OF: how many planes the mesh has along `axis`.
   // One of 64 is a picture of one sixty-fourth, and the snapshot says so.
   std::size_t planes = 0;
+
+  // The one voxel the request named, copied exactly and independently of the
+  // sampling above.
+  MeshVoxelSnapshot selected;
 };
 
 // The tracks, decimated, with the totals they are a part of.
@@ -273,6 +402,63 @@ struct RunSnapshot
   const SpeciesSnapshot &species(transport::ParticleType s) const;
 };
 
+// --- what a fill costs, and what it borrows to do it -----------------------
+
+// THE CALLER OWNS THE SCRATCH, AND THE COUNTERS (Phase 9 C-D3, C-D5). A mode-B
+// voxel needs a spectrum to fold, and the engine's own `voxel_spectrum` RETURNS
+// a `std::vector` - one heap allocation per voxel, which at a 65,536-voxel
+// picture is 65,536 allocations inside the merge critical section, where what
+// happens is paid for by every worker waiting to fold (G5-O3). So the scratch
+// is borrowed from the caller and reused bin by bin, and the fill allocates
+// nothing per voxel.
+//
+// AND THE COST IS REPORTED IN READS, NOT SECONDS. "The work is bounded" is a
+// claim, so the fill counts what it actually did - voxels whose value it
+// computed, and individual per-bin reads it made of the tally - and the cases
+// assert those counts. A case asserting elapsed seconds would be a case that
+// goes red on a slower box, which is the Phase 6 precedent this project keeps.
+struct MeshFillWorkspace
+{
+  // Reused across voxels and across calls; sized to the mesh's bin count on
+  // first use.
+  std::vector<double> spectrum;
+  // What the LAST fill cost. Reset at the top of every fill.
+  std::size_t voxel_reads = 0;
+  std::size_t bin_reads = 0;
+};
+
+// --- the display budget ----------------------------------------------------
+
+// How much of a `rows` x `cols` plane a budget of `budget` voxels buys.
+struct MeshDisplayExtent
+{
+  std::size_t rows = 0;
+  std::size_t cols = 0;
+};
+
+// THE RULE, WRITTEN ONCE (C-D3). `kNoDisplayCap`, or a budget the whole plane
+// fits in, gives the whole plane. Otherwise:
+//   * neither extent is allowed to fall to zero while the other has room, so a
+//     1 x 4,000,000 plane comes back as ONE ROW of sampled columns rather than
+//     as nothing. Non-square, one-cell-wide and extremely oblong planes are
+//     cases here, not afterthoughts;
+//   * the shape is as square as the plane allows: with both extents longer than
+//     floor(sqrt(budget)) the picture is floor(sqrt(budget)) rows by as many
+//     columns as the budget then affords, and when one extent is already
+//     shorter than that it is kept whole and the other takes what is left;
+//   * the product never exceeds the budget, and a budget of 0 is an EMPTY
+//     picture rather than a refusal.
+MeshDisplayExtent choose_mesh_display(std::size_t rows, std::size_t cols,
+                                      std::size_t budget);
+
+// Which ORIGINAL index the `at`-th of `shown` sampled positions is, out of
+// `total`. One documented spread rule, strictly increasing, never duplicating,
+// with the first and last voxels representative: `at * (total - 1) / (shown -
+// 1)`, which puts 0 first and `total - 1` last. A single sampled position is
+// the FIRST voxel - with one to show, "first and last" cannot both be had, and
+// choosing the first keeps the rule monotone in `shown`.
+std::size_t sampled_index(std::size_t total, std::size_t shown, std::size_t at);
+
 // --- the pure functions that fill it ---------------------------------------
 
 // Fill `into` from one callback's numbers. Reuses `into`'s capacity rather
@@ -290,7 +476,7 @@ struct RunSnapshot
 void fill_snapshot(RunSnapshot &into, const RunInvariants &invariants,
                    const sim::RunProgress &progress,
                    const transport::Tallies &tallies,
-                   const SnapshotRequest &request);
+                   const SnapshotRequest &request, MeshFillWorkspace &work);
 
 // Copy at most `max_tracks` of `recorder`'s tracks into `into`, and record the
 // totals they are a part of.
@@ -311,9 +497,14 @@ void decimate_tracks(TracksSnapshot &into,
 // The slice the request asks for, or an unavailable one when the mesh has no
 // such plane. Split out of fill_snapshot so a panel's axis/index handling can
 // be driven with no run at all.
+//
+// THE INDICES ARE CHOSEN BEFORE ANY VALUE IS READ (C-D3). Copying the plane and
+// shrinking it afterwards would leave the unbounded walk G6-R7 is about exactly
+// where it was; what bounds the work is that the sampler decides which voxels
+// exist in the picture first, and only those are ever read.
 void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
                      const tally::MeshTally *mesh,
-                     const SnapshotRequest &request);
+                     const SnapshotRequest &request, MeshFillWorkspace &work);
 
 // How many planes the mesh has along `axis` - the total a slice is one of.
 std::size_t mesh_planes(const RunInvariants &invariants, sim::MeshAxis axis);

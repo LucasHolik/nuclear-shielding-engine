@@ -286,8 +286,8 @@ or graphics dependencies.
 | `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths supplied by the caller. |
 | `preset_materials` | Adapts the shared data set and preset catalogue for startup and analytic plots. |
 | `budget` | Applies the app's memory policy to shared engine footprint calculations. |
-| `RunController` | Owns one compiled run, asynchronous lifetime, start/stop/apply/discard transitions and the UI exception boundary. |
-| `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI. |
+| `RunController` | Owns one compiled run, asynchronous lifetime, start/stop/apply/discard transitions, the standing display request, the collected-run view refresh and the UI exception boundary. |
+| `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI, bounded by a display budget and carrying one exactly copied mesh voxel; the UI's request crosses as one guarded value. |
 | `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values and selects the active geometry. |
 | `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
 | `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
@@ -312,6 +312,18 @@ short buffer-exchange lock. The UI owns its current buffer; it never walks
 live engine tallies or recorder arrays. Track copies are retained once the
 recorded set freezes, with refreshes for changed display requests or
 cancellation.
+
+The UI's display request crosses as one value under its own short lock, never
+the buffer-exchange one, so no callback can read a plane, a budget and a voxel
+that were never asked for together. A mesh plane is copied at most to the
+requested voxel budget, by indices chosen before any value is read, and carries
+the original in-plane indices and the full extents beside what it shows; one
+named voxel is copied exactly, with its centre and, in energy-binned mode, its
+per-bin spectrum. Once a run is collected the controller re-fills the same frame
+from the master tallies for a changed request, under the precondition the CSV
+export already uses, and re-uses the retained progress so the run's own numbers
+do not move. Full-resolution CSV export stays on the engine's writers and never
+sees the display budget.
 
 `app/src/main.cpp` coordinates these seams. `platform/` owns the window
 and GL context, `ui/` formats values and routes input, and `render/` owns

@@ -738,7 +738,20 @@ endif()
 # `--list-tests` on this host.
 # G6a adds seven scene cases, four exercising controller worker lifetimes.
 # G6b adds thirteen headless camera and viewport contract cases.
-set(NSE_CATCH_CASE_FLOOR 748)
+# G6c ADDS ELEVEN, and they are the two halves of the part. FIVE are the
+# snapshot's (tests/app/test_run_snapshot.cpp): the sampler's rule as a pure
+# function over the shapes a plane really takes, a capped slice whose every
+# shown value is an actual voxel's with the read bound asserted, the selected
+# voxel in mode A including one the sampler omitted and two out-of-range
+# selections, the mode-B spectrum with its per-bin errors and its
+# worst-contributing diagnostic, and the identity against
+# `write_mesh_slice_csv`'s own rows on all three axes. FOUR are the
+# controller's: the finished-run refresh and what it must not move, the four
+# states nothing refreshes from, a cancelled run answering its controls, and
+# the `[threads]` one below. ONE is the publisher's `[threads]` case, and ONE
+# is the export's - that a display budget never reaches the CSV. For 759,
+# counted with `--list-tests` on this host.
+set(NSE_CATCH_CASE_FLOOR 759)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -829,7 +842,21 @@ set(NSE_CATCH_CASE_FLOOR 748)
 # live run, Apply, New and Open. Each crosses the worker/UI boundary whose
 # lifetime the tag exists to put under TSan. 39 cases carry the tag: the 35
 # above plus 4 in tests/app/test_run_scene.cpp.
-set(NSE_THREADS_CASE_FLOOR 39)
+#
+# G6c ADDS TWO, and they are the part's own reason for the tag (C-D7). The
+# request stopped being three independent atomics and became one value behind
+# one small mutex, because a display budget and a VOXEL SELECTION cannot be read
+# half changed the way an axis and an index could: a voxel read against the
+# other plane's axis belongs to neither plane. One case drives two coherent
+# requests from a writer thread while a threaded run publishes and requires
+# every snapshot taken to be an answer to one of them WHOLE; the other moves the
+# same controls through the CONTROLLER from another thread, and then races a
+# finished-run refresh against a run that is completing - the UI thread reading
+# master tallies the moment the worker is joined, which is the one interleaving
+# the new read introduces. 41 cases carry the tag: the 39 above plus 1 in
+# tests/app/test_snapshot_publisher.cpp and 1 in
+# tests/app/test_run_controller.cpp.
+set(NSE_THREADS_CASE_FLOOR 41)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
