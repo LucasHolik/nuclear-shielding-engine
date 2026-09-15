@@ -751,7 +751,11 @@ endif()
 # the `[threads]` one below. ONE is the publisher's `[threads]` case, and ONE
 # is the export's - that a display budget never reaches the CSV. For 759,
 # counted with `--list-tests` on this host.
-set(NSE_CATCH_CASE_FLOOR 759)
+# THE G6c REVIEW ADDS ONE MORE, for the half of C-D2 that shipped without a
+# case: the committed cask records no tracks, so every controller case ran with
+# a null recorder and the finished-run TRACK refresh was never entered. 760,
+# recounted with `--list-tests`.
+set(NSE_CATCH_CASE_FLOOR 760)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

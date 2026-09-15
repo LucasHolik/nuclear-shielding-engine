@@ -847,6 +847,101 @@ TEST_CASE("controller: a finished run refreshes the view its request asks for",
   CHECK_FALSE(controller.frame()->mesh.available);
   CHECK(controller.frame()->mesh.planes == 4);
   CHECK_FALSE(controller.frame()->mesh.selected.available);
+
+  // AN AXIS CHANGE SPENDS THE VOXEL WHICHEVER CALL CARRIES IT (found reviewing
+  // G6c). `request_mesh_axis` spent it and `request_mesh_slice` did not, so a
+  // caller that moved both at once - which the picking seam G6e adds is exactly
+  // the caller to do - carried a selection into a plane whose `row` and `col`
+  // index different grid axes. The rule belongs to the AXIS, and this asserts
+  // it at the door that did not have it.
+  controller.request_mesh_slice(nse::sim::MeshAxis::x, 1);
+  controller.select_mesh_voxel(5, 7);
+  controller.poll();
+  REQUIRE(controller.frame()->mesh.selected.available);
+  controller.request_mesh_slice(nse::sim::MeshAxis::z, 3);
+  CHECK_FALSE(controller.request().voxel.selected);
+  controller.poll();
+  REQUIRE(controller.frame()->mesh.available);
+  CHECK(controller.frame()->mesh.axis == nse::sim::MeshAxis::z);
+  CHECK_FALSE(controller.frame()->mesh.selected.available);
+
+  // ... AND THE PLANE MOVING ALONG ONE AXIS DOES NOT, which is the other half
+  // of the distinction: every plane of one stack indexes the same two grid
+  // axes, so a crosshair holds still while a user steps through them.
+  controller.select_mesh_voxel(2, 5);
+  controller.request_mesh_slice(nse::sim::MeshAxis::z, 4);
+  CHECK(controller.request().voxel.selected);
+  controller.poll();
+  REQUIRE(controller.frame()->mesh.selected.available);
+  CHECK(controller.frame()->mesh.index == 4);
+  CHECK(controller.frame()->mesh.selected.row == 2);
+  CHECK(controller.frame()->mesh.selected.col == 5);
+}
+
+TEST_CASE("controller: a finished run refreshes the tracks its budget asks for",
+          "[app][controller][committed]")
+{
+  // THE HALF OF C-D2 THAT SHIPPED WITHOUT A CASE (found reviewing G6c). The
+  // committed cask records no tracks, so every controller case above runs with
+  // a null recorder and the refresh's track path was never entered - while
+  // docs/edge_cases.txt said it was pinned here. It is now.
+  //
+  // G6d's budget control is the consumer: a slider moved after a run has ended
+  // has no callback to answer it, so the controller answers it off the run's
+  // own recorder, which a collected run cannot change.
+  nse::sim::Scenario scenario = oblong_mesh_cask();
+  scenario.tracks.enabled = true;
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 8;
+  REQUIRE(controller.start(scenario));
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.frame() != nullptr);
+  REQUIRE(controller.frame()->has_tracks());
+
+  const nse::app::TracksSnapshot &published = *controller.frame()->tracks;
+  REQUIRE(published.complete);
+  REQUIRE(published.total_tracks > 1);
+  // The frozen set the budget below is measured against, and the run's own
+  // numbers a track copy has no more licence to move than a mesh one does.
+  const std::size_t total_tracks = published.total_tracks;
+  const std::size_t total_vertices = published.total_vertices;
+  const RunSnapshot run_before = *controller.frame();
+
+  // A MESH CONTROL DOES NOT RE-TAKE THE VERTICES. The refresh is asked for by
+  // whatever moved, and re-copying the picture for a plane change would be the
+  // per-call cost G4-O4 warns about arriving on the UI thread. Asserted by
+  // IDENTITY of the shared payload rather than by reading the code.
+  const nse::app::TracksSnapshot *before = controller.frame()->tracks.get();
+  controller.request_mesh_slice(nse::sim::MeshAxis::x, 1);
+  controller.poll();
+  CHECK(controller.frame()->tracks.get() == before);
+
+  // THE BUDGET IS ANSWERED, AND THE TOTALS IT IS A PART OF SURVIVE IT (G4-D7's
+  // rule, inherited): a picture showing 2 of however many says so.
+  controller.request_track_budget(2);
+  controller.poll();
+  REQUIRE(controller.frame()->has_tracks());
+  const nse::app::TracksSnapshot &capped = *controller.frame()->tracks;
+  CHECK(capped.tracks.size() == 2);
+  CHECK(capped.complete);
+  CHECK(capped.total_tracks == total_tracks);
+  CHECK(capped.total_vertices == total_vertices);
+  // A PREFIX OF THE RECORDER'S OWN ORDER, with its vertices and nobody else's.
+  std::size_t kept = 0;
+  for(const auto &track : capped.tracks)
+  {
+    CHECK(track.first_vertex == kept);
+    kept += track.vertex_count;
+  }
+  CHECK(capped.vertices.size() == kept);
+
+  // AND A BUDGET LARGER THAN THE SET IS THE WHOLE SET, not a refusal.
+  controller.request_track_budget(total_tracks + 100);
+  controller.poll();
+  CHECK(controller.frame()->tracks->tracks.size() == total_tracks);
+  CHECK(controller.frame()->tracks->total_tracks == total_tracks);
+  check_run_numbers_unmoved(run_before, *controller.frame());
 }
 
 TEST_CASE("controller: nothing refreshes a run that cannot be read",

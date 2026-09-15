@@ -1037,14 +1037,18 @@ As landed:
     fill and a merge never waits on a frame. The controller keeps the standing
     request and remains where the default plane is resolved, so G5d-D8's
     axis-versus-plane distinction is intact; an axis change now also spends the
-    voxel, because `row`/`col` index different grid axes on each.
+    voxel, because `row`/`col` index different grid axes on each - at BOTH
+    doors that carry an axis (`request_mesh_axis` and `request_mesh_slice`),
+    which the review below closed.
   - THE FINISHED-RUN REFRESH. `RunController::poll()` services at most one
     refresh per frame, for a run that is collected, readable and finished, using
     the same pure fill functions the publisher uses and the retained
     `progress_`. A failed run refreshes nothing. One pending flag, set by any
     request and cleared by a refresh, by `start()` and by `drop_run()`, so a run
     whose selection moved gets exactly one refresh when it ends. The track
-    budget refreshes the same way off `setup_->recorder()`, which G6d needs.
+    budget refreshes the same way off `setup_->recorder()`, which G6d needs -
+    and keeps the publisher's copy-once rule, re-taking the vertices only when
+    the standing copy does not already answer the budget (the review below).
   - THE BOUNDED PLANE COPY. Indices are chosen before any value is read;
     `choose_mesh_display` and `sampled_index` are pure and separately driven.
     Neither extent falls to zero while the other has room, the first and last
@@ -1091,7 +1095,7 @@ Contracts later parts consume:
 Evidence (this container, 2026-09-15):
   - Eleven new headless Catch cases, registered unconditionally. Catch floor
     748 -> 759, [threads] floor 39 -> 41, both recomputed with `--list-tests`
-    rather than nudged.
+    rather than nudged. (The review below adds a twelfth: 760.)
   - The measured ceiling (the hidden `[measure]` instrument, which gates
     nothing), at one thread and chunk 8 over the photon-only cask with tracks
     on: the flat 1000x2000x1 mode-A mesh - 2,000,000 voxels in the requested
@@ -1131,9 +1135,39 @@ Evidence (this container, 2026-09-15):
     is what C-D7 names for the two new `[threads]` cases. 1270 s of ctest on
     this container.
 
+Review of the landed part (2026-09-15, same day, clean tree):
+  - The numerical path is CORRECT and was driven rather than read: the mode-B
+    fold, its worst-contributing rule and its per-bin values match
+    `write_mesh_slice_csv` exactly on all three axes (the committed identity
+    case is mode A, because the committed cask's mesh is), and the sampler's
+    four rules hold over every plane shape to 40 x 40 at every budget to 64 and
+    over the extremes to 2^40.
+  - TWO DEFECTS FIXED. (1) `RunController::request_mesh_slice` carries an AXIS
+    and did not spend the selected voxel, so a caller moving both at once
+    carried a selection into a plane it was never picked in - latent, because
+    the Tallies panel's index box passes the axis it already had, and the caller
+    that would trip it is G6e's picking seam. The rule belongs to the axis, so
+    it now lives at both doors; the PLANE moving along one axis still keeps the
+    voxel. (2) `refresh_frame()` re-took the whole track set on EVERY refresh,
+    including one asked for by a plane or a voxel, dropping on the UI thread the
+    copy-once rule the publisher keeps on the worker's.
+  - ONE MISSING CASE ADDED, and it is the half of C-D2 that shipped untested:
+    the committed cask records no tracks, so every controller case ran with a
+    null recorder, the finished-run TRACK refresh was never entered and
+    `request_track_budget` was called by no case at all - while
+    docs/edge_cases.txt said it was pinned in test_run_controller.cpp. Catch
+    floor 759 -> 760, recounted; the [threads] floor is unchanged at 41.
+  - Both new assertions were confirmed to FAIL against the unfixed code.
+  - Re-run here: engine-headless Release app OFF 806/806, the same suite in
+    Debug app OFF, and lint. changes.txt carries the four things checked and
+    deliberately left alone.
+
 Open gate - what has NOT been run here:
-  - The Mac runner, the Windows runner, Debug app OFF and the `asan-ubsan` job
-    are Lucas's, as they were at G6b.
+  - The Mac runner, the Windows runner and the `asan-ubsan` job are Lucas's, as
+    they were at G6b. Debug app OFF was run at the review; the app-ON arms
+    (build-test, app-smoke, debug-build) were not re-run after it - this
+    container has no `wayland-scanner` for GLFW - and the review's changes are
+    app/core plus one test file, which the headless arms build and run.
   - G6b's own native hands-on acceptance is still open and is unaffected by
     this part.
 
