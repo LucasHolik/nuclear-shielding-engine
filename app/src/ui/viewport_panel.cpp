@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace nse::app
@@ -37,7 +38,6 @@ bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits)
       in.hovered = ImGui::IsItemHovered();
       in.owns_item = ImGui::IsItemActive();
       in.foreign_active = ImGui::IsAnyItemActive() && !in.owns_item;
-      in.focused = !io.AppFocusLost;
       in.shift = io.KeyShift;
       in.dx = io.MouseDelta.x;
       in.dy = io.MouseDelta.y;
@@ -49,6 +49,10 @@ bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits)
       if(!in.foreign_active && ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY))
         in.wheel = io.MouseWheel;
       draw_list_ = ImGui::GetWindowDrawList();
+      const auto clip_lo = draw_list_->GetClipRectMin();
+      const auto clip_hi = draw_list_->GetClipRectMax();
+      clip_ = {std::max(lo.x, clip_lo.x), std::max(lo.y, clip_lo.y),
+               std::min(hi.x, clip_hi.x), std::min(hi.y, clip_hi.y)};
       if(request_.target.valid)
         draw_list_->AddImage(static_cast<ImTextureID>(texture), lo, hi,
                              ImVec2(0, 1), ImVec2(1, 0));
@@ -60,26 +64,33 @@ bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits)
   return body;
 }
 
-ViewportRequest ViewportPanel::request() const
+ViewportRequest ViewportPanel::request(bool focused) const
 {
   auto result = request_;
   result.input.blocked = ImGui::IsPopupOpen(
       nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-  result.input.focused = !ImGui::GetIO().AppFocusLost;
+  result.input.focused = focused && !ImGui::GetIO().AppFocusLost;
   return result;
 }
 
 void ViewportPanel::message(const std::string &text)
 {
-  if(text.empty() || draw_list_ == nullptr)
+  if(text.empty() || draw_list_ == nullptr || !request_.visible ||
+     clip_[0] >= clip_[2] || clip_[1] >= clip_[3])
     return;
   const auto &r = request_.rect;
   const ImVec2 lo(static_cast<float>(r.x), static_cast<float>(r.y));
   const ImVec2 hi(static_cast<float>(r.x + r.width),
                   static_cast<float>(r.y + r.height));
+  // End() has already popped the window clip on the deferred error path.
+  draw_list_->PushClipRect({clip_[0], clip_[1]}, {clip_[2], clip_[3]}, true);
   draw_list_->AddRectFilled(lo, hi, IM_COL32(26, 28, 33, 255));
-  draw_list_->AddText(nullptr, 0, ImVec2(lo.x + 12, lo.y + 12),
-                      IM_COL32(235, 205, 155, 255), text.c_str(), nullptr,
-                      static_cast<float>(r.width - 24));
+  // Non-positive wrap width means unwrapped text in ImGui. Tiny images show
+  // the unavailable background until there is space inside the padding.
+  if(r.width > 24 && r.height > 24)
+    draw_list_->AddText(nullptr, 0, ImVec2(lo.x + 12, lo.y + 12),
+                        IM_COL32(235, 205, 155, 255), text.c_str(), nullptr,
+                        static_cast<float>(r.width - 24));
+  draw_list_->PopClipRect();
 }
 } // namespace nse::app

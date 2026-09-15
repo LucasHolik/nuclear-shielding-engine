@@ -135,6 +135,11 @@ Window::~Window()
 
 bool Window::should_close() const { return glfwWindowShouldClose(window_); }
 
+bool Window::focused() const
+{
+  return glfwGetWindowAttrib(window_, GLFW_FOCUSED) != 0;
+}
+
 void Window::clear_close_request()
 {
   glfwSetWindowShouldClose(window_, GLFW_FALSE);

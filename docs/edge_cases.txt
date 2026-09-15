@@ -3895,6 +3895,14 @@ aspect; after a gesture it preserves pose. Scene replacement/reset discards that
 frame's motion. A cancelled drag requires a fresh press, including after popup,
 focus loss, hidden tab or invalid viewport recovery. This prevents stale deltas
 from moving a newly selected scene. Modifier choice is latched at the press.
+Window focus is the platform's persistent state; ImGui's one-frame loss event
+also cancels input in its frame. Input stays blocked until focus returns.
+Deferred unavailable-view messages retain the intersection of image and window
+clips even after the panel ends. Images with at most 24 logical units of width
+or height show only the unavailable background because text would have no room
+inside its padding. Resize restores text when space returns. These adapter
+behaviours are pinned by tests/app/viewport_panel_checks.cpp, without a window
+or GL context.
 
 Targets use rounded logical size times framebuffer scale, checked against all
 three GL size limits before integer conversion or allocation. Hidden/zero views
