@@ -175,6 +175,65 @@ void RunController::poll()
     pending_.reset();
     start(std::move(scenario));
   }
+
+  // AND AT MOST ONE VIEW REFRESH, LAST (C-D2, C-R3). Last because the two
+  // requests above can make it moot - a discard drops the run a refresh would
+  // read, and an Apply starts a new one whose first callback will answer
+  // everything - and because `busy()` is the gate: it is false only once
+  // `collect()` has run, so the worker is joined and this is the same
+  // precondition `export_results` reads the master tallies under (G5c-D6).
+  //
+  // ONE PER poll(), HOWEVER MANY CONTROLS MOVED. A hand moving an axis, a plane
+  // and a voxel in one frame is one picture to build, not three.
+  if(refresh_pending_ && can_refresh())
+  {
+    refresh_pending_ = false;
+    refresh_frame();
+    ++refreshes_;
+  }
+}
+
+bool RunController::can_refresh() const
+{
+  // A FAILED RUN REFRESHES NOTHING and stays labelled failed: its master
+  // tallies hold however many chunks had merged and it has no result, which is
+  // the FRAGMENT `export_results` already refuses to write. The same fragment
+  // is not a picture either.
+  return !busy() && state_ == RunState::finished && setup_ != nullptr &&
+         publisher_ != nullptr && result_.has_value();
+}
+
+void RunController::refresh_frame()
+{
+  // THE UI THREAD READING THE MASTER TALLIES, WHICH IS LEGAL BECAUSE THE WORKER
+  // IS JOINED (C-D2, on G5c-D6). `can_refresh()` is the fence; this is what it
+  // fences. No engine surface is added for it - these are the same pure copy
+  // functions the publisher calls with the same arguments, and the only
+  // difference is which thread is calling.
+  if(frame_ == nullptr)
+    frame_ = std::make_unique<RunSnapshot>();
+
+  // THE RETAINED PROGRESS, so the run's own numbers do not move: the rates, the
+  // FOM (which is computed from `progress.seconds`) and every label stay the
+  // finished run's, and every field the request did not name comes back
+  // bit-identical to the final callback's.
+  fill_snapshot(*frame_, publisher_->invariants(), progress_,
+                setup_->tallies().view(), request_, refresh_work_);
+
+  // THE TRACK BUDGET REFRESHES THE SAME WAY, off the run's own recorder,
+  // because a budget control has to work on a finished run too. A collected
+  // run's recorder cannot change, so the copy is COMPLETE - "cancelled" and
+  // "short of the history gate" remain questions for `progress` and the
+  // invariants, not for that flag. A run that recorded nothing leaves the
+  // frame's track payload exactly as it was: null.
+  if(const transport::TrackRecorder *recorder = setup_->recorder();
+     recorder != nullptr)
+  {
+    auto copied = std::make_shared<TracksSnapshot>();
+    decimate_tracks(*copied, *recorder, request_.max_tracks);
+    copied->complete = true;
+    frame_->tracks = std::move(copied);
+  }
 }
 
 void RunController::collect()
@@ -263,6 +322,10 @@ bool RunController::start(sim::Scenario scenario)
   publisher_.reset();
   progress_ = sim::RunProgress{};
   progress_.histories_requested = scenario.histories;
+  // A REFRESH OWED BY THE LAST RUN IS NOT OWED BY THIS ONE: the frame it would
+  // have re-filled is gone, and the run starting will answer the standing
+  // request on its own first callback.
+  refresh_pending_ = false;
 
   try
   {
@@ -294,8 +357,10 @@ bool RunController::start(sim::Scenario scenario)
     // there was one. An explicit choice is never overridden by a recompile.
     resolve_default_mesh_index(invariants);
     publisher_ = std::make_unique<SnapshotPublisher>(std::move(invariants));
-    publisher_->request_mesh_slice(request_.mesh_axis, request_.mesh_index);
-    publisher_->request_track_budget(request_.max_tracks);
+    // THE WHOLE STANDING REQUEST, in one call: a control moved before Run is
+    // honoured by the run that follows it, and the fields that only make sense
+    // together reach the publisher together (C-D1).
+    publisher_->set_request(request_);
 
     sim::RunOptions options = this->options();
     options.observer = publisher_.get();
@@ -476,6 +541,13 @@ void RunController::drop_run()
   // the middle plane resolved at the next start() is the middle plane OF IT.
   request_.mesh_index = 0;
   mesh_index_chosen_ = false;
+  // AND THE VOXEL WITH IT, for the same reason and one level down: a voxel is
+  // an index into a PLANE of a mesh, and the replacing scenario's mesh is a
+  // different one. The DISPLAY BUDGET stays - it is a property of the window
+  // the user is looking through rather than of the scenario they are looking
+  // at, and a cap re-typed on every Open would be a control that forgets.
+  request_.voxel = MeshVoxelSelection{};
+  refresh_pending_ = false;
 }
 
 void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
@@ -483,8 +555,7 @@ void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
   request_.mesh_axis = axis;
   request_.mesh_index = index;
   mesh_index_chosen_ = true;
-  if(publisher_ != nullptr)
-    publisher_->request_mesh_slice(axis, index);
+  publish_request();
 }
 
 void RunController::request_mesh_axis(sim::MeshAxis axis)
@@ -505,8 +576,14 @@ void RunController::request_mesh_axis(sim::MeshAxis axis)
   if(const RunInvariants *compiled = invariants(); compiled != nullptr)
     resolve_default_mesh_index(*compiled);
 
-  if(publisher_ != nullptr)
-    publisher_->request_mesh_slice(axis, request_.mesh_index);
+  // AND THE SELECTED VOXEL GOES WITH THE PLANE IT WAS PICKED IN. Turning the
+  // mesh a different way up changes what `row` and `col` MEAN - on x they index
+  // (y, z) and on z they index (x, y) - so a selection carried across is a
+  // voxel the user never pointed at, in a plane they were not looking at. Spent
+  // here for the same reason `drop_run` spends the plane: an index is only an
+  // index OF something.
+  request_.voxel = MeshVoxelSelection{};
+  publish_request();
 }
 
 void RunController::resolve_default_mesh_index(const RunInvariants &invariants)
@@ -526,8 +603,44 @@ void RunController::resolve_default_mesh_index(const RunInvariants &invariants)
 void RunController::request_track_budget(std::size_t max_tracks)
 {
   request_.max_tracks = max_tracks;
+  publish_request();
+}
+
+void RunController::request_display_budget(std::size_t max_display_voxels)
+{
+  request_.max_display_voxels = max_display_voxels;
+  publish_request();
+}
+
+void RunController::select_mesh_voxel(std::size_t row, std::size_t col)
+{
+  // NOT RANGE-CHECKED HERE, and deliberately: the plane it is an index into
+  // belongs to a mesh this object may not have compiled yet, and a selection
+  // made before a Run is one the run that follows answers. A voxel the plane
+  // does not contain comes back as an UNSELECTED payload (C-D2), which is the
+  // same shape an out-of-range plane already has.
+  request_.voxel = MeshVoxelSelection{true, row, col};
+  publish_request();
+}
+
+void RunController::clear_mesh_voxel()
+{
+  request_.voxel = MeshVoxelSelection{};
+  publish_request();
+}
+
+void RunController::publish_request()
+{
+  // THE WHOLE REQUEST, AS ONE VALUE (C-D1). A caller that pushed one field
+  // would put the publisher back where the three atomics left it: able to read
+  // a combination the UI never asked for.
   if(publisher_ != nullptr)
-    publisher_->request_track_budget(max_tracks);
+    publisher_->set_request(request_);
+  // AND THE REFRESH IS OWED FROM THE PRESS, not from the moment it becomes
+  // serviceable. A request made while a run is live is answered by the
+  // publisher AND leaves the flag standing, which is what gets a run whose
+  // selection moved exactly one refresh when it ends.
+  refresh_pending_ = true;
 }
 
 } // namespace nse::app

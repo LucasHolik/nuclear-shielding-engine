@@ -426,3 +426,38 @@ TEST_CASE("export: refused while a run is in flight, taken once it is not",
   CHECK(read_file(dir / "summary.csv").find("cancelled,1") !=
         std::string::npos);
 }
+
+TEST_CASE("export: the display budget never reaches the CSV",
+          "[app][export][committed]")
+{
+  // THE FULL-RESOLUTION CSV STAYS ON THE ENGINE'S WRITER (Phase 9 C-D5). G6c
+  // gives the GUI a display budget and a voxel selection so a large plane can
+  // be drawn at a bounded cost; an EXPORT is not a picture, and a file that
+  // silently held a sampled texture instead of the plane would be the same
+  // defect as a tally that quietly reported part of its answer. So the export
+  // is taken twice over one finished run - once with no cap, once with a cap
+  // that really does sample the drawn picture - and the bytes are compared.
+  const auto controller = finished_controller();
+  const auto first = work_dir("export-budget-full");
+  const CsvExport full = controller->export_results(first);
+  INFO(full.message);
+  REQUIRE(full.ok);
+
+  controller->request_display_budget(4);
+  controller->select_mesh_voxel(0, 0);
+  controller->poll();
+  // The PICTURE is sampled, which is what makes the comparison below mean
+  // something: without this the two exports would be identical for the trivial
+  // reason that nothing changed.
+  REQUIRE(controller->frame() != nullptr);
+  REQUIRE(controller->frame()->mesh.available);
+  REQUIRE(controller->frame()->mesh.sampled);
+
+  const auto second = work_dir("export-budget-capped");
+  const CsvExport capped = controller->export_results(second);
+  INFO(capped.message);
+  REQUIRE(capped.ok);
+  REQUIRE(capped.files == full.files);
+  for(const auto &name : full.files)
+    CHECK(read_file(second / name) == read_file(first / name));
+}

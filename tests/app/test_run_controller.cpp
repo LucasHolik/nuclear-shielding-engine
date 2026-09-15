@@ -41,12 +41,14 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using nse::app::RunController;
@@ -687,14 +689,19 @@ TEST_CASE("controller: choosing a slice axis is not choosing a plane",
   controller.request_mesh_axis(nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_index == 2);
-  // The picture is still the finished run's own plane - a request moved after a
-  // run has ended changes the label and the export and nothing else
-  // (docs/edge_cases.txt) - and what matters is that the request it changes to
-  // is a plane the mesh HAS.
+  // What matters here is that the request it changes to is a plane the mesh
+  // HAS. Since G6c the PICTURE follows it too, on the next `poll()` - the
+  // finished-run refresh (C-D2) - so this checks both: the index is in range,
+  // and one poll later the frame is of that plane rather than of the one it was
+  // filled at.
   REQUIRE(controller.frame() != nullptr);
   CHECK(controller.request().mesh_index <
         nse::app::mesh_planes(*controller.invariants(),
                               controller.request().mesh_axis));
+  controller.poll();
+  REQUIRE(controller.frame()->mesh.available);
+  CHECK(controller.frame()->mesh.axis == nse::sim::MeshAxis::x);
+  CHECK(controller.frame()->mesh.index == 2);
 
   // A PLANE THE USER PICKED STILL SURVIVES ONE, which is the half that was
   // already right: an axis change carries an explicit choice across, and
@@ -706,4 +713,352 @@ TEST_CASE("controller: choosing a slice axis is not choosing a plane",
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_index == 3);
   REQUIRE(drain(controller));
+}
+
+// --- G6c: the finished-run refresh -----------------------------------------
+
+namespace
+{
+
+// Everything a refresh MUST NOT MOVE. The request names a plane, a display
+// budget, a voxel and a track budget; every other number in the frame belongs
+// to the run and has to come back bit-identical to the final callback's - which
+// is asserted field by field here rather than described in a comment (C-D2).
+void check_run_numbers_unmoved(const RunSnapshot &before,
+                               const RunSnapshot &after)
+{
+  CHECK(after.run_id == before.run_id);
+  CHECK(after.progress.histories_done == before.progress.histories_done);
+  CHECK(after.progress.histories_requested ==
+        before.progress.histories_requested);
+  CHECK(after.progress.chunks_done == before.progress.chunks_done);
+  CHECK(after.progress.seconds == before.progress.seconds);
+  CHECK(after.progress.cancelled == before.progress.cancelled);
+
+  const auto species = [](const nse::app::SpeciesSnapshot &a,
+                          const nse::app::SpeciesSnapshot &b) {
+    CHECK(a.enabled == b.enabled);
+    CHECK(a.cells == b.cells);
+    CHECK(a.bins == b.bins);
+    CHECK(a.flux == b.flux);
+    CHECK(a.relative_error == b.relative_error);
+    CHECK(a.dose_available == b.dose_available);
+    CHECK(a.dose == b.dose);
+  };
+  species(after.photon, before.photon);
+  species(after.neutron, before.neutron);
+  species(after.electron, before.electron);
+
+  CHECK(after.deposition_available == before.deposition_available);
+  CHECK(after.deposited_MeV == before.deposited_MeV);
+  CHECK(after.deposited_relative_error == before.deposited_relative_error);
+  // THE FOM IS THE SENSITIVE ONE: it is computed from `progress.seconds`, so a
+  // refresh that read the clock again rather than re-using the run's own
+  // retained progress would move it and nothing else.
+  CHECK(after.deposited_fom == before.deposited_fom);
+  CHECK(after.deposited_max_score == before.deposited_max_score);
+}
+
+// A finished run over a mesh that is NOT a cube, so a row/column or axis
+// mix-up in a refreshed picture cannot pass by symmetry.
+Scenario oblong_mesh_cask(std::uint64_t histories = 16)
+{
+  Scenario scenario = nse_test_app::cask_scenario(histories);
+  scenario.tallies.mesh.nx = 4;
+  scenario.tallies.mesh.ny = 8;
+  scenario.tallies.mesh.nz = 16;
+  return scenario;
+}
+
+} // namespace
+
+TEST_CASE("controller: a finished run refreshes the view its request asks for",
+          "[app][controller][committed]")
+{
+  // WHAT G5 COULD NOT DO (G6-R4, C-D2). A slice, a display budget and a voxel
+  // were answered only on an observer CALLBACK, and a finished run makes no
+  // more of them - so moving a control after a run had ended changed the label
+  // and the export and left the picture where it was. The controller owns the
+  // compiled setup, the invariants and the retained progress, and after
+  // `collect()` the worker is joined, which is the same precondition
+  // `export_results` has read the master tallies under since G5c-D6.
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 8;
+  REQUIRE(controller.start(oblong_mesh_cask()));
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.frame() != nullptr);
+  CHECK_FALSE(controller.refresh_pending());
+
+  const RunSnapshot before = *controller.frame();
+  REQUIRE(before.mesh.available);
+  CHECK(before.mesh.index == 8); // the z default, the middle of 16
+
+  // THREE CONTROLS MOVED IN ONE FRAME, AND ONE REFRESH (C-D2): a hand moving an
+  // axis, a plane and a voxel is one picture to build, not three.
+  controller.request_mesh_slice(nse::sim::MeshAxis::x, 1);
+  controller.request_display_budget(9);
+  controller.select_mesh_voxel(5, 7);
+  CHECK(controller.refresh_pending());
+  CHECK(controller.refreshes() == 0);
+  // ... and NOT UNTIL poll(), which is where every other collect-and-swap
+  // happens and the one point at which no panel can be holding `frame()`.
+  CHECK(controller.frame()->mesh.index == 8);
+
+  controller.poll();
+  CHECK_FALSE(controller.refresh_pending());
+  // COUNTED, NOT ARGUED: three controls moved in one frame and the picture was
+  // built once.
+  CHECK(controller.refreshes() == 1);
+  const RunSnapshot &after = *controller.frame();
+  REQUIRE(after.mesh.available);
+  CHECK(after.mesh.axis == nse::sim::MeshAxis::x);
+  CHECK(after.mesh.index == 1);
+  CHECK(after.mesh.rows == 8);  // ny
+  CHECK(after.mesh.cols == 16); // nz
+  CHECK(after.mesh.planes == 4);
+  CHECK(after.mesh.sampled);
+  CHECK(after.mesh.shown_rows * after.mesh.shown_cols <= 9);
+  REQUIRE(after.mesh.selected.available);
+  CHECK(after.mesh.selected.row == 5);
+  CHECK(after.mesh.selected.col == 7);
+
+  // THE RUN'S OWN NUMBERS DID NOT MOVE. It re-READS: it starts nothing,
+  // re-runs nothing and folds nothing, so the spectra, the doses and the
+  // diagnostics are the final callback's to the bit.
+  check_run_numbers_unmoved(before, after);
+  CHECK(controller.state() == RunState::finished);
+  CHECK(controller.result().has_value());
+
+  // A SECOND poll() WITH NOTHING ASKED CHANGES NOTHING, which is what keeps the
+  // refresh a response to a request rather than a per-frame re-fill of a
+  // finished run.
+  const RunSnapshot refreshed = *controller.frame();
+  controller.poll();
+  CHECK(controller.refreshes() == 1);
+  check_run_numbers_unmoved(refreshed, *controller.frame());
+  CHECK(controller.frame()->mesh.index == 1);
+
+  // AND AN OUT-OF-RANGE PLANE IS STILL ANSWERED rather than thrown, on this
+  // side of the seam as on the other: an unavailable slice carrying the plane
+  // count is what a panel clamps its box back into range with.
+  controller.request_mesh_slice(nse::sim::MeshAxis::x, 40);
+  controller.poll();
+  CHECK_FALSE(controller.frame()->mesh.available);
+  CHECK(controller.frame()->mesh.planes == 4);
+  CHECK_FALSE(controller.frame()->mesh.selected.available);
+}
+
+TEST_CASE("controller: nothing refreshes a run that cannot be read",
+          "[app][controller][committed]")
+{
+  SECTION("before there is a run at all")
+  {
+    RunController controller(nse_test_app::repo_data_handle());
+    controller.request_mesh_slice(nse::sim::MeshAxis::x, 2);
+    controller.select_mesh_voxel(1, 1);
+    CHECK(controller.refresh_pending());
+    controller.poll();
+    // No frame, no publisher, no setup - and no throw. The request simply
+    // stands until a run answers it.
+    CHECK(controller.frame() == nullptr);
+    CHECK(controller.refreshes() == 0);
+    CHECK(controller.refresh_pending());
+  }
+
+  SECTION("a run that threw")
+  {
+    // A FAILED RUN REFRESHES NOTHING AND STAYS LABELLED FAILED. Its master
+    // tallies hold however many chunks had merged, which is the FRAGMENT
+    // `export_results` already refuses to write - and a fragment is not a
+    // picture either. `chunk = 0` is the engine's own refusal, raised inside
+    // the worker and rethrown from wait().
+    RunController controller(nse_test_app::repo_data_handle());
+    controller.parameters().chunk = 0;
+    REQUIRE(controller.start(nse_test_app::cask_scenario(8)));
+    REQUIRE(drain(controller));
+    REQUIRE(controller.state() == RunState::failed);
+
+    controller.request_mesh_slice(nse::sim::MeshAxis::x, 1);
+    controller.poll();
+    CHECK(controller.state() == RunState::failed);
+    CHECK(controller.refreshes() == 0);
+    CHECK_FALSE(controller.can_export());
+    // The flag stands rather than being spent on a run that cannot answer it.
+    CHECK(controller.refresh_pending());
+  }
+
+  SECTION("a scenario with no mesh")
+  {
+    Scenario scenario = nse_test_app::cask_scenario(8);
+    scenario.tallies.mesh.enabled = false;
+    RunController controller(nse_test_app::repo_data_handle());
+    controller.parameters().chunk = 8;
+    REQUIRE(controller.start(scenario));
+    REQUIRE(drain(controller));
+    REQUIRE(controller.frame() != nullptr);
+
+    controller.select_mesh_voxel(0, 0);
+    controller.poll();
+    // Refreshed, and the answer is the same absence it was: a slice that is not
+    // available and a voxel that is not selected, rather than zeros that look
+    // like measurements.
+    CHECK_FALSE(controller.refresh_pending());
+    CHECK_FALSE(controller.frame()->mesh.available);
+    CHECK(controller.frame()->mesh.planes == 0);
+    CHECK_FALSE(controller.frame()->mesh.selected.available);
+    CHECK(controller.frame()->photon.enabled);
+  }
+
+  SECTION("across a different run")
+  {
+    // A SELECTION NEVER CROSSES A SCENARIO. `discard_run()` spends the plane
+    // (G5e's second review pass) and G6c spends the voxel with it, for the same
+    // reason one level down: a voxel is an index into a plane of a mesh, and
+    // the replacing file's mesh is a different one.
+    RunController controller(nse_test_app::repo_data_handle());
+    controller.parameters().chunk = 8;
+    REQUIRE(controller.start(oblong_mesh_cask()));
+    REQUIRE(drain(controller));
+    controller.select_mesh_voxel(3, 3);
+    controller.poll();
+    REQUIRE(controller.frame()->mesh.selected.available);
+
+    controller.discard_run();
+    CHECK_FALSE(controller.request().voxel.selected);
+    CHECK_FALSE(controller.refresh_pending());
+    CHECK(controller.frame() == nullptr);
+    // ... and the display budget STAYS, because it is a property of the window
+    // rather than of the scenario.
+    controller.request_display_budget(16);
+    controller.discard_run();
+    CHECK(controller.request().max_display_voxels == 16);
+  }
+}
+
+TEST_CASE("controller: a cancelled run answers its controls too",
+          "[app][controller][committed]")
+{
+  // A CANCEL IS A REAL RESULT OVER A PREFIX (G2-D8), so a stopped run is one a
+  // user goes on exploring - which is the whole point of this part. The run is
+  // asked for more histories than the case will wait for and stopped on the
+  // next chunk boundary.
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 4;
+  Scenario scenario = oblong_mesh_cask(1'000'000);
+  REQUIRE(controller.start(std::move(scenario)));
+  controller.request_stop();
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->cancelled);
+  REQUIRE(controller.frame() != nullptr);
+
+  const RunSnapshot before = *controller.frame();
+  controller.request_mesh_slice(nse::sim::MeshAxis::y, 2);
+  controller.poll();
+  const RunSnapshot &after = *controller.frame();
+  REQUIRE(after.mesh.available);
+  CHECK(after.mesh.axis == nse::sim::MeshAxis::y);
+  CHECK(after.mesh.index == 2);
+  // The cancelled run's own numbers - including that it WAS cancelled - are
+  // untouched by the refresh.
+  check_run_numbers_unmoved(before, after);
+  CHECK(after.progress.cancelled);
+}
+
+TEST_CASE("controller: a refresh races a run that is completing",
+          "[app][controller][threads][committed]")
+{
+  // THE PART'S REASON FOR THE TAG (C-D7), and it is the CONTROLLER's half of
+  // it rather than the publisher's. What G6c adds is a UI-thread read of the
+  // MASTER tallies - the objects a worker folds into under the merge lock -
+  // fenced by nothing but `can_refresh()`, whose first clause is `!busy()`.
+  // That fence is only ever tested at the moment it matters: the frame a run is
+  // collected in, where `poll()` joins the worker and then, a few lines later,
+  // reads what the worker was writing. So the loop below moves a control on
+  // EVERY frame, which puts a refresh request outstanding at every poll
+  // including that one, and TSan is the instrument that can say whether the
+  // fence held.
+  //
+  // THE CONTROLLER IS STILL A ONE-THREAD OBJECT and this case does not pretend
+  // otherwise: every call into it is made from this thread, exactly as a frame
+  // loop makes them. The two threads are the frame loop and the run's own
+  // workers, which is the only pair the design has. A case that drove the
+  // controller from a second thread would be asserting a property it was never
+  // built to have - the publisher is the object two threads touch, and its own
+  // `[threads]` case covers that.
+  // A HISTORY COUNT CHOSEN AGAINST THE JOB THIS CASE IS FOR. It carries
+  // [threads], so it runs under TSan, where instrumented transport is a large
+  // multiple of an ordinary run - and the interleaving under test is the FRAME
+  // a run is collected in, which arrives once however many histories precede
+  // it. Enough chunks to poll under (60 at chunk 4), and no more.
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 4;
+  controller.parameters().threads = 3;
+  REQUIRE(controller.start(oblong_mesh_cask(240)));
+
+  // The frame loop, moving a control under every picture it takes. The
+  // reader's verdict is ACCUMULATED rather than asserted per frame, the shape
+  // the publisher's own threaded cases use: this loop spins as fast as a poll
+  // takes, and a CHECK inside it would count hundreds of millions of
+  // assertions to say one thing.
+  std::string complaint;
+  std::size_t inspected = 0;
+  const auto started = std::chrono::steady_clock::now();
+  for(std::size_t frames = 0; controller.busy(); ++frames)
+  {
+    controller.request_mesh_slice(nse::sim::MeshAxis::x, frames % 4);
+    controller.select_mesh_voxel(frames % 8, frames % 16);
+    controller.request_display_budget(9);
+    controller.poll();
+    if(const RunSnapshot *frame = controller.frame();
+       frame != nullptr && frame->mesh.available)
+    {
+      // WHATEVER COMBINATION IT SAW, IT IS ONE SOMEBODY ASKED FOR: a slice that
+      // is available is in range of its own plane count, and a selected voxel
+      // is in range of the plane it was read in.
+      ++inspected;
+      if(complaint.empty() && frame->mesh.index >= frame->mesh.planes)
+        complaint = "an available slice is out of its own plane count";
+      if(complaint.empty() && frame->mesh.selected.available &&
+         (frame->mesh.selected.row >= frame->mesh.rows ||
+          frame->mesh.selected.col >= frame->mesh.cols))
+        complaint = "a selected voxel is outside the plane it was read in";
+      if(complaint.empty() &&
+         frame->mesh.shown_rows * frame->mesh.shown_cols > 9)
+        complaint = "more voxels shown than the budget allows";
+    }
+    const std::chrono::duration<double> elapsed =
+        std::chrono::steady_clock::now() - started;
+    if(elapsed.count() > 120.0)
+    {
+      controller.request_stop();
+      break;
+    }
+  }
+  REQUIRE(drain(controller));
+  INFO("reader complaint: " << complaint);
+  CHECK(complaint.empty());
+  // Not vacuous: a loop that saw no picture would have checked nothing.
+  CHECK(inspected > 0);
+
+  // AND THE LAST REQUEST IS ANSWERED ONCE THE RUN HAS ENDED - the answer to
+  // "the run completed between the request and the callback" (C-D2). The
+  // requests above were made while the run was live, so the flag stood through
+  // all of them and is spent exactly once here.
+  controller.request_mesh_slice(nse::sim::MeshAxis::z, 3);
+  controller.select_mesh_voxel(1, 2);
+  controller.poll();
+  REQUIRE(controller.frame() != nullptr);
+  if(controller.state() == RunState::finished)
+  {
+    CHECK_FALSE(controller.refresh_pending());
+    REQUIRE(controller.frame()->mesh.available);
+    CHECK(controller.frame()->mesh.axis == nse::sim::MeshAxis::z);
+    CHECK(controller.frame()->mesh.index == 3);
+    REQUIRE(controller.frame()->mesh.selected.available);
+    CHECK(controller.frame()->mesh.selected.row == 1);
+    CHECK(controller.frame()->mesh.selected.col == 2);
+  }
 }
