@@ -17,6 +17,7 @@ public:
   Window &operator=(const Window &) = delete;
 
   bool should_close() const;
+  bool focused() const;
 
   // Put GLFW's close flag back down (Phase 9 G5e-D5). The flag is STICKY - a
   // click on the window's close box raises it and nothing lowers it - so a
