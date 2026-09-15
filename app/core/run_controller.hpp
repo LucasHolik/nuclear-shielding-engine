@@ -430,6 +430,13 @@ public:
   // middle one - the plane `nse_cli --csv` writes with no `--mesh-slice` - so
   // two exports of one run at each side's default differ in `seconds` and in
   // nothing else. After a choice, a recompile never overrides it.
+  //
+  // AND IT SPENDS THE SELECTED VOXEL WHEN THE AXIS MOVES, exactly as
+  // `request_mesh_axis` does (found reviewing G6c). The rule belongs to the
+  // AXIS, not to the call that carried it: a voxel is an index into a plane,
+  // and `row`/`col` index different grid axes on each one. Moving the PLANE
+  // along an axis keeps it, which is what lets a crosshair hold still while a
+  // user steps through the stack.
   void request_mesh_slice(sim::MeshAxis axis, std::size_t index);
   // Turn the mesh a different way up WITHOUT claiming a plane (found in the
   // second review pass). Picking an AXIS is not picking a plane: the panel's

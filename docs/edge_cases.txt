@@ -3250,7 +3250,18 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   which drives the callbacks by hand for exactly this reason - above one thread
   the cadence is a race (G2-O7), so a claim about WHICH callback answers a
   request cannot be written against a threaded run - and in
-  tests/app/test_run_controller.cpp for the post-run half.
+  tests/app/test_run_controller.cpp for the post-run half - which that file did
+  NOT carry when G6c landed, and the G6c review added: the committed cask
+  records no tracks, so every controller case ran with a null recorder and the
+  refresh's track path was never entered while this entry said it was pinned.
+  THE POST-RUN COPY IS ALSO ONCE-ONLY, on the publisher's rule rather than
+  beside it. A refresh is asked for by whatever control moved, so re-taking the
+  vertices for a PLANE change would be the per-call cost G4-O4 warns about,
+  arriving on the UI thread instead of the worker's. The standing copy is kept
+  when it was taken of the final set and already holds the prefix this budget
+  asks for - a comparison against `total_tracks` and the kept count, not a
+  remembered number - and the case asserts it by the IDENTITY of the shared
+  payload.
 
 * A MESH SLICE IS UNAVAILABLE, NOT AN EXCEPTION, WHEN THE MASTER TALLY HAS NOT
   SETTLED. Every MeshTally reader refuses an unsettled accumulator, and the
@@ -3543,6 +3554,15 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   ends. That is also the answer to "the run completed between the request and
   the callback". A selection never crosses a scenario: `start()` and
   `drop_run()` spend the flag, and `drop_run()` spends the voxel with the plane.
+  AND A SELECTION NEVER CROSSES AN AXIS, at either door. `request_mesh_axis`
+  spends the voxel when the mesh is turned a different way up;
+  `request_mesh_slice` carries an axis too, and until the G6c review it did not
+  - so a caller moving both at once (which the picking seam G6e adds is exactly
+  the caller to do) carried a selection into a plane whose `row` and `col` index
+  different grid axes. The rule belongs to the AXIS, so it lives at both. The
+  PLANE moving along one axis does not spend it: every plane of one stack
+  indexes the same two grid axes, which is what lets a crosshair hold still
+  while a user steps through them.
 
 * THE APP'S DEFAULT MESH PLANE IS THE MIDDLE ONE, RESOLVED AT `start()` (Phase
   9 G5d-D8). `nse_cli --csv` with no `--mesh-slice` writes the middle plane
