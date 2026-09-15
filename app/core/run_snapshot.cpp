@@ -8,6 +8,7 @@
 #include "nse/tally/track_length_tally.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <span>
 
@@ -145,7 +146,228 @@ void fill_species(SpeciesSnapshot &into, const SpeciesAxis &axis,
   }
 }
 
+// (row, col) IN THE PLANE -> the grid's (i, j, k), which is
+// `sim::write_mesh_slice_csv`'s own mapping INHERITED rather than re-derived
+// (C-R6): x cuts (ny, nz), y cuts (nx, nz), z cuts (nx, ny), row outermost. It
+// is one function because the sampler, the value walk and the selected voxel
+// all need it and three near-identical spellings is how a picture and a CSV
+// come to disagree about which cell of the plane is which.
+struct GridIjk
+{
+  std::size_t i = 0, j = 0, k = 0;
+};
+
+GridIjk plane_to_grid(sim::MeshAxis axis, std::size_t index, std::size_t row,
+                      std::size_t col)
+{
+  switch(axis)
+  {
+  case sim::MeshAxis::x:
+    return {index, row, col};
+  case sim::MeshAxis::y:
+    return {row, index, col};
+  case sim::MeshAxis::z:
+    break;
+  }
+  return {row, col, index};
+}
+
+struct VoxelValue
+{
+  double value = 0.0;
+  double relative_error = 0.0;
+};
+
+// ONE VOXEL'S TWO NUMBERS, BY THE WRITER'S OWN TWO RULES, mode for mode: mode
+// A's own accumulator, and mode B's spectrum folded with the table the SPEC
+// names or energy-integrated when it names none, with the worst relative error
+// among the bins that CONTRIBUTED beside it. Nothing here is new arithmetic -
+// that is what keeps the identity against `write_mesh_slice_csv` a COMPARISON
+// rather than a re-derivation (C-D5).
+//
+// THE ONE THING THAT DID CHANGE IS WHO OWNS THE SPECTRUM. The engine's
+// `voxel_spectrum` returns a `std::vector` and this read it once per voxel,
+// which is one heap allocation per voxel inside the merge critical section. The
+// bins are read into the caller's scratch instead - the same reads in the same
+// order, because that is all `voxel_spectrum` does - so a capped picture costs
+// no allocations at all.
+//
+// THE MODE AND THE EDGES ARE THE TALLY'S OWN, and the invariants' mirrors of
+// them are deliberately not consulted: both agree for every run this can be
+// handed, both are THROW SITES if they ever did not, and a throw here is raised
+// inside the merge critical section where a throwing observer is a RUN failure
+// (G2-D9).
+VoxelValue read_voxel(const tally::MeshTally &mesh,
+                      const RunInvariants &invariants, std::size_t voxel,
+                      MeshFillWorkspace &work)
+{
+  ++work.voxel_reads;
+  VoxelValue out;
+  if(mesh.mode() != tally::MeshMode::EnergyBinned)
+  {
+    out.value = mesh.voxel_flux(voxel);
+    out.relative_error = mesh.voxel_relative_error(voxel);
+    return out;
+  }
+
+  const std::size_t bins = mesh.bins();
+  if(work.spectrum.size() != bins)
+    work.spectrum.assign(bins, 0.0);
+  for(std::size_t bin = 0; bin < bins; ++bin)
+    work.spectrum[bin] = mesh.voxel_flux(voxel, bin);
+  work.bin_reads += bins;
+
+  const std::span<const double> spectrum(work.spectrum.data(), bins);
+  out.value = invariants.mesh_table != nullptr
+                  ? tally::fold_flux_to_dose(mesh.energy_edges(), spectrum,
+                                             *invariants.mesh_table)
+                  : std::accumulate(spectrum.begin(), spectrum.end(), 0.0);
+  double worst = 0.0;
+  for(std::size_t bin = 0; bin < bins; ++bin)
+    if(work.spectrum[bin] > 0.0)
+    {
+      worst = std::max(worst, mesh.voxel_relative_error(voxel, bin));
+      ++work.bin_reads;
+    }
+  out.relative_error = worst;
+  return out;
+}
+
+// Clear a selected voxel back to "nothing selected" while KEEPING the vectors'
+// capacity - the `reset` rule above, applied to the payload that is refilled
+// every callback.
+void clear_selected(MeshVoxelSnapshot &into)
+{
+  into.available = false;
+  into.row = into.col = 0;
+  into.i = into.j = into.k = 0;
+  into.x_cm = into.y_cm = into.z_cm = 0.0;
+  into.value = 0.0;
+  into.relative_error = 0.0;
+  into.spectrum_available = false;
+  into.spectrum.clear();
+  into.spectrum_relative_error.clear();
+  into.spectrum_note.clear();
+  into.worst_contributing_relative_error = 0.0;
+}
+
+// THE SELECTED VOXEL, EXACTLY AND INDEPENDENTLY OF THE PICTURE (C-D4). Read
+// after the picture and never through it: `row` and `col` are the ORIGINAL
+// in-plane indices, so a voxel the sampler skipped is copied here all the same,
+// which is what keeps a later picking seam honest.
+void fill_selected_voxel(MeshVoxelSnapshot &into, const tally::MeshTally &mesh,
+                         const RunInvariants &invariants,
+                         const MeshSliceSnapshot &slice,
+                         const MeshVoxelSelection &selection,
+                         MeshFillWorkspace &work)
+{
+  if(!selection.selected || selection.row >= slice.rows ||
+     selection.col >= slice.cols)
+    return; // an unselected payload, which is the answer to both questions
+
+  const GridIjk at =
+      plane_to_grid(slice.axis, slice.index, selection.row, selection.col);
+  const std::size_t voxel = mesh.grid().index(at.i, at.j, at.k);
+  const VoxelValue read = read_voxel(mesh, invariants, voxel, work);
+
+  into.available = true;
+  into.row = selection.row;
+  into.col = selection.col;
+  into.i = at.i;
+  into.j = at.j;
+  into.k = at.k;
+  // THE CSV's OWN CALL for its x_cm/y_cm/z_cm columns, so a panel naming a
+  // voxel and a file naming it cannot drift (C-D4).
+  const core::Vec3 centre = mesh.grid().voxel_centre(at.i, at.j, at.k);
+  into.x_cm = centre.x;
+  into.y_cm = centre.y;
+  into.z_cm = centre.z;
+  into.value = read.value;
+  into.relative_error = read.relative_error;
+
+  if(mesh.mode() != tally::MeshMode::EnergyBinned)
+  {
+    // THE ENGINE'S REFUSAL, ANSWERED RATHER THAN PROVOKED: `voxel_spectrum`
+    // throws for a mode-A tally by design, and it is never called on one. What
+    // a panel gets instead is the same sentence's content as DATA.
+    into.spectrum_note =
+        "this is a response-weighted (mode A) mesh: one number per voxel and "
+        "no spectrum. A scenario built with energy edges (mode B) carries one.";
+    return;
+  }
+
+  // `read_voxel` has just left this voxel's spectrum in the scratch, bin for
+  // bin - the same reads the fold above was made of, so the spectrum a panel
+  // draws and the value beside it are one reading of the tally and not two.
+  const std::size_t bins = mesh.bins();
+  into.spectrum_available = true;
+  into.spectrum.assign(work.spectrum.begin(), work.spectrum.end());
+  into.spectrum_relative_error.assign(bins, 0.0);
+  for(std::size_t bin = 0; bin < bins; ++bin)
+    into.spectrum_relative_error[bin] = mesh.voxel_relative_error(voxel, bin);
+  work.bin_reads += bins;
+  into.worst_contributing_relative_error = read.relative_error;
+}
+
 } // namespace
+
+std::size_t sampled_index(std::size_t total, std::size_t shown, std::size_t at)
+{
+  // ONE SPREAD RULE, and its two degenerate inputs answered rather than divided
+  // by. With one position to show there is no "first and last" to be had, so it
+  // is the first - which is also what keeps the rule monotone in `shown`.
+  if(total == 0 || shown == 0)
+    return 0;
+  if(shown == 1)
+    return 0;
+  if(shown >= total)
+    return at < total ? at : total - 1;
+  // STRICTLY INCREASING BY CONSTRUCTION: consecutive positions differ by
+  // (total - 1) / (shown - 1) >= 1 in exact arithmetic, and the floor of a
+  // sequence rising by at least one is strictly increasing. First is 0 and last
+  // is total - 1, so the plane's two extremes are always represented.
+  return at * (total - 1) / (shown - 1);
+}
+
+MeshDisplayExtent choose_mesh_display(std::size_t rows, std::size_t cols,
+                                      std::size_t budget)
+{
+  MeshDisplayExtent out;
+  if(rows == 0 || cols == 0)
+    return out;
+  if(budget == 0)
+    return out; // an empty picture, which is a legitimate request (C-D3)
+
+  // THE WHOLE PLANE WHEN IT FITS, and the product is computed in a way that
+  // cannot wrap on the way to finding out: a mesh's voxel count is bounded by
+  // its accumulator cap, but `rows * cols` is arithmetic on values a caller
+  // supplies and the one number a reader cannot check by hand is exactly the
+  // one that would then be nonsense.
+  if(budget == kNoDisplayCap || rows <= budget / cols)
+    return {rows, cols};
+
+  // AS SQUARE AS THE PLANE ALLOWS, with neither extent allowed to fall to zero
+  // while the other has room. `side` is floor(sqrt(budget)) and is at least 1,
+  // because budget >= 1 here. Seeded from the floating-point root and then
+  // CORRECTED with integer arithmetic, because a double's root can land either
+  // side of the true one for a large budget and this is an exact quantity.
+  std::size_t side =
+      static_cast<std::size_t>(std::sqrt(static_cast<double>(budget)));
+  if(side == 0)
+    side = 1;
+  while(side > 1 && side > budget / side)
+    --side;
+  while((side + 1) <= budget / (side + 1))
+    ++side;
+
+  if(rows <= side)
+    out = {rows, std::min(cols, budget / rows)};
+  else if(cols <= side)
+    out = {std::min(rows, budget / cols), cols};
+  else
+    out = {side, std::min(cols, budget / side)};
+  return out;
+}
 
 const SpeciesAxis &RunInvariants::axis(ParticleType species) const
 {
@@ -241,7 +463,7 @@ RunInvariants read_invariants(const sim::RunSetup &setup,
 void fill_snapshot(RunSnapshot &into, const RunInvariants &invariants,
                    const sim::RunProgress &progress,
                    const transport::Tallies &tallies,
-                   const SnapshotRequest &request)
+                   const SnapshotRequest &request, MeshFillWorkspace &work)
 {
   into.run_id = invariants.scene.id;
   into.progress = progress;
@@ -293,7 +515,7 @@ void fill_snapshot(RunSnapshot &into, const RunInvariants &invariants,
     }
   }
 
-  fill_mesh_slice(into.mesh, invariants, mesh_slot(tallies), request);
+  fill_mesh_slice(into.mesh, invariants, mesh_slot(tallies), request, work);
 }
 
 std::size_t mesh_planes(const RunInvariants &invariants, sim::MeshAxis axis)
@@ -314,15 +536,23 @@ std::size_t mesh_planes(const RunInvariants &invariants, sim::MeshAxis axis)
 
 void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
                      const tally::MeshTally *mesh,
-                     const SnapshotRequest &request)
+                     const SnapshotRequest &request, MeshFillWorkspace &work)
 {
+  work.voxel_reads = 0;
+  work.bin_reads = 0;
   into.available = false;
   into.axis = request.mesh_axis;
   into.index = request.mesh_index;
   into.rows = 0;
   into.cols = 0;
+  into.shown_rows = 0;
+  into.shown_cols = 0;
+  into.sampled = false;
   into.value.clear();
   into.relative_error.clear();
+  into.row_index.clear();
+  into.col_index.clear();
+  clear_selected(into.selected);
   into.planes = mesh_planes(invariants, request.mesh_axis);
 
   if(mesh == nullptr)
@@ -375,64 +605,44 @@ void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
     return;
   }
 
-  reset(into.value, into.rows * into.cols);
-  reset(into.relative_error, into.rows * into.cols);
-  for(std::size_t a = 0; a < into.rows; ++a)
-    for(std::size_t b = 0; b < into.cols; ++b)
-    {
-      const std::size_t i =
-          request.mesh_axis == sim::MeshAxis::x ? request.mesh_index : a;
-      const std::size_t j = request.mesh_axis == sim::MeshAxis::x ? a
-                            : request.mesh_axis == sim::MeshAxis::y
-                                ? request.mesh_index
-                                : b;
-      const std::size_t k =
-          request.mesh_axis == sim::MeshAxis::z ? request.mesh_index : b;
-      const std::size_t voxel = grid.index(i, j, k);
-      const std::size_t at = a * into.cols + b;
+  // THE INDICES FIRST, AND NOTHING READ UNTIL THEY EXIST (C-D3). This is what
+  // bounds the work: the sampler decides which voxels are in the picture, and
+  // only those are ever asked of the tally. Copying the plane and shrinking it
+  // afterwards would leave G6-R7's unbounded walk exactly where it was.
+  const MeshDisplayExtent shown =
+      choose_mesh_display(into.rows, into.cols, request.max_display_voxels);
+  into.shown_rows = shown.rows;
+  into.shown_cols = shown.cols;
+  into.sampled = shown.rows != into.rows || shown.cols != into.cols;
 
-      // THE SAME `value` THE MESH SLICE CSV WRITES, mode for mode: mode A's own
-      // number, and mode B's spectrum folded with the table the SPEC names or
-      // energy-integrated when it names none. The error bar for a folded
-      // spectrum is the worst among the bins that contributed - not a bound on
-      // the folded value's own error, and not claimed to be one, but a real
-      // error bar of a real quantity (sim::write_mesh_slice_csv says the rest).
-      // Pinned against that writer at A7, which is where the identity case
-      // lives.
-      //
-      // THE MODE AND THE EDGES ARE THE TALLY'S OWN, for the reason the bound
-      // above is: both have a mirror in the invariants beside them, both agree
-      // for every run this can be handed, and both are THROW SITES if they ever
-      // did not - `voxel_spectrum` refuses a mode-A tally by design, and
-      // `fold_flux_to_dose` refuses an edge list that is not bins+1. A throw
-      // here is raised inside the merge critical section, where a throwing
-      // observer is a RUN failure (G2-D9). A mode-B tally is built as
-      // MeshTally(grid, spec.edges_MeV), so its own edges ARE the spec's and
-      // its constructor has already checked them against its bin count; asking
-      // it rather than the copy removes the question instead of guarding it.
-      // `mesh_energy_binned` and `mesh_edges_MeV` stay on the invariants
-      // because a panel needs the mode and the fold grid to LABEL an axis, with
-      // no tally to ask.
-      if(mesh->mode() != tally::MeshMode::EnergyBinned)
-      {
-        into.value[at] = mesh->voxel_flux(voxel);
-        into.relative_error[at] = mesh->voxel_relative_error(voxel);
-      }
-      else
-      {
-        const std::vector<double> spectrum = mesh->voxel_spectrum(voxel);
-        into.value[at] =
-            invariants.mesh_table != nullptr
-                ? tally::fold_flux_to_dose(mesh->energy_edges(), spectrum,
-                                           *invariants.mesh_table)
-                : std::accumulate(spectrum.begin(), spectrum.end(), 0.0);
-        double worst = 0.0;
-        for(std::size_t bin = 0; bin < mesh->bins(); ++bin)
-          if(spectrum[bin] > 0.0)
-            worst = std::max(worst, mesh->voxel_relative_error(voxel, bin));
-        into.relative_error[at] = worst;
-      }
+  into.row_index.assign(shown.rows, 0);
+  for(std::size_t a = 0; a < shown.rows; ++a)
+    into.row_index[a] = sampled_index(into.rows, shown.rows, a);
+  into.col_index.assign(shown.cols, 0);
+  for(std::size_t b = 0; b < shown.cols; ++b)
+    into.col_index[b] = sampled_index(into.cols, shown.cols, b);
+
+  reset(into.value, shown.rows * shown.cols);
+  reset(into.relative_error, shown.rows * shown.cols);
+  for(std::size_t a = 0; a < shown.rows; ++a)
+    for(std::size_t b = 0; b < shown.cols; ++b)
+    {
+      // EACH SHOWN ENTRY IS AN ACTUAL VOXEL'S VALUE AND R - no averaging of
+      // moments, no invented error bar, and no claim that a sampled plane
+      // preserves an integral (C-D3). What a sampled picture is a part of is
+      // carried beside it rather than smoothed away.
+      const GridIjk at = plane_to_grid(request.mesh_axis, request.mesh_index,
+                                       into.row_index[a], into.col_index[b]);
+      const VoxelValue read =
+          read_voxel(*mesh, invariants, grid.index(at.i, at.j, at.k), work);
+      into.value[a * shown.cols + b] = read.value;
+      into.relative_error[a * shown.cols + b] = read.relative_error;
     }
+
+  // AND THE ONE VOXEL THE REQUEST NAMED, EXACTLY, whether or not the sampler
+  // showed it (C-D4).
+  fill_selected_voxel(into.selected, *mesh, invariants, into, request.voxel,
+                      work);
   into.available = true;
 }
 

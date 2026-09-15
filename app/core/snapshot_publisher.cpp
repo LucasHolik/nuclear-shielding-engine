@@ -8,32 +8,38 @@ namespace nse::app
 SnapshotPublisher::SnapshotPublisher(RunInvariants invariants)
     : invariants_(std::move(invariants)),
       scratch_(std::make_unique<RunSnapshot>()),
-      published_(std::make_unique<RunSnapshot>()),
-      mesh_axis_(static_cast<int>(sim::MeshAxis::z)), mesh_index_(0),
-      track_budget_(SnapshotRequest{}.max_tracks), track_copies_(0),
+      published_(std::make_unique<RunSnapshot>()), track_copies_(0),
       callbacks_(0)
 {}
 
 SnapshotRequest SnapshotPublisher::request() const
 {
-  SnapshotRequest r;
-  r.mesh_axis =
-      static_cast<sim::MeshAxis>(mesh_axis_.load(std::memory_order_relaxed));
-  r.mesh_index = mesh_index_.load(std::memory_order_relaxed);
-  r.max_tracks = track_budget_.load(std::memory_order_relaxed);
-  return r;
+  const std::lock_guard<std::mutex> lock(request_mu_);
+  return request_;
+}
+
+void SnapshotPublisher::set_request(const SnapshotRequest &request)
+{
+  const std::lock_guard<std::mutex> lock(request_mu_);
+  request_ = request;
 }
 
 void SnapshotPublisher::request_mesh_slice(sim::MeshAxis axis,
                                            std::size_t index)
 {
-  mesh_axis_.store(static_cast<int>(axis), std::memory_order_relaxed);
-  mesh_index_.store(index, std::memory_order_relaxed);
+  // THE PAIR UNDER ONE LOCK, which is what the three atomics could not do: the
+  // axis and its index are one statement about which plane is wanted, and a
+  // callback landing between two stores of them answered with a plane nobody
+  // asked for.
+  const std::lock_guard<std::mutex> lock(request_mu_);
+  request_.mesh_axis = axis;
+  request_.mesh_index = index;
 }
 
 void SnapshotPublisher::request_track_budget(std::size_t max_tracks)
 {
-  track_budget_.store(max_tracks, std::memory_order_relaxed);
+  const std::lock_guard<std::mutex> lock(request_mu_);
+  request_.max_tracks = max_tracks;
 }
 
 void SnapshotPublisher::on_progress(const sim::RunProgress &progress,
@@ -45,7 +51,7 @@ void SnapshotPublisher::on_progress(const sim::RunProgress &progress,
 
   // The numbers, into the scratch buffer. This is the per-call cost and it is
   // what G5-O3's measurement (A15) is about.
-  fill_snapshot(*scratch_, invariants_, progress, tallies, asked);
+  fill_snapshot(*scratch_, invariants_, progress, tallies, asked, work_);
 
   // THE TRACKS, ONCE. `instr.tracks` is null on every run that wired no
   // recorder, which is most of them.

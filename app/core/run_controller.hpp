@@ -58,6 +58,20 @@
 // model and cannot reach a compiled RunSetup, so there is no state in which a
 // live worker holds a setup something else replaced.
 //
+// AND SINCE G6c `poll()` ALSO REFRESHES A FINISHED RUN'S PICTURE (G6c-C-D2).
+// Every display request - the plane, the display budget, the selected voxel,
+// the track budget - used to be answered only on an observer CALLBACK, and a
+// finished run makes no further callbacks: a control moved after a run ended
+// changed the label and the export and left the picture where it was. This is
+// the object that answers it, because it is the one that holds everything such
+// a read needs (the compiled setup, the invariants, the retained progress and
+// the recorder) and the one that knows the worker is joined. That last part is
+// the whole safety argument and it is not a new one: `export_results` has read
+// the same master tallies from the UI thread since G5c-D6, under the same
+// single precondition - not `busy()`. This applies that established rule to a
+// COPY instead of a file, adds no engine surface, and reads: it starts nothing,
+// re-runs nothing, folds nothing, and the run's own numbers do not move.
+//
 // AND APPLY IS A REQUEST, NOT A BLOCKING SEQUENCE, for Stop's reason exactly.
 // G5-D5 spells Apply-while-running as confirm -> cancel -> wait -> replace ->
 // restart; every step of that order is kept here and only the WAITING is spread
@@ -435,7 +449,38 @@ public:
   // how many there are, and still records no choice.
   void request_mesh_axis(sim::MeshAxis axis);
   void request_track_budget(std::size_t max_tracks);
+
+  // --- the two G6c added, and why they are NAMED calls (C-D1) ---------------
+  //
+  // How many voxels of the requested plane the picture may show. The default is
+  // the full-resolution behaviour every caller had before G6c; a GUI sets a
+  // finite cap. It is a DISPLAY number: it reaches the snapshot and nothing
+  // else, and in particular it never reaches `export_results`, which writes the
+  // engine's own full-resolution CSV (C-D5).
+  void request_display_budget(std::size_t max_display_voxels);
+  // The one voxel copied exactly, by its ORIGINAL in-plane indices in the
+  // requested plane - not by a position in the picture, which moves when the
+  // budget does.
+  //
+  // TWO CALLS AND NOT A SETTABLE FIELD, for the reason the axis and the plane
+  // are two calls: a panel cannot assemble a combination out of fields the UI
+  // never asked for together, and "selected at (r, c)" and "nothing selected"
+  // are two statements rather than one struct a caller half fills in.
+  void select_mesh_voxel(std::size_t row, std::size_t col);
+  void clear_mesh_voxel();
+
   const SnapshotRequest &request() const { return request_; }
+
+  // Is a view refresh owed? True from a request made over a run that cannot
+  // answer it yet until `poll()` services one. FOR CASES AND FOR A PANEL that
+  // wants to say "updating" - it is never a reason to draw nothing.
+  bool refresh_pending() const { return refresh_pending_; }
+
+  // How many times a finished run's picture has been re-filled. FOR CASES, not
+  // for panels: "at most one refresh per frame, however many controls moved" is
+  // a claim about cost, so it is COUNTED rather than argued from the shape of
+  // `poll()` - the same reason `SnapshotPublisher::track_copies()` exists.
+  std::uint64_t refreshes() const { return refreshes_; }
 
 private:
   // Collect a finished worker: wait(), and turn its result or its exception
@@ -456,6 +501,25 @@ private:
   // `request_mesh_axis`, where the axis it is a count OF changes.
   void resolve_default_mesh_index(const RunInvariants &invariants);
 
+  // Hand the whole standing request to the publisher and note that a view
+  // refresh is owed. ONE FUNCTION, called by every request call: the request
+  // travels as one value (C-D1), and a caller that pushed one field would be
+  // the half-changed read this part removed.
+  void publish_request();
+
+  // Is this a run a finished-result read is LEGAL over (C-D2, on G5c-D6's
+  // established rule)? Not busy, so the worker is joined; a compiled setup and
+  // a publisher, so there are tallies and invariants to read; a RunResult, so
+  // the run completed rather than threw.
+  bool can_refresh() const;
+
+  // Re-fill the frame the UI owns from the MASTER tallies, for the request as
+  // it now stands (C-D2). It READS: it starts nothing, re-runs nothing, folds
+  // nothing and touches no engine state, and the run's own numbers do not move
+  // - the retained `progress_` goes back in, so every field the request did not
+  // name comes back bit-identical to the final callback's.
+  void refresh_frame();
+
   std::shared_ptr<const data::DataSet> data_;
   RunParameters parameters_;
   MemoryBudget budget_;
@@ -473,6 +537,22 @@ private:
   // has been replaced, and a plane chosen of one file's mesh is an index into
   // another file's. See it for the rest.
   bool mesh_index_chosen_ = false;
+
+  // IS A VIEW REFRESH OWED (C-D2)? Set by any request call and cleared when
+  // `poll()` takes one - and by `start()` and `drop_run()`, so a selection made
+  // against one run can never be serviced against another. During a live run it
+  // simply STANDS: the publisher is answering requests callback by callback, so
+  // nothing is owed until there are no more callbacks, and a run whose
+  // selection moved gets exactly one refresh when it ends. That is also the
+  // answer to "the run completed between the request and the callback".
+  bool refresh_pending_ = false;
+  // How many refreshes have been taken, for the cases that assert "one per
+  // poll". Never reset by a run: it counts what this object DID, not what it
+  // holds.
+  std::uint64_t refreshes_ = 0;
+  // The fill's scratch and its read counters, owned here for the same reason
+  // the publisher owns one: a refresh must not allocate per voxel either.
+  MeshFillWorkspace refresh_work_;
 
   // The scenario an Apply is waiting for the current run to end to start
   // (G5-D5's sequence, with the wait spread over frames). Empty when no Apply
