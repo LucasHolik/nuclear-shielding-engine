@@ -505,6 +505,22 @@ endif()
 # minus, so "-1" would arrive as ULLONG_MAX where strtol simply returns a
 # negative the --frames guard already rejects.
 if(TARGET nse_app)
+  # Exercise the real panel adapter without initialising GLFW or OpenGL.
+  # Kept separate from nse_tests so the app-OFF suite remains GUI-free.
+  add_executable(nse_viewport_checks
+    app/viewport_panel_checks.cpp
+    ${CMAKE_SOURCE_DIR}/app/src/ui/viewport_panel.cpp)
+  target_include_directories(nse_viewport_checks PRIVATE
+    ${CMAKE_SOURCE_DIR}/app/src)
+  target_link_libraries(nse_viewport_checks PRIVATE
+    nse_app_core nse::imgui nse_warnings)
+  nse_add_process_test("viewport adapter retains focus loss until focus returns"
+    EXE nse_viewport_checks ARGS focus CODE 0
+    CHECKS "EXPECT_STDOUT_HAS=focus passed")
+  nse_add_process_test("viewport adapter clips deferred errors to the image"
+    EXE nse_viewport_checks ARGS clipping CODE 0
+    CHECKS "EXPECT_STDOUT_HAS=clipping passed")
+
   nse_add_process_test("app refuses a frame count too large for a long"
     EXE nse_app ARGS --frames 99999999999999999999 CODE 2
     CHECKS "EXPECT_STDERR_HAS=usage: ")
@@ -559,8 +575,8 @@ endif()
 # six that could have gone unnoticed were C7's own. So: adding still cannot
 # BREAK this, but a change that moves the lean count should carry it, and the
 # G2c review moved it. Every one of these is registered unconditionally -
-# outside the two guards below, which hold ten cases between them (two under
-# `if(EXISTS "/dev/full")` and eight under `if(TARGET nse_app)`, five of them
+# outside the two guards below, which hold twelve cases between them (two under
+# `if(EXISTS "/dev/full")` and ten under `if(TARGET nse_app)`, five of them
 # G5b's `--autorun` refusals) - so no platform can be short of the floor.
 #
 # G3c ADDED ELEVEN, all unconditional: the --mesh-slice flag's one accepted
@@ -601,9 +617,9 @@ endif()
 # the lean configuration never registers them: bumping this to 43 "to cover"
 # them would put the floor above what NSE_BUILD_APP=OFF registers and fail the
 # configure on the very job the number is written for. The guard under
-# `if(TARGET nse_app)` now holds eight cases rather than three - three plus
-# five - which is the only line in this paragraph that changed, and the
-# arithmetic it has to agree with.
+# `if(TARGET nse_app)` held eight cases rather than three after G5b. G6b's
+# review adds two headless ImGui adapter process cases, taking it to ten;
+# neither changes this app-OFF floor or the unconditional Catch floor.
 # G5f A14 ADDS NO PROCESS CASE EITHER, and the reason is stated so the absence
 # is not read as an oversight: the part's one behaviour of `nse_app` is the
 # coverage ASSERTION - exit 1 naming every panel that never drew in the docked
@@ -614,6 +630,10 @@ endif()
 # two probes A14 drove and recorded (a panel skipped in the focus cycle, and
 # `--frames 1`). The floor does not move.
 set(NSE_PROCESS_CASE_FLOOR 38)
+# App builds must retain their eight argument checks and both panel checks.
+if(TARGET nse_app)
+  math(EXPR NSE_PROCESS_CASE_FLOOR "${NSE_PROCESS_CASE_FLOOR} + 10")
+endif()
 # THE CATCH FLOOR IS RECOMPUTED HERE RATHER THAN NUDGED (Phase 9 G5-O7), and
 # what it cost to leave it alone is the reason: 450 was set when it was the lean
 # count, and by G5a the binary registered 626 - 176 cases of slack in the guard

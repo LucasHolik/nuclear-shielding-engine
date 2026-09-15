@@ -318,8 +318,10 @@ and GL context, `ui/` formats values and routes input, and `render/` owns
 GL resources and draws supplied flat data. `SceneView` renders the selected
 cylinder buffer using a completed `CameraFrame`; it normalises tessellation
 in double before checked float uploads. Camera gestures change uniforms only.
-`ViewportPanel` translates one ImGui image item's input into plain requests;
-main owns the camera and retains the resolved frame and logical image rectangle
+`ViewportPanel` translates one ImGui image item's input into plain requests.
+The platform supplies persistent window focus through main, and the panel retains
+the image/window clip for messages appended after UI construction.
+Main owns the camera and retains the resolved frame and logical image rectangle
 for future picking. UI construction precedes scene selection and FBO rendering,
 so file commands and edits affect the picture in the same frame. The texture
 name remains stable while its storage resizes. Compiled inspection and editable
@@ -336,6 +338,7 @@ docked panel visibility.
 | `nse_app_core` | App or tests enabled | `nse::engine`, with no GUI dependencies. |
 | `nse_app` | `NSE_BUILD_APP=ON` | Engine, app core, glad, GLFW, Dear ImGui and ImPlot. |
 | `nse_tests` | `NSE_BUILD_TESTS=ON` | Engine, app core, CLI I/O support, Catch2 and threading support. |
+| `nse_viewport_checks` | App and tests enabled | App core and the existing ImGui target; headless panel adapter checks, with no window or GL initialisation. |
 
 GUI dependencies are declared only inside the app build branch. An app-off
 build with tests still exercises the app core; a build with both app and tests
@@ -351,6 +354,10 @@ Dependency versions are pinned through the modules under `cmake/`.
 Unit tests run offline and headlessly. `tests/engine/`, `tests/app/` and
 `tests/cli/` cover their respective library seams. `tests/process/`
 checks executable behaviour and repository guards through CTest.
+The separate viewport adapter executable drives the production ImGui panel
+with queued input and inspects draw commands. Its two CTest process cases
+cover persistent focus and deferred clipping without adding GUI dependencies
+to the app-OFF build or the unconditional core test binary.
 `tests/references/` holds independent validation inputs;
 `tests/standalone/` contains explicit, longer acceptance runs.
 
