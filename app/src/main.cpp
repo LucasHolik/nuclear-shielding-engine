@@ -493,7 +493,7 @@ int main(int argc, char **argv)
       auto selected = controller.scene_selection(preview);
       if(camera_smoke)
         selected = {&smoke.fixture(), 0, false};
-      auto request = ui.viewport_request();
+      auto request = ui.viewport_request(window.focused());
       if(camera_smoke && rendered >= 70)
         smoke.input(request);
       if(fb_width <= 0 || fb_height <= 0)

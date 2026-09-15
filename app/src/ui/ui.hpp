@@ -61,7 +61,10 @@ public:
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();
 
-  ViewportRequest viewport_request() const { return viewport_panel_.request(); }
+  ViewportRequest viewport_request(bool focused) const
+  {
+    return viewport_panel_.request(focused);
+  }
   void viewport_message(const std::string &text)
   {
     viewport_panel_.message(text);
