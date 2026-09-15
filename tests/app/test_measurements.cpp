@@ -93,6 +93,22 @@ private:
   double max_ = 0.0;
 };
 
+// WHAT THE PICTURE COSTS TO KEEP, as distinct from what the RUN costs to hold
+// (Phase 9 C-D6). `run_footprint` is the engine's figure - the tallies, the
+// pool copies, the recorder - and it does not include a byte of this: the mesh
+// slice, its index vectors and one selected voxel's spectrum are the app's own
+// CPU staging, and G6-D4 says to report them ALONGSIDE the engine's rather than
+// to imply the engine's already covers them. GPU storage is G6e/G6f's and is
+// not claimed here.
+std::size_t cpu_staging_bytes(const nse::app::RunSnapshot &frame)
+{
+  const nse::app::MeshSliceSnapshot &mesh = frame.mesh;
+  return sizeof(double) * (mesh.value.size() + mesh.relative_error.size() +
+                           mesh.selected.spectrum.size() +
+                           mesh.selected.spectrum_relative_error.size()) +
+         sizeof(std::size_t) * (mesh.row_index.size() + mesh.col_index.size());
+}
+
 // Run `scenario` once at ONE thread, calling the publisher at every drain, and
 // report the publisher's cost per callback beside the chunk's own transport
 // time. One thread, deliberately: the cost per callback does not depend on the
@@ -101,14 +117,22 @@ private:
 // chunk count. This denominator includes transport, reduction and thread
 // overhead, but not the publisher cost we are comparing against it (G5-O3).
 void measure_publisher(const char *label, const Scenario &scenario,
-                       std::uint64_t chunk)
+                       std::uint64_t chunk,
+                       std::size_t display_budget = nse::app::kNoDisplayCap,
+                       bool select_voxel = false)
 {
   const std::unique_ptr<nse::sim::RunSetup> setup =
       nse_test_app::compile_cask(scenario);
   SnapshotPublisher publisher(
       nse::app::read_invariants(*setup, scenario.histories, chunk));
-  publisher.request_mesh_slice(nse::sim::MeshAxis::z,
-                               scenario.tallies.mesh.nz / 2);
+  nse::app::SnapshotRequest request;
+  request.mesh_axis = nse::sim::MeshAxis::z;
+  request.mesh_index = scenario.tallies.mesh.nz / 2;
+  request.max_display_voxels = display_budget;
+  if(select_voxel)
+    request.voxel = nse::app::MeshVoxelSelection{
+        true, scenario.tallies.mesh.nx / 2, scenario.tallies.mesh.ny / 2};
+  publisher.set_request(request);
   TimedForwarder forwarder(publisher);
 
   nse::sim::RunOptions opts;
@@ -137,7 +161,9 @@ void measure_publisher(const char *label, const Scenario &scenario,
   REQUIRE(publisher.take(frame));
   REQUIRE(frame->mesh.available);
   REQUIRE(frame->mesh.value.size() ==
-          scenario.tallies.mesh.nx * scenario.tallies.mesh.ny);
+          frame->mesh.shown_rows * frame->mesh.shown_cols);
+  REQUIRE(frame->mesh.rows == scenario.tallies.mesh.nx);
+  REQUIRE(frame->mesh.cols == scenario.tallies.mesh.ny);
   if(scenario.tracks.enabled)
   {
     REQUIRE(publisher.track_copies() == 1);
@@ -155,7 +181,12 @@ void measure_publisher(const char *label, const Scenario &scenario,
        << 100.0 * forwarder.mean_seconds() / chunk_seconds
        << " % of a chunk; track copies " << publisher.track_copies()
        << ", mesh slice " << (frame->mesh.available ? "available" : "absent")
-       << " (" << frame->mesh.value.size() << " values)"
+       << " (" << frame->mesh.value.size() << " of "
+       << frame->mesh.rows * frame->mesh.cols << " values"
+       << (frame->mesh.sampled ? ", sampled" : ", full") << ", "
+       << (frame->mesh.selected.available ? "one voxel selected"
+                                          : "no voxel selected")
+       << ", CPU staging " << cpu_staging_bytes(*frame) << " bytes)"
        << ", tracks " << (frame->has_tracks() ? "published" : "none"));
 }
 
@@ -205,6 +236,38 @@ TEST_CASE("measure: the publisher's cost per callback", "[.][measure]")
     REQUIRE(problems.empty());
   }
   measure_publisher("photon-only cask, mesh on, tracks on", photon, 8);
+
+  // THE CEILING C-D6 SAYS TO MEASURE. 65,536 displayed voxels per plane is a
+  // PLANNING CHOICE, not a performance result - so the bounded path is measured
+  // at it, on the full-cap flat mesh whose one plane holds 2,000,000 voxels,
+  // and the two numbers are printed side by side. The full-resolution arm above
+  // is the same publisher with no cap, so the comparison is between two runs of
+  // one function rather than between a measurement and a memory.
+  measure_publisher("photon-only cask, mesh capped at the GUI ceiling", photon,
+                    8, nse::app::kDisplayVoxelCeiling, /*select_voxel=*/true);
+
+  // AND IN MODE B, where a voxel costs its BIN COUNT in reads rather than one
+  // (C-D3): the dimension a voxel cap alone does not bound, with a selected
+  // spectrum on top of the capped picture. The flat mesh is mode A's size, so
+  // this is the committed mesh's shape with the mode flipped - `edges_MeV`
+  // serves both modes (G3c-D2), so nothing else moves.
+  Scenario binned = photon_only_cask(1000);
+  binned.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  binned.tallies.mesh.nx = 128;
+  binned.tallies.mesh.ny = 128;
+  binned.tallies.mesh.nz = 1;
+  {
+    const std::vector<std::string> problems =
+        nse::sim::validate(binned, nse_test_app::repo_data());
+    INFO("first problem: " << (problems.empty() ? std::string("(none)")
+                                                : problems.front()));
+    REQUIRE(problems.empty());
+  }
+  measure_publisher("photon-only cask, mode B 128x128x1, full resolution",
+                    binned, 8);
+  measure_publisher("photon-only cask, mode B 128x128x1, capped at 4,096 with "
+                    "a selected spectrum",
+                    binned, 8, 4'096, /*select_voxel=*/true);
 }
 
 TEST_CASE("measure: validate()'s cost per frame", "[.][measure]")

@@ -19,6 +19,22 @@
 //   * the freeze formula the copy-once rule rests on is the engine's own
 //     (G4-D15), including the `min` branch a run shorter than its history gate
 //     takes.
+//
+// AND SINCE G6c, THE BOUNDED PICTURE (C-D3, C-D4):
+//
+//   * the sampler's rule is a pure function and is driven as one, on the shapes
+//     a mesh really takes - non-square, one cell wide, extremely oblong - at
+//     budgets of 0, 1, one short of the plane, exactly the plane and far above
+//     it;
+//   * every shown value is an ACTUAL voxel's value read straight from the
+//     tally, carrying the original in-plane indices the CSV names it by, with
+//     the shown-versus-total counts beside it;
+//   * the WORK IS BOUNDED and the bound is what is asserted - the fill reports
+//     the voxel and bin reads it made, and the cases assert those, never
+//     elapsed seconds;
+//   * the selected voxel is exact and independent of the picture, including one
+//     the sampler did not show, with mode A saying in as many words that it
+//     holds no spectrum.
 
 #include "run_snapshot.hpp"
 
@@ -36,7 +52,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <sstream>
+#include <string>
+#include <utility>
 #include <vector>
 
 using nse::app::decimate_tracks;
@@ -64,6 +84,7 @@ struct SnapshotOfCask
   std::unique_ptr<nse::sim::RunSetup> setup;
   RunInvariants invariants;
   RunSnapshot snapshot;
+  nse::app::MeshFillWorkspace work;
 };
 
 SnapshotOfCask snapshot_of_cask(const SnapshotRequest &request,
@@ -81,7 +102,7 @@ SnapshotOfCask snapshot_of_cask(const SnapshotRequest &request,
   progress.histories_requested = histories;
   progress.seconds = result.seconds;
   fill_snapshot(out.snapshot, out.invariants, progress,
-                out.setup->tallies().view(), request);
+                out.setup->tallies().view(), request, out.work);
   return out;
 }
 
@@ -236,7 +257,9 @@ TEST_CASE("snapshot: a mode-B mesh slice folds the voxel spectrum",
   nse::sim::RunProgress progress;
   progress.histories_done = result.histories;
   progress.histories_requested = scenario.histories;
-  fill_snapshot(snapshot, inv, progress, setup->tallies().view(), request);
+  nse::app::MeshFillWorkspace work;
+  fill_snapshot(snapshot, inv, progress, setup->tallies().view(), request,
+                work);
   REQUIRE(snapshot.mesh.available);
 
   // THE SPEC'S EDGES AND THE TALLY'S ARE ONE LIST, which is what lets the fold
@@ -321,8 +344,9 @@ TEST_CASE("snapshot: a run with no mesh and no recorder is valid and says so",
   nse::sim::RunProgress progress;
   progress.histories_done = result.histories;
   progress.histories_requested = scenario.histories;
+  nse::app::MeshFillWorkspace work;
   fill_snapshot(snapshot, inv, progress, setup->tallies().view(),
-                SnapshotRequest{});
+                SnapshotRequest{}, work);
 
   // The spectra are still there - switching the mesh off costs the mesh and
   // nothing else.
@@ -452,4 +476,423 @@ TEST_CASE("snapshot: the freeze chunk is the engine's own formula",
   CHECK(freeze(64, 8, 4) == 1);
   CHECK(freeze(64, 5, 4) == 1);
   CHECK(freeze(64, 4, 4) == 0);
+}
+
+// --- G6c: the bounded picture and the exact voxel --------------------------
+
+TEST_CASE("snapshot: the display budget's rule is a pure function of the plane",
+          "[app][snapshot][mesh]")
+{
+  using nse::app::choose_mesh_display;
+  using nse::app::kNoDisplayCap;
+  using nse::app::MeshDisplayExtent;
+  using nse::app::sampled_index;
+
+  // THE DEFAULT IS THE BEHAVIOUR EVERY CALLER HAD BEFORE G6c: no cap is the
+  // whole plane, and so is any budget the plane already fits in.
+  CHECK(choose_mesh_display(8, 8, kNoDisplayCap).rows == 8);
+  CHECK(choose_mesh_display(8, 8, kNoDisplayCap).cols == 8);
+  CHECK(choose_mesh_display(8, 8, 64).rows == 8);
+  CHECK(choose_mesh_display(8, 8, 64).cols == 8);
+  CHECK(choose_mesh_display(8, 8, 1000).cols == 8);
+  CHECK(SnapshotRequest{}.max_display_voxels == kNoDisplayCap);
+
+  // ONE SHORT OF THE PLANE IS A SAMPLED PICTURE, and it stays within the
+  // budget rather than rounding up to the plane.
+  const MeshDisplayExtent tight = choose_mesh_display(8, 8, 63);
+  CHECK(tight.rows * tight.cols <= 63);
+  CHECK(tight.rows > 0);
+  CHECK(tight.cols > 0);
+
+  // ZERO IS AN EMPTY PICTURE, not a refusal and not a sentinel for "all of it".
+  CHECK(choose_mesh_display(8, 8, 0).rows == 0);
+  CHECK(choose_mesh_display(8, 8, 0).cols == 0);
+  // ONE IS ONE VOXEL, and neither extent is allowed to fall to zero while the
+  // other has room.
+  CHECK(choose_mesh_display(8, 8, 1).rows == 1);
+  CHECK(choose_mesh_display(8, 8, 1).cols == 1);
+
+  // THE OBLONG PLANES ARE THE CASES, NOT THE AFTERTHOUGHTS (C-D3): a
+  // 1 x 4,000,000 plane must come back as ONE ROW of sampled columns.
+  const MeshDisplayExtent flat =
+      choose_mesh_display(1, 4'000'000, nse::app::kDisplayVoxelCeiling);
+  CHECK(flat.rows == 1);
+  CHECK(flat.cols == 65'536);
+  const MeshDisplayExtent tall = choose_mesh_display(4'000'000, 1, 65'536);
+  CHECK(tall.rows == 65'536);
+  CHECK(tall.cols == 1);
+  // ... and a square one is square, at the ceiling this part measures - the
+  // one constant a later heatmap panel will ask for, read rather than
+  // transcribed.
+  const MeshDisplayExtent square =
+      choose_mesh_display(1000, 2000, nse::app::kDisplayVoxelCeiling);
+  CHECK(nse::app::kDisplayVoxelCeiling == 65'536);
+  CHECK(square.rows == 256);
+  CHECK(square.cols == 256);
+  CHECK(square.rows * square.cols <= 65'536);
+  // A non-square plane with one extent already shorter than the square side
+  // keeps that extent WHOLE and spends the rest on the other.
+  const MeshDisplayExtent oblong = choose_mesh_display(100, 100'000, 65'536);
+  CHECK(oblong.rows == 100);
+  CHECK(oblong.cols == 655);
+  CHECK(oblong.rows * oblong.cols <= 65'536);
+
+  // A degenerate plane has no picture at all, which is what an empty mesh
+  // dimension means rather than an error.
+  CHECK(choose_mesh_display(0, 8, 64).rows == 0);
+  CHECK(choose_mesh_display(8, 0, 64).cols == 0);
+
+  // AND THE SPREAD RULE: strictly increasing, in range, first and last
+  // representative. Driven over a sweep rather than at one size, because the
+  // property is what is being asserted and not a table of answers.
+  const std::size_t totals[] = {1, 2, 3, 7, 64, 4096};
+  for(const std::size_t total : totals)
+    for(std::size_t shown = 1; shown <= total; shown = shown * 2 + 1)
+    {
+      INFO("total " << total << ", shown " << shown);
+      std::size_t previous = 0;
+      for(std::size_t at = 0; at < shown; ++at)
+      {
+        const std::size_t index = sampled_index(total, shown, at);
+        CHECK(index < total);
+        if(at > 0)
+          CHECK(index > previous);
+        previous = index;
+      }
+      CHECK(sampled_index(total, shown, 0) == 0);
+      if(shown > 1)
+        CHECK(sampled_index(total, shown, shown - 1) == total - 1);
+    }
+}
+
+TEST_CASE("snapshot: a capped mesh slice shows real voxels and says what it is "
+          "a part of",
+          "[app][snapshot][mesh]")
+{
+  // A MESH THAT IS NOT A CUBE, so a row/column mix-up cannot pass: the
+  // committed 8x8x8 would read the same either way round.
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(8);
+  scenario.tallies.mesh.nx = 6;
+  scenario.tallies.mesh.ny = 10;
+  scenario.tallies.mesh.nz = 4;
+  const std::unique_ptr<nse::sim::RunSetup> setup =
+      nse_test_app::compile_cask(scenario);
+  nse::sim::make_simulation(*setup).run(scenario.histories);
+  const RunInvariants inv = read_invariants(*setup, scenario.histories, 1024);
+  const nse::tally::MeshTally *mesh = setup->tallies().mesh();
+  REQUIRE(mesh != nullptr);
+
+  const nse::sim::MeshAxis axis = GENERATE(
+      nse::sim::MeshAxis::x, nse::sim::MeshAxis::y, nse::sim::MeshAxis::z);
+  const std::size_t budget =
+      GENERATE(std::size_t{0}, 1, 5, 23, 24, 40, 60, 100'000);
+
+  SnapshotRequest request;
+  request.mesh_axis = axis;
+  request.mesh_index = 1;
+  request.max_display_voxels = budget;
+  MeshSliceSnapshot slice;
+  nse::app::MeshFillWorkspace work;
+  fill_mesh_slice(slice, inv, mesh, request, work);
+
+  INFO("axis " << static_cast<int>(axis) << ", budget " << budget);
+  REQUIRE(slice.available);
+  // THE FULL EXTENTS ARE STILL THE PLANE'S, whatever was shown: a picture that
+  // quietly became the whole answer is what the counts exist to rule out.
+  const std::size_t rows =
+      axis == nse::sim::MeshAxis::x ? inv.mesh_ny : inv.mesh_nx;
+  const std::size_t cols =
+      axis == nse::sim::MeshAxis::z ? inv.mesh_ny : inv.mesh_nz;
+  CHECK(slice.rows == rows);
+  CHECK(slice.cols == cols);
+  CHECK(slice.shown_rows <= slice.rows);
+  CHECK(slice.shown_cols <= slice.cols);
+  CHECK(slice.shown_rows * slice.shown_cols <= budget);
+  CHECK(slice.sampled ==
+        (slice.shown_rows != slice.rows || slice.shown_cols != slice.cols));
+  CHECK(slice.value.size() == slice.shown_rows * slice.shown_cols);
+  CHECK(slice.relative_error.size() == slice.value.size());
+  REQUIRE(slice.row_index.size() == slice.shown_rows);
+  REQUIRE(slice.col_index.size() == slice.shown_cols);
+  // NEITHER EXTENT FALLS TO ZERO WHILE THE OTHER HAS ROOM.
+  if(budget > 0)
+  {
+    CHECK(slice.shown_rows > 0);
+    CHECK(slice.shown_cols > 0);
+  }
+
+  // The index sets are strictly increasing and in range - without that a
+  // sampled picture is a picture of nowhere in particular.
+  for(std::size_t a = 0; a < slice.shown_rows; ++a)
+  {
+    CHECK(slice.row_index[a] < slice.rows);
+    if(a > 0)
+      CHECK(slice.row_index[a] > slice.row_index[a - 1]);
+  }
+  for(std::size_t b = 0; b < slice.shown_cols; ++b)
+  {
+    CHECK(slice.col_index[b] < slice.cols);
+    if(b > 0)
+      CHECK(slice.col_index[b] > slice.col_index[b - 1]);
+  }
+
+  // EVERY SHOWN VALUE IS AN ACTUAL VOXEL'S, read straight from the tally by the
+  // original indices. Equality, not a tolerance: it is the same accumulator
+  // read twice, and an average of moments or an invented error bar would fail
+  // here rather than pass by a whisker.
+  for(std::size_t a = 0; a < slice.shown_rows; ++a)
+    for(std::size_t b = 0; b < slice.shown_cols; ++b)
+    {
+      const std::size_t ra = slice.row_index[a];
+      const std::size_t cb = slice.col_index[b];
+      const std::size_t i =
+          axis == nse::sim::MeshAxis::x ? request.mesh_index : ra;
+      const std::size_t j = axis == nse::sim::MeshAxis::x   ? ra
+                            : axis == nse::sim::MeshAxis::y ? request.mesh_index
+                                                            : cb;
+      const std::size_t k =
+          axis == nse::sim::MeshAxis::z ? request.mesh_index : cb;
+      const std::size_t voxel = mesh->grid().index(i, j, k);
+      CHECK(slice.value[a * slice.shown_cols + b] == mesh->voxel_flux(voxel));
+      CHECK(slice.relative_error[a * slice.shown_cols + b] ==
+            mesh->voxel_relative_error(voxel));
+    }
+
+  // AND THE WORK IS BOUNDED BY WHAT WAS SHOWN, which is the claim this part
+  // exists to make. Counted in READS rather than seconds: a case that asserted
+  // elapsed time would go red on a slower box.
+  CHECK(work.voxel_reads == slice.shown_rows * slice.shown_cols);
+  CHECK(work.bin_reads == 0); // the committed mesh is mode A: no bins to read
+}
+
+TEST_CASE("snapshot: the selected voxel is exact whether or not the picture "
+          "showed it",
+          "[app][snapshot][mesh]")
+{
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(8);
+  scenario.tallies.mesh.nx = 8;
+  scenario.tallies.mesh.ny = 8;
+  scenario.tallies.mesh.nz = 4;
+  const std::unique_ptr<nse::sim::RunSetup> setup =
+      nse_test_app::compile_cask(scenario);
+  nse::sim::make_simulation(*setup).run(scenario.histories);
+  const RunInvariants inv = read_invariants(*setup, scenario.histories, 1024);
+  const nse::tally::MeshTally *mesh = setup->tallies().mesh();
+  REQUIRE(mesh != nullptr);
+
+  SnapshotRequest request;
+  request.mesh_axis = nse::sim::MeshAxis::z;
+  request.mesh_index = 2;
+  // A BUDGET THAT CANNOT SHOW IT: 3x3 of an 8x8 plane samples rows and columns
+  // {0, 3, 7}, so voxel (5, 2) is not in the picture at all - and is copied
+  // exactly all the same, which is what keeps a picking seam honest.
+  request.max_display_voxels = 9;
+  request.voxel = nse::app::MeshVoxelSelection{true, 5, 2};
+
+  MeshSliceSnapshot slice;
+  nse::app::MeshFillWorkspace work;
+  fill_mesh_slice(slice, inv, mesh, request, work);
+  REQUIRE(slice.available);
+  REQUIRE(slice.sampled);
+  CHECK(std::find(slice.row_index.begin(), slice.row_index.end(),
+                  std::size_t{5}) == slice.row_index.end());
+
+  const nse::app::MeshVoxelSnapshot &voxel = slice.selected;
+  REQUIRE(voxel.available);
+  CHECK(voxel.row == 5);
+  CHECK(voxel.col == 2);
+  CHECK(voxel.i == 5);
+  CHECK(voxel.j == 2);
+  CHECK(voxel.k == 2);
+  const std::size_t flat = mesh->grid().index(5, 2, 2);
+  CHECK(voxel.value == mesh->voxel_flux(flat));
+  CHECK(voxel.relative_error == mesh->voxel_relative_error(flat));
+  // THE CSV's OWN CALL for the centre, so a panel and a file name one voxel.
+  const nse::core::Vec3 centre = mesh->grid().voxel_centre(5, 2, 2);
+  CHECK(voxel.x_cm == centre.x);
+  CHECK(voxel.y_cm == centre.y);
+  CHECK(voxel.z_cm == centre.z);
+  // MODE A SAYS SO IN AS MANY WORDS rather than leaving an empty vector to be
+  // read as a measurement of nothing - and the engine's own refusal is
+  // ANSWERED, never provoked.
+  CHECK_FALSE(voxel.spectrum_available);
+  CHECK(voxel.spectrum.empty());
+  CHECK_FALSE(voxel.spectrum_note.empty());
+  // The selected voxel costs one read on top of what was shown.
+  CHECK(work.voxel_reads == slice.shown_rows * slice.shown_cols + 1);
+
+  // AN OUT-OF-RANGE SELECTION IS ANSWERED, not thrown: it is the caller's own
+  // index, exactly as an out-of-range plane is.
+  request.voxel = nse::app::MeshVoxelSelection{true, 99, 0};
+  fill_mesh_slice(slice, inv, mesh, request, work);
+  REQUIRE(slice.available);
+  CHECK_FALSE(slice.selected.available);
+  request.voxel = nse::app::MeshVoxelSelection{true, 0, 99};
+  fill_mesh_slice(slice, inv, mesh, request, work);
+  CHECK_FALSE(slice.selected.available);
+
+  // AND SO IS A SELECTION IN A PLANE THAT DOES NOT EXIST - the payload comes
+  // back unselected rather than pointing into a plane nothing filled.
+  request.mesh_index = 40;
+  request.voxel = nse::app::MeshVoxelSelection{true, 0, 0};
+  fill_mesh_slice(slice, inv, mesh, request, work);
+  CHECK_FALSE(slice.available);
+  CHECK_FALSE(slice.selected.available);
+  // Nothing was read for a plane that does not exist.
+  CHECK(work.voxel_reads == 0);
+
+  // NOTHING SELECTED IS THE DEFAULT, and it is a state rather than an absence.
+  request.mesh_index = 2;
+  request.voxel = nse::app::MeshVoxelSelection{};
+  fill_mesh_slice(slice, inv, mesh, request, work);
+  REQUIRE(slice.available);
+  CHECK_FALSE(slice.selected.available);
+  CHECK(slice.selected.spectrum_note.empty());
+}
+
+TEST_CASE("snapshot: a mode-B selected voxel carries every bin and its errors",
+          "[app][snapshot][mesh]")
+{
+  // The committed cask with `mode` flipped, which is where the per-voxel
+  // spectrum D6 promised ("click a voxel, read its spectrum") finally reaches
+  // the app - until G6c it existed only inside the fold and was discarded.
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(64);
+  scenario.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  const std::unique_ptr<nse::sim::RunSetup> setup =
+      nse_test_app::compile_cask(scenario);
+  nse::sim::make_simulation(*setup).run(scenario.histories);
+  const RunInvariants inv = read_invariants(*setup, scenario.histories, 1024);
+  const nse::tally::MeshTally *mesh = setup->tallies().mesh();
+  REQUIRE(mesh != nullptr);
+  REQUIRE(inv.mesh_energy_binned);
+  REQUIRE(inv.mesh_table != nullptr);
+  const std::size_t bins = mesh->bins();
+  REQUIRE(bins > 1);
+
+  SnapshotRequest request;
+  request.mesh_axis = nse::sim::MeshAxis::z;
+  request.mesh_index = 4;
+  request.max_display_voxels = 4;
+  request.voxel = nse::app::MeshVoxelSelection{true, 3, 3};
+  MeshSliceSnapshot slice;
+  nse::app::MeshFillWorkspace work;
+  fill_mesh_slice(slice, inv, mesh, request, work);
+  REQUIRE(slice.available);
+
+  const nse::app::MeshVoxelSnapshot &voxel = slice.selected;
+  REQUIRE(voxel.available);
+  REQUIRE(voxel.spectrum_available);
+  REQUIRE(voxel.spectrum.size() == bins);
+  REQUIRE(voxel.spectrum_relative_error.size() == bins);
+  CHECK(voxel.spectrum_note.empty());
+
+  const std::size_t flat = mesh->grid().index(3, 3, request.mesh_index);
+  double total = 0.0;
+  double worst = 0.0;
+  for(std::size_t bin = 0; bin < bins; ++bin)
+  {
+    CHECK(voxel.spectrum[bin] == mesh->voxel_flux(flat, bin));
+    CHECK(voxel.spectrum_relative_error[bin] ==
+          mesh->voxel_relative_error(flat, bin));
+    total += voxel.spectrum[bin];
+    if(voxel.spectrum[bin] > 0.0)
+      worst = std::max(worst, mesh->voxel_relative_error(flat, bin));
+  }
+  // NOT A VOXEL OF ZEROS: an identity over an untouched voxel would hold for
+  // any arithmetic at all.
+  CHECK(total > 0.0);
+
+  // THE FOLD IS THE WRITER'S, over the tally's own edges, and the diagnostic is
+  // LABELLED as the diagnostic it is rather than as the folded value's own
+  // uncertainty.
+  const std::vector<double> spectrum = mesh->voxel_spectrum(flat);
+  CHECK(voxel.value == nse::tally::fold_flux_to_dose(
+                           mesh->energy_edges(), spectrum, *inv.mesh_table));
+  CHECK(voxel.relative_error == worst);
+  CHECK(voxel.worst_contributing_relative_error == worst);
+
+  // AND THE BIN READS ARE BOUNDED BY THE COMPILED BIN COUNT times what was
+  // read - the dimension C-D3 says to measure as well as the voxel cap, since a
+  // capped picture of a many-binned mesh is not a constant-time callback.
+  const std::size_t read = slice.shown_rows * slice.shown_cols + 1;
+  CHECK(work.voxel_reads == read);
+  CHECK(work.bin_reads >= read * bins);
+  CHECK(work.bin_reads <= (2 * read + 1) * bins);
+}
+
+TEST_CASE("snapshot: a sampled slice names the voxels the mesh slice CSV names",
+          "[app][snapshot][mesh][committed]")
+{
+  // THE IDENTITY IS A COMPARISON AND NOT A RE-DERIVATION (C-D5): the sampled
+  // picture's values, its original indices and its selected voxel's centre are
+  // checked against `sim::write_mesh_slice_csv`'s own rows for the same plane.
+  // If the two ever disagreed, a user clicking a voxel and a user reading the
+  // exported file would be looking at different numbers under the same name.
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(16);
+  scenario.tallies.mesh.nx = 5;
+  scenario.tallies.mesh.ny = 9;
+  scenario.tallies.mesh.nz = 3;
+  const std::unique_ptr<nse::sim::RunSetup> setup =
+      nse_test_app::compile_cask(scenario);
+  nse::sim::make_simulation(*setup).run(scenario.histories);
+  const RunInvariants inv = read_invariants(*setup, scenario.histories, 1024);
+
+  const nse::sim::MeshAxis axis = GENERATE(
+      nse::sim::MeshAxis::x, nse::sim::MeshAxis::y, nse::sim::MeshAxis::z);
+  SnapshotRequest request;
+  request.mesh_axis = axis;
+  request.mesh_index = 1;
+  request.max_display_voxels = 6;
+  request.voxel = nse::app::MeshVoxelSelection{true, 2, 1};
+  MeshSliceSnapshot slice;
+  nse::app::MeshFillWorkspace work;
+  fill_mesh_slice(slice, inv, setup->tallies().mesh(), request, work);
+  REQUIRE(slice.available);
+  REQUIRE(slice.sampled);
+
+  // The writer's own rows, keyed by the `i,j` columns - which ARE the in-plane
+  // indices the snapshot carries (C-R6).
+  std::ostringstream csv;
+  nse::sim::write_mesh_slice_csv(csv, *setup, axis, request.mesh_index);
+  std::map<std::pair<std::size_t, std::size_t>, std::vector<double>> rows;
+  {
+    std::istringstream in(csv.str());
+    std::string line;
+    REQUIRE(std::getline(in, line)); // the header
+    while(std::getline(in, line))
+    {
+      std::vector<std::string> fields;
+      std::string field;
+      std::istringstream row(line);
+      while(std::getline(row, field, ','))
+        fields.push_back(field);
+      REQUIRE(fields.size() == 9);
+      const std::size_t i = std::stoull(fields[0]);
+      const std::size_t j = std::stoull(fields[1]);
+      // x_cm, y_cm, z_cm, value, rel_error - written at %.17g, so a strtod
+      // reading is the same double the writer held.
+      rows[{i, j}] = {std::stod(fields[4]), std::stod(fields[5]),
+                      std::stod(fields[6]), std::stod(fields[7]),
+                      std::stod(fields[8])};
+    }
+  }
+  REQUIRE(rows.size() == slice.rows * slice.cols);
+
+  for(std::size_t a = 0; a < slice.shown_rows; ++a)
+    for(std::size_t b = 0; b < slice.shown_cols; ++b)
+    {
+      const auto found = rows.find({slice.row_index[a], slice.col_index[b]});
+      REQUIRE(found != rows.end());
+      CHECK(slice.value[a * slice.shown_cols + b] == found->second[3]);
+      CHECK(slice.relative_error[a * slice.shown_cols + b] == found->second[4]);
+    }
+
+  const auto selected = rows.find({2, 1});
+  REQUIRE(selected != rows.end());
+  REQUIRE(slice.selected.available);
+  CHECK(slice.selected.x_cm == selected->second[0]);
+  CHECK(slice.selected.y_cm == selected->second[1]);
+  CHECK(slice.selected.z_cm == selected->second[2]);
+  CHECK(slice.selected.value == selected->second[3]);
+  CHECK(slice.selected.relative_error == selected->second[4]);
 }

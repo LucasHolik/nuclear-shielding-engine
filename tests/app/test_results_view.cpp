@@ -503,8 +503,9 @@ TEST_CASE("results: a run of no histories draws dashes, not zeros",
   RunSnapshot frame;
   nse::sim::RunProgress progress;
   progress.histories_requested = 4;
+  nse::app::MeshFillWorkspace work;
   nse::app::fill_snapshot(frame, inv, progress, setup->tallies().view(),
-                          SnapshotRequest{});
+                          SnapshotRequest{}, work);
 
   const ResultsView view =
       results_view(&inv, &frame, RunState::running, std::nullopt);
