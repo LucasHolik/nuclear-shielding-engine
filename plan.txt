@@ -1022,70 +1022,68 @@ Open gate - native hands-on acceptance (the only thing left in G6b):
 G6c - INTERACTIVE SNAPSHOTS, WITH BOUNDED COST
 ...........................................
 
-Status: G6-S5/S6/S7 IMPLEMENTED (2026-09-15). The gate stays OPEN for the
-platforms this container cannot run. [CONDENSED 2026-09-15: the readiness
-findings C-R1..C-R8 and the full C-D1..C-D7 contracts were spent once the part
-landed. They survive in git history at 36b68cb (readiness). What remains here is
-what later parts depend on, the evidence, and what has not been checked.]
+Status: G6-S5/S6/S7 IMPLEMENTED (2026-09-15), reviewed twice and review-fixed
+(2026-09-15, 2026-09-16). The gate stays OPEN for the platforms this container
+cannot run. [CONDENSED 2026-09-16: the readiness findings C-R1..C-R8, the full
+C-D1..C-D7 contracts, the per-run validation log and changes.txt itself were
+spent once the part landed. They survive in git history at 36b68cb (readiness),
+b274e87 (implementation), 17b3545 (the change log), 6d8dc34 and 584b569 (the
+two reviews). What remains is what later parts depend on, the evidence, and
+what has not been checked.]
 
 As landed:
   - ONE COHERENT REQUEST. `SnapshotRequest` gained a display budget and a voxel
-    selection and now travels as one value: the publisher's three relaxed
-    atomics are gone, replaced by one `SnapshotRequest` under its own small
-    mutex, copied once at the top of `on_progress`. The publish mutex is
-    separate and the two are never nested, so a frame still never waits on a
-    fill and a merge never waits on a frame. The controller keeps the standing
-    request and remains where the default plane is resolved, so G5d-D8's
-    axis-versus-plane distinction is intact; an axis CHANGE now also spends the
-    voxel, because `row`/`col` index different grid axes on each - at BOTH
-    doors that carry an axis (`request_mesh_axis` and `request_mesh_slice`),
-    through ONE private definition (`set_mesh_axis`) rather than one spelling
-    per door. The first review below closed the door that did not spend it; the
-    second closed the one that spent it on every call rather than on a change.
-  - THE FINISHED-RUN REFRESH. `RunController::poll()` services at most one
-    refresh per frame, for a run that is collected, readable and finished, using
-    the same pure fill functions the publisher uses and the retained
-    `progress_`. A failed run refreshes nothing. One pending flag, set by any
-    request and cleared by a refresh, by `start()` and by `drop_run()`, so a run
-    whose selection moved gets exactly one refresh when it ends. The track
-    budget refreshes the same way off `setup_->recorder()`, which G6d needs -
-    and keeps the publisher's copy-once rule, re-taking the vertices only when
-    the standing copy does not already answer the budget (the review below).
+    selection and travels as one value under its own small mutex, copied once at
+    the top of `on_progress`; the publisher's three relaxed atomics are gone.
+    That mutex is not the publish one and the two are never nested, so a frame
+    never waits on a fill and a merge never waits on a frame. The controller
+    keeps the standing request and still resolves the default plane, so G5d-D8's
+    axis-versus-plane distinction is intact. An axis CHANGE spends the selected
+    voxel (`row`/`col` index different grid axes on each); the PLANE moving
+    along one axis does not, which is what lets a crosshair hold still while a
+    user steps through a stack. Both doors that carry an axis go through one
+    private definition, `set_mesh_axis`.
+  - THE FINISHED-RUN REFRESH. `poll()` services at most one refresh per frame
+    for a collected, readable, finished run, through the same pure fill
+    functions the publisher uses and with the retained `progress_`, so the run's
+    own numbers come back bit-identical. A failed run refreshes nothing. One
+    pending flag, set by any request and cleared by a refresh, by `start()` and
+    by `drop_run()`, so a run whose selection moved gets exactly one refresh
+    when it ends. The track budget refreshes the same way off
+    `setup_->recorder()` (G6d needs this) and keeps the publisher's copy-once
+    rule: vertices are re-taken only when the standing copy cannot answer.
   - THE BOUNDED PLANE COPY. Indices are chosen before any value is read;
     `choose_mesh_display` and `sampled_index` are pure and separately driven.
     Neither extent falls to zero while the other has room, the first and last
     voxels of each axis are always shown, and each shown entry is an actual
     voxel's value and R. The snapshot carries original in-plane indices, full
-    extents, shown counts and a `sampled` flag. A zero budget is an empty
-    picture; the no-cap default is what every pre-G6c caller had. The initial
-    65,536-voxel GUI ceiling is one constant (`kDisplayVoxelCeiling`) so the
-    panel that will ask for it and the measurement that measures it cannot be
-    two numbers; no panel sets it in this part.
-  - THE EXACT SELECTED VOXEL, independent of the sampled picture: its value, R,
+    extents, shown counts and a `sampled` flag. Zero budget is an empty picture;
+    the no-cap default is what every pre-G6c caller had. The initial
+    65,536-voxel GUI ceiling is one constant (`kDisplayVoxelCeiling`), set by no
+    panel in this part.
+  - THE EXACT SELECTED VOXEL, independent of the sampled picture: value, R,
     (i, j, k) and centre from the tally's own grid, plus mode B's per-bin flux
     and errors and the worst-contributing diagnostic labelled as one. Mode A
-    carries a sentence saying it holds no spectrum; the engine's refusal is
-    answered, never provoked.
-  - NO ALLOCATION PER VOXEL. `voxel_spectrum`'s returned vector is gone from the
-    fill; the bins are read into a caller-owned workspace that also reports the
-    voxel and bin reads the fill made. The fold, its order, the edges and the
-    worst-contributing rule are unchanged, so the identity against
-    `write_mesh_slice_csv` is still a comparison.
-  - No engine change, no panel work beyond deleting the Tallies line that
-    described the behaviour this part replaced (plus a sampled-picture label),
-    no renderer, no colour table, no GL. The display budget does not reach
-    `export_results`; the full-resolution CSV is byte-identical with one set.
+    says in words that it holds no spectrum; the engine's refusal is answered,
+    never provoked.
+  - NO ALLOCATION PER VOXEL: `voxel_spectrum`'s returned vector is gone from the
+    fill, replaced by a caller-owned workspace that also reports the voxel and
+    bin reads made. The fold, its order, the edges and the worst-contributing
+    rule are unchanged, so the identity against `write_mesh_slice_csv` is still
+    a comparison.
+  - No engine change, no renderer, no colour table, no GL. The display budget
+    does not reach `export_results`; the full-resolution CSV is byte-identical
+    with a budget set.
 
 Contracts later parts consume:
   C-D1. The request is ONE value behind ONE lock. A control G6d/G6e/G6f adds
         goes into `SnapshotRequest` and gets a NAMED controller call; it never
         becomes a second atomic, and a panel never assembles a combination out
         of fields the UI did not ask for together.
-  C-D2. `RunController::poll()` is where a finished run's view is refreshed, and
-        `can_refresh()` is the fence - not `busy()`, a compiled setup, a
-        publisher, a result and state `finished`. G6d's track-budget control and
-        G6e's picking both ride it; neither may read the master tallies or the
-        recorder anywhere else.
+  C-D2. `poll()` is where a finished run's view is refreshed and `can_refresh()`
+        is the fence - not `busy()`, a compiled setup, a publisher, a result and
+        state `finished`. G6d's track-budget control and G6e's picking both ride
+        it; neither may read the master tallies or the recorder anywhere else.
   C-D3/C-D4. A drawn mesh picture may be SAMPLED. Its extrema are the shown
         voxels' and never the plane's, `row_index`/`col_index` are what name a
         voxel downstream, and the exactly copied `selected` voxel - not the
@@ -1094,95 +1092,80 @@ Contracts later parts consume:
         scale, normalisation or texture packing happens inside the observer
         window: the publisher copies numbers and G6e/G6f convert.
 
-Evidence (this container, 2026-09-15):
-  - Eleven new headless Catch cases, registered unconditionally. Catch floor
-    748 -> 759, [threads] floor 39 -> 41, both recomputed with `--list-tests`
-    rather than nudged. (The review below adds a twelfth: 760.)
-  - The measured ceiling (the hidden `[measure]` instrument, which gates
-    nothing), at one thread and chunk 8 over the photon-only cask with tracks
-    on: the flat 1000x2000x1 mode-A mesh - 2,000,000 voxels in the requested
-    plane, the largest picture the default accumulator cap permits - costs a
-    mean 37.7 ms per callback (max 62.5 ms) and retains 32.0 MB of CPU staging;
-    the same run capped at the initial 65,536-voxel GUI ceiling costs a mean
-    3.53 ms (max 4.79 ms) and 1.05 MB, about a tenth. Mode B is the dimension a
-    voxel cap alone does not bound: a 128x128x1 mesh over the committed 14 bins
-    costs a mean 7.02 ms per callback at full resolution and 1.85 ms capped at
-    4,096 with a selected spectrum - about eight times mode A's cost per voxel.
-    The committed cask's own 8x8 slice is 18.8 us. THE CEILING REMAINS A
-    PLANNING CHOICE: these numbers say it is affordable in mode A and that a
-    mode-B panel should ask for fewer voxels, not that 65,536 is the answer.
+Evidence:
+  - Twelve new headless Catch cases. Catch floor 748 -> 760, [threads] floor
+    39 -> 41, both recomputed with `--list-tests` rather than nudged.
+  - THE CEILING IS A PLANNING CHOICE THAT WAS MEASURED, not a result. On this
+    container at one thread and chunk 8 over the photon-only cask with tracks
+    on, the hidden `[measure]` instrument (which gates nothing) puts the flat
+    1000x2000x1 mode-A mesh - 2,000,000 voxels, the largest plane the default
+    accumulator cap permits - at a mean 37.7 ms per callback and 32.0 MB of CPU
+    staging, and the same run capped at 65,536 voxels at 3.53 ms and 1.05 MB.
+    Mode B costs about eight times mode A per voxel (128x128x1 over 14 bins:
+    7.02 ms full, 1.85 ms capped at 4,096 with a selected spectrum); the
+    committed cask's 8x8 slice is 18.8 us. So: affordable in mode A, and a
+    mode-B panel should ask for fewer. Measured at implementation and NOT
+    re-measured at either review.
   - ARCHITECTURE.md's two app/core rows and the data-flow note updated in the
     same change; docs/edge_cases.txt's half-changed-request and slice-moved-
     after-a-run entries REPLACED rather than appended to, the track-budget entry
-    rewritten, and a G6c section added for the sampled picture's honesty rules,
-    the zero budget, the one-frame service latency and the measurements.
+    rewritten, and a G6c section added.
+  - At implementation: default `scripts/ci-linux.sh` PASSED, all five jobs, and
+    the sanitiser leg's `tsan` job PASSED on the same tree (41/41 threaded
+    cases, no race, plus the short threaded `nse_cli` run). At each review:
+    engine-headless Release app OFF 806/806, the `[app]` tag green in Debug, and
+    lint at the first. Every defect fix was confirmed to FAIL against the
+    unfixed code before it went in; neither review re-ran tsan, both being
+    app/core only.
 
-  - Default `scripts/ci-linux.sh` PASSED (all five jobs): build-test Release
-    app ON 815/815, engine-headless app OFF 805/805 with the CLI and the
-    cross-thread CSV comparison, app-smoke green in both data arms with the
-    camera smoke's 128/128 projected regions, debug-build Debug app ON 815/815,
-    and lint (clang-format 22.1.8, ruff 0.16.1, all three thread-safety
-    drivers). RUN AGAIN FROM A CLEAN TREE after a first run was invalidated by
-    editing a header mid-build - that run's segfaults were one TU's stale class
-    layout and not a defect, which is worth writing down because the symptom
-    (garbage `state_`, twenty failures across files this part did not touch)
-    looks nothing like its cause. ONE DIFFERENCE FROM THE FINAL TREE, stated
-    rather than glossed: the threaded controller case's history count was cut
-    from 1000 to 240 AFTER that leg ran, because at 1000 it cost 20 s in
-    Release and this case runs under TSan. The eleven new cases were re-run in
-    the same build directory afterwards and pass (23 s for all eleven, 3.7 s
-    for the trimmed one); the tsan job below ran on the final tree.
-  - The sanitiser leg's `tsan` job PASSED on the final tree - 41/41 threaded
-    cases, no data race reported, plus the short threaded `nse_cli` run - which
-    is what C-D7 names for the two new `[threads]` cases. 1270 s of ctest on
-    this container.
+Reviews of the landed part (two passes, three defects, one missing case):
+  - The numerical path was DRIVEN rather than read: the mode-B fold, its
+    worst-contributing rule and its per-bin values match `write_mesh_slice_csv`
+    exactly on all three axes; the sampler holds over every plane shape to
+    48 x 48 at every budget to 80 and over the extremes to 2^40, against its
+    four stated rules plus MAXIMALITY; and a refreshed finished-run frame is
+    field-for-field identical to a publisher-filled one over mode A/B and tracks
+    on/off.
+  - THE THREE DEFECTS WERE ONE FAMILY - a rule about the AXIS that each door
+    spelled for itself, so the two doors ran two rules and neither matched the
+    one written down. The lasting lesson is the fix: one private definition, not
+    a third spelling. Separately, `refresh_frame()` re-took the whole track set
+    on EVERY refresh, dropping on the UI thread the copy-once rule the publisher
+    keeps on the worker's. The missing case was the half of C-D2 that shipped
+    untested - the committed cask records no tracks, so the finished-run TRACK
+    refresh was never entered while docs/edge_cases.txt said it was pinned.
 
-Review of the landed part (2026-09-15, same day, clean tree):
-  - The numerical path is CORRECT and was driven rather than read: the mode-B
-    fold, its worst-contributing rule and its per-bin values match
-    `write_mesh_slice_csv` exactly on all three axes (the committed identity
-    case is mode A, because the committed cask's mesh is), and the sampler's
-    four rules hold over every plane shape to 40 x 40 at every budget to 64 and
-    over the extremes to 2^40.
-  - TWO DEFECTS FIXED. (1) `RunController::request_mesh_slice` carries an AXIS
-    and did not spend the selected voxel, so a caller moving both at once
-    carried a selection into a plane it was never picked in - latent, because
-    the Tallies panel's index box passes the axis it already had, and the caller
-    that would trip it is G6e's picking seam. The rule belongs to the axis, so
-    it now lives at both doors; the PLANE moving along one axis still keeps the
-    voxel. (2) `refresh_frame()` re-took the whole track set on EVERY refresh,
-    including one asked for by a plane or a voxel, dropping on the UI thread the
-    copy-once rule the publisher keeps on the worker's.
-  - ONE MISSING CASE ADDED, and it is the half of C-D2 that shipped untested:
-    the committed cask records no tracks, so every controller case ran with a
-    null recorder, the finished-run TRACK refresh was never entered and
-    `request_track_budget` was called by no case at all - while
-    docs/edge_cases.txt said it was pinned in test_run_controller.cpp. Catch
-    floor 759 -> 760, recounted; the [threads] floor is unchanged at 41.
-  - Both new assertions were confirmed to FAIL against the unfixed code.
-  - Re-run here: engine-headless Release app OFF 806/806, the same suite in
-    Debug app OFF, and lint. changes.txt carries the four things checked and
-    deliberately left alone.
-  - SECOND REVIEW, ONE MORE DEFECT. `request_mesh_axis` spent the selected
-    voxel on EVERY call rather than on a change - a third rule again, matching
-    neither header nor the other door - so a caller naming its current axis
-    beside a pick lost the pick, which is the G6e picking seam's own shape.
-    Fixed as one private definition both doors call; two assertions added to
-    the existing axis case (the door that had none for the voxel), confirmed to
-    fail against the unfixed code. No new case: floors stay 760 and 41. The
-    sampler was additionally swept for MAXIMALITY - at the chosen shape neither
-    another row nor another column fits the budget - and the refreshed frame was
-    compared field by field against a publisher-filled one over mode A/B and
-    tracks on/off and is identical. changes.txt carries the rest.
+Left for later parts (checked, deliberately not changed):
+  - The publisher's per-field `request_mesh_slice`/`request_track_budget`
+    survive as setters only cases call. Safe, but a second way to say what C-D1
+    says travels as one value; G6d decides whether the publisher keeps a request
+    surface at all.
+  - `refresh_pending()` stays true forever after a run that THREW (its own case
+    pins that). No panel reads it; the honest fix is panel-side.
+  - `start()` calls `poll()`, so one wasted fill is possible per Run press.
+    Clearing the flag earlier would lose a refresh owed to the still-finished
+    run when the press is REFUSED.
+  - `TracksSnapshot::complete` reads false on a collected run cancelled before
+    the freeze until a refresh flips it, so one finished state has two answers.
+    No panel reads it; fixing it per frame would put work in `poll()` nothing
+    asked for.
+  - The mode-B fold is compared with the CSV writer only through the reviews'
+    probes; the committed identity case is mode A. Worth a case when G6e gives
+    mode B a panel.
+  - The Tallies panel no longer warns when the request and the drawn picture
+    disagree. That window survives on a LIVE run between a request and the next
+    callback, and on a FAILED run, which `can_refresh()` refuses forever - but
+    the label prints the FRAME's own plane in both, and the export is refused in
+    both.
 
 Open gate - what has NOT been run here:
   - The Mac runner, the Windows runner and the `asan-ubsan` job are Lucas's, as
-    they were at G6b. Debug app OFF was run at the review; the app-ON arms
-    (build-test, app-smoke, debug-build) were not re-run after it - this
-    container has no `wayland-scanner` for GLFW - and the review's changes are
-    app/core plus one test file, which the headless arms build and run.
-  - G6b's own native hands-on acceptance is still open and is unaffected by
-    this part.
+    they were at G6b. The app-ON arms were not re-run after either review (no
+    `wayland-scanner` for GLFW here); the reviews' changes are app/core plus one
+    test file, which the headless arms build and run.
+  - Debug app OFF is green for the `[app]` tag only - the engine and physics
+    half of that leg was not completed here, and CI should supply it.
+  - G6b's own native hands-on acceptance is still open and unaffected by this.
 
 G6d - TRACK RENDERING AND INSPECTION
 ...................................
