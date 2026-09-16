@@ -1,0 +1,362 @@
+PHASE 9 G6d - TRACK RENDERING AND INSPECTION
+============================================
+
+Scope
+-----
+
+Implemented G6d from plan.txt: the recorded tracks become a picture. The work
+stays inside the existing application boundary - app/core derives plain values
+and builds the vertex buffer, app/src/render owns the GL resources and the
+draw, the Tracks panel formats and calls, and main coordinates. It adds no
+engine surface and reads no engine object a panel could not already reach: the
+payload is the one `SnapshotPublisher` already copies at the freeze, and
+everything here is downstream of it.
+
+The engine, its transport, its estimators, its reduction and its numerical
+results are unchanged. The publisher's BEHAVIOUR is unchanged; only its
+retired per-field request setters are gone. No physics, no data format, no
+scenario grammar and no summation order is touched.
+
+
+The segment buffer (S8, D-D2)
+-----------------------------
+
+- Added app/core/track_view.{hpp,cpp}. `build_track_segments` turns one
+  immutable `TracksSnapshot` plus the active `RenderMapping` into one flat
+  array of GL_LINES pairs.
+- A SEGMENT IS VERTICES i-1 AND i OF ONE TRACK, and BOTH of its ends carry
+  vertex i's energy and vertex i's track's species. The recorder pushes the
+  vertex beside the flux score that booked it, and that vertex is the segment's
+  ENDPOINT, so the segment ARRIVING at a vertex carries that vertex's energy
+  (track_recorder.hpp's own correction to G4-D5, pinned against a binned flux
+  tally in test_track_flight.cpp). A GL_LINE_STRIP with per-vertex colour
+  interpolates between two vertices, so after a Compton scatter it would paint
+  the outgoing segment partly at the energy the incoming one was booked at -
+  the exact reading the engine's own case asserts is wrong. Flat pairs are the
+  shape that cannot express the defect.
+- TRACK BOUNDARIES ARE EXPLICIT AND UNCROSSABLE. Every vertex carries the
+  ORDINAL of the track it belongs to, so inspection, fade and any later filter
+  address a track rather than guessing from a gap, and no segment can span two
+  tracks because there is no edge between them to draw.
+- Positions are preserved exactly until the documented conversion, which is
+  `render_position` under the active mapping (B-D3) and no second
+  normalisation. ONE UNREPRESENTABLE VERTEX REFUSES AND CLEARS THE WHOLE
+  BUFFER, prefix included, with a message - the rule `set_cylinders` already
+  keeps for the shells, because a representable subset shown as the whole
+  picture is the defect B-D3 names.
+- A one-vertex track contributes no segment, is still counted
+  (`tracks_without_segment`) and is still inspectable; a zero-length segment is
+  kept as the recorder recorded it and must not produce a non-finite attribute.
+- Each vertex is converted ONCE per track and used by the segment arriving at
+  it and the one leaving it - a track of n vertices does n conversions, not
+  2(n-1).
+- NO GEOMETRICAL DECIMATION. The budget counts TRACKS and is the user's bound;
+  what the buffer costs is REPORTED (below), never capped behind the user's
+  back.
+
+
+Colour and intensity (S8, D-D3)
+-------------------------------
+
+- ONE species table in app/core, carrying the colour AND the name, read by the
+  panel's legend and by the uploaded vertices alike, so the two cannot come to
+  disagree. Four species, four distinct colours, chosen to sit clear of the
+  shells' own palette.
+- The engine's species spelling is a file-local static in report.cpp with no
+  accessor, so the app spells them once here rather than widening an engine
+  surface for four words - and the identity case against `write_tracks_csv`'s
+  rows is what pins the two to agree.
+- THE INTENSITY RANGE IS THE RUN'S OWN AND IS A PER-RUN CONSTANT: the top is
+  the largest energy the scenario's source can emit (`energy_MeV`, or
+  `watt_e_max_MeV` under a Watt spectrum) and the bottom is its
+  `energy_cutoff_MeV`. Both are read once in `read_invariants` off the scenario
+  the compiled run carries - two plain doubles added to `RunInvariants`. A
+  range derived from the payload would repaint every track the moment the
+  display budget moved.
+- The mapping is LOGARITHMIC, because the range really does span decades (a
+  1 MeV source against a 1 keV cutoff is three of them) and a linear ramp would
+  draw everything below a tenth of the source energy as the same near-black.
+- A segment outside the range is CLAMPED and the clamp is documented: a
+  secondary above the source's top and a neutron carried below the cutoff by
+  its data window are both real. The panel prints both endpoints, so "full
+  intensity" is a number and not an impression.
+- EVERY DEGENERATE RANGE IS ANSWERED, not avoided: equal endpoints, a bottom at
+  or below zero (the scale is logarithmic, so zero has no place on it), a top
+  below the bottom, and a non-finite either. Each leaves the range unavailable
+  with a note the panel draws, and every segment is then drawn at FULL
+  intensity - a picture of the paths with no claim about their energies. A
+  non-finite segment energy over a usable range reads as the bottom. Nothing
+  non-finite ever reaches GL.
+- Intensity is presentation and never a physical claim: no unit, no error bar,
+  and no colour standing in for a number the panel should print.
+
+
+Framing is a per-run constant (S8, D-D5)
+----------------------------------------
+
+- `ViewportState::resolve` treats ANY bounds change as a presentation change:
+  it refits, cancels the drag in flight and drops the user's pose. Read
+  literally, B-D4's "widen the reset bounds by the union with visible
+  track/slice bounds" would snatch the camera the moment the first tracks
+  arrived, again when a cancelled run re-copied the set, and again on every
+  budget change.
+- So `RunScene` gained `framing`, built ONCE in `read_run_scene` as the union
+  of the shell bounds and the mesh box - where the run's other spatial
+  invariants are built - and `SceneSelection` carries it BY VALUE. main hands
+  that to `resolve` instead of `geometry->bounds`. No payload reaches the
+  camera.
+- Added `union_bounds` as a named function with its own case: an unavailable
+  half contributes nothing, and two unavailable halves are unavailable.
+- A vertex outside those bounds is DRAWN and is simply not framed by Reset - a
+  source born in unclaimed space is what produces one - and that is a
+  documented limit in docs/edge_cases.txt rather than a surprise.
+
+
+Upload, visibility and the uniforms (S9, D-D4)
+----------------------------------------------
+
+- Added `TrackUploadKey`: the RETAINED payload handle, the run identity and the
+  render mapping. A raw pointer comparison is not identity - a released
+  payload's address can be handed straight back by the allocator - so the key
+  holds the `shared_ptr` it compared alive. The buffer is rebuilt when and only
+  when that key moves, which is what keeps D10's "one VBO rebuilt per snapshot"
+  from re-uploading an identical vertex array on every progress callback.
+- Added `visible_tracks`: visibility is a DRAW-time decision, never an upload.
+  A working preview suppresses overlays (a pending edit must never relocate a
+  recorded track), a payload whose run identity is not the selected scene's
+  belongs to another picture, and no run at all draws nothing. A dropped run, a
+  New or an Open therefore uploads an EMPTY buffer, so old tracks cannot
+  outlive the scenario they belong to.
+- WHAT THE UNIFORMS OPERATE ON IS IN THE BUFFER, which is the half "uniforms
+  only" quietly depends on: each vertex carries its position, its species
+  colour, the segment's normalised intensity and the track's ordinal, so the
+  fade and the intensity ramp are uniforms rather than a rebuild.
+- FADE IS OFF BY DEFAULT and its clock is PRESENTATION time with a pause and a
+  reset - the recorder stores no physical time and none is invented. The sweep
+  runs over TRACK ORDER and wraps. `advance_track_fade` ignores a frame
+  duration that is not a finite positive number rather than letting it poison
+  the clock, and resets a clock that has run long enough to lose its
+  resolution.
+
+
+The renderer (S9, D-R5)
+-----------------------
+
+- `SceneView` gained a second VAO/VBO and a second shader, inside the object
+  that already owns the FBO: tracks are drawn into that same framebuffer, with
+  that same depth buffer and that same MVP, so they belong there rather than to
+  a second object that would need the framebuffer handed out.
+- The track pass ENABLES BLENDING, which the wireframe pass deliberately does
+  not have, and the saved state is restored exactly as it was before - so ImGui
+  still draws into the state it expects. Ordering a transparent slice against
+  tracks and shells is G6f's and is not settled here.
+- The two GL size conversions are checked exactly as `set_cylinders` checks
+  them, lifted into one `representable_buffer` helper so both buffers state the
+  rule once. A buffer that cannot be expressed is refused WHOLE with a message,
+  never truncated.
+- THE TWO BUFFERS CARRY SEPARATE MESSAGES (`message()` and `track_message()`).
+  A track picture that could not be represented must not blank the shields, and
+  a shield that could not must not be reported as a track failure; main picks
+  the most specific of the three for the viewport line.
+- Added `track_uploads()` beside `uploads()`, so "a camera gesture rebuilt
+  nothing" is a counted claim rather than an argued one.
+- `Shader` gained `set_float` for the four fade uniforms.
+
+
+The Tracks panel (S9, D-D6)
+---------------------------
+
+- Added app/src/ui/tracks_panel.{hpp,cpp} and registered it as the ELEVENTH
+  panel: the enum, `kPanelCount`, the coverage row, the dock layout and the
+  draw call. The focus cycle walks the coverage array, so it reaches the new
+  panel with no edit; one cycle is now 55 frames and the last panel is first
+  named on frame 50, still inside `--camera-smoke`'s handover at frame 70.
+- The panel FORMATS; the STATE is derived in the core by `tracks_view`, from
+  the run state, the invariants, the frame and the standing request. Every
+  picture has a case: no run, recording off, waiting, arriving, empty,
+  complete, cancelled and failed.
+- TWO STATES THE PAYLOAD ALONE CANNOT ANSWER, and both are G6c carry-overs that
+  came due here:
+  * `TracksSnapshot::complete` reads FALSE on a collected run cancelled before
+    the freeze, so a panel reading it raw would say "arriving" about a run
+    nothing is going to add to. The derived state reads the RUN STATE beside
+    it;
+  * `RunController::refresh_pending()` never clears after a run that THREW, so
+    an "updating" label hung on it would be permanent. It is not read at all;
+    the derived state labels a failed run failed.
+- THE QUANTITIES STAY DISTINCT AND NONE IS DERIVED FROM ANOTHER: the history
+  gate, the two vertex caps, the recorder's own track and vertex totals, its
+  two drop counters, and what the display budget omitted. A cap that cost the
+  picture vertices and a budget that showed fewer tracks are two different
+  sentences.
+- Inspection shows a track's history, species, start weight, start energy,
+  vertex count, truncation and its end reason through
+  `transport::track_end_name` - the one spelling, never a second table and
+  never guessed from the final energy. The START ENERGY is the ENTRY VERTEX's,
+  read from the payload rather than added to it as a second field.
+- The budget control goes through the CONTROLLER's request, which answers a
+  live run through the publisher and a finished one through `poll()`'s refresh.
+  A panel never touches the publisher, the recorder or `setup()`.
+- WHAT THE PICTURE COSTS is reported beside it - the segment buffer's CPU
+  staging and its GPU storage, NAMED as display cost and never conflated with
+  `transport::track_reserved_bytes`, which is the ENGINE's reservation and is
+  already on the Run panel. `track_display_cost` is the same arithmetic the
+  builder does, said once, with a case asserting the two agree.
+
+
+One door for the request (S9, D-D7)
+-----------------------------------
+
+- `SnapshotPublisher::request_mesh_slice` and `request_track_budget` are
+  RETIRED. `set_request` and `request()` remain, and the two cases that used
+  the setters move to them.
+- C-D1 says the request travels as one value, and a second way of saying it
+  that only tests use is still a second way of saying it - the drift G6c spent
+  a review pass removing one seam over. No behaviour changed with them.
+
+
+Tests and instruments (D-D8)
+----------------------------
+
+- Added tests/app/test_track_view.cpp: ELEVEN headless cases, registered
+  unconditionally (app/core and tests/app build with NSE_BUILD_APP=OFF too).
+  * a segment carries its END vertex's energy, with the FIRST-vertex reading
+    asserted as the control the way the engine's own case does it, and a
+    mapping change re-deriving every position and nothing else;
+  * no segment ever spans two tracks - all four species, a one-vertex track,
+    duplicate positions, a truncated track, and budgets of 0, one, a prefix and
+    more than the whole set;
+  * an unrepresentable vertex clears the whole picture AFTER a representable
+    prefix, with the track count still saying what the payload held;
+  * the colours and the intensity are one definition: the table's four distinct
+    colours and names, the ramp's endpoints, its geometric middle, both clamps,
+    a non-finite energy, and seven degenerate ranges;
+  * the display cost is the builder's own arithmetic;
+  * which payload a frame may draw (the three refusals and the one that draws);
+  * the upload key moves only when the picture does - not on a republished
+    payload, yes on a replacement with identical fields, a run change, a
+    mapping change and a clear;
+  * fade is a display clock with a pause, a reset, a wrap and three refusals;
+  * the derived panel state over every picture a run can have, including the
+    collected-but-cancelled payload and the failed run;
+  * a payload never moves the camera - driven through the REAL `ViewportState`,
+    with a user gesture made first, then a payload arriving, growing and being
+    re-taken, asserting the pose, the fit, the mapping and the MVP all hold
+    still; plus `union_bounds` and `select_scene`'s framing;
+  * A REAL RECORDED RUN, driven through the controller as the frame loop drives
+    it: the built segments' positions and order equal the recorder's own
+    vertices, and the rows' history, species, end reason, truncation and start
+    weight agree with `sim::write_tracks_csv`'s rows for the same run.
+- The Catch floor moves 760 -> 771, recomputed with `--list-tests` rather than
+  nudged. The [threads] floor does NOT move and saying so is part of the
+  contract: the payload is immutable and the request door is unchanged, so
+  nothing added here is threaded. No process case is added either.
+- `--camera-smoke` GREW THREE STAGES IN PLACE - no new flag, no job-body edit,
+  no `ci parity` change. The fixture now carries a synthetic payload of KNOWN
+  geometry (a neutron up the axis, where no wireframe line is; a photon that
+  bends; a one-vertex electron) and a selection that ADMITS it (run 1, overlays
+  allowed - the previous fixture selection was run 0 with overlays off, so a
+  track stage would have drawn nothing however right the rest of it was). The
+  payload is supplied only from stage 15, so stages 0-14 draw exactly what they
+  drew before and their recorded assertions still mean what they meant.
+  * stage 15: the payload arrives - one upload, the track's OWN colour present,
+    and the drawn polyline covering its projected pixel neighbourhoods;
+  * stage 16: a wheel notch - no further upload, the polyline still covering
+    its (new) projected neighbourhoods;
+  * stage 17: the payload is dropped - one more upload, and no track pixel
+    left on screen.
+- Added a hidden `[measure]` case (tagged `[.]`, so it is out of
+  `--list-tests`, out of the floor, out of the inventory case and out of every
+  job) reporting the segment build's cost and staging bytes at the recorder's
+  default caps and at a payload a hundred times larger. No threshold, and no
+  clock in production code.
+
+
+Documentation
+-------------
+
+- ARCHITECTURE.md: a `track_view` row in the app-core table, the per-run
+  framing union noted on `run_scene`, a paragraph on how tracks reach the
+  picture and what is keyed by what, the renderer paragraph extended for the
+  second buffer and its separate message, and the camera-fixture paragraph
+  extended for the synthetic payload.
+- docs/edge_cases.txt: a G6d section covering the end-vertex energy and why the
+  picture is not a strip, the one-vertex and zero-length cases, the
+  whole-buffer refusal, the per-run intensity range and its clamps, every
+  degenerate range, the camera never moving for a payload and the vertex
+  outside the framing bounds, the upload key and what it is NOT rebuilt by,
+  fade being off by default with a presentation clock, the distinct panel
+  quantities, the two states the payload cannot answer alone, the Tracks panel
+  being invisible to an existing imgui.ini, and the measurement.
+- plan.txt: G6d's readiness findings D-R1..D-R9 and contracts D-D1..D-D8 are
+  condensed into a landed record (they survive at 90564d6 and 6864356), and the
+  three G6c carry-overs this part came due on are marked closed where G6c
+  recorded them, with how.
+
+
+What was NOT done, and why
+--------------------------
+
+- THE TRACKS-ENABLED SMOKE FIXTURE IS STILL G6g's S14. The committed cask
+  records no tracks (`[tracks] enabled = false`), so both data arms of the
+  app-smoke pass draw an empty track picture and will keep doing so. The
+  windowed content check is the synthetic payload above; the real-recorded-run
+  arm this part owes is headless and is the eleventh case.
+- THE LAYOUT MIGRATION IS STILL G6f's S13 (O7). `Ui` builds its dock layout
+  only when the dock root is empty, so the Tracks panel is invisible to anyone
+  with an `imgui.ini` from a previous session. It is reachable in a FRESH
+  layout, which is what the smoke and the coverage assertion exercise. Named
+  rather than quietly inherited; the fix lands for both new panels at once.
+- ORDERING A TRANSPARENT SLICE against tracks and shells is G6f's. Blending is
+  on for the track pass and off for the wireframe, and that is all this part
+  decides.
+- `start()`'s one wasted fill per Run press is unchanged and still deliberate
+  (G6c's note stands).
+- No engine, transport, publisher-behaviour or numerical change belongs in this
+  part, and none was made.
+
+
+Validation
+----------
+
+Run on this container, and every number below was produced here:
+
+- Default `scripts/ci-linux.sh`: ALL FIVE JOBS PASSED.
+  * build-test (Release, -Werror, engine+app+tests): 827/827 ctest;
+  * engine-headless (NSE_BUILD_APP=OFF): 817/817 ctest;
+  * debug-build (Debug, -Werror, the per-history energy-conservation assertion
+    live): 827/827 ctest;
+  * app-smoke, all three arms under xvfb + llvmpipe with zero GL errors and
+    ELEVEN panel bodies reached in each: data present, data absent, and
+    `--camera-smoke` (18/18 stages, 128/128 projected regions, 330 track pixels
+    at stage 15, 284 after the camera gesture, 0 after the payload is dropped);
+  * lint: clang-format 22.1.8, ruff 0.16.1, and all three thread-safety drivers
+    (218 classifier assertions, 124 engine sources, 75 self-test assertions).
+  * plus the nse_cli checks from both build jobs and the cross-thread-count CSV
+    comparison.
+- Catch counts, taken with `--list-tests` on this host: 771 cases, 41
+  `[threads]` cases, and no `measure:` case named by a bare listing.
+- THE END-TO-END PATH WITH A REAL RECORDER, which the committed cask cannot
+  exercise: the app was driven headlessly over a tracks-enabled copy of
+  examples/cask.nse, `--frames 400 --autorun 8`, and the run FINISHED 8/8 with
+  every panel drawn and no GL error. That exercises the glue - recorder to
+  publisher to payload to buffer to upload - and it is NOT a content check: the
+  drawn pixels are checked by `--camera-smoke`'s synthetic payload and the
+  built buffer by the headless cases.
+- The measurement, which gates nothing: the segment build at the recorder's
+  DEFAULT caps (8 tracks, 20,000 vertices) is 0.74 ms and 1.28 MB staged; a
+  payload a hundred times larger (800 tracks, 2,000,000 vertices) is 127 ms and
+  128 MB. Per EVENT and not per frame - the buffer is rebuilt only when the
+  upload key moves.
+
+NOT run here, and belonging to Lucas under the standing handoff:
+
+- The Mac runner and the Windows runner.
+- The Linux DOCKER runner - this container has no Docker daemon. What ran is
+  the NATIVE Linux runner, whose five job bodies are the ones the Docker pair
+  re-enters.
+- Both sanitiser jobs (`asan-ubsan` and `tsan`). The part adds no threaded code
+  and does not move the `[threads]` floor, but that is an argument rather than
+  a run.
+- Native hands-on acceptance of the new panel and the drawn tracks. G6b's own
+  hands-on gate is still open and is unaffected by this.
