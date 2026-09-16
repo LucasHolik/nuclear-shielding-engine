@@ -302,7 +302,13 @@ TEST_CASE("publisher: a track budget that moves is answered by the next "
   };
 
   std::unique_ptr<RunSnapshot> frame;
-  publisher.request_track_budget(3);
+  // THE REQUEST TRAVELS AS ONE VALUE (C-D1), and since G6d-D7 that is the only
+  // way to say it: the per-field setters this case used to call are retired,
+  // because a second way of saying it that only tests use is still a second way
+  // of saying it.
+  nse::app::SnapshotRequest asked = publisher.request();
+  asked.max_tracks = 3;
+  publisher.set_request(asked);
 
   // Before the freeze chunk has merged, nothing is copied - the first half of
   // the copy-once rule, and the reason a panel draws "tracks arriving".
@@ -329,7 +335,8 @@ TEST_CASE("publisher: a track budget that moves is answered by the next "
 
   // AND A BUDGET THAT MOVED IS ANSWERED. A frozen set is a reason not to copy
   // the same picture twice; it is not a reason to leave the slider inert.
-  publisher.request_track_budget(7);
+  asked.max_tracks = 7;
+  publisher.set_request(asked);
   callback(2);
   REQUIRE(publisher.take(frame));
   CHECK(publisher.track_copies() == 2);
@@ -379,9 +386,15 @@ TEST_CASE("publisher: the slice a panel asks for is the slice it gets",
   Scenario scenario = nse_test_app::cask_scenario(64);
   std::unique_ptr<RunSetup> setup = nse_test_app::compile_cask(scenario);
   SnapshotPublisher publisher(read_invariants(*setup, scenario.histories, 8));
-  // Asked BEFORE the run, so every callback answers it.
-  publisher.request_mesh_slice(nse::sim::MeshAxis::x, 5);
-  publisher.request_track_budget(3);
+  // Asked BEFORE the run, so every callback answers it. Every field is named,
+  // which is what C-D1's "one value" buys and what
+  // `-Wmissing-field-initializers` is right to insist on: a request half filled
+  // in is a combination the UI never asked for.
+  nse::app::SnapshotRequest whole;
+  whole.mesh_axis = nse::sim::MeshAxis::x;
+  whole.mesh_index = 5;
+  whole.max_tracks = 3;
+  publisher.set_request(whole);
 
   RunOptions opts;
   opts.threads = 3;

@@ -4031,3 +4031,91 @@ mode A's cost per voxel. Measured with the hidden `[measure]` instrument in
 tests/app/test_measurements.cpp, which gates nothing. GPU storage is a later
 part's and is not claimed here; `run_footprint` is the engine's figure and does
 not include any of this staging.
+
+G6d - The track picture: what it draws and what it does not (2026-09-16)
+------------------------------------------------------------------------
+A SEGMENT'S ENERGY IS ITS END VERTEX'S, SO THE PICTURE IS FLAT LINE PAIRS AND
+NOT A LINE STRIP. The recorder pushes the vertex beside the flux score that
+booked it, and that vertex is the segment's ENDPOINT - so the segment ARRIVING
+at a vertex carries that vertex's energy (track_recorder.hpp, pinned against a
+binned flux tally in test_track_flight.cpp). A strip with per-vertex colour
+interpolates between two vertices, so after a Compton scatter it would paint the
+outgoing segment partly at the energy the incoming one was booked at. Both ends
+of a drawn segment therefore carry the same number, and the buffer is flat
+GL_LINES pairs: two tracks cannot be joined by accident, because there is no
+edge between them to draw.
+A ONE-VERTEX TRACK CONTRIBUTES NO SEGMENT AND IS STILL COUNTED AND STILL
+INSPECTABLE. Every kept track has at least its entry vertex, so this is a track
+the picture lists and draws no line for, and the buffer reports how many of them
+there are rather than quietly showing fewer paths than the panel names. A
+zero-length segment - two successive vertices landing on the same point once
+converted to float, which a short scored move is enough for - is kept as it is:
+it is what the recorder recorded.
+AN UNREPRESENTABLE VERTEX CLEARS THE WHOLE PICTURE, prefix included, with a
+message. The rule the shell wireframe already keeps: a representable subset
+shown as the whole picture is a viewer telling a lie about where a particle
+went. The two GL size conversions are checked at the same door and refuse the
+same way.
+THE INTENSITY RANGE IS THE RUN'S AND IS A PER-RUN CONSTANT. The top is the
+largest energy the scenario's source can emit (its energy, or a Watt spectrum's
+maximum) and the bottom is the scenario's transport cutoff, read once off the
+compiled run. A range derived from the payload would repaint every track the
+moment the display budget moved. A segment outside the range is CLAMPED - a
+secondary above the source's top and a neutron carried below the cutoff by its
+data window are both real - and the mapping is logarithmic, because the range
+really does span decades. INTENSITY IS PRESENTATION: no unit, no error bar, and
+no colour standing in for a number the panel should print.
+A DEGENERATE RANGE DRAWS EVERY SEGMENT AT FULL INTENSITY AND SAYS SO. Equal
+endpoints, a cutoff at or below zero (the scale is logarithmic, so zero has no
+place on it), a top below the bottom and a non-finite either are all scenarios a
+user can type. Every one of them is a picture of the PATHS with no claim about
+their energies, never a non-finite attribute handed to GL; the panel prints the
+reason. A non-finite segment energy over a usable range reads as the bottom.
+THE CAMERA IS NEVER MOVED BY A PAYLOAD. `ViewportState::resolve` treats any
+bounds change as a presentation change - it refits, cancels the drag in flight
+and drops the user's pose - so the bounds it is handed are a PER-RUN CONSTANT,
+built with the run's other spatial invariants as the union of the shell bounds
+and the mesh box. A track vertex outside that union is DRAWN and is simply not
+framed by Reset; a source born in unclaimed space is what produces one. That is
+a display limit, stated rather than worked around, because the alternative -
+framing on the payload - snatches the camera the moment the first tracks arrive,
+again when a cancelled run re-copies the set, and again on every budget change.
+THE TRACK BUFFER IS REBUILT ONLY WHEN THE PICTURE CHANGES, and its key is the
+RETAINED payload handle plus the run identity plus the render mapping. A raw
+pointer comparison would not be identity - a released payload's address can be
+handed straight back by the allocator - so the key holds the payload alive.
+Fade, intensity and camera gestures are shader uniforms over attributes already
+in the buffer, so a progress-only callback, a slider and a drag all leave the
+upload count where it was. A New, an Open or a dropped run uploads an EMPTY
+buffer, which is what stops old tracks outliving the scenario they belong to.
+FADE IS OFF BY DEFAULT AND ITS CLOCK IS PRESENTATION TIME. The recorder stores
+no physical time and none is invented: the sweep runs over TRACK ORDER, with a
+pause and a reset, and a frozen set stays fully lit through a long run unless
+the user asks otherwise. A frame duration that is not a finite positive number
+is ignored rather than allowed to poison the clock.
+THE PANEL'S QUANTITIES ARE DISTINCT AND NONE IS DERIVED FROM ANOTHER: the
+history gate, the two vertex caps, the recorder's own track and vertex totals,
+its two drop counters, and what the display budget omitted. A cap that cost the
+picture vertices and a budget that showed fewer tracks are two different
+sentences. A track's START energy is its ENTRY VERTEX's, read from the payload
+rather than stored a second time on the track.
+TWO STATES THE PAYLOAD ALONE CANNOT ANSWER, and the panel reads the RUN STATE
+for both. `TracksSnapshot::complete` is false on a collected run that was
+cancelled before the freeze, so a panel reading it raw would say "arriving"
+about a run nothing is going to add to; and `RunController::refresh_pending()`
+never clears after a run that THREW, so an "updating" label hung on it would be
+permanent. The derived state takes the run state as well, and a failed run is
+labelled failed with no picture claimed for it.
+THE TRACKS PANEL IS INVISIBLE TO AN EXISTING imgui.ini. The default dock layout
+is built only when the dock root is empty, so a user with a layout from a
+previous session does not get the new panel until they delete it. That is the
+standing O7 item, unchanged by this part and NAMED rather than inherited: the
+reset/migration lands with the heatmap panel, which has the same problem.
+MEASURED, NOT ASSUMED (on this container, with the hidden `[measure]`
+instrument, which gates nothing). Building the segment buffer at the recorder's
+DEFAULT caps - 8 tracks of 2,500 vertices, i.e. the 20,000-vertex total cap a
+scenario gets by flipping `[tracks] enabled` on - costs 0.74 ms and stages
+1.28 MB (and the same again on the GPU). A payload a hundred times larger - 800
+tracks, 2,000,000 vertices - costs 127 ms and stages 128 MB. It is a per-EVENT
+cost and not a per-frame one: the buffer is rebuilt only when the upload key
+moves, which a camera gesture, a fade and a progress-only callback do not.

@@ -24,24 +24,6 @@ void SnapshotPublisher::set_request(const SnapshotRequest &request)
   request_ = request;
 }
 
-void SnapshotPublisher::request_mesh_slice(sim::MeshAxis axis,
-                                           std::size_t index)
-{
-  // THE PAIR UNDER ONE LOCK, which is what the three atomics could not do: the
-  // axis and its index are one statement about which plane is wanted, and a
-  // callback landing between two stores of them answered with a plane nobody
-  // asked for.
-  const std::lock_guard<std::mutex> lock(request_mu_);
-  request_.mesh_axis = axis;
-  request_.mesh_index = index;
-}
-
-void SnapshotPublisher::request_track_budget(std::size_t max_tracks)
-{
-  const std::lock_guard<std::mutex> lock(request_mu_);
-  request_.max_tracks = max_tracks;
-}
-
 void SnapshotPublisher::on_progress(const sim::RunProgress &progress,
                                     const transport::Tallies &tallies,
                                     const transport::Instrumentation &instr)
@@ -64,8 +46,8 @@ void SnapshotPublisher::on_progress(const sim::RunProgress &progress,
     // A FROZEN SET IS A REASON NOT TO COPY THE SAME PICTURE TWICE; IT IS NOT A
     // REASON TO IGNORE THE UI. The recorder's tracks stop changing at the
     // freeze - what the UI asked to SEE of them does not, and a budget the
-    // publisher answered once and then ignored would leave
-    // `request_track_budget` a request in name only. So a budget that MOVED
+    // publisher answered once and then ignored would leave the track budget a
+    // request in name only. So a budget that MOVED
     // since the standing copy is answered by taking the set again; one that
     // did not still costs nothing, which is what keeps an ordinary run at
     // exactly one copy.

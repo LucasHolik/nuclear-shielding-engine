@@ -100,6 +100,13 @@ public:
   // any GL work - and it is a DIFFERENT lock from the publish mutex, so a frame
   // still never waits on a fill and a merge still never waits on a frame. The
   // two are never nested.
+  //
+  // AND THERE ARE NO PER-FIELD SETTERS BESIDE THEM (Phase 9 D-D7). G6c left
+  // `request_mesh_slice` and `request_track_budget` standing as setters only
+  // the cases called, and G6d retires them: C-D1 says the request travels as
+  // ONE VALUE, and a second way of saying it that only tests use is still a
+  // second way of saying it - the drift G6c spent a review pass removing one
+  // seam over. Nothing about the behaviour changed with them.
   void set_request(const SnapshotRequest &request);
   SnapshotRequest request() const;
   //
@@ -111,10 +118,8 @@ public:
   // copy (`track_copies()`).
   //
   // AND IT IS THE NEXT CALLBACK, WHICH A FINISHED RUN HAS NONE OF: a budget
-  // set after the last callback changes nothing, and the picture stays the
-  // run's last. Recorded in docs/edge_cases.txt rather than left to be found.
-  void request_mesh_slice(sim::MeshAxis axis, std::size_t index);
-  void request_track_budget(std::size_t max_tracks);
+  // set after the last callback changes nothing here, and `RunController::poll`
+  // is what answers it off the collected run instead (C-D2).
 
   const RunInvariants &invariants() const { return invariants_; }
 

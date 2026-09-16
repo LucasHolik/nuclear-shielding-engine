@@ -189,6 +189,21 @@ struct RunInvariants
   // "dose_per_history_<table>").
   std::string mesh_quantity = "none";
 
+  // THE TWO ENDS OF THE TRACK PICTURE'S INTENSITY RANGE (Phase 9 G6d-D3), read
+  // once off the scenario the compiled run carries. The top is the largest
+  // energy this scenario's source can emit (`energy_MeV`, or `watt_e_max_MeV`
+  // under a Watt spectrum) and the bottom is its transport cutoff
+  // (`energy_cutoff_MeV`).
+  //
+  // PER-RUN AND CONSTANT, WHICH IS THE WHOLE POINT. A range derived from the
+  // payload would repaint every track the moment the display budget moved, and
+  // a track that changes colour because a slider did is a picture that cannot
+  // be read. They are plain doubles taken here for the same reason every other
+  // label in this struct is: the observer runs inside the merge critical
+  // section, and what a panel needs to LABEL a number is not a number.
+  double source_top_MeV = 0.0;
+  double energy_cutoff_MeV = 0.0;
+
   // The recorder, when the scenario asked for tracks.
   bool has_tracks = false;
   transport::TrackCaps track_caps;

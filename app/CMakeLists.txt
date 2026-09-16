@@ -30,6 +30,7 @@ add_executable(nse_app
   src/ui/results_panel.cpp
   src/ui/source_panel.cpp
   src/ui/tallies_panel.cpp
+  src/ui/tracks_panel.cpp
   src/ui/viewport_panel.cpp
   src/render/shader.cpp
   src/render/scene_view.cpp
