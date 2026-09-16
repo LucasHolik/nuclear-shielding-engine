@@ -3559,10 +3559,19 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   `request_mesh_slice` carries an axis too, and until the G6c review it did not
   - so a caller moving both at once (which the picking seam G6e adds is exactly
   the caller to do) carried a selection into a plane whose `row` and `col` index
-  different grid axes. The rule belongs to the AXIS, so it lives at both. The
-  PLANE moving along one axis does not spend it: every plane of one stack
-  indexes the same two grid axes, which is what lets a crosshair hold still
-  while a user steps through them.
+  different grid axes. The rule belongs to the AXIS, so it lives at both - as
+  ONE definition (`RunController::set_mesh_axis`) rather than one spelling per
+  door, because a rule written at each door is a rule free to hold at one of
+  them, which is how this defect arrived in the first place.
+  AND IT IS A CHANGE THAT SPENDS IT, NOT A CALL. `request_mesh_axis` spent the
+  voxel on every call until the pass after that review, which is a THIRD rule
+  again: restating the axis the request already carries states nothing new, and
+  a caller that names its current axis beside a pick - the picking seam again -
+  lost the pick it had just been handed. Both doors now spend it only when the
+  axis actually moves, and a case drives each.
+  The PLANE moving along one axis does not spend it either: every plane of one
+  stack indexes the same two grid axes, which is what lets a crosshair hold
+  still while a user steps through them.
 
 * THE APP'S DEFAULT MESH PLANE IS THE MIDDLE ONE, RESOLVED AT `start()` (Phase
   9 G5d-D8). `nse_cli --csv` with no `--mesh-slice` writes the middle plane

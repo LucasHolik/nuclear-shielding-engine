@@ -436,7 +436,8 @@ public:
   // AXIS, not to the call that carried it: a voxel is an index into a plane,
   // and `row`/`col` index different grid axes on each one. Moving the PLANE
   // along an axis keeps it, which is what lets a crosshair hold still while a
-  // user steps through the stack.
+  // user steps through the stack. Both doors call `set_mesh_axis` below rather
+  // than spelling the rule twice.
   void request_mesh_slice(sim::MeshAxis axis, std::size_t index);
   // Turn the mesh a different way up WITHOUT claiming a plane (found in the
   // second review pass). Picking an AXIS is not picking a plane: the panel's
@@ -507,6 +508,19 @@ private:
   // a `RunInvariants`: `start()`, where the count first exists, and
   // `request_mesh_axis`, where the axis it is a count OF changes.
   void resolve_default_mesh_index(const RunInvariants &invariants);
+
+  // "AN AXIS CHANGE SPENDS THE SELECTED VOXEL", AS ONE DEFINITION. Two public
+  // calls carry an axis - `request_mesh_axis` and `request_mesh_slice` - and
+  // the rule is the same at both, so it is written once here rather than
+  // twice there: a rule spelled at each door is a rule free to hold at one of
+  // them, which is the drift G3c-D11 exists to prevent and is exactly how this
+  // one arrived (`request_mesh_slice` shipped without it).
+  //
+  // AND IT IS A CHANGE THAT SPENDS IT, NOT A CALL. Re-asserting the axis the
+  // request already carries states nothing new, and a caller that pushes its
+  // current axis alongside a pick - which the G6e picking seam is exactly the
+  // caller to do - would otherwise throw away the voxel it had just been given.
+  void set_mesh_axis(sim::MeshAxis axis);
 
   // Hand the whole standing request to the publisher and note that a view
   // refresh is owed. ONE FUNCTION, called by every request call: the request

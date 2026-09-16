@@ -713,6 +713,22 @@ TEST_CASE("controller: choosing a slice axis is not choosing a plane",
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_index == 3);
   REQUIRE(drain(controller));
+
+  // AND THE VOXEL RULE AT THIS DOOR, WHICH NO CASE DROVE UNTIL NOW. G6c's own
+  // review fixed `request_mesh_slice`, whose axis did not spend the selection;
+  // this one spent it on EVERY call, which is a different rule again from the
+  // one both headers state. Restating the axis the request already carries
+  // states nothing, and a caller that names its current axis beside a pick -
+  // which the G6e picking seam is exactly the caller to do - would otherwise
+  // throw away the pick it had just been handed.
+  controller.select_mesh_voxel(2, 5);
+  controller.request_mesh_axis(nse::sim::MeshAxis::x);
+  CHECK(controller.request().voxel.selected);
+  CHECK(controller.request().voxel.row == 2);
+  CHECK(controller.request().voxel.col == 5);
+  // ... and a real change spends it, at this door as at the other one.
+  controller.request_mesh_axis(nse::sim::MeshAxis::z);
+  CHECK_FALSE(controller.request().voxel.selected);
 }
 
 // --- G6c: the finished-run refresh -----------------------------------------
