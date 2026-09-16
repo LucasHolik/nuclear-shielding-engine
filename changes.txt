@@ -204,3 +204,107 @@ not run here and remain Lucas's pre-merge checks, as they were at G6b. G6b's own
 native hands-on acceptance is still open and is unaffected by this part. G6d-G6g
 remain outside it: the display budget is a number a later panel will set, and
 G6c ships the seam that answers it.
+
+
+G6c REVIEW - TWO DEFECTS FIXED AND ONE MISSING CASE ADDED
+=========================================================
+
+A read of the change set above against the engine, the panel and the tests.
+The numerical path, the sampler, the selected voxel and the identity against
+`sim::write_mesh_slice_csv` were checked and are correct - the mode-B identity
+was additionally driven end to end on all three axes and holds exactly, and the
+sampler's rules (product within budget, neither extent zero while the other has
+room, strictly increasing indices, first and last representative) were swept
+over every plane shape up to 40 x 40 at every budget to 64 and over the extremes
+to 2^40 with no violation. Two defects and one gap were found.
+
+
+One control could point at a voxel in the wrong plane
+-----------------------------------------------------
+
+- `RunController::request_mesh_axis` spends the selected voxel when the mesh is
+  turned a different way up, because row and col index different grid axes on
+  each axis. `request_mesh_slice` carries an AXIS too and did not spend it, so a
+  caller that moved both at once carried a selection into a plane it was never
+  picked in - the one combination this part exists to make unreachable.
+- Latent today: the Tallies panel's two controls are two calls and the index box
+  passes the axis it already had. The caller that would have tripped it is the
+  picking seam G6e adds, which is the part this one ships the seam for.
+- Fixed at the second door rather than at the caller: the rule belongs to the
+  axis, not to the call that happened to carry it. The plane moving ALONG one
+  axis still keeps the voxel, which is what lets a crosshair hold still while a
+  user steps through a stack.
+
+
+The finished-run refresh re-copied the track set every time
+------------------------------------------------------------
+
+- The publisher re-takes the vertices only when the track budget actually moved,
+  and says so in as many words. The controller's refresh took them again on
+  EVERY refresh - including one asked for by a plane, a budget or a voxel, which
+  cannot have changed them - so dragging the slice box over a finished recording
+  run re-copied the whole picture once a frame, on the UI thread.
+- Fixed by keeping the standing copy when it was taken of the final set and
+  already holds the prefix the budget asks for. That is a comparison against the
+  totals the snapshot already carries, not a remembered number, so no new state
+  was added to hold it.
+
+
+The half of the part that shipped with no case
+-----------------------------------------------
+
+- The committed cask records no tracks, so every controller case ran with a null
+  recorder and the finished-run TRACK refresh was never entered - while
+  docs/edge_cases.txt said it was pinned in test_run_controller.cpp.
+  `RunController::request_track_budget` was called by no case at all.
+- Added one case that enables tracks, drives a real run to completion and then
+  asserts the budget is answered off the run's own recorder, the totals it is a
+  part of survive it, the kept set is a prefix with its own vertices, a budget
+  larger than the set is the whole set, and a MESH control does not re-take the
+  payload - that last by the identity of the shared pointer, so the copy rule is
+  counted rather than argued.
+- The axis-spend above is asserted in the existing refresh case, at both doors.
+- Both new assertions were confirmed to FAIL against the unfixed code before the
+  fixes went back in.
+- Catch floor 759 -> 760, recounted with `--list-tests`. The [threads] floor is
+  unchanged at 41: neither addition carries the tag.
+
+
+What was NOT changed, and what was checked and left alone
+----------------------------------------------------------
+
+- `SnapshotPublisher::request_mesh_slice` and `request_track_budget` survive as
+  per-field setters that only cases now call. They are safe - each writes its
+  fields under the one request lock, so no half-changed combination is readable
+  - but they are a second way to say what C-D1 says travels as one value. Left
+  for G6d, which is the part that decides whether the publisher keeps a request
+  surface of its own at all.
+- `refresh_pending()` stays true forever after a run that THREW, which its own
+  case pins deliberately (the flag is not spent on a run that cannot answer it).
+  A panel drawing it as "updating" would say so permanently on a failed run; no
+  panel reads it yet, and the honest fix is a panel-side one.
+- `start()` calls `poll()`, which can take a full refresh of a run `start()`
+  then discards. One wasted fill per Run press, and only when a control moved
+  since the last poll. Left: clearing the flag earlier would lose a refresh
+  owed to the still-finished run when the press is REFUSED.
+- `TracksSnapshot::complete` reads false on a collected run that was cancelled
+  before the freeze until some refresh flips it to true, so the same finished
+  state has two answers depending on whether a control moved. Documented
+  behaviour, no panel reads the flag, and correcting it per frame would put work
+  in `poll()` that nothing asked for.
+- The mode-B fold is compared with the CSV writer only through this review's
+  own probe; the committed identity case is mode A, because the committed cask's
+  mesh is. Worth a case when G6e gives mode B a panel.
+
+
+Validation of the review's own changes
+---------------------------------------
+
+- engine-headless (Release, app OFF): 806/806, up from 805 by the one new case.
+- Debug (app OFF), the per-history energy-conservation assertion live: green.
+- lint: clang-format 22.1.8 over 287 files, ruff 0.16.1, and all three
+  thread-safety drivers.
+- NOT run here: the app-ON arms (build-test, app-smoke, debug-build - this
+  container has no wayland-scanner for GLFW), the Mac and Windows runners and
+  both sanitiser jobs. The changed code is app/core and one test file, all of
+  which the headless arms build and run.
