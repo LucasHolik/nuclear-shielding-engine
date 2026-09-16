@@ -568,26 +568,36 @@ void RunController::drop_run()
   refresh_pending_ = false;
 }
 
-void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
+void RunController::set_mesh_axis(sim::MeshAxis axis)
 {
-  // AN AXIS CHANGE SPENDS THE VOXEL HERE TOO (found reviewing G6c).
-  // `request_mesh_axis` is where a panel turns the mesh a different way up, and
-  // it spends the selection for a reason that is about the AXIS and not about
-  // which call carried it: `row` and `col` index (y, z) on x and (x, y) on z,
-  // so a selection that survived an axis change is a voxel belonging to neither
-  // plane - the one combination C-D1 exists to make unreachable. This call
-  // carries an axis as well, so the rule has to live at both doors or it holds
-  // only while every caller in front of it happens to pass the axis it already
-  // had.
+  // THE RULE, AND IT IS ABOUT THE AXIS RATHER THAN ABOUT WHICH CALL CARRIED IT
+  // (found reviewing G6c, and made one definition in the pass after): `row` and
+  // `col` index (y, z) on x and (x, y) on z, so a selection that survived an
+  // axis change is a voxel belonging to neither plane - the one combination
+  // C-D1 exists to make unreachable.
   //
-  // THE PLANE MOVING ALONG ONE AXIS DOES NOT SPEND IT, and that is the whole
-  // distinction: every plane of one stack indexes the same two grid axes, so a
-  // crosshair holds still while the user steps through planes. It is
+  // A CHANGE SPENDS IT; A RESTATEMENT DOES NOT. `request_mesh_axis` used to
+  // spend the voxel on every call, which is a different rule from the one both
+  // headers state and from the one `request_mesh_slice` applies - and it costs
+  // a caller that names the axis it already has, alongside a pick, the pick.
+  //
+  // THE PLANE MOVING ALONG ONE AXIS DOES NOT SPEND IT EITHER, and that is the
+  // whole distinction: every plane of one stack indexes the same two grid axes,
+  // so a crosshair holds still while the user steps through them. It is
   // `drop_run`'s rule one level down - an index is only an index OF something,
   // and what this one is an index of is the AXIS rather than the plane.
-  if(axis != request_.mesh_axis)
-    request_.voxel = MeshVoxelSelection{};
+  if(axis == request_.mesh_axis)
+    return;
+  request_.voxel = MeshVoxelSelection{};
   request_.mesh_axis = axis;
+}
+
+void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
+{
+  // THE AXIS FIRST, through the one definition: this call carries an axis as
+  // well as a plane, so the rule has to reach it or it holds only while every
+  // caller in front of it happens to pass the axis it already had.
+  set_mesh_axis(axis);
   request_.mesh_index = index;
   mesh_index_chosen_ = true;
   publish_request();
@@ -598,7 +608,16 @@ void RunController::request_mesh_axis(sim::MeshAxis axis)
   // NO `mesh_index_chosen_` HERE, and that is the whole of it: an axis is not a
   // plane. What the user has CHOSEN is carried across unchanged; what they have
   // not chosen is re-resolved for the axis they are now looking at.
-  request_.mesh_axis = axis;
+  //
+  // AND THE SELECTED VOXEL GOES WITH THE PLANE IT WAS PICKED IN, through the
+  // ONE definition `request_mesh_slice` also calls: turning the mesh a
+  // different way up changes what `row` and `col` MEAN - on x they index
+  // (y, z) and on z they index (x, y) - so a selection carried across is a
+  // voxel the user never pointed at, in a plane they were not looking at.
+  // Spent for the same reason `drop_run` spends the plane: an index is only an
+  // index OF something. Restating the axis the request already carries spends
+  // nothing, which is the half `set_mesh_axis` exists to get right.
+  set_mesh_axis(axis);
 
   // AND IT IS RESOLVED THE MOMENT THE AXIS MOVES, not only at the next start().
   // The plane count exists from the first compiled run onwards, so a default
@@ -611,13 +630,6 @@ void RunController::request_mesh_axis(sim::MeshAxis axis)
   if(const RunInvariants *compiled = invariants(); compiled != nullptr)
     resolve_default_mesh_index(*compiled);
 
-  // AND THE SELECTED VOXEL GOES WITH THE PLANE IT WAS PICKED IN. Turning the
-  // mesh a different way up changes what `row` and `col` MEAN - on x they index
-  // (y, z) and on z they index (x, y) - so a selection carried across is a
-  // voxel the user never pointed at, in a plane they were not looking at. Spent
-  // here for the same reason `drop_run` spends the plane: an index is only an
-  // index OF something.
-  request_.voxel = MeshVoxelSelection{};
   publish_request();
 }
 
