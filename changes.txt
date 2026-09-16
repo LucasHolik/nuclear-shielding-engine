@@ -308,3 +308,94 @@ Validation of the review's own changes
   container has no wayland-scanner for GLFW), the Mac and Windows runners and
   both sanitiser jobs. The changed code is app/core and one test file, all of
   which the headless arms build and run.
+
+
+G6c SECOND REVIEW - ONE DEFECT FIXED, THE REST CHECKED AND LEFT ALONE
+=====================================================================
+
+An independent read of the whole G6c change set - the sampler, the bounded
+plane copy, the exactly copied voxel, the request seam, the finished-run
+refresh, the panel and the cases - against the engine it reads and the CSV
+writer it claims identity with. One defect was found and fixed; everything
+else below is what was checked and why it stands.
+
+
+An axis restated threw away the user's selected voxel
+-----------------------------------------------------
+
+- `RunController::request_mesh_axis` spent the selected voxel on EVERY call,
+  not only when the axis moved. Both its own header and `request_mesh_slice`'s
+  state the rule as belonging to an axis CHANGE, and `request_mesh_slice`
+  applies it that way - so the two doors were running two different rules, and
+  neither matched what the headers and docs/edge_cases.txt said.
+- What it costs: a caller that names the axis it already has alongside a pick
+  loses the pick. That is exactly the shape of the picking seam G6e adds, and
+  exactly the caller the first review named when it fixed the OTHER door. It is
+  latent in the shipped app for the same reason that one was: the Tallies
+  panel's combo only calls on a change.
+- Fixed as ONE definition rather than a second spelling. The rule now lives in
+  a private `set_mesh_axis`, which both public calls go through; a rule written
+  once at each door is a rule free to hold at one of them, which is how this
+  arrived. No behaviour changed for a real axis change, at either door.
+- Driven by two assertions added to the existing axis case - the door that had
+  no case for the voxel at all. Both were confirmed to FAIL against the unfixed
+  code and pass after it. No new case, so the Catch floor stays 760 and the
+  [threads] floor 41.
+
+
+What was checked and found correct
+-----------------------------------
+
+- The sampler. `choose_mesh_display` and `sampled_index` were swept
+  exhaustively over every plane shape to 48 x 48 at every budget to 80, and
+  over the extremes (1 x 4,000,000, 2^20 dimensions, budgets to 2^40 and either
+  side of the no-cap value), against seven properties: never more than the
+  plane, never over budget, neither extent zero while the other has room, the
+  whole plane whenever it fits, a zero budget empty, and the spread rule
+  strictly increasing with the first and last voxels representative. Also
+  against MAXIMALITY, which the first review did not assert: at the chosen
+  shape neither another row nor another column would have fitted in the budget.
+  No violation.
+- The numbers. `read_voxel` reproduces `sim::write_mesh_slice_csv`'s two rules
+  mode for mode, including the worst-contributing-bin diagnostic over the same
+  bins under the same `> 0.0` test, and folds over edges the tally and the spec
+  hold identically.
+- The refresh. A finished run's refreshed frame was compared field by field
+  against a frame filled the publisher's way from the same master tallies and
+  the same request, over four arms - mode A and mode B, tracks on and off - and
+  is identical, the selected voxel's spectrum and the figure of merit included.
+- Thread safety. The request crosses under its own mutex, never nested with the
+  publish one and never held across a fill; the UI-thread master read is fenced
+  by a join; the observer-side members are serialised by the merge lock. No new
+  unsynchronised pair was found.
+- The snapshot's shown-versus-full extents have exactly one consumer outside
+  the cases - the Tallies panel's sampled line - so there is no reader left
+  treating `rows`/`cols` as the length of `value`.
+- A run of no histories, which would have been the one way to reach a refresh
+  with no frame to refresh, is refused by `validate` before it starts.
+
+
+What was NOT changed, and why
+------------------------------
+
+- The Tallies panel no longer warns when the request and the drawn picture
+  disagree. That window still exists - a live run between a request and its
+  next callback, and a FAILED run, which `can_refresh` refuses forever - but
+  the label prints the FRAME's own plane, so it describes what is drawn
+  correctly in both, and the export is refused in both. Left as it stands.
+- `refresh_pending()` standing true forever after a failed run, `start()`'s one
+  wasted fill, `TracksSnapshot::complete` reading false on a cancelled run
+  until a refresh flips it, and the publisher's surviving per-field setters are
+  all as the first review recorded them. Re-read here and still agreed with.
+
+
+Validation of this review's own change
+---------------------------------------
+
+- engine-headless (Release, app OFF) on this container: 806/806 ctest, 760
+  Catch cases and 41 [threads] cases, counted with `--list-tests`.
+- The [app] tag re-run after the fix: 129 cases, 26,513 assertions, green.
+- NOT run here: Debug, the app-ON arms (this container has no wayland-scanner
+  for GLFW), lint, the Mac and Windows runners and both sanitiser jobs. The
+  change is one private function in app/core and two assertions in one test
+  file, all of which the headless arm builds and runs.
