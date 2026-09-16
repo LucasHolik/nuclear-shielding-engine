@@ -8,6 +8,7 @@
 #include "ui/run_panel.hpp"
 #include "ui/source_panel.hpp"
 #include "ui/tallies_panel.hpp"
+#include "ui/tracks_panel.hpp"
 #include "ui/viewport_panel.hpp"
 
 #include <array>
@@ -71,6 +72,12 @@ public:
   }
   void focus_viewport(); // bounded windowed camera exercise
 
+  // The Tracks panel's presentation state, which the frame loop advances and
+  // hands to the renderer as uniforms (G6d-D4). The same shape
+  // `viewport_request()` already has one accessor up: the panel owns the
+  // control, main owns the clock and the draw.
+  TrackDisplay &track_display() { return tracks_panel_.display(); }
+
   // --- the scripted pass's two hooks (Phase 9 G5-D8) ------------------------
 
   // Focus one panel per turn, so a headless pass that touches nothing does not
@@ -128,7 +135,7 @@ public:
     long calls = 0;
     long bodies = 0;
   };
-  static constexpr std::size_t kPanelCount = 10;
+  static constexpr std::size_t kPanelCount = 11;
   const std::array<PanelCoverage, kPanelCount> &coverage() const
   {
     return coverage_;
@@ -151,6 +158,7 @@ private:
     kPhysics,
     kTallies,
     kFiles,
+    kTracks,
     kPanelEnumCount
   };
   static_assert(static_cast<std::size_t>(kPanelEnumCount) == kPanelCount);
@@ -176,6 +184,7 @@ private:
   SourcePanel source_panel_;
   PhysicsPanel physics_panel_;
   TalliesPanel tallies_panel_;
+  TracksPanel tracks_panel_;
 
   // Rolling frame-time history (milliseconds).
   std::array<float, 512> frame_times_ms_{};
@@ -191,7 +200,8 @@ private:
                                                     {"Source", 0, 0},
                                                     {"Physics & VR", 0, 0},
                                                     {"Tallies", 0, 0},
-                                                    {"Files", 0, 0}}};
+                                                    {"Files", 0, 0},
+                                                    {"Tracks", 0, 0}}};
   // Frames spent on each panel before the focus moves on. Long enough that a
   // panel is genuinely the selected tab for a few frames, short enough that a
   // 200-frame budget walks the whole set several times: one full cycle is
@@ -201,7 +211,10 @@ private:
   // A14: 45 frames fails, 46 passes). NOT refused at the flag (G5f-D1): the
   // minimum is a product of two private constants of this class, and a refusal
   // would put a third copy of the arithmetic in main() for the sake of a pass
-  // nobody runs short on purpose.
+  // nobody runs short on purpose. G6d's eleventh panel moves the arithmetic
+  // with it: one cycle is 55 frames, the last panel is first named on frame 50,
+  // and `--camera-smoke` takes the focus at frame 70 - so the two instruments
+  // still fit inside one another rather than one starving the other.
   static constexpr int kFocusDwellFrames = 5;
   int focus_frame_ = 0;
   // How many frames draw() has completed. The first is the one the counter

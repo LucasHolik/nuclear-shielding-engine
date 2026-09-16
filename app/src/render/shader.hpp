@@ -20,6 +20,7 @@ public:
 
   // `m` is a column-major 4x4 matrix.
   void set_mat4(const char *name, const float *m) const;
+  void set_float(const char *name, float value) const;
 
 private:
   GLuint program_ = 0;
