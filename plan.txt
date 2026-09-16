@@ -1036,10 +1036,12 @@ As landed:
     separate and the two are never nested, so a frame still never waits on a
     fill and a merge never waits on a frame. The controller keeps the standing
     request and remains where the default plane is resolved, so G5d-D8's
-    axis-versus-plane distinction is intact; an axis change now also spends the
+    axis-versus-plane distinction is intact; an axis CHANGE now also spends the
     voxel, because `row`/`col` index different grid axes on each - at BOTH
     doors that carry an axis (`request_mesh_axis` and `request_mesh_slice`),
-    which the review below closed.
+    through ONE private definition (`set_mesh_axis`) rather than one spelling
+    per door. The first review below closed the door that did not spend it; the
+    second closed the one that spent it on every call rather than on a change.
   - THE FINISHED-RUN REFRESH. `RunController::poll()` services at most one
     refresh per frame, for a run that is collected, readable and finished, using
     the same pure fill functions the publisher uses and the retained
@@ -1161,6 +1163,17 @@ Review of the landed part (2026-09-15, same day, clean tree):
   - Re-run here: engine-headless Release app OFF 806/806, the same suite in
     Debug app OFF, and lint. changes.txt carries the four things checked and
     deliberately left alone.
+  - SECOND REVIEW, ONE MORE DEFECT. `request_mesh_axis` spent the selected
+    voxel on EVERY call rather than on a change - a third rule again, matching
+    neither header nor the other door - so a caller naming its current axis
+    beside a pick lost the pick, which is the G6e picking seam's own shape.
+    Fixed as one private definition both doors call; two assertions added to
+    the existing axis case (the door that had none for the voxel), confirmed to
+    fail against the unfixed code. No new case: floors stay 760 and 41. The
+    sampler was additionally swept for MAXIMALITY - at the chosen shape neither
+    another row nor another column fits the budget - and the refreshed frame was
+    compared field by field against a publisher-filled one over mode A/B and
+    tracks on/off and is identical. changes.txt carries the rest.
 
 Open gate - what has NOT been run here:
   - The Mac runner, the Windows runner and the `asan-ubsan` job are Lucas's, as
