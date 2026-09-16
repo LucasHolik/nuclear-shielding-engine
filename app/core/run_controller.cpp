@@ -226,13 +226,31 @@ void RunController::refresh_frame()
   // "short of the history gate" remain questions for `progress` and the
   // invariants, not for that flag. A run that recorded nothing leaves the
   // frame's track payload exactly as it was: null.
+  //
+  // AND THE COPY-ONCE RULE HOLDS ON THIS SIDE TOO (found reviewing G6c). A
+  // refresh is asked for by whatever control moved - a plane, a display budget,
+  // a voxel - and re-taking the vertices for a MESH control would be the
+  // per-call cost G4-O4 warns about, arriving on the UI thread instead of the
+  // worker's. The standing copy already answers the request when it was taken
+  // of the final set and holds exactly the prefix this budget asks for; that is
+  // a COMPARISON rather than a remembered number, because `decimate_tracks`
+  // keeps `min(max_tracks, total)` of the recorder's own order and records the
+  // total it kept them out of.
   if(const transport::TrackRecorder *recorder = setup_->recorder();
      recorder != nullptr)
   {
-    auto copied = std::make_shared<TracksSnapshot>();
-    decimate_tracks(*copied, *recorder, request_.max_tracks);
-    copied->complete = true;
-    frame_->tracks = std::move(copied);
+    const TracksSnapshot *standing = frame_->tracks.get();
+    const bool answered =
+        standing != nullptr && standing->complete &&
+        standing->tracks.size() ==
+            std::min(request_.max_tracks, standing->total_tracks);
+    if(!answered)
+    {
+      auto copied = std::make_shared<TracksSnapshot>();
+      decimate_tracks(*copied, *recorder, request_.max_tracks);
+      copied->complete = true;
+      frame_->tracks = std::move(copied);
+    }
   }
 }
 
@@ -552,6 +570,23 @@ void RunController::drop_run()
 
 void RunController::request_mesh_slice(sim::MeshAxis axis, std::size_t index)
 {
+  // AN AXIS CHANGE SPENDS THE VOXEL HERE TOO (found reviewing G6c).
+  // `request_mesh_axis` is where a panel turns the mesh a different way up, and
+  // it spends the selection for a reason that is about the AXIS and not about
+  // which call carried it: `row` and `col` index (y, z) on x and (x, y) on z,
+  // so a selection that survived an axis change is a voxel belonging to neither
+  // plane - the one combination C-D1 exists to make unreachable. This call
+  // carries an axis as well, so the rule has to live at both doors or it holds
+  // only while every caller in front of it happens to pass the axis it already
+  // had.
+  //
+  // THE PLANE MOVING ALONG ONE AXIS DOES NOT SPEND IT, and that is the whole
+  // distinction: every plane of one stack indexes the same two grid axes, so a
+  // crosshair holds still while the user steps through planes. It is
+  // `drop_run`'s rule one level down - an index is only an index OF something,
+  // and what this one is an index of is the AXIS rather than the plane.
+  if(axis != request_.mesh_axis)
+    request_.voxel = MeshVoxelSelection{};
   request_.mesh_axis = axis;
   request_.mesh_index = index;
   mesh_index_chosen_ = true;
