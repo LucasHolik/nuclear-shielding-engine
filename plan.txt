@@ -1373,11 +1373,13 @@ Open gate - what has NOT been run here:
 G6e - HEATMAP VALUES, COLOURS AND PICKING
 .......................................
 
-Status: G6-S10/S11 IMPLEMENTED (2026-09-17). The gate stays OPEN for the
-platforms this container cannot run. [CONDENSED 2026-09-17: the readiness
-findings E-R1..E-R11 and the full E-D1..E-D9 contracts were spent once the part
-landed. They survive in git history at 7f8b278 (readiness). What remains here is
-what G6f depends on, the evidence, and what has not been checked.]
+Status: G6-S10/S11 IMPLEMENTED (2026-09-17), reviewed and review-fixed
+(2026-09-17). The gate stays OPEN for the platforms this container cannot run.
+[CONDENSED 2026-09-17: the readiness findings E-R1..E-R11, the full E-D1..E-D9
+contracts and changes.txt itself were spent once the part landed. They survive
+in git history at 7f8b278 (readiness), 22d9df5 (implementation) and d55f5d7
+(the change log). What remains here is what G6f depends on, the evidence, and
+what has not been checked.]
 
 As landed:
   - THE PLANE, IN ONE FILE (app/core/mesh_plane). `plane_to_grid` is PROMOTED
@@ -1451,8 +1453,64 @@ Contracts G6f consumes:
   The `HeatmapDisplay` is the panel's, and it does not travel to the publisher.
         A control that DOES need a re-read still goes into `SnapshotRequest`
         with a named controller call (C-D1, D-D7).
+  THE VIEW NAMES THE PLANE ITS NUMBERS ARE OF, which is the FRAME's and not the
+        standing request's, and carries the requested plane beside it as
+        `pending` with its own axis and index (see the review). S12's "label the
+        published plane while a new request is pending" is therefore a panel
+        printing two fields, not a panel comparing two sources.
 
-Evidence (on this container):
+The review (2026-09-17) - one defect fixed:
+  - A FRAME ONE PLANE BEHIND THE CONTROLS WAS LABELLED WITH THE PLANE IT WAS
+    NOT. The publisher fills for the request standing at its last callback and a
+    plane control moves on the UI thread, so for a frame or two the slice in
+    hand is the PREVIOUS plane's - which `SnapshotRequest` already records as a
+    state a panel lives with ("a valid slice of the wrong plane"). The view
+    built its geometry from the REQUEST while taking every number from the
+    SLICE, so `mesh_picture_geometry` correctly refused the pairing and the
+    picture was left with no cells to sit in - while still reporting itself
+    `shown` with the note "Every voxel of this plane is shown", `index` naming
+    the requested plane and the selected voxel carrying the previous plane's
+    (i, j, k) and world centre under it. Reproduced on the review's container
+    before the fix, against the committed cask: a frame filled for z = 0 with
+    voxel (5, 6) selected, read back against a request for z = 4, gave picture
+    `shown`, `index` 4, `cells.available` false and a selected voxel at k = 0,
+    z = -126.875 cm - against the requested plane's mid-plane of 18.125 cm.
+  - Fixed where the sentence is made rather than where it is read: the axis, the
+    index, the plane count, the world rectangle and the cell grid are all read
+    off the SLICE, so the picture is placed where its own numbers are; the plane
+    still on its way is carried as `pending` + `requested_axis`/`requested_index`
+    and the note gains a second sentence naming both. Nothing is blanked - the
+    published plane stays on screen, which is what S12 wanted.
+  - One case added (tests/app/test_heatmap_view.cpp), confirmed to FAIL against
+    the unfixed code on three assertions (`index`, `plane.index` and
+    `cells.available`) and to pass after. Catch floor 790 -> 791, recounted with
+    `--list-tests`; the `[threads]` floor is unchanged at 41 and no process case
+    is added.
+  - One header comment corrected: `heatmap_manual_range` said it refused a range
+    "when the top is not above the bottom", where the code accepts two equal
+    ends and marks them `constant` - the same answer a constant picture gets
+    from the automatic range, and what the case already asserted.
+  - docs/edge_cases.txt carries both.
+
+Left for later parts (checked by the review, deliberately not changed):
+  - The promoted mapping and its extent half, `plane_axes`, the voxel centre's
+    bit-for-bit agreement with the grid, the cell grid and `nearest_shown`'s tie
+    rule, and `pick_mesh_voxel`'s six answered misses: all read against
+    `sim::write_mesh_slice_csv`'s own mapping and `MeshGrid`'s own `voxel_of`,
+    and all correct as landed.
+  - The colour table's construction, its exact ends, the clamped lookup and the
+    two off-ramp colours; the scale rule and every degenerate input it answers.
+  - `make_spectrum_series` is behaviour-preserving for the Results panel: the
+    same `binned` test, the same reserves, the same staircase and the same
+    +inf rule, with the edge copy now taken from the span it was handed.
+  - `view.budget` is the REQUEST's and can be one frame ahead of the counts
+    beside it, the same way the plane could be. It is a control's own value and
+    a panel draws it as one (`tracks_view` does the same with `max_tracks`), so
+    it is left as it is.
+  - `kNoDisplayCap` reaches `view.budget` as `size_t(-1)`; the panel that prints
+    it is G6f's and the spelling of "no cap" is its choice.
+
+Evidence (the implementation, on its own container):
   - Eighteen new headless Catch cases, nine per file. Catch floor 772 -> 790,
     counted with `--list-tests` rather than nudged; the `[threads]` floor does
     NOT move and the contract says so - nothing added is threaded - and no
@@ -1472,6 +1530,27 @@ Evidence (on this container):
     publication figures stand as G6c's, and E-D5's own cost (the cell grid and
     the scalar stream) is measured at G6f with the hidden `[measure]`
     instrument, where there is a picture to measure.
+
+Evidence (the review, on its own container - a SECOND one, so the numbers below
+are not the implementation's re-quoted):
+  - One case added. Catch floor 790 -> 791 and the `[threads]` floor unchanged
+    at 41, BOTH recounted here with `--list-tests` (791 test cases, 41 matching
+    `[threads]`). No process case is added.
+  - Default `scripts/ci-linux.sh` PASSED, all five jobs, on the REVIEWED tree:
+    build-test (Release, -Werror, app ON) 847/847, engine-headless (app OFF)
+    837/837, debug-build (Debug, -Werror, app ON) 847/847, the CLI run on
+    examples/cask.nse and the cross-thread-count CSV comparison, all three
+    app-smoke arms with ELEVEN panel bodies reached in each, zero GL errors and
+    18/18 camera-smoke stages at 128/128 projected regions, and lint
+    (clang-format 22.1.8 over 300 files, ruff 0.16.1 over 55 files, all three
+    thread-safety drivers: 218 classifier assertions, 124 engine sources over 47
+    translation units, 75 self-test assertions). The C++ jobs and the lint job
+    are from one tree; lint was re-run on it with the PINNED tools named to the
+    script, because this container's `ruff` on PATH is 0.15.8.
+  - The new case was confirmed to FAIL against the unfixed code on three
+    assertions and to pass after, so it is a test result rather than a comment.
+  - NOTHING WAS MEASURED HERE. No timing, staging or ceiling figure is claimed
+    by the review; the implementation's are its own and G6c's still stand.
 
 Open gate - what has NOT been run here:
   - The Mac runner, the Windows runner, the Docker runner and both sanitiser
@@ -1507,7 +1586,9 @@ G6f - HEATMAP DRAWING AND VOXEL INSPECTION
        colour texture, legend, linear/log scale and axis/position controls.
        Move the display slice controls from Tallies here; keep tally setup in
        Tallies and one selection state in the controller. Label the published
-       plane while a new request is pending; export remains full resolution.
+       plane while a new request is pending - `HeatmapView` names it and carries
+       `pending` beside it, so this is printing two fields rather than comparing
+       two sources (G6e review). Export remains full resolution.
        Check GL texture limits and allocation-size conversions, and report a
        graphics limit without changing the simulation or its numerical result.
   S13. Show exact voxel coordinates, value and R/diagnostic, plus error-barred

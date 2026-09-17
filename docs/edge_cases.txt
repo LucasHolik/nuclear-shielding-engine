@@ -4216,3 +4216,26 @@ BINS THAT CONTRIBUTED to the fold - a real error bar of a real quantity, and not
 a bound on the folded value's own error, because a spectrum's bins are
 correlated and the tally keeps no covariances. Which of the two a panel is
 holding travels as data, not as a tooltip the panel writes.
+
+G6e review - A frame can be one plane behind the controls (2026-09-17)
+----------------------------------------------------------------------
+THE HEATMAP VIEW NAMES THE PLANE ITS NUMBERS ARE OF, NOT THE ONE THE UI HAS
+ASKED FOR. The publisher fills a frame for the request standing at its last
+callback, and a plane control moves on the UI thread, so for a frame or two the
+slice in hand is the PREVIOUS plane's - the "valid slice of the wrong plane"
+`SnapshotRequest` already records as a state a panel lives with. That picture is
+worth keeping on screen rather than blanking, so the view keeps it and names it:
+the axis, the plane index, the plane count, the world rectangle and the cell
+grid are all read off the SLICE, the plane still on its way is carried beside
+them as `pending` with its own axis and index, and the note says both in the
+user's words. The alternative, taken at first, put one plane's values inside
+another plane's rectangle and labelled one plane's selected voxel with the
+other's index - which is the picture of nowhere `mesh_picture_geometry` refuses
+the pairing over, except that the refusal arrived as a `cells` value with
+nothing to draw while the picture still reported itself `shown`. A panel is not
+asked to notice the difference; it prints what it is handed.
+A TYPED RANGE WHOSE TWO ENDS ARE THE SAME NUMBER IS ACCEPTED, NOT REFUSED. It is
+marked `constant` and drawn at the MIDDLE of the ramp with a note, which is the
+same answer a constant picture gets from the automatic range - a degenerate
+range rather than an unusable one. Only a non-finite endpoint, a top BELOW the
+bottom, and a logarithmic scale's bottom at or below zero are refused.

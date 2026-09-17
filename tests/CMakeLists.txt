@@ -817,7 +817,12 @@ endif()
 # against the tally with mode A's diagnostic named; a SAMPLED picture drawing a
 # neighbour while the selection stays exact; and mode B's per-bin spectrum
 # through the shared builder. 790, counted with `--list-tests` on this host.
-set(NSE_CATCH_CASE_FLOOR 790)
+# THE G6e REVIEW ADDS ONE, in the heatmap's file, and it is the frame that is
+# BEHIND THE CONTROLS: the view named the requested plane over the previous
+# plane's numbers, so a picture that had just been refused a rectangle to sit in
+# still reported itself `shown`. It now names the plane the numbers are of and
+# carries the requested one beside it. 791, recounted with `--list-tests`.
+set(NSE_CATCH_CASE_FLOOR 791)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

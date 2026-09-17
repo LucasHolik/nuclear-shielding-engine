@@ -16,6 +16,9 @@
 //     can be placed on. None of them is a throw and none of them invents a
 //     positive dose;
 //   * THE FIVE EMPTINESSES ARE FIVE SENTENCES, each with its own picture state;
+//   * A FRAME THAT IS BEHIND THE CONTROLS NAMES THE PLANE ITS NUMBERS ARE OF
+//     and carries the requested one beside it, rather than labelling one
+//     plane's values with another plane's index;
 //   * THE DIAGNOSTIC KEEPS ITS NAME AS DATA (E-D7) - mode A's own relative
 //     error and mode B's worst contributing bin are different numbers with
 //     different meanings, and which one a panel is holding cannot be a tooltip
@@ -376,6 +379,61 @@ TEST_CASE("heatmap: five emptinesses are five sentences", "[app][heatmap]")
         std::string("unmeasured"));
   CHECK(nse::app::heatmap_picture_name(HeatmapPicture::shown) ==
         std::string("shown"));
+}
+
+TEST_CASE("heatmap: a frame of another plane is named, not mislabelled",
+          "[app][heatmap]")
+{
+  // THE FRAME IS FILLED FOR THE REQUEST THAT WAS STANDING AT THE PUBLISHER'S
+  // LAST CALLBACK, and a plane control moves on the UI thread - so for a frame
+  // or two the numbers in hand are the PREVIOUS plane's. They are still a real
+  // picture of a real plane and stay on screen (S12's own rule), so what the
+  // view must not do is put them in the REQUESTED plane's rectangle or label
+  // them with its index.
+  SnapshotRequest filled;
+  filled.mesh_axis = MeshAxis::z;
+  filled.mesh_index = 0;
+  filled.voxel = {true, 5, 6};
+  const HeatmapRun run = run_with(nse_test_app::cask_scenario(8), filled);
+
+  SnapshotRequest moved = filled;
+  moved.mesh_index = 4;
+  const HeatmapView view = heatmap_view(RunState::finished, &run.invariants,
+                                        &run.snapshot, moved, HeatmapDisplay{});
+
+  // THE PICTURE IS THE FRAME'S PLANE AND SAYS SO, with the plane on its way
+  // named beside it rather than in place of it.
+  CHECK(view.pending);
+  CHECK(view.index == 0);
+  CHECK(view.requested_index == 4);
+  CHECK(view.note.find("you asked for") != std::string::npos);
+
+  // AND IT IS PLACED WHERE ITS OWN NUMBERS ARE. Built against the requested
+  // plane instead, the geometry and the slice describe different planes,
+  // `mesh_picture_geometry` refuses the pairing - and a picture with no cells
+  // to draw it in was reported as `shown` with nothing saying why.
+  REQUIRE(view.plane.available);
+  CHECK(view.plane.index == 0);
+  REQUIRE(view.cells.available);
+  CHECK(view.cells.rows.size() == view.shown_rows);
+  CHECK(view.cells.cols.size() == view.shown_cols);
+
+  // THE SELECTED VOXEL BELONGS TO THE PLANE THE VIEW NAMES, which is the same
+  // sentence one level down: it is the frame's, so its label must be too.
+  const nse::tally::MeshTally *mesh = run.setup->tallies().mesh();
+  REQUIRE(mesh != nullptr);
+  REQUIRE(view.selected.available);
+  CHECK(view.selected.k == 0);
+  CHECK(view.selected.centre_cm.z == mesh->grid().voxel_centre(5, 6, 0).z);
+
+  // A FRAME THAT HAS CAUGHT UP IS NOT PENDING, and nothing else about it moves.
+  const HeatmapView current =
+      heatmap_view(RunState::finished, &run.invariants, &run.snapshot, filled,
+                   HeatmapDisplay{});
+  CHECK_FALSE(current.pending);
+  CHECK(current.index == 0);
+  CHECK(current.requested_index == 0);
+  CHECK(current.note == view.note.substr(0, current.note.size()));
 }
 
 TEST_CASE("heatmap: the legend names what the engine names and no unit",
