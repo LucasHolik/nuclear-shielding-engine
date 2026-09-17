@@ -3837,9 +3837,12 @@ PHASE 9 G5f — THE GATE AND CLOSE-OUT
   passes on one machine - `--frames 200 --autorun 200` against `--frames 200`
   alone. That difference includes the running-state UI work AND contention
   between transport and software rendering; it does not isolate the cost of
-  `poll()`, snapshot exchange, validation or drawing. Native buffer swaps can
-  also wait for display synchronisation, so a mean near the refresh interval
-  is not a CPU-time measurement. The absolute figure on a native GL context is taken on a Mac by
+  `poll()`, snapshot exchange, validation or drawing. A native buffer swap can
+  still be paced by the platform's compositor even though the app no longer
+  asks to sync with the display (FW-10 turned that off on 2026-09-17, and the
+  native figures recorded before that date are the refresh interval as much as
+  the frame's cost), so a mean near a refresh interval is not a CPU-time
+  measurement. The absolute figure on a native GL context is taken on a Mac by
   hand, in the same sitting as the macOS arm of app-smoke, and goes in the
   record with the machine named. The numbers actually measured are in
   plan_finished.txt's "G5f - CLOSE-OUT" record beside the machine they were
