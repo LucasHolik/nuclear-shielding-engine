@@ -440,6 +440,15 @@ RunInvariants read_invariants(const sim::RunSetup &setup,
     inv.mesh_quantity = sim::mesh_quantity(setup);
   }
 
+  // The track picture's intensity range (G6d-D3), off the scenario and not off
+  // any payload. Read whether or not this run records - a panel that says
+  // "recording off" still says what the range WOULD be, and a case can drive
+  // the rule with no recorder at all.
+  inv.source_top_MeV = scenario.source.spectrum == sim::SpectrumKind::watt
+                           ? scenario.source.watt_e_max_MeV
+                           : scenario.source.energy_MeV;
+  inv.energy_cutoff_MeV = scenario.physics.energy_cutoff_MeV;
+
   if(const transport::TrackRecorder *recorder = setup.recorder();
      recorder != nullptr)
   {

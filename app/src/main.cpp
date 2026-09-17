@@ -11,6 +11,7 @@
 #include "render/scene_view.hpp"
 #include "run_controller.hpp"
 #include "storage_cask.hpp"
+#include "track_view.hpp"
 #include "ui/ui.hpp"
 
 #include <cerrno>
@@ -392,6 +393,11 @@ int main(int argc, char **argv)
     std::vector<nse::sim::ShellSpec> preview_shells;
     nse::app::SceneGeometry preview;
     nse::app::CylinderUploadKey upload_key;
+    // THE TRACK BUFFER IS REBUILT WHEN THIS KEY MOVES AND AT NO OTHER TIME
+    // (G6d-D4): the payload's identity, the run it belongs to and the render
+    // mapping. A progress-only callback, a camera gesture, a fade and an
+    // intensity change all leave it alone.
+    nse::app::TrackUploadKey track_key;
     nse::app::Camera camera;
     nse::app::ViewportState viewport_state;
     nse::app::ResolvedViewport resolved_viewport;
@@ -477,6 +483,10 @@ int main(int argc, char **argv)
         ui.cycle_focus();
       if(camera_smoke && rendered >= 70)
         ui.focus_viewport();
+      // THE FADE'S CLOCK IS PRESENTATION TIME, advanced before the panel draws
+      // so the panel and the picture agree about where the sweep is. It is not
+      // the run's clock and it is not a time base for anything (G2-O7).
+      nse::app::advance_track_fade(ui.track_display(), frame_seconds);
       ui.draw(scene.texture(), scene.limits(), frame_time, materials, preview,
               model, controller, files);
 
@@ -491,28 +501,56 @@ int main(int argc, char **argv)
         preview = nse::app::preview_scene(model.scenario());
       }
       auto selected = controller.scene_selection(preview);
+      // WHICH PAYLOAD THIS FRAME MAY DRAW, decided in the core (G6d-D4): a
+      // working preview suppresses overlays, a payload belonging to another run
+      // is not this picture's, and no run at all draws nothing - which is what
+      // clears the tracks after a New or an Open.
+      auto payload = nse::app::visible_tracks(selected, controller.frame());
+      nse::app::TrackIntensityRange intensity;
+      if(const nse::app::RunInvariants *inv = controller.invariants())
+        intensity = nse::app::track_intensity_range(inv->source_top_MeV,
+                                                    inv->energy_cutoff_MeV);
       if(camera_smoke)
-        selected = {&smoke.fixture(), 0, false};
+      {
+        selected = smoke.selection();
+        payload = smoke.tracks();
+        intensity = smoke.intensity();
+      }
       auto request = ui.viewport_request(window.focused());
       if(camera_smoke && rendered >= 70)
         smoke.input(request);
       if(fb_width <= 0 || fb_height <= 0)
         request.visible = false;
+      // THE FRAMING BOUNDS ARE THE SELECTION'S, AND THEY ARE A PER-RUN CONSTANT
+      // (G6d-D5). `resolve` treats any bounds change as a presentation change -
+      // it refits, cancels the drag in flight and drops the user's pose - so a
+      // payload arriving, growing or being re-taken must never reach here.
       resolved_viewport = viewport_state.resolve(
           camera,
           nse::app::presentation_id(selected.run_id, model.generation()),
-          selected.geometry->bounds, request);
+          selected.framing, request);
       if(request.visible && request.target.valid)
       {
         const auto &frame = resolved_viewport.camera;
         if(upload_key.update(selected.geometry->cylinders, frame.mapping))
           scene.set_cylinders(selected.geometry->cylinders, frame.mapping);
+        if(track_key.update(payload, selected.run_id, frame.mapping))
+          scene.set_track_segments(nse::app::build_track_segments(
+              payload ? *payload : nse::app::TracksSnapshot{}, frame.mapping,
+              intensity));
+        scene.set_track_fade(nse::app::track_fade_uniform(
+            ui.track_display(), payload ? payload->tracks.size() : 0));
         scene.render(request.target, frame);
         if(camera_smoke && rendered >= 70)
           smoke.check(scene, resolved_viewport, request);
-        ui.viewport_message(selected.geometry->message.empty()
-                                ? scene.message()
-                                : selected.geometry->message);
+        // THREE MESSAGES, IN THE ORDER A USER NEEDS THEM. A track buffer that
+        // could not be represented must not blank the shields, and a shield
+        // that could not must not be reported as a track failure - so the
+        // renderer keeps them apart and this picks the most specific one.
+        ui.viewport_message(!selected.geometry->message.empty()
+                                ? selected.geometry->message
+                            : !scene.message().empty() ? scene.message()
+                                                       : scene.track_message());
       }
       glViewport(0, 0, fb_width, fb_height);
       glClearColor(0.06f, 0.06f, 0.07f, 1.0f);

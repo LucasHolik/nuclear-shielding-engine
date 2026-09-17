@@ -83,6 +83,7 @@ add_executable(nse_tests
   app/test_file_model.cpp
   app/test_storage_cask.cpp
   app/test_run_scene.cpp
+  app/test_track_view.cpp
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
   app/test_run_controller.cpp
@@ -755,7 +756,31 @@ endif()
 # case: the committed cask records no tracks, so every controller case ran with
 # a null recorder and the finished-run TRACK refresh was never entered. 760,
 # recounted with `--list-tests`.
-set(NSE_CATCH_CASE_FLOOR 760)
+# G6d ADDS ELEVEN, all in tests/app/test_track_view.cpp and none of them
+# threaded (see the [threads] floor below, which deliberately does not move).
+# TEN ARE THE CORE HALF, driven with no window and no run: the segment's energy
+# being its END vertex's with the first-vertex reading asserted as the control;
+# no segment spanning two tracks, over all four species, a one-vertex track,
+# duplicate positions and budgets of 0, one, a prefix and more than the set; an
+# unrepresentable vertex clearing the WHOLE buffer after a representable prefix;
+# the species table and the intensity rule as one definition, with the ramp's
+# endpoints, both clamps and seven degenerate ranges; the display cost being the
+# builder's own arithmetic; which payload a frame may draw; the upload key
+# moving only when the picture does; the fade clock with its pause, its reset
+# and its wrap; the derived panel state over every picture a run can have,
+# including the collected-but-cancelled payload `complete` reads false on; and
+# the framing union being a PER-RUN CONSTANT, driven through the real
+# `ViewportState` so a payload arriving, growing and being re-taken is shown to
+# leave the pose and the fit alone. THE ELEVENTH IS THE REAL RECORDED RUN,
+# driven through the controller, whose built picture's positions and order are
+# the recorder's own and whose metadata matches `write_tracks_csv`'s rows.
+# 771, counted with `--list-tests` on this host.
+#
+# AND THE TWO MEASUREMENT CASES THE PART ADDS DO NOT COUNT, for the reason
+# G5f's did not: `test_measurements.cpp`'s new case carries `[.]`, so a bare
+# `--list-tests` names no `measure:` case and reports 771 - checked here, not
+# assumed.
+set(NSE_CATCH_CASE_FLOOR 771)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -860,6 +885,12 @@ set(NSE_CATCH_CASE_FLOOR 760)
 # the new read introduces. 41 cases carry the tag: the 39 above plus 1 in
 # tests/app/test_snapshot_publisher.cpp and 1 in
 # tests/app/test_run_controller.cpp.
+# G6d ADDS NONE, AND SAYING SO IS PART OF ITS CONTRACT (D-D8). The payload it
+# consumes is immutable and shared, the request door is unchanged, and the
+# retired per-field setters were UI-thread-only - so nothing the part adds is
+# threaded, and a new case that wanted this tag would mean it had grown a second
+# thread nobody asked it for. 41, unchanged and recounted with
+# `--list-tests "[threads]"`.
 set(NSE_THREADS_CASE_FLOOR 41)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)

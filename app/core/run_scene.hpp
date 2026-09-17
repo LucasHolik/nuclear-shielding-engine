@@ -64,7 +64,28 @@ struct RunScene
   std::size_t unique_surfaces = 0;
   std::size_t materials = 0;
   std::vector<CompiledCellView> cells;
+
+  // WHAT RESET FRAMES, AND IT IS A PER-RUN CONSTANT (Phase 9 G6d-D5). B-D4 said
+  // a later part widens the reset bounds "by passing the union with visible
+  // track/slice bounds through the same bounds input", and read literally
+  // against `ViewportState::resolve` - which treats ANY bounds change as a
+  // presentation change, refits, cancels the drag in flight and drops the
+  // user's pose - that would snatch the camera the moment the first tracks
+  // arrived, again when a cancelled run re-copied the set, and again on every
+  // budget change. So the union is built HERE, once, from what the compiled run
+  // already knows: the shells and the mesh box. It is never a function of a
+  // payload.
+  //
+  // A VERTEX OUTSIDE IT IS DRAWN AND SIMPLY IS NOT FRAMED BY RESET - a source
+  // born in unclaimed space is the case that produces one - and that is a
+  // documented limit in docs/edge_cases.txt rather than a surprise.
+  SceneBounds framing;
 };
+
+// The union of two boxes, as `framing` above is built from. An unavailable
+// input contributes nothing; two unavailable ones are unavailable. Here rather
+// than inline so the rule has a case.
+SceneBounds union_bounds(const SceneBounds &a, const SceneBounds &b);
 
 SceneGeometry preview_scene(const sim::Scenario &scenario);
 RunScene read_run_scene(const sim::RunSetup &setup, std::uint64_t id);
@@ -74,6 +95,10 @@ struct SceneSelection
   const SceneGeometry *geometry = nullptr;
   std::uint64_t run_id = 0; // zero for a working preview
   bool overlays_allowed = false;
+  // What Reset frames for this selection: the run's per-run union above, or a
+  // preview's own shell bounds. Carried BY VALUE so a frame holds no pointer
+  // into a scene that a New or an Open can drop underneath it.
+  SceneBounds framing;
 };
 
 // Run geometry is the default even before the first result callback. A

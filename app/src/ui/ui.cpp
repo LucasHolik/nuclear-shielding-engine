@@ -106,6 +106,14 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
       // this one with no edit at all - which is what A14's coverage assertion
       // rests on.
       ImGui::DockBuilderDockWindow("Files", right_bottom);
+      // AND THE ELEVENTH (G6d). Eight tabs is more than seven and the argument
+      // has not changed: the Tracks panel is a table and a legend a user opens
+      // when they want to know what the picture in the Viewport is, one at a
+      // time. THE LAYOUT IS STILL BUILT ONLY WHEN THE DOCK ROOT IS EMPTY, so
+      // this panel is invisible to anyone with an existing imgui.ini - O7's
+      // reset/migration is G6f's S13 and is NAMED here rather than quietly
+      // inherited.
+      ImGui::DockBuilderDockWindow("Tracks", right_bottom);
       ImGui::DockBuilderFinish(dockspace_id);
     }
   }
@@ -162,6 +170,7 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
   count(kPhysics, physics_panel_.draw(model));
   count(kTallies, tallies_panel_.draw(model, controller));
   count(kFiles, files_panel_.draw(files, model, controller));
+  count(kTracks, tracks_panel_.draw(model, controller));
 
   if(show_imgui_demo_)
   {
