@@ -519,20 +519,36 @@ only thing standing between a user and a wrong answer. Do the box first.
 FW-10 THE APP SYNCS TO THE DISPLAY WITH NO WAY TO TURN THAT OFF, AND ON macOS
       IT COSTS THE INTERACTION ITS SMOOTHNESS
 -------------------------------------------------------------------------------
-Status:   open, not scheduled. Rides FW-9's settings surface when that lands:
-          two more boxes on the same file, not a surface of its own.
+Status:   open, PART LANDED 2026-09-17: the app no longer asks to sync with
+          the display (`glfwSwapInterval(0)`), which is the half that fixed
+          the machine in front of us. The FRAME CAP and both settings boxes
+          are still owed and ride FW-9's settings surface when that lands.
 Owner:    unassigned
 Raised:   2026-09-17 (Lucas, panning the viewport on an M5 MacBook Pro;
           investigated in the same session)
 See also: FW-9 (the settings surface these boxes live on),
-          app/src/platform/window.cpp (`glfwSwapInterval(1)`, the one line),
-          app/core/frame_stats.{hpp,cpp} and G5f-D2 (the frame-time report)
+          app/src/platform/window.cpp (the swap-interval call and its reason),
+          app/core/frame_stats.{hpp,cpp} and G5f-D2 (the frame-time report),
+          docs/edge_cases.txt at the G5f-D2 entry (what a native mean means
+          now that nothing asks the swap to wait)
 
-WHAT HAPPENS. The window asks for vsync when the context is created and nothing
-can change it afterwards - one line, no flag, no setting. On an M5 MacBook Pro,
-panning the viewport hitches badly enough to be the first thing a user notices;
-the same build on Windows with an RTX 4080 does not. A build with the swap
-interval set to 0 fixed it outright (Lucas, 2026-09-17).
+WHAT HAPPENED. The window asked for vsync when the context was created and
+nothing could change it afterwards - one line, no flag, no setting. On an M5
+MacBook Pro, panning the viewport hitched badly enough to be the first thing a
+user notices; the same build on Windows with an RTX 4080 did not. A build with
+the swap interval set to 0 fixed it outright (Lucas, 2026-09-17), and that is
+what now ships: the default is the one this entry argues for, arriving before
+the box that would make it settable, because a default nobody can change is
+still better when it is the right one.
+
+WHAT THAT LEAVES, AND IT IS A REAL COST, NOT A ROUNDING ONE: the loop is
+UNCAPPED. An idle window redraws a wireframe that did not move as fast as the
+machine allows, which on a laptop is battery and fans, and during a run it is
+GUI frames competing with the transport workers for the same cores. Accepted
+deliberately for now - the hitching was the defect a user met, an uncapped
+redraw is one they have to look for - and it is the first thing the cap below
+answers. Anyone reading a power figure off this app before the cap lands is
+measuring that decision.
 
 IT IS NOT THE APP'S WORK, AND THAT WAS MEASURED RATHER THAN ASSUMED. A temporary
 per-stage instrument over the frame loop (Linux, llvmpipe, 400-frame passes, not
@@ -557,10 +573,12 @@ the explanation; not a demonstration of it.
 
 WHAT IT WOULD TAKE (the first three bullets are Lucas's, decided 2026-09-17):
   * TWO BOXES on FW-9's surface: vsync on/off, and a maximum frame rate.
-  * VSYNC DEFAULTS TO OFF, with the reason written at the box - on some
-    machines, macOS especially, syncing to the display costs the interaction
-    its smoothness. This REVERSES what ships today, so it is a decision recorded
-    here and not a default anybody can read off the code.
+  * VSYNC DEFAULTS TO OFF - LANDED 2026-09-17, ahead of the box, as the whole
+    of what this entry has shipped. What the box still owes is the OTHER
+    direction: a user who wants the sync back (a tearing-sensitive display, a
+    machine where it costs nothing) cannot ask for it today, and the reason
+    for the default needs writing where they will read it rather than only in
+    a comment in the platform layer.
   * THE CAP DEFAULTS TO THE DISPLAY'S REFRESH RATE where the platform reports
     one (`glfwGetVideoMode(glfwGetPrimaryMonitor())->refreshRate`), and to a
     fixed figure where it does not. Uncapped is a laptop running its fans to
