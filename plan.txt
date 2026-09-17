@@ -1182,12 +1182,13 @@ Open gate - what has NOT been run here:
 G6d - TRACK RENDERING AND INSPECTION
 ...................................
 
-Status: G6-S8/S9 IMPLEMENTED (2026-09-16). The gate stays OPEN for the
-platforms this container cannot run. [CONDENSED 2026-09-16: the readiness
-findings D-R1..D-R9 and the full D-D1..D-D8 contracts were spent once the part
-landed. They survive in git history at 90564d6 (readiness) and 6864356
-(implementation). What remains here is what later parts depend on, the
-evidence, and what has not been checked.]
+Status: G6-S8/S9 IMPLEMENTED (2026-09-16), reviewed and review-fixed
+(2026-09-17). The gate stays OPEN for the platforms this container cannot run.
+[CONDENSED 2026-09-17: the readiness findings D-R1..D-R9, the full D-D1..D-D8
+contracts and changes.txt itself were spent once the part landed. They survive
+in git history at 90564d6 (readiness), 6864356 (implementation), e479272 (the
+change log) and aee23c3 (the review). What remains is what later parts depend
+on, the evidence, and what has not been checked.]
 
 As landed:
   - THE CORE HALF (app/core/track_view). `build_track_segments` turns one
@@ -1195,20 +1196,23 @@ As landed:
     GL_LINES buffer: a segment is two consecutive vertices of ONE track, both of
     its ends carry that segment's own end-vertex energy and species colour, and
     the track's ORDINAL rides every vertex so fade and intensity are uniforms
-    rather than rebuilds. A one-vertex track contributes no segment and is
-    counted; a zero-length one is kept as the recorder recorded it; one
-    unrepresentable vertex refuses and clears the WHOLE buffer with a message,
-    prefix included. Beside it: one species colour+name table read by the legend
-    and the GPU alike, the logarithmic intensity rule with both clamps and every
-    degenerate range answered, `visible_tracks` (the draw-time visibility
-    decision), `TrackUploadKey` (which RETAINS the payload it compared), the
-    fade clock and its uniforms, and `tracks_view` - the derived panel state.
+    rather than rebuilds. A line strip would interpolate an energy across a
+    collision, which is the reading test_track_flight.cpp asserts is wrong. A
+    one-vertex track contributes no segment and is counted; a zero-length one is
+    kept as the recorder recorded it; one unrepresentable vertex refuses and
+    clears the WHOLE buffer with a message, prefix included. Beside it: one
+    species colour+name table read by the legend and the GPU alike, the
+    logarithmic intensity rule with both clamps and every degenerate range
+    answered, `visible_tracks` (the draw-time visibility decision),
+    `TrackUploadKey` (which RETAINS the payload it compared), the fade clock and
+    its uniforms, and `tracks_view` - the derived panel state.
   - THE FRAMING UNION IS A PER-RUN CONSTANT. `RunScene` gained `framing`, the
     union of the shell bounds and the mesh box, built once in
     `read_run_scene` and carried on `SceneSelection`; main hands THAT to
     `ViewportState::resolve`. No payload reaches the camera, which is what
     D-R3 found `resolve` would otherwise punish on every arrival, re-copy and
-    budget change.
+    budget change. A vertex outside those bounds is DRAWN and simply is not
+    framed by Reset - a documented limit, not a surprise.
   - TWO INVARIANT FIELDS. `read_invariants` reads the source's top energy
     (`energy_MeV`, or `watt_e_max_MeV` under a Watt spectrum) and the
     scenario's `energy_cutoff_MeV` off the compiled run. Per-run and constant,
@@ -1222,8 +1226,10 @@ As landed:
   - THE TRACKS PANEL, registered as the eleventh: the derived state's note, the
     budget box (through the CONTROLLER's request, never the publisher), the
     legend and the intensity endpoints as numbers, the fade controls, the
-    display cost NAMED as display cost, and an inspection table whose end reason
-    is `transport::track_end_name` and whose start energy is the entry vertex's.
+    display cost NAMED as display cost (never `track_reserved_bytes`, which is
+    the ENGINE's reservation and is on the Run panel), and an inspection table
+    whose end reason is `transport::track_end_name` and whose start energy is
+    the entry vertex's.
   - THE PUBLISHER'S PER-FIELD SETTERS ARE RETIRED (D-D7): `request_mesh_slice`
     and `request_track_budget` are gone from `SnapshotPublisher`, the two cases
     that used them go through `set_request`, and no behaviour moved with them.
@@ -1244,81 +1250,113 @@ Contracts later parts consume:
   D-D5. `RunScene::framing` is what Reset frames, and it is built where the
         run's other spatial invariants are. G6f widens it there - never from a
         payload, a slice or a budget.
+  D-D6. `TracksSnapshot::complete` is the RECORDER's fact - did it reach its
+        freeze - and it is what separates a cancelled picture from a finished
+        one. Nothing downstream of the publisher restates it; see the review.
   D-D7. `set_request` / `request()` are the publisher's whole request surface.
         A control G6e/G6f adds goes into `SnapshotRequest` and gets a NAMED
         controller call (C-D1), and never a setter of its own.
   Blending is on for the track pass and off for the wireframe; ordering a
         TRANSPARENT slice against the two is G6f's S13 and is not settled here.
 
-G6d review (2026-09-17) - one defect fixed:
+The review (2026-09-17) - one defect fixed:
   - A CONTROL RELABELLED A CANCELLED RUN'S PICTURE. D-D6 reads
     `TracksSnapshot::complete` to tell "the run ended before the recorded set
-    was complete" from "the recorded set is complete", and D-R9 closed the half
-    where a panel reading it RAW says "arriving" about a run that has ended.
-    The other half was open: `RunController::refresh_frame` stamped that flag
-    TRUE on every re-copy, so the first control to move after a cancelled run -
-    the Tracks panel's own budget box, a plane, an axis, a voxel - turned one
-    sentence into the other, and on this container into "no tracks were
-    recorded" when the cancel landed before the first chunk merged. It was
-    latent until G6d because nothing read the flag.
+    was complete" from "the recorded set is complete", and D-R9 closed only the
+    half where a panel reading it RAW says "arriving" about a run that has
+    ended. The other half was open, and G6c's own notes had named it - "until a
+    refresh flips it" - while recording it closed: `RunController::refresh_frame`
+    stamped the flag TRUE on every re-copy, so the first control to move after a
+    cancelled run - the Tracks panel's own budget box, a plane, an axis, a voxel
+    - turned one sentence into the other, and into "no tracks were recorded -
+    every history this run transported was outside the recorder's history gate"
+    when the cancel landed before the first chunk merged. Latent until G6d,
+    which is the part that made the flag a sentence on screen.
   - Fixed where the claim is made rather than where it is read: the flag is a
-    fact about the RECORDER (did it reach its freeze), a re-decimation of that
-    same recorder cannot change it, so the refresh CARRIES it. With no standing
-    copy the retained progress answers - only a cancel lands a recording run
-    at the refresh with nothing copied.
-  - The same clause was making a cancelled run re-copy its whole track set on
-    every unrelated refresh, which is the UI-thread cost the G6c review removed
-    for finished runs: `complete` is out of the "is the standing copy current"
-    comparison, because `can_refresh()` has joined the worker and the copy a
-    cancel triggers is of the final recorder like any other.
+    fact about the RECORDER, a re-decimation of that same recorder cannot change
+    it, so the refresh CARRIES it. With no standing copy the retained progress
+    answers - only a cancel lands a recording run at the refresh with nothing
+    copied.
+  - The same clause was the "is the standing copy current" test, using
+    `complete` as a proxy for "taken of the final set" - false for a cancelled
+    run, so a stopped run re-copied its whole track set on the UI THREAD at
+    every unrelated refresh, the cost the G6c review removed for finished runs.
+    The proxy is gone: `can_refresh()` has joined the worker, so the standing
+    copy is of the final recorder whatever the flag says.
   - One case added (tests/app/test_track_view.cpp), driven through a real
-    cancelled recording run with the history gate put out of reach so the
-    freeze cannot land first; it was confirmed to FAIL against the unfixed
-    code. Catch floor 771 -> 772, recounted; the `[threads]` floor is unchanged
-    at 41. docs/edge_cases.txt carries both halves - the G6c entry that ran
-    "the whole of the recorder's set" and "complete" together is corrected
-    where it stands.
-  - Checked and deliberately left alone: the segment builder's end-vertex
-    reading and its whole-buffer refusal; the intensity rule and all seven
-    degenerate ranges; the fade clock and its uniforms; the upload key and what
-    it is NOT moved by; `visible_tracks`; the framing union; the renderer's two
-    buffers, their separate messages and the saved GL state; and the panel's
-    distinct quantities. One stale number in `ui.hpp` was corrected: the
-    focus-cycle comment still said the last panel is first named on frame 45
-    with "45 fails, 46 passes" beside the G6d sentence saying 50.
+    cancelled recording run with the history gate put out of reach so the freeze
+    cannot land first. Confirmed to FAIL against the unfixed code - the picture
+    read "empty" where it must read "cancelled" - and to pass after. Catch floor
+    771 -> 772, recounted; the `[threads]` floor is unchanged at 41 and no
+    process case is added. docs/edge_cases.txt carries both halves, and the G6c
+    entry that ran "the whole of the recorder's set" and "complete" together is
+    corrected where it stands.
+  - One stale number corrected in `ui.hpp`: the focus-cycle comment still said
+    the last panel is first named on frame 45, with "45 fails, 46 passes" beside
+    the G6d sentence saying 50.
 
-Evidence:
-  - Eleven new headless Catch cases (tests/app/test_track_view.cpp). Catch
-    floor 760 -> 771, recomputed with `--list-tests` rather than nudged. The
-    `[threads]` floor does NOT move and the contract says so: nothing added is
-    threaded. No process case is added either.
-  - `--camera-smoke` grew three stages in place - no new flag, no job-body
-    edit, no `ci parity` change (D-R7). A synthetic payload of KNOWN geometry
-    (a neutron up the fixture's axis, a photon that bends, a one-vertex
-    electron) is drawn through the production path and checked by the track's
-    OWN colour in projected pixel neighbourhoods, plus the upload count holding
-    still across a camera gesture between the payload arriving and being
-    dropped. Driven here under xvfb + llvmpipe: 18/18 stages, 128/128 projected
-    regions, 330 track pixels at stage 15, 284 after the gesture, 0 after the
-    drop.
-  - MEASURED, and it gates nothing (the hidden `[measure]` instrument). On this
-    container: the segment build at the recorder's DEFAULT caps (8 tracks,
-    20,000 vertices) is 0.74 ms and 1.28 MB staged; a payload a hundred times
-    larger (800 tracks, 2,000,000 vertices) is 127 ms and 128 MB. Per EVENT and
-    not per frame - the buffer is rebuilt only when the upload key moves.
+Left for later parts (checked by the review, deliberately not changed):
+  - The segment builder's end-vertex reading and its whole-buffer refusal; the
+    intensity rule and all seven degenerate ranges; the fade clock and its
+    uniforms; the upload key and what it is NOT moved by; `visible_tracks`; the
+    framing union; the renderer's two buffers, their separate messages and the
+    saved GL state; and the panel's distinct quantities. All correct as written.
+  - The intensity range is not IN the upload key. It is a function of the
+    invariants, which move only with the run identity that IS in the key, so the
+    coupling holds - but it is an invariant nothing asserts. A control that ever
+    makes the range a function of anything else must put it in the key.
+  - `SpectrumKind` is read with a ternary, not a switch, so a THIRD spectrum
+    kind would silently take `energy_MeV` as the range's top. Two kinds exist
+    today; adding one means revisiting `read_invariants`.
+  - `app/core/track_view.hpp` includes `run_controller.hpp` for `RunState`
+    alone, and `scene_view.hpp` includes track_view.hpp - so the renderer
+    transitively sees the controller's header. A header-dependency smell, not an
+    interface one: the renderer touches only `TrackSegments` and
+    `TrackFadeUniform`.
+  - `glBlendFunc` is set for the track pass and not saved/restored (the ENABLE
+    is). Safe today because ImGui's backend sets its own each frame, and it is
+    the same function ImGui uses; G6f's transparent-slice ordering is where this
+    is settled.
+  - A refused track buffer still reports its display cost on the panel, as the
+    cost the picture WOULD have. The viewport carries the refusal message.
+  - `start()`'s one wasted fill per Run press (a G6c carry-over) is unchanged
+    and still deliberate.
+
+Evidence (figures from the reviewed tree, on this container):
+  - Twelve headless Catch cases in tests/app/test_track_view.cpp - eleven from
+    the implementation, one from the review. Catch floor 760 -> 771 -> 772, each
+    step recounted with `--list-tests` rather than nudged. The `[threads]` floor
+    does NOT move and the contract says so: nothing added is threaded.
+  - `--camera-smoke` grew three stages in place - no new flag, no job-body edit,
+    no `ci parity` change (D-R7). A synthetic payload of KNOWN geometry (a
+    neutron up the fixture's axis, a photon that bends, a one-vertex electron)
+    is drawn through the production path and checked by the track's OWN colour
+    in projected pixel neighbourhoods, plus the upload count holding still
+    across a camera gesture between the payload arriving and being dropped.
+    Under xvfb + llvmpipe: 18/18 stages, 128/128 projected regions, 330 track
+    pixels at stage 15, 284 after the gesture, 0 after the drop.
+  - MEASURED, and it gates nothing (the hidden `[measure]` instrument). The
+    segment build at the recorder's DEFAULT caps (8 tracks, 20,000 vertices) is
+    0.74 ms and 1.28 MB staged; a payload a hundred times larger (800 tracks,
+    2,000,000 vertices) is 127 ms and 128 MB. Per EVENT and not per frame - the
+    buffer is rebuilt only when the upload key moves.
   - Default `scripts/ci-linux.sh` PASSED, all five jobs: build-test (Release,
-    -Werror, app ON) 827/827, engine-headless (app OFF) 817/817, debug-build
-    (Debug, -Werror, app ON) 827/827, the CLI and cross-thread CSV checks, all
+    -Werror, app ON) 828/828, engine-headless (app OFF) 818/818, debug-build
+    (Debug, -Werror, app ON) 828/828, the CLI and cross-thread CSV checks, all
     three app-smoke arms with ELEVEN panel bodies reached in each and zero GL
     errors (data present, data absent, `--camera-smoke`), and lint
-    (clang-format 22.1.8, ruff 0.16.1, all three thread-safety drivers).
+    (clang-format 22.1.8, ruff 0.16.1, all three thread-safety drivers: 218
+    classifier assertions, 124 engine sources, 75 self-test assertions). The
+    implementation's own five-job run, at 827/827 and 817/817 before the
+    review's case, is at 6864356.
   - AND THE END-TO-END PATH WITH A REAL RECORDER, which the committed cask
     cannot exercise (`[tracks] enabled = false`, D-R8): the app was driven
     headlessly over a tracks-enabled copy of it, `--frames 400 --autorun 8`, and
     the run FINISHED 8/8 with every panel drawn and no GL error. That exercises
     the glue - recorder to publisher to payload to buffer to upload - and it is
     not a content check: the drawn pixels are checked by `--camera-smoke`'s
-    synthetic payload and the built buffer by the headless cases.
+    synthetic payload and the built buffer by the headless cases. Run at
+    implementation; the review changed no code that path touches.
 
 Open gate - what has NOT been run here:
   - The Mac runner, the Windows runner and both sanitiser jobs are Lucas's, as
