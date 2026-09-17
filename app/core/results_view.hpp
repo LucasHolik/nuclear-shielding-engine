@@ -54,8 +54,8 @@
 // and require `==`) and an absolute error bar (`flux * R`, which is the
 // spectrum's standard error in flux units and has no accessor of its own).
 
-#include "run_controller.hpp"
 #include "run_snapshot.hpp"
+#include "run_state.hpp"
 
 #include "nse/sim/run_options.hpp"
 #include "nse/sim/simulation.hpp"
@@ -64,6 +64,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -146,6 +147,20 @@ struct SpectrumSeries
   // length, which is a plot that draws nothing at all.
   std::vector<double> flux_error;
 };
+
+// BUILD ONE, FROM THE THREE ARRAYS A SPECTRUM IS (Phase 9 G6e). The per-cell
+// spectra above and the heatmap's selected-voxel spectrum are the same object
+// drawn the same way, so the staircase, the bin centre and the +inf rule below
+// are ONE definition and not two - the drift every other shared rule in this
+// app was written once to avoid.
+//
+// `edges_MeV` may be empty (a tally with no energy axis, which is a legitimate
+// one-bin total-flux tally) or `flux.size() + 1` long; anything else leaves the
+// staircase and the centres empty rather than indexing past an array. `cell`
+// and `label` belong to the caller and are not set here.
+SpectrumSeries make_spectrum_series(std::span<const double> edges_MeV,
+                                    std::span<const double> flux,
+                                    std::span<const double> relative_error);
 
 // One species' spectrum across every cell.
 struct SpectrumView

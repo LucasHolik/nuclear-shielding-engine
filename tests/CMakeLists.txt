@@ -83,6 +83,8 @@ add_executable(nse_tests
   app/test_file_model.cpp
   app/test_storage_cask.cpp
   app/test_run_scene.cpp
+  app/test_mesh_plane.cpp
+  app/test_heatmap_view.cpp
   app/test_track_view.cpp
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
@@ -787,7 +789,35 @@ endif()
 # so the budget slider, a plane or a voxel turned "the run ended before the
 # recorded set was complete" into "the recorded set is complete". 772,
 # recounted with `--list-tests`.
-set(NSE_CATCH_CASE_FLOOR 772)
+# G6e ADDS EIGHTEEN, nine in each of its two new files and none of them
+# threaded (the [threads] floor below deliberately does not move; nothing added
+# is threaded). NINE ARE THE PLANE'S (tests/app/test_mesh_plane.cpp): the
+# promoted mapping and its extent half as ONE sentence on all three axes; which
+# WORLD axis a row and a column run along, asserted by moving an index and
+# watching which coordinate moves rather than by restating the table; a voxel
+# centre equal BIT FOR BIT to `MeshGrid::voxel_centre` over every plane of a
+# TRANSLATED, NON-CUBIC mesh, with the twice-stored counts pinned equal; the
+# rectangle against the box, with a plane out of range and a scenario with no
+# mesh answered; the cell grid being exactly one cell per voxel unsampled and
+# the midpoint blocks sampled, with `nearest_shown`'s ties; a picture refused
+# when the slice describes another plane; a ray picking every voxel of every
+# axis, with the box corners and all four misses; a click on a voxel the
+# SAMPLER SKIPPED still selecting that voxel (the part's own gate); and the
+# round trip project -> viewport_ray -> voxel through the real Camera, which
+# fails if the FBO's flip is applied a second time (checked by applying one).
+# NINE ARE THE HEATMAP'S (tests/app/test_heatmap_view.cpp): the colour table's
+# exact endpoints, strictly rising luminance and the falling channel that makes
+# G6-D7's definition the right one, plus the measured distance of the two
+# off-ramp colours; the scale rule over linear, log, both clamps, a constant
+# plane, an all-zero plane on each scale, non-finite entries, an unmeasured run
+# and four refused manual ranges; the legend's ticks being the range's own two
+# numbers exactly; the five emptinesses as five pictures; the legend naming what
+# the engine names with no unit invented; the drawn stream being the slice's own
+# values placed by the same rule the ticks invert; the selected voxel exact
+# against the tally with mode A's diagnostic named; a SAMPLED picture drawing a
+# neighbour while the selection stays exact; and mode B's per-bin spectrum
+# through the shared builder. 790, counted with `--list-tests` on this host.
+set(NSE_CATCH_CASE_FLOOR 790)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -898,6 +928,11 @@ set(NSE_CATCH_CASE_FLOOR 772)
 # threaded, and a new case that wanted this tag would mean it had grown a second
 # thread nobody asked it for. 41, unchanged and recounted with
 # `--list-tests "[threads]"`.
+# G6e ADDS NONE EITHER, and for the same reason said one part later: everything
+# it adds is a pure function over values already copied out of the merge
+# critical section - a plane's geometry, a colour, a normalised position - and
+# the publisher, the request door and the observer window are untouched. 41,
+# unchanged and recounted with `--list-tests "[threads]"`.
 set(NSE_THREADS_CASE_FLOOR 41)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)

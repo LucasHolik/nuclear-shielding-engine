@@ -181,9 +181,20 @@ struct RunInvariants
   bool has_mesh = false;
   std::size_t mesh_nx = 0, mesh_ny = 0, mesh_nz = 0;
   std::size_t mesh_bins = 1;
+  // WHAT THE MAP IS OF (Phase 9 G6e-D9, E-R7). `MeshTallySpec::species` selects
+  // which wiring slot the one owned MeshTally is plugged into, and nothing
+  // downstream of the compile could see it: a legend saying "photon flux" needs
+  // it, and it is one plain field read where G6d read its two.
+  sim::MeshSpecies mesh_species = sim::MeshSpecies::any;
   bool mesh_energy_binned = false;    // mode B
   std::vector<double> mesh_edges_MeV; // mode B's fold grid
   const tally::FluxToDoseTable *mesh_table = nullptr;
+  // THE TABLE'S NAME, which the pointer beside it does not carry:
+  // `FluxToDoseTable` exposes its grid and its coefficient and no name at all
+  // (E-R8). A legend that named the fold would otherwise have to parse
+  // `mesh_quantity`, which is a MACHINE string - the thing the Results panel is
+  // careful not to do one file over. Empty when the mesh names no table.
+  std::string mesh_dose_table;
   // What a voxel's `value` MEANS, in `sim::mesh_quantity`'s own words, so a
   // panel never has to infer a unit ("none", "flux_per_cm2_per_history",
   // "dose_per_history_<table>").

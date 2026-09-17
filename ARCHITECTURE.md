@@ -292,7 +292,10 @@ or graphics dependencies.
 | `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
 | `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
 | `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
+| `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
+| `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker, and derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic. |
 | `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
+| `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
 
 The controller takes a copy of the working scenario at start. Edits cannot
@@ -303,6 +306,17 @@ refused while a run is in flight or has no successful collected result.
 
 `RunInvariants` owns the copied `RunScene`, including cells, bound material
 names, volumes, bounds, mesh dimensions and expanded postfix descriptions.
+
+The heatmap seam is split in two deliberately. `mesh_plane` answers where a
+voxel is and `heatmap_view` answers what colour it is; the first fails by
+misplacing a voxel and the second by misreading a value, and they share no
+state. Both read the copied invariants and a published frame, never a tally.
+The colour table, the scale rule and the legend's ticks are one definition
+serving the legend and the shader alike: the shader looks a position up and
+derives nothing, so a scale change rebuilds only the scalar stream and a camera
+gesture rebuilds nothing. A picked voxel is resolved through the grid's own
+arithmetic rather than through the drawn picture, so a sampled display cannot
+turn a selection into its nearest shown neighbour.
 The controller assigns a local generation shared with result snapshots.
 Compiled geometry is selected by default. An explicit working preview uses
 independent shell values, needs no nuclear data and suppresses result overlays.
