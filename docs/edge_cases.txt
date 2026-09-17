@@ -3240,9 +3240,16 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   the duration of one call (run_options.hpp). The controller's refresh is not
   that read: it happens only once `collect()` has joined the worker, which is
   the same precondition the CSV export has read the master tallies under since
-  G5c-D6, and the recorder of a collected run cannot change - so the copy is
-  COMPLETE. "Cancelled" and "short of the history gate" remain questions for the
-  progress and the invariants, not for that flag.
+  G5c-D6, and the recorder of a collected run cannot change - so the copy is of
+  the WHOLE of what that recorder holds, at whatever budget was asked for.
+  WHAT THAT DOES NOT MAKE IT IS `complete`, and the distinction cost a defect
+  (corrected at the G6d review; the sentence here used to run the two together).
+  The flag answers "did the RECORDER reach its freeze", which is a fact about
+  the run and not about the copy: a re-decimation cannot change it, so the
+  refresh CARRIES it. Stamping it true relabelled a cancelled run's track
+  picture "the recorded set is complete" the moment any control moved. "Short
+  of the history gate" does remain a question for the progress and the
+  invariants; "cancelled" is this flag's, and G6d's Tracks panel reads it.
   WHAT HAS NOT CHANGED is the honesty rule: the snapshot carries `total_tracks`
   and `total_vertices` beside what it kept, plus the recorder's own two drop
   counters, so a picture that shows 200 of 4812 says so rather than showing a
@@ -3258,10 +3265,13 @@ PHASE 9 G5a — THE APP'S GUI-FREE CORE, THE SNAPSHOT AND THE PUBLISHER
   beside it. A refresh is asked for by whatever control moved, so re-taking the
   vertices for a PLANE change would be the per-call cost G4-O4 warns about,
   arriving on the UI thread instead of the worker's. The standing copy is kept
-  when it was taken of the final set and already holds the prefix this budget
-  asks for - a comparison against `total_tracks` and the kept count, not a
-  remembered number - and the case asserts it by the IDENTITY of the shared
-  payload.
+  when it already holds the prefix this budget asks for - a comparison against
+  `total_tracks` and the kept count, not a remembered number - and the case
+  asserts it by the IDENTITY of the shared payload. That comparison asked
+  `complete` too until the G6d review, which made a CANCELLED run re-copy its
+  tracks on every unrelated refresh: the copy a cancel triggers is of the final
+  recorder like any other, and `can_refresh()` has joined the worker, so the
+  flag says nothing about whether the standing copy is current.
 
 * A MESH SLICE IS UNAVAILABLE, NOT AN EXCEPTION, WHEN THE MASTER TALLY HAS NOT
   SETTLED. Every MeshTally reader refuses an unsettled accumulator, and the
@@ -4106,6 +4116,17 @@ about a run nothing is going to add to; and `RunController::refresh_pending()`
 never clears after a run that THREW, so an "updating" label hung on it would be
 permanent. The derived state takes the run state as well, and a failed run is
 labelled failed with no picture claimed for it.
+AND `complete` IS THE RECORDER'S FACT, SO NOTHING DOWNSTREAM RESTATES IT (found
+reviewing G6d). It answers "did the recorder reach its freeze", which is what
+separates a cancelled run's picture from a finished one's; the finished-run
+refresh re-decimates that same recorder at a new budget and cannot change the
+answer, so it CARRIES the flag rather than stamping it. It used to stamp it
+true, which relabelled a stopped run's picture "the recorded set is complete"
+the moment any control moved - the track budget, a plane, a voxel - a claim
+about the data changed by a slider. With no standing copy at all there is
+nothing to carry, and the only way a recording run reaches the refresh without
+one is a cancel that landed before the publisher's first copy, which the
+retained progress answers.
 THE TRACKS PANEL IS INVISIBLE TO AN EXISTING imgui.ini. The default dock layout
 is built only when the dock root is empty, so a user with a layout from a
 previous session does not get the new panel until they delete it. That is the

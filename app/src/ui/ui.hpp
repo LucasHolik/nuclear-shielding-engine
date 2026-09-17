@@ -206,15 +206,16 @@ private:
   // panel is genuinely the selected tab for a few frames, short enough that a
   // 200-frame budget walks the whole set several times: one full cycle is
   // kFocusDwellFrames x kPanelCount frames after the first, the last panel is
-  // first named on frame 45, and a budget that never reaches it fails the
+  // first named on frame 50, and a budget that never reaches it fails the
   // coverage assertion in main() naming the panels it never reached (driven at
-  // A14: 45 frames fails, 46 passes). NOT refused at the flag (G5f-D1): the
+  // A14, when there were ten panels and the figures were 45 and 46: 50 frames
+  // fails, 51 passes). NOT refused at the flag (G5f-D1): the
   // minimum is a product of two private constants of this class, and a refusal
   // would put a third copy of the arithmetic in main() for the sake of a pass
-  // nobody runs short on purpose. G6d's eleventh panel moves the arithmetic
-  // with it: one cycle is 55 frames, the last panel is first named on frame 50,
-  // and `--camera-smoke` takes the focus at frame 70 - so the two instruments
-  // still fit inside one another rather than one starving the other.
+  // nobody runs short on purpose. G6d's eleventh panel moved the arithmetic
+  // with it: one cycle is 55 frames, and `--camera-smoke` takes the focus at
+  // frame 70 - so the two instruments still fit inside one another rather than
+  // one starving the other.
   static constexpr int kFocusDwellFrames = 5;
   int focus_frame_ = 0;
   // How many frames draw() has completed. The first is the one the counter
