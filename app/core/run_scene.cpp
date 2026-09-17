@@ -4,6 +4,7 @@
 #include "nse/sim/run_setup.hpp"
 #include "nse/tally/mesh_tally.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -128,15 +129,32 @@ RunScene read_run_scene(const sim::RunSetup &setup, std::uint64_t id)
     result.mesh_ny = grid.ny();
     result.mesh_nz = grid.nz();
   }
+  // Built here, once, and never again (G6d-D5): everything an overlay is drawn
+  // against is a property of the COMPILED RUN, so the camera's fit is too.
+  result.framing = union_bounds(result.geometry.bounds, result.mesh_bounds);
   return result;
+}
+
+SceneBounds union_bounds(const SceneBounds &a, const SceneBounds &b)
+{
+  if(!a.available)
+    return b;
+  if(!b.available)
+    return a;
+  return {true,
+          {std::min(a.lo.x, b.lo.x), std::min(a.lo.y, b.lo.y),
+           std::min(a.lo.z, b.lo.z)},
+          {std::max(a.hi.x, b.hi.x), std::max(a.hi.y, b.hi.y),
+           std::max(a.hi.z, b.hi.z)}};
 }
 
 SceneSelection select_scene(const RunScene *run, const SceneGeometry &preview,
                             bool working_preview)
 {
   if(run != nullptr && !working_preview)
-    return {&run->geometry, run->id, run->geometry.message.empty()};
-  return {&preview, 0, false};
+    return {&run->geometry, run->id, run->geometry.message.empty(),
+            run->framing};
+  return {&preview, 0, false, preview.bounds};
 }
 
 } // namespace nse::app

@@ -28,6 +28,7 @@
 #include "edit_model.hpp"
 #include "run_snapshot.hpp"
 #include "snapshot_publisher.hpp"
+#include "track_view.hpp"
 
 #include "nse/sim/async_run.hpp"
 #include "nse/sim/run_options.hpp"
@@ -303,4 +304,63 @@ TEST_CASE("measure: validate()'s cost per frame", "[.][measure]")
   while(sixty.shells.size() < 60)
     nse::app::add_shell(sixty);
   measure("sixty-shell cask", sixty);
+}
+
+TEST_CASE("measure: the track segment build", "[.][measure]")
+{
+  // WHAT THE TRACK PICTURE COSTS TO STAGE (Phase 9 G6d-D8). The buffer is
+  // rebuilt only when the upload key moves - a payload replacement, a run
+  // change or a mapping change - so this is a per-EVENT cost rather than a
+  // per-frame one, which is why there is no threshold beside it and no clock in
+  // production code.
+  //
+  // TWO POINTS, because one number says nothing about the shape: the recorder's
+  // DEFAULT caps (8 histories, 20,000 vertices), which is what a scenario that
+  // flips `[tracks] enabled` on gets, and a payload two orders of magnitude
+  // larger, which is what a user who types a bigger cap gets.
+  const auto measure = [](const char *label, std::size_t tracks,
+                          std::size_t vertices_per_track) {
+    nse::app::TracksSnapshot payload;
+    payload.vertices.reserve(tracks * vertices_per_track);
+    for(std::size_t t = 0; t < tracks; ++t)
+    {
+      nse::app::TracksSnapshot::Track track;
+      track.species = nse::transport::ParticleType::photon;
+      track.first_vertex = payload.vertices.size();
+      track.vertex_count = vertices_per_track;
+      payload.tracks.push_back(track);
+      for(std::size_t v = 0; v < vertices_per_track; ++v)
+        payload.vertices.push_back(
+            {{0.1 * static_cast<double>(v), 0.0, 0.2 * static_cast<double>(v)},
+             1.0 - 0.5 * static_cast<double>(v) /
+                       static_cast<double>(vertices_per_track)});
+    }
+    payload.total_tracks = payload.tracks.size();
+    payload.total_vertices = payload.vertices.size();
+    payload.complete = true;
+
+    const nse::app::RenderMapping mapping{{0, 0, 0}, 10.0};
+    const nse::app::TrackIntensityRange range =
+        nse::app::track_intensity_range(1.0, 1e-3);
+    constexpr int kBuilds = 50;
+    std::size_t segments = 0;
+    const Clock::time_point start = Clock::now();
+    for(int i = 0; i < kBuilds; ++i)
+      segments +=
+          nse::app::build_track_segments(payload, mapping, range).segments();
+    const double per_build_ms = 1e3 * seconds_since(start) / kBuilds;
+    const nse::app::TrackDisplayCost cost =
+        nse::app::track_display_cost(payload);
+    CHECK(segments == cost.segments * kBuilds);
+    WARN("[measure] track segment build, "
+         << label << " (" << payload.tracks.size() << " tracks, "
+         << payload.vertices.size() << " vertices): " << per_build_ms
+         << " ms per build over " << kBuilds << " builds, " << cost.segments
+         << " segments, " << 1e-6 * static_cast<double>(cost.staging_bytes)
+         << " MB staged (and the same again on the GPU)");
+  };
+
+  // The recorder's default caps: 8 histories and 20,000 vertices in total.
+  measure("default caps", 8, 2500);
+  measure("a large payload", 800, 2500);
 }

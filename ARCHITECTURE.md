@@ -288,9 +288,10 @@ or graphics dependencies.
 | `budget` | Applies the app's memory policy to shared engine footprint calculations. |
 | `RunController` | Owns one compiled run, asynchronous lifetime, start/stop/apply/discard transitions, the standing display request, the collected-run view refresh and the UI exception boundary. |
 | `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI, bounded by a display budget and carrying one exactly copied mesh voxel; the UI's request crosses as one guarded value. |
-| `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values and selects the active geometry. |
+| `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values, builds the per-run framing union and selects the active geometry. |
 | `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
 | `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
+| `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
 | `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
 
@@ -325,11 +326,26 @@ export already uses, and re-uses the retained progress so the run's own numbers
 do not move. Full-resolution CSV export stays on the engine's writers and never
 sees the display budget.
 
+Recorded tracks reach the picture as a flat line-pair buffer built from one
+immutable payload: a segment is two consecutive vertices of a single track, both
+of its ends carry the segment's own end-vertex energy and species colour, and no
+segment spans two tracks. An unrepresentable vertex clears the whole buffer with
+a message rather than drawing a representable subset. The camera's framing bounds
+are a per-run constant built with the run's other spatial invariants, so an
+arriving, growing or re-copied payload never refits the view. Track uploads are
+keyed by the retained payload handle, the run identity and the render mapping;
+fade and intensity are shader uniforms over attributes already in the buffer, so
+neither they nor a camera gesture rebuilds it.
+
 `app/src/main.cpp` coordinates these seams. `platform/` owns the window
 and GL context, `ui/` formats values and routes input, and `render/` owns
 GL resources and draws supplied flat data. `SceneView` renders the selected
-cylinder buffer using a completed `CameraFrame`; it normalises tessellation
-in double before checked float uploads. Camera gestures change uniforms only.
+cylinder buffer and the track segment buffer into one framebuffer using a
+completed `CameraFrame`; it normalises tessellation in double before checked
+float uploads, enables blending for the track pass alone and restores the state
+it saved. Camera gestures change uniforms only. The two buffers carry separate
+messages, so a refused track picture never blanks the shields and a refused
+shield is never reported as a track failure.
 `ViewportPanel` translates one ImGui image item's input into plain requests.
 The platform supplies persistent window focus through main, and the panel retains
 the image/window clip for messages appended after UI construction.
@@ -378,7 +394,11 @@ The shared cross-thread CSV check compares deterministic result files while
 excluding elapsed-time metadata. Windowed app-smoke checks cover the GUI
 process, panel execution and GL errors. The bounded camera fixture additionally
 drives the production viewport request, camera and render path, checks projected
-pixel regions and measured picture movement, and verifies upload reuse.
+pixel regions and measured picture movement, and verifies upload reuse. It also
+carries a synthetic track payload of known geometry through the same production
+path, checking the drawn polyline's projected pixel regions by the track's own
+colour and that the buffer is uploaded when the payload arrives and when it is
+dropped, but not for a camera gesture in between.
 
 Local runners and hosted workflows define matching jobs within two declared
 CI groups: the main checks and the on-demand sanitisers. CI parity checks job
