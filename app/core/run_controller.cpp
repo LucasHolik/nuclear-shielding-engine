@@ -221,11 +221,21 @@ void RunController::refresh_frame()
                 setup_->tallies().view(), request_, refresh_work_);
 
   // THE TRACK BUDGET REFRESHES THE SAME WAY, off the run's own recorder,
-  // because a budget control has to work on a finished run too. A collected
-  // run's recorder cannot change, so the copy is COMPLETE - "cancelled" and
-  // "short of the history gate" remain questions for `progress` and the
-  // invariants, not for that flag. A run that recorded nothing leaves the
-  // frame's track payload exactly as it was: null.
+  // because a budget control has to work on a finished run too. A run that
+  // recorded nothing leaves the frame's track payload exactly as it was: null.
+  //
+  // AND `complete` IS CARRIED, NEVER RESTATED (found reviewing G6d). The flag
+  // answers "did the RECORDER reach its freeze" - a property of the recorder,
+  // not of the copy taken from it - and re-decimating that same recorder at a
+  // different budget cannot change the answer. Stamping it true here relabelled
+  // a CANCELLED run's track picture the moment any control moved: G6d's Tracks
+  // panel reads exactly this flag to tell "the run ended before the recorded
+  // set was complete" from "the recorded set is complete", so a plane, a voxel
+  // or the budget slider itself turned one sentence into the other. With no
+  // standing copy there is nothing to carry, and the only way a recording run
+  // reaches here without one is a cancel that landed before the publisher's
+  // first copy - so the RETAINED progress answers that half, the same copy of
+  // the run's own numbers the fill above is given.
   //
   // AND THE COPY-ONCE RULE HOLDS ON THIS SIDE TOO (found reviewing G6c). A
   // refresh is asked for by whatever control moved - a plane, a display budget,
@@ -240,15 +250,22 @@ void RunController::refresh_frame()
      recorder != nullptr)
   {
     const TracksSnapshot *standing = frame_->tracks.get();
+    // THE STANDING COPY IS ALWAYS OF THE FINAL RECORDER HERE, whatever its
+    // `complete` says: `can_refresh()` has joined the worker, and the last
+    // callback a run makes - the cancelled one included - is the one this
+    // frame holds. So what the comparison asks is whether it holds the prefix
+    // this budget wants, and nothing else.
     const bool answered =
-        standing != nullptr && standing->complete &&
+        standing != nullptr &&
         standing->tracks.size() ==
             std::min(request_.max_tracks, standing->total_tracks);
     if(!answered)
     {
+      const bool complete =
+          standing != nullptr ? standing->complete : !progress_.cancelled;
       auto copied = std::make_shared<TracksSnapshot>();
       decimate_tracks(*copied, *recorder, request_.max_tracks);
-      copied->complete = true;
+      copied->complete = complete;
       frame_->tracks = std::move(copied);
     }
   }

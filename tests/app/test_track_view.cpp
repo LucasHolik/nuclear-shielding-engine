@@ -46,6 +46,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -53,6 +54,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -556,6 +558,87 @@ TEST_CASE("track view: the panel state names every picture a run can have",
        TrackPicture::arriving, TrackPicture::empty, TrackPicture::complete,
        TrackPicture::cancelled, TrackPicture::failed})
     CHECK(std::string(nse::app::track_picture_name(picture)).size() > 0);
+}
+
+TEST_CASE("track view: a control never relabels a cancelled run's picture",
+          "[app][tracks][committed]")
+{
+  // WHAT "CANCELLED" IS A CLAIM ABOUT, and why a case rather than a paragraph
+  // (found reviewing G6d). The state is read off `TracksSnapshot::complete`,
+  // which answers "did the recorder reach its freeze" - a property of the
+  // RECORDER, not of the copy taken from it. `RunController::refresh_frame`
+  // re-decimates that same recorder when a control moves, and re-decimating
+  // cannot make an incomplete set complete: a refresh that stamped the flag
+  // relabelled a stopped run's picture "The recorded set is complete" the
+  // moment ANY control moved - the track budget, a plane, a voxel - which is a
+  // claim about the data changed by a slider.
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(1'000'000);
+  scenario.tracks.enabled = true;
+  // THE GATE IS PUT OUT OF REACH so the freeze cannot land before the cancel
+  // does. A run stopped AFTER the frozen set was copied holds all of it and is
+  // rightly complete; this case is about the other one.
+  scenario.tracks.caps.max_histories = 1'000'000;
+  nse::app::RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 4;
+  REQUIRE(controller.start(std::move(scenario)));
+  // STOPPED WITH SOMETHING ALREADY RECORDED, so the picture under test is a
+  // real prefix of a set rather than an empty one: the copy the cancel
+  // triggers is of whatever had merged by then, and a run stopped before its
+  // first chunk merged would have nothing for a budget to show.
+  // The guard is a RUNAWAY guard and not a timeout, and it is asserted ONCE
+  // after the loop rather than on every turn of it - `drain`'s own shape, for
+  // the reason that file gives.
+  const auto started = std::chrono::steady_clock::now();
+  bool merged = false;
+  while(controller.busy())
+  {
+    controller.poll();
+    if(controller.progress().chunks_done >= 2)
+    {
+      merged = true;
+      break;
+    }
+    std::this_thread::yield();
+    const std::chrono::duration<double> waited =
+        std::chrono::steady_clock::now() - started;
+    if(waited.count() > 120.0)
+      break;
+  }
+  REQUIRE(merged);
+  controller.request_stop();
+  REQUIRE(nse_test_app::drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  REQUIRE(controller.result()->cancelled);
+  REQUIRE(controller.frame() != nullptr);
+  REQUIRE(controller.frame()->has_tracks());
+  REQUIRE_FALSE(controller.frame()->tracks->complete);
+  REQUIRE(controller.frame()->tracks->total_tracks > 1);
+
+  const auto picture = [&controller] {
+    return tracks_view(controller.state(), controller.invariants(),
+                       controller.frame(), controller.request())
+        .picture;
+  };
+  REQUIRE(picture() == TrackPicture::cancelled);
+
+  // THE TRACKS PANEL'S OWN CONTROL FIRST - the budget is answered, and the
+  // picture it is a budget OF is still the part of a set that was never
+  // finished.
+  controller.request_track_budget(1);
+  controller.poll();
+  REQUIRE(controller.frame()->has_tracks());
+  CHECK(controller.frame()->tracks->tracks.size() == 1);
+  CHECK_FALSE(controller.frame()->tracks->complete);
+  CHECK(picture() == TrackPicture::cancelled);
+
+  // ... AND THEN A CONTROL BELONGING TO ANOTHER PANEL ENTIRELY, which is the
+  // sharper half: turning the mesh a different way up says nothing about how
+  // much of the history gate the run got through.
+  controller.request_mesh_axis(nse::sim::MeshAxis::x);
+  controller.poll();
+  REQUIRE(controller.frame()->has_tracks());
+  CHECK(picture() == TrackPicture::cancelled);
 }
 
 TEST_CASE("track view: a payload never moves the camera", "[app][tracks]")
