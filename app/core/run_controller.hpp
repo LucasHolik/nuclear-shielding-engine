@@ -84,6 +84,7 @@
 #include "budget.hpp"
 #include "results_export.hpp"
 #include "run_snapshot.hpp"
+#include "run_state.hpp"
 #include "snapshot_publisher.hpp"
 
 #include "nse/data/data_set.hpp"
@@ -103,28 +104,10 @@
 namespace nse::app
 {
 
-// Where a run is. The three that are not obvious:
-//   * `compiling` is a transient the state machine passes through inside
-//     start() - it is what answers "what does a second Run mean" (G5-D5), and
-//     a panel sees it only if it looks from another thread, which nothing does;
-//   * `cancelling` is Stop pressed and the run not yet over - a real interval,
-//     bounded by the chunk in flight, and the reason a panel says "stopping"
-//     rather than "stopped";
-//   * `failed` is any of G5-D4's failures, with `message()` saying which.
-enum class RunState
-{
-  idle,
-  compiling,
-  running,
-  cancelling,
-  finished,
-  failed
-};
-
-// The state's name, for a panel to draw and for the headless exit line to
-// print (A6). Here rather than in a panel because a panel may format and may
-// not derive (G5-D2), and because the smoke run has no panels at all.
-const char *run_state_name(RunState state);
+// `RunState` and `run_state_name` live in `run_state.hpp`, included above and
+// re-exported here so every existing reader of this header is unaffected. They
+// moved at G6e because two view models needed the enum and nothing else in this
+// file; see that header for the reason.
 
 // The two numbers the Run panel edits that are NOT the scenario's (G5d-D2).
 // `threads` and `chunk` are `RunOptions`: they belong to no scenario, change
