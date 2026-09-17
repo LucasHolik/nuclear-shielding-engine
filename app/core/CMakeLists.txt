@@ -83,18 +83,35 @@
 # error. The six forwarding accessors kept at G1 "for the G5 panels" and the
 # neutron bind that served only them are gone - the question they were kept to
 # answer is answered per frame by `validate()` through the edit model.
+# G6e ADDS THE `mesh_plane` and the `heatmap_view`: where a voxel IS, and what
+# colour it is. The first is the plane-to-grid mapping PROMOTED out of
+# run_snapshot.cpp - it was spelled three times in this tree and G6e/G6f add
+# three more callers - together with the plane's world rectangle, the cell grid
+# a sampled picture is drawn as, and the ray that turns a click into an ORIGINAL
+# voxel. The second is the colour table the legend and the shader share, the
+# linear/log scale rule that turns a value into a position in [0, 1], and the
+# derived state a Heatmap panel formats. Both are here for the reason the rest
+# is: a transposed plane, a misplaced sampled cell and a legend that disagrees
+# with its picture are all defects with a case, and none of the cases needs a
+# window.
+# ... and the `run_state`: the enum two view models needed `run_controller.hpp`
+# for, in a header of its own so the renderer stops seeing the controller
+# transitively through `track_view.hpp`.
 add_library(nse_app_core STATIC
   budget.cpp
   camera.cpp
   edit_model.cpp
   file_model.cpp
   frame_stats.cpp
+  heatmap_view.cpp
+  mesh_plane.cpp
   preset_materials.cpp
   results_export.cpp
   results_view.cpp
   run_controller.cpp
   run_scene.cpp
   run_snapshot.cpp
+  run_state.cpp
   snapshot_publisher.cpp
   storage_cask.cpp
   track_view.cpp

@@ -4143,3 +4143,76 @@ scenario gets by flipping `[tracks] enabled` on - costs 0.74 ms and stages
 tracks, 2,000,000 vertices - costs 127 ms and stages 128 MB. It is a per-EVENT
 cost and not a per-frame one: the buffer is rebuilt only when the upload key
 moves, which a camera gesture, a fade and a progress-only callback do not.
+
+G6e - Where a voxel is, and what colour it is (2026-09-17)
+---------------------------------------------------------
+A SAMPLED PICTURE IS DRAWN AT ITS VOXELS' TRUE POSITIONS, WHICH IS WHY IT IS A
+GRID OF CELLS AND NOT ONE STRETCHED QUAD. The display sampler spreads the shown
+indices as `at * (total - 1) / (shown - 1)`, so a hundred rows shown as three
+are rows 0, 49 and 99 - the plane's two EDGE voxels and its middle, not the
+centres of three equal bands. A single quad with uniformly spaced texels would
+therefore paint row 0's value across the first third of the plane, misplacing
+the picture by up to half a sampled step. Each cell instead covers the block
+between the MIDPOINTS of neighbouring shown indices, clipped to the plane's box,
+so the value drawn over a point is a value measured near that point at every
+budget. The common unsampled case falls out of the same arithmetic as exactly
+one cell per voxel, with no special path; one shown index stands for the whole
+plane, and none at all is an empty picture rather than a refusal.
+A CLICK NAMES AN ORIGINAL VOXEL, NEVER A DRAWN CELL. The ray meets the plane's
+mid-plane and the grid's own uniform arithmetic decides which voxel that is, so
+a sampled display cannot silently turn a picked voxel into its nearest shown
+neighbour. THE DRAWN COLOUR AND THE PICKED VALUE MAY THEREFORE LEGITIMATELY
+DIFFER: on a sampled picture the cell shows a nearby voxel and the selection is
+exact, and both facts travel so a panel can say so. That is a labelled property
+of a reduced picture, not a defect to hide. A ray parallel to the plane, a plane
+behind the eye, a click outside the rectangle, a degenerate box, a plane that
+does not exist and a scenario with no mesh are all ANSWERED with no selection
+and never thrown - this runs in a frame.
+THE PLANE'S GEOMETRY IS READ FROM ONE COPY OF THE COUNTS. The mesh's world box
+and its voxel counts exist twice on the invariants, filled from one grid by two
+functions; the plane geometry names the scene's copy and a case requires the
+other to equal it, so the duplication is pinned rather than tolerated. The
+plane-to-grid mapping and its in-plane extent half were three spellings in this
+app and are now one definition with the callers unchanged; which WORLD axis a
+row, a column and the slice normal run along is stated for the first time here,
+because nothing anywhere said it and it is exactly what a transposed picture
+gets wrong. A voxel centre is `MeshGrid::voxel_centre`'s own number, bit for
+bit, rather than a second arithmetic that agrees today.
+UNDER A LOG SCALE, ZERO IS A LABELLED UNDER-RANGE VALUE AND NEVER AN INVENTED
+POSITIVE DOSE. Zero flux in an unvisited voxel is a real measurement, and it has
+no place on a logarithmic axis; a plane with no positive value at all leaves the
+range unavailable with a note instead of a fabricated floor. Four other
+degenerate pictures have explicit answers rather than guards downstream: a run
+of no histories makes every voxel a dash (a mean of zero with a spread of zero
+is a pair of numbers no history produced), a non-finite value has no position on
+any ramp and is drawn as "no value", a constant plane is drawn at the MIDDLE of
+the ramp and says so - an endpoint would read as "all maximum" - and a relative
+error of +inf is kept as the real answer it is rather than being given a colour
+that implies precision.
+THE RANGE IS THE SHOWN VOXELS' AND THE SELECTED VOXEL NEED NOT BE IN IT. A
+sampled picture takes its extrema from what it shows, so a selected voxel the
+sampler skipped can be the hottest thing in the plane and still sit off the top
+of the legend. The view model carries whether it is inside the range rather than
+assuming containment, which is what stops a legend drawing it at an endpoint and
+implying it is the extreme.
+THE COLOUR TABLE IS ONE TABLE AND MONOTONICITY IS STATED IN LUMINANCE. Monotone
+in normalised position and in Rec.709 luminance, never per RGB channel, which no
+usable colormap satisfies; because luminance is a fixed linear combination of the
+channels, interpolating between two anchors interpolates their luminances, so
+the table is monotone by construction rather than by luck. Its two ends are
+exact, the lookup is clamped, and the two off-ramp colours - "no value" and
+"under range" - are kept off the ramp by a measured distance (0.175 and 0.337 on
+this tree, against a floor of 0.15) so that neither can be read as a
+measurement.
+THE LEGEND NAMES WHAT THE ENGINE NAMES AND INVENTS NO UNIT. `mesh_quantity` is a
+MACHINE string and travels verbatim; the human sentence beside it is built from
+the invariants' own fields - the mesh's species, its mode and the dose table's
+NAME - the way the Results panel names a fold. The table's name is copied onto
+the invariants because `FluxToDoseTable` exposes its grid and its coefficient
+and no name at all, and the alternative was parsing the machine string.
+AND THE NUMBER BESIDE A VOXEL CARRIES WHICH NUMBER IT IS. In mode A it is that
+voxel's own relative error; in mode B it is the worst relative error among the
+BINS THAT CONTRIBUTED to the fold - a real error bar of a real quantity, and not
+a bound on the folded value's own error, because a spectrum's bins are
+correlated and the tally keeps no covariances. Which of the two a panel is
+holding travels as data, not as a tooltip the panel writes.

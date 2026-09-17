@@ -1,5 +1,7 @@
 #include "run_snapshot.hpp"
 
+#include "mesh_plane.hpp"
+
 #include "nse/tally/dose_tables.hpp"
 #include "nse/tally/energy_deposition_tally.hpp"
 #include "nse/tally/mesh_grid.hpp"
@@ -146,32 +148,6 @@ void fill_species(SpeciesSnapshot &into, const SpeciesAxis &axis,
   }
 }
 
-// (row, col) IN THE PLANE -> the grid's (i, j, k), which is
-// `sim::write_mesh_slice_csv`'s own mapping INHERITED rather than re-derived
-// (C-R6): x cuts (ny, nz), y cuts (nx, nz), z cuts (nx, ny), row outermost. It
-// is one function because the sampler, the value walk and the selected voxel
-// all need it and three near-identical spellings is how a picture and a CSV
-// come to disagree about which cell of the plane is which.
-struct GridIjk
-{
-  std::size_t i = 0, j = 0, k = 0;
-};
-
-GridIjk plane_to_grid(sim::MeshAxis axis, std::size_t index, std::size_t row,
-                      std::size_t col)
-{
-  switch(axis)
-  {
-  case sim::MeshAxis::x:
-    return {index, row, col};
-  case sim::MeshAxis::y:
-    return {row, index, col};
-  case sim::MeshAxis::z:
-    break;
-  }
-  return {row, col, index};
-}
-
 struct VoxelValue
 {
   double value = 0.0;
@@ -265,7 +241,7 @@ void fill_selected_voxel(MeshVoxelSnapshot &into, const tally::MeshTally &mesh,
      selection.col >= slice.cols)
     return; // an unselected payload, which is the answer to both questions
 
-  const GridIjk at =
+  const MeshGridIndex at =
       plane_to_grid(slice.axis, slice.index, selection.row, selection.col);
   const std::size_t voxel = mesh.grid().index(at.i, at.j, at.k);
   const VoxelValue read = read_voxel(mesh, invariants, voxel, work);
@@ -429,12 +405,14 @@ RunInvariants read_invariants(const sim::RunSetup &setup,
   {
     const sim::MeshTallySpec &spec = scenario.tallies.mesh;
     inv.has_mesh = true;
+    inv.mesh_species = spec.species;
     inv.mesh_nx = mesh->grid().nx();
     inv.mesh_ny = mesh->grid().ny();
     inv.mesh_nz = mesh->grid().nz();
     inv.mesh_bins = mesh->bins();
     inv.mesh_energy_binned = mesh->mode() == tally::MeshMode::EnergyBinned;
     inv.mesh_edges_MeV = spec.edges_MeV;
+    inv.mesh_dose_table = spec.dose_table;
     if(!spec.dose_table.empty())
       inv.mesh_table = tally::find_dose_table(spec.dose_table);
     inv.mesh_quantity = sim::mesh_quantity(setup);
@@ -531,16 +509,12 @@ std::size_t mesh_planes(const RunInvariants &invariants, sim::MeshAxis axis)
 {
   if(!invariants.has_mesh)
     return 0;
-  switch(axis)
-  {
-  case sim::MeshAxis::x:
-    return invariants.mesh_nx;
-  case sim::MeshAxis::y:
-    return invariants.mesh_ny;
-  case sim::MeshAxis::z:
-    break;
-  }
-  return invariants.mesh_nz;
+  // THE INVARIANTS' OWN COUNTS, because a panel needs this number when there is
+  // no tally to ask - and through `plane_extent`, so that "how many planes" and
+  // "how big is one" stay one sentence (G6e-D2).
+  return plane_extent(axis, invariants.mesh_nx, invariants.mesh_ny,
+                      invariants.mesh_nz)
+      .planes;
 }
 
 void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
@@ -588,26 +562,11 @@ void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
   // the merge critical section, where a throwing observer is a RUN failure
   // (G2-D9). `planes` above is the invariants' answer because a panel needs it
   // even when there is no tally to ask.
-  std::size_t planes = 0;
-  switch(request.mesh_axis)
-  {
-  case sim::MeshAxis::x:
-    planes = grid.nx();
-    into.rows = grid.ny();
-    into.cols = grid.nz();
-    break;
-  case sim::MeshAxis::y:
-    planes = grid.ny();
-    into.rows = grid.nx();
-    into.cols = grid.nz();
-    break;
-  case sim::MeshAxis::z:
-    planes = grid.nz();
-    into.rows = grid.nx();
-    into.cols = grid.ny();
-    break;
-  }
-  if(request.mesh_index >= planes)
+  const MeshPlaneExtent extent =
+      plane_extent(request.mesh_axis, grid.nx(), grid.ny(), grid.nz());
+  into.rows = extent.rows;
+  into.cols = extent.cols;
+  if(request.mesh_index >= extent.planes)
   {
     into.rows = 0;
     into.cols = 0;
@@ -640,8 +599,9 @@ void fill_mesh_slice(MeshSliceSnapshot &into, const RunInvariants &invariants,
       // moments, no invented error bar, and no claim that a sampled plane
       // preserves an integral (C-D3). What a sampled picture is a part of is
       // carried beside it rather than smoothed away.
-      const GridIjk at = plane_to_grid(request.mesh_axis, request.mesh_index,
-                                       into.row_index[a], into.col_index[b]);
+      const MeshGridIndex at =
+          plane_to_grid(request.mesh_axis, request.mesh_index,
+                        into.row_index[a], into.col_index[b]);
       const VoxelValue read =
           read_voxel(*mesh, invariants, grid.index(at.i, at.j, at.k), work);
       into.value[a * shown.cols + b] = read.value;

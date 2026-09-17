@@ -1,5 +1,6 @@
 #include "results_view.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <locale>
@@ -100,42 +101,17 @@ SpectrumView read_spectrum(const SpeciesAxis &axis,
        first + out.bins > snapshot.relative_error.size())
       break;
 
-    SpectrumSeries series;
+    // THROUGH THE ONE BUILDER (G6e), which is also what the heatmap's
+    // selected-voxel spectrum goes through: the staircase, the bin centre and
+    // the +inf rule are said once.
+    SpectrumSeries series = make_spectrum_series(
+        binned ? std::span<const double>(axis.edges_MeV)
+               : std::span<const double>(),
+        std::span<const double>(snapshot.flux.data() + first, out.bins),
+        std::span<const double>(snapshot.relative_error.data() + first,
+                                out.bins));
     series.cell = cell;
     series.label = cell < labels.size() ? labels[cell] : std::string();
-    series.flux.reserve(out.bins);
-    series.relative_error.reserve(out.bins);
-    series.flux_error.reserve(out.bins);
-    if(binned)
-    {
-      series.centre_MeV.reserve(out.bins);
-      series.edges_MeV = axis.edges_MeV;
-      series.stair_flux.reserve(out.bins + 1);
-    }
-
-    for(std::size_t b = 0; b < out.bins; ++b)
-    {
-      const double flux = snapshot.flux[first + b];
-      const double r = snapshot.relative_error[first + b];
-      series.flux.push_back(flux);
-      series.relative_error.push_back(r);
-      // A +INF R IS A REAL ANSWER AND A ZERO-LENGTH BAR IS THE HONEST DRAWING
-      // OF IT (G5c-D8). `relative_error` above keeps the infinity, so a table
-      // says "inf"; an error bar of infinite length is a plot that draws
-      // nothing at all, and one of NaN is worse.
-      series.flux_error.push_back(std::isfinite(r) ? flux * r : 0.0);
-      if(binned)
-      {
-        series.centre_MeV.push_back(
-            bin_centre(axis.edges_MeV[b], axis.edges_MeV[b + 1]));
-        series.stair_flux.push_back(flux);
-      }
-    }
-    // THE REPEATED LAST VALUE IS WHAT MAKES IT A STAIRCASE: a post-step plot
-    // holds y[i] across [x[i], x[i+1]), so the top edge needs a value of its
-    // own or the last bin is not drawn.
-    if(binned && !series.flux.empty())
-      series.stair_flux.push_back(series.flux.back());
     out.cells.push_back(std::move(series));
   }
 
@@ -144,6 +120,51 @@ SpectrumView read_spectrum(const SpeciesAxis &axis,
 }
 
 } // namespace
+
+SpectrumSeries make_spectrum_series(std::span<const double> edges_MeV,
+                                    std::span<const double> flux,
+                                    std::span<const double> relative_error)
+{
+  SpectrumSeries series;
+  const std::size_t bins = std::min(flux.size(), relative_error.size());
+  // AN ENERGY AXIS OR NONE, AND NOTHING IN BETWEEN. A tally with no edges is a
+  // legitimate one-bin total-flux tally whose numbers are real and whose x-axis
+  // does not exist; a mismatched edge array is a caller error that must not
+  // become an out-of-range read.
+  const bool binned = edges_MeV.size() == bins + 1;
+  series.flux.reserve(bins);
+  series.relative_error.reserve(bins);
+  series.flux_error.reserve(bins);
+  if(binned)
+  {
+    series.centre_MeV.reserve(bins);
+    series.edges_MeV.assign(edges_MeV.begin(), edges_MeV.end());
+    series.stair_flux.reserve(bins + 1);
+  }
+  for(std::size_t b = 0; b < bins; ++b)
+  {
+    const double value = flux[b];
+    const double r = relative_error[b];
+    series.flux.push_back(value);
+    series.relative_error.push_back(r);
+    // A +INF R IS A REAL ANSWER AND A ZERO-LENGTH BAR IS THE HONEST DRAWING OF
+    // IT (G5c-D8). `relative_error` above keeps the infinity, so a table says
+    // "inf"; an error bar of infinite length is a plot that draws nothing at
+    // all, and one of NaN is worse.
+    series.flux_error.push_back(std::isfinite(r) ? value * r : 0.0);
+    if(binned)
+    {
+      series.centre_MeV.push_back(bin_centre(edges_MeV[b], edges_MeV[b + 1]));
+      series.stair_flux.push_back(value);
+    }
+  }
+  // THE REPEATED LAST VALUE IS WHAT MAKES IT A STAIRCASE: a post-step plot
+  // holds y[i] across [x[i], x[i+1]), so the top edge needs a value of its own
+  // or the last bin is not drawn.
+  if(binned && !series.flux.empty())
+    series.stair_flux.push_back(series.flux.back());
+  return series;
+}
 
 bool Value::plottable() const { return measured && std::isfinite(value); }
 
