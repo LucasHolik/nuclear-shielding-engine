@@ -316,7 +316,9 @@ serving the legend and the shader alike: the shader looks a position up and
 derives nothing, so a scale change rebuilds only the scalar stream and a camera
 gesture rebuilds nothing. A picked voxel is resolved through the grid's own
 arithmetic rather than through the drawn picture, so a sampled display cannot
-turn a selection into its nearest shown neighbour.
+turn a selection into its nearest shown neighbour. The derived view names the
+plane its numbers are of, which is the published frame's and not the standing
+request's, and carries the plane still on its way beside it.
 The controller assigns a local generation shared with result snapshots.
 Compiled geometry is selected by default. An explicit working preview uses
 independent shell values, needs no nuclear data and suppresses result overlays.

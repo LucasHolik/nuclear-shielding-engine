@@ -145,8 +145,12 @@ HeatmapRange heatmap_auto_range(std::span<const double> values, bool measured,
                                 HeatmapScale scale);
 
 // A range the user typed. Refused - with a note, never a throw - when an
-// endpoint is not finite, when the top is not above the bottom, or when a log
-// scale's bottom is not above zero.
+// endpoint is not finite, when the top is BELOW the bottom, or when a log
+// scale's bottom is not above zero. Two ends that are the same number are
+// ACCEPTED and marked `constant`, the same answer a constant picture gets from
+// `heatmap_auto_range`: it is a degenerate range rather than an unusable one,
+// and refusing it would make a user typing one number twice indistinguishable
+// from a user typing nonsense.
 HeatmapRange heatmap_manual_range(double lo, double hi, HeatmapScale scale);
 
 // Where one value sits on it. `measured` is the run's own answer to "did any
@@ -279,13 +283,36 @@ struct HeatmapView
   std::size_t bins = 1;
   std::string dose_table; // empty: not folded
 
-  // WHERE IT IS. The plane's geometry is the same value picking uses, so the
-  // quad and the click cannot be placed by two different rules.
+  // WHERE IT IS, AND IT IS THE PLANE THESE NUMBERS ARE OF. The plane's geometry
+  // is the same value picking uses, so the quad and the click cannot be placed
+  // by two different rules.
+  //
+  // IT IS THE FRAME'S PLANE AND NOT THE REQUEST'S, and the difference is the
+  // whole of `pending` below. A frame is filled for the request that was
+  // standing when the publisher last ran, and a plane control moves on the UI
+  // thread - so for a frame or two the numbers in hand are the PREVIOUS plane's
+  // (`run_snapshot.hpp` says so at `SnapshotRequest`: "a valid slice of the
+  // wrong plane"). Naming the request here would place the previous plane's
+  // values in the requested plane's rectangle and label the previous plane's
+  // selected voxel with the requested plane's index, which is the picture of
+  // nowhere `mesh_picture_geometry` refuses the pairing over. The slice carries
+  // its own axis and index for exactly this reason, and this reads them.
   sim::MeshAxis axis = sim::MeshAxis::z;
   const char *axis_name = "z";
   std::size_t index = 0, planes = 0;
   MeshPlaneGeometry plane;
   MeshPictureGeometry cells;
+
+  // WHAT THE UI HAS ASKED FOR. `pending` is true only when there IS a picture
+  // and it is of another plane - the one or two frames after a plane control
+  // moves. A frame with no readable slice is `waiting` or `out_of_range` above
+  // and says so on its own; nothing is mislabelled there, because nothing is
+  // drawn. A panel labels the plane it is showing and names the one asked for
+  // (S12's own sentence); it does not have to work out that they differ.
+  bool pending = false;
+  sim::MeshAxis requested_axis = sim::MeshAxis::z;
+  const char *requested_axis_name = "z";
+  std::size_t requested_index = 0;
 
   // HOW MUCH OF IT (C-D3). `sampled` true means the extrema below are the
   // SHOWN voxels' and never the plane's, and a narrow feature between two
