@@ -418,9 +418,15 @@ HeatmapView heatmap_view(RunState state, const RunInvariants *invariants,
   HeatmapView view;
   view.state = state;
   view.state_name = run_state_name(state);
+  // THE REQUEST'S PLANE UNTIL A FRAME NAMES ANOTHER. With no frame to read
+  // there is nothing else it could be, and the plane a panel labels before the
+  // first callback is the one the controls are standing on.
   view.axis = request.mesh_axis;
   view.axis_name = mesh_axis_name(request.mesh_axis);
   view.index = request.mesh_index;
+  view.requested_axis = request.mesh_axis;
+  view.requested_axis_name = view.axis_name;
+  view.requested_index = request.mesh_index;
   view.budget = request.max_display_voxels;
   view.range.scale = display.scale;
 
@@ -454,12 +460,12 @@ HeatmapView heatmap_view(RunState state, const RunInvariants *invariants,
   view.bins = invariants->mesh_bins;
   view.dose_table = invariants->mesh_dose_table;
   view.planes = mesh_planes(*invariants, request.mesh_axis);
-  view.plane =
-      mesh_plane_geometry(*invariants, request.mesh_axis, request.mesh_index);
 
   const MeshSliceSnapshot &slice = frame->mesh;
   if(!slice.available)
   {
+    view.plane =
+        mesh_plane_geometry(*invariants, request.mesh_axis, request.mesh_index);
     // TWO REASONS A SLICE IS NOT THERE, AND THEY ARE DIFFERENT SENTENCES
     // (E-D8): a plane that does not exist, and a plane that has not been filled
     // into this frame yet (a master mid-fold is not always readable, and the
@@ -473,6 +479,24 @@ HeatmapView heatmap_view(RunState state, const RunInvariants *invariants,
                     : "The mesh has not been read into a frame yet.";
     return view;
   }
+
+  // THE PLANE THESE NUMBERS ARE OF, WHICH IS THE FRAME'S AND NOT THE REQUEST'S.
+  // The publisher fills for the request standing at its last callback and a
+  // plane control moves on the UI thread, so for a frame or two the slice in
+  // hand is the PREVIOUS plane's - the "valid slice of the wrong plane"
+  // `SnapshotRequest` names. Its values, its extents and its selected voxel are
+  // all that plane's, so everything derived from them below is named for it and
+  // placed in its rectangle; the plane still on its way is carried beside them.
+  // Reading the request here instead would paint one plane's values inside
+  // another's box and label one plane's voxel with the other's index, which is
+  // exactly the pairing `mesh_picture_geometry` refuses.
+  view.pending =
+      slice.axis != request.mesh_axis || slice.index != request.mesh_index;
+  view.axis = slice.axis;
+  view.axis_name = mesh_axis_name(slice.axis);
+  view.index = slice.index;
+  view.planes = mesh_planes(*invariants, slice.axis);
+  view.plane = mesh_plane_geometry(*invariants, slice.axis, slice.index);
 
   view.rows = slice.rows;
   view.cols = slice.cols;
@@ -516,6 +540,28 @@ HeatmapView heatmap_view(RunState state, const RunInvariants *invariants,
                       "voxel's value, and a feature between two sampled voxels "
                       "is not in it at all."
                     : "Every voxel of this plane is shown.";
+  }
+  // AND THE SECOND SENTENCE WHEN THE FRAME IS BEHIND THE CONTROLS, added rather
+  // than replacing the first: what is on screen is still a real picture of a
+  // real plane, and the only thing wrong with it is that it is not the one just
+  // asked for. A panel prints this; it does not work out that the two differ.
+  //
+  // IT STATES WHERE THE REQUESTED PLANE IS NOT, AND PROMISES NOTHING. "It
+  // arrives with the next frame" would be a claim this function cannot make: a
+  // plane the mesh does not have is a legal thing to ask for and never arrives
+  // at all - the next fill answers it with an unavailable slice and the
+  // `out_of_range` picture above.
+  if(view.pending)
+  {
+    view.note += " This frame still carries the ";
+    view.note += view.axis_name;
+    view.note += " plane ";
+    view.note += std::to_string(view.index);
+    view.note += " - the ";
+    view.note += view.requested_axis_name;
+    view.note += " plane ";
+    view.note += std::to_string(view.requested_index);
+    view.note += " you asked for is not in it.";
   }
   return view;
 }
