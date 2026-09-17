@@ -780,7 +780,14 @@ endif()
 # G5f's did not: `test_measurements.cpp`'s new case carries `[.]`, so a bare
 # `--list-tests` names no `measure:` case and reports 771 - checked here, not
 # assumed.
-set(NSE_CATCH_CASE_FLOOR 771)
+# THE G6d REVIEW ADDS ONE MORE, in the same file and also unthreaded: a
+# CANCELLED recording run kept its picture labelled cancelled when a control
+# moved. `TracksSnapshot::complete` says whether the RECORDER reached its
+# freeze, and the finished-run refresh was stamping it true on every re-copy -
+# so the budget slider, a plane or a voxel turned "the run ended before the
+# recorded set was complete" into "the recorded set is complete". 772,
+# recounted with `--list-tests`.
+set(NSE_CATCH_CASE_FLOOR 772)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

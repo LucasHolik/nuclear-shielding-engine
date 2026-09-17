@@ -360,3 +360,95 @@ NOT run here, and belonging to Lucas under the standing handoff:
   a run.
 - Native hands-on acceptance of the new panel and the drawn tracks. G6b's own
   hands-on gate is still open and is unaffected by this.
+
+
+G6d REVIEW - ONE DEFECT FIXED
+=============================
+
+A read of the change set above against the engine, the controller, the renderer
+and the tests. One defect was found and fixed; everything else was checked and
+is correct.
+
+
+A control relabelled a cancelled run's track picture
+----------------------------------------------------
+
+- WHAT WENT WRONG FOR SOMEONE: stop a recording run part-way, and the Tracks
+  panel correctly says the run ended before the recorded set was complete.
+  Touch any control afterwards - the panel's own "tracks shown at most" box, a
+  mesh plane, an axis, a voxel - and the same unchanged data is relabelled "the
+  recorded set is complete". On a run stopped before its first chunk merged it
+  is relabelled further, to "no tracks were recorded - every history this run
+  transported was outside the recorder's history gate", which is a statement
+  about the scenario that is simply untrue.
+- WHERE IT CAME FROM. `TracksSnapshot::complete` answers "did the RECORDER
+  reach its freeze" - a fact about the run, not about the copy taken from it.
+  The finished-run refresh re-decimates that same recorder when a control
+  moves, and stamped the flag TRUE every time. That was harmless while nothing
+  read it; this part is what made it a sentence on screen.
+- The part had already looked at this flag and closed the OTHER half of it
+  (D-R9: a panel reading it raw calls a cancelled run "arriving"). G6c's own
+  notes named this half in as many words - "until a refresh flips it" - and it
+  was recorded as closed without moving.
+- FIXED WHERE THE CLAIM IS MADE, not where it is read: the refresh CARRIES the
+  flag instead of restating it. Re-decimating a recorder at a different budget
+  cannot make an incomplete set complete. With no standing copy there is
+  nothing to carry, and the only way a recording run reaches the refresh
+  without one is a cancel that landed before the publisher's first copy, which
+  the retained progress answers.
+- AND THE SAME CLAUSE WAS COSTING A COPY. "Is the standing copy current" was
+  asking `complete` as a proxy for "was it taken of the final set", which is
+  false for a cancelled run - so a stopped recording run re-copied its whole
+  track set on the UI thread at every unrelated refresh, which is exactly the
+  cost the G6c review removed for finished runs. The proxy is gone:
+  `can_refresh()` has joined the worker, so the standing copy is of the final
+  recorder whatever the flag says.
+
+
+Checked and deliberately left alone
+------------------------------------
+
+- The segment buffer: the end-vertex energy reading against the recorder's own
+  contract, both ends of a segment carrying one number, the track ordinal, the
+  one-vertex and zero-length cases, and the whole-buffer refusal including the
+  discarded representable prefix.
+- The intensity rule: the logarithmic ramp, both clamps, the non-finite energy,
+  and all seven degenerate ranges - none of them can reach GL with a value that
+  is not a number.
+- The fade clock and its three uniforms, including the refusals of a frame
+  duration that is not a finite positive number, and the wrap.
+- The upload key, and what it is NOT moved by: a republished identical payload,
+  a camera gesture, a fade, an intensity change.
+- `visible_tracks`, the framing union and `select_scene` - a payload cannot
+  reach the camera.
+- The renderer: the second VAO's attribute layout against the vertex struct,
+  the two GL size conversions, the separate messages, and the saved GL state
+  (blending is enabled for the track pass and the enable is undone, with the
+  pre-existing save/restore putting the caller's own blend state back).
+- The panel: every quantity distinct, the start energy read from the entry
+  vertex, the one end-reason spelling, and the budget going through the
+  controller rather than the publisher.
+- ONE STALE NUMBER CORRECTED in `ui.hpp`: the focus-cycle comment still said
+  the last panel is first named on frame 45, with "45 frames fails, 46 passes"
+  beside the G6d sentence that says 50. It is now 50 and 51, with the ten-panel
+  figures named as history.
+
+
+Validation
+----------
+
+Run on this container, and every number below was produced here:
+
+- The new case was confirmed to FAIL against the unfixed code (the picture read
+  "empty" where it should read "cancelled", and the flag read true) and to pass
+  after the fix.
+- Default `scripts/ci-linux.sh`: see the reply for what was run. Catch floor
+  771 -> 772, recounted with `--list-tests`; the `[threads]` floor is unchanged
+  at 41 and no process case is added.
+
+NOT run here, and belonging to Lucas under the standing handoff:
+
+- The Mac runner, the Windows runner, the Linux DOCKER runner (no Docker daemon
+  here) and both sanitiser jobs.
+- Native hands-on acceptance of the new panel and the drawn tracks. G6b's own
+  hands-on gate is still open and is unaffected by this.
