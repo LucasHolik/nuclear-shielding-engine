@@ -502,7 +502,8 @@ AND IT WOULD CARRY A SECOND CONTROL WHEN IT ARRIVES: the recent-file path
 itself, which G5e deliberately left as an environment variable
 (`NSE_RECENT_FILE`) on this entry's own precedent - the path is a value on the
 file model, so anything that sets it reaches no other file. One surface, two
-boxes; neither is worth a settings file on its own.
+boxes; neither is worth a settings file on its own. FW-10 asks the same surface
+for two more, on the same grounds and for the same reason.
 
 AND THE SECOND STEP, IF IT IS EVER WANTED: default the ceiling to a fraction of
 physical memory rather than to a figure. That was G5-Q2's second candidate and
@@ -515,5 +516,98 @@ only thing standing between a user and a wrong answer. Do the box first.
 
 
 -------------------------------------------------------------------------------
-FW-10 (next entry goes here)
+FW-10 THE APP SYNCS TO THE DISPLAY WITH NO WAY TO TURN THAT OFF, AND ON macOS
+      IT COSTS THE INTERACTION ITS SMOOTHNESS
+-------------------------------------------------------------------------------
+Status:   open, PART LANDED 2026-09-17: the app no longer asks to sync with
+          the display (`glfwSwapInterval(0)`), which is the half that fixed
+          the machine in front of us. The FRAME CAP and both settings boxes
+          are still owed and ride FW-9's settings surface when that lands.
+Owner:    unassigned
+Raised:   2026-09-17 (Lucas, panning the viewport on an M5 MacBook Pro;
+          investigated in the same session)
+See also: FW-9 (the settings surface these boxes live on),
+          app/src/platform/window.cpp (the swap-interval call and its reason),
+          app/core/frame_stats.{hpp,cpp} and G5f-D2 (the frame-time report),
+          docs/edge_cases.txt at the G5f-D2 entry (what a native mean means
+          now that nothing asks the swap to wait)
+
+WHAT HAPPENED. The window asked for vsync when the context was created and
+nothing could change it afterwards - one line, no flag, no setting. On an M5
+MacBook Pro, panning the viewport hitched badly enough to be the first thing a
+user notices; the same build on Windows with an RTX 4080 did not. A build with
+the swap interval set to 0 fixed it outright (Lucas, 2026-09-17), and that is
+what now ships: the default is the one this entry argues for, arriving before
+the box that would make it settable, because a default nobody can change is
+still better when it is the right one.
+
+WHAT THAT LEAVES, AND IT IS A REAL COST, NOT A ROUNDING ONE: the loop is
+UNCAPPED. An idle window redraws a wireframe that did not move as fast as the
+machine allows, which on a laptop is battery and fans, and during a run it is
+GUI frames competing with the transport workers for the same cores. Accepted
+deliberately for now - the hitching was the defect a user met, an uncapped
+redraw is one they have to look for - and it is the first thing the cap below
+answers. Anyone reading a power figure off this app before the cap lands is
+measuring that decision.
+
+IT IS NOT THE APP'S WORK, AND THAT WAS MEASURED RATHER THAN ASSUMED. A temporary
+per-stage instrument over the frame loop (Linux, llvmpipe, 400-frame passes, not
+committed): the whole CPU side of a frame - eleven panels, the per-frame
+scenario re-validation, the controller poll - cost 0.60 ms idle and 0.75 ms with
+the camera DRIVEN EVERY FRAME by `--camera-smoke`, which also reads the entire
+framebuffer back each frame; the scene draw went 0.09 ms to 0.15 ms. The
+geometry and track upload keys are keyed to the scene and to a mapping that
+depends only on the model bounds (G6d-D4), so a camera gesture uploads nothing
+and re-draws the same two GL_LINES calls it drew while the picture was still. A
+pan cannot be adding work; the frame is spent in presentation.
+
+WHY macOS AND NOT WINDOWS IS NOT DIAGNOSED, and is named rather than guessed at.
+What is known: Apple deprecated OpenGL, and on Apple Silicon a 3.3 core context
+runs on a compatibility layer over Metal. With vsync on, a frame that misses the
+display's deadline waits a whole interval, so the rate falls in steps rather
+than degrading - 120 to 60 to 40 on a ProMotion panel - and a dropped frame is
+only VISIBLE while the picture is moving, which is why panning is where it shows
+up. Lucas's own macOS app-smoke logs sit right at that boundary: last-100 means
+of 12.00, 8.75 and 9.17 ms against a 120 Hz interval of 8.3 ms. Consistent with
+the explanation; not a demonstration of it.
+
+WHAT IT WOULD TAKE (the first three bullets are Lucas's, decided 2026-09-17):
+  * TWO BOXES on FW-9's surface: vsync on/off, and a maximum frame rate.
+  * VSYNC DEFAULTS TO OFF - LANDED 2026-09-17, ahead of the box, as the whole
+    of what this entry has shipped. What the box still owes is the OTHER
+    direction: a user who wants the sync back (a tearing-sensitive display, a
+    machine where it costs nothing) cannot ask for it today, and the reason
+    for the default needs writing where they will read it rather than only in
+    a comment in the platform layer.
+  * THE CAP DEFAULTS TO THE DISPLAY'S REFRESH RATE where the platform reports
+    one (`glfwGetVideoMode(glfwGetPrimaryMonitor())->refreshRate`), and to a
+    fixed figure where it does not. Uncapped is a laptop running its fans to
+    redraw a wireframe that did not move.
+  * THE POLICY IS A VALUE ON THE PLATFORM SEAM, the shape FW-9's ceiling already
+    has: the window is TOLD what to do rather than deciding it, `main()`
+    resolves it, and a headless case pins the resolution - the cap is the
+    reported rate, the cap is the fallback when nothing is reported, vsync is
+    off unless set - with no window anywhere. The swap-interval call and the
+    wait stay on the far side of that seam, where the headless suite does not
+    reach, exactly as they are now.
+
+THREE THINGS TO GET RIGHT, named here so they are not met late:
+  * A REFRESH RATE IS PER MONITOR AND A WINDOW MOVES BETWEEN THEM. A figure read
+    once at startup is wrong the moment the window is dragged to the other
+    screen, so the cap is a value the loop can re-read, not a constant.
+  * A VARIABLE-REFRESH DISPLAY ANSWERS WITH ONE NUMBER THAT IS NOT THE WHOLE
+    TRUTH: ProMotion is 48-120 Hz and the query returns the mode's rate.
+  * A CAP MUST WAIT, NOT SPIN. A busy-wait that hits a frame rate exactly costs
+    the battery what the vsync was costing the smoothness.
+
+AND IT MOVES WHAT THE SMOKE'S FRAME-TIME LINE MEANS (G5f-D2). With vsync on,
+`frame time: mean ...` is mostly the display's interval; with it off it is what
+a frame actually costs. The measurement G5f-D2 defines - the DIFFERENCE between
+two passes on one machine - survives that, but the figures themselves move, and
+a reader comparing a new log with an old one should know why rather than read it
+as a regression.
+
+
+-------------------------------------------------------------------------------
+FW-11 (next entry goes here)
 -------------------------------------------------------------------------------

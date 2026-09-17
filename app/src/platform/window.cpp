@@ -102,7 +102,22 @@ Window::Window(int width, int height, const char *title)
     throw std::runtime_error(msg);
   }
   glfwMakeContextCurrent(window_);
-  glfwSwapInterval(1); // vsync
+  // NO VSYNC, AND THAT IS A DECISION RATHER THAN AN OMISSION (FW-10, Lucas,
+  // 2026-09-17). Asking to sync with the display costs the viewport its
+  // smoothness on macOS: on an M5 MacBook Pro, panning hitched badly at
+  // interval 1 and did not at 0, while the same build on Windows with an
+  // RTX 4080 showed neither. The app's own work is not what a pan costs -
+  // driving the camera every frame moves the whole CPU side of a frame from
+  // 0.60 ms to 0.75 ms and the scene draw from 0.09 ms to 0.15 ms - so the
+  // frame was being spent waiting to be shown. WHY macOS and not Windows is
+  // not diagnosed, and FW-10 says so rather than guessing.
+  //
+  // WHAT THIS LEAVES OWED, named here because it is the cost of the line
+  // above: the loop is now UNCAPPED, so an idle window redraws a wireframe
+  // that did not move as fast as the machine allows. The frame cap that
+  // answers that, and the two boxes that make both settable, are the rest of
+  // FW-10 and wait on FW-9's settings surface.
+  glfwSwapInterval(0);
 
   if(!gladLoadGL(glfwGetProcAddress))
   {
