@@ -463,7 +463,8 @@ G6 - APP: 3D VISUALISATION + CLOSE-OUT (IN PROGRESS; detailed code-checked split
      heatmap values, heatmap rendering, and the Phase 9 gate. G6a complete;
      G6b implemented with native hands-on acceptance outstanding;
      G6c and G6d implemented with the platform runs recorded at their own
-     gates; G6e-G6g not implemented.)
+     gates; G6e readiness-reviewed against the current code and not
+     implemented; G6f and G6g not started.)
   P9.17 Camera (orbit/pan/zoom/reset) + scenario-driven shell rendering.
   P9.18 Track rendering (species colours, energy intensity, fade).
   P9.19 Heatmap slice rendering + colormap + legend + log toggle + slice
@@ -1372,19 +1373,304 @@ Open gate - what has NOT been run here:
 
 G6e - HEATMAP VALUES, COLOURS AND PICKING
 .......................................
-  S10. Add the pure heatmap view model and shared colour table. Resolve scale,
-       legend ticks/units, no-histories state and the scalar-error diagnostic
-       from invariants/snapshot. Pin all-zero, constant, extreme-range and
-       unavailable inputs; pin colour endpoints and luminance order. Do not
-       recalculate physical quantities in a panel or shader.
-  S11. Build quad placement and screen-to-voxel mapping over the shared camera
-       transform and mesh geometry. Test all three axes on a translated,
-       non-cubic mesh with distinct voxel values; first/last voxel centres,
-       box edges, parallel rays, outside clicks and FBO orientation. Picking
-       identifies an original voxel even when the displayed plane is sampled.
+
+Status: READINESS REVIEWED (2026-09-17) against 55419ce, by source and test
+inspection. NOT IMPLEMENTED: no code was written, no test was run and no
+measurement is claimed below. G6b's and G6c's and G6d's open platform gates are
+untouched by this and remain theirs.
+
+Outcome of this part: the numbers, the colours and the geometry a heatmap
+needs, as pure core data with cases, and nothing drawn. G6f is what a user
+sees; G6e is what G6f is not allowed to work out for itself. G6e alone does not
+close P9.19.
+
+READINESS: WHAT THE CODE ACTUALLY PROVIDES (E-R1 - E-R11)
+---------------------------------------------------------
+
+E-R1. THE MESH'S WORLD BOX IS ALREADY COPIED, so G6-R3 is half answered and the
+half that is left is not the half it named. R3 said `read_invariants()` copies
+grid counts and not its bounds; `read_run_scene` copies both -
+`RunScene::mesh_bounds` is `{grid.lo(), grid.hi()}` with `mesh_nx/ny/nz` beside
+it (run_scene.cpp:124-130), and `RunInvariants` owns that whole `RunScene`
+(run_snapshot.cpp:409). So quad placement needs no engine surface, no new copy
+and no publisher change. What IS still true of R3 is that `MeshSliceSnapshot`
+carries no world coordinate at all: the only world position in a frame is the
+exactly copied `selected` voxel's centre. Note also that the counts now exist
+TWICE on the invariants - `inv.mesh_nx` and `inv.scene.mesh_nx` - filled from
+one grid by two functions. Two readers of two copies is how the axis rule
+drifted at G6c; E-D2 says which one this part reads and pins the other to it.
+
+E-R2. THE PLANE-TO-GRID MAPPING IS ALREADY SPELLED THREE TIMES, and G6e would
+make it five. `plane_to_grid` (run_snapshot.cpp:160), `fill_mesh_slice`'s own
+extent switch (run_snapshot.cpp:592-609) and the engine's
+`write_mesh_slice_csv` (report.cpp:335-357 and 386-390) each say the same
+sentence: for axis x the in-plane pair is (j, k), for y it is (i, k), for z it
+is (i, j), row outermost. The engine's copy stays where it is - the engine
+cannot depend on the app - but inside the app this must become ONE definition
+BEFORE two more callers exist. That is the G6c review's own lesson ("one
+private definition, not a third spelling") applied one seam over, and it is
+cheap only while it is still three. What the new callers additionally need, and
+what nothing anywhere states, is which WORLD axis a row and a column run along.
+
+E-R3. NOTHING IN THE APP HAS A COLOUR TABLE. `track_view`'s species table is
+the only shared colour in the tree, and its own header says it was written to
+G6-D7's rule for the heatmap rather than the other way round
+(track_view.hpp:54-58). So the lookup table, the scale and the legend land from
+scratch here, with no existing spelling to reconcile - and with one live
+precedent for their shape.
+
+E-R4. THE PICTURE'S EXTREMA ARE THE SHOWN VOXELS' AND THE SELECTED VOXEL IS NOT
+IN THE PICTURE. C-D3 and C-D4, already landed and tested: `MeshSliceSnapshot`
+carries `sampled`, the original `row_index`/`col_index`, the full extents and
+the shown counts, and `selected` is copied exactly and independently. The
+consequence for S10 is one a colour scale gets wrong by default: the range is
+over the SHOWN voxels, and a selected voxel - which may be precisely the one
+the sampler skipped - can fall outside it. A legend that assumes containment
+would draw the selected value at an endpoint and imply it is the extreme.
+
+E-R5. A VOXEL'S R CAN BE +INF, AND A RUN CAN HAVE NO HISTORIES.
+`MomentAccumulator::relative_error` returns +inf for a zero mean with a real
+spread and 0 for a genuinely all-zero tally, deliberately and in those words
+(moment_accumulator.hpp:205-214). `results_view` already answers both, with
+`Value{value, measured}`, `plottable()` (measured AND finite) and
+`view.measured = frame->progress.histories_done > 0` (results_view.cpp:222) -
+the "run of no histories" case its header calls the one nothing in the tree
+already flagged. The heatmap reuses that vocabulary; a second one would be a
+second set of rules for the same four emptinesses.
+
+E-R6. MODE B'S SCALAR CARRIES A DIAGNOSTIC, NOT ITS OWN ERROR BAR, and mode A's
+carries its own. `MeshVoxelSnapshot::worst_contributing_relative_error` is the
+worst R among the bins that CONTRIBUTED to the fold, labelled in the header as
+not a bound on the folded value's error; in mode A the same field is the
+voxel's own R. G6-R6 said to preserve the distinction in labels and tests. It
+cannot be preserved by a tooltip a panel writes: which of the two a number is
+has to travel as DATA.
+
+E-R7. THE MESH'S SPECIES IS NOT ON THE INVARIANTS. `MeshTallySpec::species`
+(`sim::MeshSpecies::any|photon|neutron|electron`, scenario.hpp:206) selects
+which wiring slot the one owned `MeshTally` is plugged into; `read_invariants`
+copies the mode, the bins, the edges, the table and `mesh_quantity`, and not
+the species. A legend that says what the map is OF needs it - one plain field,
+read where G6d read its two (`source_top_MeV`, `energy_cutoff_MeV`). The app
+already spells the four species names once, in the Tallies panel's
+`kMeshSpecies` combo; that is a UI table, so the core needs its own one
+definition rather than a second.
+
+E-R8. THERE IS NO UNIT ACCESSOR ANYWHERE, and the project's precedent is not to
+invent one. `FluxToDoseTable` exposes `e_min`/`e_max`/`size`/`coefficient` and
+no unit (dose.hpp:38-56); `sim::mesh_quantity` is a machine string ("none",
+"flux_per_cm2_per_history", "dose_per_history_<table>") that a panel must not
+parse. The Results panel names the TABLE and never a unit ("folded with %s",
+results_panel.cpp:139-140). The heatmap legend follows that, and S10's "units"
+means the quantity named the way the engine names it.
+
+E-R9. THE VIEWPORT CARRIES NO CURSOR POSITION AND NO COMPLETED CLICK.
+`ViewportInput` has hovered / owns_item / foreign_active / focused / blocked /
+shift / reset / pressed / down / dx / dy / wheel and no absolute position
+(viewport_input.hpp:28-35); `ViewportState::resolve` latches a drag in
+`button_` and never reports a press that ENDED without motion
+(viewport_input.cpp:99-123). `viewport_ray()` exists, takes screen coordinates
+and has no caller. So B-D5's reserved click is a reservation and not a
+mechanism. This is G6f's to add, with the quad the user aims at (E-D1), and it
+is checkable with no window: the headless ImGui harness in
+tests/app/viewport_panel_checks.cpp drives real mouse events through the real
+panel already.
+
+E-R10. THE RETAINED VIEWPORT IS ONE FRAME OLD BY CONSTRUCTION, and that is
+correct rather than a defect to fix. main draws the UI first - which is where
+ImGui captures the mouse - and resolves the camera afterwards
+(main.cpp:490-531), so a click read during `ui.draw()` is answered against the
+PREVIOUS frame's `ResolvedViewport`, which is the pose the user was looking at
+when they clicked. B-D5 says the seam is the retained value for this reason. It
+is written down here so that a later reader does not reorder main to "fix" it
+and make a pick use a camera the click was never aimed at.
+
+E-R11. A SAMPLED PICTURE IS NOT A UNIFORM IMAGE OF THE PLANE, and drawing it as
+one would misplace it by up to half a sampled step. `sampled_index` spreads the
+shown indices as `at * (total - 1) / (shown - 1)`, first and last always
+present (run_snapshot.cpp:314-330) - so 100 rows shown as 3 are rows 0, 49 and
+99, which are the plane's two EDGE voxels and its middle, NOT the centres of
+three equal bands. A single quad with uniformly spaced texels therefore paints
+row 0's value across the first third of the plane. Sampling is the exceptional
+case - it begins above `kDisplayVoxelCeiling` = 65,536 voxels in one plane,
+i.e. a plane larger than 256 x 256, where the default accumulator cap is
+2,000,000 voxels in total - but "exceptional" is exactly where a wrong picture
+goes unnoticed, and the whole of C-D3 is that a reduced picture says what it
+is. E-D5 settles it, and it is settled HERE because the geometry is G6e's and
+the drawing that would inherit the error is G6f's.
+
+DESIGN RULES FOR THIS PART (E-D1 - E-D9)
+----------------------------------------
+
+E-D1. G6e IS CORE ONLY, AND THE CLICK PLUMBING IS NOT PART OF IT. New pure
+files in app/core, covered by `no_gui_includes`, with headless Catch cases; no
+panel, no renderer, no GL, no main edit, no engine change - which is what the
+part's own gate means by "No GL needed". The input half E-R9 describes (a
+cursor position on `ViewportInput`, a completed-click signal out of
+`ViewportState`, and main's one call turning it into `select_mesh_voxel`) lands
+in G6f WITH the quad, and the reason is not scheduling: until the picture is
+drawn there is nothing on screen to aim at, so a pick wired now would be a
+control with no referent and no way to tell a correct answer from a wrong one.
+B-D5's reservation stands unchanged.
+
+E-D2. ONE PLANE GEOMETRY, IN ONE CORE FILE, READ FROM ONE COPY. A new
+`app/core/mesh_plane` owns every statement about where a voxel is:
+    * `plane_to_grid(axis, index, row, col)`, PROMOTED out of
+      run_snapshot.cpp's anonymous namespace, with run_snapshot.cpp calling it
+      rather than keeping its own (E-R2). The in-plane EXTENT switch in
+      `fill_mesh_slice` goes the same way, so the two halves of one sentence
+      cannot disagree;
+    * which world axis a row, a column and the slice normal run along - the
+      fact E-R2 says nothing states today;
+    * the plane's world rectangle, and the world span of one original voxel,
+      built from ONE `MeshPlaneGeometry` value produced by ONE function off
+      `RunInvariants`. It reads the box and the counts from `invariants.scene`,
+      because those two are filled together from one grid at one site, and a
+      case asserts `scene.mesh_nx/ny/nz == invariants.mesh_nx/ny/nz` so the
+      duplication E-R1 found is PINNED rather than merely tolerated.
+  It is a separate file from the values and colours for the reason MeshGrid is
+  a separate class from MeshTally: its failure mode is a wrong voxel or a lost
+  centimetre, and that is the only failure mode it has.
+
+E-D3. THE SHADER LOOKS COLOURS UP AND DERIVES NOTHING. The core turns a voxel's
+value into a NORMALISED position in [0, 1] plus an explicit "no value" marker;
+the shader reads that position in the shared colour table and does nothing
+else; the legend is drawn from the same table by the same rule. Two
+consequences, both wanted: a scale change (linear/log, range) rebuilds the
+scalar stream and never re-reads the engine, which is S13's requirement in its
+own words, and a camera gesture rebuilds nothing, which is D-D4's. THE REJECTED
+ALTERNATIVE is raw values in the buffer with the normalisation in GLSL: it
+makes a scale change a uniform, and it puts the one rule the legend and the
+picture must agree about into two languages - the drift the species table and
+the axis rule were each written once to avoid, in the one place where no test
+can compare the two spellings cheaply.
+
+E-D4. THE COLOUR TABLE IS DATA, AND MONOTONICITY IS G6-D7's DEFINITION. One
+table, a fixed entry count, exact endpoints at 0 and 1, monotone in NORMALISED
+POSITION and in LUMINANCE - never per RGB channel, which no usable colormap
+satisfies. The legend, the picture and any later per-voxel readout are handed
+the same span; a second table is the defect, not a feature.
+
+E-D5. A SAMPLED PICTURE IS DRAWN AT ITS VOXELS' TRUE POSITIONS (answers E-R11).
+The picture is a GRID OF CELLS and not one stretched quad: cell (a, b) covers
+the original voxels NEAREST to shown indices `row_index[a]` / `col_index[b]` -
+the block between the midpoints of neighbouring shown indices, clipped to the
+plane box - so the value drawn over a point is a value measured near that point
+at every budget, and the common unsampled case is exactly one cell per voxel
+with no special path. Building the spans is S11's, in the core, off the same
+`MeshPlaneGeometry` picking uses; the renderer receives flat vertex data and
+places nothing itself (G6-D1). COST, BOUNDED BY A CEILING THAT ALREADY EXISTS:
+at most `kDisplayVoxelCeiling` cells. Positions change only with the plane, the
+axis or the budget and the scalars only with the values or the scale, so they
+are SEPARATE streams and a live run re-uploads the scalars alone. Both are
+measured at G6f with the hidden `[measure]` instrument and recorded beside
+G6c's publication figures; neither is gated (the Phase 6 precedent).
+
+E-D6. PICKING GOES THROUGH THE GRID, NEVER THROUGH THE PICTURE (C-D4). Ray ->
+the plane's world rectangle -> the ORIGINAL (row, col) by the grid's own
+uniform arithmetic, which is the same arithmetic E-D2 owns. A sampled picture
+changes nothing about the answer, which is what closes the gate's "sampled
+display cannot silently turn a picked voxel into its nearest sampled
+neighbour". A click that misses the plane, a ray parallel to it, a degenerate
+or unavailable box, and a scenario with no mesh are ANSWERED - no selection -
+and never thrown: this runs in a frame. AND THE DRAWN COLOUR AND THE PICKED
+VALUE MAY LEGITIMATELY DIFFER on a sampled picture - the cell shows a nearby
+voxel and the selection is exact - so the view model carries both facts and a
+panel can say so. That is a labelled property of a reduced picture, on C-D3's
+own rule, not a defect to hide.
+
+E-D7. THE SCALAR-ERROR DIAGNOSTIC KEEPS ITS NAME (E-R6, G6-R6). The view model
+carries the number AND which number it is - mode A's own relative error, or
+mode B's worst contributing bin - as data. A panel prints the label it is
+handed and decides nothing.
+
+E-D8. FIVE THINGS MEAN "NOTHING TO SHOW" AND THEY ARE NOT THE SAME THING - all
+five answered here and none in a panel, on G5c-D8's precedent:
+    * no run, no mesh, or a compile that failed: unavailable;
+    * a plane request out of range: the existing unavailable slice, unchanged;
+    * a run of no histories: `measured == false`, every voxel a dash, because a
+      mean of 0 and an R of 0 is a pair of numbers no history produced;
+    * an R of +inf: a REAL answer ("this estimate is untrustworthy"), kept and
+      rendered as such, and never a colour that implies precision;
+    * under a LOG scale, a value of zero or below: a labelled under-range
+      colour, never an invented positive dose (G6-D7). Zero flux is a real
+      measurement in an unvisited voxel, and it has no place on a log axis.
+  All-zero planes, constant planes, extreme ranges and non-finite entries are
+  pinned as inputs rather than assumed away.
+
+E-D9. THE LEGEND NAMES WHAT THE ENGINE NAMES AND INVENTS NO UNIT (E-R8). The
+machine name is `mesh_quantity`, quoted verbatim; the human sentence is built
+from the invariants' own fields - mode, dose-table NAME, species (E-R7) - the
+way the Results panel already names a fold. Species names get one core
+definition, not a copy of the Tallies panel's combo table.
+
+WORK PACKAGES, REFINED
+----------------------
+
+  S10. app/core/heatmap_view: the shared colour table (E-D4), the scale rule
+       and its normalised output (E-D3), legend ticks and endpoints for linear
+       and log, and the derived view state built from the same four inputs
+       `tracks_view` and `results_view` take (run state, invariants, frame,
+       request). Carries the scalar-error diagnostic with its name (E-D7), the
+       five emptinesses (E-D8), the sampled flags and counts C-D3 already
+       publishes, and the selected voxel beside the picture including when it
+       falls outside the shown range (E-R4). One new invariant field: the
+       mesh's species (E-R7). Pin all-zero, constant, extreme-range, non-finite
+       and unavailable inputs; pin colour endpoints and luminance order; derive
+       no physical quantity in a panel or a shader.
+  S11. app/core/mesh_plane: the promoted plane-to-grid mapping and its extent
+       half (E-D2), the world rectangle and voxel spans, the cell grid a
+       picture is made of (E-D5), and the ray-to-original-voxel mapping (E-D6).
+       Test all three axes on a TRANSLATED, NON-CUBIC mesh with distinct
+       per-voxel values: first and last voxel centres, box edges and corners, a
+       ray parallel to the plane, a click outside the box, a one-voxel-thick
+       axis, and a sampled plane where the picked voxel is one the sampler did
+       not show. The FBO's vertical flip is accounted for exactly once, in
+       `camera_ray` (camera.cpp:276-290), and a case pins that the round trip
+       project -> viewport_ray -> voxel returns the voxel it started from
+       rather than restating the flip anywhere new.
+  Housekeeping in the same change, per this file's standing rules: an
+       ARCHITECTURE.md row per new seam, docs/edge_cases.txt entries for the
+       sampled-placement rule (E-D5), the log under-range value and the
+       colour-versus-selection difference (E-D6), the Catch floor recounted
+       with `--list-tests` rather than nudged (772 today), no `[threads]` case
+       added and that floor stated as unmoved, ASCII test names with no
+       semicolons.
+  Optional and cheap, NOT required: `RunState` and `run_state_name` move to a
+       small header of their own, so `track_view` and the new `heatmap_view`
+       stop including `run_controller.hpp` for one enum (the header smell the
+       G6d review recorded and deliberately left). Taking it here costs one
+       file and stops the smell doubling; leaving it is not a defect.
   Gate: the remaining colour half of V-P9f passes; selected indices/centres and
-       scalar values match mesh_slice.csv; sampled display cannot silently
-       turn a picked voxel into its nearest sampled neighbour. No GL needed.
+       scalar values match mesh_slice.csv; sampled display cannot silently turn
+       a picked voxel into its nearest sampled neighbour. No GL needed.
+
+WHAT G6e DOES NOT DO
+--------------------
+
+No panel, no texture, no quad resource, no shader, no GL limit check, no layout
+migration and no main edit - all G6f's (S12, S13), and the click plumbing with
+them (E-D1). No engine change of any kind: no estimator, no reader, no CSV, no
+publisher behaviour and no change to `fill_mesh_slice`'s numbers. C-D3's
+sampler rule is NOT touched - first and last always shown, strictly increasing
+- and E-D5 is the drawing adapting to it rather than the reverse; the
+full-resolution CSV stays on the engine's writers (C-D5). No re-measurement of
+G6c's publication figures is claimed by this part.
+
+CARRIED INTO G6f, NAMED RATHER THAN INHERITED
+---------------------------------------------
+
+  * the viewport's cursor position and completed-click signal (E-R9), and
+    main's one call into `select_mesh_voxel` through the standing request
+    (C-D1, D-D7: a NAMED controller call, never a publisher setter);
+  * `glBlendFunc` is set for the track pass and not saved or restored, which
+    G6d's review left for the transparent slice's ordering to settle (S13);
+  * the mode-B fold is compared with the CSV writer only through G6c's review
+    probes; the committed identity case is mode A. G6e gives mode B's per-voxel
+    spectrum a view model, so the committed case belongs with the panel that
+    shows it;
+  * O7's Reset layout and versioned layout migration, still S13's;
+  * G6b's native hands-on acceptance, G6c's and G6d's platform runs.
 
 G6f - HEATMAP DRAWING AND VOXEL INSPECTION
 ........................................
