@@ -3,6 +3,7 @@
 #include "ui/attenuation_panel.hpp"
 #include "ui/files_panel.hpp"
 #include "ui/geometry_panel.hpp"
+#include "ui/heatmap_panel.hpp"
 #include "ui/physics_panel.hpp"
 #include "ui/results_panel.hpp"
 #include "ui/run_panel.hpp"
@@ -32,7 +33,10 @@ struct StorageCask;
 // the Attenuation baseline panel, and - since G5d - the four EDITING panels
 // over the edit model (Geometry, Source, Physics & VR, Tallies), and - since
 // G5e - the Files panel with the File menu and the dirty-close guard beside it,
-// plus the demo windows behind a Debug menu.
+// plus the demo windows behind a Debug menu. G6d added the Tracks panel and
+// G6f the Heatmap panel, the twelfth - and with it the View menu's Reset
+// layout and the stored layout version that makes the THIRTEENTH somebody's
+// easy case (G6f-D8).
 class Ui
 {
 public:
@@ -77,6 +81,19 @@ public:
   // `viewport_request()` already has one accessor up: the panel owns the
   // control, main owns the clock and the draw.
   TrackDisplay &track_display() { return tracks_panel_.display(); }
+
+  // THE HEATMAP'S DERIVED VIEW, ONCE PER FRAME AND SHARED (Phase 9 F-D5). The
+  // panel derives it at the top of its `draw()` and retains it; main reads it
+  // afterwards for the two vertex streams and for the pick. Two derivations
+  // would let the legend and the picture disagree by a frame, which is what
+  // this accessor exists to make impossible.
+  const HeatmapView &heatmap_view() const { return heatmap_panel_.view(); }
+  // The picture's two uniforms - visibility and opacity - which change no
+  // buffer (F-D3).
+  const HeatmapDisplay &heatmap_display() const
+  {
+    return heatmap_panel_.display();
+  }
 
   // --- the scripted pass's two hooks (Phase 9 G5-D8) ------------------------
 
@@ -135,7 +152,7 @@ public:
     long calls = 0;
     long bodies = 0;
   };
-  static constexpr std::size_t kPanelCount = 11;
+  static constexpr std::size_t kPanelCount = 12;
   const std::array<PanelCoverage, kPanelCount> &coverage() const
   {
     return coverage_;
@@ -159,6 +176,7 @@ private:
     kTallies,
     kFiles,
     kTracks,
+    kHeatmap,
     kPanelEnumCount
   };
   static_assert(static_cast<std::size_t>(kPanelEnumCount) == kPanelCount);
@@ -175,6 +193,18 @@ private:
   bool show_imgui_demo_ = false;
   bool show_implot_demo_ = false;
   bool dock_layout_checked_ = false;
+  // THE LAYOUT VERSION, READ AND WRITTEN THROUGH ImGui's OWN SETTINGS SEAM
+  // (Phase 9 G6f-D8, closing O7). A handler registered in the constructor -
+  // before the first `NewFrame`, which is when ImGui loads the ini - parses a
+  // `Version=` line into this int and writes it back out. It is an int rather
+  // than an accessor pair because the handler is a C callback that takes a
+  // `void *`, and this is the smallest thing that can be handed to one.
+  //
+  // 0 IS "AN INI THAT CARRIES NONE", which is every layout written before G6f
+  // - and the reason the Files panel and the Tracks panel were each invisible
+  // to an existing user in turn. `layout_decision` is the rule.
+  int stored_layout_version_ = 0;
+  bool reset_layout_requested_ = false;
 
   RunPanel run_panel_;
   FilesPanel files_panel_;
@@ -185,6 +215,7 @@ private:
   PhysicsPanel physics_panel_;
   TalliesPanel tallies_panel_;
   TracksPanel tracks_panel_;
+  HeatmapPanel heatmap_panel_;
 
   // Rolling frame-time history (milliseconds).
   std::array<float, 512> frame_times_ms_{};
@@ -201,7 +232,8 @@ private:
                                                     {"Physics & VR", 0, 0},
                                                     {"Tallies", 0, 0},
                                                     {"Files", 0, 0},
-                                                    {"Tracks", 0, 0}}};
+                                                    {"Tracks", 0, 0},
+                                                    {"Heatmap", 0, 0}}};
   // Frames spent on each panel before the focus moves on. Long enough that a
   // panel is genuinely the selected tab for a few frames, short enough that a
   // 200-frame budget walks the whole set several times: one full cycle is
@@ -213,9 +245,12 @@ private:
   // minimum is a product of two private constants of this class, and a refusal
   // would put a third copy of the arithmetic in main() for the sake of a pass
   // nobody runs short on purpose. G6d's eleventh panel moved the arithmetic
-  // with it: one cycle is 55 frames, and `--camera-smoke` takes the focus at
-  // frame 70 - so the two instruments still fit inside one another rather than
-  // one starving the other.
+  // with it, and G6f's TWELFTH moves it again: one cycle is
+  // kFocusDwellFrames x kPanelCount = 60 frames, the last panel is first named
+  // on frame 55, and `--camera-smoke` takes the focus at frame 70 - so the
+  // whole cycle still completes before the camera exercise begins, and the two
+  // instruments still fit inside one another rather than one starving the
+  // other.
   static constexpr int kFocusDwellFrames = 5;
   int focus_frame_ = 0;
   // How many frames draw() has completed. The first is the one the counter

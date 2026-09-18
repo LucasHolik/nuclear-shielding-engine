@@ -41,6 +41,12 @@ bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits)
       in.shift = io.KeyShift;
       in.dx = io.MouseDelta.x;
       in.dy = io.MouseDelta.y;
+      // WHERE THE POINTER IS, not only how far it moved (Phase 9 G6f-D6). The
+      // same logical screen units `rect` is in, so `viewport_ray` can take the
+      // difference itself; ImGui's own types stop here, as they do for every
+      // other field of this struct.
+      in.cursor_x = io.MousePos.x;
+      in.cursor_y = io.MousePos.y;
       for(int i = 0; i < 3; ++i)
       {
         in.pressed[static_cast<std::size_t>(i)] = ImGui::IsMouseClicked(i);

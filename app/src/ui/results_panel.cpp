@@ -3,6 +3,7 @@
 #include "file_model.hpp"
 #include "results_view.hpp"
 #include "run_controller.hpp"
+#include "ui/spectrum_plot.hpp"
 
 #include <imgui.h>
 #include <implot.h>
@@ -158,38 +159,19 @@ void draw_spectrum(const SpectrumView &spectrum, bool log_x, bool log_y)
                            "column above.");
     return;
   }
-  if(!ImPlot::BeginPlot("##spectrum", ImVec2(-1.0f, -1.0f)))
+  // THROUGH THE ONE DRAWING UNIT (Phase 9 F-D10), which the Heatmap panel's
+  // selected voxel also goes through. The y label stays this panel's, because
+  // what a spectrum is OF is the tally's.
+  if(!begin_spectrum_plot("##spectrum", "flux /cm^2/history", log_x, log_y))
     return;
-  ImPlot::SetupAxes("energy (MeV)", "flux /cm^2/history",
-                    ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-  // A LOG AXIS AND AN EMPTY BIN DO NOT MIX, which is why this is a switch and
-  // not a decision: a flux spectrum spans decades and wants a log axis, and a
-  // bin no history reached is a real answer a log axis cannot place.
-  if(log_x)
-    ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Log10);
-  if(log_y)
-    ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
-
   for(const SpectrumSeries &series : spectrum.cells)
   {
     const std::string label = series.label.empty()
                                   ? ("cell " + std::to_string(series.cell))
                                   : series.label;
-    // THE STAIRCASE, over the edges the invariants carry: bins+1 x values and
-    // bins+1 y values with the last repeated, which a post-step plot holds
-    // across each bin's own interval.
-    ImPlot::PlotStairs(label.c_str(), series.edges_MeV.data(),
-                       series.stair_flux.data(),
-                       static_cast<int>(series.edges_MeV.size()));
-    // ... and ImPlot's own error bars at the bin centres. The lengths are the
-    // view-model's `flux_error`, which is zero wherever R is not finite - an
-    // infinite R is a real answer and is reported in the table, never drawn as
-    // a bar of infinite length.
-    ImPlot::PlotErrorBars(label.c_str(), series.centre_MeV.data(),
-                          series.flux.data(), series.flux_error.data(),
-                          static_cast<int>(series.centre_MeV.size()));
+    plot_spectrum_series(label.c_str(), series);
   }
-  ImPlot::EndPlot();
+  end_spectrum_plot();
 }
 
 void draw_energy_balance(const RunSummary &summary)

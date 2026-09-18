@@ -136,6 +136,14 @@ struct MeshPlaneGeometry
   // drawn at - the slab's mid-plane, which is also where every voxel centre in
   // it lies.
   double normal_lo_cm = 0.0, normal_hi_cm = 0.0, normal_centre_cm = 0.0;
+
+  // COMPARABLE BECAUSE AN UPLOAD KEY COMPARES IT (Phase 9 F-D2). The heatmap's
+  // position stream moves with the plane, and `CylinderUploadKey`'s shape -
+  // retain the values and compare them - is the one that needs no new
+  // controller surface (F-R11). Defaulted, so a field added here joins the key
+  // rather than being silently left out of it.
+  friend bool operator==(const MeshPlaneGeometry &,
+                         const MeshPlaneGeometry &) = default;
 };
 MeshPlaneGeometry mesh_plane_geometry(const RunInvariants &invariants,
                                       sim::MeshAxis axis, std::size_t index);
@@ -189,6 +197,11 @@ struct MeshPictureGeometry
   bool available = false;
   std::vector<MeshCellSpan> rows;
   std::vector<MeshCellSpan> cols;
+
+  // Comparable for `MeshPlaneGeometry`'s reason, one struct up: the position
+  // stream's upload key retains this and compares it (Phase 9 F-D2).
+  friend bool operator==(const MeshPictureGeometry &,
+                         const MeshPictureGeometry &) = default;
 };
 MeshPictureGeometry mesh_picture_geometry(const MeshPlaneGeometry &plane,
                                           const MeshSliceSnapshot &slice);

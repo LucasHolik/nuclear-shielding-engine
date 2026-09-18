@@ -178,6 +178,69 @@ void clipping()
       }
     }
 }
+// THE CLICK, THROUGH THE REAL PANEL (Phase 9 G6f-D6). It is here rather than in
+// a headless Catch case because the question is about the ADAPTER: whether
+// ImGui's hover, activity and mouse state - as the production `ViewportPanel`
+// reads them out of a real `ImGuiIO` - reach `ViewportState` as a press that
+// ended on the image without motion. A Catch case can hand `resolve` a
+// hand-built `ViewportInput`; only this can drive the panel that builds one.
+//
+// FOUR GESTURES, and three of them must NOT be clicks: a press that dragged the
+// camera, a press released away from the image, and a right-button press (which
+// is a pan). The fourth is the click, and its POSITION is checked too - the
+// pick is a ray through that point, so a coordinate in the wrong space is a
+// voxel in the wrong place.
+void click()
+{
+  const Context context;
+  auto &io = ImGui::GetIO();
+  nse::app::ViewportPanel panel;
+  nse::app::Camera camera;
+  nse::app::ViewportState state;
+  const nse::app::SceneBounds bounds{true, {-2, -2, -5}, {2, 2, 5}};
+  // The image sits inside the window at {20, 20} + padding; 100, 90 is over it
+  // for a 300 x 180 window, which the focus check above already relies on.
+  int clicks = 0;
+  for(int frame = 0; frame < 22; ++frame)
+  {
+    // frames 2-3: press and release with no motion - a click.
+    // frames 6-8: press, move, release - a drag, and no click.
+    // frames 11-13: press on the image, move the pointer off it, release.
+    // frames 16-17: a RIGHT press and release, which is a pan and no click.
+    const bool off_item = frame == 12 || frame == 13;
+    io.AddMousePosEvent(off_item ? 5.0f
+                                 : (frame == 7 || frame == 8 ? 140.0f : 100.0f),
+                        off_item ? 5.0f : 90.0f);
+    if(frame == 2 || frame == 6 || frame == 11)
+      io.AddMouseButtonEvent(0, true);
+    if(frame == 3 || frame == 8 || frame == 13)
+      io.AddMouseButtonEvent(0, false);
+    if(frame == 16)
+      io.AddMouseButtonEvent(1, true);
+    if(frame == 17)
+      io.AddMouseButtonEvent(1, false);
+    begin({300, 180});
+    panel.draw(1, {4096, 4096});
+    const auto request = panel.request(true);
+    const auto resolved = state.resolve(camera, {}, bounds, request);
+    if(resolved.click.happened)
+    {
+      ++clicks;
+      require(frame == 3, "a gesture that was not a click reported one");
+      require(std::abs(resolved.click.x - 100.0) < 0.001 &&
+                  std::abs(resolved.click.y - 90.0) < 0.001,
+              "the click did not carry the pointer's own position");
+      // AND IT IS THE POSITION A RAY IS TAKEN FROM. The image rect is the
+      // panel's own, so this is the whole of the picking seam's screen half.
+      require(
+          nse::app::viewport_ray(resolved, resolved.click.x, resolved.click.y)
+              .has_value(),
+          "a click inside the image produced no ray");
+    }
+    ImGui::Render();
+  }
+  require(clicks == 1, "expected exactly one click out of four gestures");
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -185,12 +248,14 @@ int main(int argc, char **argv)
   try
   {
     if(argc != 2)
-      throw std::runtime_error("expected focus or clipping");
+      throw std::runtime_error("expected focus, clipping or click");
     const std::string_view name = argv[1];
     if(name == "focus")
       focus();
     else if(name == "clipping")
       clipping();
+    else if(name == "click")
+      click();
     else
       throw std::runtime_error("unknown viewport check");
     std::printf("%s passed (%d checks)\n", argv[1], checks);

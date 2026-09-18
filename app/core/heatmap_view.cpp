@@ -566,4 +566,196 @@ HeatmapView heatmap_view(RunState state, const RunInvariants *invariants,
   return view;
 }
 
+// --- the picture as vertex data (Phase 9 F-D1, F-D2) ------------------------
+
+float heatmap_sample_kind_attribute(HeatmapSampleKind kind)
+{
+  switch(kind)
+  {
+  case HeatmapSampleKind::no_value:
+    return 1.0f;
+  case HeatmapSampleKind::under_range:
+    return 2.0f;
+  case HeatmapSampleKind::value:
+    break;
+  }
+  return 0.0f;
+}
+
+namespace
+{
+
+// How many cells the picture is, and whether its two halves agree. A picture
+// whose cell grid and value array disagree is not drawn in part: both builders
+// refuse it whole, the way a track buffer with one unrepresentable vertex is
+// refused whole.
+struct PictureShape
+{
+  bool drawable = false; // there is a picture, and it is coherent
+  bool coherent = true;  // the grid and the values describe the same picture
+  std::size_t rows = 0, cols = 0;
+};
+
+PictureShape picture_shape(const HeatmapView &view)
+{
+  PictureShape shape;
+  if(!view.plane.available || !view.cells.available)
+    return shape; // nothing to draw - an EMPTY buffer, which clears the picture
+  shape.rows = view.cells.rows.size();
+  shape.cols = view.cells.cols.size();
+  // `mesh_picture_geometry` builds its spans from the slice's own index arrays
+  // and `heatmap_view` fills `samples` from the same slice's values, so these
+  // agree by construction. Checked rather than assumed, because "by
+  // construction" is what this part's two predecessors each said about
+  // something a review then found a hole in.
+  shape.coherent = shape.rows == view.shown_rows &&
+                   shape.cols == view.shown_cols &&
+                   view.samples.size() == shape.rows * shape.cols;
+  shape.drawable = shape.coherent && shape.rows > 0 && shape.cols > 0;
+  return shape;
+}
+
+constexpr const char *kIncoherent =
+    "Heatmap unavailable: this picture's cell grid and its values describe "
+    "different pictures, so none of it is drawn.";
+
+} // namespace
+
+HeatmapPositions build_heatmap_positions(const HeatmapView &view,
+                                         const RenderMapping &mapping)
+{
+  HeatmapPositions out;
+  const PictureShape shape = picture_shape(view);
+  if(!shape.coherent)
+  {
+    out.valid = false;
+    out.message = kIncoherent;
+    return out;
+  }
+  if(!shape.drawable)
+    return out;
+
+  out.cells = shape.rows * shape.cols;
+  out.vertices.reserve(out.cells * kHeatmapVerticesPerCell);
+  // Each cell's four corners are converted once and used by its two triangles.
+  std::array<std::array<float, 3>, 4> corner{};
+  for(const MeshCellSpan &row : view.cells.rows)
+    for(const MeshCellSpan &col : view.cells.cols)
+    {
+      const double row_at[2] = {row.lo_cm, row.hi_cm};
+      const double col_at[2] = {col.lo_cm, col.hi_cm};
+      for(std::size_t a = 0; a < 4; ++a)
+      {
+        const auto p = render_position(
+            mesh_plane_point(view.plane, row_at[a / 2], col_at[a % 2]),
+            mapping);
+        if(!p)
+        {
+          // REFUSE THE WHOLE BUFFER, never the representable prefix (F-D1).
+          out.vertices.clear();
+          out.cells = 0;
+          out.valid = false;
+          out.message =
+              "Heatmap unavailable: a cell corner cannot be represented under "
+              "this scene's coordinate mapping. The whole picture is cleared "
+              "rather than drawn in part.";
+          return out;
+        }
+        corner[a] = *p;
+      }
+      // (lo,lo) (lo,hi) (hi,hi), then (lo,lo) (hi,hi) (hi,lo).
+      constexpr std::array<std::size_t, kHeatmapVerticesPerCell> kWinding{
+          0, 1, 3, 0, 3, 2};
+      for(const std::size_t a : kWinding)
+        out.vertices.push_back(corner[a]);
+    }
+  return out;
+}
+
+HeatmapScalars build_heatmap_scalars(const HeatmapView &view)
+{
+  HeatmapScalars out;
+  const PictureShape shape = picture_shape(view);
+  if(!shape.coherent)
+  {
+    out.valid = false;
+    out.message = kIncoherent;
+    return out;
+  }
+  if(!shape.drawable)
+    return out;
+
+  out.cells = shape.rows * shape.cols;
+  out.vertices.reserve(out.cells * kHeatmapVerticesPerCell);
+  for(std::size_t row = 0; row < shape.rows; ++row)
+    for(std::size_t col = 0; col < shape.cols; ++col)
+    {
+      // The slice snapshot's own row-major order, which is
+      // `sim::write_mesh_slice_csv`'s i-outer order - the one order this app
+      // names a voxel in.
+      const HeatmapSample &sample = view.samples[row * shape.cols + col];
+      const HeatmapScalarVertex vertex{
+          sample.kind == HeatmapSampleKind::value ? sample.position : 0.0f,
+          heatmap_sample_kind_attribute(sample.kind)};
+      for(std::size_t a = 0; a < kHeatmapVerticesPerCell; ++a)
+        out.vertices.push_back(vertex);
+    }
+  return out;
+}
+
+HeatmapDisplayCost heatmap_display_cost(const HeatmapView &view)
+{
+  HeatmapDisplayCost cost;
+  const PictureShape shape = picture_shape(view);
+  if(!shape.drawable)
+    return cost;
+  cost.cells = shape.rows * shape.cols;
+  cost.vertices = cost.cells * kHeatmapVerticesPerCell;
+  cost.staging_bytes = cost.vertices * (sizeof(std::array<float, 3>) +
+                                        sizeof(HeatmapScalarVertex));
+  cost.gpu_bytes = cost.staging_bytes;
+  return cost;
+}
+
+bool heatmap_visible(const SceneSelection &selection, const RunSnapshot *frame)
+{
+  if(!selection.overlays_allowed || selection.run_id == 0 || frame == nullptr)
+    return false;
+  // THE RUN IDENTITY IS THE FENCE (G6-D2), read exactly as `visible_tracks`
+  // reads it: a slice from another run would put yesterday's dose inside a
+  // different shield.
+  return frame->run_id == selection.run_id;
+}
+
+bool HeatmapPositionKey::update(std::uint64_t run_id, bool visible,
+                                const MeshPlaneGeometry &plane,
+                                const MeshPictureGeometry &cells,
+                                const RenderMapping &mapping)
+{
+  if(!initial_ && run_id == run_id_ && visible == visible_ && plane == plane_ &&
+     cells == cells_ && mapping == mapping_)
+    return false;
+  run_id_ = run_id;
+  visible_ = visible;
+  plane_ = plane;
+  cells_ = cells;
+  mapping_ = mapping;
+  initial_ = false;
+  return true;
+}
+
+bool HeatmapScalarKey::update(std::uint64_t run_id, bool visible,
+                              std::span<const HeatmapSample> samples)
+{
+  if(!initial_ && run_id == run_id_ && visible == visible_ &&
+     std::equal(samples.begin(), samples.end(), samples_.begin(),
+                samples_.end()))
+    return false;
+  run_id_ = run_id;
+  visible_ = visible;
+  samples_.assign(samples.begin(), samples.end());
+  initial_ = false;
+  return true;
+}
+
 } // namespace nse::app

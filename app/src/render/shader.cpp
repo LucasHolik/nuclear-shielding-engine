@@ -88,4 +88,14 @@ void Shader::set_float(const char *name, float value) const
   glUniform1f(glGetUniformLocation(program_, name), value);
 }
 
+void Shader::set_vec3(const char *name, const float *v) const
+{
+  glUniform3fv(glGetUniformLocation(program_, name), 1, v);
+}
+
+void Shader::set_int(const char *name, int value) const
+{
+  glUniform1i(glGetUniformLocation(program_, name), value);
+}
+
 } // namespace nse::app

@@ -131,16 +131,32 @@ round trip before writing it. Recent files can be reopened from the Files
 panel, and closing with unsaved edits prompts to save or discard them.
 
 In Viewport, left-drag to orbit; right-drag, middle-drag or Shift-left-drag to
-pan; use the wheel or trackpad scroll to zoom. Reset view frames all selected
+pan; use the wheel or trackpad scroll to zoom. A left click that does not drag
+selects the mesh voxel under the pointer, which the Heatmap panel then reports
+exactly. Reset view frames all selected
 shells. A drag must start on the image. New/Open/Apply and changing preview
 bounds reset the camera; progress and pending edits behind a run picture keep
 your view. The working preview is selectable in Geometry and hides result
-overlays. Tracks and heatmap rendering remain later Phase 9 work.
+overlays.
 
-`nse_app --frames 200 --camera-smoke` runs a bounded shell fixture through the
-viewport camera and renderer, checking orbit, pan, zoom, reset and resize against
-projected pixel regions. It needs a window server and an OpenGL driver, but no
-nuclear data.
+Tracks shows the recorded particle paths and what the picture is a part of.
+Heatmap draws the mesh slice over the shells: it owns the slice axis and index,
+the linear/log scale and its range, the colour legend, the slice's visibility
+and opacity, and the selected voxel's own value, uncertainty and — for an
+energy-binned mesh — its spectrum. The picture is capped at 65,536 displayed
+voxels per plane; a reduced picture says so, every drawn cell is an actual
+voxel's value, and the CSV export stays full resolution. Tallies keeps the mesh
+specification a run is compiled from.
+
+The default panel layout is rebuilt when this build has panels your saved
+layout predates, so a new panel is never invisible; **View → Reset layout** puts
+everything back at any time.
+
+`nse_app --frames 200 --camera-smoke` runs a bounded shell fixture, a synthetic
+track payload and a synthetic mesh slice through the viewport camera and
+renderer, checking orbit, pan, zoom, reset and resize, the drawn tracks and each
+heatmap cell's colour against projected pixel regions. It needs a window server
+and an OpenGL driver, but no nuclear data.
 
 The app reads these environment variables:
 
@@ -159,8 +175,8 @@ and `--autorun` never extends it, so a run the budget cut short says so rather
 than hanging. A scripted pass also **asserts** that every panel drew at least
 once in the docked layout: one line on stderr per panel that did not, and exit
 1 (the first frame, on which ImGui draws every window before the layout has
-placed it, is not counted). A fresh layout needs at least 46 frames to reach
-the tenth panel; a restored layout may reach it sooner. The exit report also
+placed it, is not counted). A fresh layout needs at least 56 frames to reach
+the twelfth panel; a restored layout may reach it sooner. The exit report also
 prints the mean, maximum and last-100 mean frame time, including buffer swaps.
 Use 200 frames for the smoke pass. `nse_app --scenario FILE` selects a scenario;
 the default is `examples/cask.nse`.

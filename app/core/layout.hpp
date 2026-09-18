@@ -1,0 +1,60 @@
+#pragma once
+
+// The dock layout's version rule (Phase 9 G6f-D8, closing O7).
+//
+// WHAT WENT WRONG WITHOUT IT. `ui.cpp` builds its default dock layout only when
+// the dock root is EMPTY, which is true on a first run and false ever after -
+// so every panel added since a user's `imgui.ini` was written has been
+// invisible to that user. G5e's Files panel inherited the problem, G6d's Tracks
+// panel inherited it again and said so in as many words, and the twelfth panel
+// would have been the third. The fix is a VERSION written into the ini beside
+// the layout: when the panel set moves, the stored version is behind this
+// build's and the default layout is rebuilt once.
+//
+// G5-D2's SPLIT, APPLIED TO A LAYOUT: the panel plumbs and the core decides.
+// Reading and writing the number is ImGui's settings seam and lives in ui.cpp;
+// the RULE - which of the four inputs means "rebuild" - is a pure function with
+// a headless case, because it is the half that can be wrong.
+//
+// A REBUILD COSTS THE USER THEIR ARRANGEMENT, and that is the accepted cost
+// rather than an oversight: a panel that cannot be reached at all is worse than
+// a column that has to be dragged back. docs/edge_cases.txt carries it.
+
+namespace nse::app
+{
+
+// BUMPED WHENEVER THE PANEL SET CHANGES, and that is the whole contract - which
+// is what makes the panel after this one somebody's easy case rather than this
+// problem for the fourth time.
+//
+//   1  the eleven panels of G5e + G6d (Viewport, Stats, Run, Results,
+//      Attenuation, Geometry, Source, Physics & VR, Tallies, Files, Tracks).
+//      Never actually written to an ini - it is the version every layout
+//      predating G6f is treated as, which `layout_decision` spells 0.
+//   2  G6f adds Heatmap.
+inline constexpr int kLayoutVersion = 2;
+
+struct LayoutDecision
+{
+  bool rebuild = false;
+  // Why, in the user's terms. Always set, including when the answer is no, so a
+  // reader of this value never has to infer the reason from the flag.
+  const char *reason = "";
+};
+
+// Should the default dock layout be rebuilt this frame?
+//
+//   `dock_root_empty`  ImGui has no docked layout at all - a first run, or an
+//                      ini that carries none.
+//   `stored_version`   the version read out of the ini, or 0 for an ini that
+//                      carries none (every layout written before G6f).
+//   `forced`           the Reset layout menu item was pressed.
+//
+// A STORED VERSION FROM THE FUTURE IS LEFT ALONE. An ini written by a later
+// build describes a panel set this one does not have, and rebuilding it here
+// would throw away that build's arrangement every time the two were used in
+// turn - a loop neither of them could win.
+LayoutDecision layout_decision(bool dock_root_empty, int stored_version,
+                               bool forced);
+
+} // namespace nse::app
