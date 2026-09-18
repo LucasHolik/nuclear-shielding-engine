@@ -938,7 +938,7 @@ SEVEN PARTS, EACH WITH ITS OWN REVIEW AND ACCEPTANCE GATE
   G6c    Responsive, bounded snapshot views DONE G6a       P9.18 / P9.19
   G6d    Track pictures and controls          G6b, G6c     P9.18
   G6e    Heatmap values and colours DONE       G6b, G6c     P9.19 / V-P9f
-  G6f    Heatmap drawing and inspection DONE   G6e          P9.19
+  G6f    Heatmap drawing and inspection DONE + REVIEWED  G6e  P9.19
   G6g    Integration and Phase 9 close-out    G6d, G6f     P9.20 / V-P9a..j
 
 Suggested implementation order is the table order. G6c does not depend on
@@ -1586,7 +1586,8 @@ CARRIED INTO G6f AND CLOSED THERE
 G6f - HEATMAP DRAWING AND VOXEL INSPECTION
 ........................................
 
-Status: G6-S12/S13 IMPLEMENTED (2026-09-18). The gate stays OPEN for the
+Status: G6-S12/S13 IMPLEMENTED AND REVIEWED (2026-09-18; the review's three
+defects are closed - see "THE G6f REVIEW" below). The gate stays OPEN for the
 platforms this container cannot run. [CONDENSED 2026-09-18: the readiness
 findings F-R1..F-R12 and the full F-D1..F-D10 contracts were spent once the part
 landed. They survive in git history at 6e763da (readiness). What remains here is
@@ -1664,7 +1665,15 @@ Contracts G6g consumes:
         it does not build its own.
   F-D8. `kLayoutVersion` is bumped whenever the PANEL SET changes. A thirteenth
         panel that does not bump it is invisible to every existing user, which
-        is the defect this rule was written after meeting twice.
+        is the defect this rule was written after meeting twice. AND the number
+        written back into an ini is never BEHIND the one read out of it
+        (`layout_version_to_store`, the G6f review) - an older build run once
+        must not make a newer one rebuild for ever.
+  `heatmap_pickable` (the G6f review). A pick is answered against the plane on
+        SCREEN and recorded against the plane the REQUEST names, so anything
+        that widens picking keeps the two indexing the same grid axes, and keeps
+        a picture that is not on screen unpickable. A click it declines is a
+        MISS, never a selection recorded somewhere else.
   The Tallies panel keeps the mesh SPEC and the Heatmap panel reports the
         PICTURE. A later control belongs with whichever of the two it is about.
 
@@ -1718,6 +1727,96 @@ Open gate - what has NOT been run here:
     reason to expect them green, not evidence that they are.
   - G6b's native hands-on acceptance and the earlier parts' platform runs are
     still open and unaffected by this.
+
+THE G6f REVIEW - THREE DEFECTS IN THE NEW SEAMS (2026-09-18)
+............................................................
+
+A read of the landed G6f change set against the engine, the panels, the renderer
+and the tests, driven rather than only read. WHAT WAS FOUND SOUND: the picture's
+placement (every cell's six vertices are `mesh_plane_point` of the cell grid's
+own spans through the active mapping, which is the same placement the ray is
+answered with, on both grid shapes); the two streams' counts, which cannot
+disagree because the coherence check ties `cells` and `samples` to one another,
+so a size change always moves BOTH keys; the shader's nearest-entry rule, which
+is `heatmap_color()`'s `lround(position * 255)` written as a texel index; the
+completed saved-state list, including the texture binding read and restored under
+unit 0 explicitly and the depth mask set to TRUE before the clear (a saved mask
+of FALSE would otherwise have left the depth buffer uncleared); and the ray
+itself, which is in cm at both ends - `unproject` maps back through the render
+mapping and `pick_mesh_voxel` compares against the plane's own centimetres.
+Three defects came out of it, and all three are in seams G6f ADDED.
+
+  1. A CLICK COULD BE RECORDED IN THE WRONG PLANE - the same defect class G6c's
+     review closed one seam earlier, arriving through the seam G6c shipped for.
+     The pick is answered against the plane on SCREEN (the G6e review's rule,
+     and correct) and recorded against the plane the REQUEST names, because
+     `fill_selected_voxel` reads `row` and `col` with the axis of the slice it
+     is FILLING. Those index (y, z) on x and (x, y) on z, so a click landing
+     while the frame's axis was behind the requested one recorded a voxel the
+     user never pointed at, in a plane they were not looking at. NOT a one-frame
+     window: `can_refresh()` is false for a LIVE run, so the frame keeps the old
+     axis until the next publisher callback - tens of seconds on the committed
+     cask at the default chunk. Fixed in the core as `heatmap_pickable`, with
+     its own case, and a click it declines is a MISS - the answer the six
+     geometric misses already get. The INDEX may still differ freely, which is
+     `set_mesh_axis`'s own rule: one stack's planes index the same two axes.
+  2. A HIDDEN SLICE WAS STILL CLICKABLE. `display.visible` gated the DRAW and
+     not the pick, so a click through a slice the user had hidden replaced the
+     selection they hid it to look around - a wrong answer with no visible
+     cause. Same rule, same case: visibility stays a draw decision that rebuilds
+     no buffer (F-D3), and what it ALSO decides is whether there is anything to
+     aim at.
+  3. AN OLDER BUILD LOWERED A NEWER BUILD'S STORED LAYOUT VERSION, which made
+     F-D8's "a version from a LATER build is left alone" true for exactly one
+     session. The handler always wrote THIS build's number, and ImGui rewrites
+     the whole ini whenever settings are dirty and again on shutdown - so the
+     later build's layout stayed with its version lowered, and that build then
+     met a stored version behind its own, rebuilt, and threw the user's
+     arrangement away every time the two were used in turn. The loop
+     `layout_decision` refuses to enter, re-entered through the plumbing.
+     `layout_version_to_store` is the rule, in the core beside the decision.
+
+And one contradiction of a stated rule, fixed with them: A WHEEL NOTCH IS THE
+CAMERA MOVING. The click rule is stated as "a press that ended on the image
+without moving the camera", but only `pan` and `orbit` set the latch, so a press
+with a zoom inside it was reported as a click on a picture the user had just
+re-aimed. The zoom clause sets it too.
+
+One asymmetry was named rather than fixed, because it cannot be reached: the
+slice's two buffers share one message, and the position stream clears it while
+the scalar stream only sets it - but the positions carry three floats per vertex
+against the scalars' two and both refuse an incoherent picture together, so no
+vertex count refuses one and not the other. docs/edge_cases.txt carries it as an
+ordering to keep in mind if a third stream is ever added.
+
+Evidence (the review, on its own container):
+  - One Catch case added (the click's record-ability, which also covers the
+    hidden slice); the ini write-back joins the existing layout case rather than
+    adding one, because it is the same rule's other half. Catch floor 800 -> 801
+    and the `[threads]` floor unchanged at 41, both recounted with
+    `--list-tests`. No process case is added: the wheel gesture is a fifth arm
+    of the existing `nse_viewport_checks click`.
+  - Default `scripts/ci-linux.sh` PASSED, all five jobs, on the REVIEWED tree:
+    build-test (Release, -Werror, app ON) 858/858, engine-headless (app OFF)
+    847/847, debug-build (Debug, -Werror) 858/858, the CLI run on
+    examples/cask.nse and the cross-thread-count CSV comparison, all three
+    app-smoke arms with TWELVE panel bodies reached in each and zero GL errors,
+    23/23 camera-smoke stages (128/128 projected regions on the original
+    fifteen, 16/16 cells at their own colour on each of z, y and x, 0/16 after
+    the drop), and lint (clang-format 22.1.8 over 307 files, ruff 0.16.1 over
+    55, all three thread-safety drivers: 218 classifier assertions, 124 engine
+    sources over 47 translation units, 75 self-test assertions). These figures
+    are this tree's and are not re-quoted from the implementation's.
+  - Each fix was confirmed to FAIL its case before being applied, so the three
+    are test results rather than comments: `heatmap_pickable` reduced to
+    `return shown` failed on the re-aimed frame and the hidden slice,
+    `layout_version_to_store` reduced to `return kLayoutVersion` failed on the
+    later-build version (2 == 3), and the zoom clause without `moved_` made
+    `nse_viewport_checks click` exit 1 naming the gesture that was not a click.
+  - NOTHING WAS MEASURED HERE. No timing, staging or ceiling figure is claimed
+    by the review; G6f's and G6c's stand as theirs.
+  - The Mac, Windows and Docker runners and both sanitiser jobs remain Lucas's,
+    unchanged by this.
 
 WHAT G6f DID NOT DO
 -------------------

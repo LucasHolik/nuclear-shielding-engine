@@ -569,7 +569,14 @@ int main(int argc, char **argv)
       // rule). `pick_mesh_voxel` answers all six misses, so a click that hits
       // nothing changes nothing, and the answer goes through the controller's
       // NAMED call rather than any publisher setter (C-D1, D-D7).
-      if(resolved_viewport.click.happened && heatmap_shown)
+      //
+      // AND WHETHER THE CLICK MAY BE RECORDED AT ALL IS THE CORE'S ANSWER (the
+      // G6f review): a pick is answered against the plane on SCREEN and
+      // recorded against the plane the request names, so it counts only while
+      // those two index the same grid axes - and only while there is a picture
+      // to aim at. `heatmap_pickable` is that rule, with its own case.
+      if(resolved_viewport.click.happened &&
+         nse::app::heatmap_pickable(*heatmap, heatmap_display, heatmap_shown))
       {
         if(const auto ray = nse::app::viewport_ray(
                aimed, resolved_viewport.click.x, resolved_viewport.click.y))

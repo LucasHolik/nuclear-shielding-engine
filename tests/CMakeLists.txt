@@ -860,7 +860,16 @@ endif()
 # against a review's probes. Two of the nine are generated over three axes or
 # two grids, which Catch counts as one case each. 800, counted with
 # `--list-tests` on this host.
-set(NSE_CATCH_CASE_FLOOR 800)
+# THE G6f REVIEW ADDS ONE, in the picture's own file, and it is the click that
+# could be RECORDED in the wrong plane: a pick is answered against the plane on
+# screen and recorded against the plane the request names, so the two must index
+# the same grid axes. The frame's axis lags the requested one until the next
+# publisher callback - tens of seconds on the committed cask - so a click in
+# that window recorded a voxel the user never pointed at. The same case also
+# covers the hidden slice not being pickable; the ini's version write-back joins
+# the existing layout case rather than adding one, because it is the same rule's
+# other half. 801, recounted with `--list-tests` on this host.
+set(NSE_CATCH_CASE_FLOOR 801)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
