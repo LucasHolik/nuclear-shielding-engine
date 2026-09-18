@@ -57,4 +57,20 @@ struct LayoutDecision
 LayoutDecision layout_decision(bool dock_root_empty, int stored_version,
                                bool forced);
 
+// WHAT TO WRITE BACK INTO THE INI, given what was read out of it. Never BEHIND
+// what the file already carried, and that is the half `layout_decision`'s
+// "a stored version from the future is left alone" needs to actually hold (the
+// G6f review). ImGui rewrites the whole ini whenever settings are dirty and
+// again on shutdown, so a handler that always wrote THIS build's number would
+// leave the later build's layout in place and its VERSION behind - and the
+// later build would then meet a stored version behind its own, rebuild, and
+// throw the user's arrangement away every time the two were used in turn. That
+// is exactly the loop the decision above refuses to enter, re-entered through
+// the plumbing.
+//
+// A REBUILD IS WHERE THE NUMBER LEGITIMATELY GOES DOWN, and it does not go
+// through here: ui.cpp sets the stored version to this build's when it
+// rebuilds, because the layout in the file is then this build's.
+int layout_version_to_store(int stored_version);
+
 } // namespace nse::app

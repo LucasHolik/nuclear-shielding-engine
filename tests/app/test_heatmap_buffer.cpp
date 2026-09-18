@@ -22,8 +22,14 @@
 //   * A SUPPRESSED PICTURE BUILDS AN EMPTY BUFFER RATHER THAN NONE, which is
 //     what CLEARS the last run's slice after a New or an Open instead of
 //     leaving it floating inside the geometry being edited (F-R9, G6-D2);
+//   * A CLICK COUNTS ONLY WHERE ITS ANSWER CAN BE RECORDED (the G6f review). A
+//     pick is answered against the plane on SCREEN and recorded against the
+//     plane the REQUEST names, so the two must index the same grid axes - and
+//     there must be a picture to aim at;
 //   * AND THE LAYOUT RULE (F-D8), which decides whether a panel is reachable at
-//     all - the question that has now gone wrong twice.
+//     all - the question that has now gone wrong twice - together with the
+//     number written back into the ini, which must never be behind the one
+//     read.
 
 #include "heatmap_view.hpp"
 #include "layout.hpp"
@@ -56,6 +62,7 @@ using nse::app::HeatmapView;
 using nse::app::kHeatmapVerticesPerCell;
 using nse::app::kLayoutVersion;
 using nse::app::layout_decision;
+using nse::app::layout_version_to_store;
 using nse::app::mesh_plane_point;
 using nse::app::render_mapping;
 using nse::app::render_position;
@@ -371,6 +378,49 @@ TEST_CASE("heatmap buffer: a suppressed picture clears rather than persists",
   CHECK(heatmap_display_cost(nothing).cells == 0);
 }
 
+TEST_CASE("heatmap buffer: a click counts only where it can be recorded",
+          "[app][heatmap][buffer]")
+{
+  // THE DEFECT THIS PINS (the G6f review). A pick is ANSWERED against the plane
+  // on screen and RECORDED against the plane the request names - the snapshot
+  // fill reads `row` and `col` with the axis of the slice it is FILLING. Those
+  // index (y, z) on x and (x, y) on z, so for as long as the frame's axis is
+  // behind the requested one - until the next publisher callback, which on the
+  // committed cask is tens of seconds - a click recorded a voxel the user never
+  // pointed at, in a plane they were not looking at.
+  HeatmapDisplay display;
+  const HeatmapView view = square_view();
+  REQUIRE(view.axis == view.requested_axis);
+  CHECK(nse::app::heatmap_pickable(view, display, true));
+
+  // A FRAME WHOSE AXIS IS NOT THE ONE ASKED FOR IS NOT PICKABLE. Built the way
+  // `heatmap_view` builds it: the slice carries its own axis and the request
+  // carries the one the user has moved to.
+  HeatmapView re_aimed = view;
+  re_aimed.requested_axis = MeshAxis::x;
+  re_aimed.requested_axis_name = "x";
+  re_aimed.pending = true;
+  CHECK_FALSE(nse::app::heatmap_pickable(re_aimed, display, true));
+
+  // BUT AN INDEX THAT IS BEHIND STILL IS, and that half is deliberate: every
+  // plane of one stack indexes the same two grid axes, which is what lets a
+  // crosshair hold still while a user steps through them.
+  HeatmapView stepped = view;
+  stepped.requested_index = view.index + 1;
+  stepped.pending = true;
+  CHECK(nse::app::heatmap_pickable(stepped, display, true));
+
+  // A SUPPRESSED PICTURE IS NOT PICKABLE, for the reason it is not drawable.
+  CHECK_FALSE(nse::app::heatmap_pickable(view, display, false));
+
+  // NOR IS A HIDDEN ONE. Visibility stays a draw decision that rebuilds no
+  // buffer (F-D3); what it also decides is whether there is anything to aim at,
+  // and a click through a hidden slice would replace the selection a user hid
+  // it to look around.
+  display.visible = false;
+  CHECK_FALSE(nse::app::heatmap_pickable(view, display, true));
+}
+
 TEST_CASE("heatmap buffer: the cost is the buffers it builds",
           "[app][heatmap][buffer]")
 {
@@ -424,4 +474,16 @@ TEST_CASE("app layout: a stored layout older than this build is rebuilt once",
   CHECK(
       std::string(layout_decision(false, kLayoutVersion, false).reason).size() >
       0);
+
+  // AND THE NUMBER WRITTEN BACK IS NEVER BEHIND THE ONE READ (the G6f review),
+  // which is the half that makes "a later build's layout is left alone" hold
+  // past the first ini save. ImGui rewrites the whole file whenever settings
+  // are dirty and again on shutdown, so a handler that always wrote THIS
+  // build's number lowered a later build's version while leaving its layout -
+  // and that build then rebuilt, and lost the user's arrangement, every time
+  // the two were used in turn.
+  CHECK(layout_version_to_store(0) == kLayoutVersion);
+  CHECK(layout_version_to_store(kLayoutVersion - 1) == kLayoutVersion);
+  CHECK(layout_version_to_store(kLayoutVersion) == kLayoutVersion);
+  CHECK(layout_version_to_store(kLayoutVersion + 1) == kLayoutVersion + 1);
 }

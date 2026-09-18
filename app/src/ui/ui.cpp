@@ -53,9 +53,15 @@ void layout_settings_read_line(ImGuiContext *, ImGuiSettingsHandler *,
 void layout_settings_write_all(ImGuiContext *, ImGuiSettingsHandler *handler,
                                ImGuiTextBuffer *out)
 {
-  // THIS BUILD'S version, not the one that was read: the ini is being written
-  // by this build, and the layout in it is this build's panel set.
-  out->appendf("[%s][Data]\nVersion=%d\n\n", handler->TypeName, kLayoutVersion);
+  // NEVER BEHIND WHAT THE FILE ALREADY CARRIED, which is the core's rule and
+  // not this function's (the G6f review). Writing this build's number
+  // unconditionally left a LATER build's layout in place with its version
+  // lowered, so that build rebuilt and lost the user's arrangement every time
+  // the two were used in turn - the loop `layout_decision` refuses to enter,
+  // re-entered one seam down. A rebuild is where the number legitimately comes
+  // back to this build's, and `draw()` sets it there.
+  out->appendf("[%s][Data]\nVersion=%d\n\n", handler->TypeName,
+               layout_version_to_store(*static_cast<int *>(handler->UserData)));
 }
 
 } // namespace
