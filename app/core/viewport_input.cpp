@@ -135,7 +135,16 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
       }
     }
     if(in.hovered && !in.foreign_active && camera.zoom(in.wheel))
+    {
       fit_ = false;
+      // A ZOOM IS THE CAMERA MOVING TOO (the G6f review). The click rule above
+      // is stated as "a gesture that never moved the camera", and a wheel notch
+      // inside a held press moved it - so a press, a scroll and a release was
+      // reported as a click on a picture the user had just re-aimed. Set
+      // unconditionally: a press CLEARS this, so a zoom before one is not held
+      // against the click that follows.
+      moved_ = true;
+    }
   }
   out.camera = camera.frame(bounds, aspect);
   return out;

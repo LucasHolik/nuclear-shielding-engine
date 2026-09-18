@@ -185,11 +185,12 @@ void clipping()
 // ended on the image without motion. A Catch case can hand `resolve` a
 // hand-built `ViewportInput`; only this can drive the panel that builds one.
 //
-// FOUR GESTURES, and three of them must NOT be clicks: a press that dragged the
-// camera, a press released away from the image, and a right-button press (which
-// is a pan). The fourth is the click, and its POSITION is checked too - the
-// pick is a ray through that point, so a coordinate in the wrong space is a
-// voxel in the wrong place.
+// FIVE GESTURES, and four of them must NOT be clicks: a press that dragged the
+// camera, a press released away from the image, a right-button press (which is
+// a pan), and - since the G6f review - a press with a WHEEL NOTCH inside it,
+// which is the camera moving just as much as an orbit is. The remaining one is
+// the click, and its POSITION is checked too - the pick is a ray through that
+// point, so a coordinate in the wrong space is a voxel in the wrong place.
 void click()
 {
   const Context context;
@@ -201,24 +202,29 @@ void click()
   // The image sits inside the window at {20, 20} + padding; 100, 90 is over it
   // for a 300 x 180 window, which the focus check above already relies on.
   int clicks = 0;
-  for(int frame = 0; frame < 22; ++frame)
+  for(int frame = 0; frame < 27; ++frame)
   {
     // frames 2-3: press and release with no motion - a click.
     // frames 6-8: press, move, release - a drag, and no click.
     // frames 11-13: press on the image, move the pointer off it, release.
     // frames 16-17: a RIGHT press and release, which is a pan and no click.
+    // frames 20-22: press, WHEEL, release - a zoom, and no click.
     const bool off_item = frame == 12 || frame == 13;
     io.AddMousePosEvent(off_item ? 5.0f
                                  : (frame == 7 || frame == 8 ? 140.0f : 100.0f),
                         off_item ? 5.0f : 90.0f);
-    if(frame == 2 || frame == 6 || frame == 11)
+    if(frame == 2 || frame == 6 || frame == 11 || frame == 20)
       io.AddMouseButtonEvent(0, true);
-    if(frame == 3 || frame == 8 || frame == 13)
+    if(frame == 3 || frame == 8 || frame == 13 || frame == 22)
       io.AddMouseButtonEvent(0, false);
     if(frame == 16)
       io.AddMouseButtonEvent(1, true);
     if(frame == 17)
       io.AddMouseButtonEvent(1, false);
+    // THE ZOOM INSIDE THE PRESS, on the frame between them: the wheel acts in
+    // one frame where an orbit needs a press frame and a motion frame.
+    if(frame == 21)
+      io.AddMouseWheelEvent(0.0f, -1.0f);
     begin({300, 180});
     panel.draw(1, {4096, 4096});
     const auto request = panel.request(true);
@@ -239,7 +245,7 @@ void click()
     }
     ImGui::Render();
   }
-  require(clicks == 1, "expected exactly one click out of four gestures");
+  require(clicks == 1, "expected exactly one click out of five gestures");
 }
 } // namespace
 

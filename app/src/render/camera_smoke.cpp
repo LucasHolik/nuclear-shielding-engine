@@ -62,11 +62,12 @@ constexpr double kNeutronZ[] = {-4.0, -3.0, -2.0, -1.0, 0.0,
 
 // THE SYNTHETIC MESH (Phase 9 F-D9). Four voxels along each axis over the
 // fixture's own box, so a plane is 4 x 4 cells wide enough to sample even at
-// the grazing angle the default camera sees an x plane from. The VALUES are
-// deliberately distinct and NOT symmetric under a transpose or a flip: v(r, c)
-// = 1 + r * 4 + c, so a picture drawn with its rows and columns exchanged, or
-// with either reversed, puts a different colour under every projected cell
-// centre.
+// the grazing angle the default camera sees an x plane from. The VALUES are a
+// PERMUTATION of 1..16 per plane and a different permutation per axis -
+// `set_heatmap`'s `value_at` says which and why - and every one of them is
+// deliberately distinct and NOT symmetric under a transpose or a flip, so a
+// picture drawn with its rows and columns exchanged, or with either reversed,
+// puts a different colour under every projected cell centre.
 constexpr std::size_t kMeshN = 4;
 
 } // namespace
@@ -182,10 +183,8 @@ void CameraSmoke::input(ViewportRequest &request) const
   in.hovered = in.owns_item = in.focused = true;
   if(step_ == 0 || step_ == 9)
     in.reset = true;
-  // The track stages move the CAMERA and nothing else, which is the half
-  // "uniforms only" is about: a wheel notch acts in one frame, where an orbit
-  // needs a press frame and a motion frame.
-  // The track stage's gesture, and the heatmap's: a wheel notch acts in one
+  // The track stage's gesture and the heatmap's move the CAMERA and nothing
+  // else, which is the half "uniforms only" is about: a wheel notch acts in one
   // frame, where an orbit needs a press frame and a motion frame.
   if(step_ == 16 || step_ == 19)
     in.wheel = -1;

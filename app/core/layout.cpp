@@ -1,5 +1,7 @@
 #include "layout.hpp"
 
+#include <algorithm>
+
 namespace nse::app
 {
 
@@ -20,6 +22,11 @@ LayoutDecision layout_decision(bool dock_root_empty, int stored_version,
     return {true, "the saved layout predates a panel this build has, so it is "
                   "rebuilt once"};
   return {false, "the saved layout is this build's"};
+}
+
+int layout_version_to_store(int stored_version)
+{
+  return std::max(stored_version, kLayoutVersion);
 }
 
 } // namespace nse::app

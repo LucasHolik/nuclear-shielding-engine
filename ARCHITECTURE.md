@@ -293,8 +293,8 @@ or graphics dependencies.
 | `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
 | `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
 | `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
-| `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost and the draw-time visibility fence. |
-| `layout` | Holds the dock layout's version and the rule deciding whether the default layout is rebuilt, so a panel added to the app is reachable by a user with a saved layout. |
+| `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost, the draw-time visibility fence and the rule saying whether a click may be recorded as a selection at all. |
+| `layout` | Holds the dock layout's version, the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so a panel added to the app is reachable by a user with a saved layout and a later build's layout survives an older one being run. |
 | `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
 | `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
@@ -386,7 +386,11 @@ including the pointer's absolute position. `ViewportState` reports a completed
 click — a left press that ended on the image without moving the camera — which
 main answers against the previous frame's resolved viewport, because UI
 construction precedes camera resolution and that is the pose the click was aimed
-at. The picked voxel reaches the controller through its named selection call.
+at. The picked voxel reaches the controller through its named selection call, and
+only when the app core says the click can be recorded where it was aimed: the
+pick is answered against the plane on screen and recorded against the plane the
+request names, so those two must index the same grid axes, and the slice must be
+on screen to be aimed at.
 UI construction precedes scene selection and FBO rendering,
 so file commands and edits affect the picture in the same frame. The texture
 name remains stable while its storage resizes. Compiled inspection and editable

@@ -4345,3 +4345,52 @@ instrument, which gates nothing). Building both streams for the committed cask's
 same again on the GPU); at a hundred times the ceiling, 1.39 s and 0.29 s,
 staging 786 MB. Like the track buffer's, it is a per-EVENT cost and not a
 per-frame one - the streams are rebuilt only when their own keys move.
+
+
+G6f review - what a click may select, and what an ini carries (2026-09-18)
+--------------------------------------------------------------------------
+A CLICK COUNTS ONLY WHERE ITS ANSWER CAN BE RECORDED, and until this review it
+did not. A pick is ANSWERED against the plane on screen - the frame's, which is
+the G6e review's own rule - and RECORDED against the plane the REQUEST names,
+because `fill_selected_voxel` reads `row` and `col` with the axis of the slice it
+is FILLING. Those two index different grid axes ((y, z) on x, (x, y) on z), so
+for as long as the frame's axis is behind the requested one a click recorded a
+voxel the user never pointed at, in a plane they were not looking at - the one
+combination C-D1 exists to make unreachable, and the defect G6c's review closed
+one seam earlier for `request_mesh_slice`. The window is not a frame: a live run
+refreshes nothing until the next publisher callback, which on the committed cask
+is tens of seconds. `heatmap_pickable` is now the rule, in the app core with its
+own case, and a click it declines is a MISS - the same answer the six geometric
+misses already get, because a click that cannot be recorded where it was aimed
+must change nothing. THE INDEX MAY STILL DIFFER FREELY: every plane of one stack
+indexes the same two grid axes, which is what lets a crosshair hold still while a
+user steps through them.
+AND A HIDDEN SLICE IS NOT PICKABLE EITHER. Visibility stays a draw decision that
+rebuilds no buffer (F-D3); what it ALSO decides is whether there is anything on
+screen to aim at. A click through a slice the user had hidden replaced the
+selection they hid it to look around - a wrong answer with no visible cause.
+A WHEEL NOTCH IS THE CAMERA MOVING, AND THE CLICK RULE NOW SAYS SO. The rule is
+stated as "a left press that ended on the image without moving the camera", but
+only `pan` and `orbit` set the latch; a press with a zoom inside it was reported
+as a click on a picture the user had just re-aimed. The zoom clause sets it too,
+and `nse_viewport_checks click` drives that gesture as its fifth.
+THE VERSION WRITTEN BACK INTO AN INI IS NEVER BEHIND THE ONE READ OUT OF IT,
+which is the half "a stored version from a LATER build is left alone" needs in
+order to hold. ImGui rewrites the whole ini whenever settings are dirty and again
+on shutdown, so a handler that always wrote THIS build's number left the later
+build's layout in place with its version lowered - and that build then met a
+stored version behind its own, rebuilt, and threw the user's arrangement away
+every time the two were used in turn. That is precisely the loop
+`layout_decision` refuses to enter, re-entered through the plumbing.
+`layout_version_to_store` is the rule and it is in the core beside the decision,
+for the reason the decision is there. A REBUILD is still where the number
+legitimately comes back to this build's, and `ui.cpp` sets it there.
+ONE ASYMMETRY IS NAMED RATHER THAN FIXED, because it cannot be reached. The
+slice's two buffers share one message: the position stream sets it on every
+upload (clearing it when the picture is fine) and the scalar stream only on a
+refusal of its own. A refused SCALAR buffer beside an accepted POSITION one would
+therefore clear the message that explains it - but the position stream carries
+three floats per vertex against the scalar stream's two and both refuse an
+incoherent picture together, so no vertex count can refuse one and not the other.
+It is an ordering to keep in mind if a third stream is ever added, not a state
+the app can be in.
