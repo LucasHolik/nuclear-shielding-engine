@@ -4,6 +4,8 @@
 #include "edit_model.hpp"
 #include "file_model.hpp"
 #include "frame_stats.hpp"
+#include "heatmap_view.hpp"
+#include "mesh_plane.hpp"
 #include "nse/version.hpp"
 #include "platform/window.hpp"
 #include "preset_materials.hpp"
@@ -398,6 +400,12 @@ int main(int argc, char **argv)
     // mapping. A progress-only callback, a camera gesture, a fade and an
     // intensity change all leave it alone.
     nse::app::TrackUploadKey track_key;
+    // AND THE HEATMAP'S TWO KEYS (G6f-D2), which move for different reasons:
+    // the positions with the plane, the cell grid and the render mapping, the
+    // scalars with the values and the scale. A camera gesture, an opacity
+    // change and a progress-only callback move neither.
+    nse::app::HeatmapPositionKey heatmap_position_key;
+    nse::app::HeatmapScalarKey heatmap_scalar_key;
     nse::app::Camera camera;
     nse::app::ViewportState viewport_state;
     nse::app::ResolvedViewport resolved_viewport;
@@ -516,11 +524,37 @@ int main(int argc, char **argv)
         payload = smoke.tracks();
         intensity = smoke.intensity();
       }
+      // WHAT THE HEATMAP MAY DRAW, decided by the same three-clause fence the
+      // tracks go through (G6f, F-R9): a working preview suppresses overlays, a
+      // frame belonging to another run is not this picture's, and no run at all
+      // draws nothing - which is what clears the last run's dose slice after a
+      // New or an Open rather than leaving it inside the geometry being edited.
+      //
+      // THE VIEW IS THE PANEL'S, DERIVED ONCE (F-D5). main reads it; it never
+      // builds a second copy, which would let the legend and the picture
+      // disagree by a frame.
+      const nse::app::HeatmapView *heatmap = &ui.heatmap_view();
+      nse::app::HeatmapDisplay heatmap_display = ui.heatmap_display();
+      bool heatmap_shown =
+          nse::app::heatmap_visible(selected, controller.frame());
+      if(camera_smoke)
+      {
+        heatmap = &smoke.heatmap();
+        heatmap_display = smoke.heatmap_display();
+        heatmap_shown = smoke.heatmap_shown();
+      }
+
       auto request = ui.viewport_request(window.focused());
       if(camera_smoke && rendered >= 70)
         smoke.input(request);
       if(fb_width <= 0 || fb_height <= 0)
         request.visible = false;
+      // THE POSE THE CLICK WAS AIMED AT IS THE PREVIOUS FRAME'S (F-D6, E-R10).
+      // The UI is drawn first and the camera resolved afterwards, so the value
+      // `resolve` is about to overwrite is the one the image the user clicked
+      // on was rendered with. Answering a pick against the new pose would be
+      // answering against a camera the click never saw.
+      const nse::app::ResolvedViewport aimed = resolved_viewport;
       // THE FRAMING BOUNDS ARE THE SELECTION'S, AND THEY ARE A PER-RUN CONSTANT
       // (G6d-D5). `resolve` treats any bounds change as a presentation change -
       // it refits, cancels the drag in flight and drops the user's pose - so a
@@ -529,6 +563,23 @@ int main(int argc, char **argv)
           camera,
           nse::app::presentation_id(selected.run_id, model.generation()),
           selected.framing, request);
+      // THE CLICK, ANSWERED AGAINST THE FRAME'S OWN PLANE (F-D6). Not the
+      // request's: the frame in hand can be one plane behind the controls, and
+      // the view already names the plane its numbers are of (the G6e review's
+      // rule). `pick_mesh_voxel` answers all six misses, so a click that hits
+      // nothing changes nothing, and the answer goes through the controller's
+      // NAMED call rather than any publisher setter (C-D1, D-D7).
+      if(resolved_viewport.click.happened && heatmap_shown)
+      {
+        if(const auto ray = nse::app::viewport_ray(
+               aimed, resolved_viewport.click.x, resolved_viewport.click.y))
+        {
+          const nse::app::MeshPick pick =
+              nse::app::pick_mesh_voxel(heatmap->plane, *ray);
+          if(pick.hit)
+            controller.select_mesh_voxel(pick.row, pick.col);
+        }
+      }
       if(request.visible && request.target.valid)
       {
         const auto &frame = resolved_viewport.camera;
@@ -540,17 +591,36 @@ int main(int argc, char **argv)
               intensity));
         scene.set_track_fade(nse::app::track_fade_uniform(
             ui.track_display(), payload ? payload->tracks.size() : 0));
+        // THE SLICE'S TWO STREAMS, EACH REBUILT ONLY WHEN ITS OWN KEY MOVED
+        // (G6f-D2). A suppressed picture builds EMPTY buffers rather than none,
+        // which is what clears the last run's slice; the key carries the
+        // visibility decision for exactly that reason.
+        const nse::app::HeatmapView empty_heatmap;
+        const nse::app::HeatmapView &drawn =
+            heatmap_shown ? *heatmap : empty_heatmap;
+        if(heatmap_position_key.update(selected.run_id, heatmap_shown,
+                                       drawn.plane, drawn.cells, frame.mapping))
+          scene.set_heatmap_positions(
+              nse::app::build_heatmap_positions(drawn, frame.mapping));
+        if(heatmap_scalar_key.update(selected.run_id, heatmap_shown,
+                                     drawn.samples))
+          scene.set_heatmap_scalars(nse::app::build_heatmap_scalars(drawn));
+        // VISIBILITY AND OPACITY ARE UNIFORMS (F-D3): neither rebuilds a
+        // buffer, and hiding the slice is a control rather than a tab.
+        scene.set_heatmap_display(heatmap_display.visible,
+                                  heatmap_display.opacity);
         scene.render(request.target, frame);
         if(camera_smoke && rendered >= 70)
           smoke.check(scene, resolved_viewport, request);
-        // THREE MESSAGES, IN THE ORDER A USER NEEDS THEM. A track buffer that
-        // could not be represented must not blank the shields, and a shield
-        // that could not must not be reported as a track failure - so the
+        // FOUR MESSAGES, IN THE ORDER A USER NEEDS THEM. A track or slice
+        // buffer that could not be represented must not blank the shields, and
+        // a shield that could not must not be reported as either - so the
         // renderer keeps them apart and this picks the most specific one.
-        ui.viewport_message(!selected.geometry->message.empty()
-                                ? selected.geometry->message
-                            : !scene.message().empty() ? scene.message()
-                                                       : scene.track_message());
+        ui.viewport_message(
+            !selected.geometry->message.empty() ? selected.geometry->message
+            : !scene.message().empty()          ? scene.message()
+            : !scene.track_message().empty()    ? scene.track_message()
+                                                : scene.heatmap_message());
       }
       glViewport(0, 0, fb_width, fb_height);
       glClearColor(0.06f, 0.06f, 0.07f, 1.0f);

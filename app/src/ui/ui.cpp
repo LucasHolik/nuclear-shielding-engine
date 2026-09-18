@@ -2,6 +2,7 @@
 
 #include "edit_model.hpp"
 #include "file_model.hpp"
+#include "layout.hpp"
 #include "run_controller.hpp"
 
 #include <imgui.h>
@@ -12,11 +13,52 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <utility>
 
 namespace nse::app
 {
+
+namespace
+{
+
+// THE LAYOUT VERSION'S FOUR CALLBACKS (Phase 9 G6f-D8). ImGui's settings
+// handler is a C interface, so `UserData` is the int the handler reads into and
+// the rule that decides what to do with it is `layout_decision` in the core -
+// G5-D2's split, applied to a layout: the panel plumbs and the core decides.
+constexpr const char *kLayoutSettingsType = "NseLayout";
+
+void layout_settings_clear(ImGuiContext *, ImGuiSettingsHandler *handler)
+{
+  *static_cast<int *>(handler->UserData) = 0;
+}
+
+void *layout_settings_read_open(ImGuiContext *, ImGuiSettingsHandler *handler,
+                                const char *)
+{
+  return handler->UserData;
+}
+
+void layout_settings_read_line(ImGuiContext *, ImGuiSettingsHandler *,
+                               void *entry, const char *line)
+{
+  int version = 0;
+  // Never guess: a line this does not recognise leaves the version alone, and
+  // an ini with no `Version=` at all keeps the 0 that means "older than G6f".
+  if(std::sscanf(line, "Version=%d", &version) == 1)
+    *static_cast<int *>(entry) = version;
+}
+
+void layout_settings_write_all(ImGuiContext *, ImGuiSettingsHandler *handler,
+                               ImGuiTextBuffer *out)
+{
+  // THIS BUILD'S version, not the one that was read: the ini is being written
+  // by this build, and the layout in it is this build's panel set.
+  out->appendf("[%s][Data]\nVersion=%d\n\n", handler->TypeName, kLayoutVersion);
+}
+
+} // namespace
 
 Ui::Ui(GLFWwindow *window)
 {
@@ -27,6 +69,18 @@ Ui::Ui(GLFWwindow *window)
   ImGuiIO &io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
   ImGui::StyleColorsDark();
+
+  // REGISTERED BEFORE THE FIRST `NewFrame`, which is when ImGui loads the ini
+  // from disk - a handler added later would never see the file it is for.
+  ImGuiSettingsHandler layout_handler;
+  layout_handler.TypeName = kLayoutSettingsType;
+  layout_handler.TypeHash = ImHashStr(kLayoutSettingsType);
+  layout_handler.ClearAllFn = layout_settings_clear;
+  layout_handler.ReadOpenFn = layout_settings_read_open;
+  layout_handler.ReadLineFn = layout_settings_read_line;
+  layout_handler.WriteAllFn = layout_settings_write_all;
+  layout_handler.UserData = &stored_layout_version_;
+  ImGui::AddSettingsHandler(&layout_handler);
 
   ImGui_ImplGlfw_InitForOpenGL(window, true);
   ImGui_ImplOpenGL3_Init("#version 330");
@@ -54,14 +108,29 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
 {
   const ImGuiID dockspace_id = ImGui::DockSpaceOverViewport();
 
-  if(!dock_layout_checked_)
+  // THE DECISION IS THE CORE'S AND THE PLUMBING IS HERE (Phase 9 G6f-D8). It
+  // was "build the default layout when the dock root is empty", which is true
+  // on a first run and false ever after - so every panel added since a user's
+  // `imgui.ini` was written was invisible to that user, twice running. The rule
+  // now also reads the VERSION the handler above parsed out of that ini, and
+  // the Reset layout menu item forces it.
+  //
+  // ASKED ONCE PER SESSION PLUS ON EVERY RESET, not every frame: a freshly
+  // built node holds no windows until they have been `Begin`ed, so an
+  // unlatched "is the root empty" question would answer yes again on the next
+  // frame and rebuild the layout for ever.
+  if(!dock_layout_checked_ || reset_layout_requested_)
   {
-    dock_layout_checked_ = true;
-    // Default layout on first run only: an imgui.ini from a previous
-    // session restores a non-empty dock node and is left alone.
     ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspace_id);
-    if(root == nullptr || root->IsEmpty())
+    const LayoutDecision decision =
+        layout_decision(root == nullptr || root->IsEmpty(),
+                        stored_layout_version_, reset_layout_requested_);
+    dock_layout_checked_ = true;
+    reset_layout_requested_ = false;
+    if(decision.rebuild)
     {
+      stored_layout_version_ = kLayoutVersion;
+      ImGui::MarkIniSettingsDirty();
       ImGui::DockBuilderRemoveNode(dockspace_id);
       ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
       ImGui::DockBuilderSetNodeSize(dockspace_id,
@@ -109,11 +178,15 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
       // AND THE ELEVENTH (G6d). Eight tabs is more than seven and the argument
       // has not changed: the Tracks panel is a table and a legend a user opens
       // when they want to know what the picture in the Viewport is, one at a
-      // time. THE LAYOUT IS STILL BUILT ONLY WHEN THE DOCK ROOT IS EMPTY, so
-      // this panel is invisible to anyone with an existing imgui.ini - O7's
-      // reset/migration is G6f's S13 and is NAMED here rather than quietly
-      // inherited.
+      // time.
       ImGui::DockBuilderDockWindow("Tracks", right_bottom);
+      // AND THE TWELFTH (G6f). Its own sentence, because the note that used to
+      // stand here - "this panel is invisible to anyone with an existing
+      // imgui.ini" - is what `kLayoutVersion` and the decision above answer:
+      // adding a panel BUMPS the version, and an older stored layout is
+      // rebuilt once. A panel added after this one has to bump it too, and
+      // that is the whole of the contract.
+      ImGui::DockBuilderDockWindow("Heatmap", right_bottom);
       ImGui::DockBuilderFinish(dockspace_id);
     }
   }
@@ -171,6 +244,7 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
   count(kTallies, tallies_panel_.draw(model, controller));
   count(kFiles, files_panel_.draw(files, model, controller));
   count(kTracks, tracks_panel_.draw(model, controller));
+  count(kHeatmap, heatmap_panel_.draw(model, controller));
 
   if(show_imgui_demo_)
   {
@@ -208,6 +282,20 @@ void Ui::draw_menu_bar()
       files_panel_.request(FileCommand::save);
     if(ImGui::MenuItem("Save As"))
       files_panel_.request(FileCommand::save_as);
+    ImGui::EndMenu();
+  }
+  if(ImGui::BeginMenu("View"))
+  {
+    // O7's OTHER HALF (Phase 9 G6f-D8). The version rule above rebuilds the
+    // layout when the panel set has moved; this is the door for everything
+    // else - a column dragged somewhere unusable, a panel closed and lost, a
+    // layout inherited from a screen that is no longer attached. It records
+    // the request and the rebuild happens in `draw()`, through the SAME
+    // function the automatic decision goes through.
+    if(ImGui::MenuItem("Reset layout"))
+      reset_layout_requested_ = true;
+    ImGui::SetItemTooltip("Put every panel back where this build's default "
+                          "layout puts it. Your own arrangement is lost.");
     ImGui::EndMenu();
   }
   if(ImGui::BeginMenu("Debug"))
@@ -409,9 +497,9 @@ void Ui::cycle_focus()
 {
   // SetWindowFocus by NAME selects a docked window's TAB, which is exactly what
   // this has to do: since G5c there are TWO tab bars - Viewport and Results
-  // share the centre node, and since G5e SEVEN windows share the right column's
-  // lower one (Stats, Attenuation, the four editing panels and Files) - and
-  // only the selected tab of each runs its body.
+  // share the centre node, and since G6f NINE windows share the right column's
+  // lower one (Stats, Attenuation, the four editing panels, Files, Tracks and
+  // Heatmap) - and only the selected tab of each runs its body.
   // Focusing the one panel that has a node to itself costs nothing and keeps
   // the walk uniform.
   //

@@ -59,6 +59,16 @@ std::shared_ptr<const TracksSnapshot> make_smoke_tracks()
 // image.
 constexpr double kNeutronZ[] = {-4.0, -3.0, -2.0, -1.0, 0.0,
                                 1.0,  2.0,  3.0,  4.0};
+
+// THE SYNTHETIC MESH (Phase 9 F-D9). Four voxels along each axis over the
+// fixture's own box, so a plane is 4 x 4 cells wide enough to sample even at
+// the grazing angle the default camera sees an x plane from. The VALUES are
+// deliberately distinct and NOT symmetric under a transpose or a flip: v(r, c)
+// = 1 + r * 4 + c, so a picture drawn with its rows and columns exchanged, or
+// with either reversed, puts a different colour under every projected cell
+// centre.
+constexpr std::size_t kMeshN = 4;
+
 } // namespace
 
 CameraSmoke::CameraSmoke()
@@ -87,6 +97,84 @@ std::shared_ptr<const TracksSnapshot> CameraSmoke::tracks() const
   return step_ >= 15 && step_ < 17 ? tracks_ : nullptr;
 }
 
+HeatmapDisplay CameraSmoke::heatmap_display() const
+{
+  HeatmapDisplay display;
+  display.visible = true;
+  // OPAQUE, because these stages compare COLOURS: a cell blended over the
+  // background would be testing the blend rather than the colour table, and
+  // F-D4's transparency is a property of the pass, not of this check.
+  display.opacity = 1.0f;
+  return display;
+}
+
+// THROUGH THE PRODUCTION DERIVATION, not a hand-built value (F-D9). The
+// invariants and the slice are synthetic; `heatmap_view()` is the real one, so
+// these stages exercise the plane geometry, the cell grid, the range and the
+// sampling rule the panel uses.
+void CameraSmoke::set_heatmap(sim::MeshAxis axis, std::size_t index)
+{
+  RunInvariants invariants;
+  invariants.has_mesh = true;
+  invariants.mesh_nx = invariants.mesh_ny = invariants.mesh_nz = kMeshN;
+  invariants.mesh_quantity = "flux_per_cm2_per_history";
+  invariants.scene.mesh_bounds = fixture_.bounds;
+  invariants.scene.mesh_nx = kMeshN;
+  invariants.scene.mesh_ny = kMeshN;
+  invariants.scene.mesh_nz = kMeshN;
+
+  const MeshPlaneExtent extent = plane_extent(axis, kMeshN, kMeshN, kMeshN);
+  RunSnapshot frame;
+  frame.run_id = 1;
+  frame.progress.histories_done = 1;
+  MeshSliceSnapshot &slice = frame.mesh;
+  slice.available = true;
+  slice.axis = axis;
+  slice.index = index;
+  slice.rows = slice.shown_rows = extent.rows;
+  slice.cols = slice.shown_cols = extent.cols;
+  slice.planes = extent.planes;
+  for(std::size_t row = 0; row < extent.rows; ++row)
+    slice.row_index.push_back(row);
+  for(std::size_t col = 0; col < extent.cols; ++col)
+    slice.col_index.push_back(col);
+  // EACH PLANE CARRIES A DIFFERENT PERMUTATION OF THE SAME SIXTEEN NUMBERS,
+  // and both halves of that are deliberate. A PERMUTATION, so every cell of a
+  // plane has its own value and the shown range is the same 1..16 - which puts
+  // the sixteen normalised positions a sixteenth apart, far enough that a
+  // neighbour's colour cannot be mistaken for a cell's own. A DIFFERENT one per
+  // axis, because an offset or a scale would leave the NORMALISED positions
+  // identical (the range moves with them), the scalar stream would be the same
+  // sixteen floats twice running, and its upload key would rightly decline to
+  // move - making the "a new plane is one upload of each stream" assertion
+  // below untrue of a correct implementation.
+  const auto value_at = [axis](std::size_t k) {
+    switch(axis)
+    {
+    case sim::MeshAxis::x:
+      return 1.0 + static_cast<double>(k);
+    case sim::MeshAxis::y:
+      return 16.0 - static_cast<double>(k);
+    case sim::MeshAxis::z:
+      break;
+    }
+    // 5 and 16 are coprime, so this is a permutation of 1..16 too.
+    return 1.0 + static_cast<double>((k * 5 + 3) % 16);
+  };
+  for(std::size_t row = 0; row < extent.rows; ++row)
+    for(std::size_t col = 0; col < extent.cols; ++col)
+    {
+      slice.value.push_back(value_at(row * extent.cols + col));
+      slice.relative_error.push_back(0.1);
+    }
+
+  SnapshotRequest request;
+  request.mesh_axis = axis;
+  request.mesh_index = index;
+  heatmap_ = heatmap_view(RunState::finished, &invariants, &frame, request,
+                          heatmap_display());
+}
+
 void CameraSmoke::input(ViewportRequest &request) const
 {
   request.input = {};
@@ -97,7 +185,9 @@ void CameraSmoke::input(ViewportRequest &request) const
   // The track stages move the CAMERA and nothing else, which is the half
   // "uniforms only" is about: a wheel notch acts in one frame, where an orbit
   // needs a press frame and a motion frame.
-  if(step_ == 16)
+  // The track stage's gesture, and the heatmap's: a wheel notch acts in one
+  // frame, where an orbit needs a press frame and a motion frame.
+  if(step_ == 16 || step_ == 19)
     in.wheel = -1;
   if(step_ == 1 || step_ == 2)
   {
@@ -128,6 +218,14 @@ void CameraSmoke::check(const SceneView &scene, const ResolvedViewport &view,
 {
   if(complete() || !request.visible || !request.target.valid)
     return;
+  // THE HEATMAP STAGES ARE THEIR OWN CHECK (Phase 9 F-D9): the shells are put
+  // away for them, so the rim-projection assertion the stages below rest on
+  // would have nothing to sample.
+  if(step_ >= 18)
+  {
+    check_heatmap(scene, view, request);
+    return;
+  }
   require(view.camera.valid, "unavailable camera");
   const auto &target = request.target;
   if(step_ == 11 && target.width == initial_size_.width &&
@@ -304,8 +402,17 @@ void CameraSmoke::check(const SceneView &scene, const ResolvedViewport &view,
             "upload)");
   }
   if(step_ == 17)
+  {
     require(picture.track_pixels == 0,
             "a dropped payload left its tracks on screen");
+    // THE SHELLS GO AWAY FOR THE HEATMAP STAGES, so the only thing in the
+    // picture is the slice and a cell's colour is the cell's. The upload
+    // counters are taken here, before the first heatmap picture exists.
+    fixture_.cylinders.clear();
+    heatmap_position_uploads_ = scene.heatmap_position_uploads();
+    heatmap_scalar_uploads_ = scene.heatmap_scalar_uploads();
+    set_heatmap(sim::MeshAxis::z, 1);
+  }
   std::printf("camera smoke step %d: %zu lit pixels, %zu track pixels, "
               "%d/%d projected regions, %dx%d target\n",
               step_, picture.pixels, picture.track_pixels, hits, samples,
@@ -325,6 +432,115 @@ void CameraSmoke::check(const SceneView &scene, const ResolvedViewport &view,
     fixture_.cylinders = {{1e17, 1e17, {0.5f, 0.8f, 1}},
                           {1e-37, 1e-37, {1, 0.7f, 0.2f}}};
   }
+  ++step_;
+}
+
+// --- the heatmap stages (Phase 9 G6f-D9) ------------------------------------
+//
+// EACH CELL'S OWN COLOUR, AT ITS OWN PROJECTED POSITION, ON ALL THREE AXES.
+// The comparison is against `heatmap_color()` of the position the CORE computed
+// for that cell - not against a colour spelled here - so a transposed plane, a
+// mirrored one and a colormap the shader derives differently from the legend
+// are all one assertion rather than three.
+void CameraSmoke::check_heatmap(const SceneView &scene,
+                                const ResolvedViewport &view,
+                                const ViewportRequest &request)
+{
+  require(view.camera.valid, "unavailable camera");
+  require(scene.message().empty(), "unavailable scene");
+  require(scene.heatmap_message().empty(), "refused heatmap buffer");
+
+  // THE TWO UPLOAD COUNTERS ARE THE OTHER HALF OF F-D2, and they are counted
+  // rather than argued: a picture arriving is one upload of each stream, a new
+  // plane is another, the payload going is another - and the CAMERA GESTURE at
+  // step 19 is none, which is what "uniforms only" is a claim about.
+  const std::size_t pictures = step_ == 18   ? 1
+                               : step_ == 19 ? 1
+                               : step_ == 20 ? 2
+                               : step_ == 21 ? 3
+                                             : 4;
+  if(scene.heatmap_position_uploads() != heatmap_position_uploads_ + pictures ||
+     scene.heatmap_scalar_uploads() != heatmap_scalar_uploads_ + pictures)
+  {
+    // The numbers are in the message, because "did not replace the upload" on
+    // its own sends whoever meets it back to a printf.
+    std::fprintf(stderr,
+                 "camera smoke step %d: expected %zu position and %zu scalar "
+                 "uploads, saw %zu and %zu\n",
+                 step_, heatmap_position_uploads_ + pictures,
+                 heatmap_scalar_uploads_ + pictures,
+                 scene.heatmap_position_uploads(),
+                 scene.heatmap_scalar_uploads());
+    require(false, step_ == 19
+                       ? "a camera gesture rebuilt a heatmap buffer"
+                       : "the heatmap picture did not replace the upload");
+  }
+
+  const auto &target = request.target;
+  const auto pixels = scene.read_pixels();
+  // The expected colour as the framebuffer holds it: GL_RGBA8 and no sRGB
+  // conversion, so a float channel is its rounded byte.
+  const auto expected_byte = [](float channel) {
+    return static_cast<int>(std::lround(std::clamp(channel, 0.0f, 1.0f) * 255));
+  };
+  const auto matches = [&](int x, int y, const std::array<float, 3> &color) {
+    if(x < 0 || y < 0 || x >= target.width || y >= target.height)
+      return false;
+    const auto i =
+        (static_cast<std::size_t>(y) * static_cast<std::size_t>(target.width) +
+         static_cast<std::size_t>(x)) *
+        4;
+    for(std::size_t c = 0; c < 3; ++c)
+      if(std::abs(static_cast<int>(pixels.at(i + c)) -
+                  expected_byte(color[c])) > 4)
+        return false;
+    return true;
+  };
+
+  int cells = 0, hits = 0;
+  const MeshPlaneGeometry &plane = heatmap_.plane;
+  for(std::size_t row = 0; row < heatmap_.shown_rows; ++row)
+    for(std::size_t col = 0; col < heatmap_.shown_cols; ++col)
+    {
+      const HeatmapSample sample =
+          heatmap_.samples.at(row * heatmap_.shown_cols + col);
+      require(sample.kind == HeatmapSampleKind::value,
+              "the synthetic mesh produced a voxel with no value");
+      const auto p = project(view.camera, mesh_voxel_centre(plane, row, col));
+      require(p.has_value(), "invalid voxel projection");
+      const int x =
+          static_cast<int>(std::floor((p->x + 1) * 0.5 * target.width));
+      const int y =
+          static_cast<int>(std::floor((p->y + 1) * 0.5 * target.height));
+      ++cells;
+      const auto color = heatmap_color(sample.position);
+      bool found = false;
+      for(int dy = -1; dy <= 1; ++dy)
+        for(int dx = -1; dx <= 1; ++dx)
+          found = found || matches(x + dx, y + dy, color);
+      hits += found ? 1 : 0;
+    }
+  require(cells == static_cast<int>(kMeshN * kMeshN),
+          "the synthetic plane lost cells");
+  if(step_ < 22)
+    require(hits == cells,
+            "a heatmap cell missed its own colour at its own projected "
+            "position (transposed plane, flipped image, or a colour table the "
+            "shader and the legend do not share)");
+  else
+    require(hits == 0, "a dropped heatmap left its slice on screen");
+
+  std::printf("camera smoke step %d: heatmap %s:%zu, %d/%d cells at their own "
+              "colour, %zu position uploads, %zu scalar uploads\n",
+              step_, heatmap_.axis_name, heatmap_.index, hits, cells,
+              scene.heatmap_position_uploads(), scene.heatmap_scalar_uploads());
+
+  // The next stage's picture, set at the end of this one so main draws it on
+  // the following frame.
+  if(step_ == 19)
+    set_heatmap(sim::MeshAxis::y, 2);
+  if(step_ == 20)
+    set_heatmap(sim::MeshAxis::x, 0);
   ++step_;
 }
 } // namespace nse::app

@@ -1,7 +1,8 @@
 #pragma once
 
-// HeatmapView (Phase 9 G6e, S10): the numbers and the colours a heatmap needs,
-// with nothing drawn.
+// HeatmapView (Phase 9 G6e, S10): the numbers and the colours a heatmap needs
+// - and, since G6f (S12), the two flat vertex streams a renderer uploads them
+// as. Still nothing drawn: the drawing is app/src/render's.
 //
 // WHAT THIS FILE IS FOR. G6f is what a user sees; this is what G6f is not
 // allowed to work out for itself. A voxel's value becomes a NORMALISED POSITION
@@ -47,6 +48,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
@@ -346,6 +348,14 @@ struct HeatmapDisplay
   HeatmapScale scale = HeatmapScale::linear;
   bool auto_range = true;
   double manual_lo = 0.0, manual_hi = 1.0;
+
+  // OPACITY AND VISIBILITY ARE A UNIFORM AND A DRAW DECISION, NEVER BUFFER
+  // CONTENTS (Phase 9 F-D3). They are here beside the scale because neither
+  // reads a tally either, and hiding the slice is a CONTROL rather than a tab:
+  // a user who wants the shells clear must not have to leave the panel that
+  // says what they are looking at.
+  bool visible = true;
+  float opacity = 0.75f;
 };
 
 // Build it from the four things a result picture is made of - the run's state,
@@ -356,5 +366,142 @@ HeatmapView heatmap_view(RunState state, const RunInvariants *invariants,
                          const RunSnapshot *frame,
                          const SnapshotRequest &request,
                          const HeatmapDisplay &display);
+
+// --- the picture as vertex data (Phase 9 F-D1, S12) -------------------------
+//
+// THE PICTURE IS VERTEX DATA AND THE ONLY TEXTURE IS THE COLOUR TABLE, and
+// that is a decision about `GL_MAX_TEXTURE_SIZE` rather than about taste
+// (F-R3). `choose_mesh_display` documents and implements a 1 x 4,000,000 plane
+// coming back as ONE ROW of sampled columns, so `shown_cols` can be 65,536 with
+// `shown_rows` 1 - and a `shown_cols` x `shown_rows` texture would then exceed
+// the limit on every driver this project runs on, which is a failure exactly
+// where the display budget has just done its job. A vertex ARRAY has no such
+// limit: its only bound is the pair of GL size conversions the renderer already
+// states for its two existing buffers.
+//
+// TWO STREAMS, BECAUSE THEY MOVE FOR DIFFERENT REASONS (F-D2). POSITIONS move
+// with the plane, the cell grid and the render mapping; SCALARS move with the
+// values and the scale. A camera gesture, a fade, an opacity change and a
+// progress-only callback move NEITHER, and a live run re-uploads the scalars
+// alone - which is E-D3's requirement expressed as a buffer rather than as a
+// promise. The two upload keys below are what make that a counted fact.
+//
+// A SAMPLED PICTURE IS A GRID OF CELLS AT ITS VOXELS' TRUE POSITIONS (E-D5), so
+// this walks `MeshPictureGeometry`'s own spans and places nothing itself: the
+// renderer receives corners, and the one rule that says where a voxel is stays
+// in mesh_plane.hpp.
+
+// Which of `HeatmapSampleKind`'s three answers a vertex carries, as its OWN
+// attribute. NEVER a sentinel position: "no value" and "under range" are not
+// points on the ramp - the two off-ramp colours exist precisely so they are not
+// - and two meanings in one float is how one of them acquires a plausible
+// colour (F-D1).
+float heatmap_sample_kind_attribute(HeatmapSampleKind kind);
+
+// The scalar stream's vertex. Two floats, asserted below, so the vector is
+// handed to `glBufferData` whole.
+struct HeatmapScalarVertex
+{
+  float position = 0.0f; // on the ramp, meaningful only for `value`
+  float kind = 0.0f;     // `heatmap_sample_kind_attribute`
+};
+static_assert(sizeof(HeatmapScalarVertex) == 2 * sizeof(float),
+              "the scalar vertex is uploaded as a flat float array");
+
+// Six vertices per cell - two triangles, the corners in the plane's own row and
+// column order. `GL_TRIANGLES` rather than a strip for `build_track_segments`'s
+// reason one file over: a strip joins cells that must not be joined, and a
+// degenerate-vertex strip is a shape whose correctness is an argument.
+inline constexpr std::size_t kHeatmapVerticesPerCell = 6;
+
+struct HeatmapPositions
+{
+  std::vector<std::array<float, 3>> vertices; // render units, 6 per cell
+  std::size_t cells = 0;
+  // False when a cell corner could not be represented under the mapping. The
+  // WHOLE buffer is then cleared, never the representable prefix - B-D3's rule,
+  // which `set_cylinders` and `build_track_segments` already keep.
+  bool valid = true;
+  std::string message;
+};
+
+struct HeatmapScalars
+{
+  std::vector<HeatmapScalarVertex> vertices; // 6 per cell
+  std::size_t cells = 0;
+  bool valid = true;
+  std::string message;
+};
+
+// Build them from the view as it stands. An unavailable picture builds an EMPTY
+// buffer rather than none at all, which is what CLEARS the last run's slice
+// after a New, an Open or a plane that does not exist.
+HeatmapPositions build_heatmap_positions(const HeatmapView &view,
+                                         const RenderMapping &mapping);
+HeatmapScalars build_heatmap_scalars(const HeatmapView &view);
+
+// What the picture costs to draw, from the view alone - the same arithmetic the
+// builders do, said once so the panel and the buffers cannot disagree. NAMED
+// DISPLAY COST, never conflated with the mesh's own footprint, which is the
+// ENGINE's reservation and is on the Tallies and Run panels (D-D6's rule).
+struct HeatmapDisplayCost
+{
+  std::size_t cells = 0;
+  std::size_t vertices = 0;
+  std::size_t staging_bytes = 0; // both streams, staged on the CPU
+  std::size_t gpu_bytes = 0;     // both streams, in GL buffers
+};
+HeatmapDisplayCost heatmap_display_cost(const HeatmapView &view);
+
+// --- what a frame may DRAW (F-R9, G6-D2) ------------------------------------
+
+// The same three-clause draw-time fence `visible_tracks` keeps, and the heatmap
+// is the one overlay it had not been applied to: a working preview suppresses
+// overlays (pending edits must never relocate a recorded result), a frame whose
+// run is not the selected scene's belongs to another picture, and no run at all
+// draws nothing. False builds an EMPTY buffer, which is what clears the last
+// run's dose slice rather than leaving it floating inside the geometry being
+// edited.
+bool heatmap_visible(const SceneSelection &selection, const RunSnapshot *frame);
+
+// --- the two upload keys (F-D2, F-R11) --------------------------------------
+//
+// VALUE COMPARISONS, WHICH IS `CylinderUploadKey`'s SHAPE AND NOT
+// `TrackUploadKey`'s. A frame carries no generation of its own that answers
+// "the numbers moved": `RunController::refreshes()` counts the finished-run
+// re-fills and not the publisher's takes, `poll()`'s `take()` swaps a pointer
+// while `refresh_frame()` re-fills the same object IN PLACE - so neither the
+// pointer nor that counter is the key. Comparing the streams' inputs needs no
+// new controller surface, and its per-frame cost is bounded by the very ceiling
+// the Heatmap panel asks for (F-R1).
+
+class HeatmapPositionKey
+{
+public:
+  bool update(std::uint64_t run_id, bool visible,
+              const MeshPlaneGeometry &plane, const MeshPictureGeometry &cells,
+              const RenderMapping &mapping);
+
+private:
+  bool initial_ = true;
+  std::uint64_t run_id_ = 0;
+  bool visible_ = false;
+  MeshPlaneGeometry plane_;
+  MeshPictureGeometry cells_;
+  RenderMapping mapping_;
+};
+
+class HeatmapScalarKey
+{
+public:
+  bool update(std::uint64_t run_id, bool visible,
+              std::span<const HeatmapSample> samples);
+
+private:
+  bool initial_ = true;
+  std::uint64_t run_id_ = 0;
+  bool visible_ = false;
+  std::vector<HeatmapSample> samples_;
+};
 
 } // namespace nse::app

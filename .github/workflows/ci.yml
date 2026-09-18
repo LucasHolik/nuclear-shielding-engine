@@ -434,11 +434,22 @@ jobs:
       # The second arm is a data directory that does not exist, which is the
       # app's oldest promise (G1-D2): the window still opens, every panel still
       # draws, and the reason reaches the user as a message.
-      - name: Smoke run (scripted pass, headless X, data present)
+      #
+      # AND THE THREE ARMS ARE ALSO THE TWO LAYOUT ARMS (Phase 9 G6f-D8, O7).
+      # They share a working directory and ImGui writes its `imgui.ini` there,
+      # so the first meets a FRESH layout and the two after it meet the one it
+      # left - which is what exercises the stored layout version rather than
+      # only the first-run path. Which of them is the fresh one is a fact about
+      # the order they run in, so it is DECLARED here: the delete below makes
+      # the first arm fresh by construction instead of by whatever the runner's
+      # workspace happened to hold.
+      - name: Clear any stale dock layout (the first arm is the fresh-layout one)
+        run: rm -f imgui.ini
+      - name: Smoke run (scripted pass, headless X, data present, fresh layout)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --scenario examples/cask.nse --autorun 200
-      - name: Smoke run (scripted pass, headless X, data absent)
+      - name: Smoke run (scripted pass, headless X, data absent, existing layout)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --scenario examples/cask.nse --autorun 200 --data-dir no-such-data-dir
-      - name: Camera content, gestures and resize
+      - name: Camera, track and heatmap content, gestures and resize (existing layout)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --camera-smoke --data-dir no-such-data-dir
 
   # The static checks over committed text, in one job, asking two questions:

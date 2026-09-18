@@ -35,12 +35,6 @@ constexpr Choice<tally::MeshMode> kMeshModes[] = {
     {tally::MeshMode::EnergyBinned, "energy binned (one per voxel per bin)"},
 };
 
-constexpr Choice<sim::MeshAxis> kAxes[] = {
-    {sim::MeshAxis::x, "x"},
-    {sim::MeshAxis::y, "y"},
-    {sim::MeshAxis::z, "z"},
-};
-
 // The dose-table combo, over the engine's own catalogue plus the empty name.
 //
 // EMPTY IS A REAL CHOICE AND IS LABELLED AS ONE: for a flux tally it means "the
@@ -214,51 +208,15 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller)
   }
   ImGui::EndDisabled();
 
-  ImGui::SeparatorText("Mesh slice");
-  // THE PLANE THE PICTURE IS OF, AND THE PLANE THE EXPORT WRITES (G5d-D8). The
-  // default is the CLI's middle plane, resolved by the controller at start()
-  // where the plane count is first known; a choice here is never overridden by
-  // a later recompile.
-  SnapshotRequest request = controller.request();
-  // TWO CONTROLS AND TWO CALLS, because they are two different statements: an
-  // AXIS turns the mesh a different way up and a PLANE is a choice that stops
-  // the default being resolved (G5d-D8). Both went through
-  // `request_mesh_slice` until the second review pass, so picking x recorded a
-  // plane the user had not picked and the run drew index 0 instead of the
-  // middle one.
-  if(enum_combo("slice axis", kAxes, request.mesh_axis))
-    controller.request_mesh_axis(request.mesh_axis);
-  if(size_box(boxes, "slice index", request.mesh_index))
-    controller.request_mesh_slice(request.mesh_axis, request.mesh_index);
-  if(const RunSnapshot *frame = controller.frame();
-     frame != nullptr && frame->mesh.available)
-  {
-    ImGui::Text("showing %s:%zu of %zu planes",
-                choice_name(kAxes, frame->mesh.axis), frame->mesh.index,
-                frame->mesh.planes);
-    // THE LINE THAT USED TO STAND HERE IS GONE WITH THE BEHAVIOUR IT DESCRIBED
-    // (Phase 9 C-D6). It said that a slice moved after a run had ended changed
-    // the label and the export and not the picture, which was true while
-    // nothing refreshed a finished run; since G6c the controller re-fills the
-    // frame from the master tallies once the worker is joined, so the picture
-    // follows the box on the next frame. A control that is one frame behind is
-    // not a control that does nothing, and a warning about the latter would now
-    // be the misleading half.
-    if(frame->mesh.sampled)
-    {
-      // AND A PICTURE THAT IS A PART OF THE PLANE SAYS SO, on the recorder's
-      // own rule (G4-D7): a sampled picture can miss a narrow feature between
-      // two sampled rows, and its extrema are the shown voxels' rather than the
-      // plane's.
-      ImGui::TextDisabled("sampled: %zu x %zu of %zu x %zu voxels",
-                          frame->mesh.shown_rows, frame->mesh.shown_cols,
-                          frame->mesh.rows, frame->mesh.cols);
-    }
-  }
-  else
-  {
-    ImGui::TextDisabled("no mesh slice yet - press Run");
-  }
+  // THE "MESH SLICE" SECTION MOVED TO THE HEATMAP PANEL AT G6f (F-D7), and
+  // this note is here rather than a silent absence. This panel keeps the mesh
+  // SPEC - the thing a run is COMPILED from, which belongs beside the other
+  // tally specs and is edited before a run. Which PLANE of that mesh is on
+  // screen, how much of it is shown and which voxel is selected are properties
+  // of the PICTURE, and they are reported by the panel that draws it, from
+  // `HeatmapView`'s own fields. The two controller calls are unchanged and went
+  // with them: `request_mesh_axis` and `request_mesh_slice`, still two calls
+  // because they are still two statements.
 
   ImGui::SeparatorText("Track recorder");
   sim::TrackSpec &tracks = model.edit().tracks;
