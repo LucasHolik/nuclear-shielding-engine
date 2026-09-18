@@ -229,6 +229,47 @@ produced here:
 - NOT MEASURED, and nothing here claims it was: no timing, staging or ceiling
   figure was taken by this pass.
 
+The Windows leg's one failure, and what closed it
+-----------------------------------------------
+
+The Windows runner was the first platform to compile this pass's `ui.cpp`
+change, and it refused the file: warning C4996, "'sscanf': This function or
+variable may be unsafe", promoted to an error by the `/WX` the job applies
+(`app/src/ui/ui.cpp(49,11)`). Mac and Linux compiled the same line clean,
+because the deprecation is MSVC's own - it names `sscanf`, `strcpy`, `fopen`
+and the rest of the unchecked-CRT set in favour of the `_s` variants, which
+exist on no other platform.
+
+THE CALL STAYS. It reads `Version=` out of a line this build's own write
+handler produced - a fixed literal, an int that has already been through
+`layout_decision`, and no user text - so there is no buffer for the "unsafe"
+advice to be about, and `sscanf_s` (whose argument list differs after the
+destination) would be a second spelling of one line kept in step by hand. The
+suppression is the one the rest of the tree already makes for `std::getenv`:
+`#pragma warning(push)` / `disable : 4996` / `pop` under `#if defined(_MSC_VER)`
+around the single statement, not `_CRT_SECURE_NO_WARNINGS` across the build.
+`budget.cpp` and `main.cpp` carry the same three lines for the same reason.
+
+THE PARSED VALUE IS UNCHANGED, and that is the point of keeping the call: the
+`read == 1` test is the same test, so a line the format does not match still
+leaves the stored version alone and an ini with no `Version=` still keeps the 0
+that means "older than G6f".
+
+What was RUN here, after the change, and every number produced here:
+
+- `ninja nse_app` and `ninja nse_tests` on this Mac: clean, and `ui.cpp` is
+  compiled into `nse_app` alone - there is no test binary that would have caught
+  this, which is why the Windows job is where it surfaced.
+- Full ctest: 100% of 856, unchanged, including the layout case whose
+  `layout_version_to_store` checks and the new `heatmap_pickable` case. Catch's
+  own count is unchanged too: 801 cases and 41 `[threads]` cases, both recounted
+  here with `--list-tests --reporter json`.
+- clang-format 22.1.8, `--dry-run --Werror` over `ui.cpp`: clean.
+- NOT RUN, and not claimed: the MSVC compile itself. The `#pragma warning`
+  identifiers are not compiled on clang or gcc, so what is verified here is that
+  the surrounding source still builds, tests and formats - the Windows verdict
+  is the Windows runner's to give.
+
 NOT run here, and belonging to Lucas under the standing handoff:
 
 - The Mac runner, the Windows runner and the Linux DOCKER runner (this
