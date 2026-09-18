@@ -132,8 +132,10 @@ panel, and closing with unsaved edits prompts to save or discard them.
 
 In Viewport, left-drag to orbit; right-drag, middle-drag or Shift-left-drag to
 pan; use the wheel or trackpad scroll to zoom. A left click that does not drag
-selects the mesh voxel under the pointer, which the Heatmap panel then reports
-exactly. Reset view frames all selected
+or zoom selects the mesh voxel under the pointer, which the Heatmap panel then
+reports exactly — while the slice is shown and the axis on screen is the one
+asked for, since a voxel is only an index into a particular plane. Reset view
+frames all selected
 shells. A drag must start on the image. New/Open/Apply and changing preview
 bounds reset the camera; progress and pending edits behind a run picture keep
 your view. The working preview is selectable in Geometry and hides result

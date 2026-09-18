@@ -183,7 +183,9 @@ bool HeatmapPanel::draw(EditModel &model, RunController &controller)
   ImGui::SetItemTooltip("A control rather than a tab (F-D3): a user who wants "
                         "the shells clear must not have to leave the panel "
                         "that says what they are looking at. Hiding the slice "
-                        "rebuilds no buffer.");
+                        "rebuilds no buffer - and it is not clickable while "
+                        "hidden, because a click through it would move the "
+                        "selection with nothing on screen to aim at.");
   ImGui::SliderFloat("opacity", &display_.opacity, 0.05f, 1.0f, "%.2f");
 
   if(!view_.available)
@@ -209,6 +211,15 @@ bool HeatmapPanel::draw(EditModel &model, RunController &controller)
   if(view_.pending)
     ImGui::TextDisabled("asked for %s:%zu", view_.requested_axis_name,
                         view_.requested_index);
+  // AND A REFUSED CLICK SAYS SO RATHER THAN DOING NOTHING (the G6f review).
+  // While the drawn axis is not the requested one, `row` and `col` index
+  // different grid axes in the two planes, so a pick cannot be recorded where
+  // it was aimed and `heatmap_pickable` declines it. A live run holds that
+  // state until its next callback - tens of seconds on the committed cask - so
+  // a silent refusal would read as a broken click.
+  if(view_.axis != view_.requested_axis)
+    ImGui::TextDisabled("clicking the slice selects nothing until the axis "
+                        "drawn is the one asked for");
   if(view_.sampled)
   {
     ImGui::TextDisabled("sampled: %zu x %zu of %zu x %zu voxels",

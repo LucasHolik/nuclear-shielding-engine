@@ -727,6 +727,16 @@ bool heatmap_visible(const SceneSelection &selection, const RunSnapshot *frame)
   return frame->run_id == selection.run_id;
 }
 
+bool heatmap_pickable(const HeatmapView &view, const HeatmapDisplay &display,
+                      bool shown)
+{
+  // THE AXIS, NOT THE PLANE (heatmap_view.hpp says why). An index that is one
+  // frame - or one chunk - behind is still the same two grid axes, so the pair
+  // a click produces means the same thing in either plane; an AXIS that is
+  // behind changes what `row` and `col` ARE.
+  return shown && display.visible && view.axis == view.requested_axis;
+}
+
 bool HeatmapPositionKey::update(std::uint64_t run_id, bool visible,
                                 const MeshPlaneGeometry &plane,
                                 const MeshPictureGeometry &cells,
