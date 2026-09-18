@@ -26,6 +26,7 @@
 
 #include "app_run_fixture.hpp"
 #include "edit_model.hpp"
+#include "heatmap_view.hpp"
 #include "run_snapshot.hpp"
 #include "snapshot_publisher.hpp"
 #include "track_view.hpp"
@@ -363,4 +364,85 @@ TEST_CASE("measure: the track segment build", "[.][measure]")
   // The recorder's default caps: 8 histories and 20,000 vertices in total.
   measure("default caps", 8, 2500);
   measure("a large payload", 800, 2500);
+}
+
+TEST_CASE("measure: the heatmap cell grid and scalar stream", "[.][measure]")
+{
+  // WHAT THE DRAWN SLICE COSTS TO STAGE (Phase 9 G6f, S13's list). G6c
+  // measured the PUBLICATION - what a callback spends copying a plane out of
+  // the tally - and left the cell grid and the scalar stream to be measured
+  // here, where there is a picture to measure. Like the track buffer's, this is
+  // a per-EVENT cost: the two streams are rebuilt only when their own upload
+  // keys move (F-D2), so a camera gesture, a fade and a progress-only callback
+  // spend none of it.
+  //
+  // TWO POINTS AND A THIRD: the committed cask's own 8 x 8 plane, the 65,536
+  // GUI ceiling (`kDisplayVoxelCeiling`, which the Heatmap panel now asks for),
+  // and a hundred times the ceiling - which is what an uncapped 2,000,000-voxel
+  // plane would have cost had nothing asked for the ceiling (F-R1).
+  const auto measure = [](const char *label, std::size_t rows,
+                          std::size_t cols) {
+    nse::app::RunInvariants invariants;
+    invariants.has_mesh = true;
+    invariants.mesh_nx = rows;
+    invariants.mesh_ny = cols;
+    invariants.mesh_nz = 1;
+    invariants.mesh_quantity = "flux_per_cm2_per_history";
+    invariants.scene.mesh_bounds = {true, {-50, -50, -10}, {50, 50, 10}};
+    invariants.scene.mesh_nx = rows;
+    invariants.scene.mesh_ny = cols;
+    invariants.scene.mesh_nz = 1;
+
+    nse::app::RunSnapshot frame;
+    frame.run_id = 1;
+    frame.progress.histories_done = 1;
+    nse::app::MeshSliceSnapshot &slice = frame.mesh;
+    slice.available = true;
+    slice.axis = nse::sim::MeshAxis::z;
+    slice.index = 0;
+    slice.planes = 1;
+    slice.rows = slice.shown_rows = rows;
+    slice.cols = slice.shown_cols = cols;
+    for(std::size_t row = 0; row < rows; ++row)
+      slice.row_index.push_back(row);
+    for(std::size_t col = 0; col < cols; ++col)
+      slice.col_index.push_back(col);
+    slice.value.assign(rows * cols, 0.0);
+    slice.relative_error.assign(rows * cols, 0.1);
+    for(std::size_t at = 0; at < slice.value.size(); ++at)
+      slice.value[at] = 1.0 + static_cast<double>(at % 977);
+
+    nse::app::SnapshotRequest request;
+    const nse::app::HeatmapView view =
+        nse::app::heatmap_view(nse::app::RunState::finished, &invariants,
+                               &frame, request, nse::app::HeatmapDisplay{});
+    REQUIRE(view.cells.available);
+    const nse::app::RenderMapping mapping{{0, 0, 0}, 50.0};
+
+    constexpr int kBuilds = 5;
+    std::size_t vertices = 0;
+    const Clock::time_point positions_start = Clock::now();
+    for(int i = 0; i < kBuilds; ++i)
+      vertices +=
+          nse::app::build_heatmap_positions(view, mapping).vertices.size();
+    const double positions_ms = 1e3 * seconds_since(positions_start) / kBuilds;
+    const Clock::time_point scalars_start = Clock::now();
+    for(int i = 0; i < kBuilds; ++i)
+      vertices += nse::app::build_heatmap_scalars(view).vertices.size();
+    const double scalars_ms = 1e3 * seconds_since(scalars_start) / kBuilds;
+
+    const nse::app::HeatmapDisplayCost cost =
+        nse::app::heatmap_display_cost(view);
+    CHECK(vertices == 2 * cost.vertices * kBuilds);
+    WARN("[measure] heatmap buffers, "
+         << label << " (" << rows << " x " << cols << " = " << cost.cells
+         << " cells): positions " << positions_ms << " ms, scalars "
+         << scalars_ms << " ms, "
+         << 1e-6 * static_cast<double>(cost.staging_bytes)
+         << " MB staged (and the same again on the GPU)");
+  };
+
+  measure("the committed cask's plane", 8, 8);
+  measure("the GUI display ceiling", 256, 256);
+  measure("a hundred times the ceiling", 2560, 2560);
 }

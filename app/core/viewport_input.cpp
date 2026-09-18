@@ -60,7 +60,7 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
                                         const SceneBounds &bounds,
                                         const ViewportRequest &request)
 {
-  ResolvedViewport out{{}, request.rect};
+  ResolvedViewport out{{}, request.rect, {}};
   const bool changed = initial_ || id != id_ || !same_bounds(bounds_, bounds);
   if(changed)
   {
@@ -69,6 +69,7 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
     initial_ = false;
     fit_ = pending_reset_ = true;
     button_ = -1;
+    moved_ = false;
   }
   const auto &in = request.input;
   if(!request.visible || !request.target.valid || !valid_rect(request.rect))
@@ -98,7 +99,18 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
   {
     if(button_ >= 0 &&
        (!in.down[static_cast<std::size_t>(button_)] || !in.owns_item))
+    {
+      // THE RELEASE FRAME, WHICH IS THE ONE PLACE A CLICK CAN BE SEEN
+      // (Phase 9 G6f-D6). A LEFT gesture that never moved the camera and
+      // ended with the pointer still on the image is a click; the end of an
+      // orbit, any pan, and a drag that wandered off the item are not. A
+      // gesture cancelled by a reset, a popup or the window losing focus never
+      // reaches here at all, which is what makes those three not clicks either.
+      if(button_ == 0 && !pan_ && !moved_ && in.hovered && !in.down[0] &&
+         std::isfinite(in.cursor_x) && std::isfinite(in.cursor_y))
+        out.click = {true, in.cursor_x, in.cursor_y};
       button_ = -1;
+    }
     bool just_pressed = false;
     if(button_ < 0 && in.hovered && in.owns_item)
       for(std::size_t i = 0; i < in.pressed.size(); ++i)
@@ -107,6 +119,7 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
           button_ = static_cast<int>(i);
           pan_ = i != 0 || in.shift;
           just_pressed = true;
+          moved_ = false;
           break;
         }
     // The press frame's delta may originate on another widget. Motion starts
@@ -116,7 +129,10 @@ ResolvedViewport ViewportState::resolve(Camera &camera, PresentationId id,
       const bool moved = pan_ ? camera.pan(in.dx, in.dy, request.rect.height)
                               : camera.orbit(in.dx, in.dy);
       if(moved)
+      {
         fit_ = false;
+        moved_ = true;
+      }
     }
     if(in.hovered && !in.foreign_active && camera.zoom(in.wheel))
       fit_ = false;

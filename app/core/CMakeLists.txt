@@ -97,6 +97,14 @@
 # ... and the `run_state`: the enum two view models needed `run_controller.hpp`
 # for, in a header of its own so the renderer stops seeing the controller
 # transitively through `track_view.hpp`.
+# G6f ADDS THE `layout` and the heatmap's two VERTEX STREAMS (in `heatmap_view`,
+# beside the colours they carry). The first is a three-line rule with one
+# question - should the default dock layout be rebuilt? - and it is in the core
+# because the answer decides whether a panel is reachable at all, which has now
+# gone wrong twice (O7). The second is the cell grid turned into flat GL
+# triangles and the samples into their own attribute stream: no window, no GL,
+# and a corner that cannot be represented refuses the WHOLE picture, which is
+# exactly the kind of rule a headless case can drive and a screenshot cannot.
 add_library(nse_app_core STATIC
   budget.cpp
   camera.cpp
@@ -104,6 +112,7 @@ add_library(nse_app_core STATIC
   file_model.cpp
   frame_stats.cpp
   heatmap_view.cpp
+  layout.cpp
   mesh_plane.cpp
   preset_materials.cpp
   results_export.cpp
