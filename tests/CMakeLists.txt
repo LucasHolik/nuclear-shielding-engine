@@ -85,6 +85,7 @@ add_executable(nse_tests
   app/test_run_scene.cpp
   app/test_mesh_plane.cpp
   app/test_heatmap_view.cpp
+  app/test_heatmap_buffer.cpp
   app/test_track_view.cpp
   app/test_run_snapshot.cpp
   app/test_snapshot_publisher.cpp
@@ -523,6 +524,14 @@ if(TARGET nse_app)
   nse_add_process_test("viewport adapter clips deferred errors to the image"
     EXE nse_viewport_checks ARGS clipping CODE 0
     CHECKS "EXPECT_STDOUT_HAS=clipping passed")
+  # Phase 9 G6f-D6: a press that ended on the image without motion is a CLICK,
+  # and three gestures that look like one are not. Driven through the real
+  # panel, because the question is whether ImGui's hover/activity/mouse state
+  # reaches `ViewportState` as one - which a hand-built `ViewportInput` cannot
+  # ask.
+  nse_add_process_test("viewport adapter tells a click from the end of a drag"
+    EXE nse_viewport_checks ARGS click CODE 0
+    CHECKS "EXPECT_STDOUT_HAS=click passed")
 
   nse_add_process_test("app refuses a frame count too large for a long"
     EXE nse_app ARGS --frames 99999999999999999999 CODE 2
@@ -632,10 +641,19 @@ endif()
 # app-smoke job's two arms, whose exit code IS the assertion (G5f-D1), and the
 # two probes A14 drove and recorded (a panel skipped in the focus cycle, and
 # `--frames 1`). The floor does not move.
+# G6f ADDS ONE, AND IT IS A GUARDED ONE: the click adapter (F-D6), driven
+# through the real `ViewportPanel` in `nse_viewport_checks` because the question
+# is whether ImGui's hover, activity and mouse state reach `ViewportState` as a
+# press that ended on the image without motion - which a hand-built
+# `ViewportInput` cannot ask. It is a case of an app-ONLY executable, so it
+# moves the guarded addition below from 10 to 11 and leaves this app-OFF number
+# where it is.
 set(NSE_PROCESS_CASE_FLOOR 38)
-# App builds must retain their eight argument checks and both panel checks.
+# App builds must retain their eight argument checks and all THREE panel
+# checks - G6f's click adapter is the third (F-D6), and it moves this guarded
+# number and not the app-OFF floor above it.
 if(TARGET nse_app)
-  math(EXPR NSE_PROCESS_CASE_FLOOR "${NSE_PROCESS_CASE_FLOOR} + 10")
+  math(EXPR NSE_PROCESS_CASE_FLOOR "${NSE_PROCESS_CASE_FLOOR} + 11")
 endif()
 # THE CATCH FLOOR IS RECOMPUTED HERE RATHER THAN NUDGED (Phase 9 G5-O7), and
 # what it cost to leave it alone is the reason: 450 was set when it was the lean
@@ -822,7 +840,27 @@ endif()
 # plane's numbers, so a picture that had just been refused a rectangle to sit in
 # still reported itself `shown`. It now names the plane the numbers are of and
 # carries the requested one beside it. 791, recounted with `--list-tests`.
-set(NSE_CATCH_CASE_FLOOR 791)
+# G6f ADDS NINE. Eight are the picture's own (tests/app/test_heatmap_buffer
+# .cpp): every cell's six vertices against `mesh_plane_point` of the cell grid's
+# spans, unsampled AND sampled, which is the same placement the picking ray is
+# answered with; one unrepresentable corner clearing the whole buffer with a
+# representable PREFIX to discard, and the prefix asserted representable so the
+# clearing is a choice rather than an accident of the input; the three sample
+# kinds reaching their own attribute, with neither off-ramp kind carrying a
+# position on the ramp; the two upload keys moving on exactly what they are
+# meant to move on and on nothing else, which is what makes "a scale change
+# re-reads no engine object" a counted fact; the draw-time fence's three clauses
+# and the EMPTY buffer that clears a suppressed picture; the display cost
+# against the buffers it describes; and the LAYOUT rule (F-D8), which decides
+# whether a panel is reachable at all - the question that has now gone wrong
+# twice. THE NINTH is the committed mode-B identity G6e handed to the panel that
+# shows it (tests/app/test_heatmap_view.cpp): a mode-B run's drawn values and
+# selected voxel compared with `sim::write_mesh_slice_csv`'s own rows on all
+# three axes, so the fold is pinned against the ENGINE's writer rather than
+# against a review's probes. Two of the nine are generated over three axes or
+# two grids, which Catch counts as one case each. 800, counted with
+# `--list-tests` on this host.
+set(NSE_CATCH_CASE_FLOOR 800)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -938,6 +976,13 @@ set(NSE_CATCH_CASE_FLOOR 791)
 # critical section - a plane's geometry, a colour, a normalised position - and
 # the publisher, the request door and the observer window are untouched. 41,
 # unchanged and recounted with `--list-tests "[threads]"`.
+# G6f ADDS NONE, for the third part running and for the same reason. The two
+# vertex streams, the two upload keys, the draw-time fence and the layout rule
+# are pure functions over values a frame already holds; the click reaches the
+# controller through `select_mesh_voxel`, which is the same UI-thread request
+# door G6c put behind one lock and which its own `[threads]` case already
+# drives. The publisher, the observer window and the request door are untouched.
+# 41, unchanged and recounted with `--list-tests "[threads]"`.
 set(NSE_THREADS_CASE_FLOOR 41)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)

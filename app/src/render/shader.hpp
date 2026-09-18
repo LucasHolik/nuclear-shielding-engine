@@ -21,6 +21,9 @@ public:
   // `m` is a column-major 4x4 matrix.
   void set_mat4(const char *name, const float *m) const;
   void set_float(const char *name, float value) const;
+  void set_vec3(const char *name, const float *v) const;
+  // A sampler's texture UNIT, which is what a sampler uniform holds.
+  void set_int(const char *name, int value) const;
 
 private:
   GLuint program_ = 0;

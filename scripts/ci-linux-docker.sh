@@ -185,6 +185,15 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # COVERAGE IS ASSERTED BY THE BINARY (G5f-D1): a panel that never drew in
     # the docked layout is a stderr line and exit 1 from app/src/main.cpp, so
     # this body holds no grep and stays byte-for-byte ci.yml's.
+    #
+    # AND THE THREE ARMS ARE ALSO THE TWO LAYOUT ARMS (Phase 9 G6f-D8, O7). They
+    # share a working directory and ImGui writes its `imgui.ini` there, so the
+    # first meets a FRESH layout and the two after it meet the one it left - which
+    # is what exercises the stored layout version rather than only the first-run
+    # path. Which of them is the fresh one is a fact about the order they run in,
+    # so it is DECLARED: the delete makes the first arm fresh by construction
+    # instead of by whatever this tree happened to hold.
+    rm -f imgui.ini
     LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" \
       --frames 200 --scenario examples/cask.nse --autorun 200
     # And the arm the non-fatal load contract is about (G1-D2): no data at all,

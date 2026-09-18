@@ -293,7 +293,8 @@ or graphics dependencies.
 | `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
 | `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
 | `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
-| `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker, and derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic. |
+| `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost and the draw-time visibility fence. |
+| `layout` | Holds the dock layout's version and the rule deciding whether the default layout is rebuilt, so a panel added to the app is reachable by a user with a saved layout. |
 | `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
 | `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
@@ -319,6 +320,17 @@ arithmetic rather than through the drawn picture, so a sampled display cannot
 turn a selection into its nearest shown neighbour. The derived view names the
 plane its numbers are of, which is the published frame's and not the standing
 request's, and carries the plane still on its way beside it.
+
+The drawn slice is vertex data, not a texture: a display budget can legitimately
+return one row of tens of thousands of columns, which no guaranteed texture
+dimension covers, while a vertex array is bounded only by the size conversions
+the renderer already states. Its two streams are separate because they move for
+different reasons — cell corners with the plane, the cell grid and the render
+mapping, scalars with the values and the scale — so a live run re-uploads values
+alone and a camera gesture, an opacity change or a progress-only callback
+re-upload neither. Visibility and opacity are uniforms and a draw decision, and
+a suppressed picture builds an empty buffer rather than none, which is what
+clears a finished run's slice when the scenario is replaced.
 The controller assigns a local generation shared with result snapshots.
 Compiled geometry is selected by default. An explicit working preview uses
 independent shell values, needs no nuclear data and suppresses result overlays.
@@ -356,21 +368,34 @@ neither they nor a camera gesture rebuilds it.
 `app/src/main.cpp` coordinates these seams. `platform/` owns the window
 and GL context, `ui/` formats values and routes input, and `render/` owns
 GL resources and draws supplied flat data. `SceneView` renders the selected
-cylinder buffer and the track segment buffer into one framebuffer using a
-completed `CameraFrame`; it normalises tessellation in double before checked
-float uploads, enables blending for the track pass alone and restores the state
-it saved. Camera gestures change uniforms only. The two buffers carry separate
-messages, so a refused track picture never blanks the shields and a refused
-shield is never reported as a track failure.
-`ViewportPanel` translates one ImGui image item's input into plain requests.
-The platform supplies persistent window focus through main, and the panel retains
-the image/window clip for messages appended after UI construction.
-Main owns the camera and retains the resolved frame and logical image rectangle
-for future picking. UI construction precedes scene selection and FBO rendering,
+cylinder buffer, the track segment buffer and the heatmap slice into one
+framebuffer using a completed `CameraFrame`; it normalises tessellation in
+double before checked float uploads. The slice is the one transparent surface
+and is drawn last with depth writes off, which makes the pass order-independent
+because its cells are coplanar; a second transparent surface would need sorting
+and this rule rewriting rather than extending. Every piece of state the passes
+touch — framebuffer, viewport, program, vertex array, the three enables, the
+depth write mask, the blend function and the active texture unit's binding — is
+saved and restored before ImGui draws. Camera gestures change uniforms only. The
+three buffers carry separate messages, so a refused overlay never blanks the
+shields and a refused shield is never reported as an overlay failure. The only
+texture the slice pass uses is the app core's colour table, uploaded once and
+sampled by the same nearest-entry rule the legend reads it with.
+`ViewportPanel` translates one ImGui image item's input into plain requests,
+including the pointer's absolute position. `ViewportState` reports a completed
+click — a left press that ended on the image without moving the camera — which
+main answers against the previous frame's resolved viewport, because UI
+construction precedes camera resolution and that is the pose the click was aimed
+at. The picked voxel reaches the controller through its named selection call.
+UI construction precedes scene selection and FBO rendering,
 so file commands and edits affect the picture in the same frame. The texture
 name remains stable while its storage resizes. Compiled inspection and editable
-shell controls remain separate. File and close guards run independently of
-docked panel visibility.
+shell controls remain separate. The Tallies panel keeps the mesh specification a
+run is compiled from; the plane, the sampled counts and the selected voxel are
+reported by the Heatmap panel that draws them. File and close guards run
+independently of docked panel visibility, and the default dock layout is rebuilt
+when the app core's layout rule says a saved layout predates this build's panel
+set or the user asked for a reset.
 
 ## Build and target topology
 
@@ -399,9 +424,10 @@ Unit tests run offline and headlessly. `tests/engine/`, `tests/app/` and
 `tests/cli/` cover their respective library seams. `tests/process/`
 checks executable behaviour and repository guards through CTest.
 The separate viewport adapter executable drives the production ImGui panel
-with queued input and inspects draw commands. Its two CTest process cases
-cover persistent focus and deferred clipping without adding GUI dependencies
-to the app-OFF build or the unconditional core test binary.
+with queued input and inspects draw commands. Its three CTest process cases
+cover persistent focus, deferred clipping and telling a click from the end of a
+drag, without adding GUI dependencies to the app-OFF build or the unconditional
+core test binary.
 `tests/references/` holds independent validation inputs;
 `tests/standalone/` contains explicit, longer acceptance runs.
 
@@ -414,7 +440,12 @@ pixel regions and measured picture movement, and verifies upload reuse. It also
 carries a synthetic track payload of known geometry through the same production
 path, checking the drawn polyline's projected pixel regions by the track's own
 colour and that the buffer is uploaded when the payload arrives and when it is
-dropped, but not for a camera gesture in between.
+dropped, but not for a camera gesture in between. It then does the same for the
+heatmap on all three slice axes, comparing each drawn cell's pixels with the
+colour the app core computed for that cell, so a transposed plane, a mirrored
+image and a shader that derives colour differently from the legend are one
+assertion; the two stream upload counts are checked across a camera gesture and
+a dropped picture in the same way.
 
 Local runners and hosted workflows define matching jobs within two declared
 CI groups: the main checks and the on-demand sanitisers. CI parity checks job

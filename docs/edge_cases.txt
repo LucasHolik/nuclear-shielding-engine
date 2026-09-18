@@ -4130,11 +4130,13 @@ about the data changed by a slider. With no standing copy at all there is
 nothing to carry, and the only way a recording run reaches the refresh without
 one is a cancel that landed before the publisher's first copy, which the
 retained progress answers.
-THE TRACKS PANEL IS INVISIBLE TO AN EXISTING imgui.ini. The default dock layout
-is built only when the dock root is empty, so a user with a layout from a
-previous session does not get the new panel until they delete it. That is the
-standing O7 item, unchanged by this part and NAMED rather than inherited: the
-reset/migration lands with the heatmap panel, which has the same problem.
+[THE ENTRY THAT STOOD HERE - "THE TRACKS PANEL IS INVISIBLE TO AN EXISTING
+imgui.ini" - IS SUPERSEDED BY G6f's LAYOUT VERSION BELOW, not merely joined by
+it. It described the behaviour as it was: the default dock layout was built only
+when the dock root was empty, so a user with a layout from a previous session
+did not get a new panel until they deleted the file. G6f's `kLayoutVersion` and
+`layout_decision` answer it, and the Tracks panel is reachable to such a user
+from that part on.]
 MEASURED, NOT ASSUMED (on this container, with the hidden `[measure]`
 instrument, which gates nothing). Building the segment buffer at the recorder's
 DEFAULT caps - 8 tracks of 2,500 vertices, i.e. the 20,000-vertex total cap a
@@ -4239,3 +4241,107 @@ marked `constant` and drawn at the MIDDLE of the ramp with a note, which is the
 same answer a constant picture gets from the automatic range - a degenerate
 range rather than an unusable one. Only a non-finite endpoint, a top BELOW the
 bottom, and a logarithmic scale's bottom at or below zero are refused.
+
+G6f - The heatmap a user can see, aim at and read (2026-09-18)
+--------------------------------------------------------------
+THE DRAWN SLICE IS VERTEX DATA AND THE ONLY TEXTURE IS THE COLOUR TABLE, and
+that is a decision about `GL_MAX_TEXTURE_SIZE` rather than about taste. The
+display sampler documents and implements a 1 x 4,000,000 plane coming back as
+ONE ROW of sampled columns, so `shown_cols` can be 65,536 with `shown_rows` 1 -
+and a `shown_cols` x `shown_rows` texture would then exceed the limit on every
+driver this project runs on, the GL 3.3 core specification guaranteeing only a
+value in the low thousands. That is a failure exactly where the display budget
+has just done its job. A vertex ARRAY has no such limit: its only bound is the
+pair of GL size conversions the renderer already states for its other two
+buffers, and it refuses the same way - the whole picture cleared, with its own
+message, never a representable prefix shown as the whole answer.
+THE PICTURE IS TWO STREAMS WITH TWO KEYS, AND THAT IS WHAT MAKES "A SCALE
+CHANGE RE-READS NO ENGINE OBJECT" A COUNTED FACT. Cell corners move with the
+plane, the cell grid and the render mapping; the normalised positions and their
+sample kinds move with the values and the scale. A camera gesture, a fade, an
+opacity change and a progress-only callback move NEITHER, and a live run
+re-uploads the scalars alone. Both keys are value comparisons, because a frame
+carries no generation that answers "the numbers moved": the refresh counter
+counts the finished-run re-fills and not the publisher's takes, `poll()`'s
+`take()` swaps a pointer while a refresh re-fills the same object in place. The
+per-frame cost of comparing them is bounded by the very ceiling the Heatmap
+panel now asks for.
+NEITHER OFF-RAMP KIND TRAVELS AS A POSITION ON THE RAMP. "No value" and "under
+range" are their own vertex attribute and their own uniforms; a sentinel
+position would be two meanings in one float, which is how a broken number
+acquires a plausible colour. The shader looks a position up in the core's own
+256-entry table by the SAME nearest-entry rule the legend reads it with, so a
+swatch beside the picture is the colour the picture draws rather than a colour
+next to it.
+THE SLICE IS THE ONE TRANSPARENT SURFACE, DRAWN LAST WITH DEPTH WRITES OFF.
+Shells, then tracks, then the slice, all into one depth buffer with one MVP. It
+is order-independent because there is exactly ONE transparent surface and its
+cells are coplanar; a second would need sorting, and this rule would have to be
+REWRITTEN rather than extended - which is why it is stated as a property and not
+as a draw order. AND ONE ARTEFACT IS NAMED RATHER THAN FIXED: a faded track
+writes depth at alpha 0.15, so a nearly invisible line can hairline the slice
+behind it. A fix is a depth-mask change to the TRACK pass, which is a decision
+about the track picture and not about this one.
+THE RENDERER NOW SAVES EVERY PIECE OF STATE IT TOUCHES, and the hole it closes
+was its own. The track pass set `glBlendFunc` and left it, which was recorded as
+safe only because ImGui's backend sets its own each frame and it happens to be
+the same function; the slice pass adds a depth write mask and a texture binding
+with the same shape. So the blend function, the depth mask and the active
+texture unit's binding join the framebuffer, the viewport, the program, the
+vertex array and the three enables. The texture binding is read and restored
+under unit 0 EXPLICITLY, because a binding is a property of a unit and saving it
+under whichever unit happened to be active is how a save like that puts the
+wrong thing back.
+A CLICK IS A PRESS THAT ENDED ON THE IMAGE WITHOUT MOTION, AND IT IS ANSWERED
+AGAINST THE POSE IT WAS AIMED AT. Only the object that latches the drag can tell
+a click from the end of an orbit, so `ViewportState` reports it; and main draws
+the UI first and resolves the camera afterwards, so the pose the clicked image
+was rendered with is the PREVIOUS frame's resolved viewport - the exact value
+the resolve call overwrites. Main keeps it and picks against that one. The ray
+is answered against the FRAME's plane and not the standing request's, which is
+the G6e review's own rule, and all six ways a pick can miss are answered rather
+than thrown: a click that hits nothing changes nothing.
+THE DISPLAY CEILING IS ASKED FOR BY THE PANEL, AND UNTIL G6f NOTHING ASKED.
+`kDisplayVoxelCeiling` was measured at G6c and named in one place with no caller
+outside the tests, so the running app published whole planes - 37.7 ms and
+32.0 MB of staging per callback for a 2,000,000-voxel plane, against 3.53 ms and
+1.05 MB at the ceiling. The Heatmap panel is the caller it was waiting for, and
+it asks IDEMPOTENTLY - whenever the standing request is not the ceiling - so the
+request is self-correcting rather than a one-shot nothing re-asserts.
+THE SLICE CONTROLS MOVED AND THE TALLY SPEC DID NOT. The Tallies panel keeps the
+mesh SPECIFICATION, which is what a run is compiled from and is edited before a
+run; the plane, the sampled counts and the selected voxel are properties of the
+PICTURE and are reported by the panel that draws it. The two controller calls
+went with them unchanged - an axis and a plane are still two calls, because they
+are still two statements. The full-resolution CSV export is untouched and stays
+full resolution: it reads the standing request and no frame at all, so the
+display budget cannot reach it.
+A SAVED LAYOUT OLDER THAN THIS BUILD'S PANEL SET IS REBUILT ONCE, WHICH CLOSES
+O7. The default dock layout used to be built only when the dock root was empty -
+true on a first run and false ever after - so every panel added since a user's
+`imgui.ini` was written was invisible to that user, and it had happened twice
+(the Files panel, then the Tracks panel). A `Version=` line now travels in the
+ini through ImGui's own settings seam, `kLayoutVersion` is bumped whenever the
+panel set changes, and an older stored version rebuilds the default layout once.
+A version from a LATER build is left alone: rebuilding it would throw that
+build's arrangement away every time the two were used in turn, a loop neither
+could win. A View menu's Reset layout forces the same rebuild whatever the
+version says.
+AND THE REBUILD COSTS THE USER THEIR ARRANGEMENT. That is the accepted cost
+rather than an oversight: a panel that cannot be reached at all is worse than a
+column that has to be dragged back, and the alternative - merging a new panel
+into a saved layout - is a docking-tree edit ImGui offers no seam for.
+THE SMOKE'S TWO LAYOUT ARMS ARE DECLARED RATHER THAN INHERITED. The three
+app-smoke arms share a working directory, so which of them meets a fresh layout
+is a fact about the order they run in; the job bodies now delete any stale
+`imgui.ini` before the FIRST arm, which makes that arm the fresh-layout one by
+construction and the two after it the existing-layout ones. Without the delete
+the first arm's answer depended on whatever the developer's tree happened to
+hold, which is a check that passes for a reason nobody stated.
+MEASURED, NOT ASSUMED (on this container, with the hidden `[measure]`
+instrument, which gates nothing). Building both streams for the committed cask's
+8 x 8 plane costs 0.011 ms and 0.008 MB staged; at the 65,536-voxel GUI ceiling,
+11.4 ms for the positions and 0.84 ms for the scalars, staging 7.9 MB (and the
+same again on the GPU); at a hundred times the ceiling, 1.39 s and 0.29 s,
+staging 786 MB. Like the track buffer's, it is a per-EVENT cost and not a
+per-frame one - the streams are rebuilt only when their own keys move.

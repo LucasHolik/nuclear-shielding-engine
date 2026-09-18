@@ -39,13 +39,17 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using nse::app::fill_snapshot;
@@ -659,4 +663,89 @@ TEST_CASE(
       CHECK(series.flux_error[bin] ==
             Catch::Approx(series.flux[bin] * series.relative_error[bin]));
   }
+}
+
+TEST_CASE(
+    "heatmap: a mode-B picture draws the values the mesh slice CSV writes",
+    "[app][heatmap][mesh][committed]")
+{
+  // THE IDENTITY G6e HANDED TO THE PANEL THAT SHOWS IT (G6f's test list). Mode
+  // A's version of this lives one file over, against the SNAPSHOT; this one is
+  // mode B's, at the VIEW, and it compares against `sim::write_mesh_slice_csv`
+  // - the engine's own writer - rather than against a re-derivation. The fold,
+  // its order, its edges and its worst-contributing rule are then pinned to the
+  // file a user exports beside the picture, so a voxel clicked in the app and a
+  // row read in the CSV cannot be different numbers under one name.
+  nse::sim::Scenario scenario = nse_test_app::cask_scenario(16);
+  scenario.tallies.mesh.mode = nse::tally::MeshMode::EnergyBinned;
+  scenario.tallies.mesh.nx = 5;
+  scenario.tallies.mesh.ny = 4;
+  scenario.tallies.mesh.nz = 3;
+
+  const MeshAxis axis = GENERATE(MeshAxis::x, MeshAxis::y, MeshAxis::z);
+  SnapshotRequest request;
+  request.mesh_axis = axis;
+  request.mesh_index = 1;
+  request.voxel = {true, 2, 1};
+  const HeatmapRun run = run_with(scenario, request);
+  const HeatmapView view =
+      heatmap_view(RunState::finished, &run.invariants, &run.snapshot, request,
+                   HeatmapDisplay{});
+  REQUIRE(view.picture == HeatmapPicture::shown);
+  REQUIRE(view.energy_binned);
+  REQUIRE(view.cells.available);
+
+  // The writer's own rows, keyed by the `i,j` columns - which ARE the in-plane
+  // indices the view names a voxel by.
+  std::ostringstream csv;
+  nse::sim::write_mesh_slice_csv(csv, *run.setup, axis, request.mesh_index);
+  std::map<std::pair<std::size_t, std::size_t>, std::vector<double>> rows;
+  {
+    std::istringstream in(csv.str());
+    std::string line;
+    REQUIRE(std::getline(in, line)); // the header
+    while(std::getline(in, line))
+    {
+      std::vector<std::string> fields;
+      std::string field;
+      std::istringstream row(line);
+      while(std::getline(row, field, ','))
+        fields.push_back(field);
+      REQUIRE(fields.size() == 9);
+      rows[{std::stoull(fields[0]), std::stoull(fields[1])}] = {
+          std::stod(fields[4]), std::stod(fields[5]), std::stod(fields[6]),
+          std::stod(fields[7]), std::stod(fields[8])};
+    }
+  }
+  REQUIRE(rows.size() == view.rows * view.cols);
+
+  // EVERY DRAWN CELL IS A ROW OF THAT FILE, and the sample drawn over it is
+  // that row's own value placed by the scale rule the legend inverts.
+  double total = 0.0;
+  for(std::size_t a = 0; a < view.shown_rows; ++a)
+    for(std::size_t b = 0; b < view.shown_cols; ++b)
+    {
+      const auto found =
+          rows.find({view.cells.rows[a].index, view.cells.cols[b].index});
+      REQUIRE(found != rows.end());
+      const double value = found->second[3];
+      total += value;
+      CHECK(view.samples[a * view.shown_cols + b] ==
+            heatmap_sample(view.range, value, view.measured));
+    }
+  // NOT A PLANE OF ZEROS: an identity over an untouched plane would hold for
+  // any arithmetic at all.
+  CHECK(total > 0.0);
+
+  // AND THE SELECTED VOXEL IS THE SAME FILE'S ROW - its centre, its folded
+  // value and the diagnostic beside it.
+  const auto selected = rows.find({2, 1});
+  REQUIRE(selected != rows.end());
+  REQUIRE(view.selected.available);
+  CHECK(view.selected.centre_cm.x == selected->second[0]);
+  CHECK(view.selected.centre_cm.y == selected->second[1]);
+  CHECK(view.selected.centre_cm.z == selected->second[2]);
+  CHECK(view.selected.value.value == selected->second[3]);
+  CHECK(view.selected.relative_error.value == selected->second[4]);
+  CHECK(view.selected.error_kind == HeatmapErrorKind::worst_contributing_bin);
 }

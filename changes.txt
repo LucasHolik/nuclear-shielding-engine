@@ -1,0 +1,452 @@
+PHASE 9 G6f - HEATMAP DRAWING AND VOXEL INSPECTION
+==================================================
+
+Scope
+-----
+
+Implemented G6f from plan.txt: the heatmap a user can SEE, AIM AT and READ -
+the picture in the viewport, the panel beside it, and the click that joins
+them. G6e built every number, every colour and every world coordinate this
+needs and drew none of them; G6f draws them and adds nothing of its own to the
+arithmetic. The two together close P9.19 and the colour half of V-P9f.
+
+There is NO ENGINE CHANGE of any kind: no estimator, no reader, no CSV, no
+publisher behaviour, and no change to `fill_mesh_slice`'s numbers or to C-D3's
+sampler rule. There is no new core arithmetic either - the colour table, the
+scale, the plane geometry, the cell grid and the pick are G6e's and are consumed
+as they stand, because a second colour table or a second plane rule would be the
+defect rather than the feature. The engine's transport, estimators, reduction
+and numerical results are untouched.
+
+
+The picture, as vertex data (S12, F-D1, F-D3)
+---------------------------------------------
+
+- Added to app/core/heatmap_view.{hpp,cpp}: `build_heatmap_positions`,
+  `build_heatmap_scalars`, `heatmap_sample_kind_attribute`,
+  `heatmap_display_cost`, `heatmap_visible`, and the two upload keys. They live
+  beside the colours they carry for the reason `build_track_segments` lives
+  beside the species table one file over: the legend and the buffer must read
+  one definition, and two files is how they come to read two.
+- THE PICTURE IS VERTEX DATA AND THE ONLY TEXTURE IS THE COLOUR TABLE, and that
+  is a decision about `GL_MAX_TEXTURE_SIZE` rather than about taste (F-R3).
+  `choose_mesh_display` documents and implements a 1 x 4,000,000 plane coming
+  back as ONE ROW of sampled columns, so `shown_cols` can be 65,536 with
+  `shown_rows` 1 - and a `shown_cols` x `shown_rows` texture would then exceed
+  the limit on every driver this project runs on, the GL 3.3 core specification
+  guaranteeing only a value in the low thousands and llvmpipe's being far below
+  65,536. That is a failure exactly where the display budget has just done its
+  job. A vertex ARRAY has no such limit: its only bound is the pair of GL size
+  conversions the renderer already states for its other two buffers.
+- The builder walks `MeshPictureGeometry`'s own spans and puts each cell's four
+  corners through `mesh_plane_point` and `render_position` - THE SAME PLACEMENT
+  THE PICKING RAY IS ANSWERED WITH, so a click and the cell under it cannot be
+  placed by two rules. Six vertices per cell, `GL_TRIANGLES` rather than a strip
+  for the reason the track buffer is flat `GL_LINES`: a strip joins cells that
+  must not be joined, and a degenerate-vertex strip is a shape whose correctness
+  is an argument.
+- ONE UNREPRESENTABLE CORNER REFUSES THE WHOLE BUFFER, prefix included, with its
+  own message. That is B-D3's rule, which `set_cylinders` and
+  `build_track_segments` already keep: a representable subset shown as the whole
+  picture is the defect.
+- THE SCALAR STREAM CARRIES THE SAMPLE KIND AS ITS OWN ATTRIBUTE, never a
+  sentinel position. "No value" and "under range" are not points on the ramp -
+  the two off-ramp colours exist precisely so they are not - and two meanings in
+  one float is how a broken number acquires a plausible colour.
+- `heatmap_visible` is the draw-time fence, the same three clauses
+  `visible_tracks` keeps and the one overlay it had not been applied to (F-R9): a
+  working preview suppresses overlays, a frame whose run is not the selected
+  scene's belongs to another picture, and no run at all draws nothing. A
+  suppressed picture builds an EMPTY buffer rather than none, which is what
+  CLEARS the last run's dose slice after a New or an Open rather than leaving it
+  floating inside the geometry being edited.
+- Visibility and opacity join the scale on `HeatmapDisplay`: they are a draw
+  decision and a uniform, never buffer contents (F-D3), and neither reads a
+  tally, so neither belongs in `SnapshotRequest`. Hiding the slice is a control
+  rather than a tab - a user who wants the shells clear must not have to leave
+  the panel that says what they are looking at.
+- `MeshPlaneGeometry` and `MeshPictureGeometry` gained defaulted `operator==`,
+  which is the only change to mesh_plane.hpp: the position key retains and
+  compares them, and defaulting it means a field added there joins the key
+  rather than being silently left out of it.
+
+
+Two streams, two keys (F-D2, F-R11)
+-----------------------------------
+
+- POSITIONS move with the plane, the cell grid and the render mapping; SCALARS
+  move with the values and the scale. A camera gesture, a fade, an opacity
+  change and a progress-only callback move NEITHER, and a live run re-uploads
+  the scalars alone - which is E-D3's own requirement expressed as a buffer
+  rather than as a promise.
+- Both keys are VALUE comparisons, which is `CylinderUploadKey`'s shape and not
+  `TrackUploadKey`'s. A frame carries no generation that answers "the numbers
+  moved": `RunController::refreshes()` counts the finished-run re-fills and not
+  the publisher's takes, `poll()`'s `take()` swaps a pointer while
+  `refresh_frame()` re-fills the same object IN PLACE. Comparing the streams'
+  inputs needs no new controller surface, and its per-frame cost is bounded by
+  the very ceiling the Heatmap panel now asks for.
+- Both keys also carry the run identity and the VISIBILITY decision, so a
+  suppressed picture is one upload that clears rather than a stale one left on
+  screen.
+
+
+The renderer (S12, S13, F-D4)
+-----------------------------
+
+- app/src/render/scene_view.{hpp,cpp} gained a third VAO with TWO array buffers
+  - attribute 0 from the position stream, attributes 1 and 2 from the scalar
+  stream, which is what lets either be re-uploaded without touching the other -
+  plus the 256-entry colour table as a 256 x 1 `GL_RGB32F` texture uploaded once
+  from `heatmap_color_table()`.
+- THE SHADER DERIVES NOTHING (E-D3). It looks a POSITION up by the SAME
+  nearest-entry rule `heatmap_color()` uses - `lround(position * 255)`, written
+  out in GLSL as a texel index - so a legend swatch is the colour the picture
+  draws rather than a colour beside it. The two off-ramp colours are uniforms,
+  and so is the opacity.
+- ONE TRANSPARENT SURFACE, DRAWN LAST, WITH DEPTH WRITES OFF (F-D4, settling
+  G6d's carry-over). Order: shells, then tracks, then the slice, all into the
+  one depth buffer with the one MVP. It is order-independent because there is
+  exactly ONE transparent surface and its cells are coplanar; a second would
+  need sorting, and this rule would then have to be REWRITTEN rather than
+  extended - which is why it is stated as a property and not as a draw order.
+- THE SAVED-STATE LIST IS NOW COMPLETE, and the hole it closes was this file's
+  own. The track pass set `glBlendFunc` and left it, which G6d's review recorded
+  as safe only because ImGui's backend sets its own each frame and it happens to
+  be the same function; the slice pass adds a depth write mask and a texture
+  binding with the same shape. So the blend function (saved and restored through
+  `glBlendFuncSeparate`), `GL_DEPTH_WRITEMASK` and the active texture unit's
+  `GL_TEXTURE_BINDING_2D` join the framebuffer, the viewport, the program, the
+  vertex array and the three enables. The texture binding is read and restored
+  under unit 0 EXPLICITLY - a binding is a property of a unit, and saving it
+  under whichever unit happened to be active is how a save like that puts the
+  wrong thing back.
+- THE TWO COUNTS MUST AGREE BEFORE ANYTHING IS DRAWN. The streams are uploaded
+  independently, so a refused position buffer leaves a stale scalar count beside
+  it; drawing the smaller of the two would be the representable-prefix picture
+  every buffer in this file refuses.
+- The slice has its OWN message, for the reason the track buffer has one: a
+  slice this machine's graphics interface cannot express must not blank the
+  shields or the tracks. main picks the most specific of the four.
+- `Shader` gained `set_vec3` and `set_int`, which is the whole of that file's
+  change.
+
+
+The click (S13, F-D6)
+---------------------
+
+- `ViewportInput` gained an absolute cursor position in the same logical screen
+  units `rect` is in. The deltas it already carried say how far the pointer
+  MOVED, which is all an orbit needs and is not enough to aim a ray;
+  `viewport_ray` has taken an absolute position since G6b with no caller to give
+  it one.
+- `ViewportState` answers "a LEFT press that ended on the image without motion",
+  and it is the only object that can: it is the one that latches the drag, so
+  only it can tell a click from the end of an orbit, and only it knows the press
+  was accepted on the image rather than on a widget over it. A gesture that
+  moved the camera, any pan, one that ended off the item, and one cancelled by a
+  reset, a popup or the window losing focus are all not clicks.
+- `ResolvedViewport` carries the click, and MAIN KEEPS THE PREVIOUS FRAME'S
+  `ResolvedViewport` BEFORE `resolve` OVERWRITES IT (F-R5, E-R10). main draws
+  the UI first and resolves the camera afterwards, so the pose the clicked image
+  was rendered with is the previous frame's - the exact value the resolve call
+  is about to replace. Answering a pick against the new pose would be answering
+  against a camera the click never saw.
+- The ray goes to `pick_mesh_voxel` against the FRAME's plane -
+  `HeatmapView::plane`, not the standing request's, which is the G6e review's
+  own rule - and the answer through the NAMED controller call
+  `select_mesh_voxel`, never a publisher setter (C-D1, D-D7). All six ways a
+  pick can miss were already answered by G6e, so a click that hits nothing
+  changes nothing.
+
+
+The panel, the twelfth (S12, S13, F-D5, F-D7, F-D10)
+-----------------------------------------------------
+
+- Added app/src/ui/heatmap_panel.{hpp,cpp}, registered as the twelfth panel and
+  docked beside the Tracks panel.
+- THE VIEW IS DERIVED ONCE, BEFORE `Begin`, AND SHARED (F-D5). The Tracks panel
+  builds its view model AFTER `Begin` and is skipped whenever its tab is not
+  selected, which is right there - main builds the track picture from the
+  payload and the panel owns only the fade. The heatmap is not that shape: the
+  quad's positions are `HeatmapView::cells`, its scalars are
+  `HeatmapView::samples`, and the legend, the range and the selection table
+  beside them are fields of the SAME value. A derivation behind a `Begin` would
+  blank the picture whenever the user selected another tab, and two derivations
+  - one in main, one in the panel - would let the legend and the picture
+  disagree by a frame, which is the one drift E-D3 and E-D4 exist to prevent. So
+  `draw()` derives unconditionally at its top, RETAINS the result, `Ui` hands it
+  out the way it already hands out `track_display()`, and main reads it after
+  `ui.draw()` for the two buffers and for the pick.
+- AND THIS IS WHERE `kDisplayVoxelCeiling` IS FINALLY ASKED FOR (F-R1). The
+  constant has existed, been measured and been named in one place since G6c with
+  NO CALLER outside the tests, so `SnapshotRequest::max_display_voxels` still
+  stood at `kNoDisplayCap` in the running app and the publisher copied whole
+  planes on every callback. The panel asks through `request_display_budget`, and
+  it asks IDEMPOTENTLY - whenever the standing request is not the ceiling - so
+  it is self-correcting rather than a one-shot nothing re-asserts.
+- THE SLICE CONTROLS MOVED AND THE TALLY SPEC STAYED (F-D7). The axis and the
+  index move from Tallies to Heatmap through the SAME two controller calls they
+  used before - `request_mesh_axis` and `request_mesh_slice`, still two calls
+  because they are still two statements, which a G6c review pass fixed once and
+  which a move must not quietly undo. The Tallies panel keeps the mesh SPEC (the
+  thing a run is compiled from) and loses its "Mesh slice" section; a note where
+  it stood says where the rest went, so the absence is a decision rather than a
+  gap. The plane, the sampled counts and the budget are reported by the panel
+  that draws them, from `HeatmapView`'s own fields, with `pending` beside the
+  published plane.
+- The legend reads `heatmap_color_table()` DIRECTLY - one rectangle per entry,
+  in the table's own order - and its ticks are `heatmap_ticks`, so the bar and
+  the picture are the same 256 colours rather than two agreeing copies. The two
+  off-ramp colours are drawn as their own key with the sentences that say why
+  they are not measurements.
+- THE STAIRCASE IS DRAWN BY ONE FUNCTION (F-D10). `draw_spectrum`'s per-series
+  half is promoted to app/src/ui/spectrum_plot.{hpp,cpp}, taking ONE
+  `SpectrumSeries` plus the axis labels it is to be drawn under; the Results
+  panel calls it per cell with the flux label it used before, and the Heatmap
+  panel calls it for the selected voxel with the MESH's own quantity, which may
+  be a folded dose. `make_spectrum_series` already shared the staircase, the bin
+  centres and the +inf rule at G6e; the DRAWING of them was still private to one
+  panel over the wrong type, and copying it would have been a second spelling of
+  that rule one seam over. Mode A has no spectrum and says so in the words the
+  snapshot already carries, never as an empty plot.
+- The panel prints `mesh_quantity` verbatim, the human sentence beside it, the
+  named error diagnostic, whether the sampler skipped the selected voxel and
+  what is drawn over it, whether it is inside the drawn range, and the display
+  cost NAMED as display cost - never the mesh's own footprint, which is the
+  ENGINE's reservation and is on the Tallies and Run panels.
+
+
+The layout version (S13, F-D8, closing O7)
+------------------------------------------
+
+- Added app/core/layout.{hpp,cpp}: `kLayoutVersion` and `layout_decision`, a
+  pure rule with one question - should the default dock layout be rebuilt? -
+  and a headless case. G5-D2's split, applied to a layout: the panel plumbs and
+  the core decides, because the answer decides whether a panel is REACHABLE at
+  all and that is the half that can be wrong.
+- The problem it closes had gone wrong TWICE. `ui.cpp` built its default layout
+  only when the dock root was EMPTY, which is true on a first run and false ever
+  after - so every panel added since a user's `imgui.ini` was written was
+  invisible to that user. G5e's Files panel inherited it, G6d's Tracks panel
+  inherited it again and said so in as many words, and the twelfth panel would
+  have been the third.
+- ui.cpp registers an `ImGuiSettingsHandler` in the constructor - before the
+  first `NewFrame`, which is when ImGui loads the ini, so a handler added later
+  would never see the file it is for - which parses a `Version=` line into an
+  int and writes this build's version back out. An ini carrying no such line is
+  version 0, which is every layout written before G6f.
+- A stored version BEHIND this build's rebuilds the layout once; one from a
+  LATER build is left alone, because rebuilding it would throw that build's
+  arrangement away every time the two were used in turn, a loop neither could
+  win. A View menu's "Reset layout" forces the same rebuild whatever the version
+  says - it is the door out of an arrangement a user has broken, and a reset
+  that did nothing on a current ini would be a menu item that lies.
+- The decision is asked once per session plus on every reset, not every frame: a
+  freshly built node holds no windows until they have been `Begin`ed, so an
+  unlatched "is the root empty" question would answer yes again on the next
+  frame and rebuild the layout for ever.
+- THE REBUILD COSTS THE USER THEIR ARRANGEMENT, and that is the accepted cost
+  rather than an oversight: a panel that cannot be reached at all is worse than
+  a column that has to be dragged back, and merging a new panel into a saved
+  layout is a docking-tree edit ImGui offers no seam for. docs/edge_cases.txt
+  carries it.
+
+
+Tests
+-----
+
+- Added tests/app/test_heatmap_buffer.cpp - EIGHT headless cases, no window and
+  no GL:
+  * every cell sitting at its OWN corners, compared against `mesh_plane_point`
+    of the cell grid's own spans through the active mapping, over BOTH shapes
+    the grid has - one cell per voxel unsampled, and the midpoint blocks of a
+    sampled picture;
+  * one unrepresentable corner clearing the WHOLE buffer, with the
+    representable PREFIX asserted representable first, so the clearing is a
+    choice rather than an accident of the input - and the scalar stream shown
+    unaffected, because the two are different streams with different failure
+    modes;
+  * the three sample kinds reaching their own attribute, with the three
+    attribute values asserted distinct and NEITHER off-ramp kind carrying a
+    position on the ramp;
+  * the position key moving on a different plane of the same mesh, on a sampled
+    grid over the SAME rectangle (which is what a display budget changes), on
+    the render mapping, on the run identity and on the visibility decision - and
+    NOT on a scale change;
+  * the scalar key moving on a scale change and on new numbers from the same
+    plane, and NOT on the mapping;
+  * the draw-time fence's three clauses, and the EMPTY buffer a suppressed
+    picture builds;
+  * the display cost against the buffers it describes, both streams;
+  * and the layout rule over all seven of its inputs, including the stored
+    version from a later build and the reason carried on every answer.
+- Added to tests/app/test_heatmap_view.cpp - ONE case, THE COMMITTED MODE-B
+  IDENTITY G6e handed to the panel that shows it: a mode-B run's drawn values
+  and its selected voxel compared with `sim::write_mesh_slice_csv`'s own rows,
+  keyed by the `i,j` columns, on ALL THREE axes of a non-cubic mesh. Mode A's
+  version of this lives one file over against the SNAPSHOT; this one is at the
+  VIEW and against the ENGINE's writer, so the fold, its order, its edges and
+  its worst-contributing rule are pinned to the file a user exports beside the
+  picture rather than to a review's probes. The plane is asserted non-zero, so
+  the identity cannot hold vacuously.
+- Added a third mode to tests/app/viewport_panel_checks.cpp
+  (`nse_viewport_checks click`), registered as a process case: FOUR gestures
+  driven through the REAL `ViewportPanel` with real queued mouse events, three
+  of which must NOT be clicks - a press that dragged the camera, a press
+  released away from the image, and a right-button press. The fourth is the
+  click, and its POSITION is checked and turned into a ray. It is here rather
+  than in a headless Catch case because the question is about the ADAPTER:
+  whether ImGui's hover, activity and mouse state reach `ViewportState` as one,
+  which a hand-built `ViewportInput` cannot ask.
+- `--camera-smoke` grew FIVE stages in place - no new flag, no job-body edit and
+  no `ci parity` change, which is D-R7's rule kept. A synthetic 4 x 4 x 4 mesh
+  over the fixture's own box is built through the PRODUCTION `heatmap_view()`
+  and drawn through the production path on ALL THREE axes; each cell's pixels
+  are compared with `heatmap_color()` of the position the CORE computed for it,
+  so transposition, a flipped image and a colormap the shader and the legend do
+  not share are ONE assertion rather than three. Each plane carries a different
+  PERMUTATION of the same sixteen values - a permutation so the sixteen
+  normalised positions are a sixteenth apart and a neighbour's colour cannot be
+  mistaken for a cell's own, a different one per axis because an offset or a
+  scale would leave the normalised positions identical and make the upload
+  assertion untrue of a correct implementation. The two stream upload counts are
+  checked across a camera gesture (neither moves) and a dropped picture (both
+  do), and the shells are put away for these stages so a cell's colour is the
+  cell's.
+- Added a `[measure]` case for both streams' staging and GPU cost, beside G6c's
+  publication figures. Hidden, gating nothing.
+- The Catch floor moves 791 -> 800, counted with `--list-tests` rather than
+  nudged. The `[threads]` floor does NOT move and saying so is part of the
+  contract: the two streams, the two keys, the fence and the layout rule are
+  pure functions over values a frame already holds, and the click reaches the
+  controller through the same UI-thread request door G6c put behind one lock.
+  The app-OFF process floor stays at 38; the `if(TARGET nse_app)` addition goes
+  10 -> 11 for the click adapter.
+- THREE NEGATIVE CONTROLS, so the new checks are results rather than comments. A
+  transposed `mesh_plane_point` call made `--camera-smoke` fail naming
+  transposition AND failed the headless corner case; dropping `!moved_` from the
+  click rule made `nse_viewport_checks click` fail with "a gesture that was not
+  a click reported one"; and restoring the pre-G6f layout rule failed the layout
+  case on the two clauses that are its whole point. Each was reverted.
+
+
+Documentation and job bodies
+----------------------------
+
+- ARCHITECTURE.md: the `heatmap_view` row widened for the two streams, the keys,
+  the cost and the fence; a `layout` row; a paragraph on why the picture is
+  vertex data and why the streams are two; the renderer's third buffer, its
+  draw order, its completed saved-state list and its one texture; the click
+  seam; the Tallies/Heatmap split; and the third viewport-adapter process case
+  and the heatmap's camera-smoke stages.
+- docs/edge_cases.txt: a G6f section covering the texture-limit reasoning, the
+  two streams and two keys, the off-ramp attributes, the transparent pass's
+  ordering AND its faded-track hairline, the completed saved-state list, the
+  click's pose, the display ceiling finally being asked for, the moved slice
+  controls with the export left alone, the layout version with the cost of a
+  rebuild, the declared smoke layout arms, and the measurements. The standing
+  "THE TRACKS PANEL IS INVISIBLE TO AN EXISTING imgui.ini" entry is marked
+  SUPERSEDED where it stands rather than left beside its answer.
+- README.md: the click-to-select gesture, what the Tracks and Heatmap panels
+  own, the 65,536-voxel display cap with the CSV export left full resolution,
+  the layout rebuild and View -> Reset layout, the widened `--camera-smoke`
+  description, and the focus-cycle frame count corrected for twelve panels.
+- plan.txt: G6f's readiness findings F-R1..F-R12 and contracts F-D1..F-D10 are
+  condensed into a landed record (they survive at 6e763da), with the contracts
+  G6g consumes, the evidence, and what has not been run. The parts table, the
+  stage status line and the "current work" line are updated; O7 is marked CLOSED
+  with how; and the items carried into G6f are each marked closed or carried on
+  to G6g.
+- ui.hpp's focus arithmetic is corrected for twelve panels: one cycle is
+  kFocusDwellFrames x kPanelCount = 60 frames, the last panel is first named on
+  frame 55, and `--camera-smoke` takes the focus at frame 70 - so the whole
+  cycle still completes before the camera exercise begins.
+- THE SMOKE'S TWO LAYOUT ARMS ARE DECLARED RATHER THAN INHERITED (F-R10). The
+  three arms share a working directory and ImGui writes its `imgui.ini` there,
+  so the first meets a FRESH layout and the two after it meet the one it left -
+  which is what exercises the stored version rather than only the first-run
+  path. Which of them is the fresh one is a fact about the ORDER they run in, so
+  ci.yml and all three runner bodies now delete any stale `imgui.ini` before the
+  first arm, and say why. `ci parity` reads job NAMES and platforms, never a job
+  body, so nothing there moves.
+
+
+What was NOT done, and why
+--------------------------
+
+- NO ENGINE CHANGE OF ANY KIND: no estimator, no reader, no CSV, no publisher
+  behaviour, and no change to `fill_mesh_slice`'s numbers or to C-D3's sampler
+  rule. THE FULL-RESOLUTION CSV EXPORT IS UNTOUCHED, which is what keeps it full
+  resolution: `export_results` hands the standing request's axis and index
+  straight to `sim::write_csv` and reads no frame at all, so the display budget
+  cannot reach it. The one way to break that would have been to route the button
+  through the picture the panel draws, and it is not.
+- NO NEW CORE ARITHMETIC. The colour table, the scale rule, the plane geometry,
+  the cell grid and the pick are G6e's and are called rather than re-derived.
+- NO VOLUME RENDERING, NO ISOSURFACE, NO SECOND TRANSPARENT SURFACE and no
+  physical-time animation. F-D4 is stated as a property for exactly that reason:
+  a second transparent surface would need sorting and would REWRITE the rule.
+- THE FADED-TRACK HAIRLINE IS NAMED RATHER THAN FIXED. A faded track writes
+  depth at alpha 0.15, so a nearly invisible line can hairline the slice behind
+  it. The fix is a depth-mask change to the TRACK pass, which is a decision
+  about the track picture and not about this one; docs/edge_cases.txt carries
+  it.
+- THE TRACKS-ENABLED DERIVED SMOKE FIXTURE AND THE DETERMINISTIC CONTENT
+  COVERAGE REMAIN G6g's S14. The heatmap's own end-to-end arm does not need
+  them: `examples/cask.nse` carries `[tally.mesh] enabled = true`, so the
+  data-present smoke arm already drives a real mesh from the tally through the
+  publisher into the frame (F-R2).
+- `start()`'s one wasted fill per Run press, a G6c carry-over, is unchanged and
+  still deliberate.
+- THE DISPLAY CEILING WAS NOT RE-MEASURED as a publication cost. G6c's figures
+  stand as G6c's; what is measured here is the cell grid's and the scalar
+  stream's own cost, which is what G6e said belonged at G6f.
+
+
+Validation
+----------
+
+Run on this container, and every number below was produced here:
+
+- Default `scripts/ci-linux.sh`: PENDING at the time of writing - the result is
+  recorded in the commit that follows this file.
+- Release app ON, run directly before the runner: `ctest` 857/857.
+- Catch counts, taken with `--list-tests` on this host: 800 cases and 41
+  `[threads]` cases.
+- All three app-smoke arms under xvfb + llvmpipe, zero GL errors, TWELVE panel
+  bodies reached in each: data present on a fresh layout, data absent on the
+  layout it left, and `--camera-smoke` on the same.
+- `--camera-smoke`: 23/23 stages. The fifteen pre-existing ones are unchanged
+  (128/128 projected regions, 330 track pixels at stage 15, 284 after the
+  gesture, 0 after the drop); the five new ones report 16/16 cells at their own
+  colour on each of z, y and x, and 0/16 once the payload is dropped, with the
+  two upload counters holding still across the camera gesture between stages 18
+  and 19.
+- THE LAYOUT MIGRATION WAS DRIVEN END TO END, which the headless case cannot
+  reach. An `imgui.ini` with its `[NseLayout]` and `[Window][Heatmap]` entries
+  removed - a pre-G6f layout - was put in the working directory; the app
+  rebuilt the layout, drew all twelve panels, left the Heatmap window DOCKED
+  (`DockId=0x00000004`, tab 8) and wrote `Version=2` back.
+- MEASURED with the hidden `[measure]` instrument, which gates nothing: both
+  streams for the committed cask's 8 x 8 plane cost 0.011 ms and stage
+  0.008 MB; at the 65,536-voxel GUI ceiling, 11.4 ms for the positions and
+  0.84 ms for the scalars, staging 7.9 MB (and the same again on the GPU); at a
+  hundred times the ceiling, 1.39 s and 0.29 s, staging 786 MB. Per EVENT and
+  not per frame - the streams are rebuilt only when their own keys move.
+- Formatting: clang-format 22.1.8 over 307 files and ruff 0.16.1 over 55, both
+  the pinned versions `scripts/format.sh` refuses a substitute for.
+- The three negative controls above were each confirmed to fail before being
+  reverted.
+
+NOT run here, and belonging to Lucas under the standing handoff:
+
+- The Mac runner and the Windows runner.
+- The Linux DOCKER runner - this container has no Docker daemon. What ran is the
+  NATIVE Linux runner, whose job bodies are the ones the Docker pair re-enters.
+- Both sanitiser jobs (`asan-ubsan` and `tsan`). The part adds no threaded code
+  and does not move the `[threads]` floor, but that is an argument rather than a
+  run - and `asan-ubsan` is the instrument for the new INDEXING work, which is
+  an argument for running it rather than against.
+- Native hands-on acceptance. G6b's own hands-on gate and G6c's, G6d's and
+  G6e's platform runs are still open and are unaffected by this.
