@@ -1586,14 +1586,20 @@ CARRIED INTO G6f AND CLOSED THERE
 G6f - HEATMAP DRAWING AND VOXEL INSPECTION
 ........................................
 
-Status: G6-S12/S13 IMPLEMENTED AND REVIEWED TWICE (2026-09-18 and 2026-09-19;
-the first review's three defects are closed, and the second review's two - both
-in the first review's own click seam - with it: see "THE G6f REVIEW" and "THE
-REVIEW OF THAT REVIEW" below). The gate stays OPEN for the
-platforms this container cannot run. [CONDENSED 2026-09-18: the readiness
-findings F-R1..F-R12 and the full F-D1..F-D10 contracts were spent once the part
-landed. They survive in git history at 6e763da (readiness). What remains here is
-what G6g depends on, the evidence, and what has not been checked.]
+Status: G6-S12/S13 IMPLEMENTED (2026-09-18), REVIEWED TWICE (2026-09-18 and
+2026-09-19) and the five defects those reviews found are closed. The gate stays
+OPEN for the platforms this container cannot run. [CONDENSED 2026-09-18: the
+readiness findings F-R1..F-R12 and the full F-D1..F-D10 contracts were spent
+once the part landed. CONDENSED AGAIN 2026-09-19: both review records, their
+two evidence blocks and changes.txt itself were spent once the second review
+landed - the defects are closed in the code, the rules they left behind are in
+the headers beside that code and in docs/edge_cases.txt, and the measured
+figures are in docs/edge_cases.txt as the one authoritative home. All of it
+survives in git history at 6e763da (readiness), 441952f (implementation),
+5b15690 (its change log), 4488246 (the first review), 094ae54 (the Windows
+follow-up) and 80eab9f (the second review, with its own change log). What
+remains here is what G6g depends on, the evidence for the tree that landed, and
+what has not been checked.]
 
 Outcome: the heatmap a user can SEE, AIM AT and READ. With G6e it closes P9.19
 and the colour half of V-P9f.
@@ -1629,19 +1635,24 @@ As landed:
     derivation behind a `Begin` would blank the picture whenever another tab was
     selected, and two derivations would let the legend and the picture disagree
     by a frame.
-  - THE CLICK, ANSWERED AGAINST THE POSE IT WAS AIMED AT (F-D6). `ViewportInput`
-    gained an absolute cursor position; `ViewportState` reports a left press
-    that ended on the image without moving the camera, because it is the object
-    that latches the drag; main keeps the PREVIOUS frame's `ResolvedViewport`
-    before `resolve` overwrites it and picks against that. The ray goes to
-    `pick_mesh_voxel` against the FRAME's plane, and the answer through
+  - THE CLICK, ANSWERED AGAINST THE POSE AND THE PICTURE IT WAS AIMED AT (F-D6,
+    the second half added by the second review). `ViewportInput` gained an
+    absolute cursor position; `ViewportState` reports a left press that ended on
+    the image without moving the camera - a WHEEL NOTCH counts as moving it -
+    because it is the object that latches the drag. Main keeps the PREVIOUS
+    frame's `ResolvedViewport` before `resolve` overwrites it, and the previous
+    frame's `HeatmapAim` beside it for the same reason: the image was rendered
+    at the END of that frame while `poll()` swaps the newest snapshot in at the
+    START of this one, so the plane in hand can be one that was never drawn. The
+    ray goes to `pick_mesh_voxel` against THAT plane, and the answer through
     `select_mesh_voxel` - a named controller call, never a publisher setter.
   - THE PANEL IS THE TWELFTH, and it is where `kDisplayVoxelCeiling` is finally
     asked for (F-R1, F-D7) - idempotently, so the request is self-correcting.
     The slice axis and index moved from Tallies through the SAME two controller
     calls; Tallies keeps the mesh SPEC and its note says where the rest went.
     The legend reads `heatmap_color_table()` directly, the ticks invert the same
-    rule, and visibility and opacity are uniforms on `HeatmapDisplay`.
+    rule, and visibility and opacity are uniforms on `HeatmapDisplay`. The panel
+    also SAYS when a click cannot be recorded rather than refusing silently.
   - THE STAIRCASE IS ONE FUNCTION (F-D10). `draw_spectrum`'s per-series half is
     `ui/spectrum_plot`; the Results panel calls it with its flux label and the
     Heatmap panel with the MESH's own quantity. Mode A says it has no spectrum
@@ -1650,7 +1661,11 @@ As landed:
     `layout_decision` are in the core with a headless case; ui.cpp reads and
     writes the number through ImGui's settings handler, registered before the
     first `NewFrame`, and a View menu's Reset layout forces the same rebuild.
-    A version from a LATER build is left alone.
+    A version from a LATER build is left alone - and, since the first review,
+    the number WRITTEN BACK is never behind the one read
+    (`layout_version_to_store`), which is what makes that true past the first
+    ini save. The ini parse carries a local MSVC C4996 suppression, the same
+    three lines budget.cpp and main.cpp make for `std::getenv`.
   - No engine change, no transport change, no publisher-behaviour change and no
     numerical change. The full-resolution CSV export is untouched and is
     therefore still full resolution. ARCHITECTURE.md, README.md and
@@ -1682,268 +1697,115 @@ Contracts G6g consumes:
   The Tallies panel keeps the mesh SPEC and the Heatmap panel reports the
         PICTURE. A later control belongs with whichever of the two it is about.
 
-Evidence (this container):
-  - Nine new headless Catch cases, eight in tests/app/test_heatmap_buffer.cpp
-    and one (the committed mode-B identity against `sim::write_mesh_slice_csv`,
-    on all three axes) in tests/app/test_heatmap_view.cpp. Catch floor 791 ->
-    800, counted with `--list-tests` rather than nudged; the `[threads]` floor
-    does NOT move and the contract says so - nothing added is threaded.
+The two reviews, and the five defects they closed:
+  1. A CLICK COULD BE RECORDED IN THE WRONG PLANE (first review). The pick is
+     answered against the plane on SCREEN and recorded against the plane the
+     REQUEST names, because `fill_selected_voxel` reads `row` and `col` with the
+     axis of the slice it is FILLING; those index (y, z) on x and (x, y) on z.
+     Not a one-frame window: a LIVE run keeps the old axis until the next
+     publisher callback, tens of seconds on the committed cask.
+  2. A HIDDEN SLICE WAS STILL CLICKABLE (first review). `display.visible` gated
+     the DRAW and not the pick.
+  3. AN OLDER BUILD LOWERED A NEWER BUILD'S STORED LAYOUT VERSION (first
+     review), which made F-D8's "a version from a LATER build is left alone"
+     true for exactly one session - the loop `layout_decision` refuses to enter,
+     re-entered through the plumbing.
+  4. THE PICK WAS ANSWERED AGAINST A PLANE THAT HAD NEVER BEEN DRAWN (second
+     review) - No. 1 surviving its own fix through a one-frame window at every
+     axis change, because the rule was applied to the view IN HAND rather than
+     to the picture that had been drawn. The POSE half was already right and
+     said so; the plane half was missing.
+  5. A PICTURE WITH NO CELLS WAS STILL CLICKABLE (second review) - No. 2 one
+     clause over. A frame whose slice has not been read yet still names a plane,
+     and `pick_mesh_voxel` hits that rectangle while nothing is drawn.
+  And one stated rule made true: A WHEEL NOTCH IS THE CAMERA MOVING, so a press
+  with a zoom inside it is no longer reported as a click.
+  Two limits are NAMED rather than fixed, both in docs/edge_cases.txt: the
+  slice's two buffers share one message and only the position stream clears it
+  (unreachable - no vertex count can refuse one stream and not the other), and a
+  picture refused by the render mapping draws nothing while its view is
+  drawable, so a click on it is still recorded (it posts its own message, which
+  is the visible cause the five defects above lacked).
+
+Evidence (the tree that landed, on this container - one tree, and the figures
+below are its own rather than any earlier pass's re-quoted):
+  - Ten headless Catch cases over the part and its two reviews, in
+    tests/app/test_heatmap_buffer.cpp and tests/app/test_heatmap_view.cpp.
+    Catch floor 791 -> 801, counted with `--list-tests --reporter json` rather
+    than nudged; the `[threads]` floor does NOT move and the contract says so -
+    nothing added is threaded - and 41 is what `ctest -L threads` selects.
   - One new process case, and it is a GUARDED one: `nse_viewport_checks click`,
     which drives the real panel and tells a click from the end of a drag, a
-    release off the item and a right-button pan. The app-OFF process floor stays
-    at 38 and the `if(TARGET nse_app)` addition goes 10 -> 11.
+    release off the item, a right-button pan and a press with a wheel notch in
+    it. The app-OFF process floor stays at 38 and the `if(TARGET nse_app)`
+    addition goes 10 -> 11.
   - `--camera-smoke` grew five stages in place - no new flag, no job-body edit,
     no `ci parity` change. A synthetic 4x4x4 mesh over the fixture's box is
     drawn on ALL THREE axes through the production path, and each cell's pixels
-    are compared with `heatmap_color()` of the position the CORE computed for it;
-    the two stream upload counts are checked across a camera gesture (neither
-    moves) and a dropped picture (both do). Under xvfb + llvmpipe: 23/23 stages,
-    16/16 cells at their own colour on each axis, 0/16 after the drop.
-  - THREE NEGATIVE CONTROLS, so the new checks are results rather than comments.
-    A transposed `mesh_plane_point` call made the smoke fail naming transposition
-    AND failed the headless corner case; dropping `!moved_` from the click rule
-    made `nse_viewport_checks click` fail with "a gesture that was not a click
-    reported one"; and restoring the pre-G6f layout rule failed the layout case
-    on the two clauses that are its whole point.
-  - THE LAYOUT MIGRATION WAS DRIVEN END TO END, which the headless case cannot
+    are compared with `heatmap_color()` of the position the CORE computed for
+    it; the two stream upload counts are checked across a camera gesture
+    (neither moves) and a dropped picture (both do). Under xvfb + llvmpipe:
+    23/23 stages, 16/16 cells at their own colour on each axis, 0/16 after the
+    drop.
+  - ALL FIVE `scripts/ci-linux.sh` JOBS PASSED, in two invocations rather than
+    one because a single invocation's wall-clock cap would have cut the Debug
+    leg off mid-suite on this container: build-test (Release, -Werror, app ON)
+    858/858 and the CLI run on examples/cask.nse; engine-headless (app OFF)
+    847/847, the CLI run and the cross-thread-count CSV comparison (4 files
+    byte-identical at --threads 1 and 4); all three app-smoke arms with TWELVE
+    panel bodies reached in each and no GL error reported; debug-build (Debug,
+    -Werror, the per-history energy-conservation audit) 858/858; and lint
+    (clang-format 22.1.8 over 307 files, ruff 0.16.1 format over 55 files and
+    its rule set, and all three thread-safety drivers through
+    `check_thread_safety_all.py` - 218 classifier assertions over 64
+    declarations and 15 rules files, 124 engine sources in 47 translation units,
+    75 self-test assertions).
+  - SEVEN NEGATIVE CONTROLS over the part and its two reviews, so every new
+    check is a result rather than a comment: each was driven, seen to fail the
+    case it is for, and restored. They covered the picture's placement, the
+    click latch, the layout rule, both halves of the pick's record-ability and
+    the aim's own plane.
+  - THE LAYOUT MIGRATION WAS DRIVEN END TO END, which no headless case can
     reach: an `imgui.ini` with its `[NseLayout]` and `[Window][Heatmap]` entries
     removed - a pre-G6f layout - was put in the working directory, and the app
-    rebuilt the layout, drew all twelve panels and left the Heatmap window docked
-    (`DockId=0x00000004`) with `Version=2` written back.
-  - MEASURED, and it gates nothing (the hidden `[measure]` instrument): both
-    streams for the committed cask's 8 x 8 plane cost 0.011 ms and stage
-    0.008 MB; at the 65,536-voxel ceiling, 11.4 ms (positions) + 0.84 ms
-    (scalars) and 7.9 MB; at a hundred times the ceiling, 1.39 s + 0.29 s and
-    786 MB. Per EVENT, not per frame. G6c's publication figures stand as G6c's
-    and were NOT re-measured here.
-  - Release app ON: `ctest` 857/857. All three app-smoke arms green with TWELVE
-    panel bodies reached in each and zero GL errors (data present on a fresh
-    layout, data absent on the layout it left, `--camera-smoke` on the same).
-    Formatting: clang-format 22.1.8 over 307 files and ruff 0.16.1 over 55.
+    rebuilt the layout, drew all twelve panels and left the Heatmap window
+    docked (`DockId=0x00000004`) with `Version=2` written back.
+  - MEASURED ONCE, at the implementation, and it gates nothing (the hidden
+    `[measure]` instrument): docs/edge_cases.txt carries the figures as their
+    one authoritative home. Neither review measured anything, and G6c's
+    publication figures stand as G6c's.
 
 Open gate - what has NOT been run here:
-  - The Mac runner, the Windows runner, the Docker runner and both sanitiser
-    jobs are Lucas's, as they were at G6b, G6c, G6d and G6e. What ran here is
-    the NATIVE Linux runner's build-test job and its app-smoke arms.
-  - The Debug leg and the app-OFF leg were not run on this tree; CI should
-    supply them. Nothing in the part is conditional on either configuration -
-    the app-OFF build compiles `nse_app_core` including the new buffer builders
-    and the layout rule, and their cases are unconditional - but that is a
-    reason to expect them green, not evidence that they are.
+  - The Mac runner, the Windows runner and the Linux DOCKER runner (this
+    container has no Docker daemon; what ran is the NATIVE Linux runner, whose
+    job bodies the Docker pair re-enters), and both sanitiser jobs. These are
+    Lucas's, as they were at G6b, G6c, G6d and G6e. The Windows leg has had ONE
+    verdict on this part - C4996 on the ini parse, fixed at 094ae54 - and the
+    MSVC compile of that fix is itself unverified here, because the `#pragma
+    warning` identifiers are not compiled on clang or gcc.
+  - Native hands-on acceptance of the picture, the click and the layout
+    migration on a real desktop.
+  - The one-frame retention in main itself: what is pinned is the RULE and the
+    value it reads, not main's holding of it across the frame boundary, which no
+    headless or scripted case reaches (the camera smoke drives the loop but
+    never presses the left button on a heatmap stage). The camera pose this is
+    modelled on has the same gap.
   - G6b's native hands-on acceptance and the earlier parts' platform runs are
     still open and unaffected by this.
 
-THE G6f REVIEW - THREE DEFECTS IN THE NEW SEAMS (2026-09-18)
-............................................................
-
-A read of the landed G6f change set against the engine, the panels, the renderer
-and the tests, driven rather than only read. WHAT WAS FOUND SOUND: the picture's
-placement (every cell's six vertices are `mesh_plane_point` of the cell grid's
-own spans through the active mapping, which is the same placement the ray is
-answered with, on both grid shapes); the two streams' counts, which cannot
-disagree because the coherence check ties `cells` and `samples` to one another,
-so a size change always moves BOTH keys; the shader's nearest-entry rule, which
-is `heatmap_color()`'s `lround(position * 255)` written as a texel index; the
-completed saved-state list, including the texture binding read and restored under
-unit 0 explicitly and the depth mask set to TRUE before the clear (a saved mask
-of FALSE would otherwise have left the depth buffer uncleared); and the ray
-itself, which is in cm at both ends - `unproject` maps back through the render
-mapping and `pick_mesh_voxel` compares against the plane's own centimetres.
-Three defects came out of it, and all three are in seams G6f ADDED.
-
-  1. A CLICK COULD BE RECORDED IN THE WRONG PLANE - the same defect class G6c's
-     review closed one seam earlier, arriving through the seam G6c shipped for.
-     The pick is answered against the plane on SCREEN (the G6e review's rule,
-     and correct) and recorded against the plane the REQUEST names, because
-     `fill_selected_voxel` reads `row` and `col` with the axis of the slice it
-     is FILLING. Those index (y, z) on x and (x, y) on z, so a click landing
-     while the frame's axis was behind the requested one recorded a voxel the
-     user never pointed at, in a plane they were not looking at. NOT a one-frame
-     window: `can_refresh()` is false for a LIVE run, so the frame keeps the old
-     axis until the next publisher callback - tens of seconds on the committed
-     cask at the default chunk. Fixed in the core as `heatmap_pickable`, with
-     its own case, and a click it declines is a MISS - the answer the six
-     geometric misses already get. The INDEX may still differ freely, which is
-     `set_mesh_axis`'s own rule: one stack's planes index the same two axes.
-  2. A HIDDEN SLICE WAS STILL CLICKABLE. `display.visible` gated the DRAW and
-     not the pick, so a click through a slice the user had hidden replaced the
-     selection they hid it to look around - a wrong answer with no visible
-     cause. Same rule, same case: visibility stays a draw decision that rebuilds
-     no buffer (F-D3), and what it ALSO decides is whether there is anything to
-     aim at.
-  3. AN OLDER BUILD LOWERED A NEWER BUILD'S STORED LAYOUT VERSION, which made
-     F-D8's "a version from a LATER build is left alone" true for exactly one
-     session. The handler always wrote THIS build's number, and ImGui rewrites
-     the whole ini whenever settings are dirty and again on shutdown - so the
-     later build's layout stayed with its version lowered, and that build then
-     met a stored version behind its own, rebuilt, and threw the user's
-     arrangement away every time the two were used in turn. The loop
-     `layout_decision` refuses to enter, re-entered through the plumbing.
-     `layout_version_to_store` is the rule, in the core beside the decision.
-
-And one contradiction of a stated rule, fixed with them: A WHEEL NOTCH IS THE
-CAMERA MOVING. The click rule is stated as "a press that ended on the image
-without moving the camera", but only `pan` and `orbit` set the latch, so a press
-with a zoom inside it was reported as a click on a picture the user had just
-re-aimed. The zoom clause sets it too.
-
-One asymmetry was named rather than fixed, because it cannot be reached: the
-slice's two buffers share one message, and the position stream clears it while
-the scalar stream only sets it - but the positions carry three floats per vertex
-against the scalars' two and both refuse an incoherent picture together, so no
-vertex count refuses one and not the other. docs/edge_cases.txt carries it as an
-ordering to keep in mind if a third stream is ever added.
-
-Evidence (the review, on its own container):
-  - One Catch case added (the click's record-ability, which also covers the
-    hidden slice); the ini write-back joins the existing layout case rather than
-    adding one, because it is the same rule's other half. Catch floor 800 -> 801
-    and the `[threads]` floor unchanged at 41, both recounted with
-    `--list-tests`. No process case is added: the wheel gesture is a fifth arm
-    of the existing `nse_viewport_checks click`.
-  - Default `scripts/ci-linux.sh` PASSED, all five jobs, on the REVIEWED tree:
-    build-test (Release, -Werror, app ON) 858/858, engine-headless (app OFF)
-    847/847, debug-build (Debug, -Werror) 858/858, the CLI run on
-    examples/cask.nse and the cross-thread-count CSV comparison, all three
-    app-smoke arms with TWELVE panel bodies reached in each and zero GL errors,
-    23/23 camera-smoke stages (128/128 projected regions on the original
-    fifteen, 16/16 cells at their own colour on each of z, y and x, 0/16 after
-    the drop), and lint (clang-format 22.1.8 over 307 files, ruff 0.16.1 over
-    55, all three thread-safety drivers: 218 classifier assertions, 124 engine
-    sources over 47 translation units, 75 self-test assertions). These figures
-    are this tree's and are not re-quoted from the implementation's.
-  - Each fix was confirmed to FAIL its case before being applied, so the three
-    are test results rather than comments: `heatmap_pickable` reduced to
-    `return shown` failed on the re-aimed frame and the hidden slice,
-    `layout_version_to_store` reduced to `return kLayoutVersion` failed on the
-    later-build version (2 == 3), and the zoom clause without `moved_` made
-    `nse_viewport_checks click` exit 1 naming the gesture that was not a click.
-  - NOTHING WAS MEASURED HERE. No timing, staging or ceiling figure is claimed
-    by the review; G6f's and G6c's stand as theirs.
-  - The Mac, Windows and Docker runners and both sanitiser jobs remain Lucas's,
-    unchanged by this.
-
-THE REVIEW OF THAT REVIEW - THE PICTURE A CLICK WAS AIMED AT (2026-09-19)
-........................................................................
-
-A read of the landed G6f REVIEW change set - `heatmap_pickable`,
-`layout_version_to_store`, the wheel notch, the panel's two new sentences and
-the three files' docs - against the seams they sit in, driven rather than only
-read. WHAT WAS FOUND SOUND: the layout write-back, end to end (ImGui copies the
-handler struct into the context, `UserData` is the `Ui` member that outlives
-`DestroyContext`'s save, unopened windows' settings are preserved by ImGui's own
-write handler, so a later build's layout really does survive an older one being
-run, and `Reset layout` remains the one door that legitimately lowers the
-number); the C4996 suppression (`%d` with no `%s` means the "unsafe" advice has
-no buffer to be about, the `read == 1` test is unchanged, and the local
-push/disable/pop is the budget.cpp and main.cpp spelling); the wheel clause's
-placement (`Camera::zoom` is false for a zero or non-finite notch, so no
-ordinary frame sets the latch, and a press CLEARS it before the zoom branch can
-set it); and the camera-smoke comment, which now describes the `value_at`
-permutation the code actually builds. TWO defects came out of it, and both are
-in the click seam the review itself ADDED.
-
-  1. THE PICK WAS ANSWERED AGAINST A PLANE THAT HAD NEVER BEEN DRAWN. The rule
-     is stated as "answered against the plane on SCREEN", and main read it from
-     the view IN HAND - which is one `controller.poll()` newer than the picture
-     the user clicked on. The image is rendered at the END of a frame and the
-     newest snapshot is swapped in at the START of the next, so a callback
-     landing in that gap replaces the plane, and its AXIS, before the click it
-     precedes is answered: `heatmap_pickable` then compared the NEW plane's axis
-     with the NEW request's, found them equal, and recorded a voxel of a plane
-     that was never on screen. This is the review's own defect - a click
-     recorded in a plane the user was not looking at - surviving its own fix
-     through a one-frame window at every axis change, where the fix closed the
-     tens-of-seconds one. The POSE half of exactly this was already right and
-     says so in as many words at `aimed`; the plane half was missing. Fixed
-     where the pose is: `heatmap_aim` is taken beside the draw it describes,
-     main holds it across the frame boundary next to the pose, and
-     `heatmap_pickable` reads the DRAWN plane's own axis.
-  2. A PICTURE WITH NO CELLS WAS STILL CLICKABLE. `heatmap_pickable` read
-     "there is something to aim at" as shown-and-visible, which a frame whose
-     mesh slice has not been read into it yet satisfies: `heatmap_view` gives
-     that state the REQUEST's rectangle so the panel can say where the numbers
-     will be, `pick_mesh_voxel` hits that rectangle happily, and NOTHING is
-     drawn - so a click through an empty viewport moved the selection with
-     nothing on screen to point at. The hidden slice's defect (the review's own
-     No. 2) one clause over, and not a frame either: an unsettled master is
-     answered with an unavailable slice, and a live run holds that state until
-     its next callback. The test is `picture_shape().drawable`, which is the
-     definition both buffer builders and the display cost already use.
-
-One limit is named rather than fixed, because it has the visible cause the two
-above lacked: a picture whose corners cannot be represented under the scene's
-mapping is refused WHOLE by `build_heatmap_positions` and draws nothing, while
-the view it was built from is drawable - so the aim says drawn and a click is
-recorded. Closing it would mean handing the render mapping to the core rule.
-The viewport carries the refusal's own message meanwhile; docs/edge_cases.txt
-carries the limit.
-
-Evidence (this container, on the reviewed tree):
-  - NO NEW CATCH CASE and no new process case: both defects are the same
-    question the review's own case asks, so the case grew the clauses rather
-    than gaining a sibling. The Catch floor stays 801 and the `[threads]` floor
-    41.
-  - ALL FIVE `scripts/ci-linux.sh` JOBS PASSED on this tree, in TWO
-    invocations rather than one - `build-test engine-headless app-smoke`, then
-    `debug-build lint` - because the first invocation's own wall-clock cap
-    would have cut the Debug leg off mid-suite on this container. Same script,
-    same jobs, same tree; it is said here rather than rounded up to "the
-    default run".
-      * build-test (Release, -Werror, app ON): ctest 858/858 and the CLI run on
-        examples/cask.nse;
-      * engine-headless (app OFF, GUI deps never fetched): ctest 847/847, the
-        CLI run, and the cross-thread-count CSV comparison (4 files
-        byte-identical at --threads 1 and 4, 400 histories, 8 chunks);
-      * app-smoke: all three arms under xvfb + llvmpipe, TWELVE panel bodies
-        reached in each, and no GL error reported (the app prints a count and
-        exits 1 when there is one);
-      * debug-build (Debug, -Werror, the per-history energy-conservation
-        audit): ctest 858/858;
-      * lint: clang-format 22.1.8 over 307 files, ruff 0.16.1 format over 55
-        files and its rule set, and all three thread-safety drivers through
-        `check_thread_safety_all.py` (218 classifier assertions over 64
-        declarations and 15 rules files; 124 engine sources in 47 translation
-        units; 75 self-test assertions).
-  - `--camera-smoke`: 23/23 stages, unchanged, including the five heatmap stages
-    at 16/16 cells at their own colour on z, y and x and 0/16 after the drop,
-    and the two upload counters holding still across the camera gesture between
-    stages 18 and 19.
-  - Catch counts recounted here with `--list-tests --reporter json`: 801 cases,
-    and 41 under `ctest -L threads`. Both floors are exact.
-  - THREE NEGATIVE CONTROLS, each driven here and restored: dropping
-    `picture_shape().drawable` from `heatmap_aim` failed the unfilled-picture
-    clause; dropping the axis comparison from `heatmap_pickable` failed the
-    re-aimed clause; and an aim that did not carry the drawn plane failed both
-    the plane identity and the index the pick would have used.
-  - NOT DRIVEN, and not claimed: the one-frame wiring in main itself. What is
-    pinned is the RULE and the value it reads - that the aim carries the drawn
-    plane, so a later view cannot be substituted for it - not main's retention
-    of it across the frame boundary, which no headless or scripted case reaches
-    (the camera smoke drives the loop but never presses the left button on a
-    heatmap stage). The same is true of the pose this is modelled on.
-  - NOTHING WAS MEASURED. No timing, staging or ceiling figure is claimed by
-    this pass; G6f's and G6c's stand as theirs.
-  - The Mac, Windows and Docker runners and both sanitiser jobs remain Lucas's,
-    unchanged by this.
-
 WHAT G6f DID NOT DO
--------------------
 
 No engine change of any kind: no estimator, no reader, no CSV, no publisher
 behaviour, and no change to `fill_mesh_slice`'s numbers or to C-D3's sampler
 rule. No new core arithmetic - the colour table, the scale, the plane geometry,
 the cell grid and the pick are G6e's and are consumed as they stand. No volume
 rendering, no isosurface, no second transparent surface, no physical-time
-animation. The full-resolution export stays on the engine's writers. The
-tracks-enabled derived smoke fixture and the deterministic content coverage
-remain G6g's S14, and no platform run beyond this container's is claimed.
+animation. The full-resolution export stays on the engine's writers.
 
 CARRIED INTO G6g, NAMED RATHER THAN INHERITED
 
   * G6b's native hands-on acceptance, and G6c's, G6d's, G6e's and G6f's platform
-    runs (Mac, Windows, Docker and both sanitiser jobs), plus the Debug and
-    app-OFF legs of this part;
+    runs (Mac, Windows, Docker and both sanitiser jobs);
   * the tracks-enabled derived fixture and the deterministic content coverage
     (S14), which the heatmap's own end-to-end arm does not need;
   * the faded-track hairline over the slice (F-D4): documented in
@@ -1953,7 +1815,10 @@ CARRIED INTO G6g, NAMED RATHER THAN INHERITED
     still deliberate;
   * a layout REBUILD costs the user their arrangement (docs/edge_cases.txt says
     so). Merging a new panel into a saved layout is what ImGui offers no seam
-    for; if one is ever wanted, it is a new decision rather than a fix to this.
+    for; if one is ever wanted, it is a new decision rather than a fix to this;
+  * the render-mapping refusal named above: a picture the mapping refuses draws
+    nothing while its view is drawable, so a click on it is still recorded.
+    Closing it means handing the mapping to the core rule.
 
 G6g - INTEGRATION AND PHASE CLOSE-OUT
 ....................................
