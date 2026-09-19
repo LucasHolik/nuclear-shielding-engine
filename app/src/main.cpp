@@ -409,6 +409,13 @@ int main(int argc, char **argv)
     nse::app::Camera camera;
     nse::app::ViewportState viewport_state;
     nse::app::ResolvedViewport resolved_viewport;
+    // AND WHAT THE LAST FRAME ACTUALLY PUT ON SCREEN, which is what a click is
+    // aimed at. It is retained for the same reason `resolved_viewport` is: the
+    // image a user clicks on was rendered at the END of the previous frame,
+    // while `controller.poll()` swaps the newest snapshot in at the START of
+    // this one - so the plane in hand when the click is answered can be one
+    // that has never been drawn.
+    nse::app::HeatmapAim aimed_heatmap;
     nse::app::CameraSmoke smoke;
     bool smoke_resized = false;
 
@@ -563,26 +570,31 @@ int main(int argc, char **argv)
           camera,
           nse::app::presentation_id(selected.run_id, model.generation()),
           selected.framing, request);
-      // THE CLICK, ANSWERED AGAINST THE FRAME'S OWN PLANE (F-D6). Not the
-      // request's: the frame in hand can be one plane behind the controls, and
+      // THE CLICK, ANSWERED AGAINST THE PLANE THAT WAS ON SCREEN (F-D6). Not
+      // the request's - the picture can be one plane behind the controls, and
       // the view already names the plane its numbers are of (the G6e review's
-      // rule). `pick_mesh_voxel` answers all six misses, so a click that hits
-      // nothing changes nothing, and the answer goes through the controller's
-      // NAMED call rather than any publisher setter (C-D1, D-D7).
+      // rule) - and not this frame's either, which is the
+      // review-of-the-review's correction: the plane the click was aimed at is
+      // the PREVIOUS frame's, for the same reason and in the same breath as the
+      // pose, because a callback landing in `poll()` above replaces the plane
+      // before the click it precedes is answered. `pick_mesh_voxel` answers all
+      // six misses, so a click that hits nothing changes nothing, and the
+      // answer goes through the controller's NAMED call rather than any
+      // publisher setter (C-D1, D-D7).
       //
       // AND WHETHER THE CLICK MAY BE RECORDED AT ALL IS THE CORE'S ANSWER (the
       // G6f review): a pick is answered against the plane on SCREEN and
       // recorded against the plane the request names, so it counts only while
-      // those two index the same grid axes - and only while there is a picture
+      // those two index the same grid axes - and only while there was a picture
       // to aim at. `heatmap_pickable` is that rule, with its own case.
       if(resolved_viewport.click.happened &&
-         nse::app::heatmap_pickable(*heatmap, heatmap_display, heatmap_shown))
+         nse::app::heatmap_pickable(aimed_heatmap, heatmap->requested_axis))
       {
         if(const auto ray = nse::app::viewport_ray(
                aimed, resolved_viewport.click.x, resolved_viewport.click.y))
         {
           const nse::app::MeshPick pick =
-              nse::app::pick_mesh_voxel(heatmap->plane, *ray);
+              nse::app::pick_mesh_voxel(aimed_heatmap.plane, *ray);
           if(pick.hit)
             controller.select_mesh_voxel(pick.row, pick.col);
         }
@@ -616,6 +628,12 @@ int main(int argc, char **argv)
         // buffer, and hiding the slice is a control rather than a tab.
         scene.set_heatmap_display(heatmap_display.visible,
                                   heatmap_display.opacity);
+        // AND WHAT THIS DRAW PUT ON SCREEN IS WHAT THE NEXT FRAME'S CLICK WAS
+        // AIMED AT. Recorded here, beside the draw it describes and from the
+        // same three values, so the picture a pick is answered against cannot
+        // drift from the picture that was drawn.
+        aimed_heatmap =
+            nse::app::heatmap_aim(*heatmap, heatmap_display, heatmap_shown);
         scene.render(request.target, frame);
         if(camera_smoke && rendered >= 70)
           smoke.check(scene, resolved_viewport, request);
@@ -628,6 +646,13 @@ int main(int argc, char **argv)
             : !scene.message().empty()          ? scene.message()
             : !scene.track_message().empty()    ? scene.track_message()
                                                 : scene.heatmap_message());
+      }
+      else
+      {
+        // NO IMAGE WAS DRAWN AT ALL this frame - a viewport that is not
+        // visible, or a target the graphics limits refuse - so there is nothing
+        // for the next frame's click to have been aimed at.
+        aimed_heatmap = {};
       }
       glViewport(0, 0, fb_width, fb_height);
       glClearColor(0.06f, 0.06f, 0.07f, 1.0f);

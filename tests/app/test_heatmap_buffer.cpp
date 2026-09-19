@@ -22,10 +22,12 @@
 //   * A SUPPRESSED PICTURE BUILDS AN EMPTY BUFFER RATHER THAN NONE, which is
 //     what CLEARS the last run's slice after a New or an Open instead of
 //     leaving it floating inside the geometry being edited (F-R9, G6-D2);
-//   * A CLICK COUNTS ONLY WHERE ITS ANSWER CAN BE RECORDED (the G6f review). A
-//     pick is answered against the plane on SCREEN and recorded against the
-//     plane the REQUEST names, so the two must index the same grid axes - and
-//     there must be a picture to aim at;
+//   * A CLICK COUNTS ONLY WHERE ITS ANSWER CAN BE RECORDED (the G6f review,
+//     and the review of it). A pick is answered against the plane that was
+//     DRAWN - the value the aim carries across the frame boundary, not the one
+//     a newer callback has left in hand - and recorded against the plane the
+//     REQUEST names, so the two must index the same grid axes; and a picture
+//     that drew no cells is nothing to aim at;
 //   * AND THE LAYOUT RULE (F-D8), which decides whether a panel is reachable at
 //     all - the question that has now gone wrong twice - together with the
 //     number written back into the ini, which must never be behind the one
@@ -47,10 +49,12 @@
 
 using nse::app::build_heatmap_positions;
 using nse::app::build_heatmap_scalars;
+using nse::app::heatmap_aim;
 using nse::app::heatmap_display_cost;
 using nse::app::heatmap_sample_kind_attribute;
 using nse::app::heatmap_view;
 using nse::app::heatmap_visible;
+using nse::app::HeatmapAim;
 using nse::app::HeatmapDisplay;
 using nse::app::HeatmapPositionKey;
 using nse::app::HeatmapPositions;
@@ -139,6 +143,33 @@ HeatmapView square_view(std::size_t n = 4, std::size_t shown_stride = 0)
 {
   return synthetic_view({-2, -2, -2}, {2, 2, 2}, n, MeshAxis::z, 1, {},
                         HeatmapDisplay{}, shown_stride);
+}
+
+// A FRAME WHOSE SLICE HAS NOT BEEN READ INTO IT YET - the `waiting` picture,
+// which a live run holds until its next publisher callback. Its plane is the
+// REQUEST's rectangle, so the panel can say where the numbers will be; its cell
+// grid is empty, so nothing at all is drawn.
+HeatmapView unfilled_view()
+{
+  RunInvariants invariants;
+  invariants.has_mesh = true;
+  invariants.mesh_nx = invariants.mesh_ny = invariants.mesh_nz = 4;
+  invariants.mesh_quantity = "flux_per_cm2_per_history";
+  invariants.scene.mesh_bounds = {true, {-2, -2, -2}, {2, 2, 2}};
+  invariants.scene.mesh_nx = invariants.scene.mesh_ny =
+      invariants.scene.mesh_nz = 4;
+
+  RunSnapshot frame;
+  frame.run_id = 1;
+  frame.progress.histories_done = 1;
+  // `frame.mesh.available` stays false - an unsettled master is answered with a
+  // slice that is not there rather than with a throw (run_snapshot.cpp).
+
+  SnapshotRequest request;
+  request.mesh_axis = MeshAxis::z;
+  request.mesh_index = 1;
+  return heatmap_view(RunState::running, &invariants, &frame, request,
+                      HeatmapDisplay{});
 }
 
 RenderMapping unit_mapping()
@@ -384,41 +415,63 @@ TEST_CASE("heatmap buffer: a click counts only where it can be recorded",
   // THE DEFECT THIS PINS (the G6f review). A pick is ANSWERED against the plane
   // on screen and RECORDED against the plane the request names - the snapshot
   // fill reads `row` and `col` with the axis of the slice it is FILLING. Those
-  // index (y, z) on x and (x, y) on z, so for as long as the frame's axis is
+  // index (y, z) on x and (x, y) on z, so for as long as the drawn axis is
   // behind the requested one - until the next publisher callback, which on the
   // committed cask is tens of seconds - a click recorded a voxel the user never
   // pointed at, in a plane they were not looking at.
   HeatmapDisplay display;
   const HeatmapView view = square_view();
   REQUIRE(view.axis == view.requested_axis);
-  CHECK(nse::app::heatmap_pickable(view, display, true));
+  const HeatmapAim drawn = heatmap_aim(view, display, true);
+  CHECK(drawn.drawn);
+  CHECK(nse::app::heatmap_pickable(drawn, view.requested_axis));
 
-  // A FRAME WHOSE AXIS IS NOT THE ONE ASKED FOR IS NOT PICKABLE. Built the way
-  // `heatmap_view` builds it: the slice carries its own axis and the request
-  // carries the one the user has moved to.
-  HeatmapView re_aimed = view;
-  re_aimed.requested_axis = MeshAxis::x;
-  re_aimed.requested_axis_name = "x";
-  re_aimed.pending = true;
-  CHECK_FALSE(nse::app::heatmap_pickable(re_aimed, display, true));
+  // THE AIM CARRIES THE DRAWN PLANE ITSELF, which is what stops the answer
+  // being re-derived from a view the picture was never made from (the review of
+  // that review): main holds this across the frame boundary exactly as it holds
+  // the camera pose, because a callback replaces the plane at the START of the
+  // frame that answers a click made against the picture drawn at the END of the
+  // one before.
+  CHECK(drawn.plane == view.plane);
+  CHECK(drawn.plane.axis == view.axis);
+
+  // A PICTURE WHOSE AXIS IS NOT THE ONE ASKED FOR IS NOT PICKABLE. That is the
+  // whole defect: the user has moved the control, the drawn slice has not
+  // caught up, and the pair a click would produce means something else in the
+  // plane it would be recorded in.
+  CHECK_FALSE(nse::app::heatmap_pickable(drawn, MeshAxis::x));
 
   // BUT AN INDEX THAT IS BEHIND STILL IS, and that half is deliberate: every
   // plane of one stack indexes the same two grid axes, which is what lets a
-  // crosshair hold still while a user steps through them.
-  HeatmapView stepped = view;
-  stepped.requested_index = view.index + 1;
-  stepped.pending = true;
-  CHECK(nse::app::heatmap_pickable(stepped, display, true));
+  // crosshair hold still while a user steps through them. The rule takes an
+  // AXIS and no index at all, which is that statement in the signature; the
+  // drawn plane here is z:1, and z:2 - or any other z - is still pickable.
+  REQUIRE(drawn.plane.index == 1);
+  CHECK(nse::app::heatmap_pickable(drawn, MeshAxis::z));
 
   // A SUPPRESSED PICTURE IS NOT PICKABLE, for the reason it is not drawable.
-  CHECK_FALSE(nse::app::heatmap_pickable(view, display, false));
+  CHECK_FALSE(heatmap_aim(view, display, false).drawn);
+
+  // NOR IS A PICTURE WITH NOTHING IN IT. A frame whose slice has not been read
+  // yet still names a plane - `heatmap_view` gives it the request's rectangle
+  // so the panel can say where the numbers will be - and draws NO cells at all.
+  // Its rectangle is perfectly aimable, so without this clause a click through
+  // an empty viewport moved the selection with nothing on screen to point at:
+  // the hidden slice's defect, reached from the other side.
+  const HeatmapView unfilled = unfilled_view();
+  REQUIRE(unfilled.plane.available);
+  REQUIRE_FALSE(unfilled.cells.available);
+  CHECK(heatmap_display_cost(unfilled).cells == 0);
+  CHECK_FALSE(heatmap_aim(unfilled, display, true).drawn);
 
   // NOR IS A HIDDEN ONE. Visibility stays a draw decision that rebuilds no
   // buffer (F-D3); what it also decides is whether there is anything to aim at,
   // and a click through a hidden slice would replace the selection a user hid
   // it to look around.
   display.visible = false;
-  CHECK_FALSE(nse::app::heatmap_pickable(view, display, true));
+  CHECK_FALSE(heatmap_aim(view, display, true).drawn);
+  CHECK_FALSE(nse::app::heatmap_pickable(heatmap_aim(view, display, true),
+                                         view.requested_axis));
 }
 
 TEST_CASE("heatmap buffer: the cost is the buffers it builds",
