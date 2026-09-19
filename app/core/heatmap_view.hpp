@@ -464,14 +464,42 @@ HeatmapDisplayCost heatmap_display_cost(const HeatmapView &view);
 // edited.
 bool heatmap_visible(const SceneSelection &selection, const RunSnapshot *frame);
 
-// --- and what a click may SELECT (the G6f review) ---------------------------
+// --- and what a click may SELECT (the G6f review, corrected by the next) -----
 
-// A PICK IS ANSWERED AGAINST THE DRAWN PLANE AND RECORDED AGAINST THE REQUESTED
-// ONE, so a click counts only while those two index the SAME grid axes. That is
+// THE PICTURE A CLICK WAS AIMED AT, which is the one that was DRAWN and not the
+// one in hand while the click is answered. Those are two different values, for
+// exactly the reason the camera POSE is two different values (F-D6, E-R10): the
+// image a user clicks on was rendered at the END of the previous frame, and
+// `controller.poll()` swaps the newest snapshot in at the START of this one -
+// so a callback landing in between leaves main holding a plane that has never
+// been on screen. main already keeps the pose the click was aimed at; it keeps
+// this beside it, because a ray is an answer only when both halves are the
+// picture the user pointed at.
+struct HeatmapAim
+{
+  // WAS THERE ANYTHING TO AIM AT? The draw's own three clauses: this frame may
+  // draw the picture at all (F-R9), the user has not hidden it (F-D3), and it
+  // HAS cells - a plane whose slice has not been read into a frame yet has a
+  // perfectly good rectangle in space and draws nothing at all, so a click
+  // through it would move the selection with an empty viewport to aim at.
+  bool drawn = false;
+  // WHICH PLANE, carrying its own axis and index. `pick_mesh_voxel` is answered
+  // against exactly this value, so the rectangle a ray is tested against is the
+  // rectangle whose picture the user clicked on.
+  MeshPlaneGeometry plane;
+};
+
+// Taken from the view that was drawn, beside the draw it describes - never
+// re-derived at the click, which is the drift this value exists to stop.
+HeatmapAim heatmap_aim(const HeatmapView &view, const HeatmapDisplay &display,
+                       bool shown);
+
+// AND WHETHER A CLICK ON IT MAY BE RECORDED AT ALL. A pick is answered against
+// the plane that was on SCREEN and recorded against the plane the REQUEST
+// names, so it counts only while those two index the SAME grid axes. That is
 // G6c's own rule one seam further on: `row` and `col` index (y, z) on x and
 // (x, y) on z, and `fill_selected_voxel` reads the pair with the axis of the
-// slice it is FILLING - the requested one - while `pick_mesh_voxel` answers
-// with the axis of the slice on SCREEN. For as long as the two differ, which
+// slice it is FILLING - the requested one. For as long as the two differ, which
 // during a LIVE run is until the next publisher callback and on the committed
 // cask is tens of seconds, a click would have recorded a voxel the user never
 // pointed at, in a plane they were not looking at: the one combination C-D1
@@ -482,13 +510,7 @@ bool heatmap_visible(const SceneSelection &selection, const RunSnapshot *frame);
 // THE INDEX MAY DIFFER FREELY, and that half is deliberate: every plane of one
 // stack indexes the same two grid axes, which is what lets a crosshair hold
 // still while a user steps through them (`set_mesh_axis`'s rule).
-//
-// AND THE PICTURE HAS TO BE ON SCREEN. Visibility stays a draw decision that
-// rebuilds no buffer (F-D3); what it ALSO decides is whether there is anything
-// to aim at. A click through a slice the user has hidden would replace the
-// selection they hid it to look around - a wrong answer with no visible cause.
-bool heatmap_pickable(const HeatmapView &view, const HeatmapDisplay &display,
-                      bool shown);
+bool heatmap_pickable(const HeatmapAim &aim, sim::MeshAxis requested_axis);
 
 // --- the two upload keys (F-D2, F-R11) --------------------------------------
 //
