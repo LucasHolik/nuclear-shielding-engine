@@ -43,10 +43,28 @@ void *layout_settings_read_open(ImGuiContext *, ImGuiSettingsHandler *handler,
 void layout_settings_read_line(ImGuiContext *, ImGuiSettingsHandler *,
                                void *entry, const char *line)
 {
-  int version = 0;
   // Never guess: a line this does not recognise leaves the version alone, and
   // an ini with no `Version=` at all keeps the 0 that means "older than G6f".
-  if(std::sscanf(line, "Version=%d", &version) == 1)
+  //
+  // `std::sscanf` IS THE PORTABLE READ of a fixed literal this build itself
+  // wrote (the write handler below is its only producer), so MSVC's "unsafe"
+  // advice does not apply and the alternative - `sscanf_s`, which takes a
+  // buffer size after the int and does not exist anywhere else - would be a
+  // second spelling of one line, kept in step by hand. MSVC deprecates the
+  // portable call anyway and (under /WX) errors on C4996, so it is silenced
+  // JUST HERE rather than by defining _CRT_SECURE_NO_WARNINGS across the
+  // build - the same local suppression budget.cpp and main.cpp make for
+  // std::getenv.
+  int version = 0;
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+  const int read = std::sscanf(line, "Version=%d", &version);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+  if(read == 1)
     *static_cast<int *>(entry) = version;
 }
 
