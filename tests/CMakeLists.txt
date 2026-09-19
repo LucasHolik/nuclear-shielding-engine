@@ -869,6 +869,10 @@ endif()
 # covers the hidden slice not being pickable; the ini's version write-back joins
 # the existing layout case rather than adding one, because it is the same rule's
 # other half. 801, recounted with `--list-tests` on this host.
+# THE REVIEW OF THAT REVIEW ADDS NONE, deliberately: its two defects - a pick
+# answered against a plane that had never been drawn, and a picture with no
+# cells still being clickable - are the same question that case already asks, so
+# it grew clauses rather than gaining a sibling. Still 801, recounted.
 set(NSE_CATCH_CASE_FLOOR 801)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's

@@ -4394,3 +4394,40 @@ three floats per vertex against the scalar stream's two and both refuse an
 incoherent picture together, so no vertex count can refuse one and not the other.
 It is an ordering to keep in mind if a third stream is ever added, not a state
 the app can be in.
+
+
+G6f review of the review - the picture a click was aimed at (2026-09-19)
+------------------------------------------------------------------------
+THE PLANE A CLICK IS ANSWERED AGAINST IS THE ONE THAT WAS ON SCREEN, and until
+this pass it was whichever plane main happened to be holding when the click
+arrived. Those are not the same value, for exactly the reason the CAMERA POSE is
+not: the image a user clicks on was rendered at the END of the previous frame,
+while `controller.poll()` swaps the newest published snapshot in at the START of
+this one. A callback landing in that gap replaces the plane - and its AXIS -
+before the click made against the previous picture is answered, so the click was
+recorded as a voxel of a plane that had never been drawn. The pose half of this
+was already right (`aimed` is the previous frame's resolved viewport, and
+main.cpp says why); the plane half was not, which left the wrong-plane defect
+the G6f review closed reachable through a one-frame window at every axis change
+instead of a tens-of-seconds one. `heatmap_aim` is now taken beside the draw it
+describes and held across the frame boundary next to the pose, and
+`heatmap_pickable` reads the DRAWN plane's own axis.
+AND A PICTURE WITH NO CELLS IS NOT AIMABLE EITHER. A frame whose mesh slice has
+not been read into it yet - an unsettled master, which the fill answers with a
+slice that is not available rather than a throw - still names a plane, because
+`heatmap_view` gives that state the REQUEST's rectangle so the panel can say
+where the numbers will be. The rectangle is a real place in space and
+`pick_mesh_voxel` hits it happily, but the picture draws no cells at all, so a
+click through an empty viewport moved the selection with nothing on screen to
+point at: the hidden slice's defect one clause over. A live run holds that state
+until its next callback, so the window is the callback interval and not a frame.
+The test is `picture_shape().drawable` - the same definition both buffer
+builders and the display cost use, so "there is a picture" cannot come to mean
+two things.
+ONE REFUSAL IS STILL NOT COVERED, and it is named rather than claimed: a picture
+whose corners cannot be represented under the scene's coordinate mapping is
+refused WHOLE by `build_heatmap_positions` and draws nothing, while the view it
+was built from is perfectly drawable - so the aim says drawn and a click would
+be recorded. It posts its own message into the viewport, which is the visible
+cause the two defects above lacked, and the mapping would have to be handed to
+the core rule to close it. Pinned as a limit here rather than fixed.

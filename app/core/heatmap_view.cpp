@@ -727,14 +727,28 @@ bool heatmap_visible(const SceneSelection &selection, const RunSnapshot *frame)
   return frame->run_id == selection.run_id;
 }
 
-bool heatmap_pickable(const HeatmapView &view, const HeatmapDisplay &display,
-                      bool shown)
+HeatmapAim heatmap_aim(const HeatmapView &view, const HeatmapDisplay &display,
+                       bool shown)
+{
+  HeatmapAim aim;
+  // `picture_shape` IS THE DEFINITION OF "THERE IS A PICTURE", and it is the
+  // one both buffer builders and the display cost already use. A second
+  // spelling here would let the streams and the click disagree about what is on
+  // screen, which is the whole defect this value exists to close.
+  aim.drawn = shown && display.visible && picture_shape(view).drawable;
+  aim.plane = view.plane;
+  return aim;
+}
+
+bool heatmap_pickable(const HeatmapAim &aim, sim::MeshAxis requested_axis)
 {
   // THE AXIS, NOT THE PLANE (heatmap_view.hpp says why). An index that is one
   // frame - or one chunk - behind is still the same two grid axes, so the pair
   // a click produces means the same thing in either plane; an AXIS that is
-  // behind changes what `row` and `col` ARE.
-  return shown && display.visible && view.axis == view.requested_axis;
+  // behind changes what `row` and `col` ARE. The axis compared is the DRAWN
+  // plane's own, which is what makes this the picture's question rather than
+  // the current view's.
+  return aim.drawn && aim.plane.axis == requested_axis;
 }
 
 bool HeatmapPositionKey::update(std::uint64_t run_id, bool visible,
