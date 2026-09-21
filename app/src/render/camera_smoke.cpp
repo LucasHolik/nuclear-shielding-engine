@@ -222,6 +222,8 @@ void CameraSmoke::check(const SceneView &scene, const ResolvedViewport &view,
   // would have nothing to sample.
   if(step_ >= 18)
   {
+    if(step_ == 18)
+      check_draw_counts(view, request);
     check_heatmap(scene, view, request);
     return;
   }
@@ -432,6 +434,87 @@ void CameraSmoke::check(const SceneView &scene, const ResolvedViewport &view,
                           {1e-37, 1e-37, {1, 0.7f, 0.2f}}};
   }
   ++step_;
+}
+
+// Exercise draw accounting in the existing windowed check. A separate renderer
+// keeps these deliberate refusals out of main's upload keys and displayed FBO.
+void CameraSmoke::check_draw_counts(const ResolvedViewport &view,
+                                    const ViewportRequest &request) const
+{
+  SceneView probe;
+  const auto tracks =
+      build_track_segments(*tracks_, view.camera.mapping, intensity_);
+  const auto positions = build_heatmap_positions(heatmap_, view.camera.mapping);
+  const auto scalars = build_heatmap_scalars(heatmap_);
+  require(tracks.vertices.size() == 12 && positions.vertices.size() == 96 &&
+              scalars.vertices.size() == 96,
+          "draw-count fixture lost its overlay vertices");
+  require(probe.set_track_segments(tracks) &&
+              probe.set_heatmap_positions(positions) &&
+              probe.set_heatmap_scalars(scalars),
+          "draw-count fixture upload was refused");
+  const auto counts = [&](GLsizei track, GLsizei heatmap, const char *message) {
+    require(probe.drawn_track_vertices() == track &&
+                probe.drawn_heatmap_vertices() == heatmap,
+            message);
+  };
+  const auto render = [&] {
+    require(probe.render(request.target, view.camera),
+            "draw-count fixture render was refused");
+  };
+  counts(0, 0, "uploads were counted as draws");
+  render();
+  counts(12, 96, "drawn overlays were not counted");
+
+  probe.set_heatmap_display(false, 1);
+  render();
+  counts(12, 0, "a hidden slice was counted as drawn");
+  probe.set_heatmap_display(true, 1);
+  render();
+  counts(12, 96, "showing the slice did not restore its drawn count");
+
+  auto invalid_camera = view.camera;
+  invalid_camera.valid = false;
+  require(!probe.render(request.target, invalid_camera),
+          "an invalid camera was accepted");
+  counts(0, 0, "a refused camera retained drawn counts");
+  render();
+  counts(12, 96, "camera recovery did not restore drawn counts");
+
+  auto invalid_target = request.target;
+  invalid_target.valid = false;
+  require(!probe.render(invalid_target, view.camera),
+          "an invalid target was accepted");
+  counts(0, 0, "an early target refusal retained drawn counts");
+  render();
+  counts(12, 96, "target recovery did not restore drawn counts");
+
+  require(!probe.set_cylinders({{-1, 1, {1, 1, 1}}}, view.camera.mapping),
+          "an invalid cylinder was accepted");
+  require(!probe.render(request.target, view.camera),
+          "refused geometry was drawn");
+  counts(0, 0, "refused geometry retained drawn counts");
+  require(probe.set_cylinders({}, view.camera.mapping),
+          "empty geometry was refused");
+  render();
+  counts(12, 96, "geometry recovery did not restore drawn counts");
+
+  auto mismatched = scalars;
+  mismatched.vertices.pop_back();
+  require(probe.set_heatmap_scalars(mismatched),
+          "mismatched scalar upload was refused");
+  render();
+  counts(12, 0, "mismatched slice streams were counted as drawn");
+  require(probe.set_heatmap_scalars(scalars) && probe.set_track_segments({}),
+          "overlay replacement was refused");
+  render();
+  counts(0, 96, "a cleared track buffer retained its drawn count");
+  require(probe.set_heatmap_positions({}) && probe.set_heatmap_scalars({}),
+          "empty slice upload was refused");
+  render();
+  counts(0, 0, "empty overlays retained drawn counts");
+  std::printf("camera smoke: draw counts reject hidden, refused, mismatched "
+              "and empty overlays, and recover after refusal\n");
 }
 
 // --- the heatmap stages (Phase 9 G6f-D9) ------------------------------------

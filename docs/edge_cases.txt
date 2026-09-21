@@ -4500,3 +4500,24 @@ arms read, in order: 0 and 0 vertices (data present, 200 histories), 0 and 0
 1076 and 384 (the new arm's real run). The two arms that open the committed cask
 with real data had never drawn one vertex of its result, which is the claim
 above turned from an argument into a number anyone can read off a job log.
+
+
+G6g review - the meaning of drawn counts (2026-09-21)
+----------------------------------------------------
+The report counts vertices submitted to GL, not visible pixels. Clipping,
+occlusion and shader opacity can still hide submitted geometry; the camera
+smoke's pixel checks remain the separate check of the resulting picture.
+This is appropriate for the real-run integration arm, whose subject is the
+path from a recorded result into drawing rather than a pixel golden.
+
+The counts are now owned by render(), cleared before every refusal path, and
+set beside the draw calls. A hidden slice, invalid camera or target, refused
+geometry, mismatched slice streams or empty overlay reports zero for the
+omitted draw, regardless of retained uploads. The camera smoke checks these
+cases and recovery using an isolated renderer in its existing GL context.
+The readers describe the last render; main samples them only after rendering.
+
+Whether an ordinary timed smoke arm reaches a result depends on the host.
+The review's Docker data-present arm reported 0 track and 384 heatmap vertices,
+while the native Mac arm reported 0 and 0. Earlier zero-count measurements in
+this file describe their sessions, not a guarantee about every later run.
