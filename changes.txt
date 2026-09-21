@@ -265,3 +265,58 @@ WHAT THIS PART DID NOT DO
 * It did not resolve the standalone-driver question - it recorded it (FW-11).
 * Phase completion is NOT recorded, here or in rough_plan.txt. The gate is
   written as unmet because it is.
+
+
+G6g REVIEW FIXES (2026-09-21)
+=============================
+
+Fixed both defects found in the review of this change.
+
+1. --require-drawn could pass over hidden or refused rendering because it read
+   uploaded buffer sizes. SceneView now records only vertices submitted by its
+   latest render(), clearing the counts before all early returns and setting
+   them beside the draw calls. Main accumulates those counts; failure messages
+   now name hidden or refused overlays as well as timing and selection. The
+   existing camera smoke checks initial uploads, successful drawing, hidden
+   slices, invalid cameras and targets, refused geometry, mismatched streams,
+   empty overlays and recovery. Its isolated renderer uses the existing GL
+   context and leaves the displayed scene and upload keys alone.
+
+2. Legal names and labels containing unmatched square brackets could hide
+   [tracks] from the fixture helper's CMake list walks. The helper now reads
+   physical lines into indexed string variables for derivation, comparison and
+   budget checks. Difference counts are separate from diagnostic text. The
+   existing rules case verifies exact output with both bracket directions,
+   semicolons and trailing backslashes, and still refuses extra edits and a
+   history count above the configured gate.
+
+The fixes remain in the renderer and test tooling. No engine, app-core,
+scenario-format, physics or numerical change; no new target, CLI flag, CI job
+or test-registration floor. The documentation clarifies submitted vertices
+versus pixel visibility and the host-dependent timing of the older arms.
+
+Validation: the expanded rules case and native four-arm smoke check passed.
+The expanded rules case fails against the original helper at the valid
+open-bracket fixture, as required. Removing each renderer count reset from
+temporary builds independently failed the camera smoke on the expected
+hidden-slice and invalid-camera assertions. Replaying the review's original
+probes now exits 1: hidden slice reports 1076 track and 0 heatmap vertices; invalid
+camera reports 0 and 0. All three literal-text fixtures also passed CLI
+validation and byte-exact canonical printing. The normal helper also completed
+a native smoke pass using the combined bracket/semicolon/backslash fixture,
+with 1076 track and 384 heatmap vertices.
+
+The full native Mac runner passed: Release 857/857, app-OFF 846/846, Debug
+857/857, the CLI and cross-thread CSV checks, and all four GUI smoke arms.
+The final failure-message correction was rebuilt and its Mac smoke pass also
+passed. The full Linux Docker runner passed: Release 859/859, app-OFF 848/848,
+Debug 859/859, the CLI and cross-thread CSV checks, all four smoke arms,
+formatting, Python lint and all three thread-safety drivers. The Linux app was
+rebuilt with the final failure-message correction before its smoke arms ran.
+Logs: /tmp/nse-fixed-ci-mac.log and /tmp/nse-fixed-ci-docker.log.
+
+Recommendation: ready for a focused fix PR on these local checks. This does not
+claim that the outstanding platform and hands-on Phase 9 gates are closed.
+
+Not verified here: Windows, hosted CI, sanitisers and the full hands-on phase
+acceptance remain outside this fix's local checks.

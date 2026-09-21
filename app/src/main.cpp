@@ -198,9 +198,8 @@ std::filesystem::path resolve_recent_file()
 //
 // WHY VERTICES AND NOT UPLOADS: `SceneView`'s four upload counters count a
 // REFUSAL as an upload (that is what they are for), so a pass whose every
-// buffer was cleared would satisfy them. These two are what `render()` reads
-// before issuing each pass, read back through `SceneView`'s two drawn-count
-// readers.
+// buffer was cleared would satisfy them. Read only the counts recorded by
+// `render()` beside the draw calls, after its refusal and visibility checks.
 struct DrawnPeak
 {
   long track_vertices = 0;
@@ -208,10 +207,10 @@ struct DrawnPeak
 
   void observe(const nse::app::SceneView &scene)
   {
-    track_vertices =
-        std::max(track_vertices, static_cast<long>(scene.track_vertex_count()));
+    track_vertices = std::max(track_vertices,
+                              static_cast<long>(scene.drawn_track_vertices()));
     heatmap_vertices = std::max(
-        heatmap_vertices, static_cast<long>(scene.heatmap_vertex_count()));
+        heatmap_vertices, static_cast<long>(scene.drawn_heatmap_vertices()));
   }
 };
 
@@ -691,8 +690,8 @@ int main(int argc, char **argv)
         aimed_heatmap =
             nse::app::heatmap_aim(*heatmap, heatmap_display, heatmap_shown);
         scene.render(request.target, frame);
-        // TAKEN BESIDE THE DRAW AND NOT BESIDE THE UPLOAD: what this frame put
-        // on screen is what the two counts answered while `render` ran.
+        // Observe the completed render: a refused draw reports zero even when
+        // both buffers still contain vertices.
         drawn_peak.observe(scene);
         if(camera_smoke && rendered >= 70)
           smoke.check(scene, resolved_viewport, request);
@@ -757,8 +756,8 @@ int main(int argc, char **argv)
       std::fprintf(stderr,
                    "require-drawn: the pass ended without drawing a result "
                    "(peak track vertices %ld, peak heatmap vertices %ld). "
-                   "Either the run did not finish inside the frame budget, or "
-                   "the viewport was never the selected tab after it did.\n",
+                   "Check run completion, viewport selection, and hidden or "
+                   "refused overlays.\n",
                    drawn_peak.track_vertices, drawn_peak.heatmap_vertices);
       failed = true;
     }

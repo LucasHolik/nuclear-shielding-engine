@@ -399,6 +399,8 @@ void SceneView::resize(int width, int height)
 
 bool SceneView::render(ViewportTarget target, const CameraFrame &frame)
 {
+  drawn_track_vertices_ = 0;
+  drawn_heatmap_vertices_ = 0;
   message_.clear();
   if(!target.valid || target.width < 1 || target.height < 1 ||
      target.width > limits_.width || target.height > limits_.height)
@@ -475,6 +477,7 @@ bool SceneView::render(ViewportTarget target, const CameraFrame &frame)
       track_shader_.set_float("u_span", fade_.span);
       glBindVertexArray(track_vao_);
       glDrawArrays(GL_LINES, 0, track_vertex_count_);
+      drawn_track_vertices_ = track_vertex_count_;
       glDisable(GL_BLEND);
     }
     // THE SLICE IS DRAWN LAST, WITH DEPTH WRITES OFF (Phase 9 F-D4). Shells,
@@ -507,6 +510,7 @@ bool SceneView::render(ViewportTarget target, const CameraFrame &frame)
       glBindTexture(GL_TEXTURE_2D, heatmap_ramp_tex_);
       glBindVertexArray(heatmap_vao_);
       glDrawArrays(GL_TRIANGLES, 0, heatmap_position_count_);
+      drawn_heatmap_vertices_ = heatmap_position_count_;
       glDepthMask(GL_TRUE);
       glDisable(GL_BLEND);
     }

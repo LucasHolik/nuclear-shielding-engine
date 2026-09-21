@@ -98,30 +98,12 @@ public:
   }
   std::size_t heatmap_scalar_uploads() const { return heatmap_scalar_uploads_; }
 
-  // HOW MUCH THERE IS TO DRAW, which is a different question from the four
-  // counters above and is the one an integration arm has to ask (Phase 9
-  // G6g-D3). `set_track_segments` and `set_heatmap_positions` count a REFUSAL
-  // as an upload - that is what those counters are for, "did a camera gesture
-  // rebuild anything" - so an assertion over them would pass over a picture
-  // that was cleared whole. These two are what `render()` reads: it issues the
-  // track pass when the first is non-zero and the slice pass when the second
-  // is (and the slice is visible).
-  //
-  // VISIBILITY IS DELIBERATELY NOT FOLDED IN. It is a uniform and a draw
-  // decision, not buffer contents (F-D3), so a user who hides the slice has
-  // not emptied it; what these answer is whether the geometry got here.
-  GLsizei track_vertex_count() const { return track_vertex_count_; }
-  // AND THE SLICE'S IS ZERO UNLESS THE TWO STREAMS AGREE, for the same reason
-  // the draw is: they are uploaded independently, so a refused position buffer
-  // leaves a stale scalar count beside it and no triangle is drawn. A reader
-  // that returned the position count alone would report a picture that was
-  // never on screen.
-  GLsizei heatmap_vertex_count() const
-  {
-    return heatmap_position_count_ == heatmap_scalar_count_
-               ? heatmap_position_count_
-               : 0;
-  }
+  // Vertices submitted by the last render(), not the uploaded buffer sizes.
+  // Reset before every render, including early refusals. Hidden overlays and
+  // mismatched streams submit nothing. Uploads alone do not change these
+  // counts.
+  GLsizei drawn_track_vertices() const { return drawn_track_vertices_; }
+  GLsizei drawn_heatmap_vertices() const { return drawn_heatmap_vertices_; }
 
   GLuint texture() const { return color_tex_; }
 
@@ -144,6 +126,8 @@ private:
   GLuint heatmap_ramp_tex_ = 0;
   int width_ = 0;
   int height_ = 0;
+  GLsizei drawn_track_vertices_ = 0;
+  GLsizei drawn_heatmap_vertices_ = 0;
   GLsizei line_vertex_count_ = 0;
   GLsizei track_vertex_count_ = 0;
   // COUNTED SEPARATELY, and the pass draws only when they AGREE: the two
