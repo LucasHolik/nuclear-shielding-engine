@@ -656,5 +656,89 @@ recorded (rough_plan.txt's Phase 8 N5 row quotes cask_convergence figures), so
 this entry is about tidiness and reachability rather than a defect.
 
 -------------------------------------------------------------------------------
-FW-12 (next entry goes here)
+FW-12 NO NAVIGABLE MAP OF HOW THE CODEBASE FITS TOGETHER: ARCHITECTURE.md IS
+      THE RIGHT CONTENT IN A SHAPE YOU CANNOT EXPLORE
+-------------------------------------------------------------------------------
+Status:   open, not blocking - nothing is wrong or missing, this is reach
+Owner:    unassigned
+Raised:   2026-09-21 (asked directly, after the Phase 9 close-out)
+See also: ARCHITECTURE.md, cmake/no_gui_includes.cmake, CLAUDE.md "Repository
+          layout" (the seam-level rule ARCHITECTURE.md is held to)
+
+WHAT IS WANTED. An interactive document - HTML or otherwise - that shows how
+the whole codebase talks together: simple when zoomed out, with every specific
+available by clicking into it. Deferred deliberately until the project is
+nearer finished, because a map of a moving target is a maintenance cost
+without a reader.
+
+WHY THIS IS NOT JUST "RUN A TOOL". The obvious answer is Doxygen with
+graphviz, and it was looked at on 2026-09-21 against the tree as it then
+stood. It is the wrong instrument here, for four reasons worth recording so
+the question is not re-opened from scratch:
+
+  1. NOTHING IS MARKED UP. Zero of the 305 source files (183 .cpp, 122 .hpp,
+     82,535 lines) carry Doxygen markup - no ///, no @brief. Doxygen does not
+     extract plain // comments, so every seam description this project
+     actually wrote (Navigator's Interface-Segregation note, Process's Liskov
+     contract, MeshTally's three-failure-modes rationale) would be invisible
+     to it. The output would be a signature list with the reasoning stripped
+     out: the least valuable half of what is already in the headers.
+
+  2. ITS GRAPHS ANSWER A SYNTACTIC QUESTION. 372 internal include edges
+     across 122 headers laid out faithfully is a hairball whose finding is
+     "many things include material.hpp". That is not how the code talks
+     together; it is which files parse which.
+
+  3. OUR OWN DESIGN RULES MAKE IT BLIND TO THE IMPORTANT PART. Open/Closed
+     means TransportLoop calls Process::sample() - one virtual dispatch - and
+     processes register themselves. A static call graph stops dead there and
+     cannot show that Compton, photoelectric and pair production are what
+     runs. The single most important relationship in the engine is precisely
+     the one the tool cannot draw, and the better we keep the seam rule the
+     less it has to say. The same holds at the data-layer samplers and the
+     engine/GUI boundary.
+
+  4. IT WOULD COST TWICE. Generated output either gets committed (a large
+     regenerable blob that goes stale silently) or built in CI - and under the
+     parity rule that means a job in ci.yml AND in the runners, plus a
+     doxygen/graphviz dependency, for output nobody reads.
+
+  None of that rules Doxygen out for the job it IS good at: an API reference
+  over engine/include/nse/, which is a genuine public surface. That is a
+  lookup tool, not this entry, and it still wants item 1 solved first.
+
+WHAT IS DELIBERATELY NOT CHOSEN YET: the method and the output format. Not an
+oversight - picking either now would be picking before we know what the
+finished seam set looks like.
+
+THE REAL DESIGN PROBLEM, which is worth thinking about before any tool is:
+ARCHITECTURE.md already holds the right content at the right altitude. A
+second seam-level description is a second thing to keep true, and this project
+has a written rule against exactly that shape of duplication. So the question
+whoever picks this up has to answer first is whether the document is GENERATED
+from ARCHITECTURE.md (which then has to become parseable, changing what it is)
+or AUTHORED beside it (which needs a check to stop it drifting, in the spirit
+of the no_gui_includes guard). Neither is obviously right.
+
+WHAT "DONE" WOULD LOOK LIKE, without prescribing how:
+  * Zoomed out: the module set - core, random, data, geometry, physics,
+    transport, tally, sim, plus app and cli outside the engine boundary - and
+    the CONTRACTS between them, not their includes. Few enough nodes to hold
+    in your head.
+  * Clickable into the specifics: a module's components, their
+    responsibilities, and the real file:line behind each.
+  * At least one traced path - source, flight, collision, score, escape -
+    since that is what a newcomer needs most and no generated graph draws it.
+  * Some defence against drifting from the code it describes.
+
+WORTH HAVING ALONGSIDE, and cheap enough to do independently: a DIRECTORY-level
+include graph, those 372 edges collapsed to the arcs between eight modules.
+That one is mechanically true, needs no Doxygen, and would catch layering
+violations - app/ currently reaches only public nse/ headers, which was checked
+on 2026-09-21 and is correct. It is a natural guard test in the style of
+cmake/no_gui_includes.cmake, and it does not need this entry's format question
+settled first.
+
+-------------------------------------------------------------------------------
+FW-13 (next entry goes here)
 -------------------------------------------------------------------------------
