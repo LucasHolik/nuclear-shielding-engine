@@ -10120,3 +10120,2323 @@ G6a PR recommendation: yes, the scoped implementation and both local runners
 are green. Merge remains subject to Lucas's remaining platform checks. No
 functional code changed after the final validation; plan bookkeeping and
 this completion record were then updated, with git diff --check passing.
+
+
+
+PHASE 9 - CLOSED, AND THE ACTIVE PLAN RETIRED INTO THIS FILE
+============================================================
+
+Phase 9 closed on 2026-09-21. `plan.txt` held the shared phase context, the
+design decisions D1-D16, the validation gates V-P9a..j, the open questions
+O1-O9 and the stage G6 record. All of it is below, under the same identifiers,
+condensed where the work it described is spent and untouched where it is a
+decision. `plan.txt` keeps the two-file rule and nothing else until the next
+phase opens it.
+
+WHAT CLOSED IT, AND WHOSE EVIDENCE THAT IS. Every part from G6b onwards landed
+with the same outstanding half: the Mac runner, the Windows runner, the Linux
+Docker runner, every hosted leg, both sanitiser jobs off a Linux host, and
+native hands-on acceptance on a real desktop - including the interactive half
+of G6g's close-out demonstration (the camera by hand, the mesh-mode edit a
+voxel spectrum needs, the click on a voxel, Stop, Save, reopen, and the CSV
+comparison that follows). Those were assigned to Lucas throughout, because they
+need machines and a display the sessions that wrote these records did not have.
+LUCAS REPORTS THEM DONE, and that report is what closes the phase. It is
+recorded here AS his acceptance and not as a run in this file: no session that
+wrote a line below made those runs, and the standing rule is that a gate whose
+evidence is a run nobody made here is never inferred from a green suite. The
+runs that ARE recorded below, with their numbers, are the ones their own
+sessions made.
+
+THE RECORDS BELOW ARE LEFT AS THEY WERE WRITTEN. Each part's "Open gate - what
+has NOT been run here" paragraph says what that session did not run, and each
+is left standing rather than struck through: what a part had checked when it
+landed and what closed it later are two different facts, which is the same rule
+this file already applies to a part's claim and a later review's finding. Read
+them with the paragraph above.
+
+REFERENCES THAT NAME `plan.txt` FOR A PHASE 9 IDENTIFIER NOW RESOLVE HERE - D16
+in ci.yml's lint step and in the thread-safety scripts, D15 and G2-D14 in
+sanitisers.yml, the O9 sweep cited by moment_accumulator.hpp, and every other
+citation of a D*, G*-D*, V-P9* or O* number. The identifiers are unchanged and
+the text moved file, exactly as the pre-split paragraph at the head of this
+file describes for the references that predate the split; the citations are
+left alone for the same reason they were left alone then - the number is the
+address, and the filename is not.
+
+SHARED PHASE CONTEXT AND DECISIONS
+==================================
+
+Scope (from rough_plan.txt): "Interactive source & geometry editing, live 3D
+particle tracks, dose heatmaps, spectra, threaded runs with progress."
+
+Phase 9 is the first phase whose headline deliverable is the PRODUCT rather
+than the physics, but it is not a paint job: three of its five items
+(threaded runs, dose heatmaps, live tracks) are engine work behind the
+existing seams, and one (interactive editing) forces the question the engine
+has so far dodged - "what IS a run?" Today assembling a run is ~80 lines of
+hand-wiring (materials -> bindings -> CSG builder -> volumes -> importances
+-> tallies -> source -> LoopConfig -> three process managers -> Simulation),
+written longhand in tests/engine/transport/cask_harness.hpp and mirrored by
+comment against app/src/model/storage_cask.cpp. The GUI would be the THIRD
+copy, re-executed on every edit. D1 answers that once, in the engine.
+
+Non-goals (deferred by decision, not oversight):
+  - General CSG editing in the GUI (arbitrary primitives + booleans). The
+    parametric nested-shell editor ships now; the scenario/UI are shaped so a
+    tree editor drops in later, and a read-only compiled-tree view lands this
+    phase (D11).
+  - New physics of any kind. No process, sampler, or data change. The only
+    engine physics-adjacent addition is a new ESTIMATOR (MeshTally, D6).
+  - Weight windows (still the later VR workstream), distributed/GPU runs,
+    scenario diffing/versioning beyond the format version, and the
+    data-pipeline portability item (rough_plan PORTABILITY GOAL backlog).
+  - Restarting/continuing a finished run from its saved state (a run is
+    re-run from its scenario + seed, which is exactly reproducible - D4).
+
+Staged like Phases 7 and 8: G1 (scenario seam + CLI) -> G2 (threading,
+progress, cancel) -> G3 (mesh tally) -> G4 (track capture) -> G5 (app: run
+control + editing) -> G6 (app: 3D visualisation + close-out). Each stage
+lands with its gates green and every earlier suite passing; new engine
+behaviour sits behind default-off/null wiring, so pre-Phase-9 runs are
+bit-for-bit EXCEPT for the one deliberate, plan-level change recorded in D4
+(the chunked reduction's last-ulp shift).
+
+The modified-SOLID split, applied to this phase:
+  - SOLID seams: sim::Scenario / compile() / RunSetup / TallySet / AsyncRun
+    (the engine/GUI boundary, widened but still narrow - the GUI sees
+    scenario in, progress + tally readers out, and nothing else);
+    tally::MeshTally (SRP: a spatial estimator that only accumulates);
+    transport::TrackRecorder + Instrumentation (SRP: records polylines,
+    scores nothing); the app's panels (one panel, one concern).
+  - Hot path (SOLID relaxed): the mesh 3D-DDA voxel walk and the track
+    vertex push are plain functions behind ONE null-pointer check each, the
+    idiom transport::Tallies already established; no virtual call per step,
+    no allocation per step.
+
+
+DESIGN DECISIONS (D1-D16)
+-------------------------
+
+D1. THE SCENARIO LIVES IN THE ENGINE (decided by Lucas, 2026-07-26; the
+    duplicate-assembly cost outweighs the god-object risk).
+
+    New: engine/include/nse/sim/scenario.hpp - PLAIN DATA, no behaviour, no
+    physics, no ownership of engine objects:
+
+      struct MaterialSpec  - preset name OR inline (elements, fractions,
+                             density, fraction kind);
+      struct ShellSpec     - material, outer radius, half height, importance;
+      struct SourceSpec    - kind (point_isotropic | pencil_beam), species,
+                             energy or spectrum (mono | watt with a/b/e_max),
+                             position, direction;
+      struct PhysicsSpec   - photon cascade on/off, coupling mode
+                             (kerma | coupled), neutrons on/off, cutoffs, the
+                             Phase 7 electron switch set (w_cut, k_cut, ms,
+                             ms_model, s_max, exact_boundaries, straggling,
+                             in-flight annihilation, mixed mu_cut);
+      struct VrSpec        - implicit capture, roulette weight/survival,
+                             weight cutoff, per-cell importances;
+      struct TallySpec     - which tallies exist: per-cell flux edges per
+                             species, deposition, mesh (D6), surface;
+      struct Scenario      - the above + seed + histories + a name.
+
+    Compilation is a FREE FUNCTION in its own TU
+    (engine/src/sim/scenario_compile.cpp):
+
+      std::unique_ptr<RunSetup> compile(const Scenario&, const data::DataSet&);
+
+    RunSetup is the owning bundle - bound Materials, CompiledGeometry +
+    CsgNavigator, the three process managers, the Source (and the Watt
+    decorator's inner source, O3), the TallySet, LoopConfig, per-cell volumes
+    - with const accessors and a ready-made `Tallies` view. It is
+    NON-MOVABLE and handed out by unique_ptr: several engine objects hold
+    references to their siblings (WattSpectrumSource::inner_, Material views
+    into DataLibrary), so a move would dangle (O3).
+
+    Validation is separate and pure:
+      std::vector<std::string> validate(const Scenario&, const DataSet&);
+    returning human-readable problems ("shell 3 radius 40 cm is not greater
+    than shell 2's 45 cm"). compile() calls it and throws
+    std::invalid_argument on the first message; the GUI calls it every frame
+    to grey out Apply. One rule set, two consumers.
+
+    God-object containment (the review test for every later change):
+      * Scenario has NO member functions. Anything that DOES something is a
+        free function over it.
+      * Adding a physics Process requires NO Scenario edit (process sets come
+        from the existing make_*_processes factories).
+      * Adding a Source kind or tally kind = one new enum value + one branch
+        in scenario_compile.cpp. That TU is the designated place where
+        variability is expected to concentrate; nothing else grows.
+      * Scenario never holds engine objects, pointers, or handles - if a
+        field cannot be written to a text file (D3), it does not belong.
+
+D2. PRESET MATERIALS AND DATA LOADING MOVE INTO THE ENGINE (the composition
+    reconciliation this decision demands is carried out and RESOLVED in
+    G1-D3 below - one difference found: Air). Scenario refers
+    to materials by name, so the name -> composition catalogue must be
+    engine-side: new nse::data::presets (Water, Aluminium, Iron, Steel, Lead,
+    Concrete, Air, Borated resin - the union of today's app preset list and
+    cask_harness::make_material, whose compositions must be verified
+    identical before the merge, and any difference resolved in the plan, not
+    silently). New nse::data::DataSet owns the five DataLibraries
+    (photon/electron/relaxation/neutron/neutron_thermal) with per-file
+    NON-FATAL open (the app requirement) and per-file error strings, plus the
+    binding helpers. app::PresetMaterials becomes a thin adapter over it (or
+    retires); cask_harness.hpp's copies die. Nothing about binding policy
+    changes - the same bind()/bind_neutron()/bind_electron() calls in the
+    same order.
+
+D3. SCENARIO FILE FORMAT: hand-rolled, zero-dependency text (decided by
+    Lucas). The engine keeps its ZERO third-party dependencies (GLFW/ImGui/
+    ImPlot are app-only, Catch2 tests-only). Extension `.nse`.
+
+    Contract-first, the data_format.md discipline: docs/scenario_format.md is
+    written and reviewed BEFORE the parser. Rules:
+      * line-oriented, `key = value`, `[section]` headers, `#` comments,
+        ASCII only, LF newlines, repeated `[shell]` sections in order;
+      * `format_version = 1` mandatory and first;
+      * STRICT: unknown key, unknown section, missing required key,
+        out-of-range value, or duplicate scalar key = hard error with line
+        number. Never guess, never default silently (the loader precedent
+        from Phase 0: never extrapolate, hard-error instead);
+      * doubles written with %.17g so a value round-trips bit-exactly;
+      * the writer emits a canonical form: fixed section order, fixed key
+        order, so write(read(f)) == f byte-for-byte for canonical files.
+    Tests: round-trip both directions, one hard-error test per validation
+    rule (the DataLibrary corruption-test precedent), and the committed
+    examples/cask.nse parses to the same Scenario the app preset builds.
+
+D4. THREADING CONTRACT: BIT-EXACT INDEPENDENT OF THREAD COUNT (decided by
+    Lucas). The mechanism is a FIXED-SIZE CHUNK reduction:
+
+      * histories are partitioned into chunks of C (RunOptions::chunk,
+        default 1024) fixed by (N, C) alone - never by the thread count;
+      * chunk c transports histories [cC, min((c+1)C, N)) into a PRIVATE
+        TallySet partial (plus private audit accumulators);
+      * completed partials are merged into the master TallySet strictly in
+        ASCENDING CHUNK INDEX ORDER by one merging thread.
+    Floating-point summation order is therefore a pure function of (N, C):
+    1 thread and 64 threads give bit-identical tallies, RunResult, and
+    per-voxel/per-bin moments. V5 (same-seed determinism) grows a thread-count
+    axis (V-P9a) instead of weakening to a tolerance.
+
+    Consequences, accepted deliberately:
+      (a) ONE SUMMATION ORDER IN THE ENGINE, NOT TWO. The chunked reduction
+          is the ONLY path: run(n) delegates to run(n, RunOptions{}) with the
+          same default chunk, so a 1-thread run's last ulps differ from
+          today's pure sequential accumulation whenever N > C, everywhere, at
+          once. Physics is unchanged (identical per-history scores in
+          identical substreams); only the order of adding them changes.
+          The alternative - keeping sequential accumulation on the legacy call
+          and chunked on the new one - was REJECTED after the O1 sweep: this
+          suite proves stages correct by asserting that a feature switched off
+          reproduces the previous stage bit-for-bit (18 such assertions in 11
+          files, bare `==` on RunResult doubles). That proof technique is
+          valid only while both arms sum the same way. Two coexisting orders
+          would leave a booby trap: the first A/B whose arms straddle the two
+          paths fails for reasons with nothing to do with physics, while
+          looking exactly like a physics bug. One order, forever, is worth a
+          one-time last-ulp shift. edge_cases.txt gets an entry.
+      (a') MEANS ARE STEADY UNDER REGROUPING; ERROR BARS ARE NOT, QUITE.
+          sample_variance() is the one-pass form (S2 - S1^2/N)/(N-1) - two
+          nearly-equal large numbers subtracted, so a last-ulp move in S1 or
+          S2 can shift the VARIANCE proportionally more (the existing
+          `var < 0 ? 0` guard in moment_accumulator.hpp:58 is that
+          cancellation already showing). R, the FOM and the error bars are
+          therefore the sensitive outputs of this change, not the fluxes.
+          O9 asked whether the accumulator's numerics should move with it, and
+          the answer is YES - it moves to Welford/Chan at P9.8 (O9, resolved
+          2026-08-11). That does not undo this paragraph, it BOUNDS it: the
+          sensitivity described here is a property of the (S1,S2) form, so
+          once P9.8 lands, regrouping moves an error bar at the eps*sqrt(N)
+          floor rather than at eps*sqrt(N)*(xbar/sigma)^2. Measured on a
+          spread/mean = 1e-3 tally, the regrouping shift is 5e-8 under the
+          current form and 1e-14 under the replacement.
+      (b) the reduction is the ONLY synchronisation point, so it doubles as
+          the progress/snapshot cadence (D5) and gives cancellation an exact
+          prefix semantics (V-P9d): cancelling after k whole chunks yields a
+          result bit-identical to a complete run of kC histories.
+      (c) memory: partials are pooled and reused (threads + small slack
+          instances, cleared before reuse), not allocated per chunk. The pool
+          bound is what makes a large MeshTally affordable (O2); the ordered
+          drain holds at most `max_pending` completed partials before
+          back-pressuring workers.
+    Scheduling is an atomic chunk counter (workers claim the next index), so
+    the heavy-tailed history-cost distribution load-balances; determinism
+    comes from the merge order, not the execution order. std::thread only -
+    no third-party pool, no OpenMP.
+
+D5. PROGRESS, CANCELLATION, AND SNAPSHOTS (Interface Segregation).
+      struct RunOptions { unsigned threads = 0 /* 0 = hardware_concurrency */;
+                          uint64_t chunk = 1024;
+                          RunObserver *observer = nullptr;
+                          const std::atomic<bool> *cancel = nullptr;
+                          double min_report_seconds = 0.1; };
+      class RunObserver { virtual void on_progress(const RunProgress&,
+                                                   const TallySet&) = 0; };
+    on_progress is called ONLY at a chunk merge, only from the merging
+    thread, and the TallySet reference is valid only for the call's duration
+    (the GUI copies what its panels show, under its own lock). [THE SECOND
+    PARAMETER IS REFINED AT G2-D7 to `const transport::Tallies &`: Simulation
+    scores through the wiring struct and has no TallySet to pass, and making
+    one mandatory would fork the summation order - see G2-D4. Everything else
+    in this paragraph stands.] RunProgress
+    carries histories done/requested, chunks done, elapsed seconds, rate, and
+    the running energy-audit means. `cancel` is polled between chunk
+    dispatches; RunResult grows `cancelled` and `histories_requested`.
+
+    Simulation keeps its existing signature and gains
+    `run(n, const RunOptions&)`; `run(n)` delegates to `run(n, RunOptions{})`
+    with threads = 1 and the SAME default chunk. There is deliberately no
+    "give me the old summation order" escape hatch - that was the two-path
+    trap D4(a) rejects.
+
+    sim::AsyncRun is the GUI's ~80-line facade: start(RunSetup&, n,
+    RunOptions), request_cancel(), running(), wait(); joins in its
+    destructor; rethrows a worker exception on wait(). It lives in the engine
+    (std-only, and it is where thread-lifetime correctness deserves to be
+    written once and tested headlessly), NOT in the app.
+
+D6. MeshTally: BOTH MODES, FIXED AT CONSTRUCTION (decided by Lucas) - the
+    TrackLengthTally precedent (whole-geometry vs per-cell, mode fixed at
+    construction).
+      * regular Cartesian mesh over an AABB: (nx, ny, nz), uniform voxels;
+      * mode A - RESPONSE-WEIGHTED: one accumulator per voxel, scoring
+        w * l * R(E) where R is a caller-supplied response. A null response
+        gives plain track-length flux; a FluxToDoseTable-shaped response
+        gives a dose map directly, with no per-voxel spectrum;
+      * mode B - ENERGY-BINNED: voxel x energy bins, post-folded by the
+        existing tally::fold_flux_to_dose (per-voxel spectra: click a voxel,
+        read its spectrum);
+      * both commit per history through BinnedHistoryAccumulator, so every
+        voxel carries first and second moments (the standing convention:
+        results always ship with error bars);
+      * flux = mean per-history score / voxel volume, exactly as
+        TrackLengthTally does per cell;
+      * the mesh knows nothing of cells, materials or physics (SRP): it takes
+        a segment (p0 -> p1, energy, weight) and walks voxels by 3D-DDA
+        (Amanatides-Woo), scoring each voxel's path length. Segments outside
+        the mesh AABB are clipped; a segment entirely outside costs one slab
+        test;
+      * a hard construction-time cap on total accumulators (default 16M, i.e.
+        ~256 MB of moments) with a clear exception - a GUI must not be able
+        to OOM the machine by typing 512 into a box (O2).
+        [SUPERSEDED BY G3-D6: both numbers here are wrong. 16M accumulators
+        is 626 MiB per tally, not ~256 MB, and the default shipped is 2M.
+        Read G3-D6, not this line - it is left in place because it is what
+        the decision said at the time, and it is flagged because it was
+        re-inherited once already.]
+    Wiring mirrors the N5-D2 per-species slot idiom exactly: `mesh` (species
+    blind) plus `mesh_photon` / `mesh_neutron` / `mesh_electron` in
+    transport::Tallies, all null by default, each loop resolving its slot once
+    at construction. Off = one null check per flight segment.
+
+D7. TrackRecorder: a NEW, SEPARATE wiring struct - transport::Instrumentation
+    { TrackRecorder *tracks = nullptr; } - added as an optional trailing
+    constructor argument to the three loops and Simulation (defaulted, so
+    every existing call site compiles unchanged).
+    [READ G4's READINESS PASS BESIDE THIS DECISION, NOT INSTEAD OF IT. Five of
+    the sentences below are wrong against the code as it stands after G2b and
+    G3b, or under-specified in a way that would be settled badly at the
+    keyboard: the virtual call (answered by G4-D1), who supplies the history
+    index (G4-D2/D3), "a vertex push per flight step" applied to the electron
+    loop (G4-D10), what a total-vertex cap does to determinism (G4-D6), and
+    the count of loop implementations behind the three signatures. The two
+    load-bearing halves - not a field of `Tallies`, and null by default -
+    stand as written. This marker is left in place rather than edited in, the
+    way D6's was, because it is what the decision said at the time.]
+    NOT a field of `Tallies`:
+    a track sink scores nothing, and a struct named Tallies holding it would
+    be a naming lie (SRP at the wiring level).
+      * interface: begin_track(history, type, energy, weight) / vertex(pos,
+        energy) / end_track(reason); one virtual call per TRACK plus a
+        vertex push per flight step (cheap, no allocation - reserved buffers);
+      * capacity policy, deterministic by construction: record only histories
+        with index < max_histories (so which tracks exist never depends on
+        thread count), cap vertices per track and total vertices, count and
+        report drops - never silently truncate the picture without saying so;
+      * per-chunk recorder partials merged in chunk order like tallies (D4),
+        so the recorded track LIST is deterministic too;
+      * default null: no vertices, no branches taken, pre-Phase-9 streams
+        bit-for-bit and RNG untouched (the E3/E5 default-off precedent).
+
+D8. TallySet (nse::sim): the owning bundle that makes D4, D5 and D6
+    possible - it owns the tally objects a run scores into, exposes a
+    `transport::Tallies view()`, and provides `clone_empty()` and
+    `merge(const TallySet&)`. Merging is delegated all the way down:
+    TallySet -> each tally -> BinnedHistoryAccumulator -> MomentAccumulator.
+    Two invariants the tests pin: merge is exactly associative in the order
+    used (D4), and merging a partial with an UNCOMMITTED history in its buffer
+    is a hard error (a chunk always ends on a history boundary).
+    [TWO CORRECTIONS FROM THE G2 PLAN, both marked here rather than edited in.
+    FIRST INVARIANT WITHDRAWN AT G2-D3: floating-point merge is not
+    associative and Chan's combination is not either, so that sentence
+    asserted something false about doubles. What the reduction needs, and what
+    the tests pin instead, is that the master is the LEFT FOLD of the partials
+    in ascending chunk index - which is what D4's guarantee actually rests on.
+    The second invariant stands, and G2-D5 says how it is made checkable.
+    AND THE CHAIN DOES NOT START AT TallySet (G2-D4): `Simulation` scores
+    through `transport::Tallies`, a struct of pointers to caller-owned
+    objects, and the physics suite hands it locals - so the partial is a
+    structural clone of the WIRED SLOTS, and clone_empty()/merge() land on the
+    tally types with a `ChunkPartial` on top. TallySet gets neither. Reading
+    it the other way would leave hand-wired runs summing differently from
+    compiled ones, which a committed bit-exact A/B test would catch on day
+    one.]
+    THE LEAF MERGE IS NO LONGER THE FOUR ADDITIONS THIS DECISION FIRST
+    ASSUMED. O9 is resolved (2026-08-11, Lucas): MomentAccumulator moves to
+    the (count, mean, M2) Welford/Chan form, so the bottom of that chain is
+      delta = mean_B - mean_A;  N = N_A + N_B;
+      M2 = M2_A + M2_B + delta^2 * N_A*N_B/N;  mean = mean_A + delta*N_B/N;
+      max = max(max_A, max_B)
+    rather than sum += sum, sum_sq += sum_sq. Two consequences worth carrying
+    into P9.8. First, the leaf merge now DIVIDES, so an empty partial
+    (N_B = 0) is a case the code must handle rather than a no-op that falls
+    out of addition - the chunked reduction can produce one at N < C, and the
+    test for it is not optional. Second, Welford's merge is a DIFFERENT
+    formula from its own sequential update, where (S1,S2)'s merge was the same
+    additions merely reassociated: chunked Welford therefore differs from
+    sequential Welford by more than regrouping. That is still exactly
+    deterministic given a fixed merge order, so D4's guarantee and V-P9a are
+    untouched - but any test that assumes "chunked == sequential, modulo
+    associativity" is assuming something that was true of the old form only.
+
+D9. GUI ARCHITECTURE. The app holds a Scenario, calls validate() live,
+    compile() on Apply, drives AsyncRun, and reads published snapshots. ImGui
+    draws only on the main thread, only from a snapshot; the worker never
+    touches ImGui. The observer (worker side) builds an app-side RunSnapshot
+    {progress, per-cell spectra + errors, dose figures, mesh slice, decimated
+    tracks} under a mutex; the UI thread swaps it in at frame start. Snapshot
+    building is throttled by RunOptions::min_report_seconds and decimates
+    (tracks capped, mesh reduced to the displayed slice) so a fast run cannot
+    starve the UI (O4). New panels: Run, Results, Geometry (editable),
+    Source, Physics & VR, Heatmap, Tracks - one concern each, the existing
+    attenuation/geometry panel idiom.
+
+D10. SCENE VIEW UPGRADES (app/src/render, still our own GL):
+      * orbit / pan / zoom camera driven by mouse in the Viewport panel
+        (ImGui capture rules respected), with a framing reset;
+      * the cask wireframe generalises to "draw the shells the scenario
+        describes" - the renderer stays model-agnostic (it draws the
+        primitives it is handed);
+      * track polylines: one VBO rebuilt per snapshot, colour by species
+        (photon / electron / positron / neutron), intensity by energy, alpha
+        fade for old tracks;
+      * heatmap: an axis-aligned textured slice quad through the mesh with a
+        colormap in the shader, plus axis + position sliders and a log-scale
+        toggle; the same colormap draws the ImGui legend. Volume rendering is
+        explicitly out of scope.
+
+D11. GEOMETRY EDITING: PARAMETRIC NOW, CSG HOOKS LATER (decided by Lucas).
+     The editor edits the nested-shell cask (add/remove/reorder shells;
+     radius, half height, material, importance), validated live by D1's
+     validate() with errors listed and Apply disabled while invalid. Hooks:
+     compile() already goes through the general CsgGeometryBuilder path, and
+     a read-only compiled-tree view (cells, surface counts, volumes,
+     materials) ships this phase, so a general tree editor is a later,
+     additive change. Editing during a run stages into a PENDING scenario:
+     results belong to exactly one scenario, so Apply stops the run and
+     restarts it (with a confirm) rather than silently mixing.
+
+D12. SOURCE EDITING maps onto existing engine classes only: PointIsotropic /
+     PencilBeam x species x (mono | Watt via WattSpectrumSource). No new
+     source class this phase; the SourceSpec enum has room and compile() is
+     the one branch point (D1).
+
+D13. PHYSICS / VR EDITING exposes the switches that already exist, with the
+     defaults the plan already decided: kerma is the default coupling mode
+     (N5-D8(a)) and neutron transport is default OFF in the cask preset
+     (N5-D8(b)) - both toggleable. The Phase 7 electron switches live under
+     an "advanced" group with the recommended production set (w_cut = k_cut =
+     0.01 MeV, GS + mixed mu_cut = 0.9, exact boundaries, straggling,
+     in-flight annihilation) available as a ONE-CLICK NAMED PRESET. That
+     resolves the Phase 7 carried follow-up "decide whether the recommended
+     set flips on by default - by plan, not silently": the answer is that
+     ENGINE DEFAULTS STAY AS THEY ARE (every committed regression keeps its
+     meaning) and the recommended set becomes a named, discoverable scenario
+     preset. Recorded in the phase close-out.
+
+D14. nse_cli: a THIRD top-level target (decided by Lucas), cli/, engine-only,
+     no GUI dependency. `nse_cli run scenario.nse [--histories N] [--threads
+     N] [--seed S] [--csv DIR] [--quiet]` loads a scenario, runs it threaded
+     with progress on stderr, and prints tallies + dose with error bars on
+     stdout; `nse_cli validate FILE` and `nse_cli print FILE` (canonical
+     re-emit) round out the tool. It builds and runs in the NSE_BUILD_APP=OFF
+     CI job, so the exact run path the GUI uses is exercised headlessly in CI
+     - the answer to "how do you test a GUI phase". A committed
+     examples/cask.nse is the reference scenario. CSV export of spectra and
+     mesh slices lives here (and the Results panel reuses the same writer),
+     so numbers can leave the tool without a screenshot.
+
+D15. TEST STRATEGY (offline, headless, per the standing convention).
+      * Everything numeric is engine-side and Catch2-tested: threading
+        determinism, cancellation prefix, TallySet merge algebra, MeshTally
+        analytic + cross-mode gates, track recorder fidelity, scenario
+        round-trip + validation + compile equivalence.
+      * The app keeps a GUI-FREE core: a small nse_app_core static library
+        (camera math, colormap, snapshot decimation) built only under
+        NSE_BUILD_APP=ON, with tests in tests/app/ added to the same
+        nse_tests binary under the same condition. No test may create a
+        window or GL context (tests/CMakeLists.txt already says so).
+      * The xvfb smoke run grows into a scripted pass: nse_app --frames 200
+        --scenario examples/cask.nse --autorun 200 exercises run control,
+        live spectra, tracks and the heatmap in one headless frame loop,
+        still failing on any KHR_debug GL error.
+      * NEW CI job (proposed): a ThreadSanitizer build running the threading
+        + mesh + track tests and a short nse_cli run. Threading is the one
+        addition whose failure mode is invisible to ordinary tests.
+
+D16. THREAD-SAFETY AUDIT IS A WORK PACKAGE, NOT AN ASSUMPTION. The run-time
+     object graph (Navigator, Material, Process/Sampler families, DataLibrary
+     mmaps) must be logically const and free of shared mutable state before
+     G2 flips threads on. Known-good: the RNG is counter-based per-history,
+     and the two scratch buffers in process.cpp / electron_process.cpp are
+     already `static thread_local`. The audit sweeps every `mutable`,
+     `static`, and lazily-populated member in the engine and records the
+     result; anything found becomes thread_local or is hoisted to bind time
+     (never a lock on the hot path).
+
+
+[CONDENSED AT THE PHASE CLOSE-OUT (2026-09-21): the ACTIVE WORK PACKAGE - G6's
+seven-part split restated, the P9.17-P9.20 item list and the stage gate "all of
+V-P9a..j; full suite green in Debug + Release, app ON + OFF; xvfb scripted
+smoke green" - was forward-looking instruction and is spent. Every item landed;
+what each one landed is the per-part record further down, and the gate is the
+PHASE gate immediately below plus the item-by-item table at the foot of this
+record. Full text in git history at 7f405d1 and dce11c5.]
+
+
+SHARED VALIDATION AND RISKS
+===========================
+
+VALIDATION GATES (V-P9a - V-P9j)
+--------------------------------
+
+V-P9a  THREAD-COUNT INVARIANCE. The same scenario run with threads = 1, 2, 3,
+       8 and chunk = 64 gives BIT-IDENTICAL tally moments (every bin, every
+       voxel, every region) and identical RunResult fields except `seconds`.
+       Explicit thread counts, never hardware_concurrency (CI runners vary -
+       O6). Extends V5.
+       COMPARE THE STORED STATE, NOT A DERIVED SUMMARY, AND NAME IT AFTER THE
+       FORM IT IS COMPARING: with O9 resolved that is (count, mean, M2, max),
+       where before the resolution it would have been (count, sum, sum_sq,
+       max). Comparing mean() alone would pass a gate that had lost the whole
+       spread, which is the half of the accumulator D4(a') says is sensitive.
+V-P9b  MESH vs ANALYTIC. Uncollided point source in a homogeneous sphere: the
+       response-off mesh's voxel flux matches exp(-mu r)/(4 pi r^2) at voxel
+       centres within the volume-averaging error (analytic per-voxel bound,
+       not a fudge factor), and the mesh summed over a cell matches that
+       cell's TrackLengthTally within combined error bars.
+V-P9c  MESH CROSS-MODE IDENTITY. Same seed, same scenario: mode A with a
+       flux-to-dose response equals mode B post-folded by fold_flux_to_dose,
+       voxel by voxel, to round-off. This is what makes the cheap dose map
+       trustworthy.
+V-P9d  CANCELLATION PREFIX. Cancelling after k whole chunks yields tallies
+       bit-identical to an uncancelled run of k*chunk histories, and
+       RunResult reports cancelled = true with the exact completed count.
+       REFINED AT G2-D8, because above one thread k is a race and cannot be
+       chosen in advance: the assertable form is that a cancelled run is
+       bit-identical to an uncancelled run of exactly the `histories` count it
+       REPORTS, with cancelled = true and histories_requested = N. The literal
+       form above is still asserted at threads = 1, where k is deterministic.
+V-P9e  TRACK FIDELITY. Recorder off = bit-for-bit and RNG-draw-identical
+       (pinned by draw_index). Recorder on: the recorded polyline for a
+       chosen history equals the positions a single-threaded replay of that
+       history visits, vertex for vertex; drops are counted and reported, and
+       the recorded track set is thread-count invariant.
+       REFINED AT G4-D4 AND G4-D6, in two places, because the code says
+       something more specific than "the positions a replay visits" and
+       something stronger than "thread-count invariant". FIRST: the loops
+       assign p.position at more sites than they score at (void hops, the
+       split copy's bump), so "vertex for vertex" against every assignment
+       would fail a correct recorder. The assertable form is that the vertices
+       are the ENDPOINTS OF THE SEGMENTS THE FLUX TALLY BOOKED, in order,
+       after the entry position - with the skipped assignments' collinearity
+       asserted as its own case rather than assumed, which is what keeps the
+       drawn polyline exact. SECOND: the recorded set is invariant under the
+       CHUNK SIZE as well as the thread count, which no tally is (chunk selects
+       their summation order), and a case written to V-P9a's thread-count
+       shape alone would not see a total cap that had quietly become a
+       function of the chunk.
+V-P9f  APP LOGIC. nse_app_core unit tests (camera invariants, colormap
+       monotonicity + endpoints, snapshot decimation preserves totals).
+       SPLIT BETWEEN G5 AND G6 AT G5-D9, because two of the three name code
+       that does not exist until G6: the camera and the colormap are D10's,
+       and no wording lets the stage that ships the panels green a test of the
+       renderer it does not ship. G5's half is decimation plus everything
+       G5-D2 pushes out of the panels and into tested functions - the
+       progress arithmetic, the results view-model's identity with the engine's
+       own writers, the edit and validation rules, the footprint, the file
+       round-trips - which is a LARGER half than the wording above suggests.
+       G6 closes the gate whole.
+V-P9g  SCENARIO ROUND-TRIP. write(read(f)) byte-exact on canonical files,
+       read(write(s)) field-exact including bit-exact doubles, one hard-error
+       test per validation rule, and examples/cask.nse compiles to a geometry
+       and material set identical to the Phase 8 cask harness's.
+V-P9h  REWIRING IS INERT. After G1, the cask smoke, V-N5* and every earlier
+       suite produce identical numbers - the seam moved, the physics did not.
+V-P9i  V4 UNDER THREADS. The strict Debug per-history energy audit stays live
+       and exact with threads > 1 (it is per-history, so it must be); the
+       ensemble balance closes as before.
+V-P9j  HEADLESS SCRIPTED GUI PASS. nse_app --frames 200 --scenario
+       examples/cask.nse --autorun 200 exits 0 with zero GL errors, having
+       drawn every new panel at least once (asserted by a frame-coverage
+       counter printed at exit), with data present AND absent.
+       IT IS GREEN TWICE, AND THAT IS NOT A WEAKENING (G5-D8). "Every new
+       panel" means every panel that EXISTS, so G5 greens it over the Run,
+       Results, Geometry, Source and Physics & VR panels and G6 greens it
+       again with the Heatmap and Tracks panels added. The mechanism -
+       `--autorun`, the coverage counter, and the app-smoke job running the
+       scripted form in both data arms - lands once, at G5b's A6, so that
+       every part after it is driven by an instrument that already exists
+       rather than by one written at the close to bless what shipped.
+
+Performance (measured and recorded, NOT gated - the Phase 6 precedent):
+thread scaling on the cask kerma arm at 1/2/4/8 threads (expect near-linear;
+the per-chunk merge is O(tally size) per 1024 histories), the mesh tally's
+cost per flight segment with a 64^3 mesh, the track recorder's cost at its
+default caps, and the GUI's frame time during a live run.
+
+
+STAGE / PHASE GATE
+------------------
+
+Phase 9 is done when: every gate above is green; the full suite passes in
+Debug and Release with NSE_BUILD_APP ON and OFF; the CLI runs the committed
+example scenario in the engine-only CI job; the xvfb scripted smoke passes;
+ARCHITECTURE.md, scenario_format.md, the write-up and edge_cases.txt are
+updated in the same change as the code they describe; and a user can open the
+app with no arguments, edit the cask and its source, press Run, watch tracks
+and a dose heatmap develop with error-barred spectra, stop, save the
+scenario, and reproduce the identical numbers from the command line.
+
+
+OPEN QUESTIONS / RISKS
+----------------------
+
+O1. RESOLVED BY SWEEP (2026-07-26, before the plan merged). Question: does
+    any committed test or recorded number pin a bit-exact value the chunked
+    reduction (D4) would move? Findings:
+      * no test compares against a frozen hard-coded constant at bit
+        precision - every `[committed]` regression carries a physics
+        tolerance (1% XCOM, sigma-level OpenMC, WithinRel/WithinAbs);
+      * all 18 bit-exact assertions (11 files, e.g. test_electron_coupling
+        :361, test_electron_mixed_elastic:198, test_determinism V5) compare
+        two runs made INSIDE one test through the SAME call, so a uniform
+        reduction change moves both arms identically;
+      * the one cross-accumulator identity the prose calls "exact" - V-N5e's
+        species-flux partition - already asserts WithinRel(whole, 1e-12)
+        with a comment noting the sum is only regrouped (test_neutron_n5
+        :267);
+      * recorded headline numbers (the N5 convergence block in
+        rough_plan.txt) are quoted to 3-4 significant figures and cannot
+        move at 1e-16.
+    Residual risk is therefore NOT the existing suite but the design: it
+    survives only while there is exactly one summation order (D4(a)) and
+    while new A/B tests never straddle two. Re-run the sweep as a checklist
+    item when G2 lands, and re-check anything asserting a tight R (D4(a')).
+    NOTE FOR THAT RE-RUN: G1 added bit-exact assertions of its own - the
+    de-duplication A/B, the compiled-vs-hand-wired comparisons, and the
+    scenario round trip's bit-exact doubles. The first two compare two runs
+    made through the same call and are safe by O1's own criterion; the third
+    is about I/O, not summation. The sweep still has to be re-run, not
+    inherited.
+O2. Mesh memory under threading: pool size (threads + slack) x mesh size. A
+    64^3 x 20-bin mode-B mesh is ~5M accumulators (~80 MB) PER partial. The
+    construction cap (D6) and a pool-aware warning in the GUI are the
+    mitigation; measure before choosing the default mesh resolution.
+    AND MESH TIME, WHICH IS THE SAME SIZE PROBLEM WEARING A DIFFERENT HAT
+    (found while measuring O9, 2026-08-11, so recorded here rather than lost).
+    BinnedHistoryAccumulator::commit() sweeps EVERY bin once per history,
+    touched or not (binned_history_accumulator.hpp:39-46) - which is free at
+    the cask's ~210 accumulators and is not free at 5M. At the measured
+    ~2-2.6 ns per update, committing one history against a 64^3 x 20-bin mesh
+    is ~10-14 ms, against a ~28 ms cask history: the commit would cost as much
+    as the transport. This is NOT an artefact of O9's decision - it is within
+    ~35% either form, so it is a commit() problem first and an accumulator
+    problem a distant second. G3 therefore needs a SPARSE commit (the history
+    walks a handful of voxels out of millions, so the touched set is tiny and
+    already known to the DDA walk) before a mesh of that size is usable at
+    all. Sizing it is G3's, not G2's; it is written down here so P9.11 starts
+    from a measurement instead of discovering it in a profile.
+O3. RunSetup self-reference: WattSpectrumSource holds its inner Source by
+    reference, and Materials hold views into DataLibrary. RunSetup is
+    non-movable behind unique_ptr; a static_assert plus a test that compiles
+    two setups and runs both guards it.
+    CLOSED AT G1, and widened: CompiledCell's `const Material *` is a third
+    interior pointer, and the rule the call sites must keep is that the DataSet
+    outlives the RunSetup. Driven under ASan/UBSan/LSan, including a
+    40-material reallocation stress.
+O4. GUI responsiveness at high history rates (a photon-only slab run is
+    ~microseconds per history): snapshot throttling + decimation must be
+    measured, not assumed.
+O5. Do tests/standalone/{cask_convergence,slab_benchmark} retire into nse_cli
+    once scenarios exist? They carry acceptance semantics (exit codes, A/B
+    arms) the CLI does not. Proposal: keep them, rebuilt on RunSetup;
+    revisit at close-out.
+    RECORDED AND CLOSED FOR THIS PHASE AT G6g (S17, G-D9): keep both.
+    cask_convergence now rides the seam and could retire, but owns acceptance
+    exit codes and the with/without-map FOM comparison a plain CLI run has
+    not got; slab_benchmark cannot retire until a geometry-kind enum lands
+    (G1 deviation 2). The question outlives the phase, so it now lives in
+    future_work.txt as FW-11 - one authoritative home, and it is that one.
+O6. CI runners report small hardware_concurrency and vary by OS - V-P9a must
+    use explicit thread counts, and the TSan job (D15) needs its own smaller
+    history budget.
+O7. Dock layout: new panels are invisible to anyone with an existing
+    imgui.ini (the default layout is built only on a first run). Ship a
+    "Reset layout" menu item and bump the ini's layout key.
+    CLOSED AT G6f (F-D8), and it had gone wrong twice before it was - the Files
+    panel and then the Tracks panel. `kLayoutVersion` and `layout_decision` are
+    in the app core with a headless case; ui.cpp reads and writes the number
+    through ImGui's own settings handler and a View menu's Reset layout forces
+    the same rebuild. The version bumps whenever the PANEL SET changes, which is
+    what makes the thirteenth panel somebody's easy case. A version from a LATER
+    build is left alone, and the rebuild's cost - the user's own arrangement -
+    is recorded in docs/edge_cases.txt rather than hidden.
+O8. Scenario format versioning: v1 is the only version this phase, but the
+    reader's version check and the writer's stamp must exist from day one, or
+    the first change breaks every saved file silently.
+    DONE AT G1, and the additive policy is the part G2-G6 have to keep: adding
+    an optional key or section leaves format_version = 1 because the reader
+    ships with the writer; removing or renaming a key, or changing a value's
+    meaning, bumps it. An old build must fail LOUDLY on a new spelling, which
+    is what the S8 strictness case asserts.
+O9. MomentAccumulator numerics - RESOLVED 2026-08-11 (decided by Lucas):
+    MOVE TO THE (count, mean, M2) WELFORD/CHAN FORM. The reason chosen, in
+    his words, is that the SHAPE OF THE DATA SHOULD NOT BE A FACTOR IN
+    PRECISION - which is exactly what separates the two forms, and it is a
+    property, not a number. Implemented at P9.8, which is where merge() is
+    written anyway; both halves of the change land together rather than
+    writing the merge twice.
+
+    WHAT THE TWO FORMS ARE. Both compute the same M2 = sum_k (x_k - xbar)^2,
+    and differ only in the route:
+      * (S1, S2) expands the square first, so M2 arrives as S2 - S1^2/N -
+        an answer of size N*sigma^2 obtained by subtracting two quantities of
+        size N*xbar^2. The ratio of operand size to answer size, (xbar/sigma)^2,
+        is a conditioning penalty the form INFLICTS on itself: M2 is perfectly
+        well conditioned, and only this route makes it look otherwise;
+      * Welford accumulates M2 directly (delta = x - mean; mean += delta/n;
+        M2 += delta*(x - mean)), so every operation is on the scale of the
+        DEVIATIONS and nothing large is ever subtracted from anything large.
+        Merging is Chan's parallel-axis combination,
+          M2 = M2_A + M2_B + delta^2 * N_A*N_B/N,  delta = mean_B - mean_A,
+        the correction being exactly the two partials' means each sitting off
+        the combined mean.
+
+    MEASURED BEFORE DECIDING (this container, 2026-08-11; the error law
+    predicted and then checked, not asserted). Relative error of the computed
+    variance against exact rational arithmetic goes as eps*sqrt(N)*(xbar/sigma)^2
+    for (S1,S2) and eps*sqrt(N) for Welford. Swept over ten orders of magnitude
+    at N = 2e5, measured against predicted:
+
+      spread/mean    (S1,S2)      Welford
+        1e-1          8e-13        1e-14
+        1e-3          2e-8         2e-14
+        1e-6          6e-2         1e-11
+
+    The Welford column is flat at the eps*sqrt(N) floor throughout; the (S1,S2)
+    column tracks (xbar/sigma)^2 exactly as the algebra says. On this engine's
+    OWN tallies the current form is fine - a deep-penetration tally has
+    sigma > xbar, which puts the factor below one, and both forms land at ~1e-15
+    - and that is the point of the decision rather than an argument against it:
+    the current form's accuracy is a function of the tally you happen to write,
+    and the replacement's is not.
+
+    COSTS, ACCEPTED, both measured rather than estimated:
+      (a) SPEED. Welford's add() is 1.36x the cost of (S1,S2)'s (2.64 ns vs
+          1.94 ns per update, g++ -O2 -march=native here) - a division and a
+          serial dependency against two independent adds. add() is called from
+          commit() once per history PER BIN, so at the cask's ~210 accumulators
+          it is ~0.15 us against a ~28 ms history: one part in 1e5. It only
+          grows teeth at G3's mesh sizes, and see the note added to O2 for why
+          that is a commit() problem before it is an accumulator one.
+      (b) CHURN. The documented convention is rewritten in moment_accumulator
+          .hpp's header block and in the write-up's statistics section (@eq:stats
+          and the #impl note that says every tally carries sum x_k and sum x_k^2).
+          Both are updated in the same commit as the code, per the standing rule.
+      (c) EVERY EXISTING ERROR BAR MOVES in its last ulps, on top of D4(a)'s
+          shift. Same reasoning as D4(a) and the same containment: it happens
+          ONCE, everywhere, at P9.8, and no committed test pins an error bar at
+          bit precision (the O1 sweep's finding, which P9.8 re-runs).
+    NOT A ROUTE, and ruled out by measurement rather than taste: keeping
+    (S1,S2) and making the accumulation compensated (Kahan/Neumaier). With S1
+    and S2 both PERFECT - computed in exact rational arithmetic and rounded once
+    - the final subtraction alone still leaves 1e-4 relative error at
+    spread/mean = 1e-6. The loss is in the formula, not in the adding, so no
+    summation trick reaches it.
+    Blast radius, for P9.8 to size against: 7 files use MomentAccumulator
+    (the four tally headers, binned_history_accumulator.hpp, simulation.cpp,
+    test_tallies.cpp), and 14 call sites outside it touch sum()/max_score(),
+    all but two in tests/engine/sim/test_run_setup.cpp. `sum()` is part of the
+    public reader surface and those call sites decide whether it survives the
+    change or is replaced by mean()*count().
+    V-P9a compares the stored moments as well as the means, so the new form is
+    pinned by the thread-invariance gate either way - note that the FIELDS it
+    compares change with the form, and the gate's wording is updated with it.
+
+
+
+STAGE G6 - DETAILED IMPLEMENTATION PLAN (part 6 of Phase 9)
+==========================================================
+
+Initial readiness review: 2026-09-12, against e32c564, before G6a landed.
+R1-R10 below record that starting point; G6a's completed record supersedes
+the missing scene/compiled-view seam in R2/R3/R8. G6b, G6c, G6d, G6e and G6f
+each had their own current-code readiness review, condensed into their landed
+records below, and G6g's stands unspent at the foot of this file (G-R1 -
+G-R13, G-D1 - G-D10, against 29fe186). This section is a plan based on
+source and test inspection. No implementation, test run or new measurement is
+claimed. The earlier numbered decisions and landed records remain historical
+contracts; the refinements below say explicitly where G6 needs a more precise
+reading.
+
+Outcome: a user can navigate the scene, see recorded tracks and a labelled mesh
+slice belonging to the same run, inspect a voxel, and continue exploring after
+Stop or completion. The renderer remains a consumer of plain app data. The
+engine's transport, processes, tallies and numerical results do not change.
+
+[AT THE PHASE CLOSE-OUT (2026-09-21) G6g's readiness review was condensed too,
+so nothing in this record "stands unspent" any more; the bracket where it stood
+says where its full text lives. Its design rules G-D1 - G-D10 are kept, as this
+paragraph's own distinction requires.]
+
+[CONDENSED AT THE PHASE CLOSE-OUT (2026-09-21): the initial readiness findings
+G6-R1 - G6-R10, written 2026-09-12 against e32c564 before G6a landed, are
+spent. Every part they were written for has landed, and each part's own
+current-code readiness review superseded them in turn - which is what the
+paragraph above says they were for. What they found survives where the work
+went: the wireframe was already scenario-driven (G6a/G6b), the snapshot seam
+answered requests only on a callback and needed a bounded display cost (G6c),
+the compiled-tree view D11 promised is G6a's, and panel coverage alone could
+not satisfy a content gate, which is the finding G6g was built on. The one
+question they raised that outlived the phase is at O5 above and in
+future_work.txt as FW-11. Full text in git history at dce11c5.]
+
+DESIGN RULES FOR THIS STAGE (G6-D1 - G6-D8)
+------------------------------------------
+
+G6-D1. Three responsibilities, three existing homes. app/core owns camera
+math, scene descriptions, presentation rules and copied run data. app/src/ui
+owns widgets and input routing. app/src/render owns GL resources and drawing.
+Use small concrete objects and free functions; no generic scene graph, renderer
+plug-in system, per-vertex polymorphism or new dependency. Keep nse_app_core
+headless and covered by no_gui_includes. main coordinates these seams rather
+than becoming the camera, heatmap or track implementation.
+
+G6-D2. A result picture has one run identity. Build spatial invariants once
+from the controller's compiled setup and copy plain values across the boundary.
+Default to the run geometry whenever result overlays are shown. Offer a clearly
+labelled working-geometry preview with result overlays suppressed; pending edits
+must never relocate a recorded track. Before a run or without nuclear data,
+preview remains available. New/Open, failed compile and Apply reset the payload
+identity and selection coherently. Valid preview primitives must be finite and
+representable by the renderer; invalid edits get a message, not invalid GL data.
+
+G6-D3. Live reads stay inside the observer window. Finished-result reads are
+allowed only in the controller after wait()/collection, using the same pure
+copy functions as the publisher. This refines the G5 limitation in R4 without
+widening the engine API. Refresh only the requested view, not the simulation.
+Coalesce edits to at most one refresh per frame; retain a pending request if
+the run completes between request and callback. Failed runs are labelled as
+failed, with no new finished-result reads or export enabled by this feature.
+Bundle new selection fields coherently so an axis, plane and voxel cannot be
+read as a combination the UI never requested. Keep the request lock separate
+from filling/publishing; never hold it during a mesh walk or GL work.
+
+G6-D4. Bound the display work, and describe what was sampled. Keep the existing
+full-resolution copy functions and their CSV identity tests. Add an explicit
+display request budget, defaulting to the old full-resolution behaviour for
+existing callers; the GUI requests a finite cap. Use a deterministic regular
+sampling of original voxels, carrying original indices, full dimensions and
+shown/total counts. Each displayed value and R remains an actual voxel's value
+and R. No averaging of moments, invented error bars or claim that sampled
+values preserve a plane integral. One selected original voxel is copied exactly,
+including its spectrum in mode B, independently of the sampled picture.
+Sampling can miss a narrow feature: label the reduced picture accordingly,
+and never use its extrema as the extrema of the full mesh. Select indices
+BEFORE reading values; copying the full plane and shrinking it afterwards does
+not address R7. Mode B still costs up to (shown voxels + one selected voxel)
+times its bin count in bin reads. Measure that dimension too; the voxel cap
+is not a claim of constant callback time for every permitted spectrum.
+
+The initial GUI ceiling is 65,536 displayed voxels per plane, a planning choice
+to be measured in G6c, not a performance result or a scenario-format constant.
+The sampler must respect it on non-square and one-cell-wide planes as well as
+square ones. Bound the selected spectrum by the compiled bin count and report
+CPU staging and GPU storage alongside the existing engine footprint, without
+claiming that run_footprint already includes either. Any change to the ceiling
+is recorded with the measurement that motivated it. Full-resolution CSV stays
+on the engine writer and never exports the sampled texture.
+
+G6-D5. Camera, shells, tracks, quad and picking use one transform in cm. Camera
+input is plain deltas plus viewport dimensions in the core; ImGui/GLFW types
+stay outside. Orbit/pan/zoom affect the view, not particle coordinates. Reset
+frames the active scene bounds for the actual aspect ratio. Guard degenerate
+extents, poles, zoom and near/far planes. Check conversion to GPU float data;
+use a common scene origin/scale if required by range, never independently
+rescale an overlay. No automatic spin after the interactive camera lands.
+
+G6-D6. Track appearance is presentation only. Use flat segment buffers with
+explicit track boundaries, species colours and end-vertex energy intensity.
+Never join two tracks or interpolate an energy across a collision as though
+that were the scored segment. TrackEnd and truncation are separate metadata,
+shown in inspection with track_end_name(), not guessed from the final energy.
+Fade is an optional display animation using elapsed presentation time, with
+pause/reset; the recorder stores no physical time. Disable fade by default so
+a frozen set remains useful throughout a long run. Changing fade or camera
+does not copy tracks or rebuild positions. Show the history gate, kept/recorded
+counts, recorder drops and display omissions as distinct quantities.
+
+G6-D7. The heatmap and its legend share one colour lookup table, uploaded to
+the shader from core data. Define monotonicity as monotonic normalised scalar
+position and luminance, not every RGB channel. Linear/log scaling, endpoints,
+constant ranges, zero, non-finite values and unavailable measurements have
+explicit tested results. Log zero is a labelled under-range value; no invented
+positive dose. Use nearest-voxel sampling for quantitative inspection, with the
+exact selected voxel shown separately when the picture is sampled. Colours do
+not replace units, the history count or uncertainty/diagnostic labels.
+
+G6-D8. Rendering tests prove content as well as absence of GL errors. CPU
+helpers are tested headlessly; GL checks run in app-smoke on the supported
+windowed runners. Use synthetic known tracks and a non-symmetric mesh image
+through the production draw path to check transforms, axis orientation, colour
+endpoints and stale-buffer clearing. Compare selected pixels/regions with
+tolerances, not a driver-dependent whole-image golden. Keep a real scenario
+integration arm too. Panel coverage alone cannot satisfy the content gate.
+
+SEVEN PARTS, EACH WITH ITS OWN REVIEW AND ACCEPTANCE GATE
+---------------------------------------------------------
+
+  Part   Outcome                              Depends on   Original scope
+  G6a    Scene identity and compiled view DONE G5           P9.17 / D11
+  G6b    Interactive camera, acceptance open  G6a          P9.17
+  G6c    Responsive, bounded snapshot views DONE G6a       P9.18 / P9.19
+  G6d    Track pictures and controls          G6b, G6c     P9.18
+  G6e    Heatmap values and colours DONE       G6b, G6c     P9.19 / V-P9f
+  G6f    Heatmap drawing and inspection DONE + REVIEWED  G6e  P9.19
+  G6g    Integration and Phase 9 close-out REVIEWED  G6d, G6f  P9.20 / V-P9a..j
+
+[CONDENSED: the suggested implementation order, the per-part commit shape and
+the scoping of the G6-S1 - G6-S17 identifiers were instructions to the
+implementer and are spent - the order actually taken is the table's, and every
+part's work packages are named in its record below. G6e and G6f remained one
+user-facing heatmap feature, as that paragraph said they would. Full text at
+dce11c5.]
+
+G6a (G6-S1/S2) is complete. Its outcomes, review and acceptance evidence
+live in `plan_finished.txt`; G6b and G6c consume its copied scene seam.
+
+G6b - CAMERA AND VIEWPORT INPUT
+...............................
+
+Status: G6-S3/S4 IMPLEMENTED (2026-09-14) and review-fixed (2026-09-15). The
+gate stays OPEN for native hands-on acceptance only. [CONDENSED 2026-09-15:
+the readiness findings B-R1..B-R6, the full B-D1..B-D7 contracts and the
+per-run validation log were spent once the part landed. They survive in git
+history at 2333910 (readiness) and 8673439 (implementation). What remains
+here is what later parts depend on, the evidence, and the open check.]
+
+As landed:
+  - app/core/camera: right-handed z-up world in cm, double pose (target,
+    distance, yaw, pitch), 45-degree vertical field of view. Reset fits the
+    AABB's enclosing sphere with a 10% margin at any aspect. Orbit, pan and
+    multiplicative zoom are bounded; clipping is recomputed from the actual
+    eye. Invalid bounds or input never poison the pose, and an invalid frame
+    is an explicit unavailable result. No elapsed-time motion.
+  - app/core/viewport_input: checked logical-to-physical target sizing
+    against all three GL size limits, presentation identity (compiled run_id,
+    or preview generation), reset-versus-preserve policy, latched gesture
+    ownership and cancellation, and the value-plus-mapping upload key.
+  - ui/ViewportPanel: one InvisibleButton over the image, wheel ownership,
+    Reset view and gesture help. Window focus is GLFW's persistent state,
+    passed in by main, not ImGui's one-frame focus-loss flag. Deferred
+    unavailable messages keep the image/window clip after End().
+  - main builds the UI, then selects the scene, resolves the camera, uploads
+    changed geometry and renders the FBO before ImGui submits, so New/Open and
+    preview changes draw in the same frame. SceneView consumes a CameraFrame;
+    its spin and local camera are gone.
+  - No engine, transport, publisher or simulation-state change. ARCHITECTURE,
+    README and docs/edge_cases.txt carry the seams, controls and display limits.
+
+Contracts later parts consume (identifiers kept from the full record):
+  B-D3. One render mapping p_render = (p_cm - origin)/scale, derived from the
+        active bounds and independent of gestures. G6d/G6f uploads go through
+        the core's checked conversion with this mapping and clear/re-upload
+        when it changes. Never show a representable subset as the whole
+        picture. Camera gestures change uniforms only.
+  B-D4. Reset frames the selected shell bounds. G6d/G6f widen it by passing
+        the union with visible track/slice bounds through the same bounds
+        input. Identity is never a pointer or cylinder equality.
+  B-D5. A left click without a drag is reserved for G6e picking, which uses
+        the retained ResolvedViewport (CameraFrame plus logical image rect) and
+        viewport_ray(). Screen mapping is image-relative, top-left origin;
+        the flipped image UVs account for FBO orientation exactly once. No live
+        scene pointer survives a frame.
+  B-D7. --camera-smoke (requires --frames) is the windowed instrument G6g
+        extends for tracks and heatmaps. It is in ci.yml and every app-smoke
+        runner body.
+
+Evidence (final code, including the review fixes):
+  - 13 headless camera/viewport Catch cases, 1742 assertions. Catch floor 748,
+    threaded floor 39. nse_viewport_checks drives the real ImGui panel with
+    no window or GL: focus 50 checks, clipping 60, each shown to fail against
+    the pre-fix panel. App-ON builds add the ten app cases to the process
+    floor of 38.
+  - --camera-smoke: 15 stages (orbit, pan, zoom, reset, resize, a mapping
+    change with identical cylinders, whole-buffer refusal, recovery), 128/128
+    projected regions in every drawable stage, at 2x on macOS and 1x on Linux.
+  - Default ci-mac.sh PASSED: Release app ON 802/802, app OFF 792/792, Debug
+    app ON 802/802, CLI and cross-thread CSV checks, both smoke data arms.
+  - Default ci-linux-docker.sh PASSED, run after the Mac runner finished:
+    Release app ON 804/804, app OFF 794/794, Debug app ON 804/804, the same
+    checks, and lint (clang-format 22.1.8, ruff, all three thread-safety
+    drivers).
+  - Not run: Windows, Debug app OFF, the sanitiser leg. Those and any other
+    pre-merge platform checks belong to Lucas.
+
+Open gate - native hands-on acceptance (the only thing left in G6b):
+  Computer Use could not drive the unbundled nse_app, so nothing here has been
+  checked by hand. On a real Mac: mouse and trackpad orbit/pan/zoom, Retina
+  legibility, docking resize, tab hiding, modal blocking, reset after
+  New/Open/Apply, numeric edits that must not move the camera, and scrolling
+  over the window while another app has focus (must not zoom). Record what
+  was checked, then move this record to plan_finished.txt. G6b closes P9.17's
+  camera work, not all of V-P9f or Phase 9.
+
+G6c - INTERACTIVE SNAPSHOTS, WITH BOUNDED COST
+...........................................
+
+Status: G6-S5/S6/S7 IMPLEMENTED (2026-09-15), reviewed twice and review-fixed
+(2026-09-15, 2026-09-16). The gate stays OPEN for the platforms this container
+cannot run. [CONDENSED 2026-09-16: the readiness findings C-R1..C-R8, the full
+C-D1..C-D7 contracts, the per-run validation log and changes.txt itself were
+spent once the part landed. They survive in git history at 36b68cb (readiness),
+b274e87 (implementation), 17b3545 (the change log), 6d8dc34 and 584b569 (the
+two reviews). What remains is what later parts depend on, the evidence, and
+what has not been checked.]
+
+As landed:
+  - ONE COHERENT REQUEST. `SnapshotRequest` gained a display budget and a voxel
+    selection and travels as one value under its own small mutex, copied once at
+    the top of `on_progress`; the publisher's three relaxed atomics are gone.
+    That mutex is not the publish one and the two are never nested, so a frame
+    never waits on a fill and a merge never waits on a frame. The controller
+    keeps the standing request and still resolves the default plane, so G5d-D8's
+    axis-versus-plane distinction is intact. An axis CHANGE spends the selected
+    voxel (`row`/`col` index different grid axes on each); the PLANE moving
+    along one axis does not, which is what lets a crosshair hold still while a
+    user steps through a stack. Both doors that carry an axis go through one
+    private definition, `set_mesh_axis`.
+  - THE FINISHED-RUN REFRESH. `poll()` services at most one refresh per frame
+    for a collected, readable, finished run, through the same pure fill
+    functions the publisher uses and with the retained `progress_`, so the run's
+    own numbers come back bit-identical. A failed run refreshes nothing. One
+    pending flag, set by any request and cleared by a refresh, by `start()` and
+    by `drop_run()`, so a run whose selection moved gets exactly one refresh
+    when it ends. The track budget refreshes the same way off
+    `setup_->recorder()` (G6d needs this) and keeps the publisher's copy-once
+    rule: vertices are re-taken only when the standing copy cannot answer.
+  - THE BOUNDED PLANE COPY. Indices are chosen before any value is read;
+    `choose_mesh_display` and `sampled_index` are pure and separately driven.
+    Neither extent falls to zero while the other has room, the first and last
+    voxels of each axis are always shown, and each shown entry is an actual
+    voxel's value and R. The snapshot carries original in-plane indices, full
+    extents, shown counts and a `sampled` flag. Zero budget is an empty picture;
+    the no-cap default is what every pre-G6c caller had. The initial
+    65,536-voxel GUI ceiling is one constant (`kDisplayVoxelCeiling`), set by no
+    panel in this part.
+  - THE EXACT SELECTED VOXEL, independent of the sampled picture: value, R,
+    (i, j, k) and centre from the tally's own grid, plus mode B's per-bin flux
+    and errors and the worst-contributing diagnostic labelled as one. Mode A
+    says in words that it holds no spectrum; the engine's refusal is answered,
+    never provoked.
+  - NO ALLOCATION PER VOXEL: `voxel_spectrum`'s returned vector is gone from the
+    fill, replaced by a caller-owned workspace that also reports the voxel and
+    bin reads made. The fold, its order, the edges and the worst-contributing
+    rule are unchanged, so the identity against `write_mesh_slice_csv` is still
+    a comparison.
+  - No engine change, no renderer, no colour table, no GL. The display budget
+    does not reach `export_results`; the full-resolution CSV is byte-identical
+    with a budget set.
+
+Contracts later parts consume:
+  C-D1. The request is ONE value behind ONE lock. A control G6d/G6e/G6f adds
+        goes into `SnapshotRequest` and gets a NAMED controller call; it never
+        becomes a second atomic, and a panel never assembles a combination out
+        of fields the UI did not ask for together.
+  C-D2. `poll()` is where a finished run's view is refreshed and `can_refresh()`
+        is the fence - not `busy()`, a compiled setup, a publisher, a result and
+        state `finished`. G6d's track-budget control and G6e's picking both ride
+        it; neither may read the master tallies or the recorder anywhere else.
+  C-D3/C-D4. A drawn mesh picture may be SAMPLED. Its extrema are the shown
+        voxels' and never the plane's, `row_index`/`col_index` are what name a
+        voxel downstream, and the exactly copied `selected` voxel - not the
+        picture - is what a picking seam reads.
+  C-D5. The full-resolution CSV stays on the engine's writers. No colour, log
+        scale, normalisation or texture packing happens inside the observer
+        window: the publisher copies numbers and G6e/G6f convert.
+
+Evidence:
+  - Twelve new headless Catch cases. Catch floor 748 -> 760, [threads] floor
+    39 -> 41, both recomputed with `--list-tests` rather than nudged.
+  - THE CEILING IS A PLANNING CHOICE THAT WAS MEASURED, not a result. On this
+    container at one thread and chunk 8 over the photon-only cask with tracks
+    on, the hidden `[measure]` instrument (which gates nothing) puts the flat
+    1000x2000x1 mode-A mesh - 2,000,000 voxels, the largest plane the default
+    accumulator cap permits - at a mean 37.7 ms per callback and 32.0 MB of CPU
+    staging, and the same run capped at 65,536 voxels at 3.53 ms and 1.05 MB.
+    Mode B costs about eight times mode A per voxel (128x128x1 over 14 bins:
+    7.02 ms full, 1.85 ms capped at 4,096 with a selected spectrum); the
+    committed cask's 8x8 slice is 18.8 us. So: affordable in mode A, and a
+    mode-B panel should ask for fewer. Measured at implementation and NOT
+    re-measured at either review.
+  - ARCHITECTURE.md's two app/core rows and the data-flow note updated in the
+    same change; docs/edge_cases.txt's half-changed-request and slice-moved-
+    after-a-run entries REPLACED rather than appended to, the track-budget entry
+    rewritten, and a G6c section added.
+  - At implementation: default `scripts/ci-linux.sh` PASSED, all five jobs, and
+    the sanitiser leg's `tsan` job PASSED on the same tree (41/41 threaded
+    cases, no race, plus the short threaded `nse_cli` run). At each review:
+    engine-headless Release app OFF 806/806, the `[app]` tag green in Debug, and
+    lint at the first. Every defect fix was confirmed to FAIL against the
+    unfixed code before it went in; neither review re-ran tsan, both being
+    app/core only.
+
+Reviews of the landed part (two passes, three defects, one missing case):
+  - The numerical path was DRIVEN rather than read: the mode-B fold, its
+    worst-contributing rule and its per-bin values match `write_mesh_slice_csv`
+    exactly on all three axes; the sampler holds over every plane shape to
+    48 x 48 at every budget to 80 and over the extremes to 2^40, against its
+    four stated rules plus MAXIMALITY; and a refreshed finished-run frame is
+    field-for-field identical to a publisher-filled one over mode A/B and tracks
+    on/off.
+  - THE THREE DEFECTS WERE ONE FAMILY - a rule about the AXIS that each door
+    spelled for itself, so the two doors ran two rules and neither matched the
+    one written down. The lasting lesson is the fix: one private definition, not
+    a third spelling. Separately, `refresh_frame()` re-took the whole track set
+    on EVERY refresh, dropping on the UI thread the copy-once rule the publisher
+    keeps on the worker's. The missing case was the half of C-D2 that shipped
+    untested - the committed cask records no tracks, so the finished-run TRACK
+    refresh was never entered while docs/edge_cases.txt said it was pinned.
+
+Left for later parts (checked, deliberately not changed; three of these came
+due at G6d and their disposition is recorded beside them):
+  - The publisher's per-field `request_mesh_slice`/`request_track_budget`
+    survive as setters only cases call. Safe, but a second way to say what C-D1
+    says travels as one value; G6d decides whether the publisher keeps a request
+    surface at all. CLOSED AT G6d-D7: both are retired, the two cases go through
+    `set_request`, and no behaviour moved with them.
+  - `refresh_pending()` stays true forever after a run that THREW (its own case
+    pins that). No panel reads it; the honest fix is panel-side. CLOSED AT
+    G6d-D6, panel-side as predicted: the Tracks panel's derived state reads the
+    RUN STATE and labels a failed run failed, so no label hangs on that flag.
+  - `start()` calls `poll()`, so one wasted fill is possible per Run press.
+    Clearing the flag earlier would lose a refresh owed to the still-finished
+    run when the press is REFUSED. STILL OPEN, and still deliberate.
+  - `TracksSnapshot::complete` reads false on a collected run cancelled before
+    the freeze until a refresh flips it, so one finished state has two answers.
+    No panel reads it; fixing it per frame would put work in `poll()` nothing
+    asked for. HALF-CLOSED AT G6d-D6: the panel that now reads it reads the RUN
+    STATE beside it, so a collected run reads `cancelled` rather than
+    `arriving`, with its own case. THE OTHER HALF - "until a refresh flips it",
+    named right here - was left standing and is what the G6d REVIEW fixed: the
+    refresh now carries the flag rather than stamping it, so one finished state
+    has one answer. The entry was right that fixing it per frame would put work
+    in `poll()`; the fix is not per frame and adds none.
+  - The mode-B fold is compared with the CSV writer only through the reviews'
+    probes; the committed identity case is mode A. Worth a case when G6e gives
+    mode B a panel.
+  - The Tallies panel no longer warns when the request and the drawn picture
+    disagree. That window survives on a LIVE run between a request and the next
+    callback, and on a FAILED run, which `can_refresh()` refuses forever - but
+    the label prints the FRAME's own plane in both, and the export is refused in
+    both.
+
+Open gate - what has NOT been run here:
+  - The Mac runner, the Windows runner and the `asan-ubsan` job are Lucas's, as
+    they were at G6b. The app-ON arms were not re-run after either review (no
+    `wayland-scanner` for GLFW here); the reviews' changes are app/core plus one
+    test file, which the headless arms build and run.
+  - Debug app OFF is green for the `[app]` tag only - the engine and physics
+    half of that leg was not completed here, and CI should supply it.
+  - G6b's own native hands-on acceptance is still open and unaffected by this.
+
+G6d - TRACK RENDERING AND INSPECTION
+...................................
+
+Status: G6-S8/S9 IMPLEMENTED (2026-09-16), reviewed and review-fixed
+(2026-09-17). The gate stays OPEN for the platforms this container cannot run.
+[CONDENSED 2026-09-17: the readiness findings D-R1..D-R9, the full D-D1..D-D8
+contracts and changes.txt itself were spent once the part landed. They survive
+in git history at 90564d6 (readiness), 6864356 (implementation), e479272 (the
+change log) and aee23c3 (the review). What remains is what later parts depend
+on, the evidence, and what has not been checked.]
+
+As landed:
+  - THE CORE HALF (app/core/track_view). `build_track_segments` turns one
+    immutable `TracksSnapshot` plus the active `RenderMapping` into a FLAT
+    GL_LINES buffer: a segment is two consecutive vertices of ONE track, both of
+    its ends carry that segment's own end-vertex energy and species colour, and
+    the track's ORDINAL rides every vertex so fade and intensity are uniforms
+    rather than rebuilds. A line strip would interpolate an energy across a
+    collision, which is the reading test_track_flight.cpp asserts is wrong. A
+    one-vertex track contributes no segment and is counted; a zero-length one is
+    kept as the recorder recorded it; one unrepresentable vertex refuses and
+    clears the WHOLE buffer with a message, prefix included. Beside it: one
+    species colour+name table read by the legend and the GPU alike, the
+    logarithmic intensity rule with both clamps and every degenerate range
+    answered, `visible_tracks` (the draw-time visibility decision),
+    `TrackUploadKey` (which RETAINS the payload it compared), the fade clock and
+    its uniforms, and `tracks_view` - the derived panel state.
+  - THE FRAMING UNION IS A PER-RUN CONSTANT. `RunScene` gained `framing`, the
+    union of the shell bounds and the mesh box, built once in
+    `read_run_scene` and carried on `SceneSelection`; main hands THAT to
+    `ViewportState::resolve`. No payload reaches the camera, which is what
+    D-R3 found `resolve` would otherwise punish on every arrival, re-copy and
+    budget change. A vertex outside those bounds is DRAWN and simply is not
+    framed by Reset - a documented limit, not a surprise.
+  - TWO INVARIANT FIELDS. `read_invariants` reads the source's top energy
+    (`energy_MeV`, or `watt_e_max_MeV` under a Watt spectrum) and the
+    scenario's `energy_cutoff_MeV` off the compiled run. Per-run and constant,
+    so a track cannot change colour because the display budget moved.
+  - THE RENDERER (app/src/render/scene_view). A second VAO/VBO and a second
+    shader inside the object that already owns the FBO, drawn with the same
+    MVP into the same depth buffer; blending is enabled for the track pass
+    alone and the saved state is restored exactly as before. The two GL size
+    conversions refuse the same way `set_cylinders` does, and the two buffers
+    carry SEPARATE messages - a refused track picture never blanks the shields.
+  - THE TRACKS PANEL, registered as the eleventh: the derived state's note, the
+    budget box (through the CONTROLLER's request, never the publisher), the
+    legend and the intensity endpoints as numbers, the fade controls, the
+    display cost NAMED as display cost (never `track_reserved_bytes`, which is
+    the ENGINE's reservation and is on the Run panel), and an inspection table
+    whose end reason is `transport::track_end_name` and whose start energy is
+    the entry vertex's.
+  - THE PUBLISHER'S PER-FIELD SETTERS ARE RETIRED (D-D7): `request_mesh_slice`
+    and `request_track_budget` are gone from `SnapshotPublisher`, the two cases
+    that used them go through `set_request`, and no behaviour moved with them.
+  - No engine change, no transport change, no publisher-behaviour change and no
+    numerical change. ARCHITECTURE.md and docs/edge_cases.txt carry the seams,
+    the limits and the measurement.
+
+Contracts later parts consume:
+  D-D2/D-D3. The segment buffer, the species table and the intensity rule are
+        ONE definition each. G6f's legend, its colour table and any later
+        filter read them rather than spelling a second; a segment's energy is
+        its END vertex's, everywhere.
+  D-D4. The track upload key is the RETAINED payload handle plus the run
+        identity plus the render mapping. Anything G6f adds that a camera
+        gesture must not rebuild goes into the BUFFER as an attribute and is
+        driven by a uniform - "uniforms only" is a claim about what is in the
+        buffer, not about the draw call.
+  D-D5. `RunScene::framing` is what Reset frames, and it is built where the
+        run's other spatial invariants are. G6f widens it there - never from a
+        payload, a slice or a budget.
+  D-D6. `TracksSnapshot::complete` is the RECORDER's fact - did it reach its
+        freeze - and it is what separates a cancelled picture from a finished
+        one. Nothing downstream of the publisher restates it; see the review.
+  D-D7. `set_request` / `request()` are the publisher's whole request surface.
+        A control G6e/G6f adds goes into `SnapshotRequest` and gets a NAMED
+        controller call (C-D1), and never a setter of its own.
+  Blending is on for the track pass and off for the wireframe; ordering a
+        TRANSPARENT slice against the two is G6f's S13 and is not settled here.
+
+The review (2026-09-17) - one defect fixed:
+  - A CONTROL RELABELLED A CANCELLED RUN'S PICTURE. D-D6 reads
+    `TracksSnapshot::complete` to tell "the run ended before the recorded set
+    was complete" from "the recorded set is complete", and D-R9 closed only the
+    half where a panel reading it RAW says "arriving" about a run that has
+    ended. The other half was open, and G6c's own notes had named it - "until a
+    refresh flips it" - while recording it closed: `RunController::refresh_frame`
+    stamped the flag TRUE on every re-copy, so the first control to move after a
+    cancelled run - the Tracks panel's own budget box, a plane, an axis, a voxel
+    - turned one sentence into the other, and into "no tracks were recorded -
+    every history this run transported was outside the recorder's history gate"
+    when the cancel landed before the first chunk merged. Latent until G6d,
+    which is the part that made the flag a sentence on screen.
+  - Fixed where the claim is made rather than where it is read: the flag is a
+    fact about the RECORDER, a re-decimation of that same recorder cannot change
+    it, so the refresh CARRIES it. With no standing copy the retained progress
+    answers - only a cancel lands a recording run at the refresh with nothing
+    copied.
+  - The same clause was the "is the standing copy current" test, using
+    `complete` as a proxy for "taken of the final set" - false for a cancelled
+    run, so a stopped run re-copied its whole track set on the UI THREAD at
+    every unrelated refresh, the cost the G6c review removed for finished runs.
+    The proxy is gone: `can_refresh()` has joined the worker, so the standing
+    copy is of the final recorder whatever the flag says.
+  - One case added (tests/app/test_track_view.cpp), driven through a real
+    cancelled recording run with the history gate put out of reach so the freeze
+    cannot land first. Confirmed to FAIL against the unfixed code - the picture
+    read "empty" where it must read "cancelled" - and to pass after. Catch floor
+    771 -> 772, recounted; the `[threads]` floor is unchanged at 41 and no
+    process case is added. docs/edge_cases.txt carries both halves, and the G6c
+    entry that ran "the whole of the recorder's set" and "complete" together is
+    corrected where it stands.
+  - One stale number corrected in `ui.hpp`: the focus-cycle comment still said
+    the last panel is first named on frame 45, with "45 fails, 46 passes" beside
+    the G6d sentence saying 50.
+
+Left for later parts (checked by the review, deliberately not changed):
+  - The segment builder's end-vertex reading and its whole-buffer refusal; the
+    intensity rule and all seven degenerate ranges; the fade clock and its
+    uniforms; the upload key and what it is NOT moved by; `visible_tracks`; the
+    framing union; the renderer's two buffers, their separate messages and the
+    saved GL state; and the panel's distinct quantities. All correct as written.
+  - The intensity range is not IN the upload key. It is a function of the
+    invariants, which move only with the run identity that IS in the key, so the
+    coupling holds - but it is an invariant nothing asserts. A control that ever
+    makes the range a function of anything else must put it in the key.
+  - `SpectrumKind` is read with a ternary, not a switch, so a THIRD spectrum
+    kind would silently take `energy_MeV` as the range's top. Two kinds exist
+    today; adding one means revisiting `read_invariants`.
+  - `app/core/track_view.hpp` includes `run_controller.hpp` for `RunState`
+    alone, and `scene_view.hpp` includes track_view.hpp - so the renderer
+    transitively sees the controller's header. A header-dependency smell, not an
+    interface one: the renderer touches only `TrackSegments` and
+    `TrackFadeUniform`.
+  - `glBlendFunc` is set for the track pass and not saved/restored (the ENABLE
+    is). Safe today because ImGui's backend sets its own each frame, and it is
+    the same function ImGui uses; G6f's transparent-slice ordering is where this
+    is settled.
+  - A refused track buffer still reports its display cost on the panel, as the
+    cost the picture WOULD have. The viewport carries the refusal message.
+  - `start()`'s one wasted fill per Run press (a G6c carry-over) is unchanged
+    and still deliberate.
+
+Evidence (figures from the reviewed tree, on this container):
+  - Twelve headless Catch cases in tests/app/test_track_view.cpp - eleven from
+    the implementation, one from the review. Catch floor 760 -> 771 -> 772, each
+    step recounted with `--list-tests` rather than nudged. The `[threads]` floor
+    does NOT move and the contract says so: nothing added is threaded.
+  - `--camera-smoke` grew three stages in place - no new flag, no job-body edit,
+    no `ci parity` change (D-R7). A synthetic payload of KNOWN geometry (a
+    neutron up the fixture's axis, a photon that bends, a one-vertex electron)
+    is drawn through the production path and checked by the track's OWN colour
+    in projected pixel neighbourhoods, plus the upload count holding still
+    across a camera gesture between the payload arriving and being dropped.
+    Under xvfb + llvmpipe: 18/18 stages, 128/128 projected regions, 330 track
+    pixels at stage 15, 284 after the gesture, 0 after the drop.
+  - MEASURED, and it gates nothing (the hidden `[measure]` instrument). The
+    segment build at the recorder's DEFAULT caps (8 tracks, 20,000 vertices) is
+    0.74 ms and 1.28 MB staged; a payload a hundred times larger (800 tracks,
+    2,000,000 vertices) is 127 ms and 128 MB. Per EVENT and not per frame - the
+    buffer is rebuilt only when the upload key moves.
+  - Default `scripts/ci-linux.sh` PASSED, all five jobs: build-test (Release,
+    -Werror, app ON) 828/828, engine-headless (app OFF) 818/818, debug-build
+    (Debug, -Werror, app ON) 828/828, the CLI and cross-thread CSV checks, all
+    three app-smoke arms with ELEVEN panel bodies reached in each and zero GL
+    errors (data present, data absent, `--camera-smoke`), and lint
+    (clang-format 22.1.8, ruff 0.16.1, all three thread-safety drivers: 218
+    classifier assertions, 124 engine sources, 75 self-test assertions). The
+    implementation's own five-job run, at 827/827 and 817/817 before the
+    review's case, is at 6864356.
+  - AND THE END-TO-END PATH WITH A REAL RECORDER, which the committed cask
+    cannot exercise (`[tracks] enabled = false`, D-R8): the app was driven
+    headlessly over a tracks-enabled copy of it, `--frames 400 --autorun 8`, and
+    the run FINISHED 8/8 with every panel drawn and no GL error. That exercises
+    the glue - recorder to publisher to payload to buffer to upload - and it is
+    not a content check: the drawn pixels are checked by `--camera-smoke`'s
+    synthetic payload and the built buffer by the headless cases. Run at
+    implementation; the review changed no code that path touches.
+
+Open gate - what has NOT been run here:
+  - The Mac runner, the Windows runner and both sanitiser jobs are Lucas's, as
+    they were at G6b and G6c. The Linux DOCKER runner was not run either - this
+    container has no Docker daemon - so what ran here is the NATIVE Linux
+    runner, whose five job bodies are the ones the Docker pair re-enters.
+  - The tracks-enabled derived smoke fixture (G6g's S14) and the layout
+    migration for an existing `imgui.ini` (G6f's S13, O7) stay where they are
+    and are NAMED rather than inherited: the Tracks panel is reachable in a
+    FRESH layout, which is what the smoke exercises.
+  - G6b's native hands-on acceptance and G6c's platform runs are still open and
+    unaffected by this.
+
+G6e - HEATMAP VALUES, COLOURS AND PICKING
+.......................................
+
+Status: G6-S10/S11 IMPLEMENTED (2026-09-17), reviewed and review-fixed
+(2026-09-17). The gate stays OPEN for the platforms this container cannot run.
+[CONDENSED 2026-09-17: the readiness findings E-R1..E-R11, the full E-D1..E-D9
+contracts and changes.txt itself were spent once the part landed. They survive
+in git history at 7f8b278 (readiness), 22d9df5 (implementation) and d55f5d7
+(the change log). What remains here is what G6f depends on, the evidence, and
+what has not been checked.]
+
+As landed:
+  - THE PLANE, IN ONE FILE (app/core/mesh_plane). `plane_to_grid` is PROMOTED
+    out of run_snapshot.cpp's anonymous namespace and `fill_mesh_slice`'s own
+    in-plane extent switch went with it, so the two halves of one sentence
+    cannot disagree; `mesh_planes` reads the same `plane_extent`. Both callers
+    keep the counts they read before - the fill bounds its walk with the GRID's,
+    the panel answers from the INVARIANTS' - because the promoted function takes
+    counts rather than an object. Beside it: which WORLD axis a row, a column
+    and the slice normal run along (the fact E-R2 found nothing stated), the
+    plane's world rectangle and per-voxel spans off ONE `MeshPlaneGeometry`
+    value, `mesh_plane_point`/`mesh_voxel_centre`, the CELL GRID a picture is
+    made of, `nearest_shown`, and `pick_mesh_voxel`.
+  - THE GEOMETRY READS ONE COPY OF THE COUNTS, `invariants.scene`'s, and a case
+    requires the invariants' mirror to equal it - so E-R1's duplication is
+    pinned rather than tolerated.
+  - A SAMPLED PICTURE IS A GRID OF CELLS AT ITS VOXELS' TRUE POSITIONS (E-D5).
+    Each cell is the block between the midpoints of neighbouring shown indices,
+    clipped to the box; the unsampled case IS exactly one cell per voxel, with
+    no special path, because the midpoint between consecutive centres is the
+    voxel face. One shown index covers the whole plane; none is empty.
+  - PICKING GOES THROUGH THE GRID (E-D6). Ray -> mid-plane -> the ORIGINAL
+    (row, col) by the grid's own uniform arithmetic, with every miss ANSWERED:
+    parallel, behind the eye, outside the rectangle, degenerate box, plane out
+    of range, no mesh. The FBO's flip is accounted for exactly once - the round
+    trip project -> viewport_ray -> voxel returns the voxel it started from,
+    and the case FAILS when a second flip is applied (checked by applying one).
+  - THE COLOURS AND THE SCALE (app/core/heatmap_view). One 256-entry table with
+    exact ends, monotone in normalised position and in LUMINANCE - by
+    CONSTRUCTION, since luminance is linear in the channels and the anchors are
+    lerped - plus the two off-ramp colours, measured 0.175 and 0.337 from the
+    nearest entry. The scale turns a value into a position in [0, 1] or into an
+    explicit no-value or under-range marker, and the legend's ticks invert the
+    same rule with the range's own two numbers at the ends.
+  - THE DERIVED STATE takes the four inputs `tracks_view` takes plus a
+    `HeatmapDisplay` - the scale and the range, which are DISPLAY and
+    deliberately NOT in `SnapshotRequest` (C-D1 is what the fill must honour,
+    and a scale change reads no tally). Five emptinesses, five pictures; the
+    scalar-error diagnostic carries which number it is; the selected voxel is
+    exact, says whether the sampler showed it, carries the CELL drawn over it
+    and whether it is inside the shown range; mode B's spectrum goes through
+    `make_spectrum_series`.
+  - TWO NEW INVARIANT FIELDS, not one. The mesh's SPECIES (E-R7, as planned)
+    and - a deviation, recorded here rather than made quietly - the dose
+    table's NAME. E-D9 requires the legend to name the table, `FluxToDoseTable`
+    exposes no name at all (E-R8), and the only other route was parsing
+    `mesh_quantity`, which is the machine string a panel must not read.
+  - TWO HOUSEKEEPING MOVES, both offered by this plan as optional. `RunState`
+    and `run_state_name` are in `app/core/run_state.hpp`, so `track_view` and
+    `heatmap_view` stop including `run_controller.hpp` for one enum and the
+    renderer stops seeing the controller transitively. And `SpectrumSeries`'s
+    construction is ONE function (`make_spectrum_series`), which the Results
+    panel's per-cell spectra and the heatmap's selected voxel both call.
+  - No panel, no renderer, no shader, no GL, no main edit, no engine change, no
+    publisher-behaviour change and no numerical change. ARCHITECTURE.md and
+    docs/edge_cases.txt carry the seams and the limits.
+
+Contracts G6f consumes:
+  E-D2/E-D5/E-D6 as landed. `MeshPlaneGeometry` is what a quad is placed with
+        AND what a click is answered against - one value, never two rules. The
+        renderer receives the cell spans as flat vertex data and places nothing
+        itself. A drawn cell's colour and the selected voxel's value may
+        legitimately differ on a sampled picture, and both travel.
+  E-D3/E-D4. The shader looks a POSITION up in `heatmap_color_table()` and
+        derives nothing. A scale change rebuilds the scalar stream only; the
+        cell positions are a SEPARATE stream that moves only with the plane,
+        the axis or the budget. A second colour table is the defect.
+  E-D7/E-D9. The diagnostic's name and the quantity's name are DATA. A panel
+        prints what it is handed; `mesh_quantity` is quoted verbatim and no
+        unit is invented.
+  The `HeatmapDisplay` is the panel's, and it does not travel to the publisher.
+        A control that DOES need a re-read still goes into `SnapshotRequest`
+        with a named controller call (C-D1, D-D7).
+  THE VIEW NAMES THE PLANE ITS NUMBERS ARE OF, which is the FRAME's and not the
+        standing request's, and carries the requested plane beside it as
+        `pending` with its own axis and index (see the review). S12's "label the
+        published plane while a new request is pending" is therefore a panel
+        printing two fields, not a panel comparing two sources.
+
+The review (2026-09-17) - one defect fixed:
+  - A FRAME ONE PLANE BEHIND THE CONTROLS WAS LABELLED WITH THE PLANE IT WAS
+    NOT. The publisher fills for the request standing at its last callback and a
+    plane control moves on the UI thread, so for a frame or two the slice in
+    hand is the PREVIOUS plane's - which `SnapshotRequest` already records as a
+    state a panel lives with ("a valid slice of the wrong plane"). The view
+    built its geometry from the REQUEST while taking every number from the
+    SLICE, so `mesh_picture_geometry` correctly refused the pairing and the
+    picture was left with no cells to sit in - while still reporting itself
+    `shown` with the note "Every voxel of this plane is shown", `index` naming
+    the requested plane and the selected voxel carrying the previous plane's
+    (i, j, k) and world centre under it. Reproduced on the review's container
+    before the fix, against the committed cask: a frame filled for z = 0 with
+    voxel (5, 6) selected, read back against a request for z = 4, gave picture
+    `shown`, `index` 4, `cells.available` false and a selected voxel at k = 0,
+    z = -126.875 cm - against the requested plane's mid-plane of 18.125 cm.
+  - Fixed where the sentence is made rather than where it is read: the axis, the
+    index, the plane count, the world rectangle and the cell grid are all read
+    off the SLICE, so the picture is placed where its own numbers are; the plane
+    still on its way is carried as `pending` + `requested_axis`/`requested_index`
+    and the note gains a second sentence naming both. Nothing is blanked - the
+    published plane stays on screen, which is what S12 wanted.
+  - One case added (tests/app/test_heatmap_view.cpp), confirmed to FAIL against
+    the unfixed code on three assertions (`index`, `plane.index` and
+    `cells.available`) and to pass after. Catch floor 790 -> 791, recounted with
+    `--list-tests`; the `[threads]` floor is unchanged at 41 and no process case
+    is added.
+  - One header comment corrected: `heatmap_manual_range` said it refused a range
+    "when the top is not above the bottom", where the code accepts two equal
+    ends and marks them `constant` - the same answer a constant picture gets
+    from the automatic range, and what the case already asserted.
+  - docs/edge_cases.txt carries both.
+
+Left for later parts (checked by the review, deliberately not changed):
+  - The promoted mapping and its extent half, `plane_axes`, the voxel centre's
+    bit-for-bit agreement with the grid, the cell grid and `nearest_shown`'s tie
+    rule, and `pick_mesh_voxel`'s six answered misses: all read against
+    `sim::write_mesh_slice_csv`'s own mapping and `MeshGrid`'s own `voxel_of`,
+    and all correct as landed.
+  - The colour table's construction, its exact ends, the clamped lookup and the
+    two off-ramp colours; the scale rule and every degenerate input it answers.
+  - `make_spectrum_series` is behaviour-preserving for the Results panel: the
+    same `binned` test, the same reserves, the same staircase and the same
+    +inf rule, with the edge copy now taken from the span it was handed.
+  - `view.budget` is the REQUEST's and can be one frame ahead of the counts
+    beside it, the same way the plane could be. It is a control's own value and
+    a panel draws it as one (`tracks_view` does the same with `max_tracks`), so
+    it is left as it is.
+  - `kNoDisplayCap` reaches `view.budget` as `size_t(-1)`; the panel that prints
+    it is G6f's and the spelling of "no cap" is its choice.
+
+Evidence (the implementation, on its own container):
+  - Eighteen new headless Catch cases, nine per file. Catch floor 772 -> 790,
+    counted with `--list-tests` rather than nudged; the `[threads]` floor does
+    NOT move and the contract says so - nothing added is threaded - and no
+    process case is added.
+  - Default `scripts/ci-linux.sh` PASSED, all five jobs: build-test (Release,
+    -Werror, app ON) 846/846, engine-headless (app OFF) 836/836, debug-build
+    (Debug, -Werror, app ON) 846/846, the CLI run on examples/cask.nse and the
+    cross-thread-count CSV comparison, all three app-smoke arms with ELEVEN
+    panel bodies reached in each and zero GL errors, and lint (clang-format
+    22.1.8 over 300 files, ruff 0.16.1, all three thread-safety drivers: 218
+    classifier assertions, 124 engine sources, 75 self-test assertions). The
+    Release and smoke legs were RE-RUN after the last test edit so every figure
+    above is from one tree.
+  - The round-trip case was confirmed to FAIL with a second flip applied, so
+    the one claim that could pass vacuously does not.
+  - THE CEILING WAS NOT RE-MEASURED and nothing here claims it was: G6c's
+    publication figures stand as G6c's, and E-D5's own cost (the cell grid and
+    the scalar stream) is measured at G6f with the hidden `[measure]`
+    instrument, where there is a picture to measure.
+
+Evidence (the review, on its own container - a SECOND one, so the numbers below
+are not the implementation's re-quoted):
+  - One case added. Catch floor 790 -> 791 and the `[threads]` floor unchanged
+    at 41, BOTH recounted here with `--list-tests` (791 test cases, 41 matching
+    `[threads]`). No process case is added.
+  - Default `scripts/ci-linux.sh` PASSED, all five jobs, on the REVIEWED tree:
+    build-test (Release, -Werror, app ON) 847/847, engine-headless (app OFF)
+    837/837, debug-build (Debug, -Werror, app ON) 847/847, the CLI run on
+    examples/cask.nse and the cross-thread-count CSV comparison, all three
+    app-smoke arms with ELEVEN panel bodies reached in each, zero GL errors and
+    18/18 camera-smoke stages at 128/128 projected regions, and lint
+    (clang-format 22.1.8 over 300 files, ruff 0.16.1 over 55 files, all three
+    thread-safety drivers: 218 classifier assertions, 124 engine sources over 47
+    translation units, 75 self-test assertions). The C++ jobs and the lint job
+    are from one tree; lint was re-run on it with the PINNED tools named to the
+    script, because this container's `ruff` on PATH is 0.15.8.
+  - The new case was confirmed to FAIL against the unfixed code on three
+    assertions and to pass after, so it is a test result rather than a comment.
+  - NOTHING WAS MEASURED HERE. No timing, staging or ceiling figure is claimed
+    by the review; the implementation's are its own and G6c's still stand.
+
+Open gate - what has NOT been run here:
+  - The Mac runner, the Windows runner, the Docker runner and both sanitiser
+    jobs are Lucas's, as they were at G6b, G6c and G6d.
+  - G6e alone does not close P9.19, and the colour half of V-P9f is green only
+    for the CORE rules it names (table endpoints, luminance order, scale,
+    ticks); the picture a user sees is G6f's.
+  - G6b's native hands-on acceptance and the earlier parts' platform runs are
+    still open and unaffected by this.
+
+CARRIED INTO G6f AND CLOSED THERE
+---------------------------------
+
+  * the viewport's cursor position and completed-click signal, and main's one
+    call into `select_mesh_voxel` - CLOSED AT F-D6;
+  * `glBlendFunc` set for the track pass and not restored - CLOSED AT F-D4,
+    with the depth mask and the texture binding that widened the same list;
+  * the committed mode-B identity against `write_mesh_slice_csv` - CLOSED, at
+    the view, on all three axes;
+  * O7's Reset layout and versioned layout migration - CLOSED AT F-D8;
+  * the GPU and staging cost of the cell grid and the scalar stream - MEASURED
+    (see the evidence below);
+  * G6b's native hands-on acceptance and G6c's, G6d's and G6e's platform runs -
+    STILL OPEN, and carried into G6g.
+
+G6f - HEATMAP DRAWING AND VOXEL INSPECTION
+........................................
+
+Status: G6-S12/S13 IMPLEMENTED (2026-09-18), REVIEWED TWICE (2026-09-18 and
+2026-09-19) and the five defects those reviews found are closed. The gate stays
+OPEN for the platforms this container cannot run. [CONDENSED 2026-09-18: the
+readiness findings F-R1..F-R12 and the full F-D1..F-D10 contracts were spent
+once the part landed. CONDENSED AGAIN 2026-09-19: both review records, their
+two evidence blocks and changes.txt itself were spent once the second review
+landed - the defects are closed in the code, the rules they left behind are in
+the headers beside that code and in docs/edge_cases.txt, and the measured
+figures are in docs/edge_cases.txt as the one authoritative home. All of it
+survives in git history at 6e763da (readiness), 441952f (implementation),
+5b15690 (its change log), 4488246 (the first review), 094ae54 (the Windows
+follow-up) and 80eab9f (the second review, with its own change log). What
+remains here is what G6g depends on, the evidence for the tree that landed, and
+what has not been checked.]
+
+Outcome: the heatmap a user can SEE, AIM AT and READ. With G6e it closes P9.19
+and the colour half of V-P9f.
+
+As landed:
+  - THE PICTURE IS VERTEX DATA AND THE ONLY TEXTURE IS THE COLOUR TABLE (F-D1).
+    That is a decision about `GL_MAX_TEXTURE_SIZE` rather than taste: a budget
+    can legitimately return ONE ROW of 65,536 columns, which no guaranteed
+    texture dimension covers, and a failure there would land exactly where the
+    display budget had just done its job. `build_heatmap_positions` walks
+    `MeshPictureGeometry`'s own spans through `mesh_plane_point` - the same
+    placement the picking ray is answered with - and refuses the WHOLE buffer,
+    prefix included, when a corner cannot be represented.
+    `build_heatmap_scalars` carries the normalised position and the sample KIND
+    as separate attributes: neither off-ramp kind is ever a position on the ramp.
+  - TWO STREAMS, TWO KEYS, BOTH VALUE COMPARISONS (F-D2). Positions move with
+    the plane, the cell grid and the render mapping; scalars with the values and
+    the scale. A camera gesture, a fade, an opacity change and a progress-only
+    callback move NEITHER, and the two upload counters on `SceneView` are how
+    the smoke asserts that rather than argues it. `CylinderUploadKey`'s shape
+    rather than `TrackUploadKey`'s, because no frame carries a generation that
+    answers "the numbers moved".
+  - ONE TRANSPARENT SURFACE, DRAWN LAST, DEPTH WRITES OFF (F-D4). Shells, then
+    tracks, then the slice. Order-independent because there is exactly ONE
+    transparent surface and its cells are coplanar - stated as a property, so a
+    second would REWRITE this rule rather than extend it. The renderer's saved
+    state list is now complete: the blend function (G6d's hole), the depth write
+    mask and the active texture unit's binding join the five it already saved,
+    and the texture binding is read and restored under unit 0 explicitly.
+  - THE VIEW IS DERIVED ONCE, BEFORE `Begin`, AND SHARED (F-D5). `HeatmapPanel`
+    derives it unconditionally at the top of `draw()` and retains it; `Ui` hands
+    it out and main reads it after `ui.draw()` for the buffers and the pick. A
+    derivation behind a `Begin` would blank the picture whenever another tab was
+    selected, and two derivations would let the legend and the picture disagree
+    by a frame.
+  - THE CLICK, ANSWERED AGAINST THE POSE AND THE PICTURE IT WAS AIMED AT (F-D6,
+    the second half added by the second review). `ViewportInput` gained an
+    absolute cursor position; `ViewportState` reports a left press that ended on
+    the image without moving the camera - a WHEEL NOTCH counts as moving it -
+    because it is the object that latches the drag. Main keeps the PREVIOUS
+    frame's `ResolvedViewport` before `resolve` overwrites it, and the previous
+    frame's `HeatmapAim` beside it for the same reason: the image was rendered
+    at the END of that frame while `poll()` swaps the newest snapshot in at the
+    START of this one, so the plane in hand can be one that was never drawn. The
+    ray goes to `pick_mesh_voxel` against THAT plane, and the answer through
+    `select_mesh_voxel` - a named controller call, never a publisher setter.
+  - THE PANEL IS THE TWELFTH, and it is where `kDisplayVoxelCeiling` is finally
+    asked for (F-R1, F-D7) - idempotently, so the request is self-correcting.
+    The slice axis and index moved from Tallies through the SAME two controller
+    calls; Tallies keeps the mesh SPEC and its note says where the rest went.
+    The legend reads `heatmap_color_table()` directly, the ticks invert the same
+    rule, and visibility and opacity are uniforms on `HeatmapDisplay`. The panel
+    also SAYS when a click cannot be recorded rather than refusing silently.
+  - THE STAIRCASE IS ONE FUNCTION (F-D10). `draw_spectrum`'s per-series half is
+    `ui/spectrum_plot`; the Results panel calls it with its flux label and the
+    Heatmap panel with the MESH's own quantity. Mode A says it has no spectrum
+    in the words the snapshot carries, never as an empty plot.
+  - THE LAYOUT VERSION (F-D8, closing O7). `kLayoutVersion` and
+    `layout_decision` are in the core with a headless case; ui.cpp reads and
+    writes the number through ImGui's settings handler, registered before the
+    first `NewFrame`, and a View menu's Reset layout forces the same rebuild.
+    A version from a LATER build is left alone - and, since the first review,
+    the number WRITTEN BACK is never behind the one read
+    (`layout_version_to_store`), which is what makes that true past the first
+    ini save. The ini parse carries a local MSVC C4996 suppression, the same
+    three lines budget.cpp and main.cpp make for `std::getenv`.
+  - No engine change, no transport change, no publisher-behaviour change and no
+    numerical change. The full-resolution CSV export is untouched and is
+    therefore still full resolution. ARCHITECTURE.md, README.md and
+    docs/edge_cases.txt carry the seams, the controls and the limits.
+
+Contracts G6g consumes:
+  F-D2. The two upload keys are the SHAPE a later control must fit: anything
+        that must not be rebuilt by a camera gesture goes into a buffer as an
+        attribute and is driven by a uniform, and anything that IS a function of
+        new numbers goes into the key.
+  F-D4. ONE transparent surface. A second needs sorting and a rewritten rule,
+        not an extension. The faded-track hairline is documented, not fixed.
+  F-D5. `Ui::heatmap_view()` is the one derivation. A second consumer reads it;
+        it does not build its own.
+  F-D8. `kLayoutVersion` is bumped whenever the PANEL SET changes. A thirteenth
+        panel that does not bump it is invisible to every existing user, which
+        is the defect this rule was written after meeting twice. AND the number
+        written back into an ini is never BEHIND the one read out of it
+        (`layout_version_to_store`, the G6f review) - an older build run once
+        must not make a newer one rebuild for ever.
+  `heatmap_aim` / `heatmap_pickable` (the G6f review, corrected by the review
+        of it). A pick is answered against the plane that was DRAWN and recorded
+        against the plane the REQUEST names, so anything that widens picking
+        keeps the two indexing the same grid axes, and keeps a picture that was
+        not drawn unpickable. THE AIM IS TAKEN BESIDE THE DRAW and held across
+        the frame boundary next to the camera pose - never re-derived at the
+        click, which is a value one `controller.poll()` newer. A click either
+        rule declines is a MISS, never a selection recorded somewhere else.
+  The Tallies panel keeps the mesh SPEC and the Heatmap panel reports the
+        PICTURE. A later control belongs with whichever of the two it is about.
+
+The two reviews, and the five defects they closed:
+  1. A CLICK COULD BE RECORDED IN THE WRONG PLANE (first review). The pick is
+     answered against the plane on SCREEN and recorded against the plane the
+     REQUEST names, because `fill_selected_voxel` reads `row` and `col` with the
+     axis of the slice it is FILLING; those index (y, z) on x and (x, y) on z.
+     Not a one-frame window: a LIVE run keeps the old axis until the next
+     publisher callback, tens of seconds on the committed cask.
+  2. A HIDDEN SLICE WAS STILL CLICKABLE (first review). `display.visible` gated
+     the DRAW and not the pick.
+  3. AN OLDER BUILD LOWERED A NEWER BUILD'S STORED LAYOUT VERSION (first
+     review), which made F-D8's "a version from a LATER build is left alone"
+     true for exactly one session - the loop `layout_decision` refuses to enter,
+     re-entered through the plumbing.
+  4. THE PICK WAS ANSWERED AGAINST A PLANE THAT HAD NEVER BEEN DRAWN (second
+     review) - No. 1 surviving its own fix through a one-frame window at every
+     axis change, because the rule was applied to the view IN HAND rather than
+     to the picture that had been drawn. The POSE half was already right and
+     said so; the plane half was missing.
+  5. A PICTURE WITH NO CELLS WAS STILL CLICKABLE (second review) - No. 2 one
+     clause over. A frame whose slice has not been read yet still names a plane,
+     and `pick_mesh_voxel` hits that rectangle while nothing is drawn.
+  And one stated rule made true: A WHEEL NOTCH IS THE CAMERA MOVING, so a press
+  with a zoom inside it is no longer reported as a click.
+  Two limits are NAMED rather than fixed, both in docs/edge_cases.txt: the
+  slice's two buffers share one message and only the position stream clears it
+  (unreachable - no vertex count can refuse one stream and not the other), and a
+  picture refused by the render mapping draws nothing while its view is
+  drawable, so a click on it is still recorded (it posts its own message, which
+  is the visible cause the five defects above lacked).
+
+Evidence (the tree that landed, on this container - one tree, and the figures
+below are its own rather than any earlier pass's re-quoted):
+  - Ten headless Catch cases over the part and its two reviews, in
+    tests/app/test_heatmap_buffer.cpp and tests/app/test_heatmap_view.cpp.
+    Catch floor 791 -> 801, counted with `--list-tests --reporter json` rather
+    than nudged; the `[threads]` floor does NOT move and the contract says so -
+    nothing added is threaded - and 41 is what `ctest -L threads` selects.
+  - One new process case, and it is a GUARDED one: `nse_viewport_checks click`,
+    which drives the real panel and tells a click from the end of a drag, a
+    release off the item, a right-button pan and a press with a wheel notch in
+    it. The app-OFF process floor stays at 38 and the `if(TARGET nse_app)`
+    addition goes 10 -> 11.
+  - `--camera-smoke` grew five stages in place - no new flag, no job-body edit,
+    no `ci parity` change. A synthetic 4x4x4 mesh over the fixture's box is
+    drawn on ALL THREE axes through the production path, and each cell's pixels
+    are compared with `heatmap_color()` of the position the CORE computed for
+    it; the two stream upload counts are checked across a camera gesture
+    (neither moves) and a dropped picture (both do). Under xvfb + llvmpipe:
+    23/23 stages, 16/16 cells at their own colour on each axis, 0/16 after the
+    drop.
+  - ALL FIVE `scripts/ci-linux.sh` JOBS PASSED, in two invocations rather than
+    one because a single invocation's wall-clock cap would have cut the Debug
+    leg off mid-suite on this container: build-test (Release, -Werror, app ON)
+    858/858 and the CLI run on examples/cask.nse; engine-headless (app OFF)
+    847/847, the CLI run and the cross-thread-count CSV comparison (4 files
+    byte-identical at --threads 1 and 4); all three app-smoke arms with TWELVE
+    panel bodies reached in each and no GL error reported; debug-build (Debug,
+    -Werror, the per-history energy-conservation audit) 858/858; and lint
+    (clang-format 22.1.8 over 307 files, ruff 0.16.1 format over 55 files and
+    its rule set, and all three thread-safety drivers through
+    `check_thread_safety_all.py` - 218 classifier assertions over 64
+    declarations and 15 rules files, 124 engine sources in 47 translation units,
+    75 self-test assertions).
+  - SEVEN NEGATIVE CONTROLS over the part and its two reviews, so every new
+    check is a result rather than a comment: each was driven, seen to fail the
+    case it is for, and restored. They covered the picture's placement, the
+    click latch, the layout rule, both halves of the pick's record-ability and
+    the aim's own plane.
+  - THE LAYOUT MIGRATION WAS DRIVEN END TO END, which no headless case can
+    reach: an `imgui.ini` with its `[NseLayout]` and `[Window][Heatmap]` entries
+    removed - a pre-G6f layout - was put in the working directory, and the app
+    rebuilt the layout, drew all twelve panels and left the Heatmap window
+    docked (`DockId=0x00000004`) with `Version=2` written back.
+  - MEASURED ONCE, at the implementation, and it gates nothing (the hidden
+    `[measure]` instrument): docs/edge_cases.txt carries the figures as their
+    one authoritative home. Neither review measured anything, and G6c's
+    publication figures stand as G6c's.
+
+Open gate - what has NOT been run here:
+  - The Mac runner, the Windows runner and the Linux DOCKER runner (this
+    container has no Docker daemon; what ran is the NATIVE Linux runner, whose
+    job bodies the Docker pair re-enters), and both sanitiser jobs. These are
+    Lucas's, as they were at G6b, G6c, G6d and G6e. The Windows leg has had ONE
+    verdict on this part - C4996 on the ini parse, fixed at 094ae54 - and the
+    MSVC compile of that fix is itself unverified here, because the `#pragma
+    warning` identifiers are not compiled on clang or gcc.
+  - Native hands-on acceptance of the picture, the click and the layout
+    migration on a real desktop.
+  - The one-frame retention in main itself: what is pinned is the RULE and the
+    value it reads, not main's holding of it across the frame boundary, which no
+    headless or scripted case reaches (the camera smoke drives the loop but
+    never presses the left button on a heatmap stage). The camera pose this is
+    modelled on has the same gap.
+  - G6b's native hands-on acceptance and the earlier parts' platform runs are
+    still open and unaffected by this.
+
+WHAT G6f DID NOT DO
+
+No engine change of any kind: no estimator, no reader, no CSV, no publisher
+behaviour, and no change to `fill_mesh_slice`'s numbers or to C-D3's sampler
+rule. No new core arithmetic - the colour table, the scale, the plane geometry,
+the cell grid and the pick are G6e's and are consumed as they stand. No volume
+rendering, no isosurface, no second transparent surface, no physical-time
+animation. The full-resolution export stays on the engine's writers.
+
+CARRIED INTO G6g, NAMED RATHER THAN INHERITED
+
+  * G6b's native hands-on acceptance, and G6c's, G6d's, G6e's and G6f's platform
+    runs (Mac, Windows, Docker and both sanitiser jobs);
+  * the tracks-enabled derived fixture and the deterministic content coverage
+    (S14), which the heatmap's own end-to-end arm does not need;
+  * the faded-track hairline over the slice (F-D4): documented in
+    docs/edge_cases.txt and NOT fixed, because the fix is a depth-mask change to
+    the TRACK pass and that is a decision about the track picture;
+  * `start()`'s one wasted fill per Run press, a G6c carry-over, unchanged and
+    still deliberate;
+  * a layout REBUILD costs the user their arrangement (docs/edge_cases.txt says
+    so). Merging a new panel into a saved layout is what ImGui offers no seam
+    for; if one is ever wanted, it is a new decision rather than a fix to this;
+  * the render-mapping refusal named above: a picture the mapping refuses draws
+    nothing while its view is drawable, so a click on it is still recorded.
+    Closing it means handing the mapping to the core rule.
+
+G6g - INTEGRATION AND PHASE CLOSE-OUT
+....................................
+
+Status: IMPLEMENTED (2026-09-21), on top of the readiness review of 29fe186
+(2026-09-19). The readiness findings (G-R1 - G-R13) and the design rules
+(G-D1 - G-D10) below are kept as written, because they are what this part was
+built to; "WORK PACKAGES, AS LANDED" further down is the record of what was
+actually done and actually run, and the gate table after it is where each
+Phase 9 validation gate is pinned.
+
+The open platform gates of G6b, G6c, G6d, G6e and G6f are untouched by this and
+stay theirs; this is the part that COLLECTS them, not the part that closes them
+by argument - and it does not close its own either. What ran here is the native
+Linux leg, in four configurations, plus both sanitiser jobs; what did not is
+listed under S15 by name.
+
+Outcome of this part: the phase's checks made to cover what the phase actually
+shipped, the platform and configuration evidence listed AS evidence, the whole
+workflow driven once end to end, and the close-out record written. G6g ships no
+feature. The only new PRODUCT surface it needs is one scripted-pass flag
+(G-D4); everything else it touches is a check, a runner or a document.
+
+[CONDENSED AT THE PHASE CLOSE-OUT (2026-09-21): G6g's readiness findings
+G-R1 - G-R13, written 2026-09-19 against 29fe186, are spent - the part they
+were written for landed two days later, and what each one found is now either a
+check in the tree or a line in "WORK PACKAGES, AS LANDED" below. The two that
+carried the part are kept there rather than here: G-R1's finding that no
+scripted arm had ever drawn a result is now a number printed by every app-smoke
+pass (S14), and G-R13's finding that the gate table did not exist is the table
+at the foot of this record. G-R10's and G-R11's lists of what had not been run
+are S15's, and G-R12's account of what the sanitisers can and cannot see is
+there too. The design rules below, G-D1 - G-D10, are what the part was built to
+and are NOT condensed. Full text in git history at 4c33951.]
+
+DESIGN RULES FOR THIS PART (G-D1 - G-D10)
+-----------------------------------------
+
+G-D1. THE NEW ARM IS A SHARED HELPER; THE THREE THAT EXIST DO NOT MOVE. A
+fourth hand-written arm in four files - ci.yml, ci-linux.sh, ci-linux-docker.sh,
+ci-mac.sh - is four copies of one rule that `ci parity` cannot see, which is the
+argument that put the cross-thread CSV check and the thread-safety trio behind
+one file each. So the new arm is ONE `cmake -P` script under scripts/, invoked
+by name from all four, and the platform difference is a PARAMETER of it rather
+than a second copy: the Linux callers need `LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a`
+in front of the binary and the macOS caller needs nothing. The three existing
+arms stay exactly as they are - they are byte-for-byte ci.yml's on purpose, they
+are green, and rewriting a green check for tidiness buys no coverage. S14's
+"preferably through a shared helper rather than copied new test bodies" is about
+the NEW body.
+
+G-D2. THE FIXTURE IS DERIVED, SECTION-AWARE, CANONICAL, AND ITS EDIT IS
+ASSERTED. Copy examples/cask.nse into the work directory with `[tracks] enabled`
+set true. Section-aware because a blind text replace meets
+`[tally.flux.electron] enabled = false` first and would produce a fixture that
+enables the wrong thing. Then put the result through `nse_cli print`, which is a
+fixed point on canonical input and is the writer the format already owns - so
+the fixture is canonical by construction and the edit is proved to round-trip
+rather than assumed to. And the helper HARD-ERRORS when the edit did not take:
+the derived file must differ from examples/cask.nse in exactly the `[tracks]
+enabled` line, no more and no fewer. A fixture silently identical to the cask is
+a tracks arm with no tracks - a green check over nothing, which is the failure
+mode this project has now met twice in a check's own rules. Validate it with
+`nse_cli validate` before the app opens it: the same binary the smoke build
+already produces.
+
+G-D3. THE INTEGRATION ARM ASSERTS DRAWN VERTICES - NOT UPLOADS, NOT PIXELS.
+Uploads count refusals (G-R6), so an assertion over them would pass over a
+cleared picture. Pixels are `--camera-smoke`'s subject and its payload is
+synthetic for a reason (G-R2); a real run's tracks are not known geometry, so a
+pixel test over them would be either weak or a golden. What THIS arm proves is
+the GLUE with real numbers in it: recorder -> publisher -> payload -> core
+buffer builder -> GL buffer, over a scenario that actually records. So
+`SceneView` gains readers for the two drawn counts, and the pass asserts they
+were non-zero. The division of labour is stated because it is the whole of
+S14's sentence: the content fixture proves the drawing is right, and this proves
+a real result gets there.
+
+G-D4. THE REQUIREMENT IS DECLARED BY THE CALLER AND CHECKED BY THE BINARY. A
+grep over the exit report in four job bodies would be four copies of one rule in
+two dialects, plus a fifth spelling of the numbers, none of which `ci parity`
+reads - the exact argument of G5f-D1, which is why the panel-coverage assertion
+lives in main.cpp. So the new arm passes a FLAG, the counts are printed in the
+exit report whether or not it is passed, and the assertion is main's: one line
+on stderr and exit 1, shaped like the camera smoke's "frame budget ended before
+the camera exercise completed". Adding it to the report unconditionally is what
+makes a failure diagnosable from the log rather than only from the exit code.
+
+G-D5. THE ARM'S BUDGET IS SIZED FROM TWO CONSTANTS AND ONE MEASUREMENT, ALL
+WRITTEN DOWN. The frame budget must clear 56 frames for the panel-coverage
+assertion (G-R9) and must leave Viewport dwells after the callback lands
+(G-R7); the history count must be small enough that the single chunk merges
+early and no larger than the recorder's own gate (G-R3). `--frames 400
+--autorun 8` is the pair G6d drove successfully and is the starting point, not
+an inherited constant: the implementation states the margin it MEASURED between
+the run ending and the budget ending, on the host it measured it on, so a later
+reader can tell a tight arm from a comfortable one. If the margin turns out
+thin, the fix is fewer histories, never more frames.
+
+G-D6. THE EXISTING ARMS KEEP THEIR CONTRACT, AND THE NEW ONE IS APPENDED. The
+two data arms keep `--autorun 200` and keep exiting 0 whatever the transport
+did; the `rm -f imgui.ini` that DECLARES which arm meets a fresh layout stays
+first. The new arm goes last, so it meets the layout the others left and adds a
+fourth existing-layout pass for free. Nothing about the three arms' ordering is
+an accident to be preserved by luck - G6f-D8 already made it a declaration.
+
+G-D7. WHAT IS MEASURED, AND WHOSE NUMBER IT IS. Frame times come from
+`FrameStats` through the exit report, which every arm already prints; the
+publication and buffer-build costs come from the four hidden `[.][measure]`
+cases (`nse_tests "[measure]"`), which is where G6c, G6d and G6f put theirs;
+the display-limit figures live in docs/edge_cases.txt as their one
+authoritative home. S16 quotes figures RUN IN ITS OWN SESSION, or names the
+date, host and part of a historical one - never a re-quote of G6c's publication
+figures as this part's. G5f-D2's definition stands: the frame-time measurement
+is the DIFFERENCE between two passes on ONE machine, with and without
+`--autorun`.
+
+G-D8. THE CLOSE-OUT RECORD IS A TABLE WITH ONE HOME. V-P9a..j, item by item:
+the gate, where it is pinned (file and case name, or the job that runs it), and
+its status - green here, green elsewhere, or outstanding with the reason.
+plan.txt holds it while the phase is open and the durable copy moves to
+plan_finished.txt at the close, under this file's opening rule. rough_plan.txt's
+Phase 9 row gets the Phase 8 treatment - what landed, what stayed open, and the
+sentence that says the phase is complete only if it is - and nothing else
+duplicates the table. A gate whose evidence is a run nobody made in this session
+is listed as outstanding, not as inferred from a green suite.
+
+G-D9. O5, G2-O8 AND R10's STANDALONE-DRIVER QUESTION ARE RECORDED, NOT RESOLVED.
+Keep both drivers, which is what G6-R10 already concluded from the code:
+cask_convergence rides the seam and could retire but owns acceptance and FOM
+semantics a plain CLI run has not got, and slab_benchmark cannot retire until a
+geometry-kind enum lands (G1 deviation 2). S17 records that disposition at
+close-out and moves the question to future_work.txt if it outlives the phase -
+an open question with no owner and no phase is the shape that rots.
+
+G-D10. NOTHING IN THIS PART CHANGES A NUMBER. No engine, no estimator, no
+transport hook, no publisher behaviour, no reduction, no scenario grammar -
+docs/scenario_format.md is unchanged, because the derived fixture sets a key
+that already exists and the format version does not move (O8's additive policy
+does not even come into it). The one new product surface is the scripted-pass
+flag and its report line, which README gains in the same change.
+
+WORK PACKAGES, AS LANDED
+------------------------
+
+G6g review follow-up (2026-09-21): both reproduced defects are fixed.
+The drawn report now reads renderer-owned counts of submitted vertices,
+including zero on refusal or when an overlay is hidden. The existing camera
+smoke pins those cases and recovery. Fixture derivation, comparison and budget
+reading now walk physical lines without CMake list interpretation; the rules
+case covers unmatched brackets, semicolons and backslashes in valid text, with
+byte-exact output checks and negative controls. No engine or app-core seam,
+scenario grammar, numerical policy, CI job or test-registration floor changed.
+This fixes the review findings; it did not close the outstanding hands-on
+phase gate, which the close-out header above says what did.
+
+  [changes.txt RETIRED WITH THE PHASE (2026-09-21), on the rule every part
+  since G6c followed: it is a per-change-set log, its content is now in this
+  record, in the commit messages and in the code comments, and its text
+  survives in git history at dddafd8 and 728f378. What it carried that was not
+  already here is the follow-up's own validation, so that is written out
+  rather than dropped: the expanded rules case and a native four-arm smoke
+  pass both passed; the expanded rules case FAILS against the original helper
+  at the valid open-bracket fixture, which is the negative control; removing
+  each renderer count reset in a temporary build independently reddened the
+  camera smoke on its hidden-slice and invalid-camera assertions; the review's
+  two original probes now exit 1, a hidden slice reporting 1076 track and 0
+  heatmap vertices and an invalid camera 0 and 0; all three literal-text
+  fixtures passed CLI validation and byte-exact canonical printing, and the
+  normal helper completed a native smoke pass on the combined
+  bracket/semicolon/backslash fixture at 1076 and 384 vertices. The full Mac
+  runner passed - Release 857/857, app-OFF 846/846, Debug 857/857, the CLI and
+  cross-thread CSV checks and all four smoke arms - and so did the full Linux
+  Docker runner, at 859/859, 848/848, 859/859 with the same checks, all four
+  arms, both formatters and all three thread-safety drivers; the app was
+  rebuilt with the final failure-message correction before each host's smoke
+  arms ran. Those are that session's runs, recorded as its own, and Windows,
+  the hosted legs, the sanitisers and the hands-on acceptance were outside
+  them.]
+
+  S14. The smoke's content and integration coverage. LANDED.
+       (a) `scripts/check_app_draws_result.cmake` is the shared helper (G-D1),
+           invoked by name from ci.yml, ci-linux.sh, ci-linux-docker.sh and
+           ci-mac.sh; the platform difference is its `LAUNCHER` parameter and
+           nothing else. It derives the tracks-enabled fixture in the section-
+           aware way G-D2 asks for, puts it through `nse_cli print` so it is
+           canonical by construction and its round trip is proved, asserts that
+           it differs from examples/cask.nse in exactly the `[tracks] enabled`
+           line, and validates it before the window opens. Its rules self-test
+           is `tests/process/check_app_draws_result_rules.cmake`, registered as
+           a SCRIPT case (so no process-case floor moves; the inventory case
+           counts it through NSE_SCRIPT_CASES). Nine cases: a positive control
+           and eight refusals - the missed edit, the doubled edit, an identical
+           fixture, a two-line difference, one difference in the wrong section,
+           a differing line count, a frame budget under the floor and a history
+           count over the recorder's gate. AND THE RULES WERE DRIVEN TO FAILURE
+           AND RESTORED, by mutating the shipped script seven ways in this
+           session - making the edit blind rather than section-aware, and
+           deleting each of its six refusals in turn (the edit count, the line
+           count, the identical-fixture rule, the wrong-line rule, the frame
+           floor, the history gate). All seven redden this case. That is the
+           check on the check G-D2 asks for, done rather than asserted.
+       (b) `SceneView` gained `track_vertex_count()` and
+           `heatmap_vertex_count()` - the renderer's own draw conditions read
+           back, with the slice's reported as zero unless the two streams agree
+           (G-R6). `--require-drawn` is the flag, `drawn: peak track vertices N,
+           peak heatmap vertices M` is on EVERY scripted pass's exit report
+           whether or not it was asked for, and the assertion is main's: one
+           line on stderr and exit 1, shaped like the camera smoke's (G-D3,
+           G-D4). The peak rather than the last frame's reading, because both
+           buffers are cleared whole when their picture is suppressed.
+       (c) The arm is appended after the three existing ones in all four
+           callers, in the same change. `ci parity` needed no change, as G-D1
+           predicted: the job names and platforms did not move.
+       (d) The three existing arms are byte-for-byte what they were, including
+           the `rm -f imgui.ini` that declares which one meets a fresh layout.
+
+       MEASURED HERE, on this container (4-core x86-64 Linux, g++ 13.3.0,
+       Release, xvfb + llvmpipe), and the margin is the point (G-D5): at
+       `--frames 400 --autorun 8` the run FINISHED 8/8 and the peak counts were
+       1076 track vertices and 384 slice vertices (64 cells x 6), the whole arm
+       costing ~8 s wall clock and the frame loop 8.50 ms/frame mean. The same
+       counts appear at every budget down to `--frames 10`, so the result is
+       drawn inside the first ten frames of four hundred. The binding
+       constraint is therefore not the run but the panel-coverage assertion,
+       which needs 56 frames from a fresh layout - the script refuses a smaller
+       budget outright, and at 30 and 40 frames the drawn assertion passes while
+       coverage fails, which is that boundary observed rather than argued.
+
+       AND G-R1 IS NOW MEASURED RATHER THAN REASONED, which is the finding this
+       part was built on. The new report line prints in every arm, so one
+       app-smoke job answers it outright. In the native Linux runner here the
+       four arms printed, in order:
+         data present, --autorun 200   drawn: 0 track, 0 heatmap vertices
+         data absent,  --autorun 200   drawn: 0 track, 0 heatmap vertices
+         --camera-smoke                drawn: 12 track, 96 heatmap vertices
+         --require-drawn, 8 histories  drawn: 1076 track, 384 heatmap vertices
+       The first two are the two arms that run a real scenario with real data
+       and had never drawn a single vertex of its result; the third's numbers
+       are the synthetic fixture's, which is what it is for. Only the fourth
+       carries a run's own geometry.
+
+  S15. Platform and configuration evidence, listed as evidence.
+       WHAT HAD REPORTED WHEN THIS COMMIT WAS MADE, on this Linux container,
+       and nothing below is a run that had not:
+         * `scripts/ci-linux.sh` build-test - Release, -Werror, engine + app +
+           tests: 859/859, plus the three `nse_cli` checks on the committed
+           cask.
+         * `scripts/ci-linux.sh` engine-headless - Release with
+           `NSE_BUILD_APP=OFF`: 848/848, the same CLI checks, and the
+           cross-thread CSV comparison (4 files byte-identical at 1 and 4
+           threads, 400 histories in 8 chunks).
+         * `scripts/ci-linux.sh` app-smoke - all FOUR arms under xvfb and
+           llvmpipe, twelve panel bodies and no GL error in each.
+         * `scripts/ci-linux.sh` lint - clang-format 22.1.8 over 307 files,
+           ruff 0.16.1's format and rule set over both directories, and all
+           three thread-safety drivers through `check_thread_safety_all.py`.
+       STILL RUNNING WHEN THIS COMMIT WAS MADE, and recorded on this branch
+       when they land rather than predicted here:
+         * `scripts/ci-linux.sh` debug-build - Debug with the per-history
+           energy-conservation audit live.
+         * the FOURTH CONFIGURATION CORNER, plainly rather than by inference
+           (G-R11): a plain Debug + `NSE_BUILD_APP=OFF` tree, configured and
+           run by hand, because nothing in the main leg is that corner and the
+           sanitiser leg's version of it is not a plain Debug build.
+         * the LOCAL SANITISER LEG's two jobs, `scripts/sanitiser/
+           sanitise-linux.sh` - asan-ubsan over the whole suite and tsan over
+           the threaded cases plus a short threaded CLI run.
+       WHAT THE SANITISERS COULD AND COULD NOT SEE (G-R12), stated rather than
+       implied: that leg is app-OFF by design, so it contains the app's CORE -
+       `build_track_segments`, `build_heatmap_positions`,
+       `build_heatmap_scalars`, `mesh_plane`, the publisher - and none of its
+       GL. The buffer BUILDERS, which is where the indexing actually is, are
+       covered; `SceneView`'s uploads, the new drawn-count readers and the
+       renderer's own size conversions are structurally out of its reach. The
+       publisher was not changed by this part, by G6d's, by G6e's or by G6f's:
+       its last behavioural change was G6c's, so tsan runs over unchanged code.
+       OUTSTANDING AND ASSIGNED, not inferred from the above: the Mac runner
+       (`scripts/ci-mac.sh` - this container has no Mac), the Linux DOCKER
+       runner (no Docker daemon here), the Windows runner, every hosted leg,
+       and native hands-on acceptance on a real desktop - G6b's, plus G6f's
+       picture, click and layout migration. The Windows leg has still had ONE
+       verdict on this workstream and the MSVC compile of its fix (094ae54)
+       remains unverified anywhere, because `#pragma warning` identifiers are
+       not compiled by clang or gcc.
+
+  S16. The workflow, driven once, end to end. PARTLY DONE, AND THE PART THAT IS
+       NOT IS NAMED.
+       DONE HEADLESSLY, and it is now a permanent check rather than a session's
+       demonstration: open a scenario, start a run through the same `start()`
+       the Run button calls, let it finish, and see its TRACKS and its DOSE
+       SLICE reach the renderer - which is S14's arm, run on every app-smoke
+       job from now on. That is the open-run-tracks-heatmap spine of S16's
+       sentence.
+       NOT DONE HERE, and it needs a desktop rather than more effort: the
+       interactive half - the camera by hand, the `mesh mode` edit in the
+       Tallies panel that a voxel spectrum requires (G-R4), the click on a
+       voxel, Stop, Save, reopen - and the CSV comparison that follows it,
+       because the app's export is a GUI action with no flag behind it and this
+       container has no display. Adding one would be a second product surface,
+       which G-D4 and the part's own scope rule out. The CLI half of that
+       comparison is already pinned and unchanged (G5c, and
+       docs/edge_cases.txt's entry on the one permitted `seconds` row); what is
+       outstanding is the app half at the settings the demonstration uses.
+       ASSIGNED to the same hands-on acceptance S15 leaves open, so the two are
+       one session's work on a real desktop rather than two.
+
+  S17. The close-out record. LANDED: the V-P9a..j table below, rough_plan.txt's
+       Phase 9 row given the Phase 8 treatment, ARCHITECTURE.md's check
+       paragraph extended for the one seam S14 adds, README for the new flag
+       and the fourth arm, and docs/edge_cases.txt for the arm's own limit -
+       including the one behaviour that is new and deliberate: this arm can go
+       red because a machine was slow, which no other smoke arm can, and the
+       measured margin is what keeps that honest. scenario_format.md is
+       unchanged (G-D10), and the write-up's source did not change, so its PDF
+       was not rebuilt.
+
+       THE STANDALONE-DRIVER DISPOSITION (G-D9), recorded and not resolved:
+       KEEP BOTH. `tests/standalone/cask_convergence.cpp` now rides the
+       scenario seam and could retire into `nse_cli`, but it owns acceptance
+       exit codes and the with/without-map FOM comparison that a plain CLI run
+       has not got; `tests/standalone/slab_benchmark.cpp` cannot retire until a
+       geometry-kind enum lands (G1 deviation 2). That is O5's and G2-O8's
+       question answered for this phase. It has outlived the phase's scope
+       rather than being closed by it, so it goes to future_work.txt as FW-11
+       under G-D9's own rule: an open question with no owner and no phase is
+       the shape that rots.
+
+
+THE PHASE 9 VALIDATION GATES, ITEM BY ITEM (S17, G-D8)
+-------------------------------------------------------
+
+The gates are defined once, above, under "VALIDATION GATES (V-P9a - V-P9j)".
+This is the other half G-R13 found missing: where each one is PINNED, and what
+its status is. "Green here" means run in the session that wrote this line, on
+this Linux container; a gate whose evidence is a run nobody made here is listed
+as outstanding, never inferred from a green suite. [The durable copy moved
+here at the phase close-out, which is what that sentence booked. The statuses
+below are as the G6g session wrote them; the close-out header at the head of
+this record says what closed the ones it left outstanding.]
+
+  V-P9a  THREAD-COUNT INVARIANCE
+         tests/engine/sim/test_reduction.cpp, "V-P9a: the reduction is
+         bit-identical across thread counts" (1/2/3/8 threads at chunk 64,
+         comparing the stored (count, mean, M2, max) rather than a derived
+         summary); tests/engine/sim/test_shared_graph_threads.cpp for the
+         shared graph; tests/engine/sim/test_chunk_partial.cpp for the partial
+         form. AT PROCESS LEVEL: scripts/check_cross_thread_csv.cmake, run by
+         `engine-headless` in ci.yml and in all four runners, with its own
+         rules case in the suite.
+         GREEN HERE - the Release and app-OFF suites, and the CSV comparison
+         in the native Linux runner. The Debug leg was still running when this
+         was written (S15).
+
+  V-P9b  MESH vs ANALYTIC
+         tests/engine/transport/test_mesh_transport.cpp, "V-P9b: the mesh
+         reproduces the analytic uncollided flux per voxel", with the
+         per-voxel volume-averaging bound and the cell-sum against the
+         TrackLengthTally.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9c  MESH CROSS-MODE IDENTITY
+         tests/engine/tally/test_mesh_tally.cpp, "A mode-A dose map equals a
+         mode-B spectrum folded afterwards", with its own negative control
+         ("V-P9c negative control: a CONTINUOUS response does NOT equal mode
+         B") so the identity cannot pass by being trivial; at run level
+         tests/engine/sim/test_run_setup.cpp, "V-P9c at run level: the same
+         file with `mode` flipped"; the underlying arithmetic in
+         tests/engine/tally/test_mesh_response.cpp.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9d  CANCELLATION PREFIX
+         tests/engine/sim/test_reduction.cpp, both forms G2-D8 separated:
+         "V-P9d at one thread - cancelling from the observer lands between two
+         chunks" (the literal k-chunk prefix, where k is deterministic) and
+         "V-P9d above one thread - a cancelled run is a prefix, whatever the
+         race".
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9e  TRACK FIDELITY
+         tests/engine/sim/test_track_reduction.cpp, "V-P9e: the recorded set is
+         identical across thread counts AND chunk sizes" - chunk invariance as
+         well as thread invariance, which G4-D6 added and which no tally has;
+         the loop-level half (vertices are the endpoints of the segments the
+         flux tally booked, in order) in
+         tests/engine/transport/test_track_recorder.cpp and test_track_flight.cpp.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9f  APP LOGIC
+         The 170 `[app]`-tagged cases under tests/app/ - the camera invariants
+         ([app][camera]), the colour table, legend and slice presentation
+         ([app][heatmap]), the buffer builders ([app][buffer]), snapshot
+         decimation, the progress arithmetic, the results view-model's identity
+         with the engine's own writers, the edit and validation rules, the
+         footprint and the file round-trips. SPLIT ACROSS G5 AND G6 BY G5-D9
+         and closed whole at G6e/G6f; this part added none, because it added no
+         app-core code.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg and the
+         sanitiser leg (which carries the core half) were still running when
+         this was written (S15).
+
+  V-P9g  SCENARIO ROUND-TRIP
+         tests/engine/sim/test_scenario_io.cpp - write(read(f)) byte-exact,
+         read(write(s)) field-exact including bit-exact doubles, one hard-error
+         case per validation rule; tests/engine/sim/test_run_setup.cpp for the
+         compile; tests/engine/transport/test_neutron_n5.cpp, "the cask harness
+         assumptions hold for examples/cask.nse", for the committed file's own
+         preconditions. AT PROCESS LEVEL: `nse_cli print | diff` against the
+         committed cask, in `build-test` AND `engine-headless` in every caller.
+         GREEN HERE - the Release and app-OFF suites and both process arms;
+         the Debug leg was still running when this was written (S15).
+         AND THE DERIVED FIXTURE IS A NEW WITNESS TO IT: S14's helper only has
+         a canonical fixture because `print` is a fixed point, and it hard-errors
+         if it is not.
+
+  V-P9h  REWIRING IS INERT
+         NO CASE NAMES IT, and that is the finding rather than an oversight.
+         The mechanism is tests/engine/transport/cask_harness.hpp: the Phase 8
+         acceptance cask is built by `sim::compile(cask_scenario(), ...)` from
+         the committed scenario, so every V-N5*, V4 and buildup case downstream
+         of it carries its own pre-Phase-9 numbers THROUGH the new seam, and
+         the harness's assumptions about the file are asserted by name.
+         GREEN HERE by that construction - 859 registered cases in Release and
+         848 with the app off, no number moved - but it is a property of the
+         suite
+         passing rather than a check that would announce itself. Naming it
+         would mean a case that asserts a pre-seam number against a post-seam
+         run, which is what the whole earlier suite already is.
+
+  V-P9i  V4 UNDER THREADS
+         The strict per-history energy audit is a DEBUG-ONLY assertion, so this
+         gate is the Debug leg's: it rides the threaded cases in
+         test_reduction.cpp and test_track_reduction.cpp (both name V-P9i in
+         their comments) and the coupled case "V4: the strict per-history audit
+         closes with full E2 coupling".
+         NOT YET REPORTED HERE, and it is the one gate that cannot be: the
+         audit is Debug-only, and both Debug trees were still running when this
+         was written (S15). Its verdict lands on this branch with theirs.
+
+  V-P9j  HEADLESS SCRIPTED GUI PASS
+         A JOB rather than a case, and the only gate that is: `app-smoke` in
+         ci.yml and in ci-linux.sh, ci-linux-docker.sh and ci-mac.sh. The
+         ASSERTION is the binary's - `report_uncovered` in app/src/main.cpp
+         (G5f-D1) - so the by-hand platforms get it too. Four arms since this
+         part: data present, data absent, the camera content fixture, and the
+         one that draws a real result.
+         GREEN HERE on native Linux (xvfb + llvmpipe), all four arms.
+         OUTSTANDING on macOS, Windows, the Docker runner and every hosted leg.
+
+  THE FOUR CONFIGURATION CORNERS the phase gate also asks for:
+         Release x app ON   `build-test`        GREEN HERE (859/859)
+         Release x app OFF  `engine-headless`   GREEN HERE (848/848)
+         Debug   x app ON   `debug-build`       RUNNING at this commit
+         Debug   x app OFF  nothing in the main leg configures it (G-R11), so
+                            it is configured and run by hand here: RUNNING at
+                            this commit.
+
+WHAT G6g DID NOT DO
+-------------------
+
+No engine change of any kind: no estimator, no reader, no CSV, no publisher
+behaviour, no reduction, no transport hook and no scenario grammar -
+docs/scenario_format.md is untouched, because the derived fixture sets a key
+that already exists and the format version does not move (G-D10). No app-core
+change either: the buffer builders, the views, the camera, the click rule and
+the display cap are G6d's, G6e's and G6f's and are consumed as they stand. The
+whole product surface this part adds is one flag, `--require-drawn`, and one
+line on an exit report that every scripted pass already printed.
+
+It did not close the platform gates it collects, and it did not try to: S15
+lists what ran and what is outstanding, and the outstanding half is assigned
+rather than argued away. It did not drive the interactive workflow (S16), which
+needs a desktop. It did not touch the three existing smoke arms, whose contract
+is deliberately the opposite of the new one. It did not rebuild the physics
+write-up's PDF, because its source did not change. And it did not resolve the
+standalone-driver question - G-D9 says record it, and FW-11 is where it now
+lives.
+
+  Gate: every preceding part gate and V-P9a..j is accounted for, earlier
+       regressions stay green, and the complete workflow has been exercised.
+       A missing platform or configuration is outstanding evidence, never an
+       inferred pass. Recommend a PR on the checks actually run; open none
+       unless asked. Phase completion is recorded only against satisfied gates.
+
+  GATE, AS IT STANDS (2026-09-21). MET: every preceding part gate is accounted
+       for above; V-P9a..j each has a home and a status, item by item; the
+       earlier regressions are green here in both Release configurations, with
+       the two Debug ones and both sanitiser jobs still running as this was
+       written; and the workflow's automatable spine - open, run,
+       tracks, heatmap - is not merely exercised but is now a permanent check
+       that fails if a result stops reaching the renderer.
+       NOT MET: the interactive half of the workflow, and the platform evidence
+       S15 names as outstanding. So phase completion is NOT recorded, here or
+       in rough_plan.txt, which says as much in its Phase 9 row. This is the
+       one part whose own gate it would be easiest to write as satisfied by
+       argument, which is exactly why it is written the other way.
+
+GATE, AS CLOSED (2026-09-21, at the retirement of plan.txt)
+----------------------------------------------------------
+
+The NOT MET half above is met by Lucas's acceptance, recorded as that and not
+as a run in this file: the platform evidence S15 names as outstanding - the Mac
+runner, the Windows runner, the Linux Docker runner, every hosted leg and both
+sanitiser jobs off a Linux host - and the interactive half of the workflow S16
+names, which needs a desktop the container had not got. Those were his
+throughout, and he reports them done. The Debug leg, the fourth configuration
+corner and the two sanitiser jobs that the G6g record lists as STILL RUNNING
+when it was written are covered by the same report; no later session recorded
+their numbers here, so none are quoted.
+
+So Phase 9 is COMPLETE, and rough_plan.txt's Phase 9 row records it that way in
+the same change as this line. Nothing above was rewritten to agree with it:
+each part's evidence still says what its own session ran and did not run, which
+is the only thing that keeps a record like this worth reading.
+
+SCOPE AND REVIEW CHECKLIST
+--------------------------
+
+No new physics, estimator, transport hook, data format or numerical reduction.
+No general CSG editing, volume rendering, physical-time track animation,
+per-vertex weights, GPU transport or new rendering backend. FW-9's settings
+control for the memory ceiling remains separate from the display cap; the
+pipeline, static-analysis and benchmark backlogs remain their own work.
+
+[CONDENSED: the per-part review checklist - update the test registration and
+inventory floors for the cases actually added, keep names and tags ASCII and
+free of semicolons, keep tests offline and headless except the explicitly
+windowed app-smoke checks, give any added seam its ARCHITECTURE.md entry in the
+same change, and give any deliberate new edge behaviour a documented limit and
+a regression - was instruction to each part and is spent. All five are standing
+project conventions in CLAUDE.md, and each part's record above says how it met
+them. Full text at dce11c5.]
+
+The final design check is simple: a panel formats and calls, the core derives
+and snapshots, the renderer draws. Adding a picture must not cause a physics
+process edit, a virtual call in transport, or a live engine pointer to escape
+into a frame. Flat arrays and bounded copying remain the representation where
+the work scales with tracks, vertices or voxels.
