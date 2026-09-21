@@ -186,9 +186,11 @@ for the smoke pass. `nse_app --scenario FILE` selects a scenario; the default is
 `examples/cask.nse`.
 
 `nse_app --frames N --require-drawn` adds one assertion to that pass: exit 1,
-with a line on stderr, unless the run's tracks **and** its dose slice actually
-reached the renderer. It is the opposite contract from the plain pass, which
-exits 0 whether the run finished or not, so it belongs only to a pass sized for
+with a line on stderr, unless the run's tracks **and** its dose slice were
+submitted by the renderer. Hidden overlays and refused draws count as
+zero even if their buffers still hold vertices. It is the opposite contract
+from the plain pass, which exits 0 whether the run finished or not, so it
+belongs only to a pass sized for
 a result to arrive — a scenario with `[tracks] enabled`, few enough histories
 that the run ends early, and frames to spare afterwards.
 `scripts/check_app_draws_result.cmake` is that pass: it derives a tracks-enabled

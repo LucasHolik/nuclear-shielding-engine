@@ -61,6 +61,8 @@ private:
   void check_heatmap(const SceneView &scene, const ResolvedViewport &view,
                      const ViewportRequest &request);
   void set_heatmap(sim::MeshAxis axis, std::size_t index);
+  void check_draw_counts(const ResolvedViewport &view,
+                         const ViewportRequest &request) const;
 
   SceneGeometry fixture_;
   // A NEUTRON along the fixture's axis, which no wireframe line occupies, and a

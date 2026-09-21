@@ -153,15 +153,38 @@ endif()
 # number of edits is counted so the assertions below can be about a fact rather
 # than a hope.
 #
-# `file(STRINGS)` escapes a `;` in the data and `foreach(... IN LISTS ...)`
-# hands each line back whole; nothing here rebuilds that list with a `list()`
-# command, which is what shattered rows in the cross-thread check's scan.
+# Keep physical lines in indexed variables, never a CMake list. List parsing
+# groups separators inside unmatched square brackets, even when file(STRINGS)
+# escaped the semicolons. Names and labels may contain those characters.
+function(read_scenario_lines path prefix)
+  file(READ "${path}" remaining)
+  set(count 0)
+  while(NOT remaining STREQUAL "")
+    string(FIND "${remaining}" "\n" end)
+    if(end EQUAL -1)
+      set(line "${remaining}")
+      set(remaining "")
+    else()
+      string(SUBSTRING "${remaining}" 0 ${end} line)
+      math(EXPR next "${end} + 1")
+      string(SUBSTRING "${remaining}" ${next} -1 remaining)
+    endif()
+    string(REGEX REPLACE "\r$" "" line "${line}")
+    set("${prefix}_${count}" "${line}" PARENT_SCOPE)
+    math(EXPR count "${count} + 1")
+  endwhile()
+  set("${prefix}_count" "${count}" PARENT_SCOPE)
+endfunction()
+
 function(derive_fixture source destination)
-  file(STRINGS "${source}" lines)
+  read_scenario_lines("${source}" lines)
   set(section "")
   set(edits 0)
   set(text "")
-  foreach(line IN LISTS lines)
+  set(index 0)
+  while(index LESS lines_count)
+    set(line "${lines_${index}}")
+    math(EXPR index "${index} + 1")
     if(line MATCHES "^\\[([^]]+)\\][ \t]*$")
       set(section "${CMAKE_MATCH_1}")
     elseif(section STREQUAL "tracks" AND line MATCHES "^enabled[ \t]*=")
@@ -169,7 +192,7 @@ function(derive_fixture source destination)
       math(EXPR edits "${edits} + 1")
     endif()
     string(APPEND text "${line}\n")
-  endforeach()
+  endwhile()
   if(NOT edits EQUAL 1)
     message(FATAL_ERROR
       "check_app_draws_result.cmake: the tracks edit landed ${edits} times in "
@@ -199,10 +222,10 @@ function(verify_fixture base derived)
     message(FATAL_ERROR
       "check_app_draws_result.cmake: no derived fixture at ${derived}")
   endif()
-  file(STRINGS "${base}" base_lines)
-  file(STRINGS "${derived}" derived_lines)
-  list(LENGTH base_lines base_count)
-  list(LENGTH derived_lines derived_count)
+  read_scenario_lines("${base}" base_lines)
+  read_scenario_lines("${derived}" derived_lines)
+  set(base_count "${base_lines_count}")
+  set(derived_count "${derived_lines_count}")
   if(NOT base_count EQUAL derived_count)
     message(FATAL_ERROR
       "the derived fixture has ${derived_count} lines against the cask's "
@@ -211,40 +234,30 @@ function(verify_fixture base derived)
       "claims to be running.")
   endif()
 
-  # One walk, tracking the section in the BASE, so the reported difference can
-  # name where it is as well as what it is.
-  #
-  # `list(GET)` and not a rebuild of the list. The distinction is the one the
-  # cross-thread CSV check learned the hard way: `list(POP_FRONT)` and
-  # `list(SUBLIST)` RECONSTRUCT the list string and drop the escaping
-  # `file(STRINGS)` put on a `;` in the data, shattering any line carrying one
-  # into fragments. `GET` hands back one element's value, escaping intact and
-  # indices unmoved - measured on a line reading `Shield 1, layer 2; inner`,
-  # which is a cell label a scenario can really hold.
+  # Track the section in the base, and count differences separately from
+  # their text: diagnostics may contain brackets and semicolons too.
   set(section "")
   set(differing "")
+  set(difference_count 0)
   set(tracks_enabled_changed FALSE)
-  math(EXPR last "${base_count} - 1")
-  foreach(index RANGE ${last})
-    list(GET base_lines ${index} a)
-    list(GET derived_lines ${index} b)
+  set(index 0)
+  while(index LESS base_count)
+    set(a "${base_lines_${index}}")
+    set(b "${derived_lines_${index}}")
+    math(EXPR index "${index} + 1")
     if(a MATCHES "^\\[([^]]+)\\][ \t]*$")
       set(section "${CMAKE_MATCH_1}")
     endif()
     if(NOT a STREQUAL b)
-      # Reported ONE-BASED, because the reader's next move is to open the file
-      # at that line and `foreach(RANGE)` counts from zero.
-      math(EXPR line_number "${index} + 1")
-      list(APPEND differing
-           "line ${line_number}, [${section}]: '${a}' -> '${b}'")
+      math(EXPR difference_count "${difference_count} + 1")
+      string(APPEND differing
+             "\n  - line ${index}, [${section}]: '${a}' -> '${b}'")
       if(section STREQUAL "tracks" AND a MATCHES "^enabled[ \t]*=" AND
          b MATCHES "^enabled[ \t]*=[ \t]*true[ \t]*$")
         set(tracks_enabled_changed TRUE)
       endif()
     endif()
-  endforeach()
-
-  list(LENGTH differing difference_count)
+  endwhile()
   if(difference_count EQUAL 0)
     message(FATAL_ERROR
       "the derived fixture is byte-identical to the cask: the tracks edit did "
@@ -253,10 +266,9 @@ function(verify_fixture base derived)
       "reason that has nothing to do with the frame budget.")
   endif()
   if(difference_count GREATER 1)
-    string(REPLACE ";" "\n  - " report "${differing}")
     message(FATAL_ERROR
       "the derived fixture differs from the cask in ${difference_count} "
-      "lines, and it must differ in exactly one:\n  - ${report}\n"
+      "lines, and it must differ in exactly one:${differing}\n"
       "The edit is meant to be section-aware - `enabled` is a key in six "
       "sections of this format - so more than one difference means it reached "
       "a section it was not meant to.")
@@ -264,7 +276,7 @@ function(verify_fixture base derived)
   if(NOT tracks_enabled_changed)
     message(FATAL_ERROR
       "the derived fixture differs from the cask in exactly one line, and it "
-      "is not `[tracks] enabled = true`:\n  - ${differing}")
+      "is not `[tracks] enabled = true`:${differing}")
   endif()
 endfunction()
 
@@ -284,15 +296,18 @@ function(verify_budget derived)
   endif()
   set(max_histories "")
   set(section "")
-  file(STRINGS "${derived}" lines)
-  foreach(line IN LISTS lines)
+  read_scenario_lines("${derived}" lines)
+  set(index 0)
+  while(index LESS lines_count)
+    set(line "${lines_${index}}")
+    math(EXPR index "${index} + 1")
     if(line MATCHES "^\\[([^]]+)\\][ \t]*$")
       set(section "${CMAKE_MATCH_1}")
     elseif(section STREQUAL "tracks" AND
            line MATCHES "^max_histories[ \t]*=[ \t]*([0-9]+)[ \t]*$")
       set(max_histories "${CMAKE_MATCH_1}")
     endif()
-  endforeach()
+  endwhile()
   if(max_histories STREQUAL "")
     message(FATAL_ERROR
       "the fixture declares no `[tracks] max_histories`, so there is nothing "
@@ -391,9 +406,9 @@ if(NOT code EQUAL 0)
     "the app-draws-a-result arm exited ${code}.\n"
     "  fixture: ${fixture}\n"
     "  arm    : --frames ${FRAMES} --autorun ${HISTORIES} --require-drawn\n"
-    "The exit report above says which half was missing. A `require-drawn` "
-    "failure with both counts at zero is a run that did not finish inside the "
-    "budget: lower HISTORIES rather than raising FRAMES.")
+    "The exit report above gives the drawn counts and run state. If the run "
+    "did not finish inside the budget, lower HISTORIES rather than raising "
+    "FRAMES. Otherwise check viewport selection and hidden or refused draws.")
 endif()
 
 message(STATUS

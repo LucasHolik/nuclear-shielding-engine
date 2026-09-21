@@ -164,6 +164,44 @@ replace would have hit first, which is the defect the section walk exists for")
   endif()
 endif()
 
+# Legal text is not CMake list syntax. Cover both unmatched bracket directions,
+# semicolons, and trailing backslashes, in names and labels. Compare whole files
+# rather than using the same line walker as the implementation under test.
+function(check_literal_text name value)
+  string(REPLACE "name = Storage cask" "name = ${value}" source "${cask_text}")
+  string(REPLACE "label = Source cavity" "label = ${value}" source "${source}")
+  file(WRITE "${WORKDIR}/${name}.nse" "${source}")
+  drive("${name}" "${WORKDIR}/${name}.nse" "" code text)
+  if(NOT code EQUAL 0)
+    message(FATAL_ERROR "legal ${name} text was refused:\n${text}")
+  endif()
+  string(REPLACE "${tracks_section}" "[tracks]\nenabled = true"
+         expected "${source}")
+  file(READ "${WORKDIR}/${name}.derived.nse" actual)
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "the ${name} fixture changed text besides the tracks switch")
+  endif()
+
+  # The budget walker must still find its section past the literal text.
+  drive("${name}-budget" "${WORKDIR}/${name}.nse" "" code text -DHISTORIES=9)
+  refuses("${name} history gate" "${code}" "${text}"
+          "recorder gated at 8" "literal text hid the recorder gate")
+
+  # A changed label containing list metacharacters is still ONE difference,
+  # alongside the tracks switch. The diagnostic must not count list fragments.
+  string(REPLACE "label = ${value}" "label = Different ${value}" base "${source}")
+  file(WRITE "${WORKDIR}/${name}-base.nse" "${base}")
+  drive("${name}-diff" "${WORKDIR}/${name}.nse"
+        "${WORKDIR}/${name}-base.nse" code text)
+  refuses("${name} two-line difference" "${code}" "${text}"
+          "differs from the cask in 2 lines" "literal text hid a second edit")
+  set(failures "${failures}" PARENT_SCOPE)
+endfunction()
+
+check_literal_text(open-bracket [=[Storage [cask]=])
+check_literal_text(close-bracket [=[Storage ]cask]=])
+check_literal_text(semicolon-backslash [=[Storage [cask; path\]=])
+
 # 2. RULE 1, ZERO EDITS. A scenario with no `[tracks] enabled` key at all: the
 #    edit has nothing to land on, and an arm about tracks would run with the
 #    recorder off.
@@ -261,4 +299,5 @@ endif()
 message(STATUS
   "app-draws-a-result rules: the section-aware edit (missed, doubled), the "
   "fixture comparison (identical, two lines, the wrong line, the line count) "
-  "and the budget arithmetic (frames, histories) each made to fail")
+  "and the budget arithmetic (frames, histories) each made to fail; "
+  "literal brackets, semicolons and backslashes preserved")
