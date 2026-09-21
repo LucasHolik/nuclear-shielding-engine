@@ -613,7 +613,8 @@ FW-11 THE TWO STANDALONE BENCHMARK DRIVERS COULD BE nse_cli RUNS, AND ONE OF
       THEM STILL CANNOT BE
 -------------------------------------------------------------------------------
 
-Recorded here at the Phase 9 close-out (G6g, S17, under plan.txt's G-D9) rather
+Recorded here at the Phase 9 close-out (G6g, S17, under G-D9 - in
+plan_finished.txt since the phase closed and plan.txt was retired) rather
 than left as an open question inside a phase that is finishing - an open
 question with no owner and no phase is the shape that rots. It was Phase 9's O5
 and G2-O8, asked again at G6-R10, and the disposition each time was KEEP BOTH.
