@@ -609,5 +609,52 @@ as a regression.
 
 
 -------------------------------------------------------------------------------
-FW-11 (next entry goes here)
+FW-11 THE TWO STANDALONE BENCHMARK DRIVERS COULD BE nse_cli RUNS, AND ONE OF
+      THEM STILL CANNOT BE
+-------------------------------------------------------------------------------
+
+Recorded here at the Phase 9 close-out (G6g, S17, under plan.txt's G-D9) rather
+than left as an open question inside a phase that is finishing - an open
+question with no owner and no phase is the shape that rots. It was Phase 9's O5
+and G2-O8, asked again at G6-R10, and the disposition each time was KEEP BOTH.
+Nothing about that is wrong; what is missing is the work that would make the
+question answerable differently.
+
+WHAT THEY ARE. tests/standalone/cask_convergence.cpp and
+tests/standalone/slab_benchmark.cpp are programs, not ctest cases: they run
+long, they print acceptance verdicts, and they are built but not registered.
+They existed before the scenario seam did, and the seam is what made "could
+these just be `nse_cli run`?" a fair question.
+
+WHY BOTH STAY, TODAY:
+  * cask_convergence NOW RIDES THE SEAM - since G1 it builds its cask from
+    examples/cask.nse through sim::compile, exactly as the unit suite does, so
+    the duplicate-assembly argument for keeping it is gone. What is not gone is
+    what it OWNS: acceptance semantics (an exit code that means "R is under the
+    target"), and the with-map / without-map FOM comparison, which is two runs
+    and a ratio. `nse_cli run` reports; it does not judge, and it does not
+    compare two arms.
+  * slab_benchmark CANNOT retire at all: it builds a SLAB, and the scenario
+    grammar describes nested cylindrical shells. Until a geometry-kind enum
+    lands (Phase 9's G1 deviation 2), there is no .nse file that says what this
+    driver runs.
+
+WHAT WOULD CLOSE IT:
+  * The geometry-kind enum, which is a scenario-format change with its own
+    versioning question (the format's additive policy, O8) and its own
+    validation rules. That is the blocking half.
+  * Then, for cask_convergence, a decision rather than code: either the CLI
+    grows a way to express "run these two arms and compare", which is a second
+    product surface on a tool whose whole virtue is that it does one thing, or
+    the driver stays and the duplication is accepted as the price of an
+    acceptance program. Keeping it is the current answer and a perfectly good
+    one; it is written down here so the next reader knows it was chosen.
+
+COST OF LEAVING IT: two programs that no CI job runs, whose numbers reach the
+plan only when someone runs them by hand. That is already true and already
+recorded (rough_plan.txt's Phase 8 N5 row quotes cask_convergence figures), so
+this entry is about tidiness and reachability rather than a defect.
+
+-------------------------------------------------------------------------------
+FW-12 (next entry goes here)
 -------------------------------------------------------------------------------

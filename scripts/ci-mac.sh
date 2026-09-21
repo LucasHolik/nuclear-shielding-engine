@@ -18,8 +18,10 @@
 #     build-test       Release + -Werror, engine + app + tests  (the macOS CI leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
 #                      plus the cross-thread-count CSV comparison (~16 s)
-#     app-smoke        scripted windowed GL pass, both data arms (needs a
-#                      logged-in GUI session — it opens a real window briefly)
+#     app-smoke        scripted windowed GL pass in four arms - data present,
+#                      data absent, the camera content fixture, and a real run
+#                      drawn (needs a logged-in GUI session: it opens a real
+#                      window briefly)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #
 # Build dirs are nested under build-ci/ (build-ci/mac*), matching the
@@ -172,6 +174,28 @@ run_app_smoke() {
     --autorun 200 --data-dir no-such-data-dir
   "./$DIR_MAIN/app/nse_app" --frames 200 --camera-smoke \
     --data-dir no-such-data-dir
+  # AND A FOURTH ARM, WHICH IS THE ONLY ONE THAT EVER DRAWS A RESULT (Phase 9
+  # G6g-D1). The three above run 200 histories against a 200-frame budget, and
+  # at the default chunk that is ONE publisher callback arriving after the
+  # window has closed - so every frame of every one of them runs the no-data
+  # path, which is what they were written to assert. This one opens a
+  # tracks-enabled COPY of the cask at 8 histories and waits 400 frames for it,
+  # and `--require-drawn` makes the BINARY exit 1 unless that run's tracks and
+  # its dose slice both reached the renderer. The fixture, its four rules and
+  # the arithmetic live in the script, once, for the reason the cross-thread CSV
+  # comparison does: `ci parity` compares job NAMES and never a body, so four
+  # hand-written copies of this could have drifted apart in green. It runs LAST,
+  # so it meets the layout the three before it left.
+  #
+  # NO LAUNCHER HERE, and that is the whole of the platform difference: the
+  # Linux callers put `xvfb-run -a` in front of the binary and export
+  # LIBGL_ALWAYS_SOFTWARE=1 because they have no display and no hardware GL.
+  # This Mac has both, so the parameter is simply absent.
+  cmake -DNSE_APP="$DIR_MAIN/app/nse_app" \
+        -DNSE_CLI="$DIR_MAIN/cli/nse_cli" \
+        -DNSE_CASK=examples/cask.nse \
+        -DWORKDIR="$DIR_MAIN/draws-result" \
+        -P "${SCRIPT_DIR}/check_app_draws_result.cmake"
 }
 
 run_debug_build() {

@@ -179,9 +179,22 @@ once in the docked layout: one line on stderr per panel that did not, and exit
 1 (the first frame, on which ImGui draws every window before the layout has
 placed it, is not counted). A fresh layout needs at least 56 frames to reach
 the twelfth panel; a restored layout may reach it sooner. The exit report also
-prints the mean, maximum and last-100 mean frame time, including buffer swaps.
-Use 200 frames for the smoke pass. `nse_app --scenario FILE` selects a scenario;
-the default is `examples/cask.nse`.
+prints the mean, maximum and last-100 mean frame time, including buffer swaps,
+and the most vertices the pass ever drew of each overlay — the tracks and the
+dose slice — which are both zero when no result arrived in time. Use 200 frames
+for the smoke pass. `nse_app --scenario FILE` selects a scenario; the default is
+`examples/cask.nse`.
+
+`nse_app --frames N --require-drawn` adds one assertion to that pass: exit 1,
+with a line on stderr, unless the run's tracks **and** its dose slice actually
+reached the renderer. It is the opposite contract from the plain pass, which
+exits 0 whether the run finished or not, so it belongs only to a pass sized for
+a result to arrive — a scenario with `[tracks] enabled`, few enough histories
+that the run ends early, and frames to spare afterwards.
+`scripts/check_app_draws_result.cmake` is that pass: it derives a tracks-enabled
+copy of the cask, checks the copy is the cask with exactly one line changed, and
+runs it at `--frames 400 --autorun 8`. The CI `app-smoke` job runs it as its
+fourth arm.
 
 ## Running a scenario from the command line
 
