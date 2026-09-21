@@ -13,8 +13,9 @@
 #     build-test       Release + -Werror, engine + app + tests
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
 #                      plus the cross-thread-count CSV comparison (~16 s)
-#     app-smoke        scripted headless-X GL pass (xvfb + software GL), both
-#                      data arms
+#     app-smoke        scripted headless-X GL pass (xvfb + software GL), four
+#                      arms: data present, data absent, the camera content
+#                      fixture, and a real run drawn (~8 s)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #
@@ -207,6 +208,24 @@ run_app_smoke() {
     --data-dir no-such-data-dir
   LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "./$DIR_MAIN/app/nse_app" \
     --frames 200 --camera-smoke --data-dir no-such-data-dir
+  # AND A FOURTH ARM, WHICH IS THE ONLY ONE THAT EVER DRAWS A RESULT (Phase 9
+  # G6g-D1). The three above run 200 histories against a 200-frame budget, and
+  # at the default chunk that is ONE publisher callback arriving after the
+  # window has closed - so every frame of every one of them runs the no-data
+  # path, which is what they were written to assert. This one opens a
+  # tracks-enabled COPY of the cask at 8 histories and waits 400 frames for it,
+  # and `--require-drawn` makes the BINARY exit 1 unless that run's tracks and
+  # its dose slice both reached the renderer. The fixture, its four rules and
+  # the arithmetic live in the script, once, for the reason the cross-thread
+  # CSV comparison does: `ci parity` compares job NAMES and never a body, so
+  # four hand-written copies of this could have drifted apart in green. It runs
+  # LAST, so it meets the layout the three before it left.
+  LIBGL_ALWAYS_SOFTWARE=1 cmake -DNSE_APP="$DIR_MAIN/app/nse_app" \
+        -DNSE_CLI="$DIR_MAIN/cli/nse_cli" \
+        -DNSE_CASK=examples/cask.nse \
+        -DWORKDIR="$DIR_MAIN/draws-result" \
+        "-DLAUNCHER=xvfb-run;-a" \
+        -P "${SCRIPT_DIR}/check_app_draws_result.cmake"
 }
 
 run_debug_build() {

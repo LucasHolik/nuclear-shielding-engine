@@ -454,6 +454,14 @@ image and a shader that derives colour differently from the legend are one
 assertion; the two stream upload counts are checked across a camera gesture and
 a dropped picture in the same way.
 
+A further shared app-smoke arm covers the other subject: a real run's own
+result reaching the renderer. It derives a track-recording scenario from the
+committed one, asserts that derivation is the committed scenario with a single
+switch changed, and runs a short scripted pass that requires both overlays to
+have been drawn. The requirement is declared by the caller and asserted by the
+application binary, which reports the drawn vertex counts in every scripted
+pass; the derivation's own rules are driven to failure by a suite case.
+
 Local runners and hosted workflows define matching jobs within two declared
 CI groups: the main checks and the on-demand sanitisers. CI parity checks job
 and operating-system coverage, declared gaps and required compiler selection.
