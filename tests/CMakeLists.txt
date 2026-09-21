@@ -873,6 +873,13 @@ endif()
 # answered against a plane that had never been drawn, and a picture with no
 # cells still being clickable - are the same question that case already asks, so
 # it grew clauses rather than gaining a sibling. Still 801, recounted.
+# G6g ADDS NONE, and the reason is the part: its one piece of C++ is two READERS
+# on `SceneView` - the vertex counts `render()` draws from - and `SceneView`
+# owns a GL context, which nothing in this binary may create. They are asserted
+# where a window exists, by the app-smoke arm that requires both to be non-zero
+# after a real run (G6g-D3). What G6g does add is one SCRIPT case, the new arm's
+# own rules, which is counted through NSE_SCRIPT_CASES and moves no floor here.
+# Still 801, recounted with `--list-tests` on this host.
 set(NSE_CATCH_CASE_FLOOR 801)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
@@ -996,6 +1003,11 @@ set(NSE_CATCH_CASE_FLOOR 801)
 # door G6c put behind one lock and which its own `[threads]` case already
 # drives. The publisher, the observer window and the request door are untouched.
 # 41, unchanged and recounted with `--list-tests "[threads]"`.
+# G6g ADDS NONE, for the fourth part running: it adds no engine and no app-core
+# code at all, and its two new readers are plain member reads on an object only
+# the UI thread ever touches. The publisher, the observer window and the request
+# door are untouched. 41, unchanged and recounted with
+# `--list-tests "[threads]"`.
 set(NSE_THREADS_CASE_FLOOR 41)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
@@ -1084,6 +1096,26 @@ nse_add_script_test("cross-thread CSV check: its own rules can be made to fail"
     "-DSCRIPT=${CMAKE_SOURCE_DIR}/scripts/check_cross_thread_csv.cmake"
     "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/cross-thread-csv-rules"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_cross_thread_csv_rules.cmake")
+
+# And the same rule applied to the app-smoke arm that draws a real result
+# (Phase 9 G6g, S14(a)). That script DERIVES its scenario - the committed cask
+# with `[tracks] enabled` flipped - and the derivation is exactly the kind of
+# thing that fails silently: `enabled` is a key in six sections of this format,
+# the first one a blind scan meets is `[tally.flux.electron]`, and an edit that
+# missed would run the whole arm with tracks off, draw nothing, and report a
+# frame-budget failure. So each of its rules is DRIVEN to failure here - the
+# missed edit, the doubled edit, the identical fixture, the two-line
+# difference, the one difference in the wrong section, the line count, and both
+# halves of the budget arithmetic - through the script's RULES_ONLY seam, over
+# output the real derivation produced. The windowed arm costs ~8 seconds and
+# belongs in CI; its rules cost no run, no window and no build, and belong
+# here, where they are driven on every ordinary run.
+nse_add_script_test("app-draws-a-result arm: its own rules can be made to fail"
+  "${CMAKE_COMMAND}"
+    "-DSCRIPT=${CMAKE_SOURCE_DIR}/scripts/check_app_draws_result.cmake"
+    "-DCASK=${CMAKE_SOURCE_DIR}/examples/cask.nse"
+    "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/app-draws-result-rules"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_app_draws_result_rules.cmake")
 
 # THE THREAD-SAFETY GUARD IS NOT HERE ANY MORE, and where it went is worth a
 # note rather than a silent absence. It was two ctest cases (a cmake -P scan of

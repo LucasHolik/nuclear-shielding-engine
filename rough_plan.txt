@@ -507,9 +507,60 @@ Phase 8 - Neutron transport  [N1-N5 landed 2026-07-24; O2 external benchmark
     provenance + the OpenMC script under tests/references. Both formerly-open
     items are closed; Phase 8 is complete.
 
-Phase 9 - GUI / visualization polish
+Phase 9 - GUI / visualization polish  [G1-G6f landed; G6g, the close-out,
+  landed 2026-09-21. THE PHASE IS NOT COMPLETE: platform acceptance is
+  outstanding - see the foot of this entry.]
   Interactive source & geometry editing, live 3D particle tracks, dose
   heatmaps, spectra, threaded runs with progress.
+  G1 DONE (2026-08-05): the scenario seam. sim::Scenario is plain data with no
+  member functions; compile() -> RunSetup and validate() are free functions
+  over it; the .nse text format round-trips byte-exactly; nse_cli (validate /
+  print / run / --csv) drives the same path the GUI does, so any figure the GUI
+  reports is reproducible from a shell. examples/cask.nse became THE cask, read
+  by the app, the CLI and the unit tests alike - the three-way hand-copy the
+  phase opened with is gone. V-P9g, V-P9h green.
+  G2 DONE: threaded runs, progress, cancellation. The reduction is a left fold
+  in ascending chunk index, so a run is bit-identical at any thread count
+  (D4's one deliberate last-ulp shift against pre-Phase-9 results is the only
+  number the phase moved, and it is recorded); MomentAccumulator moved to the
+  Welford/Chan (count, mean, M2) form with a merge down the whole tally stack;
+  AsyncRun, the observer window and prefix-exact cancellation. V-P9a, V-P9d,
+  V-P9i green. The sanitiser leg gained its tsan job here.
+  G3 DONE: the mesh tally. A 3D-DDA voxel walk behind one null check in the
+  hot path, sparse per-history commits, and TWO modes that are the same
+  arithmetic rearranged - response-weighted (cheap) and energy-binned
+  (spectrum per voxel) - which agree voxel by voxel to round-off. That identity
+  is what makes the cheap dose map trustworthy. V-P9b, V-P9c green.
+  G4 DONE: track capture. TrackRecorder + Instrumentation record polylines and
+  score nothing; the recorded set is invariant under the chunk size as well as
+  the thread count, which no tally is; the observer callback is the only
+  race-free way to read a running recorder, so it is part of the recorder's
+  contract. V-P9e green, as refined at G4-D4/G4-D6.
+  G5 DONE (2026-09-11): the app's run control, results and editing, over a
+  GUI-free core (nse_app_core) that a headless suite tests and a configure-time
+  scan keeps GUI-free. Run/Results/Geometry/Source/Physics & VR/Tallies/Files
+  panels, live validation every frame, the memory ceiling a run is refused
+  above, and the app's CSV export byte-identical to the CLI's but for the one
+  wall-clock row. The headless scripted pass (--frames / --autorun) and its
+  panel-coverage assertion land here. V-P9f's G5 half, V-P9j.
+  G6 DONE: 3D visualisation and close-out, in seven parts - scene identity,
+  camera, interactive snapshots, tracks, heatmap values, heatmap rendering, and
+  the phase gate (G6g). Orbit/pan/zoom/reset over a camera the core owns;
+  species-coloured, energy-shaded track polylines with a fade; a dose slice
+  drawn from the mesh with one colour table shared by the picture and its
+  legend, a click that selects a voxel and is answered against the picture it
+  was aimed at, and a display cap that keeps a 1 x 65,536 plane from becoming a
+  texture nothing can hold. G6g added the one thing no check had ever done -
+  driving a REAL run's tracks and dose slice all the way to the renderer - and
+  wrote the close-out record. V-P9f whole, V-P9j with four smoke arms.
+  WHAT IS STILL OPEN, and it is the same set for every part since G6b: the Mac
+  runner, the Windows runner, the Linux Docker runner, both sanitiser jobs on
+  any machine but a Linux one, every hosted leg, and native hands-on acceptance
+  on a real desktop - including the interactive half of the close-out
+  demonstration (the camera by hand, the mesh-mode edit a voxel spectrum needs,
+  Save/reopen, and the app-side CSV comparison). plan.txt's G6g section lists
+  what WAS run, gate by gate, and assigns the rest. Phase 9 is complete when
+  those are done and not before.
 
 Validation threads throughout: XCOM for photon totals, half-value-layer checks,
 spot-checks against published benchmarks or Geant4.

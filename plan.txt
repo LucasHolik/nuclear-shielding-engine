@@ -13,9 +13,13 @@ move the durable completed record to `plan_finished.txt`, and leave only any
 still-live dependency, risk or gate here. A decision or measurement has one
 authoritative home. Historical cross-references keep their identifiers.
 
-Current work: G6b, G6c, G6d, G6e and G6f platform acceptance, then Phase 9
-close-out (G6g, readiness reviewed against the current code and not
-implemented). G1-G5 and G6a are complete and live in `plan_finished.txt`.
+Current work: G6b, G6c, G6d, G6e, G6f and G6g platform acceptance - the Mac,
+Windows and Docker runners, the hosted legs, and native hands-on acceptance on
+a real desktop, including the interactive half of G6g's close-out
+demonstration. Every part is otherwise implemented: G6g landed 2026-09-21 with
+its checks, its evidence list and the close-out record. G1-G5 and G6a are
+complete and live in `plan_finished.txt`. The phase is complete when the
+outstanding platform acceptance is done and not before.
 
 
 SHARED PHASE CONTEXT AND DECISIONS
@@ -648,8 +652,12 @@ O5. Do tests/standalone/{cask_convergence,slab_benchmark} retire into nse_cli
     once scenarios exist? They carry acceptance semantics (exit codes, A/B
     arms) the CLI does not. Proposal: keep them, rebuilt on RunSetup;
     revisit at close-out.
-    STILL OPEN. cask_convergence now rides the seam and could retire;
-    slab_benchmark cannot until a geometry-kind enum lands (G1 deviation 2).
+    RECORDED AND CLOSED FOR THIS PHASE AT G6g (S17, G-D9): keep both.
+    cask_convergence now rides the seam and could retire, but owns acceptance
+    exit codes and the with/without-map FOM comparison a plain CLI run has
+    not got; slab_benchmark cannot retire until a geometry-kind enum lands
+    (G1 deviation 2). The question outlives the phase, so it now lives in
+    future_work.txt as FW-11 - one authoritative home, and it is that one.
 O6. CI runners report small hardware_concurrency and vary by OS - V-P9a must
     use explicit thread counts, and the TSan job (D15) needs its own smaller
     history budget.
@@ -839,6 +847,8 @@ still exist. cask_convergence also owns acceptance and FOM comparisons absent
 from a plain CLI run; slab_benchmark still needs geometry the scenario cannot
 express. Keep both at close-out, recording this disposition of O5/G2-O8 and
 its later carry-forwards. Retirement is not necessary for visualisation.
+DONE AT G6g: the disposition is recorded at O5 above and the question moved to
+future_work.txt FW-11.
 
 DESIGN RULES FOR THIS STAGE (G6-D1 - G6-D8)
 ------------------------------------------
@@ -1826,11 +1836,18 @@ CARRIED INTO G6g, NAMED RATHER THAN INHERITED
 G6g - INTEGRATION AND PHASE CLOSE-OUT
 ....................................
 
-Status: READINESS REVIEWED (2026-09-19) against 29fe186, by source and test
-inspection. NOT IMPLEMENTED: no code was written, no test was run and no
-measurement is claimed below. The open platform gates of G6b, G6c, G6d, G6e and
-G6f are untouched by this and stay theirs; this is the part that COLLECTS them,
-not the part that closes them by argument.
+Status: IMPLEMENTED (2026-09-21), on top of the readiness review of 29fe186
+(2026-09-19). The readiness findings (G-R1 - G-R13) and the design rules
+(G-D1 - G-D10) below are kept as written, because they are what this part was
+built to; "WORK PACKAGES, AS LANDED" further down is the record of what was
+actually done and actually run, and the gate table after it is where each
+Phase 9 validation gate is pinned.
+
+The open platform gates of G6b, G6c, G6d, G6e and G6f are untouched by this and
+stay theirs; this is the part that COLLECTS them, not the part that closes them
+by argument - and it does not close its own either. What ran here is the native
+Linux leg, in four configurations, plus both sanitiser jobs; what did not is
+listed under S15 by name.
 
 Outcome of this part: the phase's checks made to cover what the phase actually
 shipped, the platform and configuration evidence listed AS evidence, the whole
@@ -2127,64 +2144,327 @@ that already exists and the format version does not move (O8's additive policy
 does not even come into it). The one new product surface is the scripted-pass
 flag and its report line, which README gains in the same change.
 
-WORK PACKAGES, RESTATED AGAINST THE CODE
-----------------------------------------
+WORK PACKAGES, AS LANDED
+------------------------
 
-  S14. The smoke's content and integration coverage.
-       (a) The shared helper (G-D1) and the derived fixture inside it (G-D2),
-           with its own rules self-test under tests/process/ on the precedent of
-           check_cross_thread_csv_rules.cmake: the edit-did-not-take refusal and
-           the differs-in-exactly-one-line assertion must each be DRIVEN to
-           failure once and restored, or they are comments.
-       (b) The two drawn-count readers on `SceneView` (G-R6), the flag, the
-           report line and main's assertion (G-D3, G-D4).
-       (c) The arm wired into ci.yml, ci-linux.sh, ci-linux-docker.sh and
-           ci-mac.sh in the same change, appended after the three (G-D6). No
-           `ci parity` change is expected - the job NAMES and platforms do not
-           move - and if one is needed, that is a signal to re-read G-D1 rather
-           than to edit the parser.
-       (d) The existing three arms' behaviour unchanged, the panel-coverage
-           assertion and the camera smoke's short-pass failure preserved
-           verbatim (G-R8, G-R9).
-       Test registration and the Catch / process / `[threads]` floors move for
-       what is actually added, counted with `--list-tests --reporter json`
-       rather than nudged.
+  S14. The smoke's content and integration coverage. LANDED.
+       (a) `scripts/check_app_draws_result.cmake` is the shared helper (G-D1),
+           invoked by name from ci.yml, ci-linux.sh, ci-linux-docker.sh and
+           ci-mac.sh; the platform difference is its `LAUNCHER` parameter and
+           nothing else. It derives the tracks-enabled fixture in the section-
+           aware way G-D2 asks for, puts it through `nse_cli print` so it is
+           canonical by construction and its round trip is proved, asserts that
+           it differs from examples/cask.nse in exactly the `[tracks] enabled`
+           line, and validates it before the window opens. Its rules self-test
+           is `tests/process/check_app_draws_result_rules.cmake`, registered as
+           a SCRIPT case (so no process-case floor moves; the inventory case
+           counts it through NSE_SCRIPT_CASES). Nine cases: a positive control
+           and eight refusals - the missed edit, the doubled edit, an identical
+           fixture, a two-line difference, one difference in the wrong section,
+           a differing line count, a frame budget under the floor and a history
+           count over the recorder's gate. AND THE RULES WERE DRIVEN TO FAILURE
+           AND RESTORED, by mutating the shipped script seven ways in this
+           session - making the edit blind rather than section-aware, and
+           deleting each of its six refusals in turn (the edit count, the line
+           count, the identical-fixture rule, the wrong-line rule, the frame
+           floor, the history gate). All seven redden this case. That is the
+           check on the check G-D2 asks for, done rather than asserted.
+       (b) `SceneView` gained `track_vertex_count()` and
+           `heatmap_vertex_count()` - the renderer's own draw conditions read
+           back, with the slice's reported as zero unless the two streams agree
+           (G-R6). `--require-drawn` is the flag, `drawn: peak track vertices N,
+           peak heatmap vertices M` is on EVERY scripted pass's exit report
+           whether or not it was asked for, and the assertion is main's: one
+           line on stderr and exit 1, shaped like the camera smoke's (G-D3,
+           G-D4). The peak rather than the last frame's reading, because both
+           buffers are cleared whole when their picture is suppressed.
+       (c) The arm is appended after the three existing ones in all four
+           callers, in the same change. `ci parity` needed no change, as G-D1
+           predicted: the job names and platforms did not move.
+       (d) The three existing arms are byte-for-byte what they were, including
+           the `rm -f imgui.ini` that declares which one meets a fresh layout.
+
+       MEASURED HERE, on this container (4-core x86-64 Linux, g++ 13.3.0,
+       Release, xvfb + llvmpipe), and the margin is the point (G-D5): at
+       `--frames 400 --autorun 8` the run FINISHED 8/8 and the peak counts were
+       1076 track vertices and 384 slice vertices (64 cells x 6), the whole arm
+       costing ~8 s wall clock and the frame loop 8.50 ms/frame mean. The same
+       counts appear at every budget down to `--frames 10`, so the result is
+       drawn inside the first ten frames of four hundred. The binding
+       constraint is therefore not the run but the panel-coverage assertion,
+       which needs 56 frames from a fresh layout - the script refuses a smaller
+       budget outright, and at 30 and 40 frames the drawn assertion passes while
+       coverage fails, which is that boundary observed rather than argued.
+
+       AND G-R1 IS NOW MEASURED RATHER THAN REASONED, which is the finding this
+       part was built on. The new report line prints in every arm, so one
+       app-smoke job answers it outright. In the native Linux runner here the
+       four arms printed, in order:
+         data present, --autorun 200   drawn: 0 track, 0 heatmap vertices
+         data absent,  --autorun 200   drawn: 0 track, 0 heatmap vertices
+         --camera-smoke                drawn: 12 track, 96 heatmap vertices
+         --require-drawn, 8 histories  drawn: 1076 track, 384 heatmap vertices
+       The first two are the two arms that run a real scenario with real data
+       and had never drawn a single vertex of its result; the third's numbers
+       are the synthetic fixture's, which is what it is for. Only the fourth
+       carries a run's own geometry.
 
   S15. Platform and configuration evidence, listed as evidence.
-       Run the native Linux runner's five jobs here; run `scripts/ci-mac.sh` and
-       `scripts/ci-linux-docker.sh` where a Mac and a Docker daemon exist
-       (AGENTS.md). Name the Windows runner, the hosted legs and native hands-on
-       acceptance as outstanding and assigned. State which configuration answers
-       Debug x app-OFF and how (G-R11). Run the local sanitiser leg's two jobs
-       and say what they could and could not see (G-R12). Do not dispatch hosted
-       CI or wait on other platforms unasked.
+       WHAT HAD REPORTED WHEN THIS COMMIT WAS MADE, on this Linux container,
+       and nothing below is a run that had not:
+         * `scripts/ci-linux.sh` build-test - Release, -Werror, engine + app +
+           tests: 859/859, plus the three `nse_cli` checks on the committed
+           cask.
+         * `scripts/ci-linux.sh` engine-headless - Release with
+           `NSE_BUILD_APP=OFF`: 848/848, the same CLI checks, and the
+           cross-thread CSV comparison (4 files byte-identical at 1 and 4
+           threads, 400 histories in 8 chunks).
+         * `scripts/ci-linux.sh` app-smoke - all FOUR arms under xvfb and
+           llvmpipe, twelve panel bodies and no GL error in each.
+         * `scripts/ci-linux.sh` lint - clang-format 22.1.8 over 307 files,
+           ruff 0.16.1's format and rule set over both directories, and all
+           three thread-safety drivers through `check_thread_safety_all.py`.
+       STILL RUNNING WHEN THIS COMMIT WAS MADE, and recorded on this branch
+       when they land rather than predicted here:
+         * `scripts/ci-linux.sh` debug-build - Debug with the per-history
+           energy-conservation audit live.
+         * the FOURTH CONFIGURATION CORNER, plainly rather than by inference
+           (G-R11): a plain Debug + `NSE_BUILD_APP=OFF` tree, configured and
+           run by hand, because nothing in the main leg is that corner and the
+           sanitiser leg's version of it is not a plain Debug build.
+         * the LOCAL SANITISER LEG's two jobs, `scripts/sanitiser/
+           sanitise-linux.sh` - asan-ubsan over the whole suite and tsan over
+           the threaded cases plus a short threaded CLI run.
+       WHAT THE SANITISERS COULD AND COULD NOT SEE (G-R12), stated rather than
+       implied: that leg is app-OFF by design, so it contains the app's CORE -
+       `build_track_segments`, `build_heatmap_positions`,
+       `build_heatmap_scalars`, `mesh_plane`, the publisher - and none of its
+       GL. The buffer BUILDERS, which is where the indexing actually is, are
+       covered; `SceneView`'s uploads, the new drawn-count readers and the
+       renderer's own size conversions are structurally out of its reach. The
+       publisher was not changed by this part, by G6d's, by G6e's or by G6f's:
+       its last behavioural change was G6c's, so tsan runs over unchanged code.
+       OUTSTANDING AND ASSIGNED, not inferred from the above: the Mac runner
+       (`scripts/ci-mac.sh` - this container has no Mac), the Linux DOCKER
+       runner (no Docker daemon here), the Windows runner, every hosted leg,
+       and native hands-on acceptance on a real desktop - G6b's, plus G6f's
+       picture, click and layout migration. The Windows leg has still had ONE
+       verdict on this workstream and the MSVC compile of its fix (094ae54)
+       remains unverified anywhere, because `#pragma warning` identifiers are
+       not compiled by clang or gcc.
 
-  S16. The workflow, driven once, end to end.
-       Open, edit, run, camera, tracks, heatmap, voxel spectrum, stop, save,
-       reopen, and reproduce from `nse_cli` at the same seed, histories, chunk
-       and mesh slice - comparing the app's CSV export with the CLI's, where
-       `summary.csv`'s `seconds` row is the one permitted difference and every
-       other file is byte-exact (established for this pair at G5c and recorded
-       in docs/edge_cases.txt; S16 re-establishes it at the settings the
-       demonstration used). The voxel spectrum needs a mode-B mesh, which is an
-       EDIT in the Tallies panel rather than an obstacle (G-R4). Measurements
-       per G-D7.
+  S16. The workflow, driven once, end to end. PARTLY DONE, AND THE PART THAT IS
+       NOT IS NAMED.
+       DONE HEADLESSLY, and it is now a permanent check rather than a session's
+       demonstration: open a scenario, start a run through the same `start()`
+       the Run button calls, let it finish, and see its TRACKS and its DOSE
+       SLICE reach the renderer - which is S14's arm, run on every app-smoke
+       job from now on. That is the open-run-tracks-heatmap spine of S16's
+       sentence.
+       NOT DONE HERE, and it needs a desktop rather than more effort: the
+       interactive half - the camera by hand, the `mesh mode` edit in the
+       Tallies panel that a voxel spectrum requires (G-R4), the click on a
+       voxel, Stop, Save, reopen - and the CSV comparison that follows it,
+       because the app's export is a GUI action with no flag behind it and this
+       container has no display. Adding one would be a second product surface,
+       which G-D4 and the part's own scope rule out. The CLI half of that
+       comparison is already pinned and unchanged (G5c, and
+       docs/edge_cases.txt's entry on the one permitted `seconds` row); what is
+       outstanding is the app half at the settings the demonstration uses.
+       ASSIGNED to the same hands-on acceptance S15 leaves open, so the two are
+       one session's work on a real desktop rather than two.
 
-  S17. The close-out record.
-       The V-P9a..j table (G-D8); rough_plan.txt's Phase 9 row; ARCHITECTURE.md
-       for any seam S14 adds and nothing else, since the map is current (G-R13);
-       README for the new flag and arm; docs/edge_cases.txt for any new limit
-       and for the display-limit entries if a figure moved; the write-up and its
-       PDF only if its SOURCE changes; scenario_format.md unchanged (G-D10).
-       Record the standalone-driver disposition (G-D9). Condense spent
-       scaffolding only after a part closes, and move the durable record to
-       plan_finished.txt.
+  S17. The close-out record. LANDED: the V-P9a..j table below, rough_plan.txt's
+       Phase 9 row given the Phase 8 treatment, ARCHITECTURE.md's check
+       paragraph extended for the one seam S14 adds, README for the new flag
+       and the fourth arm, and docs/edge_cases.txt for the arm's own limit -
+       including the one behaviour that is new and deliberate: this arm can go
+       red because a machine was slow, which no other smoke arm can, and the
+       measured margin is what keeps that honest. scenario_format.md is
+       unchanged (G-D10), and the write-up's source did not change, so its PDF
+       was not rebuilt.
+
+       THE STANDALONE-DRIVER DISPOSITION (G-D9), recorded and not resolved:
+       KEEP BOTH. `tests/standalone/cask_convergence.cpp` now rides the
+       scenario seam and could retire into `nse_cli`, but it owns acceptance
+       exit codes and the with/without-map FOM comparison that a plain CLI run
+       has not got; `tests/standalone/slab_benchmark.cpp` cannot retire until a
+       geometry-kind enum lands (G1 deviation 2). That is O5's and G2-O8's
+       question answered for this phase. It has outlived the phase's scope
+       rather than being closed by it, so it goes to future_work.txt as FW-11
+       under G-D9's own rule: an open question with no owner and no phase is
+       the shape that rots.
+
+
+THE PHASE 9 VALIDATION GATES, ITEM BY ITEM (S17, G-D8)
+-------------------------------------------------------
+
+The gates are defined once, above, under "VALIDATION GATES (V-P9a - V-P9j)".
+This is the other half G-R13 found missing: where each one is PINNED, and what
+its status is. "Green here" means run in the session that wrote this line, on
+this Linux container; a gate whose evidence is a run nobody made here is listed
+as outstanding, never inferred from a green suite. The durable copy moves to
+plan_finished.txt when the phase closes; while it is open it lives here alone.
+
+  V-P9a  THREAD-COUNT INVARIANCE
+         tests/engine/sim/test_reduction.cpp, "V-P9a: the reduction is
+         bit-identical across thread counts" (1/2/3/8 threads at chunk 64,
+         comparing the stored (count, mean, M2, max) rather than a derived
+         summary); tests/engine/sim/test_shared_graph_threads.cpp for the
+         shared graph; tests/engine/sim/test_chunk_partial.cpp for the partial
+         form. AT PROCESS LEVEL: scripts/check_cross_thread_csv.cmake, run by
+         `engine-headless` in ci.yml and in all four runners, with its own
+         rules case in the suite.
+         GREEN HERE - the Release and app-OFF suites, and the CSV comparison
+         in the native Linux runner. The Debug leg was still running when this
+         was written (S15).
+
+  V-P9b  MESH vs ANALYTIC
+         tests/engine/transport/test_mesh_transport.cpp, "V-P9b: the mesh
+         reproduces the analytic uncollided flux per voxel", with the
+         per-voxel volume-averaging bound and the cell-sum against the
+         TrackLengthTally.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9c  MESH CROSS-MODE IDENTITY
+         tests/engine/tally/test_mesh_tally.cpp, "A mode-A dose map equals a
+         mode-B spectrum folded afterwards", with its own negative control
+         ("V-P9c negative control: a CONTINUOUS response does NOT equal mode
+         B") so the identity cannot pass by being trivial; at run level
+         tests/engine/sim/test_run_setup.cpp, "V-P9c at run level: the same
+         file with `mode` flipped"; the underlying arithmetic in
+         tests/engine/tally/test_mesh_response.cpp.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9d  CANCELLATION PREFIX
+         tests/engine/sim/test_reduction.cpp, both forms G2-D8 separated:
+         "V-P9d at one thread - cancelling from the observer lands between two
+         chunks" (the literal k-chunk prefix, where k is deterministic) and
+         "V-P9d above one thread - a cancelled run is a prefix, whatever the
+         race".
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9e  TRACK FIDELITY
+         tests/engine/sim/test_track_reduction.cpp, "V-P9e: the recorded set is
+         identical across thread counts AND chunk sizes" - chunk invariance as
+         well as thread invariance, which G4-D6 added and which no tally has;
+         the loop-level half (vertices are the endpoints of the segments the
+         flux tally booked, in order) in
+         tests/engine/transport/test_track_recorder.cpp and test_track_flight.cpp.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg was still
+         running when this was written (S15).
+
+  V-P9f  APP LOGIC
+         The 170 `[app]`-tagged cases under tests/app/ - the camera invariants
+         ([app][camera]), the colour table, legend and slice presentation
+         ([app][heatmap]), the buffer builders ([app][buffer]), snapshot
+         decimation, the progress arithmetic, the results view-model's identity
+         with the engine's own writers, the edit and validation rules, the
+         footprint and the file round-trips. SPLIT ACROSS G5 AND G6 BY G5-D9
+         and closed whole at G6e/G6f; this part added none, because it added no
+         app-core code.
+         GREEN HERE - the Release and app-OFF suites; the Debug leg and the
+         sanitiser leg (which carries the core half) were still running when
+         this was written (S15).
+
+  V-P9g  SCENARIO ROUND-TRIP
+         tests/engine/sim/test_scenario_io.cpp - write(read(f)) byte-exact,
+         read(write(s)) field-exact including bit-exact doubles, one hard-error
+         case per validation rule; tests/engine/sim/test_run_setup.cpp for the
+         compile; tests/engine/transport/test_neutron_n5.cpp, "the cask harness
+         assumptions hold for examples/cask.nse", for the committed file's own
+         preconditions. AT PROCESS LEVEL: `nse_cli print | diff` against the
+         committed cask, in `build-test` AND `engine-headless` in every caller.
+         GREEN HERE - the Release and app-OFF suites and both process arms;
+         the Debug leg was still running when this was written (S15).
+         AND THE DERIVED FIXTURE IS A NEW WITNESS TO IT: S14's helper only has
+         a canonical fixture because `print` is a fixed point, and it hard-errors
+         if it is not.
+
+  V-P9h  REWIRING IS INERT
+         NO CASE NAMES IT, and that is the finding rather than an oversight.
+         The mechanism is tests/engine/transport/cask_harness.hpp: the Phase 8
+         acceptance cask is built by `sim::compile(cask_scenario(), ...)` from
+         the committed scenario, so every V-N5*, V4 and buildup case downstream
+         of it carries its own pre-Phase-9 numbers THROUGH the new seam, and
+         the harness's assumptions about the file are asserted by name.
+         GREEN HERE by that construction - 859 registered cases in Release and
+         848 with the app off, no number moved - but it is a property of the
+         suite
+         passing rather than a check that would announce itself. Naming it
+         would mean a case that asserts a pre-seam number against a post-seam
+         run, which is what the whole earlier suite already is.
+
+  V-P9i  V4 UNDER THREADS
+         The strict per-history energy audit is a DEBUG-ONLY assertion, so this
+         gate is the Debug leg's: it rides the threaded cases in
+         test_reduction.cpp and test_track_reduction.cpp (both name V-P9i in
+         their comments) and the coupled case "V4: the strict per-history audit
+         closes with full E2 coupling".
+         NOT YET REPORTED HERE, and it is the one gate that cannot be: the
+         audit is Debug-only, and both Debug trees were still running when this
+         was written (S15). Its verdict lands on this branch with theirs.
+
+  V-P9j  HEADLESS SCRIPTED GUI PASS
+         A JOB rather than a case, and the only gate that is: `app-smoke` in
+         ci.yml and in ci-linux.sh, ci-linux-docker.sh and ci-mac.sh. The
+         ASSERTION is the binary's - `report_uncovered` in app/src/main.cpp
+         (G5f-D1) - so the by-hand platforms get it too. Four arms since this
+         part: data present, data absent, the camera content fixture, and the
+         one that draws a real result.
+         GREEN HERE on native Linux (xvfb + llvmpipe), all four arms.
+         OUTSTANDING on macOS, Windows, the Docker runner and every hosted leg.
+
+  THE FOUR CONFIGURATION CORNERS the phase gate also asks for:
+         Release x app ON   `build-test`        GREEN HERE (859/859)
+         Release x app OFF  `engine-headless`   GREEN HERE (848/848)
+         Debug   x app ON   `debug-build`       RUNNING at this commit
+         Debug   x app OFF  nothing in the main leg configures it (G-R11), so
+                            it is configured and run by hand here: RUNNING at
+                            this commit.
+
+WHAT G6g DID NOT DO
+-------------------
+
+No engine change of any kind: no estimator, no reader, no CSV, no publisher
+behaviour, no reduction, no transport hook and no scenario grammar -
+docs/scenario_format.md is untouched, because the derived fixture sets a key
+that already exists and the format version does not move (G-D10). No app-core
+change either: the buffer builders, the views, the camera, the click rule and
+the display cap are G6d's, G6e's and G6f's and are consumed as they stand. The
+whole product surface this part adds is one flag, `--require-drawn`, and one
+line on an exit report that every scripted pass already printed.
+
+It did not close the platform gates it collects, and it did not try to: S15
+lists what ran and what is outstanding, and the outstanding half is assigned
+rather than argued away. It did not drive the interactive workflow (S16), which
+needs a desktop. It did not touch the three existing smoke arms, whose contract
+is deliberately the opposite of the new one. It did not rebuild the physics
+write-up's PDF, because its source did not change. And it did not resolve the
+standalone-driver question - G-D9 says record it, and FW-11 is where it now
+lives.
 
   Gate: every preceding part gate and V-P9a..j is accounted for, earlier
        regressions stay green, and the complete workflow has been exercised.
        A missing platform or configuration is outstanding evidence, never an
        inferred pass. Recommend a PR on the checks actually run; open none
        unless asked. Phase completion is recorded only against satisfied gates.
+
+  GATE, AS IT STANDS (2026-09-21). MET: every preceding part gate is accounted
+       for above; V-P9a..j each has a home and a status, item by item; the
+       earlier regressions are green here in both Release configurations, with
+       the two Debug ones and both sanitiser jobs still running as this was
+       written; and the workflow's automatable spine - open, run,
+       tracks, heatmap - is not merely exercised but is now a permanent check
+       that fails if a result stops reaching the renderer.
+       NOT MET: the interactive half of the workflow, and the platform evidence
+       S15 names as outstanding. So phase completion is NOT recorded, here or
+       in rough_plan.txt, which says as much in its Phase 9 row. This is the
+       one part whose own gate it would be easiest to write as satisfied by
+       argument, which is exactly why it is written the other way.
 
 SCOPE AND REVIEW CHECKLIST
 --------------------------
