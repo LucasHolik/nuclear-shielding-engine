@@ -507,9 +507,9 @@ Phase 8 - Neutron transport  [N1-N5 landed 2026-07-24; O2 external benchmark
     provenance + the OpenMC script under tests/references. Both formerly-open
     items are closed; Phase 8 is complete.
 
-Phase 9 - GUI / visualization polish  [G1-G6f landed; G6g, the close-out,
-  landed 2026-09-21. THE PHASE IS NOT COMPLETE: platform acceptance is
-  outstanding - see the foot of this entry.]
+Phase 9 - GUI / visualization polish  [G1-G6g landed; the phase CLOSED
+  2026-09-21, when the platform acceptance the foot of this entry used to list
+  was reported done. Complete.]
   Interactive source & geometry editing, live 3D particle tracks, dose
   heatmaps, spectra, threaded runs with progress.
   G1 DONE (2026-08-05): the scenario seam. sim::Scenario is plain data with no
@@ -553,14 +553,19 @@ Phase 9 - GUI / visualization polish  [G1-G6f landed; G6g, the close-out,
   texture nothing can hold. G6g added the one thing no check had ever done -
   driving a REAL run's tracks and dose slice all the way to the renderer - and
   wrote the close-out record. V-P9f whole, V-P9j with four smoke arms.
-  WHAT IS STILL OPEN, and it is the same set for every part since G6b: the Mac
+  WHAT CLOSED IT, and it was the same set for every part since G6b: the Mac
   runner, the Windows runner, the Linux Docker runner, both sanitiser jobs on
   any machine but a Linux one, every hosted leg, and native hands-on acceptance
   on a real desktop - including the interactive half of the close-out
   demonstration (the camera by hand, the mesh-mode edit a voxel spectrum needs,
-  Save/reopen, and the app-side CSV comparison). plan.txt's G6g section lists
-  what WAS run, gate by gate, and assigns the rest. Phase 9 is complete when
-  those are done and not before.
+  Save/reopen, and the app-side CSV comparison). Those needed machines and a
+  display the sessions that built the phase did not have, so they were Lucas's
+  throughout; he reports them done, and that acceptance is what closes the
+  phase. It is recorded as his acceptance rather than as a run, because no
+  session recorded their numbers. The whole Phase 9 record, gate by gate and
+  part by part - what WAS run in each session and what was not - retired into
+  plan_finished.txt with the close-out, and plan.txt is empty until the next
+  phase opens it.
 
 Validation threads throughout: XCOM for photon totals, half-value-layer checks,
 spot-checks against published benchmarks or Geant4.
