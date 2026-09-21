@@ -4431,3 +4431,72 @@ was built from is perfectly drawable - so the aim says drawn and a click would
 be recorded. It posts its own message into the viewport, which is the visible
 cause the two defects above lacked, and the mapping would have to be handed to
 the core rule to close it. Pinned as a limit here rather than fixed.
+
+
+G6g - the arm that draws a real result (2026-09-21)
+---------------------------------------------------
+UNTIL THIS PART NO CHECK ANYWHERE HAD DRAWN A RUN'S OWN RESULT, and both halves
+of the reason were already written down here as accepted. Every app-smoke arm
+runs `--frames 200`; the two data arms add `--autorun 200`, which on the
+committed cask is ~5 s of transport against a budget a headless llvmpipe loop
+spends in about one ("THE SCRIPTED PASS'S RUN USUALLY DOES NOT FINISH"), and at
+the default chunk of 1024 that run is ONE chunk, so the publisher is called
+exactly once, at the end ("AT THE DEFAULT CHUNK THE SCRIPTED PASS SEES ONE
+CALLBACK, THE FINAL ONE"). The two together mean the callback cannot land before
+the window closes: `controller.frame()` was never populated in any arm, so every
+result-fed panel body ran its no-data path and both overlay buffers were built
+empty or not at all. The third arm, `--camera-smoke`, does check drawn content,
+but main replaces the controller's three values with the instrument's for the
+whole pass and it runs with no data directory at all - its payload is synthetic
+because a pixel assertion needs known geometry. So the wiring, the no-data path
+and the layout were asserted, and the glue from a real recorder to a real GL
+buffer was not. `scripts/check_app_draws_result.cmake` is the arm that is, and
+it asserts DRAWN VERTEX COUNTS rather than uploads or pixels: an upload counter
+counts a cleared buffer as an upload (that is what it is for), so an assertion
+over one would pass over a refused picture.
+
+THE FIXTURE IS DERIVED AT CHECK TIME AND NEVER COMMITTED, and that is a decision
+rather than a convenience. examples/cask.nse declares `[tracks] enabled = false`
+and is THE one cask - the app, nse_cli and the unit tests all open it (G1-D11) -
+so a second committed `.nse` would change what all three see. The copy is made
+into a work directory, the edit is section-aware because `enabled` is a key in
+six sections of this format and a blind replace meets `[tally.flux.electron]`
+first, and the result is put through `nse_cli print` so it is canonical by
+construction and its round trip is proved rather than assumed. That it differs
+from the cask in exactly the `[tracks] enabled` line is asserted, not hoped: a
+fixture silently identical to the cask is a tracks arm with no tracks, green
+over nothing. Each of those rules is driven to failure on every ordinary run by
+tests/process/check_app_draws_result_rules.cmake, for the reason the
+cross-thread CSV check now has the same file - that one shipped three rules
+nobody had watched go red and one was inoperative for two of the three files it
+compared.
+
+THIS ARM CAN GO RED BECAUSE A MACHINE WAS SLOW, WHICH NO OTHER SMOKE ARM CAN,
+and it is the deliberate opposite of their contract. The three existing arms
+exit 0 whether the transport or the budget won, because a check whose greenness
+depends on that race is a flake; this one DECLARES that a result must arrive and
+`--require-drawn` fails when it did not. The margin is what keeps that honest
+and it is measured rather than assumed. On a 4-core x86-64 Linux box (g++ 13.3.0,
+Release, xvfb + llvmpipe) the 8-history run's tracks and slice were drawn within
+the first 10 frames of the 400-frame budget - the same peak counts (1076 track
+vertices, 384 slice vertices) at every budget from 10 frames upward - and the
+whole arm cost ~8 s wall clock. The binding constraint is therefore NOT the run
+at all: it is the panel-coverage assertion, which needs 56 frames to reach the
+twelfth panel from a fresh layout, and the arm is refused below that outright.
+If the margin ever does turn thin, the fix is FEWER HISTORIES and never more
+frames: 8 is already the committed `[tracks] max_histories`, which is the gate
+the script refuses to exceed, and more frames only buy more waiting.
+
+WHAT THE EXIT REPORT SAYS IS NOW TRUE OF EVERY ARM, ASKED FOR OR NOT. The two
+peak vertex counts are printed by every `--frames` pass, so the three arms that
+draw no result print two zeros and say so, rather than leaving "nothing was
+drawn" visible only as the absence of a complaint. The assertion over them is
+opt-in; the number is not.
+
+AND THE THREE OLD ARMS SAY SO THEMSELVES NOW, in the same log. The new report
+line prints in every scripted pass, so the native Linux app-smoke job's four
+arms read, in order: 0 and 0 vertices (data present, 200 histories), 0 and 0
+(data absent, 200 histories), 12 and 96 (the camera smoke's synthetic fixture),
+1076 and 384 (the new arm's real run). The two arms that open the committed cask
+with real data had never drawn one vertex of its result, which is the claim
+above turned from an argument into a number anyone can read off a job log.

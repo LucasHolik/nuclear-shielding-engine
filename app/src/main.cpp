@@ -16,6 +16,7 @@
 #include "track_view.hpp"
 #include "ui/ui.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -33,7 +34,7 @@ int usage(const char *argv0)
   std::fprintf(
       stderr,
       "usage: %s [--frames N] [--autorun N] [--data-dir PATH] "
-      "[--scenario FILE] [--camera-smoke]\n"
+      "[--scenario FILE] [--camera-smoke] [--require-drawn]\n"
       "  --frames N      render exactly N frames then exit "
       "(headless smoke-test hook)\n"
       "  --autorun N     start a run of N histories once the window "
@@ -42,7 +43,9 @@ int usage(const char *argv0)
       "processed/photon.bin)\n"
       "  --scenario FILE .nse scenario to open (default: "
       "examples/cask.nse)\n"
-      "  --camera-smoke  bounded camera content check (requires --frames)\n",
+      "  --camera-smoke  bounded camera content check (requires --frames)\n"
+      "  --require-drawn exit 1 unless tracks AND a dose slice were drawn "
+      "(requires --frames)\n",
       argv0);
   return 2;
 }
@@ -186,6 +189,32 @@ std::filesystem::path resolve_recent_file()
   return {};
 }
 
+// THE MOST THIS PASS EVER DREW, in vertices, one number per overlay (Phase 9
+// G6g-D3). A PEAK and not a final reading, because a suppressed picture builds
+// EMPTY buffers rather than none - that is what clears the last run's tracks
+// and slice after a New or an Open (G6d-D4, G6f-D2) - so the last frame's
+// counts would answer a question about the last frame rather than about the
+// pass.
+//
+// WHY VERTICES AND NOT UPLOADS: `SceneView`'s four upload counters count a
+// REFUSAL as an upload (that is what they are for), so a pass whose every
+// buffer was cleared would satisfy them. These two are what `render()` reads
+// before issuing each pass, read back through `SceneView`'s two drawn-count
+// readers.
+struct DrawnPeak
+{
+  long track_vertices = 0;
+  long heatmap_vertices = 0;
+
+  void observe(const nse::app::SceneView &scene)
+  {
+    track_vertices =
+        std::max(track_vertices, static_cast<long>(scene.track_vertex_count()));
+    heatmap_vertices = std::max(
+        heatmap_vertices, static_cast<long>(scene.heatmap_vertex_count()));
+  }
+};
+
 // WHAT THE SCRIPTED PASS LEAVES BEHIND (G5-D8). One line per panel with how
 // many frames it drew, plus the run's terminal state - printed at exit, to
 // stdout, because it is a report rather than a complaint (the GL error count
@@ -200,7 +229,8 @@ std::filesystem::path resolve_recent_file()
 // table; `report_uncovered` below is the assertion over it.
 void report_coverage(const nse::app::Ui &ui, long frames,
                      const nse::app::FrameStats &frame_stats,
-                     const nse::app::RunController &controller)
+                     const nse::app::RunController &controller,
+                     const DrawnPeak &drawn)
 {
   std::printf("frame coverage over %ld frame(s), the first not counted:\n",
               frames);
@@ -236,6 +266,15 @@ void report_coverage(const nse::app::Ui &ui, long frames,
           controller.progress().histories_requested));
   if(!controller.message().empty())
     std::printf("run message: %s\n", controller.message().c_str());
+  // AND WHAT WAS DRAWN, PRINTED WHETHER OR NOT ANYTHING ASKED FOR IT
+  // (G6g-D4). The assertion below is opt-in - only the integration arm
+  // declares that a result must arrive - but the numbers are free and a
+  // failure that can be read off the log beats one that can only be read off
+  // an exit code. Both are zero in every arm that never publishes a result,
+  // which is most of them (docs/edge_cases.txt, "THE SCRIPTED PASS'S RUN
+  // USUALLY DOES NOT FINISH").
+  std::printf("drawn: peak track vertices %ld, peak heatmap vertices %ld\n",
+              drawn.track_vertices, drawn.heatmap_vertices);
 }
 
 // THE COVERAGE ASSERTION, AND IT IS THE BINARY'S (Phase 9 G5f-D1, V-P9j). In
@@ -278,6 +317,14 @@ int main(int argc, char **argv)
 {
   long frames = -1; // < 0: run until the window is closed
   bool camera_smoke = false;
+  // THE INTEGRATION ARM'S DECLARATION (Phase 9 G6g-D4). Off by default and off
+  // in the three existing arms, whose contract is that the exit code stays
+  // independent of which of the transport and the frame budget won (G5-D8).
+  // This is the arm that says a result MUST have arrived and been drawn, and
+  // fails when the budget beat it - the same shape as the camera smoke's
+  // "frame budget ended before the camera exercise completed", and kept apart
+  // from the others by being asked for rather than inherited.
+  bool require_drawn = false;
   // 0: start no run. The scripted pass sets it; nothing else does.
   unsigned long long autorun = 0;
   const char *data_dir_arg = nullptr;
@@ -319,6 +366,8 @@ int main(int argc, char **argv)
     }
     else if(std::strcmp(argv[i], "--camera-smoke") == 0)
       camera_smoke = true;
+    else if(std::strcmp(argv[i], "--require-drawn") == 0)
+      require_drawn = true;
     else
     {
       return usage(argv[0]);
@@ -326,6 +375,12 @@ int main(int argc, char **argv)
   }
 
   if(camera_smoke && frames < 0)
+    return usage(argv[0]);
+  // FOR THE SAME REASON `--camera-smoke` does: the assertion is made after the
+  // loop, and without a frame budget the loop only ends when a user closes the
+  // window. A flag whose check could never run is refused rather than accepted
+  // and ignored.
+  if(require_drawn && frames < 0)
     return usage(argv[0]);
 
   // Load nuclear data before opening the window; failure is non-fatal so
@@ -418,6 +473,7 @@ int main(int argc, char **argv)
     nse::app::HeatmapAim aimed_heatmap;
     nse::app::CameraSmoke smoke;
     bool smoke_resized = false;
+    DrawnPeak drawn_peak;
 
     // THE SCRIPTED PASS'S RUN, started once the window is up (G5-D8). It goes
     // through the same start() the button does, so a scripted pass exercises
@@ -635,6 +691,9 @@ int main(int argc, char **argv)
         aimed_heatmap =
             nse::app::heatmap_aim(*heatmap, heatmap_display, heatmap_shown);
         scene.render(request.target, frame);
+        // TAKEN BESIDE THE DRAW AND NOT BESIDE THE UPLOAD: what this frame put
+        // on screen is what the two counts answered while `render` ran.
+        drawn_peak.observe(scene);
         if(camera_smoke && rendered >= 70)
           smoke.check(scene, resolved_viewport, request);
         // FOUR MESSAGES, IN THE ORDER A USER NEEDS THEM. A track or slice
@@ -671,7 +730,7 @@ int main(int argc, char **argv)
     // stays 0 - what the report below adds is the run's TERMINAL STATE, so a
     // run that did not finish says so rather than passing in silence.
     controller.poll();
-    report_coverage(ui, rendered, frame_stats, controller);
+    report_coverage(ui, rendered, frame_stats, controller, drawn_peak);
 
     // THE TWO THINGS A SCRIPTED PASS CAN FAIL ON, both reported before either
     // returns, so a run that did both says both. The coverage assertion is
@@ -686,6 +745,23 @@ int main(int argc, char **argv)
     }
     if(frames >= 0 && report_uncovered(ui))
       failed = true;
+    // THE INTEGRATION ARM'S ONE ASSERTION (G6g-D3, G6g-D4). Both overlays, or
+    // this pass proved nothing about the glue it exists to exercise: a run
+    // whose result never landed leaves `visible_tracks` and `heatmap_visible`
+    // answering "nothing to draw" in every frame, which is the state the three
+    // ordinary arms sit in and pass. The counts are on the report line above,
+    // so a red run says which half was missing without a second run.
+    if(require_drawn &&
+       (drawn_peak.track_vertices == 0 || drawn_peak.heatmap_vertices == 0))
+    {
+      std::fprintf(stderr,
+                   "require-drawn: the pass ended without drawing a result "
+                   "(peak track vertices %ld, peak heatmap vertices %ld). "
+                   "Either the run did not finish inside the frame budget, or "
+                   "the viewport was never the selected tab after it did.\n",
+                   drawn_peak.track_vertices, drawn_peak.heatmap_vertices);
+      failed = true;
+    }
     if(nse::app::Window::gl_error_count() > 0)
     {
       std::fprintf(stderr, "%d GL error(s) reported during the run\n",

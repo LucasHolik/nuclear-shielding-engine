@@ -451,6 +451,22 @@ jobs:
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --scenario examples/cask.nse --autorun 200 --data-dir no-such-data-dir
       - name: Camera, track and heatmap content, gestures and resize (existing layout)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/app/nse_app --frames 200 --camera-smoke --data-dir no-such-data-dir
+      # THE ONLY ARM THAT EVER DRAWS A RESULT (Phase 9 G6g-D1). The three above
+      # run 200 histories against a 200-frame budget, and at the default chunk
+      # that is ONE publisher callback arriving after the window has closed - so
+      # every frame of every one of them runs the no-data path, which is what
+      # they were written to assert. This one opens a tracks-enabled COPY of the
+      # cask (derived at check time, never committed: examples/cask.nse is the
+      # one cask the app, the CLI and the unit tests all open) at 8 histories
+      # and waits 400 frames for it, and `--require-drawn` makes the BINARY exit
+      # 1 unless that run's tracks and its dose slice both reached the renderer.
+      # The fixture, its four rules, the budget arithmetic and the launcher
+      # difference between the platforms live in the script, once - `ci parity`
+      # compares job NAMES and never a body, so four hand-written copies of this
+      # could have drifted apart in green. It runs LAST, so it meets the layout
+      # the three arms before it left.
+      - name: A real run's tracks and dose slice reach the renderer (existing layout)
+        run: LIBGL_ALWAYS_SOFTWARE=1 cmake -DNSE_APP=build/app/nse_app -DNSE_CLI=build/cli/nse_cli -DNSE_CASK=examples/cask.nse -DWORKDIR=build/draws-result "-DLAUNCHER=xvfb-run;-a" -P scripts/check_app_draws_result.cmake
 
   # The static checks over committed text, in one job, asking two questions:
   #
