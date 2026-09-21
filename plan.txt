@@ -2147,6 +2147,17 @@ flag and its report line, which README gains in the same change.
 WORK PACKAGES, AS LANDED
 ------------------------
 
+G6g review follow-up (2026-09-21): both reproduced defects are fixed.
+The drawn report now reads renderer-owned counts of submitted vertices,
+including zero on refusal or when an overlay is hidden. The existing camera
+smoke pins those cases and recovery. Fixture derivation, comparison and budget
+reading now walk physical lines without CMake list interpretation; the rules
+case covers unmatched brackets, semicolons and backslashes in valid text, with
+byte-exact output checks and negative controls. No engine or app-core seam,
+scenario grammar, numerical policy, CI job or test-registration floor changed.
+Validation results for this follow-up are recorded in changes.txt. This fixes
+the review findings; it does not close the outstanding hands-on phase gate.
+
   S14. The smoke's content and integration coverage. LANDED.
        (a) `scripts/check_app_draws_result.cmake` is the shared helper (G-D1),
            invoked by name from ci.yml, ci-linux.sh, ci-linux-docker.sh and

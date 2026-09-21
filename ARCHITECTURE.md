@@ -459,8 +459,11 @@ result reaching the renderer. It derives a track-recording scenario from the
 committed one, asserts that derivation is the committed scenario with a single
 switch changed, and runs a short scripted pass that requires both overlays to
 have been drawn. The requirement is declared by the caller and asserted by the
-application binary, which reports the drawn vertex counts in every scripted
-pass; the derivation's own rules are driven to failure by a suite case.
+application binary, which reports the vertices submitted by each render pass.
+The renderer owns those counts, including zero for hidden or refused draws;
+the camera instrument checks those cases and recovery. The fixture helper
+walks physical lines without interpreting labels as CMake lists, and its own
+rules are driven to failure by a suite case.
 
 Local runners and hosted workflows define matching jobs within two declared
 CI groups: the main checks and the on-demand sanitisers. CI parity checks job
