@@ -158,14 +158,15 @@ distribution-sanity sweep against the committed bytes.
 The `pipeline` job runs this suite on **Linux, on both architectures** —
 `ubuntu-latest` and `ubuntu-24.04-arm` in `.github/workflows/ci.yml`, and
 locally through `scripts/ci-linux.sh pipeline` or
-`scripts/ci-linux-docker.sh pipeline` (the container is also the only way a
-Windows box can run it at all). macOS and Windows are Phase 10 P3 and are
-verified by hand until then.
+`scripts/ci-linux-docker.sh pipeline` (from a Windows host the container is the
+only runner that carries the job — `ci-windows.bat` gains one at P3; the suite
+itself needs only numpy, pytest and `PYTHONPATH`, not an install). macOS and
+Windows are Phase 10 P3 and are verified by hand until then.
 
 The job installs **`numpy==1.26.4` and `pytest` and nothing else** — in
 particular **no openmc**, whose pinned git tag pip would have to compile, which
-is FW-1 Part A above. The four openmc-dependent files therefore skip, with
-their declared reasons.
+is FW-1 Part A above. The two openmc-dependent files - `test_determinism.py`
+and `test_neutron_roundtrip.py` - therefore skip, with their declared reasons.
 
 **The suite asserts its own size**, in `tests/conftest.py`: a run in which fewer
 than `PASSED_FLOOR` cases passed, or in which any case skipped for a reason this

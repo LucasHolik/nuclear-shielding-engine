@@ -33,8 +33,11 @@ rem xvfb and llvmpipe are in the image, so the whole GL run is inside the
 rem container. lint needs nothing installed either; the image carries the two
 rem pinned formatters, which is the one job where a native run can differ from
 rem CI by version. pipeline is the same story with numpy and pytest - and it is
-rem the ONLY way a Windows box can run that suite at all, since the package
-rem does not install on native Windows (future_work.txt FW-1 Part A).
+rem the only way a Windows box gets that suite FROM A RUNNER, since
+rem ci-windows.bat has no pipeline job until Phase 10 P3. The suite itself is
+rem not Windows-specific: it needs numpy, pytest and PYTHONPATH, not an
+rem install - it is `pip install tools/data_pipeline` that fails on native
+rem Windows, over openmc's pinned tag (future_work.txt FW-1 Part A).
 rem
 rem Usage:
 rem     scripts\ci-linux-docker.bat [options] [job ...]

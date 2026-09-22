@@ -76,12 +76,12 @@ DECLARED_SKIP_REASONS = (
 # require editing this number in the same commit for the suite to stay green.
 # Raise it when the honest count has moved up.
 #
-# 2026-09-22, Linux/x86-64, numpy 1.26.4 + pytest, LFS objects fetched: 166
-# passed, 8 skipped (1 for missing raw EPICS2017 data, 7 for the missing
-# ENDF/B-VIII.0 subset). That 166 is P1's 137 plus the nine cases of
+# 2026-09-22, Linux/x86-64, numpy 1.26.4 + pytest 9.1.1, LFS objects fetched:
+# 170 passed, 8 skipped (1 for missing raw EPICS2017 data, 7 for the missing
+# ENDF/B-VIII.0 subset). That 170 is P1's 137 plus the nine cases of
 # test_committed_neutron.py, which had never run before P2 made the file
-# collectable, plus this part's own twenty.
-PASSED_FLOOR = 166
+# collectable, plus test_suite_floor.py's twenty-four.
+PASSED_FLOOR = 170
 
 
 @pytest.fixture(scope="session")
@@ -225,7 +225,13 @@ def suite_floor_complaints(
     return complaints
 
 
-def stood_down_reason(collected_files, deselected: int) -> str | None:
+def stood_down_reason(
+    collected_files,
+    deselected: int,
+    *,
+    skipped_files=(),
+    executed: int | None = None,
+) -> str | None:
     """Why the floor does not apply to this run, or None if it does.
 
     THE FLOOR ONLY APPLIES TO A WHOLE-SUITE RUN: `pytest tests/test_binfmt.py`
@@ -233,9 +239,26 @@ def stood_down_reason(collected_files, deselected: int) -> str | None:
     was COLLECTED rather than of which options were typed, because the option
     spellings that narrow a run (node ids, `-k`, `-m`, `--deselect`, `--lf`)
     are a list that grows with pytest and the collected set is not.
+
+    `executed` IS THE COUNT OF CASES THAT PRODUCED AN OUTCOME, and a run with
+    none is one that never ran anything - `pytest --collect-only` collects the
+    whole directory and then reports nothing, which the floor would otherwise
+    read as "0 passed" and fail. Asked as an outcome count rather than by
+    reading `--collect-only` off the command line, for the reason above.
+
+    `skipped_files` IS WHAT STOPS THE GUARD DISABLING ITSELF. A file that skips
+    at MODULE level (`pytest.skip(..., allow_module_level=True)`, a module-scope
+    `importorskip`) contributes no items, so it looks exactly like a file the
+    user did not ask for - and standing down for it would mean a platform guard
+    written that way turned the whole check off, silently, in the green
+    direction. That is the one shape plan.txt D2 exists to refuse, so a file
+    that skipped counts as present and its reason goes through the declared
+    list like any other.
     """
+    if executed == 0:
+        return "nothing was executed (a collect-only run reports no outcomes)"
     expected = {p.name for p in TESTS_DIR.glob("test_*.py")}
-    missing = sorted(expected - set(collected_files))
+    missing = sorted(expected - set(collected_files) - set(skipped_files))
     if missing:
         shown = ", ".join(missing[:3])
         if len(missing) > 3:
@@ -254,8 +277,24 @@ def pytest_sessionfinish(session, exitstatus):
     passed = len(stats.get("passed", []))
     collected_files = {Path(str(item.path)).name for item in session.items}
     deselected = len(stats.get("deselected", []))
+    skipped = stats.get("skipped", [])
+    failed = stats.get("failed", [])
+    errored = stats.get("error", [])
+    # A module-level skip reports against the FILE (`<path>` with no `::`),
+    # which is how a file that contributed no items is told apart from one the
+    # user never asked for. A file with items is already in `collected_files`,
+    # so adding its name again is harmless.
+    skipped_files = {Path(r.nodeid.split("::")[0]).name for r in skipped}
+    # Every outcome category, so the "nothing ran" stand-down cannot be reached
+    # by a run that DID run something - an xfail marker added later included.
+    executed = sum(
+        len(stats.get(k, []))
+        for k in ("passed", "skipped", "failed", "error", "xfailed", "xpassed")
+    )
 
-    stood_down = stood_down_reason(collected_files, deselected)
+    stood_down = stood_down_reason(
+        collected_files, deselected, skipped_files=skipped_files, executed=executed
+    )
     if stood_down is not None:
         # SAID OUT LOUD, so a run that did not check is distinguishable from
         # one that did. A silent stand-down is the same shape as the pass that
@@ -265,7 +304,7 @@ def pytest_sessionfinish(session, exitstatus):
 
     # A run that is already red says what is wrong; a floor complaint on top of
     # it would be arithmetic about the failures rather than a finding.
-    if stats.get("failed") or stats.get("error"):
+    if failed or errored:
         reporter.write_line(
             "suite floor: NOT CHECKED - the run is already red", yellow=True
         )
@@ -274,7 +313,7 @@ def pytest_sessionfinish(session, exitstatus):
     # `longrepr` on a skip report is (path, lineno, "Skipped: <reason>").
     reasons = [
         str(r.longrepr[2]).removeprefix("Skipped: ")
-        for r in stats.get("skipped", [])
+        for r in skipped
         if isinstance(r.longrepr, tuple) and len(r.longrepr) == 3
     ]
     complaints = suite_floor_complaints(passed, reasons)

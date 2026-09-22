@@ -217,9 +217,12 @@ host OS instead; see `../docker/README.md`. The Windows jobs need no Docker. Not
 to be installed on the host — `app-smoke` gets xvfb and software GL from the
 image, `lint` gets the two pinned formatters from it, and `pipeline` gets numpy
 and pytest from it, so none of them needs a display, a GL driver, or a Python
-environment on Windows. `pipeline` through the container is in fact the ONLY way
-a Windows box can run that suite, since the package does not install on native
-Windows at all (`future_work.txt` FW-1 Part A).
+environment on Windows. `pipeline` through the container is the only way a
+Windows box gets that suite **from a runner** — `ci-windows.bat` has no such
+job until Phase 10 P3. The suite itself is not Windows-specific: the runners
+put the package on `PYTHONPATH` rather than installing it, and it is
+`pip install tools/data_pipeline` that fails on native Windows, over openmc's
+pinned tag (`future_work.txt` FW-1 Part A).
 
 **One-time fix for a Windows clone older than the `*.sh` line-ending pin.**
 `.gitattributes` keeps shell scripts LF, but a git attribute applies only when a
