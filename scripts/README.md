@@ -163,10 +163,16 @@ is the one job where a native run can differ from CI by version — and, for the
 thread-safety check, the `libclang` Python bindings plus a `clang` installation
 to borrow builtin headers from (`pip install libclang==18.1.1`, `apt-get install
 clang`); the checker says exactly that if either is missing. The `pipeline`
-job needs a Python in the range `tools/data_pipeline/pyproject.toml` declares
-(>= 3.10, < 3.13 — it refuses one outside it rather than running under it) with
-`numpy` and `pytest`, and the committed binaries actually fetched from LFS;
-`PYTHON=<path>` picks the interpreter. It does **not** want openmc: the
+job needs the interpreter and packages `tools/data_pipeline/pyproject.toml`
+declares — Python >= 3.10, < 3.13, the pinned `numpy`, and `pytest` — and the
+committed binaries actually fetched from LFS; `PYTHON=<path>` picks the
+interpreter. It **refuses** an environment that is not the one CI runs,
+versions included, rather than producing a verdict under it:
+`tools/data_pipeline/check_env.py` reads the range, the numpy pin and the
+pytest floor out of that `pyproject.toml` — one definition, called by both
+Linux runners — and names the remedy. The numpy version is part of the claim
+rather than a detail, because this suite compares the committed binaries'
+precomputed logs against a fresh `np.log` at a 4-ulp tolerance. It does **not** want openmc: the
 package's full dependency set pins it to a git tag pip has to compile, which is
 `future_work.txt` FW-1 Part A and is deliberately not this job's problem.
 

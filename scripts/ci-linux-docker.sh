@@ -285,24 +285,28 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # built before numpy and pytest were added to docker/Dockerfile would
     # otherwise get `No module named pytest` from a job that is perfectly
     # correct.
-    python3 -c 'import numpy, pytest' >/dev/null 2>&1 || {
-      echo "ci-linux-docker.sh: this image predates the pipeline job - it has" >&2
-      echo "  no numpy/pytest. Rebuild it once:" >&2
+    # THE SAME CHECK THE NATIVE RUNNER MAKES, and the same file makes it:
+    # tools/data_pipeline/check_env.py reads the interpreter range, the numpy
+    # pin and the pytest floor out of tools/data_pipeline/pyproject.toml and
+    # refuses an environment that is not the one the job runs in. One
+    # definition over both runners, since `ci parity` compares job NAMES and
+    # never a job's BODY.
+    #
+    # IT EARNS ITS KEEP HERE EVEN THOUGH THE IMAGE INSTALLS THE PIN, in two
+    # ways. A STALE IMAGE: the host half below builds the image only when it is
+    # MISSING or --rebuild-image is given, so an image built before numpy and
+    # pytest were added to docker/Dockerfile reports them missing here rather
+    # than as a bare traceback from a job that is perfectly correct - the
+    # remedy is `scripts/ci-linux-docker.sh --rebuild-image`. AND A MOVED BASE:
+    # docker/Dockerfile pins ubuntu:24.04 (python 3.12) and that tag is MEANT
+    # to be bumped when `ubuntu-latest` moves; the bump that brings python 3.13
+    # would otherwise run this suite outside the declared range in silence.
+    if ! python3 tools/data_pipeline/check_env.py; then
+      echo "ci-linux-docker.sh: if that names a MISSING numpy or pytest, this" >&2
+      echo "  image predates the pipeline job. Rebuild it once:" >&2
       echo "      scripts/ci-linux-docker.sh --rebuild-image" >&2
       exit 1
-    }
-    # The interpreter is checked here too, although this one is the IMAGE's and
-    # not the host's: docker/Dockerfile pins ubuntu:24.04 (python 3.12), and
-    # that tag is meant to be bumped when `ubuntu-latest` moves. The bump that
-    # brings python 3.13 would otherwise run this suite outside the range
-    # tools/data_pipeline/pyproject.toml declares, silently.
-    python3 -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)' || {
-      echo "ci-linux-docker.sh: the image's python3 is outside the range" >&2
-      echo "  tools/data_pipeline/pyproject.toml declares (>= 3.10, < 3.13)." >&2
-      echo "  docker/Dockerfile's ubuntu tag has moved past it - either pin an" >&2
-      echo "  older image or widen the declared range deliberately." >&2
-      exit 1
-    }
+    fi
     # PYTHONPATH rather than `pip install -e`: the container has no network to
     # fetch a build backend with, and an editable install would write egg-info
     # into the bind-mounted tree and then vanish with the container. The hosted

@@ -17,10 +17,17 @@ items (P2-A1 - P2-A8), the V-P10b gate and the open questions (P2-O1 - P2-O5),
 plus the as-landed record under "P2 AS LANDED". This file is the change log for
 the tree that landed.
 
-TWO COMMITS, and the split is P2-D10's rather than convenience:
+THE COMMITS, and the first split is P2-D10's rather than convenience:
 
     6414d74  Phase 10 P2: the pipeline's pytest suite becomes a CI job on Linux
     56206d6  Phase 10 P2-A8: enable the four ruff rules the pipeline deferred
+    06a6b95  this file
+    c4e3586  the Debug leg's result, once it finished
+
+Those four are PR #201, merged 2026-09-22. Item 12 below is a FOLLOW-UP,
+landing separately: its two findings arrived from the review while #201 was
+open and were fixed after it had already been merged, so they are their own
+change rather than commits appended to a finished pull request.
 
 
 WHAT THIS PART EXISTS FOR
@@ -386,6 +393,70 @@ WHAT LANDED
     readers.py sit on openmc paths that skip everywhere, and cli.py's is a
     boolean rewrite of two nested ifs. manifest.git_commit is exercised only in
     so far as the module imports.
+
+
+12. WHAT THE REVIEW FOUND, AND IT FOUND TWO REAL THINGS
+    (new: tools/data_pipeline/check_env.py; scripts/ci-linux.sh,
+    scripts/ci-linux-docker.sh, AGENTS.md, CLAUDE.md, scripts/README.md)
+
+    Both from the Codex review bot on PR #201, both verified before acting,
+    both correct. They landed AFTER that PR was merged, so they are a
+    follow-up change of their own; #201's own commit list is above.
+
+    (a) THE NATIVE RUNNER ACCEPTED ANY numpy. It checked that numpy and pytest
+        IMPORTED and nothing more, while ci.yml and docker/Dockerfile both
+        install the PIN. For this job that is not a detail: the suite compares
+        the committed binaries' precomputed logs against a fresh `np.log` at a
+        4-ulp tolerance and numpy's float64 log runs through per-CPU SIMD
+        kernels, so a native run under another numpy is not the job it claims
+        to reproduce. Item 8 of this file had already written the argument -
+        "numpy IS pinned, because ... the version those columns were written
+        with is part of that claim" - and then the native runner did not
+        enforce it. format.sh refuses a wrong formatter for exactly this
+        reason; this now refuses a wrong numpy.
+        THE RULE IS ONE DEFINITION, in tools/data_pipeline/check_env.py, which
+        both Linux runners call - `ci parity` compares job NAMES and never a
+        job's BODY, so a copy in each runner could drift apart in green. It
+        also absorbs the interpreter check, which this part had written out
+        TWICE.
+        IT READS THE VERSIONS OUT OF pyproject.toml rather than restating
+        them, so no runner is a place a pin can go stale, and it REFUSES a
+        declaration it cannot find rather than passing by having compared
+        nothing - the same rule check_ci_parity.cmake follows.
+        WHY IT LIVES UNDER tools/data_pipeline AND NOT scripts/: the `lint`
+        job formats and lints exactly two Python directories,
+        tools/data_pipeline and scripts/lint, and a .py dropped straight into
+        scripts/ would be in neither - unformatted, unchecked, and with no
+        .ruff.toml above it for ruff to find. The choice was to widen that
+        scope in four CI files or to put the file beside the pyproject.toml it
+        reads; it is the pipeline's own environment contract, so the second is
+        also right on the merits. Confirmed mechanically: format.sh went from
+        58 files to 59 and immediately demanded the new one be formatted.
+        DRIVEN FROM BOTH SIDES, against synthetic declarations: a wrong numpy,
+        an out-of-range interpreter and too old a pytest each exit 1 naming
+        the remedy; a pyproject with no numpy pin and a missing pyproject each
+        exit 2 rather than passing; the real environment exits 0. And through
+        the runner: `PYTHON=/usr/bin/python3 scripts/ci-linux.sh pipeline`,
+        an interpreter with no numpy, refuses with exit 1.
+
+    (b) AGENTS.md WAS LEFT STALE. The repository root carries an AGENTS.md
+        that is a near-verbatim sibling of CLAUDE.md for Codex - same CI
+        paragraph, differing only in the header, one Codex-specific paragraph
+        about which runners Codex is responsible for, and some markdown
+        punctuation. Item 9 updated CLAUDE.md's CI inventory and left
+        AGENTS.md describing five jobs and a five-name dispatch. That is
+        precisely the failure the paragraph it sits in is ABOUT - one
+        definition in two places, drifting - so it is not a documentation nit.
+        All three CI edits are ported, and both files now name
+        check_env.py as a one-definition file so the next session does not
+        inline it back into the runners.
+
+    NEITHER WAS CAUGHT BY ANYTHING IN THIS REPOSITORY, and that is worth
+    recording: `ci parity` reads job names and platforms, not job bodies, so it
+    cannot see a runner enforcing a weaker rule than the job it reproduces; and
+    nothing at all compares AGENTS.md against CLAUDE.md. The second is a
+    standing hole rather than a P2 defect - it will catch the next editor of
+    either file too - and it is NOT closed here.
 
 
 THE QUESTIONS ANSWERED HERE RATHER THAN CARRIED

@@ -41,16 +41,20 @@
 #         pip install libclang==18.1.1 && sudo apt-get install -y clang
 #     Set CLANG=<path> to point at a clang, or NSE_CLANG_RESOURCE_DIR=<dir> to
 #     name its resource directory outright.
-#   - for pipeline: a Python the package declares support for (>= 3.10, < 3.13
-#     — tools/data_pipeline/pyproject.toml) with numpy and pytest, and NOT
+#   - for pipeline: the interpreter and the packages tools/data_pipeline
+#     DECLARES - Python >= 3.10, < 3.13, the pinned numpy, and pytest - and NOT
 #     openmc, which does not install on every platform and which none of the
 #     cases this job runs needs:
 #         pip install numpy==1.26.4 pytest
-#     Set PYTHON=<path> to choose the interpreter. The job REFUSES a version
-#     outside the declared range rather than running under it, on format.sh's
-#     precedent: a suite that passes on 3.13 is not evidence about the
-#     environment this package declares. It also needs the committed binaries
-#     actually fetched (`git lfs pull`), not their LFS pointers.
+#     Set PYTHON=<path> to choose the interpreter. The job REFUSES an
+#     environment that is not the one CI runs, VERSIONS included, rather than
+#     running under it: tools/data_pipeline/check_env.py reads the range, the
+#     numpy pin and the pytest floor out of that pyproject.toml and names the
+#     remedy. On format.sh's precedent, and for its reason - here the numpy
+#     version is part of the claim, because this suite compares the committed
+#     logs against a fresh np.log at a 4-ulp tolerance. It also needs the
+#     committed binaries actually fetched (`git lfs pull`), not their LFS
+#     pointers.
 #   On Debian/Ubuntu:
 #     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
 #       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang git-lfs
@@ -302,25 +306,25 @@ run_pipeline() {
     echo "           (set PYTHON=<path> to choose one)" >&2
     exit 1
   }
-  # THE INTERPRETER IS CHECKED, NOT ASSUMED. pyproject.toml declares
-  # >=3.10, <3.13 and ci.yml pins 3.12; a green run under anything else is not
-  # evidence about the environment this package declares. Refused rather than
-  # run, on format.sh's precedent with a wrong formatter.
-  "$py" -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)' || {
-    echo "ci-linux.sh: pipeline needs Python >= 3.10, < 3.13 (the range" >&2
-    echo "           tools/data_pipeline/pyproject.toml declares); $py is" >&2
-    echo "           $("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])')." >&2
-    echo "           Set PYTHON=<path> to point at one in range." >&2
-    exit 1
-  }
-  "$py" -c 'import numpy, pytest' >/dev/null 2>&1 || {
-    echo "ci-linux.sh: pipeline needs numpy and pytest:" >&2
-    echo "               pip install numpy==1.26.4 pytest" >&2
-    echo "           NOT the package's full dependency set: openmc is pinned to" >&2
-    echo "           a git tag that pip must compile, which is future_work.txt" >&2
-    echo "           FW-1 Part A and is deliberately not this job's problem." >&2
-    exit 1
-  }
+  # THE ENVIRONMENT IS CHECKED AGAINST WHAT THE PACKAGE DECLARES, NOT ASSUMED,
+  # and the VERSIONS are checked rather than only the imports. This job's
+  # subject is arithmetic - the suite compares the committed binaries'
+  # precomputed logs against a fresh np.log at a 4-ulp tolerance, and numpy's
+  # float64 log runs through per-CPU SIMD kernels - so the numpy version is
+  # part of the claim in the way a formatter's version is part of the style,
+  # and format.sh's precedent applies: refuse rather than produce a verdict
+  # under the wrong one. ci.yml and docker/Dockerfile both INSTALL the pin;
+  # only a native runner can meet an arbitrary one.
+  #
+  # ONE DEFINITION, in tools/data_pipeline/check_env.py, which both Linux
+  # runners call: `ci parity` compares job NAMES and never a job's BODY, so a
+  # copy of this rule in each runner could drift apart while every check stayed
+  # green. It reads the interpreter range, the numpy pin and the pytest floor
+  # OUT OF tools/data_pipeline/pyproject.toml rather than restating them, so
+  # this runner adds no fourth place for a version to go stale. (It sits beside
+  # that pyproject rather than in scripts/ so the lint job formats and checks it
+  # like every other Python file here - its own docstring says why.)
+  "$py" tools/data_pipeline/check_env.py || exit 1
   # PYTHONPATH rather than `pip install -e`, and the same one line in both
   # runners: a gate script has no business installing into the interpreter it
   # was handed, an editable install needs network for its build backend, and in

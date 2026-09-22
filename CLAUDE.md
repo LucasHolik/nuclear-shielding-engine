@@ -124,6 +124,17 @@ and do not let it drift from the code.
   architectures where `lint` runs on one, and why macOS is P3's business
   rather than a permanent gap. Neither needs a parity declaration: macOS and
   Windows have them in neither half, and parity is compared per OS.
+  The two runners' half of `pipeline` is ONE DEFINITION too, for the reason
+  `check_thread_safety_all.py` is: `tools/data_pipeline/check_env.py` holds the
+  rule about which environment may run it, and both Linux runners call that
+  file rather than carrying a copy of the rule. It reads the interpreter
+  range, the numpy pin and the pytest floor out of
+  `tools/data_pipeline/pyproject.toml` rather than restating them, so a
+  runner is never a place a version can go stale - and it REFUSES a
+  declaration it cannot find rather than passing by having compared nothing.
+  The versions and not merely the imports, because for this job the
+  arithmetic IS the subject: `format.sh`'s rule that a formatter's version is
+  part of the style applies to numpy here for the same reason.
   The two `ci-linux-docker` runners are one runner with two front ends: the
   `.bat` ports only the HOST half (image build, `docker run`) and re-enters the
   `.sh` inside the container, so the job bodies exist once. They still both
