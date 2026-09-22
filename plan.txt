@@ -50,7 +50,9 @@ Non-goals (deferred by decision, not oversight):
     unscheduled.
   - No new lint families, no clang-tidy (FW-7), no coverage (FW-8). The ruff
     rules that `pyproject.toml` defers ON this work become answerable at P2
-    and are P3's tail, not P1's.
+    and are P2's tail, not P1's. (This line said "P3's tail" until P2 was
+    designed; P2-D10 decides it and says why - the deferral's own stated
+    reason expires the moment the suite is green on Linux.)
 
 Staged P1 (the defect) -> P2 (the Linux leg) -> P3 (the other two platforms)
 -> P4 (Part A proper, unscheduled). Each part lands with its gates green and
@@ -114,7 +116,8 @@ PART P1 - THE COMMITTED LOGS ARE DATA, NOT A DERIVATION TO REPEAT
 STATUS: LANDED ON LINUX, 2026-09-22. The change is in; V-P10a's Linux arm is
 green and its macOS and Windows arms are Lucas's and outstanding, as the gate
 said in advance they would be. The as-landed record is at the foot of this
-part ("P1 AS LANDED"); P2-P4 below remain sketches.
+part ("P1 AS LANDED"). P2 below was designed on 2026-09-22 and is ready to
+implement; P3 and P4 remain sketches.
 
 
 WHAT IS WRONG
@@ -234,8 +237,13 @@ P1-D3. THE TOLERANCE IS 4 ULP OF THE LOG, WITH A FLOOR OF 4 ULP OF 1.0:
     WHY THE FLOOR: at sigma ~ 1 barn the log passes through zero, where an
     ulp is denormal-small and a pure ulp test degenerates into bit-equality -
     the one thing that cannot hold across platforms. The floor states the
-    meaningful claim there instead: 4 * 2**-52 = 8.9e-16, which is a relative
-    agreement of 8.9e-16 on the cross section. Against a Phase 0 acceptance
+    meaningful claim there instead: 4 * 2**-52, which is
+    8.881784197001252e-16 EXACTLY and a relative agreement of that much on
+    the cross section. QUOTED EXACTLY BECAUSE THE ROUNDED PRINT IS NOT THE
+    BOUNDARY: this decision first wrote the figure as "8.9e-16", which taken
+    literally is just ABOVE the budget and therefore FAILS. `test_ulp.py`
+    drives the exact value and pins the distinction; the rounded form is safe
+    in prose and wrong in an assertion. Against a Phase 0 acceptance
     gate of ~1% and a strict leg of 0.98%, that is thirteen orders of margin -
     this tolerance cannot hide a data defect; one that admitted a real one
     would have to be about 1e13 times larger.
@@ -326,7 +334,9 @@ P1-A3. THE TOLERANCE IS VERIFIED BOTH WAYS, on the precedent the G1 entry set
     about 2**1074 times. (Written from experience: the first draft of this
     check hung in exactly that way, in this session. A helper that walks ulps
     needs a bound, and so does its test.) The floor's case asserts the
-    absolute figure instead: 8.9e-16 passes, 1e-15 fails.
+    absolute figure instead: the exact budget 4 * 2**-52 =
+    8.881784197001252e-16 passes, 1e-15 fails (see P1-D3 on why the exact
+    figure and not the rounded one).
     IT NEEDS NO numpy TO PROVE THE ARITHMETIC: `math.nextafter` and
     `math.ulp` walk a double by exact ulp steps in the standard library,
     which is how P1-D3's table was produced in a container with no numpy in
@@ -368,8 +378,9 @@ V-P10a  THE COMMITTED BINARIES PASS THE PIPELINE'S OWN SUITE ON ALL THREE
         so for a reason already in `conftest.py` (missing raw data, missing
         openmc) and not for a platform. AND the tolerance is driven from both
         sides per P1-A3, in both of its regions: +4 ulp passes and +5 fails
-        where an ulp of the log is the larger term, and the 8.9e-16 floor
-        passes where it is not, with 1e-15 failing.
+        where an ulp of the log is the larger term, and the floor's exact
+        budget 4 * 2**-52 = 8.881784197001252e-16 passes where it is not,
+        with 1e-15 failing.
 
 WHOSE EVIDENCE, stated in advance on the Phase 9 close-out's precedent, since
 a gate that cannot say who ran it is a gate that will be reported as run by
@@ -526,7 +537,8 @@ that installs wheels only, as P2 plans, will hit exactly this and abort before
 asserting anything. It is also P2's "floor on what ran" in its purest form.
 The fix is small and is P2's to make: move those module-level
 `from data_pipeline import ... readers` imports behind the fixture, or give
-`readers.py` a deferred openmc import.
+`readers.py` a deferred openmc import. (P2-D1 chose the second, and says why
+the first would leave the mine in place for the next importer.)
   TWO CLAIMS THAT SAID OTHERWISE ARE CORRECTED IN PLACE, since a documented
   falsehood left standing because someone may fix the code later is the same
   failure this file already records once. `test_committed_neutron.py`'s
@@ -536,64 +548,409 @@ The fix is small and is P2's to make: move those module-level
   and point here. P2 deletes those sentences when it fixes the import - that
   is the intended end state, not a second edit to remember.
 
+RUNNING THE LOCAL LINT COST THAT SESSION A FALSE GREEN, AND THE LESSON IS
+OPERATIONAL RATHER THAN ABOUT P1, so it is kept here for whoever runs the
+runners next: the container had a uv-installed ruff 0.15.8 ahead of the pinned
+0.16.1 on PATH and `format.sh` REFUSED it, exactly as documented - but the
+refusal was read as a pass, because the runner had been invoked through a
+shell pipeline, which reports the LAST command's status rather than the
+script's. The runner is not at fault and needed no change. Invoke it directly,
+and set `RUFF=<path>` when a wrong ruff shadows the pin.
 
-PART P2 - THE LINUX LEG (ROUGH)
-===============================
+THE CHANGE LOG IS RETIRED (2026-09-22). P1's `changes.txt` was reviewed and
+accepted by Lucas and is deleted, on the Phase 9 model (every G-stage did the
+same). Nothing durable went with it: the decisions and the as-landed record are
+here, the helper's own argument is in `tests/ulp.py`'s docstring, the boundary
+arithmetic is in `tests/test_ulp.py`, and the two facts the change log alone
+carried - the exact floor budget rather than its rounded print (now corrected
+in P1-D3, P1-A3 and V-P10a, where the rounded figure was literally wrong) and
+the lint note above - were folded in first.
 
-STATUS: not started. Sketch only; it gets its own detailed section when P1
-lands and V-P10a's Linux arm is green.
 
-WHAT IT IS. A `pipeline` job that runs `pytest` over `tools/data_pipeline`,
+PART P2 - THE LINUX LEG: THE SUITE BECOMES A JOB
+================================================
+
+STATUS: DESIGNED 2026-09-22, NOT STARTED. This section replaces the sketch P1
+left behind and is written to be implemented without further design: the
+decisions are made, the work items name the files, and the gate says whose
+evidence each arm is. Where it contradicts the sketch it says so - the sketch
+got the parity declaration and the wheel list wrong, and both are corrected
+below.
+
+WHAT IT IS. A `pipeline` job that runs the data pipeline's own pytest suite,
 in `.github/workflows/ci.yml` AND in the Linux runners, per the parity rule.
-This is FW-1 Part B and it closes that half of the entry.
+This is FW-1 Part B and it closes that half of the entry: Phase 0 is declared a
+PROJECT GATE in CLAUDE.md, and after P2 it is a gate something actually runs.
 
-THE SHAPE IT WILL TAKE, from what the existing legs already decide:
-  * ONE PLATFORM FIRST, on `lint`'s footing and for a DIFFERENT reason worth
-    writing at the job: `lint` is Linux-only because its tools read committed
-    source and answer the same everywhere; `pipeline` is Linux-only at P2
-    because the other two platforms are P3 and nobody has run them yet. The
-    parity syntax for that is `# ci-parity: ci-only linux` at the job with the
-    prose reason beside it.
-  * WHEELS ONLY, NOT THE PINNED STACK. About four of the seventeen test files
-    touch openmc and `conftest.py` already skips them; the job installs
-    numpy/scipy/pandas/pytest and never builds openmc from source. That is
-    what makes this cheap, and it is also what keeps Part A out of Part B's
-    way.
-  * IT NEEDS `lfs: true`, UNLIKE `lint`. The tests read `data/processed`, so
-    this job spends the ~171 MB of LFS bandwidth per run that ci.yml's lint
-    step documents itself as deliberately avoiding. That is a real cost on a
-    quota and wants a sentence at the job, plus a decision on whether the
-    neutron binaries (110 MB of the 171) are worth their tests on every push
-    or belong on a slower cadence.
-  * A FLOOR ON WHAT RAN, in the spirit of the process-case floor and the
-    inventory case at the foot of `tests/CMakeLists.txt`. A job whose suite
-    silently collapses to "17 skipped" reports green and tests nothing, which
-    is D2's failure mode wearing a different hat. Assert a minimum count of
-    PASSED tests, not collected ones.
-  * `check_ci_parity.cmake` LEARNS THE JOB, and the runners take it as an
-    argument the way they take the other five (`scripts/ci-linux.sh
-    pipeline`). The default job list in both Linux runners grows by one, and
-    the parity case is what proves both halves moved together.
+WHAT P1 HANDED OVER, AND IT IS THE FIRST THING TO FIX. Three of the seventeen
+test files do not skip without openmc - they fail at COLLECTION, and a
+collection error aborts the whole run, so the other fourteen never execute
+(the record is at the foot of P1). A wheels-only job meets this on its first
+run and asserts nothing at all. Nothing else in P2 can be measured until it is
+fixed, so P2-A1 is first and the rest follows it.
 
-AND ONE THING TO GET RIGHT BEFORE P2 CLAIMS TO CLOSE FW-1 PART B, found while
-checking a plan-only PR for CI and worth more than the PR it came from:
-`ci.yml` fires on `workflow_dispatch` and on `v*` TAGS, and on nothing else.
-There is no `pull_request` trigger and no push-to-branch trigger, which is the
-mechanical reason CLAUDE.md says "the local runners are the only CI most
-changes ever see". So a `pipeline` job added to ci.yml ALONE would run on
-tags and on request, and on no ordinary day - FW-1's complaint is that nothing
-runs the suite, and a job that fires twice a year barely answers it. The
-runner half is therefore not the parity rule's paperwork here, it is where
-the value actually is. P2 should say which of the two it expects to catch a
-broken pipeline change, rather than assuming "it is in CI" means "it runs".
 
-ALSO IN P2, BECAUSE IT IS THE FIRST MOMENT THEY BECOME ANSWERABLE: the four
-ruff rules `pyproject.toml` defers explicitly on this work (B008, B023,
-SIM102, BLE001, nine sites) and the RUF005 ignore. The file says why they
-wait - "enabling a rule whose fixes cannot be tested is how a linter becomes
-a thing people suppress" - and P2 is when that stops being true. Land them
-after the job is green, in a commit that does nothing else, on FW-3's
-precedent.
+DESIGN DECISIONS (P2-D1 - P2-D10)
+---------------------------------
+
+P2-D1. THE IMPORT IS DEFERRED IN `readers.py`, NOT WORKED AROUND IN THE TESTS.
+    Two ways were on the table and only one is right. Moving the tests'
+    `from data_pipeline import ... readers` behind a fixture would fix three
+    files and leave the mine in place for the fourth; deferring the openmc
+    import inside `readers.py` fixes it for every present and future importer.
+    It is also the file's OWN IDIOM already: `readers.py` holds FOURTEEN
+    function-local openmc imports (counted this session) and exactly TWO at
+    module scope - line 19, `ATOMIC_SYMBOL` / `IncidentPhoton` /
+    `atomic_weight`, and lines 20-27, the five `openmc.data.endf` record
+    readers. Those two move into the FIVE functions that use them, all of them
+    named here so the edit needs no search: `element_symbol` (:102),
+    `_evaluations_by_z` (:106), `read_photoatomic` (:117),
+    `read_electroatomic` (:194) and `natural_isotopes` (:317). No call site
+    changes and no public name moves.
+    WHAT MUST STILL BE TRUE AFTERWARDS, because it is the project's
+    load-bearing data-layer rule: `tests/test_openmc_isolation.py` must stay
+    green in BOTH directions - openmc is imported nowhere but `readers.py`
+    (its regex is `^\s*(import openmc|from openmc)`, which a function-local
+    import in another module would still catch, as intended), and `readers.py`
+    must still import it. A lazy module-level proxy or a `__getattr__` shim
+    would satisfy the letter of both and is ruled out: it hides the one
+    dependency this project keeps deliberately visible.
+
+P2-D2. WHAT THE JOB ASSERTS ABOUT WHAT RAN AND WHAT SKIPPED - AND THE SUITE
+    ASSERTS IT, NOT THE JOB. This is the decision P1's record hands to P2, and
+    a job whose suite quietly collapses to "17 skipped" reports green having
+    tested nothing, which is D2's failure mode in a new language. Two claims,
+    one mechanism:
+      (a) A FLOOR ON PASSED CASES, not on collected ones. `conftest.py` grows
+          a `pytest_sessionfinish` hook that fails the session when the number
+          of PASSED cases is under a declared floor, in the spirit of the
+          process-case floor and the `[threads]` count at the foot of
+          `tests/CMakeLists.txt`.
+      (b) EVERY SKIP CARRIES A DECLARED REASON. The only legitimate skips are
+          `conftest.py`'s two - missing raw data and missing openmc - so the
+          hook checks each skip's reason against that list and fails on any
+          other. That is what stops a platform guard being added later
+          (phase-level D2) without anybody noticing. The reasons are on the
+          terminal reporter's own records (`stats["skipped"]`, whose
+          `longrepr` carries the path, the line and the reason text), so the
+          list is compared against the strings `conftest.py` already raises
+          rather than against a second copy of them.
+    IN THE SUITE RATHER THAN THE JOB, for the reason CLAUDE.md gives for the
+    `[threads]` count: asserted in `conftest.py` it fires on every ordinary
+    `pytest` run, including a developer's, not only when the job runs; and it
+    keeps the job body to a single command, so the three copies of that
+    command (ci.yml and the two Linux runners) have no rule in them to drift
+    apart. The alternative - a wrapper script parsing `pytest -q` output - is
+    ruled out: it is a fourth definition and it would be the only check in
+    this project that reads a tool's human-readable summary.
+    THE FLOOR ONLY APPLIES TO A WHOLE-SUITE RUN, and this is the pitfall to
+    get right rather than discover: `pytest tests/test_binfmt.py` must not
+    fail for being short of a suite-wide floor. The hook therefore stands down
+    unless the session was invoked with no test selection (no node ids, no
+    `-k`, no `--deselect`); when it stands down it says so in the terminal
+    summary, so a run that did not check is distinguishable from one that did.
+    AND THE RULE IS A NAMED FUNCTION, NOT A BLOCK INSIDE THE HOOK, for one
+    specific reason: the obvious way to drive a floor from the failing side is
+    to deselect a case, and the stand-down above makes that impossible by
+    design. So the comparison (counts in, list of complaints out) lives in a
+    function the suite can call with synthetic counts, and a case drives it
+    both ways - one case short fails, the exact count passes, a skip with an
+    undeclared reason fails - on `test_ulp.py`'s model. The hook itself is then
+    three lines, and the stand-down gets its own case.
+    THE NUMBER IS MEASURED AT IMPLEMENTATION, NOT GUESSED HERE. P1's Linux arm
+    was 137 passed with the three collection-aborting files EXCLUDED; after
+    P2-A1 those three collect, `test_committed_neutron.py`'s 9 cases should
+    run (they need the committed bytes and no openmc), and the other two
+    should skip with reasons. So the expected shape is ~146 passed plus
+    whatever P2-A2's own cases add, and a handful of declared skips - a shape,
+    not a figure. Set the floor to what
+    the first green run actually reports, and move it with what a later change
+    adds, exactly as the C++ floors do.
+
+P2-D3. THE JOB IS `pipeline`, IT RUNS ON BOTH LINUX RUNNERS, AND IT NEEDS NO
+    PARITY DECLARATION. Three corrections to the sketch, in one decision:
+      (a) NO `# ci-parity: ci-only linux`. The sketch asked for one and it
+          would be WRONG: `ci-only <os>` means the workflow runs the job on
+          that OS and the runner does NOT, and here both Linux runners DO get
+          it (P2-A4). Parity is compared PER OS, so a Linux-only job whose
+          Linux runners have it agrees in both directions with nothing
+          declared - which is exactly why `plan` and `verdict` carry the
+          declaration and `lint` does not. Adding a declaration that is not
+          needed would license a gap that does not exist.
+      (b) BOTH LINUX RUNNERS, NOT JUST `ubuntu-latest`. `lint` is one platform
+          because clang-format and ruff read committed text and answer the
+          same everywhere. THE PIPELINE SUITE IS THE OPPOSITE CASE: the host's
+          libm and numpy's per-CPU SIMD kernels are precisely what P1 is
+          about, so on `ubuntu-24.04-arm` this job is the first mechanical
+          test of P1's tolerance off x86-64. That is NOT one of V-P10a's three
+          arms - those are platforms, and this is an architecture - but it is
+          the same question they ask, on the one machine class this project
+          can reach without owning it. CLAUDE.md's rule decides it: both
+          architectures, where the platform is the thing under test. It is
+          also the architecture that caught the `catch_discover_tests` break.
+      (c) MACOS AND WINDOWS STAY OUT, and that gap needs no declaration
+          either, for (a)'s reason: `ci-mac.sh` and `ci-windows.bat` do not
+          get the job, and ci.yml does not run it there. P3 adds macOS (and
+          Windows if Part A ever allows it) by adding the label and the runner
+          together.
+
+P2-D4. WHEELS ONLY - AND THE LIST IS SHORTER THAN THE SKETCH SAID. The sketch
+    said numpy/scipy/pandas/pytest. Measured in this session by grep over the
+    package and its tests: `scipy` and `pandas` are imported NOWHERE in
+    `tools/data_pipeline`, and `simps` - the single function the scipy pin's
+    comment exists to explain - appears only in that comment. Both pins are
+    there for openmc's sake, and the job installs no openmc. So the job
+    installs `numpy==1.26.4` (the declared pin) and `pytest`, and nothing
+    else.
+    HOW `data_pipeline` BECOMES IMPORTABLE, since this is the one thing the
+    documented dev flow does that a wheels-only job must not:
+    `pip install --no-deps -e tools/data_pipeline`. The `-e` gives the tests
+    their import without a PYTHONPATH incantation in three files, and
+    `--no-deps` is what keeps openmc's pinned git tag - the Cython build that
+    fails on MSVC and is the whole of FW-1 Part A - out of Part B's way. State
+    that reason at the step: a later reader who "fixes" the missing deps
+    reintroduces Part A into a job designed to avoid it.
+
+P2-D5. `lfs: true`, THE FULL FETCH, AND A POINTER CHECKOUT IS AN ERROR RATHER
+    THAN A SKIP.
+      (a) The hosted job needs `lfs: true`, unlike `lint`, because the tests
+          read `data/processed`. That is ~171 MB of LFS bandwidth per hosted
+          run, against a quota, and the sentence belongs at the job the way
+          lint's "NO lfs: true here, and that is deliberate" does.
+      (b) THE SKETCH ASKED WHETHER THE NEUTRON BINARIES (110 MB OF THE 171)
+          BELONG ON A SLOWER CADENCE. ANSWER: NO - fetch everything. ci.yml
+          fires on `workflow_dispatch` and `v*` tags only, so the hosted cost
+          is a handful of runs a year, while a partial fetch would mean the
+          hosted job and the local ones run DIFFERENT subsets of the suite,
+          which is the parity rule's own failure mode one level down. The
+          runners spend nothing: they read the host's already-fetched objects.
+          Revisit only if ci.yml ever gains an ordinary push trigger.
+      (c) A POINTER CHECKOUT FAILS, LOUDLY, WITH THE REMEDY. `conftest.py`
+          today skips when `photon.bin` is ABSENT, which is right; a ~130-byte
+          Git LFS POINTER is a different state and must not reach a test as
+          data. The root `CMakeLists.txt` already refuses exactly this for the
+          C++ half (size < 4096 AND the `version https://git-lfs` magic
+          string, so a genuinely truncated binary is not mistaken for it), and
+          its message names the remedy in three ways. The fixtures grow the
+          same rule, as an ERROR and never a skip: absent is a legitimate skip,
+          a pointer is a broken checkout.
+
+P2-D6. THE VALUE IS IN THE RUNNERS; ci.yml IS THE BACKSTOP. Stated because the
+    sketch asked for it to be stated. `ci.yml` fires on dispatch and on `v*`
+    tags and on nothing else - no `pull_request`, no push-to-branch - which is
+    the mechanical reason CLAUDE.md says the local runners are the only CI most
+    changes ever see. A `pipeline` job added to ci.yml alone would answer FW-1
+    Part B twice a year. So the runner half is where a broken pipeline change
+    is expected to be caught, the hosted half is the cross-platform backstop
+    (and, at P3, the only way macOS and Windows get tested at all), and both
+    halves land in the same change.
+
+P2-D7. THE INTERPRETER IS DECLARED, AND A WRONG ONE IS REFUSED RATHER THAN
+    RUN. `pyproject.toml` says `>=3.10, <3.13`; the hosted job pins 3.12
+    through `actions/setup-python`, as `lint` does. The runners use the host's
+    `python3`, so they CHECK it against that range and refuse with the remedy
+    when it is outside - on `format.sh`'s precedent, which refuses a wrong
+    formatter rather than producing a verdict under it. A suite that runs
+    green on 3.13 is not evidence about the environment this package declares.
+
+P2-D8. THE DOCKER IMAGE GROWS, AND A STALE IMAGE IS REFUSED RATHER THAN
+    MYSTERIOUS. `docker/Dockerfile` gains `numpy==1.26.4` and `pytest`
+    alongside the three pinned tools it already installs. The trap, which is
+    worth writing down because it costs an hour otherwise:
+    `ci-linux-docker.sh` builds the image only when it is MISSING or
+    `--rebuild-image` is given, so every developer with an image built before
+    this change gets `No module named pytest` from a job that is correct. The
+    `pipeline` job body therefore checks for pytest first and says
+    `--rebuild-image`, rather than letting a pip traceback explain it. Ruled
+    out: installing the wheels per container run - it needs network inside the
+    container and pays the cost on every run, and the image exists so that the
+    lint job's versions are not the host's business.
+
+P2-D9. NO ctest CASE RUNS pytest. Same argument, verbatim, as the one CLAUDE.md
+    makes for the thread-safety check being a lint step: numpy and pytest have
+    no business in the engine's build. `pipeline` is a job in the lint family -
+    gated by `ci parity` like every other job, asserted by the suite itself per
+    P2-D2 - and the C++ suite stays free of it. No floor at the foot of
+    `tests/CMakeLists.txt` moves, because no Catch, process or script case is
+    added.
+
+P2-D10. THE RUFF TAIL IS P2'S, AND IT IS A SEPARATE COMMIT AFTER GREEN. The
+    phase's shared context said "P3's tail" and the sketch said P2; P2 is
+    right, and the shared context is corrected to match, because the reason
+    `pyproject.toml` gives for deferring these rules - "enabling a rule whose
+    fixes cannot be tested is how a linter becomes a thing people suppress" -
+    stops being true the moment this job is green on Linux. The four deferred
+    rules and the RUF005 ignore, counted in this session with ruff 0.15.8
+    (NOT the pinned 0.16.1, which this container does not have - so re-count
+    under the pin before touching anything; `pyproject.toml` says nine sites
+    and 0.15.8 finds eight):
+      SIM102  cli.py:317, extract_neutron.py:341, readers.py:690
+      B023    validate_neutron.py:129 (twice: `z` and `table_id`)
+      B008    validate_estar.py:197, validate_xcom.py:172
+      BLE001  manifest.py:33
+      RUF005  window.py:46, window.py:60 (the ignore, not a deferral)
+    Land them AFTER the job is green, in a commit that does nothing else, on
+    FW-3's precedent (the clang-format pin landed the same way). B023 is the
+    one with a real bug class behind it and the one whose fix wants the suite
+    green underneath it.
+
+
+WORK ITEMS (P2-A1 - P2-A8)
+--------------------------
+
+P2-A1. THE IMPORT FIX, FIRST AND ON ITS OWN. `readers.py` per P2-D1, and then
+    the two claims P1 left standing are DELETED rather than edited:
+    `test_committed_neutron.py`'s docstring note and
+    `tools/data_pipeline/README.md`'s "The 'skip' in that paragraph is not yet
+    true of three files" subsection. That deletion IS the intended end state,
+    as P1 said in advance. P1's record here is HISTORY and is not rewritten;
+    it gains one line saying P2 closed it, which is the difference between a
+    record and a status board. Verify with a run that has no openmc installed:
+    seventeen files collect, nothing aborts, and
+    `test_openmc_isolation.py` is green both ways.
+
+P2-A2. THE SUITE'S OWN FLOOR AND THE POINTER GUARD (P2-D2, P2-D5c), both in
+    `conftest.py`. The floor's number comes from the first green whole-suite
+    run; the skip-reason list is the two reasons already in that file, named
+    once and shared with the assertion rather than retyped. PLUS THE CASES
+    THAT DRIVE THEM, in a new `tests/test_suite_floor.py` on `test_ulp.py`'s
+    model: the rule from both sides, the stand-down on a selected run, and the
+    pointer guard's two halves. Note the ordering that follows - those cases
+    are themselves passed cases, so the floor's number is measured AFTER they
+    exist, not before.
+
+P2-A3. THE HOSTED JOB. `.github/workflows/ci.yml` gains `pipeline` on
+    `[ubuntu-latest, ubuntu-24.04-arm]` with `lfs: true`, `setup-python` 3.12,
+    the two installs, and one `pytest` command. FOUR OTHER PLACES IN THAT FILE
+    MOVE WITH IT, and missing one is how a dispatch silently stops offering the
+    job: the `jobs` dropdown's options, the `plan` job's job-name `case`
+    (which exists precisely to catch a name in one and not the other), the
+    `verdict` job's `needs:` AND its `RESULTS` list, and the header comment
+    that says "the same five names the runners take".
+    ONE COMMENT IN THAT FILE BECOMES FALSE AND MUST CHANGE IN THE SAME
+    COMMIT: `lint`'s own block says the pipeline's "own pytest suite still
+    runs nowhere, so this is the only automated check it has". After P2 it is
+    not. The same sentence is in `ci-linux.sh` and `ci-linux-docker.sh` -
+    three copies, all of them wrong at once.
+
+P2-A4. THE RUNNER HALF, which is where P2-D6 says the value is.
+    `scripts/ci-linux.sh` and `scripts/ci-linux-docker.sh` each gain: the job
+    selector and an alias (`pipeline` / `pytest`), a row in the default job
+    list (the one line `check_ci_parity.cmake` reads - and its parser accepts
+    the name, `[a-z][a-z0-9 -]*`), a `run_pipeline` body, and the job in their
+    header docs. `scripts/ci-linux-docker.bat` gains the selector and the
+    default list only, since it ports the HOST half alone and re-enters the
+    `.sh` in the container. `ci-mac.sh` and `ci-windows.bat` are NOT touched
+    (P2-D3c).
+    THE NEGATIVE CONTROL FOR THE PARITY RULE ITSELF: land A3 before A4 and
+    watch the `ci parity` ctest case go RED, then land A4 and watch it go
+    green. A parity case that was green through both halves of the change would
+    be telling us nothing.
+
+P2-A5. THE IMAGE. `docker/Dockerfile` per P2-D8, plus the stale-image check in
+    the job body, plus `docker/README.md`, which names "the five jobs" in four
+    places and at one of them calls them all gcc builds - which a Python job
+    is not, so that sentence needs rewording rather than a sixth name.
+
+P2-A6. THE PROSE THAT COUNTS JOBS. `scripts/README.md` (six mentions of "the
+    five jobs"), the two Linux runners' header blocks, and CLAUDE.md's CI
+    paragraph: the job list, the `jobs` dropdown's "one of the five names",
+    and the sentence "plus `lint` on the Linux ones only (`ci-windows.bat`
+    therefore has three)", which is where the new job's Linux-only-ness and
+    its DIFFERENT reason for it (P2-D3b) belong.
+
+P2-A7. THE REGISTER. `future_work.txt` FW-1 Part B moves to closed, with the
+    date and what closed it, and the entry's status line moves with it (Part A
+    stays open and unscheduled; the entry does not close). `tools/data_pipeline/
+    README.md`'s Tests section says how the suite runs in CI and on which
+    platforms. `docs/edge_cases.txt` gets an entry only if P2 discovers a
+    behaviour worth one - the arm64 arm may well produce one (P2-O4).
+
+P2-A8. THE RUFF TAIL (P2-D10), after the gate is green, in its own commit.
+
+
+P2 GATE (V-P10b)
+----------------
+
+V-P10b  THE PIPELINE'S SUITE IS A JOB IN BOTH HALVES OF THE MAIN LEG, ON
+        LINUX, AND THE JOB CANNOT PASS WITHOUT HAVING RUN. Four arms, and the
+        last two are what make the first two mean anything:
+          (a) `pytest` over `tools/data_pipeline/tests` is green on a full
+              checkout with the committed binaries UNREGENERATED, with no
+              openmc installed: EVERY test file collects (seventeen today,
+              eighteen once P2-A2 adds its own), no collection error, and
+              every skip carries one of the two declared reasons.
+          (b) `scripts/ci-linux.sh pipeline` and
+              `scripts/ci-linux-docker.sh pipeline` both green, and the hosted
+              `pipeline` job green on BOTH Linux runners (x86-64 and arm64).
+          (c) `ci parity` green WITH the runner half in place, and observed RED
+              with only the ci.yml half in place (P2-A4).
+          (d) THE FLOOR AND THE POINTER GUARD ARE DRIVEN FROM BOTH SIDES, on
+              the LFS-guard case's precedent: the floor's rule fails a count
+              one case short and an undeclared skip reason, and passes the
+              real whole-suite count (through the function P2-D2 puts it in,
+              since a deselection cannot drive it); the pointer guard fires on
+              a planted pointer file and stays silent on a healthy tree. A
+              guard that has only ever been seen not firing is not evidence.
+        AND the C++ suite stays green in Release and Debug, and `lint` stays
+        green (the two pipeline source files P2 touches are inside its scope).
+
+WHOSE EVIDENCE. The hosted arm is LUCAS'S: a `workflow_dispatch` run, which no
+session here can trigger. Arms (a), (c) and (d) are a session's, BUT ONLY IN AN
+ENVIRONMENT THAT CAN RUN THEM - and this one could not: measured in this
+session, the container has no numpy, no pytest and no git-lfs, and
+`data/processed/*.bin` are 133-byte LFS pointers. A P2 session's first action is
+therefore to establish that it can run the suite at all (numpy + pytest
+installed, `git lfs pull` done, the pointer guard NOT firing) and to say so with
+the numbers; a session that cannot must report the plan as implemented but the
+gate as unverified rather than quoting arm (a) from this file.
+
+
+P2 RISKS / OPEN QUESTIONS (P2-O1 - P2-O5)
+-----------------------------------------
+
+P2-O1. DOES `numpy==1.26.4` HAVE A cp312 aarch64 WHEEL. P2-D3b puts the job on
+    `ubuntu-24.04-arm`, which is only cheap if pip finds a wheel; without one
+    it builds numpy from source in a CI job, which is minutes and a compiler.
+    Check it at implementation with a bare `pip download`. IF THERE IS NO
+    WHEEL, the fallback is declared rather than improvised: `ubuntu-latest`
+    alone at P2 - and THEN the sketch's `# ci-parity: ci-only linux` is still
+    not what you want (the runners still have the job); what you want is the
+    `contains(needs.plan.outputs.selected, 'ubuntu-latest')` clause `lint`
+    uses, and a sentence at the job saying the arm64 arm is P3's for a wheel
+    reason rather than a platform one.
+
+P2-O2. DO `test_committed_neutron.py`'S NINE CASES ACTUALLY PASS WITHOUT
+    OPENMC once they collect. Their docstring has claimed so since Phase 8 and
+    nothing has ever run them that way. Read by inspection this session: the
+    bodies touch `extract_neutron` for CONSTANTS only (`DIR_ZA`, `TABLE_GRID`,
+    `XS_BASE`, `PRESET_MATERIAL_ELEMENTS`, ...) and `validate_neutron.validate`,
+    which imports no reader - so the claim looks right. If a body does need
+    openmc, it takes the `neutron_lib_dir` fixture and skips with the existing
+    reason; it does NOT acquire a platform guard (phase-level D2).
+
+P2-O3. THE FLOOR'S NUMBER AND THE SKIP LIST ARE BOTH UNMEASURED HERE (P2-D2).
+    The ~146 is arithmetic on P1's 137 plus nine cases, not a run. Neither the
+    number nor the exact skip count may be written into `conftest.py` from this
+    file - take them from the first green run.
+
+P2-O4. THE arm64 ARM MAY GO RED, AND THAT WOULD BE THE JOB EARNING ITS KEEP.
+    It is the first time anything compares the committed logs against a
+    non-x86-64 libm. If P1's 4-ulp tolerance is not enough there, the finding
+    is about P1-D3 and not about this job: the tolerance is what goes back
+    under review (with the worst offender's index and discrepancy, which the
+    helper's failure message prints for exactly this moment), and widening it
+    needs the same "cannot hide a data defect" argument P1-D3 made. Do not
+    reach for a skip.
+
+P2-O5. WHAT THE JOB DOES NOT COVER, SO NOBODY READS IT AS MORE THAN IT IS.
+    After P2 the suite runs on Linux, on two architectures, with no openmc: the
+    four openmc-dependent files still skip everywhere (P4's business), the
+    determinism tests still assert a byte-for-byte rebuild that only the
+    binaries' own platform can satisfy (P1-D6, P4-O1), and macOS and Windows
+    are still verified by Lucas's hands alone until P3. FW-1's second "done"
+    clause - the suite runs in CI on at least Linux and macOS - is HALF closed
+    by P2, and the entry should say half.
 
 
 PART P3 - THE OTHER TWO PLATFORMS (ROUGH)
@@ -605,6 +962,12 @@ WHAT IT IS. Extend the `pipeline` job to macOS and Windows for the subset
 that needs no openmc - which P1 has just made possible, since before it the
 suite could not pass there on the committed binaries at all.
 
+NARROWER THAN IT WAS, BECAUSE P2 TOOK arm64 LINUX (P2-D3b). "The other two
+platforms" now means macOS and Windows exactly: the second ARCHITECTURE is
+already covered, so P3 is about a different libm and a different C runtime
+rather than about breadth for its own sake. If P2's arm64 arm was dropped for
+the wheel reason in P2-O1, P3 inherits it and should say so.
+
 WHAT IT BUYS, and it is more than symmetry: it is the first mechanical check
 that the pipeline behaves the same on the three platforms the project claims
 to support, and it is the regression net any later port lands against. It is
@@ -612,13 +975,19 @@ also partial credit toward the PORTABILITY GOAL without touching openmc's
 `reconstruct.c` at all.
 
 OPEN AT THIS POINT, not before:
-  * whether the pinned numpy 1.26.4 / scipy 1.11.4 have wheels for the
-    runners P3 wants, including `windows-11-arm`. If they do not, P3 is where
-    the pin question becomes concrete and it may hand P4 a reason.
+  * whether the pinned numpy 1.26.4 has wheels for the runners P3 wants,
+    including `windows-11-arm`. If it does not, P3 is where the pin question
+    becomes concrete and it may hand P4 a reason. (Only numpy: P2-D4
+    established that scipy and pandas are imported nowhere in this package, so
+    they are not in the job's install list and not in this question.)
   * whether macOS and Windows arms run every non-openmc test or a named
     subset, and how the difference is declared rather than discovered.
-  * the parity declaration changes shape when the job stops being Linux-only;
-    the `ci-only` line from P2 is removed rather than edited around.
+  * THE PARITY WORK IS NOT WHAT THE SKETCH SAID. P2 adds no `ci-only` line to
+    remove (P2-D3a): a Linux-only job whose Linux runners have it needs no
+    declaration. What P3 does instead is add the label to the job's matrix AND
+    the job to `ci-mac.sh` (and `ci-windows.bat`, if Part A ever allows it) in
+    the same change - the parity case goes red between those two edits, which
+    is the negative control P2-A4 uses too.
 
 
 PART P4 - FW-1 PART A: THE PIPELINE DOES NOT INSTALL ON WINDOWS (ROUGH)
