@@ -528,13 +528,13 @@ everything else green:
     scripts/ci-linux.sh build-test   Release, -Werror, engine + app + tests:
                                      100% tests passed, 0 failed out of 859.
                                      Total test time 201 s.
-    scripts/ci-linux.sh debug-build  STILL RUNNING when this file was written,
-                                     and NOT reported here as green. It is the
-                                     one arm of "the C++ suite stays green in
-                                     Release and Debug" that this file cannot
-                                     yet claim. Nothing in this part touches
-                                     C++, so it is expected to pass - which is
-                                     an expectation and not a number.
+    scripts/ci-linux.sh debug-build  Debug, -Werror, the per-history
+                                     energy-conservation assertion live:
+                                     100% tests passed, 0 failed out of 859.
+                                     (This file first went in saying only that
+                                     this leg was still running and could not be
+                                     claimed; it finished green afterwards and
+                                     the number replaced the expectation.)
     lint                             clang-format 22.1.8 over 307 files; ruff
                                      0.16.1 `format --check` and `check` over
                                      tools/data_pipeline and scripts/lint; all
