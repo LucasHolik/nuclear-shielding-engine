@@ -131,7 +131,7 @@ Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
          the retired up_next.txt queue.]
 
   Found during the G1 review and worth as much attention as Part A.
-  tools/data_pipeline/tests/ holds 18 test files (17 before P2) - the
+  tools/data_pipeline/tests/ holds 19 test files (18 before P2) - the
   binary-format round trips, the committed-binary checks, the XCOM/ESTAR
   validation gates, the openmc-isolation test, determinism. As raised, NOTHING
   ran them:
@@ -157,13 +157,14 @@ Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
     * the blocker P1 found and left here: readers.py imported openmc at module
       scope, so three test files failed at COLLECTION without it and a
       collection error aborted the whole run. The imports are function-local now
-      and all eighteen files collect;
+      and all nineteen files collect;
     * the suite asserts its own size (tools/data_pipeline/tests/conftest.py): a
       floor on PASSED cases and a whitelist of skip reasons, so a job that
       collapsed to "everything skipped" fails rather than reporting green.
 
   WHAT IS STILL OPEN IN PART B: macOS (P3), Windows (P3, and only if Part A ever
-  allows a native install), and the four openmc-dependent files, which skip
+  allows a native install), and the TWO openmc-dependent files -
+  test_determinism.py and test_neutron_roundtrip.py - which skip
   everywhere on any platform until Part A moves. FW-1's second "done" clause -
   the suite runs in CI on at least Linux and macOS - is HALF closed.
 

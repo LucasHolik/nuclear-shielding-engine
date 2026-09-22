@@ -111,7 +111,7 @@ jobs:
     name: plan (resolve the selection)
     runs-on: ubuntu-latest
     outputs:
-      # `all`, or the single job name chosen. Normalised here so the five `if:`
+      # `all`, or the single job name chosen. Normalised here so the six `if:`
       # conditions below do not each have to spell out the empty-input case a
       # tag push produces.
       jobs: ${{ steps.plan.outputs.jobs }}
