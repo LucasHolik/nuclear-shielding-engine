@@ -522,7 +522,7 @@ thread-safety drivers), which is the job whose scope covers these files.
   platform, same checkout, same bytes). Those are Lucas's machines.
 
 ONE NUMBER IN THAT RUN IS NOT THE WHOLE SUITE, SO IT IS STATED HERE AND HANDED
-TO P2. Three of the seventeen test files - `test_committed_neutron.py`,
+TO P2. Three of the eighteen test files - `test_committed_neutron.py`,
 `test_determinism.py`, `test_neutron_roundtrip.py` - were EXCLUDED from the
 137, because they do not skip: they fail at COLLECTION. Each imports
 `data_pipeline.readers` at module scope, which does `from openmc.data import
@@ -548,7 +548,7 @@ the first would leave the mine in place for the next importer.)
   and point here. P2 deletes those sentences when it fixes the import - that
   is the intended end state, not a second edit to remember.
   CLOSED BY P2 ON 2026-09-22. `readers.py`'s two module-scope openmc imports
-  are function-local now, all eighteen files collect without openmc, both
+  are function-local now, all nineteen files collect without openmc, both
   sentences are deleted as planned, and `test_committed_neutron.py`'s nine
   cases pass for the first time (P2-O2, answered yes). This record stands as
   history; the as-landed numbers are P2's, below.
@@ -598,9 +598,9 @@ in `.github/workflows/ci.yml` AND in the Linux runners, per the parity rule.
 This is FW-1 Part B and it closes that half of the entry: Phase 0 is declared a
 PROJECT GATE in CLAUDE.md, and after P2 it is a gate something actually runs.
 
-WHAT P1 HANDED OVER, AND IT IS THE FIRST THING TO FIX. Three of the seventeen
+WHAT P1 HANDED OVER, AND IT IS THE FIRST THING TO FIX. Three of the eighteen
 test files do not skip without openmc - they fail at COLLECTION, and a
-collection error aborts the whole run, so the other fourteen never execute
+collection error aborts the whole run, so the other fifteen never execute
 (the record is at the foot of P1). A wheels-only job meets this on its first
 run and asserts nothing at all. Nothing else in P2 can be measured until it is
 fixed, so P2-A1 is first and the rest follows it.
@@ -822,7 +822,7 @@ P2-A1. THE IMPORT FIX, FIRST AND ON ITS OWN. `readers.py` per P2-D1, and then
     as P1 said in advance. P1's record here is HISTORY and is not rewritten;
     it gains one line saying P2 closed it, which is the difference between a
     record and a status board. Verify with a run that has no openmc installed:
-    seventeen files collect, nothing aborts, and
+    eighteen files collect, nothing aborts, and
     `test_openmc_isolation.py` is green both ways.
 
 P2-A2. THE SUITE'S OWN FLOOR AND THE POINTER GUARD (P2-D2, P2-D5c), both in
@@ -893,8 +893,8 @@ V-P10b  THE PIPELINE'S SUITE IS A JOB IN BOTH HALVES OF THE MAIN LEG, ON
         last two are what make the first two mean anything:
           (a) `pytest` over `tools/data_pipeline/tests` is green on a full
               checkout with the committed binaries UNREGENERATED, with no
-              openmc installed: EVERY test file collects (seventeen today,
-              eighteen once P2-A2 adds its own), no collection error, and
+              openmc installed: EVERY test file collects (eighteen today,
+              nineteen once P2-A2 adds its own), no collection error, and
               every skip carries one of the two declared reasons.
           (b) `scripts/ci-linux.sh pipeline` and
               `scripts/ci-linux-docker.sh pipeline` both green, and the hosted
@@ -985,7 +985,7 @@ process or script case was added).
     are function-local, in the five functions P2-D1 named. The module now
     imports without openmc installed, which is what made three test files fail
     at COLLECTION and abort the whole session. Verified with no openmc present:
-    all eighteen files collect, nothing aborts, and
+    all nineteen files collect, nothing aborts, and
     `test_openmc_isolation.py` is green in both directions - no other module
     imports openmc, and `readers.py` still does. No lazy proxy, no
     `__getattr__` shim (P2-D1 ruled both out).
@@ -1061,7 +1061,7 @@ V-P10b, ARM BY ARM.
   (a) GREEN. `pytest tools/data_pipeline/tests` on Linux/x86-64, Python 3.11,
       numpy 1.26.4, pytest 9.1.1, against `data/processed/*.bin` as fetched
       from LFS and NOT regenerated, with NO openmc installed: 166 passed, 8
-      skipped, 0 failed, 0 errors, 0 collection errors. All eighteen files
+      skipped, 0 failed, 0 errors, 0 collection errors. All nineteen files
       collect. Every skip carries a declared reason - 1 for the missing raw
       EPICS2017 files, 7 for the missing ENDF/B-VIII.0 subset - which the
       floor's own check asserts rather than a human reading the list.
@@ -1096,6 +1096,46 @@ V-P10b, ARM BY ARM.
       over `data/processed/photon.bin`, the run is 62 errors, every one of them
       the remedy message, where without the guard it would have reached the
       loader's payload hash; the tree was restored and `git status` is clean.
+
+P2 REVIEW, 2026-09-22 - TWO DEFECTS IN THE FLOOR, FIXED ON TOP.
+A read of both commits against the tree found the mechanism of P2-A2 holed in
+two places, and the record one short in a family of counts. The job, the parity
+half, the LFS guard and all ten P2-A8 fixes were re-checked and stand.
+  1. A MODULE-LEVEL SKIP STOOD THE WHOLE FLOOR DOWN, which is the exact shape
+     the phase-level D2 exists to refuse. `stood_down_reason` decided a run was
+     narrowed from the files that contributed COLLECTED ITEMS, and a file that
+     skips at module level - `allow_module_level=True`, or a module-scope
+     `importorskip`, the commonest spelling of a platform guard - contributes
+     none, so it was indistinguishable from a file nobody asked for. Measured
+     with that probe on test_window.py BEFORE the fix: 158 passed, 9 skipped,
+     "suite floor: NOT CHECKED", EXIT 0 - neither the floor nor the undeclared
+     reason was ever compared. A file that produced a SKIP REPORT now counts as
+     present whatever it put in `session.items`; the same probe exits 1 with
+     both complaints.
+  2. `pytest --collect-only` FAILED THE SUITE. It collects every file, so
+     nothing stood down, then reports no outcomes - read as "0 passed", the
+     hardest failure the floor has. Measured before the fix: 178 collected, the
+     full complaint in red, EXIT 1 on a command that ran nothing. The stand-down
+     now covers a run that EXECUTED nothing, counted from the outcome reports
+     rather than read off the command line, which keeps P2-D2's own rule about
+     not reading option spellings.
+  Four new cases in `test_suite_floor.py` (24, not 20) drive both from both
+  sides, and PASSED_FLOOR moves 166 -> 170 with them - the rule the pipeline
+  README states for adding cases. Re-measured after: 170 passed, 8 skipped,
+  `scripts/ci-linux.sh pipeline` green, `ci parity` green, ruff 0.16.1 clean.
+  3. THE FILE COUNTS WERE ONE SHORT, from P1 onward: EIGHTEEN test files before
+     P2 and NINETEEN after, and 3 collection errors left FIFTEEN files unrun,
+     not fourteen - measured on the parent commit (`137 tests collected,
+     3 errors`). Corrected in place here, in changes.txt, future_work.txt and
+     docs/edge_cases.txt, since they were wrong when written rather than
+     superseded. The measured RESULTS (137, 166, 8, 62) are unchanged.
+  4. "THE FOUR openmc-DEPENDENT FILES" ARE TWO - test_determinism.py and
+     test_neutron_roundtrip.py, the only takers of `raw_dir`/`neutron_lib_dir`.
+  5. TWO SENTENCES CORRECTED: ci.yml's "the five `if:` conditions" (there are
+     six), and the claim in three files that the container is the only way a
+     Windows box can run the suite at all. FW-1 Part A is about `pip install`
+     and neither runner installs - both use PYTHONPATH, which is P2's own
+     departure from D4. What Windows lacks until P3 is a runner JOB.
 
 WHAT IS NOT VERIFIED HERE, and a session may not report otherwise: the hosted
 `pipeline` job, on either Linux runner. That includes the whole POINT of the

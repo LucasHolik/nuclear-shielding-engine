@@ -28,7 +28,7 @@ WHAT THIS PART EXISTS FOR
 
 PHASE 0 IS DECLARED A PROJECT GATE IN CLAUDE.md - tools/data_pipeline is the
 ONE place raw ENDF-6/ACE/HDF5 is ever read - AND NOTHING RAN ITS TESTS. Not on
-Linux, not anywhere, ever. 17 test files: the binary-format round trips, the
+Linux, not anywhere, ever. 18 test files: the binary-format round trips, the
 committed-binary checks, the XCOM and ESTAR acceptance gates, the
 openmc-isolation test, determinism. A change to the preprocessor was checked by
 whoever remembered to type `pytest`.
@@ -46,14 +46,14 @@ something RUN it.
 THE BLOCKER P1 HANDED OVER, AND IT HAD TO GO FIRST
 --------------------------------------------------
 
-THREE OF THE SEVENTEEN FILES DID NOT SKIP WITHOUT openmc - THEY FAILED AT
+THREE OF THE EIGHTEEN FILES DID NOT SKIP WITHOUT openmc - THEY FAILED AT
 COLLECTION, AND A COLLECTION ERROR ABORTS THE WHOLE SESSION.
 
 test_committed_neutron.py, test_determinism.py and test_neutron_roundtrip.py
 each reach `openmc.data` through a module-scope import chain
 (`extract_neutron` -> `readers` -> `from openmc.data import ...`). Without
 openmc installed, pytest reported three collection errors and
-`Interrupted: 3 errors during collection`: the other fourteen files never
+`Interrupted: 3 errors during collection`: the other fifteen files never
 executed. conftest.py's `importorskip("openmc.data")` never got the chance,
 because a fixture cannot run in a file that failed to import.
 
@@ -115,8 +115,8 @@ WHAT LANDED
 
 3. THE SUITE ASSERTS ITS OWN SIZE (tools/data_pipeline/tests/conftest.py)
 
-   A job whose suite quietly collapses to "17 skipped" reports green having
-   tested nothing. That is the Python spelling of `SUCCEED("not supported
+   A job whose suite quietly collapses to "everything skipped" reports green
+   having tested nothing. That is the Python spelling of `SUCCEED("not supported
    here")`, which tests/CMakeLists.txt rejects outright at configure time, and
    it is newly REACHABLE now that the suite is a job: a wheel that did not
    install, a data directory that did not arrive, a future platform guard.
@@ -468,7 +468,7 @@ V-P10b ARM BY ARM:
 
         166 passed, 8 skipped, 0 failed, 0 errors, 0 collection errors
 
-    All EIGHTEEN files collect - seventeen before this part, plus
+    All NINETEEN files collect - eighteen before this part, plus
     test_suite_floor.py. The 8 skips are 1 for the missing raw EPICS2017 files
     and 7 for the missing ENDF/B-VIII.0 subset, both declared reasons, and the
     floor's own check asserts that rather than a human reading the list.
@@ -566,3 +566,119 @@ somewhere.
 
 `ci parity` DID need the runner half: one job name moved, on one OS, in both
 directions. That is the whole of item 7's reason for existing.
+
+
+===============================================================================
+P2 REVIEW, 2026-09-22 - TWO DEFECTS IN THE FLOOR, AND THE COUNTS IT GOT WRONG
+===============================================================================
+
+A read of the two commits above against the tree. The job, the parity half, the
+LFS guard and all ten ruff fixes hold up and are unchanged. Two defects in the
+new conftest.py mechanism did not, and one family of numbers in the record was
+wrong from the start.
+
+1. A MODULE-LEVEL SKIP TURNED THE WHOLE GUARD OFF, SILENTLY AND GREEN
+   (tools/data_pipeline/tests/conftest.py, `stood_down_reason`)
+
+   THIS IS THE ONE THAT MATTERS, because it is the exact shape the mechanism
+   exists to refuse. `stood_down_reason` decided a run was narrowed by asking
+   which `test_*.py` files contributed COLLECTED ITEMS. A file that skips at
+   MODULE level - `pytest.skip(..., allow_module_level=True)`, or a module-scope
+   `importorskip`, which is the commonest way a platform guard is written -
+   contributes none, so it looked exactly like a file the user had not asked
+   for, and the floor STOOD DOWN for the whole session.
+
+   Measured before the fix, with `pytest.skip("not supported on Windows",
+   allow_module_level=True)` at the top of test_window.py: `158 passed,
+   9 skipped`, "suite floor: NOT CHECKED", EXIT 0. The floor never compared a
+   number and the undeclared reason was never looked at - so a platform guard
+   added later would have passed unnoticed, which is the one thing the change
+   log above says it cannot do (item 3(b), and plan.txt's phase-level D2).
+
+   FIXED by telling the two states apart with what already distinguishes them:
+   a file that produced a SKIP REPORT was asked for and ran, whatever it
+   contributed to `session.items`, so it counts as present and its reason goes
+   through the declared list like any other. The same probe now exits 1 with
+   BOTH complaints - `162 passed` against the floor, and the undeclared
+   "not supported on Windows".
+
+2. `pytest --collect-only` FAILED THE WHOLE SUITE
+   (same file, the same function)
+
+   A collect-only run collects every file - so nothing stood down - and then
+   reports no outcomes at all, which the floor read as "0 passed": the hardest
+   failure the mechanism has. Measured before the fix: `178 tests collected`,
+   the full "only 0 cases passed" complaint printed in red, EXIT 1, on a
+   command that by definition ran nothing.
+
+   FIXED by standing down when NOTHING WAS EXECUTED, counted from the outcome
+   reports rather than read off the command line - which keeps P2-D2's own rule
+   that the stand-down is asked in terms of what happened, not of which options
+   were typed.
+
+   Both fixes are driven from both sides by four new cases in
+   test_suite_floor.py (24 now, not 20), and the hook was driven end to end for
+   the first one as P2 drove its own: the probe above, watched going from
+   EXIT 0 to EXIT 1, then reverted.
+
+   PASSED_FLOOR moves 166 -> 170 with those four cases, which is the rule
+   tools/data_pipeline/README.md states for adding cases.
+
+3. THE FILE COUNTS WERE ONE SHORT EVERYWHERE, AND THEY ARE CORRECTED IN PLACE
+
+   tools/data_pipeline/tests/ held EIGHTEEN `test_*.py` files before P2, not
+   seventeen, and NINETEEN after it. Measured on the parent commit with no
+   openmc: 3 collection errors and `137 tests collected` from the other
+   FIFTEEN files, not fourteen. The error entered at P1 and P2 inherited it, so
+   it appears in this file, in plan.txt's P1 record, P2 design and P2 AS LANDED,
+   in future_work.txt FW-1 Part B and in docs/edge_cases.txt. All corrected -
+   the numbers were wrong when written rather than superseded, which is the
+   distinction edge_cases.txt already drew when P2 corrected P1's tense.
+
+   The measured RESULTS of those runs (137, 166, 8 skips, 62 pointer errors)
+   are unchanged and were re-confirmed here: 166 passed / 8 skipped on the tree
+   as committed, and a 133-byte pointer planted over data/processed/photon.bin
+   still gives exactly 62 errors, every one the remedy message.
+
+4. "THE FOUR openmc-DEPENDENT FILES" ARE TWO
+
+   test_determinism.py and test_neutron_roundtrip.py - the only two files that
+   take `raw_dir` or `neutron_lib_dir`. The 8 skips come from those two and
+   nowhere else. Corrected in future_work.txt, tools/data_pipeline/README.md
+   and docs/edge_cases.txt.
+
+5. TWO SENTENCES THAT WERE NOT TRUE
+
+   * ci.yml still said "the five `if:` conditions below" in the `plan` job's
+     outputs. There are six; the job added four lines away is the sixth. This
+     is the fifth of the "four other places in that file" item 6 names.
+   * THE SUITE IS NOT WINDOWS-BLOCKED, AND THREE FILES SAID IT WAS. The `.bat`
+     runner, scripts/README.md and tools/data_pipeline/README.md each said the
+     container is "the ONLY way a Windows box can run that suite at all, since
+     the package does not install on native Windows". The premise is true and
+     the conclusion does not follow: FW-1 Part A is about `pip install`, and
+     NEITHER local runner installs - both put the package on PYTHONPATH, which
+     is P2's own departure from D4 and is written up as item 9 above. A Windows
+     box with numpy and pytest can run this suite; what it has no runner job
+     for until P3 is the point, and that is what the three now say.
+
+WHAT WAS CHECKED AND FOUND SOUND, so this is not read as a list of wins only:
+
+  * all ten ruff fixes are behaviour-preserving, read one at a time. The
+    `> 1` rewrite in readers.py, the two SIM102 collapses and the two
+    DEFAULT_CONFIG moves are exact; `(OSError, subprocess.SubprocessError)` is
+    everything `subprocess.run` raises on that call; `_has` takes by argument
+    what the lambda captured by name. `ruff check` and `ruff format --check`
+    are clean under the pinned 0.16.1 over tools/data_pipeline and scripts/lint.
+  * readers.py's eighteen function-local imports are the right eighteen: every
+    name each function uses is in the import it gained, `natural_isotopes`
+    included (it took ATOMIC_SYMBOL from the module scope that went away).
+  * `ci parity` is green as committed - "2 legs, 10 workflow jobs agreeing with
+    7 runners" - and the `pipeline` job's platform clause matches app-smoke's.
+  * the LFS pointer guard, both halves, on the real tree.
+
+NOT RUN HERE, and not claimed: the C++ suite (no engine source, no CMake target
+and no test source changed by either commit or by this review; `ci parity` was
+run standalone), the Docker runner (no daemon in this container), and the
+hosted job on either Linux runner - P2-O4's arm64 arm is still outstanding and
+this review does not touch it.
