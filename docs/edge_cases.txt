@@ -1404,7 +1404,7 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   they failed at COLLECTION rather than skipping for want of raw data, and a
   collection error aborts the whole pytest run rather than one file. FIXED AT
   P2 (2026-09-22, see the entry below): readers.py's openmc imports are
-  function-local now, all seventeen files collect without openmc, and these
+  function-local now, all nineteen files collect without openmc, and these
   cases skip with their declared reason like every other. Making the
   stored logs canonical by construction (exact arithmetic in the preprocessor,
   which runs twice a year) is the fix, and it is a deliberate plan-level change
@@ -1429,7 +1429,7 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   git tag pip must compile,
   it does not install on Windows at all, and a module-scope import made three
   test files fail at COLLECTION rather than skip, which aborts the whole pytest
-  session and takes the other fourteen files with it. The cost is that the
+  session and takes the other fifteen files with it. The cost is that the
   dependency is invisible to a reader of the import block; the guard is
   tests/test_openmc_isolation.py, which greps in BOTH directions - no other
   module in the package may import openmc, and readers.py still must. A lazy
@@ -1443,12 +1443,25 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   green, which is the failure tests/CMakeLists.txt refuses on the C++ side by
   rejecting SUCCEED(). But `pytest tests/test_binfmt.py` must not fail for being
   short of a suite-wide count, so the check STANDS DOWN whenever the collected
-  set is not the whole directory or anything was deselected, and prints
+  set is not the whole directory, anything was deselected, or nothing was
+  EXECUTED at all (`pytest --collect-only` collects everything and reports no
+  outcomes, which the floor would otherwise read as "0 passed" - the hardest
+  failure it has, on a command that by definition ran nothing). It prints
   "suite floor: NOT CHECKED - <why>". The stand-down is what makes the floor
   undriveable from the failing side by deselection, which is exactly why the
   rule is a named function taking counts (suite_floor_complaints) with
   tests/test_suite_floor.py driving it both ways rather than a block inside the
   hook.
+  THE ONE THING THE STAND-DOWN MUST NOT COVER, added at the P2 review on
+  2026-09-22 because the first version did cover it: A FILE THAT SKIPS AT
+  MODULE LEVEL. `pytest.skip(..., allow_module_level=True)` and a module-scope
+  `importorskip` are the commonest spellings of a platform guard, and they
+  contribute no items - so on the collected set alone such a file looks exactly
+  like one nobody asked for, and standing down for it turned the entire check
+  off, green and silent, for the one case it exists to refuse (measured: 158
+  passed, 9 skipped, NOT CHECKED, exit 0). A file that produced a SKIP REPORT
+  therefore counts as present however few items it contributed, and its reason
+  goes through the declared list like any other.
   THREE: AN ABSENT COMMITTED BINARY IS A SKIP AND A GIT LFS POINTER IS AN ERROR.
   They are different states and only one of them is a machine without the data:
   a ~130-byte pointer means the checkout fetched pointers and not objects, and
@@ -1460,8 +1473,9 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   test_suite_floor.py, and confirmed once against the real tree by planting a
   pointer over data/processed/photon.bin: 62 errors naming the remedy, where
   before the guard the run got as far as the loader's payload hash.
-  WHAT THE JOB DOES NOT COVER, so nobody reads it as more than it is: the four
-  openmc-dependent files still skip everywhere, the determinism tests still
+  WHAT THE JOB DOES NOT COVER, so nobody reads it as more than it is: the TWO
+  openmc-dependent files (test_determinism.py and test_neutron_roundtrip.py)
+  still skip everywhere, the determinism tests still
   assert a byte-for-byte rebuild only the binaries' own platform can satisfy
   (P4-O1 above), and macOS and Windows are still verified by hand until P3.
 

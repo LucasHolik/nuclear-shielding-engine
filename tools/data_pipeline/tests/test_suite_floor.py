@@ -116,6 +116,44 @@ def test_the_stand_down_names_what_was_missing():
     assert "test_binfmt.py" in reason
 
 
+def test_a_module_level_skip_does_not_stand_the_floor_down():
+    # THE GUARD MUST NOT BE DISABLED BY THE THING IT GUARDS AGAINST. A file
+    # that skips at MODULE level contributes no items, so on the collected set
+    # alone it is indistinguishable from a file nobody asked for - and standing
+    # down for it would turn the whole check off in the GREEN direction, which
+    # is exactly the platform guard plan.txt D2 refuses.
+    files = _suite_files()
+    reason = stood_down_reason(
+        files - {"test_window.py"}, 0, skipped_files={"test_window.py"}
+    )
+    assert reason is None
+
+
+def test_a_narrowed_run_still_stands_down_when_a_file_also_skipped():
+    # The other side of the same rule: a file skipping at module level does not
+    # make a genuinely narrowed run look whole.
+    files = _suite_files()
+    reason = stood_down_reason(
+        files - {"test_window.py", "test_binfmt.py"},
+        0,
+        skipped_files={"test_window.py"},
+    )
+    assert reason is not None and "test_binfmt.py" in reason
+
+
+def test_a_collect_only_run_stands_down():
+    # `pytest --collect-only` collects the whole directory and then reports no
+    # outcomes at all. Read as "0 passed" that is the hardest failure there is;
+    # it is in fact a run that never ran anything.
+    reason = stood_down_reason(_suite_files(), 0, executed=0)
+    assert reason is not None and "executed" in reason
+
+
+def test_a_run_that_executed_is_checked():
+    # Any non-zero outcome count; the rule is "something ran", not how much.
+    assert stood_down_reason(_suite_files(), 0, executed=1) is None
+
+
 # --- the pointer guard, both ways --------------------------------------------
 
 POINTER = (
