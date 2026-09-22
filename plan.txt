@@ -910,6 +910,9 @@ V-P10b  THE PIPELINE'S SUITE IS A JOB IN BOTH HALVES OF THE MAIN LEG, ON
               guard that has only ever been seen not firing is not evidence.
         AND the C++ suite stays green in Release and Debug, and `lint` stays
         green (the two pipeline source files P2 touches are inside its scope).
+        [GREEN 2026-09-22: `scripts/ci-linux.sh build-test` and
+        `scripts/ci-linux.sh debug-build` each 100% tests passed, 0 failed out
+        of 859; `lint` green before and after the ruff tail.]
 
 WHOSE EVIDENCE. The hosted arm is LUCAS'S: a `workflow_dispatch` run, which no
 session here can trigger. Arms (a), (c) and (d) are a session's, BUT ONLY IN AN
