@@ -134,6 +134,12 @@ def test_xs_table_accepts_edge_pair():
     s = np.array([1.0, 1.0, 5.0, 4.0])
     entries = binfmt.xs_table(82, 1, e, s)
     logs = {c.component_id: c.data for c in entries}
+    # EXACT ON PURPOSE (P1-D2). Both sides are computed in this process on this
+    # host, so this is a genuine claim about xs_table - that the log components
+    # are the logs of the value components and not something else - and it is
+    # the only place that claim is pinned at all. The committed-binary sites in
+    # test_committed_binaries.py compare a 2026-07 Linux file against this
+    # host's libm instead, so they are tolerant; see tests/ulp.py.
     assert np.array_equal(logs[binfmt.COMP_LOG_E], np.log(e))
     assert np.array_equal(logs[binfmt.COMP_LOG_VALUE], np.log(s))
 

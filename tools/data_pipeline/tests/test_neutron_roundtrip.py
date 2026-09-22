@@ -4,6 +4,22 @@ Needs openmc and the extracted ENDF/B-VIII.0 HDF5 subset (skipped
 otherwise). Every committed array for the sampled nuclides must equal the
 freshly re-extracted source arrays exactly — bitwise, after the one
 documented eV -> MeV conversion.
+
+AND EXACT IS THE RIGHT ASSERTION HERE, unlike the two committed-log sites in
+`test_committed_binaries.py` that P1 made tolerant (P1-D5). The reason is that
+no neutron array is derived from a transcendental: `binfmt.xs_table` is the
+SINGLE producer of log arrays in this pipeline — the only `np.log` in
+`binfmt.py` at all — and neutron extraction never calls it, building instead
+from `xs_lin_table`, `grid_table`, `vector_table`, `pair_table`,
+`neutron_angular_table`, `correlated_table`, `tabulated_ae_table`,
+`neutron_spectrum_table` and `photon_lines_table`, none of which computes one.
+`extract_neutron.py`'s one power site, `(awr/(awr + 1.0)) ** 2` at line 109,
+is a correctly-rounded multiplication and is used only to validate the stored
+LevelInelastic parameters — it never reaches a stored array. Everything else
+on the path is IEEE-754 +, -, * and /, which are correctly rounded and so
+identical on every platform. If a future neutron table acquires a stored log,
+these two assertions become `ulp.assert_log_agrees` for that component and
+this paragraph is what needs revisiting.
 """
 
 import json
@@ -43,6 +59,7 @@ def test_nuclide_roundtrip_bitwise(name, neutron_lib_dir, committed):
     for key in sorted(fresh):
         a, b = np.asarray(fresh[key]), stored[key]
         assert a.dtype == b.dtype and a.shape == b.shape, (name, key)
+        # Exact by right, not by oversight — see the module docstring (P1-D5).
         assert np.array_equal(a, b), (name, key)
 
 
@@ -59,6 +76,7 @@ def test_thermal_roundtrip_bitwise(neutron_lib_dir, committed_thermal):
         }
         assert set(fresh) == set(stored), name
         for key in sorted(fresh):
+            # Exact by right, as above (P1-D5).
             assert np.array_equal(np.asarray(fresh[key]), stored[key]), (
                 name,
                 key,
