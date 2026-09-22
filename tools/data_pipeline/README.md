@@ -59,6 +59,36 @@ run it on the Mac side (osx-arm64 works).
 > wheel-only reader, or vendor the pipeline behind a small container/CLI so no
 > host Python env is needed. Tracked in rough_plan.txt.
 
+### The committed binaries are one platform's bytes
+
+`data/processed/*.bin` was generated on Linux/x86-64, and its precomputed
+`ln E` / `ln sigma` columns are **that machine's `np.log`**. They cannot be
+anything else: numpy's float64 log runs through per-CPU SIMD kernels and the
+host libm, and no part of that is bit-reproducible across glibc, Apple's libm
+and the MSVC UCRT, or across x86-64 and aarch64.
+
+**This is fine for every consumer.** The engine, the CLI and the app bind those
+columns as spans straight into the memory-mapped file and never re-derive them —
+storing them is the whole point, so the log-log lookup does not pay for a
+`std::log` per query — and the file is verified by a SHA-256 over its payload,
+which is a statement about the bytes, not about arithmetic. A test may assert
+that a stored log *describes* the same cross section the linear column does,
+within a tolerance (`tests/ulp.py`); it may never assert bit-equality against a
+fresh `np.log`. Doing so made this suite fail on macOS and Windows against
+binaries the engine reads there perfectly happily.
+
+**The one thing not to do is regenerate locally to make a test pass.** It looks
+like a fix and is not: it only makes the comparison one against itself, and it
+costs all three of the following. The payload SHA-256 changes, which
+desynchronises the hash embedded in the generated
+`engine/include/nse/data/atomic_weights.hpp` and takes the **C++** suite red
+with it (`emit-header` has to be re-run). It churns ~171 MB of Git LFS for a
+difference with no physical meaning. And, worst, it makes the committed bytes a
+property of the machine that happened to build them — a pipeline that runs
+everywhere but produces different bytes per platform is a worse problem than
+the one it solves. Regeneration is a deliberate, planned change (`plan.txt` D1
+and P4-O1), not a step in debugging a test.
+
 ## The three commands
 
 ```sh
@@ -122,6 +152,15 @@ the committed-binaries tests skip if `data/processed/` is absent. The
 committed-neutron gate (`tests/test_committed_neutron.py`) needs no openmc
 — it reruns the 2200 m/s Atlas spot checks, the B10 1/v shape, and the
 distribution-sanity sweep against the committed bytes.
+
+**The "skip" in that paragraph is not yet true of three files, and it is a
+collection error rather than a skip.** `test_committed_neutron.py`,
+`test_determinism.py` and `test_neutron_roundtrip.py` reach `openmc.data`
+through a module-scope import chain, so without openmc pytest reports three
+collection errors and aborts the entire run — the other fourteen files never
+execute. Until that is fixed (`plan.txt` P2), a machine without openmc needs
+`--ignore` for those three, and a green run means nothing without a count of
+what actually passed.
 
 ## Design (modified SOLID, see CLAUDE.md)
 

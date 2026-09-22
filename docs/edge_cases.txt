@@ -1336,8 +1336,84 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   out of pow/exp/log may be compared to a re-derivation only with a tolerance.
   sqrt is exempt - IEEE-754 requires it correctly rounded, which is why the
   geometric bin midpoints (cask_harness.hpp, fold_flux_to_dose) stay exact.
-  Unrelated to the data pipeline: no .bin file is involved, and identical
-  nuclear data on every platform would not have changed this.
+  CORRECTED IN PLACE (Phase 10 P1, 2026-09-22): this entry used to close "no
+  .bin file is involved, and identical nuclear data on every platform would not
+  have changed this". That was true of THIS defect and false of the rule, which
+  had a second home in a suite nobody ran - the data pipeline's own tests, where
+  the same mistake was live against the committed binaries. See the next entry.
+
+* Phase 10 P1, 2026-09-22 (A COMMITTED DOUBLE DERIVED FROM A TRANSCENDENTAL IS
+  ONE PLATFORM'S ANSWER, AND THE RULE HAS TWO HOMES, ONE PER LANGUAGE): the
+  entry above states the rule - a committed double that came out of pow/exp/log
+  may be compared to a re-derivation only with a tolerance - and fixed the C++
+  home of it. This is the other home, found when Lucas ran the data pipeline's
+  suite on macOS and Windows on 2026-09-21: it FAILED against the binaries
+  committed in git and passed only after regenerating them locally, while the
+  engine, the CLI and the app read the same committed bytes on those machines
+  perfectly happily.
+  THE SITE. data/processed/*.bin carries precomputed ln E and ln sigma columns
+  so the log-log hot path does not pay for a std::log per lookup;
+  data_pipeline.binfmt.xs_table is their single producer and computes them with
+  np.log. Two assertions in tools/data_pipeline/tests/test_committed_binaries.py
+  compared those stored columns against a np.log recomputed on the machine
+  running the test, with np.array_equal - one over two photon tables, one over
+  every element's collision- and radiative-stopping tables, a couple of million
+  values. numpy's float64 log goes through per-CPU SIMD kernels and the host
+  libm, and no part of that is bit-reproducible across glibc, Apple's libm and
+  the MSVC UCRT, or across x86-64 and aarch64. The binaries were generated on
+  Linux, so on another platform the stored bytes are Linux's answer and np.log
+  returns that platform's, and over that many values a last-place disagreement
+  is a certainty rather than a risk. It explained all three reported symptoms:
+  fails off Linux, "fixed" by regenerating (the comparison becomes one against
+  itself), and the engine unaffected - CrossSectionTable binds ln_e_/ln_sigma_
+  as spans straight into the mapped file and never re-derives them.
+  WHAT IT COSTS, and this is the part worth carrying forward: a committed log
+  array IS one platform's answer, permanently. Every reader therefore either
+  consumes it as DATA - which is what the engine does, and what the SHA-256 over
+  the payload is for - or compares it with a tolerance. Nothing may compare it
+  exactly. The tolerance is the same 4 ulp the C++ home uses, floored at 4 ulp
+  of 1.0 because ln passes through zero at sigma ~ 1 barn where a pure ulp test
+  would degenerate into the bit-equality that cannot hold:
+  |stored - fresh| <= 4 * max(ulp(fresh), 2**-52). An absolute tolerance on a
+  log is the physically meaningful one (d(exp x)/exp x = dx, so a discrepancy in
+  a stored ln is the relative discrepancy of the cross section it encodes), and
+  8.9e-16 relative against a Phase 0 gate of ~1% is thirteen orders of margin.
+  It lives in tools/data_pipeline/tests/ulp.py with the argument in its
+  docstring, and tools/data_pipeline/tests/test_ulp.py drives the boundary from
+  both sides in both regions: +4 ulp passes and +5 fails where an ulp of the log
+  is the larger term, and the exact floor figure passes with 1e-15 failing where
+  it is not.
+  WHERE IT STAYS EXACT, deliberately, both sides recorded so neither looks like
+  an oversight. tests/test_binfmt.py writes a table and reads it back in ONE
+  process, so its np.array_equal is a real claim about xs_table - that the log
+  columns are the logs of the value columns and not something else - and it is
+  the only place that claim is pinned at all. tests/test_neutron_roundtrip.py
+  compares a fresh extraction against stored arrays and stays exact too, because
+  no neutron array is derived from a transcendental: neutron extraction never
+  calls xs_table, and extract_neutron.py's one power site ((awr/(awr+1))**2) is
+  a correctly-rounded multiplication used only to validate stored LevelInelastic
+  parameters, never stored itself.
+  AND WHAT IS NOT FIXED BY THIS. The determinism tests
+  (test_determinism.py, test_neutron_roundtrip.py's rebuild case) compare a
+  fresh payload SHA-256 against the committed manifest's. A hash admits no
+  tolerance, so on a platform whose np.log differs they will fail, and they
+  SHOULD - they are the honest statement that a regeneration anywhere must
+  reproduce the committed bytes, which today can only be true on the platform
+  the binaries were built on. Today they do not even get that far: their
+  module-scope import chain reaches openmc.data, so on a machine without openmc
+  they fail at COLLECTION rather than skipping for want of raw data, and a
+  collection error aborts the whole pytest run rather than one file (found at
+  P1, left to P2, which is where a wheels-only CI job meets it). Making the
+  stored logs canonical by construction (exact arithmetic in the preprocessor,
+  which runs twice a year) is the fix, and it is a deliberate plan-level change
+  because it moves every committed byte and the hash embedded in the generated
+  atomic_weights.hpp with them. Recorded as plan.txt P4-O1, unscheduled.
+  A SWEPT CLAIM, so the next reader need not re-sweep it: binfmt.xs_table's two
+  np.log calls are the ONLY transcendental in the whole binary writer, and no
+  other C++ test compares a committed double against a re-derivation exactly -
+  the only exact == against a transcendental left in the suite is over sqrt and
+  std::pow inside a Catch::Approx, both of which the rule above exempts or
+  covers.
 
 * Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
   approximation of them): the R11/R12/R21 family exists so a run that cannot
