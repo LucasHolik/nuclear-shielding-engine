@@ -11,6 +11,12 @@ first commit. Whether it earns a row on the milestone ladder in
 only the heading changes either way. P1-A6 writes the row if the answer is
 yes. It is NOT a physics phase and adds no process, sampler or data.
 
+ANSWERED 2026-09-22, at P1: NO LADDER ROW. This is a maintenance programme
+sitting beside the ladder, not a milestone on it. `rough_plan.txt` is
+unchanged, the P1-P4 and V-P10a identifiers stand as written, and P1-A6 is
+closed with that answer rather than left open - a later session should not
+reopen the question.
+
 A reference elsewhere in the tree that names `plan.txt` for a Phase 9
 identifier - D16 in ci.yml's lint step and in the thread-safety scripts, D15
 and G2-D14 in sanitisers.yml, the O9 sweep cited by moment_accumulator.hpp -
@@ -105,7 +111,10 @@ D3. THE PIPELINE'S TESTS ARE OFFLINE AND HEADLESS, like every other test in
 PART P1 - THE COMMITTED LOGS ARE DATA, NOT A DERIVATION TO REPEAT
 =================================================================
 
-STATUS: not started. This is the part written in detail; P2-P4 are sketches.
+STATUS: LANDED ON LINUX, 2026-09-22. The change is in; V-P10a's Linux arm is
+green and its macOS and Windows arms are Lucas's and outstanding, as the gate
+said in advance they would be. The as-landed record is at the foot of this
+part ("P1 AS LANDED"); P2-P4 below remain sketches.
 
 
 WHAT IS WRONG
@@ -400,6 +409,132 @@ P1-O3. WHETHER THE ENGINE HAS THE SAME DEFECT SOMEWHERE THE SUITE CANNOT SEE.
     compares a committed double against a re-derivation exactly has not been
     swept since the G1 review fixed the one it found. Cheap to check, and the
     natural companion to P1-A4(a) since it is the same rule.
+
+
+P1 AS LANDED (2026-09-22)
+-------------------------
+
+WHAT THE CHANGE IS. Test-only, plus the two documentation edits P1-A4 names.
+No engine file, no committed binary, no CMake and no CI definition is touched,
+so P1-D7 held: the diagnosis did not turn out to need them.
+
+  * NEW `tools/data_pipeline/tests/ulp.py` (P1-A1) - one function,
+    `assert_log_agrees(stored, fresh, what)`, implementing P1-D3's
+    `|stored - fresh| <= 4 * max(ulp(fresh), 2**-52)`. Its docstring carries
+    P1-D2's rule and P1-D3's argument, including why `np.allclose` was the
+    wrong first draft. The failure message names the array, the worst
+    offender's index, its stored and fresh values, the discrepancy in units
+    and how many values are over budget; a `__tracebackhide__` points pytest
+    at the call site. It also refuses non-finite values on either side, since
+    NaN compares false against every tolerance and would otherwise pass
+    silently.
+  * NEW `tools/data_pipeline/tests/test_ulp.py` (P1-A3) - the boundary driven
+    from both sides in both regions, 30 cases. P1-A3 asked for this "in the
+    same file as the helper"; it is a sibling module instead, because pytest
+    collects `test_*.py` only and a case inside `ulp.py` would never run -
+    which is D2's failure mode wearing yet another hat.
+  * `test_committed_binaries.py` (P1-A2) - both sites call the helper.
+    `test_log_arrays_are_exact` is renamed
+    `test_log_arrays_describe_the_linear_values`: the old name was half the
+    defect, and a reader grepping for "exact" should no longer find this one.
+  * `test_binfmt.py` - unchanged assertion, new comment saying why it may stay
+    exact (P1-D2), so the next reader does not "fix" the one site that is
+    right.
+  * `test_neutron_roundtrip.py` (P1-D5) - STAYS EXACT, and the module
+    docstring now carries the reason (see the sweep below).
+  * P1-A4's two documentation edits, plus ONE MORE THAN THE ITEM ASKED FOR.
+    `docs/edge_cases.txt` gets the new entry and the G1 entry's closing
+    sentence is corrected in place; `tools/data_pipeline/README.md` gets the
+    platform-support subsection. The third is `docs/data_format.md`, and it is
+    the one the shared context's seam list points at: the spec described
+    components 3 and 4 only as "natural log of component 1/2, element-wise",
+    which a reader may fairly take as a derivation they are entitled to
+    repeat. That IS the contract question, and P1-D1 is its answer, so the
+    answer is now written at the contract rather than only in the tests that
+    obey it. One invariant bullet, no format change.
+
+P1-D5, RESOLVED THE GOOD WAY. The neutron round-trip assertions carry no
+platform-sensitive array, so they keep `np.array_equal` by right rather than
+being loosened on suspicion. `binfmt.xs_table`'s two `np.log` calls are the
+ONLY transcendental in the entire binary writer, and neutron extraction never
+calls it - it builds from `xs_lin_table`, `grid_table`, `vector_table`,
+`pair_table`, `neutron_angular_table`, `correlated_table`,
+`tabulated_ae_table`, `neutron_spectrum_table` and `photon_lines_table`, none
+of which computes one. `extract_neutron.py:109`'s `(awr/(awr + 1.0)) ** 2` is
+a correctly-rounded multiplication used only to validate the stored
+LevelInelastic parameters; it never reaches a stored array. Everything else on
+the path is IEEE-754 +, -, * and /, which are correctly rounded and therefore
+identical on every platform.
+
+P1-O2, ANSWERED. The systematic sweep was done rather than deferred to P3, and
+there is no fourth site. Over every `np.array_equal`, `allclose` and exact
+`==` in the pipeline's 17 test files: the two committed-log sites are the only
+"committed-file value compared exactly against a recomputation" in the suite.
+`test_window.py`'s six `array_equal` calls are all in-process (a window
+function's output against an array the same test built),
+`test_committed_neutron.py:105` was already tolerant
+(`assert_allclose(rtol=1e-12)`), and the neutron round-trip pair is the case
+above.
+
+P1-O3, ANSWERED, and the answer is that the G1 fix remains the only one. No
+other C++ test compares a committed double against a re-derivation exactly.
+Every `std::log`/`std::exp`/`std::pow` comparison in `tests/` goes through
+`WithinRel`, `WithinAbs` or `Catch::Approx`. The two exact `==` against a
+transcendental are `test_scenario.cpp:1149` over `std::sqrt`, which the G1
+entry explicitly exempts because IEEE-754 requires sqrt correctly rounded, and
+`test_track_view.cpp:303`, whose `std::pow` sits inside a
+`Catch::Approx(0.5).margin(1e-6)` and is in-process on both sides anyway.
+
+P1-O1, NOT CLOSED, AND DELIBERATELY NOT CLAIMED CLOSED. The diagnosis was
+still never checked against Lucas's actual failing test NAMES - he was not in
+the session - so the first action P1 was supposed to take could not be taken.
+What replaces it is a mechanical reproduction on the real committed bytes,
+which is better evidence than the plan asked for on the mechanism and no
+evidence at all on the names: with `photon.bin`'s Z=82 incoherent table, the
+old `np.array_equal` FAILS when a single stored log is moved by one ulp - the
+smallest disagreement another libm can produce - and the new helper passes it,
+while still catching a simulated 0.1% error on the cross section by a factor
+of 5.6e11 over budget. If the names Lucas saw are not
+`test_log_arrays_are_exact` and `test_electron_stopping_tables_all_elements`,
+the widening in P1-O1's second sentence is still owed.
+
+V-P10a, LINUX ARM ONLY. Run on Linux/x86-64 against the committed
+`data/processed/*.bin` as checked out from git (LFS-fetched, NOT regenerated),
+with the pinned numpy 1.26.4 / scipy 1.11.4: 137 passed, 0 failed, 0 skipped.
+That is 95 before the change and 137 after, the difference being exactly
+`test_ulp.py`'s 42 cases. The
+tolerance is driven both ways per P1-A3, in both regions. Also green: the
+`lint` job (clang-format 22.1.8, ruff 0.16.1 format + rules, the three
+thread-safety drivers), which is the job whose scope covers these files.
+  OUTSTANDING, and a session may not report otherwise: the macOS and Windows
+  arms, and the negative control (fails before / passes after on one non-Linux
+  platform, same checkout, same bytes). Those are Lucas's machines.
+
+ONE NUMBER IN THAT RUN IS NOT THE WHOLE SUITE, SO IT IS STATED HERE AND HANDED
+TO P2. Three of the seventeen test files - `test_committed_neutron.py`,
+`test_determinism.py`, `test_neutron_roundtrip.py` - were EXCLUDED from the
+137, because they do not skip: they fail at COLLECTION. Each imports
+`data_pipeline.readers` at module scope, which does `from openmc.data import
+...` at module scope, so without openmc pytest reports three collection errors
+and `Interrupted: 3 errors during collection` - the whole run aborts, and the
+other fourteen files never execute. `conftest.py`'s `neutron_lib_dir` fixture
+does the right thing (`pytest.importorskip("openmc.data")`) and never gets the
+chance. This is NOT P1's defect and P1 did not touch it - the shared context's
+non-goals rule out openmc install work - but it lands squarely on P2-D2, which
+has to decide what the job asserts about how many skipped: a `pipeline` job
+that installs wheels only, as P2 plans, will hit exactly this and abort before
+asserting anything. It is also P2's "floor on what ran" in its purest form.
+The fix is small and is P2's to make: move those module-level
+`from data_pipeline import ... readers` imports behind the fixture, or give
+`readers.py` a deferred openmc import.
+  TWO CLAIMS THAT SAID OTHERWISE ARE CORRECTED IN PLACE, since a documented
+  falsehood left standing because someone may fix the code later is the same
+  failure this file already records once. `test_committed_neutron.py`'s
+  docstring says it "needs no openmc, so it graduates into CI" and the
+  README's Tests section repeats it; true of its CASES, false of its IMPORTS
+  (it reaches openmc through `extract_neutron` -> `readers`). Both now say so
+  and point here. P2 deletes those sentences when it fixes the import - that
+  is the intended end state, not a second edit to remember.
 
 
 PART P2 - THE LINUX LEG (ROUGH)
