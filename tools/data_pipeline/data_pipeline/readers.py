@@ -16,14 +16,26 @@ from __future__ import annotations
 import io
 
 import numpy as np
-from openmc.data import ATOMIC_SYMBOL, IncidentPhoton, atomic_weight
-from openmc.data.endf import (
-    get_evaluations,
-    get_head_record,
-    get_list_record,
-    get_tab1_record,
-    get_tab2_record,
-)
+
+# EVERY openmc IMPORT IN THIS FILE IS FUNCTION-LOCAL, and that is a rule rather
+# than a habit (Phase 10 P2-D1). openmc is an optional, heavyweight dependency
+# that does not install on Windows at all (future_work.txt FW-1 Part A), and a
+# module-scope import here made `import data_pipeline.readers` fail outright
+# without it. Three test files import this module transitively, so a machine
+# with no openmc got three pytest COLLECTION errors rather than three skips -
+# and a collection error aborts the whole session, so the other fourteen files
+# never ran. conftest.py's `importorskip` never got the chance.
+#
+# Deferring it here rather than working around it in those three tests is what
+# makes the fix hold for the next importer too. The file already did this
+# fourteen times over; the two module-scope imports were the exception, and now
+# there are none.
+#
+# WHAT MUST STAY TRUE: openmc is imported HERE AND NOWHERE ELSE in this package
+# (tests/test_openmc_isolation.py greps for it, in both directions - no other
+# module may import it, and this one still must). A lazy module-level proxy or
+# a __getattr__ shim would satisfy the letter of both and is ruled out: it
+# hides the one dependency this project keeps deliberately visible.
 
 # EADL subshell designators, index == designator (1 = K, 2 = L1, ...).
 # This is evaluated-library nomenclature (data), not format parsing.
@@ -100,10 +112,14 @@ _CONVENTIONAL_WEIGHT_AMU = {
 
 
 def element_symbol(z: int) -> str:
+    from openmc.data import ATOMIC_SYMBOL
+
     return ATOMIC_SYMBOL[z]
 
 
 def _evaluations_by_z(path) -> dict[int, object]:
+    from openmc.data.endf import get_evaluations
+
     evs = {}
     for ev in get_evaluations(str(path)):
         evs[ev.target["atomic_number"]] = ev
@@ -127,6 +143,8 @@ def read_photoatomic(epdl_path) -> dict[int, dict]:
     for elements with no naturally occurring isotopes (Tc, Pm, Z >= 84,
     minus Th/Pa/U) it falls back to the conventional reference-isotope mass.
     """
+    from openmc.data import ATOMIC_SYMBOL, IncidentPhoton, atomic_weight
+
     out = {}
     for z, ev in _evaluations_by_z(epdl_path).items():
         photon = IncidentPhoton.from_endf(ev)
@@ -205,6 +223,13 @@ def read_electroatomic(eedl_path) -> dict[int, dict]:
     The angular distributions are the elastic scattering-cosine pdfs f(mu|E)
     (MT=525); mu = cos(theta) is dimensionless and each pdf integrates to 1.
     """
+    from openmc.data.endf import (
+        get_head_record,
+        get_list_record,
+        get_tab1_record,
+        get_tab2_record,
+    )
+
     out = {}
     for z, ev in _evaluations_by_z(eedl_path).items():
         xs = {}
@@ -317,7 +342,7 @@ def openmc_version() -> str:
 def natural_isotopes(symbol: str) -> list[tuple[str, int, int, float]]:
     """Naturally occurring isotopes of an element: (name, Z, A, atom
     fraction), ascending A, from openmc's IUPAC abundance table."""
-    from openmc.data import NATURAL_ABUNDANCE, zam
+    from openmc.data import ATOMIC_SYMBOL, NATURAL_ABUNDANCE, zam
 
     out = []
     for name, abundance in NATURAL_ABUNDANCE.items():
@@ -687,11 +712,14 @@ def read_incident_neutron(path, temperature: str = "294K") -> dict:
             neutron_products = [p for p in rx.products if p.particle == "neutron"]
             dists = []
             applicability = []
-            if neutron_products:
-                if len(neutron_products) != 1:
-                    raise NotImplementedError(
-                        f"{what}: {len(neutron_products)} neutron products"
-                    )
+            # `> 1` rather than the nested `if neutron_products:` plus
+            # `!= 1` it replaces, which said the same thing: an empty list
+            # never reached the inner test, so zero products was always
+            # allowed and still is.
+            if len(neutron_products) > 1:
+                raise NotImplementedError(
+                    f"{what}: {len(neutron_products)} neutron products"
+                )
             for p in neutron_products:
                 y = _pair(p.yield_, f"{what} neutron yield")
                 is_const = isinstance(y[0], str)

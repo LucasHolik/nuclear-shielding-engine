@@ -165,11 +165,21 @@ def _element_edges(
     return np.array(sorted(edges))
 
 
+# THE DEFAULT CONFIG, AS A MODULE-LEVEL SINGLETON rather than a `Config()`
+# call in the signature below. The class is a frozen dataclass, so calling it
+# in a default argument was never the mutable-default bug B008 is mostly
+# about - but a default argument is evaluated ONCE at definition time either
+# way, so the signature already meant "this one object", and it now says so.
+# Naming it also gives a caller something to copy from with
+# `dataclasses.replace(DEFAULT_CONFIG, ...)`.
+DEFAULT_CONFIG = Config()
+
+
 def validate(
     photon_bin: Path,
     xcom_dir: Path,
     atomic_weights: dict[int, float],
-    config: Config = Config(),
+    config: Config = DEFAULT_CONFIG,
 ) -> dict:
     """Run the gate; returns the machine-readable report (report["pass"]
     is the go/no-go)."""

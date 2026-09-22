@@ -30,7 +30,14 @@ def git_commit(repo_root: Path) -> str:
             timeout=10,
         )
         return out.stdout.strip()
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
+        # Everything `subprocess.run` can raise here, named rather than
+        # caught blind: no git on PATH or an unreadable cwd is an OSError,
+        # and a non-zero exit (check=True) or the 10 s timeout is a
+        # SubprocessError. A provenance field is not worth failing a build
+        # over, which is why this returns "unknown" - but a blind `except`
+        # also swallowed any mistake in the body above it, reporting a typo
+        # here as a repository with no commit.
         return "unknown"
 
 

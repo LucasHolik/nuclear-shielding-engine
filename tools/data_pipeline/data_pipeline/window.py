@@ -43,7 +43,7 @@ def clip(
     """
     energy = np.asarray(energy)
     if energy.size == 0 or energy[-1] < lo or energy[0] > hi:
-        return (energy[:0],) + tuple(np.asarray(v)[:0] for v in values)
+        return (energy[:0], *(np.asarray(v)[:0] for v in values))
 
     # First index with E >= lo, then step one back for the outside margin
     # point (this also keeps both members of a duplicate pair sitting
@@ -57,7 +57,7 @@ def clip(
     if stop < energy.size:
         stop += 1
 
-    return (energy[start:stop],) + tuple(np.asarray(v)[start:stop] for v in values)
+    return (energy[start:stop], *(np.asarray(v)[start:stop] for v in values))
 
 
 def collapse_duplicate_points(energy: np.ndarray, value: np.ndarray):

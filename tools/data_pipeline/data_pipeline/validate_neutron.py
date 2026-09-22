@@ -120,29 +120,43 @@ def _check_tabulated_ae_mu(f: binfmt.BinFile, z, table_id, report) -> None:
     report["counts"]["distributions_checked"] += 1
 
 
+def _has(f: binfmt.BinFile, z: int, table_id: int, component: int) -> bool:
+    """Is (z, table_id, component) one of the arrays this file carries?
+
+    A MODULE-LEVEL FUNCTION AND NOT THE CLOSURE IT REPLACES. The caller below
+    used a `has = lambda c: (z, table_id, c) in f.arrays` defined inside the
+    loop, which captured `z` and `table_id` BY NAME: it answered about
+    whichever iteration was current when it was CALLED, not when it was made.
+    That was harmless only because every call happened inside the same
+    iteration - one `has` stored, deferred or passed on would have reported
+    silently about the wrong table. Taking what it needs as arguments cannot
+    go wrong that way, and it costs the call sites four words apiece.
+    """
+    return (z, table_id, component) in f.arrays
+
+
 def _check_distributions(f: binfmt.BinFile, report: dict) -> None:
     seen = {(z, t) for (z, t, _c) in f.arrays}
     for z, table_id in sorted(seen):
         if z == 0:
             continue
         base = table_id - (table_id % 1000)
-        has = lambda c: (z, table_id, c) in f.arrays  # noqa: E731
-        if not has(binfmt.COMP_OFFSETS):
+        if not _has(f, z, table_id, binfmt.COMP_OFFSETS):
             continue
         if base in (3000, 5000):  # angular
             _check_ragged_pdf(f, (z, table_id, 0), report, is_mu=True)
-        elif base in (2000, 4000) and has(binfmt.COMP_KALBACH_R):
+        elif base in (2000, 4000) and _has(f, z, table_id, binfmt.COMP_KALBACH_R):
             r = f.get(z, table_id, binfmt.COMP_KALBACH_R)
             if np.any(r < 0) or np.any(r > 1):
                 report["failures"].append(f"({z},{table_id}): Kalbach r range")
             _check_ragged_pdf(f, (z, table_id, 0), report, is_mu=False)
-        elif base in (2000, 4000) and has(binfmt.COMP_MU_OFFSETS):
+        elif base in (2000, 4000) and _has(f, z, table_id, binfmt.COMP_MU_OFFSETS):
             _check_ragged_pdf(f, (z, table_id, 0), report, is_mu=False)
             _check_tabulated_ae_mu(f, z, table_id, report)
-        elif base in (2000, 4000, 9000) and has(binfmt.COMP_PDF):
+        elif base in (2000, 4000, 9000) and _has(f, z, table_id, binfmt.COMP_PDF):
             nd = (
                 f.get(z, table_id, binfmt.COMP_N_DISCRETE)
-                if has(binfmt.COMP_N_DISCRETE)
+                if _has(f, z, table_id, binfmt.COMP_N_DISCRETE)
                 else None
             )
             _check_ragged_pdf(f, (z, table_id, 0), report, is_mu=False, n_discrete=nd)
