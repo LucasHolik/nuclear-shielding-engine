@@ -1101,9 +1101,41 @@ an aarch64 libm, because this container is x86-64. If that arm goes red the
 finding is about P1-D3's tolerance and not about this job, and P2-O4 says what
 to do with it.
 
-P2-A8, THE RUFF TAIL, IS DELIBERATELY NOT IN THIS CHANGE. P2-D10 says it lands
-after the gate is green, in a commit that does nothing else, on FW-3's
-precedent. It is the next commit, not a later part.
+P2-A8, THE RUFF TAIL, IS ITS OWN COMMIT ON TOP OF THIS ONE, as P2-D10 and FW-3's
+precedent ask. Re-counted under the PINNED ruff 0.16.1 rather than P2-D10's
+0.15.8 reading, and the count is the same eight sites plus the two RUF005 ones,
+at the same places (`readers.py`'s SIM102 moved from :690 to :715 because P2-A1
+added lines above it). All ten are fixed and the deferral is deleted:
+  SIM102   cli.py, extract_neutron.py, readers.py - collapsed.
+  BLE001   manifest.py - `except Exception` around `git rev-parse` becomes
+           `except (OSError, subprocess.SubprocessError)`, which is everything
+           that call can actually raise. The blind one also swallowed any
+           mistake in its own body and reported it as a repository with no
+           commit.
+  B023     validate_neutron.py - THE ONE WITH A REAL BUG CLASS BEHIND IT, as
+           P2-D10 said. A `has = lambda c: (z, table_id, c) in f.arrays` defined
+           inside the loop captured both loop variables BY NAME, so it answered
+           about whichever iteration CALLED it. Harmless only because every call
+           sat in the same iteration; it is a module-level `_has(f, z, table_id,
+           component)` now, which cannot go wrong that way. Note a nested `def`
+           would NOT have fixed it - B023 is about the capture, not the lambda.
+  B008     validate_xcom.py, validate_estar.py - `config: Config = Config()`
+           becomes a module-level `DEFAULT_CONFIG`. Never the mutable-default
+           bug (Config is a frozen dataclass), but a default argument is
+           evaluated once at definition time either way, so the signature
+           already meant one shared object and now says so.
+  RUF005   window.py - both sites unpacked, and the ignore is gone.
+THE FOUR CODES ARE SELECTED, NOT THEIR FAMILIES, and that is a decision rather
+than a shortcut: `select = ["B", "SIM", "BLE"]` pulls in B905, SIM300 and more -
+eight new findings, measured, none of them what was deferred. That would be a
+new lint family, which the phase's shared context names as a non-goal.
+WHAT THE SUITE ACTUALLY EXERCISES OF THOSE FIXES, stated rather than implied:
+the B023 fix is covered (test_committed_neutron.py's distribution sweep, which
+runs against the committed bytes), and so are both B008 sites (the XCOM and
+ESTAR gates) and both RUF005 sites (test_window.py). The two SIM102 sites in
+`extract_neutron.py` and `readers.py` are on openmc paths that skip everywhere,
+and `cli.py`'s is a boolean rewrite of two nested `if`s. `manifest.git_commit`
+is exercised only in so far as the modules import.
 
 
 PART P3 - THE OTHER TWO PLATFORMS (ROUGH)
