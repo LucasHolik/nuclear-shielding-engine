@@ -1399,11 +1399,13 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   tolerance, so on a platform whose np.log differs they will fail, and they
   SHOULD - they are the honest statement that a regeneration anywhere must
   reproduce the committed bytes, which today can only be true on the platform
-  the binaries were built on. Today they do not even get that far: their
-  module-scope import chain reaches openmc.data, so on a machine without openmc
-  they fail at COLLECTION rather than skipping for want of raw data, and a
-  collection error aborts the whole pytest run rather than one file (found at
-  P1, left to P2, which is where a wheels-only CI job meets it). Making the
+  the binaries were built on. At P1 they did not even get that far: their
+  module-scope import chain reached openmc.data, so on a machine without openmc
+  they failed at COLLECTION rather than skipping for want of raw data, and a
+  collection error aborts the whole pytest run rather than one file. FIXED AT
+  P2 (2026-09-22, see the entry below): readers.py's openmc imports are
+  function-local now, all seventeen files collect without openmc, and these
+  cases skip with their declared reason like every other. Making the
   stored logs canonical by construction (exact arithmetic in the preprocessor,
   which runs twice a year) is the fix, and it is a deliberate plan-level change
   because it moves every committed byte and the hash embedded in the generated
@@ -1414,6 +1416,54 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   the only exact == against a transcendental left in the suite is over sqrt and
   std::pow inside a Catch::Approx, both of which the rule above exempts or
   covers.
+
+* Phase 10 P2, 2026-09-22 (THE PIPELINE'S SUITE IS A CI JOB NOW, AND THREE OF
+  ITS BEHAVIOURS ARE DELIBERATE RATHER THAN OBVIOUS): the suite runs as the
+  `pipeline` job on both Linux runners, in ci.yml and in both Linux runners
+  (future_work.txt FW-1 Part B). Three things it now does are worth stating,
+  because each one looks like a bug from the outside.
+  ONE: `import data_pipeline.readers` SUCCEEDS WITHOUT openmc INSTALLED, and
+  tells you nothing about whether openmc is there. Every openmc import in that
+  file is function-local - all eighteen of them, where fourteen already were and
+  two at module scope became four. That is not stylistic: openmc is pinned to a
+  git tag pip must compile,
+  it does not install on Windows at all, and a module-scope import made three
+  test files fail at COLLECTION rather than skip, which aborts the whole pytest
+  session and takes the other fourteen files with it. The cost is that the
+  dependency is invisible to a reader of the import block; the guard is
+  tests/test_openmc_isolation.py, which greps in BOTH directions - no other
+  module in the package may import openmc, and readers.py still must. A lazy
+  module-level proxy or a __getattr__ shim would satisfy both and is ruled out
+  for the same reason: it hides the one dependency this project keeps
+  deliberately visible.
+  TWO: A NARROWED pytest RUN DOES NOT CHECK THE SUITE'S FLOOR, AND SAYS SO.
+  conftest.py fails a whole-suite run in which fewer than PASSED_FLOOR cases
+  passed, or in which any case skipped for a reason it does not declare - the
+  Python answer to a suite that collapses to "everything skipped" and reports
+  green, which is the failure tests/CMakeLists.txt refuses on the C++ side by
+  rejecting SUCCEED(). But `pytest tests/test_binfmt.py` must not fail for being
+  short of a suite-wide count, so the check STANDS DOWN whenever the collected
+  set is not the whole directory or anything was deselected, and prints
+  "suite floor: NOT CHECKED - <why>". The stand-down is what makes the floor
+  undriveable from the failing side by deselection, which is exactly why the
+  rule is a named function taking counts (suite_floor_complaints) with
+  tests/test_suite_floor.py driving it both ways rather than a block inside the
+  hook.
+  THREE: AN ABSENT COMMITTED BINARY IS A SKIP AND A GIT LFS POINTER IS AN ERROR.
+  They are different states and only one of them is a machine without the data:
+  a ~130-byte pointer means the checkout fetched pointers and not objects, and
+  the fixtures would sail straight past it (the file EXISTS) into a test that
+  reports the container as corrupt. The rule is the root CMakeLists.txt's, down
+  to the magic string - size under 4096 AND the "version https://git-lfs" first
+  bytes, so a genuinely truncated binary is not mistaken for a missing fetch -
+  and the message names the remedy three ways. Driven from both sides in
+  test_suite_floor.py, and confirmed once against the real tree by planting a
+  pointer over data/processed/photon.bin: 62 errors naming the remedy, where
+  before the guard the run got as far as the loader's payload hash.
+  WHAT THE JOB DOES NOT COVER, so nobody reads it as more than it is: the four
+  openmc-dependent files still skip everywhere, the determinism tests still
+  assert a byte-for-byte rebuild only the binaries' own platform can satisfy
+  (P4-O1 above), and macOS and Windows are still verified by hand until P3.
 
 * Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
   approximation of them): the R11/R12/R21 family exists so a run that cannot

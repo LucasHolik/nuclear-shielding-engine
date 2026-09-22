@@ -113,7 +113,17 @@ and do not let it drift from the code.
   describe the same jobs
   — `build-test`, `engine-headless`, `debug-build` everywhere, plus
   `app-smoke` on the Linux and macOS runners, which have a window server, plus
-  `lint` on the Linux ones only (`ci-windows.bat` therefore has three).
+  `lint` and `pipeline` on the Linux ones only (`ci-windows.bat` therefore has
+  three). Those last two are Linux-only for OPPOSITE reasons, and the
+  difference is the rule rather than a detail: `lint` reads committed text, so
+  a second platform would return the same verdict and buy nothing.
+  `pipeline` — the offline data pipeline's own pytest suite, Phase 10 P2 —
+  is Linux-only only because that is as far as it has got: the suite compares
+  the committed binaries' precomputed logs against a fresh `np.log`, so the
+  host's libm IS the thing under test, which is why it runs on BOTH Linux
+  architectures where `lint` runs on one, and why macOS is P3's business
+  rather than a permanent gap. Neither needs a parity declaration: macOS and
+  Windows have them in neither half, and parity is compared per OS.
   The two `ci-linux-docker` runners are one runner with two front ends: the
   `.bat` ports only the HOST half (image build, `docker run`) and re-enters the
   `.sh` inside the container, so the job bodies exist once. They still both
@@ -176,7 +186,7 @@ and do not let it drift from the code.
   report parity by having nothing to compare.
 - **A hosted run can be narrowed; a local one already is.** "Run the CI" and
   "run the lint" should not cost the same three OSes, so ci.yml's
-  `workflow_dispatch` takes two dropdowns: **`jobs`** (one of the five names, or
+  `workflow_dispatch` takes two dropdowns: **`jobs`** (one of the six names, or
   `all`) and **`platforms`** (one platform or family, or `all`). `jobs` is
   simply what the runners have taken as arguments since they were written
   (`scripts/ci-linux.sh lint`), offered to the hosted half. `platforms` is the
@@ -202,7 +212,11 @@ and do not let it drift from the code.
   arm64 alone, because every modern Mac is, and `lint` is one platform for the
   reason it is one OS — clang-format, ruff and the thread-safety check read
   committed source and return the same verdict on every machine of a given
-  platform. AArch64 is not decoration here: it is the
+  platform. `pipeline` is the counter-example that proves the rule, and it sits
+  on both Linux runners for the same reason the C++ jobs do: what it checks is
+  arithmetic the host's libm and numpy's per-CPU SIMD kernels produce, so
+  `ubuntu-24.04-arm` is the first mechanical test of Phase 10 P1's 4-ulp
+  tolerance anywhere off x86-64. AArch64 is not decoration here: it is the
   architecture that broke `catch_discover_tests` on a non-ASCII test name (the
   ASCII rule above), which parses fine on x86-64 — a class of defect a
   single-architecture matrix is structurally blind to. Parity stays per **OS**,

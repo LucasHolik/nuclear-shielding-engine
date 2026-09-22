@@ -5,14 +5,9 @@ dependency, so it graduates into CI: the 2200 m/s Atlas spot checks, the
 B10 1/v shape, distribution sanity over every stored pdf, the z=0
 directory, and the subset-covers-the-preset-materials assertion (D2).
 
-NOT TRUE OF THE IMPORT YET, found at Phase 10 P1 and left to P2: none of
-the CASES needs openmc, but `extract_neutron` imports `.readers` at module
-scope and `readers` imports `openmc.data` at module scope, so on a machine
-without openmc this file fails at COLLECTION rather than skipping — and a
-collection error aborts the whole run, taking the other sixteen files with
-it. `conftest.py`'s `importorskip` never gets the chance. P2's wheels-only
-`pipeline` job meets this immediately; the fix is to defer that import, and
-it is P2's because it changes pipeline source rather than tests (P1-D7).
+True of the IMPORT as well since Phase 10 P2: `readers.py` defers its openmc
+imports into the functions that use them, so this file collects and runs on a
+machine that has none — which is what the `pipeline` CI job is.
 """
 
 import json
