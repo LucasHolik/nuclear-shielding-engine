@@ -338,9 +338,8 @@ def extract(
                             rx["q_value_ev"],
                             dist["energy"],
                         )
-                    if mt == 2 or 51 <= mt <= 90:
-                        if dist["frame"] != "cm":
-                            raise ValueError(f"{name} MT={mt}: expected centre-of-mass")
+                    if (mt == 2 or 51 <= mt <= 90) and dist["frame"] != "cm":
+                        raise ValueError(f"{name} MT={mt}: expected centre-of-mass")
                     entries += _energy_dist_entries(index, mt, slot, dist, name)
                 apps = rx.get("applicability", [])
                 if len(rx.get("neutron_dists", [])) > 1:

@@ -314,9 +314,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_build_neutron(root)
     if args.command in ("emit-header", "all"):
         cmd_emit_header(root)
-    if args.command in ("validate", "all"):
-        if not cmd_validate(root):
-            return 1
+    if args.command in ("validate", "all") and not cmd_validate(root):
+        return 1
     return 0
 
 

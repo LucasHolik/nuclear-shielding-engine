@@ -712,11 +712,14 @@ def read_incident_neutron(path, temperature: str = "294K") -> dict:
             neutron_products = [p for p in rx.products if p.particle == "neutron"]
             dists = []
             applicability = []
-            if neutron_products:
-                if len(neutron_products) != 1:
-                    raise NotImplementedError(
-                        f"{what}: {len(neutron_products)} neutron products"
-                    )
+            # `> 1` rather than the nested `if neutron_products:` plus
+            # `!= 1` it replaces, which said the same thing: an empty list
+            # never reached the inner test, so zero products was always
+            # allowed and still is.
+            if len(neutron_products) > 1:
+                raise NotImplementedError(
+                    f"{what}: {len(neutron_products)} neutron products"
+                )
             for p in neutron_products:
                 y = _pair(p.yield_, f"{what} neutron yield")
                 is_const = isinstance(y[0], str)

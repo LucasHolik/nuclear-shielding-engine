@@ -59,26 +59,52 @@ indent-width = 4
 #             family that catches real mistakes rather than taste
 #   I         import sorting, so a diff never carries an import reshuffle
 #   RUF       ruff's own checks (unused unpacked values, dead noqa directives)
-select = ["E4", "E7", "E9", "F", "I", "RUF"]
+#   B008/B023  flake8-bugbear, the two of it this package defers no longer
+#              (see below): a function call in a default argument, and a
+#              closure capturing the loop variable
+#   SIM102     collapsible nested ifs
+#   BLE001     a blind `except Exception`
+select = [
+  "E4",
+  "E7",
+  "E9",
+  "F",
+  "I",
+  "RUF",
+  "B008",
+  "B023",
+  "SIM102",
+  "BLE001",
+]
 
 ignore = [
   # Ambiguous Unicode in docstrings. This project writes prose in Unicode on
   # purpose (CLAUDE.md restricts ASCII to TEST NAMES, for a CMake/JSON reason
   # that does not apply here), so an en dash in a docstring is correct.
   "RUF002",
-  # `(x,) + tuple(...)` vs `(x, *...)`. Pure taste, no defect, and rewriting
-  # windowing code is not worth doing while nothing can run this package's
-  # tests - see future_work.txt FW-1 Part B.
-  "RUF005",
 ]
 
-# DELIBERATELY NOT ENABLED YET, and worth revisiting with U4 (when the pipeline's
-# own tests actually run somewhere): B008 (function call in a default argument),
-# B023 (a closure capturing the loop variable - a genuine bug class), SIM102
-# (collapsible ifs) and BLE001 (blind except). Together they flag 9 sites, and
-# every fix is a judgement call about behaviour in a package whose test suite
-# runs on no machine in CI today. Enabling a rule whose fixes cannot be tested
-# is how a linter becomes a thing people suppress.
+# THE FOUR RULES THIS FILE USED TO DEFER ARE ENABLED, as of Phase 10 P2
+# (2026-09-22). They were held back "until the pipeline's own tests actually run
+# somewhere", because enabling a rule whose fixes cannot be tested is how a
+# linter becomes a thing people suppress - and that reason expired the moment
+# the `pipeline` CI job went green on Linux (future_work.txt FW-1 Part B).
+#
+#   B023 is the one with a real bug class behind it: validate_neutron.py held a
+#   lambda over two loop variables that answered about whichever iteration
+#   CALLED it, not the one that made it. BLE001 found manifest.py swallowing
+#   every Exception around a `git rev-parse`, mistakes in its own body
+#   included. B008 and SIM102 were the judgement calls, and both went the
+#   obvious way.
+#
+# THE FOUR CODES ARE NAMED, NOT THEIR FAMILIES. Selecting `B`, `SIM` and `BLE`
+# whole would have pulled in B905, SIM300 and a dozen more - eight new findings
+# measured, none of them what was deferred. That is a NEW LINT FAMILY, which is
+# a non-goal of this phase and its own argument to have.
+#
+# RUF005 (`(x,) + tuple(...)` vs `(x, *...)`) was an IGNORE rather than a
+# deferral, on the same "not while nothing runs the tests" grounds; window.py's
+# two sites are unpacked now and the ignore is gone with them.
 
 [tool.ruff.format]
 indent-style = "space"
