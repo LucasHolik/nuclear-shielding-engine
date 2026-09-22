@@ -149,8 +149,8 @@ binary that isn't on `PATH`.
 
 ## `ci-linux.sh` — run the Linux CI jobs natively on Linux
 
-Runs the five Linux CI jobs (`build-test`, `engine-headless`,
-`app-smoke`, `debug-build`, `lint`) **directly on a Linux host**, on that host's
+Runs the six Linux CI jobs (`build-test`, `engine-headless`,
+`app-smoke`, `debug-build`, `lint`, `pipeline`) **directly on a Linux host**, on that host's
 own architecture — CI runs the Linux leg on both, `ubuntu-latest` (x86-64) and
 `ubuntu-24.04-arm`, and a native runner can only ever be one of them — no Docker, no image
 build, no bind-mount — so it's the fastest way to gate a push when you're
@@ -162,10 +162,16 @@ formatters above — the container runner carries them in the image instead, whi
 is the one job where a native run can differ from CI by version — and, for the
 thread-safety check, the `libclang` Python bindings plus a `clang` installation
 to borrow builtin headers from (`pip install libclang==18.1.1`, `apt-get install
-clang`); the checker says exactly that if either is missing.
+clang`); the checker says exactly that if either is missing. The `pipeline`
+job needs a Python in the range `tools/data_pipeline/pyproject.toml` declares
+(>= 3.10, < 3.13 — it refuses one outside it rather than running under it) with
+`numpy` and `pytest`, and the committed binaries actually fetched from LFS;
+`PYTHON=<path>` picks the interpreter. It does **not** want openmc: the
+package's full dependency set pins it to a git tag pip has to compile, which is
+`future_work.txt` FW-1 Part A and is deliberately not this job's problem.
 
 ```sh
-./scripts/ci-linux.sh             # all five Linux jobs, natively
+./scripts/ci-linux.sh             # all six Linux jobs, natively
 ./scripts/ci-linux.sh test debug  # a subset (aliases accepted)
 ./scripts/ci-linux.sh --clean     # hermetic: fresh configure + re-fetch
 ./scripts/ci-linux.sh --help
@@ -173,19 +179,19 @@ clang`); the checker says exactly that if either is missing.
 
 ## `ci-linux-docker.sh` — run the Linux CI jobs in a Docker container
 
-Reproduces the same five jobs inside one Ubuntu container, so you can gate a
+Reproduces the same six jobs inside one Ubuntu container, so you can gate a
 push from **any** host — Mac, Windows, or Linux — in CI's exact pinned
 `ubuntu:24.04` environment. Slower to start than `ci-linux.sh` (it builds an
 image the first time) but host-independent. See **`../docker/README.md`** for
 usage, the job table, and caveats.
 
 ```sh
-./scripts/ci-linux-docker.sh          # all five Linux jobs
+./scripts/ci-linux-docker.sh          # all six Linux jobs
 ./scripts/ci-linux-docker.sh smoke    # just one (aliases accepted)
 ./scripts/ci-linux-docker.sh --help
 ```
 
-## `ci-linux-docker.bat` — the same five Linux jobs, from Windows
+## `ci-linux-docker.bat` — the same six Linux jobs, from Windows
 
 Same image, same container, same jobs, invoked from `cmd`/PowerShell. Only the
 **host** half is ported: the container half is already bash running inside
@@ -194,7 +200,7 @@ Ubuntu, so the `.bat` builds the image and then re-enters
 one file — a second copy is exactly what the CI parity rule exists to prevent.
 
 ```bat
-scripts\ci-linux-docker.bat                 :: all five Linux jobs, in CI order
+scripts\ci-linux-docker.bat                 :: all six Linux jobs, in CI order
 scripts\ci-linux-docker.bat smoke           :: just the app-smoke GL run
 scripts\ci-linux-docker.bat test headless   :: a subset (aliases accepted)
 scripts\ci-linux-docker.bat --clean         :: fresh configure + re-fetch
@@ -209,8 +215,11 @@ Desktop cannot always be installed inside a **Windows VM** — it needs WSL2 or
 Hyper-V, hence nested virtualisation — in which case run the Linux jobs from the
 host OS instead; see `../docker/README.md`. The Windows jobs need no Docker. Nothing else has
 to be installed on the host — `app-smoke` gets xvfb and software GL from the
-image, and `lint` gets the two pinned formatters from it, so neither needs a
-display, a GL driver, or a Python environment on Windows.
+image, `lint` gets the two pinned formatters from it, and `pipeline` gets numpy
+and pytest from it, so none of them needs a display, a GL driver, or a Python
+environment on Windows. `pipeline` through the container is in fact the ONLY way
+a Windows box can run that suite, since the package does not install on native
+Windows at all (`future_work.txt` FW-1 Part A).
 
 **One-time fix for a Windows clone older than the `*.sh` line-ending pin.**
 `.gitattributes` keeps shell scripts LF, but a git attribute applies only when a
@@ -230,7 +239,7 @@ Cross-platform coverage, in full:
 
 | Jobs           | Linux                                | macOS                            | Windows                        |
 | -------------- | ------------------------------------ | -------------------------------- | ------------------------------ |
-| Linux (5)      | `ci-linux.sh`, `ci-linux-docker.sh`  | `ci-linux-docker.sh`             | `ci-linux-docker.bat`          |
+| Linux (6)      | `ci-linux.sh`, `ci-linux-docker.sh`  | `ci-linux-docker.sh`             | `ci-linux-docker.bat`          |
 | macOS (4)      | —                                    | `ci-mac.sh`                      | —                              |
 | Windows (3)    | —                                    | —                                | `ci-windows.bat`               |
 | Sanitiser (2)  | `sanitiser/sanitise-linux.sh`        | `sanitiser/sanitise-linux.sh --docker` | `sanitiser/sanitise-linux-docker.bat` |
@@ -251,7 +260,7 @@ desk has:
 
 | `jobs`                                                                | `platforms`                                                                       |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `all`, or one of `build-test` `engine-headless` `app-smoke` `debug-build` `lint` | `all`, or `linux-all` `linux-x64` `linux-arm64` `macos` `windows-all` `windows-x64` `windows-arm64` |
+| `all`, or one of `build-test` `engine-headless` `app-smoke` `debug-build` `lint` `pipeline` | `all`, or `linux-all` `linux-x64` `linux-arm64` `macos` `windows-all` `windows-x64` `windows-arm64` |
 
 `jobs` is the same selection the scripts here have always taken as arguments
 (`./scripts/ci-linux.sh lint`). `platforms` is the one axis they **cannot**

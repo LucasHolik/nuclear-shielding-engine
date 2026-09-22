@@ -9,10 +9,15 @@ ask for it (manual dispatch) or tag a release.
   `ubuntu-latest` CI jobs install (GLFW build deps, plus `xvfb` +
   `libgl1-mesa-dri` for the software-GL smoke run) and the toolchain
   (`build-essential`, `cmake`, `ninja`, `git`). It also carries **`clang`**,
-  which only the sanitiser leg uses — the five jobs above are gcc builds. That
+  which only the sanitiser leg uses — none of the C++ jobs above is a clang
+  build; they are gcc. That
   is not a spare: gcc's ASan runtime costs ~189x on allocation-heavy code on
   aarch64 against clang's ~3x, which is the difference between a 50-minute leg
-  and an unusable one from an Apple-Silicon host.
+  and an unusable one from an Apple-Silicon host. Since Phase 10 P2 it also
+  carries **`numpy` and `pytest`**, for the `pipeline` job — which is not a
+  compiler job at all, so an image built before that job existed has to be
+  rebuilt once (`--rebuild-image`; the job says so rather than failing with a
+  bare import error).
 - `../scripts/ci-linux-docker.sh` — host wrapper: builds the image once, then
   runs the jobs in a container with the repo bind-mounted.
 - `../scripts/ci-linux-docker.bat` — the same wrapper for a **Windows** host.
@@ -30,14 +35,14 @@ ask for it (manual dispatch) or tag a release.
   [`../scripts/sanitiser/README.md`](../scripts/sanitiser/README.md).
 
 > Already on Linux and don't need the pinned `ubuntu:24.04` environment?
-> `scripts/ci-linux.sh` runs the same five jobs **natively** on your host —
+> `scripts/ci-linux.sh` runs the same six jobs **natively** on your host —
 > no image build, no container — for a faster gate. Use the container path
 > here when you want CI's exact environment, or when you're not on Linux.
 
 ## Usage
 
 ```sh
-scripts/ci-linux-docker.sh                 # all five Linux jobs, in CI order
+scripts/ci-linux-docker.sh                 # all six Linux jobs, in CI order
 scripts/ci-linux-docker.sh smoke           # just the app-smoke GL run
 scripts/ci-linux-docker.sh test headless   # a subset (aliases accepted)
 scripts/ci-linux-docker.sh --clean         # fresh configure + re-fetch of pinned deps
@@ -58,6 +63,7 @@ Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 | `app-smoke`       | GLFW/GL 3.3/ImGui/FBO path runs and shuts down clean under software GL.                                                                  |
 | `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live.                                                                |
 | `lint`            | Formatting (C++ **and** Python) under the pinned formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and one call to `scripts/lint/check_thread_safety_all.py`, which is the definition of the thread-safety trio (the classifier's unit table, then the engine scan, then the checker's self-test). The image carries both formatter pins, plus libclang and clang for the AST query. |
+| `pipeline`        | The offline data pipeline's own pytest suite, against the committed `data/processed/*.bin` and with **no openmc** — Phase 0 is a project gate, and before Phase 10 P2 nothing ran it. The image carries `numpy` and `pytest`; the suite asserts its own size, so a run that collapsed to "everything skipped" fails rather than reporting green. |
 
 Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
 `build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —
@@ -135,7 +141,7 @@ checker's package leaves `__pycache__` beside it.)
   Docker at all — `scripts\ci-windows.bat` is native MSVC.
 - **macOS is covered natively by `scripts/ci-mac.sh`, not here.** There are no
   macOS containers (and Docker on a Mac is a Linux VM), so the script runs all
-  five jobs directly on the host — deliberately higher fidelity than any
+  four jobs it has directly on the host — deliberately higher fidelity than any
   runner: Apple clang + libc++ + real GL is exactly the combination that has
   caught bugs the Linux jobs are blind to (libc++-only link errors,
   newer-CMake test discovery).

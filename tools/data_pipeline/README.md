@@ -153,14 +153,33 @@ committed-neutron gate (`tests/test_committed_neutron.py`) needs no openmc
 — it reruns the 2200 m/s Atlas spot checks, the B10 1/v shape, and the
 distribution-sanity sweep against the committed bytes.
 
-**The "skip" in that paragraph is not yet true of three files, and it is a
-collection error rather than a skip.** `test_committed_neutron.py`,
-`test_determinism.py` and `test_neutron_roundtrip.py` reach `openmc.data`
-through a module-scope import chain, so without openmc pytest reports three
-collection errors and aborts the entire run — the other fourteen files never
-execute. Until that is fixed (`plan.txt` P2), a machine without openmc needs
-`--ignore` for those three, and a green run means nothing without a count of
-what actually passed.
+### It runs in CI (Phase 10 P2, `future_work.txt` FW-1 Part B)
+
+The `pipeline` job runs this suite on **Linux, on both architectures** —
+`ubuntu-latest` and `ubuntu-24.04-arm` in `.github/workflows/ci.yml`, and
+locally through `scripts/ci-linux.sh pipeline` or
+`scripts/ci-linux-docker.sh pipeline` (the container is also the only way a
+Windows box can run it at all). macOS and Windows are Phase 10 P3 and are
+verified by hand until then.
+
+The job installs **`numpy==1.26.4` and `pytest` and nothing else** — in
+particular **no openmc**, whose pinned git tag pip would have to compile, which
+is FW-1 Part A above. The four openmc-dependent files therefore skip, with
+their declared reasons.
+
+**The suite asserts its own size**, in `tests/conftest.py`: a run in which fewer
+than `PASSED_FLOOR` cases passed, or in which any case skipped for a reason this
+package does not declare, FAILS. A job whose suite quietly collapsed to
+"everything skipped" would otherwise report green having tested nothing. Two
+consequences worth knowing before they surprise you:
+
+- a narrowed run (one file, `-k`, `--deselect`) does **not** check the floor,
+  and prints `suite floor: NOT CHECKED - ...` so you can tell;
+- an **absent** `data/processed/*.bin` is a skip, but a **Git LFS pointer** is a
+  hard error naming the remedy — those are different states, and only the first
+  one is "this machine does not have the data".
+
+When you add cases, raise the floor to the honest count in the same change.
 
 ## Design (modified SOLID, see CLAUDE.md)
 

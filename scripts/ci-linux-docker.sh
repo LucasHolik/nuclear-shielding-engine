@@ -15,7 +15,7 @@
 # NSE_IN_CI_CONTAINER=1. The job bodies below are therefore the only copy that
 # exists, on every platform — change them here and both front ends follow.
 #
-# The CI workflow (.github/workflows/ci.yml) has five Linux jobs:
+# The CI workflow (.github/workflows/ci.yml) has six Linux jobs:
 #     build-test       Release + -Werror, engine + app + tests   (ubuntu leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
 #                      plus the cross-thread-count CSV comparison (~16 s)
@@ -24,10 +24,14 @@
 #                      fixture, and a real run drawn (~8 s)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
-# This script reproduces all five inside one Ubuntu container, so you can gate
+#     pipeline         the offline data pipeline's own pytest suite, against the
+#                      committed binaries, with no openmc (~5 s)
+# This script reproduces all six inside one Ubuntu container, so you can gate
 # every push locally instead of burning GitHub minutes. The container carries
 # the PINNED formatters, so the lint job needs nothing installed on the host -
-# which is the one job where a native run can differ from CI by version.
+# which is the one job where a native run can differ from CI by version. It
+# carries pipeline's numpy and pytest for the same reason, which is why a stale
+# image needs --rebuild-image (the job says so rather than failing obscurely).
 #
 # What it does NOT cover (see docker/README.md "Caveats"):
 #   - the macOS jobs   -> run natively on a Mac:         scripts/ci-mac.sh
@@ -41,10 +45,10 @@
 # Usage:
 #     scripts/ci-linux-docker.sh [options] [job ...]
 #
-# Jobs (default: all five):
-#     build-test  engine-headless  app-smoke  debug-build  lint
-# ('test' / 'headless' / 'smoke' / 'debug' / 'fmt' / 'format' are accepted as
-# short aliases.)
+# Jobs (default: all six):
+#     build-test  engine-headless  app-smoke  debug-build  lint  pipeline
+# ('test' / 'headless' / 'smoke' / 'debug' / 'fmt' / 'format' / 'pytest' are
+# accepted as short aliases.)
 #
 # Options:
 #     --rebuild-image   Force a rebuild of the local-CI Docker image.
@@ -239,9 +243,10 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     #           each say why the version is part of the style). format.sh
     #           REFUSES a wrong one, so green here means the pinned pair ran.
     #   LINT    the rule set pyproject NAMES, not ruff's version-dependent
-    #           defaults. The data pipeline is Phase 0's project gate and its
-    #           own pytest suite runs nowhere yet (future_work.txt FW-1 Part B), so this is
-    #           the only automated check it has. scripts/lint gets that same
+    #           defaults. The data pipeline is Phase 0's project gate; since
+    #           Phase 10 P2 this is no longer the only automated check it has -
+    #           the `pipeline` job below runs its pytest suite. scripts/lint
+    #           gets that same
     #           rule set from scripts/lint/.ruff.toml, which extends the
     #           pipeline's pyproject rather than restating it.
     #   THREADS the engine still declares no shared mutable state (plan.txt D16
@@ -261,6 +266,51 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     scripts/lint/check_thread_safety_all.py
   }
 
+  run_pipeline() {
+    echo "::: pipeline (the offline data pipeline's own pytest suite) :::"
+    # Phase 0 is a PROJECT GATE (CLAUDE.md) - tools/data_pipeline is the ONE
+    # place raw ENDF-6/ACE/HDF5 is ever read - and before Phase 10 P2 it was
+    # verified by whoever remembered to type `pytest`. This is future_work.txt
+    # FW-1 Part B.
+    #
+    # THE JOB BODY IS ONE COMMAND AND ASSERTS NOTHING ITSELF. How many cases
+    # must pass, and which skip reasons are legitimate, are asserted by the
+    # SUITE (tools/data_pipeline/tests/conftest.py), so they fire on an ordinary
+    # `pytest` too and the three copies of this command have no rule in them to
+    # drift apart.
+    #
+    # A STALE IMAGE IS REFUSED RATHER THAN MYSTERIOUS, and this is the check
+    # worth having: the host half below builds the image only when it is
+    # MISSING or --rebuild-image is given, so every developer holding an image
+    # built before numpy and pytest were added to docker/Dockerfile would
+    # otherwise get `No module named pytest` from a job that is perfectly
+    # correct.
+    python3 -c 'import numpy, pytest' >/dev/null 2>&1 || {
+      echo "ci-linux-docker.sh: this image predates the pipeline job - it has" >&2
+      echo "  no numpy/pytest. Rebuild it once:" >&2
+      echo "      scripts/ci-linux-docker.sh --rebuild-image" >&2
+      exit 1
+    }
+    # The interpreter is checked here too, although this one is the IMAGE's and
+    # not the host's: docker/Dockerfile pins ubuntu:24.04 (python 3.12), and
+    # that tag is meant to be bumped when `ubuntu-latest` moves. The bump that
+    # brings python 3.13 would otherwise run this suite outside the range
+    # tools/data_pipeline/pyproject.toml declares, silently.
+    python3 -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)' || {
+      echo "ci-linux-docker.sh: the image's python3 is outside the range" >&2
+      echo "  tools/data_pipeline/pyproject.toml declares (>= 3.10, < 3.13)." >&2
+      echo "  docker/Dockerfile's ubuntu tag has moved past it - either pin an" >&2
+      echo "  older image or widen the declared range deliberately." >&2
+      exit 1
+    }
+    # PYTHONPATH rather than `pip install -e`: the container has no network to
+    # fetch a build backend with, and an editable install would write egg-info
+    # into the bind-mounted tree and then vanish with the container. The hosted
+    # job installs because it builds a throwaway VM from nothing. Same import.
+    PYTHONPATH="tools/data_pipeline${PYTHONPATH:+:${PYTHONPATH}}" \
+      python3 -m pytest tools/data_pipeline/tests
+  }
+
   for job in $JOBS; do
     case "$job" in
       build-test)      run_build_test ;;
@@ -268,6 +318,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
       app-smoke)       run_app_smoke ;;
       debug-build)     run_debug_build ;;
       lint)            run_lint ;;
+      pipeline)        run_pipeline ;;
       *) echo "ci-linux-docker.sh: unknown job '$job'" >&2; exit 2 ;;
     esac
   done
@@ -308,6 +359,7 @@ while [[ $# -gt 0 ]]; do
     app-smoke|smoke)          SELECTED+=(app-smoke) ;;
     debug-build|debug)        SELECTED+=(debug-build) ;;
     lint|fmt|format)          SELECTED+=(lint) ;;
+    pipeline|pytest)          SELECTED+=(pipeline) ;;
     *) echo "ci-linux-docker.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -315,7 +367,7 @@ done
 
 # Default: run every job, in CI order.
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
-  SELECTED=(build-test engine-headless app-smoke debug-build lint)
+  SELECTED=(build-test engine-headless app-smoke debug-build lint pipeline)
 fi
 
 command -v docker >/dev/null 2>&1 || { echo "ci-linux-docker.sh: docker not found on PATH" >&2; exit 1; }

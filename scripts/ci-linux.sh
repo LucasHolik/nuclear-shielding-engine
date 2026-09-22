@@ -2,14 +2,14 @@
 #
 # ci-linux.sh — run the Linux CI jobs natively (no Docker) on a Linux host.
 #
-# The native sibling of ci-linux-docker.sh: the same five Linux CI jobs (on
+# The native sibling of ci-linux-docker.sh: the same six Linux CI jobs (on
 # THIS box's architecture), run directly on the host toolchain rather than in an
 # Ubuntu image. Use this when you are already on Linux and want a fast gate —
 # no image build, no container, no bind-mount. Reach for ci-linux-docker.sh
 # instead when you want the exact pinned ubuntu:24.04 environment CI uses, or
 # when you are not on Linux at all.
 #
-# Jobs (default: all five — the ubuntu CI leg, run natively):
+# Jobs (default: all six — the ubuntu CI leg, run natively):
 #     build-test       Release + -Werror, engine + app + tests
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
 #                      plus the cross-thread-count CSV comparison (~16 s)
@@ -18,6 +18,8 @@
 #                      fixture, and a real run drawn (~8 s)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
+#     pipeline         the offline data pipeline's own pytest suite, against the
+#                      committed binaries, with no openmc (~5 s)
 #
 # Build dirs are nested under build-ci/ (build-ci/linux*), matching the
 # gitignored build*/ pattern, so this never clobbers build/ or build-debug/
@@ -39,16 +41,27 @@
 #         pip install libclang==18.1.1 && sudo apt-get install -y clang
 #     Set CLANG=<path> to point at a clang, or NSE_CLANG_RESOURCE_DIR=<dir> to
 #     name its resource directory outright.
+#   - for pipeline: a Python the package declares support for (>= 3.10, < 3.13
+#     — tools/data_pipeline/pyproject.toml) with numpy and pytest, and NOT
+#     openmc, which does not install on every platform and which none of the
+#     cases this job runs needs:
+#         pip install numpy==1.26.4 pytest
+#     Set PYTHON=<path> to choose the interpreter. The job REFUSES a version
+#     outside the declared range rather than running under it, on format.sh's
+#     precedent: a suite that passes on 3.13 is not evidence about the
+#     environment this package declares. It also needs the committed binaries
+#     actually fetched (`git lfs pull`), not their LFS pointers.
 #   On Debian/Ubuntu:
 #     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
-#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang
+#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang git-lfs
 #
 # Usage:
 #     scripts/ci-linux.sh [options] [job ...]
 #
-# Jobs (default: all five):  build-test  engine-headless  app-smoke
-#                            debug-build  lint
-# ('smoke' / 'headless' / 'debug' / 'test' / 'fmt' are short aliases.)
+# Jobs (default: all six):  build-test  engine-headless  app-smoke
+#                           debug-build  lint  pipeline
+# ('smoke' / 'headless' / 'debug' / 'test' / 'fmt' / 'pytest' are short
+# aliases.)
 #
 # Options:
 #     -c, --clean       Delete the ci build dirs first (fresh configure
@@ -88,6 +101,7 @@ while [[ $# -gt 0 ]]; do
     app-smoke|smoke)          SELECTED+=(app-smoke) ;;
     debug-build|debug)        SELECTED+=(debug-build) ;;
     lint|fmt|format)          SELECTED+=(lint) ;;
+    pipeline|pytest)          SELECTED+=(pipeline) ;;
     *) echo "ci-linux.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -95,7 +109,7 @@ done
 
 # Default: run every job, in CI order.
 if [[ ${#SELECTED[@]} -eq 0 ]]; then
-  SELECTED=(build-test engine-headless app-smoke debug-build lint)
+  SELECTED=(build-test engine-headless app-smoke debug-build lint pipeline)
 fi
 
 # After --help so the usage is readable anywhere; the jobs are Linux-native.
@@ -245,9 +259,9 @@ run_lint() {
   #           ran - not merely that something ran.
   #   LINT    the rule set tools/data_pipeline/pyproject.toml NAMES, rather
   #           than whatever ruff's defaults are in the installed version. The
-  #           data pipeline is Phase 0's project gate and its own pytest suite
-  #           still runs nowhere (future_work.txt FW-1 Part B), so this is the only
-  #           automated check it has. scripts/lint is linted under the SAME
+  #           data pipeline is Phase 0's project gate; since Phase 10 P2 this
+  #           is no longer the only automated check it has - the `pipeline` job
+  #           below runs its pytest suite. scripts/lint is linted under the SAME
   #           rule set, which it gets from scripts/lint/.ruff.toml extending
   #           that pyproject - ruff searches upward, and nothing above this
   #           directory configures it.
@@ -270,6 +284,53 @@ run_lint() {
   "${SCRIPT_DIR}/lint/check_thread_safety_all.py"
 }
 
+run_pipeline() {
+  echo "::: pipeline (the offline data pipeline's own pytest suite) :::"
+  # Phase 0 is a PROJECT GATE (CLAUDE.md) - tools/data_pipeline is the ONE place
+  # raw ENDF-6/ACE/HDF5 is ever read - and before Phase 10 P2 it was verified by
+  # whoever remembered to type `pytest`. This is future_work.txt FW-1 Part B.
+  #
+  # THE JOB BODY IS ONE COMMAND AND ASSERTS NOTHING ITSELF. How many cases must
+  # pass, and which skip reasons are legitimate, are asserted by the SUITE
+  # (tools/data_pipeline/tests/conftest.py), so they fire on an ordinary
+  # `pytest` too and the three copies of this command have no rule in them to
+  # drift apart. The checks above it are about the ENVIRONMENT, which is this
+  # script's business rather than the suite's.
+  local py="${PYTHON:-python3}"
+  command -v "$py" >/dev/null 2>&1 || {
+    echo "ci-linux.sh: pipeline needs a Python interpreter ('$py' not found)" >&2
+    echo "           (set PYTHON=<path> to choose one)" >&2
+    exit 1
+  }
+  # THE INTERPRETER IS CHECKED, NOT ASSUMED. pyproject.toml declares
+  # >=3.10, <3.13 and ci.yml pins 3.12; a green run under anything else is not
+  # evidence about the environment this package declares. Refused rather than
+  # run, on format.sh's precedent with a wrong formatter.
+  "$py" -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)' || {
+    echo "ci-linux.sh: pipeline needs Python >= 3.10, < 3.13 (the range" >&2
+    echo "           tools/data_pipeline/pyproject.toml declares); $py is" >&2
+    echo "           $("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])')." >&2
+    echo "           Set PYTHON=<path> to point at one in range." >&2
+    exit 1
+  }
+  "$py" -c 'import numpy, pytest' >/dev/null 2>&1 || {
+    echo "ci-linux.sh: pipeline needs numpy and pytest:" >&2
+    echo "               pip install numpy==1.26.4 pytest" >&2
+    echo "           NOT the package's full dependency set: openmc is pinned to" >&2
+    echo "           a git tag that pip must compile, which is future_work.txt" >&2
+    echo "           FW-1 Part A and is deliberately not this job's problem." >&2
+    exit 1
+  }
+  # PYTHONPATH rather than `pip install -e`, and the same one line in both
+  # runners: a gate script has no business installing into the interpreter it
+  # was handed, an editable install needs network for its build backend, and in
+  # the container it would write egg-info into the bind-mounted tree and then
+  # vanish with the container. The hosted job installs because it builds a
+  # throwaway VM from nothing; here the source tree IS the package.
+  PYTHONPATH="tools/data_pipeline${PYTHONPATH:+:${PYTHONPATH}}" \
+    "$py" -m pytest tools/data_pipeline/tests
+}
+
 for job in "${SELECTED[@]}"; do
   case "$job" in
     build-test)      run_build_test ;;
@@ -277,6 +338,7 @@ for job in "${SELECTED[@]}"; do
     app-smoke)       run_app_smoke ;;
     debug-build)     run_debug_build ;;
     lint)            run_lint ;;
+    pipeline)        run_pipeline ;;
   esac
 done
 echo "==> all selected jobs passed."
