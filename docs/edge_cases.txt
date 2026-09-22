@@ -1409,7 +1409,9 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   stored logs canonical by construction (exact arithmetic in the preprocessor,
   which runs twice a year) is the fix, and it is a deliberate plan-level change
   because it moves every committed byte and the hash embedded in the generated
-  atomic_weights.hpp with them. Recorded as plan.txt P4-O1, unscheduled.
+  atomic_weights.hpp with them. Recorded as plan.txt P4-O1; answered
+  2026-09-22 with that option and scheduled as plan.txt P5, before P3, after
+  the test failed exactly as described here on a Mac with the raw data.
   A SWEPT CLAIM, so the next reader need not re-sweep it: binfmt.xs_table's two
   np.log calls are the ONLY transcendental in the whole binary writer, and no
   other C++ test compares a committed double against a re-derivation exactly -
@@ -1477,7 +1479,8 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   openmc-dependent files (test_determinism.py and test_neutron_roundtrip.py)
   still skip everywhere, the determinism tests still
   assert a byte-for-byte rebuild only the binaries' own platform can satisfy
-  (P4-O1 above), and macOS and Windows are still verified by hand until P3.
+  (P4-O1 above; scheduled as plan.txt P5), and macOS and Windows are still
+  verified by hand until P3.
 
 * Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
   approximation of them): the R11/R12/R21 family exists so a run that cannot
