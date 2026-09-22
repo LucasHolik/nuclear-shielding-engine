@@ -42,7 +42,9 @@ WHAT HAS LEFT, so a reference to an old number still resolves:
 -------------------------------------------------------------------------------
 FW-1  THE OFFLINE DATA PIPELINE DOES NOT RUN EVERYWHERE, AND CI NEVER RUNS IT
 -------------------------------------------------------------------------------
-Status:   open, not blocking today
+Status:   open, not blocking today. Part A open and unscheduled; Part B
+          CLOSED ON LINUX 2026-09-22 (Phase 10 P2), macOS/Windows still open
+          (Phase 10 P3).
 Owner:    unassigned
 Raised:   2026-07-26 (Phase 9 G1 review)
 See also: tools/data_pipeline/README.md "Platform support", rough_plan.txt
@@ -122,24 +124,48 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
   blocked on compiling a module we have no intention of calling.
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
-         [OPEN, and the nearest thing to scheduled that this file now has. It
-         was carried as U4 in the retired up_next.txt queue - optional in the
-         G1->G2 window, riding with the sanitiser leg, which landed without it
-         because it was not asked for. Part A stays unscheduled and was never
-         in that window. Nothing else is queued ahead of this before G2.]
+         [CLOSED ON LINUX 2026-09-22 by Phase 10 P2, which added the `pipeline`
+         job to .github/workflows/ci.yml and to both Linux runners. The rest of
+         the clause - macOS, and Windows if Part A ever allows it - is Phase 10
+         P3 and is still open. Part A stays unscheduled. It was carried as U4 in
+         the retired up_next.txt queue.]
 
   Found during the G1 review and worth as much attention as Part A.
-  tools/data_pipeline/tests/ holds 17 test files - the binary-format round
-  trips, the committed-binary checks, the XCOM/ESTAR validation gates, the
-  openmc-isolation test, determinism. NOTHING runs them:
+  tools/data_pipeline/tests/ holds 18 test files (17 before P2) - the
+  binary-format round trips, the committed-binary checks, the XCOM/ESTAR
+  validation gates, the openmc-isolation test, determinism. As raised, NOTHING
+  ran them:
 
-    * .github/workflows/ci.yml has no Python step at all (four jobs, all C++);
+    * .github/workflows/ci.yml had no Python step at all (four jobs, all C++);
     * none of scripts/ci-linux.sh, ci-linux-docker.sh, ci-mac.sh, ci-windows.bat
-      invokes pytest or python.
+      invoked pytest or python.
 
-  So the portability gap is not "the pipeline runs on 2 of 3 platforms" - it is
-  "the pipeline runs on 2 of 3 platforms and is verified on 0 of 3". A change to
-  the pipeline is currently checked by whoever remembers to run pytest by hand.
+  So the portability gap was not "the pipeline runs on 2 of 3 platforms" - it
+  was "the pipeline runs on 2 of 3 platforms and is verified on 0 of 3". A
+  change to the pipeline was checked by whoever remembered to run pytest by
+  hand.
+
+  WHAT CLOSED THE LINUX HALF (Phase 10 P2, 2026-09-22):
+    * a `pipeline` job in ci.yml on `ubuntu-latest` AND `ubuntu-24.04-arm`, and
+      in scripts/ci-linux.sh and scripts/ci-linux-docker.sh (with the .bat front
+      end and the image carrying numpy + pytest), held to the parity rule by the
+      `ci parity` ctest case like every other job;
+    * WHEELS ONLY AND NO openmc, which is what keeps Part A out of Part B's way:
+      the job installs numpy==1.26.4 and pytest, nothing else. scipy and pandas
+      are imported nowhere in the package (measured at P2); both pins exist for
+      openmc's sake;
+    * the blocker P1 found and left here: readers.py imported openmc at module
+      scope, so three test files failed at COLLECTION without it and a
+      collection error aborted the whole run. The imports are function-local now
+      and all eighteen files collect;
+    * the suite asserts its own size (tools/data_pipeline/tests/conftest.py): a
+      floor on PASSED cases and a whitelist of skip reasons, so a job that
+      collapsed to "everything skipped" fails rather than reporting green.
+
+  WHAT IS STILL OPEN IN PART B: macOS (P3), Windows (P3, and only if Part A ever
+  allows a native install), and the four openmc-dependent files, which skip
+  everywhere on any platform until Part A moves. FW-1's second "done" clause -
+  the suite runs in CI on at least Linux and macOS - is HALF closed.
 
 
 WHY IT BLOCKS NOTHING TODAY

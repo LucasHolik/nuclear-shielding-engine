@@ -19,7 +19,7 @@ rem
 rem Requires Docker Desktop in LINUX-container mode (its default). Windows
 rem containers cannot serve here: the image is ubuntu:24.04.
 rem
-rem Jobs (default: all five):
+rem Jobs (default: all six):
 rem     build-test       Release + -Werror, engine + app + tests
 rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement),
 rem                      plus the cross-thread-count CSV comparison (~16 s)
@@ -27,16 +27,20 @@ rem     app-smoke        scripted headless-X GL pass (xvfb + software GL), both
 rem                      data arms
 rem     debug-build      Debug + -Werror (per-history energy-conservation audit)
 rem     lint             formatting (C++ AND Python) + the Python lint rules
+rem     pipeline         the offline data pipeline's own pytest suite (~5 s)
 rem app-smoke needs NOTHING from the Windows host - no display, no GL driver:
 rem xvfb and llvmpipe are in the image, so the whole GL run is inside the
 rem container. lint needs nothing installed either; the image carries the two
 rem pinned formatters, which is the one job where a native run can differ from
-rem CI by version.
+rem CI by version. pipeline is the same story with numpy and pytest - and it is
+rem the ONLY way a Windows box can run that suite at all, since the package
+rem does not install on native Windows (future_work.txt FW-1 Part A).
 rem
 rem Usage:
 rem     scripts\ci-linux-docker.bat [options] [job ...]
 rem Jobs:     build-test  engine-headless  app-smoke  debug-build  lint
-rem           (aliases: test  headless  smoke  debug  fmt/format)
+rem           pipeline
+rem           (aliases: test  headless  smoke  debug  fmt/format  pytest)
 rem Options:  --rebuild-image  rebuild the local-CI image (after editing
 rem                            docker/Dockerfile)
 rem           --amd64          run as linux/amd64 instead of the host's native
@@ -93,6 +97,8 @@ if /i "%~1"=="debug"            (set "JOBS=%JOBS% debug-build" & goto :next_arg)
 if /i "%~1"=="lint"             (set "JOBS=%JOBS% lint" & goto :next_arg)
 if /i "%~1"=="fmt"              (set "JOBS=%JOBS% lint" & goto :next_arg)
 if /i "%~1"=="format"           (set "JOBS=%JOBS% lint" & goto :next_arg)
+if /i "%~1"=="pipeline"         (set "JOBS=%JOBS% pipeline" & goto :next_arg)
+if /i "%~1"=="pytest"           (set "JOBS=%JOBS% pipeline" & goto :next_arg)
 echo ci-linux-docker.bat: unknown option/job '%~1' (try --help) 1>&2
 exit /b 2
 :next_arg
@@ -106,7 +112,7 @@ rem match ci.yml's Linux jobs, so it is spelled the way that check parses: a
 rem single assignment of JOBS to a literal, lowercase list. The accumulator
 rem lines above open with %JOBS%, which is what keeps them from looking like a
 rem second default - the check refuses a file with two rather than guessing.
-if "%JOBS%"=="" set "JOBS=build-test engine-headless app-smoke debug-build lint"
+if "%JOBS%"=="" set "JOBS=build-test engine-headless app-smoke debug-build lint pipeline"
 
 where docker >nul 2>nul
 if errorlevel 1 (
@@ -170,12 +176,14 @@ echo still run from that one file, inside the container.
 echo.
 echo Needs Docker Desktop in LINUX-container mode. For the Windows (MSVC) legs
 echo run scripts\ci-windows.bat instead - a different job set, not an
-echo alternative. app-smoke and lint need nothing installed on the host.
+echo alternative. app-smoke, lint and pipeline need nothing installed on the
+echo host.
 echo.
 echo Usage:    scripts\ci-linux-docker.bat [options] [job ...]
 echo Jobs:     build-test  engine-headless  app-smoke  debug-build  lint
-echo           (default: all five, in CI order)
+echo           pipeline    (default: all six, in CI order)
 echo Aliases:  test        headless         smoke      debug        fmt/format
+echo           pytest
 echo Options:  --rebuild-image  rebuild the image (after editing the Dockerfile)
 echo           --amd64          run as linux/amd64 (the other Linux CI arch)
 echo           -c, --clean      fresh configure + re-fetch of the pinned deps
