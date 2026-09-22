@@ -440,6 +440,18 @@ THE SHAPE IT WILL TAKE, from what the existing legs already decide:
     pipeline`). The default job list in both Linux runners grows by one, and
     the parity case is what proves both halves moved together.
 
+AND ONE THING TO GET RIGHT BEFORE P2 CLAIMS TO CLOSE FW-1 PART B, found while
+checking a plan-only PR for CI and worth more than the PR it came from:
+`ci.yml` fires on `workflow_dispatch` and on `v*` TAGS, and on nothing else.
+There is no `pull_request` trigger and no push-to-branch trigger, which is the
+mechanical reason CLAUDE.md says "the local runners are the only CI most
+changes ever see". So a `pipeline` job added to ci.yml ALONE would run on
+tags and on request, and on no ordinary day - FW-1's complaint is that nothing
+runs the suite, and a job that fires twice a year barely answers it. The
+runner half is therefore not the parity rule's paperwork here, it is where
+the value actually is. P2 should say which of the two it expects to catch a
+broken pipeline change, rather than assuming "it is in CI" means "it runs".
+
 ALSO IN P2, BECAUSE IT IS THE FIRST MOMENT THEY BECOME ANSWERABLE: the four
 ruff rules `pyproject.toml` defers explicitly on this work (B008, B023,
 SIM102, BLE001, nine sites) and the RUF005 ignore. The file says why they
