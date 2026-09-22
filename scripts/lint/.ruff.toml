@@ -18,19 +18,22 @@
 # `extend` is resolved relative to THIS file, so the path moves with it.
 extend = "../../tools/data_pipeline/pyproject.toml"
 
-[lint]
-# THE ONE RULE THIS DIRECTORY ADDS, and the reason it is added here rather than
-# in the pipeline. BLE001 flags `except Exception:` - a blind catch, which is
-# usually a bug and is deliberate exactly twice in this directory: the pool
-# worker that must never let an exception escape into the parent (a traceback
-# there exits 1, the FINDINGS code, for what is a fault in the checker), and the
-# self-test assertion that catches it. Both carry `# noqa: BLE001` with the
-# reason beside it.
+# NO RULES OF ITS OWN. This file used to `extend-select = ["BLE001"]`, because
+# the pipeline then declined that rule (its fixes could not be tested while
+# nothing ran the pipeline's suite) and this directory could not wait. Phase 10
+# P2 took the rule into the pipeline's own `select` once its `pipeline` CI job
+# was green (plan.txt P2-A8), so it arrives here through `extend` like every
+# other rule, and a second selection would be a second copy of the list. If a
+# rule is ever wanted here and not in the pipeline, a `[lint]` table with
+# `extend-select` is where it goes, with its reason.
 #
-# The pipeline declines BLE001 for a stated reason - its fixes are judgement
-# calls about behaviour in a package whose tests run on no machine in CI - and
-# that reason does not hold here: this directory's code is exercised by its own
-# self-test and unit driver in the same job. Without the rule enabled, RUF100
-# (which the pipeline DOES enable) reports both directives as dead, which is
-# how this narrowing announced itself in the first place.
-extend-select = ["BLE001"]
+# BLE001 still matters here, because a blind `except Exception:` is deliberate
+# in three places in this directory, each with `# noqa: BLE001` and its reason:
+# the pool worker in thread_safety/scan.py, which must never let an exception
+# escape into the parent (a traceback there exits 1, the FINDINGS code, for a
+# fault in the checker), and the two self-test assertions in
+# check_thread_safety_selftest.py that catch whatever escapes instead. RUF100
+# (also from the pipeline's list) reports a directive for a rule that is not
+# enabled as dead, so if the inheritance ever stops carrying BLE001, those
+# three lines are how it announces itself. mutate_thread_safety.py quotes the
+# scan.py line verbatim as a mutation target: change its text in both places.
