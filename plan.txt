@@ -560,7 +560,11 @@ runners next: the container had a uv-installed ruff 0.15.8 ahead of the pinned
 refusal was read as a pass, because the runner had been invoked through a
 shell pipeline, which reports the LAST command's status rather than the
 script's. The runner is not at fault and needed no change. Invoke it directly,
-and set `RUFF=<path>` when a wrong ruff shadows the pin.
+and set `RUFF=<path>` when a wrong ruff shadows the pin. P2 hit the same thing
+from the other side and the pair is worth knowing together: these containers
+carry clang-format 18 as well as a wrong ruff, so BOTH pins are shadowed, and
+the lint job's three parts run only with `CLANG_FORMAT=` and `RUFF=` pointed at
+the pinned binaries.
 
 THE CHANGE LOG IS RETIRED (2026-09-22). P1's `changes.txt` was reviewed and
 accepted by Lucas and is deleted, on the Phase 9 model (every G-stage did the
@@ -1126,7 +1130,7 @@ half, the LFS guard and all ten P2-A8 fixes were re-checked and stand.
   3. THE FILE COUNTS WERE ONE SHORT, from P1 onward: EIGHTEEN test files before
      P2 and NINETEEN after, and 3 collection errors left FIFTEEN files unrun,
      not fourteen - measured on the parent commit (`137 tests collected,
-     3 errors`). Corrected in place here, in changes.txt, future_work.txt and
+     3 errors`). Corrected in place here, in future_work.txt and in
      docs/edge_cases.txt, since they were wrong when written rather than
      superseded. The measured RESULTS (137, 166, 8, 62) are unchanged.
   4. "THE FOUR openmc-DEPENDENT FILES" ARE TWO - test_determinism.py and
@@ -1179,6 +1183,21 @@ ESTAR gates) and both RUF005 sites (test_window.py). The two SIM102 sites in
 `extract_neutron.py` and `readers.py` are on openmc paths that skip everywhere,
 and `cli.py`'s is a boolean rewrite of two nested `if`s. `manifest.git_commit`
 is exercised only in so far as the modules import.
+
+THE CHANGE LOG IS RETIRED (2026-09-22). P2's `changes.txt` - the two landing
+commits and the review above - was reviewed and accepted by Lucas and is
+deleted, on P1's model and Phase 9's before it. Nothing durable went with it:
+the decisions, the as-landed record, the one departure, the answered questions
+(P2-O1..O3), the V-P10b arms and the review's own findings are all here; the
+job bodies argue for themselves at the step, in ci.yml and in both Linux
+runners; the floor's reasoning is in `tests/conftest.py`'s own comments and
+driven by `tests/test_suite_floor.py`; and the three deliberate behaviours are
+in `docs/edge_cases.txt`, which is where they belong permanently. The one fact
+the change log alone carried - that these containers shadow the clang-format
+pin as well as the ruff one - is folded into the operational note under P1
+above. What is NOT durable and went with the file: the per-tool counts of a
+single green lint run (files formatted, assertions executed), which say nothing
+a later run would not say better.
 
 
 PART P3 - THE OTHER TWO PLATFORMS (ROUGH)
