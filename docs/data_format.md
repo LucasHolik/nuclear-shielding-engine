@@ -98,6 +98,18 @@ Invariants (the writer enforces them; a loader may assume them):
   the discontinuity is never smeared. A lookup exactly **at** a duplicated
   energy returns the **above-edge** (second) tabulated value — upper-bound
   semantics: a photon at exactly the edge energy can ionise the shell.
+- **Components 3 and 4 are STORED DATA, not a derivation the reader may
+  repeat.** They are the log of components 1 and 2 as computed by the machine
+  that wrote the file, and the host's libm is **not** part of this contract: a
+  `log` is not required to be correctly rounded, and glibc, Apple's libm and
+  the MSVC UCRT disagree in the last place, as do x86-64 and aarch64 kernels of
+  the same library. A reader therefore either consumes these columns as data —
+  which is what the engine does, binding them as spans into the mapped file,
+  and what the payload SHA-256 verifies — or compares them to a fresh `log`
+  **within a tolerance** (4 ulp, floored at an ulp of 1.0; see
+  `docs/edge_cases.txt`). Nothing may require bit-equality against a
+  re-derivation: a stored value the reader had to be able to reproduce exactly
+  would be a value with no reason to be stored.
   Readers additionally expose an explicit below-side lookup that returns the
   pre-edge (first) value at that energy, for consumers that need the
   pre-edge branch (e.g. validation against references with duplicated edge
