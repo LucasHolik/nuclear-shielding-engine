@@ -76,12 +76,18 @@ DECLARED_SKIP_REASONS = (
 # require editing this number in the same commit for the suite to stay green.
 # Raise it when the honest count has moved up.
 #
-# 2026-09-22, Linux/x86-64, numpy 1.26.4 + pytest, LFS objects fetched: 166
+# 2026-09-22, Linux/x86-64, numpy 1.26.4 + pytest, LFS objects fetched: 193
 # passed, 8 skipped (1 for missing raw EPICS2017 data, 7 for the missing
-# ENDF/B-VIII.0 subset). That 166 is P1's 137 plus the nine cases of
+# ENDF/B-VIII.0 subset).
+#
+# It moved once already, and the history is the point rather than clutter: P2
+# landed it at 166 - P1's 137, plus the nine cases of
 # test_committed_neutron.py, which had never run before P2 made the file
-# collectable, plus this part's own twenty.
-PASSED_FLOOR = 166
+# collectable, plus P2's own twenty. The review of P2's follow-up then asked
+# for the `pipeline` job's environment checker to be driven by the suite
+# rather than by hand, and test_check_env.py's 27 cases are the difference.
+# Raising this number is part of adding cases, not a separate chore.
+PASSED_FLOOR = 193
 
 
 @pytest.fixture(scope="session")

@@ -451,12 +451,48 @@ WHAT LANDED
         check_env.py as a one-definition file so the next session does not
         inline it back into the runners.
 
+    AND THE REVIEW OF THAT FOLLOW-UP FOUND TWO MORE, both also real, both
+    fixed in the same branch before it was merged.
+
+    (c) THE CHECKER HAD NO TESTS, WHICH IS THE ONE CRITICISM THIS CHANGE
+        CANNOT ARGUE WITH. Item 5 of this file opens "a guard that has only
+        ever been seen NOT firing is not evidence", and the environment
+        checker (a) added went in driven BY HAND in a terminal - verified for
+        exactly as long as nobody edited it. CLAUDE.md's "tests accompany
+        every phase" says the same thing. The synthetic cases are now
+        tools/data_pipeline/tests/test_check_env.py, 27 of them: each
+        declaration read, each refusal, the exit codes 0/1/2 the runners
+        branch on, and the version comparison that would otherwise order "10"
+        before "9" as strings. The suite is nineteen files and 193 passed;
+        PASSED_FLOOR moves with it, which is what its own docstring says to do.
+        The checker is imported BY PATH rather than by name, because it sits
+        beside pyproject.toml rather than inside the package, and an editable
+        install maps only declared packages - by path it loads under all three
+        of the runners' PYTHONPATH, the hosted job's editable install, and a
+        bare pytest.
+
+    (d) THE PARSER READ COMMENTS AS DECLARATIONS. The first draft searched the
+        whole raw file, so a line like `# the pin used to be "numpy==1.25.0"`
+        WAS the answer - both Linux runners would have refused a correct
+        environment, or accepted a wrong one that happened to match the
+        commented version, while this file's docstring claimed it had read the
+        declaration. MEASURED rather than argued: against a probe carrying
+        exactly that comment, the old expression returned 1.25.0 and the new
+        one returns 1.26.4. The fix is two steps, both testable - comments are
+        stripped quote-aware (a `#` inside a string is not a comment), and the
+        numpy pin and pytest floor are read from the `dependencies` and `test`
+        ARRAYS rather than from anywhere in the file. A checker that reports on
+        a line nobody executes is the same defect as one that passes having
+        compared nothing, which is the rule it already claimed to follow.
+
     NEITHER WAS CAUGHT BY ANYTHING IN THIS REPOSITORY, and that is worth
     recording: `ci parity` reads job names and platforms, not job bodies, so it
     cannot see a runner enforcing a weaker rule than the job it reproduces; and
     nothing at all compares AGENTS.md against CLAUDE.md. The second is a
     standing hole rather than a P2 defect - it will catch the next editor of
-    either file too - and it is NOT closed here.
+    either file too - and it is NOT closed here. Nor were (c) and (d): a
+    checker landing without tests is caught by review or not at all, which is
+    the argument for the suite asserting its own size in the first place.
 
 
 THE QUESTIONS ANSWERED HERE RATHER THAN CARRIED

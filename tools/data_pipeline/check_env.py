@@ -87,9 +87,74 @@ def _search(pattern: str, text: str, what: str, path: Path) -> re.Match:
     return match
 
 
+def strip_comments(text: str) -> str:
+    """TOML with its `#` comments removed, quoting respected.
+
+    A COMMENT IS NOT A DECLARATION, and the difference is not cosmetic here.
+    Searching the raw file would let a line like
+
+        # the pin used to be "numpy==1.25.0"
+
+    stand in for the live pin: both Linux runners would then reject a correct
+    environment - or, worse, accept a wrong one that happened to match the
+    commented version - while this file's docstring claimed it had read the
+    declaration. Reporting on a line nobody executes is the same defect as
+    passing by having compared nothing.
+
+    Line-based and quote-aware. TOML's basic and literal strings cannot carry
+    a raw newline, so a line is a safe unit for every string this file uses.
+    Multi-line strings are the one shape this would mangle and pyproject.toml
+    has none; if one ever appeared, a `#` inside it would be stripped from the
+    text searched, which can only LOSE a match and never invent one - so the
+    failure mode is the error below rather than a confidently wrong answer.
+    """
+    out = []
+    for line in text.splitlines():
+        quote = ""
+        for i, ch in enumerate(line):
+            if quote:
+                if ch == quote:
+                    quote = ""
+            elif ch in "\"'":
+                quote = ch
+            elif ch == "#":
+                line = line[:i]
+                break
+        out.append(line)
+    return "\n".join(out)
+
+
+def array_body(text: str, key: str, path: Path) -> str:
+    """The text inside `key = [ ... ]`, so a match cannot come from elsewhere.
+
+    Scoped rather than file-wide for the reason strip_comments exists: the
+    numpy pin lives in `dependencies` and the pytest floor in the `test`
+    extra, and a checker that accepted either from anywhere in the file would
+    be reading whatever happened to look like one.
+    """
+    match = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*\[", text)
+    if match is None:
+        raise DeclarationError(
+            f"{path}: could not find a `{key} = [...]` array. This checker "
+            f"reads the versions out of that file rather than restating them, "
+            f"so a declaration it cannot find is an error - it would otherwise "
+            f"pass by having compared nothing. Teach {Path(__file__).name} "
+            f"the new spelling."
+        )
+    depth = 0
+    for i in range(match.end() - 1, len(text)):
+        if text[i] == "[":
+            depth += 1
+        elif text[i] == "]":
+            depth -= 1
+            if depth == 0:
+                return text[match.end() : i]
+    raise DeclarationError(f"{path}: `{key} = [` is never closed.")
+
+
 def read_declaration(path: Path) -> dict:
     """The three declarations, or DeclarationError naming the missing one."""
-    text = path.read_text(encoding="utf-8")
+    text = strip_comments(path.read_text(encoding="utf-8"))
     requires = _search(
         r'requires-python\s*=\s*"([^"]+)"', text, "requires-python", path
     ).group(1)
@@ -105,11 +170,17 @@ def read_declaration(path: Path) -> dict:
         "the requires-python ceiling",
         path,
     )
-    numpy_pin = _search(r'"numpy==([0-9][^"]*)"', text, "the numpy== pin", path).group(
-        1
-    )
+    numpy_pin = _search(
+        r'"numpy==([0-9][^"]*)"',
+        array_body(text, "dependencies", path),
+        "the numpy== pin in `dependencies`",
+        path,
+    ).group(1)
     pytest_floor = _search(
-        r'"pytest>=([0-9][^"]*)"', text, "the pytest>= floor", path
+        r'"pytest>=([0-9][^"]*)"',
+        array_body(text, "test", path),
+        "the pytest>= floor in the `test` extra",
+        path,
     ).group(1)
     return {
         "requires_python": requires,
