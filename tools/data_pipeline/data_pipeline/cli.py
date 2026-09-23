@@ -1,4 +1,6 @@
-"""`python -m data_pipeline fetch|build|validate|all`
+"""`python -m data_pipeline <command>`: fetch, build, build-epics,
+build-neutron, emit-header, validate, all. `build` is build-epics (photon,
+relaxation, electron) followed by build-neutron.
 
 Orchestration only: resolves repository paths and glues fetch -> readers ->
 extract -> binfmt -> manifest -> validate together. All real work lives in
@@ -89,6 +91,17 @@ def _build_library(
 
 
 def cmd_build(root: Path) -> None:
+    cmd_build_epics(root)
+    cmd_build_neutron(root)
+
+
+def cmd_build_epics(root: Path) -> None:
+    """photon, relaxation and electron: the three EPICS2017 libraries.
+
+    Separate from neutron because the two need different raw inputs and are
+    regenerated for different reasons - Phase 10 P5 regenerated these three
+    and had to leave neutron's bytes (and manifests) untouched.
+    """
     paths = _paths(root)
     raw, out = paths["raw"], paths["processed"]
 
@@ -128,8 +141,6 @@ def cmd_build(root: Path) -> None:
         [by_name("eedl2017"), by_name("eadl2017")],
     )
     del relaxation_raw
-
-    cmd_build_neutron(root)
 
 
 # The official-library tarball's internal directory prefix.
@@ -301,7 +312,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", help="repository root (default: auto-detect)")
     parser.add_argument(
         "command",
-        choices=["fetch", "build", "build-neutron", "emit-header", "validate", "all"],
+        choices=[
+            "fetch",
+            "build",
+            "build-epics",
+            "build-neutron",
+            "emit-header",
+            "validate",
+            "all",
+        ],
     )
     args = parser.parse_args(argv)
     root = find_repo_root(args.root)
@@ -310,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_fetch(root)
     if args.command in ("build", "all"):
         cmd_build(root)
+    if args.command == "build-epics":
+        cmd_build_epics(root)
     if args.command == "build-neutron":
         cmd_build_neutron(root)
     if args.command in ("emit-header", "all"):
