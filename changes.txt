@@ -526,3 +526,58 @@ pytest 9.1.1, committed binaries LFS-fetched, no raw data, no openmc:
 NOT RUN HERE: the three EPICS rebuilds (no raw data, no openmc in this
 container), the C++ jobs (nothing C++ changed), macOS, Windows and the hosted
 workflow.
+
+
+THIRD REVIEW FIXES (2026-09-23, T1-T2)
+--------------------------------------
+
+A full re-read of every P5 change against the design rule (every number a
+writer stores is defined by a standard). canonical.py was re-checked line by
+line and probed where the first two reviews had not aimed: canonical.log over
+9,600 inputs whose log lands within 40-80 doubles of +-2**n for n = -50..9
+(the RESULT's rounding interval is lopsided there), against 120-digit
+`decimal`: no mismatch. canonical.interp against np.interp over 3,000 random
+tables drawn with replacement (duplicate and triplicate nodes): no mismatch
+beyond one ulp. exp was probed at the overflow boundary: correct on both
+sides. No defect in the arithmetic.
+
+  * T1: THE ARITHMETIC GUARD STILL HAD HOLES, of the same kind S1 closed.
+    Each was probed and passed HEAD's scan (0 of 12 flagged):
+    math.dist (hypot's n-dimensional spelling), np.roots (an eigensolve),
+    np.poly and np.polymul (eigvals, or convolve's dot loop), anything under
+    numpy.polynomial (Polynomial.fit is a LAPACK least-squares), np.asmatrix
+    (whose `*` is a matrix product), an array method taken as a value
+    (`total = values.sum`), np.log.__call__ (only the LAST name was
+    checked), and the ** and @ dunder methods (`x.__pow__(2)`). Now: a
+    forbidden name anywhere in a numpy/math/cmath path is refused, the
+    polynomial namespace joins linalg and fft, the numpy kernel names are
+    refused, and the dunder operators and array-method references join the
+    method check. The real scan of the writers is still clean - no false
+    positive, no new exemption. 12 FLAGGED cases and 2 CLEAN ones
+    (canonical.trapz taken as a value; np.polyder, which is elementwise).
+  * T2: docs/data_format.md section 7 said the neutron libraries "never
+    stored a computed value". They do: the transport total and the residual
+    are sums of evaluated partials. What P1's sweep established is narrower
+    and still enough - nothing is derived from a transcendental, and those
+    sums are fixed-order IEEE additions. The sentence now says that.
+
+NOT CHANGED, deliberately: canonical.exp raises ValueError when a 40-digit
+result rounds past the overflow boundary even if the true value is a hair
+inside it, instead of climbing the ladder. That refuses rather than guesses,
+which is the module's contract; it cannot change a byte. It is also
+unreachable: near the boundary consecutive doubles move exp by ~2e294, a
+hundred ulps of the result.
+
+NO BYTE MOVED: T1 is a test, T2 is prose.
+
+MEASURED, this session, Linux x86-64 container, Python 3.11.15, numpy
+1.26.4, committed binaries LFS-fetched, no raw data, no openmc:
+  * negative control: HEAD's scan flags 0 of the 12 new FLAGGED cases; with
+    the fix, all 12;
+  * full pipeline suite: 322 passed, 10 skipped (3 raw EPICS2017, 7
+    ENDF/B-VIII.0); PASSED_FLOOR 308 -> 322;
+  * ruff 0.16.1 check and format: clean on tools/data_pipeline and
+    scripts/lint.
+NOT RUN HERE: the three EPICS rebuilds (no raw data, no openmc), the C++ jobs
+(nothing C++ changed), macOS, Windows and the hosted workflow. Python here is
+3.11, not the 3.12 of the earlier records.

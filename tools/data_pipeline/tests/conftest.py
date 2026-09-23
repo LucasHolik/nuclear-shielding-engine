@@ -105,7 +105,12 @@ DECLARED_SKIP_REASONS = (
 # builtin sum as a value, and the numpy reductions/transcendentals the list
 # missed) and 3 canonical cases (exp overflowing decimal's own range, and the
 # rounding interval of the largest double, both signs).
-PASSED_FLOOR = 308
+# 2026-09-23, P5 third review, Linux x86-64 container, Python 3.11 + numpy
+# 1.26.4, no raw data, no openmc: 322 passed, 10 skipped. The 14 additions are
+# arithmetic-guard cases: 12 flagged (math.dist, np.roots/poly/polymul,
+# numpy.polynomial, np.asmatrix, array-method references, np.log.__call__,
+# the ** and @ dunder methods) and 2 clean.
+PASSED_FLOOR = 322
 
 
 @pytest.fixture(scope="session")

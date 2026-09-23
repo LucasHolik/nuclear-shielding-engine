@@ -634,5 +634,7 @@ a writer stores is either parsed from the evaluated file (correctly rounded)
 or computed by arithmetic a standard defines exactly (section 2.1's logs,
 section 2.5's stopping values). For `photon.bin`, `electron.bin` and
 `relaxation.bin` that has held since Phase 10 P5 and is checked by the
-pipeline's determinism tests; the neutron libraries never stored a computed
-value (Phase 10 P1's sweep).
+pipeline's determinism tests. The neutron libraries store no log and nothing
+else derived from a transcendental; their computed arrays (the transport
+total, the residual) are fixed-order sums of evaluated partials, plain IEEE
+additions (Phase 10 P1's sweep).
