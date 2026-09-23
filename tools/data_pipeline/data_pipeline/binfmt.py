@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import canonical
+
 MAGIC = b"NSDB"
 FORMAT_VERSION = 1
 ENDIAN_MARKER = 0x01020304
@@ -119,11 +121,14 @@ def xs_table(
             f"{what}: cross sections must be finite and > 0 (threshold "
             f"processes omit zero points; see spec section 2.1)"
         )
+    # The CORRECTLY ROUNDED logs (spec section 2.1), not np.log's: this is the
+    # one producer of every stored log in every binary, so this line is what
+    # makes a rebuild on any platform reproduce the committed bytes (P5).
     return [
         Entry(z, table_id, COMP_E, energy_mev),
         Entry(z, table_id, COMP_VALUE, sigma_barns),
-        Entry(z, table_id, COMP_LOG_E, np.log(energy_mev)),
-        Entry(z, table_id, COMP_LOG_VALUE, np.log(sigma_barns)),
+        Entry(z, table_id, COMP_LOG_E, canonical.log(energy_mev)),
+        Entry(z, table_id, COMP_LOG_VALUE, canonical.log(sigma_barns)),
     ]
 
 

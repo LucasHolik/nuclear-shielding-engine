@@ -28,6 +28,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 PROCESSED = REPO_ROOT / "data" / "processed"
 XCOM_DIR = REPO_ROOT / "data" / "photon"
 RAW_DIR = REPO_ROOT / "data" / "raw"
+_EPICS2017_FILES = ("EPDL2017.ALL", "EEDL2017.ALL", "EADL2017.ALL")
 
 # THE DECLARED SKIP REASONS, named once and raised from the fixtures below, so
 # the floor's check compares against the strings this file actually uses rather
@@ -104,7 +105,10 @@ def xcom_dir() -> Path:
 
 @pytest.fixture(scope="session")
 def raw_dir() -> Path:
-    if not (RAW_DIR / "EPDL2017.ALL").exists():
+    # All three EPICS2017 sublibraries, not only EPDL: since Phase 10 P5 the
+    # determinism cases rebuild electron.bin (EEDL + EADL) and relaxation.bin
+    # (EADL) too, and `fetch` brings the three together.
+    if not all((RAW_DIR / name).exists() for name in _EPICS2017_FILES):
         pytest.skip(SKIP_NO_RAW)
     return RAW_DIR
 
