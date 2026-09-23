@@ -4751,3 +4751,22 @@ Whether an ordinary timed smoke arm reaches a result depends on the host.
 The review's Docker data-present arm reported 0 track and 384 heatmap vertices,
 while the native Mac arm reported 0 and 0. Earlier zero-count measurements in
 this file describe their sessions, not a guarantee about every later run.
+
+
+Phase 10 P5 review - singleton interpolation and exact nodes (2026-09-23)
+-----------------------------------------------------------------------
+Canonical interpolation accepts a one-point table as a constant, matching
+np.interp. This matters when threshold-zero stripping leaves one positive
+cross-section point: the stopping-channel coverage mask still limits that
+channel to its endpoint, and the other channels supply the rest of the curve.
+An empty table remains an error. The singleton shape/clamping test in
+test_canonical.py and the endpoint-channel test in test_stopping.py pin this.
+
+Queries at nodes and outside the grid copy the selected ordinate without
+evaluating a neighbouring slope. Even a finite, ascending grid can have a
+slope that overflows, but that slope is irrelevant to those queries. Duplicate
+edge pairs still choose the last equal node; actual interval interpolation
+still uses the same separate IEEE operations. test_canonical.py checks narrow
+intervals, extreme ordinates, duplicated endpoints and mixed queries with
+floating-point errors set to raise. These are fixed behaviours, not accepted
+NaNs or a relaxation of the binary's finite-value requirements.

@@ -7,7 +7,8 @@ bytes today; this guard is what keeps it true of the NEXT edit to a writer. On
 of every module on the path from an evaluated file to a `.bin`, flagging with
 file:line any of
 
-  * a transcendental from numpy or `math` (log, exp, power, the trig family);
+  * a transcendental from numpy or `math` (log, exp, power, the trig family),
+    including NumPy's power-based logspace/geomspace grid constructors;
   * `np.interp` or `np.trapz`, whose C loops fix an evaluation order or an
     expression shape that is the build's business rather than a standard's;
   * a floating reduction - `np.sum` and its relatives, the same as array
@@ -23,6 +24,11 @@ a NEW writer module is scanned by default rather than by somebody remembering.
 A site that is flagged but genuinely never reaches a stored value goes in
 `EXEMPT`, keyed by its exact source text, with the reason; an exemption that
 no longer matches anything is itself a failure, so the list cannot rot.
+
+Imports retain their qualified targets, including numpy.linalg and numpy.fft
+aliases. Taking a forbidden callable or numerical namespace as a value is
+also refused: assigning np.log to a callback must not hide its later call.
+This is a syntax policy, not general Python data-flow analysis.
 """
 
 from __future__ import annotations
@@ -70,6 +76,7 @@ _TRANSCENDENTALS = {
     "arcsin", "arccos", "arctan", "arctan2", "sinh", "cosh", "tanh", "asinh",
     "acosh", "atanh", "arcsinh", "arccosh", "arctanh", "hypot", "cbrt",
     "logaddexp", "logaddexp2", "erf", "erfc", "gamma", "lgamma",
+    "logspace", "geomspace",
 }  # fmt: skip
 _REDUCTIONS = {
     "sum", "nansum", "mean", "nanmean", "average", "prod", "nanprod", "cumsum",
@@ -81,22 +88,39 @@ _UFUNC_REDUCERS = {"reduce", "accumulate", "reduceat"}
 _BANNED = _TRANSCENDENTALS | _REDUCTIONS
 
 
-def _aliases(tree: ast.AST) -> tuple[set[str], dict[str, str]]:
-    """Names bound to the numpy/math modules, and names imported FROM them."""
-    modules, imported = set(), {}
+def _aliases(tree: ast.AST) -> dict[str, str]:
+    """Imported names mapped to their qualified numpy/math targets."""
+    aliases = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
                 if a.name.split(".")[0] in ("numpy", "math"):
-                    modules.add(a.asname or a.name.split(".")[0])
+                    name = a.asname or a.name.split(".")[0]
+                    aliases[name] = a.name if a.asname else a.name.split(".")[0]
         elif (
             isinstance(node, ast.ImportFrom)
             and node.module
             and node.module.split(".")[0] in ("numpy", "math")
         ):
             for a in node.names:
-                imported[a.asname or a.name] = f"{node.module}.{a.name}"
-    return modules, imported
+                aliases[a.asname or a.name] = f"{node.module}.{a.name}"
+    return aliases
+
+
+def _qualified(node: ast.AST, aliases: dict[str, str]) -> str:
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, "")
+    if isinstance(node, ast.Attribute):
+        base = _qualified(node.value, aliases)
+        return f"{base}.{node.attr}" if base else ""
+    return ""
+
+
+def _forbidden(target: str) -> bool:
+    parts = target.split(".")
+    return parts[0] in ("numpy", "math") and (
+        parts[-1] in _BANNED or "linalg" in parts or "fft" in parts or "*" in parts
+    )
 
 
 def _root_name(node: ast.AST) -> str | None:
@@ -108,7 +132,10 @@ def _root_name(node: ast.AST) -> str | None:
 def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
     """(line, source text, why) for every host-defined operation in `source`."""
     tree = ast.parse(source, filename=filename)
-    modules, imported = _aliases(tree)
+    aliases = _aliases(tree)
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
     found = []
 
     def flag(node: ast.AST, why: str) -> None:
@@ -119,7 +146,7 @@ def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
         if isinstance(node, ast.ImportFrom) and node.module:
             if node.module.split(".")[0] in ("numpy", "math"):
                 for a in node.names:
-                    if a.name in _BANNED:
+                    if _forbidden(f"{node.module}.{a.name}"):
                         flag(node, f"imports {node.module}.{a.name}")
         elif isinstance(node, ast.BinOp) and isinstance(
             node.op, (ast.Pow, ast.MatMult)
@@ -131,24 +158,36 @@ def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
             flag(node, "the **= / @= operator (libm pow / a BLAS)")
         elif isinstance(node, ast.Call):
             f = node.func
+            target = _qualified(f, aliases)
+            if _forbidden(target):
+                flag(node, f"{ast.unparse(f)}()")
+                continue
             if isinstance(f, ast.Name):
                 if f.id in ("sum", "pow"):
                     flag(node, f"builtin {f.id}()")
-                elif imported.get(f.id, "").split(".")[-1] in _BANNED:
-                    flag(node, f"{imported[f.id]}()")
             elif isinstance(f, ast.Attribute):
                 root = _root_name(f)
-                if root == "canonical":
+                if root == "canonical" and not target:
                     continue  # the allowed place, whatever the function is called
-                dotted = ast.unparse(f)
-                if root in modules and (
-                    f.attr in _BANNED or ".linalg." in dotted or ".fft." in dotted
-                ):
-                    flag(node, f"{dotted}()")
-                elif f.attr in _UFUNC_REDUCERS:
+                if f.attr in _UFUNC_REDUCERS:
                     flag(node, f"a ufunc .{f.attr}()")
-                elif root not in modules and f.attr in _REDUCTIONS:
+                elif not target and f.attr in _REDUCTIONS:
                     flag(node, f"the .{f.attr}() array method")
+        elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(
+            node.ctx, ast.Load
+        ):
+            # Refuse taking a forbidden callable (or numerical namespace) as
+            # a value, so assignment, callback and container aliases cannot
+            # hide the subsequent call. Report direct calls only at the Call
+            # node above, keeping exact-source exemptions and diagnostics stable.
+            parent = parents.get(node)
+            if isinstance(parent, ast.Attribute) or (
+                isinstance(parent, ast.Call) and parent.func is node
+            ):
+                continue
+            target = _qualified(node, aliases)
+            if _forbidden(target):
+                flag(node, f"reference to {target}")
     return sorted(found)
 
 
@@ -192,6 +231,18 @@ def test_every_exclusion_names_a_real_module():
 # --- the scan itself, both ways -----------------------------------------------
 
 FLAGGED = [
+    "from numpy.linalg import norm\ny = norm(x)",
+    "import numpy.linalg as la\ny = la.norm(x)",
+    "from numpy import linalg as la\ny = la.norm(x)",
+    "import numpy.linalg\ny = numpy.linalg.norm(x)",
+    "from numpy.fft import fft as transform\ny = transform(x)",
+    "import numpy.fft as ft\ny = ft.fft(x)",
+    "import numpy as np\nlog = np.log\ny = log(x)",
+    "import math as m\ncallbacks = [m.exp]",
+    "import numpy as np\nla = np.linalg\ny = la.norm(x)",
+    "from numpy import logspace\ny = logspace(0, 4, 100)",
+    "import numpy as np\ny = np.geomspace(1, 4, 100)",
+    "import numpy as canonical\ny = canonical.log(x)",
     "import numpy as np\ny = np.log(x)",
     "import numpy as np\ny = np.exp(x)",
     "import numpy as np\ny = np.power(x, 2)",
@@ -215,6 +266,8 @@ FLAGGED = [
 ]
 
 CLEAN = [
+    "from numpy import sqrt as root\ny = root(x)",
+    "import numpy as np\nroot = np.sqrt\ny = root(x)",
     "from . import canonical\ny = canonical.log(x)",
     "from . import canonical\ny = canonical.exp(canonical.interp(a, b, c))",
     "import numpy as np\ny = np.sqrt(x) + np.abs(x) - np.max(x) * np.diff(x) / 2.0",

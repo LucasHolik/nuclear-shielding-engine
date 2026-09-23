@@ -70,6 +70,15 @@ def test_missing_binding_energy_raises():
         stopping.collision_stopping_xs(_flat_element(), {2: 10.0})
 
 
+def test_one_positive_threshold_point_contributes_only_at_its_endpoint():
+    el = _flat_element()
+    e = np.array([10.0, 1e3, 1e5, 1e11])
+    el["xs"][534] = (e, np.array([0.0, 0.0, 0.0, 3.0]))
+    grid, values = stopping.collision_stopping_xs(el, {1: 10.0})
+    assert np.array_equal(grid, e)
+    assert values == pytest.approx([1.0, 1.0, 1.0, 34.0], rel=1e-12)
+
+
 def test_union_grid_covers_all_channels():
     el = _flat_element()
     el["xs"][535] = (np.array([50.0, 777.0, 1e11]), np.full(3, 1.0))

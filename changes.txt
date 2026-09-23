@@ -329,8 +329,8 @@ OTHER MEASUREMENTS
     is canonical across platforms. Arm (d) settles it.
 
 
-WHAT IS NOT VERIFIED HERE
--------------------------
+ORIGINAL VERIFICATION LIMITS (BEFORE THE FOLLOW-UP BELOW)
+--------------------------------------------------------
 
   * ARM (d)'s macOS HALF. The check, on Lucas's Mac, from a clean checkout of
     this branch with data/raw populated and openmc installed:
@@ -372,3 +372,105 @@ fsum "correctly rounded" without that caveat.
     with raw data: 265 passed, 7 skipped). Cost: 0.4 s per electron build.
   * Measured after the fix: scripts/ci-linux.sh pipeline, CI configuration,
     262 passed, 10 skipped, 12.1 s.
+
+
+FOLLOW-UP REVIEW FIXES (2026-09-23, R1-R3)
+-----------------------------------------
+
+All three findings from the macOS review are repaired in the existing seams:
+  * R1: canonical.interp accepts a singleton table. A channel left with one
+    positive cross-section point after threshold stripping no longer aborts
+    the stopping build. Empty tables still fail.
+  * R3: node and clamped queries copy the selected ordinate without computing
+    unused slopes. Finite extreme/narrow tables no longer return NaN at exact
+    nodes. Duplicate edges keep the last-equal-node rule; actual intervals
+    retain their separate IEEE operations.
+  * R2: the arithmetic guard preserves qualified numpy/math import targets,
+    including aliased linalg/fft imports. Forbidden callable/namespace
+    references are refused even when assigned or passed as callbacks;
+    logspace/geomspace are covered, while safe sqrt aliases remain allowed.
+    This is a syntax guard, not general Python data-flow analysis.
+
+The original reproductions, now covered by permanent tests:
+  * R1: _flat_element() with its MT=534 cross sections changed to
+    [0., 0., 0., 3.] on [10., 1e3, 1e5, 1e11] raised ValueError during
+    collision_stopping_xs. It now returns the expected stopping values
+    [1., 1., 1., 34.] within the test's rounding tolerance.
+  * R3: interp(0., [0., 1e-310, 1.], [1., 2., 3.]) returned NaN because
+    an unused slope overflowed. It now returns exactly 1., even with
+    floating-point errors configured to raise. Tests also cover interior
+    nodes, extreme ordinates, duplicate endpoints and mixed interval queries.
+  * R2: the guard accepted `from numpy.linalg import norm; y = norm(x)`,
+    `import numpy.linalg as la; y = la.norm(x)`, and assigning np.log as a
+    callback. The qualified imports and forbidden references are now flagged.
+
+Twenty-two regression/coverage cases were added. Before implementation, the
+three affected test files reported 18 failures and 101 passes; after it, all
+119 passed. Full pipeline on macOS arm64 in conda nse: 294 passed, no skips,
+97.38 s, including all three EPICS rebuild hashes. No committed binary,
+manifest, header or validation report changed. The offline-input probe
+(temporary fixture-path override, no raw files moved) measured 284 passed,
+10 declared skips; the suite floor rises from 262 to 284. This is a Mac
+measurement, not a new Linux-container result. Ruff 0.16.1 lint passed.
+
+Native macOS default CI passed: Release 857/857, headless 846/846, Debug
+857/857, all four smoke arms and the CLI/CSV comparisons. Docker Desktop was
+started and its stale CI image rebuilt from the existing Dockerfile. The
+first rebuilt-image pipeline check exposed one additional fixture defect:
+raw EPICS files were mounted but openmc was absent, and the three rebuild
+cases errored rather than reporting the already-declared missing dependency.
+
+That fixture defect is also fixed. EPICS and neutron fixtures share the
+same openmc-availability check, after checking their own raw files. Six new
+cases cover absent/present dependencies and missing-file precedence; the
+discriminating negative control failed before the fix and all six pass now.
+The actual Linux arm64 pipeline job now reports 290 passed, 10 declared skips
+(6.63 s), so the final suite floor is 290. The 284 measurement above predates
+these six cases. The final full Mac pipeline run reports 300 passed, no skips
+(74.05 s), including all three rebuilds. This supplies the macOS reproduction
+that the original verification section above left outstanding.
+
+Final rebuilt-image Linux default runner: all jobs passed. Release 859/859,
+headless 848/848, Debug 859/859, smoke, CLI/CSV comparisons, formatting, ruff
+and all three thread-safety drivers are green. Its final pipeline run passed
+290 cases with 10 declared missing-openmc skips and the floor of 290 enforced
+(2.73 s). There are 28 additional cases across this follow-up, including the
+six fixture cases. No findings remain open.
+
+FINAL VALIDATION RECORD
+  Host: macOS arm64, Python 3.12.13 and NumPy 1.26.4 in conda nse.
+  Container: Linux arm64, the repository's pinned CI image. Its own Python
+  dependencies are installed by the unchanged Dockerfile.
+
+  PYTHONPATH=tools/data_pipeline conda run --no-capture-output -n nse \
+    python -m pytest tools/data_pipeline/tests -q -ra
+    300 passed, no skips; photon, electron and relaxation rebuild hashes
+    match. No committed binaries or their sidecars were regenerated.
+
+  conda run --no-capture-output -n nse bash scripts/ci-mac.sh
+    Default jobs, exit 0. Release 857/857, headless 846/846, Debug 857/857;
+    Ctest wall times 61.38 s, 59.84 s and 359.04 s respectively. CLI checks,
+    cross-thread CSV comparison and all four app-smoke arms passed.
+
+  conda run --no-capture-output -n nse \
+    bash scripts/ci-linux-docker.sh --rebuild-image
+    Default jobs, exit 0. Release 859/859, headless 848/848, Debug 859/859;
+    Ctest wall times 102.22 s, 90.62 s and 308.62 s respectively. CLI checks,
+    CSV comparison, all four smoke arms, formatting, ruff, all three
+    thread-safety drivers and the 290-pass pipeline run passed. Its ten
+    skips use the declared missing-openmc reason; floor 290 was enforced.
+
+  Additional review evidence: 10,000 positive finite binary64 inputs matched
+  independent 100-digit Decimal logarithms bit for bit. Every pre-P5 array
+  was compared with the current binaries: keys, shapes and dtypes match, and
+  only the components enumerated under WHAT MOVED differ. The three raw
+  EPICS2017 files passed their pinned SHA-256 checks. These observations
+  supplement the regression suite; they do not replace its exact log check.
+
+The separate review log has been consolidated here. All three review findings
+and the additional missing-dependency fixture defect are closed. A PR and
+merge are recommended on the strength of both local runners and the full
+Mac rebuild comparisons.
+
+Windows/hosted checks remain Lucas's. No C++ source, architecture seam, CMake
+target, CI job or Dockerfile changed.

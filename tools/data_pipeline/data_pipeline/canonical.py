@@ -328,27 +328,32 @@ def interp(x, xs, ys) -> np.ndarray:
     Written as separate ufunc steps - search, subtract, divide, multiply, add -
     in `np.interp`'s own algebraic form, `slope * (x - xs[j]) + ys[j]`, so it
     agrees with `np.interp` to within an ulp where the platform's build does not
-    fuse that expression, and reproduces the nodes exactly.
+    fuse that expression. Nodes and clamped queries copy their ordinate
+    directly, without evaluating an unused slope; a singleton table is constant.
     """
     x = np.asarray(x, dtype=np.float64)
     xs = np.asarray(xs, dtype=np.float64)
     ys = np.asarray(ys, dtype=np.float64)
-    if xs.ndim != 1 or xs.shape != ys.shape or xs.size < 2:
-        raise ValueError("canonical.interp: xs and ys must be 1-D, same length, >= 2")
-    # j: last index with xs[j] <= x, clipped into [0, n - 2] so j + 1 exists.
-    j = np.clip(np.searchsorted(xs, x, side="right") - 1, 0, xs.size - 2)
-    dx = np.subtract(xs[j + 1], xs[j])
-    dy = np.subtract(ys[j + 1], ys[j])
-    # A zero dx is reachable only where the clip pinned j at a duplicated LAST
-    # pair (an edge pair at the grid's top), i.e. only for x >= xs[-1], which
-    # the clamp below overwrites; the warning would be about a discarded value.
-    with np.errstate(divide="ignore", invalid="ignore"):
-        slope = np.divide(dy, dx)
-        offset = np.subtract(x, xs[j])
-        out = np.add(np.multiply(slope, offset), ys[j])
-    # np.interp's ends: below xs[0] -> ys[0], at or above xs[-1] -> ys[-1].
-    out = np.where(x < xs[0], ys[0], out)
-    return np.where(x >= xs[-1], ys[-1], out)
+    if xs.ndim != 1 or xs.shape != ys.shape or xs.size == 0:
+        raise ValueError(
+            "canonical.interp: xs and ys must be non-empty, 1-D, same length"
+        )
+    if xs.size == 1:
+        return np.full(x.shape, ys[0], dtype=np.float64)
+    flat = x.reshape(-1)
+    # Last equal node wins at duplicate edge pairs. Clipping also selects the
+    # correct endpoint for queries outside the grid.
+    j = np.clip(np.searchsorted(xs, flat, side="right") - 1, 0, xs.size - 1)
+    out = ys[j].copy()
+    between = (j < xs.size - 1) & (flat > xs[j])
+    k = j[between]
+    dx = np.subtract(xs[k + 1], xs[k])
+    dy = np.subtract(ys[k + 1], ys[k])
+    slope = np.divide(dy, dx)
+    offset = np.subtract(flat[between], xs[k])
+    out[between] = np.add(np.multiply(slope, offset), ys[k])
+    out[np.isnan(flat)] = np.nan
+    return out.reshape(x.shape)
 
 
 # Every finite double is an integer multiple of 2**-1074 (the smallest

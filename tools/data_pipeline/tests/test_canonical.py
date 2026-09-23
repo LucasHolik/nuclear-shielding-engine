@@ -236,6 +236,47 @@ def test_interp_refuses_mismatched_tables():
         canonical.interp([1.0], [1.0, 2.0], [1.0])
 
 
+def test_interp_singleton_clamps_and_preserves_shape():
+    for x in (0.0, np.array([[-1.0, 0.0], [1.0, 2.0]]), np.empty((0, 2))):
+        out = canonical.interp(x, [0.0], [-0.0])
+        assert out.shape == np.shape(x)
+        assert np.array_equal(_bits(out), _bits(np.full(np.shape(x), -0.0)))
+
+
+def test_interp_refuses_empty_tables():
+    with pytest.raises(ValueError, match=r"canonical\.interp"):
+        canonical.interp(1.0, [], [])
+
+
+@pytest.mark.parametrize(
+    "xs, ys",
+    [
+        ([0.0, 1e-310, 1.0], [1.0, 2.0, 3.0]),
+        ([-1.0, 0.0, 1e-310, 1.0], [0.0, 1.0, 2.0, 3.0]),
+        ([1.0, 2.0, 3.0], [1e308, -1e308, 1e308]),
+        ([0.0, 0.0, 1e-310, 1.0, 1.0], [1.0, 2.0, 3.0, 4.0, 5.0]),
+    ],
+)
+def test_interp_nodes_and_clamps_do_not_evaluate_unused_slopes(xs, ys):
+    x = np.array([xs[0] - 1.0, *xs, xs[-1] + 1.0])
+    expected = np.interp(x, xs, ys)
+    with np.errstate(all="raise"):
+        actual = canonical.interp(x, xs, ys)
+        scalar = canonical.interp(xs[0], xs, ys)
+    assert np.array_equal(_bits(actual), _bits(expected))
+    assert scalar == expected[1]
+
+
+def test_interp_mixes_nodes_and_genuine_intervals():
+    xs = [0.0, 1e-310, 1.0, 2.0]
+    ys = [1.0, 2.0, 3.0, 5.0]
+    x = np.array([[0.0, 1.5], [2.0, 0.5]])
+    with np.errstate(all="raise"):
+        actual = canonical.interp(x, xs, ys)
+    assert actual.shape == x.shape
+    assert np.array_equal(actual, np.interp(x, xs, ys))
+
+
 # --- trapz --------------------------------------------------------------------
 
 
