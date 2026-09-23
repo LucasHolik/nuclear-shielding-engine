@@ -7,15 +7,19 @@ bytes today; this guard is what keeps it true of the NEXT edit to a writer. On
 of every module on the path from an evaluated file to a `.bin`, flagging with
 file:line any of
 
-  * a transcendental from numpy or `math` (log, exp, power, the trig family),
-    including NumPy's power-based logspace/geomspace grid constructors;
+  * a transcendental from numpy, `math` or `cmath` (log, exp, power, the trig
+    family, sinc, i0), including NumPy's power-based logspace/geomspace grid
+    constructors;
   * `np.interp` or `np.trapz`, whose C loops fix an evaluation order or an
     expression shape that is the build's business rather than a standard's;
-  * a floating reduction - `np.sum` and its relatives, the same as array
+  * a floating reduction - `np.sum` and its relatives (trace, the dot and
+    matrix-vector family, correlate, cov, polyfit), the same as array
     METHODS (`a.sum()`), a ufunc's `.reduce`/`.accumulate`, builtin `sum`
     (its algorithm changed in Python 3.12), `math.fsum`;
-  * the `**` and `@` operators and builtin `pow`, which reach libm's pow and a
-    BLAS respectively.
+  * the `**` and `@` operators, their `operator` spellings and builtin `pow`,
+    which reach libm's pow and a BLAS respectively;
+  * ANY name from `scipy` or `statistics`: neither's numerics are defined by
+    a standard, and scipy is installed wherever a build runs (openmc needs it).
 
 `canonical.py` is the one module allowed all of these (P5-D3), and it is where
 a writer gets a log, an exp, an interpolation or an integral. Every other
@@ -27,7 +31,8 @@ no longer matches anything is itself a failure, so the list cannot rot.
 
 Imports retain their qualified targets, including numpy.linalg and numpy.fft
 aliases. Taking a forbidden callable or numerical namespace as a value is
-also refused: assigning np.log to a callback must not hide its later call.
+also refused: assigning np.log (or builtin sum) to a callback must not hide
+its later call.
 This is a syntax policy, not general Python data-flow analysis.
 """
 
@@ -76,31 +81,48 @@ _TRANSCENDENTALS = {
     "arcsin", "arccos", "arctan", "arctan2", "sinh", "cosh", "tanh", "asinh",
     "acosh", "atanh", "arcsinh", "arccosh", "arctanh", "hypot", "cbrt",
     "logaddexp", "logaddexp2", "erf", "erfc", "gamma", "lgamma",
-    "logspace", "geomspace",
+    "logspace", "geomspace", "sinc", "i0",
 }  # fmt: skip
 _REDUCTIONS = {
     "sum", "nansum", "mean", "nanmean", "average", "prod", "nanprod", "cumsum",
-    "cumprod", "nancumsum", "nancumprod", "dot", "vdot", "inner", "matmul",
-    "einsum", "tensordot", "std", "var", "nanstd", "nanvar", "fsum",
-    "sumprod", "trapz", "trapezoid", "interp", "polyval", "convolve",
+    "cumprod", "nancumsum", "nancumprod", "cumulative_sum", "cumulative_prod",
+    "dot", "vdot", "vecdot", "matvec", "vecmat", "inner", "matmul", "einsum",
+    "tensordot", "trace", "std", "var", "nanstd", "nanvar", "fsum", "sumprod",
+    "trapz", "trapezoid", "interp", "polyval", "polyfit", "convolve",
+    "correlate", "cov", "corrcoef",
 }  # fmt: skip
 _UFUNC_REDUCERS = {"reduce", "accumulate", "reduceat"}
 _BANNED = _TRANSCENDENTALS | _REDUCTIONS
+# Modules whose names above are checked. cmath is math's complex twin, with
+# the same libm underneath.
+_NUMERIC_ROOTS = ("numpy", "math", "cmath")
+# Libraries refused OUTRIGHT, every name in them: none of scipy's integrators,
+# interpolators or special functions is defined by a standard (scipy arrives
+# with openmc, so it is installed wherever a build runs), and statistics'
+# float routines (fmean, stdev) end in fsum or a host sqrt of a float sum.
+_REFUSED_ROOTS = ("scipy", "statistics")
+# Builtins that reach host arithmetic, as calls or passed as values.
+_BUILTINS = ("sum", "pow")
+# `operator`'s spellings of the ** and @ operators.
+_OPERATOR_BANNED = {"pow", "ipow", "matmul", "imatmul"}
+
+
+_WATCHED_ROOTS = _NUMERIC_ROOTS + _REFUSED_ROOTS + ("operator",)
 
 
 def _aliases(tree: ast.AST) -> dict[str, str]:
-    """Imported names mapped to their qualified numpy/math targets."""
+    """Imported names mapped to their qualified targets in a watched module."""
     aliases = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
-                if a.name.split(".")[0] in ("numpy", "math"):
+                if a.name.split(".")[0] in _WATCHED_ROOTS:
                     name = a.asname or a.name.split(".")[0]
                     aliases[name] = a.name if a.asname else a.name.split(".")[0]
         elif (
             isinstance(node, ast.ImportFrom)
             and node.module
-            and node.module.split(".")[0] in ("numpy", "math")
+            and node.module.split(".")[0] in _WATCHED_ROOTS
         ):
             for a in node.names:
                 aliases[a.asname or a.name] = f"{node.module}.{a.name}"
@@ -118,7 +140,11 @@ def _qualified(node: ast.AST, aliases: dict[str, str]) -> str:
 
 def _forbidden(target: str) -> bool:
     parts = target.split(".")
-    return parts[0] in ("numpy", "math") and (
+    if parts[0] in _REFUSED_ROOTS:
+        return True
+    if parts[0] == "operator":
+        return parts[-1] in _OPERATOR_BANNED or "*" in parts
+    return parts[0] in _NUMERIC_ROOTS and (
         parts[-1] in _BANNED or "linalg" in parts or "fft" in parts or "*" in parts
     )
 
@@ -144,7 +170,7 @@ def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.split(".")[0] in ("numpy", "math"):
+            if node.module.split(".")[0] in _WATCHED_ROOTS:
                 for a in node.names:
                     if _forbidden(f"{node.module}.{a.name}"):
                         flag(node, f"imports {node.module}.{a.name}")
@@ -163,7 +189,7 @@ def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
                 flag(node, f"{ast.unparse(f)}()")
                 continue
             if isinstance(f, ast.Name):
-                if f.id in ("sum", "pow"):
+                if f.id in _BUILTINS:
                     flag(node, f"builtin {f.id}()")
             elif isinstance(f, ast.Attribute):
                 root = _root_name(f)
@@ -188,6 +214,8 @@ def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
             target = _qualified(node, aliases)
             if _forbidden(target):
                 flag(node, f"reference to {target}")
+            elif isinstance(node, ast.Name) and not target and node.id in _BUILTINS:
+                flag(node, f"reference to builtin {node.id}")
     return sorted(found)
 
 
@@ -251,6 +279,20 @@ FLAGGED = [
     "import numpy as np\ny = np.sum(x)",
     "import numpy as np\ny = np.add.reduce(x)",
     "import numpy as np\ny = np.linalg.norm(x) + np.cumsum(x)",
+    "from scipy.integrate import trapezoid\ny = trapezoid(v, x)",
+    "import scipy.special as sp\ny = sp.expit(x)",
+    "import scipy\ny = scipy.interpolate.interp1d(xs, ys)(x)",
+    "import cmath\ny = cmath.log(x)",
+    "import statistics\ny = statistics.fmean(x)",
+    "import operator\ny = operator.pow(x, 2)",
+    "from operator import matmul\ny = matmul(a, b)",
+    "totals = list(map(sum, rows))",
+    "import numpy as np\ny = np.trace(a)",
+    "y = a.trace()",
+    "import numpy as np\ny = np.sinc(x) + np.i0(x)",
+    "import numpy as np\ny = np.polyfit(x, y, 2)",
+    "import numpy as np\ny = np.cumulative_sum(x)",
+    "import numpy as np\ny = np.correlate(a, b)",
     "import numpy as xp\ny = xp.log10(x)",
     "import math\ny = math.log(x)",
     "import math\ny = math.fsum(x)",
@@ -274,6 +316,7 @@ CLEAN = [
     "import numpy as np\nj = np.searchsorted(xs, x); u = np.unique(np.concatenate(a))",
     "import math\ny = math.sqrt(x) + math.nextafter(x, 0.0) + math.isfinite(x)",
     "y = x.max() + x.min()",
+    "import operator\ny = operator.add(a, b) * operator.mul(c, d)",
     "y = a * b + c - d / e",
 ]
 
