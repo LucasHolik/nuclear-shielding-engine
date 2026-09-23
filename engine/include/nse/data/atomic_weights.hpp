@@ -124,6 +124,6 @@ inline constexpr std::array<double, 100> atomic_weight_amu_table = {{
 
 // SHA-256 (hex) of photon.bin's payload, from its manifest.
 inline constexpr std::string_view photon_payload_sha256 =
-    "ba052ee8b24e4a9af0087643d3ce32d8285769128157008c6972c15dab5d1e07";
+    "c87d05f5577d711a37cfbcafede56041d47be4f920d60082846fbf08e1a9fb37";
 
 } // namespace nse::data
