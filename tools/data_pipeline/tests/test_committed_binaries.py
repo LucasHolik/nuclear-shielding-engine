@@ -99,8 +99,9 @@ def test_log_arrays_describe_the_linear_values(photon):
     bytes this host's libm would have produced. Exact equality here was the
     defect that made the suite fail on macOS and Windows against the very
     binaries the engine reads there perfectly happily; see `ulp.py` for the
-    rule and `tests/test_binfmt.py` for the one place the claim about
-    `binfmt.xs_table` IS exact, and may be.
+    rule. The EXACT claims are elsewhere and compare against no host log:
+    `tests/test_binfmt.py` about `binfmt.xs_table`, and, since Phase 10 P5,
+    `test_*_stored_logs_are_canonical` below about every stored log.
     """
     for z in (13, 82):
         e, sig, ln_e, ln_sig = photon.xs(z, extract_photon.TABLE_INCOHERENT)
@@ -226,9 +227,9 @@ def test_electron_pb_tables(electron):
 def test_electron_stopping_tables_all_elements(electron):
     """Stage E1: derived stopping tables present and window-covering for
     every element, positive everywhere, log companions that describe the same
-    values (P1-D1/D3 — this is the larger of the two committed-log sites, a
-    couple of million values, where a last-place disagreement with another
-    platform's libm is a certainty rather than a risk)."""
+    values (P1-D1/D3 — this is the larger of the two committed-log sites,
+    85,076 values, where a last-place disagreement with another platform's
+    libm is a certainty rather than a risk)."""
     for z in electron.elements():
         for tid in (
             extract_electron.TABLE_COLLISION_STOPPING,

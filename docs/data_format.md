@@ -72,8 +72,8 @@ Four arrays, all `float64`, all the same `count`:
 | -------------: | ------------------------------------------------------ |
 |              1 | `E` — energy grid, **MeV**, ascending                  |
 |              2 | `sigma` — cross section, **barns/atom**                |
-|              3 | `ln(E)` — natural log of component 1, element-wise     |
-|              4 | `ln(sigma)` — natural log of component 2, element-wise |
+|              3 | `ln(E)` — correctly rounded natural log of component 1 |
+|              4 | `ln(sigma)` — correctly rounded natural log of comp. 2 |
 
 Invariants (the writer enforces them; a loader may assume them):
 
@@ -98,18 +98,24 @@ Invariants (the writer enforces them; a loader may assume them):
   the discontinuity is never smeared. A lookup exactly **at** a duplicated
   energy returns the **above-edge** (second) tabulated value — upper-bound
   semantics: a photon at exactly the edge energy can ionise the shell.
-- **Components 3 and 4 are STORED DATA, not a derivation the reader may
-  repeat.** They are the log of components 1 and 2 as computed by the machine
-  that wrote the file, and the host's libm is **not** part of this contract: a
-  `log` is not required to be correctly rounded, and glibc, Apple's libm and
-  the MSVC UCRT disagree in the last place, as do x86-64 and aarch64 kernels of
-  the same library. A reader therefore either consumes these columns as data —
-  which is what the engine does, binding them as spans into the mapped file,
-  and what the payload SHA-256 verifies — or compares them to a fresh `log`
-  **within a tolerance** (4 ulp, floored at an ulp of 1.0; see
-  `docs/edge_cases.txt`). Nothing may require bit-equality against a
-  re-derivation: a stored value the reader had to be able to reproduce exactly
-  would be a value with no reason to be stored.
+- **Components 3 and 4 are the CORRECTLY ROUNDED natural logs of components
+  1 and 2**: each is the double nearest the exact `ln` of the stored value
+  (IEEE-754 round-to-nearest, ties to even; `ln 1` is `+0.0`). That is a
+  property of the arithmetic, not of the machine that wrote the file, so a
+  rebuild on any platform writes the same bytes (since Phase 10 P5; before it,
+  these were one platform's `np.log`).
+- **They are still STORED DATA, not a derivation the reader should repeat.**
+  The engine consumes them as data, binding them as spans into the mapped
+  file, verified by the payload SHA-256 — storing them is what spares the hot
+  path a `log` per lookup. A reader that does re-derive them has two honest
+  options: compare against a CORRECTLY ROUNDED log exactly (the pipeline's
+  suite does this for every stored log, through
+  `tools/data_pipeline/data_pipeline/canonical.py`), or against the host's
+  own `log` **within a tolerance** (4 ulp, floored at an ulp of 1.0; see
+  `docs/edge_cases.txt`), because a host `log` is not required to be
+  correctly rounded — glibc, Apple's libm and the MSVC UCRT disagree in the
+  last place, as do x86-64 and aarch64 kernels of the same library. What is
+  never valid is requiring bit-equality with a host `log`.
   Readers additionally expose an explicit below-side lookup that returns the
   pre-edge (first) value at that energy, for consumers that need the
   pre-edge branch (e.g. validation against references with duplicated edge
@@ -174,6 +180,14 @@ section in MeV·barns/atom**, not an evaluated cross section:
 Values are strictly positive; grid points below the lowest open channel are
 omitted (absence of coverage = zero, as for threshold `xs` processes). The
 engine converts to MeV/cm via number densities and the mixture rule.
+
+Unlike an evaluated `xs` value, the value column here is COMPUTED, so its last
+bits are the writer's arithmetic. Every step of that arithmetic is defined by
+a standard (since Phase 10 P5): the log-log interpolation uses correctly
+rounded `ln`/`exp`, the lin-lin interpolation is separate IEEE operations, and
+the recoil-spectrum integrals are summed correctly rounded. A rebuild on any
+platform therefore reproduces these values bit for bit, like components 3 and
+4.
 
 ### 2.6 Vector tables (kind `vector`)
 
@@ -612,6 +626,13 @@ load data.
 ## 7. Regeneration
 
 The binaries are a regenerable cache. `tools/data_pipeline/README.md`
-documents the three commands (`fetch`, `build`, `validate`) that rebuild and
+documents the commands (`fetch`, `build` — or `build-epics` and
+`build-neutron` separately — `emit-header`, `validate`) that rebuild and
 re-validate them from the pinned upstream sources. Rebuilding from identical
-inputs yields an identical `payload_sha256`.
+inputs yields an identical `payload_sha256` **on any platform**: every number
+a writer stores is either parsed from the evaluated file (correctly rounded)
+or computed by arithmetic a standard defines exactly (section 2.1's logs,
+section 2.5's stopping values). For `photon.bin`, `electron.bin` and
+`relaxation.bin` that has held since Phase 10 P5 and is checked by the
+pipeline's determinism tests; the neutron libraries never stored a computed
+value (Phase 10 P1's sweep).
