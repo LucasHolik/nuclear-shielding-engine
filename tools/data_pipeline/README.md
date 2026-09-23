@@ -87,7 +87,7 @@ difference with no physical meaning. And, worst, it makes the committed bytes a
 property of the machine that happened to build them — a pipeline that runs
 everywhere but produces different bytes per platform is a worse problem than
 the one it solves. Regeneration is a deliberate, planned change (`plan.txt` D1
-and P4-O1), not a step in debugging a test.
+and P4-O1, now scheduled as P5), not a step in debugging a test.
 
 ## The three commands
 
