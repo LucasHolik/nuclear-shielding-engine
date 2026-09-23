@@ -1833,6 +1833,19 @@ P5 FOLLOW-UP REVIEW, 2026-09-23 - changes.txt R1-R3 repaired.
   recorded in changes.txt under FOLLOW-UP REVIEW FIXES.
 
 
+P5 SECOND REVIEW, 2026-09-23 - changes.txt S1-S3 repaired.
+  The arithmetic guard now refuses scipy and statistics outright, cmath's
+  transcendentals, operator.pow/matmul, builtin sum passed as a value, and
+  the numpy reductions and transcendentals its lists missed (trace, the
+  vecdot/matvec family, cumulative_sum/prod, correlate, cov, corrcoef,
+  polyfit, sinc, i0). canonical's decimal path raises ValueError for an exp
+  past decimal's own range, and no longer treats +-infinity as the neighbour
+  of the largest double when bounding its rounding interval. No byte of any
+  binary can move: nothing stored is near the double range's edge, and the
+  exact check and the whole suite stay green. PASSED_FLOOR 290 -> 308
+  (Linux x86-64, CI configuration).
+
+
 PART P3 - THE OTHER TWO PLATFORMS: macOS AND WINDOWS GET THE JOB
 ================================================================
 

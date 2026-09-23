@@ -474,3 +474,55 @@ Mac rebuild comparisons.
 
 Windows/hosted checks remain Lucas's. No C++ source, architecture seam, CMake
 target, CI job or Dockerfile changed.
+
+
+SECOND REVIEW FIXES (2026-09-23, S1-S3)
+---------------------------------------
+
+A full re-read of every P5 change. canonical.log was fuzzed against
+120-digit `decimal` over 228,998 values (random bit patterns across the whole
+positive range, subnormals included, crowds either side of 1, and the range
+reduction's split point): no mismatch. canonical.interp was fuzzed against
+np.interp over 3,000 random tables with duplicate and triplicate nodes, NaN
+and infinite queries: no mismatch beyond one ulp. Three defects were found.
+
+  * S1 (the real one): THE ARITHMETIC GUARD HAD HOLES a plausible edit walks
+    through. It watched only numpy and math, so
+    `from scipy.integrate import trapezoid` - scipy arrives with openmc, so it
+    is installed wherever a build runs - passed it, as did cmath.log,
+    statistics.fmean, operator.pow, `map(sum, rows)`, np.trace / a.trace(),
+    np.polyfit, np.correlate, np.cov, np.corrcoef, np.cumulative_sum, the
+    vecdot family, np.sinc and np.i0. Each was probed and passed the scan.
+    Now: scipy and statistics are refused outright (every name), cmath gets
+    the transcendental list, operator's pow/matmul spellings and builtin
+    sum/pow taken as values are refused, and the numpy lists are extended.
+    The real scan of the writers is still clean - no false positive, no new
+    exemption. 14 new FLAGGED cases, none of which the old scan flagged
+    (checked against HEAD's scan), and one CLEAN case keeping operator.add
+    and operator.mul allowed.
+  * S2: canonical.exp(1e5) raised decimal.Overflow, not the ValueError its
+    docstring and its 710.0 case promise - past double range AND past
+    decimal's own Emax. Now the same ValueError.
+  * S3: at the largest finite double, _rounding_interval took infinity as the
+    outer neighbour, so the outer boundary was Infinity rather than
+    max + ulp/2. A decimal result that in truth rounds to infinity could then
+    be returned as the largest double - the one place the "raise rather than
+    guess" test did not hold. Unreachable by any stored value (it needs an exp
+    within ~1e-40 of overflow), but it is the rigour the module claims, and
+    it now mirrors the inward gap. Pinned for both signs.
+
+NO BYTE MOVED, by construction: S1 is a test, S2 changes an exception type,
+S3 changes behaviour only at +-1.8e308. The exact stored-log checks
+still pass against the committed binaries.
+
+MEASURED, this session, Linux x86-64 container, Python 3.12, numpy 1.26.4,
+pytest 9.1.1, committed binaries LFS-fetched, no raw data, no openmc:
+  * negative control: the three new canonical cases fail against the
+    unfixed canonical.py (3 failed, 66 passed), pass with it;
+  * full pipeline suite: 308 passed, 10 skipped (3 raw EPICS2017, 7
+    ENDF/B-VIII.0); PASSED_FLOOR 290 -> 308;
+  * ruff 0.16.1 check and format: clean on tools/data_pipeline and
+    scripts/lint.
+NOT RUN HERE: the three EPICS rebuilds (no raw data, no openmc in this
+container), the C++ jobs (nothing C++ changed), macOS, Windows and the hosted
+workflow.

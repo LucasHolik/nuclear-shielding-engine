@@ -90,6 +90,7 @@ from decimal import (
     Context,
     Decimal,
     Inexact,
+    Overflow,
     Rounded,
 )
 from fractions import Fraction
@@ -112,10 +113,20 @@ _EXACT = Context(prec=2000, Emin=-9999, Emax=9999, traps=[Inexact, Rounded])
 
 
 def _rounding_interval(y: float) -> tuple[Decimal, Decimal]:
-    """Exact (lo, hi): the reals strictly between them round to the double y."""
+    """Exact (lo, hi): the reals strictly between them round to the double y.
+
+    At the largest finite double the neighbour outward is infinity, but the
+    boundary is not: reals from max + ulp/2 up round to infinity, so that side
+    mirrors the gap on the inward side. Taking the infinite neighbour's
+    "midpoint" would accept a result that in fact overflows.
+    """
     yd = Decimal(y)
     below = Decimal(math.nextafter(y, -math.inf))
     above = Decimal(math.nextafter(y, math.inf))
+    if below.is_infinite():
+        below = _EXACT.subtract(yd, _EXACT.subtract(above, yd))
+    if above.is_infinite():
+        above = _EXACT.add(yd, _EXACT.subtract(yd, below))
     return (
         _EXACT.divide(_EXACT.add(yd, below), 2),
         _EXACT.divide(_EXACT.add(yd, above), 2),
@@ -134,7 +145,10 @@ def _decimal_round(function: str, x: float) -> float:
     d = Decimal(x)
     for prec in _DECIMAL_PRECISIONS:
         ctx = Context(prec=prec, rounding=ROUND_HALF_EVEN, Emin=-9999, Emax=9999)
-        r = getattr(ctx, function)(d)
+        try:
+            r = getattr(ctx, function)(d)
+        except Overflow:  # past even decimal's Emax, e.g. exp(1e5)
+            raise ValueError(f"{function}({x!r}) is outside the double range") from None
         if r.is_zero():  # ln(1): exact, and the only exact case
             return 0.0
         y = float(r)
