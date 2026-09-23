@@ -1357,8 +1357,9 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   np.log. Two assertions in tools/data_pipeline/tests/test_committed_binaries.py
   compared those stored columns against a np.log recomputed on the machine
   running the test, with np.array_equal - one over two photon tables, one over
-  every element's collision- and radiative-stopping tables, a couple of million
-  values. numpy's float64 log goes through per-CPU SIMD kernels and the host
+  every element's collision- and radiative-stopping tables, 85,076 values
+  (CORRECTED IN PLACE at Phase 10 P5, 2026-09-23, by counting: this said "a
+  couple of million", which was never measured). numpy's float64 log goes through per-CPU SIMD kernels and the host
   libm, and no part of that is bit-reproducible across glibc, Apple's libm and
   the MSVC UCRT, or across x86-64 and aarch64. The binaries were generated on
   Linux, so on another platform the stored bytes are Linux's answer and np.log
@@ -1368,10 +1369,15 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   itself), and the engine unaffected - CrossSectionTable binds ln_e_/ln_sigma_
   as spans straight into the mapped file and never re-derives them.
   WHAT IT COSTS, and this is the part worth carrying forward: a committed log
-  array IS one platform's answer, permanently. Every reader therefore either
+  array IS one platform's answer, permanently. [AMENDED at Phase 10 P5,
+  2026-09-23: no longer - the stored logs are now the CORRECTLY ROUNDED log,
+  which no platform owns, and one comparison may therefore be exact: against a
+  correctly rounded log (see the P5 entry below). What stays true is the rest
+  of this paragraph, for every comparison against a HOST log.] Every reader
+  therefore either
   consumes it as DATA - which is what the engine does, and what the SHA-256 over
   the payload is for - or compares it with a tolerance. Nothing may compare it
-  exactly. The tolerance is the same 4 ulp the C++ home uses, floored at 4 ulp
+  exactly with a host log. The tolerance is the same 4 ulp the C++ home uses, floored at 4 ulp
   of 1.0 because ln passes through zero at sigma ~ 1 barn where a pure ulp test
   would degenerate into the bit-equality that cannot hold:
   |stored - fresh| <= 4 * max(ulp(fresh), 2**-52). An absolute tolerance on a
@@ -1412,6 +1418,11 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   atomic_weights.hpp with them. Recorded as plan.txt P4-O1; answered
   2026-09-22 with that option and scheduled as plan.txt P5, before P3, after
   the test failed exactly as described here on a Mac with the raw data.
+  FIXED AT P5 (2026-09-23, the entry below): photon.bin and electron.bin were
+  regenerated with correctly rounded logs, and the determinism tests - now one
+  per EPICS library - reproduce the committed hashes on any platform that can
+  run them, by construction rather than by being run where the bytes were
+  made.
   A SWEPT CLAIM, so the next reader need not re-sweep it: binfmt.xs_table's two
   np.log calls are the ONLY transcendental in the whole binary writer, and no
   other C++ test compares a committed double against a re-derivation exactly -
@@ -1480,7 +1491,83 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   still skip everywhere, the determinism tests still
   assert a byte-for-byte rebuild only the binaries' own platform can satisfy
   (P4-O1 above; scheduled as plan.txt P5), and macOS and Windows are still
-  verified by hand until P3.
+  verified by hand until P3. [AMENDED at P5, 2026-09-23: the determinism
+  tests now assert a rebuild ANY platform satisfies - see the next entry. They
+  still skip wherever the raw data or openmc is absent, which in CI is
+  everywhere.]
+
+* Phase 10 P5, 2026-09-23 (THE STORED LOGS AND STOPPING VALUES ARE CORRECTLY
+  ROUNDED BY CONSTRUCTION, SO A REBUILD ANYWHERE REPRODUCES THE COMMITTED
+  BYTES): before P5, photon.bin's and electron.bin's ln columns were np.log's
+  answer on the Linux x86-64 box that built them, and electron.bin's derived
+  stopping VALUES went through np.log, np.exp, np.interp and np.trapz as well.
+  A rebuild on macOS arm64 therefore produced different bytes (P1-D6 above,
+  confirmed on Lucas's Mac), and "a pipeline that runs everywhere but produces
+  different bytes per platform" is the outcome FW-1 names as worse than the
+  problem it solves. Measured on the pre-P5 bytes: 668,905 of photon.bin's
+  2,982,944 stored logs, and 53,619 of electron.bin's 256,726, were not the
+  correctly rounded log of the value beside them - numpy 1.26.4's SIMD log on
+  x86-64 was one ulp out on 83 of the 350 distinct values in lead's incoherent
+  table alone, where glibc's scalar log was right on all of them.
+  WHAT HAPPENS NOW. Every number a writer stores is defined by a standard
+  (tools/data_pipeline/data_pipeline/canonical.py): logs are correctly rounded,
+  exps too, lin-lin interpolation is separate IEEE operations in np.interp's
+  own form (no FMA can form), and the recoil-spectrum integrals are summed
+  EXACTLY in Python integers and rounded once (canonical.exact_sum). That last
+  one was math.fsum until the PR #206 review pointed at Python's own caveat:
+  on some non-Windows builds fsum's extended-precision additions can
+  double-round and change the last bit, so its answer is ultimately the
+  host's. It gave identical sums on x86-64, and the electron rebuild still
+  reproduces the committed hash, so no byte moved with the fix. The module now
+  also STATES its one host assumption - binary64 arithmetic without
+  extended-precision intermediates, true of SSE2 and AArch64, the only
+  architectures this project builds for, and not of 32-bit x87. Regenerated on 2026-09-23: photon's LINEAR values did not move a
+  bit, only 668,905 of its logs (by at most 2 ulp); electron's stopping values
+  moved by at most 32 ulp (5.2e-15 relative), from the exp/interp/trapz
+  changes, and its logs with them; relaxation.bin, which stores no computed
+  value, came out byte-identical; the neutron files were not rebuilt. No
+  validation counter moved (XCOM 19607 compared / 0 failed, ESTAR 1749 / 0).
+  WHY `decimal` AND NOT A PINNED libm (a correctly-rounded libm such as CORE-MATH
+  or CRlibm would give the same bytes): the pipeline must run from a plain
+  numpy + stdlib install on three OSes, and `decimal`'s ln/exp are documented
+  correctly rounded and implemented in CPython's bundled libmpdec, never the
+  host's. A C dependency would reintroduce a build step on exactly the
+  platform (Windows) FW-1 Part A is already about.
+  WHY THERE IS A FAST PATH, AND WHY IT CANNOT CHANGE A BYTE. `decimal` alone
+  costs ~55 us per log (measured on a 20,000-value sample), so ~103 s projected
+  over the 1,885,080 distinct values the exact check reads - past the 60 s at
+  which P5-O1 said to stop rather than sample. So
+  canonical.log is Ziv's two-step: a double-double evaluation built only from
+  IEEE +, -, *, / (about 100 bits; worst error measured 2**-103.4 against a
+  bound of 2**-80), returned only where a rigorous test proves its bound cannot
+  straddle a rounding boundary, and `decimal` for anything it cannot decide.
+  Correct rounding has one answer, so the fast path can only decline, never
+  disagree: over all 1,885,080 values it matched the decimal path bit for bit
+  and never needed it. The decimal path itself escalates 40 -> 80 -> 160 -> 320
+  digits under the same exact test and raises rather than guesses, so it does
+  not rest on the published worst cases for double-precision log.
+  WHAT IT COSTS. Build time: build-epics takes ~64 s here, most of it
+  electron's 1,230,852 correctly rounded exps (counted), which have no fast path
+  because nothing reads them in the exact check - minutes, twice a year. The
+  exact check: ~6 s of an 11.5 s CI suite. And one ongoing obligation, which is
+  the point of the guards below: a writer edit that reaches for np.log again
+  would quietly make the bytes a property of the machine once more.
+  WHERE IT IS PINNED. (a) test_committed_binaries.py asserts every stored log
+  in photon.bin and electron.bin EQUALS canonical.log of its linear value, bit
+  for bit - exact across hosts, because neither side is a host log; it needs
+  no raw data, so it runs in the `pipeline` job, and it was observed RED
+  against the pre-P5 bytes naming its first offender. (b)
+  test_canonical_arithmetic.py scans every module on the path to a binary
+  (every package module not named off it, so a new writer is scanned by
+  default) and refuses a host transcendental, np.interp, np.trapz, a floating
+  reduction, `**` or `@` outside canonical.py; three flagged sites are exempt by
+  exact source text with the reason, and a stale exemption fails. (c)
+  test_determinism.py rebuilds photon, electron and relaxation and compares
+  payload hashes; it needs raw data and openmc, so it runs on a developer's
+  machine, not in CI. P1's tolerant comparisons against the HOST's np.log stay
+  exactly as they were: they still hold (worst 2 ulp on macOS arm64 against a
+  budget of 4) and they are the ones that say what a host log may be compared
+  with.
 
 * Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
   approximation of them): the R11/R12/R21 family exists so a run that cannot

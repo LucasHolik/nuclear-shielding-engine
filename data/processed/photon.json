@@ -3,11 +3,11 @@
   "format": "NSDB",
   "format_version": 1,
   "spec": "docs/data_format.md",
-  "generated": "2026-07-06T10:56:08+00:00",
+  "generated": "2026-09-23T07:23:38+00:00",
   "pipeline": {
     "package": "nse-data-pipeline",
     "version": "0.1.0",
-    "git_commit": "428c79bd8d945bb1b156ed05510a315c70ac16f8"
+    "git_commit": "5e4feb28fa9d7ae28586be36db2409e66d494cfc"
   },
   "sources": [
     {
@@ -130,7 +130,7 @@
     99,
     100
   ],
-  "payload_sha256": "ba052ee8b24e4a9af0087643d3ce32d8285769128157008c6972c15dab5d1e07",
+  "payload_sha256": "c87d05f5577d711a37cfbcafede56041d47be4f920d60082846fbf08e1a9fb37",
   "atomic_weight_amu": {
     "1": 1.0079817494384138,
     "2": 4.002601280982136,
