@@ -12,6 +12,7 @@ from ulp import assert_log_agrees
 
 from data_pipeline import (
     binfmt,
+    canonical,
     extract_electron,
     extract_photon,
     extract_relaxation,
@@ -98,14 +99,72 @@ def test_log_arrays_describe_the_linear_values(photon):
     bytes this host's libm would have produced. Exact equality here was the
     defect that made the suite fail on macOS and Windows against the very
     binaries the engine reads there perfectly happily; see `ulp.py` for the
-    rule and `tests/test_binfmt.py` for the one place the claim about
-    `binfmt.xs_table` IS exact, and may be.
+    rule. The EXACT claims are elsewhere and compare against no host log:
+    `tests/test_binfmt.py` about `binfmt.xs_table`, and, since Phase 10 P5,
+    `test_*_stored_logs_are_canonical` below about every stored log.
     """
     for z in (13, 82):
         e, sig, ln_e, ln_sig = photon.xs(z, extract_photon.TABLE_INCOHERENT)
         what = f"Z={z} table={extract_photon.TABLE_INCOHERENT}"
         assert_log_agrees(ln_e, np.log(e), f"{what} ln(E)")
         assert_log_agrees(ln_sig, np.log(sig), f"{what} ln(sigma)")
+
+
+def _assert_stored_logs_are_canonical(bf, name: str, expected_count: int) -> None:
+    """Every stored log in `bf` IS `canonical.log` of the value beside it, bit
+    for bit (Phase 10 P5-D6a).
+
+    EXACT, ACROSS HOSTS, and that is not a contradiction of P1-D2's rule: the
+    rule makes a comparison tolerant when one side is a platform's libm, and
+    neither side here is - both are the correctly rounded log, which a standard
+    defines. So this is the claim the P1 sites cannot make: the committed bytes
+    are the ones a rebuild on ANY platform produces, provable with no raw data
+    and no openmc.
+
+    Every log component in the file, gathered once and computed in one
+    vectorised call (the whole check is a few seconds; P5-O1). The count is
+    asserted so that a file that somehow carried no logs could not pass.
+    """
+    log_comps = (binfmt.COMP_LOG_E, binfmt.COMP_LOG_VALUE)
+    keys = [k for k in sorted(bf.arrays) if k[2] in log_comps]
+    stored = np.concatenate([bf.arrays[k] for k in keys])
+    # 3 -> 1 (E), 4 -> 2 (value): each log sits beside its linear component.
+    linear = np.concatenate([bf.get(z, tid, comp - 2) for z, tid, comp in keys])
+    assert stored.size == expected_count, (
+        f"{name}: {stored.size} stored logs, expected {expected_count}"
+    )
+    # Energy grids repeat across a Z's tables, so each distinct value once.
+    unique, inverse = np.unique(linear, return_inverse=True)
+    fresh = canonical.log(unique)[inverse]
+    bad = np.flatnonzero(stored.view(np.uint64) != fresh.view(np.uint64))
+    if bad.size:
+        i = int(bad[0])
+        ends = np.cumsum([bf.arrays[k].size for k in keys])
+        z, tid, comp = keys[int(np.searchsorted(ends, i, side="right"))]
+        ulps = abs(int(stored.view(np.int64)[i]) - int(fresh.view(np.int64)[i]))
+        pytest.fail(
+            f"{name}: {bad.size} of {stored.size} stored logs are not the "
+            f"correctly rounded log of their linear value. First: Z={z} "
+            f"table={tid} component={comp}, linear {linear[i]!r}, stored "
+            f"{stored[i]!r} ({stored[i].hex()}), canonical {fresh[i]!r} "
+            f"({fresh[i].hex()}), {ulps} ulp apart. These bytes were built by a "
+            "writer that bypassed data_pipeline/canonical.py; see plan.txt P5.",
+            pytrace=False,
+        )
+
+
+# Counted from the committed binaries, 2026-09-23 (Phase 10 P5). A change to
+# the tables changes these, deliberately and in the commit that regenerates.
+PHOTON_LOG_COUNT = 2_982_944
+ELECTRON_LOG_COUNT = 256_726
+
+
+def test_photon_stored_logs_are_canonical(photon):
+    _assert_stored_logs_are_canonical(photon, "photon.bin", PHOTON_LOG_COUNT)
+
+
+def test_electron_stored_logs_are_canonical(electron):
+    _assert_stored_logs_are_canonical(electron, "electron.bin", ELECTRON_LOG_COUNT)
 
 
 def test_all_photon_xs_grids_valid(photon):
@@ -168,9 +227,9 @@ def test_electron_pb_tables(electron):
 def test_electron_stopping_tables_all_elements(electron):
     """Stage E1: derived stopping tables present and window-covering for
     every element, positive everywhere, log companions that describe the same
-    values (P1-D1/D3 — this is the larger of the two committed-log sites, a
-    couple of million values, where a last-place disagreement with another
-    platform's libm is a certainty rather than a risk)."""
+    values (P1-D1/D3 — this is the larger of the two committed-log sites,
+    85,076 values, where a last-place disagreement with another platform's
+    libm is a certainty rather than a risk)."""
     for z in electron.elements():
         for tid in (
             extract_electron.TABLE_COLLISION_STOPPING,

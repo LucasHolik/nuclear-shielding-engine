@@ -11,8 +11,8 @@ engine/pipeline contract.
 
 **The committed binaries in `data/processed/` are a regenerable cache; the
 scripts here are the source of truth.** Anyone can rebuild bit-identical
-binaries from scratch with the three commands below (asserted by
-`tests/test_determinism.py`).
+binaries from scratch with the commands below, on any platform (asserted by
+`tests/test_determinism.py`; see "nobody's platform's bytes" below).
 
 ## Setup
 
@@ -59,43 +59,59 @@ run it on the Mac side (osx-arm64 works).
 > wheel-only reader, or vendor the pipeline behind a small container/CLI so no
 > host Python env is needed. Tracked in rough_plan.txt.
 
-### The committed binaries are one platform's bytes
+### The committed binaries are nobody's platform's bytes
 
-`data/processed/*.bin` was generated on Linux/x86-64, and its precomputed
-`ln E` / `ln sigma` columns are **that machine's `np.log`**. They cannot be
-anything else: numpy's float64 log runs through per-CPU SIMD kernels and the
-host libm, and no part of that is bit-reproducible across glibc, Apple's libm
-and the MSVC UCRT, or across x86-64 and aarch64.
+Every number a writer stores is defined by a standard, not by the host
+(Phase 10 P5, `data_pipeline/canonical.py`): the precomputed `ln E` /
+`ln sigma` columns are the **correctly rounded** log, electron's derived
+stopping values are built from correctly rounded `ln`/`exp`, separate IEEE
+operations and a correctly rounded sum, and everything else is parsed from the
+evaluated files. So `build-epics` on any platform reproduces the committed
+photon, electron and relaxation payloads bit for bit, and `test_determinism.py`
+checks it wherever the raw data and openmc are present. Before P5 those
+columns were one Linux/x86-64 machine's `np.log` — numpy's float64 log runs
+through per-CPU SIMD kernels and the host libm, and none of that is
+bit-reproducible across glibc, Apple's libm and the MSVC UCRT, or across x86-64
+and aarch64.
 
-**This is fine for every consumer.** The engine, the CLI and the app bind those
+**Writing a writer: take every log, exp, interpolation and integral from
+`canonical`.** `tests/test_canonical_arithmetic.py` scans every module on the
+path to a binary and fails on `np.log`, `np.exp`, `np.interp`, `np.trapz`, a
+floating reduction, `**` or `@` anywhere else, naming the file and line.
+
+**Consuming the stored logs is unchanged.** The engine, the CLI and the app bind those
 columns as spans straight into the memory-mapped file and never re-derive them —
 storing them is the whole point, so the log-log lookup does not pay for a
 `std::log` per query — and the file is verified by a SHA-256 over its payload,
 which is a statement about the bytes, not about arithmetic. A test may assert
 that a stored log *describes* the same cross section the linear column does,
-within a tolerance (`tests/ulp.py`); it may never assert bit-equality against a
-fresh `np.log`. Doing so made this suite fail on macOS and Windows against
-binaries the engine reads there perfectly happily.
+within a tolerance (`tests/ulp.py`), or that it IS the correctly rounded log,
+exactly (`canonical.log`); it may never assert bit-equality against a fresh
+`np.log`. Doing so made this suite fail on macOS and Windows against binaries
+the engine reads there perfectly happily.
 
-**The one thing not to do is regenerate locally to make a test pass.** It looks
-like a fix and is not: it only makes the comparison one against itself, and it
-costs all three of the following. The payload SHA-256 changes, which
+**The one thing not to do is regenerate locally to make a test pass.** It is
+still not a fix, but the reason has changed. Before P5 it made the committed
+bytes a property of the machine that built them; now a rebuild on an unchanged
+pipeline reproduces them exactly, so a rebuild that DIFFERS is itself the
+finding — either the pipeline code changed (then regenerating is a deliberate
+change that says so) or a platform difference reached the bytes past
+`canonical` (then the static guard or `canonical` has a hole, and that is what
+to fix). Regenerating anyway still changes the payload SHA-256, which
 desynchronises the hash embedded in the generated
 `engine/include/nse/data/atomic_weights.hpp` and takes the **C++** suite red
-with it (`emit-header` has to be re-run). It churns ~171 MB of Git LFS for a
-difference with no physical meaning. And, worst, it makes the committed bytes a
-property of the machine that happened to build them — a pipeline that runs
-everywhere but produces different bytes per platform is a worse problem than
-the one it solves. Regeneration is a deliberate, planned change (`plan.txt` D1
-and P4-O1, now scheduled as P5), not a step in debugging a test.
+with it until `emit-header` is re-run, and it churns Git LFS. Regeneration is a
+deliberate, planned change (`plan.txt` D1 and P5), not a step in debugging a
+test.
 
-## The three commands
+## The commands
 
 ```sh
 python -m data_pipeline fetch          # download + SHA-256-verify EPICS2017 + the
                                        # ENDF/B-VIII.0 HDF5 tarball (~3.4 GB) into data/raw/
 python -m data_pipeline build          # convert to data/processed/*.bin + manifests
                                        # (photon, electron, relaxation, neutron, neutron_thermal)
+python -m data_pipeline build-epics    # photon, relaxation, electron alone (needs only EPICS2017)
 python -m data_pipeline build-neutron  # the neutron pair alone (needs only the tarball)
 python -m data_pipeline emit-header    # write engine/include/nse/data/atomic_weights.hpp from photon.json
 python -m data_pipeline validate       # the acceptance gates: photon.bin vs data/photon/ (XCOM),
@@ -186,7 +202,8 @@ When you add cases, raise the floor to the honest count in the same change.
 
 - one module per concern: `sources` (pinned URLs+hashes, pure data) /
   `fetch` / `readers` / `extract_*` / `window` / `binfmt` / `manifest` /
-  `validate_xcom`; `cli` only glues.
+  `validate_xcom`; `cli` only glues. `canonical` is the one place a writer
+  gets a log, an exp, an interpolation or an integral (Phase 10 P5).
 - `readers.py` is the **only** module that imports openmc, and openmc is the
   only code that touches ENDF-6 — grep-enforced by
   `tests/test_openmc_isolation.py`. We hand-parse no evaluated format, ever.

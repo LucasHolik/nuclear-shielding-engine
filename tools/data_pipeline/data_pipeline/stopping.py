@@ -21,18 +21,26 @@ relaxation.bin.
 Everything here consumes plain arrays from readers.py and produces plain
 arrays in evaluation units (eV, barns) — unit conversion to MeV stays in
 extract_electron, exactly once, like every other table.
+
+Every log, exp, interpolation and integral goes through `canonical` (Phase 10
+P5): these are the stopping VALUES that electron.bin stores, not only their
+logs, so a host's libm or numpy's summation order must not reach them.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
+from . import canonical
+
 _SUBSHELL_MT_LO, _SUBSHELL_MT_HI = 534, 572
 
 
 def _loglog_interp(x: np.ndarray, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     """Log-log interpolation (clamped at the ends), ys > 0 required."""
-    return np.exp(np.interp(np.log(x), np.log(xs), np.log(ys)))
+    return canonical.exp(
+        canonical.interp(canonical.log(x), canonical.log(xs), canonical.log(ys))
+    )
 
 
 def mean_secondary_energy(
@@ -45,10 +53,10 @@ def mean_secondary_energy(
     """
     means = np.empty(e_inc.size, dtype=np.float64)
     for i, (eout, pdf) in enumerate(distributions):
-        norm = np.trapz(pdf, eout)
+        norm = canonical.trapz(pdf, eout)
         if not norm > 0.0:
             raise ValueError(f"recoil spectrum {i} has non-positive norm {norm}")
-        means[i] = np.trapz(pdf * eout, eout) / norm
+        means[i] = canonical.trapz(pdf * eout, eout) / norm
     if not np.all(means > 0.0):
         raise ValueError("non-positive mean secondary energy")
     return means
@@ -80,7 +88,7 @@ def _channel_product(
         return out
     sigma = _loglog_interp(grid[inside], xs_e, xs_sigma)
     if loss_interp == "linlin":
-        loss = np.interp(grid[inside], loss_e, loss_value)
+        loss = canonical.interp(grid[inside], loss_e, loss_value)
     else:
         loss = _loglog_interp(grid[inside], loss_e, loss_value)
     out[inside] = sigma * loss

@@ -28,6 +28,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 PROCESSED = REPO_ROOT / "data" / "processed"
 XCOM_DIR = REPO_ROOT / "data" / "photon"
 RAW_DIR = REPO_ROOT / "data" / "raw"
+_EPICS2017_FILES = ("EPDL2017.ALL", "EEDL2017.ALL", "EADL2017.ALL")
 
 # THE DECLARED SKIP REASONS, named once and raised from the fixtures below, so
 # the floor's check compares against the strings this file actually uses rather
@@ -81,7 +82,18 @@ DECLARED_SKIP_REASONS = (
 # ENDF/B-VIII.0 subset). That 170 is P1's 137 plus the nine cases of
 # test_committed_neutron.py, which had never run before P2 made the file
 # collectable, plus test_suite_floor.py's twenty-four.
-PASSED_FLOOR = 170
+#
+# 2026-09-23, Phase 10 P5, same configuration (numpy 1.26.4 + pytest 9.1.1,
+# Python 3.12, no raw data, no openmc): 257 passed, 10 skipped (3 for missing
+# raw EPICS2017 data - the photon, electron and relaxation rebuild cases - and
+# the same 7 for the ENDF/B-VIII.0 subset). The 87 new passes are
+# test_canonical.py's 54, test_canonical_arithmetic.py's 31 and the two exact
+# checks of the stored logs in test_committed_binaries.py.
+#
+# 2026-09-23, P5 review (PR #206), same configuration: 262 passed, 10 skipped.
+# The five new passes are test_canonical.py's exact_sum cases, added when
+# math.fsum was replaced (see canonical.exact_sum).
+PASSED_FLOOR = 262
 
 
 @pytest.fixture(scope="session")
@@ -104,7 +116,10 @@ def xcom_dir() -> Path:
 
 @pytest.fixture(scope="session")
 def raw_dir() -> Path:
-    if not (RAW_DIR / "EPDL2017.ALL").exists():
+    # All three EPICS2017 sublibraries, not only EPDL: since Phase 10 P5 the
+    # determinism cases rebuild electron.bin (EEDL + EADL) and relaxation.bin
+    # (EADL) too, and `fetch` brings the three together.
+    if not all((RAW_DIR / name).exists() for name in _EPICS2017_FILES):
         pytest.skip(SKIP_NO_RAW)
     return RAW_DIR
 

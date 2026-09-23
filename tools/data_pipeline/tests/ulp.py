@@ -8,12 +8,19 @@ same host, and TOLERANT when one side came out of a committed file.
     its `np.array_equal` is a genuine claim about `binfmt.xs_table` — that the
     log components are the logs of the value components and not something
     else. It stays exact.
-  * `tests/test_committed_binaries.py` reads logs generated on a Linux box in
-    2026-07 and compares them against a `np.log` run on whatever machine is
-    running the test. numpy's float64 log goes through per-CPU SIMD kernels and
-    the host libm, and no part of that is bit-reproducible across glibc,
-    Apple's libm and the MSVC UCRT, or across x86-64 and aarch64. Those sites
-    call this module.
+  * `tests/test_committed_binaries.py` reads logs out of a committed file and
+    compares them against a `np.log` run on whatever machine is running the
+    test. numpy's float64 log goes through per-CPU SIMD kernels and the host
+    libm, and no part of that is bit-reproducible across glibc, Apple's libm and
+    the MSVC UCRT, or across x86-64 and aarch64. Those sites call this module.
+
+SINCE PHASE 10 P5 THE STORED LOGS ARE THE CORRECTLY ROUNDED LOG, not one
+platform's (until 2026-09-23 they were a Linux box's `np.log`, from 2026-07).
+That makes one more comparison possible, and it is EXACT: stored against
+`canonical.log`, in the same file, because neither side is a host's libm. It
+does not make this module obsolete. A correctly rounded log is still not what
+a host's `np.log` returns, so a comparison against the HOST stays tolerant, and
+this is the rule for it.
 
 The stored logs are DATA (P1-D1). The engine binds them as spans straight into
 the mapped file and never re-derives them; a stored value the reader must be
