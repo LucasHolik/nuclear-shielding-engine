@@ -19,16 +19,31 @@ What is allowed, and why each one is exact everywhere:
   * `decimal`'s `ln` and `exp`, which the Python documentation specifies as
     correctly rounded (ROUND_HALF_EVEN) and which CPython implements in its own
     bundled libmpdec, never in the host libm.
-  * `math.fsum`, which CPython documents as correctly rounded and implements
-    itself.
+  * Python INTEGER arithmetic, which is exact, and int / int true division,
+    which CPython rounds correctly in integer code (Objects/longobject.c,
+    long_true_divide) - so `exact_sum` below needs no floating-point addition
+    at all.
   * Decimal-string parsing, which is correctly rounded (the linear values come
     out of the evaluated files that way, P5-O2).
 
 What is NOT allowed: `np.log` / `np.exp` / anything from libm (per-CPU SIMD
 kernels and each platform's own libm - Phase 10 P1-D2), `np.interp` (its C loop
 computes `slope*(x - xp) + fp` in one expression), `np.trapz` (a pairwise
-reduction whose grouping is numpy's, not a standard's), and builtin `sum` over
-floats (its algorithm changed in Python 3.12).
+reduction whose grouping is numpy's, not a standard's), builtin `sum` over
+floats (its algorithm changed in Python 3.12), and `math.fsum`. fsum is
+correctly rounded where the FPU does plain double arithmetic, but Python's own
+documentation says that on some non-Windows builds extended-precision addition
+can double-round an intermediate and change the last bit - so its answer is,
+in the end, the host's. (Raised in review of PR #206; it was the summation
+here until then, and gave identical results on x86-64.)
+
+THE ONE ASSUMPTION THIS MODULE MAKES ABOUT THE HOST, stated rather than implied:
+binary64 arithmetic WITHOUT extended-precision intermediates. That is what
+IEEE-754 double +, -, *, / mean on SSE2 (every x86-64) and on AArch64, which
+are the only architectures this project builds for; it is NOT what 32-bit
+x87 code does, and neither the separate-operation rule nor `log`'s
+double-double fast path would hold there. The exact check in
+tests/test_committed_binaries.py is what would say so, on any host it runs on.
 
 HOW `log` IS CORRECTLY ROUNDED, AND WHY IT IS NOT SIMPLY `decimal`
 ------------------------------------------------------------------
@@ -336,8 +351,31 @@ def interp(x, xs, ys) -> np.ndarray:
     return np.where(x >= xs[-1], ys[-1], out)
 
 
+# Every finite double is an integer multiple of 2**-1074 (the smallest
+# subnormal), so scaled by 2**1074 each one is an exact Python int.
+_SUM_SCALE_BITS = 1074
+
+
+def exact_sum(values) -> float:
+    """The correctly rounded sum of finite doubles, by exact integer arithmetic.
+
+    Each value becomes the integer n * 2**(1074 - k) where value = n / 2**k
+    (`float.as_integer_ratio` is exact, and k <= 1074), the integers are added
+    exactly, and the total is divided by 2**1074 once - int / int, which
+    CPython rounds correctly in integer code. No floating-point addition
+    happens, so no FPU precision mode, summation order or library can reach
+    the result. ~0.4 us per value: 940,098 areas in the electron build cost
+    0.4 s.
+    """
+    total = 0
+    for v in values:
+        num, den = float(v).as_integer_ratio()  # raises on inf and nan
+        total += num << (_SUM_SCALE_BITS - (den.bit_length() - 1))
+    return total / (1 << _SUM_SCALE_BITS)
+
+
 def trapz(y, x) -> float:
-    """Trapezoid integral of y over x, summed correctly rounded by `math.fsum`.
+    """Trapezoid integral of y over x, summed by `exact_sum`.
 
     The per-interval areas are separate ufunc steps, as `np.trapz` computes
     them; only the SUM differs, and it is the one thing that needed to:
@@ -351,4 +389,4 @@ def trapz(y, x) -> float:
     widths = np.subtract(x[1:], x[:-1])
     heights = np.add(y[1:], y[:-1])
     areas = np.divide(np.multiply(widths, heights), 2.0)
-    return math.fsum(areas.tolist())
+    return exact_sum(areas.tolist())

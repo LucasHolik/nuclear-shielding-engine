@@ -1512,8 +1512,16 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   WHAT HAPPENS NOW. Every number a writer stores is defined by a standard
   (tools/data_pipeline/data_pipeline/canonical.py): logs are correctly rounded,
   exps too, lin-lin interpolation is separate IEEE operations in np.interp's
-  own form (no FMA can form), and the recoil-spectrum integrals are summed by
-  math.fsum. Regenerated on 2026-09-23: photon's LINEAR values did not move a
+  own form (no FMA can form), and the recoil-spectrum integrals are summed
+  EXACTLY in Python integers and rounded once (canonical.exact_sum). That last
+  one was math.fsum until the PR #206 review pointed at Python's own caveat:
+  on some non-Windows builds fsum's extended-precision additions can
+  double-round and change the last bit, so its answer is ultimately the
+  host's. It gave identical sums on x86-64, and the electron rebuild still
+  reproduces the committed hash, so no byte moved with the fix. The module now
+  also STATES its one host assumption - binary64 arithmetic without
+  extended-precision intermediates, true of SSE2 and AArch64, the only
+  architectures this project builds for, and not of 32-bit x87. Regenerated on 2026-09-23: photon's LINEAR values did not move a
   bit, only 668,905 of its logs (by at most 2 ulp); electron's stopping values
   moved by at most 32 ulp (5.2e-15 relative), from the exp/interp/trapz
   changes, and its logs with them; relaxation.bin, which stores no computed

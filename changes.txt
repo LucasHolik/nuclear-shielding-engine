@@ -130,9 +130,10 @@ tools/data_pipeline/data_pipeline/canonical.py  (NEW)
             algebraic form (slope * (x - xs[j]) + ys[j]), so no compiler can
             fuse it into an FMA; clamped at the ends as np.interp is; exact at
             the nodes; edge pairs resolve like np.interp.
-    trapz   per-interval areas as separate ufunc steps, summed by math.fsum
-            (correctly rounded, CPython's own) instead of numpy's pairwise
-            add.reduce.
+    trapz   per-interval areas as separate ufunc steps, summed EXACTLY
+            (exact_sum: Python integers, rounded once) instead of numpy's
+            pairwise add.reduce. Was math.fsum until the PR #206 review - see
+            REVIEW FIXES at the foot of this file.
   The module docstring states what is allowed and why each is exact
   everywhere; the error bound is argued where it is defined.
 
@@ -343,3 +344,31 @@ WHAT IS NOT VERIFIED HERE
   * THE HOSTED `pipeline` JOB, on either Linux runner. ci.yml runs on dispatch
     and tags only; that is a workflow_dispatch of jobs=pipeline, and it is
     Lucas's.
+
+
+REVIEW FIXES (PR #206)
+----------------------
+
+ONE FINDING, from the review bot: math.fsum is not platform-independent.
+Python's documentation says that on some non-Windows builds extended-precision
+addition can double-round an intermediate and change the last bit, so the
+recoil-spectrum integrals feeding electron.bin's stopping values could still
+have been host-dependent. Valid - this change log and canonical.py had called
+fsum "correctly rounded" without that caveat.
+
+  * canonical.exact_sum (NEW): each area as an exact Python int (every double
+    is an integer multiple of 2**-1074), added exactly, divided by 2**1074
+    once (int / int, correctly rounded by CPython in integer code). trapz uses
+    it. math.fsum moves to canonical.py's NOT-allowed list.
+  * canonical.py now STATES its one host assumption: binary64 arithmetic with
+    no extended-precision intermediates - true on SSE2 (x86-64) and AArch64,
+    the only architectures this project builds for, false on 32-bit x87. The
+    separate-operation rule and log's fast path both rest on it.
+  * test_canonical.py: five cases (54 -> 59) - exact_sum against an
+    independent exact Decimal sum over 307 cases, the case naive summation
+    loses, and the non-finite refusals. PASSED_FLOOR 257 -> 262.
+  * NO BYTE MOVED: identical to fsum on all 21,976 electron-build sums here,
+    and the electron rebuild still reproduces the committed hash (full suite
+    with raw data: 265 passed, 7 skipped). Cost: 0.4 s per electron build.
+  * Measured after the fix: scripts/ci-linux.sh pipeline, CI configuration,
+    262 passed, 10 skipped, 12.1 s.
