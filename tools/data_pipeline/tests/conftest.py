@@ -82,7 +82,14 @@ DECLARED_SKIP_REASONS = (
 # ENDF/B-VIII.0 subset). That 170 is P1's 137 plus the nine cases of
 # test_committed_neutron.py, which had never run before P2 made the file
 # collectable, plus test_suite_floor.py's twenty-four.
-PASSED_FLOOR = 170
+#
+# 2026-09-23, Phase 10 P5, same configuration (numpy 1.26.4 + pytest 9.1.1,
+# Python 3.12, no raw data, no openmc): 257 passed, 10 skipped (3 for missing
+# raw EPICS2017 data - the photon, electron and relaxation rebuild cases - and
+# the same 7 for the ENDF/B-VIII.0 subset). The 87 new passes are
+# test_canonical.py's 54, test_canonical_arithmetic.py's 31 and the two exact
+# checks of the stored logs in test_committed_binaries.py.
+PASSED_FLOOR = 257
 
 
 @pytest.fixture(scope="session")
