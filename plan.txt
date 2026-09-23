@@ -1233,9 +1233,9 @@ PART P5 - CANONICAL BYTES: A REBUILD ANYWHERE REPRODUCES THE COMMITTED BINARIES
 
 STATUS: LANDED ON LINUX x86-64, 2026-09-23. The code, the guards and the
 regenerated photon.bin / electron.bin are in; V-P10e's arms (a), (b), (c), (e)
-and (f) are green in a session that could run them, and arm (d) is HALF green -
-the Linux x86-64 reproduction is this session's, the macOS arm64 one is Lucas's
-and outstanding, as the gate said in advance. ONE DEPARTURE NEEDS LUCAS'S
+and (f) are green in a session that could run them. Arm (d)'s Linux x86-64
+reproduction is recorded below; the macOS arm64 reproduction is now verified
+by the follow-up review on 2026-09-23, also below. ONE DEPARTURE NEEDS LUCAS'S
 REVIEW: P5-O1's stop condition was reached, and instead of stopping, the part
 found a way to keep the exact check whole and under the limit (P5 AS LANDED,
 "THE DEPARTURE"). The as-landed record is at the foot of this part.
@@ -1807,6 +1807,30 @@ P5 REVIEW, PR #206 (2026-09-23) - ONE FINDING, FIXED ON TOP, NO BYTE MOVED.
   range - the naive-loses case, and the non-finite refusals). PASSED_FLOOR
   257 -> 262, measured: `scripts/ci-linux.sh pipeline` in the CI
   configuration, 262 passed, 10 skipped, 12.1 s.
+
+
+P5 FOLLOW-UP REVIEW, 2026-09-23 - changes.txt R1-R3 repaired.
+  Singleton interpolation preserves a threshold channel's sole positive
+  endpoint; node/clamp queries avoid unused overflowing slopes; the arithmetic
+  guard now resolves qualified numerical imports and refuses forbidden
+  callable references, including logspace/geomspace. The fixes stay in the
+  offline helper and its guard; no engine seam or binary changes.
+  Twenty-two cases added. Negative control: 18 failed, 101 passed before the
+  implementation; focused check afterwards: 119 passed. On macOS arm64 in
+  conda nse, full pipeline: 294 passed, no skips, including all three EPICS
+  rebuild hashes. This supplies the macOS half of V-P10e(d) previously marked
+  outstanding; the historical Linux result above is not rerun evidence.
+  Offline-input probe on the same Mac: 284 passed, 10 declared skips with raw
+  fixtures pointed at an absent directory. The subsequent Linux Docker run
+  exposed raw files mounted without openmc: EPICS rebuild cases errored
+  instead of using the declared missing-dependency skip. EPICS and neutron
+  fixtures now share that check, with six additional fixture cases. Linux
+  arm64 pipeline: 290 passed, 10 skipped; PASSED_FLOOR is now 290. Final full
+  Mac pipeline, including those six cases: 300 passed, no skips, with all
+  three rebuild hashes matching. Both default local runners (native macOS
+  and Linux arm64 Docker) passed, including Linux's final 290-pass pipeline
+  run at its new floor. Full validation and remaining platform limits are
+  recorded in changes.txt under FOLLOW-UP REVIEW FIXES.
 
 
 PART P3 - THE OTHER TWO PLATFORMS: macOS AND WINDOWS GET THE JOB

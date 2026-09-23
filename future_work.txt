@@ -47,7 +47,7 @@ Status:   open, not blocking today. Part A open and unscheduled; Part B
           (Phase 10 P3). The third "done" clause (a rebuild anywhere
           reproduces the committed bytes) is met BY CONSTRUCTION for photon,
           electron and relaxation since 2026-09-23 (Phase 10 P5); reproduced on
-          Linux x86-64, the second platform (macOS arm64) still outstanding.
+          Linux x86-64 and macOS arm64 (P5 follow-up review, changes.txt).
 Owner:    unassigned
 Raised:   2026-07-26 (Phase 9 G1 review)
 See also: tools/data_pipeline/README.md "Platform support", rough_plan.txt
@@ -260,11 +260,12 @@ the design has to have an answer to.
   operations, a correctly rounded sum - through
   tools/data_pipeline/data_pipeline/canonical.py, and photon.bin and
   electron.bin were regenerated that way (relaxation.bin stores no computed
-  value and came out byte-identical). REPRODUCED SO FAR ON ONE PLATFORM, the
-  Linux x86-64 session that regenerated them, where test_determinism.py's
-  three rebuilds match the committed hashes; the clause asks for a SECOND, and
-  that is Lucas's macOS arm64 run of the same tests (plan.txt V-P10e(d)),
-  outstanding. Windows cannot rebuild until Part A moves, so there the claim
+  value and came out byte-identical). REPRODUCED ON TWO PLATFORMS: the
+  original Linux x86-64 session and the macOS arm64 follow-up review on
+  2026-09-23. On the Mac, all three EPICS rebuild hashes match after the R1-R3
+  repairs, in a 300-pass full pipeline run in conda nse (changes.txt). This
+  supplies plan.txt V-P10e(d)'s second-platform check. Windows cannot rebuild
+  until Part A moves, so there the claim
   rests on construction plus the exact offline check of the stored logs, which
   needs no openmc and runs wherever the suite does. The neutron libraries were
   already reproducible - no neutron array is computed from a transcendental
