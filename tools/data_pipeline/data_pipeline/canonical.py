@@ -35,11 +35,12 @@ HOW `log` IS CORRECTLY ROUNDED, AND WHY IT IS NOT SIMPLY `decimal`
 
 The design (P5-D3) was `float(Context(prec=50).ln(Decimal(x)))` element-wise.
 That is correct, and it is what `_decimal_round` below still does - but at
-~55 us per value it made the suite's exact check of the committed logs cost
-~103 s over photon.bin's and electron.bin's 1,885,080 distinct values, which is
-past the 60 s at which P5-O1 says to stop rather than sample (measured
-2026-09-23, Linux x86-64; plan.txt P5 AS LANDED). So `log` is the classical
-two-step correctly-rounded evaluation (Ziv's strategy, as in CRlibm):
+~55 us per value (measured on a 20,000-value sample, Linux x86-64, 2026-09-23)
+the suite's exact check of the committed logs would cost ~103 s over
+photon.bin's and electron.bin's 1,885,080 distinct values, past the 60 s at
+which P5-O1 says to stop rather than sample (plan.txt P5 AS LANDED). So `log`
+is the classical two-step correctly-rounded evaluation (Ziv's strategy, as in
+CRlibm):
 
   1. A FAST PATH, vectorised, built from nothing but the operations above: the
      log in double-double arithmetic (about 100 bits), with an error bound, and
@@ -58,9 +59,10 @@ WHY THE ROUNDING TEST MAKES THIS RIGOROUS rather than merely accurate: a result
 is returned only when the WHOLE interval [approximation - bound, approximation +
 bound] rounds to one double. The decimal path's bound is exact (half a unit in
 the last of `prec` digits, since `ln` is correctly rounded there), so it does
-not rest on the published worst cases for double-precision log (Lefevre and
-Muller put the hardest ~2**-118 from a rounding boundary) that the design
-leaned on - a value that close simply costs a higher precision. The fast path's
+not rest on the published worst cases for double-precision log that the design
+leaned on (it cited Lefevre and Muller's search, hardest case ~2**-118 from a
+rounding boundary - a literature figure, never verified here); a value that
+close would simply cost a higher precision. The fast path's
 bound is `_DD_REL_ERR`, argued at its definition with a wide margin and checked
 against the decimal path in the tests.
 """

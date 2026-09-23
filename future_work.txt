@@ -44,7 +44,10 @@ FW-1  THE OFFLINE DATA PIPELINE DOES NOT RUN EVERYWHERE, AND CI NEVER RUNS IT
 -------------------------------------------------------------------------------
 Status:   open, not blocking today. Part A open and unscheduled; Part B
           CLOSED ON LINUX 2026-09-22 (Phase 10 P2), macOS/Windows still open
-          (Phase 10 P3).
+          (Phase 10 P3). The third "done" clause (a rebuild anywhere
+          reproduces the committed bytes) is met BY CONSTRUCTION for photon,
+          electron and relaxation since 2026-09-23 (Phase 10 P5); reproduced on
+          Linux x86-64, the second platform (macOS arm64) still outstanding.
 Owner:    unassigned
 Raised:   2026-07-26 (Phase 9 G1 review)
 See also: tools/data_pipeline/README.md "Platform support", rough_plan.txt
@@ -250,6 +253,22 @@ end. It is the same class of problem as the pow() portability bug fixed in the
 G1 review (docs/edge_cases.txt): the moment a committed artefact is compared
 against a freshly computed one, "which platform computed it" becomes a question
 the design has to have an answer to.
+
+  THE THIRD CLAUSE, ANSWERED FOR THE EPICS LIBRARIES (Phase 10 P5,
+  2026-09-23). The answer is "no platform": every number the writers store is
+  defined by a standard - correctly rounded logs and exps, separate IEEE
+  operations, a correctly rounded sum - through
+  tools/data_pipeline/data_pipeline/canonical.py, and photon.bin and
+  electron.bin were regenerated that way (relaxation.bin stores no computed
+  value and came out byte-identical). REPRODUCED SO FAR ON ONE PLATFORM, the
+  Linux x86-64 session that regenerated them, where test_determinism.py's
+  three rebuilds match the committed hashes; the clause asks for a SECOND, and
+  that is Lucas's macOS arm64 run of the same tests (plan.txt V-P10e(d)),
+  outstanding. Windows cannot rebuild until Part A moves, so there the claim
+  rests on construction plus the exact offline check of the stored logs, which
+  needs no openmc and runs wherever the suite does. The neutron libraries were
+  already reproducible - no neutron array is computed from a transcendental
+  (Phase 10 P1's sweep) - and were not rebuilt.
 
 
 -------------------------------------------------------------------------------
