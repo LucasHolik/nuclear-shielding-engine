@@ -93,7 +93,13 @@ DECLARED_SKIP_REASONS = (
 # 2026-09-23, P5 review (PR #206), same configuration: 262 passed, 10 skipped.
 # The five new passes are test_canonical.py's exact_sum cases, added when
 # math.fsum was replaced (see canonical.exact_sum).
-PASSED_FLOOR = 262
+# 2026-09-23, P5 follow-up review, macOS arm64, Python 3.12.13 + numpy 1.26.4:
+# 284 passed, 10 skipped with raw-data fixtures pointed at an absent directory.
+# The 22 additions cover singleton/node interpolation, a threshold channel,
+# qualified numerical imports, forbidden callable references and safe aliases.
+# The rebuilt Linux arm64 CI image then measured 290 passed, 10 skipped after
+# six fixture cases pinned the raw-files-present / openmc-absent combination.
+PASSED_FLOOR = 290
 
 
 @pytest.fixture(scope="session")
@@ -121,6 +127,7 @@ def raw_dir() -> Path:
     # (EADL) too, and `fetch` brings the three together.
     if not all((RAW_DIR / name).exists() for name in _EPICS2017_FILES):
         pytest.skip(SKIP_NO_RAW)
+    _require_openmc()
     return RAW_DIR
 
 
@@ -138,6 +145,12 @@ def neutron_lib_dir() -> Path:
     lib = RAW_DIR / "endfb-viii.0-hdf5"
     if not (lib / "neutron" / "H1.h5").exists():
         pytest.skip(SKIP_NO_NEUTRON_LIB)
+    _require_openmc()
+    return lib
+
+
+def _require_openmc() -> None:
+    """Both raw-data families need the optional reader, even in a mounted cache."""
     # Not pytest.importorskip: its reason text is pytest's own phrasing and
     # changes between releases, and the floor below compares skip reasons
     # against the strings THIS file raises. A declared reason has to be one we
@@ -146,7 +159,6 @@ def neutron_lib_dir() -> Path:
         import openmc.data  # noqa: F401
     except ImportError:
         pytest.skip(SKIP_NO_OPENMC)
-    return lib
 
 
 # --- a Git LFS pointer is a broken checkout, not absent data -----------------
