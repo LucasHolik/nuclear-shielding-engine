@@ -188,10 +188,27 @@ def test_exp_of_zero_is_one():
     assert canonical.exp(np.array([0.0]))[0] == 1.0
 
 
-@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan, 710.0])
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan, 710.0, 1e5])
 def test_exp_refuses_non_finite_input_and_overflow(bad):
+    """1e5 overflows `decimal`'s own exponent range too, and must still be the
+    same ValueError rather than decimal's Overflow."""
     with pytest.raises(ValueError, match="exp"):
         canonical.exp(np.array([1.0, bad]))
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_rounding_interval_of_the_largest_double_is_finite(sign):
+    """Reals from max + ulp/2 outward round to infinity, so that is the outer
+    boundary - not the 'midpoint' with infinity, which would let a result that
+    overflows be returned as the largest double."""
+    exact = Context(prec=2000)
+    top = sign * 1.7976931348623157e308
+    half_ulp = Decimal(sign * 2.0**970)  # the top binade's ulp is 2**971
+    lo, hi = canonical._rounding_interval(top)
+    outer, inner = (hi, lo) if sign > 0 else (lo, hi)
+    assert outer.is_finite()
+    assert outer == exact.add(Decimal(top), half_ulp)
+    assert inner == exact.subtract(Decimal(top), half_ulp)
 
 
 # --- interp -------------------------------------------------------------------

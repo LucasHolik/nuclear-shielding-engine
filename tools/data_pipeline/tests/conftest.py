@@ -99,7 +99,13 @@ DECLARED_SKIP_REASONS = (
 # qualified numerical imports, forbidden callable references and safe aliases.
 # The rebuilt Linux arm64 CI image then measured 290 passed, 10 skipped after
 # six fixture cases pinned the raw-files-present / openmc-absent combination.
-PASSED_FLOOR = 290
+# 2026-09-23, P5 second review, Linux x86-64 container, Python 3.12 + numpy
+# 1.26.4 + pytest 9.1.1, no raw data, no openmc: 308 passed, 10 skipped. The
+# 18 additions: 15 arithmetic-guard cases (scipy, statistics, cmath, operator,
+# builtin sum as a value, and the numpy reductions/transcendentals the list
+# missed) and 3 canonical cases (exp overflowing decimal's own range, and the
+# rounding interval of the largest double, both signs).
+PASSED_FLOOR = 308
 
 
 @pytest.fixture(scope="session")
