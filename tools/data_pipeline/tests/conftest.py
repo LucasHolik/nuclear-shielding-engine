@@ -89,7 +89,11 @@ DECLARED_SKIP_REASONS = (
 # the same 7 for the ENDF/B-VIII.0 subset). The 87 new passes are
 # test_canonical.py's 54, test_canonical_arithmetic.py's 31 and the two exact
 # checks of the stored logs in test_committed_binaries.py.
-PASSED_FLOOR = 257
+#
+# 2026-09-23, P5 review (PR #206), same configuration: 262 passed, 10 skipped.
+# The five new passes are test_canonical.py's exact_sum cases, added when
+# math.fsum was replaced (see canonical.exact_sum).
+PASSED_FLOOR = 262
 
 
 @pytest.fixture(scope="session")

@@ -249,7 +249,7 @@ def test_trapz_matches_np_trapz_within_rounding():
 
 def test_trapz_sums_exactly_where_naive_summation_does_not():
     """Areas 2**53, 1, 1. Summed left to right, 2**53 + 1 rounds (to even) back
-    to 2**53 twice over; the exact sum 2**53 + 2 is a double, and `fsum`
+    to 2**53 twice over; the exact sum 2**53 + 2 is a double, and `exact_sum`
     returns it. x = 0,1,2,3 and y chosen so the areas are exactly those."""
     x = np.array([0.0, 1.0, 2.0, 3.0])
     y = np.array([2.0**54 - 2.0, 2.0, 0.0, 2.0])
@@ -263,6 +263,60 @@ def test_trapz_sums_exactly_where_naive_summation_does_not():
 def test_trapz_refuses_mismatched_arrays():
     with pytest.raises(ValueError, match=r"canonical\.trapz"):
         canonical.trapz([1.0, 2.0], [1.0])
+
+
+# --- exact_sum ----------------------------------------------------------------
+
+
+def _reference_sum(values) -> float:
+    """An INDEPENDENT route to the correctly rounded sum: every double is an
+    exact decimal, so a Decimal sum at 2000 digits is exact (a finite double
+    has at most ~770 significant digits, and 1,100 of them span the whole
+    range), and float(Decimal) rounds through CPython's string conversion -
+    not through the int / int division `exact_sum` uses."""
+    ctx = Context(prec=2000, Emin=-9999, Emax=9999)
+    total = Decimal(0)
+    for v in values:
+        total = ctx.add(total, Decimal(v))
+    return float(total)
+
+
+def _hard_sums():
+    rng = random.Random(2026)
+    cases = [
+        [2.0**53, 1.0, 1.0],  # naive left-to-right loses both ones
+        [1e308, -1e308, 5e-324],  # total cancellation, then a subnormal
+        [1e16, 1.0, -1e16, 1.0],  # the ones survive only if nothing rounds
+        [0.1] * 10,  # the classic
+        [5e-324] * 7,  # a subnormal result
+        [1.7976931348623157e308, -1.7976931348623157e308, 3.0],
+        [],
+    ]
+    for _ in range(300):
+        n = rng.randint(1, 40)
+        cases.append(
+            [rng.choice((-1.0, 1.0)) * 10.0 ** rng.uniform(-300, 300) for _ in range(n)]
+        )
+    return cases
+
+
+def test_exact_sum_is_the_correctly_rounded_sum():
+    for values in _hard_sums():
+        assert canonical.exact_sum(values) == _reference_sum(values), values
+
+
+def test_exact_sum_catches_what_naive_summation_loses():
+    naive = 0.0
+    for v in (1e16, 1.0, -1e16, 1.0):
+        naive += v
+    assert naive == 1.0  # left to right, the first 1.0 is absorbed
+    assert canonical.exact_sum([1e16, 1.0, -1e16, 1.0]) == 2.0
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan])
+def test_exact_sum_refuses_non_finite(bad):
+    with pytest.raises((ValueError, OverflowError)):
+        canonical.exact_sum([1.0, bad])
 
 
 # --- the decimal path against an independent reference -------------------------

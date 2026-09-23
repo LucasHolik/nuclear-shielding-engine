@@ -1605,8 +1605,9 @@ WHAT THE CHANGE IS.
   * NEW `data_pipeline/canonical.py` (P5-A1): `log`, `exp`, `interp`, `trapz`.
     `exp` is `decimal` only (with a per-call memo); `interp` is separate
     ufunc steps in `np.interp`'s own algebraic form, clamped as `np.interp`
-    is; `trapz` is separate ufunc areas summed by `math.fsum`. `log` is the
-    departure below.
+    is; `trapz` is separate ufunc areas summed by `math.fsum` [REPLACED at
+    the PR #206 review by an exact integer sum - see P5 REVIEW below]. `log`
+    is the departure below.
   * `binfmt.xs_table` and `stopping.py` switched to it (P5-A2) - exactly the
     P5-D4 sites, nothing else in the writers.
   * THE GUARDS (P5-A3): the exact check (two cases in
@@ -1770,6 +1771,42 @@ V-P10e, ARM BY ARM.
 WHAT IS NOT VERIFIED HERE, and a session may not report otherwise: arm (d)'s
 macOS half; any Windows run (P5-O3: by construction plus the exact check, which
 reaches Windows with P3); the hosted `pipeline` job on either Linux runner.
+
+P5 REVIEW, PR #206 (2026-09-23) - ONE FINDING, FIXED ON TOP, NO BYTE MOVED.
+  THE FINDING (a review bot, P2 severity): `math.fsum` is not the
+  platform-independent sum P5-D3 took it for. Python's documentation says that
+  on some non-Windows builds the C library's extended-precision addition can
+  double-round an intermediate sum and change the least significant bit; a
+  recoil spectrum whose area sum sits on such a boundary would then write a
+  host-dependent value into electron.bin's stopping tables. P5-D3's "fsum is
+  correctly rounded and CPython's own" was true of the algorithm and not of
+  every host it runs on. CONFIRMED by reading the documentation; not
+  reproduced, because no host here does extended-precision addition.
+  THE FIX: `canonical.exact_sum`. Every finite double is an integer multiple of
+  2**-1074, so each area becomes an exact Python int, the ints are added
+  exactly, and the total is divided by 2**1074 once - int / int, which CPython
+  rounds correctly in integer code. No floating-point addition is left in the
+  sum. `trapz` uses it; `math.fsum` joins the NOT-allowed list in
+  canonical.py's docstring (the static guard already refused it).
+  MEASURED: 940,098 areas over 21,976 trapz calls in the electron build, 0.4 s
+  (fsum: 0.02 s); identical to fsum on every one of those calls on this x86-64
+  host; and the electron rebuild still reproduces the committed payload hash
+  (full suite with raw data: 265 passed, 7 skipped), so electron.bin, its
+  manifest and the reports stand as committed.
+  THE SAME QUESTION, ASKED OF THE REST OF THE MODULE, because the finding's
+  class is wider than one call: the separate-IEEE-operation rule and `log`'s
+  double-double fast path also assume binary64 arithmetic WITHOUT
+  extended-precision intermediates. That holds on SSE2 (every x86-64) and
+  AArch64 - the only architectures this project builds for - and not on
+  32-bit x87. It is now stated in canonical.py as the module's one host
+  assumption, rather than left implicit. `decimal` needs no such assumption,
+  and the exact interval test means a wrong float conversion there could only
+  raise, never return a wrong value.
+  CASES: test_canonical.py 54 -> 59 (exact_sum against an independent exact
+  Decimal sum over 307 cases - total cancellation, subnormal results, the full
+  range - the naive-loses case, and the non-finite refusals). PASSED_FLOOR
+  257 -> 262, measured: `scripts/ci-linux.sh pipeline` in the CI
+  configuration, 262 passed, 10 skipped, 12.1 s.
 
 
 PART P3 - THE OTHER TWO PLATFORMS: macOS AND WINDOWS GET THE JOB
