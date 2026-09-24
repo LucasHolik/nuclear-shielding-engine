@@ -8,16 +8,20 @@ of every module on the path from an evaluated file to a `.bin`, flagging with
 file:line any of
 
   * a transcendental from numpy, `math` or `cmath` (log, exp, power, the trig
-    family, sinc, i0), including NumPy's power-based logspace/geomspace grid
-    constructors;
+    family, sinc, i0, hypot and math.dist), including NumPy's power-based
+    logspace/geomspace grid constructors;
   * `np.interp` or `np.trapz`, whose C loops fix an evaluation order or an
     expression shape that is the build's business rather than a standard's;
   * a floating reduction - `np.sum` and its relatives (trace, the dot and
     matrix-vector family, correlate, cov, polyfit), the same as array
-    METHODS (`a.sum()`), a ufunc's `.reduce`/`.accumulate`, builtin `sum`
-    (its algorithm changed in Python 3.12), `math.fsum`;
-  * the `**` and `@` operators, their `operator` spellings and builtin `pow`,
-    which reach libm's pow and a BLAS respectively;
+    METHODS (`a.sum()`, or `a.sum` taken as a value), a ufunc's
+    `.reduce`/`.accumulate`, builtin `sum` (its algorithm changed in Python
+    3.12), `math.fsum`;
+  * numpy's linalg, fft and polynomial namespaces whole, and the names that
+    reach LAPACK or BLAS under another spelling (roots, poly, polymul, the matrix
+    class, whose `*` is a matrix product);
+  * the `**` and `@` operators, their `operator` and dunder-method spellings
+    and builtin `pow`, which reach libm's pow and a BLAS respectively;
   * ANY name from `scipy` or `statistics`: neither's numerics are defined by
     a standard, and scipy is installed wherever a build runs (openmc needs it).
 
@@ -81,7 +85,7 @@ _TRANSCENDENTALS = {
     "arcsin", "arccos", "arctan", "arctan2", "sinh", "cosh", "tanh", "asinh",
     "acosh", "atanh", "arcsinh", "arccosh", "arctanh", "hypot", "cbrt",
     "logaddexp", "logaddexp2", "erf", "erfc", "gamma", "lgamma",
-    "logspace", "geomspace", "sinc", "i0",
+    "logspace", "geomspace", "sinc", "i0", "dist",
 }  # fmt: skip
 _REDUCTIONS = {
     "sum", "nansum", "mean", "nanmean", "average", "prod", "nanprod", "cumsum",
@@ -93,6 +97,20 @@ _REDUCTIONS = {
 }  # fmt: skip
 _UFUNC_REDUCERS = {"reduce", "accumulate", "reduceat"}
 _BANNED = _TRANSCENDENTALS | _REDUCTIONS
+# Numerical namespaces refused whole: LAPACK / BLAS / FFT kernels, and
+# numpy.polynomial, whose .fit and roots are a LAPACK least-squares and an
+# eigensolve.
+_REFUSED_NAMESPACES = {"linalg", "fft", "polynomial"}
+# numpy names whose work is a LAPACK or BLAS kernel under another name: roots
+# (an eigensolve), poly and polymul (eigvals, or convolve's dot loop), and the
+# matrix class, whose `*` is a matrix product.
+_NUMPY_KERNELS = {"roots", "poly", "polymul", "matrix", "asmatrix", "bmat"}
+# The dunder spellings of the ** and @ operators, called as methods.
+_DUNDER_OPERATORS = {
+    "__pow__", "__rpow__", "__ipow__", "__matmul__", "__rmatmul__", "__imatmul__",
+}  # fmt: skip
+# Attribute names refused on an object the scan cannot resolve (an array).
+_METHODS = _REDUCTIONS | _DUNDER_OPERATORS
 # Modules whose names above are checked. cmath is math's complex twin, with
 # the same libm underneath.
 _NUMERIC_ROOTS = ("numpy", "math", "cmath")
@@ -144,8 +162,14 @@ def _forbidden(target: str) -> bool:
         return True
     if parts[0] == "operator":
         return parts[-1] in _OPERATOR_BANNED or "*" in parts
-    return parts[0] in _NUMERIC_ROOTS and (
-        parts[-1] in _BANNED or "linalg" in parts or "fft" in parts or "*" in parts
+    if parts[0] not in _NUMERIC_ROOTS:
+        return False
+    # Any component, not only the last: np.log.__call__ is still np.log.
+    tail = set(parts[1:])
+    return bool(
+        "*" in tail
+        or tail & (_BANNED | _REFUSED_NAMESPACES)
+        or (parts[0] == "numpy" and tail & _NUMPY_KERNELS)
     )
 
 
@@ -197,7 +221,7 @@ def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
                     continue  # the allowed place, whatever the function is called
                 if f.attr in _UFUNC_REDUCERS:
                     flag(node, f"a ufunc .{f.attr}()")
-                elif not target and f.attr in _REDUCTIONS:
+                elif not target and f.attr in _METHODS:
                     flag(node, f"the .{f.attr}() array method")
         elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(
             node.ctx, ast.Load
@@ -216,6 +240,15 @@ def scan(source: str, filename: str) -> list[tuple[int, str, str]]:
                 flag(node, f"reference to {target}")
             elif isinstance(node, ast.Name) and not target and node.id in _BUILTINS:
                 flag(node, f"reference to builtin {node.id}")
+            elif (
+                isinstance(node, ast.Attribute)
+                and not target
+                and node.attr in _METHODS
+                and _root_name(node) != "canonical"
+            ):
+                # `total = arr.sum` hides the later call exactly as `np.sum`
+                # taken as a value would.
+                flag(node, f"reference to the .{node.attr} array method")
     return sorted(found)
 
 
@@ -293,6 +326,18 @@ FLAGGED = [
     "import numpy as np\ny = np.polyfit(x, y, 2)",
     "import numpy as np\ny = np.cumulative_sum(x)",
     "import numpy as np\ny = np.correlate(a, b)",
+    "import math\nd = math.dist(p, q)",
+    "import numpy as np\nr = np.roots(c)",
+    "import numpy as np\np = np.poly(r)",
+    "import numpy as np\np = np.polymul(a, b)",
+    "import numpy as np\nf = np.polynomial.Polynomial.fit(x, y, 3)",
+    "from numpy.polynomial import Polynomial\nf = Polynomial.fit(x, y, 3)",
+    "import numpy as np\ny = np.asmatrix(a) * np.asmatrix(b)",
+    "total = values.sum\ny = total()",
+    "f = arr.mean\ny = f()",
+    "import numpy as np\ny = np.log.__call__(x)",
+    "y = x.__pow__(2)",
+    "y = a.__matmul__(b)",
     "import numpy as xp\ny = xp.log10(x)",
     "import math\ny = math.log(x)",
     "import math\ny = math.fsum(x)",
@@ -312,6 +357,8 @@ CLEAN = [
     "import numpy as np\nroot = np.sqrt\ny = root(x)",
     "from . import canonical\ny = canonical.log(x)",
     "from . import canonical\ny = canonical.exp(canonical.interp(a, b, c))",
+    "from . import canonical\nintegrate = canonical.trapz\ny = integrate(v, x)",
+    "import numpy as np\ny = np.polyder(c) + np.asarray(m).max()",
     "import numpy as np\ny = np.sqrt(x) + np.abs(x) - np.max(x) * np.diff(x) / 2.0",
     "import numpy as np\nj = np.searchsorted(xs, x); u = np.unique(np.concatenate(a))",
     "import math\ny = math.sqrt(x) + math.nextafter(x, 0.0) + math.isfinite(x)",
