@@ -193,8 +193,14 @@ def child_env(environ: dict[str, str]) -> dict[str, str]:
     "…") is cp1252-encodable, so this is insurance. It is NOT `PYTHONUTF8`,
     which would change how files are READ and so mask the defect
     test_text_encoding.py exists to catch (P3-D3).
+
+    AN INHERITED `PYTHONUTF8` IS REMOVED, for the same reason. A Windows
+    developer who exports it globally would otherwise run the whole suite in
+    UTF-8 mode and see green on exactly the locale-dependent read the Windows
+    arm exists to find; setting it and inheriting it mask the defect alike.
     """
     env = dict(environ)
+    env.pop("PYTHONUTF8", None)
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = (
         str(PIPELINE_DIR) if not existing else str(PIPELINE_DIR) + os.pathsep + existing

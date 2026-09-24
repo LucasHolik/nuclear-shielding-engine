@@ -2883,6 +2883,34 @@ WHAT P3-O1..O6 STAND AT. Unchanged by this session: O1's Windows and hosted
 half, O2's "glibc CP1252 is an emulation", O3 (still seven `.astype(int)`
 sites), O4, O5 and O6 are exactly as written above. O6 is still Lucas's call.
 
+P3 REVIEW, 2026-09-24 - V1-V3 repaired, no byte moved.
+  Every P3 change re-read against the design rule and changes.txt's claims
+  (13 reads in 8 files, 40 + 18 cases, floor 380, parity) - those hold. Three
+  places where the code did less than its own comments said:
+  V1: the encoding scan accepted `newline=None` on a text write, in both
+  spellings (`.write_text(..., newline=None)`, `open(p, "w", ...,
+  newline=None)`). None is the os.linesep default - CRLF on Windows - so it is
+  the one value the newline rule exists to exclude, and the scan already
+  treated `encoding=None` as absent for the same reason. Now absent on a write
+  too; on a read None is universal newlines and stays clean. HEAD's scan
+  flagged 0 of the 2; 2 FLAGGED cases and 1 CLEAN. No tree site used it.
+  V2: run_suite.child_env refused to SET PYTHONUTF8 (it would mask the cp1252
+  defect) but passed an INHERITED one straight through, so a Windows developer
+  with it exported globally ran the suite in UTF-8 mode; the test asserting
+  its absence fed an environment without it and could not fail. It is now
+  removed, and the test feeds PYTHONUTF8=1.
+  V3: ci.yml's install step said no `shell: bash` was needed because its
+  commands read the same in pwsh. They do, but pwsh reports only the LAST
+  native command's status, so a failed wheel install on windows-latest was
+  hidden by a green `-e` line and surfaced a step later. `shell: bash` now,
+  the CLI step's precedent. NOT verified hosted.
+  Measured: Linux x86-64, Python 3.12 + numpy 1.26.4: 383 passed, 10 skipped,
+  floor 383, including with PYTHONUTF8=1 exported; ci parity ok.
+  LEFT AS IS: ci-windows.bat with PYTHON set WITH quotes (`set
+  PYTHON="C:\...\python.exe"`) doubles them and is refused as "did not run",
+  a misleading message on a refusal that is still correct; the documented
+  forms work, and editing a file no cmd here can run was not worth it.
+
 
 PART P4 - FW-1 PART A: THE PIPELINE DOES NOT INSTALL ON WINDOWS (ROUGH)
 =======================================================================

@@ -303,3 +303,33 @@ P3 is IMPLEMENTED, not CLOSED. It stays in plan.txt until these are recorded:
     PyPI.
   * P3-O6 is still Lucas's call: whether the P5 follow-up macOS run already
     satisfies V-P10a's macOS arm.
+
+
+REVIEW FIXES (2026-09-24, V1-V3)
+--------------------------------
+
+A re-read of every P3 change. The counts above hold (13 reads in 8 files,
+40 + 18 cases, floor 380), ci parity is ok, and no engine or physics code is
+touched. Three places did less than their own comments said:
+
+  * V1: THE ENCODING SCAN ACCEPTED `newline=None` ON A WRITE, in both
+    spellings. None is the os.linesep default - CRLF on Windows - so it is the
+    value the newline rule exists to exclude, and `encoding=None` was already
+    treated as absent for the same reason. Now absent on a write; on a read it
+    stays clean. HEAD's scan flagged 0 of 2. Three new cases.
+  * V2: THE WRAPPER PASSED AN INHERITED PYTHONUTF8 THROUGH. Its docstring
+    refuses to set it because UTF-8 mode masks the cp1252 defect, but a
+    developer with it exported got UTF-8 mode anyway, and the test asserting
+    its absence never fed it one. It is now removed from pytest's environment,
+    and the test feeds PYTHONUTF8=1.
+  * V3: ci.yml's install step ran two commands under pwsh on windows-latest,
+    which reports only the last one's exit status, so a failed wheel install
+    was hidden until the next step. It now runs under `shell: bash`, the CLI
+    step's precedent. Not verified hosted.
+
+Measured here (Linux x86-64, Python 3.12 venv, numpy 1.26.4, pytest 9.1.1,
+committed binaries LFS-fetched): 383 passed, 10 skipped, floor 383 - also with
+PYTHONUTF8=1 exported. PASSED_FLOOR 380 -> 383.
+
+NOT RUN HERE: macOS, Windows, the hosted workflow, the C++ suite (nothing C++
+changed).
