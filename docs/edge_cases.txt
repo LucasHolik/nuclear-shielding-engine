@@ -2485,10 +2485,11 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   the jobs are not all on all platforms: app-smoke is Linux-only (it needs a
   window server, and the reason is written out at the job), lint is x86-64
   Linux only (its three tools read committed text and give the same verdict
-  everywhere, so a second architecture buys nothing), and pipeline has no
-  windows-arm64 runner (numpy 1.26.4, the pin, has no win_arm64 wheel - Phase
-  10 P3-D1, at the job). `app-smoke` + `windows-x64`, `lint` + `linux-arm64`
-  or `pipeline` + `windows-arm64` therefore select nothing at all.
+  everywhere, so a second architecture buys nothing). `app-smoke` +
+  `windows-x64` or `lint` + `linux-arm64` therefore select nothing at all.
+  [AMENDED at Phase 10 P4b, 2026-09-24: this listed a third pair, `pipeline` +
+  `windows-arm64`, while numpy 1.26.4 had no win_arm64 wheel (P3-D1). P4b moved
+  the pin and added the label, so that pair now runs.]
   GitHub's answer to a job whose `if:` is false is to mark it SKIPPED, and a
   run every one of whose jobs skipped reports SUCCESS.
   ACCEPTABLE, because it is refused rather than lived with: the `verdict` job

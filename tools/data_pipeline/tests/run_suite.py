@@ -26,8 +26,8 @@ WHAT IT DOES, in order:
      under the interpreter it is about to refuse;
   3. prints ONE line saying what it is about to test: the interpreter's path,
      version and `platform.machine()`, and the pinned packages' versions - so
-     an x64 Python emulated on a Windows-on-ARM box says `AMD64` in the log
-     (P3-D6);
+     a Windows-on-ARM log says whether it ran the native arm64 Python
+     (`ARM64`) or an emulated x64 one (`AMD64`) (P3-D6, P4-B4);
   4. runs `python -m pytest tools/data_pipeline/tests [args]` from the repo
      root, with an ABSOLUTE `tools/data_pipeline` prepended to PYTHONPATH and
      `PYTHONIOENCODING=utf-8`, and exits with pytest's status.
@@ -162,9 +162,8 @@ def remedy(system: str, pins: Declared) -> str:
             "      py -3.12 -m venv .venv\n"
             f"      .venv\\Scripts\\{INSTALL}\n"
             "      set PYTHON=.venv\\Scripts\\python.exe\n"
-            "  On Windows on ARM there is no arm64 numpy "
-            f"{pins.numpy} wheel: install the x64 Python 3.12, which runs "
-            "emulated and tests the x64 C runtime rather than arm64's."
+            "  On Windows on ARM use the native arm64 Python 3.12: every "
+            "dependency has a win_arm64 wheel (Phase 10 P4b)."
         )
     else:
         text = (

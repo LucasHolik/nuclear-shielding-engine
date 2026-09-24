@@ -36,10 +36,10 @@ rem     .venv\Scripts\pip install -e "tools/data_pipeline[test]"
 rem     set PYTHON=.venv\Scripts\python.exe
 rem A bare `python` may be the Microsoft Store alias, which runs nothing and
 rem exits 9009; the job says so rather than failing obscurely.
-rem WINDOWS ON ARM: there is no arm64 numpy 1.26.4 wheel, so the job runs there
-rem only under an x64 Python 3.12, EMULATED. That is allowed and is not a
-rem parity gap (parity is per OS), but it tests the x64 C runtime, not arm64's:
-rem the wrapper's first line prints the machine as AMD64, so the log says so.
+rem WINDOWS ON ARM: use the NATIVE arm64 Python 3.12 - since Phase 10 P4b
+rem every dependency has a win_arm64 wheel, so the job tests the arm64 C
+rem runtime. The wrapper's first line prints the machine (ARM64, or AMD64 if an
+rem emulated x64 Python was picked up by mistake), so the log says which ran.
 rem There is no app-smoke job here (CI does not run one on Windows either);
 rem on a desktop you can smoke it by hand, in the scripted form the Linux and
 rem macOS jobs run (Phase 9 G5-D8 - a real run, then a coverage line per panel,
@@ -272,8 +272,8 @@ echo python; relative to the repo root). From the repo root:
 echo     py -3.12 -m venv .venv
 echo     .venv\Scripts\pip install -e "tools/data_pipeline[test]"
 echo     set PYTHON=.venv\Scripts\python.exe
-echo On Windows on ARM use the x64 Python 3.12 (no arm64 numpy 1.26.4 wheel):
-echo it runs emulated and tests the x64 C runtime, and its log says AMD64.
+echo On Windows on ARM use the native arm64 Python 3.12 (every dependency has a
+echo win_arm64 wheel); the log's first line should then say ARM64.
 echo.
 echo Usage:    scripts\ci-windows.bat [options] [job ...]
 echo Jobs:     build-test  engine-headless  debug-build  pipeline  (default: all four)

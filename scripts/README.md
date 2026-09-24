@@ -372,7 +372,7 @@ Build dirs are `build-ci/mac*`, separate from your dev trees.
 openmc included (`PYTHON=<path>`, default `python3`, relative to the repo root).
 The stock `python3` is the Command Line Tools' 3.9 and is **refused** with the
 remedy — that is the expected first run. Either activate an environment that
-already satisfies the pins (a conda env with numpy 1.26.4, openmc 0.15.3 and
+already satisfies the pins (a conda env with numpy 2.5.3, openmc 0.15.3 and
 endf 0.1.12 does; its `python3` then comes first on `PATH`), or build a venv —
 Homebrew's Python is externally managed (PEP 668), and pip builds openmc from a
 git tag, so `git` must be on `PATH` (no compiler is needed):
@@ -419,11 +419,11 @@ py -3.12 -m venv .venv
 set PYTHON=.venv\Scripts\python.exe
 ```
 
-**Windows on ARM:** no numpy 1.26.4 wheel exists for arm64, so install the
-**x64** Python 3.12 — it runs emulated, which is allowed (parity is per OS) but
-tests the x64 C runtime rather than arm64's; the job's first line prints the
-machine as `AMD64` so the log says so. The hosted matrix has no
-`windows-11-arm` arm for the same reason.
+**Windows on ARM:** use the **native arm64** Python 3.12 — since Phase 10 P4b
+every dependency has a `win_arm64` wheel, so the job tests the arm64 C runtime.
+The job's first line prints the machine (`ARM64`, or `AMD64` if an emulated x64
+Python was picked up instead), so the log says which ran. The hosted matrix
+runs it on `windows-11-arm` too.
 
 ```bat
 scripts\ci-windows.bat            :: build-test + engine-headless + debug-build + pipeline

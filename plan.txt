@@ -65,7 +65,8 @@ Non-goals (deferred by decision, not oversight):
 
 Staged P1 (the defect) -> P2 (the Linux leg) -> P5 (canonical bytes) -> P3
 (the other two platforms) -> P4 (Part A proper: designed 2026-09-24 as two
-stages, P4a then P4b; not yet scheduled). P5 runs before
+stages, P4a then P4b; both implemented 2026-09-24, their hardware arms
+outstanding - P4's STATUS). P5 runs before
 P3 and is numbered after P4 because identifiers do not move (P5's heading
 says why). Each part lands with its gates green and every earlier suite
 passing.
@@ -1062,10 +1063,13 @@ are recorded.
 PART P4 - FW-1 PART A: THE PIPELINE INSTALLS ON EVERY PLATFORM
 ===============================================================
 
-STATUS: P4a IMPLEMENTED 2026-09-24 (P4a AS LANDED, at the foot of this part):
-A1-A8 are in and V-P10d's session arms (a)-(c) are green; (d), (e) and (f)
-are Lucas's and outstanding. Scheduled by Lucas the same day ("implement part
-P4"). P4b follows on the same branch (its own record, when it lands).
+STATUS: P4a AND P4b IMPLEMENTED 2026-09-24 (P4a AS LANDED and P4b AS LANDED,
+at the foot of this part), on one branch, in that order. Every session arm of
+V-P10d - (a), (b), (c) and (g) - is green. NOT CLOSED: (d), (e), (f), (h) and
+(i) - the real installs on Windows x86-64, macOS and Windows on ARM, and the
+hosted dispatches - are Lucas's and outstanding, and the part moves to
+plan_finished.txt when they are recorded. Scheduled by Lucas the same day
+("implement part P4").
 
 PREVIOUS STATUS: DESIGNED 2026-09-24, READY TO IMPLEMENT, NOT STARTED, NOT
 SCHEDULED. Scheduling it is Lucas's call; until he makes it, FW-1 Part A stays
@@ -1901,7 +1905,9 @@ with GNU `tar -xJf ... -T <member list>` (the recipe WHOSE EVIDENCE gives). The
 glibc CP1252 locale built with P3's recipe.
 
 ONE COMMIT for P4a, after A1's rebuild had come back identical (the stop
-condition P4-A1 puts before anything else changes).
+condition P4-A1 puts before anything else changes). [AMENDED the same day: it
+shipped a ci.yml that did not load - see "P4a's ONE DEFECT" in P4b AS LANDED,
+fixed by its own commit before P4b's ci.yml change.]
 
 WHAT THE CHANGE IS. No engine file, no committed binary, no CMake target, no
 ctest case, and NO PACKAGE MODULE: nothing under data_pipeline/ changed.
@@ -2038,6 +2044,128 @@ UCRT is still the one host fact not measured, now testable by V-P10d(d). O4:
 the conda route's remedy names openmc 0.15.3 and endf 0.1.12; whether Lucas's
 `nse` env holds them is still not known here. O5: not attempted, above. O6:
 said once in every remedy. O7 is written into FW-1.
+
+
+P4b AS LANDED (2026-09-24)
+--------------------------
+
+WHERE IT RAN. The same container, the same raw data and CP1252 locale as P4a.
+The P4b stack in two venvs: the gate's is FRESH, `pip install
+--only-binary=:all: -e "tools/data_pipeline[test]"` from the P4b pyproject.toml
+(49 s), resolving numpy 2.5.3, pandas 3.0.6, openmc 0.15.3, endf 0.1.12 and
+unpinned scipy 1.18.1, h5py 3.16.0, lxml 6.1.3, matplotlib 3.11.2,
+contourpy 1.4.0; `.venv` was moved onto the new pins by re-running
+setup-cloud-env.sh (36 s - its readiness check refused the old numpy, as
+designed), and kept scipy 1.17.1 because pip upgrades nothing unpinned that is
+already satisfied.
+
+THE DAY'S PINS (P4-D9), re-measured with `pip download --no-deps
+--only-binary=:all: --python-version 3.12 --implementation cp --platform <p>`
+for manylinux_2_28 x86_64 and aarch64, macosx_14_0_arm64, win_amd64 and
+win_arm64: the newest numpy with a cp312 wheel on all five is 2.5.3 and the
+newest pandas 3.0.6 - the design's answer, and PyPI's latest of each - so
+P4b's measurements did not need re-deriving for different versions. The whole
+closure of the P4b venv (36 packages, openmc and setuptools aside) has a wheel
+on all five platforms by the same recipe.
+
+FOUR COMMITS, in the order P4b's preamble asks for:
+  B1  THE READER EDIT, under the P4a pins: `readers._tertiary_designator`
+      (pandas.isna -> 0, a known label -> its designator, anything else ->
+      KeyError), pandas imported function-locally on the file's own P2-D1 rule,
+      and readers.py's stale "does not install on Windows at all" comment
+      corrected. NEW tests/test_relaxation_reader.py, 6 cases over None,
+      float('nan'), math.nan, pandas.NA, "K"/"N1", an unknown label, and a
+      real DataFrame's missing string read back as read_relaxation reads it -
+      measured: pandas 2.2.3 gives None (object dtype), pandas 3.0.6 gives nan
+      (`str` dtype), so that last case is the one the OLD rule fails under
+      pandas 3. Under the P4a pins: 437 passed with the raw data (relaxation
+      rebuild included), 427 passed / 10 skipped in the CI configuration;
+      the 6 cases also green under pandas 3.0.6. Floor 421 -> 427.
+  B2  THE PINS AND THE RENAME: numpy==2.5.3 and pandas==3.0.6 in
+      pyproject.toml (reasons rewritten at the pins) and docker/Dockerfile;
+      the 11 `np.trapz(` calls -> `np.trapezoid(` (annihilation_reference.py
+      1; test_canonical 1, test_e2 2, test_e3 3, test_e4 2, test_e5 2), the
+      case string in test_canonical_arithmetic.py untouched;
+      test_canonical's `..._matches_np_trapz_...` renamed `..._np_trapezoid_...`;
+      canonical.py's and the arithmetic scan's docstrings and the pipeline
+      README say `np.trapezoid`; test_run_suite.py's two numpy-1 assumptions
+      (the pin starts "1.", numpy 2 as the refused example) turned round.
+      requires-python did not move.
+  FIX P4a's ONE DEFECT, its own commit (below).
+  B3-B5 THE HOSTED ARM, THE REMEDIES, THE PROSE, one commit with this record:
+      ci.yml's `pipeline` matrix gains `windows-11-arm`, P3-D1's paragraph is
+      deleted (the header says what replaced it), `verdict` loses the pair,
+      `plan`'s outputs comment names app-smoke and lint as the narrow jobs;
+      run_suite.py's Windows remedy says "use the native arm64 Python 3.12"
+      and its test asserts no x64/emulation advice; ci-windows.bat's header
+      and `:show_help` (CRLF kept), scripts/README.md's "Windows on ARM", the
+      conda-route numpy in ci-mac.sh and scripts/README.md, and the pipeline
+      README's platform and CI sections; CLAUDE.md's "With ONE hole" sentence
+      replaced; FW-1 (status, Part B's hosted arm, what was left of Part A,
+      path (b), mitigation); the dispatch entry in docs/edge_cases.txt
+      amended; rough_plan.txt's PORTABILITY GOAL marked met for the pipeline.
+
+THE GATE, ARM BY ARM, as run in this session.
+  V-P10d(g)  RED BEFORE, re-observed on the day's pins: the P4a tree under the
+             P4b stack (bare pytest; the wrapper would refuse numpy 2.5.3), raw
+             data present - 21 failed, 408 passed, 2 errors. Every one of the
+             21 is `AttributeError: module 'numpy' has no attribute 'trapz'`
+             (test_canonical 1, e2 8, e3 2, e4 2, e5 8 - parametrised cases),
+             and the 2 errors are the electron and relaxation rebuild
+             fixtures' `KeyError: nan` at readers.py's tertiary line. NOTHING
+             ELSE failed: P1's 4-ulp tolerance, P5's exact canonical checks
+             and the ENDF corpus all passed under numpy 2.5.3's `log` here.
+             AFTER, the fresh P4b venv: `build` into a scratch root (2 min 1 s)
+             reproduces all FIVE .bin files byte for byte and every manifest
+             key but `generated`/`pipeline`; the suite through the wrapper with
+             the raw data, 437 passed, 0 skipped, under UTF-8 (169 s) and
+             CP1252 (168 s); in the CI configuration 427 passed, 10 skipped,
+             "suite floor: ok (427 passed, floor 427)", under both locales.
+             The wrapper for real: the P4a venv (numpy 1.26.4) is now refused,
+             "this is numpy 1.26.4, and the pin is numpy==2.5.3", with the
+             remedy. `ci parity` ok (unchanged: 2 legs, 10 jobs, 7 runners);
+             every workflow loads with PyYAML; `scripts/ci-linux.sh lint`
+             green (91.8 s). THE C++ SUITE: `scripts/ci-linux.sh build-test
+             engine-headless debug-build` on the B3-B5 tree: build-test 859/859
+             (232.7 s of ctest), engine-headless 848/848 (214.1 s) with its
+             CSV comparison, debug-build 859/859 (1220.8 s); 28 min in all.
+  V-P10d(h), (i)  OUTSTANDING, LUCAS'S: the native arm64 Python 3.12 install
+             and `scripts\ci-windows.bat pipeline` reporting ARM64 on the
+             Windows VM, and the hosted dispatch on five labels. (d), (e) and
+             (f) from P4a are outstanding too, and a P4b-head dispatch of
+             `jobs=pipeline`, `platforms=all` would answer (f) and (i) at once
+             - but (f) asked about the P4a stack, and whether a P4b run counts
+             for it is Lucas's call.
+
+P4a's ONE DEFECT, FOUND WHILE EDITING P4b AND FIXED BEFORE IT. P4a's new
+install step was `run: pip install --only-binary=:all: -e "..."` - a plain YAML
+scalar containing ": ", which YAML reads as a mapping indicator, so ci.yml did
+not load at all (PyYAML: "mapping values are not allowed here", line 670). Every
+hosted run of the pushed P4a commit would have failed before any job started.
+`ci parity` reads the file with regexes and stayed green, and nothing else in
+the session's evidence parsed the YAML, which is how it got through. The step
+is a block scalar now, with a comment saying why; every workflow is loaded
+with a YAML parser in this record. WORTH A FOLLOW-UP, NOT DONE HERE: a check
+that loads `.github/workflows/*.yml` as YAML (a lint step or a ctest case)
+would have caught it mechanically; that is a new check, outside P4's scope.
+
+DECISIONS MADE WHILE IMPLEMENTING, none of which moves a P4 decision:
+  * THE `pipeline` JOB HAS NO PLATFORM CLAUSE NOW, where P4-B3 said to reduce
+    it to `contains(ubuntu) || contains(macos) || contains(windows)`. With the
+    matrix at the full five that expression is true for every selection the
+    `plan` job accepts, so it would be a clause that can never be false; the
+    job now reads exactly as build-test does, and `plan`'s outputs comment
+    ("platform clauses on the jobs whose matrix is narrower") stays true.
+  * pandas IS FUNCTION-LOCAL in readers.py, where P4-D8 said "readers.py gains
+    a pandas import": a module-scope import would reopen P2-D1's collection
+    failure on a machine without the package's dependencies.
+  * THE READER CASES USE THE `openmc_installed` FIXTURE, so without the
+    package's dependencies they skip with the declared SKIP_NO_OPENMC reason
+    (whose text names the full dependency set) rather than a new undeclared
+    one.
+  * The wrapper still checks numpy, openmc and endf, not pandas: P4-D5 named
+    those three, and the rebuild is what catches a pandas that moves a byte.
+    Noted rather than widened.
 
 
 HOW THE TWO-FILE PLAN IS KEPT

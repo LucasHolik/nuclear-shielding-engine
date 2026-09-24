@@ -39,9 +39,10 @@ rebuild is the check that that line is drawn in the right place.
 
 Since Phase 10 P4a (`future_work.txt` FW-1 Part A) the pipeline **installs with
 no C compiler and no HDF5 development libraries** on **Linux** (x86-64 and
-aarch64), **macOS** (Apple Silicon) and **Windows x86-64**: every dependency
-arrives as a wheel, and openmc itself is pure Python. The CI job installs it
-with `--only-binary=:all:` on all four hosted runners, and
+aarch64), **macOS** (Apple Silicon) and **Windows x86-64** — and, since stage
+P4b, **Windows on ARM**: every dependency arrives as a wheel, and openmc itself
+is pure Python. The CI job installs it with `--only-binary=:all:` on all five
+hosted runners, and
 `tests/test_openmc_install.py` asserts that the installed openmc contains no
 compiled extension module — so "no compiler" is checked, not inferred from a
 green install on a runner that happens to have MSVC.
@@ -53,13 +54,12 @@ Until then it did not install on Windows at all. Measured 2026-08-05 on Python
 file does not exist from openmc 0.15.1 on; `h5py` was never the problem (it has
 wheels for every platform here, `win_arm64` included).
 
-**Windows on ARM is the one platform still waiting**, until stage P4b: the
-pinned `numpy==1.26.4` (and `pandas==2.2.3`) have no `win_arm64` wheel — the
-first numpy with one is 2.3.0 — so there the package installs only into an
-emulated **x64** Python 3.12, which tests the x64 C runtime rather than arm64's,
-and the hosted matrix has no `windows-11-arm` arm. P4b moves those two pins,
-with the measurements. Until then, WSL2 or the Mac side remain the native-arm64
-routes on such a machine.
+**Windows on ARM** was the last platform, and stage P4b closed it: the old pins
+`numpy==1.26.4` and `pandas==2.2.3` had no `win_arm64` wheel (the first numpy
+with one is 2.3.0), so there the package installed only into an emulated x64
+Python. P4b moved them to numpy 2.5.3 and pandas 3.0.6 — the newest releases
+with a cp312 wheel on all five platforms — after the suite and a byte-for-byte
+rebuild had been re-run under them. Use the native arm64 Python 3.12.
 
 **This never blocked anything else.** The pipeline is offline,
 regeneration-only tooling; the engine, tests, and GUI read only the committed
@@ -179,12 +179,12 @@ distribution-sanity sweep against the committed bytes.
 
 ### It runs in CI (Phase 10 P2-P4, `future_work.txt` FW-1)
 
-The `pipeline` job runs this suite on **every OS** — `ubuntu-latest`,
-`ubuntu-24.04-arm`, `macos-latest` and `windows-latest` in
-`.github/workflows/ci.yml`, and locally through `scripts/ci-linux.sh pipeline`,
-`scripts/ci-linux-docker.sh pipeline`, `scripts/ci-mac.sh pipeline` and
-`scripts\ci-windows.bat pipeline`. Not `windows-11-arm`: see _Platform support_
-above. Every caller runs the same one command,
+The `pipeline` job runs this suite on **every OS and both architectures** —
+`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`, `windows-latest` and (since
+P4b) `windows-11-arm` in `.github/workflows/ci.yml`, and locally through
+`scripts/ci-linux.sh pipeline`, `scripts/ci-linux-docker.sh pipeline`,
+`scripts/ci-mac.sh pipeline` and `scripts\ci-windows.bat pipeline`. Every
+caller runs the same one command,
 
 ```sh
 python tools/data_pipeline/tests/run_suite.py [pytest args]
