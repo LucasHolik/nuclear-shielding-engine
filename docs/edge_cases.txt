@@ -1547,6 +1547,12 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   text, and an exemption that stops matching fails. Driven both ways by its own
   cases, and once for real by reverting one site: it named
   tests/test_emit_header.py:33.
+  [AMENDED at the P3 review, 2026-09-24: `newline=None` on a write now counts
+  as absent, as `encoding=None` already did - it is the os.linesep default,
+  i.e. CRLF on Windows, and the scan had accepted it. And the wrapper now
+  removes an inherited PYTHONUTF8 from pytest's environment: its docstring
+  refused to SET it for the masking reason above, but passed one through from
+  the caller's environment, which masks the same way.]
 
 * Phase 10 P5, 2026-09-23 (THE STORED LOGS AND STOPPING VALUES ARE CORRECTLY
   ROUNDED BY CONSTRUCTION, SO A REBUILD ANYWHERE REPRODUCES THE COMMITTED
