@@ -10,11 +10,13 @@
 # are structurally blind to (libc++-only link errors, newer-CMake test
 # discovery).
 #
-# Jobs (default: all four — the three ci.yml runs on macOS, plus app-smoke,
+# Jobs (default: all five — the four ci.yml runs on macOS, plus app-smoke,
 # which ci.yml declares as a local-only macOS gap because a hosted Mac runner
 # has no logged-in GUI session. `lint` is NOT here: ci.yml runs it on ubuntu
-# alone, since both formatters read committed text and give the same verdict
-# on every OS):
+# alone, since its tools read committed text and give the same verdict on
+# every OS. `pipeline` IS, for the opposite reason: the suite's answer depends
+# on the host's libm, numpy's build and the text encoding, so the Mac is a
+# platform under test there, not a second copy of a Linux verdict):
 #     build-test       Release + -Werror, engine + app + tests  (the macOS CI leg)
 #     engine-headless  NSE_BUILD_APP=OFF   (Dependency-Inversion enforcement),
 #                      plus the cross-thread-count CSV comparison (~16 s)
@@ -23,6 +25,27 @@
 #                      drawn (needs a logged-in GUI session: it opens a real
 #                      window briefly)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
+#     pipeline         the offline data pipeline's own pytest suite, against the
+#                      committed binaries (~10 s without the raw data; about a
+#                      minute more with it and openmc, when the three rebuild
+#                      cases run)
+#
+# pipeline needs a Python the package declares (>= 3.10, < 3.13 -
+# tools/data_pipeline/pyproject.toml) with numpy==1.26.4 and pytest, and NOT
+# openmc, which none of its cases needs (those that would, skip with the
+# reason). Set PYTHON=<path> to choose it; the default is `python3`, and a
+# relative path resolves against the repo root. The STOCK `python3` is the
+# Command Line Tools' 3.9 and is REFUSED with the remedy - that is the intended
+# first run, not a bug. Two routes past it: ACTIVATE an environment that
+# already satisfies the pin (a conda env with Python 3.12 and numpy 1.26.4,
+# whose python3 then comes first on PATH), or build a venv from the repo root -
+# Homebrew's Python is externally managed (PEP 668), so pip will not install
+# into it directly:
+#     brew install python@3.12
+#     python3.12 -m venv .venv && .venv/bin/pip install numpy==1.26.4 pytest
+#     PYTHON=.venv/bin/python scripts/ci-mac.sh pipeline
+# (.venv/ is gitignored.) It also needs the committed binaries fetched
+# (`git lfs pull`), not their LFS pointers.
 #
 # Build dirs are nested under build-ci/ (build-ci/mac*), matching the
 # gitignored build*/ pattern, so this never clobbers build/ or build-debug/
@@ -31,8 +54,10 @@
 # Usage:
 #     scripts/ci-mac.sh [options] [job ...]
 #
-# Jobs (default: all four):  build-test  engine-headless  app-smoke  debug-build
-# ('smoke' / 'headless' / 'debug' / 'test' are accepted as short aliases.)
+# Jobs (default: all five):  build-test  engine-headless  app-smoke  debug-build
+#                            pipeline
+# ('smoke' / 'headless' / 'debug' / 'test' / 'pytest' are accepted as short
+# aliases.)
 #
 # Options:
 #     -c, --clean       Delete the ci build dirs first (fresh configure
@@ -74,6 +99,7 @@ while [[ $# -gt 0 ]]; do
     engine-headless|headless) SELECTED="$SELECTED engine-headless" ;;
     app-smoke|smoke)          SELECTED="$SELECTED app-smoke" ;;
     debug-build|debug)        SELECTED="$SELECTED debug-build" ;;
+    pipeline|pytest)          SELECTED="$SELECTED pipeline" ;;
     *) echo "ci-mac.sh: unknown option/job '$1' (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -81,7 +107,7 @@ done
 
 # Default: run every job, in CI order.
 if [[ -z "$SELECTED" ]]; then
-  SELECTED="build-test engine-headless app-smoke debug-build"
+  SELECTED="build-test engine-headless app-smoke debug-build pipeline"
 fi
 
 # After --help so the usage is readable anywhere; the jobs are macOS-only.
@@ -205,6 +231,25 @@ run_debug_build() {
   ctest --test-dir "$DIR_DEBUG" --output-on-failure --parallel "$N"
 }
 
+run_pipeline() {
+  echo "::: pipeline (the offline data pipeline's own pytest suite) :::"
+  # Phase 0 is a PROJECT GATE (CLAUDE.md), and since Phase 10 P3 its suite is
+  # a job on this OS too. THE BODY IS ONE CALL: how many cases must pass and
+  # which skips are legitimate are the SUITE's assertions (conftest.py), and
+  # the interpreter range, the numpy pin and the one line saying what ran are
+  # tools/data_pipeline/tests/run_suite.py's - shared with ci.yml and every
+  # other runner, because `ci parity` compares job NAMES and five copies of
+  # those checks could drift apart in green. What is this script's own is
+  # which interpreter, and saying so when it does not exist.
+  local py="${PYTHON:-python3}"
+  command -v "$py" >/dev/null 2>&1 || {
+    echo "ci-mac.sh: pipeline needs a Python interpreter ('$py' not found)" >&2
+    echo "           (set PYTHON=<path> to choose one; see --help)" >&2
+    exit 1
+  }
+  "$py" tools/data_pipeline/tests/run_suite.py
+}
+
 # shellcheck disable=SC2086  # deliberate word splitting of the job list
 for job in $SELECTED; do
   case "$job" in
@@ -212,6 +257,7 @@ for job in $SELECTED; do
     engine-headless) run_engine_headless ;;
     app-smoke)       run_app_smoke ;;
     debug-build)     run_debug_build ;;
+    pipeline)        run_pipeline ;;
   esac
 done
 echo "==> all selected jobs passed."

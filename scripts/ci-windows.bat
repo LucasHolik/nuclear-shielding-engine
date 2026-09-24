@@ -4,17 +4,40 @@ rem
 rem The Windows leg cannot run in Docker from a Mac or Linux machine:
 rem Windows containers require a WINDOWS host (Docker Desktop on macOS runs
 rem a Linux VM), and even on one, MSVC build containers are heavyweight and
-rem GL support inside them is poor. So run this ON a Windows machine with
-rem Visual Studio (MSVC, "Desktop development with C++") and CMake on PATH.
-rem It reproduces the windows-latest CI leg (build-test: Release + /WX)
-rem plus the Debug and engine-headless jobs, using the Visual Studio
-rem multi-config generator (Release and Debug share one build tree).
+rem GL support inside them is poor. So run this ON a Windows machine. The three
+rem C++ jobs need Visual Studio (MSVC, "Desktop development with C++") and
+rem CMake on PATH; the pipeline job needs neither, and needs a Python in range
+rem instead (below). It reproduces the windows-latest CI leg (build-test:
+rem Release + /WX) plus the Debug, engine-headless and pipeline jobs, using the
+rem Visual Studio multi-config generator (Release and Debug share one tree).
 rem
-rem Jobs (default: all three):
+rem Jobs (default: all four):
 rem     build-test       Release + /WX, engine + app + tests  (the Windows CI leg)
 rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement),
 rem                      plus the cross-thread-count CSV comparison (~16 s)
 rem     debug-build      Debug + /WX (per-history energy-conservation audit)
+rem     pipeline         the offline data pipeline's own pytest suite, against
+rem                      the committed binaries (~10 s without the raw data;
+rem                      about a minute more with it and openmc, when the three
+rem                      rebuild cases run)
+rem
+rem pipeline runs the suite NATIVELY - against the Windows C runtime's log and
+rem the Windows code page, which is what the Linux container cannot stand in
+rem for (Phase 10 P3-D3 was a cp1252 defect invisible on Linux and macOS). It
+rem needs a Python the package declares (>= 3.10, < 3.13) with numpy==1.26.4
+rem and pytest - NOT an install of the package, which fails on native Windows
+rem over openmc's pinned tag (future_work.txt FW-1 Part A). Set PYTHON=<path>;
+rem the default is `python`, and a relative path resolves against the repo
+rem root. From the repo root:
+rem     py -3.12 -m venv .venv
+rem     .venv\Scripts\pip install numpy==1.26.4 pytest
+rem     set PYTHON=.venv\Scripts\python.exe
+rem A bare `python` may be the Microsoft Store alias, which runs nothing and
+rem exits 9009; the job says so rather than failing obscurely.
+rem WINDOWS ON ARM: there is no arm64 numpy 1.26.4 wheel, so the job runs there
+rem only under an x64 Python 3.12, EMULATED. That is allowed and is not a
+rem parity gap (parity is per OS), but it tests the x64 C runtime, not arm64's:
+rem the wrapper's first line prints the machine as AMD64, so the log says so.
 rem There is no app-smoke job here (CI does not run one on Windows either);
 rem on a desktop you can smoke it by hand, in the scripted form the Linux and
 rem macOS jobs run (Phase 9 G5-D8 - a real run, then a coverage line per panel,
@@ -26,7 +49,8 @@ rem separate from any dev tree.
 rem
 rem Usage:
 rem     scripts\ci-windows.bat [options] [job ...]
-rem Jobs:     build-test  engine-headless  debug-build   (aliases: test, headless, debug)
+rem Jobs:     build-test  engine-headless  debug-build  pipeline
+rem           (aliases: test, headless, debug, pytest)
 rem Options:  --clean     delete the ci build dirs first (fresh configure + re-fetch)
 rem           --help      show this help
 rem
@@ -78,6 +102,8 @@ if /i "%~1"=="engine-headless"  (set "JOBS=%JOBS% engine-headless" & goto :next_
 if /i "%~1"=="headless"         (set "JOBS=%JOBS% engine-headless" & goto :next_arg)
 if /i "%~1"=="debug-build"      (set "JOBS=%JOBS% debug-build" & goto :next_arg)
 if /i "%~1"=="debug"            (set "JOBS=%JOBS% debug-build" & goto :next_arg)
+if /i "%~1"=="pipeline"         (set "JOBS=%JOBS% pipeline" & goto :next_arg)
+if /i "%~1"=="pytest"           (set "JOBS=%JOBS% pipeline" & goto :next_arg)
 echo ci-windows.bat: unknown option/job '%~1' (try --help) 1>&2
 exit /b 2
 :next_arg
@@ -85,7 +111,7 @@ shift
 goto :parse_args
 :args_done
 
-if "%JOBS%"=="" set "JOBS=build-test engine-headless debug-build"
+if "%JOBS%"=="" set "JOBS=build-test engine-headless debug-build pipeline"
 
 if "%CLEAN%"=="1" (
   echo ==^> cleaning ci build dirs
@@ -111,6 +137,7 @@ exit /b 0
 if "%~1"=="build-test"      goto :job_build_test
 if "%~1"=="engine-headless" goto :job_engine_headless
 if "%~1"=="debug-build"     goto :job_debug_build
+if "%~1"=="pipeline"        goto :job_pipeline
 echo ci-windows.bat: internal error: unknown job '%~1' 1>&2
 exit /b 2
 
@@ -150,6 +177,43 @@ if errorlevel 1 exit /b 1
 call ctest --test-dir "%DIR_MAIN%" -C Debug --output-on-failure --parallel %N%
 if errorlevel 1 exit /b 1
 exit /b 0
+
+:job_pipeline
+echo ::: pipeline (the offline data pipeline's own pytest suite) :::
+rem Phase 0 is a PROJECT GATE (CLAUDE.md), and since Phase 10 P3 its suite is
+rem a job on this OS too. THE BODY IS ONE CALL: how many cases must pass and
+rem which skips are legitimate are the SUITE's assertions (conftest.py), and
+rem the interpreter range, the numpy pin, PYTHONPATH (whose separator differs
+rem here) and the one line saying what ran are
+rem tools\data_pipeline\tests\run_suite.py's - shared with ci.yml and every
+rem other runner, because `ci parity` compares job NAMES and five copies of
+rem those checks could drift apart in green. What is this file's own: which
+rem interpreter, and the Store-alias check.
+rem
+rem WRITTEN IN GOTO STYLE, NO PARENTHESISED BLOCK, for the portability notes'
+rem reason plus one: %PYTHON% is expanded when a block is PARSED, so a path
+rem under "C:\Program Files (x86)\" would close the block at its own ")".
+if not defined PYTHON set "PYTHON=python"
+call "%PYTHON%" -c "import sys" > nul 2>&1
+if errorlevel 1 goto :pipeline_no_python
+call "%PYTHON%" tools\data_pipeline\tests\run_suite.py
+if errorlevel 1 exit /b 1
+exit /b 0
+
+:pipeline_no_python
+rem ANY failure of a bare `import sys` lands here, not only 9009: that is cmd's
+rem "not recognised" AND the Microsoft Store alias's exit (the WindowsApps
+rem python.exe stub that stands in for a Python not installed), but whether a
+rem `call` hands 9009 through unchanged is cmd-version lore, and an interpreter
+rem that cannot import sys is not one to run the suite under either way.
+set "RC=%ERRORLEVEL%"
+echo ci-windows.bat: pipeline needs a Python interpreter, and "%PYTHON%" did not run 1>&2
+echo   (exit %RC%; 9009 means not on PATH, or the Microsoft Store alias for a 1>&2
+echo   Python that is not installed). From the repo root: 1>&2
+echo       py -3.12 -m venv .venv 1>&2
+echo       .venv\Scripts\pip install numpy==1.26.4 pytest 1>&2
+echo       set PYTHON=.venv\Scripts\python.exe 1>&2
+exit /b 1
 
 :cli_checks
 rem nse_cli against the committed reference scenario (Phase 9 G1-D10):
@@ -195,13 +259,23 @@ rem flaky across cmd implementations.
 echo ci-windows.bat - run the CI jobs natively on Windows (MSVC).
 echo.
 echo Runs the windows-latest CI leg (build-test: Release + /WX) plus the
-echo Debug and engine-headless jobs, via the Visual Studio multi-config
-echo generator. Requires MSVC ("Desktop development with C++") and CMake on
-echo PATH. Windows containers need a Windows host, so no Docker here.
+echo Debug, engine-headless and pipeline jobs, via the Visual Studio
+echo multi-config generator. The three C++ jobs require MSVC ("Desktop
+echo development with C++") and CMake on PATH. Windows containers need a
+echo Windows host, so no Docker here.
+echo.
+echo pipeline needs neither: it needs a Python 3.10-3.12 with numpy==1.26.4 and
+echo pytest, chosen with PYTHON=^<path^> (default: python; relative to the repo
+echo root). From the repo root:
+echo     py -3.12 -m venv .venv
+echo     .venv\Scripts\pip install numpy==1.26.4 pytest
+echo     set PYTHON=.venv\Scripts\python.exe
+echo On Windows on ARM use the x64 Python 3.12 (no arm64 numpy 1.26.4 wheel):
+echo it runs emulated and tests the x64 C runtime, and its log says AMD64.
 echo.
 echo Usage:    scripts\ci-windows.bat [options] [job ...]
-echo Jobs:     build-test  engine-headless  debug-build   (default: all three)
-echo Aliases:  test        headless         debug
+echo Jobs:     build-test  engine-headless  debug-build  pipeline  (default: all four)
+echo Aliases:  test        headless         debug        pytest
 echo Options:  --clean     delete the ci build dirs first (fresh configure)
 echo           --help      show this help
 echo.

@@ -1494,7 +1494,59 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   verified by hand until P3. [AMENDED at P5, 2026-09-23: the determinism
   tests now assert a rebuild ANY platform satisfies - see the next entry. They
   still skip wherever the raw data or openmc is absent, which in CI is
-  everywhere.]
+  everywhere.] [AMENDED at P3, 2026-09-24: macOS and Windows x86-64 now have
+  the job in both halves - ci.yml's macos-latest and windows-latest, ci-mac.sh
+  and ci-windows.bat. Windows on ARM still has no hosted arm, for a wheel
+  reason stated at the job, and runs locally only under an emulated x64
+  Python. What remains "by hand" is that a session cannot run the Mac and
+  Windows halves; see plan.txt P3 for which arms were observed.]
+
+* Phase 10 P3, 2026-09-24 (A UTF-8 FILE READ UNDER WINDOWS' CODE PAGE DECODES
+  SILENTLY INTO THE WRONG TEXT, SO EVERY TEXT READ AND WRITE IN THE PIPELINE
+  NAMES ITS ENCODING): Python's text I/O with no `encoding=` uses the LOCALE's
+  codec - UTF-8 on Linux and macOS, cp1252 on a stock en-GB/en-US Windows host.
+  cp1252 maps almost every byte, so a UTF-8 file does not fail to decode there:
+  it decodes into different characters. The committed header
+  engine/include/nse/data/atomic_weights.hpp carries a "—" (three UTF-8 bytes)
+  on line 3, so under cp1252 test_emit_header read three wrong characters,
+  compared unequal, and reported the header STALE with "regenerate" as the
+  remedy - a platform difference presented as a data defect, Phase 10 P1's trap
+  exactly. The producers had the same accident: `emit-header` on Windows would
+  have written that dash as the single byte 0x97 into a header the C++ build
+  compiles, and every text write there translates "\n" to CRLF. Found and
+  reproduced on Linux before anything ran on Windows, by emulating the code
+  page (a glibc CP1252 locale via localedef): 1 failed, then green after the
+  fix.
+  WHY THE FIX IS AT THE CONTRACT AND NOT IN THE RUNNER: docs/data_format.md
+  section 6 already says the manifests are UTF-8, and the code honoured that
+  only by accident of locale. So every text READ in tools/data_pipeline - the
+  package and its tests - names `encoding="utf-8"`, every text WRITE also names
+  `newline="\n"` (generated artefacts are UTF-8 and LF on every platform), and
+  the one text-mode subprocess names its encoding. `PYTHONUTF8=1` in the runner
+  was ruled out: it would turn the Windows runner green while a Windows
+  developer's bare `pytest` stayed red and their `emit-header` still wrote
+  cp1252 - the runner masking the defect it exists to find. The wrapper does set
+  PYTHONIOENCODING=utf-8, and that is a different thing: it changes how the LOG
+  is written to a pipe, not how any data is read.
+  NO COMMITTED BYTE MOVED: on Linux the explicit arguments name what the locale
+  already supplied; `emit-header` was re-run under both a UTF-8 and the CP1252
+  locale and `git diff --exit-code` was clean both times. A Windows checkout with
+  core.autocrlf=true still holds the manifests and the header as CRLF in its
+  working tree (.gitattributes has no eol rule for *.json/*.hpp/*.txt), which
+  is harmless: every reader is text-mode universal newlines, and git normalises
+  an LF rewrite back to the same blob (documented behaviour, not yet observed on
+  a Windows host).
+  PINNED BY tools/data_pipeline/tests/test_text_encoding.py, a STATIC scan,
+  because no runtime check can see this on Linux or macOS - both have UTF-8
+  locales - and ruff's PLW1514 is preview-only under the pinned 0.16.1. It walks
+  every .py under data_pipeline/ and tests/ and names, by file:line, a text
+  open/read_text/write_text without `encoding=`, a text write without
+  `newline=`, and a text-mode subprocess without `encoding=`. A mode it cannot
+  read counts as text (a false positive costs one exemption); the one real
+  exemption is cli.py's tarfile.open(..., "r:xz"), keyed by its exact source
+  text, and an exemption that stops matching fails. Driven both ways by its own
+  cases, and once for real by reverting one site: it named
+  tests/test_emit_header.py:33.
 
 * Phase 10 P5, 2026-09-23 (THE STORED LOGS AND STOPPING VALUES ARE CORRECTLY
   ROUNDED BY CONSTRUCTION, SO A REBUILD ANYWHERE REPRODUCES THE COMMITTED
@@ -2371,17 +2423,19 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
 
 * A NARROWED DISPATCH CAN NAME A JOB/PLATFORM PAIR THAT DOES NOT EXIST, and the
   run then has nothing to do. ci.yml's two workflow_dispatch dropdowns are
-  independent - any of five jobs against any of seven platform selectors - but
+  independent - any of six jobs against any of seven platform selectors - but
   the jobs are not all on all platforms: app-smoke is Linux-only (it needs a
-  window server, and the reason is written out at the job) and lint is x86-64
-  Linux only (its two tools read committed text and give the same verdict
-  everywhere, so a second architecture buys nothing). `app-smoke` +
-  `windows-x64`, or `lint` + `linux-arm64`, therefore select nothing at all.
+  window server, and the reason is written out at the job), lint is x86-64
+  Linux only (its three tools read committed text and give the same verdict
+  everywhere, so a second architecture buys nothing), and pipeline has no
+  windows-arm64 runner (numpy 1.26.4, the pin, has no win_arm64 wheel - Phase
+  10 P3-D1, at the job). `app-smoke` + `windows-x64`, `lint` + `linux-arm64`
+  or `pipeline` + `windows-arm64` therefore select nothing at all.
   GitHub's answer to a job whose `if:` is false is to mark it SKIPPED, and a
   run every one of whose jobs skipped reports SUCCESS.
   ACCEPTABLE, because it is refused rather than lived with: the `verdict` job
-  fails when every job was skipped, and says which jobs are Linux-only so the
-  next attempt is an informed one. This is the suite's ban on
+  fails when every job was skipped, and says which jobs are narrower than the
+  dropdown so the next attempt is an informed one. This is the suite's ban on
   SUCCEED("not supported here") applied one level up - a check that did not run
   must not be indistinguishable from one that passed - and it is the reason
   `verdict` exists at all, since GitHub offers no way to say "this dispatch

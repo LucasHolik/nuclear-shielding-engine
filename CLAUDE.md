@@ -111,19 +111,24 @@ and do not let it drift from the code.
   `.github/workflows/ci.yml` and the local runners (`scripts/ci-linux.sh`,
   `ci-linux-docker.sh`, `ci-linux-docker.bat`, `ci-mac.sh`, `ci-windows.bat`)
   describe the same jobs
-  — `build-test`, `engine-headless`, `debug-build` everywhere, plus
-  `app-smoke` on the Linux and macOS runners, which have a window server, plus
-  `lint` and `pipeline` on the Linux ones only (`ci-windows.bat` therefore has
-  three). Those last two are Linux-only for OPPOSITE reasons, and the
-  difference is the rule rather than a detail: `lint` reads committed text, so
-  a second platform would return the same verdict and buy nothing.
-  `pipeline` — the offline data pipeline's own pytest suite, Phase 10 P2 —
-  is Linux-only only because that is as far as it has got: the suite compares
-  the committed binaries' precomputed logs against a fresh `np.log`, so the
-  host's libm IS the thing under test, which is why it runs on BOTH Linux
-  architectures where `lint` runs on one, and why macOS is P3's business
-  rather than a permanent gap. Neither needs a parity declaration: macOS and
-  Windows have them in neither half, and parity is compared per OS.
+  — `build-test`, `engine-headless`, `debug-build` and `pipeline` everywhere,
+  plus `app-smoke` on the Linux and macOS runners, which have a window server,
+  plus `lint` on the Linux ones only (`ci-mac.sh` therefore has five jobs and
+  `ci-windows.bat` four). `lint` and `pipeline` sit at OPPOSITE ends for
+  opposite reasons, and the difference is the rule rather than a detail:
+  `lint` reads committed text, so a second platform would return the same
+  verdict and buy nothing. `pipeline` — the offline data pipeline's own pytest
+  suite, Phase 10 P2 on Linux and P3 on macOS and Windows — compares the
+  committed binaries' precomputed logs against a fresh `np.log` within P1's
+  tolerance AND, since P5, recomputes them bit for bit through
+  `canonical.py`, whose one stated host assumption (binary64 with no
+  extended-precision intermediates) only a run on the host can test; it is
+  also where the suite meets Windows' default code page, which is how P3
+  found text I/O that named no encoding. So the host IS the thing under test,
+  which is why it runs on every OS and on both Linux architectures where
+  `lint` runs on one. `lint` needs no parity declaration because macOS and
+  Windows have it in neither half, and `pipeline` needs none because every OS
+  has it in both; parity is compared per OS.
   The two `ci-linux-docker` runners are one runner with two front ends: the
   `.bat` ports only the HOST half (image build, `docker run`) and re-enters the
   `.sh` inside the container, so the job bodies exist once. They still both
@@ -212,11 +217,17 @@ and do not let it drift from the code.
   arm64 alone, because every modern Mac is, and `lint` is one platform for the
   reason it is one OS — clang-format, ruff and the thread-safety check read
   committed source and return the same verdict on every machine of a given
-  platform. `pipeline` is the counter-example that proves the rule, and it sits
-  on both Linux runners for the same reason the C++ jobs do: what it checks is
-  arithmetic the host's libm and numpy's per-CPU SIMD kernels produce, so
-  `ubuntu-24.04-arm` is the first mechanical test of Phase 10 P1's 4-ulp
-  tolerance anywhere off x86-64. AArch64 is not decoration here: it is the
+  platform. `pipeline` is the counter-example that proves the rule, and it runs
+  wherever the C++ jobs do, for the same reason: what it checks is arithmetic
+  the host's libm, numpy's per-CPU SIMD kernels and numpy's compiler produce -
+  P1's 4-ulp tolerance and `canonical.py`'s binary64 assumption both - so
+  `ubuntu-24.04-arm` was the first mechanical test of either anywhere off
+  x86-64. With ONE hole, written down at the job: no `windows-11-arm`, because
+  the pinned numpy 1.26.4 has no win_arm64 wheel (the first numpy with one is
+  2.3.0, past the numpy-2 ABI boundary the pin exists for), and the three ways
+  round it - an emulated x64 Python wearing the arm64 label, a from-source
+  numpy nobody ships, relaxing the pin - are all worse than the gap; it closes
+  with future_work.txt FW-1 Part A path (b). AArch64 is not decoration here: it is the
   architecture that broke `catch_discover_tests` on a non-ASCII test name (the
   ASCII rule above), which parses fine on x86-64 — a class of defect a
   single-architecture matrix is structurally blind to. Parity stays per **OS**,
