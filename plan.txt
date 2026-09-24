@@ -53,7 +53,10 @@ Non-goals (deferred by decision, not oversight):
     values, not physics).
   - No move off the pinned openmc 0.13.3 tag, and no attempt on native
     Windows installability. That is FW-1 Part A, it is P4, and it stays
-    unscheduled.
+    unscheduled. [AMENDED 2026-09-24: P4 is now DESIGNED and ready to
+    implement (its heading below); this non-goal still binds P1-P3 and P5,
+    and scheduling P4 is Lucas's call. P4 moves the openmc tag and the pins;
+    it still moves no committed byte (P4-D3).]
   - No new lint families, no clang-tidy (FW-7), no coverage (FW-8). The ruff
     rules that `pyproject.toml` defers ON this work become answerable at P2
     and are P2's tail, not P1's. (This line said "P3's tail" until P2 was
@@ -61,7 +64,8 @@ Non-goals (deferred by decision, not oversight):
     reason expires the moment the suite is green on Linux.)
 
 Staged P1 (the defect) -> P2 (the Linux leg) -> P5 (canonical bytes) -> P3
-(the other two platforms) -> P4 (Part A proper, unscheduled). P5 runs before
+(the other two platforms) -> P4 (Part A proper: designed 2026-09-24 as two
+stages, P4a then P4b; not yet scheduled). P5 runs before
 P3 and is numbered after P4 because identifiers do not move (P5's heading
 says why). Each part lands with its gates green and every earlier suite
 passing.
@@ -1055,19 +1059,735 @@ is in P3 AS LANDED or the P3 REVIEW record above, the floor's history is in
 are recorded.
 
 
-PART P4 - FW-1 PART A: THE PIPELINE DOES NOT INSTALL ON WINDOWS (ROUGH)
-=======================================================================
+PART P4 - FW-1 PART A: THE PIPELINE INSTALLS ON EVERY PLATFORM
+===============================================================
 
-STATUS: NOT SCHEDULED. Recorded here so the phase has somewhere to put it,
-not as a commitment. It stays in future_work.txt as FW-1 Part A until
-somebody decides otherwise.
+STATUS: DESIGNED 2026-09-24, READY TO IMPLEMENT, NOT STARTED, NOT SCHEDULED.
+Scheduling it is Lucas's call; until he makes it, FW-1 Part A stays open in
+future_work.txt exactly as it is. Depends on nothing outstanding: P3's open
+arms (V-P10c(d), (e)) are hardware evidence, not code P4 builds on, and P4a
+can land before they are recorded. This section replaces the rough sketch
+and is written, as P2's and P3's were, to be implemented without further
+design: the decisions are made, the work items name the files, and the gate
+says whose evidence each arm is. The check against the tree CHANGED the
+sketch more than it changed P3's - the defect it was written about is gone
+upstream, so the part is a dependency move rather than a port.
 
-WHAT IT IS. `pip install -e tools/data_pipeline` fails on native Windows,
-x86-64 as much as ARM, because pip must compile openmc's own Cython
-extension (`openmc/data/reconstruct.c`) from a pinned git tag and MSVC does
-not speak C99 `_Complex`. FW-1 records the run, the error and the four
-candidate paths (relax the pins, drop h5py, containerise, and "test what we
-have" which is P2-P3).
+PREVIOUS STATUS (the rough sketch, kept for the record): NOT SCHEDULED;
+"`pip install -e tools/data_pipeline` fails on native Windows, x86-64 as much
+as ARM, because pip must compile openmc's own Cython extension
+(`openmc/data/reconstruct.c`) from a pinned git tag and MSVC does not speak
+C99 `_Complex`. FW-1 records the run, the error and the four candidate paths
+(relax the pins, drop h5py, containerise, and 'test what we have' which is
+P2-P3)."
+
+WHAT IT IS. FW-1's first "done" clause: `pip install -e tools/data_pipeline`
+succeeds on Linux, macOS and Windows, INCLUDING ARM Windows, with no compiler
+and no HDF5 development libraries - and its third clause kept true while it
+happens: a rebuild on any of them reproduces the committed bytes. In two
+stages, because they change for different reasons and have different gates:
+  P4a  openmc 0.13.3 -> 0.15.3, numpy and pandas pins HELD. Closes the
+       install on Windows x86-64 (and makes it compiler-free everywhere).
+       No PACKAGE module changes at all: the dependency declaration, the
+       environment check, two new guard tests, the isolation rule widened by
+       one name, and the prose.
+  P4b  numpy 1.26.4 -> a numpy 2 release with a win_arm64 wheel, pandas
+       2.2.3 -> 3.x. Closes ARM Windows, and with it the hosted
+       `windows-11-arm` arm P3-D1 declared missing. Needs one reader fix
+       (pandas 3), which lands first under the old pins, and a rename of 11
+       `np.trapz` calls, which CANNOT land under numpy 1.26.4 and so goes in
+       the same commit as the pin (both measured below; P4b's preamble).
+
+
+THE SKETCH, CHECKED AGAINST THE TREE AND AGAINST UPSTREAM, 2026-09-24
+---------------------------------------------------------------------
+
+Environment: Linux x86-64 container, Python 3.12.3 venvs (listed under each
+measurement), committed binaries LFS-fetched and not regenerated, the three
+EPICS2017 files and the ENDF/B-VIII.0 HDF5 tarball fetched from the URLs in
+`sources.py` with every SHA-256 matching the pinned one. Nothing below
+changed a committed file: rebuilds wrote into scratch roots (`--root`), the
+two throwaway source patches were applied to copies outside the tree, and
+`git status` was clean afterwards.
+
+SIX CORRECTIONS, each of which moves a decision below:
+  C1. THE BLOCKER IS GONE UPSTREAM. openmc's two Cython extensions
+      (`openmc/data/_endf.pyx` and `reconstruct.pyx`, plus `endf.c`) are
+      present at v0.14.0 and v0.15.0 and ABSENT from v0.15.1, v0.15.2,
+      v0.15.3 and v0.16.0 (`git ls-tree` per tag). From 0.15.1 openmc builds
+      with plain setuptools (`build-system.requires` has no numpy and no
+      cython) and is pure Python; the ENDF float parse moved to the `endf`
+      package (`from endf.records import float_endf`). So the MSVC
+      `_Complex` failure FW-1 records cannot occur at any tag from 0.15.1 -
+      the file it failed on does not exist there.
+  C2. openmc IS STILL NOT ON PyPI (https://pypi.org/pypi/openmc/json -> 404,
+      2026-09-24), so the dependency stays a git tag and pip still BUILDS
+      it - but a pure-Python build needs git and no compiler. `endf` IS on
+      PyPI with compiled wheels for every platform this project names:
+      endf 0.1.12 has cp312 wheels for win_amd64 AND win_arm64, macOS arm64,
+      manylinux x86-64 and aarch64 (each fetched by the wheel check below).
+  C3. h5py IS NOT THE PROBLEM ON ANY PLATFORM, which FW-1 path (c) assumed.
+      h5py 3.16.0 (what pip resolves today) has cp312 wheels for win_amd64
+      and win_arm64; the first win_arm64 wheel was 3.15.0. Path (c) - drop
+      h5py - is moot, not merely demoted. The same holds for lxml,
+      matplotlib, uncertainties and ipython, all resolved and checked below.
+  C4. THE PINS' STATED REASONS EXPIRE WITH 0.13.3. pyproject.toml says
+      "numpy >= 2 changed the ABI" and "scipy >= 1.12 removed `simps`". The
+      ABI mattered only because 0.13.3 COMPILED Cython against numpy at
+      install time; with no compiled openmc code there is no ABI to match.
+      And 0.15.3's (and 0.16.0's) `mgxs_library.py` picks
+      `scipy.integrate.simpson` when it exists and falls back to `simps`,
+      so any scipy works. What still decides the pins is the SUITE and the
+      BYTES (P4-D2), which is why P4a holds numpy and pandas and P4b moves
+      them only with measurements.
+  C5. THE COMMITTED NEUTRON BINARIES WERE BUILT WITH openmc 0.15.3.
+      `data/processed/neutron.json` and `neutron_thermal.json` both record
+      `"openmc_version": "0.15.3"`, and the pipeline README already says the
+      neutron build "was first produced with openmc 0.15.3 (conda-forge); the
+      payload is identical under the pinned 0.13.3". So 0.15.3 is not a new
+      version for this project's bytes - it is the one they already name.
+  C6. openmc 0.16.0 IS NOT A DROP-IN, and the sketch's "move openmc first"
+      would have found that late. Under 0.16.0,
+      `openmc.data.endf.get_evaluations` is an alias of the `endf` package's
+      `get_materials` and returns `endf.material.Material`, which has no
+      `.target` and no `.section` - both of which `readers.py` uses
+      (`_evaluations_by_z`, `read_electroatomic`). Every other reader import
+      still resolves under 0.16.0, and 0.16.0 needs Python >= 3.12. Under
+      0.15.3 `get_evaluations` returns `openmc.data.endf.Evaluation` with
+      both attributes, as 0.13.3 does.
+
+AND ONE ROUTE THE CHECK OPENED AND CLOSED: 0.13.3 ALREADY DEGRADES
+GRACEFULLY. Both of its extensions are optional at import - `endf.py` falls
+back to a regex + `float()` parser and `resonance.py` sets
+`_reconstruct = False` - so a pure-Python 0.13.3 would read everything this
+project reads. But its `setup.py` calls `cythonize('openmc/data/*.pyx')`
+unconditionally, so pip cannot install it without compiling; the only way to
+get the pure-Python copy is to put a source checkout on PYTHONPATH, which
+makes the dependency declaration a lie. And its fallback parser raises on an
+all-blank field (`float()` of spaces) where the compiled one returns 0.0 -
+and the three EPICS files hold 185,342 all-blank 11-column fields (counted
+over every line, TEXT records included, so an upper bound on the blank FLOAT
+fields; not narrowed further). Ruled out.
+
+WHAT THE CHECK MEASURED, so none of it has to be measured again:
+  * FIVE VENVS, Python 3.12.3:
+      A  openmc 0.13.3 (compiled), numpy 1.26.4, scipy 1.11.4, pandas 2.2.3 -
+         today's declared environment, `pip install -e .[test]`, 78 s;
+      E  openmc 0.15.3, numpy 1.26.4, scipy 1.11.4, pandas 2.2.3;
+      G  openmc 0.15.3 + endf 0.1.12 + numpy 1.26.4 + pandas 2.2.3 and NO
+         scipy pin, installed from a P4a-shaped copy of pyproject.toml with
+         `pip install --only-binary=:all: -e .[test]`, 58 s (scipy 1.17.1
+         resolved);
+      C  openmc 0.16.0 with the pinned stack (installs, 50 s; see C6);
+      F  openmc 0.15.3 + numpy 2.5.3 + scipy 1.18.1 + pandas 3.0.6 - the
+         newest of each, every one of which has a win_arm64 wheel.
+    Transitive versions were the same in all five where they apply: h5py
+    3.16.0, endf 0.1.12, lxml 6.1.3, matplotlib 3.11.2, uncertainties 3.2.3,
+    ipython 9.17.1. None of them is pinned by pyproject.toml today.
+  * NO COMPILED openmc CODE, measured both ways through the distribution's
+    own file list (`importlib.metadata.files("openmc")` filtered by
+    `importlib.machinery.EXTENSION_SUFFIXES`): A lists
+    `openmc/data/_endf.cpython-312-x86_64-linux-gnu.so` and
+    `reconstruct.cpython-312-x86_64-linux-gnu.so`; E and G list none. That
+    is the portable form of "no compiler was needed" (P4-D6).
+  * `--only-binary=:all:` DOES NOT PROVE IT. G's install succeeded with the
+    flag set, because pip applies it to index candidates and still BUILDS
+    direct references - the git-URL openmc and the editable project. So the
+    flag stops a compiled dependency sneaking in from an sdist, and nothing
+    more; 0.13.3's git-URL compile would pass it too (by the same rule; not
+    re-run). P4-D6 is why the list above, not the flag, is the evidence.
+  * WHEELS, `pip download --no-deps --only-binary=:all: --python-version 3.12
+    --implementation cp --platform <p>` over each venv's full `pip freeze`
+    (openmc excluded - it is a git build):
+      G's closure (the P4a stack): win_amd64 EVERY package has a wheel.
+        win_arm64: numpy 1.26.4, pandas 2.2.3 and scipy 1.11.4 have none,
+        everything else does.
+      F's closure (the P4b stack): win_arm64 and win_amd64 EVERY package;
+        manylinux_2_28_aarch64 every package; macOS arm64 every package once
+        scipy 1.18.1 is asked for with a `macosx_14_0_arm64` tag (its
+        `macosx_11_0` query finds none; macos-latest is 14 or later).
+      First win_arm64 cp312 wheel, from PyPI's release lists: numpy 2.3.0,
+      scipy 1.16.2, pandas 3.0.0, h5py 3.15.0.
+  * THE BYTES, rebuilt with `python -m data_pipeline --root <scratch> build`
+    (or `build-epics`) and compared file-for-file and manifest-for-manifest
+    (every key except `generated` and `pipeline`) with the committed ones:
+      A (0.13.3)                photon, relaxation, electron: identical
+                                files, identical manifests.
+      E (0.15.3, numpy 1.26.4)  photon, relaxation, electron: identical
+                                files, identical manifests
+                                (`atomic_weight_amu` included, which is what
+                                `emit-header` writes into the C++ header).
+      F (0.15.3, numpy 2.5.3,   UNPATCHED: `read_relaxation` raises
+         pandas 3.0.6)          `KeyError: nan` (P4-D8). With the one-line
+                                reader fix, in a copy: photon, relaxation,
+                                electron identical files and manifests.
+      C (0.16.0)                fails in `_evaluations_by_z` (C6).
+      NEUTRON (`build-neutron`, ~87 s each, the 41-file subset):
+        A (0.13.3)              neutron.bin and neutron_thermal.bin
+                                identical files; manifests differ in ONE
+                                key, `openmc_version` "0.15.3" -> "0.13.3" -
+                                C5 in action: today's pin cannot reproduce
+                                the committed manifests.
+        E (0.15.3, numpy 1.26.4)  both identical files AND identical
+                                manifests.
+        F (0.15.3, numpy 2.5.3, pandas 3.0.6, reader fix in a copy): both
+                                identical files and identical manifests.
+      So E reproduces ALL FIVE libraries and every manifest exactly, which
+      today's declared environment (A) does not.
+  * THE ENDF FLOAT PARSE, every numeric 11-column field of the three EPICS
+    files through `endf.records.float_endf` (compiled; C `std::atof`) and
+    through `endf.records.py_float_endf`'s regex + Python `float()` (David
+    Gay's correctly rounded conversion), compared bitwise: EADL 608,074
+    fields, EEDL 1,817,380, EPDL 6,551,226 - 8,976,680 in all, ZERO
+    differences, on glibc x86-64. The 185,342 all-blank fields (an upper
+    bound, as above; the compiled parser returns 0.0) were not compared, and
+    lines that are not numeric records were skipped. See P4-D4 for why
+    this is a host assumption and not a fact about the parser.
+  * THE WHOLE SUITE WITH ALL RAW DATA PRESENT (EPICS files and the
+    extracted neutron subset), so every determinism and round-trip case
+    runs: venv A through `run_suite.py` 393 passed, 0 skipped, 181 s; venv
+    G (the P4a-shaped install) through `run_suite.py` 393 passed, 0 skipped,
+    216 s. (G passes today's wrapper because the wrapper checks only numpy;
+    P4-A2 is what makes it check the rest.)
+  * THE SUITE UNDER THE P4b STACK, FIRST RUN (venv F, the patched reader
+    copy on PYTHONPATH, bare pytest - the wrapper would refuse numpy 2.5.3,
+    as it should): 26 failed, 367 passed. 21 of the 26 are one cause,
+    `AttributeError: module 'numpy' has no attribute 'trapz'` - numpy 2
+    removed it (`np.trapezoid` exists from 2.0, and NOT in 1.26.4, which is
+    why the rename and the pin are one commit). The other 5 were the
+    neutron cases reading a subset still being extracted by another process
+    at the time (`FileNotFoundError` on `Al27.h5`, ...), not numpy. NOTHING
+    ELSE FAILED: P1's 4-ulp tolerance and P5's exact canonical checks of the
+    stored logs passed under numpy 2.5.3's `log` on this host.
+    SECOND RUN, in a throwaway `git worktree` (removed afterwards) with the
+    reader fix and all 11 calls renamed to `np.trapezoid`, the full neutron
+    subset present: 393 passed, 0 failed, 0 skipped, "suite floor: ok",
+    182 s. So P4b's source work on Linux x86-64 is exactly those two edits.
+  * `np.trapz` SITES, counted: 11 calls in 6 files - 1 in the package
+    (`annihilation_reference.py:79`) and 10 in tests (`test_canonical.py`
+    1, `test_e2_consistency.py` 2, `test_e3_consistency.py` 3,
+    `test_e4_consistency.py` 2, `test_e5_consistency.py` 2) - plus one CASE
+    STRING in `test_canonical_arithmetic.py:311`, which is data the
+    arithmetic scan reads and stays as written. `annihilation_reference.py`
+    is not on the build path (F's unpatched build reached every library
+    without touching it).
+  * THE BASELINE SUITE, venv A through `run_suite.py` with the EPICS files
+    present and the neutron subset not yet extracted: 386 passed, 7 skipped
+    (the ENDF/B-VIII.0 cases), "suite floor: ok (386 passed, floor 383)",
+    90.7 s - the three determinism rebuilds included.
+
+THE DESIGN PHILOSOPHY, CHECKED RATHER THAN ASSUMED. P4 touches no hot path, so
+SOLID governs all of it, and the seam that carries it is the one the pipeline
+was built around: `readers.py` is the only module that knows openmc exists
+("If openmc.data's API shifts, this one file changes"). P4 is the first time
+that promise is tested by an upstream move, and it holds - P4a changes no
+package module at all, and P4b's one reader edit is in readers.py and nowhere
+else (Dependency Inversion: the extractors consume plain arrays and never saw
+the DataFrame dtype change). It is also why 0.16.0 is NOT taken now (P4-D1):
+its API move lands on the same seam, but as a rewrite of two readers, which
+is a separate reason to change and its own change. The ENDF float parse
+moving into a second package widens the seam by one name, so the isolation
+rule widens with it (P4-D7). The environment check stays ONE definition
+(P3-D5's wrapper) and gains the new pins there rather than in any runner.
+No seam moves, so ARCHITECTURE.md changes by one line at most (P4-A7).
+
+
+DESIGN DECISIONS (P4-D1 - P4-D10)
+---------------------------------
+
+P4-D1. openmc MOVES TO v0.15.3 - THE LAST RELEASE BEFORE THE READER API
+    MOVED - AND NOT TO v0.16.0. Four reasons, each measured above:
+      (a) it is on the pure-Python side of C1 (0.15.1 onwards);
+      (b) `readers.py` runs under it unchanged - E rebuilt the three EPICS
+          libraries byte for byte with no source edit;
+      (c) it is the version the committed neutron manifests already record
+          (C5), so a neutron rebuild under it reproduces the MANIFEST as
+          well as the payload, where 0.13.3 rewrites `openmc_version`;
+      (d) 0.16.0 breaks `_evaluations_by_z` and `read_electroatomic` (C6).
+    0.16.0 is the NEXT move, and it is its own change: `readers.py`'s two
+    ENDF readers rewritten onto the `endf` package's `Material` API, gated
+    by the same rebuild. P4-A7 records it in FW-1 as the remaining upstream
+    distance, with the measured break, so the next reader does not rediscover
+    it. It is not a P4 stage because nothing in FW-1's "done" needs it, and
+    folding a reader rewrite into a dependency move would make a red rebuild
+    ambiguous between the two.
+    CONSEQUENCE: THE PIPELINE TARGETS ONE PYTHON, 3.12 - requires-python
+    becomes `>=3.12, <3.13` in P4a and STAYS there through P4b. Lucas's
+    decision, 2026-09-24, after the 3.13 alternative was measured (below).
+    3.12 is the one minor that every constraint in both stages accepts:
+      * P4a's numpy 1.26.4 and pandas 2.2.3 have wheels up to cp312 and none
+        for cp313 (PyPI's file lists); openmc 0.15.3 needs >= 3.11;
+      * P4b's numpy 2.5.3 declares `>=3.12`, and every package in the P4b
+        closure has a cp312 wheel on all five platforms (measured above);
+      * it is what the job already runs: ci.yml's `setup-python` pins
+        "3.12", docker/Dockerfile's Ubuntu 24.04 `python3` IS 3.12 (so the
+        image needs no second Python), Lucas's conda env is 3.12.13, and
+        every runner remedy already names 3.12.
+    A RANGE WOULD BUY NOTHING. 3.11 is allowed by openmc 0.15.3 and refused
+    by numpy 2.5.3, so a `>=3.11` floor in P4a would be narrowed again one
+    stage later - a version the package claims for one commit. And the
+    suite has only ever been run under 3.11 and 3.12 (P3's record), so a
+    wider range is a claim nothing checks: one declared minor is one the
+    `pipeline` job actually tests, on every label.
+    3.13 WAS MEASURED AND NOT CHOSEN. Python 3.13.12 with the P4b stack
+    (numpy 2.5.3, pandas 3.0.6, scipy 1.18.1, openmc 0.15.3) and P4b's two
+    edits in a throwaway worktree: 393 passed, 0 skipped, rebuild hashes
+    included, 200 s; every package in the closure has a cp313 wheel on all
+    five platforms (kiwisolver and matplotlib only under the
+    `manylinux_2_17` tag); `setup-python` offers 3.13.15 for all five
+    runner labels and python.org ships 3.13.12 for macOS, Windows x64 and
+    Windows arm64. It is ruled out because it CANNOT be P4a's (no cp313
+    numpy 1.26.4), and in P4b it would cost a second Python in the image
+    (Ubuntu 24.04 has none; this container's comes from the deadsnakes PPA)
+    and a new conda env, for no check the job does not already make.
+    WHEN IT MOVES: the next numpy that drops cp312. The scientific-Python
+    support schedule (SPEC 0) retires a Python about three years after its
+    release, and 3.12 shipped in October 2023 - so the NEXT numpy bump after
+    P4b may well need 3.13 (a policy, not measured). That is the day to move
+    the one minor, with the measurement above as its starting point.
+    ruff's `target-version = "py310"` does NOT move: it names the oldest syntax the
+    code must parse under, a lower target is the conservative one, and
+    `run_suite.py` must still compile under 3.9 to refuse it (P3-D5) - so
+    nothing gains by raising it, and whether raising it would reformat
+    anything is exactly the question pyproject.toml's ruff comment says
+    belongs in a commit that does nothing else.
+
+P4-D2. A PIN EXISTS FOR A STATED REASON THAT IS STILL TRUE, AND THE REASON IS
+    WRITTEN AT THE PIN. C4 found the pins outliving their reasons, which is
+    how nobody noticed 0.15.1 had removed the blocker. The rule, applied to
+    every line of `dependencies`:
+      * PINNED EXACTLY: what can change a STORED NUMBER or what the SUITE's
+        claims were measured under.
+          openmc  git tag v0.15.3 - it decides the object model every reader
+                  walks and the atomic weights `emit-header` writes (C5, D1).
+          endf    ==0.1.12, NEW and direct - the ENDF float parse now lives
+                  here, which is the first step of "raw bytes to stored
+                  number" (P4-D4). It arrives today only transitively and
+                  unpinned; the parser of a PROJECT GATE is not something
+                  to float.
+          numpy   ==1.26.4 in P4a, rewritten reason: "the environment P1's
+                  tolerance, P5's canonical fast path and the committed bytes
+                  were last measured under; it moves at P4b, with the
+                  measurements". The ABI sentence goes: it is false after
+                  P4a (C4).
+          pandas  ==2.2.3 in P4a, reason: it carries EADL's transition table
+                  into `read_relaxation`, and its missing-value
+                  representation is part of what that reader reads - pandas
+                  3 changes it (P4-D8).
+      * UNPINNED, and said so in the comment: scipy (openmc imports it and
+        runs a CubicSpline in `IncidentPhoton.from_endf`'s bremsstrahlung
+        step, whose output no reader takes - measured: F's scipy 1.18.1 and
+        G's 1.17.1 rebuilt photon.bin byte for byte), h5py (copies float64
+        datasets bit for bit; a version that changed a value would be a bug
+        the neutron rebuild catches), lxml, matplotlib, uncertainties,
+        ipython (imported by openmc, on no reader's path). The pin that
+        disappears is scipy's; its reason (`simps`) expired with 0.13.3.
+    NOT A LOCK FILE. A lock would freeze the unpinned packages too, and the
+    project's rule for them is the one CLAUDE.md gives the compilers: what
+    does not define the answer is not pinned, and what does is. The
+    determinism rebuild is the check that the line was drawn in the right
+    place - if an unpinned package ever moves a byte, that rebuild goes red
+    and the package moves to the pinned list with the finding as its reason.
+
+P4-D3. NO COMMITTED BYTE MOVES, AND THE REBUILD IS THE GATE, NOT A HOPE. D1
+    stands for P4 as written: nothing is regenerated. That is only honest
+    because it is measured - after P5 the bytes are a property of the
+    arithmetic (canonical.py), so a dependency move should leave them alone,
+    and "should" is what the rebuild turns into "does". Each stage lands only
+    when `python -m data_pipeline build` under its stack reproduces every
+    payload hash and every manifest key but `generated` and `pipeline`, and
+    `test_determinism.py` and `test_neutron_roundtrip.py` pass. IF A BYTE
+    MOVES, the stage STOPS: it is a finding about what the new dependency
+    does to the data (a parser, a reader default, an arithmetic path), it is
+    written up with the first differing array, and a regeneration is its own
+    plan-level change under D1 - never a quiet `git add data/processed`.
+
+P4-D4. THE ENDF FLOAT PARSE IS THE HOST C RUNTIME'S, AND P4 STATES AND TESTS
+    THAT RATHER THAN INHERITING IT SILENTLY. It already was: 0.13.3's
+    `endf.c` ends in `atof(arr)`, and endf 0.1.12's `_records.cpp` ends in
+    `std::atof(arr)`, the same algorithm. So every stored cross section has
+    been the host's `strtod` of an 11-character field all along, and P5's
+    "a rebuild anywhere reproduces the bytes" has quietly depended on every
+    host's `strtod` being correctly rounded. glibc's is (and the sweep
+    above measured it on every EPICS field); Apple's agreed on every field
+    that reaches a byte, since P5's macOS arm64 rebuild reproduced all three
+    EPICS hashes; the MSVC UCRT's has never parsed one, and Windows is exactly
+    the host P4 brings to the rebuild. canonical.py
+    names its one host assumption; this is the second, and it gets the same
+    treatment:
+      * NAMED in `docs/edge_cases.txt` (entry added 2026-09-24 by this design
+        check, as CLAUDE.md asks of a discovered behaviour) and in the new
+        test's docstring - not in readers.py, which P4a does not touch;
+      * TESTED OFFLINE, wherever openmc is installed - which after P4a is
+        every run of the job (P4-D5): `tests/test_endf_float_parse.py`
+        feeds endf's compiled `float_endf` and its own `py_float_endf` a
+        committed corpus of ENDF-form fields and requires bit equality. The
+        corpus is built to reach PAST the easy cases: values whose
+        exponent is outside Clinger's exact fast path (|10^e| > 10^22),
+        the smallest and largest magnitudes EPICS stores, the halfway
+        patterns that split naive parsers, both signs, and the three
+        spellings ENDF uses (`1.234567+6`, `1.234567E+6`, `1234567.0`).
+        The oracle is endf's own reference parser, so the test hand-parses
+        nothing - the rule CLAUDE.md sets for the pipeline holds for its
+        tests too;
+      * TESTED ON REAL FIELDS by the rebuild itself (P4-D3), which is where
+        a disagreement would matter. The full 8,976,680-field sweep measured
+        above is NOT made a case: it duplicates what the rebuild already
+        proves for every field that reaches a byte, at ~45 s, and on the
+        machines that lack raw data it could not run anyway.
+
+P4-D5. AFTER P4a THE JOB RUNS IN THE ENVIRONMENT THE PACKAGE DECLARES - ALL
+    OF IT. Since P2 the `pipeline` job has installed numpy + pytest and
+    deliberately NOT openmc, "because pip must compile it" - a reason that
+    P4a removes. Keeping the partial environment afterwards would leave the
+    first "done" clause checked by nothing: the job is the only thing that
+    installs this package on four platforms, and FW-1 asks precisely whether
+    it installs. P2-D7's argument decides the rest - a green run under an
+    environment the package does not declare is not evidence about the one
+    it does. So:
+      * ci.yml installs `pip install --only-binary=:all: -e
+        "tools/data_pipeline[test]"` - one command, the package's own
+        dependency list, no second copy of the pins in the workflow. The
+        flag is kept for what it does do (no dependency may arrive as an
+        sdist - a silently compiled h5py on a runner that happens to have
+        MSVC would otherwise pass), and the comment says what it does NOT
+        do (the measurement above);
+      * `run_suite.py` (the ONE environment check, P3-D5) refuses a missing
+        openmc or endf, or either at a version other than pyproject.toml's,
+        exactly as it refuses a wrong numpy - the openmc version read from
+        the git tag (`@v0.15.3` -> `0.15.3`), endf's from its `==`;
+      * the local runners' remedies become "a venv with `pip install -e
+        tools/data_pipeline[test]`", on every OS; docker/Dockerfile installs
+        the same dependency set into the image (the container run has no
+        network, so it cannot be done per run - the reason the image already
+        carries numpy), and `ci-linux-docker.sh`'s stale-image pre-check
+        widens from `import numpy, pytest` to `import numpy, pytest, openmc`
+        with the same `--rebuild-image` remedy;
+      * the openmc-dependent cases that need RAW DATA still skip without it,
+        with their existing declared reasons, because D3 (offline, no
+        evaluated library fetched by CI) is unchanged. What newly RUNS in
+        CI is what needs openmc and nothing else: P4-D4's float corpus and
+        P4-D6's purity check.
+    ALTERNATIVE RULED OUT: a separate `pipeline-install` job that installs and
+    stops. Two jobs to hold in parity where one does both, and it would test
+    the install in an environment the suite never runs in.
+    COST, stated at the job: ~1 minute of install per label (G: 58 s on
+    Linux), against a ~10 s suite. The job still fires on dispatch and tags
+    only (P2-D5b), so this is minutes per release, not per push.
+
+P4-D6. "NO COMPILER" IS ASSERTED BY THE SUITE, NOT INFERRED FROM A GREEN
+    INSTALL. A hosted `windows-latest` runner HAS MSVC, and the flag in P4-D5
+    does not cover direct references (measured), so an install that quietly
+    started compiling again - an openmc tag bump back onto a Cython release,
+    a new direct dependency with an extension - would stay green there.
+    `tests/test_openmc_install.py` asserts two things about the INSTALLED
+    distribution, wherever openmc is present:
+      * the `openmc` distribution's file list contains no extension module
+        (`importlib.metadata.files` against
+        `importlib.machinery.EXTENSION_SUFFIXES`, so `.so`, `.pyd` and the
+        tagged forms on every OS without naming any);
+      * the installed openmc and endf versions are the ones pyproject.toml
+        pins - read from the file, as the wrapper reads numpy's, so a stale
+        developer venv fails with a sentence rather than a mystery.
+    Driven both ways on P3-D4's model: the predicate is a pure function over
+    a list of paths, and cases feed it a list holding a `.so`, a `.pyd` and a
+    tagged `cpython-312-x86_64-linux-gnu.so` (flagged) and a pure list
+    (clean). The negative control for the real-tree case is venv A, measured
+    above: 0.13.3's list names both extension modules.
+    This guards the INSTALL, not the whole dependency closure: numpy, h5py
+    and endf ARE compiled, as wheels, and that is the point - FW-1 asks for
+    no compiler on the user's machine, not for no compiled code.
+
+P4-D7. THE ISOLATION RULE WIDENS BY ONE NAME. `endf` is now an evaluated-
+    format reader in its own right (openmc 0.15.3 reads ENDF records through
+    it), so "readers.py is the only module that knows openmc exists" would
+    be satisfied by a module importing `endf` directly and reading ENDF
+    without openmc - the exact leak `test_openmc_isolation.py` exists to
+    stop. The test's pattern covers `import endf` / `from endf` beside
+    openmc, for package modules; `readers.py` itself does not need to import
+    endf and should not start (openmc is its interface). Tests may import
+    `endf` - P4-D4's corpus test must, since the parser is the thing under
+    test - as tests already import openmc through the fixtures.
+
+P4-D8. P4b's ONE READER EDIT: A MISSING TERTIARY SUBSHELL IS None OR NaN.
+    Measured: under pandas 3.0.6 the `tertiary` column of openmc's
+    `AtomicRelaxation.transitions` DataFrames is
+    `StringDtype(storage='python', na_value=nan)`, so a radiative
+    transition's tertiary is `float('nan')` where pandas 2.2.3 gave `None`,
+    and `readers.read_relaxation`'s `0 if t is None else DESIGNATOR[t]`
+    raises `KeyError: nan`. The fix is a named helper in readers.py -
+    `_tertiary_designator(t)`: `pandas.isna(t)` -> 0 (radiative), a known
+    label -> its designator, anything else -> the KeyError it raises today
+    (an unknown label is a data defect, not a radiative transition). NOT
+    `isinstance(t, str)`, which would map any future non-string to
+    "radiative" silently. Driven both ways by a case over `None`,
+    `float("nan")`, `pandas.NA`, `"N1"` and an unknown label, under
+    whichever pandas is installed. With the fix in a copy, F rebuilt
+    relaxation.bin byte for byte. readers.py gains a `pandas` import; that
+    is allowed (the isolation rule is about evaluated-format readers), and
+    pandas is already a pinned dependency.
+    WHY IN P4b AND NOT P4a: under pandas 2.2.3 it is dead code with nothing
+    to drive it for real, and P4b is the change that makes it live. It is
+    written to be correct under both, so P4b can land it first in its
+    sequence and verify it under the old pin before moving the pin.
+
+P4-D9. P4b's PIN RULE, SO THE IMPLEMENTER CHOOSES NOTHING: numpy and pandas
+    pin to the NEWEST release that has a cp312 wheel for all five of
+    manylinux x86-64, manylinux aarch64, macOS arm64 (at the tag
+    macos-latest accepts), win_amd64 and win_arm64, re-measured with the
+    `pip download` recipe above on the day P4b starts. Today that is numpy
+    2.5.3 and pandas 3.0.6, and P4b's suite and rebuild measurements must be
+    re-run if the day's answer differs. The rule's "cp312" is P4-D1's one
+    Python: requires-python stays `>=3.12, <3.13` in P4b, and a numpy or
+    pandas that has dropped cp312 is NOT eligible - if the newest ones all
+    have, that is the day P4-D1 says Python moves, and it is its own
+    decision, not a side effect of the pin rule.
+    The canonical fast path and P1's tolerance are NOT re-derived for numpy
+    2: they are re-MEASURED by the suite on every label, which is what the
+    `pipeline` job on four (then five) platforms is for.
+
+P4-D10. WHAT P4 DOES NOT DO. No regeneration (D1, P4-D3). No openmc 0.16.0
+    (P4-D1). No Python 3.13 (P4-D1). No containerised pipeline (FW-1 path
+    (d)): after P4a it would solve a problem that no longer exists on any
+    platform this project names. No change to what CI fetches: raw data
+    stays off every hosted runner (D3), so the rebuild arms are always a
+    machine with the data - a session's container or Lucas's hardware.
+    ARCHITECTURE.md's seams are unchanged.
+
+
+WORK ITEMS, STAGE P4a (P4-A1 - P4-A8)
+-------------------------------------
+
+Order matters, on P3's precedent ("a wrapper first met on a Mac is a wrapper
+debugged on a Mac"): A1-A3 land and go green on Linux before any file that
+only another platform runs is touched.
+
+P4-A1. THE DEPENDENCY DECLARATION (P4-D1, P4-D2). `tools/data_pipeline/
+    pyproject.toml`: openmc tag `v0.13.3` -> `v0.15.3`; `endf==0.1.12` added;
+    `scipy==1.11.4` removed; numpy and pandas kept with the reasons P4-D2
+    writes; requires-python `>=3.12, <3.13` (P4-D1); the header comment rewritten
+    (openmc is still not on PyPI; from 0.15.1 it builds with no compiler).
+    Then, in a fresh venv, `pip install --only-binary=:all: -e
+    "tools/data_pipeline[test]"` and the full rebuild into a scratch root
+    (P4-A8's recipe) BEFORE anything else changes - if a byte moves, P4-D3
+    stops the stage here.
+
+P4-A2. THE ENVIRONMENT CHECK (P4-D5). `tests/run_suite.py`:
+    `declared()` returns the openmc tag and the endf pin as well (same regex
+    style; still no `tomllib`, still 3.9-compilable); `environment_
+    complaints()` gains the two version checks and their sentences; the
+    numpy complaint loses "numpy 2 changed the ABI"; `remedy()` names `pip
+    install -e tools/data_pipeline[test]` on all three OSes and says once
+    that pip needs `git` on PATH (P4-O6), and drops the Linux remedy's "NOT the
+    package's full dependency set ... FW-1 Part A" sentence. The Windows
+    remedy's ARM-emulation paragraph STAYS until P4b. `tests/test_run_suite.
+    py`: the new complaints driven both ways (missing openmc, openmc 0.13.3,
+    missing endf, endf at another version, and a 3.11 interpreter - in range
+    before P4a, refused after it), and
+    `test_the_linux_remedy_names_the_wheels_and_not_openmc` rewritten to
+    assert the full install. For real, as P3-A2 did: the wrapper refusing a
+    venv with no openmc, and one with 0.13.3, each with the remedy printed.
+
+P4-A3. THE TWO GUARDS AND THE ISOLATION RULE (P4-D4, P4-D6, P4-D7). NEW
+    `tests/test_openmc_install.py` and `tests/test_endf_float_parse.py`
+    (the corpus inline in the test file as a tuple of strings with a comment
+    per group saying which parser weakness it is aimed at - it is test data,
+    not a data file the pipeline reads). `test_openmc_isolation.py`'s
+    pattern extended to `endf`, with a case proving a package module
+    importing `endf` is flagged. Each new file's skips use the EXISTING
+    `SKIP_NO_OPENMC` reason, reworded in conftest.py to name the remedy
+    (`pip install -e tools/data_pipeline[test]`) instead of "FW-1 Part A" -
+    the whitelist is keyed by the constant, so it moves in one place.
+
+P4-A4. THE HOSTED HALF (P4-D5). ci.yml's `pipeline` job: the install step
+    becomes the one `--only-binary` command, its name loses "(no openmc -
+    see ... FW-1 Part A)", and its comment block is rewritten - the
+    "WHEELS ONLY, AND DELIBERATELY NO openmc" and "scipy and pandas are not
+    installed either" paragraphs are false after this change, and the
+    `--no-deps` paragraph goes with them. `shell: bash` stays (quoting of
+    the `[test]` extra then reads the same on every OS), with its comment
+    reduced to that reason. The job header's COST paragraph gains the
+    install minute. The matrix, the `if:`, `verdict` and P3-D1's
+    win-arm64 paragraph are UNCHANGED in P4a - that paragraph's reason
+    (numpy 1.26.4 has no win_arm64 wheel) is still true until P4b. `ci
+    parity` is untouched: no job, OS or runner changes, only a step body.
+
+P4-A5. THE RUNNER HALF (P4-D5). docker/Dockerfile: the pipeline block
+    installs openmc@v0.15.3 (git), endf==0.1.12, numpy==1.26.4 and
+    pandas==2.2.3 - the same list, with the existing "keep in step with
+    pyproject.toml" comment now true of four lines and the wrapper refusing
+    the image if it is not; the comment's "NO openmc ... must compile"
+    paragraph rewritten. `scripts/ci-linux-docker.sh`: the stale-image
+    pre-check imports openmc too. Headers and help text that say "numpy and
+    pytest, and NOT openmc", or a range "3.10-3.12" / ">= 3.10, < 3.13"
+    (now simply 3.12, P4-D1): `ci-linux.sh`,
+    `ci-linux-docker.sh`, `ci-linux-docker.bat`, `ci-mac.sh` (including the
+    conda route, which now needs an env with openmc 0.15.3 - Lucas's `nse`
+    env's openmc version is NOT known from this session, P4-O4),
+    `ci-windows.bat` (the header, the probe's message and `:show_help`,
+    CRLF kept), and `scripts/README.md`'s pipeline paragraphs. No job body
+    changes: every runner already calls `run_suite.py`.
+
+P4-A6. THE FLOOR. `PASSED_FLOOR` moves by exactly what P4-A2 and P4-A3 add
+    AND by what installing openmc un-skips in the job's configuration
+    (measured, not estimated - in the CI configuration, which after P4a is
+    "the full package, no raw data"), with the dated line in conftest.py's
+    floor history saying which is which.
+
+P4-A7. THE PROSE AND THE REGISTER. `tools/data_pipeline/README.md`
+    ("Platform support" rewritten: installs on Linux, macOS and Windows
+    x86-64 with no compiler; Windows on ARM at P4b; the WSL2 workaround
+    paragraph reduced to "no longer needed except on ARM Windows until
+    P4b"; the neutron-build sentence of C5 made current); `future_work.txt`
+    FW-1 (Part A status; corrections C1 and C3 - "pip must compile" and path
+    (c); path (b) marked TAKEN for x86-64; the 0.16.0 reader rewrite added
+    as the remaining upstream distance, with C6's measured break);
+    `docs/edge_cases.txt` (the strtod host-assumption entry, ADDED by this
+    design check beside canonical.py's, amended to name the test that now
+    pins it; the entries that say the job has "no openmc" amended in
+    place); `rough_plan.txt`'s PORTABILITY GOAL gets a one-line status
+    pointer, nothing more (it is the ladder, not the record);
+    ARCHITECTURE.md line 486's "via openmc.data" gains "(and the `endf`
+    package openmc reads ENDF-6 through)" and nothing else. CLAUDE.md is NOT
+    edited in P4a: its only openmc/numpy sentences are the win-arm64 hole,
+    which is P4b's.
+
+P4-A8. THE SESSION'S EVIDENCE, recorded in P4a AS LANDED: the full suite
+    through the wrapper at the new floor under a UTF-8 locale AND P3's CP1252
+    one (the new files do text I/O); the rebuild into a scratch root
+    (`--root`, a directory with `rough_plan.txt`, `data/processed/` empty
+    and `data/raw`, `data/photon`, `data/electron` linked to the real ones)
+    compared file-for-file and manifest-for-manifest; `ci parity`; `lint`;
+    the C++ suite in Release and Debug (headless, unchanged by P4a but the
+    standing rule).
+
+
+WORK ITEMS, STAGE P4b (P4-B1 - P4-B5)
+-------------------------------------
+
+Starts only after P4a has landed. Two commits, in this order. B1 is correct
+under BOTH pandas pins, so it lands and goes green under the P4a pins first.
+B2 cannot: `np.trapezoid` does not exist in numpy 1.26.4 and `np.trapz` does
+not exist in 2.5.3 (both measured), so the rename and the pin move are ONE
+commit. That costs nothing in attribution, because the worktree run above
+already established that the reader fix plus the rename is the complete set
+of source edits under the P4b stack on Linux x86-64 - a red B2 on Linux is a
+new finding, not an ambiguity. A compatibility shim (`getattr(np,
+"trapezoid", None) or np.trapz`) was considered to split the commit and is
+ruled out: a shim written to be deleted one commit later is two edits to buy
+an attribution the measurement already gives.
+
+P4-B1. THE READER EDIT (P4-D8), under the P4a pins, its both-ways case green.
+
+P4-B2. THE PINS AND THE RENAME, ONE COMMIT (P4-D9). numpy and pandas to the
+    day's measured versions (requires-python does not move, P4-D1);
+    docker/Dockerfile's lines with them; the 11 `np.trapz(` calls to
+    `np.trapezoid(` (sites listed above; the CASE STRING in
+    `test_canonical_arithmetic.py:311` stays - it is data the arithmetic scan
+    must still recognise as forbidden, and `trapezoid` is already in its
+    list). `annihilation_reference.py` is a reference the tests compare
+    against, not a writer, so the arithmetic scan does not require
+    `canonical.trapz` there, and the worktree run shows its callers'
+    tolerances hold with `np.trapezoid`. Then the full rebuild under the new
+    stack, as P4-A1: a moved byte stops the stage (P4-D3).
+
+P4-B3. THE HOSTED ARM. ci.yml: `windows-11-arm` added to the `pipeline`
+    matrix; P3-D1's paragraph DELETED, as P4-O2 and the paragraph itself
+    promised; the `if:` clause reduced to the plain `contains(selected,
+    'ubuntu') || contains(selected, 'macos') || contains(selected,
+    'windows')` (every Windows label now has the job, so lint's
+    `windows-latest` spelling-out argument no longer applies); `verdict`'s
+    message loses `pipeline` + `windows-arm64`. `ci parity` unchanged - per
+    OS, and Windows already had the job in both halves.
+
+P4-B4. THE REMEDIES. `run_suite.py`'s Windows remedy loses the x64-emulation
+    paragraph and its test the assertion on it; `ci-windows.bat`'s ARM note
+    and `:show_help`, `scripts/README.md`'s "Windows on ARM" paragraph and
+    the pipeline README's go the same way: an arm64 Python 3.12 now installs
+    the whole package natively.
+
+P4-B5. THE PROSE. CLAUDE.md's architecture paragraph: the "With ONE hole"
+    sentence about `windows-11-arm` and FW-1 Part A path (b) is replaced by
+    `pipeline` running wherever the C++ jobs do, with no exception.
+    `future_work.txt` FW-1: Part A CLOSED, Part B's hosted arm CLOSED, the
+    first "done" clause met on every named platform (with whose evidence);
+    the entry stays open only for the 0.16.0 reader move (P4-D1), or that
+    residue moves to its own FW entry if FW-1 is otherwise closed - Lucas's
+    call. `docs/edge_cases.txt`: the dispatch entry's `pipeline` +
+    `windows-arm64` pair removed. `rough_plan.txt`'s PORTABILITY GOAL marked
+    met for the pipeline.
+
+
+P4 GATE (V-P10d)
+----------------
+
+V-P10d  THE PIPELINE INSTALLS WITH NO COMPILER ON EVERY PLATFORM THE PROJECT
+        NAMES, AND A REBUILD THERE STILL REPRODUCES THE COMMITTED BYTES.
+        Arms, by stage:
+        P4a
+          (a) THE REBUILD, LINUX x86-64: `build` under the P4a stack into a
+              scratch root reproduces all five payload hashes and every
+              manifest key but `generated`/`pipeline`; `test_determinism.py`
+              and `test_neutron_roundtrip.py` green (a session's).
+          (b) THE GUARDS DRIVEN BOTH WAYS: P4-D6's purity check (through its
+              function, and for real against a 0.13.3 venv - RED - and the
+              P4a venv - green), P4-D4's corpus, P4-D7's widened isolation
+              rule, and the wrapper's new refusals, each once for real (a
+              session's).
+          (c) THE SUITE through the wrapper at the new floor, UTF-8 and
+              CP1252 locales, on Linux; `ci parity`, `lint`, the C++ suite
+              (a session's).
+          (d) WINDOWS x86-64 FOR REAL: `pip install -e
+              tools/data_pipeline[test]` in a fresh venv - the negative of
+              the 2026-08-05 run FW-1 records. The machine may keep its MSVC:
+              setuptools finds MSVC without PATH, so "hide the compiler" is
+              not a control anyone can set reliably, and P4-D6's purity check
+              is what proves nothing was compiled. Then
+              `scripts\ci-windows.bat pipeline` green, and, with the raw data,
+              `python -m data_pipeline build` reproducing all five payloads:
+              the first Windows rebuild ever, and the one arm that tests P4-D4's
+              strtod assumption on the UCRT (Lucas's).
+          (e) macOS arm64: the same install and `scripts/ci-mac.sh pipeline`
+              (Lucas's; the rebuild is optional there, P5 already rebuilt on
+              that host, but a rebuild under the new openmc is cheap
+              evidence and worth recording if run).
+          (f) HOSTED: a dispatch of `jobs=pipeline`, `platforms=all` - the
+              four existing labels green, each having installed the whole
+              package (Lucas's).
+        P4b
+          (g) THE REBUILD AND THE SUITE under the P4b stack, Linux x86-64,
+              as (a) and (c), with P4-D8's reader case; observed RED before
+              B1/B2 (the KeyError and the 21 `trapz` AttributeErrors
+              measured above are that control, and are re-observed on the
+              day's pins) (a session's).
+          (h) WINDOWS ON ARM FOR REAL: a native arm64 Python 3.12 (NOT the
+              x64 one P3-D6 prescribed), the install, `scripts\ci-windows.bat
+              pipeline` with the one-line report saying `ARM64`, and the
+              rebuild if the raw data is there - on the Windows VM on
+              Apple Silicon FW-1 names (Lucas's).
+          (i) HOSTED: the dispatch again, now FIVE labels including
+              `windows-11-arm` (Lucas's).
+        V-P10c's outstanding arms are NOT absorbed: they are P3's evidence
+        about P3's head and are recorded against V-P10c. A P4 dispatch that
+        happens to cover the same labels is P4's evidence.
+
+WHOSE EVIDENCE, stated in advance on P1-P3's precedent. (a)-(c) and (g) are a
+session's, in an environment that can run them: this one could, having
+installed git-lfs, fetched the EPICS files (~128 MB) and the ENDF/B-VIII.0
+tarball (3,383,607,420 bytes), and built venvs through the proxy - none
+preinstalled. ONE COST TO PLAN FOR: the pipeline's own extraction
+(`cli._ensure_neutron_files`, `tarfile` over the xz stream) had written 5 of
+the 41 subset files after 24 minutes and was stopped; GNU `tar -xJf
+endfb80.tar.xz -T <member list>` extracted all 41 in 5 min 23 s, after which
+`build-neutron` skips its own extraction. That is a pipeline defect on every
+platform, not P4's; it was handed off as a separate task (a session
+suggestion, not yet anywhere in the tree) rather than widened into this
+part. (d), (e), (f), (h) and (i) are Lucas's. A session reports the arms it ran and says
+the rest are outstanding.
+
+
+P4 RISKS / OPEN QUESTIONS (P4-O1 - P4-O7)
+-----------------------------------------
 
 P4-O1. AND THE QUESTION P1-D6 HANDS IT, WHICH IS THE INTERESTING ONE.
     ANSWERED 2026-09-22: OPTION (i), SCHEDULED AS P5, before P3 and
@@ -1108,6 +1828,53 @@ P4-O2. AND THE REASON P3 HANDS IT (P3-D1, P3-O4). The hosted `pipeline` job
     So FW-1 path (b) is now also the only route to an arm64 Windows arm of the
     suite, and whoever takes it adds `windows-11-arm` to that job's matrix and
     deletes P3-D1's declaration in the same change.
+    [ANSWERED BY DESIGN 2026-09-24: that is stage P4b, P4-B3. The "numpy-2 ABI
+    boundary the pin exists for" was the pin's reason only while openmc
+    compiled against numpy (C4); what P4b pays for crossing it is measured
+    above - 11 `np.trapz` calls and one reader edit - not an ABI.]
+
+P4-O3. THE UCRT's strtod IS THE ONE HOST FACT P4 CANNOT MEASURE HERE (P4-D4).
+    If it rounds any EPICS field differently from glibc, V-P10d(d)'s rebuild
+    goes red on Windows with a photon, electron or relaxation hash, and the
+    corpus test goes red too if the corpus holds a field of the same shape.
+    That would be a finding, not a flake, and the answer would NOT be a
+    Windows skip (D2). The fix would be a parse that does not go through the
+    host - CPython's own `float()` is correctly rounded on every host - but
+    it is NOT a drop-in: the parse happens inside openmc, the reference
+    `py_float_endf` raises on the blank fields the compiled one reads as 0.0,
+    and patching openmc's internals from readers.py is the kind of
+    hidden dependency the isolation rule forbids. So it would be a design
+    question at that point (an upstream report to `endf`, or a readers.py
+    wrapper that re-parses the fields it stores), not a one-line change.
+    Recorded so the size of the remedy is known before the evidence is.
+
+P4-O4. THE CONDA ROUTE. Lucas's Mac runs the pipeline in a conda env (`nse`:
+    Python 3.12.13, numpy 1.26.4, openmc - P5's follow-up record), and the
+    committed neutron build came from a conda-forge openmc 0.15.3 (C5). Which
+    openmc that env holds today is NOT known from this session. After P4-A2
+    the wrapper refuses it unless it is 0.15.3 with endf 0.1.12, and conda
+    and pip installs of openmc record the same version string, so a
+    conda-forge 0.15.3 should pass - NOT verified. The remedy names both
+    routes, as P3-D6's does.
+
+P4-O5. THE DOCKER IMAGE NOW BUILDS openmc FROM GIT, which is a network fetch
+    of a repository at IMAGE build time (never at run time - the container
+    has none). P3's session could not build the image at all (Docker Hub
+    429, then no proxy inside the build), so `ci-linux-docker.sh pipeline`
+    under P4a is expected to be as unverifiable from a session as it was at
+    P3, and V-P10d does not list it as a session arm. It needs `git` in the
+    image; the Dockerfile's apt list is checked for it at P4-A5.
+
+P4-O6. pip FROM A GIT URL NEEDS git ON PATH. True on every hosted runner and
+    on any machine that has this repository checked out with git; it is the
+    one install prerequisite beyond Python, and the remedy says so rather
+    than letting pip's "Cannot find command 'git'" say it.
+
+P4-O7. THE NEXT UPSTREAM MOVE IS ALREADY VISIBLE. openmc 0.16.0 (2026-08-05)
+    requires Python >= 3.12 and reads ENDF through the `endf` package's
+    `Material`; staying on 0.15.3 is the right answer for P4 (P4-D1) and a
+    growing distance afterwards - FW-1's own "why it will eventually bite"
+    item 4, one tag later. P4-A7 writes it down; it is not scheduled.
 
 
 HOW THE TWO-FILE PLAN IS KEPT
