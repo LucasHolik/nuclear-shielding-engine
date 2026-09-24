@@ -84,6 +84,37 @@ confirmed to run the GUI on Windows on ARM inside a virtual machine. `nse_app`
 names it in the failure message rather than leaving the numeric code to be
 decoded.
 
+On **Linux under Wayland**, launching `nse_app` from a terminal inside a
+**Snap-packaged** application — the VS Code Snap's integrated terminal is the
+usual one — prints:
+
+```
+libdecor-gtk-WARNING: Failed to initialize GTK
+Failed to load plugin 'libdecor-gtk.so': failed to init
+No plugins found, falling back on no decorations
+```
+
+The app still runs, but its window has no title bar or borders (Super + drag
+still moves it). Nothing is missing: the Snap exports `GTK_PATH`,
+`GIO_MODULE_DIR` and similar variables pointing at its own bundled GTK runtime,
+and that leaks into anything started from its terminal, so the GTK plugin that
+GLFW's libdecor uses to draw window decorations fails to start. **The
+preferred fix is to launch from an ordinary, non-Snap terminal** (GNOME
+Terminal and the like are unaffected), where the app runs natively on Wayland
+and looks as intended.
+
+If you must stay in the Snap terminal, GLFW can be told to use X11 through
+XWayland instead, where the compositor draws the title bar itself:
+
+```sh
+XDG_SESSION_TYPE=x11 ./build/app/nse_app
+```
+
+This restores the title bar but is only a fallback: under XWayland the app's
+scaling and rendering are noticeably worse (the UI zoom comes out wrong and it
+looks off), so treat it as a stopgap rather than a way to run the GUI day to
+day.
+
 ## Build, test, run
 
 `scripts/build.sh` (Linux and macOS) and `scripts\build.bat` (Windows) run the
