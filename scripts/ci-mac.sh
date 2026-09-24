@@ -26,23 +26,24 @@
 #                      window briefly)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries (~10 s without the raw data; about a
-#                      minute more with it and openmc, when the three rebuild
-#                      cases run)
+#                      committed binaries (~13 s without the raw data; a few
+#                      minutes more with it, when the rebuild cases run)
 #
-# pipeline needs a Python the package declares (>= 3.10, < 3.13 -
-# tools/data_pipeline/pyproject.toml) with numpy==1.26.4 and pytest, and NOT
-# openmc, which none of its cases needs (those that would, skip with the
-# reason). Set PYTHON=<path> to choose it; the default is `python3`, and a
-# relative path resolves against the repo root. The STOCK `python3` is the
-# Command Line Tools' 3.9 and is REFUSED with the remedy - that is the intended
-# first run, not a bug. Two routes past it: ACTIVATE an environment that
-# already satisfies the pin (a conda env with Python 3.12 and numpy 1.26.4,
-# whose python3 then comes first on PATH), or build a venv from the repo root -
-# Homebrew's Python is externally managed (PEP 668), so pip will not install
-# into it directly:
+# pipeline needs Python 3.12 - the ONE version the package declares
+# (tools/data_pipeline/pyproject.toml, Phase 10 P4-D1) - with the package's
+# whole dependency set installed, openmc included: since Phase 10 P4a that
+# installs with no compiler. Set PYTHON=<path> to choose it; the default is
+# `python3`, and a relative path resolves against the repo root. The STOCK
+# `python3` is the Command Line Tools' 3.9 and is REFUSED with the remedy -
+# that is the intended first run, not a bug. Two routes past it: ACTIVATE an
+# environment that already satisfies the pins (a conda env with Python 3.12,
+# numpy 1.26.4, openmc 0.15.3 and endf 0.1.12, whose python3 then comes first
+# on PATH - the job refuses any other openmc, so an env built for openmc 0.13.3
+# needs updating), or build a venv from the repo root - Homebrew's Python is
+# externally managed (PEP 668), so pip will not install into it directly, and
+# pip builds openmc from a git tag, so `git` must be on PATH:
 #     brew install python@3.12
-#     python3.12 -m venv .venv && .venv/bin/pip install numpy==1.26.4 pytest
+#     python3.12 -m venv .venv && .venv/bin/pip install -e "tools/data_pipeline[test]"
 #     PYTHON=.venv/bin/python scripts/ci-mac.sh pipeline
 # (.venv/ is gitignored.) It also needs the committed binaries fetched
 # (`git lfs pull`), not their LFS pointers.
@@ -236,7 +237,7 @@ run_pipeline() {
   # Phase 0 is a PROJECT GATE (CLAUDE.md), and since Phase 10 P3 its suite is
   # a job on this OS too. THE BODY IS ONE CALL: how many cases must pass and
   # which skips are legitimate are the SUITE's assertions (conftest.py), and
-  # the interpreter range, the numpy pin and the one line saying what ran are
+  # the interpreter range, the pins and the one line saying what ran are
   # tools/data_pipeline/tests/run_suite.py's - shared with ci.yml and every
   # other runner, because `ci parity` compares job NAMES and five copies of
   # those checks could drift apart in green. What is this script's own is

@@ -1062,9 +1062,14 @@ are recorded.
 PART P4 - FW-1 PART A: THE PIPELINE INSTALLS ON EVERY PLATFORM
 ===============================================================
 
-STATUS: DESIGNED 2026-09-24, READY TO IMPLEMENT, NOT STARTED, NOT SCHEDULED.
-Scheduling it is Lucas's call; until he makes it, FW-1 Part A stays open in
-future_work.txt exactly as it is. Depends on nothing outstanding: P3's open
+STATUS: P4a IMPLEMENTED 2026-09-24 (P4a AS LANDED, at the foot of this part):
+A1-A8 are in and V-P10d's session arms (a)-(c) are green; (d), (e) and (f)
+are Lucas's and outstanding. Scheduled by Lucas the same day ("implement part
+P4"). P4b follows on the same branch (its own record, when it lands).
+
+PREVIOUS STATUS: DESIGNED 2026-09-24, READY TO IMPLEMENT, NOT STARTED, NOT
+SCHEDULED. Scheduling it is Lucas's call; until he makes it, FW-1 Part A stays
+open in future_work.txt exactly as it is. Depends on nothing outstanding: P3's open
 arms (V-P10c(d), (e)) are hardware evidence, not code P4 builds on, and P4a
 can land before they are recorded. This section replaces the rough sketch
 and is written, as P2's and P3's were, to be implemented without further
@@ -1875,6 +1880,164 @@ P4-O7. THE NEXT UPSTREAM MOVE IS ALREADY VISIBLE. openmc 0.16.0 (2026-08-05)
     `Material`; staying on 0.15.3 is the right answer for P4 (P4-D1) and a
     growing distance afterwards - FW-1's own "why it will eventually bite"
     item 4, one tag later. P4-A7 writes it down; it is not scheduled.
+
+
+P4a AS LANDED (2026-09-24)
+--------------------------
+
+WHERE IT RAN. Linux x86-64 container, 4 cores, Ubuntu's /usr/bin/python3.12
+(3.12.3). Four venvs: THE P4a VENV, `pip install --only-binary=:all: -e
+"tools/data_pipeline[test]"` from the new pyproject.toml, 67 s, resolving numpy
+1.26.4, pandas 2.2.3, openmc 0.15.3 (git 27e38e8), endf 0.1.12, and unpinned
+scipy 1.17.1, h5py 3.16.0, lxml 6.1.3, matplotlib 3.11.2, uncertainties 3.2.3,
+ipython 9.17.1 - the design check's venv G, version for version; the same
+install again as `.venv` through the updated setup-cloud-env.sh (58 s); a
+NO-openmc venv (numpy 1.26.4 + pytest); and a 0.13.3 venv - the pre-P4a
+declared environment, openmc@v0.13.3 compiled, with scipy 1.11.4 and pandas
+2.2.3 (66 s). Refusal interpreters: /usr/local/bin/python3 (3.11.15),
+/usr/bin/python3.13 (3.13.12), uv's 3.9.23. Raw data fetched from sources.py's
+URLs with all four SHA-256 matching; the 41-file ENDF/B-VIII.0 subset extracted
+with GNU `tar -xJf ... -T <member list>` (the recipe WHOSE EVIDENCE gives). The
+glibc CP1252 locale built with P3's recipe.
+
+ONE COMMIT for P4a, after A1's rebuild had come back identical (the stop
+condition P4-A1 puts before anything else changes).
+
+WHAT THE CHANGE IS. No engine file, no committed binary, no CMake target, no
+ctest case, and NO PACKAGE MODULE: nothing under data_pipeline/ changed.
+  * P4-A1: pyproject.toml - openmc v0.13.3 -> v0.15.3, `endf==0.1.12` added,
+    scipy's pin removed, numpy and pandas held, requires-python `>=3.12,
+    <3.13`, every pin's reason written at the pin (P4-D2) and the header
+    rewritten (not on PyPI; no compiler from 0.15.1).
+  * P4-A2: run_suite.py - `declared()` returns a `Declared` named tuple
+    (requires, numpy, openmc from the git tag, endf); `environment_complaints`
+    takes a dict of installed versions and refuses a missing or other openmc
+    or endf beside numpy; the numpy complaint lost its ABI sentence; `remedy()`
+    names `pip install -e "tools/data_pipeline[test]"` on all three OSes and
+    says once that pip needs git (P4-O6); the Windows ARM-emulation paragraph
+    stays (P4b's). test_run_suite.py 18 -> 31 cases.
+  * P4-A3: NEW test_openmc_install.py (8 cases) and test_endf_float_parse.py
+    (6 cases, a 44-field corpus in eight commented groups);
+    test_openmc_isolation.py 2 -> 13 cases, `endf` in the rule;
+    conftest.py's SKIP_NO_OPENMC names the remedy, and an `openmc_installed`
+    fixture serves the two new files.
+  * P4-A4: ci.yml's `pipeline` install step is the one `--only-binary` command
+    with the comment block rewritten, `shell: bash` kept for the quoting, the
+    COST paragraph given the install minute; matrix, `if:`, `verdict` and
+    `ci parity` untouched.
+  * P4-A5: docker/Dockerfile's pipeline line carries the four pins plus
+    pytest (git was already in the apt list, P4-O5); ci-linux-docker.sh's
+    stale-image check imports openmc; the pipeline prose in ci-linux.sh,
+    ci-linux-docker.sh, ci-linux-docker.bat, ci-mac.sh (with the conda route's
+    openmc 0.15.3), ci-windows.bat (header, probe remedy, `:show_help`; CRLF
+    kept), scripts/README.md and docker/README.md. No job body changed.
+  * P4-A6: PASSED_FLOOR 383 -> 421, with the dated line.
+  * P4-A7: tools/data_pipeline/README.md (install, "Platform support", the
+    neutron sentence, "It runs in CI", the design bullet); future_work.txt
+    FW-1 (status, a "WHAT P4a CHANGED" block with C1 and C3, path (b) TAKEN,
+    (c) MOOT, the 0.16.0 distance, the third clause's Windows bracket);
+    docs/edge_cases.txt (the strtod entry PINNED, the P2 entry's two
+    amendments); rough_plan.txt's status line; ARCHITECTURE.md's data-flow line
+    (it is at line 491 now, not 486).
+
+THE GATE, ARM BY ARM, as run in this session.
+  V-P10d(a)  THE REBUILD into a scratch root (--root; rough_plan.txt copied,
+             data/processed empty, data/raw, data/photon and data/electron
+             linked): `build-epics` 67 s and `build-neutron` 65 s under the P4a
+             venv. All FIVE .bin files byte-identical to the committed ones,
+             and every manifest key but `generated`/`pipeline` identical (10,
+             9, 9, 13 and 12 keys compared - photon, relaxation, electron,
+             neutron, neutron_thermal). With the raw data in place the whole
+             suite through the wrapper: 431 passed, 0 skipped - so
+             test_determinism.py and test_neutron_roundtrip.py ran and passed -
+             under the UTF-8 locale (170 s) AND under CP1252 (165 s).
+  V-P10d(b)  THE GUARDS, BOTH WAYS. Purity: the predicate's four flagged and
+             one clean case; for real, test_openmc_install.py under the 0.13.3
+             venv is RED on both real-tree cases, naming
+             `openmc/data/_endf.cpython-312-x86_64-linux-gnu.so` and
+             `reconstruct.cpython-312-x86_64-linux-gnu.so`, and GREEN under the
+             P4a venv. The corpus: its comparator driven both ways with
+             synthetic parsers (one ulp high, a lost signed zero); the two real
+             cases green on glibc. It has NOT been seen red with a REAL parser
+             on a real field, and cannot be here - glibc's strtod is correctly
+             rounded; the UCRT is the host that could (P4-O3). Under the 0.13.3
+             venv the two real cases error with `No module named 'endf'` rather
+             than failing, which is right for that environment (the wrapper
+             refuses it first) and is not a negative control. Isolation: five
+             flagged and four look-alike clean cases, readers.py exempt. The
+             wrapper, for real through `scripts/ci-linux.sh pipeline`, each
+             exit 1 with the remedy printed: the no-openmc venv ("openmc is not
+             installed; the pin is openmc v0.15.3 (a git tag)" and the endf
+             line), the 0.13.3 venv ("this is openmc 0.13.3, ..."), 3.11.15 (in
+             range before P4a, now refused), 3.9.23 (no SyntaxError, no
+             TypeError) and 3.13.12.
+  V-P10d(c)  THE SUITE IN THE CI CONFIGURATION (data/raw moved aside, so no raw
+             data; the P4a venv): through `scripts/ci-linux.sh pipeline`, 421
+             passed, 10 skipped, "suite floor: ok (421 passed, floor 421)",
+             under UTF-8 and under CP1252; and 421 passed under CP1252 with a
+             bare `python -m pytest` and no PYTHONIOENCODING. The same tree with
+             no openmc (bare pytest, the numpy+pytest venv): 417 passed, 14
+             skipped - the 4 openmc-installed cases skip with the declared
+             reason. `ci parity` ok (2 legs, 10 workflow jobs, 7 runners).
+             `scripts/ci-linux.sh lint` green (ruff over 67 files, the
+             thread-safety check's three drivers, 91.2 s).
+             THE C++ SUITE, `scripts/ci-linux.sh build-test engine-headless
+             debug-build` (gcc, -Werror, GLFW deps installed by the setup
+             script): build-test (Release,
+             app included) 859/859 passed (251.5 s of ctest), engine-headless
+             848/848 (241.8 s) plus its cross-thread-count CSV comparison, and
+             debug-build 859/859 (1217.3 s); 39 min in all. P4a touches no C++;
+             this is the standing rule.
+  V-P10d(d), (e), (f)  OUTSTANDING, LUCAS'S: the Windows x86-64 install,
+             `scripts\ci-windows.bat pipeline` and the first Windows rebuild;
+             the macOS install and `scripts/ci-mac.sh pipeline`; the hosted
+             dispatch of `jobs=pipeline`, `platforms=all`.
+  NOT RUN: `scripts/ci-linux-docker.sh pipeline` (P4-O5: not a session arm;
+  the image now fetches openmc from git at build time, which P3 found the build
+  container cannot reach through this session's proxy - not re-attempted).
+
+DECISIONS MADE WHILE IMPLEMENTING, none of which moves a P4 decision:
+  * setup-cloud-env.sh, WHICH P4-A5 DOES NOT LIST (it landed after P4 was
+    designed), installed numpy + pytest into the image's python3 - 3.11 here -
+    "for the reason docker/Dockerfile gives". After P4a the wrapper refuses
+    that, so a fresh cloud session's pipeline job would be red on arrival. It
+    now builds `.venv` (Ubuntu's python3.12, `pip install -e
+    "tools/data_pipeline[test]"`), skipped when the venv already passes
+    run_suite.py's own `environment_complaints` - the same function the job
+    runs, so no pin is repeated. Measured: 58 s the first time, 0.9 s the
+    second. scripts/agents/README.md says so.
+  * THE ONE-LINE REPORT NAMES openmc AND endf TOO, beside numpy - P3-D5's
+    reason ("a log says what it tested") now covers four packages.
+  * THE ISOLATION PATTERN GAINED A WORD BOUNDARY: `import openmc_plotter` or
+    `import endfish` no longer match (the old pattern had no boundary). They
+    are not evaluated-format readers, and a look-alike case pins it.
+  * THE 11-COLUMN FINDING (docs/edge_cases.txt, in the strtod entry): the
+    compiled parser reads exactly eleven characters, so a 12-character corpus
+    entry tested the truncation, not the parse; the first draft had four and
+    a case now pins the length. The corpus's EPICS spellings came from a survey
+    of every field with a decimal point in the three files (8,800,680 of them;
+    the design's 8,976,680 counted numeric fields including integers - not
+    reconciled further); its halfway and near-halfway entries from an offline
+    exact-integer search over every 6-digit mantissa at twelve exponents.
+  * ci.yml's P3-D1 WIN-ARM64 PARAGRAPH: P4-A4 says it is unchanged in P4a, and
+    its reason is; but three of its clauses became false ("the pin openmc
+    0.13.3 needs", "the numpy-2 ABI boundary the pin exists for", "relaxing the
+    pin moves openmc first"). Corrected in place with a bracket; P4b deletes
+    the paragraph as planned.
+  * readers.py's COMMENT "does not install on Windows at all (future_work.txt
+    FW-1 Part A)" is false after P4a, but P4a touches no package module by
+    design; P4b's B1 edits readers.py and corrects it there. CLAUDE.md is not
+    edited, as P4-A7 says, although its "numpy-2 ABI boundary the pin exists
+    for" clause is now stale too; P4-B5 replaces that sentence.
+  * docker/Dockerfile's pip line is split in two - the formatters, then the
+    pipeline set with `--only-binary=:all:` - so the flag the hosted job relies
+    on applies to exactly the package set it is about.
+
+WHAT P4-O1..O7 STAND AT. O2 is answered by design (P4b). O3 is unchanged: the
+UCRT is still the one host fact not measured, now testable by V-P10d(d). O4:
+the conda route's remedy names openmc 0.15.3 and endf 0.1.12; whether Lucas's
+`nse` env holds them is still not known here. O5: not attempted, above. O6:
+said once in every remedy. O7 is written into FW-1.
 
 
 HOW THE TWO-FILE PLAN IS KEPT

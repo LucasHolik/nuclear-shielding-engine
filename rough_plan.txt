@@ -582,6 +582,8 @@ directly, so no Python is needed to build/test/run - but "works anywhere" wants
 the pipeline portable too. Likely fixes: relax the version pins to wheel-shipping
 releases, drop the h5py/HDF5 dependency, or ship the pipeline as a container/CLI
 needing no host Python.
+STATUS (2026-09-24): met for Linux, macOS and Windows x86-64 by Phase 10 P4a;
+ARM Windows is P4b (plan.txt P4, future_work.txt FW-1).
 
 
 DATA SOURCES (reference)

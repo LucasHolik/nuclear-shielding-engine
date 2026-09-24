@@ -14,10 +14,11 @@ ask for it (manual dispatch) or tag a release.
   is not a spare: gcc's ASan runtime costs ~189x on allocation-heavy code on
   aarch64 against clang's ~3x, which is the difference between a 50-minute leg
   and an unusable one from an Apple-Silicon host. Since Phase 10 P2 it also
-  carries **`numpy` and `pytest`**, for the `pipeline` job — which is not a
-  compiler job at all, so an image built before that job existed has to be
-  rebuilt once (`--rebuild-image`; the job says so rather than failing with a
-  bare import error).
+  carries the `pipeline` job's Python packages — since P4a the data pipeline's
+  whole declared dependency set, **openmc included** (pure Python from a git
+  tag, fetched at image build time) — which is not a compiler job at all, so an
+  image built before that has to be rebuilt once (`--rebuild-image`; the job
+  says so rather than failing with a bare import error).
 - `../scripts/ci-linux-docker.sh` — host wrapper: builds the image once, then
   runs the jobs in a container with the repo bind-mounted.
 - `../scripts/ci-linux-docker.bat` — the same wrapper for a **Windows** host.
@@ -63,7 +64,7 @@ Jobs mirror `.github/workflows/ci.yml` exactly (same cmake flags, same
 | `app-smoke`       | GLFW/GL 3.3/ImGui/FBO path runs and shuts down clean under software GL.                                                                  |
 | `debug-build`     | Debug + `-Werror`; the per-history energy-conservation assertion is live.                                                                |
 | `lint`            | Formatting (C++ **and** Python) under the pinned formatters, ruff's rule set over `tools/data_pipeline` and `scripts/lint`, and one call to `scripts/lint/check_thread_safety_all.py`, which is the definition of the thread-safety trio (the classifier's unit table, then the engine scan, then the checker's self-test). The image carries both formatter pins, plus libclang and clang for the AST query. |
-| `pipeline`        | The offline data pipeline's own pytest suite, against the committed `data/processed/*.bin` and with **no openmc** — Phase 0 is a project gate, and before Phase 10 P2 nothing ran it. The image carries `numpy` and `pytest`; the suite asserts its own size, so a run that collapsed to "everything skipped" fails rather than reporting green. |
+| `pipeline`        | The offline data pipeline's own pytest suite, against the committed `data/processed/*.bin`, in the package's whole declared environment (openmc included since Phase 10 P4a) — Phase 0 is a project gate, and before Phase 10 P2 nothing ran it. The image carries that environment; the suite asserts its own size, so a run that collapsed to "everything skipped" fails rather than reporting green. |
 
 Container build dirs are `build-ci/linux-docker`, `build-ci/linux-docker-headless`,
 `build-ci/linux-docker-debug` (nested under `build-ci/`, gitignored via `build*/`) —

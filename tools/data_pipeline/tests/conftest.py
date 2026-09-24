@@ -51,9 +51,12 @@ SKIP_NO_NEUTRON_LIB = (
     "ENDF/B-VIII.0 HDF5 subset not extracted (run "
     "`python -m data_pipeline fetch` then `build-neutron`)"
 )
+# Since Phase 10 P4a the package's whole dependency set installs with no
+# compiler, so the reason names the remedy rather than FW-1 Part A. The
+# `pipeline` job installs it, so there this skip does not fire at all.
 SKIP_NO_OPENMC = (
-    "openmc is not installed; this test rebuilds from the evaluated library "
-    "(see future_work.txt FW-1 Part A)"
+    "openmc is not installed; this test needs the package's full dependency "
+    'set (run `pip install -e "tools/data_pipeline[test]"`)'
 )
 
 DECLARED_SKIP_REASONS = (
@@ -68,8 +71,9 @@ DECLARED_SKIP_REASONS = (
 #
 # Passed, not collected: a run in which every case collected and then skipped
 # is exactly the outcome this is here to refuse. Measured from the first green
-# whole-suite run on Linux/x86-64 with the committed binaries fetched, no raw
-# data and no openmc - which is what the `pipeline` job is - and it moves with
+# whole-suite run on Linux/x86-64 with the committed binaries fetched and no
+# raw data - which is what the `pipeline` job is (with no openmc until P4a,
+# with the package's whole dependency set since) - and it moves with
 # what a later change adds, exactly as the C++ floors at the foot of
 # tests/CMakeLists.txt do.
 #
@@ -119,7 +123,21 @@ DECLARED_SKIP_REASONS = (
 # 2026-09-24, P3 review, same configuration: 383 passed, 10 skipped. The 3
 # additions are test_text_encoding.py's newline=None cases (a write with it
 # flagged in both spellings, a read with it clean).
-PASSED_FLOOR = 383
+# 2026-09-24, Phase 10 P4a, Linux x86-64 container, Python 3.12.3 + the
+# package's WHOLE declared environment (`pip install --only-binary=:all: -e
+# ".[test]"`: numpy 1.26.4, pandas 2.2.3, openmc 0.15.3, endf 0.1.12) and no
+# raw data - which is what the `pipeline` job is from P4a on: 421 passed, 10
+# skipped (the same 3 + 7 raw-data skips; installing openmc un-skips none of
+# the old cases, because each of them needs raw data first). The 38 additions:
+# 34 that run with or without openmc - test_run_suite.py's 13 (the openmc and
+# endf refusals, 3.11 out of range, the git note, the four-line reader),
+# test_openmc_isolation.py's 11 (endf in the rule, both ways),
+# test_openmc_install.py's 6 and test_endf_float_parse.py's 4 (their
+# predicates, both ways) - and 4 that need the installed package, which is
+# what installing it adds: the no-extension-module and pinned-version checks,
+# and the corpus's two. Without openmc the same tree gives 417 passed, 14
+# skipped.
+PASSED_FLOOR = 421
 
 
 @pytest.fixture(scope="session")
@@ -167,6 +185,18 @@ def neutron_lib_dir() -> Path:
         pytest.skip(SKIP_NO_NEUTRON_LIB)
     _require_openmc()
     return lib
+
+
+@pytest.fixture(scope="session")
+def openmc_installed() -> None:
+    """openmc and the package's other dependencies, with no raw data needed.
+
+    For the cases about the INSTALL itself (test_openmc_install.py) and about
+    the ENDF float parse openmc reads through (test_endf_float_parse.py): they
+    run wherever the package's dependency set is installed - every run of the
+    `pipeline` job since P4a - and skip with the declared reason elsewhere.
+    """
+    _require_openmc()
 
 
 def _require_openmc() -> None:

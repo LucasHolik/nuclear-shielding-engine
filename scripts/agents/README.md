@@ -47,11 +47,17 @@ configure step cannot find the X11/Wayland headers.
    present are skipped, and apt is not run at all when nothing is missing.
 3. **Fetches the Git LFS objects** (`data/processed/*.bin`).
 4. **Installs the pinned Python tools**: `clang-format==22.1.8`,
-   `ruff==0.16.1`, `libclang==18.1.1`, `numpy==1.26.4`, `pytest`, plus the
-   `typst` package for rebuilding the physics write-up (CLAUDE.md: the network
-   policy blocks the Typst release binary). No `openmc`, for the reason
-   [`docker/Dockerfile`](../../docker/Dockerfile) gives.
-5. **Makes the pinned formatters the ones on `PATH`.** The Claude Code image
+   `ruff==0.16.1`, `libclang==18.1.1`, plus the `typst` package for
+   rebuilding the physics write-up (CLAUDE.md: the network policy blocks the
+   Typst release binary).
+5. **Builds `.venv` for the `pipeline` job** (gitignored): Ubuntu's
+   `/usr/bin/python3.12` with `pip install -e "tools/data_pipeline[test]"` -
+   the package's whole dependency set, openmc included, which installs with
+   no compiler since Phase 10 P4a. A venv because the package declares one
+   Python, 3.12, and the image's `python3` is another. Skipped when the venv
+   already passes `run_suite.py`'s own environment check. Run the job with
+   `PYTHON=.venv/bin/python scripts/ci-linux.sh pipeline`.
+6. **Makes the pinned formatters the ones on `PATH`.** The Claude Code image
    ships a `uv`-managed ruff 0.15 in `~/.local/bin`, which comes before the
    pip scripts directory, so the script moves that uv tool to 0.16.1. It then
    checks the `clang-format` and `ruff` that `PATH` finds first. If either is
