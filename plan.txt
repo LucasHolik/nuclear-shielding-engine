@@ -1311,11 +1311,41 @@ P4-D1. openmc MOVES TO v0.15.3 - THE LAST RELEASE BEFORE THE READER API
     it. It is not a P4 stage because nothing in FW-1's "done" needs it, and
     folding a reader rewrite into a dependency move would make a red rebuild
     ambiguous between the two.
-    CONSEQUENCE: requires-python's FLOOR RISES 3.10 -> 3.11, because 0.15.3
-    declares `>=3.11` and the package's range is the range its dependencies
-    can be installed in. The upper bound stays `<3.13` in P4a (numpy
-    1.26.4's wheels are cp39-cp312, PyPI's file list). ruff's
-    `target-version = "py310"` does NOT move: it names the oldest syntax the
+    CONSEQUENCE: THE PIPELINE TARGETS ONE PYTHON, 3.12 - requires-python
+    becomes `>=3.12, <3.13` in P4a and STAYS there through P4b. Lucas's
+    decision, 2026-09-24, after the 3.13 alternative was measured (below).
+    3.12 is the one minor that every constraint in both stages accepts:
+      * P4a's numpy 1.26.4 and pandas 2.2.3 have wheels up to cp312 and none
+        for cp313 (PyPI's file lists); openmc 0.15.3 needs >= 3.11;
+      * P4b's numpy 2.5.3 declares `>=3.12`, and every package in the P4b
+        closure has a cp312 wheel on all five platforms (measured above);
+      * it is what the job already runs: ci.yml's `setup-python` pins
+        "3.12", docker/Dockerfile's Ubuntu 24.04 `python3` IS 3.12 (so the
+        image needs no second Python), Lucas's conda env is 3.12.13, and
+        every runner remedy already names 3.12.
+    A RANGE WOULD BUY NOTHING. 3.11 is allowed by openmc 0.15.3 and refused
+    by numpy 2.5.3, so a `>=3.11` floor in P4a would be narrowed again one
+    stage later - a version the package claims for one commit. And the
+    suite has only ever been run under 3.11 and 3.12 (P3's record), so a
+    wider range is a claim nothing checks: one declared minor is one the
+    `pipeline` job actually tests, on every label.
+    3.13 WAS MEASURED AND NOT CHOSEN. Python 3.13.12 with the P4b stack
+    (numpy 2.5.3, pandas 3.0.6, scipy 1.18.1, openmc 0.15.3) and P4b's two
+    edits in a throwaway worktree: 393 passed, 0 skipped, rebuild hashes
+    included, 200 s; every package in the closure has a cp313 wheel on all
+    five platforms (kiwisolver and matplotlib only under the
+    `manylinux_2_17` tag); `setup-python` offers 3.13.15 for all five
+    runner labels and python.org ships 3.13.12 for macOS, Windows x64 and
+    Windows arm64. It is ruled out because it CANNOT be P4a's (no cp313
+    numpy 1.26.4), and in P4b it would cost a second Python in the image
+    (Ubuntu 24.04 has none; this container's comes from the deadsnakes PPA)
+    and a new conda env, for no check the job does not already make.
+    WHEN IT MOVES: the next numpy that drops cp312. The scientific-Python
+    support schedule (SPEC 0) retires a Python about three years after its
+    release, and 3.12 shipped in October 2023 - so the NEXT numpy bump after
+    P4b may well need 3.13 (a policy, not measured). That is the day to move
+    the one minor, with the measurement above as its starting point.
+    ruff's `target-version = "py310"` does NOT move: it names the oldest syntax the
     code must parse under, a lower target is the conservative one, and
     `run_suite.py` must still compile under 3.9 to refuse it (P3-D5) - so
     nothing gains by raising it, and whether raising it would reformat
@@ -1507,16 +1537,17 @@ P4-D9. P4b's PIN RULE, SO THE IMPLEMENTER CHOOSES NOTHING: numpy and pandas
     macos-latest accepts), win_amd64 and win_arm64, re-measured with the
     `pip download` recipe above on the day P4b starts. Today that is numpy
     2.5.3 and pandas 3.0.6, and P4b's suite and rebuild measurements must be
-    re-run if the day's answer differs. requires-python follows the pinned
-    numpy's own floor (2.5.3 declares `>=3.12`, so `>=3.12, <3.13`); the
-    upper bound stays until someone runs 3.13, because a range nobody runs is
-    a claim nobody checks - the same reason the wrapper refuses 3.13 today.
+    re-run if the day's answer differs. The rule's "cp312" is P4-D1's one
+    Python: requires-python stays `>=3.12, <3.13` in P4b, and a numpy or
+    pandas that has dropped cp312 is NOT eligible - if the newest ones all
+    have, that is the day P4-D1 says Python moves, and it is its own
+    decision, not a side effect of the pin rule.
     The canonical fast path and P1's tolerance are NOT re-derived for numpy
     2: they are re-MEASURED by the suite on every label, which is what the
     `pipeline` job on four (then five) platforms is for.
 
 P4-D10. WHAT P4 DOES NOT DO. No regeneration (D1, P4-D3). No openmc 0.16.0
-    (P4-D1). No Python 3.13 (P4-D9). No containerised pipeline (FW-1 path
+    (P4-D1). No Python 3.13 (P4-D1). No containerised pipeline (FW-1 path
     (d)): after P4a it would solve a problem that no longer exists on any
     platform this project names. No change to what CI fetches: raw data
     stays off every hosted runner (D3), so the rebuild arms are always a
@@ -1534,7 +1565,7 @@ only another platform runs is touched.
 P4-A1. THE DEPENDENCY DECLARATION (P4-D1, P4-D2). `tools/data_pipeline/
     pyproject.toml`: openmc tag `v0.13.3` -> `v0.15.3`; `endf==0.1.12` added;
     `scipy==1.11.4` removed; numpy and pandas kept with the reasons P4-D2
-    writes; requires-python `>=3.11, <3.13`; the header comment rewritten
+    writes; requires-python `>=3.12, <3.13` (P4-D1); the header comment rewritten
     (openmc is still not on PyPI; from 0.15.1 it builds with no compiler).
     Then, in a fresh venv, `pip install --only-binary=:all: -e
     "tools/data_pipeline[test]"` and the full rebuild into a scratch root
@@ -1551,7 +1582,8 @@ P4-A2. THE ENVIRONMENT CHECK (P4-D5). `tests/run_suite.py`:
     package's full dependency set ... FW-1 Part A" sentence. The Windows
     remedy's ARM-emulation paragraph STAYS until P4b. `tests/test_run_suite.
     py`: the new complaints driven both ways (missing openmc, openmc 0.13.3,
-    missing endf, endf at another version), and
+    missing endf, endf at another version, and a 3.11 interpreter - in range
+    before P4a, refused after it), and
     `test_the_linux_remedy_names_the_wheels_and_not_openmc` rewritten to
     assert the full install. For real, as P3-A2 did: the wrapper refusing a
     venv with no openmc, and one with 0.13.3, each with the remedy printed.
@@ -1587,7 +1619,8 @@ P4-A5. THE RUNNER HALF (P4-D5). docker/Dockerfile: the pipeline block
     the image if it is not; the comment's "NO openmc ... must compile"
     paragraph rewritten. `scripts/ci-linux-docker.sh`: the stale-image
     pre-check imports openmc too. Headers and help text that say "numpy and
-    pytest, and NOT openmc" or "3.10-3.12": `ci-linux.sh`,
+    pytest, and NOT openmc", or a range "3.10-3.12" / ">= 3.10, < 3.13"
+    (now simply 3.12, P4-D1): `ci-linux.sh`,
     `ci-linux-docker.sh`, `ci-linux-docker.bat`, `ci-mac.sh` (including the
     conda route, which now needs an env with openmc 0.15.3 - Lucas's `nse`
     env's openmc version is NOT known from this session, P4-O4),
@@ -1647,7 +1680,7 @@ an attribution the measurement already gives.
 P4-B1. THE READER EDIT (P4-D8), under the P4a pins, its both-ways case green.
 
 P4-B2. THE PINS AND THE RENAME, ONE COMMIT (P4-D9). numpy and pandas to the
-    day's measured versions; requires-python to numpy's floor;
+    day's measured versions (requires-python does not move, P4-D1);
     docker/Dockerfile's lines with them; the 11 `np.trapz(` calls to
     `np.trapezoid(` (sites listed above; the CASE STRING in
     `test_canonical_arithmetic.py:311` stays - it is data the arithmetic scan
