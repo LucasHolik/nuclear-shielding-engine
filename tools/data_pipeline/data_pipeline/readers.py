@@ -18,10 +18,12 @@ import io
 import numpy as np
 
 # EVERY openmc IMPORT IN THIS FILE IS FUNCTION-LOCAL, and that is a rule rather
-# than a habit (Phase 10 P2-D1). openmc is an optional, heavyweight dependency
-# that does not install on Windows at all (future_work.txt FW-1 Part A), and a
-# module-scope import here made `import data_pipeline.readers` fail outright
-# without it. Three test files import this module transitively, so a machine
+# than a habit (Phase 10 P2-D1). openmc is a heavyweight dependency that a
+# checkout need not have installed - it did not install on Windows at all until
+# Phase 10 P4a moved it to a pure-Python release (future_work.txt FW-1 Part A) -
+# and a module-scope import here made `import data_pipeline.readers` fail
+# outright without it. pandas, imported for `_tertiary_designator`, is
+# function-local for the same reason. Three test files import this module transitively, so a machine
 # with no openmc got three pytest COLLECTION errors rather than three skips -
 # and a collection error aborts the whole session, so the other fourteen files
 # never ran. conftest.py's `importorskip` never got the chance.
@@ -162,6 +164,25 @@ def read_photoatomic(epdl_path) -> dict[int, dict]:
     return out
 
 
+def _tertiary_designator(label) -> int:
+    """A transition's tertiary subshell as a designator; 0 means radiative.
+
+    A radiative transition has no tertiary subshell, and how pandas spells that
+    absence is part of what this reader reads: pandas 2.2.3 gives None, pandas
+    3 stores the column as `StringDtype(na_value=nan)` and gives float('nan')
+    (Phase 10 P4-D8, measured). Any missing value pandas uses is radiative; a
+    known label is its designator; anything else raises the KeyError it always
+    did, because an unknown label is a data defect, not a radiative transition.
+    NOT `isinstance(label, str)`, which would map any future non-string to
+    "radiative" silently.
+    """
+    import pandas
+
+    if pandas.isna(label):
+        return 0
+    return DESIGNATOR[label]
+
+
 def read_relaxation(eadl_path) -> dict[int, dict]:
     """EADL: per element Z, subshell data and vacancy transitions.
 
@@ -194,7 +215,7 @@ def read_relaxation(eadl_path) -> dict[int, dict]:
                 [DESIGNATOR[s] for s in df["secondary"]], dtype=np.uint64
             )
             tertiary = np.array(
-                [0 if t is None else DESIGNATOR[t] for t in df["tertiary"]],
+                [_tertiary_designator(t) for t in df["tertiary"]],
                 dtype=np.uint64,
             )
             energy = np.asarray(df["energy (eV)"], dtype=np.float64)

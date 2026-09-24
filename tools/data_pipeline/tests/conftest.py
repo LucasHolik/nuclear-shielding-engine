@@ -137,7 +137,10 @@ DECLARED_SKIP_REASONS = (
 # what installing it adds: the no-extension-module and pinned-version checks,
 # and the corpus's two. Without openmc the same tree gives 417 passed, 14
 # skipped.
-PASSED_FLOOR = 421
+# 2026-09-24, Phase 10 P4b-B1, same configuration and pins: 427 passed, 10
+# skipped. The 6 additions are test_relaxation_reader.py's (a missing tertiary
+# subshell is radiative under either pandas), which need the installed package.
+PASSED_FLOOR = 427
 
 
 @pytest.fixture(scope="session")
