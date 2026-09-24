@@ -42,7 +42,12 @@ WHAT HAS LEFT, so a reference to an old number still resolves:
 -------------------------------------------------------------------------------
 FW-1  THE OFFLINE DATA PIPELINE DOES NOT RUN EVERYWHERE, AND CI NEVER RUNS IT
 -------------------------------------------------------------------------------
-Status:   open, not blocking today. Part A open and unscheduled; Part B
+Status:   open, not blocking today. Part A HALF CLOSED 2026-09-24 by Phase 10
+          P4a: openmc moved to v0.15.3, which is pure Python, so the package
+          installs with no compiler on Linux, macOS and Windows x86-64 (the
+          first real Windows install and rebuild are Lucas's - plan.txt
+          V-P10d(d)); ARM Windows follows at stage P4b, which moves the numpy
+          and pandas pins. Part B
           CLOSED 2026-09-24 - on Linux by Phase 10 P2 (2026-09-22), on macOS
           and Windows x86-64 by Phase 10 P3, whose first runs on those two
           OSes are Lucas's to record (plan.txt V-P10c(d), (e)); the hosted
@@ -75,6 +80,10 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
   It does NOT install on native Windows. ARM Windows is the worst case - e.g. a
   Windows VM on an Apple-Silicon Mac, which is a realistic developer setup for
   this project, not a hypothetical.
+
+  [P4a, 2026-09-24: THE PARAGRAPHS BELOW ARE THE ENTRY AS RAISED, and two of
+  them were wrong by the time anyone acted on them - corrected in "WHAT P4a
+  CHANGED" at the end of this part. The pins listed are the pre-P4a ones.]
 
   Mechanism: the pinned scientific stack has few or no prebuilt win-arm64 wheels
   on PyPI, so pip falls back to building from source, which wants an MSVC
@@ -128,6 +137,44 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
   Ironic detail worth keeping: resonance reconstruction is a thing CLAUDE.md
   forbids us from doing ourselves (we consume pre-processed libraries). We are
   blocked on compiling a module we have no intention of calling.
+
+  WHAT P4a CHANGED (Phase 10, 2026-09-24; plan.txt P4 has the measurements):
+    * CORRECTION C1 - "pip MUST compile it on every platform" STOPPED BEING
+      TRUE UPSTREAM. openmc's Cython extensions (`_endf.pyx`, `reconstruct.pyx`)
+      are absent from every tag from v0.15.1; openmc builds with plain
+      setuptools as pure Python, and its ENDF float parse moved to the `endf`
+      package, which ships wheels for every platform here (win_arm64
+      included). reconstruct.c, the file the 2026-08-05 run failed on, does not
+      exist at those tags. openmc is still not on PyPI, so pip still BUILDS it
+      from the git tag - with git and no compiler.
+    * CORRECTION C3 - h5py WAS NEVER THE PROBLEM ON ANY PLATFORM. h5py 3.16.0
+      has cp312 wheels for win_amd64 AND win_arm64 (the first win_arm64 wheel
+      was 3.15.0). Path (c) below is moot, not merely demoted.
+    * THE PINS' REASONS EXPIRED WITH 0.13.3: numpy's "ABI" mattered only while
+      openmc compiled against it, and openmc 0.15.3 falls back from `simps` to
+      `simpson` itself, so scipy is no longer pinned at all. Every remaining pin
+      now carries a reason that is still true, written at the pin
+      (pyproject.toml; plan.txt P4-D2): openmc v0.15.3 and endf==0.1.12 (can
+      change a stored number), numpy==1.26.4 and pandas==2.2.3 (what the
+      suite's claims were measured under - P4b moves them), and one Python,
+      3.12.
+    * NO BYTE MOVED: a rebuild under the new stack reproduced all five payloads
+      and every manifest key (the neutron manifests already recorded openmc
+      0.15.3 - the committed neutron build came from it - so the old 0.13.3 pin
+      could NOT reproduce them; the new one does).
+    * "NO COMPILER" IS ASSERTED, not inferred: tests/test_openmc_install.py
+      fails if the installed openmc contains an extension module (a hosted
+      windows-latest runner has MSVC, so a green install alone would prove
+      nothing), and the `pipeline` CI job now installs the whole package with
+      `--only-binary=:all:` on every label.
+    * A SECOND HOST ASSUMPTION WAS NAMED: the ENDF float parse is the host C
+      runtime's strtod (it always was - 0.13.3's endf.c ended in atof too).
+      tests/test_endf_float_parse.py checks it against Python's correctly
+      rounded float() bit for bit, and a Windows rebuild is its real test
+      (docs/edge_cases.txt).
+    WHAT IS LEFT OF PART A: ARM Windows (numpy 1.26.4 and pandas 2.2.3 have no
+    win_arm64 wheel), which is stage P4b - designed, with the measurements:
+    one reader edit for pandas 3 and a rename of 11 `np.trapz` calls.
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
          [CLOSED ON LINUX 2026-09-22 by Phase 10 P2, which added the `pipeline`
@@ -194,9 +241,10 @@ Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
       takes (b) adds `windows-11-arm` to the job's matrix and deletes that
       declaration in the same change. Locally, a Windows-on-ARM box runs the
       job under an emulated x64 Python, which tests the x64 C runtime;
-    * the TWO openmc-dependent files - test_determinism.py and
-      test_neutron_roundtrip.py - which skip in CI on every platform until Part
-      A moves (they run on a machine with openmc and the raw data).
+    * the TWO rebuild files - test_determinism.py and test_neutron_roundtrip.py
+      - which skip in CI on every platform. Since P4a the job has openmc, so
+      the reason is now only the raw evaluated data, which CI never fetches
+      (plan.txt D3); they run on a machine that has it.
   FW-1's second "done" clause - the suite runs in CI on at least Linux and
   macOS, ideally all three - is CLOSED apart from that one hosted arm.
 
@@ -251,10 +299,16 @@ In rough order of increasing effort and increasing payoff:
       the pins exist for openmc 0.13.3, so this means moving openmc first and
       re-checking `simps` and the numpy 2 ABI. Would need the committed binaries
       regenerated and byte-compared, which (a) makes safe to attempt.
+      [TAKEN, 2026-09-24, Phase 10 P4. Stage P4a moved openmc (to v0.15.3) and
+      closed Windows x86-64; stage P4b moves numpy and pandas for ARM Windows.
+      No regeneration was needed: a rebuild under the new stack reproduced
+      every byte, which is what (b) was to be judged by.]
 
   (c) DROP THE h5py / HDF5 DEPENDENCY, reading the OpenMC HDF5 through a
       pure-Python or wheel-only reader. h5py is the single worst offender for
       source builds on Windows, so this removes most of the pain by itself.
+      [MOOT, P4a correction C3: h5py has wheels for every platform here,
+      win_arm64 included.]
 
   (d) SHIP THE PIPELINE AS A CONTAINER OR SELF-CONTAINED CLI so no host Python
       environment is needed anywhere. Sidesteps the wheel problem entirely
@@ -263,7 +317,21 @@ In rough order of increasing effort and increasing payoff:
       is a real cost for the one component whose correctness gates all the data.
 
 Current mitigation, and it is a workaround rather than a fix: run the pipeline
-under WSL2, in a Linux container, or on the macOS side.
+under WSL2, in a Linux container, or on the macOS side. [Since P4a needed only
+on ARM Windows, until P4b.]
+
+THE REMAINING UPSTREAM DISTANCE (recorded at P4a, not scheduled). openmc 0.16.0
+(2026-08-05) is the next tag, and it is NOT a drop-in: its
+`openmc.data.endf.get_evaluations` is an alias of the `endf` package's
+`get_materials` and returns `endf.material.Material`, which has no `.target` and
+no `.section` - both of which readers.py uses (`_evaluations_by_z`,
+`read_electroatomic`); measured, a build under 0.16.0 fails in
+`_evaluations_by_z`. Every other reader import still resolves, and 0.16.0 needs
+Python >= 3.12. Moving to it is its own change - readers.py's two ENDF readers
+rewritten onto the `Material` API, gated by the same byte-for-byte rebuild -
+and it is kept out of P4 so a red rebuild could never be ambiguous between a
+dependency move and a reader rewrite (plan.txt P4-D1). This is "why it will
+eventually bite" item 4, one tag later.
 
 
 WHAT WOULD "DONE" LOOK LIKE
@@ -293,10 +361,12 @@ the design has to have an answer to.
   original Linux x86-64 session and the macOS arm64 follow-up review on
   2026-09-23. On the Mac, all three EPICS rebuild hashes match after the R1-R3
   repairs, in a 300-pass full pipeline run in conda nse (plan.txt, P5 FOLLOW-UP REVIEW). This
-  supplies plan.txt V-P10e(d)'s second-platform check. Windows cannot rebuild
-  until Part A moves, so there the claim
+  supplies plan.txt V-P10e(d)'s second-platform check. Windows could not
+  rebuild until Part A moved, so there the claim
   rests on construction plus the exact offline check of the stored logs, which
-  needs no openmc and runs wherever the suite does. The neutron libraries were
+  needs no openmc and runs wherever the suite does. [Since P4a a Windows
+  x86-64 rebuild is possible; the first one is Lucas's, plan.txt V-P10d(d),
+  and it is also the real test of the strtod assumption above.] The neutron libraries were
   already reproducible - no neutron array is computed from a transcendental
   (Phase 10 P1's sweep) - and P5 did not rebuild them. A full
   `python -m data_pipeline all` on Lucas's macOS arm64 machine on 2026-09-24

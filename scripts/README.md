@@ -164,15 +164,18 @@ is the one job where a native run can differ from CI by version — and, for the
 thread-safety check, the `libclang` Python bindings plus a `clang` installation
 to borrow builtin headers from (`pip install libclang==18.1.1`, `apt-get install
 clang`); the checker says exactly that if either is missing. The `pipeline`
-job needs a Python in the range `tools/data_pipeline/pyproject.toml` declares
-(>= 3.10, < 3.13) with the pinned `numpy==1.26.4` and `pytest`, and the
-committed binaries actually fetched from LFS; `PYTHON=<path>` picks the
-interpreter. It refuses a Python outside the range, or another numpy, rather
-than running under it — and that check is `tools/data_pipeline/tests/run_suite.py`,
-the one command every runner and `ci.yml` call, so the four copies of it the
-runners once held cannot drift apart. It does **not** want openmc: the
-package's full dependency set pins it to a git tag pip has to compile, which is
-`future_work.txt` FW-1 Part A and is deliberately not this job's problem.
+job needs Python 3.12 — the one version `tools/data_pipeline/pyproject.toml`
+declares — with the package's whole dependency set installed, openmc included,
+and the committed binaries actually fetched from LFS; `PYTHON=<path>` picks the
+interpreter. Since Phase 10 P4a the whole set installs with no compiler (pip
+builds openmc from a git tag, so it needs `git` on `PATH`), so a venv is the
+simplest route:
+`python3.12 -m venv .venv && .venv/bin/pip install -e "tools/data_pipeline[test]"`,
+then `PYTHON=.venv/bin/python`. It refuses another Python, or a numpy, openmc or
+endf other than the pin, rather than running under it — and that check is
+`tools/data_pipeline/tests/run_suite.py`, the one command every runner and
+`ci.yml` call, so the four copies of it the runners once held cannot drift
+apart.
 
 ```sh
 ./scripts/ci-linux.sh             # all six Linux jobs, natively
@@ -219,15 +222,15 @@ Desktop cannot always be installed inside a **Windows VM** — it needs WSL2 or
 Hyper-V, hence nested virtualisation — in which case run the Linux jobs from the
 host OS instead; see `../docker/README.md`. The Windows jobs need no Docker. Nothing else has
 to be installed on the host — `app-smoke` gets xvfb and software GL from the
-image, `lint` gets the two pinned formatters from it, and `pipeline` gets numpy
-and pytest from it, so none of them needs a display, a GL driver, or a Python
-environment on Windows. That `pipeline` runs under the image's Linux Python,
-though: since Phase 10 P3 `ci-windows.bat` runs the same suite **natively**,
-against the Windows C runtime and code page, which is the run that can find a
-Windows defect (P3 found one before it had run anywhere — text I/O that named no
-encoding). It needs no install of the package — the runners put it on
-`PYTHONPATH`, and it is `pip install tools/data_pipeline` that fails on native
-Windows, over openmc's pinned tag (`future_work.txt` FW-1 Part A).
+image, `lint` gets the two pinned formatters from it, and `pipeline` gets the
+package's dependency set (numpy, pandas, openmc, endf, pytest) from it, so none
+of them needs a display, a GL driver, or a Python environment on Windows. That
+`pipeline` runs under the image's Linux Python, though: since Phase 10 P3
+`ci-windows.bat` runs the same suite **natively**, against the Windows C
+runtime and code page, which is the run that can find a Windows defect (P3
+found one before it had run anywhere — text I/O that named no encoding). Since
+Phase 10 P4a the package installs natively on Windows x86-64 with no compiler,
+so that run is a plain venv away (see `ci-windows.bat` below).
 
 **One-time fix for a Windows clone older than the `*.sh` line-ending pin.**
 `.gitattributes` keeps shell scripts LF, but a git attribute applies only when a
@@ -365,21 +368,23 @@ opens for the scripted pass, so it needs a logged-in GUI session), which ci.yml
 declares as a local-only macOS gap. `lint` is ubuntu-only and so is not here.
 Build dirs are `build-ci/mac*`, separate from your dev trees.
 
-`pipeline` needs a Python 3.10–3.12 with `numpy==1.26.4` and `pytest`
-(`PYTHON=<path>`, default `python3`, relative to the repo root). The stock
-`python3` is the Command Line Tools' 3.9 and is **refused** with the remedy —
-that is the expected first run. Either activate an environment that already
-satisfies the pin (a conda env does; its `python3` then comes first on `PATH`),
-or build a venv — Homebrew's Python is externally managed (PEP 668):
+`pipeline` needs Python 3.12 with the package's whole dependency set installed,
+openmc included (`PYTHON=<path>`, default `python3`, relative to the repo root).
+The stock `python3` is the Command Line Tools' 3.9 and is **refused** with the
+remedy — that is the expected first run. Either activate an environment that
+already satisfies the pins (a conda env with numpy 1.26.4, openmc 0.15.3 and
+endf 0.1.12 does; its `python3` then comes first on `PATH`), or build a venv —
+Homebrew's Python is externally managed (PEP 668), and pip builds openmc from a
+git tag, so `git` must be on `PATH` (no compiler is needed):
 
 ```sh
 brew install python@3.12
-python3.12 -m venv .venv && .venv/bin/pip install numpy==1.26.4 pytest
+python3.12 -m venv .venv && .venv/bin/pip install -e "tools/data_pipeline[test]"
 PYTHON=.venv/bin/python ./scripts/ci-mac.sh pipeline
 ```
 
-About 10 s without the raw data; with it and openmc the three rebuild cases run
-too, and it takes about a minute more.
+About 13 s without the raw data; with it the rebuild cases run too, and it
+takes a few minutes more.
 
 ```sh
 ./scripts/ci-mac.sh              # all five jobs, natively
@@ -393,7 +398,7 @@ too, and it takes about a minute more.
 Run **on a Windows machine** — Windows containers require a Windows host, so
 this cannot run in Docker from a Mac. The three C++ jobs need Visual Studio
 ("Desktop development with C++") and CMake on `PATH`; `pipeline` needs neither,
-and needs a Python 3.10–3.12 with `numpy==1.26.4` and `pytest` instead. Reproduces
+and needs Python 3.12 with the package installed instead. Reproduces
 the `windows-latest` CI leg (`build-test`: Release + `/WX`) plus `debug-build`
 (sharing one multi-config build tree), `engine-headless` and `pipeline`. Build dirs are
 `build-ci\win*`. There is no app-smoke job (CI doesn't run one on Windows
@@ -404,11 +409,13 @@ run is the same check the hosted one is.
 
 `pipeline` picks its interpreter with `PYTHON` (default `python`, relative to
 the repo root). A bare `python` may be the Microsoft Store alias, which runs
-nothing; the job says so. From the repo root:
+nothing; the job says so. Since Phase 10 P4a the package's whole dependency
+set, openmc included, installs natively with **no compiler** (pip builds openmc
+from a git tag, so `git` must be on `PATH`). From the repo root:
 
 ```bat
 py -3.12 -m venv .venv
-.venv\Scripts\pip install numpy==1.26.4 pytest
+.venv\Scripts\pip install -e "tools/data_pipeline[test]"
 set PYTHON=.venv\Scripts\python.exe
 ```
 

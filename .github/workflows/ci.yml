@@ -588,15 +588,17 @@ jobs:
   # platform is the thing under test.
   #
   # EXCEPT windows-11-arm, AND THAT IS A MEASURED GAP, NOT A CHOICE (P3-D1).
-  # The job installs numpy==1.26.4, the pin openmc 0.13.3 needs, and that
-  # release has NO win_arm64 wheel: the first numpy with one is 2.3.0 (PyPI,
-  # checked 2026-09-22 and again 2026-09-24), on the far side of the numpy-2
-  # ABI boundary the pin exists for. The three ways round it are all worse
-  # than the gap: an x64 Python under emulation would be an x86-64 run wearing
-  # the arm64 label's name (what the arm is FOR is the arm64 UCRT's `log`,
-  # which emulated x64 code never calls); building numpy 1.26.4 from source
-  # tests a build nobody ships; and relaxing the pin moves openmc first, which
-  # is future_work.txt FW-1 Part A path (b). So both checks above - P1's
+  # The job installs numpy==1.26.4, and that release has NO win_arm64 wheel:
+  # the first numpy with one is 2.3.0 (PyPI, checked 2026-09-22 and again
+  # 2026-09-24). [Since Phase 10 P4a the pin's reason is no longer openmc's
+  # ABI - openmc 0.15.3 compiles nothing - but the environment the committed
+  # bytes and P1's tolerance were measured under; moving it is P4b.] The three
+  # ways round it are all worse than the gap: an x64 Python under emulation
+  # would be an x86-64 run wearing the arm64 label's name (what the arm is FOR
+  # is the arm64 UCRT's `log`, which emulated x64 code never calls); building
+  # numpy 1.26.4 from source tests a build nobody ships; and relaxing the pin
+  # needs the measurements P4b makes, which is future_work.txt FW-1 Part A
+  # path (b). So both checks above - P1's
   # tolerance and canonical.py's host assumption - go unrun on Windows arm64,
   # and whoever takes path (b) adds the label here and deletes this paragraph
   # in the same change. A dispatch of `pipeline` + `windows-arm64` selects
@@ -611,8 +613,12 @@ jobs:
   #
   # COST: `lfs: true` on four runners is ~4 x 171 MB of LFS bandwidth per full
   # sweep, and macOS minutes bill at a multiplier - for a suite of ~10 s, so
-  # the checkout IS the cost. Affordable only because this workflow fires on
-  # dispatch and `v*` tags alone (P2-D5b); revisit if a push trigger appears.
+  # the checkout IS the cost. Since Phase 10 P4a the install step adds about a
+  # minute per label (67 s measured on Linux x86-64: openmc from git plus its
+  # wheels), because the job now installs the whole package rather than two
+  # wheels. Affordable only because this workflow fires on dispatch and `v*`
+  # tags alone (P2-D5b), so it is minutes per release, not per push; revisit if
+  # a push trigger appears.
   pipeline:
     name: pipeline (${{ matrix.os }})
     needs: plan
@@ -649,41 +655,38 @@ jobs:
           lfs: true
       - uses: actions/setup-python@v5
         with:
-          # tools/data_pipeline/pyproject.toml declares >=3.10, <3.13. Pinned
-          # here, as lint pins it; the wrapper below CHECKS the interpreter
-          # against that range (and numpy against its pin) and refuses outside
-          # it, on format.sh's precedent - here as in every local runner.
+          # tools/data_pipeline/pyproject.toml declares ONE Python, >=3.12,
+          # <3.13 (Phase 10 P4-D1). Pinned here, as lint pins it; the wrapper
+          # below CHECKS the interpreter against that range (and every pinned
+          # package against its pin) and refuses outside it, on format.sh's
+          # precedent - here as in every local runner.
           python-version: "3.12"
-      # WHEELS ONLY, AND DELIBERATELY NO openmc. The package's dependencies pin
-      # openmc to a GIT TAG, which pip must compile - and that compile is FW-1
-      # Part A, the Cython/MSVC failure this job is explicitly not in the
-      # business of solving. `--no-deps` is what keeps Part A out of Part B's
-      # way. Do not "fix" the missing deps here: it would reintroduce the
-      # problem the job was designed to avoid. The suite's openmc-dependent
-      # cases skip with the reason conftest.py declares for them.
+      # THE PACKAGE'S WHOLE DECLARED ENVIRONMENT, openmc INCLUDED (Phase 10
+      # P4a, P4-D5). Until P4a this step installed numpy and pytest and
+      # deliberately NOT openmc, because pip had to compile openmc 0.13.3's
+      # Cython and MSVC could not (future_work.txt FW-1 Part A). From openmc
+      # 0.15.1 there is nothing to compile, and this job is the only thing that
+      # installs the package on four platforms - so it is now the check that
+      # FW-1's "installs everywhere with no compiler" stays true. ONE command,
+      # the package's own dependency list: no second copy of the pins here.
       #
-      # scipy and pandas are not installed either, and that is measured rather
-      # than assumed (P2-D4): neither is imported anywhere in
-      # tools/data_pipeline. Both pins exist for openmc's sake.
+      # WHAT `--only-binary=:all:` DOES AND DOES NOT DO, measured: it stops any
+      # dependency arriving as an sdist - a silently compiled h5py on a runner
+      # that happens to have MSVC would otherwise pass. It does NOT cover
+      # direct references: pip still BUILDS the git-URL openmc and the editable
+      # project whatever the flag says. What proves that build compiled
+      # nothing is the suite's test_openmc_install.py, not this step.
       #
-      # THE `pip install --no-deps -e` PROVES THE PACKAGE STILL INSTALLS - its
-      # build backend, its `packages` declaration - and that is all it proves
-      # now: its step's exit status is the evidence. The tests themselves import
-      # `data_pipeline` from the TREE, because the wrapper below prepends it to
-      # PYTHONPATH exactly as every local runner does (P3-D5, P3-O5), so an
-      # installed copy never shadows the code being tested.
+      # The tests import `data_pipeline` from the TREE, because the wrapper
+      # below prepends it to PYTHONPATH exactly as every local runner does
+      # (P3-D5, P3-O5), so the editable install never shadows the code being
+      # tested; its step's exit status is the install evidence.
       #
-      # `shell: bash` BECAUSE THE STEP HAS TWO COMMANDS. Windows' default shell
-      # is pwsh, which reports only the LAST native command's exit status, so a
-      # failed wheel install there would be hidden by a successful `-e` line
-      # and surface a step later as the wrapper's "numpy is not installed". Git
-      # Bash on Windows, `bash -e` everywhere: the step goes red at the line
-      # that failed, on every OS, as the CLI step's pipefail does.
-      - name: Install the pinned wheels (no openmc - see future_work.txt FW-1 Part A)
+      # `shell: bash` so the quoting of the `[test]` extra reads the same on
+      # every OS (Windows' default is pwsh).
+      - name: Install the package and its whole dependency set (no compiler)
         shell: bash
-        run: |
-          pip install numpy==1.26.4 pytest
-          pip install --no-deps -e tools/data_pipeline
+        run: pip install --only-binary=:all: -e "tools/data_pipeline[test]"
       # ONE COMMAND, WHICH ASSERTS NOTHING ITSELF, and the SAME command every
       # local runner calls. How many cases must pass and which skip reasons are
       # legitimate are asserted by the SUITE (tools/data_pipeline/tests/
