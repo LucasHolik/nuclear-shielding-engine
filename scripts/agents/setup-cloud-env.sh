@@ -1,0 +1,100 @@
+#!/bin/bash
+#
+# setup-cloud-env.sh - prepare a coding agent's cloud container for this repo.
+#
+# Installs what the Linux CI jobs need (scripts/ci-linux.sh's prerequisites,
+# mirroring docker/Dockerfile) so builds, tests, lint and the pipeline suite
+# all run. Run it BY HAND, once per container, before the first build or test;
+# it is not a start-up hook. See README.md in this directory.
+#
+# It installs system packages as root and pip packages with
+# --break-system-packages, which is right for a disposable container and wrong
+# for a workstation, so it refuses to run unless it is in a Claude Code cloud
+# session (CLAUDE_CODE_REMOTE=true) or is told --force.
+#
+# Idempotent and non-interactive: a second run finds everything present and
+# takes a couple of seconds. Keep the pinned versions in step with
+# docker/Dockerfile, .clang-format and tools/data_pipeline/pyproject.toml -
+# scripts/format.sh and tools/data_pipeline/tests/run_suite.py refuse anything
+# else.
+#
+# Usage:
+#     scripts/agents/setup-cloud-env.sh [--force]
+set -euo pipefail
+
+FORCE=0
+case "${1:-}" in
+  "") ;;
+  --force) FORCE=1 ;;
+  -h|--help)
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+    exit 0 ;;
+  *) echo "setup-cloud-env.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
+esac
+
+if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ] && [ "$FORCE" -ne 1 ]; then
+  echo "setup-cloud-env.sh: not a Claude Code cloud session (CLAUDE_CODE_REMOTE" >&2
+  echo "  is not 'true'). This script installs system packages as root and is" >&2
+  echo "  meant for a disposable container; pass --force if this is one." >&2
+  exit 2
+fi
+
+cd "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# System packages: GLFW's build deps (build-test / app-smoke), xvfb + software
+# GL (app-smoke), clang + compiler-rt (thread-safety check, sanitiser leg),
+# git-lfs (the committed data binaries). Skip apt entirely when all present.
+APT_PKGS=(build-essential cmake ninja-build xorg-dev libwayland-dev
+  libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang
+  libclang-rt-dev git-lfs)
+missing=()
+for p in "${APT_PKGS[@]}"; do
+  dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p")
+done
+if [ ${#missing[@]} -gt 0 ]; then
+  echo "setup-cloud-env: apt-get install ${missing[*]}"
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+    --no-install-recommends "${missing[@]}"
+fi
+
+# The committed data binaries are LFS objects; without them the tests and the
+# pipeline suite see pointer files.
+git lfs install --local >/dev/null
+git lfs pull
+
+# Pinned Python tools: the lint job's formatters and libclang bindings, the
+# pipeline job's numpy + pytest (no openmc - see docker/Dockerfile), and the
+# typst package for rebuilding docs/physics_and_simulation.pdf.
+python3 -m pip install -q --break-system-packages --root-user-action=ignore \
+  clang-format==22.1.8 \
+  ruff==0.16.1 \
+  libclang==18.1.1 \
+  numpy==1.26.4 \
+  pytest \
+  typst
+
+# The pinned formatters must be the FIRST ones on PATH, because format.sh and
+# the CI runners call plain `clang-format` / `ruff` and refuse a wrong version.
+# The Claude Code image puts ~/.local/bin (where uv installs a ruff 0.15 tool)
+# ahead of the pip scripts directory, so bring a uv-managed ruff to the pin
+# with uv itself rather than editing PATH: an exported variable would reach
+# only this script's own shell, not the agent's later commands.
+if command -v uv >/dev/null 2>&1 && uv tool list 2>/dev/null | grep -q '^ruff '; then
+  uv tool list 2>/dev/null | grep -q '^ruff v0\.16\.1$' ||
+    uv tool install --quiet --force ruff==0.16.1
+fi
+
+# Then say plainly if either still resolves to the wrong version, with the
+# variables format.sh accepts as the way round it.
+SCRIPTS_DIR="$(python3 -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+ok=1
+clang-format --version 2>/dev/null | grep -q 'version 22\.1\.8' || ok=0
+ruff --version 2>/dev/null | grep -q '^ruff 0\.16\.1$' || ok=0
+if [ "$ok" -ne 1 ]; then
+  echo "setup-cloud-env: WARNING - the first clang-format / ruff on PATH is not" >&2
+  echo "  the pinned version. Run the lint job with:" >&2
+  echo "    CLANG_FORMAT=${SCRIPTS_DIR}/clang-format RUFF=${SCRIPTS_DIR}/ruff" >&2
+fi
+
+echo "setup-cloud-env: environment ready"
