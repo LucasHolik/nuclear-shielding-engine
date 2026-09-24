@@ -76,7 +76,7 @@ def p_flight(
             for ei in e
         ]
     )
-    integral = float(np.trapz(f, ln_e))
+    integral = float(np.trapezoid(f, ln_e))
     return 1.0 - math.exp(-integral)
 
 

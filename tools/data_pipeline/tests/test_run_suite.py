@@ -55,7 +55,7 @@ def test_reads_the_declared_range_and_pins():
     assert not python_in_range((3, 11, 15), REQUIRES)
     assert not python_in_range((3, 9, 23), REQUIRES)
     assert not python_in_range((3, 13, 0), REQUIRES)
-    assert PIN.startswith("1.")
+    assert PIN.startswith("2.")  # numpy 2 since P4b (P4-D9)
     # openmc's version comes from the git TAG, without its `v`.
     assert PINS.openmc == "0.15.3"
     assert PINS.endf == "0.1.12"
@@ -114,9 +114,10 @@ def test_an_interpreter_out_of_range_is_refused(version):
     assert "pip install" in complaints[-1]  # the remedy comes last
 
 
-def test_numpy_2_is_refused():
-    complaints = _complaints(numpy="2.3.0")
-    assert any("numpy 2.3.0" in c and PIN in c for c in complaints), complaints
+def test_another_numpy_is_refused():
+    # 1.26.4 is the pin before P4b, so this is what a stale venv looks like.
+    complaints = _complaints(numpy="1.26.4")
+    assert any("numpy 1.26.4" in c and PIN in c for c in complaints), complaints
     # The ABI sentence went with openmc 0.13.3's compiled code (P4-D2).
     assert not any("ABI" in c for c in complaints), complaints
 

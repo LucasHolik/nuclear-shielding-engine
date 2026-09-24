@@ -83,7 +83,7 @@ and aarch64.
 
 **Writing a writer: take every log, exp, interpolation and integral from
 `canonical`.** `tests/test_canonical_arithmetic.py` scans every module on the
-path to a binary and fails on `np.log`, `np.exp`, `np.interp`, `np.trapz`, a
+path to a binary and fails on `np.log`, `np.exp`, `np.interp`, `np.trapezoid`, a
 floating reduction, `**` or `@` anywhere else, naming the file and line.
 
 **Consuming the stored logs is unchanged.** The engine, the CLI and the app bind those
