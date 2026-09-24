@@ -116,7 +116,10 @@ DECLARED_SKIP_REASONS = (
 # emulated). The 58 additions are test_text_encoding.py's 40 (the encoding scan
 # over the tree, its coverage and exemption cases, and 36 both-ways cases) and
 # test_run_suite.py's 18 (the wrapper's refusals, remedies and child env).
-PASSED_FLOOR = 380
+# 2026-09-24, P3 review, same configuration: 383 passed, 10 skipped. The 3
+# additions are test_text_encoding.py's newline=None cases (a write with it
+# flagged in both spellings, a read with it clean).
+PASSED_FLOOR = 383
 
 
 @pytest.fixture(scope="session")
