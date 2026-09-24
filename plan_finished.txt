@@ -1,7 +1,8 @@
 PHASE 9 - GUI / VISUALIZATION POLISH: FINISHED PLAN PARTS
 ==========================================================
 
-This file is the durable record of completed Phase 9 work. Active work,
+This file is the durable record of completed Phase 9 work, and - under its
+own heading at the foot, since 2026-09-24 - of Phase 10's landed parts. Active work,
 shared phase decisions, validation gates and live risks are in `plan.txt`.
 The milestone ladder remains in `rough_plan.txt`.
 The two-file layout began on 2026-09-12 at the completed G5 / active G6
@@ -12440,3 +12441,1688 @@ and snapshots, the renderer draws. Adding a picture must not cause a physics
 process edit, a virtual call in transport, or a live engine pointer to escape
 into a frame. Flat arrays and bounded copying remain the representation where
 the work scales with tracks, vertices or voxels.
+
+PHASE 10 - THE DATA PIPELINE'S OWN VERIFICATION: FINISHED PLAN PARTS
+====================================================================
+
+Parts P1, P2 and P5 of Phase 10, moved here from `plan.txt` on 2026-09-24
+when each had landed and its remaining evidence arms had become arms of P3's
+gate (V-P10c), which stays in `plan.txt` with the phase's shared context,
+D1-D3, P3 and P4. Everything below is as it stood in `plan.txt` apart from
+the three WORK ITEMS sections, each condensed under this file's rule with its
+bracket naming the commit that holds the full text.
+
+Text below is retained as historical evidence. "Below", "above" and "this
+file" describe `plan.txt` as it was; the decision, gate, risk and work-item
+identifiers are unchanged, and a pointer to a P3 or P4 identifier resolves in
+`plan.txt`.
+
+
+PART P1 - THE COMMITTED LOGS ARE DATA, NOT A DERIVATION TO REPEAT
+=================================================================
+
+STATUS: LANDED ON LINUX, 2026-09-22. The change is in; V-P10a's Linux arm is
+green and its macOS and Windows arms are Lucas's and outstanding, as the gate
+said in advance they would be. The as-landed record is at the foot of this
+part ("P1 AS LANDED"). P2 below was designed on 2026-09-22 and is ready to
+implement; P3 and P4 remain sketches.
+
+
+WHAT IS WRONG
+-------------
+
+Two assertions, and their names give the game away:
+
+  tools/data_pipeline/tests/test_committed_binaries.py:91-96
+      def test_log_arrays_are_exact(photon):
+          ...
+          assert np.array_equal(ln_e, np.log(e))
+          assert np.array_equal(ln_sig, np.log(sig))
+
+  tools/data_pipeline/tests/test_committed_binaries.py:160-172
+      (the same comparison over EVERY element's collision- and
+      radiative-stopping tables - the larger of the two by far)
+
+Both compare the `ln` arrays READ OUT OF THE COMMITTED FILE against a
+`np.log` recomputed on the machine running the test. numpy's float64 log runs
+through per-CPU SIMD kernels and the host libm, and no part of that is
+bit-reproducible across glibc / Apple's libm / the MSVC UCRT, or across
+x86-64 and aarch64. The committed binaries were generated on Linux, so on
+another platform the stored bytes are Linux's answer and `np.log` returns
+that platform's. Over the couple of million values the electron assertion
+walks, at least one last-place disagreement is a certainty rather than a
+risk. [CORRECTED AT P5, 2026-09-23, by counting: the electron assertion walks
+85,076 values, not a couple of million - the stopping tables are the smaller
+share of electron.bin's 256,726 stored logs. The conclusion stands: P5
+measured 53,619 of those 256,726 off by an ulp from the correctly rounded log
+on the Linux box that built them.]
+
+THE THREE SYMPTOMS THIS EXPLAINS, ALL OF THEM, WHICH IS WHY IT IS THE
+DIAGNOSIS AND NOT A CANDIDATE:
+  * it fails on macOS and Windows and passes on Linux;
+  * regenerating the binaries locally "fixes" it - the stored logs become
+    that host's logs, so the comparison is against itself;
+  * the engine is unaffected. `CrossSectionTable` binds `ln_e_` / `ln_sigma_`
+    as spans straight into the mapped file
+    (engine/include/nse/data/cross_section_table.hpp:46-47) and never
+    re-derives them; the only `std::log` in the hot path is on the QUERY
+    energy (:100). Nothing in C++ ever asks whether the stored logs are the
+    logs this machine would have computed.
+
+NOT REPRODUCED IN THE SESSION THAT WROTE THIS. There is no numpy or pytest in
+the container this plan was written in, so the above is diagnosis by
+inspection matched against Lucas's three reported symptoms. P1-A5 is what
+turns it into a fact, and the failing test NAMES he sees are the first thing
+to check against this section.
+
+THE PROJECT ALREADY WROTE THE RULE THIS BREAKS. `docs/edge_cases.txt`, at the
+Phase 9 G1 review entry on committed doubles derived from transcendentals:
+"THE RULE this leaves behind: a committed double that came out of pow/exp/log
+may be compared to a re-derivation only with a tolerance." That entry fixed
+the C++ half (`tests/engine/sim/test_run_setup.cpp`, bin edges within 4 ulp)
+and closes with a sentence that is now false - "Unrelated to the data
+pipeline: no .bin file is involved, and identical nuclear data on every
+platform would not have changed this." It was true of that defect. It is not
+true of the rule, which had a second home in a suite nobody ran. P1-A4 fixes
+the sentence.
+
+
+WHAT IS NOT WRONG, STATED SO THE FIX IS NOT AIMED AT IT
+-------------------------------------------------------
+
+  * The committed binaries. Their payload hashes verify, the engine reads
+    them on all three platforms, and the C++ XCOM gate reproduces the Phase 0
+    report's counters exactly. There is no data defect here.
+  * The binary format. `docs/data_format.md` says the file CARRIES
+    precomputed logs for the log-log hot path. That is the whole point of
+    storing them: the reader does not pay for a `log` per lookup. A stored
+    value the reader must be able to re-derive bit-for-bit would be a value
+    with no reason to be stored.
+  * `binfmt.xs_table` (tools/data_pipeline/data_pipeline/binfmt.py:125-126).
+    It is the SINGLE producer of every log array in every binary - photon,
+    electron and relaxation extraction contain no transcendental of their
+    own - and what it computes is correct on every platform. It is correct
+    per platform, which is a different thing from identical across them, and
+    that difference is this whole part.
+
+
+DESIGN DECISIONS (P1-D1 - P1-D8)
+--------------------------------
+
+P1-D1. THE STORED LOGS ARE DATA. The engine treats them as content read from
+    a file it validated by SHA-256, not as a derivation it is entitled to
+    repeat. So must the tests. What a test may legitimately assert about them
+    is that they DESCRIBE THE SAME CROSS SECTION the linear values do, to the
+    precision a double can carry - not that they are the bytes this host's
+    libm would have produced.
+
+P1-D2. THE GENERAL RULE, AND IT IS THE ONE DISTINCTION THE WHOLE PART TURNS
+    ON: a comparison is EXACT when both sides are computed in the same
+    process on the same host, and TOLERANT when one side came out of a
+    committed file. Consequences, both of them deliberate:
+      * `tests/test_binfmt.py:137-138` STAYS `np.array_equal`. It writes a
+        table and reads it back in one process, so it is a genuine claim
+        about `binfmt.xs_table` - that the log components are the logs of the
+        value components, not something else - and weakening it would lose
+        the only place that claim is pinned at all.
+      * The two committed-binary sites become tolerant. Same words, different
+        claim, because one side is now a file from 2026-07.
+    This is the G1 rule restated for a `.bin`, and P1-A4 is where it gets
+    written down rather than living in this plan.
+
+P1-D3. THE TOLERANCE IS 4 ULP OF THE LOG, WITH A FLOOR OF 4 ULP OF 1.0:
+
+        |stored - fresh| <= 4 * max(ulp(fresh), 2**-52)
+
+    NOT `np.allclose` with matched rtol/atol, which was this decision's first
+    draft and is wrong in a way worth recording rather than quietly
+    replacing. `allclose` adds its two terms, so the budget it allows drifts
+    with magnitude - driven in this session with `math.nextafter`, it was
+    4.38 ulp at ln(1e-30) but 13.55 ulp at ln(0.5). A tolerance whose
+    strength depends on where in the table you look is one nobody can state
+    in a sentence. The `max` form is flat: +4 passes and +5 fails at every
+    magnitude where an ulp of the log is the larger term, verified at
+    sigma = 1e-30, 1e-10, 1e-3, 1e3, 1e10 and 1e30.
+    WHY AN ABSOLUTE TOLERANCE ON THE LOG IS THE PHYSICAL QUANTITY:
+    d(exp x)/exp x = dx, so a discrepancy in a stored ln IS the relative
+    discrepancy of the cross section it encodes.
+    WHY THE FLOOR: at sigma ~ 1 barn the log passes through zero, where an
+    ulp is denormal-small and a pure ulp test degenerates into bit-equality -
+    the one thing that cannot hold across platforms. The floor states the
+    meaningful claim there instead: 4 * 2**-52, which is
+    8.881784197001252e-16 EXACTLY and a relative agreement of that much on
+    the cross section. QUOTED EXACTLY BECAUSE THE ROUNDED PRINT IS NOT THE
+    BOUNDARY: this decision first wrote the figure as "8.9e-16", which taken
+    literally is just ABOVE the budget and therefore FAILS. `test_ulp.py`
+    drives the exact value and pins the distinction; the rounded form is safe
+    in prose and wrong in an assertion. Against a Phase 0 acceptance
+    gate of ~1% and a strict leg of 0.98%, that is thirteen orders of margin -
+    this tolerance cannot hide a data defect; one that admitted a real one
+    would have to be about 1e13 times larger.
+    4 ULP RATHER THAN 1 OR 2 IS THE PRECEDENT, not a measurement: it is the
+    figure the G1 entry chose for the same class of problem, and one number
+    for one rule is worth more than a second number defended separately.
+
+P1-D4. ONE HELPER, ONE RULE IN IT. The comparison appears at three sites
+    after P1-D5 folds in the neutron one; it becomes a single function -
+    preferred home `tools/data_pipeline/tests/ulp.py`, with the docstring
+    carrying P1-D2 and P1-D3 - and the sites call it. Not three `allclose`
+    calls with the same magic constant typed out three times, which is the
+    shape FW-5 is filed about. (Implementation note, to confirm rather than
+    assume: pytest inserts a test file's own directory on `sys.path` when the
+    directory is not a package, which `tests/` is not, so `from ulp import
+    ...` resolves. If it does not on some invocation, the fallback is a
+    module-level function in `conftest.py`, which is importable by
+    construction.)
+
+P1-D5. THE NEUTRON ROUND-TRIP SITES ARE THE SAME SHAPE BEHIND A SKIP, AND ARE
+    FIXED IN THE SAME PASS. `tests/test_neutron_roundtrip.py:46` and `:62`
+    compare a FRESH extraction against the stored arrays with
+    `np.array_equal`, component by component. They are invisible today
+    because they need the extracted ENDF/B-VIII.0 subset and a working
+    openmc, so they skip everywhere - which is exactly why they are worth
+    fixing now rather than when someone finally installs openmc on a Mac and
+    meets this a second time. WHAT NEEDS CHECKING FIRST, and P1-A2 is where:
+    whether neutron extraction produces any transcendental-derived component
+    at all. `extract_neutron.py` has one power site (`(awr/(awr+1))**2`,
+    line 109), and squaring is a correctly-rounded multiplication, so it may
+    be that these tables carry no platform-sensitive array and the assertion
+    is exact by right. If so it STAYS exact and this decision records why -
+    which is a better outcome than loosening it on suspicion.
+
+P1-D6. THE DETERMINISM TESTS ARE A DIFFERENT PROBLEM AND ARE NOT FIXED HERE.
+    `test_determinism.py:23` and `test_neutron_roundtrip.py:90` rebuild from
+    raw data and compare the fresh payload SHA-256 against the committed
+    manifest's. A hash is all-or-nothing: no tolerance can be applied to it,
+    so these cannot be repaired the way P1 repairs the others. On a platform
+    whose `np.log` differs they will fail, and they SHOULD - they are the
+    honest statement of FW-1's third "done" clause, which is that a
+    regeneration anywhere must reproduce the committed bytes. Today they skip
+    for want of raw data, so P1 leaves them exactly as they are and P4-O1
+    inherits the question. Naming it here is the point: P1 makes the suite
+    green on three platforms for the binaries we HAVE, and does not pretend
+    to have made the pipeline reproducible across them.
+    OBSERVED 2026-09-22 AND HANDED ON: on Lucas's Mac, with raw data and
+    openmc present, `test_determinism.py` ran and failed exactly as this
+    predicted. P4-O1 is answered with option (i) and scheduled as P5.
+    LANDED 2026-09-23: the rebuilds reproduce the committed hashes by
+    construction now; P5 AS LANDED has the record.
+
+P1-D7. NO BINARY CHANGES AND NO ENGINE CHANGES. P1 is a test-only change plus
+    two documentation edits. If a fix appears to need the C++ suite or the
+    committed data touched, the diagnosis was wrong and the part stops.
+
+P1-D8. THE FW-1 ENTRY IS NOT CLOSED BY THIS PART. P1 removes the reason the
+    suite cannot pass elsewhere; it does not make anything RUN the suite.
+    FW-1 Part B closes at P2, Part A is P4, and the entry's status lines move
+    when those land, not now. What P1 adds to the register is the edge-case
+    entry (P1-A4), because a rule that has now bitten twice in two languages
+    belongs where the first one was written.
+
+
+WORK ITEMS (P1-A1 - P1-A6)
+--------------------------
+
+[CONDENSED 2026-09-24, P1 LANDED. The six items were instructions and are
+spent: what they built is the tree, and P1 AS LANDED below records how each was
+verified. The full text survives in dc9281a.]
+  P1-A1  THE HELPER, `tools/data_pipeline/tests/ulp.py` (P1-D2, P1-D3), whose
+         failure message names the table and the worst offender.
+  P1-A2  THE THREE CALL SITES switched to it; `test_log_arrays_are_exact`
+         renamed to say what it now checks.
+  P1-A3  THE TOLERANCE DRIVEN BOTH WAYS, in `tests/test_ulp.py`: +4 ulp passes
+         and +5 fails where the ulp term dominates; the floor's exact budget
+         4 * 2**-52 = 8.881784197001252e-16 passes and 1e-15 fails. The rule
+         it left behind: a helper that walks ulps needs a bound, and so does
+         its test - near ln = 0 an ulp step is subnormal, and the first draft's
+         unbounded walk hung.
+  P1-A4  THE DOCUMENTATION: `docs/edge_cases.txt` (the rule and its two homes)
+         and the pipeline README's "the one thing not to do".
+  P1-A5  THE THREE-PLATFORM CHECK, which is V-P10a below.
+  P1-A6  THE LADDER ROW, answered NO (the phase heading in plan.txt).
+
+P1 GATE (V-P10a)
+----------------
+
+V-P10a  THE COMMITTED BINARIES PASS THE PIPELINE'S OWN SUITE ON ALL THREE
+        PLATFORMS, UNREGENERATED. On Linux, macOS and Windows, from a clean
+        checkout of the committed `data/processed/*.bin`, `pytest` over
+        `tools/data_pipeline/tests` reports no failures; tests that skip do
+        so for a reason already in `conftest.py` (missing raw data, missing
+        openmc) and not for a platform. AND the tolerance is driven from both
+        sides per P1-A3, in both of its regions: +4 ulp passes and +5 fails
+        where an ulp of the log is the larger term, and the floor's exact
+        budget 4 * 2**-52 = 8.881784197001252e-16 passes where it is not,
+        with 1e-15 failing.
+
+WHOSE EVIDENCE, stated in advance on the Phase 9 close-out's precedent, since
+a gate that cannot say who ran it is a gate that will be reported as run by
+nobody. The Linux arm is a session's, in an environment with numpy, scipy and
+pytest installed; the macOS and Windows arms are LUCAS'S, on the machines
+that found the defect, because no session here has them. A session may not
+report V-P10a green on its own; it reports the Linux arm and says the other
+two are outstanding.
+
+AND THE NEGATIVE CONTROL THAT MAKES THE GATE MEAN ANYTHING: on at least one
+non-Linux platform, confirm that the suite fails BEFORE the change and passes
+after, on the same checkout and the same committed binaries. Otherwise P1 is
+a change that made a green suite differently green.
+
+
+P1 RISKS / OPEN QUESTIONS (P1-O1 - P1-O3)
+-----------------------------------------
+
+P1-O1. THE DIAGNOSIS IS UNCONFIRMED BY A RUN. If the failing test names Lucas
+    sees are not the two in "WHAT IS WRONG", the mechanism may be right and
+    the site wrong, or there may be a second defect behind the first. The
+    first action of P1 is to compare his output against that section, and the
+    second is to widen the search (`test_estar_validation`,
+    `test_e3/e4/e5_consistency` all recompute interpolations from committed
+    tables and compare against tolerances that were calibrated on Linux -
+    plausible second-order casualties, none yet examined).
+
+P1-O2. HOW MANY SITES ARE THERE REALLY. Three are named here from one grep
+    over `np.array_equal` and `np.log`. A systematic sweep for
+    "committed-file value compared exactly against a recomputation" has not
+    been done, and P1 should do it once rather than meet a fourth site in P3
+    on a platform nobody has yet run.
+
+P1-O3. WHETHER THE ENGINE HAS THE SAME DEFECT SOMEWHERE THE SUITE CANNOT SEE.
+    The C++ side reads the logs and never re-derives them, which is checked
+    (cross_section_table.hpp:46-47, :100). Whether any OTHER C++ test
+    compares a committed double against a re-derivation exactly has not been
+    swept since the G1 review fixed the one it found. Cheap to check, and the
+    natural companion to P1-A4(a) since it is the same rule.
+
+
+P1 AS LANDED (2026-09-22)
+-------------------------
+
+WHAT THE CHANGE IS. Test-only, plus the two documentation edits P1-A4 names.
+No engine file, no committed binary, no CMake and no CI definition is touched,
+so P1-D7 held: the diagnosis did not turn out to need them.
+
+  * NEW `tools/data_pipeline/tests/ulp.py` (P1-A1) - one function,
+    `assert_log_agrees(stored, fresh, what)`, implementing P1-D3's
+    `|stored - fresh| <= 4 * max(ulp(fresh), 2**-52)`. Its docstring carries
+    P1-D2's rule and P1-D3's argument, including why `np.allclose` was the
+    wrong first draft. The failure message names the array, the worst
+    offender's index, its stored and fresh values, the discrepancy in units
+    and how many values are over budget; a `__tracebackhide__` points pytest
+    at the call site. It also refuses non-finite values on either side, since
+    NaN compares false against every tolerance and would otherwise pass
+    silently.
+  * NEW `tools/data_pipeline/tests/test_ulp.py` (P1-A3) - the boundary driven
+    from both sides in both regions, 30 cases. P1-A3 asked for this "in the
+    same file as the helper"; it is a sibling module instead, because pytest
+    collects `test_*.py` only and a case inside `ulp.py` would never run -
+    which is D2's failure mode wearing yet another hat.
+  * `test_committed_binaries.py` (P1-A2) - both sites call the helper.
+    `test_log_arrays_are_exact` is renamed
+    `test_log_arrays_describe_the_linear_values`: the old name was half the
+    defect, and a reader grepping for "exact" should no longer find this one.
+  * `test_binfmt.py` - unchanged assertion, new comment saying why it may stay
+    exact (P1-D2), so the next reader does not "fix" the one site that is
+    right.
+  * `test_neutron_roundtrip.py` (P1-D5) - STAYS EXACT, and the module
+    docstring now carries the reason (see the sweep below).
+  * P1-A4's two documentation edits, plus ONE MORE THAN THE ITEM ASKED FOR.
+    `docs/edge_cases.txt` gets the new entry and the G1 entry's closing
+    sentence is corrected in place; `tools/data_pipeline/README.md` gets the
+    platform-support subsection. The third is `docs/data_format.md`, and it is
+    the one the shared context's seam list points at: the spec described
+    components 3 and 4 only as "natural log of component 1/2, element-wise",
+    which a reader may fairly take as a derivation they are entitled to
+    repeat. That IS the contract question, and P1-D1 is its answer, so the
+    answer is now written at the contract rather than only in the tests that
+    obey it. One invariant bullet, no format change.
+
+P1-D5, RESOLVED THE GOOD WAY. The neutron round-trip assertions carry no
+platform-sensitive array, so they keep `np.array_equal` by right rather than
+being loosened on suspicion. `binfmt.xs_table`'s two `np.log` calls are the
+ONLY transcendental in the entire binary writer, and neutron extraction never
+calls it - it builds from `xs_lin_table`, `grid_table`, `vector_table`,
+`pair_table`, `neutron_angular_table`, `correlated_table`,
+`tabulated_ae_table`, `neutron_spectrum_table` and `photon_lines_table`, none
+of which computes one. `extract_neutron.py:109`'s `(awr/(awr + 1.0)) ** 2` is
+a correctly-rounded multiplication used only to validate the stored
+LevelInelastic parameters; it never reaches a stored array. Everything else on
+the path is IEEE-754 +, -, * and /, which are correctly rounded and therefore
+identical on every platform.
+
+P1-O2, ANSWERED. The systematic sweep was done rather than deferred to P3, and
+there is no fourth site. Over every `np.array_equal`, `allclose` and exact
+`==` in the pipeline's 17 test files: the two committed-log sites are the only
+"committed-file value compared exactly against a recomputation" in the suite.
+`test_window.py`'s six `array_equal` calls are all in-process (a window
+function's output against an array the same test built),
+`test_committed_neutron.py:105` was already tolerant
+(`assert_allclose(rtol=1e-12)`), and the neutron round-trip pair is the case
+above.
+
+P1-O3, ANSWERED, and the answer is that the G1 fix remains the only one. No
+other C++ test compares a committed double against a re-derivation exactly.
+Every `std::log`/`std::exp`/`std::pow` comparison in `tests/` goes through
+`WithinRel`, `WithinAbs` or `Catch::Approx`. The two exact `==` against a
+transcendental are `test_scenario.cpp:1149` over `std::sqrt`, which the G1
+entry explicitly exempts because IEEE-754 requires sqrt correctly rounded, and
+`test_track_view.cpp:303`, whose `std::pow` sits inside a
+`Catch::Approx(0.5).margin(1e-6)` and is in-process on both sides anyway.
+
+P1-O1, NOT CLOSED, AND DELIBERATELY NOT CLAIMED CLOSED. The diagnosis was
+still never checked against Lucas's actual failing test NAMES - he was not in
+the session - so the first action P1 was supposed to take could not be taken.
+What replaces it is a mechanical reproduction on the real committed bytes,
+which is better evidence than the plan asked for on the mechanism and no
+evidence at all on the names: with `photon.bin`'s Z=82 incoherent table, the
+old `np.array_equal` FAILS when a single stored log is moved by one ulp - the
+smallest disagreement another libm can produce - and the new helper passes it,
+while still catching a simulated 0.1% error on the cross section by a factor
+of 5.6e11 over budget. If the names Lucas saw are not
+`test_log_arrays_are_exact` and `test_electron_stopping_tables_all_elements`,
+the widening in P1-O1's second sentence is still owed.
+
+P1-O1, FIRST NON-LINUX EVIDENCE, 2026-09-22 (Lucas's run, reported into a
+session; P5's heading has the full record). On macOS arm64 against the
+committed bytes, a rebuild's ln E differed from the committed ln E in 333,100
+values and ln sigma in 335,411, worst 2 ulp, with E and sigma identical - and
+P1's tolerant `test_committed_binaries.py` passed there. That measures the
+MECHANISM on macOS directly, and shows the 4-ulp budget holding on it with
+room. Still not evidence of the failing test NAMES from 2026-09-21, and
+Windows is still unmeasured, so P1-O1 stays open on those two counts.
+
+V-P10a, LINUX ARM ONLY. Run on Linux/x86-64 against the committed
+`data/processed/*.bin` as checked out from git (LFS-fetched, NOT regenerated),
+with the pinned numpy 1.26.4 / scipy 1.11.4: 137 passed, 0 failed, 0 skipped.
+That is 95 before the change and 137 after, the difference being exactly
+`test_ulp.py`'s 42 cases. The
+tolerance is driven both ways per P1-A3, in both regions. Also green: the
+`lint` job (clang-format 22.1.8, ruff 0.16.1 format + rules, the three
+thread-safety drivers), which is the job whose scope covers these files.
+  OUTSTANDING, and a session may not report otherwise: the macOS and Windows
+  arms, and the negative control (fails before / passes after on one non-Linux
+  platform, same checkout, same bytes). Those are Lucas's machines.
+
+ONE NUMBER IN THAT RUN IS NOT THE WHOLE SUITE, SO IT IS STATED HERE AND HANDED
+TO P2. Three of the eighteen test files - `test_committed_neutron.py`,
+`test_determinism.py`, `test_neutron_roundtrip.py` - were EXCLUDED from the
+137, because they do not skip: they fail at COLLECTION. Each imports
+`data_pipeline.readers` at module scope, which does `from openmc.data import
+...` at module scope, so without openmc pytest reports three collection errors
+and `Interrupted: 3 errors during collection` - the whole run aborts, and the
+other fourteen files never execute. `conftest.py`'s `neutron_lib_dir` fixture
+does the right thing (`pytest.importorskip("openmc.data")`) and never gets the
+chance. This is NOT P1's defect and P1 did not touch it - the shared context's
+non-goals rule out openmc install work - but it lands squarely on P2-D2, which
+has to decide what the job asserts about how many skipped: a `pipeline` job
+that installs wheels only, as P2 plans, will hit exactly this and abort before
+asserting anything. It is also P2's "floor on what ran" in its purest form.
+The fix is small and is P2's to make: move those module-level
+`from data_pipeline import ... readers` imports behind the fixture, or give
+`readers.py` a deferred openmc import. (P2-D1 chose the second, and says why
+the first would leave the mine in place for the next importer.)
+  TWO CLAIMS THAT SAID OTHERWISE ARE CORRECTED IN PLACE, since a documented
+  falsehood left standing because someone may fix the code later is the same
+  failure this file already records once. `test_committed_neutron.py`'s
+  docstring says it "needs no openmc, so it graduates into CI" and the
+  README's Tests section repeats it; true of its CASES, false of its IMPORTS
+  (it reaches openmc through `extract_neutron` -> `readers`). Both now say so
+  and point here. P2 deletes those sentences when it fixes the import - that
+  is the intended end state, not a second edit to remember.
+  CLOSED BY P2 ON 2026-09-22. `readers.py`'s two module-scope openmc imports
+  are function-local now, all nineteen files collect without openmc, both
+  sentences are deleted as planned, and `test_committed_neutron.py`'s nine
+  cases pass for the first time (P2-O2, answered yes). This record stands as
+  history; the as-landed numbers are P2's, below.
+
+RUNNING THE LOCAL LINT COST THAT SESSION A FALSE GREEN, AND THE LESSON IS
+OPERATIONAL RATHER THAN ABOUT P1, so it is kept here for whoever runs the
+runners next: the container had a uv-installed ruff 0.15.8 ahead of the pinned
+0.16.1 on PATH and `format.sh` REFUSED it, exactly as documented - but the
+refusal was read as a pass, because the runner had been invoked through a
+shell pipeline, which reports the LAST command's status rather than the
+script's. The runner is not at fault and needed no change. Invoke it directly,
+and set `RUFF=<path>` when a wrong ruff shadows the pin. P2 hit the same thing
+from the other side and the pair is worth knowing together: these containers
+carry clang-format 18 as well as a wrong ruff, so BOTH pins are shadowed, and
+the lint job's three parts run only with `CLANG_FORMAT=` and `RUFF=` pointed at
+the pinned binaries.
+
+THE CHANGE LOG IS RETIRED (2026-09-22). P1's `changes.txt` was reviewed and
+accepted by Lucas and is deleted, on the Phase 9 model (every G-stage did the
+same). Nothing durable went with it: the decisions and the as-landed record are
+here, the helper's own argument is in `tests/ulp.py`'s docstring, the boundary
+arithmetic is in `tests/test_ulp.py`, and the two facts the change log alone
+carried - the exact floor budget rather than its rounded print (now corrected
+in P1-D3, P1-A3 and V-P10a, where the rounded figure was literally wrong) and
+the lint note above - were folded in first.
+
+
+PART P2 - THE LINUX LEG: THE SUITE BECOMES A JOB
+================================================
+
+STATUS: LANDED ON LINUX, 2026-09-22. The change is in; V-P10b's arms (a), (c)
+and (d) are green in a session that could run them, and arm (b)'s hosted half is
+Lucas's and outstanding, as the gate said in advance it would be. The as-landed
+record is at the foot of this part ("P2 AS LANDED"). P3 was designed later the
+same day, against the tree as P2 left it (below); P4 remains a sketch.
+
+The design below is kept as written, since a decision is worth more with the
+argument that produced it. Where the implementation departed from it, the
+as-landed record says so and why - there is one such departure (P2-D4's
+implementation note on how `data_pipeline` becomes importable) and one open
+question answered the good way (P2-O1).
+
+ORIGINAL STATUS: DESIGNED 2026-09-22, NOT STARTED. This section replaces the sketch P1
+left behind and is written to be implemented without further design: the
+decisions are made, the work items name the files, and the gate says whose
+evidence each arm is. Where it contradicts the sketch it says so - the sketch
+got the parity declaration and the wheel list wrong, and both are corrected
+below.
+
+WHAT IT IS. A `pipeline` job that runs the data pipeline's own pytest suite,
+in `.github/workflows/ci.yml` AND in the Linux runners, per the parity rule.
+This is FW-1 Part B and it closes that half of the entry: Phase 0 is declared a
+PROJECT GATE in CLAUDE.md, and after P2 it is a gate something actually runs.
+
+WHAT P1 HANDED OVER, AND IT IS THE FIRST THING TO FIX. Three of the eighteen
+test files do not skip without openmc - they fail at COLLECTION, and a
+collection error aborts the whole run, so the other fifteen never execute
+(the record is at the foot of P1). A wheels-only job meets this on its first
+run and asserts nothing at all. Nothing else in P2 can be measured until it is
+fixed, so P2-A1 is first and the rest follows it.
+
+
+DESIGN DECISIONS (P2-D1 - P2-D10)
+---------------------------------
+
+P2-D1. THE IMPORT IS DEFERRED IN `readers.py`, NOT WORKED AROUND IN THE TESTS.
+    Two ways were on the table and only one is right. Moving the tests'
+    `from data_pipeline import ... readers` behind a fixture would fix three
+    files and leave the mine in place for the fourth; deferring the openmc
+    import inside `readers.py` fixes it for every present and future importer.
+    It is also the file's OWN IDIOM already: `readers.py` holds FOURTEEN
+    function-local openmc imports (counted this session) and exactly TWO at
+    module scope - line 19, `ATOMIC_SYMBOL` / `IncidentPhoton` /
+    `atomic_weight`, and lines 20-27, the five `openmc.data.endf` record
+    readers. Those two move into the FIVE functions that use them, all of them
+    named here so the edit needs no search: `element_symbol` (:102),
+    `_evaluations_by_z` (:106), `read_photoatomic` (:117),
+    `read_electroatomic` (:194) and `natural_isotopes` (:317). No call site
+    changes and no public name moves.
+    WHAT MUST STILL BE TRUE AFTERWARDS, because it is the project's
+    load-bearing data-layer rule: `tests/test_openmc_isolation.py` must stay
+    green in BOTH directions - openmc is imported nowhere but `readers.py`
+    (its regex is `^\s*(import openmc|from openmc)`, which a function-local
+    import in another module would still catch, as intended), and `readers.py`
+    must still import it. A lazy module-level proxy or a `__getattr__` shim
+    would satisfy the letter of both and is ruled out: it hides the one
+    dependency this project keeps deliberately visible.
+
+P2-D2. WHAT THE JOB ASSERTS ABOUT WHAT RAN AND WHAT SKIPPED - AND THE SUITE
+    ASSERTS IT, NOT THE JOB. This is the decision P1's record hands to P2, and
+    a job whose suite quietly collapses to "17 skipped" reports green having
+    tested nothing, which is D2's failure mode in a new language. Two claims,
+    one mechanism:
+      (a) A FLOOR ON PASSED CASES, not on collected ones. `conftest.py` grows
+          a `pytest_sessionfinish` hook that fails the session when the number
+          of PASSED cases is under a declared floor, in the spirit of the
+          process-case floor and the `[threads]` count at the foot of
+          `tests/CMakeLists.txt`.
+      (b) EVERY SKIP CARRIES A DECLARED REASON. The only legitimate skips are
+          `conftest.py`'s two - missing raw data and missing openmc - so the
+          hook checks each skip's reason against that list and fails on any
+          other. That is what stops a platform guard being added later
+          (phase-level D2) without anybody noticing. The reasons are on the
+          terminal reporter's own records (`stats["skipped"]`, whose
+          `longrepr` carries the path, the line and the reason text), so the
+          list is compared against the strings `conftest.py` already raises
+          rather than against a second copy of them.
+    IN THE SUITE RATHER THAN THE JOB, for the reason CLAUDE.md gives for the
+    `[threads]` count: asserted in `conftest.py` it fires on every ordinary
+    `pytest` run, including a developer's, not only when the job runs; and it
+    keeps the job body to a single command, so the three copies of that
+    command (ci.yml and the two Linux runners) have no rule in them to drift
+    apart. The alternative - a wrapper script parsing `pytest -q` output - is
+    ruled out: it is a fourth definition and it would be the only check in
+    this project that reads a tool's human-readable summary.
+    THE FLOOR ONLY APPLIES TO A WHOLE-SUITE RUN, and this is the pitfall to
+    get right rather than discover: `pytest tests/test_binfmt.py` must not
+    fail for being short of a suite-wide floor. The hook therefore stands down
+    unless the session was invoked with no test selection (no node ids, no
+    `-k`, no `--deselect`); when it stands down it says so in the terminal
+    summary, so a run that did not check is distinguishable from one that did.
+    AND THE RULE IS A NAMED FUNCTION, NOT A BLOCK INSIDE THE HOOK, for one
+    specific reason: the obvious way to drive a floor from the failing side is
+    to deselect a case, and the stand-down above makes that impossible by
+    design. So the comparison (counts in, list of complaints out) lives in a
+    function the suite can call with synthetic counts, and a case drives it
+    both ways - one case short fails, the exact count passes, a skip with an
+    undeclared reason fails - on `test_ulp.py`'s model. The hook itself is then
+    three lines, and the stand-down gets its own case.
+    THE NUMBER IS MEASURED AT IMPLEMENTATION, NOT GUESSED HERE. P1's Linux arm
+    was 137 passed with the three collection-aborting files EXCLUDED; after
+    P2-A1 those three collect, `test_committed_neutron.py`'s 9 cases should
+    run (they need the committed bytes and no openmc), and the other two
+    should skip with reasons. So the expected shape is ~146 passed plus
+    whatever P2-A2's own cases add, and a handful of declared skips - a shape,
+    not a figure. Set the floor to what
+    the first green run actually reports, and move it with what a later change
+    adds, exactly as the C++ floors do.
+
+P2-D3. THE JOB IS `pipeline`, IT RUNS ON BOTH LINUX RUNNERS, AND IT NEEDS NO
+    PARITY DECLARATION. Three corrections to the sketch, in one decision:
+      (a) NO `# ci-parity: ci-only linux`. The sketch asked for one and it
+          would be WRONG: `ci-only <os>` means the workflow runs the job on
+          that OS and the runner does NOT, and here both Linux runners DO get
+          it (P2-A4). Parity is compared PER OS, so a Linux-only job whose
+          Linux runners have it agrees in both directions with nothing
+          declared - which is exactly why `plan` and `verdict` carry the
+          declaration and `lint` does not. Adding a declaration that is not
+          needed would license a gap that does not exist.
+      (b) BOTH LINUX RUNNERS, NOT JUST `ubuntu-latest`. `lint` is one platform
+          because clang-format and ruff read committed text and answer the
+          same everywhere. THE PIPELINE SUITE IS THE OPPOSITE CASE: the host's
+          libm and numpy's per-CPU SIMD kernels are precisely what P1 is
+          about, so on `ubuntu-24.04-arm` this job is the first mechanical
+          test of P1's tolerance off x86-64. That is NOT one of V-P10a's three
+          arms - those are platforms, and this is an architecture - but it is
+          the same question they ask, on the one machine class this project
+          can reach without owning it. CLAUDE.md's rule decides it: both
+          architectures, where the platform is the thing under test. It is
+          also the architecture that caught the `catch_discover_tests` break.
+      (c) MACOS AND WINDOWS STAY OUT, and that gap needs no declaration
+          either, for (a)'s reason: `ci-mac.sh` and `ci-windows.bat` do not
+          get the job, and ci.yml does not run it there. P3 adds macOS (and
+          Windows if Part A ever allows it) by adding the label and the runner
+          together.
+
+P2-D4. WHEELS ONLY - AND THE LIST IS SHORTER THAN THE SKETCH SAID. The sketch
+    said numpy/scipy/pandas/pytest. Measured in this session by grep over the
+    package and its tests: `scipy` and `pandas` are imported NOWHERE in
+    `tools/data_pipeline`, and `simps` - the single function the scipy pin's
+    comment exists to explain - appears only in that comment. Both pins are
+    there for openmc's sake, and the job installs no openmc. So the job
+    installs `numpy==1.26.4` (the declared pin) and `pytest`, and nothing
+    else.
+    HOW `data_pipeline` BECOMES IMPORTABLE, since this is the one thing the
+    documented dev flow does that a wheels-only job must not:
+    `pip install --no-deps -e tools/data_pipeline`. The `-e` gives the tests
+    their import without a PYTHONPATH incantation in three files, and
+    `--no-deps` is what keeps openmc's pinned git tag - the Cython build that
+    fails on MSVC and is the whole of FW-1 Part A - out of Part B's way. State
+    that reason at the step: a later reader who "fixes" the missing deps
+    reintroduces Part A into a job designed to avoid it.
+
+P2-D5. `lfs: true`, THE FULL FETCH, AND A POINTER CHECKOUT IS AN ERROR RATHER
+    THAN A SKIP.
+      (a) The hosted job needs `lfs: true`, unlike `lint`, because the tests
+          read `data/processed`. That is ~171 MB of LFS bandwidth per hosted
+          run, against a quota, and the sentence belongs at the job the way
+          lint's "NO lfs: true here, and that is deliberate" does.
+      (b) THE SKETCH ASKED WHETHER THE NEUTRON BINARIES (110 MB OF THE 171)
+          BELONG ON A SLOWER CADENCE. ANSWER: NO - fetch everything. ci.yml
+          fires on `workflow_dispatch` and `v*` tags only, so the hosted cost
+          is a handful of runs a year, while a partial fetch would mean the
+          hosted job and the local ones run DIFFERENT subsets of the suite,
+          which is the parity rule's own failure mode one level down. The
+          runners spend nothing: they read the host's already-fetched objects.
+          Revisit only if ci.yml ever gains an ordinary push trigger.
+      (c) A POINTER CHECKOUT FAILS, LOUDLY, WITH THE REMEDY. `conftest.py`
+          today skips when `photon.bin` is ABSENT, which is right; a ~130-byte
+          Git LFS POINTER is a different state and must not reach a test as
+          data. The root `CMakeLists.txt` already refuses exactly this for the
+          C++ half (size < 4096 AND the `version https://git-lfs` magic
+          string, so a genuinely truncated binary is not mistaken for it), and
+          its message names the remedy in three ways. The fixtures grow the
+          same rule, as an ERROR and never a skip: absent is a legitimate skip,
+          a pointer is a broken checkout.
+
+P2-D6. THE VALUE IS IN THE RUNNERS; ci.yml IS THE BACKSTOP. Stated because the
+    sketch asked for it to be stated. `ci.yml` fires on dispatch and on `v*`
+    tags and on nothing else - no `pull_request`, no push-to-branch - which is
+    the mechanical reason CLAUDE.md says the local runners are the only CI most
+    changes ever see. A `pipeline` job added to ci.yml alone would answer FW-1
+    Part B twice a year. So the runner half is where a broken pipeline change
+    is expected to be caught, the hosted half is the cross-platform backstop
+    (and, at P3, the only way macOS and Windows get tested at all), and both
+    halves land in the same change.
+
+P2-D7. THE INTERPRETER IS DECLARED, AND A WRONG ONE IS REFUSED RATHER THAN
+    RUN. `pyproject.toml` says `>=3.10, <3.13`; the hosted job pins 3.12
+    through `actions/setup-python`, as `lint` does. The runners use the host's
+    `python3`, so they CHECK it against that range and refuse with the remedy
+    when it is outside - on `format.sh`'s precedent, which refuses a wrong
+    formatter rather than producing a verdict under it. A suite that runs
+    green on 3.13 is not evidence about the environment this package declares.
+
+P2-D8. THE DOCKER IMAGE GROWS, AND A STALE IMAGE IS REFUSED RATHER THAN
+    MYSTERIOUS. `docker/Dockerfile` gains `numpy==1.26.4` and `pytest`
+    alongside the three pinned tools it already installs. The trap, which is
+    worth writing down because it costs an hour otherwise:
+    `ci-linux-docker.sh` builds the image only when it is MISSING or
+    `--rebuild-image` is given, so every developer with an image built before
+    this change gets `No module named pytest` from a job that is correct. The
+    `pipeline` job body therefore checks for pytest first and says
+    `--rebuild-image`, rather than letting a pip traceback explain it. Ruled
+    out: installing the wheels per container run - it needs network inside the
+    container and pays the cost on every run, and the image exists so that the
+    lint job's versions are not the host's business.
+
+P2-D9. NO ctest CASE RUNS pytest. Same argument, verbatim, as the one CLAUDE.md
+    makes for the thread-safety check being a lint step: numpy and pytest have
+    no business in the engine's build. `pipeline` is a job in the lint family -
+    gated by `ci parity` like every other job, asserted by the suite itself per
+    P2-D2 - and the C++ suite stays free of it. No floor at the foot of
+    `tests/CMakeLists.txt` moves, because no Catch, process or script case is
+    added.
+
+P2-D10. THE RUFF TAIL IS P2'S, AND IT IS A SEPARATE COMMIT AFTER GREEN. The
+    phase's shared context said "P3's tail" and the sketch said P2; P2 is
+    right, and the shared context is corrected to match, because the reason
+    `pyproject.toml` gives for deferring these rules - "enabling a rule whose
+    fixes cannot be tested is how a linter becomes a thing people suppress" -
+    stops being true the moment this job is green on Linux. The four deferred
+    rules and the RUF005 ignore, counted in this session with ruff 0.15.8
+    (NOT the pinned 0.16.1, which this container does not have - so re-count
+    under the pin before touching anything; `pyproject.toml` says nine sites
+    and 0.15.8 finds eight):
+      SIM102  cli.py:317, extract_neutron.py:341, readers.py:690
+      B023    validate_neutron.py:129 (twice: `z` and `table_id`)
+      B008    validate_estar.py:197, validate_xcom.py:172
+      BLE001  manifest.py:33
+      RUF005  window.py:46, window.py:60 (the ignore, not a deferral)
+    Land them AFTER the job is green, in a commit that does nothing else, on
+    FW-3's precedent (the clang-format pin landed the same way). B023 is the
+    one with a real bug class behind it and the one whose fix wants the suite
+    green underneath it.
+
+
+WORK ITEMS (P2-A1 - P2-A8)
+--------------------------
+
+[CONDENSED 2026-09-24, P2 LANDED. Spent instructions; P2 AS LANDED below is
+the record, and the full text survives in dc9281a. Kept: the couplings a diff
+would not show.]
+  P2-A1  THE IMPORT FIX, first and alone (P2-D1), and the two claims P1 left
+         standing deleted rather than edited.
+  P2-A2  THE FLOOR AND THE POINTER GUARD in `conftest.py`, driven by
+         `tests/test_suite_floor.py`. The floor is measured AFTER those cases
+         exist, since they are passed cases themselves.
+  P2-A3  THE HOSTED JOB. A job name in ci.yml lives in five places that move
+         together - the job, the `jobs` dropdown, `plan`'s job-name `case`,
+         `verdict`'s `needs:` and its RESULTS list - and missing one is how a
+         dispatch silently stops offering it.
+  P2-A4  THE LINUX RUNNER HALF, with `ci parity` observed RED on the ci.yml
+         half alone and green with both - the negative control for the
+         parity rule itself.
+  P2-A5  THE IMAGE (`docker/Dockerfile`, P2-D8) and the job's stale-image
+         check.
+  P2-A6  THE PROSE THAT COUNTS JOBS.
+  P2-A7  THE REGISTER: FW-1 Part B, the pipeline README's Tests section.
+  P2-A8  THE RUFF TAIL (P2-D10), in its own commit; cited from
+         `scripts/lint/.ruff.toml`.
+
+P2 GATE (V-P10b)
+----------------
+
+V-P10b  THE PIPELINE'S SUITE IS A JOB IN BOTH HALVES OF THE MAIN LEG, ON
+        LINUX, AND THE JOB CANNOT PASS WITHOUT HAVING RUN. Four arms, and the
+        last two are what make the first two mean anything:
+          (a) `pytest` over `tools/data_pipeline/tests` is green on a full
+              checkout with the committed binaries UNREGENERATED, with no
+              openmc installed: EVERY test file collects (eighteen today,
+              nineteen once P2-A2 adds its own), no collection error, and
+              every skip carries one of the two declared reasons.
+          (b) `scripts/ci-linux.sh pipeline` and
+              `scripts/ci-linux-docker.sh pipeline` both green, and the hosted
+              `pipeline` job green on BOTH Linux runners (x86-64 and arm64).
+          (c) `ci parity` green WITH the runner half in place, and observed RED
+              with only the ci.yml half in place (P2-A4).
+          (d) THE FLOOR AND THE POINTER GUARD ARE DRIVEN FROM BOTH SIDES, on
+              the LFS-guard case's precedent: the floor's rule fails a count
+              one case short and an undeclared skip reason, and passes the
+              real whole-suite count (through the function P2-D2 puts it in,
+              since a deselection cannot drive it); the pointer guard fires on
+              a planted pointer file and stays silent on a healthy tree. A
+              guard that has only ever been seen not firing is not evidence.
+        AND the C++ suite stays green in Release and Debug, and `lint` stays
+        green (the two pipeline source files P2 touches are inside its scope).
+        [GREEN 2026-09-22: `scripts/ci-linux.sh build-test` and
+        `scripts/ci-linux.sh debug-build` each 100% tests passed, 0 failed out
+        of 859; `lint` green before and after the ruff tail.]
+
+WHOSE EVIDENCE. The hosted arm is LUCAS'S: a `workflow_dispatch` run, which no
+session here can trigger. Arms (a), (c) and (d) are a session's, BUT ONLY IN AN
+ENVIRONMENT THAT CAN RUN THEM - and this one could not: measured in this
+session, the container has no numpy, no pytest and no git-lfs, and
+`data/processed/*.bin` are 133-byte LFS pointers. A P2 session's first action is
+therefore to establish that it can run the suite at all (numpy + pytest
+installed, `git lfs pull` done, the pointer guard NOT firing) and to say so with
+the numbers; a session that cannot must report the plan as implemented but the
+gate as unverified rather than quoting arm (a) from this file.
+
+
+P2 RISKS / OPEN QUESTIONS (P2-O1 - P2-O5)
+-----------------------------------------
+
+P2-O1. DOES `numpy==1.26.4` HAVE A cp312 aarch64 WHEEL. P2-D3b puts the job on
+    `ubuntu-24.04-arm`, which is only cheap if pip finds a wheel; without one
+    it builds numpy from source in a CI job, which is minutes and a compiler.
+    Check it at implementation with a bare `pip download`. IF THERE IS NO
+    WHEEL, the fallback is declared rather than improvised: `ubuntu-latest`
+    alone at P2 - and THEN the sketch's `# ci-parity: ci-only linux` is still
+    not what you want (the runners still have the job); what you want is the
+    `contains(needs.plan.outputs.selected, 'ubuntu-latest')` clause `lint`
+    uses, and a sentence at the job saying the arm64 arm is P3's for a wheel
+    reason rather than a platform one.
+
+P2-O2. DO `test_committed_neutron.py`'S NINE CASES ACTUALLY PASS WITHOUT
+    OPENMC once they collect. Their docstring has claimed so since Phase 8 and
+    nothing has ever run them that way. Read by inspection this session: the
+    bodies touch `extract_neutron` for CONSTANTS only (`DIR_ZA`, `TABLE_GRID`,
+    `XS_BASE`, `PRESET_MATERIAL_ELEMENTS`, ...) and `validate_neutron.validate`,
+    which imports no reader - so the claim looks right. If a body does need
+    openmc, it takes the `neutron_lib_dir` fixture and skips with the existing
+    reason; it does NOT acquire a platform guard (phase-level D2).
+
+P2-O3. THE FLOOR'S NUMBER AND THE SKIP LIST ARE BOTH UNMEASURED HERE (P2-D2).
+    The ~146 is arithmetic on P1's 137 plus nine cases, not a run. Neither the
+    number nor the exact skip count may be written into `conftest.py` from this
+    file - take them from the first green run.
+
+P2-O4. THE arm64 ARM MAY GO RED, AND THAT WOULD BE THE JOB EARNING ITS KEEP.
+    It is the first time anything compares the committed logs against a
+    non-x86-64 libm. If P1's 4-ulp tolerance is not enough there, the finding
+    is about P1-D3 and not about this job: the tolerance is what goes back
+    under review (with the worst offender's index and discrepancy, which the
+    helper's failure message prints for exactly this moment), and widening it
+    needs the same "cannot hide a data defect" argument P1-D3 made. Do not
+    reach for a skip.
+
+P2-O5. WHAT THE JOB DOES NOT COVER, SO NOBODY READS IT AS MORE THAN IT IS.
+    After P2 the suite runs on Linux, on two architectures, with no openmc: the
+    four openmc-dependent files still skip everywhere (P4's business), the
+    determinism tests still assert a byte-for-byte rebuild that only the
+    binaries' own platform can satisfy (P1-D6, P4-O1), and macOS and Windows
+    are still verified by Lucas's hands alone until P3. FW-1's second "done"
+    clause - the suite runs in CI on at least Linux and macOS - is HALF closed
+    by P2, and the entry should say half.
+
+
+P2 AS LANDED (2026-09-22)
+-------------------------
+
+WHAT THE CHANGE IS. One pipeline source file, two test files, the CI definition
+in all four of its places, the image, and the prose that counts jobs. No engine
+file, no committed binary, no CMake target and no ctest case is touched (P2-D9
+held: no floor at the foot of `tests/CMakeLists.txt` moves, because no Catch,
+process or script case was added).
+
+  * `data_pipeline/readers.py` (P2-A1) - the two module-scope openmc imports
+    are function-local, in the five functions P2-D1 named. The module now
+    imports without openmc installed, which is what made three test files fail
+    at COLLECTION and abort the whole session. Verified with no openmc present:
+    all nineteen files collect, nothing aborts, and
+    `test_openmc_isolation.py` is green in both directions - no other module
+    imports openmc, and `readers.py` still does. No lazy proxy, no
+    `__getattr__` shim (P2-D1 ruled both out).
+  * `tests/conftest.py` (P2-A2) - the five skip reasons are named constants,
+    raised by the fixtures and shared with the check rather than retyped; the
+    floor (`PASSED_FLOOR`, `suite_floor_complaints`, `stood_down_reason`) and a
+    `pytest_sessionfinish` hook of the promised three lines; and the LFS
+    pointer guard (`is_lfs_pointer`, `refuse_lfs_pointers`), an ERROR where an
+    absent file is a skip.
+  * NEW `tests/test_suite_floor.py` (P2-A2) - 20 cases driving all three from
+    both sides: the exact count passes and one short fails, a declared skip
+    reason passes and an undeclared one fails (with the platform-guard wording
+    the phase-level D2 is about), the stand-down fires on a partial collection
+    and on a deselection and not on a whole-suite run, and the pointer guard
+    fires on a planted pointer and stays silent on a healthy tree, a truncated
+    file and an empty directory.
+  * `.github/workflows/ci.yml` (P2-A3) - the `pipeline` job on
+    `[ubuntu-latest, ubuntu-24.04-arm]`, plus all four of the other places
+    P2-A3 named: the `jobs` dropdown, `plan`'s job-name `case`, `verdict`'s
+    `needs:` AND its `RESULTS` list, and the header's "five names". The
+    now-false sentence in `lint`'s block is corrected, and so are its two
+    copies in `ci-linux.sh` and `ci-linux-docker.sh`.
+  * `scripts/ci-linux.sh`, `ci-linux-docker.sh` (P2-A4) - the selector and its
+    `pytest` alias, the row in the default job list, a `run_pipeline` body and
+    the header docs. `ci-linux-docker.bat` gets the selector and the default
+    list only, since it ports the HOST half alone. `ci-mac.sh` and
+    `ci-windows.bat` are untouched (P2-D3c).
+  * `docker/Dockerfile` + `docker/README.md` (P2-A5) - numpy 1.26.4 and pytest
+    in the image, the stale-image check in the job body naming
+    `--rebuild-image`, and the README's "the five jobs above are gcc builds"
+    reworded rather than given a sixth name.
+  * `scripts/README.md`, `CLAUDE.md`, `tools/data_pipeline/README.md`,
+    `future_work.txt`, `docs/edge_cases.txt` (P2-A6, P2-A7) - the job counts,
+    the CI paragraph, the Tests section, FW-1 Part B's status, and one new
+    edge-case entry.
+
+ONE DEPARTURE FROM THE DESIGN, AND IT IS IN P2-D4's IMPLEMENTATION NOTE RATHER
+THAN ITS DECISION. D4's decision - wheels only, numpy and pytest and nothing
+else, no openmc - holds everywhere. How `data_pipeline` becomes importable does
+not: the hosted job does `pip install --no-deps -e tools/data_pipeline` as
+written, and the two RUNNERS set `PYTHONPATH=tools/data_pipeline` instead. Three
+reasons, and the second is the one that decides it: a gate script has no
+business installing into the interpreter it was handed; an editable install goes
+through a PEP 517 build backend, which pip fetches over the NETWORK, and the
+container half has none; and inside the container it would write `*.egg-info`
+into the bind-mounted tree and then vanish with the container. D4's stated
+reason for `-e` ("without a PYTHONPATH incantation in three files") does not
+survive that - two of the three files need the incantation regardless. What the
+hosted half keeps in exchange is worth having and is written at the step: it is
+the one arm that proves the package still INSTALLS, not merely imports.
+Measured both ways this session: the suite is green under the editable install
+and green under PYTHONPATH with the package uninstalled.
+
+P2-O1, ANSWERED, AND THE FALLBACK IS NOT NEEDED. `numpy==1.26.4` does have a
+cp312 aarch64 wheel -
+`numpy-1.26.4-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl`,
+confirmed this session with `pip download --only-binary=:all: --python-version
+3.12 --platform manylinux_2_17_aarch64`. So the job goes on both Linux runners
+as P2-D3b wanted, and neither the `ubuntu-latest`-only fallback nor the sentence
+handing the arm64 arm to P3 is needed.
+
+P2-O2, ANSWERED YES. `test_committed_neutron.py`'s nine cases pass without
+openmc, which nothing had ever run them to find out. They are nine of the
+twenty-nine new passes below.
+
+P2-O3, CLOSED BY MEASUREMENT. The floor is 166 and the skips are 8, both taken
+from the first green whole-suite run rather than from the ~146 this file
+estimated. The estimate was P1's 137 plus nine; the remaining twenty are
+`test_suite_floor.py`'s own cases, which the item itself warned would land after
+the number was guessed.
+
+V-P10b, ARM BY ARM.
+  (a) GREEN. `pytest tools/data_pipeline/tests` on Linux/x86-64, Python 3.11,
+      numpy 1.26.4, pytest 9.1.1, against `data/processed/*.bin` as fetched
+      from LFS and NOT regenerated, with NO openmc installed: 166 passed, 8
+      skipped, 0 failed, 0 errors, 0 collection errors. All nineteen files
+      collect. Every skip carries a declared reason - 1 for the missing raw
+      EPICS2017 files, 7 for the missing ENDF/B-VIII.0 subset - which the
+      floor's own check asserts rather than a human reading the list.
+  (b) HALF GREEN, AND THE HOSTED HALF IS OUTSTANDING.
+      `scripts/ci-linux.sh pipeline` is green (166 passed, 8 skipped, "==> all
+      selected jobs passed."). `scripts/ci-linux-docker.sh pipeline` was NOT
+      run: this container has no Docker daemon. The hosted job on both Linux
+      runners is Lucas's, as the gate said.
+  (c) GREEN, WITH THE NEGATIVE CONTROL OBSERVED. With only the ci.yml half in
+      the tree, `ci parity` went RED and named all three Linux runners
+      ("ci.yml runs 'pipeline' on linux, but ci-linux.sh does not", and the same
+      for both docker front ends). With the runner half in, it reports
+      "ci parity ok: 2 legs, 10 workflow jobs agreeing with 7 runners". The two
+      halves are one commit, so the red is an observation rather than a commit
+      in the history - which is the same shape P1 used, and the alternative
+      would be committing a tree with a known-red ctest case.
+  (d) GREEN, BOTH GUARDS, BOTH WAYS. The floor's rule is driven through the
+      function P2-D2 put it in, since a deselection cannot drive it: one case
+      short fails, the exact count passes, ten over passes, zero fails, an
+      undeclared skip reason fails and all five declared ones pass.
+      AND THE HOOK ITSELF WAS DRIVEN, NOT ONLY THE FUNCTION IT CALLS, because a
+      rule that returns the right complaints into a hook that does not act on
+      them is the same green-over-nothing this is about. Two throwaway probes,
+      both reverted: with the floor temporarily raised to 999 the session EXITED
+      1 with all 166 cases passing, and with a temporary case skipping for "not
+      supported on Windows" it exited 1 naming that reason - which is the
+      phase-level D2 platform guard, refused end to end rather than in theory.
+      The stand-down has its own cases and was also watched on a real run -
+      `pytest tests/test_binfmt.py` and `pytest -k binfmt` both print
+      "suite floor: NOT CHECKED" with the reason. The pointer guard was driven
+      on the REAL tree as well as in tmp_path: with a 133-byte pointer planted
+      over `data/processed/photon.bin`, the run is 62 errors, every one of them
+      the remedy message, where without the guard it would have reached the
+      loader's payload hash; the tree was restored and `git status` is clean.
+
+P2 REVIEW, 2026-09-22 - TWO DEFECTS IN THE FLOOR, FIXED ON TOP.
+A read of both commits against the tree found the mechanism of P2-A2 holed in
+two places, and the record one short in a family of counts. The job, the parity
+half, the LFS guard and all ten P2-A8 fixes were re-checked and stand.
+  1. A MODULE-LEVEL SKIP STOOD THE WHOLE FLOOR DOWN, which is the exact shape
+     the phase-level D2 exists to refuse. `stood_down_reason` decided a run was
+     narrowed from the files that contributed COLLECTED ITEMS, and a file that
+     skips at module level - `allow_module_level=True`, or a module-scope
+     `importorskip`, the commonest spelling of a platform guard - contributes
+     none, so it was indistinguishable from a file nobody asked for. Measured
+     with that probe on test_window.py BEFORE the fix: 158 passed, 9 skipped,
+     "suite floor: NOT CHECKED", EXIT 0 - neither the floor nor the undeclared
+     reason was ever compared. A file that produced a SKIP REPORT now counts as
+     present whatever it put in `session.items`; the same probe exits 1 with
+     both complaints.
+  2. `pytest --collect-only` FAILED THE SUITE. It collects every file, so
+     nothing stood down, then reports no outcomes - read as "0 passed", the
+     hardest failure the floor has. Measured before the fix: 178 collected, the
+     full complaint in red, EXIT 1 on a command that ran nothing. The stand-down
+     now covers a run that EXECUTED nothing, counted from the outcome reports
+     rather than read off the command line, which keeps P2-D2's own rule about
+     not reading option spellings.
+  Four new cases in `test_suite_floor.py` (24, not 20) drive both from both
+  sides, and PASSED_FLOOR moves 166 -> 170 with them - the rule the pipeline
+  README states for adding cases. Re-measured after: 170 passed, 8 skipped,
+  `scripts/ci-linux.sh pipeline` green, `ci parity` green, ruff 0.16.1 clean.
+  3. THE FILE COUNTS WERE ONE SHORT, from P1 onward: EIGHTEEN test files before
+     P2 and NINETEEN after, and 3 collection errors left FIFTEEN files unrun,
+     not fourteen - measured on the parent commit (`137 tests collected,
+     3 errors`). Corrected in place here, in future_work.txt and in
+     docs/edge_cases.txt, since they were wrong when written rather than
+     superseded. The measured RESULTS (137, 166, 8, 62) are unchanged.
+  4. "THE FOUR openmc-DEPENDENT FILES" ARE TWO - test_determinism.py and
+     test_neutron_roundtrip.py, the only takers of `raw_dir`/`neutron_lib_dir`.
+  5. TWO SENTENCES CORRECTED: ci.yml's "the five `if:` conditions" (there are
+     six), and the claim in three files that the container is the only way a
+     Windows box can run the suite at all. FW-1 Part A is about `pip install`
+     and neither runner installs - both use PYTHONPATH, which is P2's own
+     departure from D4. What Windows lacks until P3 is a runner JOB.
+
+WHAT IS NOT VERIFIED HERE, and a session may not report otherwise: the hosted
+`pipeline` job, on either Linux runner. That includes the whole POINT of the
+arm64 arm (P2-O4) - nothing in this session compared the committed logs against
+an aarch64 libm, because this container is x86-64. If that arm goes red the
+finding is about P1-D3's tolerance and not about this job, and P2-O4 says what
+to do with it.
+
+P2-A8, THE RUFF TAIL, IS ITS OWN COMMIT ON TOP OF THIS ONE, as P2-D10 and FW-3's
+precedent ask. Re-counted under the PINNED ruff 0.16.1 rather than P2-D10's
+0.15.8 reading, and the count is the same eight sites plus the two RUF005 ones,
+at the same places (`readers.py`'s SIM102 moved from :690 to :715 because P2-A1
+added lines above it). All ten are fixed and the deferral is deleted:
+  SIM102   cli.py, extract_neutron.py, readers.py - collapsed.
+  BLE001   manifest.py - `except Exception` around `git rev-parse` becomes
+           `except (OSError, subprocess.SubprocessError)`, which is everything
+           that call can actually raise. The blind one also swallowed any
+           mistake in its own body and reported it as a repository with no
+           commit.
+  B023     validate_neutron.py - THE ONE WITH A REAL BUG CLASS BEHIND IT, as
+           P2-D10 said. A `has = lambda c: (z, table_id, c) in f.arrays` defined
+           inside the loop captured both loop variables BY NAME, so it answered
+           about whichever iteration CALLED it. Harmless only because every call
+           sat in the same iteration; it is a module-level `_has(f, z, table_id,
+           component)` now, which cannot go wrong that way. Note a nested `def`
+           would NOT have fixed it - B023 is about the capture, not the lambda.
+  B008     validate_xcom.py, validate_estar.py - `config: Config = Config()`
+           becomes a module-level `DEFAULT_CONFIG`. Never the mutable-default
+           bug (Config is a frozen dataclass), but a default argument is
+           evaluated once at definition time either way, so the signature
+           already meant one shared object and now says so.
+  RUF005   window.py - both sites unpacked, and the ignore is gone.
+THE FOUR CODES ARE SELECTED, NOT THEIR FAMILIES, and that is a decision rather
+than a shortcut: `select = ["B", "SIM", "BLE"]` pulls in B905, SIM300 and more -
+eight new findings, measured, none of them what was deferred. That would be a
+new lint family, which the phase's shared context names as a non-goal.
+WHAT THE SUITE ACTUALLY EXERCISES OF THOSE FIXES, stated rather than implied:
+the B023 fix is covered (test_committed_neutron.py's distribution sweep, which
+runs against the committed bytes), and so are both B008 sites (the XCOM and
+ESTAR gates) and both RUF005 sites (test_window.py). The two SIM102 sites in
+`extract_neutron.py` and `readers.py` are on openmc paths that skip everywhere,
+and `cli.py`'s is a boolean rewrite of two nested `if`s. `manifest.git_commit`
+is exercised only in so far as the modules import.
+
+THE CHANGE LOG IS RETIRED (2026-09-22). P2's `changes.txt` - the two landing
+commits and the review above - was reviewed and accepted by Lucas and is
+deleted, on P1's model and Phase 9's before it. Nothing durable went with it:
+the decisions, the as-landed record, the one departure, the answered questions
+(P2-O1..O3), the V-P10b arms and the review's own findings are all here; the
+job bodies argue for themselves at the step, in ci.yml and in both Linux
+runners; the floor's reasoning is in `tests/conftest.py`'s own comments and
+driven by `tests/test_suite_floor.py`; and the three deliberate behaviours are
+in `docs/edge_cases.txt`, which is where they belong permanently. The one fact
+the change log alone carried - that these containers shadow the clang-format
+pin as well as the ruff one - is folded into the operational note under P1
+above. What is NOT durable and went with the file: the per-tool counts of a
+single green lint run (files formatted, assertions executed), which say nothing
+a later run would not say better.
+
+
+PART P5 - CANONICAL BYTES: A REBUILD ANYWHERE REPRODUCES THE COMMITTED BINARIES
+==============================================================================
+
+STATUS: LANDED ON LINUX x86-64, 2026-09-23. The code, the guards and the
+regenerated photon.bin / electron.bin are in; V-P10e's arms (a), (b), (c), (e)
+and (f) are green in a session that could run them. Arm (d)'s Linux x86-64
+reproduction is recorded below; the macOS arm64 reproduction is now verified
+by the follow-up review on 2026-09-23, also below. ONE DEPARTURE NEEDS LUCAS'S
+REVIEW: P5-O1's stop condition was reached, and instead of stopping, the part
+found a way to keep the exact check whole and under the limit (P5 AS LANDED,
+"THE DEPARTURE"). The as-landed record is at the foot of this part.
+
+ORIGINAL STATUS: DESIGNED 2026-09-22, NOT STARTED. SCHEDULED NEXT - BEFORE P3 -
+and numbered after P4 only because identifiers do not move: "Phase 10 P3" is
+already cited in scripts/README.md, ci-linux-docker.bat, future_work.txt and
+the pipeline README, and "P4-O1" in docs/edge_cases.txt, so the new part takes
+the next free number and this line records the order. Depends on P2, which
+has landed. P3 lands after it, against the regenerated bytes; what that
+changes in P3 is P5-D8, and each P3 site it touches carries a pointer here.
+
+WHAT IT IS. P4-O1, answered: option (i). The stored logs - and every other
+number that reaches a committed binary - are computed by arithmetic whose
+result is defined exactly, so a rebuild on any platform produces the
+committed payload bytes, and `test_determinism.py` passes wherever it can run.
+It closes FW-1's third "done" clause ("a pipeline that runs everywhere but
+produces different bytes per platform is a worse problem than the one we
+started with") by construction rather than by running on one platform only.
+
+THE TRIGGER, 2026-09-22 - Lucas's run, reported into the session that wrote
+this part:
+  * macOS arm64, Python 3.12.13, pytest 9.1.1, raw EPICS2017 fetched and
+    openmc installed, committed binaries NOT regenerated: 177 passed,
+    1 failed - `test_determinism.py::test_photon_build_is_deterministic`,
+    rebuilt payload SHA-256 2b76e28a...21f8cd12ad9c5 against the committed
+    ba052ee8...2c15dab5d1e07.
+  * A comparison script (written by the session, run by Lucas) rebuilt
+    photon.bin and diffed it against the committed one, component by
+    component, over every xs table: E and sigma (components 1, 2) IDENTICAL;
+    ln E (3) differs in 333,100 values and ln sigma (4) in 335,411 values,
+    worst 2.0 ulp of the stored value in both.
+  That is P1-D6's prediction to the letter: the linear values are
+  reproducible, the `np.log` output is not, and no hash admits a tolerance.
+  The same run is P1-O1's first real evidence on macOS (recorded there).
+
+MEASURED IN THE SESSION THAT WROTE THIS PART (Linux x86-64 container,
+Python 3.11.15; no raw data, no LFS objects, no numpy - so nothing below
+touched the committed binaries):
+  * A correctly-rounded log, `float(Context(prec=50).ln(Decimal(x)))`, over
+    200,000 log-uniform values in [1e-10, 1e8]: 11.13 s, 55.7 us per value.
+    It differed from glibc's scalar `math.log` in 26 values (0.013%), worst
+    1 ulp. (Lucas's numbers above show numpy's log differing from the
+    committed one far more often than that; which of the two builds is the
+    less exact one is not known and does not matter to this part.)
+  * THE SITES, by grep over `tools/data_pipeline/data_pipeline/` - P5-D4.
+  * THE C++ PINS: the only payload hashes pinned in C++ are photon's (the
+    generated `atomic_weights.hpp`, asserted by `test_atomic_weight.cpp`) and
+    neutron's (`test_neutron_regression.cpp`); electron.bin's hash is pinned
+    nowhere in C++. `test_xcom_regression.cpp` pins the XCOM report's
+    counters.
+  * `photon.bin` is 50,457,872 bytes and `electron.bin` 14,862,576 (their LFS
+    pointers); the number of log values in them was NOT measured here.
+
+
+DESIGN DECISIONS (P5-D1 - P5-D9)
+--------------------------------
+
+P5-D1. BEFORE P3, NOT AFTER IT. Both were offered; before, for two reasons
+    and against one:
+      (a) Lucas's Mac is where V-P10c(d)'s macOS runner arm is run, and it has
+          the raw data, so `test_determinism.py` RUNS there and is red. After
+          P3 without P5, the machine that found the defect could not show a
+          green `ci-mac.sh pipeline`, and this project does not carry a
+          known-red exception to a gate.
+      (b) P3 measures against the committed bytes - its floor (P3-A5), its
+          negative control (P3-D8). Measuring against bytes about to be
+          replaced is measuring twice.
+      AGAINST: P3-D8's negative control was built on "ubuntu-latest is the
+      binaries' own platform", which stops being true for every platform.
+      Accepted, because what that control was mainly for - evidence that a
+      non-Linux `np.log` disagrees with the committed logs - now exists from
+      Lucas's run, and P5-D8 re-aims the control rather than dropping it.
+    D1 IS AMENDED, NOT BROKEN: its "not in P1, not in P2, not in P3" holds for
+    those parts, and this is the one-off regeneration D1 foresaw, now as its
+    own part. D1's reasons (a) and (b) are costs P5 pays deliberately; its
+    reason (c) is the one P5 exists to remove.
+
+P5-D2. THE RULE: EVERY NUMBER THAT REACHES A COMMITTED BINARY IS DEFINED
+    EXACTLY BY A STANDARD, NOT BY THE HOST. Allowed: IEEE-754 double
+    +, -, *, / and sqrt as separate operations (correctly rounded by the
+    standard); decimal-string parsing (correctly rounded); and transcendentals
+    from Python's `decimal`, which the language documents as correctly
+    rounded and implements in its own bundled libmpdec rather than the host's
+    libm. Not allowed: `np.log`/`np.exp`/libm (per-CPU SIMD kernels and each
+    platform's libm, P1-D2); and numpy C loops a compiler may contract into
+    an FMA or otherwise re-associate, because the build flags - not the
+    source - then decide the last bit.
+
+P5-D3. ONE MODULE: `tools/data_pipeline/data_pipeline/canonical.py`, the only
+    place the pipeline's writers get a log, an exp, an interpolation or an
+    integral. The argument for one definition is `ulp.py`'s (P1-D4).
+      * `log(a)`: `float(_CTX.ln(Decimal(float(x))))` element-wise, `_CTX =
+        decimal.Context(prec=50)`. Why this is the correctly-rounded double:
+        `Decimal(float)` is exact; `ln` is correctly rounded to 50 digits;
+        `float(Decimal)` is one correct rounding (CPython's own conversion,
+        not the host's). Double rounding cannot bite: ln x for rational
+        x != 1 is transcendental, so never exactly a rounding midpoint, and
+        the published hardest-to-round cases for double-precision log
+        (Lefevre and Muller) sit roughly 2**-118 from one - a LITERATURE
+        figure, not verified here, to be cited at the code - against 50
+        digits' ~2**-166. x == 1 gives 0.0 exactly.
+      * `exp(a)`: the same shape with `_CTX.exp`.
+      * `interp(x, xs, ys)`: lin-lin interpolation written as separate numpy
+        ufunc steps (searchsorted, subtract, divide, multiply, add), so no
+        compiler can fuse them. Replaces `np.interp`, whose C loop computes
+        `slope*(x - xp) + fp` in one expression; whether that is contracted
+        to an FMA is the platform's build's choice and was NOT established
+        either way here - it is replaced rather than argued, because
+        otherwise the two-platform gate would be the first place anybody
+        found out. Clamping at the ends matches `np.interp`'s.
+      * `trapz(y, x)`: `math.fsum` over the separate-ufunc products.
+        `np.trapz` ends in `add.reduce`, whose pairwise order is believed
+        platform-independent but NOT verified; `fsum` is correctly rounded
+        and CPython's own, so the question needs no answer.
+      * A MEMO: `log`/`exp` cache results by value within a process. Energy
+        grids repeat across a Z's tables, and `test_determinism.py` extracts
+        twice in one process, so the second extraction is nearly free.
+      * INPUTS ARE CHECKED: `log` of a non-positive or non-finite value
+        raises rather than returning what `decimal` returns for it.
+
+P5-D4. THE SITES, enumerated by grep this session:
+      binfmt.py:125-126    xs_table's two `np.log` - every photon xs table,
+                           every electron xs table, and (via stopping_table,
+                           binfmt.py:135) both electron stopping tables
+      stopping.py:35       `_loglog_interp`: three `np.log`, `np.interp`,
+                           `np.exp` - these produce the stopping VALUES
+                           (component 2), not only their logs
+      stopping.py:48, 51   `np.trapz` (mean secondary energy)
+      stopping.py:83       `np.interp` (lin-lin energy loss)
+    AND WHAT STAYS, with the reason:
+      window.py            `EV_TO_MEV` multiply - one IEEE operation, exact by
+                           P5-D2
+      extract_relaxation   no arithmetic beyond selection found; P5-D5 checks
+                           rather than assumes it
+      extract_neutron      P1's sweep already established no stored array is
+                           derived from a transcendental (docs/edge_cases.txt,
+                           Phase 10 P1 entry); neutron is not rebuilt (P5-D5)
+      validate_*.py        produce reports, not binaries; P5-D5
+    Lucas's run agrees for photon: its E and sigma were identical across
+    macOS arm64 and the Linux x86-64 build, one data point for "parsing is
+    already canonical" (P5-O2).
+
+P5-D5. WHICH COMMITTED BYTES MOVE, AND WHICH MUST NOT.
+      MOVE        photon.bin, electron.bin and their manifests; the photon
+                  hash in the generated `atomic_weights.hpp` (`emit-header`);
+                  the three validation reports as `validate` rewrites them.
+      MUST NOT    relaxation.bin's payload - `build` rewrites it, and its
+                  payload hash coming out unchanged is a CHECK of P5-D4's
+                  "stays" line, not an assumption. neutron.bin and
+                  neutron_thermal.bin are not rebuilt at all (their build
+                  needs the ENDF/B-VIII.0 subset, and nothing in P5 touches
+                  their path).
+      LFS churn ~65 MB (the two files' sizes above), not D1's ~171 MB.
+      A report counter that moves - `test_xcom_regression.cpp` pins the XCOM
+      report's, P5-A6 finds whatever pins the ESTAR report's - is a FINDING,
+      brought back with the value that crossed a boundary, never a silent
+      edit of the pinned number.
+
+P5-D6. THREE GUARDS, because the bytes being canonical today says nothing
+    about the next edit to a writer:
+      (a) THE EXACT OFFLINE CHECK, the one that runs in CI. In
+          `test_committed_binaries.py`: every stored ln E / ln value in
+          photon.bin and electron.bin EQUALS `canonical.log` of the stored
+          linear value, bit for bit. No raw data and no openmc, so it runs in
+          the `pipeline` job on every platform - and after P3, on three. It
+          is exact across hosts for the reason P1-D2 made the other
+          comparisons tolerant: both sides are now defined by a standard
+          rather than by a libm. Its cost is P5-O1.
+      (b) THE STATIC GUARD. `tests/test_canonical_arithmetic.py`, on
+          `test_openmc_isolation.py`'s model: an AST scan of the writer
+          modules (binfmt, extract_*, stopping, window) that flags, with
+          file:line, any call to numpy's or `math`'s transcendentals,
+          `np.interp`, `np.trapz` or a floating reduction; allowed only in
+          `canonical.py`. The scan function takes source text and is driven
+          both ways (P1-A3's rule: a guard only ever seen passing is not
+          evidence).
+      (c) REBUILD CASES FOR ELECTRON AND RELAXATION beside photon's in
+          `test_determinism.py` - today only photon has one, so electron's
+          stopping-path sites would have no rebuild check at all. They need
+          raw data, so they skip in CI with the declared `SKIP_NO_RAW`
+          reason, and run on Lucas's Mac and in any session that fetched.
+    P1'S TOLERANT CHECKS STAY AS THEY ARE. They compare the stored logs with
+    THIS host's `np.log`, which P5 does not make canonical, and they still
+    pass (Lucas: worst 2 ulp against a budget of 4). P5 adds a stronger claim
+    beside them and retracts nothing; P3-D8's control is aimed at those
+    sites. Only `ulp.py`'s docstring changes - "logs generated on a Linux box
+    in 2026-07" stops being true.
+
+P5-D7. THE REGENERATION IS DONE ONCE AND REPRODUCED ON A DIFFERENT PLATFORM
+    BEFORE IT MERGES. Where it runs should not matter - that is the point -
+    so the gate asks for the point: payload hashes of photon, electron and
+    relaxation identical from rebuilds on two different OS/architecture
+    pairs. The natural pair is a Linux x86-64 session and Lucas's macOS
+    arm64. Whether a session here can fetch EPICS2017 through the proxy and
+    build the pinned openmc was NOT tried; if it cannot, Lucas regenerates
+    and the session-side rebuild comes from any other machine that can.
+    WINDOWS CANNOT BE THE SECOND PLATFORM until P4 (openmc does not install
+    natively), so Windows is covered by construction and by P5-D6(a), not by
+    a rebuild - P5-O3.
+
+P5-D8. WHAT P5 CHANGES IN P3, and each site carries a pointer here:
+      * P3-D8's NEGATIVE CONTROL IS RE-AIMED. "ubuntu-latest GREEN, the
+        binaries' own platform" no longer holds: after P5 no platform built
+        the logs. With P1's two sites reverted to `np.array_equal`, an arm
+        goes RED wherever the host's `np.log` is not correctly rounded on
+        some stored value - EXPECTED on every arm, NOT measured - and an arm
+        that comes back GREEN has a correctly-rounded `np.log` over every
+        stored value, which is a finding to record, not a broken control.
+        What it still proves is P1-A3's point one level up: the tolerance is
+        load-bearing on the hosts the job runs on. P1-O1's macOS evidence no
+        longer depends on it (Lucas's run).
+      * P3's "WHAT THE CHECK AGAINST THE TREE MEASURED" baselines are
+        pre-P5 bytes; P3-A5 measures its floor fresh after A1/A2 anyway, so
+        nothing is carried over as a number.
+      * V-P10c(d)'s macOS arm on Lucas's Mac is expected FULLY green,
+        `test_determinism.py` included, because of P5.
+      * P3-D9 and D1 hold for P3 unchanged: P3 itself moves no byte.
+
+P5-D9. NO ENGINE CHANGE. The engine binds the stored logs as data and never
+    re-derives them (P1-D1); the only engine-side byte that moves is the
+    photon hash constant in the generated header. The C++ suite in Release
+    and Debug must be green on the new bytes; a C++ case pinned to an exact
+    data-derived value that moves is a FINDING, reported with the value, not
+    a number quietly re-pinned. The pins swept this session are listed above.
+
+
+WORK ITEMS (P5-A1 - P5-A7)
+--------------------------
+
+[CONDENSED 2026-09-24, P5 LANDED. Spent instructions; P5 AS LANDED below is
+the record, and the full text survives in dc9281a.]
+  P5-A1  `canonical.py` AND `tests/test_canonical.py` (P5-D3), with cases
+         where the host's own function is off by an ulp, so they would fail
+         against a non-canonical implementation on the host that runs them.
+  P5-A2  THE WRITER SITES switched to `canonical` (P5-D4); nothing else in
+         the writers changed.
+  P5-A3  THE GUARDS (P5-D6): the exact check, observed RED against the pre-P5
+         bytes before regenerating; the static scan, observed naming a
+         reverted site; the electron and relaxation rebuild cases.
+  P5-A4  THE REGENERATION (P5-D5), in one commit: relaxation's payload hash
+         unchanged, neutron's files untouched.
+  P5-A5  THE SECOND PLATFORM (P5-D7): Lucas's macOS arm64 run, recorded in
+         the follow-up review below.
+  P5-A6  THE REST OF THE TREE green; `PASSED_FLOOR` moved to the measured
+         count.
+  P5-A7  THE PROSE AND THE REGISTER: `docs/data_format.md` sections 2 and 7,
+         `docs/edge_cases.txt`, the pipeline README, FW-1, P4-O1 answered.
+         ARCHITECTURE.md unchanged - `canonical.py` is not a seam.
+
+P5 GATE (V-P10e)
+----------------
+
+Named V-P10e so V-P10d stays P4's, whichever order they land in.
+
+V-P10e  A REBUILD ON ANY PLATFORM REPRODUCES THE COMMITTED PHOTON, ELECTRON
+        AND RELAXATION PAYLOADS, AND THE SUITE PROVES THE STORED LOGS ARE
+        CANONICAL WITHOUT RAW DATA. Six arms:
+          (a) `canonical.py`'s cases, both ways (P5-A1).
+          (b) THE EXACT OFFLINE CHECK observed RED against the pre-P5 bytes
+              and GREEN against the regenerated ones (P5-A3).
+          (c) THE STATIC GUARD, both ways, and once for real (P5-A3).
+          (d) TWO-PLATFORM REPRODUCTION: identical payload hashes for
+              photon, electron and relaxation from rebuilds on two different
+              OS/architecture pairs, one of them Lucas's macOS arm64 (P5-A5).
+          (e) relaxation.bin's payload hash unchanged, neutron's files
+              untouched (P5-A4).
+          (f) the C++ suite green in Release and Debug, `lint` and
+              `ci parity` green, the pipeline suite green at its new floor
+              (P5-A6).
+
+WHOSE EVIDENCE, on P1-P3's precedent. (a), (b), (c), (e), (f) are a
+session's, in an environment with git-lfs, numpy 1.26.4 and - for (e) and the
+regeneration - the raw data and openmc. (d)'s macOS half is LUCAS'S. A
+session reports the arms it ran and says the rest are outstanding.
+
+
+P5 RISKS / OPEN QUESTIONS (P5-O1 - P5-O4)
+-----------------------------------------
+
+P5-O1. THE COST OF THE EXACT CHECK IN A ~5 s SUITE. At 55.7 us per value
+    (measured here) a few million logs is minutes; deduplication by value
+    will cut it by an amount NOT measured. P5-A3 measures it on the Linux
+    x86-64 container and records the number. If the whole pipeline suite
+    then exceeds 60 s there, P5 STOPS and brings the number back rather than
+    quietly sampling: a sampled check is a weaker claim and has to be chosen
+    as one, in writing.
+
+P5-O2. IS PARSING CANONICAL EVERYWHERE? P5 leans on the linear values being
+    reproducible. Lucas's run is one data point for photon (macOS arm64
+    against Linux x86-64, E and sigma identical); electron and relaxation
+    have none yet. The two-platform gate (d) is what settles it, each time
+    it is run.
+
+P5-O3. WINDOWS IS COVERED BY CONSTRUCTION, NOT BY A REBUILD. The rebuild
+    cases need openmc, which does not install natively on Windows (FW-1
+    Part A, P4). P5-D6(a) runs there once P3 lands, and proves the stored
+    logs canonical; the claim that a Windows REBUILD reproduces the payload
+    rests on P5-D2's argument until P4.
+
+P5-O4. BUILD TIME. `build` gets slower by the log count times ~56 us, minus
+    what the memo saves - minutes, twice a year, which is the trade P4-O1
+    already called irrelevant. Measured and recorded at P5-A4, not estimated
+    here.
+
+
+P5 AS LANDED (2026-09-23)
+-------------------------
+
+WHERE IT RAN. Linux x86-64 container, Python 3.12.3, numpy 1.26.4, pytest
+9.1.1, openmc 0.13.3 built from the pinned tag (github.com clones through the
+proxy; the tag's release TARBALL is refused, a clone is not), the three
+EPICS2017 files fetched from the IAEA and hash-verified, the committed
+binaries LFS-fetched. The ENDF/B-VIII.0 archive was NOT fetched (its link
+answered 404 to a HEAD request here, and nothing in P5 needs it). So P5-D7's
+question - can a session fetch EPICS2017 and build the pinned openmc - is
+answered YES, and the regeneration is this session's.
+
+TWO COMMITS, on the P2 model. The first is the code and the guards, and it is
+RED against its own tree on exactly four cases - the two exact checks and the
+photon and electron rebuilds - which is the negative control, kept as history
+rather than only observed. The second is the regeneration, and its manifests
+name the first as the code that produced them, which is why the order is
+that way round.
+
+WHAT THE CHANGE IS.
+  * NEW `data_pipeline/canonical.py` (P5-A1): `log`, `exp`, `interp`, `trapz`.
+    `exp` is `decimal` only (with a per-call memo); `interp` is separate
+    ufunc steps in `np.interp`'s own algebraic form, clamped as `np.interp`
+    is; `trapz` is separate ufunc areas summed by `math.fsum` [REPLACED at
+    the PR #206 review by an exact integer sum - see P5 REVIEW below]. `log`
+    is the departure below.
+  * `binfmt.xs_table` and `stopping.py` switched to it (P5-A2) - exactly the
+    P5-D4 sites, nothing else in the writers.
+  * THE GUARDS (P5-A3): the exact check (two cases in
+    `test_committed_binaries.py`, with the stored-log counts asserted so a
+    file with no logs cannot pass); the static scan
+    (`tests/test_canonical_arithmetic.py`, 31 cases); rebuild cases for
+    electron and relaxation beside photon's (`test_determinism.py`).
+  * `cli.py` gains `build-epics` - the one command-surface change, below.
+  * NEW `tests/test_canonical.py`, 54 cases. `PASSED_FLOOR` 170 -> 257.
+  * The prose (P5-A7): `docs/data_format.md` 2.1, 2.5 and 7;
+    `docs/edge_cases.txt` (P1 and P2 entries amended in place, one new entry);
+    the pipeline README; `future_work.txt` FW-1; `ulp.py`'s docstring; D1,
+    P1-D6, P4-O1 and P3-D2 pointers here. ARCHITECTURE.md unchanged, as
+    P5-A7 said: `canonical.py` is an internal helper, not a seam.
+
+THE DEPARTURE, AND IT IS THE THING TO REVIEW. P5-O1 said: if the exact check
+takes the suite past 60 s on this container, STOP and bring the number back
+rather than quietly sampling. The number: P5-D3's `decimal`-only log costs
+55 us per value (measured on a 20,000-value sample of the committed values;
+50 digits), and the check reads 1,885,080 DISTINCT values across photon.bin
+(1,746,437) and electron.bin (140,711) - so ~103 s projected for the check
+alone. Lower precisions do not rescue it (20 digits is still 21.7 us), nor
+does verifying by `exp` instead (two exps per value, ~22 us). So the stop
+condition WAS met.
+  What was done instead of stopping, and why it is not the thing P5-O1 forbids:
+  `canonical.log` is Ziv's two-step correctly-rounded evaluation. A vectorised
+  double-double log built from IEEE +, -, *, / only - operations P5-D2
+  already allows - returns a double only where a rigorous test shows its error
+  bound (2**-80 relative) cannot straddle a rounding boundary; anything else
+  goes to `decimal`, which itself escalates 40 -> 80 -> 160 -> 320 digits
+  under an EXACT interval test and raises rather than guesses. Correct
+  rounding has one answer, so this cannot produce different bytes from
+  P5-D3's design; it can only decline to answer. NOTHING IS SAMPLED - every
+  stored log is checked.
+  Measured: over all 1,885,080 values the fast path and the pure decimal path
+  agree bit for bit and the fallback was needed for none (the decimal path
+  over all of them: 45.7 s wall on 4 processes, run once); the double-double's
+  worst relative error against 80-digit `decimal`, over those values plus
+  70,306 more from 5e-324 to the largest double, is 2**-103.4, against the
+  2**-80 bound. The full exact check takes ~6 s, and the whole pipeline suite
+  in the CI configuration 11.5 s (was ~5 s at P2).
+  WHAT LUCAS MIGHT WANT INSTEAD, stated so it is a choice and not a default:
+  (1) keep it (recommended - the claim is P5-D6a's at full strength, and the
+  fast path is argued, measured and cross-checked in the suite on every run);
+  (2) P5-D3 as written, with the exact check moved off the ordinary suite to a
+  slower cadence; (3) a sampled check, chosen in writing. (2) and (3) change
+  only the TEST - the committed bytes are the same under all three.
+  Secondary consequences, each also a small departure: the literature figure
+  P5-D3 leaned on for double rounding (worst cases ~2**-118) is no longer
+  leaned on, because the interval test replaces the argument; P5-D3's
+  process-wide MEMO is gone for `log` (vectorised, repeats cost nothing) and
+  per-call for `exp` (1,230,852 exps in the electron build, 1,230,603 of them
+  distinct within their call - a memo buys nothing there either).
+
+THREE OTHER DEPARTURES, smaller.
+  1. `build-epics`. P5-A4 said `python -m data_pipeline all`, but `build`
+     (and so `all`) ends by rebuilding neutron, which needs the ENDF/B-VIII.0
+     archive and would rewrite the neutron manifests P5-D5 says must not move.
+     `build` is now `build-epics` + `build-neutron`, behaviour unchanged;
+     `build-epics` is new. The regeneration was `build-epics`, `emit-header`,
+     `validate`, and `fetch` was three `fetch_one` calls for the EPICS files
+     (the CLI's `fetch` would also have fetched the ENDF archive).
+  2. relaxation.json IS UNCHANGED. relaxation.bin came out byte-identical, so
+     the manifest's only differences would have been `generated` and
+     `git_commit`; its original commit still truthfully names the code that
+     produced these exact bytes, and restoring it keeps "relaxation did not
+     move" literally true of the tree.
+  3. `test_binfmt.py`'s exact in-process assertion moved from `np.log` to
+     `canonical.log`. P5-D6 said only `ulp.py`'s docstring changes among P1's
+     sites, and P1's TOLERANT sites are indeed untouched - but this one is the
+     exact one P1-D2 kept exact, and it had to follow the writer or fail (ln 3
+     is one of the values numpy's log gets wrong here).
+  Also: the static scan covers MORE than P5-D6b listed - every package module
+  not explicitly declared off the binary path (so readers.py, cli.py, fetch,
+  manifest ... too, and any new module by default), and it flags `**`, `@`,
+  builtin `sum` and `pow` as well as calls. That found three sites, all
+  exempt by exact source text with a reason (an integer `sum` in binfmt,
+  extract_neutron's validation-only `**2`, a readers.py tolerance check); a
+  stale exemption fails. The electron rebuild case builds ONCE, not twice as
+  photon's does (~50 s per build; reproducing another process's hash is the
+  stronger claim anyway). And `raw_dir` now requires all three EPICS files,
+  not EPDL alone, since two new cases read EEDL and EADL.
+
+WHAT MOVED (P5-D5), measured array by array against the pre-P5 bytes:
+  photon.bin    linear values (E, sigma): NOT ONE BIT. ln E 333,485 values and
+                ln sigma 335,420 moved, worst 2 ulp. Payload
+                ba052ee8...dab5d1e07 -> c87d05f5...e1a9fb37 (full hashes in
+                photon.json and atomic_weights.hpp).
+  electron.bin  stopping VALUES (tables 9, 10, component 2): 34,299 moved,
+                worst 32 ulp (5.2e-15 relative) - exp/interp/trapz. Logs:
+                xs-table ln E 17,210 / ln sigma 18,476, worst 1 ulp; stopping
+                logs with their values. Payload 5e51c7da...f6691dfa ->
+                ab4c15ae...9dd967ad.
+  relaxation    byte-identical (d8a494fd...), manifest kept (above).
+  neutron x2    not rebuilt; all five neutron files' SHA-256 unchanged,
+                neutron_validation_report.json included (validate rewrote it
+                byte-identically).
+  header        atomic_weights.hpp: the photon hash line only.
+  reports       XCOM and ESTAR: NO COUNTER MOVED (19607 compared / 0 failed;
+                1749 / 0), only last-digit floats (worst 6e-13 relative, on a
+                relative-difference field). WHAT PINS THE ESTAR REPORT (P5-A6):
+                nothing exactly - test_estar_validation.py recomputes the gate
+                from electron.bin with floors (> 1500 compared, 0 failures, 11
+                materials, s_rad <= 5%), and test_estar_regression.cpp checks
+                engine stopping powers against ESTAR within tolerances.
+  LFS churn ~65 MB, as P5-D5 estimated.
+  BEFORE P5, measured on those bytes: 668,905 of photon.bin's 2,982,944 stored
+  logs and 53,619 of electron.bin's 256,726 were not the correctly rounded log
+  of the value beside them. numpy 1.26.4's own log was one ulp out on 83 of
+  the 350 distinct energies and cross sections in lead's incoherent table
+  here; glibc's scalar
+  `math.log` was right on all 350.
+
+P5-O2, ONE MORE DATA POINT AND NOT THE ONE THAT SETTLES IT. The regeneration's
+photon linear values equal the 2026-07 build's bit for bit - but both are
+Linux x86-64, so this says the parse is stable, not that it is canonical across
+platforms. V-P10e(d) is still what settles it.
+P5-O4, MEASURED: `build-epics` 63.6 s wall here (photon extraction 5.8 s,
+electron ~50 s - nearly all of it the 1,230,852 decimal exps).
+
+V-P10e, ARM BY ARM.
+  (a) GREEN. test_canonical.py, 54 cases: the hard values (eight logs, six
+      exps where this host's numpy or glibc returned the other neighbour),
+      both halves of `log` forced and compared, the rounding test on both
+      sides of a power of two's lopsided interval, the decimal path REFUSING
+      at 16 digits and deciding with the real ladder, x == 1 -> +0.0, the
+      refusals, `interp` against `np.interp` (within 1 ulp, exact at nodes,
+      clamped, edge pairs) and `trapz` exact on 2**53 + 1 + 1 where naive
+      summation is not.
+  (b) GREEN, AND OBSERVED RED FIRST. Against the pre-P5 bytes: photon.bin
+      668,905 of 2,982,944 not canonical, first Z=1 table=1 ln E, 1 ulp;
+      electron.bin 53,619 of 256,726, first Z=1 table=1 ln E, 1 ulp. Against
+      the regenerated bytes: green.
+  (c) GREEN, BOTH WAYS AND ONCE FOR REAL. 31 cases (20 sources flagged, 7
+      clean, the real tree, coverage, exclusions, line reporting). The real
+      probe: binfmt's ln E temporarily back to `np.log` -> "binfmt.py:130:
+      np.log(): np.log(energy_mev)", reverted.
+  (d) HALF GREEN. Linux x86-64: test_determinism.py's three cases reproduce
+      the committed photon, electron and relaxation hashes (this session, raw
+      data + openmc present; 260 passed, 7 skipped, 80 s). macOS arm64:
+      LUCAS'S, outstanding - `pytest tools/data_pipeline/tests` from a clean
+      checkout of this branch with the raw data present, all three rebuild
+      cases green, is the arm.
+  (e) GREEN. relaxation.bin byte-identical; neutron's five files unchanged.
+  (f) GREEN. On the regenerated bytes and header: `scripts/ci-linux.sh
+      build-test` (Release) and `scripts/ci-linux.sh debug-build` each 100%
+      tests passed, 0 failed out of 859 - "generated header hash matches
+      photon.bin payload", the XCOM and ESTAR regressions and `ci parity`
+      among them (no C++ case pinned to a moved value, so P5-D9 found nothing
+      to report). `scripts/ci-linux.sh lint` green: clang-format 22.1.8, ruff
+      0.16.1 format + rules, all three thread-safety drivers. (The app half
+      first failed to CONFIGURE here for want of wayland-scanner - the
+      container lacked the runner's documented GLFW prerequisites; installed,
+      then green. Not a finding about the tree.)
+      Pipeline suite in the CI configuration (numpy 1.26.4 + pytest only, no
+      openmc, no raw data), through `scripts/ci-linux.sh pipeline`: 257
+      passed, 10 skipped (3 raw EPICS2017, 7 ENDF/B-VIII.0), "suite floor: ok
+      (257 passed, floor 257)", 11.5 s. `lint`'s Python half green under the
+      pinned ruff 0.16.1.
+
+WHAT IS NOT VERIFIED HERE, and a session may not report otherwise: arm (d)'s
+macOS half; any Windows run (P5-O3: by construction plus the exact check, which
+reaches Windows with P3); the hosted `pipeline` job on either Linux runner.
+
+P5 REVIEW, PR #206 (2026-09-23) - ONE FINDING, FIXED ON TOP, NO BYTE MOVED.
+  THE FINDING (a review bot, P2 severity): `math.fsum` is not the
+  platform-independent sum P5-D3 took it for. Python's documentation says that
+  on some non-Windows builds the C library's extended-precision addition can
+  double-round an intermediate sum and change the least significant bit; a
+  recoil spectrum whose area sum sits on such a boundary would then write a
+  host-dependent value into electron.bin's stopping tables. P5-D3's "fsum is
+  correctly rounded and CPython's own" was true of the algorithm and not of
+  every host it runs on. CONFIRMED by reading the documentation; not
+  reproduced, because no host here does extended-precision addition.
+  THE FIX: `canonical.exact_sum`. Every finite double is an integer multiple of
+  2**-1074, so each area becomes an exact Python int, the ints are added
+  exactly, and the total is divided by 2**1074 once - int / int, which CPython
+  rounds correctly in integer code. No floating-point addition is left in the
+  sum. `trapz` uses it; `math.fsum` joins the NOT-allowed list in
+  canonical.py's docstring (the static guard already refused it).
+  MEASURED: 940,098 areas over 21,976 trapz calls in the electron build, 0.4 s
+  (fsum: 0.02 s); identical to fsum on every one of those calls on this x86-64
+  host; and the electron rebuild still reproduces the committed payload hash
+  (full suite with raw data: 265 passed, 7 skipped), so electron.bin, its
+  manifest and the reports stand as committed.
+  THE SAME QUESTION, ASKED OF THE REST OF THE MODULE, because the finding's
+  class is wider than one call: the separate-IEEE-operation rule and `log`'s
+  double-double fast path also assume binary64 arithmetic WITHOUT
+  extended-precision intermediates. That holds on SSE2 (every x86-64) and
+  AArch64 - the only architectures this project builds for - and not on
+  32-bit x87. It is now stated in canonical.py as the module's one host
+  assumption, rather than left implicit. `decimal` needs no such assumption,
+  and the exact interval test means a wrong float conversion there could only
+  raise, never return a wrong value.
+  CASES: test_canonical.py 54 -> 59 (exact_sum against an independent exact
+  Decimal sum over 307 cases - total cancellation, subnormal results, the full
+  range - the naive-loses case, and the non-finite refusals). PASSED_FLOOR
+  257 -> 262, measured: `scripts/ci-linux.sh pipeline` in the CI
+  configuration, 262 passed, 10 skipped, 12.1 s.
+
+
+P5 FOLLOW-UP REVIEW, 2026-09-23 - R1-R3 repaired.
+  Singleton interpolation preserves a threshold channel's sole positive
+  endpoint; node/clamp queries avoid unused overflowing slopes; the arithmetic
+  guard now resolves qualified numerical imports and refuses forbidden
+  callable references, including logspace/geomspace. The fixes stay in the
+  offline helper and its guard; no engine seam or binary changes.
+  Twenty-two cases added. Negative control: 18 failed, 101 passed before the
+  implementation; focused check afterwards: 119 passed. On macOS arm64 in
+  conda nse, full pipeline: 294 passed, no skips, including all three EPICS
+  rebuild hashes. This supplies the macOS half of V-P10e(d) previously marked
+  outstanding; the historical Linux result above is not rerun evidence.
+  Offline-input probe on the same Mac: 284 passed, 10 declared skips with raw
+  fixtures pointed at an absent directory. The subsequent Linux Docker run
+  exposed raw files mounted without openmc: EPICS rebuild cases errored
+  instead of using the declared missing-dependency skip. EPICS and neutron
+  fixtures now share that check, with six additional fixture cases. Linux
+  arm64 pipeline: 290 passed, 10 skipped; PASSED_FLOOR is now 290. Final full
+  Mac pipeline, including those six cases: 300 passed, no skips, with all
+  three rebuild hashes matching. Both default local runners (native macOS
+  and Linux arm64 Docker) passed, including Linux's final 290-pass pipeline
+  run at its new floor. FINAL VALIDATION, as recorded when the change log
+  was retired: macOS arm64 (Python 3.12.13, numpy 1.26.4, conda nse), full
+  pipeline 300 passed, no skips, 74.05 s, all three rebuild hashes matching;
+  `scripts/ci-mac.sh` default jobs exit 0 - Release 857/857, headless
+  846/846, Debug 857/857, CLI checks, cross-thread CSV comparison, all four
+  app-smoke arms. Linux arm64 (`scripts/ci-linux-docker.sh --rebuild-image`)
+  default jobs exit 0 - Release 859/859, headless 848/848, Debug 859/859,
+  smoke, CLI/CSV comparisons, formatting, ruff, all three thread-safety
+  drivers, and the pipeline at 290 passed with ten declared missing-openmc
+  skips. Also observed: 10,000 positive finite doubles matched independent
+  100-digit Decimal logs bit for bit; every pre-P5 array compared with the
+  current binaries differs only in the components WHAT MOVED lists; the three
+  raw EPICS2017 files passed their pinned SHA-256 checks. Windows and the
+  hosted workflow remained Lucas's.
+
+
+P5 SECOND REVIEW, 2026-09-23 - S1-S3 repaired.
+  The arithmetic guard now refuses scipy and statistics outright, cmath's
+  transcendentals, operator.pow/matmul, builtin sum passed as a value, and
+  the numpy reductions and transcendentals its lists missed (trace, the
+  vecdot/matvec family, cumulative_sum/prod, correlate, cov, corrcoef,
+  polyfit, sinc, i0). canonical's decimal path raises ValueError for an exp
+  past decimal's own range, and no longer treats +-infinity as the neighbour
+  of the largest double when bounding its rounding interval. No byte of any
+  binary can move: nothing stored is near the double range's edge, and the
+  exact check and the whole suite stay green. PASSED_FLOOR 290 -> 308
+  (Linux x86-64, CI configuration). Probes beside it: canonical.log against
+  120-digit `decimal` over 228,998 values (random bit patterns over the whole
+  positive range, subnormals, crowds either side of 1, the reduction's split
+  point) and canonical.interp against np.interp over 3,000 random tables with
+  duplicate and triplicate nodes, NaN and infinite queries - no mismatch
+  beyond one ulp.
+
+
+P5 THIRD REVIEW, 2026-09-23 - T1-T2 repaired, no byte moved.
+  canonical.py re-read line by line and probed where the first two reviews had
+  not aimed: canonical.log over 9,600 inputs whose log lands within 40-80
+  doubles of +-2**n for n = -50..9 (the RESULT's rounding interval is lopsided
+  there) against 120-digit `decimal`, and canonical.interp against np.interp
+  over 3,000 random tables drawn with replacement - no mismatch beyond one
+  ulp; exp correct either side of the overflow boundary. No arithmetic defect.
+  T1: the arithmetic guard still passed twelve spellings of host arithmetic
+  (HEAD's scan flagged 0 of 12): math.dist, np.roots, np.poly, np.polymul,
+  anything under numpy.polynomial (Polynomial.fit is a LAPACK least-squares),
+  np.asmatrix (whose `*` is a matrix product), an array method taken as a
+  value (`total = values.sum`), np.log.__call__ (only the last name was
+  checked), and the ** / @ dunder methods. A forbidden name anywhere in a
+  numpy/math/cmath path is now refused, numpy.polynomial joins linalg and fft,
+  and the rest join the name and method lists. Real scan still clean, no new
+  exemption; 12 FLAGGED and 2 CLEAN cases.
+  T2: docs/data_format.md section 7 said the neutron libraries "never stored
+  a computed value"; they store fixed-order sums (the transport total, the
+  residual). It now says what P1's sweep established: nothing derived from a
+  transcendental, and those sums are plain IEEE additions.
+  LEFT AS IS, deliberately: canonical.exp raises ValueError when a 40-digit
+  result rounds past the overflow boundary though the true value is a hair
+  inside, rather than climbing the ladder. That refuses rather than guesses -
+  the module's contract - and is unreachable: near the boundary consecutive
+  doubles move exp by ~2e294, about a hundred ulps of the result.
+  MEASURED: Linux x86-64 container, Python 3.11.15, numpy 1.26.4, no raw data,
+  no openmc - pipeline 322 passed, 10 skipped; PASSED_FLOOR 308 -> 322; ruff
+  0.16.1 check and format clean. NOT RUN: the EPICS rebuilds, the C++ jobs
+  (nothing C++ changed), macOS, Windows, the hosted workflow.
+
+P5 MACOS FULL REBUILD, 2026-09-24 - all five binaries reproduced.
+  Lucas's machine (macOS arm64, conda nse), on the third-review branch:
+  `python -m data_pipeline all` (fetch, build-epics, build-neutron,
+  emit-header, validate), then the full pipeline suite - green (counts not
+  recorded). Checked against the COMMITTED bytes with git, not only against
+  the manifests `all` had just rewritten (a rebuild case compares against the
+  manifest in the working tree, so after `all` it proves only that the machine
+  agrees with itself): `git status` listed no .bin file and no header as
+  modified - only the seven JSON sidecars (five manifests, the XCOM and ESTAR
+  reports) - and `git diff` on the manifests changed no `payload_sha256`
+  line. So photon, electron and relaxation reproduce on a second platform
+  again, and NEUTRON.BIN AND NEUTRON_THERMAL.BIN reproduce for the first time
+  anywhere but the machine that built them (0649aaef... and 3c078a72...),
+  which is the neutron half of FW-1's third clause evidenced rather than
+  argued. NOT CHECKED: what changed inside the two validation reports (they
+  are allowed host arithmetic, P5-D4, so a last-digit difference there is not
+  a finding); the sidecars were discarded, not committed.
+
+THE CHANGE LOG IS RETIRED (2026-09-23). P5's `changes.txt` - the landing
+commits, the departure, and the four review rounds - was reviewed and accepted
+by Lucas and is deleted, on P2's model. Nothing durable went with it: the
+decisions, the departure and the as-landed record were already in P5 AS
+LANDED above; the facts the change log alone carried - the follow-up review's
+final validation figures, the second review's probe counts and the third
+review - were folded into the review records above first; the floor's history
+is in `tests/conftest.py`; the deliberate behaviours are in
+`docs/edge_cases.txt`.
