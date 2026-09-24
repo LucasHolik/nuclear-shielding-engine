@@ -683,10 +683,14 @@ jobs:
       # tested; its step's exit status is the install evidence.
       #
       # `shell: bash` so the quoting of the `[test]` extra reads the same on
-      # every OS (Windows' default is pwsh).
+      # every OS (Windows' default is pwsh). A BLOCK SCALAR (`|`), not a plain
+      # one: `:all: -e` contains ": ", which YAML reads as a mapping - the
+      # first draft of this step made the whole file unloadable, and `ci
+      # parity` (which reads it with regexes) could not see that.
       - name: Install the package and its whole dependency set (no compiler)
         shell: bash
-        run: pip install --only-binary=:all: -e "tools/data_pipeline[test]"
+        run: |
+          pip install --only-binary=:all: -e "tools/data_pipeline[test]"
       # ONE COMMAND, WHICH ASSERTS NOTHING ITSELF, and the SAME command every
       # local runner calls. How many cases must pass and which skip reasons are
       # legitimate are asserted by the SUITE (tools/data_pipeline/tests/
