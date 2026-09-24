@@ -19,7 +19,7 @@
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries, with no openmc (~5 s)
+#                      committed binaries, with no openmc (~10 s)
 #
 # Build dirs are nested under build-ci/ (build-ci/linux*), matching the
 # gitignored build*/ pattern, so this never clobbers build/ or build-debug/
@@ -46,10 +46,12 @@
 #     openmc, which does not install on every platform and which none of the
 #     cases this job runs needs:
 #         pip install numpy==1.26.4 pytest
-#     Set PYTHON=<path> to choose the interpreter. The job REFUSES a version
-#     outside the declared range rather than running under it, on format.sh's
-#     precedent: a suite that passes on 3.13 is not evidence about the
-#     environment this package declares. It also needs the committed binaries
+#     Set PYTHON=<path> to choose the interpreter (a relative path resolves
+#     against the repo root). The job REFUSES a version outside the declared
+#     range, or a numpy other than the pin, rather than running under it, on
+#     format.sh's precedent: a suite that passes on 3.13 or numpy 2 is not
+#     evidence about the environment this package declares. The checks are
+#     tools/data_pipeline/tests/run_suite.py's, shared by every runner. It also needs the committed binaries
 #     actually fetched (`git lfs pull`), not their LFS pointers.
 #   On Debian/Ubuntu:
 #     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
@@ -293,42 +295,24 @@ run_pipeline() {
   # THE JOB BODY IS ONE COMMAND AND ASSERTS NOTHING ITSELF. How many cases must
   # pass, and which skip reasons are legitimate, are asserted by the SUITE
   # (tools/data_pipeline/tests/conftest.py), so they fire on an ordinary
-  # `pytest` too and the three copies of this command have no rule in them to
-  # drift apart. The checks above it are about the ENVIRONMENT, which is this
-  # script's business rather than the suite's.
+  # `pytest` too and the five copies of this command have no rule in them to
+  # drift apart.
+  #
+  # THE ENVIRONMENT CHECKS ARE ONE FILE TOO, since Phase 10 P3-D5:
+  # tools/data_pipeline/tests/run_suite.py refuses an interpreter outside the
+  # range pyproject.toml declares, a numpy other than its pin and a missing
+  # pytest, says what it is about to test in one line, and runs the suite with
+  # the tree on PYTHONPATH. Written out here they were written out in five
+  # places in two shell languages, and `ci parity` compares job NAMES, so they
+  # could have drifted apart in green. What stays here is only this script's
+  # business: which interpreter, and saying so when it does not exist.
   local py="${PYTHON:-python3}"
   command -v "$py" >/dev/null 2>&1 || {
     echo "ci-linux.sh: pipeline needs a Python interpreter ('$py' not found)" >&2
     echo "           (set PYTHON=<path> to choose one)" >&2
     exit 1
   }
-  # THE INTERPRETER IS CHECKED, NOT ASSUMED. pyproject.toml declares
-  # >=3.10, <3.13 and ci.yml pins 3.12; a green run under anything else is not
-  # evidence about the environment this package declares. Refused rather than
-  # run, on format.sh's precedent with a wrong formatter.
-  "$py" -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)' || {
-    echo "ci-linux.sh: pipeline needs Python >= 3.10, < 3.13 (the range" >&2
-    echo "           tools/data_pipeline/pyproject.toml declares); $py is" >&2
-    echo "           $("$py" -c 'import sys; print("%d.%d" % sys.version_info[:2])')." >&2
-    echo "           Set PYTHON=<path> to point at one in range." >&2
-    exit 1
-  }
-  "$py" -c 'import numpy, pytest' >/dev/null 2>&1 || {
-    echo "ci-linux.sh: pipeline needs numpy and pytest:" >&2
-    echo "               pip install numpy==1.26.4 pytest" >&2
-    echo "           NOT the package's full dependency set: openmc is pinned to" >&2
-    echo "           a git tag that pip must compile, which is future_work.txt" >&2
-    echo "           FW-1 Part A and is deliberately not this job's problem." >&2
-    exit 1
-  }
-  # PYTHONPATH rather than `pip install -e`, and the same one line in both
-  # runners: a gate script has no business installing into the interpreter it
-  # was handed, an editable install needs network for its build backend, and in
-  # the container it would write egg-info into the bind-mounted tree and then
-  # vanish with the container. The hosted job installs because it builds a
-  # throwaway VM from nothing; here the source tree IS the package.
-  PYTHONPATH="tools/data_pipeline${PYTHONPATH:+:${PYTHONPATH}}" \
-    "$py" -m pytest tools/data_pipeline/tests
+  "$py" tools/data_pipeline/tests/run_suite.py
 }
 
 for job in "${SELECTED[@]}"; do

@@ -36,7 +36,7 @@ from data_pipeline import (
 
 
 def _committed_sha(processed_dir, name: str) -> str:
-    manifest = (processed_dir / f"{name}.json").read_text()
+    manifest = (processed_dir / f"{name}.json").read_text(encoding="utf-8")
     return json.loads(manifest)["payload_sha256"]
 
 

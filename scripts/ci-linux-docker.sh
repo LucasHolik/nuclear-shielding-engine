@@ -25,7 +25,7 @@
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries, with no openmc (~5 s)
+#                      committed binaries, with no openmc (~10 s)
 # This script reproduces all six inside one Ubuntu container, so you can gate
 # every push locally instead of burning GitHub minutes. The container carries
 # the PINNED formatters, so the lint job needs nothing installed on the host -
@@ -276,7 +276,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # THE JOB BODY IS ONE COMMAND AND ASSERTS NOTHING ITSELF. How many cases
     # must pass, and which skip reasons are legitimate, are asserted by the
     # SUITE (tools/data_pipeline/tests/conftest.py), so they fire on an ordinary
-    # `pytest` too and the three copies of this command have no rule in them to
+    # `pytest` too and the five copies of this command have no rule in them to
     # drift apart.
     #
     # A STALE IMAGE IS REFUSED RATHER THAN MYSTERIOUS, and this is the check
@@ -291,24 +291,16 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
       echo "      scripts/ci-linux-docker.sh --rebuild-image" >&2
       exit 1
     }
-    # The interpreter is checked here too, although this one is the IMAGE's and
-    # not the host's: docker/Dockerfile pins ubuntu:24.04 (python 3.12), and
-    # that tag is meant to be bumped when `ubuntu-latest` moves. The bump that
-    # brings python 3.13 would otherwise run this suite outside the range
-    # tools/data_pipeline/pyproject.toml declares, silently.
-    python3 -c 'import sys; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)' || {
-      echo "ci-linux-docker.sh: the image's python3 is outside the range" >&2
-      echo "  tools/data_pipeline/pyproject.toml declares (>= 3.10, < 3.13)." >&2
-      echo "  docker/Dockerfile's ubuntu tag has moved past it - either pin an" >&2
-      echo "  older image or widen the declared range deliberately." >&2
-      exit 1
-    }
-    # PYTHONPATH rather than `pip install -e`: the container has no network to
-    # fetch a build backend with, and an editable install would write egg-info
-    # into the bind-mounted tree and then vanish with the container. The hosted
-    # job installs because it builds a throwaway VM from nothing. Same import.
-    PYTHONPATH="tools/data_pipeline${PYTHONPATH:+:${PYTHONPATH}}" \
-      python3 -m pytest tools/data_pipeline/tests
+    # EVERYTHING ELSE ABOUT THE ENVIRONMENT is tools/data_pipeline/tests/
+    # run_suite.py's, shared with every other runner and ci.yml (Phase 10
+    # P3-D5): the interpreter against the range pyproject.toml declares - which
+    # is what catches the docker/Dockerfile ubuntu bump that brings python 3.13
+    # - numpy against its pin, and the one line saying what ran. It also puts
+    # the tree on PYTHONPATH rather than installing: the container has no
+    # network to fetch a build backend with, and an editable install would
+    # write egg-info into the bind-mounted tree and then vanish with the
+    # container.
+    python3 tools/data_pipeline/tests/run_suite.py
   }
 
   for job in $JOBS; do
