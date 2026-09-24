@@ -100,8 +100,8 @@ RUN pip install --no-cache-dir --break-system-packages \
       ruff==0.16.1 \
       libclang==18.1.1
 RUN pip install --no-cache-dir --break-system-packages --only-binary=:all: \
-      numpy==1.26.4 \
-      pandas==2.2.3 \
+      numpy==2.5.3 \
+      pandas==3.0.6 \
       "openmc @ git+https://github.com/openmc-dev/openmc@v0.15.3" \
       endf==0.1.12 \
       pytest

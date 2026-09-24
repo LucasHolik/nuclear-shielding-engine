@@ -59,8 +59,8 @@ def _strip_zeros(e, v):
 
 def _dist_mean(eout, pdf):
     """Mean of one tabulated distribution, normalised by its own integral."""
-    norm = np.trapz(pdf, eout)
-    return np.trapz(eout * pdf, eout) / norm if norm > 0 else 0.0
+    norm = np.trapezoid(pdf, eout)
+    return np.trapezoid(eout * pdf, eout) / norm if norm > 0 else 0.0
 
 
 def _spectrum_mean(binfile, z, table_id, energy):

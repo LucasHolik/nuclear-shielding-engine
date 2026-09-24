@@ -297,12 +297,12 @@ def test_interp_mixes_nodes_and_genuine_intervals():
 # --- trapz --------------------------------------------------------------------
 
 
-def test_trapz_matches_np_trapz_within_rounding():
+def test_trapz_matches_np_trapezoid_within_rounding():
     """Same per-interval areas, different summation: agreement to a few ulp of
     the result on a smooth, positive integrand (measured: exact or 1 ulp)."""
     x = np.linspace(0.0, 3.0, 1001)
     y = np.exp(-x) * (1.0 + x * x)
-    assert canonical.trapz(y, x) == pytest.approx(np.trapz(y, x), rel=4e-16)
+    assert canonical.trapz(y, x) == pytest.approx(np.trapezoid(y, x), rel=4e-16)
 
 
 def test_trapz_sums_exactly_where_naive_summation_does_not():

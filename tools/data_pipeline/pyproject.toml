@@ -26,13 +26,17 @@ requires-python = ">=3.12, <3.13"
 # unpinned package moves that package onto this list, with the finding).
 dependencies = [
     # The environment P1's tolerance, P5's canonical fast path and the
-    # committed bytes were last measured under. It moves at P4b, with the
-    # measurements.
-    "numpy==1.26.4",
+    # committed bytes were last measured under. Moved at P4b (plan.txt P4-D9)
+    # to the newest release with a cp312 wheel on all five platforms the
+    # `pipeline` job runs on, win_arm64 included; the suite and the rebuild
+    # were re-run under it before it moved.
+    "numpy==2.5.3",
     # Carries EADL's transition table into readers.read_relaxation, and its
-    # missing-value representation is part of what that reader reads (pandas 3
-    # changes it: plan.txt P4-D8).
-    "pandas==2.2.3",
+    # missing-value representation is part of what that reader reads: pandas
+    # 3 spells a missing string as nan where 2.x gave None, which
+    # readers._tertiary_designator absorbs (plan.txt P4-D8). Same wheel rule
+    # as numpy (P4-D9).
+    "pandas==3.0.6",
     # Decides the object model every reader walks and the atomic weights
     # `emit-header` writes. v0.15.3 is the version the committed neutron
     # manifests record, and the last release before the reader API moved

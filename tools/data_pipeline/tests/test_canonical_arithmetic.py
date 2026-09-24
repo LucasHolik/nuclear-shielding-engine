@@ -10,8 +10,9 @@ file:line any of
   * a transcendental from numpy, `math` or `cmath` (log, exp, power, the trig
     family, sinc, i0, hypot and math.dist), including NumPy's power-based
     logspace/geomspace grid constructors;
-  * `np.interp` or `np.trapz`, whose C loops fix an evaluation order or an
-    expression shape that is the build's business rather than a standard's;
+  * `np.interp` or `np.trapezoid` (`np.trapz` before numpy 2), whose C loops
+    fix an evaluation order or an expression shape that is the build's
+    business rather than a standard's;
   * a floating reduction - `np.sum` and its relatives (trace, the dot and
     matrix-vector family, correlate, cov, polyfit), the same as array
     METHODS (`a.sum()`, or `a.sum` taken as a value), a ufunc's
