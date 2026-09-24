@@ -27,6 +27,7 @@ def git_commit(repo_root: Path) -> str:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
         )
         return out.stdout.strip()
@@ -86,8 +87,12 @@ def write_manifest(
         doc.update(extra)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(doc, indent=2, sort_keys=False) + "\n")
+    path.write_text(
+        json.dumps(doc, indent=2, sort_keys=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def read_manifest(path: Path) -> dict:
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(encoding="utf-8"))

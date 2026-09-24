@@ -328,7 +328,7 @@ def test_electron_brems_spectrum_consistent(electron):
 def test_manifests_match_binaries(processed_dir):
     for name in ("photon", "electron", "relaxation"):
         bf = binfmt.BinFile(processed_dir / f"{name}.bin")
-        man = json.loads((processed_dir / f"{name}.json").read_text())
+        man = json.loads((processed_dir / f"{name}.json").read_text(encoding="utf-8"))
         assert man["payload_sha256"] == bf.payload_sha256
         assert man["elements"] == list(range(1, 101))
         assert man["transport_window_mev"] == [window.WINDOW_LO, window.WINDOW_HI]
@@ -336,7 +336,7 @@ def test_manifests_match_binaries(processed_dir):
 
 
 def test_photon_manifest_has_atomic_weights(processed_dir):
-    man = json.loads((processed_dir / "photon.json").read_text())
+    man = json.loads((processed_dir / "photon.json").read_text(encoding="utf-8"))
     weights = man["atomic_weight_amu"]
     assert len(weights) == 100
     assert weights["82"] == pytest.approx(207.2, abs=0.1)

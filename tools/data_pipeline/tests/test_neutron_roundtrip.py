@@ -104,7 +104,9 @@ def test_neutron_build_is_deterministic(neutron_lib_dir, neutron_processed, tmp_
     sha_n = binfmt.write(tmp_path / "n.bin", entries)
     sha_t = binfmt.write(tmp_path / "t.bin", thermal_entries)
     for name, sha in (("neutron", sha_n), ("neutron_thermal", sha_t)):
-        man = json.loads((neutron_processed / f"{name}.json").read_text())
+        man = json.loads(
+            (neutron_processed / f"{name}.json").read_text(encoding="utf-8")
+        )
         assert sha == man["payload_sha256"], (
             f"rebuild does not reproduce the committed {name}.bin — "
             "regenerate and recommit (python -m data_pipeline build-neutron)"

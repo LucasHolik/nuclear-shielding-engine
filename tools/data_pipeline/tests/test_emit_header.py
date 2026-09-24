@@ -30,7 +30,7 @@ def test_committed_header_matches_manifest(repo_root, photon_manifest):
         int(z): float(a) for z, a in photon_manifest["atomic_weight_amu"].items()
     }
     expected = emit_header.render(weights, photon_manifest["payload_sha256"])
-    assert header_path.read_text() == expected, (
+    assert header_path.read_text(encoding="utf-8") == expected, (
         "engine/include/nse/data/atomic_weights.hpp is stale — "
         "regenerate with `python -m data_pipeline emit-header`"
     )
