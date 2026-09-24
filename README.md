@@ -98,14 +98,22 @@ The app still runs, but its window has no title bar or borders (Super + drag
 still moves it). Nothing is missing: the Snap exports `GTK_PATH`,
 `GIO_MODULE_DIR` and similar variables pointing at its own bundled GTK runtime,
 and that leaks into anything started from its terminal, so the GTK plugin that
-GLFW's libdecor uses to draw window decorations fails to start. Either launch
-from an ordinary terminal (GNOME Terminal and the like are unaffected), or keep
-the Snap terminal and have GLFW use X11 through XWayland, where the compositor
-draws the title bar itself:
+GLFW's libdecor uses to draw window decorations fails to start. **The
+preferred fix is to launch from an ordinary, non-Snap terminal** (GNOME
+Terminal and the like are unaffected), where the app runs natively on Wayland
+and looks as intended.
+
+If you must stay in the Snap terminal, GLFW can be told to use X11 through
+XWayland instead, where the compositor draws the title bar itself:
 
 ```sh
 XDG_SESSION_TYPE=x11 ./build/app/nse_app
 ```
+
+This restores the title bar but is only a fallback: under XWayland the app's
+scaling and rendering are noticeably worse (the UI zoom comes out wrong and it
+looks off), so treat it as a stopgap rather than a way to run the GUI day to
+day.
 
 ## Build, test, run
 
