@@ -1912,10 +1912,16 @@ regenerates photon.bin and electron.bin. P3's decisions stand; P5-D8 lists
 what that changes here (the P3-D8 negative control is re-aimed; V-P10c(d)'s
 macOS arm is expected fully green), and those sites carry a pointer.
 
-STATUS: DESIGNED 2026-09-22, NOT STARTED. Depends on P2, which has landed.
-This section replaces the rough sketch, and is written - as P2's was - to be
-implemented without further design: the decisions are made, the work items
-name the files, and the gate says whose evidence each arm is. It was checked
+STATUS: DESIGNED 2026-09-22; RE-CHECKED AGAINST THE POST-P5 TREE 2026-09-24
+AND READY TO IMPLEMENT; NOT STARTED. Depends on P2 and P5, both landed. The
+re-check's record is "RE-CHECKED AGAINST THE TREE, 2026-09-24" below; where it
+changed a decision or a work item, that site carries an [AMENDED 2026-09-24]
+note pointing there, on P5-D8's model.
+
+ORIGINAL STATUS: DESIGNED 2026-09-22, NOT STARTED. Depends on P2, which has
+landed. This section replaces the rough sketch, and is written - as P2's was -
+to be implemented without further design: the decisions are made, the work
+items name the files, and the gate says whose evidence each arm is. It was checked
 against the tree before it was written, and the check CHANGED it: one
 Windows defect in the suite was found and reproduced before anything ran on
 Windows (P3-D3), one hosted arm is ruled out by a measured wheel gap (P3-D1),
@@ -1971,6 +1977,115 @@ to be measured again:
     newlines in every reader. The default-int question is P3-O3.
 
 
+RE-CHECKED AGAINST THE TREE, 2026-09-24
+---------------------------------------
+
+Every claim above and below was checked against the tree P5 left (HEAD
+3bd9ee9), because P3 was designed against pre-P5 bytes and P5 has since added
+canonical.py, three test files and 152 passing cases. Environment: Linux
+x86-64 container, Python 3.12.3 venv with numpy 1.26.4 + pytest 9.1.1 and no
+openmc, committed binaries LFS-fetched and not regenerated, glibc CP1252 locale
+built with the recipe above. Nothing below changed a committed file; every
+probe was reverted and `git status` was clean after each.
+
+WHAT STILL HOLDS, RE-MEASURED rather than carried over:
+  * BASELINE (UTF-8 locale): 322 passed, 10 skipped (3 raw EPICS2017,
+    7 ENDF/B-VIII.0), "suite floor: ok (322 passed, floor 322)", 9.5 s.
+  * UNDER CP1252: 1 failed, 321 passed, 10 skipped - the SAME single failure,
+    `test_emit_header.py::test_committed_header_matches_manifest`, with the
+    same "is stale - regenerate" message. P5 added no second one.
+  * THE SAME RUN WITH ONLY that test's read given `encoding="utf-8"`
+    (throwaway, reverted): 322 passed, 10 skipped.
+  * `python -m data_pipeline emit-header` with no openmc installed, then
+    `git diff --exit-code`: exit 0. P3-A1(iv)'s check works as written.
+  * P3-D3's SITE TABLE: every package line number is exact, and the 13
+    unencoded test `read_text()` calls in 8 files are exact. P5 added exactly
+    one text read, `test_canonical_arithmetic.py:267`, and it already names
+    `encoding="utf-8"` - the one encoded site in the tree, and the precedent.
+  * ruff 0.16.1: "Selection `PLW1514` has no effect because preview is not
+    enabled" - P3-D4(a) still ruled out.
+  * WHEELS (P3-D1), `pip download --only-binary=:all: --python-version 3.12`:
+    numpy 1.26.4 macosx_11_0_arm64 YES, win_amd64 YES, win_arm64 NO ("from
+    versions: 2.3.0, ... 2.5.3"); `numpy<2.3` for win_arm64 also NONE. pytest
+    is pure Python and is not the constraint.
+  * `ci parity` today: "ci parity ok: 2 legs, 10 workflow jobs agreeing with 7
+    runners". With ONLY ci.yml's matrix widened to P3-D1's four labels
+    (throwaway, reverted): RED, naming exactly the two expected lines - "ci.yml
+    runs 'pipeline' on macos, but ci-mac.sh does not" and the same for windows
+    / ci-windows.bat. P3-A3's negative control works as designed.
+  * The parity parser reads ci-mac.sh's `SELECTED="..."` and ci-windows.bat's
+    `set "JOBS=..."` and requires EXACTLY ONE per runner; the per-job selector
+    lines (`SELECTED="$SELECTED ..."`, `set "JOBS=%JOBS% ..."`) do not match
+    its regex, so adding `pipeline` to the default line is the whole parity
+    edit in each file.
+  * P3-O3's seven `.astype(int)` sites: unchanged. P3-D5's PYTHONIOENCODING
+    note: the only non-ASCII characters in non-docstring string constants are
+    still "—" and "…", both cp1252-encodable.
+  * P3-D8's NAMES: `test_log_arrays_describe_the_linear_values` and
+    `test_electron_stopping_tables_all_elements` exist, and the revert is the
+    FOUR `assert_log_agrees(..., np.log(...))` calls inside them.
+
+WHAT THE RE-CHECK CHANGED, each carried at its site:
+  R1. P3-D4's SCAN WOULD MISFLAG ONE REAL CALL. `cli.py:173`,
+      `tarfile.open(tar_path, "r:xz")`, is an `.open(` whose mode has no "b" -
+      text mode by the rule as worded, an archive in fact. And P5 landed a
+      nearer model than `test_openmc_isolation.py`: `test_canonical_arithmetic
+      .py`'s exact-source-text EXEMPT with a reason, where a stale exemption
+      fails. P3-D4 amended.
+  R2. P3-D5's COMPILE GUARD IS WEAKER THAN IT SAYS. Measured with Python
+      3.11 and 3.12: `ast.parse(..., feature_version=(3, 8))` ACCEPTS a
+      parenthesised context manager - one of the two constructs P3-D5 names
+      (a real 3.9.23 also compiles one, so it is harmless for the stated
+      target, but the guard does not see it). And no parse can see a
+      runtime-only 3.10 construct: `x = int | None` compiles on a real 3.9
+      and raises `TypeError` when run - a traceback where a refusal was
+      promised. A real 3.9 IS obtainable here (`uv python install 3.9`,
+      3.9.23, measured) and `/usr/bin/python3.13` exists, so P3-A2's for-real
+      drive gains a 3.9 arm. P3-D5 and P3-A2 amended.
+  R3. P5 GAVE THE JOB A SECOND REASON TO EXIST ON macOS AND WINDOWS.
+      canonical.py states ONE assumption about the host - binary64 arithmetic
+      with no extended-precision intermediates - and says that the exact check
+      "is what would say so, on any host it runs on". Until P3 it runs by
+      machine on Linux alone. P3-D1 and the prose items amended.
+  R4. P3-D8's LINUX x86-64 EXPECTATION IS NOW MEASURED, LOCALLY. The four
+      calls reverted to `np.array_equal` (throwaway, reverted): 2 failed -
+      exactly the two names above - 16 passed. That is this container, not the
+      hosted `ubuntu-latest`; it is the same architecture and numpy pin.
+  R5. P3-O1 IS HALF ANSWERED ALREADY. Lucas's P5 follow-up run on macOS arm64
+      (2026-09-23: 300 passed, no skips) and the Linux arm64 container (290
+      passed, 10 declared skips) both ran `test_estar_validation` and
+      `test_e3/e4/e5_consistency`. What is left is Windows x64 and the hosted
+      runners. P3-O1 amended; P3-O6 added for what that run means for V-P10a.
+  R6. STALE PROSE P3-A6 DID NOT LIST, found by the same sweep: ci.yml's
+      app-smoke block ("The ONE job still Linux-only" - untrue since `lint`
+      and `pipeline`); the edge-case dispatch entry's "its two tools" (`lint`
+      has three since the thread-safety check); and "(~5 s)" for the suite in
+      `ci-linux.sh`, `ci-linux-docker.sh`, `ci-linux-docker.bat` and P3-D7
+      (9.5 s measured here; 11.5-12.1 s at P5; 74 s on Lucas's Mac with the
+      raw data, when the three rebuild cases run). Added to P3-A3, A4 and A6.
+  R7. SMALLER PRECISIONS, each at its site: the wrapper reads versions with
+      `importlib.metadata` rather than by importing (P3-D5); it exits through
+      `subprocess`'s return code and never `os.exec*` (P3-D5); Lucas's Mac
+      interpreter is a conda env, which the remedy should name (P3-D6); a
+      `%PYTHON%` under `Program Files (x86)` breaks a parenthesised cmd block
+      (P3-D6); P3-D2's "same passed count" is in the CI configuration (P3-D2);
+      `.gitattributes` does not cover `*.json` or `*.hpp` and does not need to
+      (P3-D3).
+
+THE DESIGN PHILOSOPHY, CHECKED RATHER THAN ASSUMED. P3 touches no hot path, so
+SOLID governs all of it, and the re-check found each seam decision consistent
+with it: the encoding fix is made at BOTH ends of the data-layer contract
+(`docs/data_format.md` 6 already says UTF-8) rather than in a runner
+(Dependency Inversion - the tests depend on the contract, not on the host's
+locale); the wrapper is one definition behind a narrow interface - callers know
+only "run_suite.py [pytest args]" (Interface Segregation) - with its rule in a
+pure function (Single Responsibility, and what makes it testable both ways);
+and the encoding scan stays a SEPARATE file from the arithmetic scan, sharing
+its exemption PATTERN but not its code, because the two rules change for
+different reasons (Single Responsibility). No part of P3 needs a seam moved,
+so ARCHITECTURE.md stays unchanged, as P3-A6 already says.
+
+
 DESIGN DECISIONS (P3-D1 - P3-D9)
 --------------------------------
 
@@ -2001,6 +2116,17 @@ P3-D1. macOS AND WINDOWS x86-64, IN BOTH HALVES. `windows-11-arm` IS OUT OF
     all three OSes have the job in both halves. The arm64 gap is an
     ARCHITECTURE gap, which the parity rule deliberately does not model
     (CLAUDE.md: a runner cannot choose its architecture).
+    [AMENDED 2026-09-24, R3: A SECOND REASON FOR THE TWO NEW LABELS, which P5
+    created after this was written. The job is no longer only about whether
+    a host's `np.log` sits within P1's tolerance: P5's exact check
+    (`test_committed_binaries.py`, `test_*_stored_logs_are_canonical`) and
+    `test_canonical.py` run canonical.py's double-double fast path on the
+    host, and canonical.py names ONE host assumption - binary64 with no
+    extended-precision intermediates - that only a run on the host can test.
+    macos-latest (Apple clang's numpy build on arm64) and windows-latest
+    (MSVC's, on x64) are two builds of numpy's ufunc loops nothing has run
+    it on by machine. The win-arm64 gap therefore costs this check too, and
+    the prose at the job says so.]
 
 P3-D2. EVERY CASE RUNS ON EVERY PLATFORM, AGAINST ONE FLOOR. No named subset,
     no per-platform floor, no per-platform skip list. P2-D2's floor and skip
@@ -2015,6 +2141,13 @@ P3-D2. EVERY CASE RUNS ON EVERY PLATFORM, AGAINST ONE FLOOR. No named subset,
     same 7 - and 257 passed on Linux; P3-A5 still measures its own.] Any difference
     between platforms is a finding, and the floor's own output is what reports
     it.
+    [AMENDED 2026-09-24, R7: "the same passed count" means IN THE CI
+    CONFIGURATION - numpy + pytest, no openmc, no raw data - which is what
+    every hosted runner and a bare checkout have: 322 passed, 10 skipped
+    today. A machine with the raw data and openmc passes MORE and skips fewer
+    (Lucas's Mac: 300 passed and no skips at P5, against a floor of 290
+    then), and that is not a platform difference: the floor is a floor, and
+    the skips it removes are the declared ones.]
 
 P3-D3. THE ONE WINDOWS DEFECT FOUND BEFORE ANY WINDOWS RUN: TEXT I/O THAT
     NAMES NO ENCODING. Reproduced above, on Linux, under Windows' default
@@ -2059,10 +2192,25 @@ P3-D3. THE ONE WINDOWS DEFECT FOUND BEFORE ANY WINDOWS RUN: TEXT I/O THAT
                       test_determinism (1), test_emit_header (1),
                       test_estar_validation (2), test_neutron_roundtrip (1),
                       test_openmc_isolation (2), test_xcom_validation (1)
+    [RE-CHECKED 2026-09-24: every line number above is still exact, and the
+    13-in-8 count is exact. P5's one new text read,
+    `test_canonical_arithmetic.py:267`, already names `encoding="utf-8"`.]
     NO COMMITTED BYTE CHANGES. On Linux the explicit arguments name what the
     locale already supplied, so every committed text artefact is byte-for-byte
     what it was; P3-A1 proves it by re-running `emit-header` (which needs no
     openmc) and requiring `git diff --exit-code`. D1 holds.
+    [AMENDED 2026-09-24, R7: "the rule .gitattributes already applies to
+    `*.nse` and `*.py`" is an ANALOGY, not a claim that it covers these files.
+    It does not: `*.json`, `*.hpp` and `*.txt` have no eol rule, so a
+    `core.autocrlf=true` Windows checkout - windows-latest's default - holds
+    the manifests and the header as CRLF in the working tree. That needs no
+    new rule: every reader here is text-mode universal newlines, the C++
+    compiler does not care, and git normalises an LF rewrite back to the
+    same blob, so `emit-header` on Windows still shows no diff (git's
+    documented autocrlf behaviour; NOT verified on a Windows host here - the
+    V-P10c(d) Windows arm is where it is seen). `newline="\n"`
+    is for the autocrlf=false developer, whose CRLF write would otherwise be a
+    whole-file diff.]
     RULED OUT: `PYTHONUTF8=1` in the runner. It would turn the Windows runner
     green while a Windows developer's bare `pytest` stayed red and their
     `emit-header` still wrote cp1252 - the runner would be masking the defect
@@ -2097,6 +2245,34 @@ P3-D4. THE RULE IS GUARDED BY THE SUITE, STATICALLY, BECAUSE NO RUNTIME CHECK
     and cases assert it flags an unencoded read, an unencoded write and a
     write with no `newline=`, and does NOT flag the encoded forms or `"rb"` /
     `"wb"`. A guard only ever seen passing is not evidence.
+    [AMENDED 2026-09-24, R1: THE RULE MADE PRECISE, AND THE NEARER MODEL.
+      * WHAT COUNTS AS A TEXT OPEN. Builtin `open(`, and any `.open(` call,
+        are TEXT unless a mode is given as a string LITERAL (positional or
+        `mode=`) that contains "b". A mode that is not a literal - a variable,
+        an f-string - cannot be read, so the call is flagged unless it names
+        `encoding=`: the scan is conservative, a false positive costs one
+        exemption and a false negative costs the rule.
+      * THE ONE REAL CALL THAT RULE MISFLAGS, and how it is handled:
+        `cli.py:173`, `tarfile.open(tar_path, "r:xz")` - an archive handle,
+        and tarfile has no text mode at all. It goes in an EXEMPT table keyed
+        by (module, exact source text) with the reason, EXACTLY as
+        `test_canonical_arithmetic.py` keys its three: an exemption that no
+        longer matches anything fails, so the table cannot rot. Not a
+        `tarfile` special case in the scan: resolving import aliases is
+        P5's scan's machinery, and one exemption does not justify a copy.
+      * THE MODEL IS NOW `test_canonical_arithmetic.py`, which landed after
+        this decision: its real-tree case with the offender list and the
+        stale-exemption assertion, its coverage case (here: the modules that
+        hold P3-D3's sites are among those scanned), and its
+        `scan(source, filename) -> [(line, text, why)]` signature with a
+        line-and-text case. `test_openmc_isolation.py` remains the ancestor.
+      * A SEPARATE FILE, NOT A SECTION OF THE ARITHMETIC SCAN: the two rules
+        change for different reasons (the binary contract's arithmetic;
+        the host's text defaults), which is Single Responsibility's test.
+      * SCOPE, unchanged: every `.py` under `data_pipeline/` AND `tests/` -
+        conftest.py, ulp.py and the new run_suite.py included - since the
+        failure P3-D3 reproduced was in a TEST. Reading its own source it
+        reads its own case strings as data, so they flag nothing.]
 
 P3-D5. THE RUNNERS' ENVIRONMENT CHECKS BECOME ONE FILE, BECAUSE P3 WOULD
     OTHERWISE MAKE THEM FOUR COPIES IN TWO LANGUAGES. P2 wrote the interpreter
@@ -2142,6 +2318,35 @@ P3-D5. THE RUNNERS' ENVIRONMENT CHECKS BECOME ONE FILE, BECAUSE P3 WOULD
     is the Command Line Tools' 3.9. So `from __future__ import annotations`, no
     `match`, no parenthesised context managers - and a case asserts
     `ast.parse(source, feature_version=(3, 8))` succeeds, so it stays true.
+    [AMENDED 2026-09-24, R2: THAT CASE IS A NET, NOT THE PROOF, and says so.
+    Measured: on 3.11 and 3.12 `feature_version=(3, 8)` REJECTS `match` but
+    ACCEPTS a parenthesised context manager, and the Python documentation
+    calls the option best-effort. No parse can see a runtime-only 3.10
+    construct either: `x = int | None` compiles on a real 3.9.23 and raises
+    TypeError when it runs. So:
+      * the case uses `feature_version=(3, 9)` - the version the refusal is
+        FOR, not a stricter one nobody runs - and its docstring names what it
+        cannot see;
+      * THE REFUSAL RUNS BEFORE ANYTHING ELSE: the module body up to the
+        version check uses only stdlib imports that exist on 3.9, and no
+        `X | Y` outside an annotation (which `from __future__ import
+        annotations` makes safe);
+      * the PROOF is P3-A2's for-real drive under a REAL 3.9, which this
+        container can obtain (`uv python install 3.9`, measured).]
+    [AMENDED 2026-09-24, R7: TWO IMPLEMENTATION POINTS the steps above leave
+    open, decided here so the implementer need not:
+      * Step 2 reads versions with `importlib.metadata.version("numpy")` /
+        `("pytest")`, NOT by importing them: a missing package is a
+        `PackageNotFoundError` turned into the complaint, and the check does
+        not depend on the package importing cleanly under the interpreter it
+        is about to refuse. `importlib.metadata` is stdlib from 3.8, so it
+        runs on the 3.9 it must refuse.
+      * Step 4 prepends an ABSOLUTE `tools/data_pipeline` (from `__file__`),
+        runs pytest with `cwd` at the repo root via `subprocess.run`, and
+        exits with its `returncode`. NOT `os.exec*`: on Windows the CRT's
+        exec starts a new process and ends the caller, so cmd would get an
+        exit status before pytest had run (documented CRT behaviour; not
+        verified on a Windows host here).]
     `PYTHONIOENCODING` IS NOT P3-D3's RULED-OUT MASKING, and the difference is
     the point: that would change how DATA is read; this changes how the LOG
     is written. Python writing to a PIPE on Windows uses the ANSI code page
@@ -2182,6 +2387,24 @@ P3-D6. THE LOCAL INTERPRETER IS `PYTHON=`, AS ON LINUX, WITH A REMEDY PER OS.
                (parity is per OS), but it tests the x64 UCRT, not arm64's -
                P3-D5's report line prints `AMD64` so the log says so, and
                `ci-windows.bat`'s header says it in words.
+      [AMENDED 2026-09-24, R7: THREE THINGS THE REMEDIES MUST SAY.
+       * LUCAS'S MAC RUNS A CONDA ENV (`nse`: Python 3.12.13, numpy 1.26.4,
+         openmc - the P5 follow-up record). With it ACTIVATED, `python3` on
+         PATH is already the env's, so the default just works; the stock-3.9
+         refusal is what a shell with nothing activated meets. The remedy
+         names both routes: activate an env that satisfies the pin, or build
+         the venv above. With that env the job runs the WHOLE suite,
+         determinism rebuilds included - 74 s there at P5, not ~10 s - and
+         the header's timing says both.
+       * A RELATIVE `PYTHON=` resolves against the REPO ROOT, because both
+         runners `cd` there before any job; `.venv/bin/python` and
+         `.venv\Scripts\python.exe` are correct for that reason and the
+         remedy says "from the repo root".
+       * cmd: `%PYTHON%` is never expanded inside a parenthesised block. A
+         path under `C:\Program Files (x86)\` closes the block at its own
+         ")" - the same class of quirk the file's portability notes already
+         answer with goto, so `:job_pipeline` is written in that style
+         throughout.]
 
 P3-D7. THE HOSTED JOB'S SHAPE.
       * The `if:` platform clause names all three families,
@@ -2199,7 +2422,8 @@ P3-D7. THE HOSTED JOB'S SHAPE.
         runners is +2 x ~171 MB per full sweep, and macOS minutes are billed at
         a multiplier - for a ~5 s suite, so the checkout is the cost. P2-D5b's
         answer stands (dispatch and tags only; revisit if a push trigger ever
-        appears).
+        appears). [AMENDED 2026-09-24, R6: ~10 s since P5 - 9.5 s measured
+        here, 11.5-12.1 s in P5's record. The checkout is still the cost.]
 
 P3-D8. P3 IS WHERE V-P10a'S OTHER TWO ARMS BECOME MECHANICAL, AND WHERE P1-O1
     CAN FINALLY CLOSE. [AMENDED BY P5-D8: after P5 no platform built the
@@ -2232,6 +2456,13 @@ P3-D8. P3 IS WHERE V-P10a'S OTHER TWO ARMS BECOME MECHANICAL, AND WHERE P1-O1
     deleted afterwards and never merged. P2-O4's outstanding hosted evidence
     (P1's tolerance on arm64) comes from the OTHER dispatch, P3-A7's
     all-platform run on the real P3 head.
+    [AMENDED 2026-09-24, R4: the revert is the FOUR `assert_log_agrees(...,
+    np.log(...))` calls in those two tests, back to `np.array_equal`; P5's
+    exact canonical checks beside them are NOT touched. Run in this container
+    (Linux x86-64, numpy 1.26.4; throwaway, reverted): 2 failed - exactly
+    those two names - 16 passed. So the `ubuntu-latest` arm's expected RED is
+    now a local measurement on its architecture and numpy pin, not a hosted
+    result; the other three arms are still expectations.]
 
 P3-D9. NO BINARY, NO ENGINE, NO CMAKE, NO ctest CASE. D1 and P2-D9 hold
     unchanged: nothing in P3 moves a floor at the foot of
@@ -2260,6 +2491,12 @@ P3-A2. THE WRAPPER, SWITCHED IN WHERE THE JOB ALREADY EXISTS (P3-D5). Add
     met on a Mac is a wrapper debugged on a Mac. Drive the refusals for real
     once, not only through the function: `PYTHON=<a 3.13>` refused, a venv with
     numpy 2 refused, both naming the remedy (throwaway, reverted).
+    [AMENDED 2026-09-24, R2: AND A REAL 3.9, the arm the `feature_version`
+    case cannot stand in for: `PYTHON=<a 3.9> scripts/ci-linux.sh pipeline`
+    refused with the remedy, not a SyntaxError or TypeError traceback. All
+    three interpreters are available in this container: `/usr/bin/python3.13`
+    (3.13.12) is installed, and `uv python install 3.9` fetched 3.9.23
+    through the proxy.]
 
 P3-A3. THE HOSTED HALF (P3-D1, P3-D7). ci.yml's `pipeline`: the matrix, the
     `if:` clause, the P3-D1 prose at the job (the win-arm64 wheel gap, with
@@ -2270,6 +2507,15 @@ P3-A3. THE HOSTED HALF (P3-D1, P3-D7). ci.yml's `pipeline`: the matrix, the
     `pipeline` is no longer single-family but still carries a clause). THEN
     run `ci parity` and watch it go RED naming `ci-mac.sh` and
     `ci-windows.bat` - P2-A4's negative control, repeated for the new OSes.
+    [AMENDED 2026-09-24, R3 and R6: the rewritten "BOTH LINUX RUNNERS"
+    paragraph also says what P5 added - the exact canonical check and
+    canonical.py's one host assumption run here too, and the win-arm64 gap
+    costs that as well (P3-D1's amendment). And app-smoke's block, which
+    opens "The ONE job still Linux-only", is corrected in the same edit: it
+    has been one of three since P2, and after P3 it is one of two, with
+    `lint`. The negative control above was PROBED in the 2026-09-24 re-check
+    and produced exactly the two expected messages; the real edit still
+    observes it once, as the gate asks.]
 
 P3-A4. THE RUNNER HALF (P3-D5, P3-D6). `ci-mac.sh`: the selector and the
     `pytest` alias (bash-3.2 string form, as its others), the default list
@@ -2282,6 +2528,15 @@ P3-A4. THE RUNNER HALF (P3-D5, P3-D6). `ci-mac.sh`: the selector and the
     `:show_help` echo block (it does not read the header, so it is a second
     copy to edit). `ci-linux-docker.bat`'s "ci-windows.bat has no pipeline job
     until Phase 10 P3" paragraph is rewritten. THEN `ci parity` green.
+    [AMENDED 2026-09-24, R6 and R7: the suite's "(~5 s)" in the job lists of
+    `ci-linux.sh` (:22), `ci-linux-docker.sh` (:28) and
+    `ci-linux-docker.bat` (:30) becomes "~10 s" in the same edit, since those
+    headers are open for A2 and A4 anyway; the new macOS and Windows headers
+    say "~10 s without the raw data; about a minute more with it and openmc,
+    when the rebuild cases run". ci-windows.bat's header and help also stop
+    saying MSVC and CMake are ALL it needs: the pipeline job needs neither,
+    and needs a Python in range instead. P3-D6's amendment has the remedies'
+    wording.]
 
 P3-A5. THE FLOOR. `PASSED_FLOOR` in `tests/conftest.py` moves to the count the
     first green whole-suite run reports after A1 and A2, with the dated line
@@ -2294,7 +2549,12 @@ P3-A6. THE PROSE AND THE REGISTER.
         Linux-only job (`lint`) and one everywhere-job whose reason is the
         opposite; the architecture paragraph's `pipeline` sentence, which gains
         the win-arm64 wheel gap. The runner counts become five on macOS and
-        four on Windows.
+        four on Windows. [AMENDED 2026-09-24, R3: the CI paragraph says the
+        suite compares the committed logs "against a fresh `np.log`", and the
+        architecture paragraph calls what it checks the host's libm and SIMD
+        arithmetic. Since P5 it ALSO checks them bit for bit against
+        canonical.log, and the rewrite says both - the host dependence is now
+        P1's tolerance AND canonical.py's binary64 assumption.]
       * `scripts/README.md` (the macOS and Windows runners' job lists and
         counts - the per-OS table's "macOS (4)" / "Windows (3)" and the
         `ci-mac.sh` section's "all four jobs" - and the docker section's "the
@@ -2308,7 +2568,9 @@ P3-A6. THE PROSE AND THE REGISTER.
         (the guard). AMENDED IN PLACE: the P2 entry's "macOS and Windows are
         still verified by hand until P3", and the dispatch-selection entry's
         list of jobs that are not on every platform (it still says "five
-        jobs", which was stale from P2).
+        jobs", which was stale from P2). [AMENDED 2026-09-24, R6: that entry
+        also says `lint`'s "two tools"; it has three since the thread-safety
+        check, and the same edit fixes it.]
       * `future_work.txt` FW-1: Part B CLOSED on Linux, macOS and Windows
         x86-64 with the date; the status line moves; the stale "Windows ...
         only if Part A ever allows a native install" is corrected (correction
@@ -2335,6 +2597,9 @@ V-P10c  THE PIPELINE'S SUITE IS A JOB ON ALL THREE OSes, IN BOTH HALVES, AND
           (b) THE GUARDS DRIVEN BOTH WAYS: the encoding scan (P3-D4) and the
               wrapper's refusals (P3-D5), each through its function and once
               for real, plus the `feature_version=(3, 8)` parse.
+              [AMENDED 2026-09-24, R2: the parse is `feature_version=(3,
+              9)`, and "for real" includes a real 3.9 refused with the
+              remedy (P3-D5, P3-A2).]
           (c) `ci parity` observed RED with only ci.yml's half, GREEN with both
               (P3-A3, P3-A4).
           (d) THE RUNNERS: `scripts/ci-linux.sh pipeline` green through the
@@ -2359,9 +2624,14 @@ numpy 1.26.4 + pytest, and the CP1252 locale via `localedef` - all three
 available through the proxy here, none preinstalled. (d)'s macOS and Windows
 halves and all of (e) are LUCAS'S. A session reports the arms it ran and says
 the rest are outstanding.
+[AMENDED 2026-09-24: the re-check's session did all three the same way
+(`apt-get install git-lfs`; a `python3.12 -m venv` with numpy 1.26.4, pytest
+and ruff 0.16.1; `localedef`), and found the two interpreters (b)'s for-real
+arm needs: `/usr/bin/python3.13` preinstalled, and a 3.9 from
+`uv python install 3.9`.]
 
 
-P3 RISKS / OPEN QUESTIONS (P3-O1 - P3-O5)
+P3 RISKS / OPEN QUESTIONS (P3-O1 - P3-O6)
 -----------------------------------------
 
 P3-O1. A LINUX-CALIBRATED TOLERANCE MAY GO RED ON macOS OR WINDOWS, AND THAT
@@ -2373,6 +2643,12 @@ P3-O1. A LINUX-CALIBRATED TOLERANCE MAY GO RED ON macOS OR WINDOWS, AND THAT
     tolerance, it goes back under review with the worst offender's numbers,
     widening it needs P1-D3's "cannot hide a data defect" argument, and
     nobody reaches for a skip.
+    [AMENDED 2026-09-24, R5: HALF ANSWERED BEFORE P3 STARTS. P5's follow-up
+    runs executed all of those cases off Linux x86-64 and they held: macOS
+    arm64 (Lucas, 2026-09-23: 300 passed, no skips) and the Linux arm64
+    container (290 passed, 10 declared skips). What is still unexamined is
+    Windows x64's UCRT and the hosted runners - V-P10c(d)'s Windows arm and
+    (e). The rule above is unchanged for them.]
 
 P3-O2. THE ENCODING SWEEP IS AS GOOD AS ITS TWO HALVES, AND NO BETTER. The
     CP1252 run covers what the suite EXECUTES; `fetch.py`, `cli.py` and
@@ -2390,6 +2666,13 @@ P3-O3. numpy 1.x's DEFAULT INT IS 32-BIT ON WINDOWS, SWEPT AND SAFE BY
     doubles, against a limit of 2**31. Recorded so nobody sweeps it again; a
     single file over 16 GiB would make it live, and `astype(np.int64)` is the
     fix then, not now.
+    [RE-CHECKED 2026-09-24: still seven. P5 added two integer sites the sweep
+    above predates, neither live: `canonical.py`'s `np.frexp` exponent is
+    `intc` - 32-bit on EVERY platform, so not a Windows difference - and
+    `extract_electron.py`'s two `np.arange(e_inc.size)` index arrays are
+    default-int but index one table's incident-energy grid - bounded by the
+    same 8.8e6-double argument above - on the writer path, which does not run
+    on Windows until P4.]
 
 P3-O4. WINDOWS ON ARM IS TESTED BY EMULATION LOCALLY AND NOT AT ALL HOSTED
     (P3-D1, P3-D6). That is P4's by construction: the only numpy with an arm64
@@ -2403,6 +2686,18 @@ P3-O5. THE WRAPPER'S PYTHONPATH SHADOWS AN INSTALLED COPY - DELIBERATELY. A
     right answer for a gate (it tests the code being committed), and it is
     what the Linux runners have done since P2; stated because P3-D5 extends it
     to the hosted half.
+
+P3-O6. DOES LUCAS'S P5 RUN ALREADY SATISFY V-P10a's macOS ARM? (Added
+    2026-09-24, R5.) V-P10a asks for `pytest` green on macOS from a clean
+    checkout of the committed binaries, unregenerated, with only declared
+    skips. The P5 follow-up run - macOS arm64, 300 passed, no skips, against
+    the bytes P5 committed - reads as exactly that. It was on the P5 branch
+    head, in a conda env with openmc and the raw data, which is MORE than the
+    gate asks rather than less. V-P10c says V-P10a's arms are recorded "when
+    they are, not before", and whether that run counts is Lucas's call, not a
+    session's: either record the macOS arm against V-P10a now, citing that
+    run, or leave it for V-P10c(e) as written. Windows is unaffected - no
+    Windows run exists.
 
 
 PART P4 - FW-1 PART A: THE PIPELINE DOES NOT INSTALL ON WINDOWS (ROUGH)
