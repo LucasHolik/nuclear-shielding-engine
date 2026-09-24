@@ -269,7 +269,11 @@ the design has to have an answer to.
   rests on construction plus the exact offline check of the stored logs, which
   needs no openmc and runs wherever the suite does. The neutron libraries were
   already reproducible - no neutron array is computed from a transcendental
-  (Phase 10 P1's sweep) - and were not rebuilt.
+  (Phase 10 P1's sweep) - and P5 did not rebuild them. A full
+  `python -m data_pipeline all` on Lucas's macOS arm64 machine on 2026-09-24
+  then reproduced all five binaries, neutron.bin and neutron_thermal.bin
+  included - the first neutron rebuild on a second platform (plan.txt, P5
+  MACOS FULL REBUILD).
 
 
 -------------------------------------------------------------------------------
