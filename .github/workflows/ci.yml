@@ -673,9 +673,14 @@ jobs:
       # PYTHONPATH exactly as every local runner does (P3-D5, P3-O5), so an
       # installed copy never shadows the code being tested.
       #
-      # No `shell: bash` needed: the three commands are the same in pwsh, which
-      # is the Windows default.
+      # `shell: bash` BECAUSE THE STEP HAS TWO COMMANDS. Windows' default shell
+      # is pwsh, which reports only the LAST native command's exit status, so a
+      # failed wheel install there would be hidden by a successful `-e` line
+      # and surface a step later as the wrapper's "numpy is not installed". Git
+      # Bash on Windows, `bash -e` everywhere: the step goes red at the line
+      # that failed, on every OS, as the CLI step's pipefail does.
       - name: Install the pinned wheels (no openmc - see future_work.txt FW-1 Part A)
+        shell: bash
         run: |
           pip install numpy==1.26.4 pytest
           pip install --no-deps -e tools/data_pipeline

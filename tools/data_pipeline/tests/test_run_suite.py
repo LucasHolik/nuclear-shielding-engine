@@ -126,14 +126,16 @@ def test_the_linux_remedy_names_the_wheels_and_not_openmc():
 
 
 def test_child_env_prepends_the_tree_and_sets_the_log_encoding():
-    env = child_env({"PYTHONPATH": "elsewhere", "KEEP": "1"})
+    env = child_env({"PYTHONPATH": "elsewhere", "KEEP": "1", "PYTHONUTF8": "1"})
     first, rest = env["PYTHONPATH"].split(os.pathsep, 1)
     assert first == str(run_suite.PIPELINE_DIR)
     assert os.path.isabs(first)
     assert rest == "elsewhere"
     assert env["PYTHONIOENCODING"] == "utf-8"
     assert env["KEEP"] == "1"
-    assert "PYTHONUTF8" not in env  # would mask what test_text_encoding catches
+    # Inherited, not only never set: either way it would mask what
+    # test_text_encoding catches.
+    assert "PYTHONUTF8" not in env
 
 
 def test_child_env_without_a_pythonpath():

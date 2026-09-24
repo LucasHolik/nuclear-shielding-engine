@@ -41,7 +41,10 @@ WHAT IS FLAGGED, with file:line:
     (the subprocess family, however it was imported).
 
 `encoding=None` and `encoding="locale"` name the locale, not an encoding, and
-count as absent.
+count as absent. So, on a WRITE, does `newline=None`: it is the default that
+translates "\n" to `os.linesep`, i.e. CRLF on Windows - the one value the
+newline rule exists to exclude. (On a read, `newline=None` is universal
+newlines and harmless, and a read needs no `newline=` at all.)
 
 A call that is flagged but genuinely is not text I/O goes in `EXEMPT`, keyed by
 its exact source text with the reason; an exemption that no longer matches
@@ -89,6 +92,14 @@ def _names_encoding(call: ast.Call) -> bool:
     return True
 
 
+def _names_newline(call: ast.Call) -> bool:
+    """A write's `newline=`; None is os.linesep, which is what it must not be."""
+    value = _keyword(call, "newline")
+    if value is None:
+        return False
+    return not (isinstance(value, ast.Constant) and value.value is None)
+
+
 def _is_true(value: ast.expr | None) -> bool:
     return isinstance(value, ast.Constant) and value.value is True
 
@@ -117,7 +128,7 @@ def _check(call: ast.Call) -> str | None:
         if not _names_encoding(call):
             return "a text-mode open() without encoding="
         writes = mode is not None and bool(_WRITE_MODE_CHARS & set(mode))
-        if writes and _keyword(call, "newline") is None:
+        if writes and not _names_newline(call):
             return "a text-mode write open() without newline="
         return None
     if isinstance(f, ast.Attribute) and f.attr == "read_text":
@@ -127,7 +138,7 @@ def _check(call: ast.Call) -> str | None:
     if isinstance(f, ast.Attribute) and f.attr == "write_text":
         if not _names_encoding(call):
             return ".write_text() without encoding="
-        if _keyword(call, "newline") is None:
+        if not _names_newline(call):
             return ".write_text() without newline="
         return None
     text_mode = _is_true(_keyword(call, "text")) or _is_true(
@@ -214,11 +225,13 @@ FLAGGED = [
     "path.write_text(s)",
     "path.write_text(s, newline='\\n')",
     "path.write_text(s, encoding='utf-8')",
+    "path.write_text(s, encoding='utf-8', newline=None)",
     "with open(p) as f:\n    pass",
     "with open(p, 'r') as f:\n    pass",
     "with open(p, mode='w') as f:\n    pass",
     "with open(p, 'w', encoding='utf-8') as f:\n    pass",
     "with open(p, 'a+', encoding='utf-8') as f:\n    pass",
+    "with open(p, 'w', encoding='utf-8', newline=None) as f:\n    pass",
     "with open(p, mode) as f:\n    pass",
     "with open(p, f'{m}b') as f:\n    pass",
     "with path.open() as f:\n    pass",
@@ -238,6 +251,7 @@ CLEAN = [
     "with open(p, 'wb') as f:\n    pass",
     "with open(p, mode='rb') as f:\n    pass",
     "with open(p, encoding='utf-8') as f:\n    pass",
+    "with open(p, encoding='utf-8', newline=None) as f:\n    pass",
     "with open(p, 'w', encoding='utf-8', newline='\\n') as f:\n    pass",
     "with open(p, mode, encoding='utf-8') as f:\n    pass",
     "with path.open('rb') as f:\n    pass",
