@@ -32,7 +32,7 @@ def thermal(neutron_processed):
 
 @pytest.fixture(scope="module")
 def manifest(neutron_processed):
-    return json.loads((neutron_processed / "neutron.json").read_text())
+    return json.loads((neutron_processed / "neutron.json").read_text(encoding="utf-8"))
 
 
 def test_directory_consistent(neutron, manifest):
@@ -143,7 +143,9 @@ def test_validation_gate_passes(neutron_processed, repo_root):
 def test_thermal_laws(thermal, neutron_processed):
     laws = thermal.get(0, extract_neutron.DIR_THERMAL_LAWS, binfmt.COMP_VALUE)
     assert set(laws.tolist()) == {1, 2}
-    man = json.loads((neutron_processed / "neutron_thermal.json").read_text())
+    man = json.loads(
+        (neutron_processed / "neutron_thermal.json").read_text(encoding="utf-8")
+    )
     for entry in man["thermal"]:
         index = entry["index"]
         grid = thermal.get(index, extract_neutron.TABLE_GRID, binfmt.COMP_E)
@@ -164,7 +166,9 @@ def test_thermal_laws(thermal, neutron_processed):
 def test_manifests_match_binaries(neutron_processed):
     for name in ("neutron", "neutron_thermal"):
         bf = binfmt.BinFile(neutron_processed / f"{name}.bin")
-        man = json.loads((neutron_processed / f"{name}.json").read_text())
+        man = json.loads(
+            (neutron_processed / f"{name}.json").read_text(encoding="utf-8")
+        )
         assert man["payload_sha256"] == bf.payload_sha256
         assert man["sources"][0]["name"] == "endfb80_hdf5"
         assert man["temperature"] == "293.6 K"

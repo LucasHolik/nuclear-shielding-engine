@@ -93,7 +93,7 @@ def estar_files(estar_dir: Path) -> dict[str, Path]:
 def parse_estar_file(path: Path) -> np.ndarray:
     """Rows of (E MeV, S_col, S_rad, S_tot MeV cm2/g, CSDA g/cm2)."""
     rows = []
-    for line in Path(path).read_text().splitlines():
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
         parts = line.split()
         if len(parts) == 5 and parts[0][0].isdigit():
             rows.append([float(p) for p in parts])
@@ -301,4 +301,4 @@ def write_report(report: dict, path: Path, max_failures: int = 200) -> None:
         doc["failures_truncated_to"] = max_failures
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(doc, indent=1) + "\n")
+    path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")
