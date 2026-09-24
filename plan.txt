@@ -1893,6 +1893,24 @@ P5 THIRD REVIEW, 2026-09-23 - T1-T2 repaired, no byte moved.
   0.16.1 check and format clean. NOT RUN: the EPICS rebuilds, the C++ jobs
   (nothing C++ changed), macOS, Windows, the hosted workflow.
 
+P5 MACOS FULL REBUILD, 2026-09-24 - all five binaries reproduced.
+  Lucas's machine (macOS arm64, conda nse), on the third-review branch:
+  `python -m data_pipeline all` (fetch, build-epics, build-neutron,
+  emit-header, validate), then the full pipeline suite - green (counts not
+  recorded). Checked against the COMMITTED bytes with git, not only against
+  the manifests `all` had just rewritten (a rebuild case compares against the
+  manifest in the working tree, so after `all` it proves only that the machine
+  agrees with itself): `git status` listed no .bin file and no header as
+  modified - only the seven JSON sidecars (five manifests, the XCOM and ESTAR
+  reports) - and `git diff` on the manifests changed no `payload_sha256`
+  line. So photon, electron and relaxation reproduce on a second platform
+  again, and NEUTRON.BIN AND NEUTRON_THERMAL.BIN reproduce for the first time
+  anywhere but the machine that built them (0649aaef... and 3c078a72...),
+  which is the neutron half of FW-1's third clause evidenced rather than
+  argued. NOT CHECKED: what changed inside the two validation reports (they
+  are allowed host arithmetic, P5-D4, so a last-digit difference there is not
+  a finding); the sidecars were discarded, not committed.
+
 THE CHANGE LOG IS RETIRED (2026-09-23). P5's `changes.txt` - the landing
 commits, the departure, and the four review rounds - was reviewed and accepted
 by Lucas and is deleted, on P2's model. Nothing durable went with it: the
