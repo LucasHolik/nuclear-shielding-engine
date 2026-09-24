@@ -317,6 +317,12 @@ here")` — it reports a pass and is indistinguishable from a check that ran;
 - Docs: rebuild with `typst compile docs/physics_and_simulation.typ`
   (Typst ≥ 0.14; in Codex remote sessions use the Python `typst`
   package — the network policy blocks the GitHub release binary).
+- **Cloud sessions: run `scripts/agents/setup-cloud-env.sh --force` once per
+  container** before the first build or test (`--force` because the script
+  only recognises Claude Code's cloud sessions on its own). It installs GLFW's
+  build deps, the LFS data and the pinned formatters on an Ubuntu 24.04
+  container, and is a fast no-op when they are already there — see
+  `scripts/agents/README.md`.
 
 ## Reporting back in chat
 

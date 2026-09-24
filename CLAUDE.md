@@ -329,6 +329,11 @@ and do not let it drift from the code.
 - Docs: rebuild with `typst compile docs/physics_and_simulation.typ`
   (Typst ≥ 0.14; in Claude Code remote sessions use the Python `typst`
   package — the network policy blocks the GitHub release binary).
+- **Cloud sessions: run `scripts/agents/setup-cloud-env.sh` once per
+  container** before the first build or test. A fresh Claude Code on the web
+  container lacks GLFW's build deps, the LFS data and the pinned formatters;
+  the script installs them, and is a fast no-op when they are already there.
+  It is not a start-up hook — see `scripts/agents/README.md`.
 
 ## Reporting back in chat
 
