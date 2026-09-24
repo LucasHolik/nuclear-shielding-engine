@@ -43,8 +43,11 @@ WHAT HAS LEFT, so a reference to an old number still resolves:
 FW-1  THE OFFLINE DATA PIPELINE DOES NOT RUN EVERYWHERE, AND CI NEVER RUNS IT
 -------------------------------------------------------------------------------
 Status:   open, not blocking today. Part A open and unscheduled; Part B
-          CLOSED ON LINUX 2026-09-22 (Phase 10 P2), macOS/Windows still open
-          (Phase 10 P3). The third "done" clause (a rebuild anywhere
+          CLOSED 2026-09-24 - on Linux by Phase 10 P2 (2026-09-22), on macOS
+          and Windows x86-64 by Phase 10 P3, whose first runs on those two
+          OSes are Lucas's to record (plan.txt V-P10c(d), (e)); the hosted
+          Windows-arm64 arm is left to Part A path (b), for a measured wheel
+          reason (below). The third "done" clause (a rebuild anywhere
           reproduces the committed bytes) is met BY CONSTRUCTION for photon,
           electron and relaxation since 2026-09-23 (Phase 10 P5); reproduced on
           Linux x86-64 and macOS arm64 (P5 follow-up review, plan.txt).
@@ -128,10 +131,13 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
          [CLOSED ON LINUX 2026-09-22 by Phase 10 P2, which added the `pipeline`
-         job to .github/workflows/ci.yml and to both Linux runners. The rest of
-         the clause - macOS, and Windows if Part A ever allows it - is Phase 10
-         P3 and is still open. Part A stays unscheduled. It was carried as U4 in
-         the retired up_next.txt queue.]
+         job to .github/workflows/ci.yml and to both Linux runners. CLOSED ON
+         macOS AND WINDOWS x86-64 2026-09-24 by Phase 10 P3, which added it to
+         ci.yml's macos-latest and windows-latest and to scripts/ci-mac.sh and
+         scripts\ci-windows.bat - the job DEFINITION is closed; its first runs
+         on real Mac and Windows hardware are Lucas's (plan.txt V-P10c). Part A
+         stays unscheduled. It was carried as U4 in the retired up_next.txt
+         queue.]
 
   Found during the G1 review and worth as much attention as Part A.
   tools/data_pipeline/tests/ holds 19 test files (18 before P2) - the
@@ -165,11 +171,34 @@ Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
       floor on PASSED cases and a whitelist of skip reasons, so a job that
       collapsed to "everything skipped" fails rather than reporting green.
 
-  WHAT IS STILL OPEN IN PART B: macOS (P3), Windows (P3, and only if Part A ever
-  allows a native install), and the TWO openmc-dependent files -
-  test_determinism.py and test_neutron_roundtrip.py - which skip
-  everywhere on any platform until Part A moves. FW-1's second "done" clause -
-  the suite runs in CI on at least Linux and macOS - is HALF closed.
+  WHAT CLOSED THE macOS AND WINDOWS HALVES (Phase 10 P3, 2026-09-24):
+    * a CORRECTION first. This entry used to say "Windows (P3, and only if Part
+      A ever allows a native install)". That was wrong: Part A is about `pip
+      install`, and neither the runners (PYTHONPATH) nor the hosted job
+      (`--no-deps`) installs openmc. Windows x86-64 was always in reach;
+    * the `pipeline` job on macos-latest and windows-latest, and in ci-mac.sh
+      and ci-windows.bat, through ONE wrapper every caller shares
+      (tools/data_pipeline/tests/run_suite.py: interpreter range and numpy pin
+      read from pyproject.toml, refused with a remedy per OS);
+    * the one Windows defect found before any Windows run: text I/O that named
+      no encoding, which under cp1252 made the suite call the committed header
+      STALE. Fixed at both ends of the data-format contract and guarded by a
+      static scan (docs/edge_cases.txt, Phase 10 P3).
+
+  WHAT IS STILL OPEN IN PART B:
+    * THE HOSTED WINDOWS-ON-ARM ARM. numpy==1.26.4 has no win_arm64 wheel - the
+      first numpy with one is 2.3.0, measured 2026-09-22 and 2026-09-24, past
+      the numpy-2 ABI boundary the pin exists for. An emulated x64 Python, a
+      from-source numpy and a relaxed pin were each ruled out (at the job in
+      ci.yml), so this arm arrives with path (b) below and not before: whoever
+      takes (b) adds `windows-11-arm` to the job's matrix and deletes that
+      declaration in the same change. Locally, a Windows-on-ARM box runs the
+      job under an emulated x64 Python, which tests the x64 C runtime;
+    * the TWO openmc-dependent files - test_determinism.py and
+      test_neutron_roundtrip.py - which skip in CI on every platform until Part
+      A moves (they run on a machine with openmc and the raw data).
+  FW-1's second "done" clause - the suite runs in CI on at least Linux and
+  macOS, ideally all three - is CLOSED apart from that one hosted arm.
 
 
 WHY IT BLOCKS NOTHING TODAY

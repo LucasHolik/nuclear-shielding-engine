@@ -164,9 +164,12 @@ thread-safety check, the `libclang` Python bindings plus a `clang` installation
 to borrow builtin headers from (`pip install libclang==18.1.1`, `apt-get install
 clang`); the checker says exactly that if either is missing. The `pipeline`
 job needs a Python in the range `tools/data_pipeline/pyproject.toml` declares
-(>= 3.10, < 3.13 — it refuses one outside it rather than running under it) with
-`numpy` and `pytest`, and the committed binaries actually fetched from LFS;
-`PYTHON=<path>` picks the interpreter. It does **not** want openmc: the
+(>= 3.10, < 3.13) with the pinned `numpy==1.26.4` and `pytest`, and the
+committed binaries actually fetched from LFS; `PYTHON=<path>` picks the
+interpreter. It refuses a Python outside the range, or another numpy, rather
+than running under it — and that check is `tools/data_pipeline/tests/run_suite.py`,
+the one command every runner and `ci.yml` call, so the four copies of it the
+runners once held cannot drift apart. It does **not** want openmc: the
 package's full dependency set pins it to a git tag pip has to compile, which is
 `future_work.txt` FW-1 Part A and is deliberately not this job's problem.
 
@@ -217,12 +220,13 @@ host OS instead; see `../docker/README.md`. The Windows jobs need no Docker. Not
 to be installed on the host — `app-smoke` gets xvfb and software GL from the
 image, `lint` gets the two pinned formatters from it, and `pipeline` gets numpy
 and pytest from it, so none of them needs a display, a GL driver, or a Python
-environment on Windows. `pipeline` through the container is the only way a
-Windows box gets that suite **from a runner** — `ci-windows.bat` has no such
-job until Phase 10 P3. The suite itself is not Windows-specific: the runners
-put the package on `PYTHONPATH` rather than installing it, and it is
-`pip install tools/data_pipeline` that fails on native Windows, over openmc's
-pinned tag (`future_work.txt` FW-1 Part A).
+environment on Windows. That `pipeline` runs under the image's Linux Python,
+though: since Phase 10 P3 `ci-windows.bat` runs the same suite **natively**,
+against the Windows C runtime and code page, which is the run that can find a
+Windows defect (P3 found one before it had run anywhere — text I/O that named no
+encoding). It needs no install of the package — the runners put it on
+`PYTHONPATH`, and it is `pip install tools/data_pipeline` that fails on native
+Windows, over openmc's pinned tag (`future_work.txt` FW-1 Part A).
 
 **One-time fix for a Windows clone older than the `*.sh` line-ending pin.**
 `.gitattributes` keeps shell scripts LF, but a git attribute applies only when a
@@ -243,8 +247,8 @@ Cross-platform coverage, in full:
 | Jobs           | Linux                                | macOS                            | Windows                        |
 | -------------- | ------------------------------------ | -------------------------------- | ------------------------------ |
 | Linux (6)      | `ci-linux.sh`, `ci-linux-docker.sh`  | `ci-linux-docker.sh`             | `ci-linux-docker.bat`          |
-| macOS (4)      | —                                    | `ci-mac.sh`                      | —                              |
-| Windows (3)    | —                                    | —                                | `ci-windows.bat`               |
+| macOS (5)      | —                                    | `ci-mac.sh`                      | —                              |
+| Windows (4)    | —                                    | —                                | `ci-windows.bat`               |
 | Sanitiser (2)  | `sanitiser/sanitise-linux.sh`        | `sanitiser/sanitise-linux.sh --docker` | `sanitiser/sanitise-linux-docker.bat` |
 
 The native mac/windows scripts exist because neither OS can be containerised
@@ -353,15 +357,31 @@ scripts\sanitiser\sanitise-linux-docker.bat      :: the same, from Windows
 No Docker involved — and deliberately so: there are no macOS containers, and
 native is higher fidelity anyway (Apple clang + libc++ + real GL is exactly the
 combination that has caught bugs the Linux jobs are structurally blind to:
-libc++-only link errors, newer-CMake test discovery). Runs all four macOS jobs
-natively: `build-test` (Release + `-Werror`), `engine-headless`, `debug-build`
-— the three ci.yml runs on macOS — plus `app-smoke` (a real window opens for the
-scripted pass, so it needs a logged-in GUI session), which ci.yml declares as a
-local-only macOS gap. `lint` is ubuntu-only and so is not here. Build dirs are
-`build-ci/mac*`, separate from your dev trees.
+libc++-only link errors, newer-CMake test discovery). Runs all five macOS jobs
+natively: `build-test` (Release + `-Werror`), `engine-headless`, `debug-build`,
+`pipeline` — the four ci.yml runs on macOS — plus `app-smoke` (a real window
+opens for the scripted pass, so it needs a logged-in GUI session), which ci.yml
+declares as a local-only macOS gap. `lint` is ubuntu-only and so is not here.
+Build dirs are `build-ci/mac*`, separate from your dev trees.
+
+`pipeline` needs a Python 3.10–3.12 with `numpy==1.26.4` and `pytest`
+(`PYTHON=<path>`, default `python3`, relative to the repo root). The stock
+`python3` is the Command Line Tools' 3.9 and is **refused** with the remedy —
+that is the expected first run. Either activate an environment that already
+satisfies the pin (a conda env does; its `python3` then comes first on `PATH`),
+or build a venv — Homebrew's Python is externally managed (PEP 668):
 
 ```sh
-./scripts/ci-mac.sh              # all four jobs, natively
+brew install python@3.12
+python3.12 -m venv .venv && .venv/bin/pip install numpy==1.26.4 pytest
+PYTHON=.venv/bin/python ./scripts/ci-mac.sh pipeline
+```
+
+About 10 s without the raw data; with it and openmc the three rebuild cases run
+too, and it takes about a minute more.
+
+```sh
+./scripts/ci-mac.sh              # all five jobs, natively
 ./scripts/ci-mac.sh test debug   # a subset (same aliases as the other ci-* scripts)
 ./scripts/ci-mac.sh --clean      # hermetic: fresh configure + re-fetch
 ./scripts/ci-mac.sh --help
@@ -369,20 +389,37 @@ local-only macOS gap. `lint` is ubuntu-only and so is not here. Build dirs are
 
 ## `ci-windows.bat` — run the CI jobs natively on Windows (MSVC)
 
-Run **on a Windows machine** with Visual Studio ("Desktop development with
-C++") and CMake on `PATH` — Windows containers require a Windows host, so this
-cannot run in Docker from a Mac. Reproduces the `windows-latest` CI leg
-(`build-test`: Release + `/WX`) plus `debug-build` (sharing one
-multi-config build tree) and `engine-headless`. Build dirs are
+Run **on a Windows machine** — Windows containers require a Windows host, so
+this cannot run in Docker from a Mac. The three C++ jobs need Visual Studio
+("Desktop development with C++") and CMake on `PATH`; `pipeline` needs neither,
+and needs a Python 3.10–3.12 with `numpy==1.26.4` and `pytest` instead. Reproduces
+the `windows-latest` CI leg (`build-test`: Release + `/WX`) plus `debug-build`
+(sharing one multi-config build tree), `engine-headless` and `pipeline`. Build dirs are
 `build-ci\win*`. There is no app-smoke job (CI doesn't run one on Windows
 either); smoke by hand with the scripted form the other platforms run:
 `build-ci\win\app\Release\nse_app.exe --frames 200 --scenario examples\cask.nse --autorun 200`
 — the binary itself exits 1 naming any panel that never drew, so the by-hand
 run is the same check the hosted one is.
 
+`pipeline` picks its interpreter with `PYTHON` (default `python`, relative to
+the repo root). A bare `python` may be the Microsoft Store alias, which runs
+nothing; the job says so. From the repo root:
+
 ```bat
-scripts\ci-windows.bat            :: build-test + engine-headless + debug-build
-scripts\ci-windows.bat test       :: a subset (test / headless / debug)
+py -3.12 -m venv .venv
+.venv\Scripts\pip install numpy==1.26.4 pytest
+set PYTHON=.venv\Scripts\python.exe
+```
+
+**Windows on ARM:** no numpy 1.26.4 wheel exists for arm64, so install the
+**x64** Python 3.12 — it runs emulated, which is allowed (parity is per OS) but
+tests the x64 C runtime rather than arm64's; the job's first line prints the
+machine as `AMD64` so the log says so. The hosted matrix has no
+`windows-11-arm` arm for the same reason.
+
+```bat
+scripts\ci-windows.bat            :: build-test + engine-headless + debug-build + pipeline
+scripts\ci-windows.bat test       :: a subset (test / headless / debug / pytest)
 scripts\ci-windows.bat --clean
 scripts\ci-windows.bat --help
 ```

@@ -116,7 +116,8 @@ jobs:
       # tag push produces.
       jobs: ${{ steps.plan.outputs.jobs }}
       # The runner labels that survived, space separated and space fenced, for
-      # the platform clauses on the two single-family jobs.
+      # the platform clauses on the jobs whose matrix is narrower than the full
+      # five: app-smoke (Linux alone) and pipeline (every OS, no windows-11-arm).
       selected: ${{ steps.plan.outputs.selected }}
       # The labels that did not, as a matrix `exclude:` list.
       exclude: ${{ steps.plan.outputs.exclude }}
@@ -368,8 +369,9 @@ jobs:
   # 3.3 core on the runner). The app exits non-zero on any KHR_debug
   # GL error.
   #
-  # The ONE job still Linux-only, and deliberately: it needs a real window
-  # server, which is exactly what a hosted runner does not reliably give.
+  # One of the two jobs still Linux-only (lint is the other, for an unrelated
+  # reason stated at it), and deliberately: it needs a real window server,
+  # which is exactly what a hosted runner does not reliably give.
   # xvfb + llvmpipe supplies one on Linux; the macOS runners have no logged-in
   # GUI session to attach to, and the Windows runners have no GL 3.3 driver
   # without shipping ANGLE or Mesa into the job. Both platforms DO get this
@@ -570,35 +572,64 @@ jobs:
   # this was the one place the argument was conceded in writing and not acted
   # on.
   #
-  # BOTH LINUX RUNNERS, and for the OPPOSITE reason to lint's one platform.
-  # clang-format and ruff read committed text and answer the same on every
-  # machine. This suite compares the committed binaries' precomputed ln columns
-  # against a fresh numpy `log`, so the host's libm and numpy's per-CPU SIMD
-  # kernels are precisely what it is about (Phase 10 P1). On ubuntu-24.04-arm
-  # this is the first mechanical test of P1's 4-ulp tolerance anywhere off
-  # x86-64 - the same architecture that caught the catch_discover_tests break.
-  # CLAUDE.md's rule decides it: both architectures, where the platform is the
-  # thing under test.
+  # EVERY OS, and for the OPPOSITE reason to lint's one platform. clang-format
+  # and ruff read committed text and answer the same on every machine. This
+  # suite compares the committed binaries' precomputed ln columns against a
+  # fresh numpy `log` within P1's 4-ulp tolerance, AND - since Phase 10 P5 -
+  # recomputes every stored log bit for bit through canonical.py's
+  # double-double arithmetic, which names ONE assumption about the host
+  # (binary64 with no extended-precision intermediates) that only a run on the
+  # host can test. So the host's libm, numpy's per-CPU SIMD kernels and the
+  # compiler numpy was built with are precisely what it is about: glibc on two
+  # architectures, Apple's numpy build on arm64, and MSVC's on x86-64 are four
+  # different answers to the same question. It is also the only place the
+  # suite meets Windows' default text encoding (cp1252), which is what found
+  # Phase 10 P3-D3. CLAUDE.md's rule decides it: both architectures, where the
+  # platform is the thing under test.
   #
-  # NO `ci-parity:` LINE, and that is a decision rather than an omission (P2-D3a).
-  # Both Linux runners get this job, parity is compared PER OS, and macOS and
-  # Windows have it in neither half - so the two halves already agree in both
-  # directions with nothing declared. A `ci-only linux` line would license a gap
-  # that does not exist. P3 adds macOS by adding the label to the matrix below
-  # AND the job to scripts/ci-mac.sh in one change; the parity case going red
-  # between those two edits is the point.
+  # EXCEPT windows-11-arm, AND THAT IS A MEASURED GAP, NOT A CHOICE (P3-D1).
+  # The job installs numpy==1.26.4, the pin openmc 0.13.3 needs, and that
+  # release has NO win_arm64 wheel: the first numpy with one is 2.3.0 (PyPI,
+  # checked 2026-09-22 and again 2026-09-24), on the far side of the numpy-2
+  # ABI boundary the pin exists for. The three ways round it are all worse
+  # than the gap: an x64 Python under emulation would be an x86-64 run wearing
+  # the arm64 label's name (what the arm is FOR is the arm64 UCRT's `log`,
+  # which emulated x64 code never calls); building numpy 1.26.4 from source
+  # tests a build nobody ships; and relaxing the pin moves openmc first, which
+  # is future_work.txt FW-1 Part A path (b). So both checks above - P1's
+  # tolerance and canonical.py's host assumption - go unrun on Windows arm64,
+  # and whoever takes path (b) adds the label here and deletes this paragraph
+  # in the same change. A dispatch of `pipeline` + `windows-arm64` selects
+  # nothing, and `verdict` says so.
+  #
+  # NO `ci-parity:` LINE, and that is a decision rather than an omission
+  # (P2-D3a, P3-D1). Every OS has this job in both halves - ci-linux.sh,
+  # ci-linux-docker.sh, ci-mac.sh and ci-windows.bat all run it - and parity is
+  # compared PER OS, so there is no gap to declare. The arm64 Windows hole is an
+  # ARCHITECTURE gap, which the parity rule deliberately does not model: a local
+  # runner cannot choose its architecture.
+  #
+  # COST: `lfs: true` on four runners is ~4 x 171 MB of LFS bandwidth per full
+  # sweep, and macOS minutes bill at a multiplier - for a suite of ~10 s, so
+  # the checkout IS the cost. Affordable only because this workflow fires on
+  # dispatch and `v*` tags alone (P2-D5b); revisit if a push trigger appears.
   pipeline:
     name: pipeline (${{ matrix.os }})
     needs: plan
-    # The platform clause, as app-smoke's: this job's matrix is a single family,
-    # and selecting `windows-x64` would otherwise leave it with an empty matrix.
+    # The platform clause, as app-smoke's: this job's matrix is narrower than
+    # the dropdown, and selecting `windows-arm64` alone would otherwise hand it
+    # an empty matrix. `windows-latest` is spelled out, on lint's argument: the
+    # substring `windows` would also match `windows-11-arm`.
     if: >-
       ${{ (needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'pipeline')
-          && contains(needs.plan.outputs.selected, 'ubuntu') }}
+          && (contains(needs.plan.outputs.selected, 'ubuntu')
+              || contains(needs.plan.outputs.selected, 'macos')
+              || contains(needs.plan.outputs.selected, 'windows-latest')) }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        # windows-11-arm is absent for the wheel reason in the comment above.
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -609,7 +640,7 @@ jobs:
       # ci.yml fires on workflow_dispatch and `v*` tags and nothing else.
       #
       # It fetches EVERYTHING, including the 110 MB of neutron binaries, rather
-      # than a subset: a partial fetch would mean the hosted job and the two
+      # than a subset: a partial fetch would mean the hosted job and the
       # local runners ran DIFFERENT subsets of the suite, which is the parity
       # rule's own failure mode one level down. Revisit only if this workflow
       # ever gains an ordinary push trigger.
@@ -752,8 +783,10 @@ jobs:
             *)
               echo "verdict: every job was skipped - this run tested NOTHING." >&2
               echo "         The job and platform chosen do not intersect:" >&2
-              echo "         app-smoke, lint and pipeline are Linux-only, and" >&2
-              echo "         lint is x86-64 Linux only. Pick a pair that exists." >&2
+              echo "         app-smoke is Linux-only, lint is x86-64 Linux only," >&2
+              echo "         and pipeline has no windows-arm64 runner (numpy" >&2
+              echo "         1.26.4 has no win_arm64 wheel - see the job)." >&2
+              echo "         Pick a pair that exists." >&2
               exit 1
               ;;
           esac
