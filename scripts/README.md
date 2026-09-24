@@ -34,6 +34,7 @@ ORDER has one more copy there; [`lint/README.md`](lint/README.md) says why.)
 | The Windows CI jobs         | —                     | `ci-windows.bat`         |
 | The sanitiser leg (ASan+UBSan, and TSan) | `sanitiser/sanitise-linux.sh` (add `--docker` on a Mac) | `sanitiser/sanitise-linux-docker.bat` |
 | Format the tree             | `format.sh`           | `format.sh` via the container runner's `lint` job |
+| Prepare a Claude Code cloud session (run automatically) | [`agents/session-start.sh`](agents/README.md) | — |
 | The thread-safety checks, without the rest of `lint` | `lint/check_thread_safety_all.py` (Linux) — or `thread-safety-docker.sh` (any host with Docker, and what a Mac needs to get CI's answer) | `thread-safety-docker.bat` |
 
 ## `build.sh` — configure, build, and test in one step (Linux and macOS)

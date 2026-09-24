@@ -479,6 +479,11 @@ preprocessor regions. `check_thread_safety_all.py` is the shared entry point
 for classifier tests, the engine scan and checker self-tests. The mutation
 driver is a separate tool for checking the checker's guards.
 
+`scripts/agents/` holds scripts that agent tooling runs, not people or CI:
+the Claude Code cloud-session start-up hook, registered in
+`.claude/settings.json`, which installs the Linux runner's prerequisites. It
+is outside the CI parity check and must never be the only place a check runs.
+
 ## Data and execution flow
 
 ```text
