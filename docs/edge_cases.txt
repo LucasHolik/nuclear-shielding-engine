@@ -1627,6 +1627,31 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   budget of 4) and they are the ones that say what a host log may be compared
   with.
 
+* Phase 10 P4 design check, 2026-09-24 (EVERY STORED CROSS SECTION IS THE
+  HOST C RUNTIME'S strtod OF AN 11-CHARACTER ENDF FIELD - A SECOND HOST
+  ASSUMPTION BESIDE canonical.py's, FOUND WHILE DESIGNING P4, NOT YET PINNED BY
+  A TEST): the pinned openmc 0.13.3 parses an ENDF-6 float in its compiled
+  `openmc/data/endf.c`, which drops the blanks, inserts the missing `e`
+  and calls `atof`; the `endf`
+  package that openmc 0.15.1 onwards uses does the same in `_records.cpp`
+  with `std::atof`. So the linear values in photon.bin, electron.bin and
+  relaxation.bin are whatever the building host's `strtod` returns for each
+  field, and "a rebuild anywhere reproduces the committed bytes" (the P5
+  entry above) quietly assumes every host's strtod is correctly rounded.
+  WHY IT IS ACCEPTABLE TODAY: glibc's is, and on this project's data that was
+  measured - all 8,976,680 numeric fields of the three EPICS2017 files,
+  compiled parser against Python's correctly rounded `float()`, zero bitwise
+  differences on Linux x86-64 - and the macOS arm64 rebuild at P5 reproduced
+  every EPICS hash, so Apple's libc agreed on every field that reaches a byte.
+  The one host not yet seen is Windows' UCRT, and nothing rebuilds there until
+  openmc installs there (future_work.txt FW-1 Part A). The neutron libraries
+  are unaffected: they are read from HDF5 as binary doubles, never parsed
+  from text.
+  WHERE IT WILL BE PINNED: plan.txt Phase 10 P4-D4 - an offline corpus test of
+  the compiled parser against its own correctly rounded reference, which runs
+  wherever openmc is installed, and the Windows rebuild arm V-P10d(d). Until
+  P4a lands this entry records an assumption, not a guarded behaviour.
+
 * Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
   approximation of them): the R11/R12/R21 family exists so a run that cannot
   work is refused up front, in the user's terms, rather than throwing out of a
