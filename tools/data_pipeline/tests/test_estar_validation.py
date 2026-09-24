@@ -25,7 +25,7 @@ def estar_dir(repo_root):
 
 @pytest.fixture(scope="module")
 def report(processed_dir, estar_dir):
-    man = json.loads((processed_dir / "photon.json").read_text())
+    man = json.loads((processed_dir / "photon.json").read_text(encoding="utf-8"))
     weights = {int(z): a for z, a in man["atomic_weight_amu"].items()}
     return validate_estar.validate(processed_dir / "electron.bin", estar_dir, weights)
 
@@ -51,7 +51,7 @@ def test_solids_agree_tightly_above_low_energy_region(processed_dir, estar_dir):
     damage even while the gate still passes."""
     from data_pipeline import binfmt
 
-    man = json.loads((processed_dir / "photon.json").read_text())
+    man = json.loads((processed_dir / "photon.json").read_text(encoding="utf-8"))
     weights = {int(z): a for z, a in man["atomic_weight_amu"].items()}
     binfile = binfmt.BinFile(processed_dir / "electron.bin")
     for matno in ("013", "082"):

@@ -91,5 +91,5 @@ def emit(repo_root: Path) -> Path:
     out_path = repo_root / HEADER_REL_PATH
     text = render(weights, doc["payload_sha256"])
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(text)
+    out_path.write_text(text, encoding="utf-8", newline="\n")
     return out_path

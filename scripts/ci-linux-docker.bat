@@ -27,17 +27,18 @@ rem     app-smoke        scripted headless-X GL pass (xvfb + software GL), both
 rem                      data arms
 rem     debug-build      Debug + -Werror (per-history energy-conservation audit)
 rem     lint             formatting (C++ AND Python) + the Python lint rules
-rem     pipeline         the offline data pipeline's own pytest suite (~5 s)
+rem     pipeline         the offline data pipeline's own pytest suite (~10 s)
 rem app-smoke needs NOTHING from the Windows host - no display, no GL driver:
 rem xvfb and llvmpipe are in the image, so the whole GL run is inside the
 rem container. lint needs nothing installed either; the image carries the two
 rem pinned formatters, which is the one job where a native run can differ from
-rem CI by version. pipeline is the same story with numpy and pytest - and it is
-rem the only way a Windows box gets that suite FROM A RUNNER, since
-rem ci-windows.bat has no pipeline job until Phase 10 P3. The suite itself is
-rem not Windows-specific: it needs numpy, pytest and PYTHONPATH, not an
-rem install - it is `pip install tools/data_pipeline` that fails on native
-rem Windows, over openmc's pinned tag (future_work.txt FW-1 Part A).
+rem CI by version. pipeline is the same story with numpy and pytest, and here
+rem it runs under the image's Linux python3 - since Phase 10 P3 ci-windows.bat
+rem runs the same suite NATIVELY, against the Windows C runtime and the
+rem Windows code page, which is the run that can find a Windows defect. That
+rem one needs a Python 3.10-3.12 with numpy and pytest, not an install: it is
+rem `pip install tools/data_pipeline` that fails on native Windows, over
+rem openmc's pinned tag (future_work.txt FW-1 Part A).
 rem
 rem Usage:
 rem     scripts\ci-linux-docker.bat [options] [job ...]

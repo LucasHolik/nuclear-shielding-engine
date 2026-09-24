@@ -163,7 +163,7 @@ def _check_distributions(f: binfmt.BinFile, report: dict) -> None:
 
 
 def validate(bin_path: Path, thermal_path: Path, reference_path: Path) -> dict:
-    ref = json.loads(Path(reference_path).read_text())
+    ref = json.loads(Path(reference_path).read_text(encoding="utf-8"))
     lib = _Neutron(bin_path)
     f = lib.f
 
@@ -226,4 +226,4 @@ def validate(bin_path: Path, thermal_path: Path, reference_path: Path) -> dict:
 def write_report(report: dict, path: Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=2) + "\n")
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")

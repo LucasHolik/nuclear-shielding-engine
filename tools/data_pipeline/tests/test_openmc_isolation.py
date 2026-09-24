@@ -16,10 +16,12 @@ def test_openmc_only_in_readers():
     offenders = [
         p.name
         for p in sorted(PACKAGE.glob("*.py"))
-        if p.name != "readers.py" and pattern.search(p.read_text())
+        if p.name != "readers.py" and pattern.search(p.read_text(encoding="utf-8"))
     ]
     assert offenders == [], f"openmc imported outside readers.py: {offenders}"
 
 
 def test_readers_does_import_openmc():
-    assert re.search(r"from openmc", (PACKAGE / "readers.py").read_text())
+    assert re.search(
+        r"from openmc", (PACKAGE / "readers.py").read_text(encoding="utf-8")
+    )

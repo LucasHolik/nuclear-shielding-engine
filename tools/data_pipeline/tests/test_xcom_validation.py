@@ -13,7 +13,7 @@ from data_pipeline import validate_xcom
 
 @pytest.fixture(scope="module")
 def report(processed_dir, xcom_dir):
-    man = json.loads((processed_dir / "photon.json").read_text())
+    man = json.loads((processed_dir / "photon.json").read_text(encoding="utf-8"))
     weights = {int(z): a for z, a in man["atomic_weight_amu"].items()}
     return validate_xcom.validate(processed_dir / "photon.bin", xcom_dir, weights)
 

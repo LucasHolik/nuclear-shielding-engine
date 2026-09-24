@@ -45,6 +45,16 @@ involved. Because `openmc` is pinned to a **git tag**, pip has no wheel to fall
 back on and must compile it on every platform, so this is not an ARM-wheel
 problem: it hits x86-64 as well. See `future_work.txt` FW-1.
 
+**The test suite is not affected.** Installing the package is what fails; the
+suite needs only `numpy==1.26.4`, `pytest` and the tree on `PYTHONPATH`, and it
+runs natively on Windows x86-64 — `scripts\ci-windows.bat pipeline` and the
+hosted `windows-latest` job (Phase 10 P3). The one platform it cannot run on
+natively is Windows on ARM, for the wheel reason above: `numpy==1.26.4` has no
+`win_arm64` wheel (the first numpy with one is 2.3.0, past the numpy-2 ABI
+boundary the pin exists for), so there it runs only under an emulated x64
+Python, which tests the x64 C runtime, and the hosted matrix has no
+`windows-11-arm` arm.
+
 **This blocks nothing.** The pipeline is offline, regeneration-only tooling;
 the engine, tests, and GUI read only the committed `data/processed/*.bin`
 files. You never need Python to build, test, run, or ship the project. If you
@@ -169,15 +179,31 @@ committed-neutron gate (`tests/test_committed_neutron.py`) needs no openmc
 — it reruns the 2200 m/s Atlas spot checks, the B10 1/v shape, and the
 distribution-sanity sweep against the committed bytes.
 
-### It runs in CI (Phase 10 P2, `future_work.txt` FW-1 Part B)
+### It runs in CI (Phase 10 P2 and P3, `future_work.txt` FW-1 Part B)
 
-The `pipeline` job runs this suite on **Linux, on both architectures** —
-`ubuntu-latest` and `ubuntu-24.04-arm` in `.github/workflows/ci.yml`, and
-locally through `scripts/ci-linux.sh pipeline` or
-`scripts/ci-linux-docker.sh pipeline` (from a Windows host the container is the
-only runner that carries the job — `ci-windows.bat` gains one at P3; the suite
-itself needs only numpy, pytest and `PYTHONPATH`, not an install). macOS and
-Windows are Phase 10 P3 and are verified by hand until then.
+The `pipeline` job runs this suite on **every OS** — `ubuntu-latest`,
+`ubuntu-24.04-arm`, `macos-latest` and `windows-latest` in
+`.github/workflows/ci.yml`, and locally through `scripts/ci-linux.sh pipeline`,
+`scripts/ci-linux-docker.sh pipeline`, `scripts/ci-mac.sh pipeline` and
+`scripts\ci-windows.bat pipeline`. Not `windows-11-arm`: see _Platform support_
+above. Every caller runs the same one command,
+
+```sh
+python tools/data_pipeline/tests/run_suite.py [pytest args]
+```
+
+which refuses an interpreter outside `requires-python` or a numpy other than
+the pin (both read from `pyproject.toml`), prints one line naming the
+interpreter, its version, the machine and numpy's version, and runs the suite
+with the tree on `PYTHONPATH`. It is also the handiest way to run the suite by
+hand.
+
+**Text I/O names its encoding** (`encoding="utf-8"`, and `newline="\n"` on a
+write), everywhere in the package and the tests, and `tests/test_text_encoding.py`
+fails on a call that does not. Without it, Windows' default code page (cp1252)
+decoded the committed header's em-dash into three wrong characters and the
+suite reported the header STALE — a platform difference presented as a data
+defect (Phase 10 P3-D3, `docs/edge_cases.txt`).
 
 The job installs **`numpy==1.26.4` and `pytest` and nothing else** — in
 particular **no openmc**, whose pinned git tag pip would have to compile, which

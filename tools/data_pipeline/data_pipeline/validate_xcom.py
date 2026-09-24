@@ -94,7 +94,7 @@ _XCOM_COLUMNS = (
 def parse_xcom_file(path: Path) -> np.ndarray:
     """Rows of the 8 fixed columns; duplicate edge rows preserved in order."""
     rows = []
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         lines = f.readlines()
     for line in lines[2:]:
         parts = line.split()
@@ -352,4 +352,4 @@ def write_report(report: dict, path: Path, max_failures: int = 200) -> None:
         doc["failures_truncated_to"] = max_failures
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(doc, indent=1) + "\n")
+    path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")

@@ -110,7 +110,13 @@ DECLARED_SKIP_REASONS = (
 # arithmetic-guard cases: 12 flagged (math.dist, np.roots/poly/polymul,
 # numpy.polynomial, np.asmatrix, array-method references, np.log.__call__,
 # the ** and @ dunder methods) and 2 clean.
-PASSED_FLOOR = 322
+# 2026-09-24, Phase 10 P3, Linux x86-64 container, Python 3.12.3 + numpy 1.26.4
+# + pytest 9.1.1, no raw data, no openmc: 380 passed, 10 skipped - the same
+# under a UTF-8 locale and under a glibc CP1252 one (Windows' code page,
+# emulated). The 58 additions are test_text_encoding.py's 40 (the encoding scan
+# over the tree, its coverage and exemption cases, and 36 both-ways cases) and
+# test_run_suite.py's 18 (the wrapper's refusals, remedies and child env).
+PASSED_FLOOR = 380
 
 
 @pytest.fixture(scope="session")
