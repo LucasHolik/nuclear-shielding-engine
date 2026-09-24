@@ -188,7 +188,10 @@ def test_the_windows_remedy_names_the_launcher_and_the_arm_case():
     assert "py -3.12 -m venv .venv" in text
     assert f".venv\\Scripts\\{FULL_INSTALL}" in text
     assert "set PYTHON=.venv\\Scripts\\python.exe" in text
-    assert "x64" in text
+    # Since P4b an arm64 Python installs the whole package natively; the x64
+    # emulation route P3-D6 prescribed is gone (P4-B4).
+    assert "native arm64 Python 3.12" in text
+    assert "x64" not in text and "emulated" not in text
 
 
 def test_the_linux_remedy_names_the_full_install():

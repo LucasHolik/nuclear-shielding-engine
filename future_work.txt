@@ -42,17 +42,23 @@ WHAT HAS LEFT, so a reference to an old number still resolves:
 -------------------------------------------------------------------------------
 FW-1  THE OFFLINE DATA PIPELINE DOES NOT RUN EVERYWHERE, AND CI NEVER RUNS IT
 -------------------------------------------------------------------------------
-Status:   open, not blocking today. Part A HALF CLOSED 2026-09-24 by Phase 10
-          P4a: openmc moved to v0.15.3, which is pure Python, so the package
-          installs with no compiler on Linux, macOS and Windows x86-64 (the
-          first real Windows install and rebuild are Lucas's - plan.txt
-          V-P10d(d)); ARM Windows follows at stage P4b, which moves the numpy
-          and pandas pins. Part B
+Status:   open ONLY for the openmc 0.16.0 reader move (below, "THE REMAINING
+          UPSTREAM DISTANCE") - whether that residue keeps this entry open or
+          moves to an FW entry of its own is Lucas's call. Part A CLOSED BY
+          CHANGE 2026-09-24 by Phase 10 P4: stage P4a moved openmc to v0.15.3
+          (pure Python - no compiler on Linux, macOS or Windows x86-64), stage
+          P4b moved numpy to 2.5.3 and pandas to 3.0.6, which have win_arm64
+          wheels. The first "done" clause is therefore met by construction on
+          every named platform - but EVIDENCED so far only on Linux x86-64 (a
+          session's install, suite and byte-for-byte rebuild) and by wheel
+          availability measured for all five platforms; the real installs on
+          Windows x86-64, macOS and Windows on ARM, and the hosted five-label
+          dispatch, are Lucas's (plan.txt V-P10d(d)-(f), (h), (i)). Part B
           CLOSED 2026-09-24 - on Linux by Phase 10 P2 (2026-09-22), on macOS
           and Windows x86-64 by Phase 10 P3, whose first runs on those two
           OSes are Lucas's to record (plan.txt V-P10c(d), (e)); the hosted
-          Windows-arm64 arm is left to Part A path (b), for a measured wheel
-          reason (below). The third "done" clause (a rebuild anywhere
+          Windows-arm64 arm CLOSED BY CHANGE at P4b (`windows-11-arm` is in the
+          job's matrix; its first run is V-P10d(i)). The third "done" clause (a rebuild anywhere
           reproduces the committed bytes) is met BY CONSTRUCTION for photon,
           electron and relaxation since 2026-09-23 (Phase 10 P5); reproduced on
           Linux x86-64 and macOS arm64 (P5 follow-up review, plan.txt).
@@ -175,6 +181,9 @@ Part A - IT DOES NOT INSTALL ON WINDOWS.
     WHAT IS LEFT OF PART A: ARM Windows (numpy 1.26.4 and pandas 2.2.3 have no
     win_arm64 wheel), which is stage P4b - designed, with the measurements:
     one reader edit for pandas 3 and a rename of 11 `np.trapz` calls.
+    [DONE, P4b, 2026-09-24: exactly those two edits; numpy 2.5.3 and pandas
+    3.0.6 (re-measured that day as the newest with a cp312 wheel on all five
+    platforms); a rebuild under them reproduced every byte and manifest key.]
 
 Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
          [CLOSED ON LINUX 2026-09-22 by Phase 10 P2, which added the `pipeline`
@@ -233,7 +242,11 @@ Part B - CI NEVER RUNS THE PIPELINE, ON ANY PLATFORM.
       static scan (docs/edge_cases.txt, Phase 10 P3).
 
   WHAT IS STILL OPEN IN PART B:
-    * THE HOSTED WINDOWS-ON-ARM ARM. numpy==1.26.4 has no win_arm64 wheel - the
+    * [CLOSED BY CHANGE at P4b, 2026-09-24: numpy 2.5.3 and pandas 3.0.6 have
+      win_arm64 wheels, `windows-11-arm` is in the job's matrix and the
+      declaration at the job is deleted, as this item asked. Its first hosted
+      run is Lucas's. The item as it stood:]
+      THE HOSTED WINDOWS-ON-ARM ARM. numpy==1.26.4 has no win_arm64 wheel - the
       first numpy with one is 2.3.0, measured 2026-09-22 and 2026-09-24, past
       the numpy-2 ABI boundary the pin exists for. An emulated x64 Python, a
       from-source numpy and a relaxed pin were each ruled out (at the job in
@@ -300,7 +313,8 @@ In rough order of increasing effort and increasing payoff:
       re-checking `simps` and the numpy 2 ABI. Would need the committed binaries
       regenerated and byte-compared, which (a) makes safe to attempt.
       [TAKEN, 2026-09-24, Phase 10 P4. Stage P4a moved openmc (to v0.15.3) and
-      closed Windows x86-64; stage P4b moves numpy and pandas for ARM Windows.
+      closed Windows x86-64; stage P4b moved numpy (2.5.3) and pandas (3.0.6)
+      and closed ARM Windows.
       No regeneration was needed: a rebuild under the new stack reproduced
       every byte, which is what (b) was to be judged by.]
 
@@ -317,8 +331,8 @@ In rough order of increasing effort and increasing payoff:
       is a real cost for the one component whose correctness gates all the data.
 
 Current mitigation, and it is a workaround rather than a fix: run the pipeline
-under WSL2, in a Linux container, or on the macOS side. [Since P4a needed only
-on ARM Windows, until P4b.]
+under WSL2, in a Linux container, or on the macOS side. [Not needed on any
+named platform since P4b.]
 
 THE REMAINING UPSTREAM DISTANCE (recorded at P4a, not scheduled). openmc 0.16.0
 (2026-08-05) is the next tag, and it is NOT a drop-in: its

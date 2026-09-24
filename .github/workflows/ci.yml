@@ -117,7 +117,7 @@ jobs:
       jobs: ${{ steps.plan.outputs.jobs }}
       # The runner labels that survived, space separated and space fenced, for
       # the platform clauses on the jobs whose matrix is narrower than the full
-      # five: app-smoke (Linux alone) and pipeline (every OS, no windows-11-arm).
+      # five: app-smoke (Linux alone) and lint (x86-64 Linux alone).
       selected: ${{ steps.plan.outputs.selected }}
       # The labels that did not, as a matrix `exclude:` list.
       exclude: ${{ steps.plan.outputs.exclude }}
@@ -585,34 +585,21 @@ jobs:
   # different answers to the same question. It is also the only place the
   # suite meets Windows' default text encoding (cp1252), which is what found
   # Phase 10 P3-D3. CLAUDE.md's rule decides it: both architectures, where the
-  # platform is the thing under test.
-  #
-  # EXCEPT windows-11-arm, AND THAT IS A MEASURED GAP, NOT A CHOICE (P3-D1).
-  # The job installs numpy==1.26.4, and that release has NO win_arm64 wheel:
-  # the first numpy with one is 2.3.0 (PyPI, checked 2026-09-22 and again
-  # 2026-09-24). [Since Phase 10 P4a the pin's reason is no longer openmc's
-  # ABI - openmc 0.15.3 compiles nothing - but the environment the committed
-  # bytes and P1's tolerance were measured under; moving it is P4b.] The three
-  # ways round it are all worse than the gap: an x64 Python under emulation
-  # would be an x86-64 run wearing the arm64 label's name (what the arm is FOR
-  # is the arm64 UCRT's `log`, which emulated x64 code never calls); building
-  # numpy 1.26.4 from source tests a build nobody ships; and relaxing the pin
-  # needs the measurements P4b makes, which is future_work.txt FW-1 Part A
-  # path (b). So both checks above - P1's
-  # tolerance and canonical.py's host assumption - go unrun on Windows arm64,
-  # and whoever takes path (b) adds the label here and deletes this paragraph
-  # in the same change. A dispatch of `pipeline` + `windows-arm64` selects
-  # nothing, and `verdict` says so.
+  # platform is the thing under test - on all FIVE labels, windows-11-arm
+  # included, since Phase 10 P4b moved numpy to 2.5.3 and pandas to 3.0.6,
+  # which ship win_arm64 wheels (P3-D1's declared gap is closed and deleted).
+  # Since P4a the job also installs the package's whole dependency set, so it
+  # is the check that it installs everywhere with no compiler, and it runs
+  # the ENDF float-parse corpus - the host C runtime's strtod against a
+  # correctly rounded reference - on every C runtime above.
   #
   # NO `ci-parity:` LINE, and that is a decision rather than an omission
   # (P2-D3a, P3-D1). Every OS has this job in both halves - ci-linux.sh,
   # ci-linux-docker.sh, ci-mac.sh and ci-windows.bat all run it - and parity is
-  # compared PER OS, so there is no gap to declare. The arm64 Windows hole is an
-  # ARCHITECTURE gap, which the parity rule deliberately does not model: a local
-  # runner cannot choose its architecture.
+  # compared PER OS, so there is no gap to declare.
   #
-  # COST: `lfs: true` on four runners is ~4 x 171 MB of LFS bandwidth per full
-  # sweep, and macOS minutes bill at a multiplier - for a suite of ~10 s, so
+  # COST: `lfs: true` on five runners is ~5 x 171 MB of LFS bandwidth per full
+  # sweep, and macOS minutes bill at a multiplier - for a suite of ~13 s, so
   # the checkout IS the cost. Since Phase 10 P4a the install step adds about a
   # minute per label (67 s measured on Linux x86-64: openmc from git plus its
   # wheels), because the job now installs the whole package rather than two
@@ -622,20 +609,14 @@ jobs:
   pipeline:
     name: pipeline (${{ matrix.os }})
     needs: plan
-    # The platform clause, as app-smoke's: this job's matrix is narrower than
-    # the dropdown, and selecting `windows-arm64` alone would otherwise hand it
-    # an empty matrix. `windows-latest` is spelled out, on lint's argument: the
-    # substring `windows` would also match `windows-11-arm`.
-    if: >-
-      ${{ (needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'pipeline')
-          && (contains(needs.plan.outputs.selected, 'ubuntu')
-              || contains(needs.plan.outputs.selected, 'macos')
-              || contains(needs.plan.outputs.selected, 'windows-latest')) }}
+    # NO PLATFORM CLAUSE since P4b, on build-test's model: the matrix is the
+    # full five, so every selection the plan job accepts leaves it non-empty.
+    if: ${{ needs.plan.outputs.jobs == 'all' || needs.plan.outputs.jobs == 'pipeline' }}
     strategy:
       fail-fast: false
       matrix:
-        # windows-11-arm is absent for the wheel reason in the comment above.
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+        # The dropdown SUBTRACTS from the list above and can do nothing else.
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -795,10 +776,8 @@ jobs:
             *)
               echo "verdict: every job was skipped - this run tested NOTHING." >&2
               echo "         The job and platform chosen do not intersect:" >&2
-              echo "         app-smoke is Linux-only, lint is x86-64 Linux only," >&2
-              echo "         and pipeline has no windows-arm64 runner (numpy" >&2
-              echo "         1.26.4 has no win_arm64 wheel - see the job)." >&2
-              echo "         Pick a pair that exists." >&2
+              echo "         app-smoke is Linux-only and lint is x86-64 Linux" >&2
+              echo "         only. Pick a pair that exists." >&2
               exit 1
               ;;
           esac
