@@ -619,10 +619,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           # tools/data_pipeline/pyproject.toml declares >=3.10, <3.13. Pinned
-          # here, as lint pins it; the local runners CHECK the host's python3
-          # against that range and refuse outside it, on format.sh's precedent.
-          # A suite that runs green on 3.13 is not evidence about the
-          # environment this package declares.
+          # here, as lint pins it; the wrapper below CHECKS the interpreter
+          # against that range (and numpy against its pin) and refuses outside
+          # it, on format.sh's precedent - here as in every local runner.
           python-version: "3.12"
       # WHEELS ONLY, AND DELIBERATELY NO openmc. The package's dependencies pin
       # openmc to a GIT TAG, which pip must compile - and that compile is FW-1
@@ -636,25 +635,28 @@ jobs:
       # than assumed (P2-D4): neither is imported anywhere in
       # tools/data_pipeline. Both pins exist for openmc's sake.
       #
-      # THE `-e` IS WHAT MAKES `data_pipeline` IMPORTABLE to the tests, and it
-      # is also the one arm of this job that proves the package still INSTALLS
-      # (its build backend, its `packages` declaration) rather than merely
-      # imports. The two local runners set PYTHONPATH instead: a gate script
-      # has no business installing into the interpreter it was handed, and the
-      # containerised one has no network for a build backend to be fetched
-      # with. Same import, and this half is the one that can afford the
-      # stronger claim because it builds a throwaway VM from nothing.
+      # THE `pip install --no-deps -e` PROVES THE PACKAGE STILL INSTALLS - its
+      # build backend, its `packages` declaration - and that is all it proves
+      # now: its step's exit status is the evidence. The tests themselves import
+      # `data_pipeline` from the TREE, because the wrapper below prepends it to
+      # PYTHONPATH exactly as every local runner does (P3-D5, P3-O5), so an
+      # installed copy never shadows the code being tested.
+      #
+      # No `shell: bash` needed: the three commands are the same in pwsh, which
+      # is the Windows default.
       - name: Install the pinned wheels (no openmc - see future_work.txt FW-1 Part A)
         run: |
           pip install numpy==1.26.4 pytest
           pip install --no-deps -e tools/data_pipeline
-      # ONE COMMAND, WHICH ASSERTS NOTHING ITSELF. How many cases must pass and
-      # which skip reasons are legitimate are asserted by the SUITE, in
-      # tools/data_pipeline/tests/conftest.py, so they fire on a developer's
-      # ordinary `pytest` too - and so the three copies of this command (here
-      # and in the two Linux runners) have no rule in them to drift apart.
-      - name: Pytest (the pipeline's own suite)
-        run: python -m pytest tools/data_pipeline/tests
+      # ONE COMMAND, WHICH ASSERTS NOTHING ITSELF, and the SAME command every
+      # local runner calls. How many cases must pass and which skip reasons are
+      # legitimate are asserted by the SUITE (tools/data_pipeline/tests/
+      # conftest.py); what the environment must be is asserted by run_suite.py.
+      # So the five copies of this command - here, ci-linux.sh,
+      # ci-linux-docker.sh, ci-mac.sh and ci-windows.bat - have no rule in them
+      # to drift apart, which `ci parity` (job names only) could not see.
+      - name: Pytest (the pipeline's own suite, through its wrapper)
+        run: python tools/data_pipeline/tests/run_suite.py
 
   # Debug configuration (assertions on; the per-history energy-conservation
   # assertion lives in Debug builds from Phase 4 on).

@@ -190,6 +190,7 @@ def test_the_scan_covers_the_text_io():
     tests = {
         "conftest.py",
         "ulp.py",
+        "run_suite.py",
         "test_committed_binaries.py",
         "test_committed_neutron.py",
         "test_determinism.py",
