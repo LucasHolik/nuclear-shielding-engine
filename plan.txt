@@ -1809,7 +1809,7 @@ P5 REVIEW, PR #206 (2026-09-23) - ONE FINDING, FIXED ON TOP, NO BYTE MOVED.
   configuration, 262 passed, 10 skipped, 12.1 s.
 
 
-P5 FOLLOW-UP REVIEW, 2026-09-23 - changes.txt R1-R3 repaired.
+P5 FOLLOW-UP REVIEW, 2026-09-23 - R1-R3 repaired.
   Singleton interpolation preserves a threshold channel's sole positive
   endpoint; node/clamp queries avoid unused overflowing slopes; the arithmetic
   guard now resolves qualified numerical imports and refuses forbidden
@@ -1829,11 +1829,23 @@ P5 FOLLOW-UP REVIEW, 2026-09-23 - changes.txt R1-R3 repaired.
   Mac pipeline, including those six cases: 300 passed, no skips, with all
   three rebuild hashes matching. Both default local runners (native macOS
   and Linux arm64 Docker) passed, including Linux's final 290-pass pipeline
-  run at its new floor. Full validation and remaining platform limits are
-  recorded in changes.txt under FOLLOW-UP REVIEW FIXES.
+  run at its new floor. FINAL VALIDATION, as recorded when the change log
+  was retired: macOS arm64 (Python 3.12.13, numpy 1.26.4, conda nse), full
+  pipeline 300 passed, no skips, 74.05 s, all three rebuild hashes matching;
+  `scripts/ci-mac.sh` default jobs exit 0 - Release 857/857, headless
+  846/846, Debug 857/857, CLI checks, cross-thread CSV comparison, all four
+  app-smoke arms. Linux arm64 (`scripts/ci-linux-docker.sh --rebuild-image`)
+  default jobs exit 0 - Release 859/859, headless 848/848, Debug 859/859,
+  smoke, CLI/CSV comparisons, formatting, ruff, all three thread-safety
+  drivers, and the pipeline at 290 passed with ten declared missing-openmc
+  skips. Also observed: 10,000 positive finite doubles matched independent
+  100-digit Decimal logs bit for bit; every pre-P5 array compared with the
+  current binaries differs only in the components WHAT MOVED lists; the three
+  raw EPICS2017 files passed their pinned SHA-256 checks. Windows and the
+  hosted workflow remained Lucas's.
 
 
-P5 SECOND REVIEW, 2026-09-23 - changes.txt S1-S3 repaired.
+P5 SECOND REVIEW, 2026-09-23 - S1-S3 repaired.
   The arithmetic guard now refuses scipy and statistics outright, cmath's
   transcendentals, operator.pow/matmul, builtin sum passed as a value, and
   the numpy reductions and transcendentals its lists missed (trace, the
@@ -1843,7 +1855,53 @@ P5 SECOND REVIEW, 2026-09-23 - changes.txt S1-S3 repaired.
   of the largest double when bounding its rounding interval. No byte of any
   binary can move: nothing stored is near the double range's edge, and the
   exact check and the whole suite stay green. PASSED_FLOOR 290 -> 308
-  (Linux x86-64, CI configuration).
+  (Linux x86-64, CI configuration). Probes beside it: canonical.log against
+  120-digit `decimal` over 228,998 values (random bit patterns over the whole
+  positive range, subnormals, crowds either side of 1, the reduction's split
+  point) and canonical.interp against np.interp over 3,000 random tables with
+  duplicate and triplicate nodes, NaN and infinite queries - no mismatch
+  beyond one ulp.
+
+
+P5 THIRD REVIEW, 2026-09-23 - T1-T2 repaired, no byte moved.
+  canonical.py re-read line by line and probed where the first two reviews had
+  not aimed: canonical.log over 9,600 inputs whose log lands within 40-80
+  doubles of +-2**n for n = -50..9 (the RESULT's rounding interval is lopsided
+  there) against 120-digit `decimal`, and canonical.interp against np.interp
+  over 3,000 random tables drawn with replacement - no mismatch beyond one
+  ulp; exp correct either side of the overflow boundary. No arithmetic defect.
+  T1: the arithmetic guard still passed twelve spellings of host arithmetic
+  (HEAD's scan flagged 0 of 12): math.dist, np.roots, np.poly, np.polymul,
+  anything under numpy.polynomial (Polynomial.fit is a LAPACK least-squares),
+  np.asmatrix (whose `*` is a matrix product), an array method taken as a
+  value (`total = values.sum`), np.log.__call__ (only the last name was
+  checked), and the ** / @ dunder methods. A forbidden name anywhere in a
+  numpy/math/cmath path is now refused, numpy.polynomial joins linalg and fft,
+  and the rest join the name and method lists. Real scan still clean, no new
+  exemption; 12 FLAGGED and 2 CLEAN cases.
+  T2: docs/data_format.md section 7 said the neutron libraries "never stored
+  a computed value"; they store fixed-order sums (the transport total, the
+  residual). It now says what P1's sweep established: nothing derived from a
+  transcendental, and those sums are plain IEEE additions.
+  LEFT AS IS, deliberately: canonical.exp raises ValueError when a 40-digit
+  result rounds past the overflow boundary though the true value is a hair
+  inside, rather than climbing the ladder. That refuses rather than guesses -
+  the module's contract - and is unreachable: near the boundary consecutive
+  doubles move exp by ~2e294, about a hundred ulps of the result.
+  MEASURED: Linux x86-64 container, Python 3.11.15, numpy 1.26.4, no raw data,
+  no openmc - pipeline 322 passed, 10 skipped; PASSED_FLOOR 308 -> 322; ruff
+  0.16.1 check and format clean. NOT RUN: the EPICS rebuilds, the C++ jobs
+  (nothing C++ changed), macOS, Windows, the hosted workflow.
+
+THE CHANGE LOG IS RETIRED (2026-09-23). P5's `changes.txt` - the landing
+commits, the departure, and the four review rounds - was reviewed and accepted
+by Lucas and is deleted, on P2's model. Nothing durable went with it: the
+decisions, the departure and the as-landed record were already in P5 AS
+LANDED above; the facts the change log alone carried - the follow-up review's
+final validation figures, the second review's probe counts and the third
+review - were folded into the review records above first; the floor's history
+is in `tests/conftest.py`; the deliberate behaviours are in
+`docs/edge_cases.txt`.
 
 
 PART P3 - THE OTHER TWO PLATFORMS: macOS AND WINDOWS GET THE JOB
