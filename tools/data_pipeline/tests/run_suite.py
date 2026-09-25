@@ -16,14 +16,18 @@ does not exist), and, in the container, the stale-image check whose remedy is
 WHAT IT DOES, in order:
   1. refuses an interpreter outside `requires-python`, READ FROM pyproject.toml
      rather than retyped;
-  2. refuses a numpy other than the pinned one, READ FROM the same file, and a
-     missing pytest. Versions are read with `importlib.metadata`, not by
-     importing, so a missing package is a sentence rather than a traceback and
-     the check does not depend on a package importing cleanly under the
-     interpreter it is about to refuse;
+  2. refuses a numpy, openmc or endf other than the pinned one, READ FROM the
+     same file (openmc's version from its git tag, `@v0.15.3` -> `0.15.3`),
+     and a missing pytest. Since Phase 10 P4a the whole dependency set
+     installs with no compiler, so the job runs in the environment the package
+     declares - all of it (P4-D5). Versions are read with `importlib.metadata`,
+     not by importing, so a missing package is a sentence rather than a
+     traceback and the check does not depend on a package importing cleanly
+     under the interpreter it is about to refuse;
   3. prints ONE line saying what it is about to test: the interpreter's path,
-     version and `platform.machine()`, and numpy's version - so an x64 Python
-     emulated on a Windows-on-ARM box says `AMD64` in the log (P3-D6);
+     version and `platform.machine()`, and the pinned packages' versions - so
+     a Windows-on-ARM log says whether it ran the native arm64 Python
+     (`ARM64`) or an emulated x64 one (`AMD64`) (P3-D6, P4-B4);
   4. runs `python -m pytest tools/data_pipeline/tests [args]` from the repo
      root, with an ABSOLUTE `tools/data_pipeline` prepended to PYTHONPATH and
      `PYTHONIOENCODING=utf-8`, and exits with pytest's status.
@@ -50,6 +54,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 PIPELINE_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = PIPELINE_DIR.parents[1]
@@ -57,6 +62,8 @@ PYPROJECT = PIPELINE_DIR / "pyproject.toml"
 
 _REQUIRES_RE = re.compile(r'^requires-python\s*=\s*"([^"]+)"', re.MULTILINE)
 _NUMPY_PIN_RE = re.compile(r'"numpy==([^"]+)"')
+_OPENMC_TAG_RE = re.compile(r'"openmc @ git\+[^"@]+@v(\d+(?:\.\d+)*)"')
+_ENDF_PIN_RE = re.compile(r'"endf==([^"]+)"')
 _CLAUSE_RE = re.compile(r"^\s*(>=|<=|==|!=|>|<)\s*(\d+(?:\.\d+)*)\s*$")
 _OPS = {
     ">=": lambda a, b: a >= b,
@@ -68,20 +75,32 @@ _OPS = {
 }
 
 
-def declared(pyproject_text: str) -> tuple[str, str]:
-    """(requires-python, numpy pin) as pyproject.toml states them.
+class Declared(NamedTuple):
+    """What pyproject.toml declares: the Python range and the pinned versions."""
+
+    requires: str
+    numpy: str
+    openmc: str
+    endf: str
+
+
+def declared(pyproject_text: str) -> Declared:
+    """The range and the pins as pyproject.toml states them.
 
     A regex over one line each, not `tomllib`: that is 3.11+, and this has to
     run far enough on 3.9 to refuse it.
     """
-    requires = _REQUIRES_RE.search(pyproject_text)
-    pin = _NUMPY_PIN_RE.search(pyproject_text)
-    if requires is None or pin is None:
+    found = [
+        rx.search(pyproject_text)
+        for rx in (_REQUIRES_RE, _NUMPY_PIN_RE, _OPENMC_TAG_RE, _ENDF_PIN_RE)
+    ]
+    if any(m is None for m in found):
         raise ValueError(
-            "run_suite.py could not find `requires-python` and a `numpy==` pin "
-            f"in {PYPROJECT} - the file this job reads its environment from"
+            "run_suite.py could not find `requires-python`, a `numpy==` pin, an "
+            "`openmc @ git+...@vX.Y.Z` tag and an `endf==` pin in "
+            f"{PYPROJECT} - the file this job reads its environment from"
         )
-    return requires.group(1), pin.group(1)
+    return Declared(*(m.group(1) for m in found))
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
@@ -110,72 +129,94 @@ def python_in_range(version: tuple[int, ...], requires: str) -> bool:
     return True
 
 
-def remedy(system: str, numpy_pin: str) -> str:
-    """How to get an interpreter this job accepts, for the host's OS."""
-    install = f"numpy=={numpy_pin} pytest"
+INSTALL = 'pip install -e "tools/data_pipeline[test]"'
+
+# Said once, in every OS's remedy, rather than left to pip's "Cannot find
+# command 'git'" (plan.txt P4-O6).
+_GIT_NOTE = (
+    "  pip builds openmc from a git tag (it is not on PyPI), so `git` must be on "
+    "PATH; no C compiler is needed."
+)
+
+
+def remedy(system: str, pins: Declared) -> str:
+    """How to get an interpreter this job accepts, for the host's OS.
+
+    The same install on every OS since P4a: the package's own dependency list,
+    so the pins exist in one place (pyproject.toml) and nowhere here.
+    """
     if system == "Darwin":
-        return (
+        text = (
             "Either activate an environment that already satisfies this (a "
-            "conda env with Python 3.12 and numpy "
-            f"{numpy_pin} will do), or build a venv from the repo root - "
-            "Homebrew's Python is externally managed (PEP 668), so pip will "
-            "not install into it directly:\n"
+            f"conda env with Python 3.12, numpy {pins.numpy}, openmc "
+            f"{pins.openmc} and endf {pins.endf} will do), or build a venv from "
+            "the repo root - Homebrew's Python is externally managed (PEP 668), "
+            "so pip will not install into it directly:\n"
             "      brew install python@3.12\n"
-            f"      python3.12 -m venv .venv && .venv/bin/pip install {install}\n"
+            f"      python3.12 -m venv .venv && .venv/bin/{INSTALL}\n"
             "      PYTHON=.venv/bin/python scripts/ci-mac.sh pipeline"
         )
-    if system == "Windows":
-        return (
+    elif system == "Windows":
+        text = (
             "From the repo root:\n"
             "      py -3.12 -m venv .venv\n"
-            f"      .venv\\Scripts\\pip install {install}\n"
+            f"      .venv\\Scripts\\{INSTALL}\n"
             "      set PYTHON=.venv\\Scripts\\python.exe\n"
-            "  On Windows on ARM there is no arm64 numpy "
-            f"{numpy_pin} wheel: install the x64 Python 3.12, which runs "
-            "emulated and tests the x64 C runtime rather than arm64's."
+            "  On Windows on ARM use the native arm64 Python 3.12: every "
+            "dependency has a win_arm64 wheel (Phase 10 P4b)."
         )
-    return (
-        "Into an interpreter in range, chosen with PYTHON=<path>:\n"
-        f"      pip install {install}\n"
-        "  NOT the package's full dependency set: openmc is pinned to a git tag "
-        "that pip must compile, which is future_work.txt FW-1 Part A and is "
-        "deliberately not this job's problem."
-    )
+    else:
+        text = (
+            "Into a Python 3.12, chosen with PYTHON=<path> - a venv from the repo "
+            "root is simplest:\n"
+            f"      python3.12 -m venv .venv && .venv/bin/{INSTALL}\n"
+            "      PYTHON=.venv/bin/python scripts/ci-linux.sh pipeline"
+        )
+    return text + "\n" + _GIT_NOTE
+
+
+def _version_complaint(name: str, have: str | None, want: str, spelled: str):
+    if have is None:
+        return f"{name} is not installed; the pin is {spelled}."
+    if have != want:
+        return f"this is {name} {have}, and the pin is {spelled}."
+    return None
 
 
 def environment_complaints(
     python_version: tuple[int, ...],
-    numpy_version: str | None,
-    pytest_version: str | None,
-    requires: str,
-    numpy_pin: str,
+    installed: dict[str, str | None],
+    pins: Declared,
     system: str,
 ) -> list[str]:
     """What is wrong with this interpreter for the job, as sentences.
 
-    Empty means run. A version of None means the package is not installed.
-    Refused rather than run, on format.sh's precedent with a wrong formatter:
-    a green run under anything else is not evidence about the environment this
-    package declares (P2-D7, P3-D5).
+    `installed` maps numpy, pytest, openmc and endf to their installed
+    versions, None meaning not installed. Empty means run. Refused rather than
+    run, on format.sh's precedent with a wrong formatter: a green run under
+    anything else is not evidence about the environment this package declares
+    (P2-D7, P3-D5) - and since P4a that environment includes openmc, whose
+    cases would otherwise skip quietly in the one job that exists to run them.
     """
     complaints = []
     shown = ".".join(str(v) for v in python_version[:3])
-    if not python_in_range(python_version, requires):
+    if not python_in_range(python_version, pins.requires):
         complaints.append(
             f"this is Python {shown}, and tools/data_pipeline/pyproject.toml "
-            f"declares requires-python {requires!r}."
+            f"declares requires-python {pins.requires!r}."
         )
-    if numpy_version is None:
-        complaints.append(f"numpy is not installed; the pin is numpy=={numpy_pin}.")
-    elif numpy_version != numpy_pin:
-        complaints.append(
-            f"this is numpy {numpy_version}, and the pin is numpy=={numpy_pin} "
-            "(the pin exists for openmc's sake; numpy 2 changed the ABI)."
-        )
-    if pytest_version is None:
+    for name, want, spelled in (
+        ("numpy", pins.numpy, f"numpy=={pins.numpy}"),
+        ("openmc", pins.openmc, f"openmc v{pins.openmc} (a git tag)"),
+        ("endf", pins.endf, f"endf=={pins.endf}"),
+    ):
+        complaint = _version_complaint(name, installed.get(name), want, spelled)
+        if complaint is not None:
+            complaints.append(complaint)
+    if installed.get("pytest") is None:
         complaints.append("pytest is not installed.")
     if complaints:
-        complaints.append(remedy(system, numpy_pin))
+        complaints.append(remedy(system, pins))
     return complaints
 
 
@@ -217,15 +258,12 @@ def _installed(name: str) -> str | None:
 
 
 def main(argv: list[str]) -> int:
-    requires, numpy_pin = declared(PYPROJECT.read_text(encoding="utf-8"))
-    numpy_version = _installed("numpy")
+    pins = declared(PYPROJECT.read_text(encoding="utf-8"))
+    installed = {
+        name: _installed(name) for name in ("numpy", "pytest", "openmc", "endf")
+    }
     complaints = environment_complaints(
-        tuple(sys.version_info[:3]),
-        numpy_version,
-        _installed("pytest"),
-        requires,
-        numpy_pin,
-        platform.system(),
+        tuple(sys.version_info[:3]), installed, pins, platform.system()
     )
     if complaints:
         print(
@@ -237,7 +275,8 @@ def main(argv: list[str]) -> int:
         return 1
     print(
         f"pipeline: {sys.executable} (Python {platform.python_version()}, "
-        f"{platform.machine()}, numpy {numpy_version})",
+        f"{platform.machine()}, numpy {installed['numpy']}, "
+        f"openmc {installed['openmc']}, endf {installed['endf']})",
         flush=True,
     )
     # subprocess and its return code, NOT os.exec*: on Windows the C runtime's

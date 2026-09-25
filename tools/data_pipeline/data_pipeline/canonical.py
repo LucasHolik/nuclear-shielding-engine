@@ -5,8 +5,8 @@ committed binary is defined exactly - by IEEE-754 or by Python's `decimal` -
 so a rebuild on any platform reproduces the committed payload bytes. This
 module is the ONLY place the pipeline's writers get a log, an exp, an
 interpolation or an integral; `tests/test_canonical_arithmetic.py` scans the
-writer modules and fails on a transcendental, `np.interp`, `np.trapz` or a
-floating reduction anywhere else.
+writer modules and fails on a transcendental, `np.interp`, `np.trapezoid`
+(`np.trapz` before numpy 2) or a floating reduction anywhere else.
 
 What is allowed, and why each one is exact everywhere:
 
@@ -28,7 +28,7 @@ What is allowed, and why each one is exact everywhere:
 
 What is NOT allowed: `np.log` / `np.exp` / anything from libm (per-CPU SIMD
 kernels and each platform's own libm - Phase 10 P1-D2), `np.interp` (its C loop
-computes `slope*(x - xp) + fp` in one expression), `np.trapz` (a pairwise
+computes `slope*(x - xp) + fp` in one expression), `np.trapezoid` (a pairwise
 reduction whose grouping is numpy's, not a standard's), builtin `sum` over
 floats (its algorithm changed in Python 3.12), and `math.fsum`. fsum is
 correctly rounded where the FPU does plain double arithmetic, but Python's own
@@ -396,9 +396,9 @@ def exact_sum(values) -> float:
 def trapz(y, x) -> float:
     """Trapezoid integral of y over x, summed by `exact_sum`.
 
-    The per-interval areas are separate ufunc steps, as `np.trapz` computes
+    The per-interval areas are separate ufunc steps, as `np.trapezoid` computes
     them; only the SUM differs, and it is the one thing that needed to:
-    `np.trapz` ends in numpy's pairwise `add.reduce`, whose grouping is a
+    `np.trapezoid` ends in numpy's pairwise `add.reduce`, whose grouping is a
     property of numpy's source rather than of a standard.
     """
     y = np.asarray(y, dtype=np.float64)

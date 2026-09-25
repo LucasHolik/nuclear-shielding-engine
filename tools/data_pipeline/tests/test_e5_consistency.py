@@ -58,7 +58,7 @@ def _strip_zeros(e, v):
 def _dist_moment_below(eout, pdf, w_cut, power):
     """E[W^power . 1(W < w_cut)] of one distribution (normalised by its own
     full-support integral) — trapezoid with the boundary point inserted."""
-    norm = np.trapz(pdf, eout)
+    norm = np.trapezoid(pdf, eout)
     if norm <= 0.0:
         return 0.0
     # Insert the cutoff point exactly so the clipped trapezoid is faithful.
@@ -71,7 +71,7 @@ def _dist_moment_below(eout, pdf, w_cut, power):
         return 0.0
     else:
         x, p = eout, pdf
-    return float(np.trapz(x**power * p, x) / norm)
+    return float(np.trapezoid(x**power * p, x) / norm)
 
 
 def _atom_moment(binfile, z, energy, w_cut, power):

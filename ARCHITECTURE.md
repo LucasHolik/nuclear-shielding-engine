@@ -488,7 +488,7 @@ and must never be the only place a check runs.
 
 ```text
 Evaluated EPICS2017 / ENDF libraries
-  -> tools/data_pipeline/ via openmc.data
+  -> tools/data_pipeline/ via openmc.data (and the endf package openmc reads ENDF-6 through)
   -> data/processed/*.bin and provenance
   -> DataSet / DataLibrary
   -> bound Material tables and samplers

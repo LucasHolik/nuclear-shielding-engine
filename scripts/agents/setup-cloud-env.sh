@@ -63,16 +63,41 @@ fi
 git lfs install --local >/dev/null
 git lfs pull
 
-# Pinned Python tools: the lint job's formatters and libclang bindings, the
-# pipeline job's numpy + pytest (no openmc - see docker/Dockerfile), and the
+# Pinned Python tools: the lint job's formatters and libclang bindings, and the
 # typst package for rebuilding docs/physics_and_simulation.pdf.
 python3 -m pip install -q --break-system-packages --root-user-action=ignore \
   clang-format==22.1.8 \
   ruff==0.16.1 \
   libclang==18.1.1 \
-  numpy==1.26.4 \
-  pytest \
   typst
+
+# The pipeline job's environment: a venv at .venv (gitignored) holding
+# tools/data_pipeline's WHOLE declared dependency set, openmc included (Phase
+# 10 P4a - it installs with no compiler since openmc 0.15.1). A venv rather
+# than the system python3, because the package declares ONE Python, 3.12
+# (P4-D1), and the Claude Code image's python3 is another; Ubuntu 24.04's own
+# /usr/bin/python3.12 is the one used. The pins are read from pyproject.toml by
+# pip itself, so none of them is repeated here. Skipped when the venv already
+# passes run_suite.py's own environment check - the same function the job
+# runs, so "ready" here means exactly what the job means by it.
+PIPELINE_VENV=.venv
+venv_ready() {
+  [ -x "$PIPELINE_VENV/bin/python" ] && "$PIPELINE_VENV/bin/python" - <<'PY' 2>/dev/null
+import platform, sys
+sys.path.insert(0, "tools/data_pipeline/tests")
+import run_suite
+pins = run_suite.declared(run_suite.PYPROJECT.read_text(encoding="utf-8"))
+have = {n: run_suite._installed(n) for n in ("numpy", "pytest", "openmc", "endf")}
+sys.exit(1 if run_suite.environment_complaints(
+    tuple(sys.version_info[:3]), have, pins, platform.system()) else 0)
+PY
+}
+if ! venv_ready; then
+  echo "setup-cloud-env: building $PIPELINE_VENV for the pipeline job"
+  /usr/bin/python3.12 -m venv "$PIPELINE_VENV"
+  "$PIPELINE_VENV/bin/pip" install -q --only-binary=:all: \
+    -e "tools/data_pipeline[test]"
+fi
 
 # The pinned formatters must be the FIRST ones on PATH, because format.sh and
 # the CI runners call plain `clang-format` / `ruff` and refuse a wrong version.
@@ -98,3 +123,4 @@ if [ "$ok" -ne 1 ]; then
 fi
 
 echo "setup-cloud-env: environment ready"
+echo "  (the pipeline job: PYTHON=$PIPELINE_VENV/bin/python scripts/ci-linux.sh pipeline)"

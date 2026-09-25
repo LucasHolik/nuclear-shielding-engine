@@ -17,27 +17,29 @@ rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement),
 rem                      plus the cross-thread-count CSV comparison (~16 s)
 rem     debug-build      Debug + /WX (per-history energy-conservation audit)
 rem     pipeline         the offline data pipeline's own pytest suite, against
-rem                      the committed binaries (~10 s without the raw data;
-rem                      about a minute more with it and openmc, when the three
-rem                      rebuild cases run)
+rem                      the committed binaries (~13 s without the raw data;
+rem                      a few minutes more with it, when the rebuild cases
+rem                      run)
 rem
 rem pipeline runs the suite NATIVELY - against the Windows C runtime's log and
 rem the Windows code page, which is what the Linux container cannot stand in
 rem for (Phase 10 P3-D3 was a cp1252 defect invisible on Linux and macOS). It
-rem needs a Python the package declares (>= 3.10, < 3.13) with numpy==1.26.4
-rem and pytest - NOT an install of the package, which fails on native Windows
-rem over openmc's pinned tag (future_work.txt FW-1 Part A). Set PYTHON=<path>;
+rem needs Python 3.12 - the ONE version the package declares (Phase 10
+rem P4-D1) - with the package's whole dependency set installed, openmc
+rem included: since Phase 10 P4a that installs on native Windows with NO
+rem compiler (openmc 0.15.3 is pure Python; future_work.txt FW-1 Part A). pip
+rem builds openmc from a git tag, so `git` must be on PATH. Set PYTHON=<path>;
 rem the default is `python`, and a relative path resolves against the repo
 rem root. From the repo root:
 rem     py -3.12 -m venv .venv
-rem     .venv\Scripts\pip install numpy==1.26.4 pytest
+rem     .venv\Scripts\pip install -e "tools/data_pipeline[test]"
 rem     set PYTHON=.venv\Scripts\python.exe
 rem A bare `python` may be the Microsoft Store alias, which runs nothing and
 rem exits 9009; the job says so rather than failing obscurely.
-rem WINDOWS ON ARM: there is no arm64 numpy 1.26.4 wheel, so the job runs there
-rem only under an x64 Python 3.12, EMULATED. That is allowed and is not a
-rem parity gap (parity is per OS), but it tests the x64 C runtime, not arm64's:
-rem the wrapper's first line prints the machine as AMD64, so the log says so.
+rem WINDOWS ON ARM: use the NATIVE arm64 Python 3.12 - since Phase 10 P4b
+rem every dependency has a win_arm64 wheel, so the job tests the arm64 C
+rem runtime. The wrapper's first line prints the machine (ARM64, or AMD64 if an
+rem emulated x64 Python was picked up by mistake), so the log says which ran.
 rem There is no app-smoke job here (CI does not run one on Windows either);
 rem on a desktop you can smoke it by hand, in the scripted form the Linux and
 rem macOS jobs run (Phase 9 G5-D8 - a real run, then a coverage line per panel,
@@ -183,7 +185,7 @@ echo ::: pipeline (the offline data pipeline's own pytest suite) :::
 rem Phase 0 is a PROJECT GATE (CLAUDE.md), and since Phase 10 P3 its suite is
 rem a job on this OS too. THE BODY IS ONE CALL: how many cases must pass and
 rem which skips are legitimate are the SUITE's assertions (conftest.py), and
-rem the interpreter range, the numpy pin, PYTHONPATH (whose separator differs
+rem the interpreter range, the pins, PYTHONPATH (whose separator differs
 rem here) and the one line saying what ran are
 rem tools\data_pipeline\tests\run_suite.py's - shared with ci.yml and every
 rem other runner, because `ci parity` compares job NAMES and five copies of
@@ -211,7 +213,7 @@ echo ci-windows.bat: pipeline needs a Python interpreter, and "%PYTHON%" did not
 echo   (exit %RC%; 9009 means not on PATH, or the Microsoft Store alias for a 1>&2
 echo   Python that is not installed). From the repo root: 1>&2
 echo       py -3.12 -m venv .venv 1>&2
-echo       .venv\Scripts\pip install numpy==1.26.4 pytest 1>&2
+echo       .venv\Scripts\pip install -e "tools/data_pipeline[test]" 1>&2
 echo       set PYTHON=.venv\Scripts\python.exe 1>&2
 exit /b 1
 
@@ -264,14 +266,14 @@ echo multi-config generator. The three C++ jobs require MSVC ("Desktop
 echo development with C++") and CMake on PATH. Windows containers need a
 echo Windows host, so no Docker here.
 echo.
-echo pipeline needs neither: it needs a Python 3.10-3.12 with numpy==1.26.4 and
-echo pytest, chosen with PYTHON=^<path^> (default: python; relative to the repo
-echo root). From the repo root:
+echo pipeline needs neither: it needs Python 3.12 with the package installed
+echo (no compiler, and git on PATH), chosen with PYTHON=^<path^> (default:
+echo python; relative to the repo root). From the repo root:
 echo     py -3.12 -m venv .venv
-echo     .venv\Scripts\pip install numpy==1.26.4 pytest
+echo     .venv\Scripts\pip install -e "tools/data_pipeline[test]"
 echo     set PYTHON=.venv\Scripts\python.exe
-echo On Windows on ARM use the x64 Python 3.12 (no arm64 numpy 1.26.4 wheel):
-echo it runs emulated and tests the x64 C runtime, and its log says AMD64.
+echo On Windows on ARM use the native arm64 Python 3.12 (every dependency has a
+echo win_arm64 wheel); the log's first line should then say ARM64.
 echo.
 echo Usage:    scripts\ci-windows.bat [options] [job ...]
 echo Jobs:     build-test  engine-headless  debug-build  pipeline  (default: all four)

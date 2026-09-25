@@ -1448,7 +1448,12 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   module in the package may import openmc, and readers.py still must. A lazy
   module-level proxy or a __getattr__ shim would satisfy both and is ruled out
   for the same reason: it hides the one dependency this project keeps
-  deliberately visible.
+  deliberately visible. [AMENDED at P4a, 2026-09-24: "pip must compile" and
+  "does not install on Windows" stopped being true with openmc 0.15.3, which
+  is pure Python. The function-local imports STAY: the collection argument
+  still holds for any machine without the package's dependencies installed,
+  and a bare `pytest` there should skip the openmc cases, not abort. The
+  isolation test now also refuses `endf` outside readers.py (and inside it).]
   TWO: A NARROWED pytest RUN DOES NOT CHECK THE SUITE'S FLOOR, AND SAYS SO.
   conftest.py fails a whole-suite run in which fewer than PASSED_FLOOR cases
   passed, or in which any case skipped for a reason it does not declare - the
@@ -1499,7 +1504,11 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   and ci-windows.bat. Windows on ARM still has no hosted arm, for a wheel
   reason stated at the job, and runs locally only under an emulated x64
   Python. What remains "by hand" is that a session cannot run the Mac and
-  Windows halves; see plan.txt P3 for which arms were observed.]
+  Windows halves; see plan.txt P3 for which arms were observed.] [AMENDED at
+  P4a, 2026-09-24: the job installs the package's whole dependency set,
+  openmc included, on every label, so openmc is no longer a reason anything
+  skips in CI. The two rebuild files still skip there, for the raw evaluated
+  data alone, which CI never fetches (plan.txt D3).]
 
 * Phase 10 P3, 2026-09-24 (A UTF-8 FILE READ UNDER WINDOWS' CODE PAGE DECODES
   SILENTLY INTO THE WRONG TEXT, SO EVERY TEXT READ AND WRITE IN THE PIPELINE
@@ -1651,6 +1660,24 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   the compiled parser against its own correctly rounded reference, which runs
   wherever openmc is installed, and the Windows rebuild arm V-P10d(d). Until
   P4a lands this entry records an assumption, not a guarded behaviour.
+  [PINNED at P4a, 2026-09-24: tools/data_pipeline/tests/test_endf_float_parse.py
+  feeds endf's compiled `float_endf` and its reference `py_float_endf` 44
+  eleven-column fields - every spelling EPICS2017 uses, the three ENDF
+  spellings of one number, both signs and signed zero, EPICS's smallest and
+  largest stored magnitudes, values outside Clinger's fast path, eight exact
+  halfway cases (1e23 among them) and four near-halfway ones, and the edges of
+  binary64 - and requires bit equality. It runs in the `pipeline` job on every
+  label, which installs openmc since P4a, and it also asserts that openmc's
+  parser IS that compiled function. A Windows install now exists, so the
+  Windows rebuild arm is possible; it is Lucas's (V-P10d(d)).
+  ONE MORE BEHAVIOUR FOUND WHILE BUILDING THE CORPUS, and stated so nobody
+  trips on it: the compiled parser reads EXACTLY 11 characters. Handed a
+  12-character string (" 1.234567E+6", or " 2.22507-308") it parses the first
+  eleven and returns a different number, where the reference parses the whole
+  string. That is the ENDF-6 field contract, and openmc only ever calls it on
+  `line[11*j:11*(j+1)]` slices, so no stored value is affected; the corpus test
+  asserts every entry is 11 columns so it cannot quietly test the truncation
+  instead of the parse.]
 
 * Phase 9 G1 review (validate() must state the ENGINE's preconditions, not an
   approximation of them): the R11/R12/R21 family exists so a run that cannot
@@ -2458,10 +2485,11 @@ CI DISPATCH AND PLATFORM COVERAGE (.github/workflows/ci.yml)
   the jobs are not all on all platforms: app-smoke is Linux-only (it needs a
   window server, and the reason is written out at the job), lint is x86-64
   Linux only (its three tools read committed text and give the same verdict
-  everywhere, so a second architecture buys nothing), and pipeline has no
-  windows-arm64 runner (numpy 1.26.4, the pin, has no win_arm64 wheel - Phase
-  10 P3-D1, at the job). `app-smoke` + `windows-x64`, `lint` + `linux-arm64`
-  or `pipeline` + `windows-arm64` therefore select nothing at all.
+  everywhere, so a second architecture buys nothing). `app-smoke` +
+  `windows-x64` or `lint` + `linux-arm64` therefore select nothing at all.
+  [AMENDED at Phase 10 P4b, 2026-09-24: this listed a third pair, `pipeline` +
+  `windows-arm64`, while numpy 1.26.4 had no win_arm64 wheel (P3-D1). P4b moved
+  the pin and added the label, so that pair now runs.]
   GitHub's answer to a job whose `if:` is false is to mark it SKIPPED, and a
   run every one of whose jobs skipped reports SUCCESS.
   ACCEPTABLE, because it is refused rather than lived with: the `verdict` job

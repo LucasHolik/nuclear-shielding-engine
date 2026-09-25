@@ -32,13 +32,16 @@ FROM ubuntu:24.04
 #     is what it did on the first attempt, on x86-64 and aarch64 alike. Named
 #     unversioned so it tracks the `clang` above across an ubuntu bump.
 #   - python3 / python3-pip : to install the lint job's two formatters and the
-#     pipeline job's numpy below at their PINNED versions, rather than from apt
-#     - apt's clang-format is whatever major that Ubuntu release froze (24.04
-#     ships 18, four majors behind the pin), and that is exactly the drift the
-#     pin exists to stop. 24.04's python3 is 3.12, which is inside the range
-#     tools/data_pipeline/pyproject.toml declares (>= 3.10, < 3.13); the
-#     pipeline job checks that rather than trusting it, because this image's
-#     ubuntu tag is meant to move when `ubuntu-latest` does.
+#     pipeline job's dependency set below at their PINNED versions, rather
+#     than from apt - apt's clang-format is whatever major that Ubuntu release
+#     froze (24.04 ships 18, four majors behind the pin), and that is exactly
+#     the drift the pin exists to stop. 24.04's python3 is 3.12, which is the
+#     ONE Python tools/data_pipeline/pyproject.toml declares (>= 3.12, < 3.13
+#     since Phase 10 P4-D1); the pipeline job checks that rather than trusting
+#     it, because this image's ubuntu tag is meant to move when
+#     `ubuntu-latest` does.
+#   - git is on the list for FetchContent AND for pip: openmc is not on PyPI,
+#     so the pipeline block below installs it from a git tag (P4-O5).
 # ca-certificates is needed so CMake FetchContent can clone the pinned deps.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -72,27 +75,35 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 # source text, and it borrows builtin headers from the `clang` installed above -
 # the wheel ships the library and not stddef.h.
 #
-# numpy and pytest are the `pipeline` job's, and they are the whole of it:
-# WHEELS ONLY, AND NO openmc. tools/data_pipeline's own dependency list pins
-# openmc to a GIT TAG that pip must compile, which is future_work.txt FW-1
-# Part A and is deliberately not this image's problem - the suite's
-# openmc-dependent cases skip with a declared reason. scipy and pandas are not
-# here either: measured at Phase 10 P2-D4, neither is imported anywhere in that
-# package, and both pins exist for openmc's sake. numpy IS pinned, because the
-# suite compares the committed binaries' precomputed logs against a fresh
-# `np.log` and the version those columns were written with is part of that
-# claim - keep it in step with tools/data_pipeline/pyproject.toml.
+# THE SECOND RUN LINE IS THE `pipeline` JOB'S: tools/data_pipeline's whole
+# declared dependency set, openmc included, since Phase 10 P4a (P4-D5). Until
+# then this image carried numpy and pytest and NO openmc, because pip had to
+# compile openmc 0.13.3's Cython (future_work.txt FW-1 Part A). From openmc
+# 0.15.1 there is nothing to compile: it is pure Python, built from a git tag
+# at IMAGE build time (never at run time - the container has no network), and
+# its ENDF float parse is the `endf` wheel. The four pinned lines are the
+# package's four pins - KEEP THEM IN STEP with tools/data_pipeline/
+# pyproject.toml; the job's wrapper (run_suite.py) refuses the image if they
+# are not, so a drift is a refusal, not a quiet run under other versions.
+# openmc's unpinned dependencies (scipy, h5py, ...) resolve as pip resolves
+# them, as they do on every host; the determinism rebuild is what would catch
+# one that moved a byte.
 #
 # INSTALLED IN THE IMAGE RATHER THAN PER RUN, for the reason the formatters
 # are: a container run has no business fetching wheels, and the job's versions
 # should not be the host's business. The cost is that an image built before
-# this line gets `No module named pytest` - so the pipeline job checks for it
-# up front and says `--rebuild-image` rather than letting a traceback explain.
+# these lines gets `No module named pytest` (or, from before P4a, no openmc) -
+# so the pipeline job checks for them up front and says `--rebuild-image`
+# rather than letting a traceback explain.
 RUN pip install --no-cache-dir --break-system-packages \
       clang-format==22.1.8 \
       ruff==0.16.1 \
-      libclang==18.1.1 \
-      numpy==1.26.4 \
+      libclang==18.1.1
+RUN pip install --no-cache-dir --break-system-packages --only-binary=:all: \
+      numpy==2.5.3 \
+      pandas==3.0.6 \
+      "openmc @ git+https://github.com/openmc-dev/openmc@v0.15.3" \
+      endf==0.1.12 \
       pytest
 
 # The repo is bind-mounted here at run time (see scripts/ci-linux-docker.sh); nothing
