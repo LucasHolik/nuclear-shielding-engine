@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import binfmt, extract_neutron
+from . import atomic, binfmt, extract_neutron
 
 E0_MEV_PER_EV = 1.0e-6
 
@@ -226,4 +226,4 @@ def validate(bin_path: Path, thermal_path: Path, reference_path: Path) -> dict:
 def write_report(report: dict, path: Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+    atomic.write_utf8(path, json.dumps(report, indent=2) + "\n")

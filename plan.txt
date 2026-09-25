@@ -1791,7 +1791,10 @@ endfb80.tar.xz -T <member list>` extracted all 41 in 5 min 23 s, after which
 `build-neutron` skips its own extraction. That is a pipeline defect on every
 platform, not P4's; it was handed off as a separate task (a session
 suggestion, not yet anywhere in the tree) rather than widened into this
-part. (d), (e), (f), (h) and (i) are Lucas's. A session reports the arms it ran and says
+part. [FIXED 2026-09-25, at Lucas's request: one forward pass in tarfile
+stream mode with 1 MiB reads, each file written as .part and renamed -
+270 s against GNU tar's 260 s on one box; changes.txt and
+docs/edge_cases.txt have the record.] (d), (e), (f), (h) and (i) are Lucas's. A session reports the arms it ran and says
 the rest are outstanding.
 
 
@@ -2136,6 +2139,36 @@ THE GATE, ARM BY ARM, as run in this session.
              `jobs=pipeline`, `platforms=all` would answer (f) and (i) at once
              - but (f) asked about the P4a stack, and whether a P4b run counts
              for it is Lucas's call.
+  V-P10d(e), (h)  RUN BY LUCAS 2026-09-25, RED ON ONE CASE, FIXED, NOT YET
+             RE-RUN. The macOS arm64 conda env (Python 3.12.14, numpy 2.5.3,
+             openmc 0.15.3, endf 0.1.12) and the Windows-on-ARM one (the same,
+             reporting ARM64) both installed, and `ci-mac.sh pipeline` /
+             `ci-windows.bat pipeline` gave 438 passed / 1 failed and 428
+             passed / 10 skipped / 1 failed. The one failure on both was
+             test_canonical.py's "canonical.interp within an ulp of
+             np.interp": those arm64 wheels contract np.interp's
+             `slope*(x - xp) + fp` into an FMA, which near cancellation is up
+             to 241 ulps from the separately rounded form on that grid
+             (docs/edge_cases.txt). A defect in the TEST's assumption, not in
+             canonical.interp - no writer uses np.interp, and the committed-
+             binary and corpus checks passed on both hosts. The case is now
+             two: canonical.interp against an exact-rational reference, bit
+             for bit; np.interp as either rounding, bit for bit. Floor 429 ->
+             430. (e) and (h) close when both runners are green on the fix.
+  ON THE FIX (branch claude/eloquent-mendel-4365rc), REPORTED BY LUCAS
+             2026-09-25 AS PASSING - counts and skip lines not pasted, so
+             not recorded here: `ci-mac.sh pipeline` (macOS arm64) and
+             `ci-windows.bat pipeline` (Windows on ARM); on Windows x86-64
+             and Linux x86-64, `python -m data_pipeline all` (fetch, full
+             rebuild) then `git reset --hard` and the pipeline job; and
+             `ci-linux-docker.sh --rebuild-image pipeline` on the Mac, i.e.
+             Linux arm64 - the first run of that runner's pipeline job since
+             the image gained openmc (P4-O5). What stays open until the
+             counts are in: whether each run had 0 skipped, which is what
+             says the three rebuild checks (test_determinism.py) ran and so
+             whether (d)'s Windows rebuild - the UCRT strtod test, P4-O3 -
+             is really closed. (f) and (i), the hosted dispatch, are not
+             covered by any of these.
 
 P4a's ONE DEFECT, FOUND WHILE EDITING P4b AND FIXED BEFORE IT. P4a's new
 install step was `run: pip install --only-binary=:all: -e "..."` - a plain YAML

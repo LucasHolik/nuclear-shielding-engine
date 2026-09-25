@@ -4897,3 +4897,71 @@ still uses the same separate IEEE operations. test_canonical.py checks narrow
 intervals, extreme ordinates, duplicated endpoints and mixed queries with
 floating-point errors set to raise. These are fixed behaviours, not accepted
 NaNs or a relaxation of the binary's finite-value requirements.
+
+
+Phase 10 P4 follow-up - np.interp is fused on arm64 wheels (2026-09-25)
+-----------------------------------------------------------------------
+numpy's np.interp computes `slope*(x - xp) + fp` as one C expression, and
+whether the compiler contracts that into a fused multiply-add is the build's
+choice. numpy 2.5.3's x86-64 wheels round the product and the sum separately,
+and agree with canonical.interp bit for bit; its macOS arm64 and Windows-on-ARM
+wheels round once. Where the sum nearly cancels, the product's rounding error
+is many ulps of the result - up to 241 on test_canonical.py's grid - so
+test_canonical.py's old "within one ulp of np.interp" went red on Lucas's Mac
+and Windows ARM VM. The observed differences match a single-rounding
+evaluation computed in exact rationals, element for element where the output
+showed them (inferred from that match; no arm64 host was run here).
+
+Acceptable because it is the host's arithmetic, not ours: no writer calls
+np.interp (test_canonical_arithmetic.py's scan forbids it), canonical.interp
+rounds every step separately, and the committed-binary checks passed on both
+machines. The comparison now asserts that canonical.interp equals the
+separately rounded form bit for bit, against an exact-rational reference no
+host can reach, and that np.interp gives, element by element, one of the two
+roundings C permits - fused or not. A third answer would be a finding. Pinned
+by test_interp_is_the_separately_rounded_form_bit_for_bit and
+test_interp_matches_np_interp_fused_or_not in test_canonical.py.
+
+
+ENDF/B-VIII.0 subset extraction - one forward pass (2026-09-25)
+---------------------------------------------------------------
+`build-neutron` extracts its 41 HDF5 files from the 3.4 GB endfb80.tar.xz in
+ONE forward pass (tarfile stream mode, cli._extract_members). An xz stream can
+only be decompressed forwards; the old random-access read asked for members in
+(Z, A) order rather than archive order, and every backward step restarted
+decompression from the start of the archive. So it could not be sped up with
+threads, which would each re-read the same prefix; it needed not rewinding.
+
+Each member is written as `<name>.part` and renamed when complete, so a run
+stopped mid-file (Ctrl-C) leaves no truncated .h5. That matters because the
+next run decides what to extract by whether the file EXISTS. The old code
+wrote in place: stopped at 330 points over a small test archive, it left a
+truncated .h5 at 48 of them. A truncated .h5 from an interrupted run under the
+OLD code is still accepted by exists() - delete data/raw/endfb-viii.0-hdf5 if
+an old extraction was ever stopped part-way.
+
+A CUT archive (the file itself short) is an error either way: mid-member,
+tarfile's "unexpected end of data"; at a member boundary tarfile reads it as a
+SHORTER archive, and only the missing-member check says so. The fetch hash
+check means neither reaches a build in practice. Pinned by
+tests/test_neutron_extract.py.
+
+
+Build outputs are written whole; a .bin and its manifest together (2026-09-25)
+------------------------------------------------------------------------------
+Every file `data_pipeline` writes into the tree - the five .bin libraries,
+their .json manifests, the generated C++ header and the three validation
+reports - goes through data_pipeline/atomic.py: written as `<name>.tmp`,
+renamed over the target when complete, and the .tmp removed on any exit,
+Ctrl-C included. Before, only the .bin went through a temporary file (and
+left it behind when interrupted); the manifests, header and reports were
+written in place, so an interrupt could leave any of them cut short.
+
+What remains, and why it is acceptable: a .bin and the manifest recording its
+hash are two files, and two renames cannot be one atomic step. Both are
+staged first and renamed back to back (.bin first), so the window is two
+system calls. An interrupt landing inside it leaves a new .bin beside the old
+manifest, each whole; test_committed_binaries.py compares the manifest's
+payload_sha256 with the file's and goes red on it, and `git status` shows it.
+A hard kill (SIGKILL, power loss) skips the clean-up and can leave a stray
+`.tmp`, never a torn target. Pinned by tests/test_atomic.py.

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import canonical
+from . import atomic, canonical
 
 MAGIC = b"NSDB"
 FORMAT_VERSION = 1
@@ -565,7 +565,15 @@ def vector_table(z: int, table_id: int, values: np.ndarray) -> list[Entry]:
 
 
 def write(path: Path, entries: list[Entry]) -> str:
-    """Write an NSDB file; returns the payload SHA-256 hex digest.
+    """Write an NSDB file whole (data_pipeline/atomic.py); returns the payload
+    SHA-256 hex digest."""
+    data, sha = encode(entries)
+    atomic.write_file(Path(path), data)
+    return sha
+
+
+def encode(entries: list[Entry]) -> tuple[bytes, str]:
+    """An NSDB file's bytes and its payload SHA-256 hex digest.
 
     Output is deterministic: entries are sorted by (z, table_id,
     component_id) and laid out contiguously, so identical inputs yield
@@ -607,15 +615,7 @@ def write(path: Path, entries: list[Entry]) -> str:
         digest,
     )
 
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(header)
-        f.write(toc)
-        f.write(payload)
-    tmp.replace(path)
-    return digest.hex()
+    return b"".join((header, toc, payload)), digest.hex()
 
 
 # --------------------------------------------------------------------------

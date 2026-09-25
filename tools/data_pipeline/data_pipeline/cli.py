@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 from pathlib import Path
 
 from . import (
+    atomic,
     binfmt,
     emit_header,
     extract_electron,
@@ -73,9 +75,8 @@ def _build_library(
     elements=None,
 ) -> None:
     bin_path = out_dir / f"{name}.bin"
-    sha = binfmt.write(bin_path, entries)
-    manifest.write_manifest(
-        out_dir / f"{name}.json",
+    data, sha = binfmt.encode(entries)
+    text = manifest.render_manifest(
         library=name,
         sources=sources,
         elements=(sorted({e.z for e in entries}) if elements is None else elements),
@@ -83,6 +84,8 @@ def _build_library(
         repo_root=root,
         extra=extra,
     )
+    # Together: a .bin and the manifest recording its hash (atomic.py).
+    atomic.write_files({bin_path: data, out_dir / f"{name}.json": text.encode("utf-8")})
     size_mb = bin_path.stat().st_size / 1e6
     print(
         f"  {bin_path.name}: {len(entries)} arrays, {size_mb:.1f} MB, "
@@ -145,6 +148,10 @@ def cmd_build_epics(root: Path) -> None:
 
 # The official-library tarball's internal directory prefix.
 _ENDF_TAR_PREFIX = "endfb-viii.0-hdf5"
+# Stream-mode read size. tarfile's default is one 10 KiB record, so passing
+# over the 12.7 GiB the tarball decompresses to is ~1.3 million small reads,
+# and the Python per read, not liblzma, set the pace (see _extract_members).
+_TAR_READ = 1 << 20
 
 
 def _neutron_subset() -> tuple[list[tuple[str, int, int, float]], list[str]]:
@@ -159,8 +166,6 @@ def _neutron_subset() -> tuple[list[tuple[str, int, int, float]], list[str]]:
 def _ensure_neutron_files(raw: Path) -> Path:
     """Extract the subset's HDF5 members from the verified tarball into the
     raw cache (idempotent); returns the library directory."""
-    import tarfile
-
     rows, thermal = _neutron_subset()
     lib_dir = raw / _ENDF_TAR_PREFIX
     members = [f"{_ENDF_TAR_PREFIX}/neutron/{name}.h5" for name, *_ in rows]
@@ -168,14 +173,99 @@ def _ensure_neutron_files(raw: Path) -> Path:
     missing = [m for m in members if not (raw / m).exists()]
     if not missing:
         return lib_dir
+    name = by_name("endfb80_hdf5").filename
+    _say(f"  checking the SHA-256 of {name} before extracting…")
     tar_path = fetch.verified_path("endfb80_hdf5", raw)
-    print(f"  extracting {len(missing)} HDF5 files from {tar_path.name}…")
-    with tarfile.open(tar_path, "r:xz") as tf:
-        tf.extractall(raw, members=[tf.getmember(m) for m in missing])
-    still = [m for m in missing if not (raw / m).exists()]
-    if still:
-        raise RuntimeError(f"tarball is missing members: {still[:5]}")
+    size = tar_path.stat().st_size
+    _say(
+        f"  extracting {len(missing)} HDF5 files from {tar_path.name} in one "
+        f"pass over {size / (1 << 30):.1f} GiB (minutes; progress every 5%)"
+    )
+    with open(tar_path, "rb") as f:
+        _extract_members(f, raw, missing, total_bytes=size)
     return lib_dir
+
+
+def _say(msg: str) -> None:
+    """print, flushed: a long step's progress must show even when piped."""
+    print(msg, flush=True)
+
+
+def _extract_members(
+    fileobj,
+    dest_dir: Path,
+    wanted: list[str],
+    *,
+    total_bytes: int | None = None,
+    log=_say,
+):
+    """Extract the named regular files from an xz tarball in ONE forward pass.
+
+    STREAM mode ("r|xz"), not "r:xz", and the reason is the whole function:
+    an xz stream can only be decompressed forwards, so a random-access tarfile
+    asked for members out of archive order - `missing` is in (Z, A) order -
+    rewinds to the start and decompresses again for every backward step. Over
+    the 3.4 GB ENDF/B-VIII.0 tarball that wrote 5 of 41 files in 24 minutes
+    (plan.txt, P4). Stream mode cannot seek backwards at all, which is what
+    makes "one pass" a property of the code rather than of the member order.
+
+    Threads cannot help: the tarball is ONE xz block (`xz -l`: 1 stream, 1
+    block, 12.7 GiB uncompressed), and a block decompresses only from its
+    start, on one core, in every tool. Measured on one 4-core Linux box,
+    2026-09-25: `xz -dc` alone 239 s, GNU tar 260 s, this function 270 s
+    (701 s with tarfile's default 10 KiB reads, hence `_TAR_READ`).
+
+    Each file is written to `<name>.part` and renamed, so an interrupted run
+    never leaves a truncated .h5 that the next run's exists() check accepts.
+    Destinations are built from `wanted`, never from the archive's own names.
+
+    PROGRESS: a line as each wanted file STARTS, numbered out of the total;
+    and, given `total_bytes`, a line each time another 5% of the compressed
+    archive has been read - most of the pass is spent passing over members
+    nobody asked for, and without it the run goes silent for minutes.
+    """
+    import tarfile
+    import time
+
+    n, left, start = len(wanted), set(wanted), time.monotonic()
+    next_pct = 5
+
+    def heartbeat() -> None:
+        nonlocal next_pct
+        if not total_bytes:
+            return
+        pct = 100 * fileobj.tell() // total_bytes
+        if pct < next_pct:
+            return
+        log(
+            f"    ... {pct}% of the archive read, {n - len(left)}/{n} files "
+            f"done, {time.monotonic() - start:.0f} s"
+        )
+        next_pct = (pct // 5 + 1) * 5
+
+    with tarfile.open(fileobj=fileobj, mode="r|xz", bufsize=_TAR_READ) as tf:
+        for member in tf:
+            heartbeat()
+            if member.name not in left:
+                continue
+            if not member.isfile():
+                raise RuntimeError(f"tarball member {member.name} is not a file")
+            log(f"    [{n - len(left) + 1:>{len(str(n))}}/{n}] {member.name}")
+            dest = dest_dir.joinpath(*member.name.split("/"))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            part = dest.with_name(dest.name + ".part")
+            try:
+                with tf.extractfile(member) as src, open(part, "wb") as out:
+                    shutil.copyfileobj(src, out, 1 << 20)
+                part.replace(dest)
+            finally:
+                part.unlink(missing_ok=True)
+            left.discard(member.name)
+            if not left:
+                break
+    if left:
+        raise RuntimeError(f"tarball is missing members: {sorted(left)[:5]}")
+    log(f"    done: {n}/{n} files in {time.monotonic() - start:.0f} s")
 
 
 def cmd_build_neutron(root: Path) -> None:
