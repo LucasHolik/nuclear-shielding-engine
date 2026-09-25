@@ -51,7 +51,7 @@
 #         conda create -n nse python=3.12 && conda activate nse
 #         pip install -e "tools/data_pipeline[test]"
 #         scripts/ci-linux.sh pipeline
-#     With the env active its python3 is the default; otherwise set
+#     While the env is active the job runs its python; otherwise set
 #     PYTHON=<path> (a relative path resolves against the repo root). The job
 #     REFUSES another Python, or a numpy,
 #     openmc or endf other than the pin, rather than running under it, on
@@ -313,7 +313,13 @@ run_pipeline() {
   # NAMES, so they could have drifted apart in green. What stays here is only
   # this script's business: which interpreter, and saying so when it does not
   # exist.
-  local py="${PYTHON:-python3}"
+  # An ACTIVE conda env's own python, when PYTHON is unset - not whatever
+  # `python3` comes first on PATH, which a shell start-up file that re-adds
+  # Homebrew (or any other Python) after conda can make a different one.
+  # Measured on a Mac: `(nse)` active, and `python3` was Homebrew's 3.14.
+  local default_py=python3
+  [ -n "${CONDA_PREFIX:-}" ] && default_py="$CONDA_PREFIX/bin/python"
+  local py="${PYTHON:-$default_py}"
   command -v "$py" >/dev/null 2>&1 || {
     echo "ci-linux.sh: pipeline needs a Python interpreter ('$py' not found)" >&2
     echo "           (set PYTHON=<path> to choose one)" >&2
