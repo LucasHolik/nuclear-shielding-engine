@@ -17,7 +17,7 @@ binaries from scratch with the commands below, on any platform (asserted by
 ## Setup
 
 ```sh
-python -m venv .venv && source .venv/bin/activate
+conda create -n nse python=3.12 && conda activate nse
 pip install -e "tools/data_pipeline[test]"
 ```
 

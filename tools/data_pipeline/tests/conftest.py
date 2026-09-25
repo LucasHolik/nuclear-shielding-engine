@@ -140,7 +140,10 @@ DECLARED_SKIP_REASONS = (
 # 2026-09-24, Phase 10 P4b-B1, same configuration and pins: 427 passed, 10
 # skipped. The 6 additions are test_relaxation_reader.py's (a missing tertiary
 # subshell is radiative under either pandas), which need the installed package.
-PASSED_FLOOR = 427
+# 2026-09-25, the remedies move to one conda recipe, same configuration: 429
+# passed, 10 skipped. test_run_suite.py's two per-OS remedy cases became one
+# case per OS (three) plus the Windows-only one - two more.
+PASSED_FLOOR = 429
 
 
 @pytest.fixture(scope="session")
