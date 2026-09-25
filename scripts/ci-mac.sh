@@ -35,18 +35,16 @@
 # installs with no compiler. Set PYTHON=<path> to choose it; the default is
 # `python3`, and a relative path resolves against the repo root. The STOCK
 # `python3` is the Command Line Tools' 3.9 and is REFUSED with the remedy -
-# that is the intended first run, not a bug. Two routes past it: ACTIVATE an
-# environment that already satisfies the pins (a conda env with Python 3.12,
-# numpy 2.5.3, openmc 0.15.3 and endf 0.1.12, whose python3 then comes first
-# on PATH - the job refuses any other openmc, so an env built for openmc 0.13.3
-# needs updating), or build a venv from the repo root - Homebrew's Python is
-# externally managed (PEP 668), so pip will not install into it directly, and
-# pip builds openmc from a git tag, so `git` must be on PATH:
-#     brew install python@3.12
-#     python3.12 -m venv .venv && .venv/bin/pip install -e "tools/data_pipeline[test]"
-#     PYTHON=.venv/bin/python scripts/ci-mac.sh pipeline
-# (.venv/ is gitignored.) It also needs the committed binaries fetched
-# (`git lfs pull`), not their LFS pointers.
+# that is the intended first run, not a bug. The route past it is a conda env,
+# from the repo root (pip builds openmc from a git tag, so `git` must be on
+# PATH); while it is active the job runs its python ($CONDA_PREFIX/bin/python),
+# whatever `python3` is first on PATH:
+#     conda create -n nse python=3.12 && conda activate nse
+#     pip install -e "tools/data_pipeline[test]"
+#     scripts/ci-mac.sh pipeline
+# An existing env built for openmc 0.13.3 is refused until that install is
+# re-run. It also needs the committed binaries fetched (`git lfs pull`), not
+# their LFS pointers.
 #
 # Build dirs are nested under build-ci/ (build-ci/mac*), matching the
 # gitignored build*/ pattern, so this never clobbers build/ or build-debug/
@@ -242,7 +240,13 @@ run_pipeline() {
   # other runner, because `ci parity` compares job NAMES and five copies of
   # those checks could drift apart in green. What is this script's own is
   # which interpreter, and saying so when it does not exist.
-  local py="${PYTHON:-python3}"
+  # An ACTIVE conda env's own python, when PYTHON is unset - not whatever
+  # `python3` comes first on PATH, which a shell start-up file that re-adds
+  # Homebrew (or any other Python) after conda can make a different one.
+  # Measured on a Mac: `(nse)` active, and `python3` was Homebrew's 3.14.
+  local default_py=python3
+  [ -n "${CONDA_PREFIX:-}" ] && default_py="$CONDA_PREFIX/bin/python"
+  local py="${PYTHON:-$default_py}"
   command -v "$py" >/dev/null 2>&1 || {
     echo "ci-mac.sh: pipeline needs a Python interpreter ('$py' not found)" >&2
     echo "           (set PYTHON=<path> to choose one; see --help)" >&2

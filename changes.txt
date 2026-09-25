@@ -230,6 +230,50 @@ caught it; that is a new check outside P4's scope and was suggested as a
 separate task.
 
 
+FOLLOW-UP (2026-09-25): CONDA, NOT venv, IN THE INSTRUCTIONS
+-----------------------------------------------------------
+
+At Lucas's request every how-to that built a venv now builds a conda env
+(Miniconda), with one recipe on every OS:
+
+    conda create -n nse python=3.12 && conda activate nse
+    pip install -e "tools/data_pipeline[test]"
+    scripts/ci-<os> pipeline         (the active env's python is the default)
+
+Changed: run_suite.py's remedy (now one function body, with only the runner's
+name differing by OS, plus the Anaconda Prompt and native-arm64 notes on
+Windows; the unused `pins` argument went with it), its tests (a case per OS,
+floor 427 -> 429), the headers and help of ci-linux.sh, ci-mac.sh and
+ci-windows.bat, scripts/README.md, and the pipeline README's Setup. The
+Homebrew / PEP 668 route is gone with the venv. Unchanged, deliberately:
+scripts/agents/setup-cloud-env.sh still builds `.venv`, because a cloud
+container has no conda and that script is for agents, not people; the
+historical records in plan.txt and plan_finished.txt say what was run then.
+Verified: the wrapper's cases 33 passed; the suite in the CI configuration
+429 passed, 10 skipped; `ci parity`, lint. NOT run: the conda recipe itself,
+on any machine - there is no conda in this container.
+
+FOLLOW-UP (2026-09-25): THE RUNNERS USE THE ACTIVE CONDA ENV'S PYTHON
+--------------------------------------------------------------------
+
+Found by Lucas on his Mac, running the conda recipe above: with `(nse)`
+active, `scripts/ci-mac.sh pipeline` ran Homebrew's Python 3.14 and was
+refused. The runners took plain `python3` from PATH, and his shell puts
+Homebrew's ahead of the active env's - so the instructions' "the active env's
+python is the default" was not true there. (His checkout also predated the
+conda commit, which is why the refusal still printed the venv remedy.)
+
+Now, when PYTHON is unset and a conda env is active, ci-mac.sh and ci-linux.sh
+run `$CONDA_PREFIX/bin/python` and ci-windows.bat runs
+`%CONDA_PREFIX%\python.exe`; PYTHON= still overrides, and with no env active
+nothing changes. The wording in the three runners, scripts/README.md and the
+wrapper's remedy says so; docs/edge_cases.txt has the entry. Checked on Linux
+with a fake active env whose python differs from PATH's python3 (3.12 vs
+3.11): ci-linux.sh and a uname-shimmed ci-mac.sh both ran the env's
+interpreter (439 passed, raw data present); a CONDA_PREFIX with no python
+gives the runner's "not found" message; PYTHON= wins. NOT verified: a real
+Mac, or ci-windows.bat anywhere (no cmd here).
+
 HOW IT WAS VERIFIED (this session, Linux x86-64 container, Python 3.12.3)
 ------------------------------------------------------------------------
 

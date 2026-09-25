@@ -45,14 +45,15 @@
 #   - for pipeline: Python 3.12, the ONE version the package declares
 #     (tools/data_pipeline/pyproject.toml, Phase 10 P4-D1), with the package's
 #     whole dependency set installed - openmc included, since Phase 10 P4a,
-#     because from openmc 0.15.1 it installs with no compiler. A venv from the
-#     repo root is simplest (pip builds openmc from a git tag, so `git` must be
-#     on PATH):
-#         python3.12 -m venv .venv
-#         .venv/bin/pip install -e "tools/data_pipeline[test]"
-#         PYTHON=.venv/bin/python scripts/ci-linux.sh pipeline
-#     Set PYTHON=<path> to choose the interpreter (a relative path resolves
-#     against the repo root). The job REFUSES another Python, or a numpy,
+#     because from openmc 0.15.1 it installs with no compiler. A conda env,
+#     from the repo root (pip builds openmc from a git tag, so `git` must be on
+#     PATH):
+#         conda create -n nse python=3.12 && conda activate nse
+#         pip install -e "tools/data_pipeline[test]"
+#         scripts/ci-linux.sh pipeline
+#     While the env is active the job runs its python; otherwise set
+#     PYTHON=<path> (a relative path resolves against the repo root). The job
+#     REFUSES another Python, or a numpy,
 #     openmc or endf other than the pin, rather than running under it, on
 #     format.sh's precedent: a suite that passes on 3.13 or numpy 2 is not
 #     evidence about the environment this package declares. The checks are
@@ -312,7 +313,13 @@ run_pipeline() {
   # NAMES, so they could have drifted apart in green. What stays here is only
   # this script's business: which interpreter, and saying so when it does not
   # exist.
-  local py="${PYTHON:-python3}"
+  # An ACTIVE conda env's own python, when PYTHON is unset - not whatever
+  # `python3` comes first on PATH, which a shell start-up file that re-adds
+  # Homebrew (or any other Python) after conda can make a different one.
+  # Measured on a Mac: `(nse)` active, and `python3` was Homebrew's 3.14.
+  local default_py=python3
+  [ -n "${CONDA_PREFIX:-}" ] && default_py="$CONDA_PREFIX/bin/python"
+  local py="${PYTHON:-$default_py}"
   command -v "$py" >/dev/null 2>&1 || {
     echo "ci-linux.sh: pipeline needs a Python interpreter ('$py' not found)" >&2
     echo "           (set PYTHON=<path> to choose one)" >&2

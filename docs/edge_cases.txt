@@ -1510,6 +1510,20 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   skips in CI. The two rebuild files still skip there, for the raw evaluated
   data alone, which CI never fetches (plan.txt D3).]
 
+* Phase 10 P4 follow-up, 2026-09-25 (THE PIPELINE RUNNERS PREFER THE ACTIVE
+  CONDA ENV'S PYTHON TO THE `python3` ON PATH): with PYTHON unset and
+  CONDA_PREFIX set, ci-mac.sh and ci-linux.sh run `$CONDA_PREFIX/bin/python`
+  and ci-windows.bat `%CONDA_PREFIX%\python.exe`. WHY: on Lucas's Mac, with
+  `(nse)` active, `python3` on PATH was Homebrew's 3.14 - a start-up file can
+  re-add another Python ahead of the env's - so the job ran an interpreter the
+  user had not chosen and refused it. ACCEPTABLE because it only changes the
+  DEFAULT: PYTHON= still wins, no env active means the old `python3`, and the
+  wrapper still refuses whatever it is handed if it does not match the pins,
+  so a wrong env is a refusal with a remedy, never a quiet run. An env with no
+  python in it gives the runner's "not found" message. Pinned by nothing but
+  this entry and the runners' comments - it is shell in three copies, and the
+  one-line report names the interpreter that ran.
+
 * Phase 10 P3, 2026-09-24 (A UTF-8 FILE READ UNDER WINDOWS' CODE PAGE DECODES
   SILENTLY INTO THE WRONG TEXT, SO EVERY TEXT READ AND WRITE IN THE PIPELINE
   NAMES ITS ENCODING): Python's text I/O with no `encoding=` uses the LOCALE's
