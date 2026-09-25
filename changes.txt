@@ -84,7 +84,8 @@ a fresh `--only-binary=:all:` install and compared with the committed tree:
 The raw inputs were fetched from sources.py's URLs, and all four SHA-256
 checksums matched the pinned ones. The 41-file ENDF/B-VIII.0 subset was
 extracted with GNU tar (the pipeline's own tarfile extraction is far slower -
-a separate defect, handed off at design time, not fixed here).
+a separate defect, handed off at design time, not fixed here). [FIXED
+2026-09-25: "THE ENDF SUBSET EXTRACTS IN ONE PASS", below.]
 
 
 P4a - WHAT CHANGED
@@ -313,13 +314,20 @@ WHAT IS NOT DONE
     pipeline`; the native arm64 install on the Windows-on-ARM VM; and a
     dispatch of `jobs=pipeline`, `platforms=all`, which now covers five
     labels.
+    [AMENDED 2026-09-25: all four local arms have run since, on the np.interp
+    fix - see "LUCAS'S PLATFORM RUNS", below. The hosted dispatch has not.]
   * THE UCRT's strtod IS STILL UNMEASURED (P4-O3). The corpus test has never
     been seen red with a real parser, because glibc's strtod is correctly
     rounded. The Windows rebuild is its real test; if it goes red, that is a
     finding, not a flake and not a case for a platform skip.
+    [AMENDED 2026-09-25: Lucas's Windows x86-64 run after a full `data_pipeline
+    all` rebuild passed. Whether it had 0 skipped - i.e. whether the rebuild
+    checks, and so this measurement, really ran - is not yet recorded.]
   * `scripts/ci-linux-docker.sh pipeline` was not run (P4-O5). The image now
     fetches openmc from git at build time, and P3 found the build container
     cannot reach the network through the session's proxy.
+    [AMENDED 2026-09-25: run by Lucas on his Mac with --rebuild-image, i.e. on
+    Linux arm64, and passed.]
   * openmc 0.16.0 is recorded in FW-1, not scheduled. Whether that residue
     keeps FW-1 open or gets an entry of its own is Lucas's call.
   * The wrapper checks numpy, openmc and endf but not pandas (P4-D5 named
@@ -361,6 +369,7 @@ pipeline` in the CI configuration (no raw data), 430 passed / 10 skipped, floor
 ok; `ci-linux.sh lint` green. No CI file changed, so `ci parity` was not
 re-run; the raw-data configuration was not run either. NOT verified: the
 two arm64 machines themselves; (e) and (h) stay open until Lucas re-runs them.
+[AMENDED: he did, and both passed - "LUCAS'S PLATFORM RUNS", below.]
 The hosted ubuntu-24.04-arm leg probably fuses too (gcc contracts by default
 on AArch64), but no hosted run was looked at.
 
@@ -470,3 +479,34 @@ manifests differing only in `generated` and `pipeline` (text diff), no stray
 (no EPICS raw data in this container), so photon, electron and relaxation
 went through the same code path but were not rebuilt; the header and report
 writers were not run for real either (their tests cover the rendering).
+
+FOLLOW-UP (2026-09-25): LUCAS'S PLATFORM RUNS
+--------------------------------------------
+
+Reported by Lucas in the session, on this branch after the np.interp fix.
+The macOS and Windows-on-ARM environments are the conda envs whose version
+line he pasted with the first, red runs (Python 3.12.14, numpy 2.5.3, openmc
+0.15.3, endf 0.1.12); the Docker run uses the image's own environment:
+  * macOS arm64, `scripts/ci-mac.sh pipeline` - passed;
+  * Windows on ARM, `scripts\ci-windows.bat pipeline` - passed;
+  * Linux arm64, `scripts/ci-linux-docker.sh --rebuild-image pipeline` on the
+    Mac - passed; the first run of that runner's job since the image gained
+    openmc (P4-O5);
+  * Windows x86-64 and Linux x86-64, `python -m data_pipeline all` (fetch,
+    extract, full rebuild), `git reset --hard`, then the pipeline job - both
+    passed.
+The pass counts and skip lines were not pasted into the session, so they are
+not recorded here; plan.txt's V-P10d record says what stays open until they
+are (chiefly whether each run had 0 skipped, which is what says the rebuild
+checks ran). Lucas also reported the new one-pass extraction as much faster
+on his Mac than before; not timed there.
+
+ON THE ORDER OF EXTRACTION, since it was asked: the one-pass code picks no
+order. It takes each wanted file as the pass reaches it, and that is the only
+order a single forward read of an xz stream can have - any other would need a
+rewind, which is exactly what made the old code slow. What can vary is where
+the pass STOPS: it stops after the last wanted file, which on this tarball is
+neutron/Ca43.h5, reached after the 95% mark (the progress run above: 95% at
+256 s, done at 268 s). So the pass covers nearly the whole archive, and no
+order of our choosing could shorten that - the archive's layout is upstream's
+and pinned by its hash.
