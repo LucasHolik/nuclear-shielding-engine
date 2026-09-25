@@ -2136,6 +2136,22 @@ THE GATE, ARM BY ARM, as run in this session.
              `jobs=pipeline`, `platforms=all` would answer (f) and (i) at once
              - but (f) asked about the P4a stack, and whether a P4b run counts
              for it is Lucas's call.
+  V-P10d(e), (h)  RUN BY LUCAS 2026-09-25, RED ON ONE CASE, FIXED, NOT YET
+             RE-RUN. The macOS arm64 conda env (Python 3.12.14, numpy 2.5.3,
+             openmc 0.15.3, endf 0.1.12) and the Windows-on-ARM one (the same,
+             reporting ARM64) both installed, and `ci-mac.sh pipeline` /
+             `ci-windows.bat pipeline` gave 438 passed / 1 failed and 428
+             passed / 10 skipped / 1 failed. The one failure on both was
+             test_canonical.py's "canonical.interp within an ulp of
+             np.interp": those arm64 wheels contract np.interp's
+             `slope*(x - xp) + fp` into an FMA, which near cancellation is up
+             to 241 ulps from the separately rounded form on that grid
+             (docs/edge_cases.txt). A defect in the TEST's assumption, not in
+             canonical.interp - no writer uses np.interp, and the committed-
+             binary and corpus checks passed on both hosts. The case is now
+             two: canonical.interp against an exact-rational reference, bit
+             for bit; np.interp as either rounding, bit for bit. Floor 429 ->
+             430. (e) and (h) close when both runners are green on the fix.
 
 P4a's ONE DEFECT, FOUND WHILE EDITING P4b AND FIXED BEFORE IT. P4a's new
 install step was `run: pip install --only-binary=:all: -e "..."` - a plain YAML

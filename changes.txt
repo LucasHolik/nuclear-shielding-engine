@@ -324,3 +324,42 @@ WHAT IS NOT DONE
     keeps FW-1 open or gets an entry of its own is Lucas's call.
   * The wrapper checks numpy, openmc and endf but not pandas (P4-D5 named
     those three); the rebuild is what would catch a pandas that moved a byte.
+
+FOLLOW-UP (2026-09-25): np.interp IS FUSED ON THE ARM64 WHEELS
+-------------------------------------------------------------
+
+Found by Lucas running V-P10d (e) and (h): `scripts/ci-mac.sh pipeline` on
+macOS arm64 and `scripts\ci-windows.bat pipeline` on Windows on ARM both
+installed cleanly and went red on exactly one case,
+test_canonical.py::test_interp_matches_np_interp_within_an_ulp.
+
+Cause: np.interp evaluates `slope*(x - xp) + fp` as one C expression, and the
+arm64 numpy 2.5.3 wheels contract it into a fused multiply-add (one rounding),
+where the x86-64 wheels round twice. Near cancellation the product's rounding
+error is many ulps of the result - up to 241 on the test's grid - so "within
+one ulp" could only hold on an unfused build. Reproduced here by computing the
+single-rounding form in exact rationals: it gives the same differences as the
+failure printed (zero on the first three elements and on the two before the
+last, 1.11e-16 on the last), and 175 of 2,000 elements beyond one ulp. canonical.interp is not
+at fault; it exists precisely so no writer depends on this, and the
+committed-binary checks passed on both machines.
+
+Changed: the case is replaced by two in test_canonical.py -
+  * test_interp_is_the_separately_rounded_form_bit_for_bit: canonical.interp
+    against an exact-rational reference that rounds each step, bit for bit (a
+    host-independent check the old case never made);
+  * test_interp_matches_np_interp_fused_or_not: np.interp gives, per element
+    and bit for bit, either the separately rounded or the fused form.
+Driven both ways with np.interp replaced: the fused and mixed answers pass
+(the old case failed them), a one-ulp nudge fails (the old case passed it),
+and a fused canonical.interp fails the first case. canonical.interp's
+docstring, the floor (429 -> 430), docs/edge_cases.txt and plan.txt's V-P10d
+record were updated.
+
+Verified here (Linux x86-64, Python 3.12, numpy 2.5.3): `ci-linux.sh
+pipeline` in the CI configuration (no raw data), 430 passed / 10 skipped, floor
+ok; `ci-linux.sh lint` green. No CI file changed, so `ci parity` was not
+re-run; the raw-data configuration was not run either. NOT verified: the
+two arm64 machines themselves; (e) and (h) stay open until Lucas re-runs them.
+The hosted ubuntu-24.04-arm leg probably fuses too (gcc contracts by default
+on AArch64), but no hosted run was looked at.
