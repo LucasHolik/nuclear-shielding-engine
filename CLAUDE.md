@@ -222,12 +222,11 @@ and do not let it drift from the code.
   the host's libm, numpy's per-CPU SIMD kernels and numpy's compiler produce -
   P1's 4-ulp tolerance and `canonical.py`'s binary64 assumption both - so
   `ubuntu-24.04-arm` was the first mechanical test of either anywhere off
-  x86-64. With ONE hole, written down at the job: no `windows-11-arm`, because
-  the pinned numpy 1.26.4 has no win_arm64 wheel (the first numpy with one is
-  2.3.0, past the numpy-2 ABI boundary the pin exists for), and the three ways
-  round it - an emulated x64 Python wearing the arm64 label, a from-source
-  numpy nobody ships, relaxing the pin - are all worse than the gap; it closes
-  with future_work.txt FW-1 Part A path (b). AArch64 is not decoration here: it is the
+  x86-64. It runs on all five labels with no exception - `windows-11-arm`
+  included since Phase 10 P4b moved numpy and pandas to releases with win_arm64
+  wheels (future_work.txt FW-1 Part A) - and since P4a it also runs the ENDF
+  float-parse corpus, the host C runtime's strtod against a correctly rounded
+  reference, on every one of those C runtimes. AArch64 is not decoration here: it is the
   architecture that broke `catch_discover_tests` on a non-ASCII test name (the
   ASCII rule above), which parses fine on x86-64 — a class of defect a
   single-architecture matrix is structurally blind to. Parity stays per **OS**,

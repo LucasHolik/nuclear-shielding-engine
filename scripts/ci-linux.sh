@@ -19,7 +19,8 @@
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries, with no openmc (~10 s)
+#                      committed binaries, in the package's whole declared
+#                      environment, openmc included (~13 s)
 #
 # Build dirs are nested under build-ci/ (build-ci/linux*), matching the
 # gitignored build*/ pattern, so this never clobbers build/ or build-debug/
@@ -41,14 +42,18 @@
 #         pip install libclang==18.1.1 && sudo apt-get install -y clang
 #     Set CLANG=<path> to point at a clang, or NSE_CLANG_RESOURCE_DIR=<dir> to
 #     name its resource directory outright.
-#   - for pipeline: a Python the package declares support for (>= 3.10, < 3.13
-#     — tools/data_pipeline/pyproject.toml) with numpy and pytest, and NOT
-#     openmc, which does not install on every platform and which none of the
-#     cases this job runs needs:
-#         pip install numpy==1.26.4 pytest
+#   - for pipeline: Python 3.12, the ONE version the package declares
+#     (tools/data_pipeline/pyproject.toml, Phase 10 P4-D1), with the package's
+#     whole dependency set installed - openmc included, since Phase 10 P4a,
+#     because from openmc 0.15.1 it installs with no compiler. A venv from the
+#     repo root is simplest (pip builds openmc from a git tag, so `git` must be
+#     on PATH):
+#         python3.12 -m venv .venv
+#         .venv/bin/pip install -e "tools/data_pipeline[test]"
+#         PYTHON=.venv/bin/python scripts/ci-linux.sh pipeline
 #     Set PYTHON=<path> to choose the interpreter (a relative path resolves
-#     against the repo root). The job REFUSES a version outside the declared
-#     range, or a numpy other than the pin, rather than running under it, on
+#     against the repo root). The job REFUSES another Python, or a numpy,
+#     openmc or endf other than the pin, rather than running under it, on
 #     format.sh's precedent: a suite that passes on 3.13 or numpy 2 is not
 #     evidence about the environment this package declares. The checks are
 #     tools/data_pipeline/tests/run_suite.py's, shared by every runner. It also needs the committed binaries
@@ -300,12 +305,13 @@ run_pipeline() {
   #
   # THE ENVIRONMENT CHECKS ARE ONE FILE TOO, since Phase 10 P3-D5:
   # tools/data_pipeline/tests/run_suite.py refuses an interpreter outside the
-  # range pyproject.toml declares, a numpy other than its pin and a missing
-  # pytest, says what it is about to test in one line, and runs the suite with
-  # the tree on PYTHONPATH. Written out here they were written out in five
-  # places in two shell languages, and `ci parity` compares job NAMES, so they
-  # could have drifted apart in green. What stays here is only this script's
-  # business: which interpreter, and saying so when it does not exist.
+  # range pyproject.toml declares, a numpy, openmc or endf other than its pin
+  # and a missing pytest, says what it is about to test in one line, and runs
+  # the suite with the tree on PYTHONPATH. Written out here they were written
+  # out in five places in two shell languages, and `ci parity` compares job
+  # NAMES, so they could have drifted apart in green. What stays here is only
+  # this script's business: which interpreter, and saying so when it does not
+  # exist.
   local py="${PYTHON:-python3}"
   command -v "$py" >/dev/null 2>&1 || {
     echo "ci-linux.sh: pipeline needs a Python interpreter ('$py' not found)" >&2

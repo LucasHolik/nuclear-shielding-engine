@@ -61,7 +61,7 @@ def _one_minus_mu_rows(bf, z):
     for i in range(len(e_inc)):
         m = mu[off[i] : off[i + 1]]
         p = pdf[off[i] : off[i + 1]]
-        omc.append(float(np.trapz((1.0 - m) * p, m) / np.trapz(p, m)))
+        omc.append(float(np.trapezoid((1.0 - m) * p, m) / np.trapezoid(p, m)))
     return np.asarray(e_inc), np.asarray(omc)
 
 

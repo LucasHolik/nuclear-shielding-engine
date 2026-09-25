@@ -76,7 +76,7 @@ def test_angular_pdf_is_normalised(electron):
             assert mu[0] >= -1.0 - 1e-9 and mu[-1] <= 1.0 + 1e-9
             assert np.all(pdf >= 0.0)
             assert np.all(np.diff(mu) > 0.0)
-            assert np.trapz(pdf, mu) == pytest.approx(1.0, rel=0.02)
+            assert np.trapezoid(pdf, mu) == pytest.approx(1.0, rel=0.02)
 
 
 def test_transport_cross_section_bounded(electron):
@@ -92,8 +92,8 @@ def test_transport_cross_section_bounded(electron):
         e_el = electron.get(z, TABLE_ELASTIC_LARGE, binfmt.COMP_E)
         s_el = electron.get(z, TABLE_ELASTIC_LARGE, binfmt.COMP_VALUE)
         for (mu, pdf), energy in zip(dists, e_inc):
-            mass = np.trapz(pdf, mu)
-            one_minus_mu = np.trapz((1.0 - mu) * pdf, mu) / mass
+            mass = np.trapezoid(pdf, mu)
+            one_minus_mu = np.trapezoid((1.0 - mu) * pdf, mu) / mass
             assert 0.0 <= one_minus_mu <= 2.0 + 1e-9
             if e_el[0] <= energy <= e_el[-1]:
                 sigma_el = np.exp(np.interp(np.log(energy), np.log(e_el), np.log(s_el)))

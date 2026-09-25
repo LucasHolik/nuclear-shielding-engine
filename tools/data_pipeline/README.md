@@ -21,53 +21,50 @@ python -m venv .venv && source .venv/bin/activate
 pip install -e "tools/data_pipeline[test]"
 ```
 
-openmc is installed from the GitHub source tree at pinned tag `v0.13.3`
-(it is not on PyPI; 0.13.x installs as pure Python and we only use
-`openmc.data`, never the transport binary). numpy/scipy/pandas are pinned to
-the newest versions compatible with that tag.
+The package declares **one Python, 3.12** (`requires-python = ">=3.12, <3.13"`,
+Phase 10 P4-D1): the one minor every pinned dependency accepts, and the one the
+`pipeline` CI job tests on every platform.
 
-### Platform support (known limitation — pipeline only)
+openmc is installed from the GitHub source tree at pinned tag `v0.15.3` (it is
+not on PyPI, so pip builds it from git and needs `git` on `PATH`; we only use
+`openmc.data`, never the transport binary). From 0.15.1 that build is **pure
+Python**: openmc's Cython extensions are gone, and its ENDF-6 float parse lives
+in the `endf` package, which ships wheels. Every pin in `pyproject.toml` carries
+its reason at the pin — pinned exactly is what can change a stored number
+(openmc, endf) or what the suite's claims were measured under (numpy, pandas);
+scipy, h5py and openmc's other imports are unpinned, and the determinism
+rebuild is the check that that line is drawn in the right place.
 
-This pipeline currently installs cleanly on **Linux and macOS** (including
-Apple Silicon / arm64). It does **not** install on **Windows**, and **ARM
-Windows** (e.g. a Windows VM on an Apple-Silicon Mac) is the worst case: the
-pinned scientific stack (`numpy==1.26.4`, `h5py`, `lxml`, `scipy`, `pandas`)
-has few or no prebuilt `win-arm64` wheels on PyPI, so pip falls back to
-compiling from source — which needs an MSVC toolchain and HDF5 dev libraries
-and generally fails.
+### Platform support
 
-Plain **x86-64 Windows fails too**, and this sentence used to guess otherwise
-("fares a little better"). Measured 2026-08-05 on Python 3.12 + MSVC 14.51:
-`pip install` dies compiling `openmc/data/reconstruct.c` with `error C2440:
-cannot convert from '__pyx_t_double_complex' to '_Dcomplex'` — the Cython/MSVC
-complex-number incompatibility (MSVC has no C99 `_Complex`). `h5py` is not
-involved. Because `openmc` is pinned to a **git tag**, pip has no wheel to fall
-back on and must compile it on every platform, so this is not an ARM-wheel
-problem: it hits x86-64 as well. See `future_work.txt` FW-1.
+Since Phase 10 P4a (`future_work.txt` FW-1 Part A) the pipeline **installs with
+no C compiler and no HDF5 development libraries** on **Linux** (x86-64 and
+aarch64), **macOS** (Apple Silicon) and **Windows x86-64** — and, since stage
+P4b, **Windows on ARM**: every dependency arrives as a wheel, and openmc itself
+is pure Python. The CI job installs it with `--only-binary=:all:` on all five
+hosted runners, and
+`tests/test_openmc_install.py` asserts that the installed openmc contains no
+compiled extension module — so "no compiler" is checked, not inferred from a
+green install on a runner that happens to have MSVC.
 
-**The test suite is not affected.** Installing the package is what fails; the
-suite needs only `numpy==1.26.4`, `pytest` and the tree on `PYTHONPATH`, and it
-runs natively on Windows x86-64 — `scripts\ci-windows.bat pipeline` and the
-hosted `windows-latest` job (Phase 10 P3). The one platform it cannot run on
-natively is Windows on ARM, for the wheel reason above: `numpy==1.26.4` has no
-`win_arm64` wheel (the first numpy with one is 2.3.0, past the numpy-2 ABI
-boundary the pin exists for), so there it runs only under an emulated x64
-Python, which tests the x64 C runtime, and the hosted matrix has no
-`windows-11-arm` arm.
+Until then it did not install on Windows at all. Measured 2026-08-05 on Python
+3.12 + MSVC 14.51, openmc 0.13.3's `pip install` died compiling
+`openmc/data/reconstruct.c` (`error C2440: cannot convert from
+'__pyx_t_double_complex' to '_Dcomplex'` — MSVC has no C99 `_Complex`). That
+file does not exist from openmc 0.15.1 on; `h5py` was never the problem (it has
+wheels for every platform here, `win_arm64` included).
 
-**This blocks nothing.** The pipeline is offline, regeneration-only tooling;
-the engine, tests, and GUI read only the committed `data/processed/*.bin`
-files. You never need Python to build, test, run, or ship the project. If you
-*do* want to regenerate the data on a Windows machine, run the pipeline under
-**WSL2** (Linux) or in a Linux container instead of native Windows — or simply
-run it on the Mac side (osx-arm64 works).
+**Windows on ARM** was the last platform, and stage P4b closed it: the old pins
+`numpy==1.26.4` and `pandas==2.2.3` had no `win_arm64` wheel (the first numpy
+with one is 2.3.0), so there the package installed only into an emulated x64
+Python. P4b moved them to numpy 2.5.3 and pandas 3.0.6 — the newest releases
+with a cp312 wheel on all five platforms — after the suite and a byte-for-byte
+rebuild had been re-run under them. Use the native arm64 Python 3.12.
 
-> FUTURE GOAL: make the whole stack — pipeline included — build and run on
-> every platform natively (native Windows / ARM Windows). Likely paths:
-> relax the exact version pins to whatever ships `win-arm64` wheels, drop the
-> `h5py`/HDF5 dependency by reading the OpenMC HDF5 via a pure-Python or
-> wheel-only reader, or vendor the pipeline behind a small container/CLI so no
-> host Python env is needed. Tracked in rough_plan.txt.
+**This never blocked anything else.** The pipeline is offline,
+regeneration-only tooling; the engine, tests, and GUI read only the committed
+`data/processed/*.bin` files. You never need Python to build, test, run, or
+ship the project.
 
 ### The committed binaries are nobody's platform's bytes
 
@@ -86,7 +83,7 @@ and aarch64.
 
 **Writing a writer: take every log, exp, interpolation and integral from
 `canonical`.** `tests/test_canonical_arithmetic.py` scans every module on the
-path to a binary and fails on `np.log`, `np.exp`, `np.interp`, `np.trapz`, a
+path to a binary and fails on `np.log`, `np.exp`, `np.interp`, `np.trapezoid`, a
 floating reduction, `**` or `@` anywhere else, naming the file and line.
 
 **Consuming the stored logs is unchanged.** The engine, the CLI and the app bind those
@@ -151,10 +148,11 @@ from it) are gitignored and never committed.
 `neutron_thermal.bin` — the incident/thermal sublibrary split keeps each
 committed file under GitHub's 100 MB hard limit in plain git (no LFS; the
 container is multi-file-agnostic, docs/data_format.md 3.4). The neutron
-build was first produced with openmc 0.15.3 (conda-forge); the payload is
-identical under the pinned 0.13.3 (arrays are copied verbatim — asserted
-by the round-trip gate either way, and the version used is recorded in the
-manifest).
+build was produced with openmc 0.15.3 (conda-forge), which is the version
+pinned since Phase 10 P4a, so a rebuild reproduces the manifests as well as
+the payload (under the old 0.13.3 pin the payload was identical but the
+manifest's `openmc_version` was not; arrays are copied verbatim — asserted by
+the round-trip gate either way).
 
 `validate` writes `data/processed/xcom_validation_report.json` and
 `data/processed/estar_validation_report.json` and exits non-zero on gate
@@ -179,24 +177,24 @@ committed-neutron gate (`tests/test_committed_neutron.py`) needs no openmc
 — it reruns the 2200 m/s Atlas spot checks, the B10 1/v shape, and the
 distribution-sanity sweep against the committed bytes.
 
-### It runs in CI (Phase 10 P2 and P3, `future_work.txt` FW-1 Part B)
+### It runs in CI (Phase 10 P2-P4, `future_work.txt` FW-1)
 
-The `pipeline` job runs this suite on **every OS** — `ubuntu-latest`,
-`ubuntu-24.04-arm`, `macos-latest` and `windows-latest` in
-`.github/workflows/ci.yml`, and locally through `scripts/ci-linux.sh pipeline`,
-`scripts/ci-linux-docker.sh pipeline`, `scripts/ci-mac.sh pipeline` and
-`scripts\ci-windows.bat pipeline`. Not `windows-11-arm`: see _Platform support_
-above. Every caller runs the same one command,
+The `pipeline` job runs this suite on **every OS and both architectures** —
+`ubuntu-latest`, `ubuntu-24.04-arm`, `macos-latest`, `windows-latest` and (since
+P4b) `windows-11-arm` in `.github/workflows/ci.yml`, and locally through
+`scripts/ci-linux.sh pipeline`, `scripts/ci-linux-docker.sh pipeline`,
+`scripts/ci-mac.sh pipeline` and `scripts\ci-windows.bat pipeline`. Every
+caller runs the same one command,
 
 ```sh
 python tools/data_pipeline/tests/run_suite.py [pytest args]
 ```
 
-which refuses an interpreter outside `requires-python` or a numpy other than
-the pin (both read from `pyproject.toml`), prints one line naming the
-interpreter, its version, the machine and numpy's version, and runs the suite
-with the tree on `PYTHONPATH`. It is also the handiest way to run the suite by
-hand.
+which refuses an interpreter outside `requires-python`, or a numpy, openmc or
+endf other than the pin (all read from `pyproject.toml`), prints one line
+naming the interpreter, its version, the machine and the pinned packages'
+versions, and runs the suite with the tree on `PYTHONPATH`. It is also the
+handiest way to run the suite by hand.
 
 **Text I/O names its encoding** (`encoding="utf-8"`, and `newline="\n"` on a
 write), everywhere in the package and the tests, and `tests/test_text_encoding.py`
@@ -205,10 +203,17 @@ decoded the committed header's em-dash into three wrong characters and the
 suite reported the header STALE — a platform difference presented as a data
 defect (Phase 10 P3-D3, `docs/edge_cases.txt`).
 
-The job installs **`numpy==1.26.4` and `pytest` and nothing else** — in
-particular **no openmc**, whose pinned git tag pip would have to compile, which
-is FW-1 Part A above. The two openmc-dependent files - `test_determinism.py`
-and `test_neutron_roundtrip.py` - therefore skip, with their declared reasons.
+The job installs **the package's whole declared environment** — `pip install
+--only-binary=:all: -e "tools/data_pipeline[test]"`, openmc included — since
+Phase 10 P4a; until then it installed numpy and pytest alone, because openmc
+0.13.3 needed a compiler. So the job is now also the check that the package
+INSTALLS everywhere with no compiler. What newly runs there is what needs
+openmc and nothing else: the install-purity check and the ENDF float-parse
+corpus (`tests/test_endf_float_parse.py`, which compares the host C runtime's
+parse of an ENDF field against Python's correctly rounded one, bit for bit —
+the second host assumption beside `canonical`'s). `test_determinism.py` and
+`test_neutron_roundtrip.py` need the raw evaluated data too, which CI never
+fetches, so they still skip there with their declared reasons.
 
 **The suite asserts its own size**, in `tests/conftest.py`: a run in which fewer
 than `PASSED_FLOOR` cases passed, or in which any case skipped for a reason this
@@ -232,7 +237,9 @@ When you add cases, raise the floor to the honest count in the same change.
   gets a log, an exp, an interpolation or an integral (Phase 10 P5).
 - `readers.py` is the **only** module that imports openmc, and openmc is the
   only code that touches ENDF-6 — grep-enforced by
-  `tests/test_openmc_isolation.py`. We hand-parse no evaluated format, ever.
+  `tests/test_openmc_isolation.py`. Since openmc 0.15.1 reads ENDF-6 through
+  the `endf` package, the rule covers `endf` too: no package module imports
+  it, readers.py included. We hand-parse no evaluated format, ever.
   (The XCOM text files are our own committed format choice, so
   `validate_xcom.py` may parse those.)
 - the NSDB container (`binfmt.py`) is generic — named float64/u64 arrays

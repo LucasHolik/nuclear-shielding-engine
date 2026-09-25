@@ -25,13 +25,15 @@
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries, with no openmc (~10 s)
+#                      committed binaries, in the package's whole declared
+#                      environment, openmc included (~13 s)
 # This script reproduces all six inside one Ubuntu container, so you can gate
 # every push locally instead of burning GitHub minutes. The container carries
 # the PINNED formatters, so the lint job needs nothing installed on the host -
 # which is the one job where a native run can differ from CI by version. It
-# carries pipeline's numpy and pytest for the same reason, which is why a stale
-# image needs --rebuild-image (the job says so rather than failing obscurely).
+# carries pipeline's dependency set (numpy, pandas, openmc, endf, pytest) for
+# the same reason, which is why a stale image needs --rebuild-image (the job
+# says so rather than failing obscurely).
 #
 # What it does NOT cover (see docker/README.md "Caveats"):
 #   - the macOS jobs   -> run natively on a Mac:         scripts/ci-mac.sh
@@ -282,12 +284,14 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # A STALE IMAGE IS REFUSED RATHER THAN MYSTERIOUS, and this is the check
     # worth having: the host half below builds the image only when it is
     # MISSING or --rebuild-image is given, so every developer holding an image
-    # built before numpy and pytest were added to docker/Dockerfile would
-    # otherwise get `No module named pytest` from a job that is perfectly
-    # correct.
-    python3 -c 'import numpy, pytest' >/dev/null 2>&1 || {
-      echo "ci-linux-docker.sh: this image predates the pipeline job - it has" >&2
-      echo "  no numpy/pytest. Rebuild it once:" >&2
+    # built before numpy and pytest were added to docker/Dockerfile - or before
+    # openmc was, at Phase 10 P4a - would otherwise get `No module named ...`
+    # or a refusal naming a pip install the container cannot do, from a job
+    # that is perfectly correct. (Versions are run_suite.py's business below;
+    # this asks only whether the image has the packages at all.)
+    python3 -c 'import numpy, pytest, openmc' >/dev/null 2>&1 || {
+      echo "ci-linux-docker.sh: this image predates the pipeline job's current" >&2
+      echo "  environment - it has no numpy/pytest/openmc. Rebuild it once:" >&2
       echo "      scripts/ci-linux-docker.sh --rebuild-image" >&2
       exit 1
     }
@@ -295,7 +299,8 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # run_suite.py's, shared with every other runner and ci.yml (Phase 10
     # P3-D5): the interpreter against the range pyproject.toml declares - which
     # is what catches the docker/Dockerfile ubuntu bump that brings python 3.13
-    # - numpy against its pin, and the one line saying what ran. It also puts
+    # - numpy, openmc and endf against their pins, and the one line saying what
+    # ran. It also puts
     # the tree on PYTHONPATH rather than installing: the container has no
     # network to fetch a build backend with, and an editable install would
     # write egg-info into the bind-mounted tree and then vanish with the
