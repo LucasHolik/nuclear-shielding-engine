@@ -45,14 +45,15 @@
 #   - for pipeline: Python 3.12, the ONE version the package declares
 #     (tools/data_pipeline/pyproject.toml, Phase 10 P4-D1), with the package's
 #     whole dependency set installed - openmc included, since Phase 10 P4a,
-#     because from openmc 0.15.1 it installs with no compiler. A venv from the
-#     repo root is simplest (pip builds openmc from a git tag, so `git` must be
-#     on PATH):
-#         python3.12 -m venv .venv
-#         .venv/bin/pip install -e "tools/data_pipeline[test]"
-#         PYTHON=.venv/bin/python scripts/ci-linux.sh pipeline
-#     Set PYTHON=<path> to choose the interpreter (a relative path resolves
-#     against the repo root). The job REFUSES another Python, or a numpy,
+#     because from openmc 0.15.1 it installs with no compiler. A conda env,
+#     from the repo root (pip builds openmc from a git tag, so `git` must be on
+#     PATH):
+#         conda create -n nse python=3.12 && conda activate nse
+#         pip install -e "tools/data_pipeline[test]"
+#         scripts/ci-linux.sh pipeline
+#     With the env active its python3 is the default; otherwise set
+#     PYTHON=<path> (a relative path resolves against the repo root). The job
+#     REFUSES another Python, or a numpy,
 #     openmc or endf other than the pin, rather than running under it, on
 #     format.sh's precedent: a suite that passes on 3.13 or numpy 2 is not
 #     evidence about the environment this package declares. The checks are

@@ -15,7 +15,7 @@ there. This file makes it red (plan.txt P4-D6):
     `.pyd` and the ABI-tagged forms on every OS count without naming any;
   * the installed openmc and endf are the versions pyproject.toml pins, read
     from the file through run_suite.py's reader (one definition), so a stale
-    developer venv fails with a sentence rather than a mystery.
+    developer environment fails with a sentence rather than a mystery.
 
 It guards the INSTALL, not the whole dependency closure: numpy, h5py and endf
 ARE compiled code, shipped as wheels, and that is the point - FW-1 asks for no

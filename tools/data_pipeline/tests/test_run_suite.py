@@ -115,7 +115,7 @@ def test_an_interpreter_out_of_range_is_refused(version):
 
 
 def test_another_numpy_is_refused():
-    # 1.26.4 is the pin before P4b, so this is what a stale venv looks like.
+    # 1.26.4 is the pin before P4b, so this is what a stale env looks like.
     complaints = _complaints(numpy="1.26.4")
     assert any("numpy 1.26.4" in c and PIN in c for c in complaints), complaints
     # The ABI sentence went with openmc 0.13.3's compiled code (P4-D2).
@@ -174,30 +174,37 @@ def test_every_complaint_is_reported_at_once():
 FULL_INSTALL = 'pip install -e "tools/data_pipeline[test]"'
 
 
-def test_the_macos_remedy_names_a_venv_and_an_existing_env():
-    text = remedy("Darwin", PINS)
-    assert "python3.12 -m venv .venv" in text
-    assert f".venv/bin/{FULL_INSTALL}" in text
-    assert "PYTHON=.venv/bin/python" in text
-    assert "conda" in text and f"openmc {PINS.openmc}" in text
-    assert "PEP 668" in text
+CONDA = ("conda create -n nse python=3.12", "conda activate nse")
 
 
-def test_the_windows_remedy_names_the_launcher_and_the_arm_case():
-    text = remedy("Windows", PINS)
-    assert "py -3.12 -m venv .venv" in text
-    assert f".venv\\Scripts\\{FULL_INSTALL}" in text
-    assert "set PYTHON=.venv\\Scripts\\python.exe" in text
+@pytest.mark.parametrize(
+    "system, runner",
+    [
+        ("Darwin", "scripts/ci-mac.sh pipeline"),
+        ("Windows", "scripts\\ci-windows.bat pipeline"),
+        ("Linux", "scripts/ci-linux.sh pipeline"),
+    ],
+)
+def test_every_remedy_is_the_one_conda_recipe(system, runner):
+    text = remedy(system)
+    assert all(step in text for step in CONDA), text
+    assert FULL_INSTALL in text and runner in text
+    assert "venv" not in text
+
+
+def test_the_windows_remedy_names_the_prompt_and_the_arm_case():
+    text = remedy("Windows")
+    assert "Anaconda Prompt" in text
     # Since P4b an arm64 Python installs the whole package natively; the x64
     # emulation route P3-D6 prescribed is gone (P4-B4).
-    assert "native arm64 Python 3.12" in text
+    assert "native arm64" in text
     assert "x64" not in text and "emulated" not in text
 
 
 def test_the_linux_remedy_names_the_full_install():
     # Rewritten at P4a: it used to name the wheels and say openmc was FW-1
     # Part A's problem. The whole package installs with no compiler now.
-    text = remedy("Linux", PINS)
+    text = remedy("Linux")
     assert FULL_INSTALL in text
     assert "numpy==" not in text  # the pins live in pyproject.toml alone
     assert "FW-1" not in text
@@ -205,7 +212,7 @@ def test_the_linux_remedy_names_the_full_install():
 
 @pytest.mark.parametrize("system", ["Linux", "Darwin", "Windows"])
 def test_every_remedy_says_once_that_pip_needs_git(system):
-    text = remedy(system, PINS)
+    text = remedy(system)
     assert text.count("`git` must be on PATH") == 1
 
 
