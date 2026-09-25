@@ -363,3 +363,53 @@ re-run; the raw-data configuration was not run either. NOT verified: the
 two arm64 machines themselves; (e) and (h) stay open until Lucas re-runs them.
 The hosted ubuntu-24.04-arm leg probably fuses too (gcc contracts by default
 on AArch64), but no hosted run was looked at.
+
+FOLLOW-UP (2026-09-25): THE ENDF SUBSET EXTRACTS IN ONE PASS
+-----------------------------------------------------------
+
+Asked by Lucas, while running `data_pipeline all` for the Linux x86 rebuild:
+extracting the 41 HDF5 files took far too long - could it be multithreaded?
+
+It cannot, usefully, and the measurement says why. endfb80.tar.xz is ONE xz
+block (3.2 GiB, 12.7 GiB uncompressed), and an xz block decompresses only from
+its start, on one core, in every tool - GNU tar and `xz -T0` included. The time
+went somewhere else: `_ensure_neutron_files` opened the tarball for random
+access and asked for the members in (Z, A) order, not archive order, so every
+backward step restarted decompression from the beginning (the P4 session saw
+5 of 41 files in 24 minutes). A second, smaller cost was tarfile's default
+10 KiB read, ~1.3 million Python-level reads over the stream.
+
+Changed (tools/data_pipeline/data_pipeline/cli.py): new `_extract_members`
+reads the tarball in STREAM mode ("r|xz"), which cannot seek backwards, with
+1 MiB reads, stops once the last wanted member is out, writes each file as
+`<name>.part` and renames it when complete (an interrupted run used to leave a
+truncated .h5 that the next run's exists() check accepted), refuses a wanted
+name that is not a regular file, and builds destinations from its own member
+list rather than the archive's names. Progress prints one line per file.
+
+Measured on this session's 4-core Linux x86-64 box, real tarball, SHA-256
+verified, one run each, nothing else running:
+    xz -dc > /dev/null (the floor)    239 s
+    GNU tar -xJf ... -T <41 names>     260 s
+    new code, default 10 KiB reads    701 s
+    new code, 1 MiB reads (landed)    270 s
+The 41 files are byte-identical to GNU tar's (diff -r). The old code was not
+re-timed here; the 24-minute figure is the P4 session's, on its machine.
+Pipelining decompression and tar parsing on two cores could recover at most
+the ~30 s above the floor, and would need a thread or an external xz (absent
+on stock Windows); not done, since extraction happens once per machine.
+
+NEW tests/test_neutron_extract.py (9 cases, in-memory archives, no raw data):
+out-of-order members from a forward-only source that raises on any seek;
+stopping early; a missing member named; interrupted mid-member at two points
+(no partial file left); a cut archive at three points, mid-member and at a
+member boundary, where tarfile sees a SHORTER archive and only the
+missing-member check objects; a symlink under a wanted name refused. Driven
+against the old approach: the forward-only cases fail (it seeks), it read a
+small archive 3.5 times over, and stopped at 330 points it left a truncated
+.h5 at 48. test_text_encoding.py's archive-handle exemption follows the new
+call, plus one for the test's own archive. Floor 430 -> 439.
+
+Verified here: `ci-linux.sh pipeline` (CI configuration), ruff format and
+check. NOT verified: Windows or macOS extraction timing (liblzma is the same
+library, but not measured); an extraction interrupted for real.

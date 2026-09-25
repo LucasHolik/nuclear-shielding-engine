@@ -146,7 +146,10 @@ DECLARED_SKIP_REASONS = (
 # 2026-09-25, test_canonical.py's np.interp comparison splits in two (it
 # assumed an unfused np.interp and went red on macOS arm64 and Windows on ARM):
 # 430 passed, 10 skipped.
-PASSED_FLOOR = 430
+# 2026-09-25, the ENDF subset leaves its tarball in one forward pass:
+# test_neutron_extract.py's 9 cases (in-memory archives, no raw data): 439
+# passed, 10 skipped.
+PASSED_FLOOR = 439
 
 
 @pytest.fixture(scope="session")

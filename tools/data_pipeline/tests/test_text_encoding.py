@@ -68,9 +68,13 @@ SCANNED_DIRS = ("data_pipeline", "tests")
 EXEMPT = {
     (
         "data_pipeline/cli.py",
-        'tarfile.open(tar_path, "r:xz")',
-    ): "an archive handle: tarfile has no text mode, and its mode is the "
-    "second argument, where the scan's `.open(` rule looks at the first",
+        'tarfile.open(fileobj=fileobj, mode="r|xz", bufsize=_TAR_READ)',
+    ): "an archive handle: tarfile has no text mode, and its `mode=` is an "
+    "archive mode, which the scan's `.open(` rule reads as a file mode",
+    (
+        "tests/test_neutron_extract.py",
+        'tarfile.open(fileobj=buf, mode="w:xz")',
+    ): "an archive handle, as above: builds the test's in-memory .tar.xz",
 }
 
 _WRITE_MODE_CHARS = set("wax+")

@@ -1791,7 +1791,10 @@ endfb80.tar.xz -T <member list>` extracted all 41 in 5 min 23 s, after which
 `build-neutron` skips its own extraction. That is a pipeline defect on every
 platform, not P4's; it was handed off as a separate task (a session
 suggestion, not yet anywhere in the tree) rather than widened into this
-part. (d), (e), (f), (h) and (i) are Lucas's. A session reports the arms it ran and says
+part. [FIXED 2026-09-25, at Lucas's request: one forward pass in tarfile
+stream mode with 1 MiB reads, each file written as .part and renamed -
+270 s against GNU tar's 260 s on one box; changes.txt and
+docs/edge_cases.txt have the record.] (d), (e), (f), (h) and (i) are Lucas's. A session reports the arms it ran and says
 the rest are outstanding.
 
 
@@ -2152,6 +2155,20 @@ THE GATE, ARM BY ARM, as run in this session.
              two: canonical.interp against an exact-rational reference, bit
              for bit; np.interp as either rounding, bit for bit. Floor 429 ->
              430. (e) and (h) close when both runners are green on the fix.
+  ON THE FIX (branch claude/eloquent-mendel-4365rc), REPORTED BY LUCAS
+             2026-09-25 AS PASSING - counts and skip lines not pasted, so
+             not recorded here: `ci-mac.sh pipeline` (macOS arm64) and
+             `ci-windows.bat pipeline` (Windows on ARM); on Windows x86-64
+             and Linux x86-64, `python -m data_pipeline all` (fetch, full
+             rebuild) then `git reset --hard` and the pipeline job; and
+             `ci-linux-docker.sh --rebuild-image pipeline` on the Mac, i.e.
+             Linux arm64 - the first run of that runner's pipeline job since
+             the image gained openmc (P4-O5). What stays open until the
+             counts are in: whether each run had 0 skipped, which is what
+             says the three rebuild checks (test_determinism.py) ran and so
+             whether (d)'s Windows rebuild - the UCRT strtod test, P4-O3 -
+             is really closed. (f) and (i), the hosted dispatch, are not
+             covered by any of these.
 
 P4a's ONE DEFECT, FOUND WHILE EDITING P4b AND FIXED BEFORE IT. P4a's new
 install step was `run: pip install --only-binary=:all: -e "..."` - a plain YAML
