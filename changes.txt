@@ -575,3 +575,15 @@ Verified here (Linux x86-64, Python 3.12.3, the .venv built by
 setup-cloud-env.sh): `ci-linux.sh pipeline` 446 passed / 10 skipped, floor
 ok; `ci-linux.sh lint` green; `ci parity` ok (run with cmake -P); every
 workflow loads as YAML; `ci-linux.sh build-test` 859/859.
+
+FOLLOW-UP (2026-09-25): LUCAS'S RUNS ON origin/main
+--------------------------------------------------
+
+Reported by Lucas after the review above: the macOS, Linux arm64 and Windows
+x86-64 CI runs all passed on origin/main (ca806c3) - read here as the local
+runners (ci-mac.sh, ci-linux-docker.sh on the Mac, ci-windows.bat), not a
+hosted dispatch. Counts and skip lines were not pasted, so they are not
+recorded. That tree is BEFORE this branch's review fixes: the venv/conda
+order in the three runners, the Docker stale-image check and atomic.py's
+fsync have run on Linux x86-64 only (above). plan.txt's V-P10d record notes
+the same.
