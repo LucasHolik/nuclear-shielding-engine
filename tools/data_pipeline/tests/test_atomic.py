@@ -84,6 +84,27 @@ def test_interrupted_between_renames_leaves_whole_files_and_no_tmp(
     assert _tree(tmp_path) == {"x.bin": b"new bin", "x.json": b"old json"}
 
 
+def test_every_file_is_synced_before_any_rename(tmp_path, monkeypatch):
+    """A rename is only "old or new, never torn" across a power loss if the new
+    bytes reached the disk first; otherwise the rename can land ahead of the
+    data and leave an empty or short target."""
+    events = []
+    real_fsync, real_replace = atomic.os.fsync, Path.replace
+
+    def fsync(fd):
+        events.append("fsync")
+        real_fsync(fd)
+
+    def replace(self, target):
+        events.append("replace")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(atomic.os, "fsync", fsync)
+    monkeypatch.setattr(Path, "replace", replace)
+    atomic.write_files({tmp_path / "x.bin": b"bin", tmp_path / "x.json": b"json"})
+    assert events == ["fsync", "fsync", "replace", "replace"]
+
+
 def test_build_writes_the_bin_and_its_manifest_together(tmp_path, monkeypatch):
     """cli._build_library: one group, .bin first, and the manifest records the
     hash of exactly the bytes written beside it."""

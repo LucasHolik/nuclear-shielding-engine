@@ -20,6 +20,7 @@ manifest's whole serialisation, and the pair's own hash check
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 
@@ -35,6 +36,12 @@ def write_files(files: dict[Path, bytes]) -> None:
             staged.append((tmp, path))
             with open(tmp, "wb") as f:
                 f.write(data)
+                # On disk BEFORE the rename: without it a power loss can
+                # persist the rename ahead of the data and leave a target
+                # that is empty or short - the torn file this module exists
+                # to rule out.
+                f.flush()
+                os.fsync(f.fileno())
         for tmp, path in staged:
             tmp.replace(path)
     finally:

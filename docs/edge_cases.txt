@@ -1522,7 +1522,14 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   so a wrong env is a refusal with a remedy, never a quiet run. An env with no
   python in it gives the runner's "not found" message. Pinned by nothing but
   this entry and the runners' comments - it is shell in three copies, and the
-  one-line report names the interpreter that ran.
+  one-line report names the interpreter that ran. [AMENDED, P4 review,
+  2026-09-25: an ACTIVATED venv (VIRTUAL_ENV) now comes before CONDA_PREFIX.
+  conda activates `base` in every shell by default, so CONDA_PREFIX is set
+  whether or not the user chose a conda env, and with CONDA_PREFIX first a
+  venv activated on top of base ran base's Python instead - reproduced on
+  Linux with a 3.13 "base" and a ready .venv: refused, where before this
+  follow-up the venv's python3 ran. The order is PYTHON=, then VIRTUAL_ENV,
+  then CONDA_PREFIX, then `python3` / `python`.]
 
 * Phase 10 P3, 2026-09-24 (A UTF-8 FILE READ UNDER WINDOWS' CODE PAGE DECODES
   SILENTLY INTO THE WRONG TEXT, SO EVERY TEXT READ AND WRITE IN THE PIPELINE
@@ -4964,4 +4971,11 @@ system calls. An interrupt landing inside it leaves a new .bin beside the old
 manifest, each whole; test_committed_binaries.py compares the manifest's
 payload_sha256 with the file's and goes red on it, and `git status` shows it.
 A hard kill (SIGKILL, power loss) skips the clean-up and can leave a stray
-`.tmp`, never a torn target. Pinned by tests/test_atomic.py.
+`.tmp`, never a torn target. Pinned by tests/test_atomic.py. [AMENDED, P4
+review, 2026-09-25: the power-loss half of that sentence was not true as
+written - the .tmp was renamed without being synced, and a filesystem may
+persist the rename before the data, leaving an empty or short target. Each
+.tmp is now fsync'd before any rename, and
+test_every_file_is_synced_before_any_rename pins the order. The directory
+itself is not synced, so after a power loss the rename may be lost; that
+leaves the OLD file, whole.]
