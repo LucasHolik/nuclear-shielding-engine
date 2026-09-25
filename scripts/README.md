@@ -168,10 +168,10 @@ job needs Python 3.12 — the one version `tools/data_pipeline/pyproject.toml`
 declares — with the package's whole dependency set installed, openmc included,
 and the committed binaries actually fetched from LFS; `PYTHON=<path>` picks the
 interpreter. Since Phase 10 P4a the whole set installs with no compiler (pip
-builds openmc from a git tag, so it needs `git` on `PATH`), so a venv is the
-simplest route:
-`python3.12 -m venv .venv && .venv/bin/pip install -e "tools/data_pipeline[test]"`,
-then `PYTHON=.venv/bin/python`. It refuses another Python, or a numpy, openmc or
+builds openmc from a git tag, so it needs `git` on `PATH`), so a conda env is
+the simplest route: `conda create -n nse python=3.12 && conda activate nse`,
+then `pip install -e "tools/data_pipeline[test]"`; the active env's Python is
+the default. It refuses another Python, or a numpy, openmc or
 endf other than the pin, rather than running under it — and that check is
 `tools/data_pipeline/tests/run_suite.py`, the one command every runner and
 `ci.yml` call, so the four copies of it the runners once held cannot drift
@@ -230,7 +230,7 @@ of them needs a display, a GL driver, or a Python environment on Windows. That
 runtime and code page, which is the run that can find a Windows defect (P3
 found one before it had run anywhere — text I/O that named no encoding). Since
 Phase 10 P4a the package installs natively on Windows x86-64 with no compiler,
-so that run is a plain venv away (see `ci-windows.bat` below).
+so that run is a plain conda env away (see `ci-windows.bat` below).
 
 **One-time fix for a Windows clone older than the `*.sh` line-ending pin.**
 `.gitattributes` keeps shell scripts LF, but a git attribute applies only when a
@@ -369,18 +369,17 @@ declares as a local-only macOS gap. `lint` is ubuntu-only and so is not here.
 Build dirs are `build-ci/mac*`, separate from your dev trees.
 
 `pipeline` needs Python 3.12 with the package's whole dependency set installed,
-openmc included (`PYTHON=<path>`, default `python3`, relative to the repo root).
-The stock `python3` is the Command Line Tools' 3.9 and is **refused** with the
-remedy — that is the expected first run. Either activate an environment that
-already satisfies the pins (a conda env with numpy 2.5.3, openmc 0.15.3 and
-endf 0.1.12 does; its `python3` then comes first on `PATH`), or build a venv —
-Homebrew's Python is externally managed (PEP 668), and pip builds openmc from a
-git tag, so `git` must be on `PATH` (no compiler is needed):
+openmc included. `PYTHON=<path>` picks the interpreter; unset, the job uses the
+active conda env's python, else `python3`. The stock `python3` is the Command
+Line Tools' 3.9 and is **refused** with the remedy. Use a conda env — while it
+is active the job runs its python, whatever `python3` is first on `PATH` (a
+start-up file that re-adds Homebrew can put Homebrew's first). pip builds
+openmc from a git tag, so `git` must be on `PATH` (no compiler is needed):
 
 ```sh
-brew install python@3.12
-python3.12 -m venv .venv && .venv/bin/pip install -e "tools/data_pipeline[test]"
-PYTHON=.venv/bin/python ./scripts/ci-mac.sh pipeline
+conda create -n nse python=3.12 && conda activate nse
+pip install -e "tools/data_pipeline[test]"
+./scripts/ci-mac.sh pipeline
 ```
 
 About 13 s without the raw data; with it the rebuild cases run too, and it
@@ -411,15 +410,17 @@ run is the same check the hosted one is.
 the repo root). A bare `python` may be the Microsoft Store alias, which runs
 nothing; the job says so. Since Phase 10 P4a the package's whole dependency
 set, openmc included, installs natively with **no compiler** (pip builds openmc
-from a git tag, so `git` must be on `PATH`). From the repo root:
+from a git tag, so `git` must be on `PATH`). From the repo root, in an Anaconda
+Prompt:
 
 ```bat
-py -3.12 -m venv .venv
-.venv\Scripts\pip install -e "tools/data_pipeline[test]"
-set PYTHON=.venv\Scripts\python.exe
+conda create -n nse python=3.12
+conda activate nse
+pip install -e "tools/data_pipeline[test]"
+scripts\ci-windows.bat pipeline
 ```
 
-**Windows on ARM:** use the **native arm64** Python 3.12 — since Phase 10 P4b
+**Windows on ARM:** the env's Python must be **native arm64** — since Phase 10 P4b
 every dependency has a `win_arm64` wheel, so the job tests the arm64 C runtime.
 The job's first line prints the machine (`ARM64`, or `AMD64` if an emulated x64
 Python was picked up instead), so the log says which ran. The hosted matrix

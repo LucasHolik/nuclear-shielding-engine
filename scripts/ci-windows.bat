@@ -28,15 +28,17 @@ rem needs Python 3.12 - the ONE version the package declares (Phase 10
 rem P4-D1) - with the package's whole dependency set installed, openmc
 rem included: since Phase 10 P4a that installs on native Windows with NO
 rem compiler (openmc 0.15.3 is pure Python; future_work.txt FW-1 Part A). pip
-rem builds openmc from a git tag, so `git` must be on PATH. Set PYTHON=<path>;
-rem the default is `python`, and a relative path resolves against the repo
-rem root. From the repo root:
-rem     py -3.12 -m venv .venv
-rem     .venv\Scripts\pip install -e "tools/data_pipeline[test]"
-rem     set PYTHON=.venv\Scripts\python.exe
+rem builds openmc from a git tag, so `git` must be on PATH. From the repo root,
+rem in an Anaconda Prompt:
+rem     conda create -n nse python=3.12
+rem     conda activate nse
+rem     pip install -e "tools/data_pipeline[test]"
+rem     scripts\ci-windows.bat pipeline
+rem While the env is active the job runs its python.exe; otherwise set
+rem PYTHON=<path> (relative to the repo root).
 rem A bare `python` may be the Microsoft Store alias, which runs nothing and
 rem exits 9009; the job says so rather than failing obscurely.
-rem WINDOWS ON ARM: use the NATIVE arm64 Python 3.12 - since Phase 10 P4b
+rem WINDOWS ON ARM: the env's Python must be NATIVE arm64 - since Phase 10 P4b
 rem every dependency has a win_arm64 wheel, so the job tests the arm64 C
 rem runtime. The wrapper's first line prints the machine (ARM64, or AMD64 if an
 rem emulated x64 Python was picked up by mistake), so the log says which ran.
@@ -195,6 +197,10 @@ rem
 rem WRITTEN IN GOTO STYLE, NO PARENTHESISED BLOCK, for the portability notes'
 rem reason plus one: %PYTHON% is expanded when a block is PARSED, so a path
 rem under "C:\Program Files (x86)\" would close the block at its own ")".
+rem An ACTIVE conda env's own python.exe when PYTHON is unset, not whatever
+rem `python` comes first on PATH (on a Mac, Homebrew's python3 was found ahead
+rem of the active env's). One line each, no block: CONDA_PREFIX may contain ")".
+if not defined PYTHON if defined CONDA_PREFIX set "PYTHON=%CONDA_PREFIX%\python.exe"
 if not defined PYTHON set "PYTHON=python"
 call "%PYTHON%" -c "import sys" > nul 2>&1
 if errorlevel 1 goto :pipeline_no_python
@@ -211,10 +217,10 @@ rem that cannot import sys is not one to run the suite under either way.
 set "RC=%ERRORLEVEL%"
 echo ci-windows.bat: pipeline needs a Python interpreter, and "%PYTHON%" did not run 1>&2
 echo   (exit %RC%; 9009 means not on PATH, or the Microsoft Store alias for a 1>&2
-echo   Python that is not installed). From the repo root: 1>&2
-echo       py -3.12 -m venv .venv 1>&2
-echo       .venv\Scripts\pip install -e "tools/data_pipeline[test]" 1>&2
-echo       set PYTHON=.venv\Scripts\python.exe 1>&2
+echo   Python that is not installed). From the repo root, in an Anaconda Prompt: 1>&2
+echo       conda create -n nse python=3.12 1>&2
+echo       conda activate nse 1>&2
+echo       pip install -e "tools/data_pipeline[test]" 1>&2
 exit /b 1
 
 :cli_checks
@@ -267,13 +273,14 @@ echo development with C++") and CMake on PATH. Windows containers need a
 echo Windows host, so no Docker here.
 echo.
 echo pipeline needs neither: it needs Python 3.12 with the package installed
-echo (no compiler, and git on PATH), chosen with PYTHON=^<path^> (default:
-echo python; relative to the repo root). From the repo root:
-echo     py -3.12 -m venv .venv
-echo     .venv\Scripts\pip install -e "tools/data_pipeline[test]"
-echo     set PYTHON=.venv\Scripts\python.exe
-echo On Windows on ARM use the native arm64 Python 3.12 (every dependency has a
-echo win_arm64 wheel); the log's first line should then say ARM64.
+echo (no compiler, and git on PATH). From the repo root, in an Anaconda Prompt:
+echo     conda create -n nse python=3.12
+echo     conda activate nse
+echo     pip install -e "tools/data_pipeline[test]"
+echo While the env is active the job runs its python.exe; otherwise set
+echo PYTHON=^<path^> (relative to the repo root).
+echo On Windows on ARM the env's Python must be native arm64 (every dependency
+echo has a win_arm64 wheel); the log's first line should then say ARM64.
 echo.
 echo Usage:    scripts\ci-windows.bat [options] [job ...]
 echo Jobs:     build-test  engine-headless  debug-build  pipeline  (default: all four)

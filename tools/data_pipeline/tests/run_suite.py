@@ -139,38 +139,31 @@ _GIT_NOTE = (
 )
 
 
-def remedy(system: str, pins: Declared) -> str:
+_RUNNER = {"Darwin": "scripts/ci-mac.sh", "Windows": "scripts\\ci-windows.bat"}
+
+
+def remedy(system: str) -> str:
     """How to get an interpreter this job accepts, for the host's OS.
 
-    The same install on every OS since P4a: the package's own dependency list,
-    so the pins exist in one place (pyproject.toml) and nowhere here.
+    ONE recipe on every OS, a conda env (Miniconda), and the package's own
+    dependency list, so the pins exist in one place (pyproject.toml) and nowhere
+    here. Only the runner's name differs.
     """
-    if system == "Darwin":
-        text = (
-            "Either activate an environment that already satisfies this (a "
-            f"conda env with Python 3.12, numpy {pins.numpy}, openmc "
-            f"{pins.openmc} and endf {pins.endf} will do), or build a venv from "
-            "the repo root - Homebrew's Python is externally managed (PEP 668), "
-            "so pip will not install into it directly:\n"
-            "      brew install python@3.12\n"
-            f"      python3.12 -m venv .venv && .venv/bin/{INSTALL}\n"
-            "      PYTHON=.venv/bin/python scripts/ci-mac.sh pipeline"
-        )
-    elif system == "Windows":
-        text = (
-            "From the repo root:\n"
-            "      py -3.12 -m venv .venv\n"
-            f"      .venv\\Scripts\\{INSTALL}\n"
-            "      set PYTHON=.venv\\Scripts\\python.exe\n"
-            "  On Windows on ARM use the native arm64 Python 3.12: every "
-            "dependency has a win_arm64 wheel (Phase 10 P4b)."
-        )
-    else:
-        text = (
-            "Into a Python 3.12, chosen with PYTHON=<path> - a venv from the repo "
-            "root is simplest:\n"
-            f"      python3.12 -m venv .venv && .venv/bin/{INSTALL}\n"
-            "      PYTHON=.venv/bin/python scripts/ci-linux.sh pipeline"
+    where = " (an Anaconda Prompt on Windows)" if system == "Windows" else ""
+    text = (
+        f"From the repo root{where}, in a conda env:\n"
+        "      conda create -n nse python=3.12\n"
+        "      conda activate nse\n"
+        f"      {INSTALL}\n"
+        f"      {_RUNNER.get(system, 'scripts/ci-linux.sh')} pipeline\n"
+        "  While the env is active the runner uses its python, so PYTHON= is not "
+        "needed."
+    )
+    if system == "Windows":
+        text += (
+            "\n  On Windows on ARM the env's Python must be native arm64: every "
+            "dependency has a win_arm64 wheel (Phase 10 P4b), and the job's "
+            "first line then says ARM64."
         )
     return text + "\n" + _GIT_NOTE
 
@@ -216,7 +209,7 @@ def environment_complaints(
     if installed.get("pytest") is None:
         complaints.append("pytest is not installed.")
     if complaints:
-        complaints.append(remedy(system, pins))
+        complaints.append(remedy(system))
     return complaints
 
 
