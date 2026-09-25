@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from . import (
+    atomic,
     binfmt,
     emit_header,
     extract_electron,
@@ -74,9 +75,8 @@ def _build_library(
     elements=None,
 ) -> None:
     bin_path = out_dir / f"{name}.bin"
-    sha = binfmt.write(bin_path, entries)
-    manifest.write_manifest(
-        out_dir / f"{name}.json",
+    data, sha = binfmt.encode(entries)
+    text = manifest.render_manifest(
         library=name,
         sources=sources,
         elements=(sorted({e.z for e in entries}) if elements is None else elements),
@@ -84,6 +84,8 @@ def _build_library(
         repo_root=root,
         extra=extra,
     )
+    # Together: a .bin and the manifest recording its hash (atomic.py).
+    atomic.write_files({bin_path: data, out_dir / f"{name}.json": text.encode("utf-8")})
     size_mb = bin_path.stat().st_size / 1e6
     print(
         f"  {bin_path.name}: {len(entries)} arrays, {size_mb:.1f} MB, "

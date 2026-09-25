@@ -42,8 +42,7 @@ def git_commit(repo_root: Path) -> str:
         return "unknown"
 
 
-def write_manifest(
-    path: Path,
+def render_manifest(
     *,
     library: str,
     sources: list[Source],
@@ -51,7 +50,7 @@ def write_manifest(
     payload_sha256: str,
     repo_root: Path,
     extra: dict | None = None,
-) -> None:
+) -> str:
     doc = {
         "library": library,
         "format": "NSDB",
@@ -85,13 +84,7 @@ def write_manifest(
     }
     if extra:
         doc.update(extra)
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(doc, indent=2, sort_keys=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    return json.dumps(doc, indent=2, sort_keys=False) + "\n"
 
 
 def read_manifest(path: Path) -> dict:

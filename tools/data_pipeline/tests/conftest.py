@@ -151,7 +151,9 @@ DECLARED_SKIP_REASONS = (
 # passed, 10 skipped.
 # 2026-09-25, the extraction reports its progress: one case more, 440 passed,
 # 10 skipped.
-PASSED_FLOOR = 440
+# 2026-09-25, every file the build writes is written whole (atomic.py):
+# test_atomic.py's 5 cases, 445 passed, 10 skipped.
+PASSED_FLOOR = 445
 
 
 @pytest.fixture(scope="session")

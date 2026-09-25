@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import manifest
+from . import atomic, manifest
 
 MIN_Z = 1
 MAX_Z = 100
@@ -90,6 +90,5 @@ def emit(repo_root: Path) -> Path:
     weights = {int(z): float(a) for z, a in doc["atomic_weight_amu"].items()}
     out_path = repo_root / HEADER_REL_PATH
     text = render(weights, doc["payload_sha256"])
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(text, encoding="utf-8", newline="\n")
+    atomic.write_utf8(out_path, text)
     return out_path
