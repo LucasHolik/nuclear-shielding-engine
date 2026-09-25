@@ -148,3 +148,22 @@ def test_a_wanted_name_that_is_not_a_regular_file_is_refused(tmp_path):
             io.BytesIO(_tarball(link=name)), tmp_path, [name], log=lambda _: None
         )
     assert not tmp_path.joinpath(*name.split("/")).exists()
+
+
+def test_progress_names_each_file_as_it_starts_and_reports_the_pass(tmp_path):
+    """The pass takes minutes and is mostly spent on members nobody asked for,
+    so the log says which file is starting, how many of how many, and how far
+    through the archive it is, every 5%."""
+    data = _tarball()
+    wanted = list(_NAMES[1::2])
+    lines = []
+    cli._extract_members(
+        io.BytesIO(data), tmp_path, wanted, total_bytes=len(data), log=lines.append
+    )
+    starts = [line.split() for line in lines if "] lib/" in line]
+    assert starts == [
+        [f"[{k}/{len(wanted)}]", name] for k, name in enumerate(wanted, start=1)
+    ]
+    pcts = [int(line.split()[1].rstrip("%")) for line in lines if "% of the" in line]
+    assert len(pcts) >= 5 and pcts == sorted(set(pcts)), pcts
+    assert lines[-1].split()[:2] == ["done:", f"{len(wanted)}/{len(wanted)}"]
