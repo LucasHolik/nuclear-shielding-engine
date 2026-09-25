@@ -156,7 +156,8 @@ def remedy(system: str) -> str:
         "      conda activate nse\n"
         f"      {INSTALL}\n"
         f"      {_RUNNER.get(system, 'scripts/ci-linux.sh')} pipeline\n"
-        "  With the env active its python is the default, so PYTHON= is not needed."
+        "  While the env is active the runner uses its python, so PYTHON= is not "
+        "needed."
     )
     if system == "Windows":
         text += (

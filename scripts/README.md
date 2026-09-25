@@ -369,11 +369,12 @@ declares as a local-only macOS gap. `lint` is ubuntu-only and so is not here.
 Build dirs are `build-ci/mac*`, separate from your dev trees.
 
 `pipeline` needs Python 3.12 with the package's whole dependency set installed,
-openmc included (`PYTHON=<path>`, default `python3`, relative to the repo root).
-The stock `python3` is the Command Line Tools' 3.9 and is **refused** with the
-remedy — that is the expected first run. Use a conda env; once it is active its
-`python3` comes first on `PATH`. pip builds openmc from a git tag, so `git` must
-be on `PATH` (no compiler is needed):
+openmc included. `PYTHON=<path>` picks the interpreter; unset, the job uses the
+active conda env's python, else `python3`. The stock `python3` is the Command
+Line Tools' 3.9 and is **refused** with the remedy. Use a conda env — while it
+is active the job runs its python, whatever `python3` is first on `PATH` (a
+start-up file that re-adds Homebrew can put Homebrew's first). pip builds
+openmc from a git tag, so `git` must be on `PATH` (no compiler is needed):
 
 ```sh
 conda create -n nse python=3.12 && conda activate nse

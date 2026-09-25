@@ -34,7 +34,7 @@ rem     conda create -n nse python=3.12
 rem     conda activate nse
 rem     pip install -e "tools/data_pipeline[test]"
 rem     scripts\ci-windows.bat pipeline
-rem With the env active its `python` is the default; otherwise set
+rem While the env is active the job runs its python.exe; otherwise set
 rem PYTHON=<path> (relative to the repo root).
 rem A bare `python` may be the Microsoft Store alias, which runs nothing and
 rem exits 9009; the job says so rather than failing obscurely.
@@ -197,6 +197,10 @@ rem
 rem WRITTEN IN GOTO STYLE, NO PARENTHESISED BLOCK, for the portability notes'
 rem reason plus one: %PYTHON% is expanded when a block is PARSED, so a path
 rem under "C:\Program Files (x86)\" would close the block at its own ")".
+rem An ACTIVE conda env's own python.exe when PYTHON is unset, not whatever
+rem `python` comes first on PATH (on a Mac, Homebrew's python3 was found ahead
+rem of the active env's). One line each, no block: CONDA_PREFIX may contain ")".
+if not defined PYTHON if defined CONDA_PREFIX set "PYTHON=%CONDA_PREFIX%\python.exe"
 if not defined PYTHON set "PYTHON=python"
 call "%PYTHON%" -c "import sys" > nul 2>&1
 if errorlevel 1 goto :pipeline_no_python
@@ -273,7 +277,7 @@ echo (no compiler, and git on PATH). From the repo root, in an Anaconda Prompt:
 echo     conda create -n nse python=3.12
 echo     conda activate nse
 echo     pip install -e "tools/data_pipeline[test]"
-echo With the env active its python is the default; otherwise set
+echo While the env is active the job runs its python.exe; otherwise set
 echo PYTHON=^<path^> (relative to the repo root).
 echo On Windows on ARM the env's Python must be native arm64 (every dependency
 echo has a win_arm64 wheel); the log's first line should then say ARM64.
