@@ -18,7 +18,9 @@ ask for it (manual dispatch) or tag a release.
   whole declared dependency set, **openmc included** (pure Python from a git
   tag, fetched at image build time) — which is not a compiler job at all, so an
   image built before that has to be rebuilt once (`--rebuild-image`; the job
-  says so rather than failing with a bare import error).
+  says so rather than failing with a bare import error, and does the same
+  when a pin in `tools/data_pipeline/pyproject.toml` has moved since the image
+  was built).
 - `../scripts/ci-linux-docker.sh` — host wrapper: builds the image once, then
   runs the jobs in a container with the repo bind-mounted.
 - `../scripts/ci-linux-docker.bat` — the same wrapper for a **Windows** host.

@@ -153,7 +153,9 @@ DECLARED_SKIP_REASONS = (
 # 10 skipped.
 # 2026-09-25, every file the build writes is written whole (atomic.py):
 # test_atomic.py's 5 cases, 445 passed, 10 skipped.
-PASSED_FLOOR = 445
+# 2026-09-25, P4 review: atomic.py syncs each file before any rename, and a
+# case pins that order: 446 passed, 10 skipped.
+PASSED_FLOOR = 446
 
 
 @pytest.fixture(scope="session")
