@@ -9,9 +9,11 @@ any implementation that defers to the platform. On another host the platform's
 answer may differ - which is the whole point - but the expected values do not.
 """
 
+import bisect
 import math
 import random
 from decimal import Context, Decimal
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -220,11 +222,55 @@ def _grid():
     return xs, rng.normal(0.0, 5.0, 40)
 
 
-def test_interp_matches_np_interp_within_an_ulp():
+def _interp_by_hand(x, xs, ys):
+    """np.interp's formula, `slope * (x - xs[j]) + ys[j]`, in exact rationals,
+    rounded two ways: after EVERY operation (what canonical.interp promises),
+    and once after the multiply-add, as a build that contracts it into an FMA
+    rounds it. `float(Fraction)` is correctly rounded, so neither reference
+    depends on the host's floating-point unit, numpy or compiler."""
+    rnd = lambda q: Fraction(float(q))  # noqa: E731 - one rounding, named
+    xs, ys = xs.tolist(), ys.tolist()
+    separate, fused = [], []
+    for v in x.tolist():
+        j = min(max(bisect.bisect_right(xs, v) - 1, 0), len(xs) - 1)
+        if j == len(xs) - 1 or v == xs[j]:
+            separate.append(ys[j])
+            fused.append(ys[j])
+            continue
+        dy = rnd(Fraction(ys[j + 1]) - Fraction(ys[j]))
+        dx = rnd(Fraction(xs[j + 1]) - Fraction(xs[j]))
+        slope, offset = rnd(dy / dx), rnd(Fraction(v) - Fraction(xs[j]))
+        separate.append(float(rnd(slope * offset) + Fraction(ys[j])))
+        fused.append(float(slope * offset + Fraction(ys[j])))
+    return np.array(separate), np.array(fused)
+
+
+def test_interp_is_the_separately_rounded_form_bit_for_bit():
+    """The claim canonical.interp exists for, checked against a reference that
+    no host can reach: every step of np.interp's form rounded on its own."""
     xs, ys = _grid()
     x = np.random.default_rng(4).uniform(xs[0], xs[-1], 2000)
-    ours, theirs = canonical.interp(x, xs, ys), np.interp(x, xs, ys)
-    assert np.all(np.abs(ours - theirs) <= np.spacing(np.abs(theirs)))
+    separate, _ = _interp_by_hand(x, xs, ys)
+    assert np.array_equal(_bits(canonical.interp(x, xs, ys)), _bits(separate))
+
+
+def test_interp_matches_np_interp_fused_or_not():
+    """np.interp evaluates `slope*(x - xp) + fp` as ONE C expression, and
+    whether the compiler contracts it into an FMA is the build's choice: the
+    x86-64 wheels round twice and agree with canonical.interp bit for bit,
+    while the macOS arm64 and Windows-on-ARM wheels (numpy 2.5.3) round once.
+    Where the sum nearly cancels, the product's rounding error is many ulps of
+    the result (up to 241 on this grid), so no ulp bound on the result can hold
+    for both; this compared within one ulp until Lucas's Mac and ARM VM went
+    red on it. What is exact on every host is that np.interp gives, element by
+    element, one of the two roundings C permits - anything else is a finding."""
+    xs, ys = _grid()
+    x = np.random.default_rng(4).uniform(xs[0], xs[-1], 2000)
+    separate, fused = _interp_by_hand(x, xs, ys)
+    theirs = _bits(np.interp(x, xs, ys))
+    assert np.all((theirs == _bits(separate)) | (theirs == _bits(fused)))
+    # The grid does tell the two apart, so the "or" above is not vacuous.
+    assert not np.array_equal(_bits(separate), _bits(fused))
 
 
 def test_interp_is_exact_at_the_nodes():

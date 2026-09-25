@@ -45,7 +45,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import binfmt, extract_electron
+from . import atomic, binfmt, extract_electron
 
 N_AVOGADRO = 6.02214076e23  # 1/mol (SI exact)
 BARN_CM2 = 1.0e-24
@@ -301,4 +301,4 @@ def write_report(report: dict, path: Path, max_failures: int = 200) -> None:
         doc["failures_truncated_to"] = max_failures
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")
+    atomic.write_utf8(path, json.dumps(doc, indent=1) + "\n")

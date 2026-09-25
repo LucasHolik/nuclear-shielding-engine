@@ -341,8 +341,11 @@ def interp(x, xs, ys) -> np.ndarray:
 
     Written as separate ufunc steps - search, subtract, divide, multiply, add -
     in `np.interp`'s own algebraic form, `slope * (x - xs[j]) + ys[j]`, so it
-    agrees with `np.interp` to within an ulp where the platform's build does not
-    fuse that expression. Nodes and clamped queries copy their ordinate
+    agrees with `np.interp` bit for bit where the platform's build does not
+    fuse that expression (the x86-64 wheels). Where it does (numpy 2.5.3's arm64
+    wheels on macOS and Windows, seen on Lucas's machines 2026-09-25) the two differ by the product's rounding
+    error, which near cancellation is many ulps of the result - that
+    difference is the host's, and is exactly what this function removes. Nodes and clamped queries copy their ordinate
     directly, without evaluating an unused slope; a singleton table is constant.
     """
     x = np.asarray(x, dtype=np.float64)

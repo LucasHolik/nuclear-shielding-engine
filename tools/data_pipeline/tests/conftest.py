@@ -143,7 +143,17 @@ DECLARED_SKIP_REASONS = (
 # 2026-09-25, the remedies move to one conda recipe, same configuration: 429
 # passed, 10 skipped. test_run_suite.py's two per-OS remedy cases became one
 # case per OS (three) plus the Windows-only one - two more.
-PASSED_FLOOR = 429
+# 2026-09-25, test_canonical.py's np.interp comparison splits in two (it
+# assumed an unfused np.interp and went red on macOS arm64 and Windows on ARM):
+# 430 passed, 10 skipped.
+# 2026-09-25, the ENDF subset leaves its tarball in one forward pass:
+# test_neutron_extract.py's 9 cases (in-memory archives, no raw data): 439
+# passed, 10 skipped.
+# 2026-09-25, the extraction reports its progress: one case more, 440 passed,
+# 10 skipped.
+# 2026-09-25, every file the build writes is written whole (atomic.py):
+# test_atomic.py's 5 cases, 445 passed, 10 skipped.
+PASSED_FLOOR = 445
 
 
 @pytest.fixture(scope="session")
