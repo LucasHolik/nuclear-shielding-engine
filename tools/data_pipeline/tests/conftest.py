@@ -143,7 +143,10 @@ DECLARED_SKIP_REASONS = (
 # 2026-09-25, the remedies move to one conda recipe, same configuration: 429
 # passed, 10 skipped. test_run_suite.py's two per-OS remedy cases became one
 # case per OS (three) plus the Windows-only one - two more.
-PASSED_FLOOR = 429
+# 2026-09-25, test_canonical.py's np.interp comparison splits in two (it
+# assumed an unfused np.interp and went red on macOS arm64 and Windows on ARM):
+# 430 passed, 10 skipped.
+PASSED_FLOOR = 430
 
 
 @pytest.fixture(scope="session")

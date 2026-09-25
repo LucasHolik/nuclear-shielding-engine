@@ -4897,3 +4897,27 @@ still uses the same separate IEEE operations. test_canonical.py checks narrow
 intervals, extreme ordinates, duplicated endpoints and mixed queries with
 floating-point errors set to raise. These are fixed behaviours, not accepted
 NaNs or a relaxation of the binary's finite-value requirements.
+
+
+Phase 10 P4 follow-up - np.interp is fused on arm64 wheels (2026-09-25)
+-----------------------------------------------------------------------
+numpy's np.interp computes `slope*(x - xp) + fp` as one C expression, and
+whether the compiler contracts that into a fused multiply-add is the build's
+choice. numpy 2.5.3's x86-64 wheels round the product and the sum separately,
+and agree with canonical.interp bit for bit; its macOS arm64 and Windows-on-ARM
+wheels round once. Where the sum nearly cancels, the product's rounding error
+is many ulps of the result - up to 241 on test_canonical.py's grid - so
+test_canonical.py's old "within one ulp of np.interp" went red on Lucas's Mac
+and Windows ARM VM. The observed differences match a single-rounding
+evaluation computed in exact rationals, element for element where the output
+showed them (inferred from that match; no arm64 host was run here).
+
+Acceptable because it is the host's arithmetic, not ours: no writer calls
+np.interp (test_canonical_arithmetic.py's scan forbids it), canonical.interp
+rounds every step separately, and the committed-binary checks passed on both
+machines. The comparison now asserts that canonical.interp equals the
+separately rounded form bit for bit, against an exact-rational reference no
+host can reach, and that np.interp gives, element by element, one of the two
+roundings C permits - fused or not. A third answer would be a finding. Pinned
+by test_interp_is_the_separately_rounded_form_bit_for_bit and
+test_interp_matches_np_interp_fused_or_not in test_canonical.py.
