@@ -4921,3 +4921,27 @@ host can reach, and that np.interp gives, element by element, one of the two
 roundings C permits - fused or not. A third answer would be a finding. Pinned
 by test_interp_is_the_separately_rounded_form_bit_for_bit and
 test_interp_matches_np_interp_fused_or_not in test_canonical.py.
+
+
+ENDF/B-VIII.0 subset extraction - one forward pass (2026-09-25)
+---------------------------------------------------------------
+`build-neutron` extracts its 41 HDF5 files from the 3.4 GB endfb80.tar.xz in
+ONE forward pass (tarfile stream mode, cli._extract_members). An xz stream can
+only be decompressed forwards; the old random-access read asked for members in
+(Z, A) order rather than archive order, and every backward step restarted
+decompression from the start of the archive. So it could not be sped up with
+threads, which would each re-read the same prefix; it needed not rewinding.
+
+Each member is written as `<name>.part` and renamed when complete, so a run
+stopped mid-file (Ctrl-C) leaves no truncated .h5. That matters because the
+next run decides what to extract by whether the file EXISTS. The old code
+wrote in place: stopped at 330 points over a small test archive, it left a
+truncated .h5 at 48 of them. A truncated .h5 from an interrupted run under the
+OLD code is still accepted by exists() - delete data/raw/endfb-viii.0-hdf5 if
+an old extraction was ever stopped part-way.
+
+A CUT archive (the file itself short) is an error either way: mid-member,
+tarfile's "unexpected end of data"; at a member boundary tarfile reads it as a
+SHORTER archive, and only the missing-member check says so. The fetch hash
+check means neither reaches a build in practice. Pinned by
+tests/test_neutron_extract.py.
