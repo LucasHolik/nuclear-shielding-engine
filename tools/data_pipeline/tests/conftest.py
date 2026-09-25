@@ -149,7 +149,9 @@ DECLARED_SKIP_REASONS = (
 # 2026-09-25, the ENDF subset leaves its tarball in one forward pass:
 # test_neutron_extract.py's 9 cases (in-memory archives, no raw data): 439
 # passed, 10 skipped.
-PASSED_FLOOR = 439
+# 2026-09-25, the extraction reports its progress: one case more, 440 passed,
+# 10 skipped.
+PASSED_FLOOR = 440
 
 
 @pytest.fixture(scope="session")

@@ -171,14 +171,32 @@ def _ensure_neutron_files(raw: Path) -> Path:
     missing = [m for m in members if not (raw / m).exists()]
     if not missing:
         return lib_dir
+    name = by_name("endfb80_hdf5").filename
+    _say(f"  checking the SHA-256 of {name} before extracting…")
     tar_path = fetch.verified_path("endfb80_hdf5", raw)
-    print(f"  extracting {len(missing)} HDF5 files from {tar_path.name}…")
+    size = tar_path.stat().st_size
+    _say(
+        f"  extracting {len(missing)} HDF5 files from {tar_path.name} in one "
+        f"pass over {size / (1 << 30):.1f} GiB (minutes; progress every 5%)"
+    )
     with open(tar_path, "rb") as f:
-        _extract_members(f, raw, missing)
+        _extract_members(f, raw, missing, total_bytes=size)
     return lib_dir
 
 
-def _extract_members(fileobj, dest_dir: Path, wanted: list[str], *, log=print):
+def _say(msg: str) -> None:
+    """print, flushed: a long step's progress must show even when piped."""
+    print(msg, flush=True)
+
+
+def _extract_members(
+    fileobj,
+    dest_dir: Path,
+    wanted: list[str],
+    *,
+    total_bytes: int | None = None,
+    log=_say,
+):
     """Extract the named regular files from an xz tarball in ONE forward pass.
 
     STREAM mode ("r|xz"), not "r:xz", and the reason is the whole function:
@@ -198,16 +216,39 @@ def _extract_members(fileobj, dest_dir: Path, wanted: list[str], *, log=print):
     Each file is written to `<name>.part` and renamed, so an interrupted run
     never leaves a truncated .h5 that the next run's exists() check accepts.
     Destinations are built from `wanted`, never from the archive's own names.
+
+    PROGRESS: a line as each wanted file STARTS, numbered out of the total;
+    and, given `total_bytes`, a line each time another 5% of the compressed
+    archive has been read - most of the pass is spent passing over members
+    nobody asked for, and without it the run goes silent for minutes.
     """
     import tarfile
+    import time
 
-    left = set(wanted)
+    n, left, start = len(wanted), set(wanted), time.monotonic()
+    next_pct = 5
+
+    def heartbeat() -> None:
+        nonlocal next_pct
+        if not total_bytes:
+            return
+        pct = 100 * fileobj.tell() // total_bytes
+        if pct < next_pct:
+            return
+        log(
+            f"    ... {pct}% of the archive read, {n - len(left)}/{n} files "
+            f"done, {time.monotonic() - start:.0f} s"
+        )
+        next_pct = (pct // 5 + 1) * 5
+
     with tarfile.open(fileobj=fileobj, mode="r|xz", bufsize=_TAR_READ) as tf:
         for member in tf:
+            heartbeat()
             if member.name not in left:
                 continue
             if not member.isfile():
                 raise RuntimeError(f"tarball member {member.name} is not a file")
+            log(f"    [{n - len(left) + 1:>{len(str(n))}}/{n}] {member.name}")
             dest = dest_dir.joinpath(*member.name.split("/"))
             dest.parent.mkdir(parents=True, exist_ok=True)
             part = dest.with_name(dest.name + ".part")
@@ -218,11 +259,11 @@ def _extract_members(fileobj, dest_dir: Path, wanted: list[str], *, log=print):
             finally:
                 part.unlink(missing_ok=True)
             left.discard(member.name)
-            log(f"    {len(wanted) - len(left)}/{len(wanted)} {member.name}")
             if not left:
                 break
     if left:
         raise RuntimeError(f"tarball is missing members: {sorted(left)[:5]}")
+    log(f"    done: {n}/{n} files in {time.monotonic() - start:.0f} s")
 
 
 def cmd_build_neutron(root: Path) -> None:

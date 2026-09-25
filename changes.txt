@@ -413,3 +413,25 @@ call, plus one for the test's own archive. Floor 430 -> 439.
 Verified here: `ci-linux.sh pipeline` (CI configuration), ruff format and
 check. NOT verified: Windows or macOS extraction timing (liblzma is the same
 library, but not measured); an extraction interrupted for real.
+
+FOLLOW-UP (2026-09-25): THE EXTRACTION SAYS WHERE IT IS
+------------------------------------------------------
+
+Asked by Lucas: the extraction ran for minutes with nothing on screen. It
+printed a line per file only as each FINISHED, unflushed, and most of the
+pass is spent on members nobody asked for (the first two wanted files are at
+~5% and ~30% of the archive, the third at ~52%). Now, all flushed so they
+show through a pipe or tee:
+  * a line before the SHA-256 check of the 3.2 GiB tarball (silent before);
+  * a line naming the size of the pass;
+  * `[ k/41] <member>` as each wanted file STARTS;
+  * `... NN% of the archive read, k/41 files done, T s` every 5% of the
+    compressed file read;
+  * `done: 41/41 files in T s`.
+One new case in test_neutron_extract.py pins the start lines (numbered, in
+order), the rising percentages and the final line; floor 439 -> 440. The GiB
+figure uses `1 << 30`, not `2**30`: cli.py is a writer module, and
+test_canonical_arithmetic.py's scan refuses `**` there (it did, once).
+Run for real on the tarball here, piped through `cat`: every line arrived,
+a line at least every ~15 s, 268 s in all. Suite: 440 passed, 10 skipped;
+ruff format and check clean.
