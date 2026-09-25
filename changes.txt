@@ -435,3 +435,38 @@ test_canonical_arithmetic.py's scan refuses `**` there (it did, once).
 Run for real on the tarball here, piped through `cat`: every line arrived,
 a line at least every ~15 s, 268 s in all. Suite: 440 passed, 10 skipped;
 ruff format and check clean.
+
+FOLLOW-UP (2026-09-25): EVERY BUILD OUTPUT IS WRITTEN WHOLE
+----------------------------------------------------------
+
+Asked by Lucas, after the extraction became safe to interrupt: make the rest
+of `data_pipeline all` the same. Before, a .bin was written via `.tmp` and
+renamed but the .tmp was left behind on an interrupt, and the manifests, the
+generated header (engine/include/nse/data/, via emit_header) and the three
+validation reports were written in place, so Ctrl-C could leave one cut short.
+
+Changed: NEW data_pipeline/atomic.py - `write_files` (a group: every .tmp
+first, then the renames back to back, .tmp removed on any exit),
+`write_file`, and `write_utf8` (UTF-8, "\n" kept on every OS; not named
+`write_text`, which test_text_encoding.py rightly reads as pathlib's
+locale-dependent method). binfmt.write became `encode` (bytes + hash) and a
+`write` that goes through atomic.py; manifest.write_manifest became
+`render_manifest` (it had no other caller once cli._build_library writes the
+.bin and its manifest as one group); emit_header and the XCOM, ESTAR and
+neutron report writers go through `write_utf8`. The download and the
+extraction already wrote via `.part`, and are unchanged.
+
+NEW tests/test_atomic.py (5 cases): UTF-8 and LF; a group replaces existing
+files; interrupted while writing (neither target moves); interrupted between
+the renames (first new, second old, both whole - the one window, documented in
+atomic.py and docs/edge_cases.txt); and the build writing a .bin and its
+manifest as one group whose recorded hash matches. With the clean-up removed,
+the two interruption cases go red. Floor 440 -> 445.
+
+Verified here: `build-neutron` into a scratch root with the new write path -
+neutron.bin and neutron_thermal.bin byte-identical to the committed files,
+manifests differing only in `generated` and `pipeline` (text diff), no stray
+.tmp; the suite in the CI configuration; ruff. NOT run here: `build-epics`
+(no EPICS raw data in this container), so photon, electron and relaxation
+went through the same code path but were not rebuilt; the header and report
+writers were not run for real either (their tests cover the rendering).

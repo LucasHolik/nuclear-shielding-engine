@@ -4945,3 +4945,23 @@ tarfile's "unexpected end of data"; at a member boundary tarfile reads it as a
 SHORTER archive, and only the missing-member check says so. The fetch hash
 check means neither reaches a build in practice. Pinned by
 tests/test_neutron_extract.py.
+
+
+Build outputs are written whole; a .bin and its manifest together (2026-09-25)
+------------------------------------------------------------------------------
+Every file `data_pipeline` writes into the tree - the five .bin libraries,
+their .json manifests, the generated C++ header and the three validation
+reports - goes through data_pipeline/atomic.py: written as `<name>.tmp`,
+renamed over the target when complete, and the .tmp removed on any exit,
+Ctrl-C included. Before, only the .bin went through a temporary file (and
+left it behind when interrupted); the manifests, header and reports were
+written in place, so an interrupt could leave any of them cut short.
+
+What remains, and why it is acceptable: a .bin and the manifest recording its
+hash are two files, and two renames cannot be one atomic step. Both are
+staged first and renamed back to back (.bin first), so the window is two
+system calls. An interrupt landing inside it leaves a new .bin beside the old
+manifest, each whole; test_committed_binaries.py compares the manifest's
+payload_sha256 with the file's and goes red on it, and `git status` shows it.
+A hard kill (SIGKILL, power loss) skips the clean-up and can leave a stray
+`.tmp`, never a torn target. Pinned by tests/test_atomic.py.
