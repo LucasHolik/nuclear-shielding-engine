@@ -2178,6 +2178,11 @@ THE GATE, ARM BY ARM, as run in this session.
              P4 review's runner and atomic.py fixes (branch
              claude/sharp-keller-j1gvg1), which no Mac or Windows run has
              seen yet.
+  THEN, 2026-09-26, REPORTED BY LUCAS: `ci-mac.sh` passed; `ci-linux-docker.sh`
+             on the Mac failed once on the C++ case "V-N5c FOM" and passed on
+             the re-run - a wall-clock timing defect in that case, fixed on the
+             same branch (changes.txt, docs/edge_cases.txt). Not a pipeline
+             arm; counts not pasted.
 
 P4a's ONE DEFECT, FOUND WHILE EDITING P4b AND FIXED BEFORE IT. P4a's new
 install step was `run: pip install --only-binary=:all: -e "..."` - a plain YAML

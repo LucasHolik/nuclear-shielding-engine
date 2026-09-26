@@ -443,15 +443,31 @@ TEST_CASE("V-N5c FOM: the importance map improves the neutron FOM",
       run_cask(kCaskFom, false, /*importances_on=*/true, kSeed);
   const CaskResult without =
       run_cask(kCaskFom, false, /*importances_on=*/false, kSeed);
+  // THE COST IS EACH RUN'S OWN CPU TIME, NOT ITS WALL CLOCK. R is fixed by the
+  // seed, so the time is the only thing in this comparison that varies, and
+  // the margin is finite: the map cuts R^2 about 5.2x and costs about 2x the
+  // time. Under ctest --parallel the wall clock also counts the time a run
+  // waited for a core, and one arm can be starved while the other is not - a
+  // Linux arm64 container on a Mac measured the map arm at ~44 s against the
+  // unloaded ~2x of its ~8 s partner, and the check went red on a sample that
+  // had not changed. CPU time charges each arm for its own work only. Both
+  // arms must run on the calling thread alone for that clock to be the whole
+  // cost, hence the `threads` checks. RunResult::seconds stays wall clock
+  // (G2-D11) for reports; this is a test measuring an A/B under load.
+  REQUIRE(with.threads == 1);
+  REQUIRE(without.threads == 1);
   auto fom = [](const CaskResult &r) {
-    return r.neutron_re > 0.0 && r.seconds > 0.0
-               ? 1.0 / (r.neutron_re * r.neutron_re * r.seconds)
+    return r.neutron_re > 0.0 && r.cpu_seconds > 0.0
+               ? 1.0 / (r.neutron_re * r.neutron_re * r.cpu_seconds)
                : 0.0;
   };
   const double fom_with = fom(with), fom_without = fom(without);
-  INFO("neutron FOM: with map=" << fom_with << " without=" << fom_without
-                                << " (R with=" << with.neutron_re
-                                << " without=" << without.neutron_re << ")");
+  INFO("neutron FOM (CPU): with map="
+       << fom_with << " without=" << fom_without
+       << " (R with=" << with.neutron_re << " without=" << without.neutron_re
+       << "; CPU s with=" << with.cpu_seconds
+       << " without=" << without.cpu_seconds << "; wall s with=" << with.seconds
+       << " without=" << without.seconds << ")");
   // The importance map pushes histories outward toward the detector, so the
   // detector-flux error bar (hence the FOM) is better with it on - D12's "VR
   // carries over through the shared loop" claim, for neutrons. (Without the
