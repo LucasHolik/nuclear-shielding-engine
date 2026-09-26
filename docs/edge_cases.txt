@@ -4979,3 +4979,30 @@ persist the rename before the data, leaving an empty or short target. Each
 test_every_file_is_synced_before_any_rename pins the order. The directory
 itself is not synced, so after a power loss the rename may be lost; that
 leaves the OLD file, whole.]
+
+
+V-N5c FOM charges each arm its CPU time, not its wall clock (2026-09-26)
+------------------------------------------------------------------------
+test_neutron_n5.cpp's "the importance map improves the neutron FOM" compares
+two cask runs, with and without the importance map, by FOM = 1/(R^2 T). Both
+R values are fixed by the seed, so T is the only thing in the comparison that
+varies, and the margin is finite: the map cuts R^2 about 5.2x and costs about
+2x the time (measured on Linux x86-64, Release: 23 s vs 12 s). With T as wall
+clock, a run that waited for a core was charged for the wait. Under ctest
+--parallel on Lucas's Mac (the Linux arm64 container) the map arm took ~44 s
+against its ~8 s partner, and the check failed on an unchanged sample; the
+re-run passed. Reproduced here with the test pinned to one core and five busy
+processes on that core for the map arm only: wall clock 70.1 s vs 12.2 s,
+FOM 0.28 vs 0.31, red; CPU time 23.6 s vs 12.1 s, FOM 0.83 vs 0.31, green.
+
+So the test takes the calling thread's CPU time over the run
+(tests/engine/transport/thread_cpu_time.cpp; CLOCK_THREAD_CPUTIME_ID, or
+GetThreadTimes on Windows) and requires both runs to be single-threaded, which
+is what makes that clock the run's whole cost. ACCEPTABLE because it measures
+what the check is about - the work the map costs - and removes only the
+machine's load. RunResult::seconds, the reports' FOM and rough_plan.txt's
+recorded numbers stay wall clock (G2-D11). What load can still move is CPU
+time itself (cache and memory contention, a shared SMT core), by a factor far
+smaller than the ~2.7x margin; not measured on a Mac or on Windows.
+The sibling in test_importance_splitting.cpp keeps wall clock: it requires
+1.5x and measured ~27x here, so load cannot plausibly close that gap.

@@ -19,8 +19,10 @@
 // Reading a committed text file in unit tests keeps them offline and headless,
 // and means every test run exercises the scenario parser.
 //
-// Header-only (inline functions); Catch-free, so the standalone convergence
-// driver links against nse::engine alone with its own main().
+// Header-only (inline functions) apart from the CPU clock in
+// thread_cpu_time.cpp, which each target that includes this compiles in;
+// Catch-free, so the standalone convergence driver links against nse::engine
+// alone with its own main().
 
 #include "nse/data/data_set.hpp"
 #include "nse/data/material.hpp"
@@ -30,6 +32,7 @@
 #include "nse/sim/scenario.hpp"
 #include "nse/sim/scenario_io.hpp"
 #include "nse/tally/track_length_tally.hpp"
+#include "thread_cpu_time.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -210,7 +213,9 @@ struct CaskResult
   double neutron_dose = 0.0, photon_dose = 0.0, total_dose = 0.0;
   double resin_residual_fraction = 0.0;
   double detector_deposit = 0.0;
-  double seconds = 0.0;
+  double seconds = 0.0;     // the run's wall clock (RunResult::seconds)
+  double cpu_seconds = 0.0; // CPU time the calling thread spent in the run
+  unsigned threads = 0;     // workers the run used, calling thread included
   double energy_residual = 0.0;
 };
 
@@ -244,7 +249,9 @@ inline CaskResult run_cask(std::uint64_t histories, bool coupled,
       cask_arm(histories, coupled, importances_on, seed);
   const std::unique_ptr<sim::RunSetup> setup =
       sim::compile(scenario, cask_data());
+  const double cpu_start = test_support::thread_cpu_seconds();
   const sim::RunResult r = sim::make_simulation(*setup).run(scenario.histories);
+  const double cpu_seconds = test_support::thread_cpu_seconds() - cpu_start;
 
   const std::vector<double> &nedges = scenario.tallies.neutron.edges_MeV;
   const std::vector<double> &pedges = scenario.tallies.photon.edges_MeV;
@@ -273,6 +280,8 @@ inline CaskResult run_cask(std::uint64_t histories, bool coupled,
       residual_fraction(setup->cell_material(kResin), flux_n, kResin, nedges);
   out.detector_deposit = setup->tallies().deposition()->deposited(kDetector);
   out.seconds = r.seconds;
+  out.cpu_seconds = cpu_seconds;
+  out.threads = r.threads;
   out.energy_residual = r.energy_balance_residual();
   return out;
 }

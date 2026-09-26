@@ -587,3 +587,34 @@ recorded. That tree is BEFORE this branch's review fixes: the venv/conda
 order in the three runners, the Docker stale-image check and atomic.py's
 fsync have run on Linux x86-64 only (above). plan.txt's V-P10d record notes
 the same.
+
+FOLLOW-UP (2026-09-26): V-N5c FOM FAILED ONCE UNDER LOAD - A TIMING DEFECT
+-------------------------------------------------------------------------
+
+Reported by Lucas: `ci-mac.sh` passed; `ci-linux-docker.sh` on the Mac (Linux
+arm64) failed once on "V-N5c FOM: the importance map improves the neutron
+FOM" (FOM with map 0.443 vs without 0.451) and passed on the re-run.
+
+Not a statistical fluke. Both error bars are fixed by the seed (R 0.2256 and
+0.5127, identical in his output and here), so the only thing that varies is
+the time, and the check passes only while the map run takes less than ~5.2x
+the other. It normally takes ~2x (23 s vs 12 s here). His numbers put it at
+~44 s against ~8 s: the map run, timed by wall clock, was starved by the tests
+running beside it under ctest --parallel. So it fails whenever that load
+happens to land on one arm - more likely on a slower or busier host.
+
+Fixed by charging each run its own CPU time: tests/engine/transport/
+thread_cpu_time.{hpp,cpp} (new; its own file so <windows.h> stays out of the
+harness header), cask_harness.hpp records it beside the wall clock and the
+run's thread count, and the test requires one thread per run and compares
+CPU-time FOMs, printing both clocks. Reproduced both ways here with the test
+pinned to one core and five busy processes on that core for the map run only:
+wall clock 70.1 s vs 12.2 s gives FOM 0.28 vs 0.31, the reported failure;
+CPU time 23.6 s vs 12.1 s gives 0.83 vs 0.31 on the same run. Unloaded: 0.86
+vs 0.31. docs/edge_cases.txt has the entry; RunResult::seconds and the
+reports stay wall clock. test_importance_splitting.cpp's FOM check was
+measured too (needs 1.5x, has ~27x) and left alone.
+Verified here (Linux x86-64): build-test 859/859, engine-headless 848/848,
+debug-build 859/859, lint green. NOT verified: the Linux arm64 container on
+the Mac, macOS, or Windows (the GetThreadTimes branch has not been compiled
+anywhere yet - the Windows runner is its first build).
