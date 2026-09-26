@@ -510,3 +510,124 @@ neutron/Ca43.h5, reached after the 95% mark (the progress run above: 95% at
 256 s, done at 268 s). So the pass covers nearly the whole archive, and no
 order of our choosing could shorten that - the archive's layout is upstream's
 and pinned by its hash.
+
+FOLLOW-UP (2026-09-25): REVIEW OF THE CHANGES ABOVE - THREE DEFECTS FIXED
+------------------------------------------------------------------------
+
+Asked by Lucas: check every change in this file for bugs. The pipeline
+package, its new tests, run_suite.py, the five runners, docker/Dockerfile,
+ci.yml and the cloud setup script were read against the claims made for them.
+Three defects, each reproduced before it was fixed:
+
+  1. THE RUNNERS CHOSE CONDA'S `base` OVER AN ACTIVATED venv. The "active
+     conda env" follow-up made CONDA_PREFIX the default interpreter. But conda
+     activates `base` in every shell by default, so CONDA_PREFIX is set
+     whether or not the user chose a conda env, and a venv activated on top
+     of base - where `python3` IS the venv's - now ran base's Python instead.
+     Reproduced on Linux with a fake 3.13 "base" and the ready .venv
+     activated: refused, where before that follow-up the venv's python3 ran.
+     Now PYTHON=, then VIRTUAL_ENV, then CONDA_PREFIX, then python3/python,
+     in ci-linux.sh, ci-mac.sh and ci-windows.bat (CRLF kept). After: the
+     same setup runs the venv (446 passed); CONDA_PREFIX alone still runs the
+     env's python; PYTHON= still wins. docs/edge_cases.txt's entry and
+     scripts/README.md amended. NOT run: ci-mac.sh on a Mac, ci-windows.bat
+     anywhere (no cmd here).
+
+  2. A DOCKER IMAGE BUILT UNDER OLDER PINS GOT THE WRONG REMEDY.
+     ci-linux-docker.sh's stale-image check only imported numpy, pytest and
+     openmc, so an image built with numpy 1.26.4 (P4a) passed it and reached
+     run_suite.py's refusal - which prints the conda recipe and
+     `scripts/ci-linux.sh pipeline`, inside a container that can do neither.
+     That is exactly the case the check's own comment said it prevented, and
+     every future pin move would hit it. The check now reads the pins through
+     run_suite.py's `declared` and compares numpy, openmc, endf and pytest,
+     and says `--rebuild-image` (and that a refusal after a rebuild means
+     docker/Dockerfile is out of step with pyproject.toml). The interpreter
+     is deliberately NOT part of it: a rebuild cannot fix an ubuntu bump to
+     3.13, so run_suite.py's refusal is the right one there. Checked by
+     running the container half on the host (NSE_IN_CI_CONTAINER=1): old
+     check + a numpy 1.26.4 dist-info shadowing the real one -> the conda
+     remedy; new check -> the rebuild message; host python3 3.11 with nothing
+     installed -> the rebuild message; the ready .venv -> 446 passed. NOT
+     run: a real container (P3's proxy finding still holds).
+
+  3. atomic.py DID NOT SYNC BEFORE RENAMING, so its "power loss ... never a
+     torn target" was not true: a filesystem may persist the rename before
+     the data and leave an empty or short .bin, manifest, header or report.
+     Each .tmp is now fsync'd before any rename of its group. The directory
+     is not synced, so a power loss may lose the rename - which leaves the
+     old file, whole. NEW case test_every_file_is_synced_before_any_rename
+     (red without the fsync, green with it); floor 445 -> 446.
+     docs/edge_cases.txt's entry amended.
+
+Plus one stale word: ci.yml's pipeline comment said the job installs the
+package "on four platforms"; it is five labels since P4b (comment only).
+
+Looked at and NOT changed: _extract_members (stream mode, `.part` + rename,
+the missing-member and not-a-file checks, the heartbeat), the readers.py
+pandas helper, binfmt.encode / render_manifest (same bytes as before: the
+suite's committed-binary and determinism cases pass), run_suite.py's pin
+reader and refusals (re-checked here: Python 3.10, 3.11 and 3.13 each
+refused with the remedy), the np.interp reference, the float-parse corpus,
+the isolation rule, ci.yml's matrix and verdict, and the cloud setup script.
+
+Verified here (Linux x86-64, Python 3.12.3, the .venv built by
+setup-cloud-env.sh): `ci-linux.sh pipeline` 446 passed / 10 skipped, floor
+ok; `ci-linux.sh lint` green; `ci parity` ok (run with cmake -P); every
+workflow loads as YAML; `ci-linux.sh build-test` 859/859.
+
+FOLLOW-UP (2026-09-25): LUCAS'S RUNS ON origin/main
+--------------------------------------------------
+
+Reported by Lucas after the review above: the macOS, Linux arm64 and Windows
+x86-64 CI runs all passed on origin/main (ca806c3) - read here as the local
+runners (ci-mac.sh, ci-linux-docker.sh on the Mac, ci-windows.bat), not a
+hosted dispatch. Counts and skip lines were not pasted, so they are not
+recorded. That tree is BEFORE this branch's review fixes: the venv/conda
+order in the three runners, the Docker stale-image check and atomic.py's
+fsync have run on Linux x86-64 only (above). plan.txt's V-P10d record notes
+the same.
+
+FOLLOW-UP (2026-09-26): V-N5c FOM FAILED ONCE UNDER LOAD - A TIMING DEFECT
+-------------------------------------------------------------------------
+
+Reported by Lucas: `ci-mac.sh` passed; `ci-linux-docker.sh` on the Mac (Linux
+arm64) failed once on "V-N5c FOM: the importance map improves the neutron
+FOM" (FOM with map 0.443 vs without 0.451) and passed on the re-run.
+
+Not a statistical fluke. Both error bars are fixed by the seed (R 0.2256 and
+0.5127, identical in his output and here), so the only thing that varies is
+the time, and the check passes only while the map run takes less than ~5.2x
+the other. It normally takes ~2x (23 s vs 12 s here). His numbers put it at
+~44 s against ~8 s: the map run, timed by wall clock, was starved by the tests
+running beside it under ctest --parallel. So it fails whenever that load
+happens to land on one arm - more likely on a slower or busier host.
+
+Fixed by charging each run its own CPU time: tests/engine/transport/
+thread_cpu_time.{hpp,cpp} (new; its own file so <windows.h> stays out of the
+harness header), cask_harness.hpp records it beside the wall clock and the
+run's thread count, and the test requires one thread per run and compares
+CPU-time FOMs, printing both clocks. Reproduced both ways here with the test
+pinned to one core and five busy processes on that core for the map run only:
+wall clock 70.1 s vs 12.2 s gives FOM 0.28 vs 0.31, the reported failure;
+CPU time 23.6 s vs 12.1 s gives 0.83 vs 0.31 on the same run. Unloaded: 0.86
+vs 0.31. docs/edge_cases.txt has the entry; RunResult::seconds and the
+reports stay wall clock. test_importance_splitting.cpp's FOM check was
+measured too (needs 1.5x, has ~27x) and left alone.
+Verified here (Linux x86-64): build-test 859/859, engine-headless 848/848,
+debug-build 859/859, lint green. NOT verified: the Linux arm64 container on
+the Mac, macOS, or Windows (the GetThreadTimes branch has not been compiled
+anywhere yet - the Windows runner is its first build).
+
+FOLLOW-UP (2026-09-26): LUCAS'S RUNS ON THIS BRANCH
+--------------------------------------------------
+
+Reported by Lucas: the local CI runners all passed on this branch (read as
+its head, c17b7e0, with the V-N5c FOM fix): `ci-mac.sh` (macOS arm64),
+`ci-linux-docker.sh` on the Mac (Linux arm64), and `ci-windows.bat` on
+Windows x86-64 and on Windows on ARM. That supersedes the "NOT verified"
+lines above for those four hosts: the venv/conda order and the Docker stale
+check ran in their runners, atomic.py and the FOM case ran in their suites,
+and thread_cpu_time.cpp's GetThreadTimes branch compiled and ran under MSVC
+on both Windows architectures. Counts and skip lines were not pasted, so
+none is recorded. Still not run: a hosted dispatch.

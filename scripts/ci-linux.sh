@@ -317,8 +317,15 @@ run_pipeline() {
   # `python3` comes first on PATH, which a shell start-up file that re-adds
   # Homebrew (or any other Python) after conda can make a different one.
   # Measured on a Mac: `(nse)` active, and `python3` was Homebrew's 3.14.
+  # An ACTIVATED venv comes before it: conda activates `base` in every shell
+  # by default, so CONDA_PREFIX alone does not mean the user chose a conda env,
+  # and a venv activated on top of base is the one they did choose.
   local default_py=python3
-  [ -n "${CONDA_PREFIX:-}" ] && default_py="$CONDA_PREFIX/bin/python"
+  if [ -n "${VIRTUAL_ENV:-}" ]; then
+    default_py="$VIRTUAL_ENV/bin/python"
+  elif [ -n "${CONDA_PREFIX:-}" ]; then
+    default_py="$CONDA_PREFIX/bin/python"
+  fi
   local py="${PYTHON:-$default_py}"
   command -v "$py" >/dev/null 2>&1 || {
     echo "ci-linux.sh: pipeline needs a Python interpreter ('$py' not found)" >&2

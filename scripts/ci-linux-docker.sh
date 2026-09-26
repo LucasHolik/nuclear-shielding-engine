@@ -287,12 +287,27 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     # built before numpy and pytest were added to docker/Dockerfile - or before
     # openmc was, at Phase 10 P4a - would otherwise get `No module named ...`
     # or a refusal naming a pip install the container cannot do, from a job
-    # that is perfectly correct. (Versions are run_suite.py's business below;
-    # this asks only whether the image has the packages at all.)
-    python3 -c 'import numpy, pytest, openmc' >/dev/null 2>&1 || {
+    # that is perfectly correct. THE SAME HOLDS FOR A PIN THAT MOVED: an image
+    # built at P4a has numpy 1.26.4, imports everything, and would reach
+    # run_suite.py's refusal with its conda remedy. So this asks run_suite.py's
+    # own reader for the pins and compares the PACKAGES only - not the
+    # interpreter, whose refusal below is the right one (a rebuild cannot fix
+    # an ubuntu bump that brings 3.13; docker/Dockerfile has to change).
+    python3 - >/dev/null 2>&1 <<'PY' || {
+import sys
+sys.path.insert(0, "tools/data_pipeline/tests")
+import run_suite as rs
+pins = rs.declared(rs.PYPROJECT.read_text(encoding="utf-8"))
+want = {"numpy": pins.numpy, "openmc": pins.openmc, "endf": pins.endf}
+stale = any(rs._installed(n) != v for n, v in want.items())
+sys.exit(1 if stale or rs._installed("pytest") is None else 0)
+PY
       echo "ci-linux-docker.sh: this image predates the pipeline job's current" >&2
-      echo "  environment - it has no numpy/pytest/openmc. Rebuild it once:" >&2
+      echo "  environment - a package is missing or not at the version" >&2
+      echo "  tools/data_pipeline/pyproject.toml pins. Rebuild it once:" >&2
       echo "      scripts/ci-linux-docker.sh --rebuild-image" >&2
+      echo "  (still refused after that: docker/Dockerfile's pins are out of" >&2
+      echo "  step with pyproject.toml)" >&2
       exit 1
     }
     # EVERYTHING ELSE ABOUT THE ENVIRONMENT is tools/data_pipeline/tests/

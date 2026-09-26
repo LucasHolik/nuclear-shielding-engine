@@ -2169,6 +2169,25 @@ THE GATE, ARM BY ARM, as run in this session.
              whether (d)'s Windows rebuild - the UCRT strtod test, P4-O3 -
              is really closed. (f) and (i), the hosted dispatch, are not
              covered by any of these.
+  ON origin/main (ca806c3, the merge of that fix), REPORTED BY LUCAS
+             2026-09-25 AS PASSING: the macOS, Linux arm64 and Windows x86-64
+             CI runs - read here as the local runners' default job lists
+             (`ci-mac.sh`, `ci-linux-docker.sh` on the Mac, `ci-windows.bat`),
+             not a hosted dispatch; counts and skip lines not pasted, so the
+             0-skipped question above stays open. This is the tree BEFORE the
+             P4 review's runner and atomic.py fixes (branch
+             claude/sharp-keller-j1gvg1), which no Mac or Windows run has
+             seen yet.
+  THEN, 2026-09-26, REPORTED BY LUCAS: `ci-mac.sh` passed; `ci-linux-docker.sh`
+             on the Mac failed once on the C++ case "V-N5c FOM" and passed on
+             the re-run - a wall-clock timing defect in that case, fixed on the
+             same branch (changes.txt, docs/edge_cases.txt). Not a pipeline
+             arm; counts not pasted.
+  THEN, 2026-09-26, REPORTED BY LUCAS ON THE BRANCH WITH THAT FIX: the
+             local runners on macOS arm64, Linux arm64 (the container on the
+             Mac), Windows x86-64 and Windows on ARM all passed. Counts and
+             skip lines not pasted, so the 0-skipped question for (d) stays
+             open; (f) and (i), the hosted dispatch, are still not run.
 
 P4a's ONE DEFECT, FOUND WHILE EDITING P4b AND FIXED BEFORE IT. P4a's new
 install step was `run: pip install --only-binary=:all: -e "..."` - a plain YAML
