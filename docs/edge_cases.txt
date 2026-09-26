@@ -1529,7 +1529,18 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   venv activated on top of base ran base's Python instead - reproduced on
   Linux with a 3.13 "base" and a ready .venv: refused, where before this
   follow-up the venv's python3 ran. The order is PYTHON=, then VIRTUAL_ENV,
-  then CONDA_PREFIX, then `python3` / `python`.]
+  then CONDA_PREFIX, then `python3` / `python`.] [AMENDED, second review,
+  2026-09-26: with BOTH set, the one activated LAST wins, not the venv. A
+  fixed "venv first" broke the mirror case: an editor that auto-activates a
+  repo .venv in every terminal (VS Code does; the P3 instructions made one)
+  followed by the recipe's `conda activate nse` ran the stale .venv and was
+  refused with the recipe just followed. Activating either prepends its
+  directory to PATH, so "last" is readable: ci-mac.sh and ci-linux.sh take
+  whichever of $VIRTUAL_ENV/bin and $CONDA_PREFIX/bin comes first on PATH
+  (the venv if neither is on it); ci-windows.bat runs plain `python`, which
+  PATH resolves to the same one. Checked on Linux (ci-mac.sh through a uname
+  shim) with a fake 3.11 conda env and the ready .venv in both PATH orders,
+  each alone, and under PYTHON=; ci-windows.bat NOT run (no cmd here).]
 
 * Phase 10 P3, 2026-09-24 (A UTF-8 FILE READ UNDER WINDOWS' CODE PAGE DECODES
   SILENTLY INTO THE WRONG TEXT, SO EVERY TEXT READ AND WRITE IN THE PIPELINE
