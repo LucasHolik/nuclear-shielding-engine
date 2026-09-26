@@ -618,3 +618,16 @@ Verified here (Linux x86-64): build-test 859/859, engine-headless 848/848,
 debug-build 859/859, lint green. NOT verified: the Linux arm64 container on
 the Mac, macOS, or Windows (the GetThreadTimes branch has not been compiled
 anywhere yet - the Windows runner is its first build).
+
+FOLLOW-UP (2026-09-26): LUCAS'S RUNS ON THIS BRANCH
+--------------------------------------------------
+
+Reported by Lucas: the local CI runners all passed on this branch (read as
+its head, c17b7e0, with the V-N5c FOM fix): `ci-mac.sh` (macOS arm64),
+`ci-linux-docker.sh` on the Mac (Linux arm64), and `ci-windows.bat` on
+Windows x86-64 and on Windows on ARM. That supersedes the "NOT verified"
+lines above for those four hosts: the venv/conda order and the Docker stale
+check ran in their runners, atomic.py and the FOM case ran in their suites,
+and thread_cpu_time.cpp's GetThreadTimes branch compiled and ran under MSVC
+on both Windows architectures. Counts and skip lines were not pasted, so
+none is recorded. Still not run: a hosted dispatch.

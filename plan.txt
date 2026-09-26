@@ -2183,6 +2183,11 @@ THE GATE, ARM BY ARM, as run in this session.
              the re-run - a wall-clock timing defect in that case, fixed on the
              same branch (changes.txt, docs/edge_cases.txt). Not a pipeline
              arm; counts not pasted.
+  THEN, 2026-09-26, REPORTED BY LUCAS ON THE BRANCH WITH THAT FIX: the
+             local runners on macOS arm64, Linux arm64 (the container on the
+             Mac), Windows x86-64 and Windows on ARM all passed. Counts and
+             skip lines not pasted, so the 0-skipped question for (d) stays
+             open; (f) and (i), the hosted dispatch, are still not run.
 
 P4a's ONE DEFECT, FOUND WHILE EDITING P4b AND FIXED BEFORE IT. P4a's new
 install step was `run: pip install --only-binary=:all: -e "..."` - a plain YAML
