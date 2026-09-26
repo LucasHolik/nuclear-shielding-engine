@@ -38,8 +38,8 @@
 # that is the intended first run, not a bug. The route past it is a conda env,
 # from the repo root (pip builds openmc from a git tag, so `git` must be on
 # PATH); while it is active the job runs its python ($CONDA_PREFIX/bin/python),
-# whatever `python3` is first on PATH (an activated venv's, $VIRTUAL_ENV, wins
-# over a conda env's):
+# whatever `python3` is first on PATH (with a venv active as well, whichever of
+# the two was activated last):
 #     conda create -n nse python=3.12 && conda activate nse
 #     pip install -e "tools/data_pipeline[test]"
 #     scripts/ci-mac.sh pipeline
@@ -245,11 +245,27 @@ run_pipeline() {
   # `python3` comes first on PATH, which a shell start-up file that re-adds
   # Homebrew (or any other Python) after conda can make a different one.
   # Measured on a Mac: `(nse)` active, and `python3` was Homebrew's 3.14.
-  # An ACTIVATED venv comes before it: conda activates `base` in every shell
-  # by default, so CONDA_PREFIX alone does not mean the user chose a conda env,
-  # and a venv activated on top of base is the one they did choose.
+  # An ACTIVATED venv's python likewise. WITH BOTH ACTIVE, the one activated
+  # LAST wins - whichever env's bin/ comes first on PATH, since activating
+  # either prepends it. Neither order is safe as a fixed rule: conda activates
+  # `base` in every shell by default, so a venv on top of base is the user's
+  # choice, and an editor that auto-activates a repo .venv in every terminal
+  # (VS Code does) puts a `conda activate nse` on top of a venv the user never
+  # chose. With neither env's bin/ on PATH, the venv's.
   local default_py=python3
-  if [ -n "${VIRTUAL_ENV:-}" ]; then
+  if [ -n "${VIRTUAL_ENV:-}" ] && [ -n "${CONDA_PREFIX:-}" ]; then
+    default_py="$VIRTUAL_ENV/bin/python"
+    local dir dirs
+    IFS=: read -r -a dirs <<<"$PATH"
+    for dir in ${dirs[@]+"${dirs[@]}"}; do
+      if [ "$dir" = "$VIRTUAL_ENV/bin" ]; then
+        break
+      elif [ "$dir" = "$CONDA_PREFIX/bin" ]; then
+        default_py="$CONDA_PREFIX/bin/python"
+        break
+      fi
+    done
+  elif [ -n "${VIRTUAL_ENV:-}" ]; then
     default_py="$VIRTUAL_ENV/bin/python"
   elif [ -n "${CONDA_PREFIX:-}" ]; then
     default_py="$CONDA_PREFIX/bin/python"
