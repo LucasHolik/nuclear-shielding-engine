@@ -171,7 +171,7 @@ interpreter. Since Phase 10 P4a the whole set installs with no compiler (pip
 builds openmc from a git tag, so it needs `git` on `PATH`), so a conda env is
 the simplest route: `conda create -n nse python=3.12 && conda activate nse`,
 then `pip install -e "tools/data_pipeline[test]"`; the active env's Python is
-the default (an activated venv's comes first). It refuses another Python, or a numpy, openmc or
+the default (with a venv active as well, whichever was activated last). It refuses another Python, or a numpy, openmc or
 endf other than the pin, rather than running under it — and that check is
 `tools/data_pipeline/tests/run_suite.py`, the one command every runner and
 `ci.yml` call, so the four copies of it the runners once held cannot drift
@@ -370,7 +370,8 @@ Build dirs are `build-ci/mac*`, separate from your dev trees.
 
 `pipeline` needs Python 3.12 with the package's whole dependency set installed,
 openmc included. `PYTHON=<path>` picks the interpreter; unset, the job uses the
-activated venv's python, else the active conda env's, else `python3`. The stock `python3` is the Command
+active conda env's or activated venv's python (with both active, whichever was
+activated last - the one whose `bin/` is first on `PATH`), else `python3`. The stock `python3` is the Command
 Line Tools' 3.9 and is **refused** with the remedy. Use a conda env — while it
 is active the job runs its python, whatever `python3` is first on `PATH` (a
 start-up file that re-adds Homebrew can put Homebrew's first). pip builds
