@@ -61,6 +61,7 @@ add_executable(nse_tests
   engine/transport/test_neutron_n3.cpp
   engine/transport/test_neutron_n4.cpp
   engine/transport/test_neutron_n5.cpp
+  engine/transport/thread_cpu_time.cpp
   engine/transport/test_neutron_benchmark.cpp
   engine/transport/test_mesh_transport.cpp
   engine/transport/test_track_flight.cpp
@@ -180,6 +181,7 @@ catch_discover_tests(nse_tests ADD_TAGS_AS_LABELS)
 # It reuses the exact V-N5c cask harness (cask_harness.hpp) - one definition.
 add_executable(nse_cask_convergence
   standalone/cask_convergence.cpp
+  engine/transport/thread_cpu_time.cpp
 )
 target_link_libraries(nse_cask_convergence PRIVATE nse::engine nse_warnings)
 target_include_directories(nse_cask_convergence PRIVATE

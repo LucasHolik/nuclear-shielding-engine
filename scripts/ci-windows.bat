@@ -200,6 +200,10 @@ rem under "C:\Program Files (x86)\" would close the block at its own ")".
 rem An ACTIVE conda env's own python.exe when PYTHON is unset, not whatever
 rem `python` comes first on PATH (on a Mac, Homebrew's python3 was found ahead
 rem of the active env's). One line each, no block: CONDA_PREFIX may contain ")".
+rem An ACTIVATED venv comes first: an Anaconda Prompt activates `base`, so
+rem CONDA_PREFIX alone does not mean the user chose a conda env, and a venv
+rem activated on top of base is the one they did choose.
+if not defined PYTHON if defined VIRTUAL_ENV set "PYTHON=%VIRTUAL_ENV%\Scripts\python.exe"
 if not defined PYTHON if defined CONDA_PREFIX set "PYTHON=%CONDA_PREFIX%\python.exe"
 if not defined PYTHON set "PYTHON=python"
 call "%PYTHON%" -c "import sys" > nul 2>&1

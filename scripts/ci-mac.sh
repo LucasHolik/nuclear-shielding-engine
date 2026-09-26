@@ -38,7 +38,8 @@
 # that is the intended first run, not a bug. The route past it is a conda env,
 # from the repo root (pip builds openmc from a git tag, so `git` must be on
 # PATH); while it is active the job runs its python ($CONDA_PREFIX/bin/python),
-# whatever `python3` is first on PATH:
+# whatever `python3` is first on PATH (an activated venv's, $VIRTUAL_ENV, wins
+# over a conda env's):
 #     conda create -n nse python=3.12 && conda activate nse
 #     pip install -e "tools/data_pipeline[test]"
 #     scripts/ci-mac.sh pipeline
@@ -244,8 +245,15 @@ run_pipeline() {
   # `python3` comes first on PATH, which a shell start-up file that re-adds
   # Homebrew (or any other Python) after conda can make a different one.
   # Measured on a Mac: `(nse)` active, and `python3` was Homebrew's 3.14.
+  # An ACTIVATED venv comes before it: conda activates `base` in every shell
+  # by default, so CONDA_PREFIX alone does not mean the user chose a conda env,
+  # and a venv activated on top of base is the one they did choose.
   local default_py=python3
-  [ -n "${CONDA_PREFIX:-}" ] && default_py="$CONDA_PREFIX/bin/python"
+  if [ -n "${VIRTUAL_ENV:-}" ]; then
+    default_py="$VIRTUAL_ENV/bin/python"
+  elif [ -n "${CONDA_PREFIX:-}" ]; then
+    default_py="$CONDA_PREFIX/bin/python"
+  fi
   local py="${PYTHON:-$default_py}"
   command -v "$py" >/dev/null 2>&1 || {
     echo "ci-mac.sh: pipeline needs a Python interpreter ('$py' not found)" >&2

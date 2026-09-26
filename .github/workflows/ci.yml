@@ -647,7 +647,7 @@ jobs:
       # deliberately NOT openmc, because pip had to compile openmc 0.13.3's
       # Cython and MSVC could not (future_work.txt FW-1 Part A). From openmc
       # 0.15.1 there is nothing to compile, and this job is the only thing that
-      # installs the package on four platforms - so it is now the check that
+      # installs the package on all five labels - so it is now the check that
       # FW-1's "installs everywhere with no compiler" stays true. ONE command,
       # the package's own dependency list: no second copy of the pins here.
       #
