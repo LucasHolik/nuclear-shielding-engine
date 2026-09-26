@@ -631,3 +631,57 @@ check ran in their runners, atomic.py and the FOM case ran in their suites,
 and thread_cpu_time.cpp's GetThreadTimes branch compiled and ran under MSVC
 on both Windows architectures. Counts and skip lines were not pasted, so
 none is recorded. Still not run: a hosted dispatch.
+
+FOLLOW-UP (2026-09-26): SECOND REVIEW OF THE CHANGES ABOVE - ONE DEFECT FIXED
+----------------------------------------------------------------------------
+
+Asked by Lucas: check every change in this file for bugs, keeping to the
+design philosophy. Read against their claims: atomic.py and every writer that
+now goes through it (binfmt.encode/write, render_manifest, emit_header, the
+three report writers); _extract_members and its progress; readers.py's pandas
+helper; canonical.interp and the fused/unfused reference; run_suite.py; the
+new and changed tests; the five runners, docker/Dockerfile, ci.yml (matrix,
+install step, verdict) and the cloud setup script; and the V-N5c CPU-time
+fix (thread_cpu_time.cpp, cask_harness.hpp, the test). One defect:
+
+  THE RUNNERS' "VENV BEFORE CONDA" RULE BROKE THE CONDA RECIPE UNDER A
+  STALE VENV. The first review fixed conda `base` shadowing an activated venv
+  by always preferring VIRTUAL_ENV. That rule is wrong in the mirror case,
+  which is at least as common: an editor that auto-activates a repo .venv in
+  every terminal (VS Code does, and the P3 instructions told people to make
+  one), then the recipe's `conda activate nse`. The runner ran the stale
+  .venv and refused it with the very recipe just followed. With both set,
+  the one activated LAST is the user's choice, and activating either
+  prepends its directory to PATH, so "last" is readable: ci-mac.sh and
+  ci-linux.sh now take whichever of $VIRTUAL_ENV/bin and $CONDA_PREFIX/bin
+  comes first on PATH (the venv if neither is on it); ci-windows.bat, with
+  both defined, runs plain `python`, which PATH resolves the same way (CRLF
+  kept). One defined, or PYTHON= set: unchanged. docs/edge_cases.txt's entry,
+  scripts/README.md and ci-mac.sh's header amended.
+  Checked on Linux with a fake 3.11 conda env and the ready .venv: venv
+  first on PATH -> the venv ran (446 passed); conda first -> the conda
+  python ran and was refused; neither on PATH -> the venv; conda alone ->
+  conda; PYTHON= wins over both. ci-mac.sh the same, through uname/sysctl
+  shims, both orders. NOT run: ci-windows.bat anywhere (no cmd here), or
+  either shell runner on a real Mac.
+
+Looked at and NOT changed, with the reason where it is not "correct":
+  * the V-N5c fix: RunOptions defaults to one thread and worker 0 is the
+    calling thread, so the calling thread's CPU clock is the whole cost, as
+    the REQUIREs on `threads` assert. The other wall-clock FOMs in the suite
+    (test_variance_reduction.cpp, test_neutron_transport.cpp) are only
+    printed, never asserted; test_importance_splitting.cpp's is the one the
+    fix already measured and left.
+  * the extraction progress case asserts at least 5 heartbeat lines and its
+    archive yields exactly 5 (22, 44, 66, 88, 100%, measured here) - thin,
+    but fixed by the archive's size and the 1 MiB read, not by timing.
+  * the Docker stale check discards the helper's stderr, so a crash in it
+    would read as "rebuild the image"; acceptable while the helper is five
+    lines over run_suite.py's tested reader.
+  * pandas is pinned but checked by neither the wrapper nor the stale check -
+    already recorded under WHAT IS NOT DONE as P4-D5's choice.
+
+Verified here (Linux x86-64, Python 3.12.3, .venv from setup-cloud-env.sh):
+`ci-linux.sh pipeline` 446 passed / 10 skipped, floor ok; `ci-linux.sh
+lint` green; every workflow loads as YAML; `ci-linux.sh build-test` 859/859
+(`ci parity` among them).
