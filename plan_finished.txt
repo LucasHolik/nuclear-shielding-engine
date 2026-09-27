@@ -16202,6 +16202,16 @@ anywhere. Counts and skip lines not pasted. With the reports recorded in the
 V-P10d arms above, that closes every local arm of V-P10c and V-P10d; what is
 still open is listed in `plan.txt` under "STILL LIVE".
 
+V-P10d(d) CLOSED, AND P4-O3 ANSWERED (reported by Lucas 2026-09-27). His
+Windows x86-64 pipeline run after `python -m data_pipeline all` - the full
+fetch and rebuild - then `git reset --hard` had 0 SKIPPED. The reset matters:
+`all` rewrites the manifests, and a rebuild case compares against the manifest
+in the working tree (P5's macOS record), so only after it do they hold the
+COMMITTED hashes. So test_determinism.py rebuilt on Windows from the raw data
+and matched the committed payloads: the first Windows
+rebuild reproduces the committed binaries, and the UCRT's strtod rounds every
+ENDF field that reaches a byte the way glibc's does. Pass count not pasted.
+
 THE CHANGE LOG IS RETIRED (2026-09-26). P4's `changes.txt` - the six landing
 commits, the follow-ups and both reviews above - was reviewed and accepted by
 Lucas and is deleted, on P3's model. Nothing durable went with it: the landing
