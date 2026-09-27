@@ -16212,6 +16212,18 @@ and matched the committed payloads: the first Windows
 rebuild reproduces the committed binaries, and the UCRT's strtod rounds every
 ENDF field that reaches a byte the way glibc's does. Pass count not pasted.
 
+WINDOWS ON ARM, THE SAME DAY (reported by Lucas 2026-09-27). After
+reinstalling Visual Studio Build Tools - the first reinstall lacked the MSVC
+ARM64/ARM64EC build tools component, so the C++ configure failed with MSBuild
+calling ARM64 an invalid platform for its VCTargetsPath probe - the full local
+runner, `scripts\ci-windows.bat`, passed with the data pipeline run first, and
+the pipeline job had 0 SKIPPED. That is the arm64 UCRT's first rebuild and
+strtod measurement, but it counts as evidence against the COMMITTED bytes only
+if the manifests were back at their committed state when the suite ran (`git
+reset --hard` after `all`, as on x86-64, or `git status` showing no manifest's
+`payload_sha256` changed). NOT YET CONFIRMED which; until it is, this arm says
+the machine agrees with itself and the rest of the suite passed.
+
 THE CHANGE LOG IS RETIRED (2026-09-26). P4's `changes.txt` - the six landing
 commits, the follow-ups and both reviews above - was reviewed and accepted by
 Lucas and is deleted, on P3's model. Nothing durable went with it: the landing
