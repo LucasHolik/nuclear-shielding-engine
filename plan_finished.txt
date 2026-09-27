@@ -16217,12 +16217,11 @@ reinstalling Visual Studio Build Tools - the first reinstall lacked the MSVC
 ARM64/ARM64EC build tools component, so the C++ configure failed with MSBuild
 calling ARM64 an invalid platform for its VCTargetsPath probe - the full local
 runner, `scripts\ci-windows.bat`, passed with the data pipeline run first, and
-the pipeline job had 0 SKIPPED. That is the arm64 UCRT's first rebuild and
-strtod measurement, but it counts as evidence against the COMMITTED bytes only
-if the manifests were back at their committed state when the suite ran (`git
-reset --hard` after `all`, as on x86-64, or `git status` showing no manifest's
-`payload_sha256` changed). NOT YET CONFIRMED which; until it is, this arm says
-the machine agrees with itself and the rest of the suite passed.
+the pipeline job had 0 SKIPPED. Lucas confirmed `git reset --hard` after
+`all`, as on x86-64, so the manifests held the COMMITTED hashes when the suite
+ran: the first Windows-on-ARM rebuild reproduces the committed binaries, and
+the arm64 UCRT's strtod agrees with glibc's on every field that reaches a
+byte. Pass count not pasted.
 
 THE CHANGE LOG IS RETIRED (2026-09-26). P4's `changes.txt` - the six landing
 commits, the follow-ups and both reviews above - was reviewed and accepted by
