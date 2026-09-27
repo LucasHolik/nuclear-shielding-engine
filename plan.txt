@@ -147,8 +147,8 @@ retired change log is folded into its "P4 FOLLOW-UPS AND REVIEWS" record.
 CLOSED: every arm a session or a local runner can answer - V-P10c(a)-(d),
 and V-P10d(a)-(e), (g) and (h). (d)'s last question closed 2026-09-27: the
 Windows x86-64 run after a full rebuild had 0 skipped, so the rebuild checks
-ran and P4-O3 is answered (plan_finished.txt, after "THE RUNS ON THE FINAL
-TREE").
+ran and P4-O3 is answered; Windows on ARM did the same the same day
+(plan_finished.txt, after "THE RUNS ON THE FINAL TREE").
 
 STILL LIVE. The phase stays open for these alone. Each is recorded against
 its original gate in `plan_finished.txt` when it is run, and this section
