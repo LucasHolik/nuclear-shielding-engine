@@ -145,7 +145,10 @@ the full text (dc9281a for P1, P2 and P5; cf69298 for P3 and P4). P4's
 retired change log is folded into its "P4 FOLLOW-UPS AND REVIEWS" record.
 
 CLOSED: every arm a session or a local runner can answer - V-P10c(a)-(d),
-and V-P10d(a)-(e), (g) and (h), (d) with the caveat in item 3 below.
+and V-P10d(a)-(e), (g) and (h). (d)'s last question closed 2026-09-27: the
+Windows x86-64 run after a full rebuild had 0 skipped, so the rebuild checks
+ran and P4-O3 is answered; Windows on ARM did the same the same day
+(plan_finished.txt, after "THE RUNS ON THE FINAL TREE").
 
 STILL LIVE. The phase stays open for these alone. Each is recorded against
 its original gate in `plan_finished.txt` when it is run, and this section
@@ -161,15 +164,10 @@ goes when the list is empty.
      `assert_log_agrees(..., np.log(...))` calls, dispatched and deleted. The
      exact recipe and the expected result are in V-P10c(e)'s record; an arm
      that comes back GREEN reopens P1-O1.
-  3. DID V-P10d(d)'s WINDOWS REBUILD RUN ITS CHECKS? Lucas's Windows x86-64
-     run after `python -m data_pipeline all` passed, but its counts were not
-     pasted. 0 skipped means test_determinism.py ran against the rebuilt
-     bytes and P4-O3 (the UCRT's strtod) is answered; 10 skipped means it is
-     still unmeasured.
-  4. TWO CALLS THAT ARE LUCAS'S: P3-O6 (does P5's macOS run count for
+  3. TWO CALLS THAT ARE LUCAS'S: P3-O6 (does P5's macOS run count for
      V-P10a's macOS arm?), and FW-1's openmc 0.16.0 residue (P4-O7) - keep
      FW-1 open for it, or give it an entry of its own.
-  5. SUGGESTED, NOT SCHEDULED: a mechanical check that every workflow loads
+  4. SUGGESTED, NOT SCHEDULED: a mechanical check that every workflow loads
      as YAML, the one that would have caught P4a's unloadable ci.yml (P4b AS
      LANDED, "P4a's ONE DEFECT"). A new check; it needs a decision before it
      is work.
