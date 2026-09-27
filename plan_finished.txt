@@ -16202,6 +16202,27 @@ anywhere. Counts and skip lines not pasted. With the reports recorded in the
 V-P10d arms above, that closes every local arm of V-P10c and V-P10d; what is
 still open is listed in `plan.txt` under "STILL LIVE".
 
+V-P10d(d) CLOSED, AND P4-O3 ANSWERED (reported by Lucas 2026-09-27). His
+Windows x86-64 pipeline run after `python -m data_pipeline all` - the full
+fetch and rebuild - then `git reset --hard` had 0 SKIPPED. The reset matters:
+`all` rewrites the manifests, and a rebuild case compares against the manifest
+in the working tree (P5's macOS record), so only after it do they hold the
+COMMITTED hashes. So test_determinism.py rebuilt on Windows from the raw data
+and matched the committed payloads: the first Windows
+rebuild reproduces the committed binaries, and the UCRT's strtod rounds every
+ENDF field that reaches a byte the way glibc's does. Pass count not pasted.
+
+WINDOWS ON ARM, THE SAME DAY (reported by Lucas 2026-09-27). After
+reinstalling Visual Studio Build Tools - the first reinstall lacked the MSVC
+ARM64/ARM64EC build tools component, so the C++ configure failed with MSBuild
+calling ARM64 an invalid platform for its VCTargetsPath probe - the full local
+runner, `scripts\ci-windows.bat`, passed with the data pipeline run first, and
+the pipeline job had 0 SKIPPED. Lucas confirmed `git reset --hard` after
+`all`, as on x86-64, so the manifests held the COMMITTED hashes when the suite
+ran: the first Windows-on-ARM rebuild reproduces the committed binaries, and
+the arm64 UCRT's strtod agrees with glibc's on every field that reaches a
+byte. Pass count not pasted.
+
 THE CHANGE LOG IS RETIRED (2026-09-26). P4's `changes.txt` - the six landing
 commits, the follow-ups and both reviews above - was reviewed and accepted by
 Lucas and is deleted, on P3's model. Nothing durable went with it: the landing
