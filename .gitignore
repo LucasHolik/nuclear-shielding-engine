@@ -4,6 +4,9 @@
 # ruff
 .ruff_cache/
 
+# clangd's background index (the committed .clangd is its configuration)
+.cache/
+
 # Editor state. NOT .clang-format, which is COMMITTED and required: it is the
 # style definition the lint job enforces (scripts/format.sh refuses a
 # clang-format whose version disagrees with the pin in its header), so a

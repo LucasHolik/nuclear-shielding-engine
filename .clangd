@@ -1,0 +1,13 @@
+# clangd configuration - an editor aid, read by nothing in the build.
+#
+# clangd needs the exact flags each file was compiled with, or it guesses: it
+# cannot find the headers FetchContent puts under build/_deps (Catch2, Dear
+# ImGui, ImPlot, GLFW) nor our own include paths, and it reports errors the
+# compiler never would. The root CMakeLists.txt sets
+# CMAKE_EXPORT_COMPILE_COMMANDS, so a configure writes those flags to
+# <build>/compile_commands.json; this points clangd at build/, the default tree
+# of scripts/build.sh (and scripts\build.bat). Configure that tree once before
+# opening the editor. Relative to this file, so it holds on every checkout and
+# needs no symlink (which Windows checkouts do not reliably get).
+CompileFlags:
+  CompilationDatabase: build

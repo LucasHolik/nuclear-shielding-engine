@@ -9,6 +9,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Write <build>/compile_commands.json for clangd (the committed `.clangd` names
+# build/, the default tree of scripts/build.sh). Set HERE, once, rather than in
+# each runner or script, so every tree on every host has it. It is an editor
+# aid and nothing reads it in the build: the Makefile and Ninja generators
+# honour it, the Visual Studio and Xcode generators ignore it, and no target's
+# flags change.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 # OFF means "no GUI code is compiled", NOT "no app code is compiled" (G5-D1,
 # and G5-O6 is the note about what that costs the name). What this switch
 # decides is whether the window, the panels and the renderer are built and
