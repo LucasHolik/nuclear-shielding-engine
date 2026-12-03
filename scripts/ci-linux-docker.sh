@@ -105,7 +105,7 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
   # shebang and `python3\r` is as unstartable as `bash\r`. CPython would read
   # the source itself quite happily; nothing gets that far.
   crlf=""
-  for f in scripts/*.sh scripts/lint/*.py; do
+  for f in scripts/*.sh scripts/*.py scripts/lint/*.py; do
     [[ -f "$f" ]] || continue
     grep -q $'\r' "$f" && crlf="$crlf $f"
   done
@@ -116,8 +116,8 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     echo "  git attribute applies only when a file is CHECKED OUT, so these" >&2
     echo "  kept the CRLF they were cloned with." >&2
     echo "  Re-check them out once, from the repo root:" >&2
-    echo "      rm -f scripts/*.sh scripts/lint/*.py && git checkout -- scripts   (bash)" >&2
-    echo "      Remove-Item scripts\\*.sh,scripts\\lint\\*.py; git checkout -- scripts  (PowerShell)" >&2
+    echo "      rm -f scripts/*.sh scripts/*.py scripts/lint/*.py && git checkout -- scripts   (bash)" >&2
+    echo "      Remove-Item scripts\\*.sh,scripts\\*.py,scripts\\lint\\*.py; git checkout -- scripts  (PowerShell)" >&2
     echo "  Nothing is committed and no content changes - the files are already" >&2
     echo "  LF in git, it is only the working copy that is not. Deleting first" >&2
     echo "  is what forces the re-checkout: git sees no difference to restore," >&2
@@ -258,8 +258,8 @@ if [[ "${NSE_IN_CI_CONTAINER:-0}" == "1" ]]; then
     #           docker/Dockerfile), which is also what the sanitiser leg builds
     #           with.
     scripts/format.sh --check
-    echo "==> ruff check tools/data_pipeline scripts/lint"
-    ruff check tools/data_pipeline scripts/lint
+    echo "==> ruff check tools/data_pipeline scripts/lint scripts/fetch_data.py"
+    ruff check tools/data_pipeline scripts/lint scripts/fetch_data.py
     # ONE CALL, and which three drivers that is - cheapest first, stopping at
     # the first failure - is that file's business rather than this one's. The
     # same call is in ci.yml and ci-linux.sh, which is what stops the three

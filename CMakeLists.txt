@@ -196,24 +196,48 @@ else()
   target_compile_options(nse_warnings INTERFACE -Wall -Wextra -Wno-psabi $<$<BOOL:${NSE_WERROR}>:-Werror>)
 endif()
 
-# THE NUCLEAR DATA IS IN GIT LFS, AND A CHECKOUT WITHOUT IT LOOKS LIKE
-# CORRUPTION RATHER THAN LIKE A MISSING FETCH.
+# MISSING OR UNFETCHED NUCLEAR DATA IS CAUGHT HERE BEFORE BUILDING.
 #
-# data/processed/*.bin are LFS objects. Clone without git-lfs installed - or
-# run actions/checkout without `lfs: true` - and git writes the ~130-byte
-# POINTER file in their place. Everything then builds perfectly, and the
-# failure surfaces much later inside DataLibrary's payload SHA-256 check, whose
-# honest complaint is that the nuclear data does not match its digest. That
-# sends the reader hunting a data-corruption bug that does not exist.
+# Processed binaries (data/processed/*.bin) are distributed via GitHub Releases
+# rather than tracked in git, while their manifests (data/processed/*.json)
+# remain in git. An older checkout may also still hold ~130-byte Git LFS
+# pointer files in place of the objects. Without an early check, everything
+# builds and the failure surfaces much later at runtime inside DataLibrary's
+# file-open or SHA-256 verification.
 #
 # Caught HERE, at configure time, because this is the last moment the answer is
 # still cheap: before a full build, and with a message naming the actual remedy.
-# Checked by the pointer's magic string rather than by file size alone, so a
-# genuinely truncated binary is not mistaken for this.
+# Checked by manifest presence and by the LFS pointer's magic string rather than
+# by file size alone, so a genuinely truncated binary is not mistaken for an
+# LFS pointer, and validation report JSONs are ignored.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/data/processed")
+  set(_nse_missing_bins "")
+  file(GLOB _nse_data_jsons "${CMAKE_CURRENT_SOURCE_DIR}/data/processed/*.json")
+  foreach(_json_path IN LISTS _nse_data_jsons)
+    if(IS_DIRECTORY "${_json_path}")
+      continue()
+    endif()
+    file(READ "${_json_path}" _nse_json)
+    string(JSON _nse_lib ERROR_VARIABLE _nse_lib_err GET "${_nse_json}" "library")
+    string(JSON _nse_sha ERROR_VARIABLE _nse_sha_err GET "${_nse_json}" "payload_sha256")
+    string(JSON _nse_lib_type ERROR_VARIABLE _nse_lib_type_err TYPE "${_nse_json}" "library")
+    string(JSON _nse_sha_type ERROR_VARIABLE _nse_sha_type_err TYPE "${_nse_json}" "payload_sha256")
+    if(NOT _nse_lib_err AND NOT _nse_sha_err
+       AND NOT _nse_lib_type_err AND NOT _nse_sha_type_err
+       AND _nse_lib_type STREQUAL "STRING" AND _nse_sha_type STREQUAL "STRING"
+       AND NOT "${_nse_lib}" STREQUAL "")
+      if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/data/processed/${_nse_lib}.bin")
+        list(APPEND _nse_missing_bins "${_nse_lib}.bin")
+      endif()
+    endif()
+  endforeach()
+
   set(_nse_lfs_pointers "")
   file(GLOB _nse_data_bins "${CMAKE_CURRENT_SOURCE_DIR}/data/processed/*.bin")
   foreach(_bin IN LISTS _nse_data_bins)
+    if(IS_DIRECTORY "${_bin}")
+      continue()
+    endif()
     file(SIZE "${_bin}" _bin_size)
     if(_bin_size LESS 4096)
       file(READ "${_bin}" _bin_head LIMIT 42)
@@ -223,18 +247,35 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/data/processed")
       endif()
     endif()
   endforeach()
+
+  if(_nse_missing_bins)
+    list(SORT _nse_missing_bins)
+  endif()
   if(_nse_lfs_pointers)
-    string(REPLACE ";" ", " _nse_lfs_pointers_str "${_nse_lfs_pointers}")
+    list(SORT _nse_lfs_pointers)
+  endif()
+
+  if(_nse_missing_bins OR _nse_lfs_pointers)
+    set(_nse_data_problems "")
+    if(_nse_missing_bins)
+      string(REPLACE ";" ", " _nse_missing_str "${_nse_missing_bins}")
+      string(APPEND _nse_data_problems "  Missing binaries: ${_nse_missing_str}\n")
+    endif()
+    if(_nse_lfs_pointers)
+      string(REPLACE ";" ", " _nse_pointers_str "${_nse_lfs_pointers}")
+      string(APPEND _nse_data_problems "  Leftover Git LFS pointer files: ${_nse_pointers_str}\n")
+    endif()
     message(FATAL_ERROR
-      "Nuclear data missing. These are Git LFS POINTER files rather than the "
-      "data itself: ${_nse_lfs_pointers_str}\n"
-      "This checkout fetched the pointers but not the objects, which means "
-      "git-lfs was not installed when it was made.\n"
-      "  Fix it in place:  git lfs install && git lfs pull\n"
-      "  (Debian/Ubuntu: apt-get install git-lfs; macOS: brew install "
-      "git-lfs; Windows: included with Git for Windows.)\n"
-      "In GitHub Actions this instead means the job's actions/checkout is "
-      "missing `with: lfs: true` - see .github/workflows/ci.yml.")
+      "Nuclear data missing or invalid.\n"
+      "${_nse_data_problems}"
+      "Processed nuclear-data binaries are distributed via GitHub Releases rather\n"
+      "than stored directly in git.\n"
+      "  Fetch and verify:  python3 scripts/fetch_data.py\n"
+      "  (Windows:          python scripts\\fetch_data.py;\n"
+      "   add --force if replacing leftover Git LFS pointer files.)\n"
+      "  Offline rebuild:   python -m data_pipeline all (see tools/data_pipeline/README.md)\n"
+      "In GitHub Actions, ensure the job fetches data/processed/*.bin via\n"
+      "scripts/fetch_data.py (see .github/workflows/ci.yml).")
   endif()
 endif()
 

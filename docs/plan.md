@@ -250,7 +250,7 @@ Part 2: `scripts/fetch_data.py`, offline unit tests, and missing-data guards
   compatible; atomic staging prevents corrupting existing binaries.
 - **Existing tests affected**: `check_lfs_pointer_guard.cmake` (replaced),
   `test_suite_floor.py` (approved remedy-string update).
-- **Status**: in progress
+- **Status**: done
 
 Part 3: Untrack `data/processed/*.bin`, drop LFS, and update CI and docs
 ------------------------------------------------------------------------
@@ -271,4 +271,4 @@ Part 3: Untrack `data/processed/*.bin`, drop LFS, and update CI and docs
   in workflows; `permissions: contents: read` on both workflows; `check_ci_parity`
   passes; both `ci-mac.sh` and `ci-linux-docker.sh` pass all default jobs.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: in progress

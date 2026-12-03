@@ -283,8 +283,8 @@ run_lint() {
   #           declaration syntax and never finished.
   "${SCRIPT_DIR}/format.sh" --check
   RUFF_BIN="${RUFF:-ruff}"
-  echo "==> ${RUFF_BIN} check tools/data_pipeline scripts/lint"
-  "${RUFF_BIN}" check tools/data_pipeline scripts/lint
+  echo "==> ${RUFF_BIN} check tools/data_pipeline scripts/lint scripts/fetch_data.py"
+  "${RUFF_BIN}" check tools/data_pipeline scripts/lint scripts/fetch_data.py
   # ONE CALL, and the three drivers it runs - cheapest first, stopping at the
   # first failure - are that file's business rather than this one's. Written out
   # here, they were written out in ci.yml and ci-linux-docker.sh too, and `ci

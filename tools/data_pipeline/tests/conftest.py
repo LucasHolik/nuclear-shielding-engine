@@ -155,7 +155,11 @@ DECLARED_SKIP_REASONS = (
 # test_atomic.py's 5 cases, 445 passed, 10 skipped.
 # 2026-09-25, P4 review: atomic.py syncs each file before any rename, and a
 # case pins that order: 446 passed, 10 skipped.
-PASSED_FLOOR = 446
+# 2026-12-03, Public Release Prep Part 2: test_cli.py (+3 from earlier
+# convention update) and test_fetch_data.py (+25 offline fetcher/verifier/
+# packager cases): 474 passed, 10 skipped without raw data (484 passed when
+# raw data is present).
+PASSED_FLOOR = 474
 
 
 @pytest.fixture(scope="session")
@@ -263,15 +267,12 @@ def refuse_lfs_pointers(directory: Path) -> None:
     if not pointers:
         return
     pytest.fail(
-        "Nuclear data missing. These are Git LFS POINTER files rather than "
-        f"the data itself: {', '.join(pointers)}\n"
-        "This checkout fetched the pointers but not the objects, which means "
-        "git-lfs was not installed when it was made.\n"
-        "  Fix it in place:  git lfs install && git lfs pull\n"
-        "  (Debian/Ubuntu: apt-get install git-lfs; macOS: brew install "
-        "git-lfs; Windows: included with Git for Windows.)\n"
-        "In GitHub Actions this instead means the job's actions/checkout is "
-        "missing `with: lfs: true` - see .github/workflows/ci.yml.",
+        "Nuclear data missing. These are leftover Git LFS pointer files rather "
+        f"than the data itself: {', '.join(pointers)}\n"
+        "  Fetch and verify:  python3 scripts/fetch_data.py --force\n"
+        "  (Windows:          python scripts\\fetch_data.py --force)\n"
+        "  Offline rebuild:   python -m data_pipeline all "
+        "(see tools/data_pipeline/README.md)",
         pytrace=False,
     )
 
