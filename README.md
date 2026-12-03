@@ -414,25 +414,26 @@ loader/interpolation/mixture stack, so a stale or mismatched binary fails
 
 ## Licence
 
-[0BSD](LICENSE) — use, copy, modify and distribute for any purpose, with no
+[0BSD](LICENSE) - use, copy, modify and distribute for any purpose, with no
 obligation to credit the author or carry the notice. It is the most permissive
 OSI-approved licence there is; the copyright line in `LICENSE` is informational
 rather than a condition.
 
-It covers the code written for this project and nothing else. The vendored glad
-loader, the four libraries the build downloads, and the nuclear data under
-`data/` carry their own terms, set out in [`THIRD_PARTY.md`](THIRD_PARTY.md),
-each checked at source.
+It covers only the code and documentation written for this project and nothing
+else. The vendored glad loader, the four libraries the build downloads, the
+nuclear data under `data/` (including the derived runtime binaries distributed
+as a GitHub Release asset), and the transcribed reference tables under
+`tests/references/`, `data/electron/` and `engine/src/tally/` carry their own
+terms, set out in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
-One of those is unresolved. The EPICS2017- and ENDF/B-VIII.0-derived binaries in
-`data/processed/` are fine — IAEA-NDS permits adaptation with acknowledgement,
-and the ENDF library is distributed without terms to breach. The **NIST XCOM
-and ESTAR tables** in `data/photon/` and `data/electron/` are the exception:
-they are NIST Standard Reference Data, which NIST states may not be reproduced
-without prior permission. They are validation references no runtime path reads,
-and `THIRD_PARTY.md` gives three ways to close it — the cheapest being to fetch
-them on demand rather than commit them. Settle it before making this repository
-public.
+In particular, 0BSD does not cover the NIST XCOM (SRD 8) and ESTAR (SRD 124)
+validation-reference tables in `data/photon/` and `data/electron/` (which are
+NIST Standard Reference Data and are never read at runtime). On 2026-12-03,
+Dr Jack L. Glover (Radiation Physics Division, NIST, CC `data@nist.gov`)
+granted written permission for non-commercial offline validation-reference use
+of these tables in a public GitHub repository, with appropriate citations; see
+[`THIRD_PARTY.md`](THIRD_PARTY.md) for the full record and all third-party
+attributions.
 
 Nothing here is qualified against any regulatory standard. The validation ladder
 (`docs/physics_and_simulation.pdf`, chapter 13) says what has been checked and
