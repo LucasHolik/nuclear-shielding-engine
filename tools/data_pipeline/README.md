@@ -9,10 +9,12 @@ engine and its users never touch Python. The binary layout is specified in
 [`docs/data_format.md`](../../docs/data_format.md) — that document is the
 engine/pipeline contract.
 
-**The committed binaries in `data/processed/` are a regenerable cache; the
-scripts here are the source of truth.** Anyone can rebuild bit-identical
-binaries from scratch with the commands below, on any platform (asserted by
-`tests/test_determinism.py`; see "nobody's platform's bytes" below).
+**The binaries in `data/processed/*.bin` are a regenerable cache (distributed as a
+GitHub Release asset and fetched by `scripts/fetch_data.py`, while the
+`*.json` manifests remain committed in git); the scripts here are the source of
+truth.** Anyone can rebuild bit-identical binaries from scratch with the
+commands below, on any platform (asserted by `tests/test_determinism.py`; see
+"nobody's platform's bytes" below).
 
 ## Setup
 
@@ -62,18 +64,20 @@ with a cp312 wheel on all five platforms — after the suite and a byte-for-byte
 rebuild had been re-run under them. Use the native arm64 Python 3.12.
 
 **This never blocked anything else.** The pipeline is offline,
-regeneration-only tooling; the engine, tests, and GUI read only the committed
-`data/processed/*.bin` files. You never need Python to build, test, run, or
-ship the project.
+regeneration-only tooling; the engine, tests, and GUI read only the processed
+`data/processed/*.bin` files (fetched once via `scripts/fetch_data.py`). You
+never need Python 3.12 or the scientific pipeline dependencies to build, test,
+run, or ship the project (only Python >= 3.9 standard library to run
+`scripts/fetch_data.py`).
 
-### The committed binaries are nobody's platform's bytes
+### The processed binaries are nobody's platform's bytes
 
 Every number a writer stores is defined by a standard, not by the host
 (Phase 10 P5, `data_pipeline/canonical.py`): the precomputed `ln E` /
 `ln sigma` columns are the **correctly rounded** log, electron's derived
 stopping values are built from correctly rounded `ln`/`exp`, separate IEEE
 operations and a correctly rounded sum, and everything else is parsed from the
-evaluated files. So `build-epics` on any platform reproduces the committed
+evaluated files. So `build-epics` on any platform reproduces the expected
 photon, electron and relaxation payloads bit for bit, and `test_determinism.py`
 checks it wherever the raw data and openmc are present. Before P5 those
 columns were one Linux/x86-64 machine's `np.log` — numpy's float64 log runs
@@ -107,7 +111,8 @@ change that says so) or a platform difference reached the bytes past
 to fix). Regenerating anyway still changes the payload SHA-256, which
 desynchronises the hash embedded in the generated
 `engine/include/nse/data/atomic_weights.hpp` and takes the **C++** suite red
-with it until `emit-header` is re-run, and it churns Git LFS. Regeneration is a
+with it until `emit-header` is re-run, and diverges from the published release
+asset. Regeneration is a
 deliberate, planned change (`plan.txt` D1 and P5), not a step in debugging a
 test.
 
@@ -145,9 +150,10 @@ from it) are gitignored and never committed.
 `build-neutron` extracts only the nuclide subset the preset materials need
 (39 nuclides + 2 thermal laws, 293.6 K) from the tarball, converts through
 `openmc.data`'s HDF5 readers, and writes `neutron.bin` +
-`neutron_thermal.bin` — the incident/thermal sublibrary split keeps each
-committed file under GitHub's 100 MB hard limit in plain git (no LFS; the
-container is multi-file-agnostic, docs/data_format.md 3.4). The neutron
+`neutron_thermal.bin` - the incident/thermal sublibrary split originally kept
+each file under GitHub's 100 MB limit (the binaries are now distributed as a
+GitHub Release asset fetched by `scripts/fetch_data.py`,
+docs/data_format.md 3.4). The neutron
 build was produced with openmc 0.15.3 (conda-forge), which is the version
 pinned since Phase 10 P4a, so a rebuild reproduces the manifests as well as
 the payload (under the old 0.13.3 pin the payload was identical but the
@@ -158,8 +164,8 @@ the round-trip gate either way).
 `data/processed/estar_validation_report.json` and exits non-zero on gate
 failure. The same gates run in the test suite
 (`tests/test_xcom_validation.py`, `tests/test_estar_validation.py`), which
-need no network and no raw files — they compare the _committed_ binaries
-against the _committed_ XCOM / ESTAR references.
+need no network and no raw files - they compare the fetched
+`data/processed/*.bin` binaries against the committed XCOM / ESTAR references.
 
 Visual spot-check (plan step 4): `python -m data_pipeline.plot_spotcheck out.png`
 overlays pipeline curves and XCOM points for Pb and Al.
@@ -172,10 +178,10 @@ python -m pytest tools/data_pipeline/tests
 
 Offline and headless. Environment-gated tests: the determinism tests skip
 unless `data/raw/` is populated (the neutron ones also need openmc), and
-the committed-binaries tests skip if `data/processed/` is absent. The
-committed-neutron gate (`tests/test_committed_neutron.py`) needs no openmc
-— it reruns the 2200 m/s Atlas spot checks, the B10 1/v shape, and the
-distribution-sanity sweep against the committed bytes.
+the processed-binaries tests skip if `data/processed/*.bin` are absent. The
+processed-neutron gate (`tests/test_committed_neutron.py`) needs no openmc
+- it reruns the 2200 m/s Atlas spot checks, the B10 1/v shape, and the
+distribution-sanity sweep against the processed bytes.
 
 ### It runs in CI (Phase 10 P2-P4, `future_work.txt` FW-1)
 
@@ -223,9 +229,10 @@ consequences worth knowing before they surprise you:
 
 - a narrowed run (one file, `-k`, `--deselect`) does **not** check the floor,
   and prints `suite floor: NOT CHECKED - ...` so you can tell;
-- an **absent** `data/processed/*.bin` is a skip, but a **Git LFS pointer** is a
-  hard error naming the remedy — those are different states, and only the first
-  one is "this machine does not have the data".
+- an **absent** `data/processed/*.bin` is a skip, but a leftover **Git LFS
+  pointer** is a hard error naming `scripts/fetch_data.py` as the remedy
+  (`refuse_lfs_pointers()` in `tests/conftest.py`) - those are different states,
+  and only the first one is "this machine does not have the data".
 
 When you add cases, raise the floor to the honest count in the same change.
 
@@ -315,7 +322,7 @@ gas reference keeps the relativistic rise that the density effect suppresses
 in every condensed reference, and the per-atom EEDL soft-collision term does
 not carry it.
 
-## Committed binary sizes (investigated per plan step 8)
+## Processed binary sizes (investigated per plan step 8)
 
 `photon.bin` 50.5 MB, `electron.bin` 13.4 MB (4.1 MB before stage E1 added
 the recoil spectra and stopping tables), `relaxation.bin` 3.3 MB. The
@@ -327,7 +334,7 @@ other process together is ~5 MB). Phase 0 ships the evaluation verbatim;
 if Phase 2 wants a thinned fast-path grid, that becomes a documented,
 tested derived artifact of the phase that needs it.
 
-## Committed neutron binaries (Phase 8 N1, recorded 2026-07-20)
+## Processed neutron binaries (Phase 8 N1, recorded 2026-07-20)
 
 `neutron.bin` 70.5 MB (39 nuclides: verbatim NJOY union grids — Fe/Pb
 resonance structure is most of the bulk — plus per-MT reaction tables,

@@ -271,4 +271,4 @@ Part 3: Untrack `data/processed/*.bin`, drop LFS, and update CI and docs
   in workflows; `permissions: contents: read` on both workflows; `check_ci_parity`
   passes; both `ci-mac.sh` and `ci-linux-docker.sh` pass all default jobs.
 - **Existing tests affected**: none.
-- **Status**: in progress
+- **Status**: done

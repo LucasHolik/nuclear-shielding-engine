@@ -42,11 +42,11 @@ fi
 cd "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # System packages: GLFW's build deps (build-test / app-smoke), xvfb + software
-# GL (app-smoke), clang + compiler-rt (thread-safety check, sanitiser leg),
-# git-lfs (the committed data binaries). Skip apt entirely when all present.
+# GL (app-smoke), clang + compiler-rt (thread-safety check, sanitiser leg).
+# Skip apt entirely when all present.
 APT_PKGS=(build-essential cmake ninja-build xorg-dev libwayland-dev
   libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang
-  libclang-rt-dev git-lfs)
+  libclang-rt-dev)
 missing=()
 for p in "${APT_PKGS[@]}"; do
   dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p")
@@ -58,10 +58,10 @@ if [ ${#missing[@]} -gt 0 ]; then
     --no-install-recommends "${missing[@]}"
 fi
 
-# The committed data binaries are LFS objects; without them the tests and the
-# pipeline suite see pointer files.
-git lfs install --local >/dev/null
-git lfs pull
+# Fetch and verify the processed nuclear-data binaries (distributed as a GitHub
+# Release asset, not tracked in git). Succeeds offline in < 1 s when all five
+# binaries are already present and valid.
+python3 scripts/fetch_data.py
 
 # Pinned Python tools: the lint job's formatters and libclang bindings, and the
 # typst package for rebuilding docs/physics_and_simulation.pdf.

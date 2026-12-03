@@ -25,7 +25,7 @@
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries, in the package's whole declared
+#                      nuclear-data binaries, in the package's whole declared
 #                      environment, openmc included (~13 s)
 # This script reproduces all six inside one Ubuntu container, so you can gate
 # every push locally instead of burning GitHub minutes. The container carries

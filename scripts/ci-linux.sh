@@ -19,7 +19,7 @@
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     lint             formatting (C++ AND Python) + the Python lint rules
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries, in the package's whole declared
+#                      nuclear-data binaries, in the package's whole declared
 #                      environment, openmc included (~13 s)
 #
 # Build dirs are nested under build-ci/ (build-ci/linux*), matching the
@@ -57,11 +57,12 @@
 #     openmc or endf other than the pin, rather than running under it, on
 #     format.sh's precedent: a suite that passes on 3.13 or numpy 2 is not
 #     evidence about the environment this package declares. The checks are
-#     tools/data_pipeline/tests/run_suite.py's, shared by every runner. It also needs the committed binaries
-#     actually fetched (`git lfs pull`), not their LFS pointers.
+#     tools/data_pipeline/tests/run_suite.py's, shared by every runner. It also
+#     needs `data/processed/*.bin` fetched from GitHub Releases
+#     (`python3 scripts/fetch_data.py`).
 #   On Debian/Ubuntu:
 #     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
-#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang git-lfs
+#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang
 #
 # Usage:
 #     scripts/ci-linux.sh [options] [job ...]
