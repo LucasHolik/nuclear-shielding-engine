@@ -12,10 +12,12 @@ exists and why responsibilities are separated. Keep it at seam level rather
 than making it a file inventory.
 
 Stage status, implementation history, review records and measurements belong
-in [plan.txt](plan.txt) and [plan_finished.txt](plan_finished.txt). Locked
-project decisions live in [rough_plan.txt](rough_plan.txt), deferred work in
-[future_work.txt](future_work.txt), and accepted behavioural limitations in
-[docs/edge_cases.txt](docs/edge_cases.txt). Link to those records when needed;
+in [docs/plan.md](docs/plan.md) and [docs/completed_plan.md](docs/completed_plan.md).
+Locked project decisions live in [docs/rough_plan.md](docs/rough_plan.md),
+design decisions in [docs/decisions.md](docs/decisions.md), known bugs in
+[docs/bugs.md](docs/bugs.md), deferred work in
+[docs/future_work.md](docs/future_work.md), and accepted behavioural limitations
+in [docs/edge_cases.md](docs/edge_cases.md). Link to those records when needed;
 do not duplicate their progress narratives here.
 
 ## Architectural rules
@@ -50,7 +52,7 @@ data-oriented code inside the numerical hot path.
 | `tools/data_pipeline/` | Offline conversion of evaluated libraries into the engine's binary format and generated atomic weights. |
 | `data/processed/` | Regenerable runtime binaries and provenance sidecars, committed as a cache. |
 | `data/photon/`, `data/electron/` | XCOM, ESTAR and backscatter validation references, never runtime inputs. |
-| `docs/` | Physics and algorithms, file-format contracts and accepted edge-case behaviour. |
+| `docs/` | Physics and algorithms, file-format contracts, planning, decision, bug and edge-case records. |
 | `tests/` | Unit, integration, process and architectural guard tests, committed references and standalone acceptance drivers. |
 | `cmake/` | Dependency pinning and build checks, including the GUI-header exclusion check. |
 | `scripts/`, `.github/workflows/` | Local and hosted checks, with shared job definitions and enforced parity. |
