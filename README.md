@@ -2,15 +2,16 @@
 
 [![CI](https://github.com/LucasHolik/nuclear-shielding-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/LucasHolik/nuclear-shielding-engine/actions/workflows/ci.yml)
 
-A Monte Carlo nuclear shielding simulator with an interactive GUI: a universal
-multi-particle transport harness (photons first, then electrons/positrons, then
-neutrons) with CSG geometry, tallies with statistical uncertainties, and
-variance reduction.
+A cross-platform Monte Carlo nuclear shielding simulator (photons,
+electrons/positrons, and neutrons) with CSG geometry, tallies with statistical
+uncertainties, variance reduction, a headless CLI, and an interactive GUI.
 
-- `rough_plan.txt` — locked decisions and the milestone ladder.
-- `plan.txt` - the active detailed plan and shared phase gates.
-- `plan_finished.txt` - completed detailed plan parts and review records.
-- `docs/physics_and_simulation.pdf` — full physics and algorithms write-up.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): module responsibilities and architectural seams.
+- [`docs/rough_plan.md`](docs/rough_plan.md): locked decisions and the milestone ladder.
+- [`docs/plan.md`](docs/plan.md): the active detailed plan and shared phase gates.
+- [`docs/completed_plan.md`](docs/completed_plan.md): completed detailed plan parts and review records.
+- [`docs/decisions.md`](docs/decisions.md), [`docs/bugs.md`](docs/bugs.md), [`docs/edge_cases.md`](docs/edge_cases.md), [`docs/future_work.md`](docs/future_work.md): design decisions, bug tracker, accepted edge cases, and deferred work.
+- [`docs/physics_and_simulation.pdf`](docs/physics_and_simulation.pdf): full physics and algorithms write-up.
 - Internal units: **MeV** (energy), **cm** (length).
 
 The project builds three CMake targets: `nse_engine` (`nse::engine`), a pure C++

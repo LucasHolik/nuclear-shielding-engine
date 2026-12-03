@@ -43,10 +43,11 @@ def find_repo_root(explicit: str | None = None) -> Path:
         return Path(os.environ[ROOT_ENV]).resolve()
     here = Path.cwd().resolve()
     for candidate in (here, *here.parents):
-        if (candidate / "rough_plan.txt").exists() and (candidate / "data").is_dir():
+        docs_plan = candidate / "docs" / "rough_plan.md"
+        if docs_plan.exists() and (candidate / "data").is_dir():
             return candidate
     raise SystemExit(
-        "cannot locate the repository root (looked for rough_plan.txt); "
+        "cannot locate the repository root (looked for docs/rough_plan.md); "
         f"run from inside the repo, pass --root, or set {ROOT_ENV}"
     )
 
