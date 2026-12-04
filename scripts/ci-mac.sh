@@ -26,7 +26,7 @@
 #                      window briefly)
 #     debug-build      Debug + -Werror (per-history energy-conservation audit)
 #     pipeline         the offline data pipeline's own pytest suite, against the
-#                      committed binaries (~13 s without the raw data; a few
+#                      nuclear-data binaries (~13 s without the raw data; a few
 #                      minutes more with it, when the rebuild cases run)
 #
 # pipeline needs Python 3.12 - the ONE version the package declares
@@ -44,8 +44,8 @@
 #     pip install -e "tools/data_pipeline[test]"
 #     scripts/ci-mac.sh pipeline
 # An existing env built for openmc 0.13.3 is refused until that install is
-# re-run. It also needs the committed binaries fetched (`git lfs pull`), not
-# their LFS pointers.
+# re-run. It also needs `data/processed/*.bin` fetched from GitHub Releases
+# (`python3 scripts/fetch_data.py`).
 #
 # Build dirs are nested under build-ci/ (build-ci/mac*), matching the
 # gitignored build*/ pattern, so this never clobbers build/ or build-debug/

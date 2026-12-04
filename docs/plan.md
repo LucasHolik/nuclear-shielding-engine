@@ -190,3 +190,83 @@ is in `plan_finished.txt` under its own heading, closed 2026-09-21. Phase 10's
 parts follow it there, under their own heading: P1, P2 and P5 moved
 2026-09-24, P3 and P4 on 2026-09-26. The phase's shared context, D1-D3 and
 the STILL LIVE list stay here until that list is empty.
+
+
+DATA DISTRIBUTION AND THIRD-PARTY LICENSING (2026-12-03)
+========================================================
+
+Maintenance programme recording NIST XCOM/ESTAR written permission, completing
+`THIRD_PARTY.md`, and migrating `data/processed/*.bin` off Git LFS to GitHub
+Release assets without rewriting git history.
+
+Approved existing-test changes (`AGENTS.md` section 3):
+  - `tests/process/check_lfs_pointer_guard.cmake` and `tests/CMakeLists.txt`:
+    replaced by `tests/process/check_nuclear_data_guard.cmake` covering both
+    missing `.bin` files and leftover Git LFS pointers.
+  - `tools/data_pipeline/tests/conftest.py` and
+    `tools/data_pipeline/tests/test_suite_floor.py`: updated
+    `refuse_lfs_pointers()` remedy text and assertions to recommend
+    `scripts/fetch_data.py` instead of `git lfs pull` / `lfs: true`.
+
+Part 1: Licensing, NIST permission, and complete `THIRD_PARTY.md`
+------------------------------------------------------------------
+- **Goal**: Record NIST written permission for XCOM (SRD 8) and ESTAR (SRD 124)
+  and list all remaining transcribed reference tables in `THIRD_PARTY.md`.
+- **Changes**: `LICENSE`, `THIRD_PARTY.md`, `README.md` (`## Licence`).
+- **Tests**: Documentation review against provenance files and citations.
+- **Acceptance criteria**: No unresolved-permission warnings remain; 0BSD
+  carve-out preserved; NIST written permission (2026-12-03, Dr Jack L. Glover,
+  Radiation Physics Division, NIST, CC `data@nist.gov`, verbatim quote,
+  non-commercial offline validation-reference use) and citations (XCOM SRD 8
+  DOI 10.18434/T48G6X, ESTAR SRD 124) recorded; all 5 transcribed reference
+  tables documented with provenance links; British English, no em dashes.
+- **Existing tests affected**: none.
+- **Status**: done
+
+Part 2: `scripts/fetch_data.py`, offline unit tests, and missing-data guards
+----------------------------------------------------------------------------
+- **Goal**: Provide a cross-platform Python 3 stdlib fetcher/verifier/packager
+  for `data/processed/*.bin` (`D-003`), replace the CMake configure-time LFS
+  pointer guard with a missing-data + leftover-pointer guard, and update the
+  pipeline pointer guard.
+- **Changes**: `scripts/fetch_data.py`, `scripts/.ruff.toml`,
+  `scripts/format.sh`, `CMakeLists.txt`,
+  `tests/process/check_nuclear_data_guard.cmake` (replacing
+  `check_lfs_pointer_guard.cmake`), `tests/CMakeLists.txt`,
+  `tools/data_pipeline/tests/test_fetch_data.py`,
+  `tools/data_pipeline/tests/conftest.py`,
+  `tools/data_pipeline/tests/test_suite_floor.py`,
+  `.github/workflows/ci.yml` (`ruff check` path), `scripts/ci-linux.sh`,
+  `scripts/ci-linux-docker.sh`.
+- **Tests**: Offline unit tests in `test_fetch_data.py` (deterministic
+  packaging, atomic extract/verify/install, corrupt/missing/LFS-pointer
+  refusals, path-traversal/symlink rejection, `file://` URL and `NSE_DATA_URL`
+  override, auth-stripping redirect handler); CMake guard test
+  `check_nuclear_data_guard.cmake` (missing binary, leftover LFS pointer,
+  healthy tree, validation reports ignored); `run_suite.py`; `ci-linux-docker.sh lint`.
+- **Acceptance criteria**: All tests and linters pass offline; Python 3.9+
+  compatible; atomic staging prevents corrupting existing binaries.
+- **Existing tests affected**: `check_lfs_pointer_guard.cmake` (replaced),
+  `test_suite_floor.py` (approved remedy-string update).
+- **Status**: done
+
+Part 3: Untrack `data/processed/*.bin`, drop LFS, and update CI and docs
+------------------------------------------------------------------------
+- **Goal**: Remove `data/processed/*.bin` from git tracking and LFS config,
+  wire release-asset fetching and caching into GitHub Actions, and update all
+  local scripts, Docker docs, and repo documentation.
+- **Changes**: `git rm --cached data/processed/*.bin`, `.gitignore`,
+  `.gitattributes`, `.github/workflows/ci.yml`,
+  `.github/workflows/sanitisers.yml`, `scripts/agents/setup-cloud-env.sh`,
+  `scripts/agents/README.md`, `scripts/ci-linux.sh`, `scripts/ci-mac.sh`,
+  `scripts/ci-linux-docker.sh`, `scripts/ci-windows.bat`, `scripts/README.md`,
+  `docker/README.md`, `README.md`, `tools/data_pipeline/README.md`,
+  `AGENTS.md`, `ARCHITECTURE.md`, `docs/edge_cases.md`.
+- **Tests**: `check_ci_parity.cmake`, YAML validation of workflows, local
+  packaging + archive fetch round-trip, `scripts/ci-mac.sh`, and
+  `scripts/ci-linux-docker.sh`.
+- **Acceptance criteria**: Zero `.bin` files tracked by git; zero `lfs: true`
+  in workflows; `permissions: contents: read` on both workflows; `check_ci_parity`
+  passes; both `ci-mac.sh` and `ci-linux-docker.sh` pass all default jobs.
+- **Existing tests affected**: none.
+- **Status**: done

@@ -17,9 +17,12 @@ rem     engine-headless  NSE_BUILD_APP=OFF (Dependency-Inversion enforcement),
 rem                      plus the cross-thread-count CSV comparison (~16 s)
 rem     debug-build      Debug + /WX (per-history energy-conservation audit)
 rem     pipeline         the offline data pipeline's own pytest suite, against
-rem                      the committed binaries (~13 s without the raw data;
+rem                      the nuclear-data binaries (~13 s without the raw data;
 rem                      a few minutes more with it, when the rebuild cases
 rem                      run)
+rem
+rem All jobs require data\processed\*.bin fetched from GitHub Releases once after
+rem cloning via `python scripts\fetch_data.py`.
 rem
 rem pipeline runs the suite NATIVELY - against the Windows C runtime's log and
 rem the Windows code page, which is what the Linux container cannot stand in

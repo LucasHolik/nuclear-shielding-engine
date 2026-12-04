@@ -177,8 +177,8 @@ def test_a_planted_pointer_fails_with_the_remedy(tmp_path):
         refuse_lfs_pointers(tmp_path)
     message = str(excinfo.value)
     assert "photon.bin" in message
-    assert "git lfs pull" in message
-    assert "lfs: true" in message
+    assert "scripts/fetch_data.py" in message
+    assert "data_pipeline" in message
 
 
 def test_a_healthy_tree_is_silent(tmp_path):
