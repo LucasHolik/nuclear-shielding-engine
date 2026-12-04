@@ -147,7 +147,7 @@ if [[ "${DO_PY}" -eq 1 ]]; then
   # ancestor of this directory. Without it, this tree was formatted and linted
   # under whatever the installed ruff defaults to - a rule set that changes
   # release to release, which is the one thing the pin exists to stop.
-  PY_DIRS=("tools/data_pipeline" "scripts/lint")
+  PY_DIRS=("tools/data_pipeline" "scripts/lint" "scripts/fetch_data.py")
   # The pinned series, and the exact build the committed formatting was produced
   # by. ruff is 0.x, so the SERIES is major.minor. Keep both in step with
   # pyproject.toml's [dev] extra when bumping.

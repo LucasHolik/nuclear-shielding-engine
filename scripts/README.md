@@ -166,7 +166,8 @@ to borrow builtin headers from (`pip install libclang==18.1.1`, `apt-get install
 clang`); the checker says exactly that if either is missing. The `pipeline`
 job needs Python 3.12 — the one version `tools/data_pipeline/pyproject.toml`
 declares — with the package's whole dependency set installed, openmc included,
-and the committed binaries actually fetched from LFS; `PYTHON=<path>` picks the
+and the nuclear-data binaries (`data/processed/*.bin`) fetched from GitHub
+Releases (`python3 scripts/fetch_data.py`); `PYTHON=<path>` picks the
 interpreter. Since Phase 10 P4a the whole set installs with no compiler (pip
 builds openmc from a git tag, so it needs `git` on `PATH`), so a conda env is
 the simplest route: `conda create -n nse python=3.12 && conda activate nse`,
@@ -444,9 +445,11 @@ scripts\ci-windows.bat --help
   see _Prerequisites_ in the top-level README. `--no-app` needs none of them.
 - **Debug and Release use separate build dirs** (`build-debug/` vs `build/`) so
   a single-config generator doesn't reconfigure the whole tree when you switch.
-- **Data binaries are not regenerated here** — `data/processed/*.bin` is a
-  committed, regenerable cache validated by `ctest` (SHA-256). Regenerate via
-  the offline Python pipeline in `tools/data_pipeline/`, not this script.
+- **Data binaries are not regenerated here** - `data/processed/*.bin` is a
+  regenerable cache fetched from GitHub Releases (`python3 scripts/fetch_data.py`,
+  or `python scripts\fetch_data.py` on Windows) and validated by `ctest`
+  (SHA-256). Regenerate via the offline Python pipeline in
+  `tools/data_pipeline/`, not this script.
 - **`--run` needs a display.** For a headless smoke check use
   `./build/app/nse_app --frames N --autorun N` instead: `--frames` is the hard
   bound that makes the app terminate, `--autorun` starts a real run once the
