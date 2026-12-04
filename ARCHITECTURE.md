@@ -50,12 +50,12 @@ data-oriented code inside the numerical hot path.
 | `cli/` | Headless scenario validation, canonical printing and simulation commands, plus testable output-failure policy. |
 | `examples/` | Canonical scenario inputs. `cask.nse` is shared by the app, CLI and tests. |
 | `tools/data_pipeline/` | Offline conversion of evaluated libraries into the engine's binary format and generated atomic weights. |
-| `data/processed/` | Regenerable runtime binaries and provenance sidecars, committed as a cache. |
+| `data/processed/` | Regenerable runtime binaries (distributed as a GitHub Release asset and fetched by `scripts/fetch_data.py`) and committed provenance manifests. |
 | `data/photon/`, `data/electron/` | XCOM, ESTAR and backscatter validation references, never runtime inputs. |
 | `docs/` | Physics and algorithms, file-format contracts, planning, decision, bug and edge-case records. |
 | `tests/` | Unit, integration, process and architectural guard tests, committed references and standalone acceptance drivers. |
 | `cmake/` | Dependency pinning and build checks, including the GUI-header exclusion check. |
-| `scripts/`, `.github/workflows/` | Local and hosted checks, with shared job definitions and enforced parity. |
+| `scripts/`, `.github/workflows/` | Local and hosted checks (with shared job definitions and enforced parity) plus `scripts/fetch_data.py` for fetching, verifying and packaging runtime binaries. |
 
 ## Engine internals
 

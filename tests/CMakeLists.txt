@@ -1055,20 +1055,20 @@ nse_add_script_test("sanitiser options refuse to be combined"
     "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/sanitiser-exclusion"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_sanitiser_exclusion.cmake")
 
-# That a checkout whose nuclear data is Git LFS POINTER files is refused at
-# configure time (Phase 9, the LFS migration). Same doctrine as the case above:
+# That a checkout with missing nuclear-data binaries or leftover Git LFS pointer
+# files is refused at configure time. Same doctrine as the case above:
 # accepted-and-refused gets a case. This one earns it more than most, because
 # its whole value is a MESSAGE on a branch no ordinary build ever reaches -
 # every real checkout has the data - so a broken or deleted guard would keep
 # every run green while the failure it exists to explain went back to reading
-# as corrupt nuclear data. Two-sided: it must fire on a pointer AND stay silent
-# on a healthy tree, since a guard that blocked good checkouts would be worse
-# than none. Costs two configures of a STUB (the root CMakeLists alone in a
-# scratch directory), not of the project.
-nse_add_script_test("LFS pointer guard: a checkout without the data is refused"
+# as missing or corrupt nuclear data. Three-sided: it must fire on a missing
+# binary, fire on a leftover LFS pointer, AND stay silent on a healthy tree
+# (while ignoring validation report JSONs). Costs three configures of a STUB
+# (the root CMakeLists alone in a scratch directory), not of the project.
+nse_add_script_test("nuclear data guard: missing binaries and LFS pointers are refused"
   "${CMAKE_COMMAND}" "-DREPO=${CMAKE_SOURCE_DIR}"
-    "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/lfs-pointer-guard"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_lfs_pointer_guard.cmake")
+    "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}/nuclear-data-guard"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/process/check_nuclear_data_guard.cmake")
 
 # That the app's core cannot take a GUI dependency (Phase 9 G5-D1). The scan
 # itself (cmake/no_gui_includes.cmake) runs at every configure of app/core; this

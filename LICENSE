@@ -22,17 +22,22 @@ engine, the CLI, the GUI application, the tests, the build system, the scripts,
 the offline data pipeline, and the docs.
 
 It does NOT cover the third-party source vendored into this tree, the
-third-party libraries the build downloads, or the nuclear data committed under
-data/. Those carry their own terms, and this licence cannot and does not
-relicense them. THIRD_PARTY.md names each one, where it came from, and what its
-distributor actually says, checked at source rather than assumed.
+third-party libraries the build downloads, the nuclear data under data/
+(including runtime binaries distributed alongside the repository), or any
+transcribed reference tables. Those carry their own terms, and this licence
+cannot and does not relicense them. THIRD_PARTY.md names each one, where it
+came from, and what its distributor actually says, checked at source rather
+than assumed.
 
-One item there is unresolved and is flagged rather than buried: the NIST XCOM
-and ESTAR tables under data/photon/ and data/electron/ are NIST Standard
-Reference Data, which NIST states may not be reproduced without prior
-permission. They are validation references that no runtime code path reads, and
-THIRD_PARTY.md sets out the three ways to close it. Do that before this
-repository is made public.
+In particular, 0BSD covers ONLY this project's own code and documentation, and
+does NOT cover NIST Standard Reference Data or any other third-party code or
+data. The NIST XCOM (SRD 8) and ESTAR (SRD 124) validation-reference tables
+under data/photon/ and data/electron/ are NIST Standard Reference Data (never
+read by any runtime code path); on 2026-12-03, Dr Jack L. Glover (PhD,
+Radiation Physics Division, NIST, with data@nist.gov CC'd) replied by email
+granting written permission for non-commercial offline validation-reference
+use of these tables in a public GitHub repository, with appropriate citations
+(see THIRD_PARTY.md).
 
 The copyright line above is informational. 0BSD imposes no attribution
 requirement: you need not reproduce it, credit the author, or carry this notice

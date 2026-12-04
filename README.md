@@ -30,20 +30,24 @@ reference scenario.
 
 ## Prerequisites
 
-All platforms: **CMake ≥ 3.24**, a C++20 compiler, and **Git LFS**.
+All platforms: **CMake ≥ 3.24**, a C++20 compiler, and **Python 3** (≥ 3.9,
+standard library only, used once after cloning to fetch the nuclear data).
 
-Git LFS is not optional: the preprocessed nuclear data in `data/processed/`
-(~171 MB) is stored as LFS objects, and a clone made without it gets ~130-byte
-pointer files in their place. The build would then succeed and the tests would
-fail inside the data loader's checksum, which reads as corrupt nuclear data
-rather than as data that was never fetched — so the configure refuses that
-checkout outright and says how to fix it. Install it *before* cloning
-(`apt-get install git-lfs`, `brew install git-lfs`; it ships with Git for
-Windows), or repair an existing clone in place:
+The preprocessed nuclear-data binaries in `data/processed/` (~171 MB) are
+distributed as a pinned GitHub Release asset rather than tracked in git, while
+their manifests (`data/processed/*.json`) remain committed. CMake checks for
+missing binaries and leftover Git LFS pointers at configure time so a fresh
+clone fails cleanly with the remedy rather than failing later inside the data
+loader's checksum. Fetch and verify them once after cloning (no third-party
+Python packages are required unless you regenerate the data from scratch):
 
 ```sh
-git lfs install && git lfs pull
+python3 scripts/fetch_data.py
 ```
+
+On Windows, run `python scripts\fetch_data.py`. To rebuild the binaries offline
+from evaluated nuclear data instead of downloading the release asset, see
+[`tools/data_pipeline/README.md`](tools/data_pipeline/README.md).
 
 - **Linux** — GCC ≥ 12 or Clang ≥ 15, plus the GLFW build dependencies:
   `sudo apt-get install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols`
@@ -383,13 +387,15 @@ the C++ loader (`nse::data::DataLibrary`, `CrossSectionTable`, `Material`) is
 written against that document alone and never sees an evaluated nuclear-data
 format.
 
-The binaries are a **regenerable cache**, stored in Git LFS (see Prerequisites)
-and validated on every open by payload SHA-256. They, and the generated
-`engine/include/nse/data/atomic_weights.hpp`, are produced by the offline Python
-pipeline; regenerate them with the commands in
+The binaries are a **regenerable cache**, distributed as a pinned GitHub Release
+asset and fetched into `data/processed/` by `scripts/fetch_data.py` (see
+Prerequisites), while the manifests (`data/processed/*.json`) remain committed
+in git and each binary is validated on every open by payload SHA-256. They, and
+the generated `engine/include/nse/data/atomic_weights.hpp`, are produced by the
+offline Python pipeline; regenerate them with the commands in
 [`tools/data_pipeline/README.md`](tools/data_pipeline/README.md) (`fetch` →
-`build` → `emit-header` → `validate`). The C++ suite re-runs the Phase 0
-XCOM acceptance gate against these bytes through the full
+`build` → `emit-header` → `validate`). The C++ suite re-runs the Phase 0 XCOM
+acceptance gate against these bytes through the full
 loader/interpolation/mixture stack, so a stale or mismatched binary fails
 `ctest`.
 
@@ -404,35 +410,36 @@ loader/interpolation/mixture stack, so a stale or mismatched binary fails
   shared by the tests, the CLI and the app.
 - `cmake/` — one pinned FetchContent module per third-party dependency.
 - `tests/` — Catch2 unit tests (offline, headless).
-- `scripts/` — build and local-CI runners, including `scripts/sanitiser/` for
-  the sanitiser leg (the suite under ASan+UBSan, and the threaded cases under
-  TSan); see [`scripts/README.md`](scripts/README.md) for which apply to which
-  platform.
+- `scripts/` - build, nuclear-data fetch (`scripts/fetch_data.py`), and local-CI
+  runners, including `scripts/sanitiser/` for the sanitiser leg (the suite under
+  ASan+UBSan, and the threaded cases under TSan); see
+  [`scripts/README.md`](scripts/README.md) for which apply to which platform.
 - `tools/data_pipeline/` — offline Python data pipeline (Phase 0).
 - `data/photon/` — NIST XCOM reference data (validation reference only).
 - `data/electron/` — NIST ESTAR reference data (validation reference only).
 
 ## Licence
 
-[0BSD](LICENSE) — use, copy, modify and distribute for any purpose, with no
+[0BSD](LICENSE) - use, copy, modify and distribute for any purpose, with no
 obligation to credit the author or carry the notice. It is the most permissive
 OSI-approved licence there is; the copyright line in `LICENSE` is informational
 rather than a condition.
 
-It covers the code written for this project and nothing else. The vendored glad
-loader, the four libraries the build downloads, and the nuclear data under
-`data/` carry their own terms, set out in [`THIRD_PARTY.md`](THIRD_PARTY.md),
-each checked at source.
+It covers only the code and documentation written for this project and nothing
+else. The vendored glad loader, the four libraries the build downloads, the
+nuclear data under `data/` (including the derived runtime binaries distributed
+as a GitHub Release asset), and the transcribed reference tables under
+`tests/references/`, `data/electron/` and `engine/src/tally/` carry their own
+terms, set out in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
-One of those is unresolved. The EPICS2017- and ENDF/B-VIII.0-derived binaries in
-`data/processed/` are fine — IAEA-NDS permits adaptation with acknowledgement,
-and the ENDF library is distributed without terms to breach. The **NIST XCOM
-and ESTAR tables** in `data/photon/` and `data/electron/` are the exception:
-they are NIST Standard Reference Data, which NIST states may not be reproduced
-without prior permission. They are validation references no runtime path reads,
-and `THIRD_PARTY.md` gives three ways to close it — the cheapest being to fetch
-them on demand rather than commit them. Settle it before making this repository
-public.
+In particular, 0BSD does not cover the NIST XCOM (SRD 8) and ESTAR (SRD 124)
+validation-reference tables in `data/photon/` and `data/electron/` (which are
+NIST Standard Reference Data and are never read at runtime). On 2026-12-03,
+Dr Jack L. Glover (Radiation Physics Division, NIST, CC `data@nist.gov`)
+granted written permission for non-commercial offline validation-reference use
+of these tables in a public GitHub repository, with appropriate citations; see
+[`THIRD_PARTY.md`](THIRD_PARTY.md) for the full record and all third-party
+attributions.
 
 Nothing here is qualified against any regulatory standard. The validation ladder
 (`docs/physics_and_simulation.pdf`, chapter 13) says what has been checked and

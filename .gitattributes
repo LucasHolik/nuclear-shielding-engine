@@ -33,7 +33,6 @@
 # (scripts/ci-linux-docker.sh's CRLF guard) and the two front ends name the
 # interpreter rather than relying on the shebang at all.
 *.py text eol=lf
-*.bin filter=lfs diff=lfs merge=lfs -text
 # Compiled documents are binary, including PDFs with long text-only headers.
 # Do not apply text diffs, whitespace checks or checkout newline conversion.
 *.pdf binary
