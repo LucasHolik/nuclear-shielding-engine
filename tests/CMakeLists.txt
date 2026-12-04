@@ -79,6 +79,7 @@ add_executable(nse_tests
   cli/test_cli_io.cpp
   app/test_budget.cpp
   app/test_camera.cpp
+  app/test_data_loader.cpp
   app/test_viewport_input.cpp
   app/test_edit_model.cpp
   app/test_file_model.cpp
@@ -884,7 +885,10 @@ endif()
 # Still 801, recounted with `--list-tests` on this host.
 # GUI Overhaul Part 1 adds 7 unconditional [threads] cases (3 in
 # test_reduction.cpp, 4 in test_async_run.cpp) for 808.
-set(NSE_CATCH_CASE_FLOOR 808)
+# GUI Overhaul Part 2 adds 12 unconditional cases (3 in test_data_loader.cpp,
+# 3 in test_edit_model.cpp, 1 in test_results_export.cpp, 5 in
+# test_run_controller.cpp) for 820.
+set(NSE_CATCH_CASE_FLOOR 820)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -1014,7 +1018,9 @@ set(NSE_CATCH_CASE_FLOOR 808)
 # `--list-tests "[threads]"`.
 # GUI Overhaul Part 1 adds 7 [threads] cases (3 in test_reduction.cpp, 4 in
 # test_async_run.cpp) for 48.
-set(NSE_THREADS_CASE_FLOOR 48)
+# GUI Overhaul Part 2 adds 8 [threads] cases (3 in test_data_loader.cpp, 1 in
+# test_results_export.cpp, 4 in test_run_controller.cpp) for 56.
+set(NSE_THREADS_CASE_FLOOR 56)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)

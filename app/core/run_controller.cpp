@@ -28,37 +28,51 @@ std::string refuse_parameters(const RunParameters &parameters,
   return {};
 }
 
-RunRates run_rates(const sim::RunProgress &progress)
+namespace
+{
+
+RunRates compute_rates(std::uint64_t done, std::uint64_t requested,
+                       double seconds, bool cancelled)
 {
   RunRates rates;
 
-  rates.fraction =
-      progress.histories_requested == 0
-          ? 1.0
-          : std::min(1.0,
-                     static_cast<double>(progress.histories_done) /
-                         static_cast<double>(progress.histories_requested));
+  rates.fraction = requested == 0
+                       ? 1.0
+                       : std::min(1.0, static_cast<double>(done) /
+                                           static_cast<double>(requested));
 
-  // BOTH DEGENERATE INPUTS ANSWERED RATHER THAN DIVIDED BY. Nothing merged yet
-  // is the first callback of every run; a clock that has not moved is a run
+  // BOTH DEGENERATE INPUTS ANSWERED RATHER THAN DIVIDED BY. Nothing done yet
+  // is the first moment of every run; a clock that has not moved is a run
   // short enough to finish inside the timer's resolution, which the suite's own
   // eight-history runs are.
-  if(progress.seconds > 0.0 && progress.histories_done > 0)
+  if(seconds > 0.0 && done > 0)
   {
     rates.rate_available = true;
-    rates.histories_per_second =
-        static_cast<double>(progress.histories_done) / progress.seconds;
+    rates.histories_per_second = static_cast<double>(done) / seconds;
   }
 
-  if(rates.rate_available && !progress.cancelled &&
-     progress.histories_done < progress.histories_requested)
+  if(rates.rate_available && !cancelled && done < requested)
   {
     rates.eta_available = true;
-    rates.eta_seconds = static_cast<double>(progress.histories_requested -
-                                            progress.histories_done) /
-                        rates.histories_per_second;
+    rates.eta_seconds =
+        static_cast<double>(requested - done) / rates.histories_per_second;
   }
   return rates;
+}
+
+} // namespace
+
+RunRates run_rates(const sim::RunProgress &progress)
+{
+  return compute_rates(progress.histories_done, progress.histories_requested,
+                       progress.seconds, progress.cancelled);
+}
+
+RunRates run_rates(const sim::LiveProgress &live, double elapsed_seconds,
+                   bool cancelled)
+{
+  return compute_rates(live.histories_simulated, live.histories_requested,
+                       elapsed_seconds, cancelled);
 }
 
 std::string format_duration(double seconds)
@@ -95,7 +109,20 @@ RunController::RunController(std::shared_ptr<const data::DataSet> data)
     : data_(std::move(data))
 {}
 
-RunController::~RunController() = default;
+RunController::~RunController()
+{
+  if(in_flight_)
+    async_.request_abort();
+  if(compile_thread_.joinable())
+    compile_thread_.join();
+}
+
+void RunController::set_data(std::shared_ptr<const data::DataSet> data)
+{
+  if(busy())
+    return;
+  data_ = std::move(data);
+}
 
 std::string RunController::refuse_footprint(const sim::Scenario &scenario) const
 {
@@ -118,6 +145,9 @@ bool RunController::busy() const
 
 void RunController::poll()
 {
+  if(compiling_ && compile_done_.load(std::memory_order_acquire))
+    finish_compile();
+
   // COLLECT FIRST, THEN TAKE. The final callback is published BEFORE
   // `running()` goes false (async_run.cpp says so at the store), so collecting
   // first means the run's last picture is taken in the same frame the run ends
@@ -251,6 +281,93 @@ void RunController::refresh_frame()
   }
 }
 
+void RunController::finish_compile()
+{
+  if(compile_thread_.joinable())
+    compile_thread_.join();
+  compiling_ = false;
+
+  std::unique_ptr<sim::RunSetup> compiled = std::move(compile_result_);
+  const std::exception_ptr err = compile_error_;
+  compile_error_ = nullptr;
+
+  if(discard_pending_)
+  {
+    discard_pending_ = false;
+    compile_cancel_ = false;
+    drop_run();
+    return;
+  }
+  if(compile_cancel_)
+  {
+    compile_cancel_ = false;
+    has_compiled_scenario_ = false;
+    compiled_scenario_ = sim::Scenario{};
+    state_ = RunState::idle;
+    return;
+  }
+  if(err)
+  {
+    has_compiled_scenario_ = false;
+    compiled_scenario_ = sim::Scenario{};
+    try
+    {
+      std::rethrow_exception(err);
+    }
+    catch(const std::exception &ex)
+    {
+      message_ = ex.what();
+    }
+    catch(...)
+    {
+      message_ = "the run could not be started: an exception that is not a "
+                 "std::exception";
+    }
+    state_ = RunState::failed;
+    return;
+  }
+
+  try
+  {
+    setup_ = std::move(compiled);
+    // BETWEEN compile() AND start(), AND THE ORDER IS FORCED RATHER THAN
+    // CHOSEN: read_invariants needs the history count and the chunk, which are
+    // not known until Run is pressed, and it reads them off a compiled run.
+    RunInvariants invariants = read_invariants(
+        *setup_, compiled_scenario_.histories, parameters_.chunk);
+    invariants.scene.id = ++next_run_id_;
+    resolve_default_mesh_index(invariants);
+    publisher_ = std::make_unique<SnapshotPublisher>(std::move(invariants));
+    publisher_->set_request(request_);
+
+    sim::RunOptions options = this->options();
+    options.observer = publisher_.get();
+
+    // SPENT BEFORE THE WORKER EXISTS, not after it ends. A start that throws
+    // may still have folded nothing, but the safe direction is to recompile a
+    // setup that might have been run rather than to re-run one that was.
+    spent_ = true;
+    async_.start(*setup_, compiled_scenario_.histories, std::move(options));
+    in_flight_ = true;
+    state_ = RunState::running;
+  }
+  catch(const std::exception &ex)
+  {
+    publisher_.reset();
+    has_compiled_scenario_ = false;
+    message_ = ex.what();
+    state_ = RunState::failed;
+  }
+  catch(...)
+  {
+    publisher_.reset();
+    has_compiled_scenario_ = false;
+    message_ = "the run could not be started: an exception that is not a "
+               "std::exception";
+    state_ = RunState::failed;
+  }
+}
+
 void RunController::collect()
 {
   in_flight_ = false;
@@ -291,6 +408,13 @@ bool RunController::start(sim::Scenario scenario)
     return false;
   }
 
+  if(data_ == nullptr)
+  {
+    message_ = "nuclear data is not loaded yet.";
+    state_ = RunState::failed;
+    return false;
+  }
+
   // BEFORE THE ENGINE IS ASKED, because these two are refusals about the BOX
   // rather than about the scenario, and the engine would take both without
   // complaint (see refuse_parameters). It lands in the same state and the same
@@ -301,10 +425,7 @@ bool RunController::start(sim::Scenario scenario)
   // between this refusal and a compile that failed: a compile failure is a run
   // that was ATTEMPTED, so the previous run's result and picture are stale and
   // go; a refusal is a press that never became a run, and the last run's
-  // numbers are still the truth. Clearing first also republished the refused
-  // number as the run's own - `histories_requested` came off the very box being
-  // turned down, so the progress line read `0 / 18446744073709551615
-  // histories`, which is a denominator nothing ever asked for.
+  // numbers are still the truth.
   if(std::string refusal = refuse_parameters(parameters_, scenario);
      !refusal.empty())
   {
@@ -314,12 +435,7 @@ bool RunController::start(sim::Scenario scenario)
   }
 
   // AND THE MEMORY POLICE, WHICH IS ALSO A REFUSAL ABOUT THE PRESS RATHER THAN
-  // A FAILURE OF THE RUN (G5-D6, G5d-D6). It sits with `refuse_parameters`
-  // above and BEFORE the last run's numbers are cleared for the same reason:
-  // this press never became a run, so what is on screen is still the truth. It
-  // is here rather than only on the button because a fence that holds only
-  // while every caller in front of it is well behaved is not a fence -
-  // `--autorun` reaches start() through no button at all.
+  // A FAILURE OF THE RUN (G5-D6, G5d-D6).
   if(std::string refusal = refuse_footprint(scenario); !refusal.empty())
   {
     message_ = std::move(refusal);
@@ -328,13 +444,17 @@ bool RunController::start(sim::Scenario scenario)
   }
 
   working_preview_ = false;
-  state_ = RunState::compiling;
   message_.clear();
   result_.reset();
   // The previous run's picture is not this run's, and a panel that kept drawing
   // it would be showing a measurement of something else.
   frame_.reset();
   publisher_.reset();
+  // Release any previous setup before starting a new compile so peak memory
+  // remains one compiled run (G5-D5).
+  setup_.reset();
+  spent_ = false;
+  has_compiled_scenario_ = false;
   progress_ = sim::RunProgress{};
   progress_.histories_requested = scenario.histories;
   // A REFRESH OWED BY THE LAST RUN IS NOT OWED BY THIS ONE: the frame it would
@@ -342,81 +462,60 @@ bool RunController::start(sim::Scenario scenario)
   // request on its own first callback.
   refresh_pending_ = false;
 
+  // Synchronous semantic and data-availability validation at start() entry.
+  if(const std::vector<std::string> problems = sim::validate(scenario, *data_);
+     !problems.empty())
+  {
+    message_ = problems.front();
+    state_ = RunState::failed;
+    return false;
+  }
+
+  compiled_scenario_ = std::move(scenario);
+  has_compiled_scenario_ = true;
+  run_started_at_ = std::chrono::steady_clock::now();
+  compile_cancel_ = false;
+  compile_result_.reset();
+  compile_error_ = nullptr;
+  compile_done_.store(false, std::memory_order_relaxed);
+  compiling_ = true;
+  state_ = RunState::compiling;
+
   try
   {
-    // RECOMPILED WHEN THE SCENARIO MOVED, as well as when the setup is spent.
-    // The question is asked of the COMPILED RUN - `RunSetup` carries the
-    // scenario it was built from, verbatim - rather than of a copy kept beside
-    // it, so there is no second record of "what is compiled" to fall out of
-    // step. `Scenario::operator==` is the file's own equality (G1-D4).
-    if(setup_ == nullptr || spent_ || !(setup_->scenario() == scenario))
-    {
-      // RELEASED BEFORE THE NEW ONE IS COMPILED (G5-D5), so the peak is one
-      // compiled run and not two: a scenario near the budget ceiling would
-      // otherwise be refused for a doubling nothing needs.
-      setup_.reset();
-      spent_ = false;
-      setup_ = sim::compile(scenario, *data_);
-    }
-
-    // BETWEEN compile() AND start(), AND THE ORDER IS FORCED RATHER THAN
-    // CHOSEN: read_invariants needs the history count and the chunk, which are
-    // not known until Run is pressed, and it reads them off a compiled run.
-    // That is G5-O3's "read once, not per callback" arriving where it has to.
-    RunInvariants invariants =
-        read_invariants(*setup_, scenario.histories, parameters_.chunk);
-    invariants.scene.id = ++next_run_id_;
-    // THE DEFAULT PLANE IS THE CLI'S MIDDLE ONE (G5d-D8), resolved HERE because
-    // this is the FIRST moment the plane count exists - it is a function of a
-    // compiled grid, and `SnapshotRequest`'s zero is a request made before
-    // there was one. An explicit choice is never overridden by a recompile.
-    resolve_default_mesh_index(invariants);
-    publisher_ = std::make_unique<SnapshotPublisher>(std::move(invariants));
-    // THE WHOLE STANDING REQUEST, in one call: a control moved before Run is
-    // honoured by the run that follows it, and the fields that only make sense
-    // together reach the publisher together (C-D1).
-    publisher_->set_request(request_);
-
-    sim::RunOptions options = this->options();
-    options.observer = publisher_.get();
-    // The cancel flag is NOT set here and must not be: AsyncRun owns its own
-    // and refuses a caller-supplied one (std::invalid_argument), so there is
-    // one way to stop a run and this is the object that uses it.
-
-    // SPENT BEFORE THE WORKER EXISTS, not after it ends. A start that throws
-    // may still have folded nothing, but the safe direction is to recompile a
-    // setup that might have been run rather than to re-run one that was.
-    spent_ = true;
-    async_.start(*setup_, scenario.histories, std::move(options));
-    in_flight_ = true;
-    state_ = RunState::running;
-    return true;
+    compile_thread_ =
+        std::thread([this, s = compiled_scenario_, data = data_]() mutable {
+          try
+          {
+            compile_result_ = sim::compile(s, *data);
+          }
+          catch(...)
+          {
+            compile_error_ = std::current_exception();
+          }
+          compile_done_.store(true, std::memory_order_release);
+        });
   }
   catch(const std::exception &ex)
   {
-    // EVERY ENGINE FAILURE THE APP CAN MEET INSIDE THE FRAME LOOP LANDS HERE
-    // (G5-D4): a scenario that compiles no longer (a bind the loaded libraries
-    // cannot serve - G5-O5's "it validated and then failed to compile"), a data
-    // directory with nothing in it, and a start over a run that is already
-    // going. The publisher goes with it, so nothing points at a run that never
-    // began.
-    publisher_.reset();
+    compiling_ = false;
+    has_compiled_scenario_ = false;
+    compiled_scenario_ = sim::Scenario{};
     message_ = ex.what();
     state_ = RunState::failed;
     return false;
   }
   catch(...)
   {
-    // THE SAME BACKSTOP collect() CARRIES, and for the same reason: this
-    // file's headline is that the frame loop calls three things and NONE of
-    // them throws (G5-D4), and a fence with one hole in it is a fence that
-    // holds until the day something throws through the hole.
-    publisher_.reset();
+    compiling_ = false;
+    has_compiled_scenario_ = false;
+    compiled_scenario_ = sim::Scenario{};
     message_ = "the run could not be started: an exception that is not a "
                "std::exception";
     state_ = RunState::failed;
     return false;
   }
+  return true;
 }
 
 const RunInvariants *RunController::invariants() const
@@ -469,17 +568,79 @@ CsvExport RunController::export_results(const std::filesystem::path &directory)
   return export_results_csv(directory, *setup_, *result_, request_);
 }
 
+bool RunController::results_stale(const sim::Scenario &working) const
+{
+  return has_compiled_scenario_ && !(working == compiled_scenario_);
+}
+
+LiveRunView RunController::live_view() const
+{
+  return build_live_view(nullptr);
+}
+
+LiveRunView RunController::live_view(const sim::Scenario &working) const
+{
+  return build_live_view(&working);
+}
+
+LiveRunView RunController::build_live_view(const sim::Scenario *working) const
+{
+  LiveRunView view;
+  view.state = state_;
+  view.apply_pending = pending_.has_value();
+  view.stale = working != nullptr ? results_stale(*working) : false;
+
+  if(busy())
+  {
+    view.live_elapsed_seconds =
+        std::max(0.0, std::chrono::duration<double>(
+                          std::chrono::steady_clock::now() - run_started_at_)
+                          .count());
+  }
+  else
+  {
+    view.live_elapsed_seconds =
+        result_.has_value() ? result_->seconds : progress_.seconds;
+  }
+
+  if(compiling_)
+  {
+    view.counts.histories_requested = compiled_scenario_.histories;
+    view.counts.chunks_total =
+        sim::chunk_count(compiled_scenario_.histories, parameters_.chunk);
+  }
+  else if(in_flight_)
+  {
+    view.counts = async_.live_progress();
+  }
+  else if(state_ == RunState::finished || result_.has_value())
+  {
+    view.counts.histories_simulated = progress_.histories_done;
+    view.counts.histories_merged = progress_.histories_done;
+    view.counts.histories_requested = progress_.histories_requested;
+    view.counts.chunks_claimed = progress_.chunks_done;
+    view.counts.chunks_merged = progress_.chunks_done;
+    view.counts.chunks_total = progress_.chunks_total;
+    view.counts.active_workers = 0;
+  }
+
+  const bool cancelled = state_ == RunState::cancelling || progress_.cancelled;
+  view.simulated_rates =
+      run_rates(view.counts, view.live_elapsed_seconds, cancelled);
+  view.merged_rates = run_rates(progress_);
+  return view;
+}
+
 void RunController::request_stop()
 {
-  // AND STOP MEANS STOP, WHICH INCLUDES AN APPLY THAT HAS NOT STARTED YET. Once
-  // `request_apply` has cancelled the run, the only thing left of it is
-  // `pending_` - so a Stop pressed while the app says "Restarting" would
-  // otherwise raise a cancel flag that is already up and then watch the edited
-  // run start anyway, which is the "a control that quietly does nothing" shape
-  // this project turns down everywhere else. Cleared unconditionally, before
-  // the state test: an Apply outstanding over a run that has already ended is
-  // still an Apply this press is cancelling.
+  // AND STOP MEANS STOP, WHICH INCLUDES AN APPLY THAT HAS NOT STARTED YET.
   pending_.reset();
+  if(compiling_)
+  {
+    compile_cancel_ = true;
+    state_ = RunState::cancelling;
+    return;
+  }
   if(state_ != RunState::running && state_ != RunState::cancelling)
     return;
   async_.request_cancel();
@@ -488,23 +649,24 @@ void RunController::request_stop()
 
 void RunController::request_apply(sim::Scenario scenario)
 {
-  // NOTHING TO STOP IS SIMPLY A START. `compiling` is a transient inside
-  // start() that nothing on this thread can observe, so `busy()` here is a run
-  // that is actually going.
   if(!busy())
   {
     start(std::move(scenario));
     return;
   }
-  // THE SCENARIO IS TAKEN NOW AND THE RUN IS STARTED LATER, which is what makes
-  // this Apply rather than "restart with whatever the model says when the run
-  // happens to end": a user who edits again while the old run winds down has
-  // made a further edit, not changed the one they applied.
-  //
-  // THE CANCEL GOES FIRST, because `request_stop()` is also how a Stop cancels
-  // an outstanding Apply - so recording the scenario after it is what keeps
-  // this press from cancelling itself.
-  request_stop();
+  // THE SCENARIO IS TAKEN NOW AND THE RUN IS STARTED LATER. Because results
+  // are being replaced, running workers abort cooperatively at the next history
+  // boundary rather than waiting out an entire chunk.
+  if(compiling_)
+  {
+    compile_cancel_ = true;
+    state_ = RunState::cancelling;
+  }
+  else
+  {
+    async_.request_abort();
+    state_ = RunState::cancelling;
+  }
   pending_ = std::move(scenario);
 }
 
@@ -513,16 +675,20 @@ void RunController::discard_run()
   working_preview_ = false;
   if(busy())
   {
-    // CANCEL NOW, DROP LATER (G5e-D8). The worker writes through the setup, so
-    // nothing can go until it has been collected - which `poll()` does, in the
-    // frame the run ends in.
-    //
-    // `request_stop()` CLEARS AN OUTSTANDING APPLY, which is exactly right
-    // here: a New or an Open discards the run, and restarting the applied
-    // scenario afterwards would be the very thing being discarded starting up
-    // again.
-    request_stop();
+    // ABORT NOW, DROP LATER: discarded runs drop their partials instead of
+    // waiting out a chunk.
+    pending_.reset();
     discard_pending_ = true;
+    if(compiling_)
+    {
+      compile_cancel_ = true;
+      state_ = RunState::cancelling;
+    }
+    else
+    {
+      async_.request_abort();
+      state_ = RunState::cancelling;
+    }
     return;
   }
   drop_run();
@@ -535,6 +701,8 @@ void RunController::drop_run()
   publisher_.reset();
   setup_.reset();
   spent_ = false;
+  has_compiled_scenario_ = false;
+  compiled_scenario_ = sim::Scenario{};
   progress_ = sim::RunProgress{};
   // THE MESSAGE GOES TOO, because every message this object carries is about
   // the last run or the press that failed to become one - and both belonged to

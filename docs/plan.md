@@ -526,7 +526,7 @@ Part 2: Non-blocking `RunController`, `AsyncDataLoader`, default `threads = 0`, 
     `tests/app/test_file_model.cpp`, `tests/app/test_results_export.cpp`
     (assertions expecting synchronous post-`start()` compilation updated to
     poll through `compiling`).
-- **Status**: in progress
+- **Status**: done
 
 Part 3: Persisted Settings and Adaptive Frame Pacing (`FW-9` + `FW-10`)
 -----------------------------------------------------------------------
@@ -605,7 +605,7 @@ Part 3: Persisted Settings and Adaptive Frame Pacing (`FW-9` + `FW-10`)
     100% deterministic and never read/write user settings.
   - All headless tests and `app-smoke` pass.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: in progress
 
 Part 4: Native OS file dialogs (`D-005`), bundled fonts, theme, and HiDPI (`D-006`)
 ------------------------------------------------------------------------------------

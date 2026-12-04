@@ -17,13 +17,10 @@ namespace nse::app
 {
 
 // Where a run is. The three that are not obvious:
-//   * `compiling` is a transient the state machine passes through inside
-//     RunController::start() - it is what answers "what does a second Run mean"
-//     (G5-D5), and a panel sees it only if it looks from another thread, which
-//     nothing does;
-//   * `cancelling` is Stop pressed and the run not yet over - a real interval,
-//     bounded by the chunk in flight, and the reason a panel says "stopping"
-//     rather than "stopped";
+//   * `compiling` is the active background-compilation state entered by
+//     RunController::start() and left in poll() once sim::compile() finishes;
+//   * `cancelling` is Stop, Discard, or Apply pressed while compiling or
+//     running and not yet collected;
 //   * `failed` is any of G5-D4's failures, with `RunController::message()`
 //     saying which.
 enum class RunState

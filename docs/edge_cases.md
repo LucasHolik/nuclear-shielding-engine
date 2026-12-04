@@ -5064,3 +5064,35 @@ ENGINE LIVE PROGRESS AND FAST ABORT (`nse/sim/`)
     and `chunks_claimed >= chunks_merged` hold under concurrent polling.
   - Status: `handled` (covered by `tests/engine/sim/test_reduction.cpp` and
     `tests/engine/sim/test_async_run.cpp`).
+
+
+GUI NUMERIC ROUND-TRIP AND NON-BLOCKING RUN CONTROLLER (`app/core/`)
+--------------------------------------------------------------------
+
+* E-003: Subnormal doubles in `read_double()` under libc++ and shortest
+  round-trip `number_text(double)` formatting (2026-12-04).
+  - Situation: Switching `number_text(double)` to `std::to_chars` shortest
+    round-trip (while keeping `-0.0` formatted as `"-0"`) surfaced `libc++`'s
+    `std::num_get` behaviour where a non-zero finite subnormal (such as
+    `1e-315` or `std::numeric_limits<double>::denorm_min()`) sets `ERANGE` in
+    `strtod` and causes `istringstream >> double` to fail.
+  - Expected behaviour: `read_double()` clears `failbit` when `parsed != 0.0`,
+    `std::isfinite(parsed)`, and `std::abs(parsed) < DBL_MIN` while keeping
+    trailing-character and overflow/underflow-to-zero refusals intact, so every
+    representable double round-trips bit-exactly across libstdc++ and libc++.
+  - Status: `handled` (covered by `tests/app/test_edit_model.cpp`).
+
+* E-004: Synchronous validation vs asynchronous compilation and Stop/Apply/Discard
+  transitions during `RunState::compiling` (2026-12-04).
+  - Situation: `RunController::start()` moves `sim::compile()` onto a background
+    worker thread while keeping `data_ == nullptr`, `refuse_parameters()`,
+    `refuse_footprint()`, and `sim::validate()` synchronous at `start()` entry.
+  - Expected behaviour: Invalid or over-budget scenarios fail synchronously in
+    `start()` without launching a compile thread (leaving prior results intact on
+    parameter/budget refusal and clearing on validation failure). Calling
+    `request_stop()` during `compiling` cancels the compile cleanly back to
+    `idle`; `request_apply()` and `discard_run()` cancel compilation or call
+    `async_.request_abort()` during transport, while `request_stop()` during
+    transport preserves `V-P9d` prefix-exact `request_cancel()`.
+  - Status: `handled` (covered by `tests/app/test_run_controller.cpp` and
+    `tests/app/test_results_export.cpp`).
