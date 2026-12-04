@@ -122,6 +122,7 @@ add_library(nse_app_core STATIC
   run_scene.cpp
   run_snapshot.cpp
   run_state.cpp
+  settings.cpp
   snapshot_publisher.cpp
   storage_cask.cpp
   track_view.cpp

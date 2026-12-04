@@ -1,6 +1,7 @@
 #include <glad/gl.h>
 
 #include "budget.hpp"
+#include "data_loader.hpp"
 #include "edit_model.hpp"
 #include "file_model.hpp"
 #include "frame_stats.hpp"
@@ -12,18 +13,23 @@
 #include "render/camera_smoke.hpp"
 #include "render/scene_view.hpp"
 #include "run_controller.hpp"
+#include "settings.hpp"
 #include "storage_cask.hpp"
 #include "track_view.hpp"
 #include "ui/ui.hpp"
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -154,37 +160,31 @@ const char *env_or_null(const char *name)
   return value != nullptr && *value != '\0' ? value : nullptr;
 }
 
-// Where the recent-file list lives (Phase 9 G5e-D7).
+// Where the app's per-user config files (settings.cfg, recent) live (Phase 9
+// G5e-D7, FW-9).
 //
-// THE THREE PLATFORM BRANCHES AND THE GETENV ARE HERE, AND THAT IS THE WHOLE
-// POINT OF THEM BEING HERE. `nse_app_core` depends on `nse::engine` and the
-// standard library and nothing else (G5-D1), and G5-Q2's rejected candidate
-// was rejected for exactly this: a platform query inside that library would
-// have to become a fakeable seam before any case could reach the behaviour
-// through it. The budget is the precedent already spent on that argument -
-// `memory_budget_from_environment` is called here and the VALUE is set on the
-// controller, so a case sets a value instead of a variable. The file model is
-// handed a resolved path in the same way.
+// THE THREE PLATFORM BRANCHES LIVE HERE, AND THAT IS THE WHOLE POINT OF THEM
+// BEING HERE. `nse_app_core` depends on `nse::engine` and the standard library
+// and nothing else (G5-D1), so platform directory lookup stays in `main()` and
+// the core receives resolved paths as values.
 //
-// AN EMPTY RESULT IS "REMEMBER NOTHING", which is what a machine with none of
+// AN EMPTY RESULT MEANS IN-MEMORY ONLY, which is what a machine with none of
 // these variables set gets, and it is the same value a HEADLESS run is handed
 // on purpose (G5e-D6).
-std::filesystem::path resolve_recent_file()
+std::filesystem::path resolve_config_dir()
 {
-  if(const char *override_path = env_or_null(nse::app::kRecentFileEnvVar))
-    return override_path;
 #if defined(_WIN32)
   if(const char *appdata = env_or_null("APPDATA"))
-    return std::filesystem::path(appdata) / "nse" / "recent";
+    return std::filesystem::path(appdata) / "nse";
 #elif defined(__APPLE__)
   if(const char *home = env_or_null("HOME"))
     return std::filesystem::path(home) / "Library" / "Application Support" /
-           "nse" / "recent";
+           "nse";
 #else
   if(const char *config = env_or_null("XDG_CONFIG_HOME"))
-    return std::filesystem::path(config) / "nse" / "recent";
+    return std::filesystem::path(config) / "nse";
   if(const char *home = env_or_null("HOME"))
-    return std::filesystem::path(home) / ".config" / "nse" / "recent";
+    return std::filesystem::path(home) / ".config" / "nse";
 #endif
   return {};
 }
@@ -382,49 +382,52 @@ int main(int argc, char **argv)
   if(require_drawn && frames < 0)
     return usage(argv[0]);
 
-  // Load nuclear data before opening the window; failure is non-fatal so
-  // the window still opens (the Attenuation panel shows the reason). This
-  // keeps the headless smoke run green with or without data present.
-  //
-  // THIS IS NOW THE ONLY ENGINE CALL THE APP MAKES BEFORE THE WINDOW (G5-D4).
-  // Everything else - validate(), compile(), the run itself - happens inside
-  // the frame loop and inside the RunController's fence.
-  const nse::app::PresetMaterials materials(resolve_data_dir(data_dir_arg));
+  // Scripted --frames passes receive empty config paths so they never read or
+  // write user settings or the recent-file list (G5e-D6, FW-9).
+  const bool scripted = frames >= 0;
+  const std::filesystem::path config_dir =
+      scripted ? std::filesystem::path{} : resolve_config_dir();
+  const std::filesystem::path settings_file = config_dir.empty()
+                                                  ? std::filesystem::path{}
+                                                  : config_dir / "settings.cfg";
+  const std::filesystem::path default_recent_file =
+      config_dir.empty() ? std::filesystem::path{} : config_dir / "recent";
+
+  const nse::app::SettingsLoadResult loaded_settings =
+      nse::app::load_settings(settings_file);
+  if(!loaded_settings.ok || !loaded_settings.message.empty())
+    std::fprintf(stderr, "settings: %s\n", loaded_settings.message.c_str());
+  const nse::app::AppSettings settings = loaded_settings.settings;
+  const nse::app::EffectiveSettings effective_settings =
+      nse::app::resolve_effective_settings(settings, default_recent_file);
+  if(!effective_settings.memory_budget.message.empty())
+  {
+    std::fprintf(stderr, "budget: %s\n",
+                 effective_settings.memory_budget.message.c_str());
+  }
+  if(!effective_settings.recent_file_note.empty() &&
+     !effective_settings.recent_file_overridden)
+  {
+    std::fprintf(stderr, "recent: %s\n",
+                 effective_settings.recent_file_note.c_str());
+  }
 
   // THE ONE WORKING SCENARIO (G5d-D1), and it starts EMPTY: the file model
   // below is what puts a scenario in it, because the startup load and a load a
   // user asks for an hour later are the same operation and there is one of
-  // them (G5e-D2). It holds the same DataSet handle the controller does, which
-  // is what lets it call validate() every frame.
-  nse::app::EditModel model(materials.data_handle(), nse::sim::Scenario{});
+  // them (G5e-D2). Data starts null while AsyncDataLoader verifies nuclear data
+  // in the background after the window opens (D-007).
+  nse::app::EditModel model(nullptr, nse::sim::Scenario{});
 
-  // THE ONE OWNER OF THE ONE COMPILED RUN (G5-D5). It takes a SHARED handle on
-  // the data rather than a reference, so "the data outlives every RunSetup
-  // compiled against it" is a property of the types instead of the order these
-  // two locals are declared in - which is what the paragraph that used to sit
-  // at the top of storage_cask.hpp asked the next reader to preserve by hand.
-  // It holds no scenario of its own since G5d: start() takes the model's.
-  nse::app::RunController controller(materials.data_handle());
-  // THE MEMORY CEILING A RUN IS REFUSED ABOVE (G5d-D6), read from the
-  // environment here rather than inside the controller, so a case sets a value
-  // instead of a variable. A variable that does not read leaves the default and
-  // carries a message, which the Run panel shows.
-  const nse::app::MemoryBudget budget =
-      nse::app::memory_budget_from_environment();
-  if(!budget.message.empty())
-    std::fprintf(stderr, "budget: %s\n", budget.message.c_str());
-  controller.set_budget(budget);
+  // THE ONE OWNER OF THE ONE COMPILED RUN (G5-D5). It holds no scenario of its
+  // own since G5d: start() takes the model's.
+  nse::app::RunController controller(nullptr);
+  controller.set_budget(effective_settings.memory_budget);
 
   // THE FILE MODEL, AND THE RECENT LIST IS A VALUE IT IS HANDED (G5e-D7).
-  //
-  // A HEADLESS RUN IS HANDED NO PATH AT ALL (G5e-D6), which is what makes
-  // "a scripted pass never writes the recent file" a property of the object
-  // rather than a branch inside a write: a model with no recent-file path
-  // writes nothing, whatever is done to it. `--frames` is the flag that says
-  // this is a scripted pass, and it is the only thing that makes the app
-  // terminate on its own.
-  nse::app::FileModel files(frames < 0 ? resolve_recent_file()
-                                       : std::filesystem::path{});
+  // A headless scripted pass is handed no path at all (G5e-D6).
+  nse::app::FileModel files(scripted ? std::filesystem::path{}
+                                     : effective_settings.recent_file);
 
   // The scenario the app opens with - examples/cask.nse by default (Phase 9
   // G1-D11, the ONE cask shared with the tests and nse_cli), or whatever
@@ -443,6 +446,10 @@ int main(int argc, char **argv)
     nse::app::Window window(1280, 720, title.c_str());
     nse::app::Ui ui(window.handle());
     nse::app::SceneView scene;
+    // Start background nuclear-data loading AFTER creating the window so the
+    // 3D geometry preview appears immediately (D-007).
+    nse::app::AsyncDataLoader data_loader(resolve_data_dir(data_dir_arg));
+    std::unique_ptr<nse::app::PresetMaterials> materials;
 
     // Preview and compiled pictures are independent. Only the selected plain
     // cylinder buffer crosses the render seam; no engine arrays reach a frame.
@@ -481,6 +488,15 @@ int main(int argc, char **argv)
     // anything that stops the pass.
     if(autorun > 0)
     {
+      // Wait deterministically for background nuclear-data loading before
+      // starting the --frames countdown so scripted --autorun passes stay
+      // 100% deterministic (D-007).
+      materials = data_loader.wait();
+      if(materials != nullptr)
+      {
+        model.set_data(materials->data_handle());
+        controller.set_data(materials->data_handle());
+      }
       // ON THE MODEL, because `histories` is a SCENARIO field (G5d-D2) and this
       // flag reaches it through no box at all - which is the case
       // `refuse_parameters` is still the fence for.
@@ -490,6 +506,10 @@ int main(int argc, char **argv)
 
     long rendered = 0;
     double last_time = window.time();
+    bool wait_for_events = false;
+    double wait_timeout_seconds = 0.0;
+    int last_fb_width = 0;
+    int last_fb_height = 0;
     // Complete frame durations, including event handling and buffer swap,
     // for the exit report (G5f-D2). The Stats panel's inter-frame interval
     // stays separate: it would omit the final frame's rendering.
@@ -506,13 +526,18 @@ int main(int argc, char **argv)
     // on the way out if the two were ever wired together.)
     while(!ui.close_confirmed() && (frames < 0 || rendered < frames))
     {
-      const double frame_started = window.time();
       if(camera_smoke && smoke.resize_due() && !smoke_resized)
       {
         window.set_size(1040, 820);
         smoke_resized = true;
       }
-      window.poll_events();
+      if(wait_for_events)
+        window.wait_events_timeout(wait_timeout_seconds);
+      else
+        window.poll_events();
+
+      const auto frame_start_steady = std::chrono::steady_clock::now();
+      const double frame_started = window.time();
 
       if(window.should_close())
       {
@@ -523,6 +548,19 @@ int main(int argc, char **argv)
           break;
         window.clear_close_request();
         ui.request_close_guard();
+      }
+
+      const bool data_loading = data_loader.loading();
+      bool data_arrived = false;
+      if(materials == nullptr)
+      {
+        if(auto loaded_materials = data_loader.poll())
+        {
+          materials = std::move(loaded_materials);
+          model.set_data(materials->data_handle());
+          controller.set_data(materials->data_handle());
+          data_arrived = true;
+        }
       }
 
       // AT FRAME START, BEFORE ANYTHING DRAWS: collect a run that has ended and
@@ -557,8 +595,8 @@ int main(int argc, char **argv)
       // so the panel and the picture agree about where the sweep is. It is not
       // the run's clock and it is not a time base for anything (G2-O7).
       nse::app::advance_track_fade(ui.track_display(), frame_seconds);
-      ui.draw(scene.texture(), scene.limits(), frame_time, materials, preview,
-              model, controller, files);
+      ui.draw(scene.texture(), scene.limits(), frame_time, materials.get(),
+              preview, model, controller, files);
 
       int fb_width = 0;
       int fb_height = 0;
@@ -712,12 +750,41 @@ int main(int argc, char **argv)
         // for the next frame's click to have been aimed at.
         aimed_heatmap = {};
       }
+      const bool fb_resized =
+          (fb_width != last_fb_width || fb_height != last_fb_height);
+      last_fb_width = fb_width;
+      last_fb_height = fb_height;
+      const bool track_fade_active =
+          !ui.track_display().paused &&
+          nse::app::track_fade_uniform(ui.track_display(),
+                                       payload ? payload->tracks.size() : 0)
+              .active;
+      const bool ui_input_active = ui.has_input_activity();
+      const bool active = rendered < 3 || data_loading || data_arrived ||
+                          controller.busy() || viewport_state.dragging() ||
+                          ui_input_active || track_fade_active || fb_resized;
+      const int refresh_hz = scripted ? 0 : window.current_monitor_refresh_hz();
+      const nse::app::FramePacingDecision pacing =
+          nse::app::resolve_frame_pacing(settings, refresh_hz, active,
+                                         scripted);
+      window.set_vsync(pacing.vsync);
+      wait_for_events = pacing.wait_for_events;
+      wait_timeout_seconds = pacing.wait_timeout_seconds;
+
       glViewport(0, 0, fb_width, fb_height);
       glClearColor(0.06f, 0.06f, 0.07f, 1.0f);
       glClear(GL_COLOR_BUFFER_BIT);
       ui.end_frame();
 
       window.swap_buffers();
+      if(pacing.target_frame_seconds > 0.0)
+      {
+        const auto deadline =
+            frame_start_steady +
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(pacing.target_frame_seconds));
+        std::this_thread::sleep_until(deadline);
+      }
       frame_stats.add(window.time() - frame_started);
       ++rendered;
     }
