@@ -90,6 +90,9 @@ on:
 env:
   NSE_BUILD_JOBS: 4
 
+permissions:
+  contents: read
+
 jobs:
   # NOT A CHECK, which is why it has no local counterpart to be out of step
   # with: it turns the two dropdowns above into the `exclude:` every job below
@@ -229,16 +232,26 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
-      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
-      # became LFS objects, actions/checkout does not fetch them by default -
-      # it writes the ~130-byte POINTER files instead. The build would then
-      # succeed and the tests would fail inside the loader's payload SHA-256
-      # check, which reads as corrupt nuclear data rather than as data that was
-      # never fetched. That is a bad half-hour for whoever meets it, so the
-      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+      # data/processed/*.bin (~171 MB) are distributed as a GitHub Release
+      # asset rather than tracked in git. Cache by manifest digest and always
+      # run scripts/fetch_data.py (verifies payload SHA-256 in < 1 s on cache
+      # hit and skips downloading when valid).
+      - name: Cache nuclear data binaries
+        uses: actions/cache@v4
         with:
-          lfs: true
+          path: data/processed/*.bin
+          key: nuclear-data-${{ hashFiles('data/processed/*.json') }}
+      - name: Fetch nuclear data binaries
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+            python3 scripts/fetch_data.py
+          else
+            python scripts/fetch_data.py
+          fi
       - name: Install Linux GLFW build deps
         if: runner.os == 'Linux'
         run: |
@@ -296,16 +309,26 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
-      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
-      # became LFS objects, actions/checkout does not fetch them by default -
-      # it writes the ~130-byte POINTER files instead. The build would then
-      # succeed and the tests would fail inside the loader's payload SHA-256
-      # check, which reads as corrupt nuclear data rather than as data that was
-      # never fetched. That is a bad half-hour for whoever meets it, so the
-      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+      # data/processed/*.bin (~171 MB) are distributed as a GitHub Release
+      # asset rather than tracked in git. Cache by manifest digest and always
+      # run scripts/fetch_data.py (verifies payload SHA-256 in < 1 s on cache
+      # hit and skips downloading when valid).
+      - name: Cache nuclear data binaries
+        uses: actions/cache@v4
         with:
-          lfs: true
+          path: data/processed/*.bin
+          key: nuclear-data-${{ hashFiles('data/processed/*.json') }}
+      - name: Fetch nuclear data binaries
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+            python3 scripts/fetch_data.py
+          else
+            python scripts/fetch_data.py
+          fi
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:
@@ -399,16 +422,20 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
-      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
-      # became LFS objects, actions/checkout does not fetch them by default -
-      # it writes the ~130-byte POINTER files instead. The build would then
-      # succeed and the tests would fail inside the loader's payload SHA-256
-      # check, which reads as corrupt nuclear data rather than as data that was
-      # never fetched. That is a bad half-hour for whoever meets it, so the
-      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+      # data/processed/*.bin (~171 MB) are distributed as a GitHub Release
+      # asset rather than tracked in git. Cache by manifest digest and always
+      # run scripts/fetch_data.py (verifies payload SHA-256 in < 1 s on cache
+      # hit and skips downloading when valid).
+      - name: Cache nuclear data binaries
+        uses: actions/cache@v4
         with:
-          lfs: true
+          path: data/processed/*.bin
+          key: nuclear-data-${{ hashFiles('data/processed/*.json') }}
+      - name: Fetch nuclear data binaries
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/fetch_data.py
       - name: Install Linux GLFW build deps + xvfb + software GL
         run: |
           sudo apt-get update
@@ -507,12 +534,9 @@ jobs:
           && contains(needs.plan.outputs.selected, 'ubuntu-latest') }}
     runs-on: ubuntu-latest
     steps:
-      # NO lfs: true here, and that is deliberate rather than an oversight.
-      # This is the one job that reads committed TEXT only - clang-format, ruff
-      # and the thread-safety checker - and never opens data/processed. Every
-      # LFS fetch is charged against the account's bandwidth quota, and this
-      # job would spend ~171 MB of it per run on files it does not read. If a
-      # lint step ever does need the binaries, this is the line to change.
+      # No nuclear-data fetch here, deliberately: this job reads committed
+      # TEXT only (clang-format, ruff, and the thread-safety checker) and never
+      # opens data/processed/*.bin.
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -540,7 +564,7 @@ jobs:
       - name: Format check (C++ and Python)
         run: scripts/format.sh --check
       - name: Lint (ruff check)
-        run: ruff check tools/data_pipeline scripts/lint
+        run: ruff check tools/data_pipeline scripts/lint scripts/fetch_data.py
       # THREE STEPS AND ONE DEFINITION. The order is the argument - the units
       # ask what the classifier says about one declaration (in-process, no
       # tree, well under a second), so a broken classifier is known before
@@ -574,7 +598,7 @@ jobs:
   #
   # EVERY OS, and for the OPPOSITE reason to lint's one platform. clang-format
   # and ruff read committed text and answer the same on every machine. This
-  # suite compares the committed binaries' precomputed ln columns against a
+  # suite compares the nuclear-data binaries' precomputed ln columns against a
   # fresh numpy `log` within P1's 4-ulp tolerance, AND - since Phase 10 P5 -
   # recomputes every stored log bit for bit through canonical.py's
   # double-double arithmetic, which names ONE assumption about the host
@@ -598,14 +622,14 @@ jobs:
   # ci-linux-docker.sh, ci-mac.sh and ci-windows.bat all run it - and parity is
   # compared PER OS, so there is no gap to declare.
   #
-  # COST: `lfs: true` on five runners is ~5 x 171 MB of LFS bandwidth per full
-  # sweep, and macOS minutes bill at a multiplier - for a suite of ~13 s, so
-  # the checkout IS the cost. Since Phase 10 P4a the install step adds about a
-  # minute per label (67 s measured on Linux x86-64: openmc from git plus its
-  # wheels), because the job now installs the whole package rather than two
-  # wheels. Affordable only because this workflow fires on dispatch and `v*`
-  # tags alone (P2-D5b), so it is minutes per release, not per push; revisit if
-  # a push trigger appears.
+  # COST: data/processed/*.bin (~171 MB) are fetched from the GitHub Release
+  # asset and cached by manifest digest across runs, consuming zero Git LFS
+  # bandwidth. Since Phase 10 P4a the install step adds about a minute per
+  # label (67 s measured on Linux x86-64: openmc from git plus its wheels),
+  # because the job now installs the whole package rather than two wheels.
+  # Affordable only because this workflow fires on dispatch and `v*` tags alone
+  # (P2-D5b), so it is minutes per release, not per push; revisit if a push
+  # trigger appears.
   pipeline:
     name: pipeline (${{ matrix.os }})
     needs: plan
@@ -620,20 +644,7 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
-      # lfs: true, UNLIKE lint, and the difference is worth stating where lint
-      # states its own: this job reads data/processed/*.bin, so it needs the
-      # objects rather than the pointers. That is ~171 MB of LFS bandwidth
-      # against the account's quota per hosted run - affordable only because
-      # ci.yml fires on workflow_dispatch and `v*` tags and nothing else.
-      #
-      # It fetches EVERYTHING, including the 110 MB of neutron binaries, rather
-      # than a subset: a partial fetch would mean the hosted job and the
-      # local runners ran DIFFERENT subsets of the suite, which is the parity
-      # rule's own failure mode one level down. Revisit only if this workflow
-      # ever gains an ordinary push trigger.
       - uses: actions/checkout@v4
-        with:
-          lfs: true
       - uses: actions/setup-python@v5
         with:
           # tools/data_pipeline/pyproject.toml declares ONE Python, >=3.12,
@@ -642,6 +653,20 @@ jobs:
           # package against its pin) and refuses outside it, on format.sh's
           # precedent - here as in every local runner.
           python-version: "3.12"
+      # Fetch EVERYTHING, including the 110 MB of neutron binaries, rather
+      # than a subset: a partial fetch would mean the hosted job and the local
+      # runners ran DIFFERENT subsets of the suite, which is the parity rule's
+      # own failure mode one level down. Placed right after setup-python so
+      # `python` is guaranteed to be Python 3.12 across all five runners.
+      - name: Cache nuclear data binaries
+        uses: actions/cache@v4
+        with:
+          path: data/processed/*.bin
+          key: nuclear-data-${{ hashFiles('data/processed/*.json') }}
+      - name: Fetch nuclear data binaries
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/fetch_data.py
       # THE PACKAGE'S WHOLE DECLARED ENVIRONMENT, openmc INCLUDED (Phase 10
       # P4a, P4-D5). Until P4a this step installed numpy and pytest and
       # deliberately NOT openmc, because pip had to compile openmc 0.13.3's
@@ -704,16 +729,26 @@ jobs:
         exclude: ${{ fromJSON(needs.plan.outputs.exclude) }}
     runs-on: ${{ matrix.os }}
     steps:
-      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
-      # became LFS objects, actions/checkout does not fetch them by default -
-      # it writes the ~130-byte POINTER files instead. The build would then
-      # succeed and the tests would fail inside the loader's payload SHA-256
-      # check, which reads as corrupt nuclear data rather than as data that was
-      # never fetched. That is a bad half-hour for whoever meets it, so the
-      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+      # data/processed/*.bin (~171 MB) are distributed as a GitHub Release
+      # asset rather than tracked in git. Cache by manifest digest and always
+      # run scripts/fetch_data.py (verifies payload SHA-256 in < 1 s on cache
+      # hit and skips downloading when valid).
+      - name: Cache nuclear data binaries
+        uses: actions/cache@v4
         with:
-          lfs: true
+          path: data/processed/*.bin
+          key: nuclear-data-${{ hashFiles('data/processed/*.json') }}
+      - name: Fetch nuclear data binaries
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+            python3 scripts/fetch_data.py
+          else
+            python scripts/fetch_data.py
+          fi
       - name: Install Linux GLFW build deps
         if: runner.os == 'Linux'
         run: |

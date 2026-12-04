@@ -11,8 +11,9 @@ construction, and a script here must never become the only place a check runs.
 
 A Claude Code on the web container starts as a stock Ubuntu 24.04 image with a
 fresh clone. Several things the CI jobs need are missing there: GLFW's build
-deps, clang's sanitiser runtimes, Git LFS (the data binaries arrive as pointer
-files), and the pinned formatter versions. This script installs everything
+deps, clang's sanitiser runtimes, the processed nuclear-data binaries
+(`data/processed/*.bin`, fetched from GitHub Releases), and the pinned formatter
+versions. This script installs everything
 [`ci-linux.sh`](../ci-linux.sh) lists as its prerequisites, so every Linux CI
 job (`build-test`, `engine-headless`, `app-smoke`, `debug-build`, `lint`,
 `pipeline`) can run.
@@ -32,7 +33,7 @@ everything is already present it changes nothing and finishes in about a
 second.
 
 A sign that it has not been run: `format.sh` refuses clang-format 18 or
-ruff 0.15, `data/processed/*.bin` are ~130-byte text files, or the
+ruff 0.15, `data/processed/*.bin` are missing, or the
 configure step cannot find the X11/Wayland headers.
 
 ### What it does
@@ -43,9 +44,9 @@ configure step cannot find the X11/Wayland headers.
    on a workstation. "Cloud session" means `CLAUDE_CODE_REMOTE=true`, which
    Claude Code on the web sets.
 2. **Installs missing apt packages**: the toolchain, GLFW's build deps, xvfb
-   and software GL, clang + `libclang-rt-dev`, and `git-lfs`. Packages already
+   and software GL, and clang + `libclang-rt-dev`. Packages already
    present are skipped, and apt is not run at all when nothing is missing.
-3. **Fetches the Git LFS objects** (`data/processed/*.bin`).
+3. **Fetches and verifies the nuclear-data binaries** (`python3 scripts/fetch_data.py`, writing `data/processed/*.bin`).
 4. **Installs the pinned Python tools**: `clang-format==22.1.8`,
    `ruff==0.16.1`, `libclang==18.1.1`, plus the `typst` package for
    rebuilding the physics write-up (CLAUDE.md: the network policy blocks the

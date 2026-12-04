@@ -46,6 +46,9 @@ name: Sanitisers
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # TWO jobs since stage G2c, and they are two BUILDS rather than two flag sets:
   # TSan and ASan claim the same shadow memory and cannot be combined, which the
@@ -84,16 +87,20 @@ jobs:
     # outcome worse than red.
     timeout-minutes: 120
     steps:
-      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
-      # became LFS objects, actions/checkout does not fetch them by default -
-      # it writes the ~130-byte POINTER files instead. The build would then
-      # succeed and the tests would fail inside the loader's payload SHA-256
-      # check, which reads as corrupt nuclear data rather than as data that was
-      # never fetched. That is a bad half-hour for whoever meets it, so the
-      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+      # data/processed/*.bin (~171 MB) are distributed as a GitHub Release
+      # asset rather than tracked in git. Cache by manifest digest and always
+      # run scripts/fetch_data.py (verifies payload SHA-256 in < 1 s on cache
+      # hit and skips downloading when valid).
+      - name: Cache nuclear data binaries
+        uses: actions/cache@v4
         with:
-          lfs: true
+          path: data/processed/*.bin
+          key: nuclear-data-${{ hashFiles('data/processed/*.json') }}
+      - name: Fetch nuclear data binaries
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/fetch_data.py
       # Its own cache key: these deps are built with -fsanitize and must never
       # be handed to an ordinary job, nor take one of theirs.
       - name: Cache FetchContent deps
@@ -187,16 +194,20 @@ jobs:
     # generous — a leg that times out reports nothing at all.
     timeout-minutes: 60
     steps:
-      # lfs: true, and it is NOT optional here. Since data/processed/*.bin
-      # became LFS objects, actions/checkout does not fetch them by default -
-      # it writes the ~130-byte POINTER files instead. The build would then
-      # succeed and the tests would fail inside the loader's payload SHA-256
-      # check, which reads as corrupt nuclear data rather than as data that was
-      # never fetched. That is a bad half-hour for whoever meets it, so the
-      # reason is written here rather than learned.
       - uses: actions/checkout@v4
+      # data/processed/*.bin (~171 MB) are distributed as a GitHub Release
+      # asset rather than tracked in git. Cache by manifest digest and always
+      # run scripts/fetch_data.py (verifies payload SHA-256 in < 1 s on cache
+      # hit and skips downloading when valid).
+      - name: Cache nuclear data binaries
+        uses: actions/cache@v4
         with:
-          lfs: true
+          path: data/processed/*.bin
+          key: nuclear-data-${{ hashFiles('data/processed/*.json') }}
+      - name: Fetch nuclear data binaries
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/fetch_data.py
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:

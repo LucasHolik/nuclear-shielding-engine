@@ -5017,3 +5017,26 @@ time itself (cache and memory contention, a shared SMT core), by a factor far
 smaller than the ~2.7x margin; not measured on a Mac or on Windows.
 The sibling in test_importance_splitting.cpp keeps wall clock: it requires
 1.5x and measured ~27x here, so load cannot plausibly close that gap.
+
+
+NUCLEAR DATA GUARD AND RELEASE-ASSET FETCHER (scripts/fetch_data.py, CMakeLists.txt)
+-----------------------------------------------------------------------------------
+
+* E-001: Missing nuclear-data binaries or leftover Git LFS pointers at configure or
+  fetch time (2026-12-03).
+  - Situation: A fresh public clone lacks `data/processed/*.bin` (which are no
+    longer tracked in Git LFS), or a stale worktree contains ~130-byte Git LFS
+    pointer files, while validation reports (`*_validation_report.json`) sit in
+    the same directory alongside the library manifests.
+  - Expected behaviour: Root `CMakeLists.txt` inspects `data/processed/*.json`
+    for manifests carrying string `"library"` and `"payload_sha256"` keys
+    (ignoring validation reports) and refuses missing `<library>.bin` files or
+    leftover `< 4096`-byte Git LFS pointers at configure time with exact
+    `scripts/fetch_data.py` and `python -m data_pipeline all` remedies.
+    `scripts/fetch_data.py` verifies NSDB v1 headers and streamed payload
+    SHA-256 digests in a staging directory inside `data/processed/` before
+    atomically replacing any target `.bin`, rejects symlinks/hardlinks/path
+    traversal/unexpected files, and strips `Authorization` headers across
+    cross-origin HTTP redirects.
+  - Status: `handled` (covered by `tests/process/check_nuclear_data_guard.cmake`
+    and `tools/data_pipeline/tests/test_fetch_data.py`).

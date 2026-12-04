@@ -1,0 +1,7 @@
+# Ruff settings for top-level scripts/*.py - extending the pipeline's config.
+#
+# ruff searches upward from each target path for pyproject.toml or .ruff.toml.
+# Because tools/data_pipeline/pyproject.toml is not an ancestor of scripts/,
+# this file extends it so scripts/fetch_data.py uses the exact same pinned rule
+# set and formatter settings (see scripts/lint/.ruff.toml for the full rationale).
+extend = "../tools/data_pipeline/pyproject.toml"

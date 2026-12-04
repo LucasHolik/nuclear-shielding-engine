@@ -17,6 +17,11 @@
 # `python -m data_pipeline fetch`)
 data/raw/
 
+# Preprocessed NSDB nuclear-data binaries - distributed as a GitHub Release
+# asset (fetch into data/processed/ via `python3 scripts/fetch_data.py`, or
+# rebuild via `tools/data_pipeline`). Manifests (*.json) remain in git.
+data/processed/*.bin
+
 # Python
 .venv/
 __pycache__/
