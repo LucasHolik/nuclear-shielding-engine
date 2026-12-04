@@ -126,7 +126,7 @@ void Ui::begin_frame()
 }
 
 void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
-              float frame_time_seconds, const PresetMaterials &materials,
+              float frame_time_seconds, const PresetMaterials *materials,
               const SceneGeometry &preview, EditModel &model,
               RunController &controller, FileModel &files)
 {
@@ -501,6 +501,35 @@ void Ui::end_frame()
 {
   ImGui::Render();
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+bool Ui::has_input_activity() const
+{
+  const ImGuiIO &io = ImGui::GetIO();
+  if(io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)
+    return true;
+  if(io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f)
+    return true;
+  if(io.InputQueueCharacters.Size > 0)
+    return true;
+  for(bool down : io.MouseDown)
+  {
+    if(down)
+      return true;
+  }
+  for(int button = 0; button < ImGuiMouseButton_COUNT; ++button)
+  {
+    if(ImGui::IsMouseReleased(button))
+      return true;
+  }
+  for(int i = 0; i < ImGuiKey_NamedKey_COUNT; ++i)
+  {
+    const ImGuiKey key = static_cast<ImGuiKey>(ImGuiKey_NamedKey_BEGIN + i);
+    if(ImGui::IsKeyDown(key) || ImGui::IsKeyPressed(key, false) ||
+       ImGui::IsKeyReleased(key))
+      return true;
+  }
+  return ImGui::IsAnyItemActive();
 }
 
 void Ui::count(Panel panel, bool body)

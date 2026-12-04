@@ -39,7 +39,7 @@ std::string thickness_str(double cm)
 
 } // namespace
 
-bool AttenuationPanel::draw(const PresetMaterials &materials)
+bool AttenuationPanel::draw(const PresetMaterials *materials)
 {
   if(!ImGui::Begin("Attenuation"))
   {
@@ -47,7 +47,14 @@ bool AttenuationPanel::draw(const PresetMaterials &materials)
     return false;
   }
 
-  if(!materials.ok())
+  if(materials == nullptr)
+  {
+    ImGui::TextWrapped("Loading nuclear data...");
+    ImGui::End();
+    return true;
+  }
+
+  if(!materials->ok())
   {
     // ASCII only, like the Geometry panel: ImGui's default font is built with
     // GetGlyphRangesDefault(), 0x20-0xFF, so anything above Latin-1 renders as
@@ -55,7 +62,7 @@ bool AttenuationPanel::draw(const PresetMaterials &materials)
     // requires to reach a user with no data, and it carried an em-dash.
     ImGui::TextWrapped("Nuclear data unavailable - the analytic baseline needs "
                        "data/processed/photon.bin.");
-    ImGui::TextWrapped("Reason: %s", materials.error().c_str());
+    ImGui::TextWrapped("Reason: %s", materials->error().c_str());
     ImGui::TextWrapped(
         "Pass --data-dir PATH or set NSE_DATA_DIR to point at the data "
         "directory.");
@@ -63,7 +70,7 @@ bool AttenuationPanel::draw(const PresetMaterials &materials)
     return true;
   }
 
-  const auto &entries = materials.materials();
+  const auto &entries = materials->materials();
   if(entries.empty())
   {
     // ok() with no presets shouldn't happen, but guard the clamp/index

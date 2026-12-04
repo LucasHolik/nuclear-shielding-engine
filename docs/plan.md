@@ -605,7 +605,7 @@ Part 3: Persisted Settings and Adaptive Frame Pacing (`FW-9` + `FW-10`)
     100% deterministic and never read/write user settings.
   - All headless tests and `app-smoke` pass.
 - **Existing tests affected**: none.
-- **Status**: in progress
+- **Status**: done
 
 Part 4: Native OS file dialogs (`D-005`), bundled fonts, theme, and HiDPI (`D-006`)
 ------------------------------------------------------------------------------------
@@ -682,7 +682,7 @@ Part 4: Native OS file dialogs (`D-005`), bundled fonts, theme, and HiDPI (`D-00
   - `THIRD_PARTY.md`, `.gitattributes`, `README.md`, `docker/Dockerfile`, and
     `ci.yml` are all in sync; `NSE_WERROR=ON` builds cleanly.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: in progress
 
 Part 5: Three-zone workstation layout, persistent chrome, menus, and Settings modal
 ------------------------------------------------------------------------------------

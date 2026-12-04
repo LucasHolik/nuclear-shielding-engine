@@ -302,6 +302,7 @@ or graphics dependencies.
 | `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost, the draw-time visibility fence, the picture a click was aimed at and the rule saying whether a click on it may be recorded as a selection at all. |
 | `layout` | Holds the dock layout's version, the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so a panel added to the app is reachable by a user with a saved layout and a later build's layout survives an older one being run. |
 | `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
+| `settings` | Persists key/value application settings (`memory_budget_mib`, `recent_file_override`, `vsync`, `max_fps`, `idle_throttling`), applies environment-variable overrides and resolves frame-pacing decisions (`vsync`, event wait, or monitor-rate sleep). |
 | `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
 
@@ -373,9 +374,14 @@ keyed by the retained payload handle, the run identity and the render mapping;
 fade and intensity are shader uniforms over attributes already in the buffer, so
 neither they nor a camera gesture rebuilds it.
 
-`app/src/main.cpp` coordinates these seams. `platform/` owns the window
-and GL context, `ui/` formats values and routes input, and `render/` owns
-GL resources and draws supplied flat data. `SceneView` renders the selected
+`app/src/main.cpp` coordinates these seams. `platform/` owns the window,
+GL context, swap interval, monitor refresh query and event-wait timeout,
+`ui/` formats values and routes input, and `render/` owns
+GL resources and draws supplied flat data. In interactive runs, `Window`
+opens immediately while `AsyncDataLoader` binds nuclear data on a worker
+thread; `--autorun` waits deterministically before starting its frame
+countdown, and scripted `--frames` passes disable user config I/O and
+frame-pacing sleeps. `SceneView` renders the selected
 cylinder buffer, the track segment buffer and the heatmap slice into one
 framebuffer using a completed `CameraFrame`; it normalises tessellation in
 double before checked float uploads. The slice is the one transparent surface

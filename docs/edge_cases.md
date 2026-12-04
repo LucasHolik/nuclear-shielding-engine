@@ -5096,3 +5096,29 @@ GUI NUMERIC ROUND-TRIP AND NON-BLOCKING RUN CONTROLLER (`app/core/`)
     transport preserves `V-P9d` prefix-exact `request_cancel()`.
   - Status: `handled` (covered by `tests/app/test_run_controller.cpp` and
     `tests/app/test_results_export.cpp`).
+
+
+APP SETTINGS, STARTUP LOADING, AND ADAPTIVE FRAME PACING (`app/core/`, `app/src/`)
+----------------------------------------------------------------------------------
+
+* E-005: Scripted `--frames` isolation, environment-variable precedence, and
+  adaptive frame-pacing fallbacks (2026-12-04).
+  - Situation: Interactive sessions persist `settings.cfg` alongside `recent`,
+    query the current monitor's refresh rate, wait on OS events when idle, and
+    load nuclear data asynchronously after opening the window, whereas scripted
+    `--frames` passes and headless/Wayland displays may lack monitors or user
+    config directories.
+  - Expected behaviour: Under `--frames >= 0`, `settings_file` and
+    `recent_file` resolve empty so neither reads nor writes disk (even when
+    `NSE_RECENT_FILE` is set), and `resolve_frame_pacing(..., scripted = true)`
+    disables vsync, event-wait timeouts, and cap sleeps. Environment variables
+    (`NSE_MEMORY_BUDGET_MIB`, `NSE_RECENT_FILE`) override persisted settings for
+    the session with an informational note without overwriting `settings.cfg`.
+    When `current_monitor_refresh_hz()` cannot determine a monitor or refresh
+    rate (`<= 0`), `resolve_frame_pacing()` falls back to `60 Hz`; on platforms
+    without `glfwGetWindowPos` (such as native Wayland), it falls back to
+    `glfwGetPrimaryMonitor()`. When `--autorun > 0` is active, `main()` waits
+    for `AsyncDataLoader::wait()` before entering the `--frames` countdown so
+    `--require-drawn` passes stay deterministic.
+  - Status: `handled` (covered by `tests/app/test_settings.cpp`,
+    `tests/app/test_data_loader.cpp`, and `app-smoke`).

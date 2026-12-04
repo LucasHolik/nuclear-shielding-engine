@@ -59,12 +59,16 @@ public:
   // call into the controller, and it converts every engine failure into a state
   // and a message rather than an exception (G5-D4).
   void draw(unsigned int scene_texture, GraphicsLimits limits,
-            float frame_time_seconds, const PresetMaterials &materials,
+            float frame_time_seconds, const PresetMaterials *materials,
             const SceneGeometry &preview, EditModel &model,
             RunController &controller, FileModel &files);
 
   // Renders the accumulated draw data to the current framebuffer.
   void end_frame();
+
+  // True when ImGui saw mouse, wheel, keyboard, or active-widget input this
+  // frame (used for adaptive frame pacing).
+  bool has_input_activity() const;
 
   ViewportRequest viewport_request(bool focused) const
   {
