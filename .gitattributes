@@ -36,3 +36,6 @@
 # Compiled documents are binary, including PDFs with long text-only headers.
 # Do not apply text diffs, whitespace checks or checkout newline conversion.
 *.pdf binary
+
+# Bundled TrueType font assets are binary.
+*.ttf binary

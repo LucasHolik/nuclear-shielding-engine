@@ -682,7 +682,7 @@ Part 4: Native OS file dialogs (`D-005`), bundled fonts, theme, and HiDPI (`D-00
   - `THIRD_PARTY.md`, `.gitattributes`, `README.md`, `docker/Dockerfile`, and
     `ci.yml` are all in sync; `NSE_WERROR=ON` builds cleanly.
 - **Existing tests affected**: none.
-- **Status**: in progress
+- **Status**: done
 
 Part 5: Three-zone workstation layout, persistent chrome, menus, and Settings modal
 ------------------------------------------------------------------------------------
@@ -783,7 +783,7 @@ Part 5: Three-zone workstation layout, persistent chrome, menus, and Settings mo
 - **Existing tests affected** (approved 2026-12-04, listed at top of section):
   - `tests/process/check_app_draws_result_rules.cmake` (`MIN_FRAMES` floor
     updated from `56` to `41` to match 9 docked panels).
-- **Status**: todo
+- **Status**: in progress
 
 Part 6: Individual panel overhaul, live in-flight states, inline validation, and polish
 ---------------------------------------------------------------------------------------

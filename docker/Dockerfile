@@ -10,8 +10,9 @@ FROM ubuntu:24.04
 # Match the toolchain + system packages the CI jobs rely on:
 #   - build-essential / cmake / ninja / git : the toolchain (the GH runner ships
 #     these preinstalled; our bare image must add them).
-#   - xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols : GLFW's Linux
-#     build deps (the "Install Linux GLFW build deps" step).
+#   - xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols libdbus-1-dev
+#     pkg-config : GLFW's and nativefiledialog-extended's Linux build deps
+#     (the "Install Linux GUI build deps" step).
 #   - xvfb libgl1-mesa-dri : headless X server + software GL (llvmpipe) for the
 #     app-smoke job's "Smoke run (60 frames, headless X)" step.
 #   - clang + libclang-rt-dev : the SANITISER leg (scripts/sanitiser/) and, for
@@ -53,6 +54,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       libwayland-dev \
       libxkbcommon-dev \
       wayland-protocols \
+      libdbus-1-dev \
+      pkg-config \
       xvfb \
       libgl1-mesa-dri \
       python3 \
