@@ -444,7 +444,11 @@ int main(int argc, char **argv)
     const std::string title =
         "Nuclear Shielding Engine " + std::string(nse::version());
     nse::app::Window window(1280, 720, title.c_str());
-    nse::app::Ui ui(window.handle());
+    const std::filesystem::path exe_dir =
+        (argc > 0 && argv[0] != nullptr)
+            ? std::filesystem::path(argv[0]).parent_path()
+            : std::filesystem::path{};
+    nse::app::Ui ui(window.handle(), exe_dir);
     nse::app::SceneView scene;
     // Start background nuclear-data loading AFTER creating the window so the
     // 3D geometry preview appears immediately (D-007).

@@ -2249,17 +2249,27 @@ PHASE 9 G1 REVIEW — R1-R6 AND THE PHASED BUG HUNT (P0 ONWARD)
   refused by both (the app falls through its `i + 1 < argc` guard to usage,
   exit 2).
 
-* Phase 9 G1 review P10 (app strings are ASCII, and the font is why): the app
-  builds no font, so ImGui's default atlas is in use and its glyph range is
-  GetGlyphRangesDefault(), 0x20-0xFF. Anything above Latin-1 renders as the
-  fallback glyph, which is why geometry_panel.cpp's "ASCII only" note is a rule
-  and not a preference. It had been broken once, by a U+2014 em-dash in the
-  "Nuclear data unavailable" sentence - the one string C10's non-fatal contract
-  requires to reach a user who has no data at all. The check is
-  `grep -rnP '"[^"]*[^\x00-\x7F]' app/src/`, which must return nothing; it is
-  not automated, because a portable byte-class match is beyond CMake and a C++
-  scanner would put the engine's test binary in the business of reading app
-  sources. Comments are exempt (CLAUDE.md), and app/src has several.
+* Phase 9 G1 review P10, updated in GUI Overhaul Part 4 (`D-006`): previously
+  the app built no font and relied on ImGui's default atlas
+  (`GetGlyphRangesDefault()`, `0x20-0xFF`), so any character above Latin-1
+  rendered as the fallback glyph and `app/src/` strings were kept strictly
+  ASCII (`grep -rnP '"[^"]*[^\x00-\x7F]' app/src/`). Since `D-006`,
+  `app/src/ui/theme.{hpp,cpp}` bundles `Inter-Regular.ttf`,
+  `Inter-SemiBold.ttf`, and `JetBrainsMono-Regular.ttf` (OFL-1.1, copied beside
+  `nse_app` under `assets/fonts/`, with `NSE_ASSETS_DIR` and `app/assets/fonts`
+  fallbacks). Because ImGui `v1.92.8-docking` + `imgui_impl_opengl3` sets
+  `ImGuiBackendFlags_RendererHasTextures`, `AddFontFromFileTTF` loads glyphs
+  dynamically on demand (covering Latin and scientific/typographic Unicode
+  characters present in Inter / JetBrains Mono without static `GlyphRanges`
+  tables) and rasterises crisply at Retina/HiDPI density via
+  `io.DisplayFramebufferScale` (macOS/Wayland) or `style.FontScaleDpi` +
+  `ScaleAllSizes` (Windows/X11) while keeping logical ImGui coordinates intact
+  for `ViewportPanel` FBO sizing and click picking. Font loading uses
+  `ImFontFlags_NoLoadError` and falls back to `io.Fonts->AddFontDefault()` if
+  any font file is missing or unreadable (for example in bare test contexts such
+  as `nse_viewport_checks` that do not load assets); in that fallback mode,
+  glyph coverage drops back to ImGui's built-in font range, so critical
+  diagnostics (`Nuclear data unavailable`, etc.) remain ASCII-safe.
 
 * Phase 9 G1 review P10 (xvfb-run merges the app's stderr into stdout): a
   headless run of nse_app under `xvfb-run` shows the non-fatal "scenario: ..."

@@ -375,9 +375,12 @@ fade and intensity are shader uniforms over attributes already in the buffer, so
 neither they nor a camera gesture rebuilds it.
 
 `app/src/main.cpp` coordinates these seams. `platform/` owns the window,
-GL context, swap interval, monitor refresh query and event-wait timeout,
-`ui/` formats values and routes input, and `render/` owns
-GL resources and draws supplied flat data. In interactive runs, `Window`
+GL context, swap interval, monitor refresh query, event-wait timeout and
+native OS file/folder dialogs (`FileDialog` via `nativefiledialog-extended`,
+degrading to `unavailable` when no desktop portal is active),
+`ui/` owns theme styling, HiDPI font loading (bundled `Inter` and
+`JetBrains Mono` under `app/assets/fonts/`), formatting and input routing, and
+`render/` owns GL resources and draws supplied flat data. In interactive runs, `Window`
 opens immediately while `AsyncDataLoader` binds nuclear data on a worker
 thread; `--autorun` waits deterministically before starting its frame
 countdown, and scripted `--frames` passes disable user config I/O and
@@ -426,7 +429,7 @@ set or the user asked for a reset.
 | `nse_cli` | Always | `nse::engine` and `nse_cli_io`. |
 | `nse_cli_io` | Always | Standard-library stream I/O; exposes output-failure policy for tests. |
 | `nse_app_core` | App or tests enabled | `nse::engine`, with no GUI dependencies. |
-| `nse_app` | `NSE_BUILD_APP=ON` | Engine, app core, glad, GLFW, Dear ImGui and ImPlot. |
+| `nse_app` | `NSE_BUILD_APP=ON` | Engine, app core, glad, GLFW, Dear ImGui, ImPlot and `nse::nfd`. |
 | `nse_tests` | `NSE_BUILD_TESTS=ON` | Engine, app core, CLI I/O support, Catch2 and threading support. |
 | `nse_viewport_checks` | App and tests enabled | App core and the existing ImGui target; headless panel adapter checks, with no window or GL initialisation. |
 

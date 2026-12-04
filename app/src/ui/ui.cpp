@@ -12,6 +12,7 @@
 #include <implot.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -84,7 +85,7 @@ void layout_settings_write_all(ImGuiContext *, ImGuiSettingsHandler *handler,
 
 } // namespace
 
-Ui::Ui(GLFWwindow *window)
+Ui::Ui(GLFWwindow *window, const std::filesystem::path &exe_dir)
 {
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
@@ -92,7 +93,6 @@ Ui::Ui(GLFWwindow *window)
 
   ImGuiIO &io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-  ImGui::StyleColorsDark();
 
   // REGISTERED BEFORE THE FIRST `NewFrame`, which is when ImGui loads the ini
   // from disk - a handler added later would never see the file it is for.
@@ -108,6 +108,32 @@ Ui::Ui(GLFWwindow *window)
 
   ImGui_ImplGlfw_InitForOpenGL(window, true);
   ImGui_ImplOpenGL3_Init("#version 330");
+
+  // `ImGui_ImplGlfw_GetContentScaleForWindow` returns 1.0 on macOS and Wayland
+  // (where `io.DisplayFramebufferScale` already handles Retina/HiDPI texture
+  // density via `ImGuiBackendFlags_RendererHasTextures`) and the monitor scale
+  // on Windows and X11. Scaling `ImGuiStyle` and `FontScaleDpi` by that
+  // factor alone avoids double-scaling on Retina displays while keeping logical
+  // coordinates exact.
+  const float raw_scale = ImGui_ImplGlfw_GetContentScaleForWindow(window);
+  const float ui_scale = (std::isfinite(raw_scale) && raw_scale > 0.0f)
+                             ? std::clamp(raw_scale, 1.0f, 3.0f)
+                             : 1.0f;
+  apply_theme(ImGui::GetStyle());
+  if(ui_scale > 1.0f)
+  {
+    ImGui::GetStyle().ScaleAllSizes(ui_scale);
+    ImPlotStyle &plot = ImPlot::GetStyle();
+    plot.PlotPadding.x *= ui_scale;
+    plot.PlotPadding.y *= ui_scale;
+    plot.LabelPadding.x *= ui_scale;
+    plot.LabelPadding.y *= ui_scale;
+    plot.LegendPadding.x *= ui_scale;
+    plot.LegendPadding.y *= ui_scale;
+    plot.LegendInnerPadding.x *= ui_scale;
+    plot.LegendInnerPadding.y *= ui_scale;
+  }
+  fonts_ = load_fonts(io, ui_scale, exe_dir);
 }
 
 Ui::~Ui()

@@ -9,11 +9,13 @@
 #include "ui/run_panel.hpp"
 #include "ui/source_panel.hpp"
 #include "ui/tallies_panel.hpp"
+#include "ui/theme.hpp"
 #include "ui/tracks_panel.hpp"
 #include "ui/viewport_panel.hpp"
 
 #include <array>
 #include <cstddef>
+#include <filesystem>
 #include <vector>
 
 struct GLFWwindow;
@@ -40,7 +42,7 @@ struct StorageCask;
 class Ui
 {
 public:
-  explicit Ui(GLFWwindow *window);
+  explicit Ui(GLFWwindow *window, const std::filesystem::path &exe_dir = {});
   ~Ui();
 
   Ui(const Ui &) = delete;
@@ -69,6 +71,8 @@ public:
   // True when ImGui saw mouse, wheel, keyboard, or active-widget input this
   // frame (used for adaptive frame pacing).
   bool has_input_activity() const;
+
+  const UiFonts &fonts() const { return fonts_; }
 
   ViewportRequest viewport_request(bool focused) const
   {
@@ -194,6 +198,7 @@ private:
                         RunController &controller);
   void draw_close_guard(FileModel &files, EditModel &model);
   ViewportPanel viewport_panel_;
+  UiFonts fonts_;
   bool show_imgui_demo_ = false;
   bool show_implot_demo_ = false;
   bool dock_layout_checked_ = false;

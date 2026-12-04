@@ -19,6 +19,7 @@ target_include_directories(nse_glad SYSTEM PUBLIC third_party/glad/include)
 
 add_executable(nse_app
   src/main.cpp
+  src/platform/file_dialog.cpp
   src/platform/window.cpp
   src/ui/ui.cpp
   src/ui/attenuation_panel.cpp
@@ -32,6 +33,7 @@ add_executable(nse_app
   src/ui/source_panel.cpp
   src/ui/spectrum_plot.cpp
   src/ui/tallies_panel.cpp
+  src/ui/theme.cpp
   src/ui/tracks_panel.cpp
   src/ui/viewport_panel.cpp
   src/render/shader.cpp
@@ -44,6 +46,7 @@ target_link_libraries(nse_app PRIVATE
   nse_app_core
   nse_glad
   nse::implot # pulls in nse::imgui and glfw
+  nse::nfd
   nse_warnings
 )
 
@@ -55,6 +58,16 @@ target_link_libraries(nse_app PRIVATE
 target_compile_definitions(nse_app PRIVATE
   NSE_DATA_DIR="${CMAKE_SOURCE_DIR}/data"
   NSE_SCENARIO_FILE="${CMAKE_SOURCE_DIR}/examples/cask.nse"
+  NSE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/app/assets"
+)
+
+add_custom_command(TARGET nse_app POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory
+    "$<TARGET_FILE_DIR:nse_app>/assets"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${CMAKE_SOURCE_DIR}/app/assets/fonts"
+    "$<TARGET_FILE_DIR:nse_app>/assets/fonts"
+  COMMENT "Copying bundled fonts beside nse_app"
 )
 
 if(APPLE)

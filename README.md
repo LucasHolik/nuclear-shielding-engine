@@ -49,8 +49,9 @@ On Windows, run `python scripts\fetch_data.py`. To rebuild the binaries offline
 from evaluated nuclear data instead of downloading the release asset, see
 [`tools/data_pipeline/README.md`](tools/data_pipeline/README.md).
 
-- **Linux** — GCC ≥ 12 or Clang ≥ 15, plus the GLFW build dependencies:
-  `sudo apt-get install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols`
+- **Linux** — GCC ≥ 12 or Clang ≥ 15, plus the GLFW and native-dialog
+  (XDG Desktop Portal) build dependencies:
+  `sudo apt-get install xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols libdbus-1-dev pkg-config`
   (Debian/Ubuntu package names; equivalents elsewhere).
 - **macOS** — Xcode command-line tools (`xcode-select --install`).
 - **Windows** — Visual Studio 2022 or newer with the *Desktop development with
@@ -371,7 +372,7 @@ display. CI runs this configuration as a separate job, which is what
 structurally guarantees the engine remains free of GUI dependencies. Where a
 sandbox blocks GitHub downloads entirely, point FetchContent at local mirrors
 with `-DFETCHCONTENT_SOURCE_DIR_<DEP>=/path/to/checkout`, `<DEP>` being `GLFW`,
-`IMGUI`, `IMPLOT` or `CATCH2`.
+`IMGUI`, `IMPLOT`, `NFD` or `CATCH2`.
 
 CMake options: `NSE_BUILD_APP` (default ON), `NSE_BUILD_TESTS` (default ON),
 `NSE_WERROR` (warnings as errors; ON in CI, default OFF).
@@ -426,11 +427,12 @@ OSI-approved licence there is; the copyright line in `LICENSE` is informational
 rather than a condition.
 
 It covers only the code and documentation written for this project and nothing
-else. The vendored glad loader, the four libraries the build downloads, the
-nuclear data under `data/` (including the derived runtime binaries distributed
-as a GitHub Release asset), and the transcribed reference tables under
-`tests/references/`, `data/electron/` and `engine/src/tally/` carry their own
-terms, set out in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+else. The vendored glad loader, the bundled OFL-1.1 fonts under
+`app/assets/fonts/`, the five libraries the build downloads, the nuclear data
+under `data/` (including the derived runtime binaries distributed as a GitHub
+Release asset), and the transcribed reference tables under `tests/references/`,
+`data/electron/` and `engine/src/tally/` carry their own terms, set out in
+[`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 In particular, 0BSD does not cover the NIST XCOM (SRD 8) and ESTAR (SRD 124)
 validation-reference tables in `data/photon/` and `data/electron/` (which are

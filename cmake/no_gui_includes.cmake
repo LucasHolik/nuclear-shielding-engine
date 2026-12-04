@@ -49,14 +49,16 @@ set(NSE_GUI_INCLUDE_PATTERNS
     "include[ \t]*[<\"][^\">]*glfw"
     "include[ \t]*[<\"]glad/"
     "include[ \t]*[<\"]gl/"
-    "include[ \t]*[<\"]opengl/")
+    "include[ \t]*[<\"]opengl/"
+    "include[ \t]*[<\"][^\">]*nfd")
 set(NSE_GUI_INCLUDE_SAMPLES
     "#include <imgui.h>"
     "#include <implot.h>"
     "#include <GLFW/glfw3.h>"
     "#include <glad/gl.h>"
     "#include <GL/gl.h>"
-    "#include <OpenGL/gl3.h>")
+    "#include <OpenGL/gl3.h>"
+    "#include <nfd.hpp>")
 
 # Scan every C++ source under `dir` and refuse a GUI include.
 #
