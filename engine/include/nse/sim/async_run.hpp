@@ -55,10 +55,11 @@ public:
   // Start `n_histories` over `setup` on a new thread.
   //
   // `setup` is held BY REFERENCE and must outlive the run, as must
-  // `opts.observer` if there is one. `opts.cancel` must be null - see the
-  // header note. Throws std::logic_error if a run is in flight OR if a
-  // finished run has not been collected: a result that nobody waited for is
-  // not something to overwrite silently.
+  // `opts.observer` if there is one. `opts.cancel`, `opts.live`, and
+  // `opts.abort` must all be null - AsyncRun supplies its own. Throws
+  // std::logic_error if a run is in flight OR if a finished run has not been
+  // collected: a result that nobody waited for is not something to overwrite
+  // silently.
   void start(RunSetup &setup, std::uint64_t n_histories, RunOptions opts);
 
   // Ask the run in flight to stop. Polled before each chunk claim (G2-D8), so
@@ -68,6 +69,16 @@ public:
   // carry over: start() clears the flag, because a cancel belongs to the run
   // it was asked of.
   void request_cancel();
+
+  // Ask the run in flight to abort cooperatively at the next history boundary
+  // instead of waiting for the current chunk to finish. Sets both abort and
+  // cancel flags so incomplete chunks discard their partials without merging.
+  // Safe to call from any thread; does not carry over past start().
+  void request_abort() noexcept;
+
+  // Non-blocking snapshot of intra-chunk progress and worker activity. Safe to
+  // call concurrently from any thread while running or idle.
+  LiveProgress live_progress() const noexcept;
 
   // True between start() and the worker finishing. It goes false BEFORE the
   // thread is joined, so a caller that polls it still has to call wait().
@@ -84,6 +95,8 @@ public:
 private:
   std::thread thread_;
   std::atomic<bool> cancel_{false};
+  std::atomic<bool> abort_{false};
+  LiveCounters live_;
   std::atomic<bool> running_{false};
   RunResult result_;
   std::exception_ptr error_;

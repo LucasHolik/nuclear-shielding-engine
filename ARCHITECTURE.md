@@ -255,8 +255,10 @@ including the positron annihilation budget.
 Histories run in fixed-size chunks. Workers claim chunks independently and
 score into private `ChunkPartial` instances from a reusable bounded pool.
 Partials merge in ascending chunk index under one mutex. The chunk size
-determines summation order; thread count does not. Cancellation is checked
-between chunk claims, so a cancelled result represents a completed prefix.
+determines summation order; thread count does not. Cancellation (`cancel`) is checked between chunk claims, so a cancelled result
+represents a completed prefix; cooperative fast-abort (`abort`) stops workers
+within a history and discards incomplete and unmerged partials when partial
+results are not kept.
 
 `ChunkPartial` clones and merges the supplied tally and instrument wiring,
 rather than requiring a `TallySet` owner. It checks wiring compatibility,
@@ -268,10 +270,12 @@ Shared chunk, worker, pool and footprint functions provide the arithmetic
 used by simulation, scenario preflight, CLI reporting and the app's memory
 budget. Consumers do not maintain their own allocation estimates.
 
-`RunOptions`, `RunObserver` and `AsyncRun` form the live control seam.
-Observer callbacks run inside the merge critical section; tally and instrument
-views are valid only during the callback. `AsyncRun` owns thread lifetime,
-cancellation and collection, and cancels and joins on destruction.
+`RunOptions`, `LiveCounters`/`LiveProgress`, `RunObserver` and `AsyncRun` form the
+live control seam. Observer callbacks run inside the merge critical section;
+tally and instrument views are valid only during the callback, while
+`LiveCounters::snapshot()` reads atomic intra-chunk progress lock-free.
+`AsyncRun` owns thread lifetime, cooperative cancellation/abort and collection,
+and aborts and joins on destruction.
 
 `report` owns text and CSV schemas, the export file roster and writer
 dispatch. CLI and GUI exports use this same definition. Writers take caller

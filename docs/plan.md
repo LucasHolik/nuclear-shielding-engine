@@ -429,7 +429,7 @@ Part 1: Engine live intra-chunk progress and cooperative fast-abort seam
   - Full C++ suite (Release + Debug), `ctest -L threads` (TSan-ready), and
     `check_thread_safety_all.py` pass with zero regressions.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 
 Part 2: Non-blocking `RunController`, `AsyncDataLoader`, default `threads = 0`, and clean numeric display
 ----------------------------------------------------------------------------------------------------------
@@ -526,7 +526,7 @@ Part 2: Non-blocking `RunController`, `AsyncDataLoader`, default `threads = 0`, 
     `tests/app/test_file_model.cpp`, `tests/app/test_results_export.cpp`
     (assertions expecting synchronous post-`start()` compilation updated to
     poll through `compiling`).
-- **Status**: todo
+- **Status**: in progress
 
 Part 3: Persisted Settings and Adaptive Frame Pacing (`FW-9` + `FW-10`)
 -----------------------------------------------------------------------
