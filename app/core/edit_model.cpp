@@ -131,6 +131,13 @@ NumberRead read_double(std::string_view text, double &out)
   in.imbue(std::locale::classic());
   double parsed = 0.0;
   in >> parsed;
+  // libc++ forwards strtod's ERANGE on subnormal underflow as failbit while
+  // still writing the exact subnormal into `parsed`.
+  if(in.fail() && parsed != 0.0 && std::isfinite(parsed) &&
+     std::abs(parsed) < std::numeric_limits<double>::min())
+  {
+    in.clear(in.rdstate() & ~std::ios_base::failbit);
+  }
   if(in.fail())
   {
     // The stream cannot say which of the two it was, so the magnitude is
@@ -162,10 +169,15 @@ std::string number_text(std::uint64_t value) { return std::to_string(value); }
 
 std::string number_text(double value)
 {
-  // 17 significant digits through a classic-locale stream: the text a box
-  // starts from reads back as the identical bits, so tabbing through a field
-  // and committing it unchanged cannot move a number. Same shape as the
-  // scenario writer's own formatter, which is file-private there.
+  // Shortest round-trip representation, completely locale-independent:
+  // e.g. 0.05 renders as "0.05" and 0.3 as "0.3" while preserving exact
+  // read_double() round-trip bits and -0.0 sign.
+  if(value == 0.0)
+    return std::signbit(value) ? "-0" : "0";
+  char buf[64] = {};
+  const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), value);
+  if(ec == std::errc{})
+    return std::string(buf, ptr);
   std::ostringstream out;
   out.imbue(std::locale::classic());
   out << std::setprecision(17) << std::defaultfloat << value;
@@ -324,14 +336,73 @@ bool is_availability_message(std::string_view message)
   return message.find("did not load") != std::string_view::npos;
 }
 
+ScenarioSection problem_section(std::string_view message)
+{
+  // Route by the stable subject prefixes emitted by sim::validate()
+  // (engine/src/sim/scenario_validate.cpp) and check_watt_parameters().
+  // Check source before geometry because source-position errors mention
+  // "outermost shell" later in the sentence.
+  if(message.starts_with("the geometry ") || message.starts_with("shell "))
+    return ScenarioSection::geometry;
+  if(message.starts_with("source ") || message.starts_with("the source ") ||
+     message.starts_with("Watt"))
+    return ScenarioSection::source;
+  if(message.starts_with("photon flux tally:") ||
+     message.starts_with("neutron flux tally:") ||
+     message.starts_with("electron flux tally:") ||
+     message.starts_with("mesh tally:") ||
+     message.starts_with("track recorder:"))
+    return ScenarioSection::tallies;
+  if(message.starts_with("physics ") || message.starts_with("electron ") ||
+     message.starts_with("energy cutoff ") ||
+     message.starts_with("production cutoff ") ||
+     message.starts_with("roulette ") ||
+     message.starts_with("weight cutoff ") ||
+     message.starts_with("photon data ") ||
+     message.starts_with("neutron transport ") ||
+     message.starts_with("restricted electron ") ||
+     message.starts_with("the photon cascade "))
+    return ScenarioSection::physics;
+  if(message.starts_with("a neutron source "))
+    return ScenarioSection::source;
+  return ScenarioSection::general;
+}
+
+namespace
+{
+bool is_data_complete(const data::DataSet *data)
+{
+  return data != nullptr && data->has_photon() && data->has_electron() &&
+         data->has_relaxation() && data->has_neutron() &&
+         data->has_neutron_thermal();
+}
+} // namespace
+
 EditModel::EditModel(std::shared_ptr<const data::DataSet> data,
                      sim::Scenario scenario)
     : data_(std::move(data)), scenario_(std::move(scenario)), saved_(scenario_),
-      data_complete_(data_ != nullptr && data_->has_photon() &&
-                     data_->has_electron() && data_->has_relaxation() &&
-                     data_->has_neutron() && data_->has_neutron_thermal())
+      data_complete_(is_data_complete(data_.get()))
 {
   refresh();
+}
+
+void EditModel::set_data(std::shared_ptr<const data::DataSet> data)
+{
+  data_ = std::move(data);
+  data_complete_ = is_data_complete(data_.get());
+  refresh();
+}
+
+std::vector<std::string>
+EditModel::section_problems(ScenarioSection section) const
+{
+  std::vector<std::string> out;
+  for(const std::string &problem : problems_)
+  {
+    if(problem_section(problem) == section)
+      out.push_back(problem);
+  }
+  return out;
 }
 
 void EditModel::refresh()

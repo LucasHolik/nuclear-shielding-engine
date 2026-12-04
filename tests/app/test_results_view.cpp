@@ -732,8 +732,10 @@ TEST_CASE("results: the frame and its labels are always the same run's",
   CHECK(controller.invariants() == nullptr);
 
   REQUIRE(controller.start(nse_test_app::cask_scenario(8)));
-  // From the moment a run exists the labels do, whether or not a callback has
-  // landed yet - so a frame without invariants is unreachable in either order.
+  REQUIRE(nse_test_app::wait_compiling(controller));
+  // From the moment the compiled run starts, the labels exist, whether or not
+  // a progress callback has landed yet - so a frame without invariants is
+  // unreachable in either order.
   REQUIRE(controller.invariants() != nullptr);
   REQUIRE(nse_test_app::drain(controller));
   REQUIRE(controller.frame() != nullptr);

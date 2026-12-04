@@ -410,6 +410,7 @@ TEST_CASE("export: refused while a run is in flight, taken once it is not",
   CHECK(refused.files.empty());
   CHECK_FALSE(std::filesystem::exists(dir));
 
+  REQUIRE(nse_test_app::wait_compiling(controller));
   controller.request_stop();
   REQUIRE(nse_test_app::drain(controller));
   REQUIRE(controller.state() == RunState::finished);
@@ -425,6 +426,30 @@ TEST_CASE("export: refused while a run is in flight, taken once it is not",
   CHECK(taken.files.size() == nse::sim::csv_files().size());
   CHECK(read_file(dir / "summary.csv").find("cancelled,1") !=
         std::string::npos);
+}
+
+TEST_CASE("export: stopping during compile cancels cleanly with nothing to "
+          "export",
+          "[app][export][committed][threads]")
+{
+  RunController controller(nse_test_app::repo_data_handle());
+  REQUIRE(controller.start(nse_test_app::cask_scenario(1'000'000)));
+  REQUIRE(controller.state() == RunState::compiling);
+  REQUIRE(controller.busy());
+
+  const std::filesystem::path dir = work_dir("export-stop-compiling");
+  const CsvExport refused = controller.export_results(dir);
+  CHECK_FALSE(refused.ok);
+  CHECK(refused.message.find("in flight") != std::string::npos);
+  CHECK_FALSE(std::filesystem::exists(dir));
+
+  controller.request_stop();
+  CHECK(controller.state() == RunState::cancelling);
+  REQUIRE(nse_test_app::drain(controller));
+  CHECK(controller.state() == RunState::idle);
+  CHECK_FALSE(controller.can_export());
+  CHECK_FALSE(controller.result().has_value());
+  CHECK(controller.setup() == nullptr);
 }
 
 TEST_CASE("export: the display budget never reaches the CSV",

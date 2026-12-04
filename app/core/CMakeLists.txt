@@ -108,6 +108,7 @@
 add_library(nse_app_core STATIC
   budget.cpp
   camera.cpp
+  data_loader.cpp
   edit_model.cpp
   file_model.cpp
   frame_stats.cpp

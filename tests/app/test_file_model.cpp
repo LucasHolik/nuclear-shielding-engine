@@ -491,6 +491,7 @@ TEST_CASE("file model: the plane a user picked goes with the scenario",
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::z);
 
   REQUIRE(controller.start(model.scenario()));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   CHECK(controller.request().mesh_index == shallow.tallies.mesh.nz / 2);
   REQUIRE(drain(controller));
   REQUIRE(controller.frame() != nullptr);

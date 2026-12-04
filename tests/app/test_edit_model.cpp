@@ -34,8 +34,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -520,6 +522,7 @@ TEST_CASE("edit model: the scenario replaced under a live run is the model's, "
   controller.parameters().threads = 2;
 
   REQUIRE(controller.start(model.scenario()));
+  REQUIRE(nse_test_app::wait_compiling(controller));
 
   Scenario opened = nse_test_app::cask_scenario(4);
   opened.name = "opened";
@@ -806,4 +809,121 @@ TEST_CASE("edit model: the recommended electron set is D13's, field by field",
   // A switch the preset DOES write, moved, is still the answer it always was.
   model.edit().physics.electrons.mu_cut = 0.5;
   CHECK_FALSE(nse::app::has_recommended_electron_switches(model.scenario()));
+}
+
+TEST_CASE("edit model: number_text uses shortest round-trip form and preserves "
+          "sign",
+          "[app][edit]")
+{
+  CHECK(nse::app::number_text(0.05) == "0.05");
+  CHECK(nse::app::number_text(0.3) == "0.3");
+  CHECK(nse::app::number_text(0.0) == "0");
+
+  const std::string neg_zero = nse::app::number_text(-0.0);
+  CHECK(neg_zero == "-0");
+  double parsed_neg_zero = 1.0;
+  REQUIRE(nse::app::read_double(neg_zero, parsed_neg_zero).ok);
+  CHECK(parsed_neg_zero == 0.0);
+  CHECK(std::signbit(parsed_neg_zero));
+
+  for(const double original :
+      {0.05, 0.3, 1.0 / 3.0, 1e-300, 1e-315,
+       std::numeric_limits<double>::denorm_min(),
+       std::numeric_limits<double>::min(), std::numeric_limits<double>::max(),
+       std::numeric_limits<double>::lowest(),
+       std::numeric_limits<double>::epsilon(), -6.02214076e23, 0.0, -0.0})
+  {
+    const std::string text = nse::app::number_text(original);
+    INFO("text: " << text);
+    double round_tripped = 42.0;
+    REQUIRE(nse::app::read_double(text, round_tripped).ok);
+    CHECK(std::memcmp(&round_tripped, &original, sizeof(double)) == 0);
+  }
+
+  double sentinel = 1.0;
+  CHECK_FALSE(nse::app::read_double("1e-315 cm", sentinel).ok);
+  CHECK(sentinel == 1.0);
+}
+
+TEST_CASE("edit model: set_data updates data handle and refreshes validation",
+          "[app][edit][committed]")
+{
+  EditModel model(nullptr, nse_test_app::cask_scenario(8));
+  CHECK(model.problems().empty());
+  CHECK(model.unavailable().empty());
+
+  const std::filesystem::path absent = absent_data_dir();
+  auto missing = std::make_shared<const nse::data::DataSet>(absent);
+  model.set_data(missing);
+  CHECK(model.problems().empty());
+  CHECK_FALSE(model.unavailable().empty());
+
+  model.set_data(nse_test_app::repo_data_handle());
+  CHECK(model.problems().empty());
+  CHECK(model.unavailable().empty());
+}
+
+TEST_CASE("edit model: section_problems routes every validate error to its "
+          "section",
+          "[app][edit][committed]")
+{
+  using nse::app::ScenarioSection;
+
+  Scenario bad = nse_test_app::cask_scenario(8);
+  // General
+  bad.name.clear();
+  bad.histories = 0;
+  // Geometry
+  REQUIRE_FALSE(bad.shells.empty());
+  bad.shells.front().outer_radius_cm = 0.0;
+  // Source
+  bad.source.position = {1.0e6, 0.0, 0.0};
+  bad.source.energy_MeV = 0.0;
+  bad.source.watt_a_MeV = 0.0;
+  // Physics & VR
+  bad.physics.energy_cutoff_MeV = 0.0;
+  bad.physics.electrons.f_max = 1.0;
+  bad.vr.roulette_weight = 0.0;
+  bad.vr.implicit_capture = true;
+  bad.vr.weight_cutoff = 0.0;
+  // Tallies & tracks
+  bad.tallies.photon.enabled = true;
+  bad.tallies.photon.edges_MeV = {1.0};
+  bad.tallies.mesh.enabled = true;
+  bad.tallies.mesh.nx = 0;
+  bad.tracks.caps.max_histories = 0;
+
+  EditModel model(nse_test_app::repo_data_handle(), bad);
+  REQUIRE_FALSE(model.problems().empty());
+
+  const auto general = model.section_problems(ScenarioSection::general);
+  const auto geometry = model.section_problems(ScenarioSection::geometry);
+  const auto source = model.section_problems(ScenarioSection::source);
+  const auto physics = model.section_problems(ScenarioSection::physics);
+  const auto tallies = model.section_problems(ScenarioSection::tallies);
+
+  CHECK(general.size() >= 2);
+  CHECK_FALSE(geometry.empty());
+  CHECK(source.size() >= 3);
+  CHECK(physics.size() >= 4);
+  CHECK(tallies.size() >= 3);
+
+  CHECK(general.size() + geometry.size() + source.size() + physics.size() +
+            tallies.size() ==
+        model.problems().size());
+
+  // Verify specific messages route where expected (including source position
+  // mentioning "outermost shell" and neutron source/transport contradiction).
+  CHECK(nse::app::problem_section(
+            "source position (1e6, 0, 0) cm is not strictly inside the "
+            "outermost shell (radius 100 cm, half height 100 cm).") ==
+        ScenarioSection::source);
+  CHECK(nse::app::problem_section("the geometry needs at least one shell.") ==
+        ScenarioSection::geometry);
+  CHECK(nse::app::problem_section("track recorder: max_histories is 0.") ==
+        ScenarioSection::tallies);
+  CHECK(nse::app::problem_section(
+            "the source emits neutrons but neutron transport is off: switch "
+            "neutrons on or change the source species.") ==
+        ScenarioSection::source);
 }

@@ -288,11 +288,11 @@ or graphics dependencies.
 
 | Component | Responsibility |
 | --- | --- |
-| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, validation and numeric input rules. |
+| `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, late data attachment, section-routed validation and shortest round-trip numeric input rules. |
 | `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths supplied by the caller. |
-| `preset_materials` | Adapts the shared data set and preset catalogue for startup and analytic plots. |
+| `preset_materials` and `AsyncDataLoader` | Adapt the shared data set and preset catalogue for startup and analytic plots, loading `DataSet` asynchronously off the UI thread. |
 | `budget` | Applies the app's memory policy to shared engine footprint calculations. |
-| `RunController` | Owns one compiled run, asynchronous lifetime, start/stop/apply/discard transitions, the standing display request, the collected-run view refresh and the UI exception boundary. |
+| `RunController` | Owns one compiled run (compiled asynchronously on a background worker), asynchronous lifetime, start/stop/apply/discard transitions, live intra-chunk progress and staleness snapshots, the standing display request, the collected-run view refresh and the UI exception boundary. |
 | `run_snapshot` and `SnapshotPublisher` | Copy run invariants and observer-visible results into buffers whose ownership is exchanged between worker and UI, bounded by a display budget and carrying one exactly copied mesh voxel; the UI's request crosses as one guarded value. |
 | `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values, builds the per-run framing union and selects the active geometry. |
 | `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
@@ -305,8 +305,10 @@ or graphics dependencies.
 | `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
 
-The controller takes a copy of the working scenario at start. Edits cannot
-mutate a compiled run. Apply cancels and collects before replacing the setup;
+The controller takes a copy of the working scenario at start and compiles it
+off the UI thread. Edits cannot mutate a compiled run. Stop during transport
+requests prefix-exact cancellation; Apply and Discard request fast abort when
+discarding an in-flight run, or cancel an in-flight compilation cleanly.
 New and successful Open hide the discarded run while collection completes.
 Failed Open preserves the existing model and run. Export is
 refused while a run is in flight or has no successful collected result.
