@@ -5040,3 +5040,27 @@ NUCLEAR DATA GUARD AND RELEASE-ASSET FETCHER (scripts/fetch_data.py, CMakeLists.
     cross-origin HTTP redirects.
   - Status: `handled` (covered by `tests/process/check_nuclear_data_guard.cmake`
     and `tools/data_pipeline/tests/test_fetch_data.py`).
+
+
+ENGINE LIVE PROGRESS AND FAST ABORT (`nse/sim/`)
+------------------------------------------------
+
+* E-002: Cooperative fast-abort (`RunOptions::abort` / `AsyncRun::request_abort()`)
+  versus chunk-boundary cancellation (`RunOptions::cancel`) and completed/zero-history
+  runs (2026-12-04).
+  - Situation: A caller discards an in-flight run (window close, Discard, Apply)
+    mid-chunk while other workers may already have parked higher-indexed
+    `ChunkPartial` instances in `shared.pending`, or raises `abort` on a
+    zero-history / already-completed run.
+  - Expected behaviour: Workers poll `opts.abort` at each history boundary inside
+    `transport_chunk`, discard incomplete partials back to `free_list`, and post-join
+    any unmerged `shared.pending` partials are discarded cleanly without throwing.
+    `RunResult::cancelled` and final `RunProgress::cancelled` still report
+    `shared.histories_done < n_histories`, so a zero-history or already-completed
+    run reports `cancelled == false`. Normal `cancel` remains strictly chunk-boundary
+    only (`V-P9d` prefix-exactness). `LiveCounters::snapshot()` loads
+    `histories_merged` / `chunks_merged` with `memory_order_acquire` before
+    `histories_simulated` / `chunks_claimed` so `histories_simulated >= histories_merged`
+    and `chunks_claimed >= chunks_merged` hold under concurrent polling.
+  - Status: `handled` (covered by `tests/engine/sim/test_reduction.cpp` and
+    `tests/engine/sim/test_async_run.cpp`).

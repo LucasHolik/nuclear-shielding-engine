@@ -882,7 +882,9 @@ endif()
 # after a real run (G6g-D3). What G6g does add is one SCRIPT case, the new arm's
 # own rules, which is counted through NSE_SCRIPT_CASES and moves no floor here.
 # Still 801, recounted with `--list-tests` on this host.
-set(NSE_CATCH_CASE_FLOOR 801)
+# GUI Overhaul Part 1 adds 7 unconditional [threads] cases (3 in
+# test_reduction.cpp, 4 in test_async_run.cpp) for 808.
+set(NSE_CATCH_CASE_FLOOR 808)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -1010,7 +1012,9 @@ set(NSE_CATCH_CASE_FLOOR 801)
 # the UI thread ever touches. The publisher, the observer window and the request
 # door are untouched. 41, unchanged and recounted with
 # `--list-tests "[threads]"`.
-set(NSE_THREADS_CASE_FLOOR 41)
+# GUI Overhaul Part 1 adds 7 [threads] cases (3 in test_reduction.cpp, 4 in
+# test_async_run.cpp) for 48.
+set(NSE_THREADS_CASE_FLOOR 48)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)
