@@ -43,3 +43,49 @@ No new open decisions are recorded here yet. Phase 10's remaining open calls (`P
 - **Choice**: Untrack `data/processed/*.bin`, distribute them as GitHub Release tag `data-v1` asset `nse-nuclear-data-v1.tar.gz` (tag `data-v1` avoids triggering `.github/workflows/ci.yml`'s `v*` push trigger, and gzip extracts quickly across all CI runners without extra dependencies), and ship `scripts/fetch_data.py` with `fetch` (default), `check`, and `package` modes.
 - **Reason**: Zero LFS bandwidth, zero third-party dependencies, cross-platform across Linux/macOS/Windows, offline-testable, and verifies exact NSDB payload integrity before atomic installation.
 - **Decided by**: Lucas (2026-12-03).
+
+### D-004: Default GUI thread count
+
+- **Question**: Should the GUI default `RunParameters::threads` to `1` (matching `sim::RunOptions{}`) or to `0` (all available hardware cores)?
+- **Context**: `examples/cask.nse` defaults to 2,000 histories at tens of milliseconds per history. With `threads = 1` and `chunk = 1024`, chunk 0 takes 25-50 seconds on a single core. By `V-P9a`, thread count never alters any result bit because reduction folds chunk partials in ascending chunk index regardless of worker count.
+- **Options considered**:
+  - Keep `RunParameters::threads = 1` to match `nse_cli` and `sim::RunOptions` defaults literally.
+  - Default `RunParameters::threads = max(1, hardware_concurrency() - 1)` to leave one core free for the GUI.
+  - Default `RunParameters::threads = 0` (all cores) in the GUI while keeping `sim::RunOptions{}.threads = 1` and `nse_cli` unchanged.
+- **Choice**: Default `RunParameters::threads = 0` (all cores) in the GUI; leave `sim::RunOptions{}.threads = 1` and `nse_cli` unchanged.
+- **Reason**: Gives immediate multi-core speedups on desktop machines without changing physics, summation order, or CLI/GUI bit-identity, and pairs with adaptive GUI frame pacing (`FW-10`) so the render loop does not contend with workers.
+- **Decided by**: Lucas (2026-12-04).
+
+### D-005: Native OS file and directory dialogs via `nativefiledialog-extended`
+
+- **Question**: Should the GUI's Open, Save As, and Export CSV flows use native OS file/directory dialogs or zero-dependency ImGui text-path modals?
+- **Context**: Previously, `File -> Open` and `File -> Save As` silently acted on a manually typed `char[512]` path field inside the docked `Files` panel (`G5-D7`). Replacing the `Files` panel with standard `File` menu actions requires a proper desktop file-picking experience on macOS, Windows, and Linux.
+- **Options considered**:
+  - Keep zero new dependencies and show an ImGui text-path modal for Open, Save As, and Export CSV.
+  - Add `nativefiledialog-extended` (zlib licence, pinned by commit hash via CMake FetchContent inside `if(NSE_BUILD_APP)` only) for native OS file/directory pickers, keeping an ImGui text-path modal as a fallback when no desktop portal or windowing dialog service is available (for example headless Linux / Xvfb) and keeping `nse_app_core` completely free of dialog headers.
+- **Choice**: Add `nativefiledialog-extended` (zlib licence) pinned via `cmake/nfd.cmake` inside `if(NSE_BUILD_APP)` only, using `NFD_PORTAL=ON` (XDG Desktop Portal via `libdbus-1-dev` + `pkg-config`) on Linux, Cocoa on macOS, and COM `IFileDialog` on Windows, with an ImGui text-path modal fallback and UTF-8 path conversion through `path_from_text`.
+- **Reason**: Provides a native desktop workflow on all three OSes; `NFD_PORTAL=ON` on Linux avoids GTK3 package bloat and avoids the Snap `GTK_PATH` collision documented in `README.md`; keeping it inside `if(NSE_BUILD_APP)` and guarded by `cmake/no_gui_includes.cmake` preserves headless engine/core isolation.
+- **Decided by**: Lucas (2026-12-04).
+
+### D-006: Bundled OFL typography and HiDPI scaling
+
+- **Question**: Should the GUI bundle a clean sans-serif and monospace font pair with proper HiDPI scaling, or stay on Dear ImGui's stock 13 px ASCII-only ProggyClean bitmap font?
+- **Context**: Stock ProggyClean looks cramped and blurry on Retina/HiDPI displays (such as Apple Silicon macOS and scaled Windows 11 monitors) and restricts all UI strings to ASCII.
+- **Options considered**:
+  - Keep ImGui's default bitmap font and apply colour/spacing styling only.
+  - Bundle `Inter` (Regular, SemiBold) and `JetBrains Mono` (Regular) under the SIL Open Font License 1.1 under `app/assets/fonts/` (with full OFL-1.1 notices in `app/assets/fonts/` and `THIRD_PARTY.md`), enable HiDPI font scaling while preserving logical vs framebuffer coordinate separation for 3D viewport rendering and picking, and fall back gracefully to ImGui's default font if asset files are absent.
+- **Choice**: Bundle `Inter` and `JetBrains Mono` (OFL-1.1) under `app/assets/fonts/` with proper HiDPI scaling and graceful fallback.
+- **Reason**: Dramatically improves legibility, numeric alignment in tables/inputs, and Retina/HiDPI crispness without adding build-time font tooling dependencies or breaking headless panel checks.
+- **Decided by**: Lucas (2026-12-04).
+
+### D-007: Asynchronous startup nuclear-data loading
+
+- **Question**: Should `nse_app` continue loading and SHA-256-verifying `data/processed/*.bin` (~171 MB) synchronously before creating the window, or open the window immediately and load data on a background thread?
+- **Context**: Synchronous SHA-256 verification and preset binding in `main.cpp` delays window appearance at startup with no visual feedback. Meanwhile, the working geometry preview in the 3D viewport needs no nuclear data at all.
+- **Options considered**:
+  - Keep synchronous startup loading before window creation.
+  - Open the window immediately, load `PresetMaterials` on a background thread via a GUI-free RAII `AsyncDataLoader` in `app/core/`, show a slim loading bar in the status bar while disabling Run until loading finishes, and wait deterministically for load completion before starting the `--frames` countdown only when `--autorun` is passed.
+- **Choice**: Load nuclear data asynchronously in the background after window creation (with deterministic pre-countdown wait when `--autorun` is active).
+- **Reason**: Eliminates startup hang interactively so the window and 3D preview appear immediately, while keeping scripted `--autorun --require-drawn` CI smoke runs 100% deterministic.
+- **Decided by**: Lucas (2026-12-04).
+
