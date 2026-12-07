@@ -62,7 +62,7 @@ PhaseSteps derive_steps(const LiveRunView &live, bool has_invariants)
     break;
   case RunState::finished:
     s.compile = StepStatus::done;
-    s.transport = StepStatus::done;
+    s.transport = live.cancelled ? StepStatus::warning : StepStatus::done;
     s.finalise = StepStatus::done;
     break;
   case RunState::failed:
@@ -371,32 +371,17 @@ bool RunPanel::draw(EditModel &model, RunController &controller,
     }
     else
     {
-      const std::uint64_t chunk_size = controller.parameters().chunk;
-      const std::uint64_t in_flight_histories =
-          live.counts.histories_simulated > live.counts.histories_merged
-              ? live.counts.histories_simulated - live.counts.histories_merged
-              : 0;
-      if(chunk_size > 0 && in_flight_histories <= chunk_size)
-      {
-        text_wrapped_colored(
-            c.warning_amber, "Stopping after current chunk (%llu / %llu)...",
-            static_cast<unsigned long long>(in_flight_histories),
-            static_cast<unsigned long long>(chunk_size));
-      }
-      else if(chunk_size > 0)
-      {
-        text_wrapped_colored(
-            c.warning_amber,
-            "Stopping after current chunks (%llu in flight, chunk %llu)...",
-            static_cast<unsigned long long>(in_flight_histories),
-            static_cast<unsigned long long>(chunk_size));
-      }
-      else
-      {
-        text_wrapped_colored(c.warning_amber,
-                             "Stopping after current chunk...");
-      }
+      text_wrapped_colored(
+          c.warning_amber,
+          "Stopping at next history boundary (keeping completed chunks)...");
     }
+  }
+  else if(live.state == RunState::finished && live.cancelled)
+  {
+    text_wrapped_colored(c.warning_amber, "%s",
+                         live.counts.histories_merged > 0
+                             ? "Stopped short - completed chunks kept."
+                             : "Stopped before the first chunk completed.");
   }
 
   ImGui::Spacing();

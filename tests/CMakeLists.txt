@@ -895,7 +895,8 @@ endif()
 # 1 in test_file_model.cpp) for 829.
 # GUI Overhaul Part 6 adds 3 unconditional cases (2 in test_results_view.cpp,
 # 1 in test_attenuation_cache.cpp) for 832.
-set(NSE_CATCH_CASE_FLOOR 832)
+# GUI Stop immediate abort fix adds 1 case in test_run_controller.cpp for 833.
+set(NSE_CATCH_CASE_FLOOR 833)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -1027,7 +1028,9 @@ set(NSE_CATCH_CASE_FLOOR 832)
 # test_async_run.cpp) for 48.
 # GUI Overhaul Part 2 adds 8 [threads] cases (3 in test_data_loader.cpp, 1 in
 # test_results_export.cpp, 4 in test_run_controller.cpp) for 56.
-set(NSE_THREADS_CASE_FLOOR 56)
+# GUI Stop immediate abort fix adds 1 [threads] case in test_run_controller.cpp
+# for 57.
+set(NSE_THREADS_CASE_FLOOR 57)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)

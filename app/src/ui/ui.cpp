@@ -204,16 +204,16 @@ std::string status_state_label(const LiveRunView &live)
   case RunState::cancelling:
     return live.apply_pending ? "Restarting..." : "Stopping...";
   case RunState::finished:
-    return "Done";
+    return live.cancelled ? "Stopped" : "Done";
   case RunState::failed:
     return "Failed";
   }
   return "Unknown";
 }
 
-ImVec4 status_state_color(RunState state, const ThemeColors &c)
+ImVec4 status_state_color(const LiveRunView &live, const ThemeColors &c)
 {
-  switch(state)
+  switch(live.state)
   {
   case RunState::idle:
     return c.muted_text;
@@ -224,7 +224,7 @@ ImVec4 status_state_color(RunState state, const ThemeColors &c)
   case RunState::cancelling:
     return c.warning_amber;
   case RunState::finished:
-    return c.ok_green;
+    return live.cancelled ? c.warning_amber : c.ok_green;
   case RunState::failed:
     return c.error_red;
   }
@@ -687,8 +687,10 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
     controller.request_stop();
   ImGui::PopStyleColor(3);
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Stop simulation (%s)",
-                        shortcut_label("Esc / Cmd+.", "Esc / Ctrl+."));
+  ImGui::SetItemTooltip(
+      "Stop simulation at the next history boundary, keeping completed "
+      "chunks (%s)",
+      shortcut_label("Esc / Cmd+.", "Esc / Ctrl+."));
 
   // Apply (accent blue).
   ImGui::SameLine();
@@ -745,10 +747,9 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
   const LiveRunView live = controller.live_view(model.scenario());
   if(busy)
   {
-    draw_spinner(
-        6.5f * scale,
-        ImGui::ColorConvertFloat4ToU32(status_state_color(live.state, c)),
-        scale);
+    draw_spinner(6.5f * scale,
+                 ImGui::ColorConvertFloat4ToU32(status_state_color(live, c)),
+                 scale);
     ImGui::SameLine(0.0f, 6.0f * scale);
   }
 
@@ -760,11 +761,11 @@ void Ui::draw_top_toolbar(bool data_loading, EditModel &model,
   else if(live.state == RunState::cancelling)
     stage_badge = live.apply_pending ? "Restarting" : "Stopping";
   else if(live.state == RunState::finished)
-    stage_badge = "Done";
+    stage_badge = live.cancelled ? "Stopped" : "Done";
   else if(live.state == RunState::failed)
     stage_badge = "Failed";
 
-  ImGui::TextColored(status_state_color(live.state, c), "%s", stage_badge);
+  ImGui::TextColored(status_state_color(live, c), "%s", stage_badge);
 
   const float avail = ImGui::GetContentRegionAvail().x;
   const std::string elapsed_text = format_duration(live.live_elapsed_seconds);
@@ -872,8 +873,7 @@ void Ui::draw_bottom_status_bar(bool data_loading,
   // 2. Live run state, simulated / requested histories, elapsed, ETA.
   const LiveRunView live = controller.live_view(model.scenario());
   const std::string state_text = status_state_label(live);
-  ImGui::TextColored(status_state_color(live.state, c), "%s",
-                     state_text.c_str());
+  ImGui::TextColored(status_state_color(live, c), "%s", state_text.c_str());
   ImGui::SameLine();
 
   const std::uint64_t denom = live.counts.histories_requested > 0
