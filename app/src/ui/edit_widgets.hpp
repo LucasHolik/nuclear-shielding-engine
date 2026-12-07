@@ -5,12 +5,17 @@
 
 #include "edit_model.hpp"
 
+#include "nse/transport/particle.hpp"
+
 #include <imgui.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace nse::app
 {
@@ -38,7 +43,39 @@ bool string_box(const BoxScope &boxes, const char *label, std::string &field);
 void draw_validation_banner(std::span<const std::string> problems);
 
 // Prominent banner shown when displayed results no longer match working edits.
-void draw_stale_banner(const char *message);
+// Optional inline action button sets `*action_requested = true` when clicked.
+void draw_stale_banner(const char *message, bool *action_requested = nullptr,
+                       const char *action_label = nullptr,
+                       bool action_enabled = true);
+
+// Capitalise the first ASCII letter of a status or diagnostic label.
+std::string capitalise_label(std::string_view text);
+
+// Amber notice shown when Working Preview suppresses result overlays. Returns
+// true when the user clicks "Show compiled run".
+bool draw_working_preview_notice(const char *id);
+
+// State for the inline energy-bin generator inside `edges_editor`.
+struct EdgeGeneratorState
+{
+  double min_MeV = 0.01;
+  double max_MeV = 20.0;
+  std::size_t bins = 16;
+  bool log_spaced = true;
+  std::string error;
+};
+
+// Shared collapsible energy-edges editor with bin-count header, per-edge
+// editing/removal (preserving unrelated NumberBoxes), guarded Add edge, and
+// inline bin generator.
+void edges_editor(const BoxScope &boxes, const char *id, const char *tree_title,
+                  std::vector<double> &edges, EdgeGeneratorState &gen,
+                  ImFont *mono_font = nullptr);
+
+// Shared flux-to-dose table combo with energy-coverage readout and amber
+// mismatch warning when `expected_species` does not match the chosen table.
+void dose_table_picker(const char *label, std::string &field,
+                       std::optional<transport::ParticleType> expected_species);
 
 // Wrapped coloured / muted text helpers (ImGui::TextColored and
 // ImGui::TextDisabled do not wrap and clip horizontally in narrow panels).

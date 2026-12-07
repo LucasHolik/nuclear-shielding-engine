@@ -419,9 +419,10 @@ and there must have been a drawn picture to aim at.
 UI construction precedes scene selection and FBO rendering,
 so file commands and edits affect the picture in the same frame. The texture
 name remains stable while its storage resizes. Compiled inspection and editable
-shell controls remain separate. The Tallies panel keeps the mesh specification a
-run is compiled from; the plane, the sampled counts and the selected voxel are
-reported by the Heatmap panel that draws them. File and close guards run independently of docked panel visibility, using native
+shell controls remain separate. Under `D-009`, `Tallies` focuses on per-cell
+tallies, `Tracks` owns both track-recording configuration and track viewing, and
+`Heatmap` owns both mesh tally setup and the slice, sampled counts and selected
+voxel it draws. File and close guards run independently of docked panel visibility, using native
 `FileDialog` pickers with a compact fallback text-path modal when no desktop
 portal is active. The persistent Top Simulation Toolbar and Bottom Status Bar
 reserve viewport side-bars outside the three-zone DockSpace (Scenario Builder,
