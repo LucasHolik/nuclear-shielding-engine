@@ -12,7 +12,8 @@ namespace nse::app
 class ViewportPanel
 {
 public:
-  bool draw(unsigned int texture, GraphicsLimits limits);
+  bool draw(unsigned int texture, GraphicsLimits limits,
+            bool *p_open = nullptr);
   // Resolve blocking after every panel has had the chance to open a popup.
   // Focus is persistent platform state, not ImGui's one-frame loss event.
   ViewportRequest request(bool focused) const;

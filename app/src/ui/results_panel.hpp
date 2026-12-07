@@ -43,7 +43,7 @@ public:
   // Returns whether the BODY ran - a docked window that is not the selected
   // tab has `Begin` return false and never runs its body, which is what the
   // coverage counter counts.
-  bool draw(RunController &controller);
+  bool draw(RunController &controller, bool *p_open = nullptr);
 
 private:
   int species_ = 0;   // which spectrum is shown; indexes kSpecies in the .cpp

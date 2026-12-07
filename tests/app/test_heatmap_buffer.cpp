@@ -66,7 +66,9 @@ using nse::app::HeatmapView;
 using nse::app::kHeatmapVerticesPerCell;
 using nse::app::kLayoutVersion;
 using nse::app::layout_decision;
+using nse::app::layout_preset_name;
 using nse::app::layout_version_to_store;
+using nse::app::LayoutPreset;
 using nse::app::mesh_plane_point;
 using nse::app::render_mapping;
 using nse::app::render_position;
@@ -502,14 +504,17 @@ TEST_CASE("app layout: a stored layout older than this build is rebuilt once",
   // has gone wrong twice: the Files panel and the Tracks panel were each
   // invisible to anyone with an existing `imgui.ini`, because the default
   // layout was built only when the dock root was empty.
+  CHECK(kLayoutVersion == 3);
   CHECK(layout_decision(true, 0, false).rebuild); // a first run
   CHECK(layout_decision(true, kLayoutVersion, false).rebuild);
   // AN INI WITH NO VERSION AT ALL is every layout written before G6f, and it is
   // the case the whole rule exists for.
   CHECK(layout_decision(false, 0, false).rebuild);
+  CHECK(layout_decision(false, 2, false).rebuild);
   CHECK(layout_decision(false, kLayoutVersion - 1, false).rebuild);
   // THIS BUILD'S OWN LAYOUT IS LEFT ALONE, which is what makes a user's
   // arrangement survive the next run.
+  CHECK_FALSE(layout_decision(false, 3, false).rebuild);
   CHECK_FALSE(layout_decision(false, kLayoutVersion, false).rebuild);
   // AND SO IS A LATER BUILD'S. Rebuilding it here would throw that build's
   // arrangement away every time the two were used in turn - a loop neither of
@@ -536,7 +541,16 @@ TEST_CASE("app layout: a stored layout older than this build is rebuilt once",
   // and that build then rebuilt, and lost the user's arrangement, every time
   // the two were used in turn.
   CHECK(layout_version_to_store(0) == kLayoutVersion);
+  CHECK(layout_version_to_store(2) == 3);
   CHECK(layout_version_to_store(kLayoutVersion - 1) == kLayoutVersion);
   CHECK(layout_version_to_store(kLayoutVersion) == kLayoutVersion);
   CHECK(layout_version_to_store(kLayoutVersion + 1) == kLayoutVersion + 1);
+}
+
+TEST_CASE("app layout: preset names match LayoutPreset values", "[app][layout]")
+{
+  CHECK(std::string(layout_preset_name(LayoutPreset::standard)) == "Standard");
+  CHECK(std::string(layout_preset_name(LayoutPreset::split_analysis)) ==
+        "Split Analysis");
+  CHECK(std::string(layout_preset_name(LayoutPreset::focus_3d)) == "3D Focus");
 }

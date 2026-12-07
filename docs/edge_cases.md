@@ -5132,3 +5132,25 @@ APP SETTINGS, STARTUP LOADING, AND ADAPTIVE FRAME PACING (`app/core/`, `app/src/
     `--require-drawn` passes stay deterministic.
   - Status: `handled` (covered by `tests/app/test_settings.cpp`,
     `tests/app/test_data_loader.cpp`, and `app-smoke`).
+
+
+WORKSTATION LAYOUT, DIALOG FALLBACK, AND CHROME (`app/core/layout`, `app/src/ui/`)
+----------------------------------------------------------------------------------
+
+* E-006: `kLayoutVersion = 3` upgrade, 9-panel focus cycle, and headless
+  `FileDialog` fallback (2026-12-07).
+  - Situation: Retiring `FilesPanel` into the `File` menu and moving
+    `Attenuation` and `Performance Stats` to toggleable tool windows changes
+    the primary docked panel set from 12 to 9 (`MIN_FRAMES` reduced from `56`
+    to `41`), while headless Xvfb sessions lack a desktop portal for native
+    file dialogs.
+  - Expected behaviour: `kLayoutVersion == 3` rebuilds saved v2 `imgui.ini`
+    layouts once into the 3-zone workstation layout while leaving newer builds'
+    versions intact (`layout_version_to_store`). `cycle_focus()` visits all 9
+    primary panels (`5 * 8 + 1 = 41 <= 70` frames for `--camera-smoke`), while
+    `HeatmapPanel` runs `request_display_budget()` and `heatmap_view()`
+    unconditionally before checking panel visibility so hidden tabs never blank
+    the 3D slice. When `FileDialog` returns `unavailable`, `Ui` opens its
+    compact `"Choose Path"` fallback modal for Open, Save As, and Export CSV.
+  - Status: `handled` (covered by `tests/app/test_heatmap_buffer.cpp`,
+    `tests/process/check_app_draws_result_rules.cmake`, and `app-smoke`).

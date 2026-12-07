@@ -289,7 +289,7 @@ or graphics dependencies.
 | Component | Responsibility |
 | --- | --- |
 | `EditModel` and edit helpers | Own the working scenario, dirty state, replacement generation, late data attachment, section-routed validation and shortest round-trip numeric input rules. |
-| `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths supplied by the caller. |
+| `FileModel` | Loads scenarios, verifies canonical round trips before saving, and manages recent paths (with live recent-file path switching). |
 | `preset_materials` and `AsyncDataLoader` | Adapt the shared data set and preset catalogue for startup and analytic plots, loading `DataSet` asynchronously off the UI thread. |
 | `budget` | Applies the app's memory policy to shared engine footprint calculations. |
 | `RunController` | Owns one compiled run (compiled asynchronously on a background worker), asynchronous lifetime, start/stop/apply/discard transitions, live intra-chunk progress and staleness snapshots, the standing display request, the collected-run view refresh and the UI exception boundary. |
@@ -300,7 +300,7 @@ or graphics dependencies.
 | `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
 | `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
 | `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost, the draw-time visibility fence, the picture a click was aimed at and the rule saying whether a click on it may be recorded as a selection at all. |
-| `layout` | Holds the dock layout's version, the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so a panel added to the app is reachable by a user with a saved layout and a later build's layout survives an older one being run. |
+| `layout` | Holds the dock layout's version (`kLayoutVersion = 3`), layout presets (`Standard`, `Split Analysis`, `3D Focus`), the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so panel changes are reachable by users with a saved layout and a later build's layout survives an older one being run. |
 | `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
 | `settings` | Persists key/value application settings (`memory_budget_mib`, `recent_file_override`, `vsync`, `max_fps`, `idle_throttling`), applies environment-variable overrides and resolves frame-pacing decisions (`vsync`, event wait, or monitor-rate sleep). |
 | `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
@@ -416,10 +416,17 @@ so file commands and edits affect the picture in the same frame. The texture
 name remains stable while its storage resizes. Compiled inspection and editable
 shell controls remain separate. The Tallies panel keeps the mesh specification a
 run is compiled from; the plane, the sampled counts and the selected voxel are
-reported by the Heatmap panel that draws them. File and close guards run
-independently of docked panel visibility, and the default dock layout is rebuilt
-when the app core's layout rule says a saved layout predates this build's panel
-set or the user asked for a reset.
+reported by the Heatmap panel that draws them. File and close guards run independently of docked panel visibility, using native
+`FileDialog` pickers with a compact fallback text-path modal when no desktop
+portal is active. The persistent Top Simulation Toolbar and Bottom Status Bar
+reserve viewport side-bars outside the three-zone DockSpace (Scenario Builder,
+Workspace, Run & Overlays across 9 primary docked panels), while `SettingsModal`,
+`Attenuation` and `Performance Stats` open on demand; the default dock layout
+is rebuilt when the app core's layout rule says a saved layout predates this
+build's panel set or the user asked for a reset or preset change.
+`HeatmapPanel` derives `heatmap_view` and requests the display budget before
+checking `Begin()`, so the 3D dose slice stays live even when the tab or panel
+is hidden.
 
 ## Build and target topology
 

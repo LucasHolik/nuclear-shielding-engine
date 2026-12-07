@@ -200,9 +200,11 @@ void draw_energy_balance(const RunSummary &summary)
 
 } // namespace
 
-bool ResultsPanel::draw(RunController &controller)
+bool ResultsPanel::draw(RunController &controller, bool *p_open)
 {
-  if(!ImGui::Begin("Results"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Results", p_open))
   {
     ImGui::End();
     return false;

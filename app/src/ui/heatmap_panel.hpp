@@ -46,7 +46,8 @@ public:
   // its NAMED request calls, which answer a live run through the publisher and
   // a finished one through `poll()`'s refresh (C-D1, C-D2, D-D7). A panel never
   // touches the publisher, the tallies or `setup()`.
-  bool draw(EditModel &model, RunController &controller);
+  bool draw(EditModel &model, RunController &controller,
+            bool *p_open = nullptr);
 
   // WHAT MAIN READS AFTER `ui.draw()`: the picture's own data, and the two
   // controls that are uniforms rather than buffer contents (F-D3).

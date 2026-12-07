@@ -5,6 +5,20 @@
 namespace nse::app
 {
 
+const char *layout_preset_name(LayoutPreset preset) noexcept
+{
+  switch(preset)
+  {
+  case LayoutPreset::standard:
+    return "Standard";
+  case LayoutPreset::split_analysis:
+    return "Split Analysis";
+  case LayoutPreset::focus_3d:
+    return "3D Focus";
+  }
+  return "Unknown";
+}
+
 LayoutDecision layout_decision(bool dock_root_empty, int stored_version,
                                bool forced)
 {

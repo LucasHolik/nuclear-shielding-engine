@@ -890,7 +890,9 @@ endif()
 # 3 in test_edit_model.cpp, 1 in test_results_export.cpp, 5 in
 # test_run_controller.cpp) for 820.
 # GUI Overhaul Part 3 adds 7 unconditional cases in test_settings.cpp for 827.
-set(NSE_CATCH_CASE_FLOOR 827)
+# GUI Overhaul Part 5 adds 2 unconditional cases (1 in test_heatmap_buffer.cpp,
+# 1 in test_file_model.cpp) for 829.
+set(NSE_CATCH_CASE_FLOOR 829)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

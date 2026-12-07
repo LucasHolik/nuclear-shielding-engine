@@ -25,7 +25,7 @@ public:
   // coverage counter (G5-D8) counts bodies rather than calls, because ImGui
   // skips a docked window that is not the selected tab. The early returns
   // INSIDE the body are bodies: they drew the status or error sentence.
-  bool draw(const PresetMaterials *materials);
+  bool draw(const PresetMaterials *materials, bool *p_open = nullptr);
 
 private:
   int material_index_ = 0;

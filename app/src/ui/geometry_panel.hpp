@@ -38,7 +38,7 @@ public:
   // the selected tab, and the coverage counter (G5-D8) counts bodies rather
   // than calls for exactly that reason.
   bool draw(EditModel &model, const SceneGeometry &preview,
-            RunController &controller);
+            RunController &controller, bool *p_open = nullptr);
 
 private:
   NumberBoxes boxes_;

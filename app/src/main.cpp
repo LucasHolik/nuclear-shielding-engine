@@ -397,7 +397,7 @@ int main(int argc, char **argv)
       nse::app::load_settings(settings_file);
   if(!loaded_settings.ok || !loaded_settings.message.empty())
     std::fprintf(stderr, "settings: %s\n", loaded_settings.message.c_str());
-  const nse::app::AppSettings settings = loaded_settings.settings;
+  nse::app::AppSettings settings = loaded_settings.settings;
   const nse::app::EffectiveSettings effective_settings =
       nse::app::resolve_effective_settings(settings, default_recent_file);
   if(!effective_settings.memory_budget.message.empty())
@@ -599,8 +599,10 @@ int main(int argc, char **argv)
       // so the panel and the picture agree about where the sweep is. It is not
       // the run's clock and it is not a time base for anything (G2-O7).
       nse::app::advance_track_fade(ui.track_display(), frame_seconds);
-      ui.draw(scene.texture(), scene.limits(), frame_time, materials.get(),
-              preview, model, controller, files);
+      const int refresh_hz = scripted ? 0 : window.current_monitor_refresh_hz();
+      ui.draw(scene.texture(), scene.limits(), frame_time, data_loading,
+              materials.get(), preview, model, controller, files, settings,
+              settings_file, default_recent_file, refresh_hz, scripted);
 
       int fb_width = 0;
       int fb_height = 0;
@@ -767,7 +769,6 @@ int main(int argc, char **argv)
       const bool active = rendered < 3 || data_loading || data_arrived ||
                           controller.busy() || viewport_state.dragging() ||
                           ui_input_active || track_fade_active || fb_resized;
-      const int refresh_hz = scripted ? 0 : window.current_monitor_refresh_hz();
       const nse::app::FramePacingDecision pacing =
           nse::app::resolve_frame_pacing(settings, refresh_hz, active,
                                          scripted);

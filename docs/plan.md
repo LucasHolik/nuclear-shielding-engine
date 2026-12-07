@@ -783,7 +783,7 @@ Part 5: Three-zone workstation layout, persistent chrome, menus, and Settings mo
 - **Existing tests affected** (approved 2026-12-04, listed at top of section):
   - `tests/process/check_app_draws_result_rules.cmake` (`MIN_FRAMES` floor
     updated from `56` to `41` to match 9 docked panels).
-- **Status**: in progress
+- **Status**: done
 
 Part 6: Individual panel overhaul, live in-flight states, inline validation, and polish
 ---------------------------------------------------------------------------------------
@@ -879,5 +879,5 @@ Part 6: Individual panel overhaul, live in-flight states, inline validation, and
   - Full test suite, linters, thread-safety check, CI parity, and all 4
     `app-smoke` arms pass.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: in progress
 

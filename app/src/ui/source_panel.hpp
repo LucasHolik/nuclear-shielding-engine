@@ -25,7 +25,7 @@ class SourcePanel
 {
 public:
   // Returns whether the BODY ran (G5-D8's coverage counter).
-  bool draw(EditModel &model);
+  bool draw(EditModel &model, bool *p_open = nullptr);
 
 private:
   NumberBoxes boxes_;

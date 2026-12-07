@@ -33,9 +33,11 @@ constexpr Choice<sim::SpectrumKind> kSpectra[] = {
 
 } // namespace
 
-bool SourcePanel::draw(EditModel &model)
+bool SourcePanel::draw(EditModel &model, bool *p_open)
 {
-  if(!ImGui::Begin("Source"))
+  if(p_open != nullptr && !*p_open)
+    return false;
+  if(!ImGui::Begin("Source", p_open))
   {
     ImGui::End();
     return false;

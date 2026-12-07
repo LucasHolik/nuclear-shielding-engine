@@ -29,7 +29,8 @@ public:
   // `RunController::request_track_budget`, which answers a live run through the
   // publisher and a finished one through `poll()`'s refresh (C-D1, C-D2). A
   // panel never touches the publisher, the recorder or `setup()`.
-  bool draw(EditModel &model, RunController &controller);
+  bool draw(EditModel &model, RunController &controller,
+            bool *p_open = nullptr);
 
   // THE DISPLAY STATE THE FRAME LOOP READS. Fade is presentation only: main
   // advances its clock and hands the renderer the three uniforms it resolves
