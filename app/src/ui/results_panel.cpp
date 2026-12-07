@@ -143,18 +143,18 @@ void draw_overview_tab(const ResultsView &view, const UiFonts &fonts)
   {
     ImGui::TableSetupColumn("Cell");
     ImGui::TableSetupColumn("Deposited (MeV/hist)");
-    ImGui::TableSetupColumn("Photon dose");
-    ImGui::TableSetupColumn("Neutron dose");
-    ImGui::TableSetupColumn("Electron dose");
+    ImGui::TableSetupColumn("Photon dose (pSv/hist)");
+    ImGui::TableSetupColumn("Neutron dose (pSv/hist)");
+    ImGui::TableSetupColumn("Electron dose (pSv/hist)");
     ImGui::TableHeadersRow();
 
     for(const CellRow &cell : view.cells)
     {
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
-      ImGui::TextUnformatted(
-          cell.label.empty() ? ("Cell " + std::to_string(cell.index)).c_str()
-                             : cell.label.c_str());
+      const std::string fallback = "Cell " + std::to_string(cell.index + 1);
+      ImGui::TextUnformatted(cell.label.empty() ? fallback.c_str()
+                                                : cell.label.c_str());
       if(cell.deposition_available)
       {
         value_cell(cell.deposited_MeV, fonts.mono);
@@ -216,7 +216,7 @@ void draw_cell_table(const ResultsView &view, const UiFonts &fonts)
       ImGui::TableNextColumn();
       if(fonts.mono != nullptr)
         ImGui::PushFont(fonts.mono);
-      ImGui::Text("%zu", cell.index);
+      ImGui::Text("%zu", cell.index + 1);
       if(fonts.mono != nullptr)
         ImGui::PopFont();
 
@@ -255,14 +255,17 @@ void draw_flux_table(const ResultsView &view, const UiFonts &fonts)
   constexpr ImGuiTableFlags kFlags =
       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
       ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
-  if(!ImGui::BeginTable("flux", 2 + 2 * kSpeciesCount, kFlags))
+  if(!ImGui::BeginTable("flux", 2 + 3 * kSpeciesCount, kFlags))
     return;
   ImGui::TableSetupColumn("Cell");
   ImGui::TableSetupColumn("Label");
   for(const SpeciesEntry &entry : kSpecies)
   {
-    ImGui::TableSetupColumn((std::string(entry.name) + " flux").c_str());
-    ImGui::TableSetupColumn((std::string(entry.name) + " dose").c_str());
+    ImGui::TableSetupColumn(
+        (std::string(entry.name) + " flux (/cm2/history)").c_str());
+    ImGui::TableSetupColumn((std::string(entry.name) + " Rel. error").c_str());
+    ImGui::TableSetupColumn(
+        (std::string(entry.name) + " dose (pSv/history)").c_str());
   }
   ImGui::TableHeadersRow();
   for(const CellRow &cell : view.cells)
@@ -271,7 +274,7 @@ void draw_flux_table(const ResultsView &view, const UiFonts &fonts)
     ImGui::TableNextColumn();
     if(fonts.mono != nullptr)
       ImGui::PushFont(fonts.mono);
-    ImGui::Text("%zu", cell.index);
+    ImGui::Text("%zu", cell.index + 1);
     if(fonts.mono != nullptr)
       ImGui::PopFont();
 
@@ -286,9 +289,15 @@ void draw_flux_table(const ResultsView &view, const UiFonts &fonts)
         ImGui::TextDisabled("off");
         ImGui::TableNextColumn();
         ImGui::TextDisabled("off");
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("off");
         continue;
       }
       value_cell(here.integrated_flux, fonts.mono);
+      value_cell(here.worst_relative_error, fonts.mono);
+      ImGui::SetItemTooltip(
+          "Relative error (exact for single-bin tallies, or maximum "
+          "contributing bin for binned spectra).");
       ImGui::TableNextColumn();
       if(here.dose_available)
       {
@@ -309,17 +318,28 @@ void draw_flux_table(const ResultsView &view, const UiFonts &fonts)
   ImGui::EndTable();
 }
 
-void draw_spectrum(const SpectrumView &spectrum, bool log_x, bool log_y)
+void draw_spectrum(const SpectrumView &spectrum, bool log_x, bool log_y,
+                   bool *focus_tallies_requested, bool *switch_to_cell_tallies)
 {
   if(!spectrum.enabled)
   {
     text_wrapped_disabled("This flux tally is switched off in the scenario.");
+    if(focus_tallies_requested != nullptr &&
+       ImGui::SmallButton("Enable in Tallies"))
+    {
+      *focus_tallies_requested = true;
+    }
     return;
   }
   if(!spectrum.binned)
   {
     text_wrapped_disabled("This tally has no energy bins - see the Cell "
                           "Tallies tab for total flux.");
+    if(switch_to_cell_tallies != nullptr &&
+       ImGui::SmallButton("Switch to Cell Tallies"))
+    {
+      *switch_to_cell_tallies = true;
+    }
     return;
   }
   if(!begin_spectrum_plot("##spectrum", "flux /cm^2/history", log_x, log_y,
@@ -328,7 +348,7 @@ void draw_spectrum(const SpectrumView &spectrum, bool log_x, bool log_y)
   for(const SpectrumSeries &series : spectrum.cells)
   {
     const std::string label = series.label.empty()
-                                  ? ("Cell " + std::to_string(series.cell))
+                                  ? ("Cell " + std::to_string(series.cell + 1))
                                   : series.label;
     plot_spectrum_series(label.c_str(), series);
   }
@@ -339,7 +359,8 @@ void draw_spectrum(const SpectrumView &spectrum, bool log_x, bool log_y)
 
 bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
                         const UiFonts &fonts, bool *export_requested,
-                        bool *p_open)
+                        bool *p_open, bool *run_requested, bool can_run,
+                        const char *run_label, bool *focus_tallies_requested)
 {
   if(p_open != nullptr && !*p_open)
     return false;
@@ -389,7 +410,8 @@ bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
   if(view.stale)
   {
     draw_stale_banner(
-        "Results are out of date - scenario has changed since this run.");
+        "Results are out of date - scenario has changed since this run.",
+        run_requested, run_label, can_run);
   }
 
   if(view.in_flight && (!view.available || !view.measured))
@@ -398,17 +420,31 @@ bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
         view.state == RunState::compiling
             ? "Compiling scenario..."
             : (view.state == RunState::cancelling
-                   ? "Simulation stopping at next history boundary..."
+                   ? (live.apply_pending
+                          ? "Restarting with edited scenario..."
+                          : "Simulation stopping at next history boundary...")
                    : "Simulation running - awaiting first completed chunk...");
     text_wrapped_colored(c.accent, "%s", headline);
     ImGui::Spacing();
+    const std::uint64_t denom = live.counts.histories_requested > 0
+                                    ? live.counts.histories_requested
+                                    : model.scenario().histories;
     if(fonts.mono != nullptr)
       ImGui::PushFont(fonts.mono);
     ImGui::TextWrapped(
-        "Simulated: %llu   Active workers: %u   Elapsed: %s",
-        static_cast<unsigned long long>(view.histories_simulated),
-        view.active_workers,
-        format_duration(view.live_elapsed_seconds).c_str());
+        "%llu / %llu simulated \xc2\xb7 %llu / %llu chunks merged \xc2\xb7 %u "
+        "worker%s",
+        static_cast<unsigned long long>(live.counts.histories_simulated),
+        static_cast<unsigned long long>(denom),
+        static_cast<unsigned long long>(live.counts.chunks_merged),
+        static_cast<unsigned long long>(live.counts.chunks_total),
+        live.counts.active_workers, live.counts.active_workers == 1 ? "" : "s");
+    ImGui::TextWrapped(
+        "Elapsed %s \xc2\xb7 ETA %s",
+        format_duration(live.live_elapsed_seconds).c_str(),
+        live.simulated_rates.eta_available
+            ? format_duration(live.simulated_rates.eta_seconds).c_str()
+            : "-");
     if(fonts.mono != nullptr)
       ImGui::PopFont();
     ImGui::End();
@@ -417,8 +453,15 @@ bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
 
   if(!view.available)
   {
-    text_wrapped_disabled(
-        "No results yet - press Run in the toolbar to start a simulation.");
+    text_wrapped_disabled("No results yet - run a simulation to view tallies "
+                          "and spectra.");
+    if(run_requested != nullptr)
+    {
+      ImGui::BeginDisabled(!can_run);
+      if(ImGui::SmallButton("Run##results_empty"))
+        *run_requested = true;
+      ImGui::EndDisabled();
+    }
     ImGui::End();
     return true;
   }
@@ -442,7 +485,11 @@ bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
       draw_overview_tab(view, fonts);
       ImGui::EndTabItem();
     }
-    if(ImGui::BeginTabItem("Cell Tallies"))
+    const ImGuiTabItemFlags cell_flags = switch_to_cell_tallies_
+                                             ? ImGuiTabItemFlags_SetSelected
+                                             : ImGuiTabItemFlags_None;
+    switch_to_cell_tallies_ = false;
+    if(ImGui::BeginTabItem("Cell Tallies", nullptr, cell_flags))
     {
       ImGui::SeparatorText("Per-cell energy deposition");
       draw_cell_table(view, fonts);
@@ -455,8 +502,28 @@ bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
     {
       const float scale = ui_scale();
       const float avail = ImGui::GetContentRegionAvail().x;
-      ImGui::SetNextItemWidth(140.0f * scale);
-      ImGui::Combo("Species", &species_, "Photon\0Neutron\0Electron\0");
+      const int selected =
+          species_ < 0 || species_ >= kSpeciesCount ? 0 : species_;
+      const auto species_label = [&](int idx) -> std::string {
+        const SpeciesEntry &e = kSpecies[idx];
+        return view.spectrum(e.species).enabled
+                   ? std::string(e.name)
+                   : std::string(e.name) + " (off)";
+      };
+      ImGui::SetNextItemWidth(160.0f * scale);
+      if(ImGui::BeginCombo("Species", species_label(selected).c_str()))
+      {
+        for(int i = 0; i < kSpeciesCount; ++i)
+        {
+          const bool is_selected = i == selected;
+          const std::string item = species_label(i);
+          if(ImGui::Selectable(item.c_str(), is_selected))
+            species_ = i;
+          if(is_selected)
+            ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+      }
       if(avail >= 360.0f * scale)
         ImGui::SameLine();
       ImGui::Checkbox("log x", &log_x_);
@@ -464,9 +531,8 @@ bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
       ImGui::Checkbox("log y", &log_y_);
       help_marker("Error bars show each tally bin's relative uncertainty (R).");
 
-      const int selected =
-          species_ < 0 || species_ >= kSpeciesCount ? 0 : species_;
-      draw_spectrum(view.spectrum(kSpecies[selected].species), log_x_, log_y_);
+      draw_spectrum(view.spectrum(kSpecies[selected].species), log_x_, log_y_,
+                    focus_tallies_requested, &switch_to_cell_tallies_);
       ImGui::EndTabItem();
     }
     ImGui::EndTabBar();

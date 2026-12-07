@@ -75,6 +75,74 @@ RunRates run_rates(const sim::LiveProgress &live, double elapsed_seconds,
                        elapsed_seconds, cancelled);
 }
 
+PrimaryRunControl resolve_primary_run_control(
+    bool data_loading, bool runnable, bool footprint_ok,
+    const std::string &footprint_message, bool any_box_error, bool busy,
+    bool apply_pending, bool has_compiled_run, bool results_stale)
+{
+  PrimaryRunControl out;
+  if(busy && results_stale)
+  {
+    out.action = PrimaryRunAction::restart;
+    out.label = "Restart with edits";
+  }
+  else if(has_compiled_run && results_stale)
+  {
+    out.action = PrimaryRunAction::rerun;
+    out.label = "Re-run";
+  }
+  else
+  {
+    out.action = PrimaryRunAction::run;
+    out.label = "Run";
+  }
+
+  out.enabled = !data_loading && runnable && footprint_ok && !any_box_error &&
+                !apply_pending && (!busy || results_stale);
+
+  if(data_loading)
+  {
+    out.tooltip = "Waiting for nuclear data to finish loading.";
+  }
+  else if(apply_pending)
+  {
+    out.tooltip = "Restart already pending.";
+  }
+  else if(busy && !results_stale)
+  {
+    out.tooltip = "Already running.";
+  }
+  else if(any_box_error)
+  {
+    out.tooltip = "Fix invalid numeric input before running.";
+  }
+  else if(!runnable)
+  {
+    out.tooltip = "Fix validation issues before running.";
+  }
+  else if(!footprint_ok)
+  {
+    out.tooltip =
+        footprint_message.empty()
+            ? std::string("Scenario exceeds configured memory budget.")
+            : footprint_message;
+  }
+  else if(out.action == PrimaryRunAction::restart)
+  {
+    out.tooltip =
+        "Stop the run in flight and restart with the edited scenario.";
+  }
+  else if(out.action == PrimaryRunAction::rerun)
+  {
+    out.tooltip = "Re-run with the edited scenario.";
+  }
+  else
+  {
+    out.tooltip = "Start simulation.";
+  }
+  return out;
+}
+
 std::string format_duration(double seconds)
 {
   // A number a panel cannot draw is not a duration. NaN and the infinities
@@ -570,7 +638,11 @@ CsvExport RunController::export_results(const std::filesystem::path &directory)
 
 bool RunController::results_stale(const sim::Scenario &working) const
 {
-  return has_compiled_scenario_ && !(working == compiled_scenario_);
+  if(!has_compiled_scenario_)
+    return false;
+  sim::Scenario comparable = working;
+  comparable.name = compiled_scenario_.name;
+  return !(comparable == compiled_scenario_);
 }
 
 LiveRunView RunController::live_view() const

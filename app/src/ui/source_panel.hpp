@@ -16,6 +16,8 @@ public:
   bool draw(EditModel &model, const UiFonts &fonts = {},
             bool *p_open = nullptr);
 
+  bool has_input_errors(const EditModel &model);
+
 private:
   NumberBoxes boxes_;
 };

@@ -27,6 +27,7 @@ namespace nse::app
 {
 
 struct AppSettings;
+struct PrimaryRunControl;
 class EditModel;
 class FileModel;
 class PresetMaterials;
@@ -112,6 +113,12 @@ public:
     return coverage_;
   }
 
+  struct PersistedLayoutState
+  {
+    int version = 0;
+    LayoutPreset preset = LayoutPreset::standard;
+  };
+
 private:
   enum Panel
   {
@@ -152,10 +159,27 @@ private:
     export_csv
   };
 
+  enum class PendingDirtyAction
+  {
+    none,
+    create,
+    open_dialog,
+    open_path,
+    revert,
+    quit
+  };
+
   void count(Panel panel, bool body);
   void ensure_dock_layout(unsigned int dockspace_id, bool scripted);
-  void draw_menu_bar(EditModel &model, RunController &controller,
-                     FileModel &files, const AppSettings &settings);
+  bool has_any_input_errors(const EditModel &model);
+  PrimaryRunControl compute_primary_run_control(
+      bool data_loading, const EditModel &model,
+      const RunController &controller);
+  void trigger_primary_run(bool data_loading, EditModel &model,
+                           RunController &controller);
+  void draw_menu_bar(bool data_loading, EditModel &model,
+                     RunController &controller, FileModel &files,
+                     const AppSettings &settings);
   void draw_top_toolbar(bool data_loading, EditModel &model,
                         RunController &controller, const FileModel &files);
   void draw_bottom_status_bar(bool data_loading,
@@ -165,18 +189,24 @@ private:
   void handle_shortcuts(bool data_loading, EditModel &model,
                         RunController &controller, FileModel &files,
                         const AppSettings &settings);
+  void request_dirty_action(PendingDirtyAction action,
+                            const std::filesystem::path &path,
+                            EditModel &model, FileModel &files,
+                            RunController &controller);
   void trigger_open(const FileModel &files);
   void trigger_save(FileModel &files, EditModel &model);
   void trigger_save_as(const FileModel &files, const EditModel &model);
   void trigger_export_csv(const FileModel &files,
                           const RunController &controller);
-  void trigger_quit(const EditModel &model);
+  void trigger_quit(const EditModel &model, const RunController &controller);
   void run_file_command(FileModel &files, EditModel &model,
                         RunController &controller);
   void draw_fallback_path_modal(const FileModel &files);
   void draw_apply_confirm(EditModel &model, RunController &controller);
+  void draw_quit_busy_confirm();
   void draw_error_notice();
-  void draw_close_guard(FileModel &files, EditModel &model);
+  void draw_close_guard(FileModel &files, EditModel &model,
+                        const RunController &controller);
   void draw_stats_window(float frame_time_seconds);
   void focus_panel(Panel panel);
 
@@ -185,15 +215,16 @@ private:
   FileDialog file_dialog_;
   SettingsModal settings_modal_;
 
+#ifndef NDEBUG
   bool show_imgui_demo_ = false;
   bool show_implot_demo_ = false;
+#endif
   bool show_stats_ = false;
   bool show_attenuation_ = false;
   bool dock_layout_checked_ = false;
-  int stored_layout_version_ = 0;
   bool reset_layout_requested_ = false;
-  LayoutPreset layout_preset_ = LayoutPreset::standard;
-  const char *pending_focus_panel_ = nullptr;
+  PersistedLayoutState persisted_layout_;
+  bool pending_default_tabs_focus_ = false;
 
   RunPanel run_panel_;
   ResultsPanel results_panel_;
@@ -259,6 +290,15 @@ private:
   bool close_guard_open_ = false;
   bool close_confirmed_ = false;
   bool close_guard_save_failed_ = false;
+  PendingDirtyAction pending_dirty_action_ = PendingDirtyAction::none;
+  std::filesystem::path pending_dirty_path_;
+  bool quit_busy_confirm_requested_ = false;
+  bool deferred_shortcut_save_ = false;
+  bool deferred_shortcut_save_as_ = false;
+  std::size_t issue_cycle_cursor_ = 0;
+  std::string export_notice_text_;
+  std::string export_notice_full_path_;
+  double export_notice_until_ = 0.0;
 };
 
 } // namespace nse::app

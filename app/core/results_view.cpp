@@ -64,9 +64,23 @@ CellSpecies read_species(const SpeciesAxis &axis,
   // identity case parse `<species>_spectrum.csv`, add the column up the same
   // way, and require `==`. A different order is a different last ulp.
   double total = 0.0;
+  double worst_r = 0.0;
+  bool any_contributing = false;
   for(std::size_t b = 0; b < bins; ++b)
-    total += snapshot.flux[first + b];
+  {
+    const double flux = snapshot.flux[first + b];
+    total += flux;
+    if(flux > 0.0 && first + b < snapshot.relative_error.size())
+    {
+      const double r = snapshot.relative_error[first + b];
+      worst_r = any_contributing ? std::max(worst_r, r) : r;
+      any_contributing = true;
+    }
+  }
+  if(!any_contributing && bins == 1 && first < snapshot.relative_error.size())
+    worst_r = snapshot.relative_error[first];
   out.integrated_flux = value_of(total, measured);
+  out.worst_relative_error = value_of(worst_r, measured);
 
   out.dose_available = snapshot.dose_available && cell < snapshot.dose.size();
   if(out.dose_available)

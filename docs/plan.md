@@ -510,7 +510,7 @@ Part 3: Unified Toolbar/Run chrome, `NumberBox` safety, menus/shortcuts, and rem
   - All 5 bugs (`Physics` deadlock, `Attenuation` coherent mismatch, `N issues`
     routing, shortcut-while-focused, `Esc` safety) verified fixed.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 
 Part 4: 3D Viewport guides, visual feedback, and full cross-platform verification
 ---------------------------------------------------------------------------------

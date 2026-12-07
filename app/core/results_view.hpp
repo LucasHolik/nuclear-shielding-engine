@@ -93,6 +93,9 @@ struct CellSpecies
   // `write_spectrum_csv` writes them in - so the identity case sums the
   // parsed column and requires `==` rather than a tolerance.
   Value integrated_flux;
+  // Exact relative error for single-bin tallies, or maximum contributing bin
+  // relative error for energy-binned spectra.
+  Value worst_relative_error;
   // False when the tally is off or names no dose table. "not folded" is a
   // state a panel draws; a dose of zero is a measurement it must not invent.
   bool dose_available = false;

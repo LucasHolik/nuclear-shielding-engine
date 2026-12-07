@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <thread>
 
 namespace nse::app
 {
@@ -259,8 +260,15 @@ void draw_dual_progress_bar(float sim_fraction, float merged_fraction,
 
 } // namespace
 
+bool RunPanel::has_input_errors(const EditModel &model)
+{
+  const BoxScope boxes(boxes_, model);
+  return boxes.any_error();
+}
+
 bool RunPanel::draw(EditModel &model, RunController &controller,
-                    const UiFonts &fonts, bool *p_open)
+                    const UiFonts &fonts, bool *open_settings_requested,
+                    bool *p_open)
 {
   if(p_open != nullptr && !*p_open)
     return false;
@@ -419,9 +427,25 @@ bool RunPanel::draw(EditModel &model, RunController &controller,
     ImGui::EndTable();
   }
 
-  ImGui::SeparatorText("Reproducibility & Chunking");
+  ImGui::SeparatorText("Run settings");
+  const unsigned hw_cores = std::max(1u, std::thread::hardware_concurrency());
   if(begin_form_table("##run_params"))
   {
+    form_label("Histories",
+               "Total source particle histories to simulate in this run.");
+    u64_box(boxes, "##run_histories", model.edit().histories, fonts.mono,
+            "Histories");
+
+    form_label("Threads",
+               "Worker threads for parallel simulation (0 = Auto, uses all "
+               "detected hardware cores).");
+    ImGui::BeginDisabled(busy);
+    unsigned_box(boxes, "##run_threads", controller.parameters().threads,
+                 fonts.mono, "Threads");
+    ImGui::EndDisabled();
+    if(controller.parameters().threads == 0)
+      text_wrapped_disabled("Auto (%u cores)", hw_cores);
+
     form_label("Seed",
                "Deterministic random-number seed. Each history uses an "
                "independent substream, so results stay identical across "
@@ -465,6 +489,12 @@ bool RunPanel::draw(EditModel &model, RunController &controller,
                           static_cast<unsigned long long>(footprint.copies),
                           footprint.copies == 1 ? "copy" : "copies");
   }
+  if(ImGui::SmallButton("Settings..."))
+  {
+    if(open_settings_requested != nullptr)
+      *open_settings_requested = true;
+  }
+  ImGui::SetItemTooltip("Configure memory budget and application settings.");
   const std::string over_budget = controller.refuse_footprint(model.scenario());
   if(!over_budget.empty())
     text_wrapped_colored(c.error_red, "%s", over_budget.c_str());

@@ -49,9 +49,16 @@ void material_combo(sim::ShellSpec &shell, std::size_t index)
 
 } // namespace
 
+bool GeometryPanel::has_input_errors(const EditModel &model)
+{
+  const BoxScope boxes(boxes_, model);
+  return boxes.any_error();
+}
+
 bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
                          RunController &controller, const UiFonts &fonts,
-                         bool *p_open)
+                         bool *p_open, bool *run_requested, bool can_run,
+                         const char *run_label)
 {
   if(p_open != nullptr && !*p_open)
     return false;
@@ -63,6 +70,7 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
 
   const BoxScope boxes(boxes_, model);
   const ThemeColors &c = theme_colors();
+  const LiveRunView live = controller.live_view(model.scenario());
 
   const std::vector<std::string> problems =
       model.section_problems(ScenarioSection::geometry);
@@ -75,9 +83,26 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
               "Result overlays are hidden while preview is active.");
 
   const auto selected = controller.scene_selection(preview);
-  text_wrapped_colored(c.muted_text, selected.run_id != 0
-                                         ? "Showing: compiled run"
-                                         : "Showing: working preview");
+  if(controller.working_preview())
+  {
+    text_wrapped_colored(
+        c.warning_amber,
+        "Compiled vs Working: showing Working Preview (result overlays "
+        "hidden).");
+  }
+  else if(selected.run_id != 0)
+  {
+    text_wrapped_colored(c.ok_green,
+                         live.stale
+                             ? "Compiled vs Working: showing Compiled Run "
+                               "(working edits not yet run)."
+                             : "Compiled vs Working: showing Compiled Run.");
+  }
+  else
+  {
+    text_wrapped_disabled(
+        "Compiled vs Working: showing Working Preview (no compiled run yet).");
+  }
   if(!selected.geometry->message.empty())
     text_wrapped_colored(c.warning_amber, "%s",
                          selected.geometry->message.c_str());
@@ -86,30 +111,64 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
   const auto &cells = preview.shells;
   const RunScene *run = controller.run_scene();
 
-  std::size_t remove_index = model.scenario().shells.size();
-  std::size_t swap_a = model.scenario().shells.size();
-  std::size_t swap_b = model.scenario().shells.size();
+  const std::size_t count = model.scenario().shells.size();
+  if(count == 0)
+  {
+    text_wrapped_colored(
+        c.error_red,
+        "Geometry requires at least one shell - click Add shell below.");
+  }
+
+  std::size_t remove_index = count;
+  std::size_t insert_index = count;
+  std::size_t swap_a = count;
+  std::size_t swap_b = count;
 
   const float scale = ui_scale();
-  constexpr ImGuiTableFlags kFlags =
+  const bool wide = ImGui::GetContentRegionAvail().x >= 680.0f * scale;
+  const ImGuiTableFlags kFlags =
       ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-      ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
-  if(ImGui::BeginTable("cask_cells", 6, kFlags))
+      (wide ? ImGuiTableFlags_SizingStretchProp
+            : (ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX));
+  if(count > 0 && ImGui::BeginTable("cask_cells", 8, kFlags))
   {
-    ImGui::TableSetupColumn("Cell", ImGuiTableColumnFlags_WidthFixed,
-                            110.0f * scale);
-    ImGui::TableSetupColumn("Material", ImGuiTableColumnFlags_WidthFixed,
-                            140.0f * scale);
-    ImGui::TableSetupColumn("Outer r (cm)", ImGuiTableColumnFlags_WidthFixed,
-                            96.0f * scale);
-    ImGui::TableSetupColumn("Half-h (cm)", ImGuiTableColumnFlags_WidthFixed,
-                            96.0f * scale);
-    ImGui::TableSetupColumn("Importance", ImGuiTableColumnFlags_WidthFixed,
-                            88.0f * scale);
-    ImGui::TableSetupColumn("Order", ImGuiTableColumnFlags_WidthFixed, 0.0f);
+    if(wide)
+    {
+      ImGui::TableSetupColumn("Cell", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+      ImGui::TableSetupColumn("Material", ImGuiTableColumnFlags_WidthStretch,
+                              1.4f);
+      ImGui::TableSetupColumn("Outer r (cm)",
+                              ImGuiTableColumnFlags_WidthStretch, 0.9f);
+      ImGui::TableSetupColumn("dr (cm)", ImGuiTableColumnFlags_WidthStretch,
+                              0.65f);
+      ImGui::TableSetupColumn("Half-h (cm)",
+                              ImGuiTableColumnFlags_WidthStretch, 0.9f);
+      ImGui::TableSetupColumn("dh (cm)", ImGuiTableColumnFlags_WidthStretch,
+                              0.65f);
+      ImGui::TableSetupColumn("Importance", ImGuiTableColumnFlags_WidthStretch,
+                              0.8f);
+      ImGui::TableSetupColumn("Order", ImGuiTableColumnFlags_WidthFixed, 0.0f);
+    }
+    else
+    {
+      ImGui::TableSetupColumn("Cell", ImGuiTableColumnFlags_WidthFixed,
+                              96.0f * scale);
+      ImGui::TableSetupColumn("Material", ImGuiTableColumnFlags_WidthFixed,
+                              112.0f * scale);
+      ImGui::TableSetupColumn("Outer r (cm)", ImGuiTableColumnFlags_WidthFixed,
+                              74.0f * scale);
+      ImGui::TableSetupColumn("dr (cm)", ImGuiTableColumnFlags_WidthFixed,
+                              54.0f * scale);
+      ImGui::TableSetupColumn("Half-h (cm)", ImGuiTableColumnFlags_WidthFixed,
+                              74.0f * scale);
+      ImGui::TableSetupColumn("dh (cm)", ImGuiTableColumnFlags_WidthFixed,
+                              54.0f * scale);
+      ImGui::TableSetupColumn("Importance", ImGuiTableColumnFlags_WidthFixed,
+                              64.0f * scale);
+      ImGui::TableSetupColumn("Order", ImGuiTableColumnFlags_WidthFixed, 0.0f);
+    }
     ImGui::TableHeadersRow();
 
-    const std::size_t count = model.scenario().shells.size();
     for(std::size_t i = 0; i < count; ++i)
     {
       sim::ShellSpec &shell = model.edit().shells[i];
@@ -138,9 +197,27 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
                  shell.outer_radius_cm, fonts.mono, "Outer radius");
 
       ImGui::TableNextColumn();
+      if(fonts.mono != nullptr)
+        ImGui::PushFont(fonts.mono);
+      ImGui::AlignTextToFramePadding();
+      ImGui::Text("%.4g", shell_radial_thickness_cm(model.scenario(), i));
+      if(fonts.mono != nullptr)
+        ImGui::PopFont();
+      ImGui::SetItemTooltip("Radial thickness (r_out[i] - r_out[i-1]).");
+
+      ImGui::TableNextColumn();
       ImGui::SetNextItemWidth(-FLT_MIN);
       double_box(boxes, ("##half_h" + std::to_string(i)).c_str(),
                  shell.half_height_cm, fonts.mono, "Half-height");
+
+      ImGui::TableNextColumn();
+      if(fonts.mono != nullptr)
+        ImGui::PushFont(fonts.mono);
+      ImGui::AlignTextToFramePadding();
+      ImGui::Text("%.4g", shell_axial_thickness_cm(model.scenario(), i));
+      if(fonts.mono != nullptr)
+        ImGui::PopFont();
+      ImGui::SetItemTooltip("Axial half-thickness (h[i] - h[i-1]).");
 
       ImGui::TableNextColumn();
       ImGui::SetNextItemWidth(-FLT_MIN);
@@ -155,6 +232,8 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
         swap_b = i - 1;
       }
       ImGui::EndDisabled();
+      ImGui::SetItemTooltip("Swap label and material inward (keeps radii and "
+                            "importances increasing outward).");
       ImGui::SameLine(0.0f, 3.0f * scale);
       ImGui::BeginDisabled(i + 1 >= count);
       if(ImGui::SmallButton("Down"))
@@ -163,9 +242,22 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
         swap_b = i + 1;
       }
       ImGui::EndDisabled();
+      ImGui::SetItemTooltip("Swap label and material outward (keeps radii and "
+                            "importances increasing outward).");
       ImGui::SameLine(0.0f, 3.0f * scale);
+      if(ImGui::SmallButton("Insert"))
+        insert_index = i;
+      ImGui::SetItemTooltip("Insert a new shell after this row at midpoint "
+                            "dimensions.");
+      ImGui::SameLine(0.0f, 3.0f * scale);
+      ImGui::BeginDisabled(count <= 1);
       if(ImGui::SmallButton("Remove"))
         remove_index = i;
+      ImGui::EndDisabled();
+      if(count <= 1)
+        ImGui::SetItemTooltip("Geometry requires at least one shell.");
+      else
+        ImGui::SetItemTooltip("Remove this shell.");
       ImGui::PopID();
     }
     ImGui::EndTable();
@@ -174,13 +266,18 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
   if(ImGui::Button("Add shell"))
     add_shell(model.edit());
   help_marker("Appends an outermost shell outside the current geometry using "
-              "the outer shell's material. Moving rows Up/Down swaps shell "
-              "labels and materials while keeping radii and importances "
-              "increasing outward.");
+              "the outer shell's material. Up/Down swaps shell labels and "
+              "materials while keeping radii and importances fixed; Insert "
+              "splits the gap after a shell.");
 
   if(remove_index < model.scenario().shells.size())
   {
     remove_shell(model.edit(), remove_index);
+    boxes.clear();
+  }
+  else if(insert_index < model.scenario().shells.size())
+  {
+    insert_shell_after(model.edit(), insert_index);
     boxes.clear();
   }
   else if(swap_a < model.scenario().shells.size() &&
@@ -195,6 +292,12 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
   {
     if(run != nullptr)
     {
+      if(live.stale)
+      {
+        text_wrapped_colored(
+            c.stale_blue,
+            "Stale: compiled geometry differs from current working edits.");
+      }
       ImGui::TextWrapped("Compiled geometry (run %llu): %s",
                          static_cast<unsigned long long>(run->id),
                          run->name.c_str());
@@ -225,8 +328,17 @@ bool GeometryPanel::draw(EditModel &model, const SceneGeometry &preview,
     }
     else
     {
-      text_wrapped_disabled(
-          "No compiled geometry yet. Press Run in the toolbar to compile.");
+      text_wrapped_disabled("No compiled geometry yet.");
+      if(run_requested != nullptr && run_label != nullptr)
+      {
+        ImGui::BeginDisabled(!can_run);
+        if(ImGui::SmallButton(
+               (std::string(run_label) + "##csg_run").c_str()))
+        {
+          *run_requested = true;
+        }
+        ImGui::EndDisabled();
+      }
       if(!controller.message().empty())
         text_wrapped_colored(c.error_red, "%s", controller.message().c_str());
     }

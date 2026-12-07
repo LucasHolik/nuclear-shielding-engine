@@ -779,3 +779,24 @@ TEST_CASE("file model: set_recent_file switches backing path cleanly",
   REQUIRE(files.recent().size() == 1);
   CHECK(files.recent()[0].filename() == "a.nse");
 }
+
+TEST_CASE("file model: clear_recent empties list and clears backing file",
+          "[app][files][committed]")
+{
+  const std::filesystem::path dir = work_dir("file-model-clear-recent");
+  const std::filesystem::path scenario_a = dir / "a.nse";
+  const std::filesystem::path recent_path = dir / "recent";
+
+  EditModel model = cask_model();
+  FileModel files(recent_path);
+  REQUIRE(files.save_as(scenario_a, model));
+  REQUIRE(files.recent().size() == 1);
+  REQUIRE(std::filesystem::exists(recent_path));
+
+  files.clear_recent();
+  CHECK(files.recent().empty());
+  CHECK(read_file(recent_path).empty());
+
+  FileModel reloaded(recent_path);
+  CHECK(reloaded.recent().empty());
+}

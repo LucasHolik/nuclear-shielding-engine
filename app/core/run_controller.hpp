@@ -174,6 +174,27 @@ std::string refuse_parameters(const RunParameters &parameters,
 // is the half of "format" that can be wrong.
 std::string format_duration(double seconds);
 
+// State-aware primary simulation button action (D-010).
+enum class PrimaryRunAction
+{
+  run,
+  rerun,
+  restart
+};
+
+struct PrimaryRunControl
+{
+  PrimaryRunAction action = PrimaryRunAction::run;
+  const char *label = "Run";
+  bool enabled = false;
+  std::string tooltip;
+};
+
+PrimaryRunControl resolve_primary_run_control(
+    bool data_loading, bool runnable, bool footprint_ok,
+    const std::string &footprint_message, bool any_box_error, bool busy,
+    bool apply_pending, bool has_compiled_run, bool results_stale);
+
 class RunController
 {
 public:
