@@ -554,3 +554,25 @@ TEST_CASE("app layout: preset names match LayoutPreset values", "[app][layout]")
         "Split Analysis");
   CHECK(std::string(layout_preset_name(LayoutPreset::focus_3d)) == "3D Focus");
 }
+
+TEST_CASE("app layout: preset keys round-trip and fall back to standard",
+          "[app][layout]")
+{
+  CHECK(kLayoutVersion == 3);
+  CHECK(std::string(nse::app::layout_preset_key(LayoutPreset::standard)) ==
+        "standard");
+  CHECK(
+      std::string(nse::app::layout_preset_key(LayoutPreset::split_analysis)) ==
+      "split_analysis");
+  CHECK(std::string(nse::app::layout_preset_key(LayoutPreset::focus_3d)) ==
+        "focus_3d");
+
+  CHECK(nse::app::parse_layout_preset("standard") == LayoutPreset::standard);
+  CHECK(nse::app::parse_layout_preset("split_analysis") ==
+        LayoutPreset::split_analysis);
+  CHECK(nse::app::parse_layout_preset("focus_3d") == LayoutPreset::focus_3d);
+
+  CHECK(nse::app::parse_layout_preset("") == LayoutPreset::standard);
+  CHECK(nse::app::parse_layout_preset("unknown") == LayoutPreset::standard);
+  CHECK(nse::app::parse_layout_preset("Standard") == LayoutPreset::standard);
+}

@@ -306,7 +306,7 @@ Part 1: App-core safety fixes, authoring/validation helpers, layout persistence,
   - `"mode A"` / `"mode B"` no longer appear in user-facing strings.
   - All headless unit tests pass cleanly with zero existing tests edited.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 
 Part 2: Unified `Tracks`, `Heatmap`, and `Tallies` panels
 ---------------------------------------------------------
