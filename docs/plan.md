@@ -393,7 +393,7 @@ Part 2: Unified `Tracks`, `Heatmap`, and `Tallies` panels
   - Manual log range, tick alignment, bin generator, and `Fit to geometry` all
     work cleanly with no clipping at `1280x720`.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 
 Part 3: Unified Toolbar/Run chrome, `NumberBox` safety, menus/shortcuts, and remaining panel polish
 ---------------------------------------------------------------------------------------------------

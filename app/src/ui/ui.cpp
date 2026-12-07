@@ -430,12 +430,26 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
                                         &panel_open_[kGeometry]));
   count(kSource, source_panel_.draw(model, fonts_, &panel_open_[kSource]));
   count(kPhysics, physics_panel_.draw(model, fonts_, &panel_open_[kPhysics]));
-  count(kTallies,
-        tallies_panel_.draw(model, controller, fonts_, &panel_open_[kTallies]));
+  bool heatmap_run_requested = false;
+  bool tracks_run_requested = false;
+  count(kTallies, tallies_panel_.draw(model, fonts_, &panel_open_[kTallies]));
   count(kHeatmap,
-        heatmap_panel_.draw(model, controller, fonts_, &panel_open_[kHeatmap]));
+        heatmap_panel_.draw(model, controller, fonts_, &panel_open_[kHeatmap],
+                            &heatmap_run_requested));
   count(kTracks,
-        tracks_panel_.draw(model, controller, fonts_, &panel_open_[kTracks]));
+        tracks_panel_.draw(model, controller, fonts_, &panel_open_[kTracks],
+                           &tracks_run_requested));
+  if(heatmap_run_requested || tracks_run_requested)
+  {
+    if(!data_loading && model.runnable() &&
+       controller.refuse_footprint(model.scenario()).empty())
+    {
+      if(controller.busy())
+        apply_confirm_requested_ = true;
+      else
+        controller.start(model.scenario());
+    }
+  }
 
   frame_times_ms_[static_cast<size_t>(history_offset_)] =
       frame_time_seconds * 1000.0f;
@@ -941,8 +955,12 @@ void Ui::draw_bottom_status_bar(bool data_loading,
         focus_panel(kSource);
       else if(!model.section_problems(ScenarioSection::physics).empty())
         focus_panel(kPhysics);
-      else if(!model.section_problems(ScenarioSection::tallies).empty())
+      else if(!model.cell_tally_problems().empty())
         focus_panel(kTallies);
+      else if(!model.mesh_problems().empty())
+        focus_panel(kHeatmap);
+      else if(!model.tracks_problems().empty())
+        focus_panel(kTracks);
       else
         focus_panel(kRun);
     }
