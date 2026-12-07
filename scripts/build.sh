@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# build.sh — configure, build, and test the nuclear-shielding-engine in one go.
+# build.sh - configure and build the nuclear-shielding-engine.
 #
-# Mirrors the flow documented in README.md ("Build, test, run"):
-#     configure (CMake/FetchContent) -> build (parallel) -> ctest
+# Runs:
+#     configure (CMake/FetchContent) -> build (parallel)
+# (Use scripts/build_and_test.sh to configure, build, and run ctest.)
 #
 # All work happens in an out-of-source build tree (build*/ is gitignored).
 # Every step uses all detected CPU cores unless you pass --jobs N.
@@ -17,7 +18,7 @@
 #     -r, --release     Release build (default).
 #         --no-app      Engine + tests only; GUI deps are never fetched
 #                       (-DNSE_BUILD_APP=OFF). Faster, no network for GLFW/ImGui.
-#         --no-tests    Skip building/running the Catch2 suite.
+#         --no-tests    Skip building the Catch2 test suite.
 #         --werror      Treat warnings as errors (matches CI: -DNSE_WERROR=ON).
 #     -c, --clean       Delete the build dir first (fresh configure).
 #     -j, --jobs N      Parallel job count (default: all cores).
@@ -26,7 +27,7 @@
 #     -v, --verbose     Verbose compiler command lines.
 #     -h, --help        Show this help.
 #
-# Exit status is nonzero if any step (configure/build/test) fails.
+# Exit status is nonzero if any step (configure/build) fails.
 
 set -euo pipefail
 
@@ -75,7 +76,7 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "build.sh: --build-dir needs a path" >&2; exit 2; }
       BUILD_DIR="$2"; shift ;;
     -h|--help)
-      sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0 ;;
     *)
       echo "build.sh: unknown option '$1' (try --help)" >&2
@@ -119,14 +120,6 @@ cmake -B "${BUILD_DIR}" \
 # --- build -------------------------------------------------------------------
 echo "==> building (-j ${JOBS})"
 cmake --build "${BUILD_DIR}" --config "${BUILD_TYPE}" --parallel "${JOBS}"
-
-# --- test --------------------------------------------------------------------
-if [[ "${BUILD_TESTS}" == "ON" ]]; then
-  echo "==> testing"
-  ctest --test-dir "${BUILD_DIR}" -C "${BUILD_TYPE}" --output-on-failure --parallel "${JOBS}"
-else
-  echo "==> tests disabled (--no-tests); skipping ctest"
-fi
 
 # --- run ---------------------------------------------------------------------
 if [[ "${RUN_APP}" -eq 1 ]]; then
