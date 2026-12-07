@@ -101,3 +101,49 @@ No new open decisions are recorded here yet. Phase 10's remaining open calls (`P
 - **Reason**: Pressing Stop responds within one history on runs of any chunk count or thread count instead of running to completion when all chunks are already claimed, while still preserving every completed prefix chunk identically (`V-P9d`).
 - **Decided by**: Lucas (2026-12-07).
 
+### D-009: Unified overlay ownership (`Tracks` owns track recording; `Heatmap` owns mesh setup)
+
+- **Question**: Should track recording configuration and mesh tally setup remain inside `Tallies`, or move into the `Tracks` and `Heatmap` panels?
+- **Context**: Splitting `Record particle tracks` / `Enable mesh tally` (Left `Tallies` panel) from `Show tracks` / `Heatmap` slice inspection (Right-bottom `Tracks` and `Heatmap` panels) caused users to hunt across three surfaces (`Tallies`, `Tracks`/`Heatmap`, `Viewport`) and left disabled panels showing dead zeroed controls. Meanwhile, tracks are a diagnostic instrument rather than a tally (`scenario_validate.cpp`).
+- **Options considered**:
+  - Keep track recording and mesh setup in `Tallies` and add empty-state enable/jump links in `Tracks` and `Heatmap`.
+  - Move track recording into `Tracks` only and leave mesh setup in `Tallies`.
+  - Move **both** track recording (`enabled`, recorder caps, memory readout) into `Tracks` and mesh tally setup (`enabled`, species, mode, bounding box, voxels, max accumulators, dose table, edges, `Fit to geometry`, memory readout) into `Heatmap`, leaving `Tallies` focused purely on per-cell tallies (energy deposition and photon/neutron/electron flux and dose). Keep `ScenarioSection` / `problem_section()` compatible and add finer per-panel problem filters on `EditModel`.
+- **Choice**: Move both Track recording into `Tracks` and Mesh setup into `Heatmap` (each clearly separating scenario controls that require re-running from live display/slice controls).
+- **Reason**: Everything about a 3D overlay - enabling it, configuring it, viewing its output, and controlling how it renders - now lives in one place with zero cross-panel hunting.
+- **Decided by**: Lucas (2026-12-07).
+
+### D-010: Run parameter placement and unified adaptive `Run` / `Re-run` / `Restart with edits` button
+
+- **Question**: How should run settings (`Histories`, `Threads`, `Seed`, `Chunk`, `Memory Budget`) be organised between the Top Toolbar and the `Run` panel, and should `Run` and `Apply` remain two separate toolbar buttons?
+- **Context**: Previously `Histories` and `Threads` appeared only in the Top Toolbar while `Seed` and `Chunk` lived only in `Run`, and `Memory Budget` lived only in `Run` (read-only) and `Tools -> Settings...`. Meanwhile, after a run finished and the user edited the scenario, both `Run` and `Apply` became active side by side calling identical `start()` logic, and three always-visible chrome surfaces (Toolbar, Status Bar, `Run` panel) ticked duplicate live clocks.
+- **Options considered**:
+  - Keep `Run` and `Apply` separate and leave `Histories`/`Threads` in the Toolbar only.
+  - Put all 4 run settings in `Run` only and remove numeric inputs from the Top Toolbar.
+  - Keep all 4 run settings (`Histories`, `Threads`, `Seed`, `Chunk`) plus `Memory Budget` (with a `Settings...` link) together in `Run`, mirror `Histories` & `Threads` in the Top Toolbar, trim duplicated status/clocks across Toolbar and Status Bar, and collapse `Run` + `Apply` into one state-aware primary button (`Run` -> `Re-run` when finished and stale -> `Restart with edits` with confirmation while busy and stale).
+- **Choice**: Consolidate all 4 run settings + `Memory Budget` link in `Run`, mirror `Histories` & `Threads` in the Top Toolbar, trim chrome duplication, and unify `Run` + `Apply` into one state-aware primary button next to `Stop`.
+- **Reason**: Eliminates split run configuration and redundant identical `Run`/`Apply` buttons while keeping `Histories` and `Threads` one click away in the toolbar.
+- **Decided by**: Lucas (2026-12-07).
+
+### D-011: Persisted layout preset, 1-based UI cell numbering, and safe Stop shortcut
+
+- **Question**: (a) Should `Standard` keep `Viewport` + `Results` tabbed and persist the active `LayoutPreset` across restarts? (b) Should `Results` switch from 0-based to 1-based cell numbering? (c) Should bare `Esc` remain bound to Stop?
+- **Context**: `View -> Layout Preset` lost the user's `Split Analysis` / `3D Focus` selection on restart (`NseLayout` only saved `Version=3`), `Results` numbered cells `0..N-1` while `Geometry` and `validate()` numbered cells `1..N` (`Cell 1` in Results was shell 2 in Geometry), and pressing `Esc` to cancel an edit or clear selection could accidentally abort a running simulation.
+- **Options considered**:
+  - Switch `Standard` to vertically split `Viewport` + `Results`; switch `Geometry` to 0-based; keep `Esc` stopping runs.
+  - Keep `Standard` tabbed (`Viewport` + `Results`) while persisting `Preset=` in `[NseLayout][Data]` alongside `Version=3` (`kLayoutVersion == 3` unchanged); switch `Results` UI display indices to 1-based (`1..N`) while leaving CSV `cell` columns 0-based (`sim::report` / CLI byte-identity untouched); keep `Cmd+.` / `Ctrl+.` for Stop and free `Esc` for reverting text input, closing popups, and clearing voxel selection.
+- **Choice**: Keep `Standard` tabbed and persist `LayoutPreset` in `imgui.ini`, display 1-based cell numbers in `Results` (with CSV columns untouched), and use `Cmd+.` / `Ctrl+.` for Stop while freeing `Esc` for local UI cancellation.
+- **Reason**: Preserves a large default 3D viewport while remembering user layout preferences, eliminates off-by-one confusion between `Geometry` and `Results` without altering any CSV byte output, and prevents accidental simulation aborts on `Esc`.
+- **Decided by**: Lucas (2026-12-07).
+
+### D-012: Lightweight 3D viewport guides via opt-in `SceneView` data
+
+- **Question**: How much 3D spatial feedback (selected-voxel highlight, source marker, mesh bounds preview, XYZ axes triad) should be added to the viewport and where should guide geometry live?
+- **Context**: Clicking a voxel in the heatmap left no highlight in the 3D viewport and no Clear button (even though `RunController::clear_mesh_voxel()` already existed), and editing source coordinates or mesh bounding boxes gave no live 3D visual check prior to running.
+- **Options considered**:
+  - Add only a selected-voxel outline.
+  - Compute lightweight line-primitive guide data (`ViewportGuides`: selected-voxel highlight box, source marker + beam arrow, mesh bounding box, XYZ axes triad) inside GUI-free `nse_app_core` mapped through `RenderMapping`, rendered in `SceneView` via an opt-in setter so existing `CameraSmoke` pixel tests (which never upload guides) remain unaffected.
+- **Choice**: Include all four lightweight 3D guides (`selected_voxel`, `source`, `mesh_bounds`, `axes_triad`) via `app/core/viewport_guides.{hpp,cpp}` and opt-in `SceneView` rendering.
+- **Reason**: Gives immediate 3D visual confirmation while authoring sources/meshes and inspecting voxels, while keeping coordinate mapping inside `nse_app_core` and leaving existing `CameraSmoke` pixel assertions untouched.
+- **Decided by**: Lucas (2026-12-07).
+
