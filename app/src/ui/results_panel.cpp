@@ -398,7 +398,7 @@ bool ResultsPanel::draw(const EditModel &model, const RunController &controller,
         view.state == RunState::compiling
             ? "Compiling scenario..."
             : (view.state == RunState::cancelling
-                   ? "Simulation stopping - awaiting chunk completion..."
+                   ? "Simulation stopping at next history boundary..."
                    : "Simulation running - awaiting first completed chunk...");
     text_wrapped_colored(c.accent, "%s", headline);
     ImGui::Spacing();
