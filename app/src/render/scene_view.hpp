@@ -2,6 +2,7 @@
 
 #include "heatmap_view.hpp"
 #include "track_view.hpp"
+#include "viewport_guides.hpp"
 #include "viewport_input.hpp"
 
 #include <glad/gl.h>
@@ -76,6 +77,11 @@ public:
     heatmap_opacity_ = opacity;
   }
 
+  // Replace the optional 3D viewport guide lines (source marker, selected
+  // voxel, mesh bounding box, XYZ axes triad). Unchanged guide buffers are not
+  // re-uploaded, and guide vertices are excluded from track/heatmap counts.
+  bool set_guides(const ViewportGuides &guides);
+
   // Texture name stays stable, including storage resize after UI construction.
   // An invalid frame clears the picture. Hidden targets do no allocation.
   bool render(ViewportTarget target, const CameraFrame &frame);
@@ -119,6 +125,8 @@ private:
   GLuint vbo_ = 0;
   GLuint track_vao_ = 0;
   GLuint track_vbo_ = 0;
+  GLuint guide_vao_ = 0;
+  GLuint guide_vbo_ = 0;
   GLuint heatmap_vao_ = 0;
   GLuint heatmap_position_vbo_ = 0;
   GLuint heatmap_scalar_vbo_ = 0;
@@ -132,6 +140,7 @@ private:
   GLsizei drawn_heatmap_vertices_ = 0;
   GLsizei line_vertex_count_ = 0;
   GLsizei track_vertex_count_ = 0;
+  GLsizei guide_vertex_count_ = 0;
   // COUNTED SEPARATELY, and the pass draws only when they AGREE: the two
   // streams are uploaded independently, so a refused position buffer must clear
   // the picture rather than let a stale scalar count decide how much to draw.
@@ -139,6 +148,8 @@ private:
   GLsizei heatmap_scalar_count_ = 0;
   GraphicsLimits limits_;
   bool geometry_valid_ = true;
+  bool guide_valid_ = true;
+  std::vector<ViewportGuideLine> guide_lines_;
   std::string message_;
   std::string track_message_;
   std::string heatmap_message_;
@@ -152,6 +163,7 @@ private:
   TrackFadeUniform fade_;
   Shader shader_;
   Shader track_shader_;
+  Shader guide_shader_;
   Shader heatmap_shader_;
 };
 

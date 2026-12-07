@@ -172,43 +172,53 @@ framed by a persistent top simulation toolbar and bottom status bar.
 Use the **File** menu (`New`, `Open...`, `Open Recent`, `Save`, `Save As...`,
 `Revert to Saved`, `Export Results CSV...`) with native OS file dialogs (or a
 text-path modal when no desktop portal is active) to manage scenarios and CSV
-exports. Save and Save As verify that the scenario survives a canonical round
-trip before writing it, and closing with unsaved edits prompts to save or
-discard them. Press **Run** (`F5` / `Ctrl+R` / `Cmd+R`) to compile and run
-across all hardware cores by default (`threads = 0` in the GUI), **Stop**
-(`Esc` / `Ctrl+.` / `Cmd+.`) to cancel at the next chunk boundary while keeping
-prefix-exact partial results, or **Apply** to fast-abort and restart with edited
-parameters. `Results` presents *Overview*, *Cell Tallies*, and *Spectra*
+exports; unsaved edits are guarded across `New`, `Open`, `Open Recent`,
+`Revert to Saved`, and window close. Save and Save As verify that the scenario
+survives a canonical round trip before writing it, and Run/Save are blocked
+while any numeric input box holds unparsed text. Press the adaptive primary run
+button (**Run** / **Re-run** / **Restart with edits**, `F5` / `Ctrl+R` / `Cmd+R`,
+or the **Run** menu) to compile and run across all hardware cores by default
+(`threads = 0` in the GUI), or **Stop** (`Ctrl+.` / `Cmd+.`) to abort
+in-flight chunks at the next history boundary while keeping prefix-exact partial
+results (`Esc` cancels active input edits, closes popups, or clears voxel
+selection). `Results` presents *Overview*, *Cell Tallies* (with 1-based cell
+numbers matching `Geometry`, while CSV exports stay 0-based), and *Spectra*
 sub-tabs, live awaiting-chunk status during a run, and a stale-results notice
-after scenario edits.
+after physics/geometry scenario edits.
 
 In Viewport, left-drag to orbit; right-drag, middle-drag or Shift-left-drag to
-pan; use the wheel or trackpad scroll to zoom. A left click that does not drag
-or zoom selects the mesh voxel under the pointer, which the Heatmap panel then
-reports exactly (while a slice is actually drawn and the axis on screen is the
-one asked for, since a voxel is only an index into a particular plane). **Reset
-view** frames all selected shells, and the compact top bar provides quick toggles
-for **Preview** (editable working shells, hiding result overlays), **Tracks**,
-and **Heatmap**. Progress and pending edits behind a run picture keep your
-view; New, Open, Apply, and changing preview bounds reset the camera.
+pan; use the wheel or trackpad scroll to zoom; and choose **View** presets
+(`Iso`, `XY`, `XZ`, `YZ`) or **Reset view** to frame all selected shells. Opt-in
+3D guides show the source position (and pencil-beam arrow), mesh bounding box,
+selected voxel outline, and XYZ axes triad. A left click that does not drag or
+zoom selects the mesh voxel under the pointer and focuses `Heatmap` (while a
+slice is drawn and the axis on screen matches the requested axis), which the
+`Heatmap` panel reports exactly. The compact top bar provides quick toggles for
+**Preview** (editable working shells, disabling result overlay toggles),
+**Tracks**, and **Heatmap**. Progress and pending edits behind a run picture
+keep your view; New, Open, Restart, and changing preview bounds reset the
+camera.
 
-`Tracks` shows the recorded particle paths and what the picture is a part of.
-`Heatmap` draws the mesh slice over the shells: it owns the slice axis and
-index, the linear/log scale and its range, the colour legend, the slice's
-visibility and opacity, and the selected voxel's value, uncertainty, and (for an
-energy-binned mesh) its spectrum. The picture is capped at 65,536 displayed
+`Tracks` owns both particle-track recording setup (history/vertex caps and
+reserved memory) and the recorded-path view controls and inspection table.
+`Heatmap` owns mesh tally setup (`Fit to geometry`, bounds, voxel counts, dose
+table, and energy-bin generator) as well as the slice axis/index/coordinate
+controls, linear/log scale and range, colour legend, slice visibility/opacity,
+and the selected voxel's value, uncertainty, `Clear selection`, and (for an
+energy-binned mesh) per-bin spectrum. The displayed slice is capped at 65,536
 voxels per plane; a reduced picture says so, every drawn cell is an actual
-voxel's value, and CSV export stays full resolution. `Tallies` keeps the mesh
-specification a run is compiled from.
+voxel's value, and CSV export stays full resolution. `Tallies` focuses on
+per-cell deposition and photon/neutron/electron flux and dose tallies.
 
-Use **View -> Layout Preset** (`Standard`, `Split Analysis`, `3D Focus`) or
-**View -> Reset Layout** to arrange panels at any time; saved layouts older than
-the current panel set upgrade automatically once. **Tools -> Attenuation
-Calculator**, **View -> Performance Stats**, and **Tools -> Settings...** open
-on demand. Settings are persisted alongside `recent` in `settings.cfg` (memory
-budget ceiling, recent-file path override, VSync toggle defaulting to OFF for
-smooth interactive panning on Apple Silicon/OpenGL, maximum frame rate defaulting
-to the active monitor's refresh rate, and idle event-wait throttling).
+Use **View -> Layout Preset** (`Standard`, `Split Analysis`, `3D Focus`,
+persisted across restarts) or **View -> Reset Layout** to arrange panels at any
+time; saved layouts older than the current panel set upgrade automatically
+once. **Tools -> Attenuation Calculator**, **View -> Performance Stats**, and
+**Tools -> Settings...** (`Cmd+,` / `Ctrl+,`) open on demand. Settings are
+persisted alongside `recent` in `settings.cfg` (memory budget ceiling,
+recent-file path override, VSync toggle defaulting to OFF for smooth interactive
+panning on Apple Silicon/OpenGL, maximum frame rate defaulting to the active
+monitor's refresh rate, and idle event-wait throttling).
 
 `nse_app --frames 200 --camera-smoke` runs a bounded shell fixture, a synthetic
 track payload and a synthetic mesh slice through the viewport camera and

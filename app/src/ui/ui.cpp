@@ -365,9 +365,18 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
   bool preview_mode = controller.working_preview();
   bool show_tracks = tracks_panel_.display().visible;
   bool show_heatmap = heatmap_panel_.display().visible;
+  const RunInvariants *inv = controller.invariants();
+  ViewportOverlayControls viewport_controls{
+      &preview_mode,
+      &show_tracks,
+      &show_heatmap,
+      inv != nullptr && inv->has_tracks,
+      inv != nullptr && inv->has_mesh,
+      &pending_camera_preset_,
+  };
   count(kViewport,
         viewport_panel_.draw(scene_texture, limits, &panel_open_[kViewport],
-                             &preview_mode, &show_tracks, &show_heatmap));
+                             &viewport_controls));
   if(preview_mode != controller.working_preview())
     controller.show_working_preview(preview_mode);
   tracks_panel_.display().visible = show_tracks;
@@ -440,6 +449,11 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
     ImGui::SetWindowFocus("Heatmap");
     ImGui::SetWindowFocus("Viewport");
     pending_default_tabs_focus_ = false;
+  }
+  if(pending_focus_panel_ != nullptr)
+  {
+    ImGui::SetWindowFocus(pending_focus_panel_);
+    pending_focus_panel_ = nullptr;
   }
 
   frame_times_ms_[static_cast<size_t>(history_offset_)] =
@@ -1142,6 +1156,16 @@ void Ui::handle_shortcuts(bool data_loading, EditModel &model,
     if(controller.busy())
       controller.request_stop();
   }
+  else if(!text_active && !ImGui::IsAnyItemActive() &&
+          heatmap_panel_.view().selected.available)
+  {
+    const ImGuiIO &io = ImGui::GetIO();
+    if(!io.KeyCtrl && !io.KeyShift && !io.KeyAlt && !io.KeySuper &&
+       ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+      controller.clear_mesh_voxel();
+    }
+  }
 }
 
 void Ui::request_dirty_action(PendingDirtyAction action,
@@ -1792,5 +1816,18 @@ void Ui::cycle_focus()
 }
 
 void Ui::focus_viewport() { ImGui::SetWindowFocus("Viewport"); }
+
+void Ui::focus_heatmap()
+{
+  panel_open_[kHeatmap] = true;
+  pending_focus_panel_ = coverage_[kHeatmap].name;
+}
+
+std::optional<CameraPreset> Ui::take_camera_preset()
+{
+  const auto preset = pending_camera_preset_;
+  pending_camera_preset_.reset();
+  return preset;
+}
 
 } // namespace nse::app

@@ -565,4 +565,4 @@ Part 4: 3D Viewport guides, visual feedback, and full cross-platform verificatio
   - `nse_viewport_checks` (`focus`, `clipping`, `click`) passes untouched.
   - All local macOS, Linux Docker, lint, CI parity, and sanitiser checks pass.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done

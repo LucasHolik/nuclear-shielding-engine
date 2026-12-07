@@ -63,6 +63,23 @@ in vec4 v_color;
 out vec4 frag_color;
 void main() { frag_color = v_color; }
 )glsl";
+const char *kGuideVertexSrc = R"glsl(
+#version 330 core
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec4 a_color;
+uniform mat4 u_mvp;
+out vec4 v_color;
+void main() {
+    v_color = a_color;
+    gl_Position = u_mvp * vec4(a_pos, 1.0);
+}
+)glsl";
+const char *kGuideFragmentSrc = R"glsl(
+#version 330 core
+in vec4 v_color;
+out vec4 frag_color;
+void main() { frag_color = v_color; }
+)glsl";
 // The heatmap pass (Phase 9 G6f-D1). Two streams into one VAO: the cell corners
 // in render units, and the normalised ramp position plus which of the three
 // sample kinds it is.
@@ -124,6 +141,29 @@ bool representable_buffer(std::size_t vertices, std::size_t floats)
                  sizeof(float);
 }
 
+bool same_guide_line(const ViewportGuideLine &lhs, const ViewportGuideLine &rhs)
+{
+  return lhs.a == rhs.a && lhs.b == rhs.b && lhs.color == rhs.color;
+}
+
+bool append_guide_line(std::vector<float> &out, const ViewportGuideLine &line)
+{
+  for(float v : line.a)
+    if(!std::isfinite(v))
+      return false;
+  for(float v : line.b)
+    if(!std::isfinite(v))
+      return false;
+  for(float v : line.color)
+    if(!std::isfinite(v))
+      return false;
+  out.insert(out.end(), line.a.begin(), line.a.end());
+  out.insert(out.end(), line.color.begin(), line.color.end());
+  out.insert(out.end(), line.b.begin(), line.b.end());
+  out.insert(out.end(), line.color.begin(), line.color.end());
+  return true;
+}
+
 bool append_cylinder(std::vector<float> &out, const SceneCylinder &spec,
                      const RenderMapping &mapping)
 {
@@ -164,6 +204,7 @@ bool append_cylinder(std::vector<float> &out, const SceneCylinder &spec,
 SceneView::SceneView()
     : shader_(kVertexSrc, kFragmentSrc),
       track_shader_(kTrackVertexSrc, kTrackFragmentSrc),
+      guide_shader_(kGuideVertexSrc, kGuideFragmentSrc),
       heatmap_shader_(kHeatmapVertexSrc, kHeatmapFragmentSrc)
 {
   GLint texture = 0, renderbuffer = 0, viewport[2]{};
@@ -205,6 +246,19 @@ SceneView::SceneView()
   glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, stride,
                         reinterpret_cast<void *>(7 * sizeof(float)));
   glEnableVertexAttribArray(3);
+  glBindVertexArray(0);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  glGenVertexArrays(1, &guide_vao_);
+  glGenBuffers(1, &guide_vbo_);
+  glBindVertexArray(guide_vao_);
+  glBindBuffer(GL_ARRAY_BUFFER, guide_vbo_);
+  constexpr GLsizei guide_stride = static_cast<GLsizei>(7 * sizeof(float));
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, guide_stride,
+                        reinterpret_cast<void *>(0));
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, guide_stride,
+                        reinterpret_cast<void *>(3 * sizeof(float)));
+  glEnableVertexAttribArray(1);
   glBindVertexArray(0);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   // The heatmap's VAO draws from TWO buffers (Phase 9 F-D2):
@@ -263,6 +317,8 @@ SceneView::~SceneView()
   glDeleteVertexArrays(1, &vao_);
   glDeleteBuffers(1, &track_vbo_);
   glDeleteVertexArrays(1, &track_vao_);
+  glDeleteBuffers(1, &guide_vbo_);
+  glDeleteVertexArrays(1, &guide_vao_);
   glDeleteBuffers(1, &heatmap_position_vbo_);
   glDeleteBuffers(1, &heatmap_scalar_vbo_);
   glDeleteVertexArrays(1, &heatmap_vao_);
@@ -317,6 +373,55 @@ bool SceneView::set_track_segments(const TrackSegments &segments)
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   ++track_uploads_;
   return ok;
+}
+
+bool SceneView::set_guides(const ViewportGuides &guides)
+{
+  if(guide_valid_ && guides.lines.size() == guide_lines_.size() &&
+     std::equal(guides.lines.begin(), guides.lines.end(), guide_lines_.begin(),
+                same_guide_line))
+    return true;
+
+  constexpr std::size_t kFloatsPerLine = 14;
+  const std::size_t max_lines =
+      std::numeric_limits<std::size_t>::max() / kFloatsPerLine;
+  bool ok = guides.lines.size() <= max_lines &&
+            representable_buffer(guides.lines.size() * 2,
+                                 guides.lines.size() * kFloatsPerLine);
+  std::vector<float> vertices;
+  if(ok)
+  {
+    vertices.reserve(guides.lines.size() * kFloatsPerLine);
+    for(const auto &line : guides.lines)
+    {
+      if(!append_guide_line(vertices, line))
+      {
+        ok = false;
+        vertices.clear();
+        break;
+      }
+    }
+  }
+  if(!ok)
+  {
+    guide_vertex_count_ = 0;
+    guide_lines_.clear();
+    guide_valid_ = false;
+    glBindBuffer(GL_ARRAY_BUFFER, guide_vbo_);
+    glBufferData(GL_ARRAY_BUFFER, 0, nullptr, GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    return false;
+  }
+
+  guide_vertex_count_ = static_cast<GLsizei>(vertices.size() / 7);
+  guide_lines_ = guides.lines;
+  guide_valid_ = true;
+  glBindBuffer(GL_ARRAY_BUFFER, guide_vbo_);
+  glBufferData(GL_ARRAY_BUFFER,
+               static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
+               vertices.empty() ? nullptr : vertices.data(), GL_STATIC_DRAW);
+  glBindBuffer(GL_ARRAY_BUFFER, 0);
+  return true;
 }
 
 bool SceneView::set_heatmap_positions(const HeatmapPositions &positions)
@@ -478,6 +583,16 @@ bool SceneView::render(ViewportTarget target, const CameraFrame &frame)
       glBindVertexArray(track_vao_);
       glDrawArrays(GL_LINES, 0, track_vertex_count_);
       drawn_track_vertices_ = track_vertex_count_;
+      glDisable(GL_BLEND);
+    }
+    if(guide_vertex_count_ > 0)
+    {
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      guide_shader_.use();
+      guide_shader_.set_mat4("u_mvp", frame.mvp.data());
+      glBindVertexArray(guide_vao_);
+      glDrawArrays(GL_LINES, 0, guide_vertex_count_);
       glDisable(GL_BLEND);
     }
     // THE SLICE IS DRAWN LAST, WITH DEPTH WRITES OFF (Phase 9 F-D4). Shells,

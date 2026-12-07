@@ -1,22 +1,34 @@
 #pragma once
 
+#include "camera.hpp"
 #include "viewport_input.hpp"
 
 #include <array>
+#include <optional>
 #include <string>
 
 struct ImDrawList;
 
 namespace nse::app
 {
+
+struct ViewportOverlayControls
+{
+  bool *preview = nullptr;
+  bool *show_tracks = nullptr;
+  bool *show_heatmap = nullptr;
+  bool has_tracks = false;
+  bool has_mesh = false;
+  std::optional<CameraPreset> *preset_request = nullptr;
+};
+
 class ViewportPanel
 {
 public:
-  // Optional pointers keep headless viewport adapter tests backwards-compatible
-  // while allowing Ui to wire Preview, Tracks, and Heatmap quick toggles.
+  // Optional controls keep headless viewport adapter tests backwards-compatible
+  // while allowing Ui to wire Preview, Tracks, Heatmap, and camera presets.
   bool draw(unsigned int texture, GraphicsLimits limits, bool *p_open = nullptr,
-            bool *preview = nullptr, bool *show_tracks = nullptr,
-            bool *show_heatmap = nullptr);
+            ViewportOverlayControls *controls = nullptr);
   // Resolve blocking after every panel has had the chance to open a popup.
   // Focus is persistent platform state, not ImGui's one-frame loss event.
   ViewportRequest request(bool focused) const;
