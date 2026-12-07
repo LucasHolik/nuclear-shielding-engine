@@ -1428,3 +1428,45 @@ TEST_CASE("controller: request_stop retains prefix-exact RunResult",
   CHECK(cancelled_ctrl.frame()->neutron.flux ==
         prefix_ctrl.frame()->neutron.flux);
 }
+
+TEST_CASE("controller: request_stop halts a run even when all chunks are "
+          "already claimed",
+          "[app][controller][threads][committed]")
+{
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 1024;
+  controller.parameters().threads = 2;
+  REQUIRE(controller.start(nse_test_app::cask_scenario(2000)));
+  REQUIRE(nse_test_app::wait_compiling(controller));
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while(controller.busy() && std::chrono::steady_clock::now() < deadline)
+  {
+    controller.poll();
+    const nse::app::LiveRunView live = controller.live_view();
+    if(live.counts.chunks_claimed == 2 && live.counts.histories_simulated > 0)
+      break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  REQUIRE(controller.busy());
+  REQUIRE(controller.live_view().counts.chunks_claimed == 2);
+  REQUIRE(controller.live_view().counts.histories_simulated > 0);
+
+  controller.request_stop();
+  CHECK(controller.state() == RunState::cancelling);
+  CHECK(controller.live_view().cancelled);
+
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->cancelled);
+  CHECK(controller.result()->histories < 2000);
+  CHECK(controller.result()->histories % 1024 == 0);
+
+  const nse::app::LiveRunView finished = controller.live_view();
+  CHECK(finished.cancelled);
+  CHECK(finished.counts.histories_simulated == controller.result()->histories);
+  CHECK(finished.counts.histories_merged == controller.result()->histories);
+}

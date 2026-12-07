@@ -5101,9 +5101,10 @@ GUI NUMERIC ROUND-TRIP AND NON-BLOCKING RUN CONTROLLER (`app/core/`)
     `start()` without launching a compile thread (leaving prior results intact on
     parameter/budget refusal and clearing on validation failure). Calling
     `request_stop()` during `compiling` cancels the compile cleanly back to
-    `idle`; `request_apply()` and `discard_run()` cancel compilation or call
-    `async_.request_abort()` during transport, while `request_stop()` during
-    transport preserves `V-P9d` prefix-exact `request_cancel()`.
+    `idle`; `request_stop()`, `request_apply()`, and `discard_run()` all cancel
+    compilation or call `async_.request_abort()` during transport, stopping
+    workers at the next history boundary while keeping already-merged chunks as a
+    `V-P9d` prefix-exact result (`D-008`).
   - Status: `handled` (covered by `tests/app/test_run_controller.cpp` and
     `tests/app/test_results_export.cpp`).
 

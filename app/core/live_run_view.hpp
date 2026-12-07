@@ -45,6 +45,9 @@ struct LiveRunView
   RunState state = RunState::idle;
   bool compiling = false;
   bool apply_pending = false;
+  // True while stopping (`RunState::cancelling`) or when a finished run
+  // stopped short (`result->cancelled` / `progress.cancelled`).
+  bool cancelled = false;
   double live_elapsed_seconds = 0.0;
   sim::LiveProgress counts;
   RunRates simulated_rates;

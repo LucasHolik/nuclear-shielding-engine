@@ -309,9 +309,10 @@ or graphics dependencies.
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
 
 The controller takes a copy of the working scenario at start and compiles it
-off the UI thread. Edits cannot mutate a compiled run. Stop during transport
-requests prefix-exact cancellation; Apply and Discard request fast abort when
-discarding an in-flight run, or cancel an in-flight compilation cleanly.
+off the UI thread. Edits cannot mutate a compiled run. Stop, Apply, and Discard
+during transport all request cooperative fast abort (keeping already-merged
+chunks on Stop as a prefix-exact result, and discarding partial runs on Apply
+and Discard), or cancel an in-flight compilation cleanly.
 New and successful Open hide the discarded run while collection completes.
 Failed Open preserves the existing model and run. Export is
 refused while a run is in flight or has no successful collected result.

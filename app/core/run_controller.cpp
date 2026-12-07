@@ -625,9 +625,12 @@ LiveRunView RunController::build_live_view(const sim::Scenario *working) const
     view.counts.active_workers = 0;
   }
 
-  const bool cancelled = state_ == RunState::cancelling || progress_.cancelled;
+  if(result_.has_value())
+    view.cancelled = result_->cancelled;
+  else
+    view.cancelled = state_ == RunState::cancelling || progress_.cancelled;
   view.simulated_rates =
-      run_rates(view.counts, view.live_elapsed_seconds, cancelled);
+      run_rates(view.counts, view.live_elapsed_seconds, view.cancelled);
   view.merged_rates = run_rates(progress_);
   return view;
 }
@@ -644,7 +647,7 @@ void RunController::request_stop()
   }
   if(state_ != RunState::running && state_ != RunState::cancelling)
     return;
-  async_.request_cancel();
+  async_.request_abort();
   state_ = RunState::cancelling;
 }
 
