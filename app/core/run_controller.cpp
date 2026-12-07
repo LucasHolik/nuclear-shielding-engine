@@ -75,10 +75,11 @@ RunRates run_rates(const sim::LiveProgress &live, double elapsed_seconds,
                        elapsed_seconds, cancelled);
 }
 
-PrimaryRunControl resolve_primary_run_control(
-    bool data_loading, bool runnable, bool footprint_ok,
-    const std::string &footprint_message, bool any_box_error, bool busy,
-    bool apply_pending, bool has_compiled_run, bool results_stale)
+PrimaryRunControl
+resolve_primary_run_control(bool data_loading, bool runnable, bool footprint_ok,
+                            const std::string &footprint_message,
+                            bool any_box_error, bool busy, bool apply_pending,
+                            bool has_compiled_run, bool results_stale)
 {
   PrimaryRunControl out;
   if(busy && results_stale)

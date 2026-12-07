@@ -46,8 +46,7 @@ void draw_message(const NumberBox &box, const char *label,
 {
   if(box.message.empty())
     return;
-  const std::string text =
-      format_error_message(label, error_name, box.message);
+  const std::string text = format_error_message(label, error_name, box.message);
   const ThemeColors &c = theme_colors();
   ImGui::PushStyleColor(ImGuiCol_Text, c.error_red);
   ImGui::TextWrapped("%s", text.c_str());
@@ -372,10 +371,9 @@ void edges_editor(const BoxScope &boxes, const char *id, const char *tree_title,
                   ImFont *mono_font)
 {
   const std::size_t bins = edges.size() >= 2 ? edges.size() - 1 : 0;
-  const std::string tree_label = std::string(tree_title) + " (" +
-                                 std::to_string(bins) +
-                                 (bins == 1 ? " bin" : " bins") +
-                                 ")###edges_tree";
+  const std::string tree_label =
+      std::string(tree_title) + " (" + std::to_string(bins) +
+      (bins == 1 ? " bin" : " bins") + ")###edges_tree";
   ImGui::PushID(id);
   if(ImGui::TreeNode(tree_label.c_str()))
   {
@@ -403,10 +401,10 @@ void edges_editor(const BoxScope &boxes, const char *id, const char *tree_title,
     }
     if(ImGui::SmallButton("Add edge"))
     {
-      const double next = (edges.empty() || !std::isfinite(edges.back()) ||
-                           edges.back() <= 0.0)
-                              ? 1.0
-                              : edges.back() * 2.0;
+      const double next =
+          (edges.empty() || !std::isfinite(edges.back()) || edges.back() <= 0.0)
+              ? 1.0
+              : edges.back() * 2.0;
       edges.push_back(next);
     }
     if(remove_index < edges.size())
@@ -424,11 +422,11 @@ void edges_editor(const BoxScope &boxes, const char *id, const char *tree_title,
     if(begin_form_table("##gen_bins_table"))
     {
       form_label("Min MeV");
-      gen_edited |= double_box(boxes, min_key.c_str(), gen.min_MeV, mono_font,
-                               "Min MeV");
+      gen_edited |=
+          double_box(boxes, min_key.c_str(), gen.min_MeV, mono_font, "Min MeV");
       form_label("Max MeV");
-      gen_edited |= double_box(boxes, max_key.c_str(), gen.max_MeV, mono_font,
-                               "Max MeV");
+      gen_edited |=
+          double_box(boxes, max_key.c_str(), gen.max_MeV, mono_font, "Max MeV");
       form_label("N bins");
       gen_edited |=
           size_box(boxes, n_key.c_str(), gen.bins, mono_font, "N bins");

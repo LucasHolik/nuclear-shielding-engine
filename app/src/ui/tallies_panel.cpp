@@ -77,20 +77,18 @@ bool TalliesPanel::draw(EditModel &model, const UiFonts &fonts, bool *p_open)
   ImGui::Checkbox("Energy deposition", &tallies.deposition);
   flux_tally(boxes, "Photon flux", "photon", transport::ParticleType::photon,
              tallies.photon, photon_gen_, fonts.mono, nullptr);
-  flux_tally(boxes, "Neutron flux", "neutron",
-             transport::ParticleType::neutron, tallies.neutron, neutron_gen_,
-             fonts.mono,
+  flux_tally(boxes, "Neutron flux", "neutron", transport::ParticleType::neutron,
+             tallies.neutron, neutron_gen_, fonts.mono,
              neutrons_active
                  ? nullptr
                  : "Neutron transport is off in Physics & VR - this tally will "
                    "score zero.");
-  flux_tally(boxes, "Electron flux", "electron",
-             transport::ParticleType::electron, tallies.electron, electron_gen_,
-             fonts.mono,
-             electrons_active
-                 ? nullptr
-                 : "Coupling is Kerma in Physics & VR (and source is not "
-                   "electron/positron) - this tally will score zero.");
+  flux_tally(
+      boxes, "Electron flux", "electron", transport::ParticleType::electron,
+      tallies.electron, electron_gen_, fonts.mono,
+      electrons_active ? nullptr
+                       : "Coupling is Kerma in Physics & VR (and source is not "
+                         "electron/positron) - this tally will score zero.");
 
   ImGui::Spacing();
   text_wrapped_disabled(

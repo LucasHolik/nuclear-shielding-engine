@@ -1099,8 +1099,8 @@ TEST_CASE("edit model: mesh fit, energy edges, and dose table helpers",
   CHECK(nse::app::generate_energy_edges(1.0, 1.0, 4, false).empty());
   CHECK(nse::app::generate_energy_edges(1.0, 2.0, 0, false).empty());
   CHECK(nse::app::generate_energy_edges(1.0, 2.0, 4097, true).empty());
-  CHECK(nse::app::generate_energy_edges(
-            std::numeric_limits<double>::infinity(), 2.0, 4, false)
+  CHECK(nse::app::generate_energy_edges(std::numeric_limits<double>::infinity(),
+                                        2.0, 4, false)
             .empty());
   CHECK(nse::app::generate_energy_edges(
             1.0, std::numeric_limits<double>::quiet_NaN(), 4, true)

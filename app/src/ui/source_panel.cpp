@@ -56,9 +56,8 @@ struct AxisPreset
 };
 
 constexpr AxisPreset kAxisPresets[] = {
-    {"+X", 1.0, 0.0, 0.0},  {"-X", -1.0, 0.0, 0.0},
-    {"+Y", 0.0, 1.0, 0.0},  {"-Y", 0.0, -1.0, 0.0},
-    {"+Z", 0.0, 0.0, 1.0},  {"-Z", 0.0, 0.0, -1.0},
+    {"+X", 1.0, 0.0, 0.0},  {"-X", -1.0, 0.0, 0.0}, {"+Y", 0.0, 1.0, 0.0},
+    {"-Y", 0.0, -1.0, 0.0}, {"+Z", 0.0, 0.0, 1.0},  {"-Z", 0.0, 0.0, -1.0},
 };
 
 } // namespace
@@ -135,12 +134,10 @@ bool SourcePanel::draw(EditModel &model, const UiFonts &fonts, bool *p_open)
     }
     else
     {
-      form_label("Watt a (MeV)",
-                 "p(E) = C exp(-E / a) sinh(sqrt(b E))");
+      form_label("Watt a (MeV)", "p(E) = C exp(-E / a) sinh(sqrt(b E))");
       double_box(boxes, "##watt_a", source.watt_a_MeV, fonts.mono, "Watt a");
 
-      form_label("Watt b (1/MeV)",
-                 "p(E) = C exp(-E / a) sinh(sqrt(b E))");
+      form_label("Watt b (1/MeV)", "p(E) = C exp(-E / a) sinh(sqrt(b E))");
       double_box(boxes, "##watt_b", source.watt_b_per_MeV, fonts.mono,
                  "Watt b");
 
@@ -170,9 +167,9 @@ bool SourcePanel::draw(EditModel &model, const UiFonts &fonts, bool *p_open)
     if(std::isfinite(source.watt_a_MeV) && source.watt_a_MeV > 0.0 &&
        std::isfinite(source.watt_b_per_MeV) && source.watt_b_per_MeV >= 0.0)
     {
-      const double e_mean =
-          1.5 * source.watt_a_MeV +
-          0.25 * source.watt_a_MeV * source.watt_a_MeV * source.watt_b_per_MeV;
+      const double e_mean = 1.5 * source.watt_a_MeV + 0.25 * source.watt_a_MeV *
+                                                          source.watt_a_MeV *
+                                                          source.watt_b_per_MeV;
       if(std::isfinite(e_mean))
         text_wrapped_disabled("Mean energy E_mean = %.4g MeV", e_mean);
     }
@@ -256,16 +253,14 @@ bool SourcePanel::draw(EditModel &model, const UiFonts &fonts, bool *p_open)
         boxes.erase_prefix("##dir_");
       }
     }
-    const double norm =
-        std::sqrt(source.direction.x * source.direction.x +
-                  source.direction.y * source.direction.y +
-                  source.direction.z * source.direction.z);
+    const double norm = std::sqrt(source.direction.x * source.direction.x +
+                                  source.direction.y * source.direction.y +
+                                  source.direction.z * source.direction.z);
     if(std::isfinite(norm) && norm > 0.0)
     {
-      text_wrapped_disabled("Normalised: (%.4g, %.4g, %.4g)",
-                            source.direction.x / norm,
-                            source.direction.y / norm,
-                            source.direction.z / norm);
+      text_wrapped_disabled(
+          "Normalised: (%.4g, %.4g, %.4g)", source.direction.x / norm,
+          source.direction.y / norm, source.direction.z / norm);
     }
     else
     {

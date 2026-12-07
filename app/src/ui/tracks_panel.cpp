@@ -234,13 +234,12 @@ bool TracksPanel::draw(EditModel &model, RunController &controller,
         sim::run_footprint(model.scenario(), controller.options());
     if(tracks.enabled)
     {
-      text_wrapped_disabled(
-          "Reserved: %s/copy (%s across %llu copies)",
-          format_bytes(per_copy).c_str(),
-          format_bytes(run.track_bytes_per_copy *
-                       static_cast<double>(run.copies))
-              .c_str(),
-          static_cast<unsigned long long>(run.copies));
+      text_wrapped_disabled("Reserved: %s/copy (%s across %llu copies)",
+                            format_bytes(per_copy).c_str(),
+                            format_bytes(run.track_bytes_per_copy *
+                                         static_cast<double>(run.copies))
+                                .c_str(),
+                            static_cast<unsigned long long>(run.copies));
     }
     else
     {
@@ -300,10 +299,9 @@ bool TracksPanel::draw(EditModel &model, RunController &controller,
   if(view.picture == TrackPicture::recording_off)
   {
     ImGui::TextWrapped(
-        "%s",
-        tracks.enabled
-            ? "The compiled run did not record tracks. Re-run to record."
-            : "The compiled run did not record tracks.");
+        "%s", tracks.enabled
+                  ? "The compiled run did not record tracks. Re-run to record."
+                  : "The compiled run did not record tracks.");
   }
   else
   {
@@ -443,10 +441,10 @@ bool TracksPanel::draw(EditModel &model, RunController &controller,
   if(selected_track_row_.has_value() && *selected_track_row_ < view.rows.size())
   {
     const TrackRow &sel = view.rows[*selected_track_row_];
-    text_wrapped_disabled(
-        "Selected #%zu: history %llu (%s, %zu vertices, %s)",
-        *selected_track_row_, static_cast<unsigned long long>(sel.history),
-        sel.species_name, sel.vertices, sel.end_reason);
+    text_wrapped_disabled("Selected #%zu: history %llu (%s, %zu vertices, %s)",
+                          *selected_track_row_,
+                          static_cast<unsigned long long>(sel.history),
+                          sel.species_name, sel.vertices, sel.end_reason);
     if(ImGui::SmallButton("Clear selection##tracks_clear_row"))
       selected_track_row_.reset();
   }

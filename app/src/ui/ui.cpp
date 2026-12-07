@@ -305,8 +305,9 @@ bool Ui::has_any_input_errors(const EditModel &model)
          tracks_panel_.has_input_errors(model);
 }
 
-PrimaryRunControl Ui::compute_primary_run_control(
-    bool data_loading, const EditModel &model, const RunController &controller)
+PrimaryRunControl
+Ui::compute_primary_run_control(bool data_loading, const EditModel &model,
+                                const RunController &controller)
 {
   const std::string over_budget = controller.refuse_footprint(model.scenario());
   return resolve_primary_run_control(
@@ -391,9 +392,9 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
   bool export_csv_requested = false;
   bool results_run_requested = false;
   bool results_focus_tallies = false;
-  const char *stale_run_label =
-      run_ctl.action == PrimaryRunAction::restart ? "Restart with edits"
-                                                  : "Re-run";
+  const char *stale_run_label = run_ctl.action == PrimaryRunAction::restart
+                                    ? "Restart with edits"
+                                    : "Re-run";
   count(kResults,
         results_panel_.draw(model, controller, fonts_, &export_csv_requested,
                             &panel_open_[kResults], &results_run_requested,
@@ -411,9 +412,8 @@ void Ui::draw(unsigned int scene_texture, GraphicsLimits limits,
                              run_ctl.enabled, run_ctl.label));
   count(kSource, source_panel_.draw(model, fonts_, &panel_open_[kSource]));
   bool physics_focus_geometry = false;
-  count(kPhysics,
-        physics_panel_.draw(model, fonts_, &panel_open_[kPhysics],
-                            &physics_focus_geometry));
+  count(kPhysics, physics_panel_.draw(model, fonts_, &panel_open_[kPhysics],
+                                      &physics_focus_geometry));
   if(physics_focus_geometry)
     focus_panel(kGeometry);
 
