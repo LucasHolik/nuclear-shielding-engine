@@ -5,7 +5,7 @@ Developer helper scripts, in two languages by platform:
 - **`.sh` — Linux and macOS.** POSIX tools, bash 3.2-safe, so they run on
   Apple's stock `/bin/bash` as well as Linux bash 4/5. They do **not** run on
   Windows, and nothing here asks you to find a bash for one.
-- **`.bat` — Windows.** `build.bat`, `ci-windows.bat` and `ci-linux-docker.bat`
+- **`.bat` — Windows.** `build.bat`, `build_and_test.bat`, `ci-windows.bat` and `ci-linux-docker.bat`
   are the Windows counterparts. Between them a Windows box can do everything
   the `.sh` scripts do except the macOS jobs, which need a Mac.
 
@@ -27,7 +27,8 @@ ORDER has one more copy there; [`lint/README.md`](lint/README.md) says why.)
 
 | Task                        | Linux / macOS         | Windows                  |
 | --------------------------- | --------------------- | ------------------------ |
-| Build + test in one step    | `build.sh`            | `build.bat`              |
+| Configure + build only      | `build.sh`            | `build.bat`              |
+| Configure + build + test    | `build_and_test.sh`   | `build_and_test.bat`     |
 | The Linux CI jobs, natively | `ci-linux.sh`         | —                        |
 | The Linux CI jobs, container| `ci-linux-docker.sh`  | `ci-linux-docker.bat`    |
 | The macOS CI jobs           | `ci-mac.sh` (Mac)     | — (needs a Mac)          |
@@ -37,24 +38,25 @@ ORDER has one more copy there; [`lint/README.md`](lint/README.md) says why.)
 | Prepare an agent's cloud container (once per container) | [`agents/setup-cloud-env.sh`](agents/README.md) | — |
 | The thread-safety checks, without the rest of `lint` | `lint/check_thread_safety_all.py` (Linux) — or `thread-safety-docker.sh` (any host with Docker, and what a Mac needs to get CI's answer) | `thread-safety-docker.bat` |
 
-## `build.sh` — configure, build, and test in one step (Linux and macOS)
+## `build.sh` and `build_and_test.sh` (Linux and macOS)
 
-> **On Windows use [`build.bat`](#buildbat--configure-build-and-test-in-one-step-windows)**,
-> which does the same job through MSVC. `build.sh` is bash and is not intended
-> to be run on Windows even where a bash exists — the two differ in more than
-> syntax (see the `build.bat` section for why one build tree, not two).
+> **On Windows use [`build.bat` and `build_and_test.bat`](#buildbat-and-build_and_testbat-windows)**,
+> which do the same job through MSVC. The `.sh` scripts use bash and are not
+> intended to be run on Windows even where a bash exists: the two differ in more
+> than syntax (see the `build.bat` section for why one build tree, not two).
 
-One-shot wrapper around the flow in the top-level README: **configure
-(CMake/FetchContent) → build (parallel) → ctest**. It builds out-of-source
-(`build*/` is gitignored), locates the repo root itself (run it from anywhere),
-and uses **all CPU cores** by default (`nproc` on Linux, `sysctl -n hw.ncpu`
-on macOS).
+`build.sh` configures (CMake/FetchContent) and builds in parallel (without
+running `ctest`); `build_and_test.sh` delegates configure and build to `build.sh`
+and then runs `ctest`. Both build out-of-source (`build*/` is gitignored), locate
+the repo root themselves (run from anywhere), and use **all CPU cores** by
+default (`nproc` on Linux, `sysctl -n hw.ncpu` on macOS).
 
 ```sh
-./scripts/build.sh                    # Release, engine + app + tests, all cores
+./scripts/build.sh                    # Release: configure + build all cores
+./scripts/build_and_test.sh           # Release: configure + build + ctest
 ./scripts/build.sh --debug            # Debug: assertions on (energy-conservation audit)
 ./scripts/build.sh --no-app           # engine + tests only; no GUI deps fetched
-./scripts/build.sh --clean --werror   # fresh, warnings-as-errors (matches CI)
+./scripts/build_and_test.sh --clean --werror  # fresh build + ctest, warnings-as-errors
 ./scripts/build.sh --run              # build, then launch the GUI app
 ./scripts/build.sh --help             # full option list
 ```
@@ -64,30 +66,32 @@ on macOS).
 | `-d, --debug`       | Debug build (assertions on, incl. per-history energy-conservation audit). Uses `build-debug/`. |
 | `-r, --release`     | Release build (default).                                                                       |
 | `--no-app`          | Engine + tests only (`-DNSE_BUILD_APP=OFF`); GUI deps are never fetched.                       |
-| `--no-tests`        | Skip building/running the Catch2 suite.                                                        |
+| `--no-tests`        | Skip building the Catch2 suite (and skip `ctest` in `build_and_test.sh`).                      |
 | `--werror`          | Warnings-as-errors (`-DNSE_WERROR=ON`), as CI runs.                                            |
 | `-c, --clean`       | Delete the build dir first (fresh configure + re-fetch).                                       |
 | `-j, --jobs N`      | Parallel job count (default: all cores).                                                       |
 | `-b, --build-dir D` | Build directory (default: `build`, or `build-debug` for `--debug`).                            |
-| `--run`             | Launch the GUI app after a successful build.                                                   |
+| `--run`             | Launch the GUI app after a successful build (and after `ctest` in `build_and_test.sh`).        |
 | `-v, --verbose`     | Verbose compiler command lines.                                                                |
 
-Exit status is nonzero if any step (configure/build/test) fails.
+Exit status is nonzero if any step fails.
 
-## `build.bat` — configure, build, and test in one step (Windows)
+## `build.bat` and `build_and_test.bat` (Windows)
 
-The Windows counterpart of `build.sh`: same flow (**configure → build →
-ctest**), same option names, MSVC instead of GCC/Clang. Needs **MSVC** ("Desktop
-development with C++") and **`cmake` on `PATH`** — Visual Studio ships a cmake
+The Windows counterparts of `build.sh` (configure + build) and
+`build_and_test.sh` (configure + build + `ctest`), with the same option names
+and MSVC instead of GCC/Clang. Needs **MSVC** ("Desktop development with C++")
+and **`cmake` on `PATH`**: Visual Studio ships a cmake
 but puts it on `PATH` only inside a *Developer Command Prompt*, so from an
 ordinary cmd or PowerShell either open that prompt or install cmake separately
 (`scoop install cmake`, winget, choco, or `pip install cmake`).
 
 ```bat
-scripts\build.bat                     :: Release, engine + app + tests, all cores
+scripts\build.bat                     :: Release: configure + build, all cores
+scripts\build_and_test.bat            :: Release: configure + build + ctest
 scripts\build.bat --debug             :: Debug: assertions on (energy audit)
 scripts\build.bat --no-app            :: engine + tests only; no GUI deps fetched
-scripts\build.bat --clean --werror    :: fresh, warnings-as-errors (matches CI)
+scripts\build_and_test.bat --clean --werror  :: fresh build + ctest, warnings-as-errors
 scripts\build.bat --run               :: build, then launch the GUI app
 scripts\build.bat --help              :: full option list
 ```

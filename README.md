@@ -123,16 +123,19 @@ day.
 
 ## Build, test, run
 
-`scripts/build.sh` (Linux and macOS) and `scripts\build.bat` (Windows) run the
-whole configure → build → test sequence in parallel across all cores:
+`scripts/build.sh` (Linux and macOS) and `scripts\build.bat` (Windows) configure
+and build in parallel across all cores, while `scripts/build_and_test.sh` and
+`scripts\build_and_test.bat` also run `ctest` afterwards:
 
 ```sh
-./scripts/build.sh          # Release: engine + app + tests, then ctest
-./scripts/build.sh --run    # ...and launch the GUI afterwards
+./scripts/build.sh             # Release: configure + build engine, app, tests
+./scripts/build_and_test.sh    # Release: configure + build + ctest
+./scripts/build.sh --run       # ...and launch the GUI afterwards
 ```
 
 ```bat
 scripts\build.bat
+scripts\build_and_test.bat
 scripts\build.bat --run
 ```
 
@@ -374,7 +377,7 @@ statistical-compatibility gate; these drivers supply only the converged numbers.
 ## Headless / engine-only mode
 
 ```sh
-./scripts/build.sh --no-app   # or, the explicit commands:
+./scripts/build_and_test.sh --no-app   # or, the explicit commands:
 
 cmake -B build -DNSE_BUILD_APP=OFF
 cmake --build build
