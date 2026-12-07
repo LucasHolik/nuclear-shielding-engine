@@ -256,7 +256,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols libdbus-1-dev pkg-config
       # runner.arch is in the key, not just runner.os. Without it the x86-64
       # and arm64 runners of one OS share a cache entry and hand each other
       # object files for the wrong architecture.
@@ -439,7 +439,7 @@ jobs:
       - name: Install Linux GLFW build deps + xvfb + software GL
         run: |
           sudo apt-get update
-          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri
+          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols libdbus-1-dev pkg-config xvfb libgl1-mesa-dri
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:
@@ -753,7 +753,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols
+          sudo apt-get install -y xorg-dev libwayland-dev libxkbcommon-dev wayland-protocols libdbus-1-dev pkg-config
       - name: Cache FetchContent deps
         uses: actions/cache@v4
         with:

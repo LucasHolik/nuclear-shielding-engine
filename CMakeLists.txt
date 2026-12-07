@@ -317,6 +317,7 @@ if(NSE_BUILD_APP)
   include(cmake/glfw.cmake)
   include(cmake/imgui.cmake)
   include(cmake/implot.cmake)
+  include(cmake/nfd.cmake)
   add_subdirectory(app)
 endif()
 

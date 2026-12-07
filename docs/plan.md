@@ -429,7 +429,7 @@ Part 1: Engine live intra-chunk progress and cooperative fast-abort seam
   - Full C++ suite (Release + Debug), `ctest -L threads` (TSan-ready), and
     `check_thread_safety_all.py` pass with zero regressions.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 
 Part 2: Non-blocking `RunController`, `AsyncDataLoader`, default `threads = 0`, and clean numeric display
 ----------------------------------------------------------------------------------------------------------
@@ -526,7 +526,7 @@ Part 2: Non-blocking `RunController`, `AsyncDataLoader`, default `threads = 0`, 
     `tests/app/test_file_model.cpp`, `tests/app/test_results_export.cpp`
     (assertions expecting synchronous post-`start()` compilation updated to
     poll through `compiling`).
-- **Status**: todo
+- **Status**: done
 
 Part 3: Persisted Settings and Adaptive Frame Pacing (`FW-9` + `FW-10`)
 -----------------------------------------------------------------------
@@ -605,7 +605,7 @@ Part 3: Persisted Settings and Adaptive Frame Pacing (`FW-9` + `FW-10`)
     100% deterministic and never read/write user settings.
   - All headless tests and `app-smoke` pass.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 
 Part 4: Native OS file dialogs (`D-005`), bundled fonts, theme, and HiDPI (`D-006`)
 ------------------------------------------------------------------------------------
@@ -682,7 +682,7 @@ Part 4: Native OS file dialogs (`D-005`), bundled fonts, theme, and HiDPI (`D-00
   - `THIRD_PARTY.md`, `.gitattributes`, `README.md`, `docker/Dockerfile`, and
     `ci.yml` are all in sync; `NSE_WERROR=ON` builds cleanly.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 
 Part 5: Three-zone workstation layout, persistent chrome, menus, and Settings modal
 ------------------------------------------------------------------------------------
@@ -783,7 +783,7 @@ Part 5: Three-zone workstation layout, persistent chrome, menus, and Settings mo
 - **Existing tests affected** (approved 2026-12-04, listed at top of section):
   - `tests/process/check_app_draws_result_rules.cmake` (`MIN_FRAMES` floor
     updated from `56` to `41` to match 9 docked panels).
-- **Status**: todo
+- **Status**: done
 
 Part 6: Individual panel overhaul, live in-flight states, inline validation, and polish
 ---------------------------------------------------------------------------------------
@@ -879,5 +879,5 @@ Part 6: Individual panel overhaul, live in-flight states, inline validation, and
   - Full test suite, linters, thread-safety check, CI parity, and all 4
     `app-smoke` arms pass.
 - **Existing tests affected**: none.
-- **Status**: todo
+- **Status**: done
 

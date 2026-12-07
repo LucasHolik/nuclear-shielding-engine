@@ -82,6 +82,7 @@
 // - which is the property the sequence was written for.
 
 #include "budget.hpp"
+#include "live_run_view.hpp"
 #include "results_export.hpp"
 #include "run_snapshot.hpp"
 #include "run_state.hpp"
@@ -94,12 +95,16 @@
 #include "nse/sim/scenario.hpp"
 #include "nse/sim/simulation.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 
 namespace nse::app
 {
@@ -117,14 +122,13 @@ namespace nse::app
 // two numbers with one meaning the moment a panel can. They are the model's
 // fields now, and the Run panel's two boxes write them there.
 //
-// THE DEFAULTS ARE THE ENGINE'S, READ RATHER THAN TRANSCRIBED. `chunk` selects
-// the summation order and 1024 is a compatibility constant (run_options.hpp),
-// so an app defaulting elsewhere would disagree with `nse_cli` at exactly the
-// settings G5c's byte-identity case compares - and a literal here would be a
-// second copy of the number that says so.
+// The defaults are D-004's: `threads = 0` uses all available cores in the GUI
+// (while `sim::RunOptions{}.threads == 1` and `nse_cli` stay unchanged), and
+// `chunk` keeps the engine's compatibility constant (1024) so summation order
+// matches `nse_cli`.
 struct RunParameters
 {
-  unsigned threads = sim::RunOptions{}.threads;
+  unsigned threads = 0;
   std::uint64_t chunk = sim::RunOptions{}.chunk;
 };
 
@@ -165,32 +169,6 @@ struct RunParameters
 std::string refuse_parameters(const RunParameters &parameters,
                               const sim::Scenario &scenario);
 
-// What a progress line says beyond the raw counters. Every field is derived
-// here and none of it in a panel (G5-D2), including the two degenerate inputs
-// a live run really does present: nothing merged yet, and a run whose clock has
-// not moved.
-struct RunRates
-{
-  // 0..1, clamped. A run of NO histories reads 1.0: it is complete the moment
-  // it starts, and a bar sitting at zero would say the opposite.
-  double fraction = 0.0;
-  // False until something has merged AND the clock has moved - a rate over
-  // zero histories or zero seconds is not a slow run, it is no measurement.
-  bool rate_available = false;
-  double histories_per_second = 0.0;
-  // False when there is no rate, when the run is already done, and when a
-  // cancel has landed: claiming has stopped, so the histories still outstanding
-  // are never going to run and a time to their completion is a number nothing
-  // produced.
-  bool eta_available = false;
-  double eta_seconds = 0.0;
-};
-
-// NOT A TIME BASE (G2-O7): this reads `progress.seconds`, which is the run's
-// own wall clock, and never counts callbacks or treats two of them as an
-// interval.
-RunRates run_rates(const sim::RunProgress &progress);
-
 // Seconds as a panel shows them: "0.4 s", "12 s", "3m 07s", "2h 05m". Here
 // rather than in the panel for G5-D2's reason - it is divmod arithmetic, which
 // is the half of "format" that can be wrong.
@@ -213,6 +191,10 @@ public:
   RunController(const RunController &) = delete;
   RunController &operator=(const RunController &) = delete;
 
+  // Update the DataSet handle when idle (for example when startup
+  // AsyncDataLoader finishes). Ignored while busy().
+  void set_data(std::shared_ptr<const data::DataSet> data);
+
   // --- the three the frame loop calls; none of them throws ------------------
 
   // Collect a run that has ended, and take the newest published snapshot.
@@ -231,13 +213,15 @@ public:
   // kept beside it.
   bool start(sim::Scenario scenario);
 
-  // Raise the cancel flag. Returns in the frame it is called in; the run ends
-  // on the next chunk boundary and `poll()` collects it then.
+  // Raise the cooperative abort flag (`AsyncRun::request_abort()`). Returns in
+  // the frame it is called in; workers stop at the next history boundary while
+  // keeping every already-merged chunk as a bit-exact prefix (V-P9d), and
+  // `poll()` collects the run then.
   //
-  // AND IT CANCELS AN OUTSTANDING APPLY, because after `request_apply()` has
-  // raised the flag the restart is the only part of that press still to happen:
-  // a Stop that left it standing would be a button whose press is followed by
-  // the run starting again.
+  // Also cancels any outstanding Apply or background `compile()`, because after
+  // `request_apply()` has raised the flag the restart is the only part of that
+  // press still to happen: a Stop that left it standing would be a button
+  // whose press is followed by the run starting again.
   void request_stop();
 
   // Apply while running (G5-D5, G5d-D1): cancel the run in flight and start
@@ -323,6 +307,16 @@ public:
   // count a start() asked for.
   const sim::RunProgress &progress() const { return progress_; }
   RunRates rates() const { return run_rates(progress_); }
+
+  // True when a run is compiled/active or finished and `working` differs from
+  // that run's scenario. False when idle or after a failed/discarded compile.
+  bool results_stale(const sim::Scenario &working) const;
+
+  // Live snapshot of run state, ticking elapsed clock, intra-chunk vs merged
+  // counts, and both simulated/merged rates. The overload taking `working`
+  // populates `stale` via results_stale(working).
+  LiveRunView live_view() const;
+  LiveRunView live_view(const sim::Scenario &working) const;
 
   // The frame the UI owns right now, or null before the first callback of the
   // first run. It is the UI thread's for as long as it holds it (G5-D3's
@@ -474,6 +468,12 @@ public:
   std::uint64_t refreshes() const { return refreshes_; }
 
 private:
+  // Finalise a finished background compilation inside poll(). Never throws.
+  void finish_compile();
+
+  // Build LiveRunView, optionally populating `stale` against `working`.
+  LiveRunView build_live_view(const sim::Scenario *working) const;
+
   // Collect a finished worker: wait(), and turn its result or its exception
   // into a state and a message. Never throws.
   void collect();
@@ -584,14 +584,26 @@ private:
   // caller has to know which of the two it is holding.
   bool in_flight_ = false;
 
+  // Background compilation state (UI thread joins via compile_thread_).
+  bool compiling_ = false;
+  bool compile_cancel_ = false;
+  bool has_compiled_scenario_ = false;
+  sim::Scenario compiled_scenario_;
+  std::chrono::steady_clock::time_point run_started_at_{};
+  std::atomic<bool> compile_done_{false};
+  std::unique_ptr<sim::RunSetup> compile_result_;
+  std::exception_ptr compile_error_;
+
   // DECLARATION ORDER IS DESTRUCTION ORDER, REVERSED, AND THAT IS THE POINT.
-  // The worker writes through the setup and calls into the publisher, so the
-  // AsyncRun must be destroyed - cancelled and joined - before either of them
-  // goes away. Declaring it last is what makes that a property of the class
-  // rather than a rule in a comment somewhere else.
+  // `compile_thread_` reads `data_` and writes `compile_result_` and
+  // `compile_error_`; `async_` writes through `setup_` and calls into
+  // `publisher_`. Both workers are declared last (and explicitly
+  // aborted/joined in ~RunController()) so neither can outlive the objects
+  // they touch.
   std::unique_ptr<sim::RunSetup> setup_;
   std::unique_ptr<SnapshotPublisher> publisher_;
   sim::AsyncRun async_;
+  std::thread compile_thread_;
 };
 
 } // namespace nse::app

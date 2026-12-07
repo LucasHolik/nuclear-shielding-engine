@@ -110,6 +110,55 @@ public:
                            const transport::Instrumentation &instruments) = 0;
 };
 
+// Plain value snapshot of intra-chunk progress and worker state, read from
+// LiveCounters::snapshot() without taking the merge lock.
+struct LiveProgress
+{
+  std::uint64_t histories_simulated = 0;
+  std::uint64_t histories_merged = 0;
+  std::uint64_t histories_requested = 0;
+  std::uint64_t chunks_claimed = 0;
+  std::uint64_t chunks_merged = 0;
+  std::uint64_t chunks_total = 0;
+  unsigned active_workers = 0;
+};
+
+// Non-copyable atomic counters owned by the caller or AsyncRun, updated from
+// worker threads and polled concurrently by a UI thread. `histories_merged`
+// and `chunks_merged` pair release/acquire with drain() so snapshot() observes
+// simulated >= merged and claimed >= merged even under thread preemption.
+struct LiveCounters
+{
+  LiveCounters() = default;
+  LiveCounters(const LiveCounters &) = delete;
+  LiveCounters &operator=(const LiveCounters &) = delete;
+  LiveCounters(LiveCounters &&) = delete;
+  LiveCounters &operator=(LiveCounters &&) = delete;
+
+  std::atomic<std::uint64_t> histories_simulated{0};
+  std::atomic<std::uint64_t> histories_merged{0};
+  std::atomic<std::uint64_t> chunks_claimed{0};
+  std::atomic<std::uint64_t> chunks_merged{0};
+  std::atomic<std::uint64_t> chunks_total{0};
+  std::atomic<std::uint64_t> histories_requested{0};
+  std::atomic<unsigned> active_workers{0};
+
+  LiveProgress snapshot() const noexcept
+  {
+    LiveProgress p;
+    // Acquire the merged counts BEFORE reading simulated/claimed so every
+    // history and chunk folded into the master is visible in the totals.
+    p.histories_merged = histories_merged.load(std::memory_order_acquire);
+    p.histories_simulated = histories_simulated.load(std::memory_order_relaxed);
+    p.histories_requested = histories_requested.load(std::memory_order_relaxed);
+    p.chunks_merged = chunks_merged.load(std::memory_order_acquire);
+    p.chunks_claimed = chunks_claimed.load(std::memory_order_relaxed);
+    p.chunks_total = chunks_total.load(std::memory_order_relaxed);
+    p.active_workers = active_workers.load(std::memory_order_relaxed);
+    return p;
+  }
+};
+
 struct RunOptions
 {
   // Histories per chunk - the unit of work AND the summation order (G2-D3).
@@ -150,6 +199,16 @@ struct RunOptions
   // that wants a deterministic cadence at one thread asks for - above one
   // thread the cadence is a race whatever this is set to (G2-O7).
   double observer_interval_seconds = 0.25;
+
+  // Optional live intra-chunk counters; null means zero overhead for callers
+  // that only observe merged chunks. The object must outlive the run.
+  LiveCounters *live = nullptr;
+
+  // Optional cooperative fast-abort flag, distinct from `cancel`. Polled
+  // before each claim and at the top of each history iteration inside a chunk;
+  // when raised, workers discard incomplete chunk partials without merging and
+  // exit promptly. The flag is the caller's and must outlive the run.
+  const std::atomic<bool> *abort = nullptr;
 };
 
 } // namespace nse::sim

@@ -155,7 +155,8 @@ TEST_CASE("run scene survives pending edits and shares the snapshot identity",
   CHECK(controller.scene_selection(preview).geometry == &preview);
   CHECK_FALSE(controller.scene_selection(preview).overlays_allowed);
   REQUIRE(controller.start(scenario));
-  REQUIRE(controller.run_scene() != nullptr); // available before poll/callback
+  REQUIRE(wait_compiling(controller));
+  REQUIRE(controller.run_scene() != nullptr); // available after compile poll
   const auto id = controller.run_scene()->id;
   REQUIRE(id != 0);
   scenario.shells.back().outer_radius_cm += 10;
@@ -178,6 +179,7 @@ TEST_CASE("run scene survives pending edits and shares the snapshot identity",
   controller.show_working_preview(false);
   CHECK(controller.scene_selection(edited).run_id == id);
   REQUIRE(controller.start(scenario));
+  REQUIRE(wait_compiling(controller));
   CHECK_FALSE(controller.working_preview());
   CHECK(controller.run_scene()->id > id);
   CHECK(controller.run_scene()->geometry.shells.back().name == "pending shell");
@@ -192,6 +194,7 @@ TEST_CASE("Apply keeps the old scene until collection then selects the new run",
   configure(controller);
   auto scenario = cask_scenario(2);
   REQUIRE(controller.start(scenario));
+  REQUIRE(wait_compiling(controller));
   const auto id = controller.run_scene()->id;
   scenario.shells.back().label = "applied";
   controller.show_working_preview(true);
@@ -217,6 +220,7 @@ TEST_CASE(
   configure(controller);
   FileModel files;
   REQUIRE(controller.start(scenario));
+  REQUIRE(wait_compiling(controller));
   const auto id = controller.run_scene()->id;
   if(finish)
     REQUIRE(drain(controller));
@@ -235,6 +239,7 @@ TEST_CASE(
   CHECK(controller.frame() == nullptr);
   CHECK(controller.invariants() == nullptr);
   REQUIRE(controller.start(scenario));
+  REQUIRE(wait_compiling(controller));
   CHECK(controller.run_scene()->id > id);
   REQUIRE(drain(controller));
   const auto replacement_id = controller.run_scene()->id;

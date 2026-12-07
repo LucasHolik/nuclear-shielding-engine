@@ -28,8 +28,9 @@
 #
 # Prerequisites (native, not fetched by the build):
 #   - a C++20 toolchain + CMake (build-essential or clang; cmake; ninja optional)
-#   - the GLFW build deps for the app (xorg-dev libwayland-dev libxkbcommon-dev
-#     wayland-protocols) — needed only for build-test / app-smoke, not headless
+#   - the GLFW and native-dialog build deps for the app (xorg-dev
+#     libwayland-dev libxkbcommon-dev wayland-protocols libdbus-1-dev
+#     pkg-config) — needed only for build-test / app-smoke, not headless
 #   - for app-smoke: xvfb + a software GL driver (libgl1-mesa-dri)
 #   - for lint: the PINNED formatters, which are not system packages - the
 #     versions are the style (see .clang-format and tools/data_pipeline/
@@ -62,7 +63,8 @@
 #     (`python3 scripts/fetch_data.py`).
 #   On Debian/Ubuntu:
 #     sudo apt-get install -y build-essential cmake xorg-dev libwayland-dev \
-#       libxkbcommon-dev wayland-protocols xvfb libgl1-mesa-dri clang
+#       libxkbcommon-dev wayland-protocols libdbus-1-dev pkg-config xvfb \
+#       libgl1-mesa-dri clang
 #
 # Usage:
 #     scripts/ci-linux.sh [options] [job ...]

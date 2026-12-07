@@ -1,7 +1,12 @@
 #include "ui/edit_widgets.hpp"
 
+#include "ui/theme.hpp"
+
 #include <imgui.h>
 
+#include <algorithm>
+#include <cfloat>
+#include <cstdarg>
 #include <string>
 #include <string_view>
 
@@ -11,9 +16,6 @@ namespace nse::app
 namespace
 {
 
-// The label ImGui draws, without the "##id" tail a panel uses to keep two boxes
-// with the same visible name apart. Only the message line needs it: the widget
-// itself is handed the label whole.
 std::string visible_label(const char *label)
 {
   const std::string_view text(label);
@@ -22,9 +24,6 @@ std::string visible_label(const char *label)
                                                     : text.substr(0, hash));
 }
 
-// Seed the box from the model unless the user is IN it or it is refusing
-// something. Those two exceptions are the whole of "a refused keystroke leaves
-// the field alone": the characters stay as typed until they read.
 NumberBox &prepare(const BoxScope &boxes, const char *label,
                    const std::string &canonical)
 {
@@ -34,36 +33,51 @@ NumberBox &prepare(const BoxScope &boxes, const char *label,
   return box;
 }
 
-bool draw(NumberBox &box, const char *label)
+bool draw(NumberBox &box, const char *label, ImFont *mono_font)
 {
+  const bool has_error = !box.message.empty();
+  if(has_error)
+  {
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.36f, 0.14f, 0.14f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, theme_colors().error_red);
+  }
+  if(mono_font != nullptr)
+    ImGui::PushFont(mono_font);
   const bool changed =
       ImGui::InputText(label, box.text.data(), box.text.size());
-  // WHAT THE SEEDING RULE READS NEXT FRAME. `IsItemActive` is the public
-  // question ImGui answers about the widget just drawn; the internal
-  // `GetActiveID` would be the same answer through a header this file has no
-  // business reaching for.
   box.focused = ImGui::IsItemActive();
+  if(mono_font != nullptr)
+    ImGui::PopFont();
+  if(has_error)
+    ImGui::PopStyleColor(2);
   return changed;
 }
 
-void draw_message(const NumberBox &box, const char *label)
+void draw_message(const NumberBox &box, const char *label,
+                  const char *error_name)
 {
   if(box.message.empty())
     return;
-  // The label the user is looking at, then the reader's sentence. The reader
-  // names no field on purpose (edit_model.hpp), so this is where the two halves
-  // are put together.
-  ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s %s",
-                     visible_label(label).c_str(), box.message.c_str());
+  const std::string name = (error_name != nullptr && *error_name != '\0')
+                               ? std::string(error_name)
+                               : visible_label(label);
+  const ThemeColors &c = theme_colors();
+  ImGui::PushStyleColor(ImGuiCol_Text, c.error_red);
+  if(name.empty())
+    ImGui::TextWrapped("Value %s", box.message.c_str());
+  else
+    ImGui::TextWrapped("%s %s", name.c_str(), box.message.c_str());
+  ImGui::PopStyleColor();
 }
 
 } // namespace
 
-bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field)
+bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field,
+             ImFont *mono_font, const char *error_name)
 {
   NumberBox &box = prepare(boxes, label, number_text(field));
   bool written = false;
-  if(draw(box, label))
+  if(draw(box, label, mono_font))
   {
     std::uint64_t value = field;
     const NumberRead read = read_u64(box.view(), value);
@@ -74,15 +88,16 @@ bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field)
       written = true;
     }
   }
-  draw_message(box, label);
+  draw_message(box, label, error_name);
   return written;
 }
 
-bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field)
+bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field,
+                  ImFont *mono_font, const char *error_name)
 {
   NumberBox &box = prepare(boxes, label, number_text(std::uint64_t{field}));
   bool written = false;
-  if(draw(box, label))
+  if(draw(box, label, mono_font))
   {
     unsigned value = field;
     const NumberRead read = read_unsigned(box.view(), value);
@@ -93,16 +108,17 @@ bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field)
       written = true;
     }
   }
-  draw_message(box, label);
+  draw_message(box, label, error_name);
   return written;
 }
 
-bool size_box(const BoxScope &boxes, const char *label, std::size_t &field)
+bool size_box(const BoxScope &boxes, const char *label, std::size_t &field,
+              ImFont *mono_font, const char *error_name)
 {
   NumberBox &box =
       prepare(boxes, label, number_text(static_cast<std::uint64_t>(field)));
   bool written = false;
-  if(draw(box, label))
+  if(draw(box, label, mono_font))
   {
     std::size_t value = field;
     const NumberRead read = read_size(box.view(), value);
@@ -113,34 +129,24 @@ bool size_box(const BoxScope &boxes, const char *label, std::size_t &field)
       written = true;
     }
   }
-  draw_message(box, label);
+  draw_message(box, label, error_name);
   return written;
 }
 
 bool string_box(const BoxScope &boxes, const char *label, std::string &field)
 {
   NumberBox &box = prepare(boxes, label, field);
-  // A VALUE THE BUFFER CANNOT HOLD IS SHOWN, NOT OFFERED - the material combo's
-  // own rule one file over, and for the same reason. `NumberBox::set` truncates
-  // at the buffer, which is true of nothing this app FORMATS (a 17-digit double
-  // and its exponent fit twice over) and is not true of text: a name or a label
-  // that arrived from a file longer than the box holds would be drawn
-  // truncated, and the first keystroke in it would write that truncation back
-  // and delete the rest. Editing one is not something this box can do; saying
-  // so is.
   if(field.size() >= box.text.size())
   {
-    // The label is empty for the boxes a table draws with an id alone
-    // ("##label2"), so it is a PREFIX rather than a format argument.
     const std::string named = visible_label(label);
     const std::string prefix = named.empty() ? std::string() : named + ": ";
-    ImGui::TextDisabled("%s%zu characters, too long to edit here (edit it in "
-                        "the file)",
-                        prefix.c_str(), field.size());
+    text_wrapped_disabled("%s%zu characters, too long to edit here (edit it "
+                          "in the scenario file)",
+                          prefix.c_str(), field.size());
     return false;
   }
   bool written = false;
-  if(draw(box, label))
+  if(draw(box, label, nullptr))
   {
     const std::string_view typed = box.view();
     if(typed != field)
@@ -152,26 +158,133 @@ bool string_box(const BoxScope &boxes, const char *label, std::string &field)
   return written;
 }
 
-bool double_box(const BoxScope &boxes, const char *label, double &field)
+bool double_box(const BoxScope &boxes, const char *label, double &field,
+                ImFont *mono_font, const char *error_name)
 {
   NumberBox &box = prepare(boxes, label, number_text(field));
   bool written = false;
-  if(draw(box, label))
+  if(draw(box, label, mono_font))
   {
     double value = field;
     const NumberRead read = read_double(box.view(), value);
     box.message = read.message;
-    // `!=` rather than a tolerance: this is the value the user typed, and a box
-    // that re-read the same text must not report a change (which would mark the
-    // model dirty on a click-through).
     if(read.ok && value != field)
     {
       field = value;
       written = true;
     }
   }
-  draw_message(box, label);
+  draw_message(box, label, error_name);
   return written;
+}
+
+void draw_validation_banner(std::span<const std::string> problems)
+{
+  if(problems.empty())
+    return;
+  const ThemeColors &c = theme_colors();
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.28f, 0.11f, 0.11f, 0.72f));
+  ImGui::PushStyleColor(ImGuiCol_Border, c.error_red);
+  ImGui::BeginChild("##validation_banner", ImVec2(-1.0f, 0.0f),
+                    ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+  ImGui::TextColored(c.error_red, "%zu validation issue%s:", problems.size(),
+                     problems.size() == 1 ? "" : "s");
+  for(const std::string &problem : problems)
+    ImGui::TextWrapped("- %s", problem.c_str());
+  ImGui::EndChild();
+  ImGui::PopStyleColor(2);
+  ImGui::Spacing();
+}
+
+void draw_stale_banner(const char *message)
+{
+  if(message == nullptr || *message == '\0')
+    return;
+  const ThemeColors &c = theme_colors();
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.20f, 0.30f, 0.78f));
+  ImGui::PushStyleColor(ImGuiCol_Border, c.stale_blue);
+  ImGui::BeginChild("##stale_banner", ImVec2(-1.0f, 0.0f),
+                    ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+  text_wrapped_colored(c.stale_blue, "%s", message);
+  ImGui::EndChild();
+  ImGui::PopStyleColor(2);
+  ImGui::Spacing();
+}
+
+void text_wrapped_colored(const ImVec4 &color, const char *fmt, ...)
+{
+  va_list args;
+  va_start(args, fmt);
+  ImGui::PushStyleColor(ImGuiCol_Text, color);
+  ImGui::TextWrappedV(fmt, args);
+  ImGui::PopStyleColor();
+  va_end(args);
+}
+
+void text_wrapped_disabled(const char *fmt, ...)
+{
+  va_list args;
+  va_start(args, fmt);
+  ImGui::PushStyleColor(ImGuiCol_Text, theme_colors().muted_text);
+  ImGui::TextWrappedV(fmt, args);
+  ImGui::PopStyleColor();
+  va_end(args);
+}
+
+float ui_scale() { return std::max(1.0f, ImGui::GetFontSize() / 16.0f); }
+
+void help_marker(const char *tooltip)
+{
+  ImGui::SameLine(0.0f, 5.0f * ui_scale());
+  ImGui::TextDisabled("(?)");
+  if(tooltip != nullptr && *tooltip != '\0')
+    ImGui::SetItemTooltip("%s", tooltip);
+}
+
+bool begin_form_table(const char *id)
+{
+  constexpr ImGuiTableFlags kFlags =
+      ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX;
+  if(!ImGui::BeginTable(id, 2, kFlags))
+    return false;
+  ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthStretch, 0.48f);
+  ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.52f);
+  return true;
+}
+
+void form_label(const char *label, const char *tooltip)
+{
+  ImGui::TableNextRow();
+  ImGui::TableNextColumn();
+  ImGui::AlignTextToFramePadding();
+  const bool has_tip = tooltip != nullptr && *tooltip != '\0';
+  const float avail = ImGui::GetContentRegionAvail().x;
+  if(has_tip)
+  {
+    const float scale = ui_scale();
+    const float gap = 5.0f * scale;
+    const float marker_w = ImGui::CalcTextSize("(?)").x + gap;
+    const float wrap_w = avail - marker_w;
+    if(wrap_w > 40.0f * scale)
+    {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w);
+      ImGui::TextUnformatted(label);
+      ImGui::PopTextWrapPos();
+      help_marker(tooltip);
+    }
+    else
+    {
+      ImGui::TextWrapped("%s", label);
+      ImGui::TextDisabled("(?)");
+      ImGui::SetItemTooltip("%s", tooltip);
+    }
+  }
+  else
+  {
+    ImGui::TextWrapped("%s", label);
+  }
+  ImGui::TableNextColumn();
+  ImGui::SetNextItemWidth(-FLT_MIN);
 }
 
 } // namespace nse::app

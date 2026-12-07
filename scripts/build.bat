@@ -1,10 +1,10 @@
 @echo off
-rem build.bat - configure, build, and test the nuclear-shielding-engine on
-rem WINDOWS, in one go. The Windows counterpart of scripts/build.sh, which is
-rem bash and runs on Linux and macOS only.
+rem build.bat - configure and build the nuclear-shielding-engine on WINDOWS.
+rem The Windows counterpart of scripts/build.sh, which is bash and runs on
+rem Linux and macOS only. (Use scripts\build_and_test.bat to also run ctest.)
 rem
-rem Mirrors the flow documented in README.md ("Build, test, run"):
-rem     configure (CMake/FetchContent) -^> build (parallel) -^> ctest
+rem Runs:
+rem     configure (CMake/FetchContent) -^> build (parallel)
 rem
 rem Requires MSVC ("Desktop development with C++") and cmake on PATH. Visual
 rem Studio ships a cmake but puts it on PATH only inside a Developer Command
@@ -39,7 +39,7 @@ rem     -r, --release      Release build (default).
 rem         --no-app       Engine + tests only; GUI deps are never fetched
 rem                        (-DNSE_BUILD_APP=OFF). Faster, no network for
 rem                        GLFW/ImGui.
-rem         --no-tests     Skip building/running the Catch2 suite.
+rem         --no-tests     Skip building the Catch2 test suite.
 rem         --werror       Treat warnings as errors (matches CI: /WX).
 rem     -c, --clean        Delete the build dir first (fresh configure).
 rem     -j, --jobs N       Parallel job count (default: NUMBER_OF_PROCESSORS).
@@ -48,7 +48,7 @@ rem         --run          Launch the GUI app after a successful build.
 rem     -v, --verbose      Verbose compiler command lines.
 rem     -h, --help         Show this help.
 rem
-rem Exit status is nonzero if any step (configure/build/test) fails.
+rem Exit status is nonzero if any step (configure/build) fails.
 rem
 rem Portability notes are ci-windows.bat's, for the same reasons: every tool
 rem runs via `call`; errors are checked with `if errorlevel 1`, not `||`; the
@@ -143,14 +143,6 @@ echo ==^> building (-j %NJOBS%, %CONFIG%)
 call cmake --build "%BUILD_DIR%" --config %CONFIG% --parallel %NJOBS% %VERBOSE%
 if errorlevel 1 exit /b 1
 
-if "%BUILD_TESTS%"=="ON" (
-  echo ==^> testing
-  call ctest --test-dir "%BUILD_DIR%" -C %CONFIG% --output-on-failure --parallel %NJOBS%
-  if errorlevel 1 exit /b 1
-) else (
-  echo ==^> tests disabled ^(--no-tests^); skipping ctest
-)
-
 if "%RUN_APP%"=="1" (
   echo ==^> launching %BUILD_DIR%\app\%CONFIG%\nse_app.exe
   call "%BUILD_DIR%\app\%CONFIG%\nse_app.exe"
@@ -163,8 +155,9 @@ exit /b 0
 :show_help
 rem Self-contained echo block: extracting the header with findstr/for-f is
 rem flaky across cmd implementations.
-echo build.bat - configure, build and test on Windows (MSVC), in one go.
+echo build.bat - configure and build on Windows (MSVC).
 echo The Windows counterpart of scripts/build.sh, which is bash (Linux/macOS).
+echo Use scripts\build_and_test.bat to configure, build and run ctest.
 echo.
 echo Needs MSVC ("Desktop development with C++") and cmake on PATH - either
 echo open a Developer Command Prompt or install cmake separately.
@@ -173,7 +166,7 @@ echo Usage:    scripts\build.bat [options]
 echo   -d, --debug        Debug (assertions on, incl. the energy audit)
 echo   -r, --release      Release (default)
 echo       --no-app       Engine + tests only; GUI deps never fetched
-echo       --no-tests     Skip building/running the Catch2 suite
+echo       --no-tests     Skip building the Catch2 test suite
 echo       --werror       Warnings as errors (/WX), as CI runs
 echo   -c, --clean        Delete the build dir first
 echo   -j, --jobs N       Parallel jobs (default: NUMBER_OF_PROCESSORS)

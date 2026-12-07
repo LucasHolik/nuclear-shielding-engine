@@ -37,6 +37,14 @@ WHAT HAS LEFT, so a reference to an old number still resolves:
                                        version is pinned in .clang-format,
                                        scripts/format.sh refuses another major,
                                        and the tree was reformatted once
+  FW-9  GUI memory ceiling fixed    -> DONE 2026-12-07 (GUI Overhaul Parts 3 & 5):
+                                       persisted AppSettings (settings.cfg) +
+                                       Tools -> Settings... modal sets
+                                       memory_budget_mib and recent_file_override
+  FW-10 app syncs / spins uncapped  -> DONE 2026-12-07 (GUI Overhaul Parts 3 & 5):
+                                       vsync toggle (default OFF), per-monitor
+                                       refresh cap (resolve_frame_pacing), and
+                                       non-spinning idle wait_events_timeout
 
 
 -------------------------------------------------------------------------------
@@ -626,8 +634,8 @@ like this one.
 FW-9  THE GUI'S MEMORY CEILING IS A FIXED FIGURE WITH NO WAY TO SET IT FROM
       THE APP
 -------------------------------------------------------------------------------
-Status:   open, scheduled for after Phase 9 G5 - decided WITH the code it is
-          about, not discovered later
+Status:   closed 2026-12-07 by GUI Overhaul Parts 3 & 5 (app/core/settings.{hpp,cpp}
+          and app/src/ui/settings_modal.{hpp,cpp}). Kept below as historical record.
 Owner:    unassigned
 Raised:   2026-09-08 (Phase 9 G5d readiness pass; Lucas answered G5-Q2 with
           this as the intended next step)
@@ -683,10 +691,9 @@ only thing standing between a user and a wrong answer. Do the box first.
 FW-10 THE APP SYNCS TO THE DISPLAY WITH NO WAY TO TURN THAT OFF, AND ON macOS
       IT COSTS THE INTERACTION ITS SMOOTHNESS
 -------------------------------------------------------------------------------
-Status:   open, PART LANDED 2026-09-17: the app no longer asks to sync with
-          the display (`glfwSwapInterval(0)`), which is the half that fixed
-          the machine in front of us. The FRAME CAP and both settings boxes
-          are still owed and ride FW-9's settings surface when that lands.
+Status:   closed 2026-12-07 by GUI Overhaul Parts 3 & 5 (app/core/settings.{hpp,cpp},
+          app/src/platform/window.{hpp,cpp}, app/src/main.cpp, and
+          app/src/ui/settings_modal.{hpp,cpp}). Kept below as historical record.
 Owner:    unassigned
 Raised:   2026-09-17 (Lucas, panning the viewport on an M5 MacBook Pro;
           investigated in the same session)

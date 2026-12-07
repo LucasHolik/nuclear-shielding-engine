@@ -443,6 +443,20 @@ FileModel::FileModel(std::filesystem::path recent_file)
   load_recent();
 }
 
+void FileModel::set_recent_file(std::filesystem::path recent_file)
+{
+  if(recent_file == recent_file_)
+    return;
+  recent_file_ = std::move(recent_file);
+  if(recent_file_.empty())
+    return;
+  std::error_code failed;
+  if(std::filesystem::exists(recent_file_, failed) && !failed)
+    load_recent();
+  else if(!recent_.empty())
+    store_recent();
+}
+
 void FileModel::create(EditModel &model, RunController &controller)
 {
   // THE RUN'S NUMBERS GO WITH THE SCENARIO (G5e-D8). With a run in flight this

@@ -78,7 +78,9 @@ add_executable(nse_tests
   engine/sim/test_footprint.cpp
   cli/test_cli_io.cpp
   app/test_budget.cpp
+  app/test_attenuation_cache.cpp
   app/test_camera.cpp
+  app/test_data_loader.cpp
   app/test_viewport_input.cpp
   app/test_edit_model.cpp
   app/test_file_model.cpp
@@ -93,6 +95,7 @@ add_executable(nse_tests
   app/test_run_controller.cpp
   app/test_results_view.cpp
   app/test_results_export.cpp
+  app/test_settings.cpp
   app/test_frame_stats.cpp
   # HIDDEN cases only (`[.][measure]`, Phase 9 G5f-D3): the two measurements the
   # smoke cannot make, run by name (`nse_tests "[measure]"`) and never by the
@@ -882,7 +885,18 @@ endif()
 # after a real run (G6g-D3). What G6g does add is one SCRIPT case, the new arm's
 # own rules, which is counted through NSE_SCRIPT_CASES and moves no floor here.
 # Still 801, recounted with `--list-tests` on this host.
-set(NSE_CATCH_CASE_FLOOR 801)
+# GUI Overhaul Part 1 adds 7 unconditional [threads] cases (3 in
+# test_reduction.cpp, 4 in test_async_run.cpp) for 808.
+# GUI Overhaul Part 2 adds 12 unconditional cases (3 in test_data_loader.cpp,
+# 3 in test_edit_model.cpp, 1 in test_results_export.cpp, 5 in
+# test_run_controller.cpp) for 820.
+# GUI Overhaul Part 3 adds 7 unconditional cases in test_settings.cpp for 827.
+# GUI Overhaul Part 5 adds 2 unconditional cases (1 in test_heatmap_buffer.cpp,
+# 1 in test_file_model.cpp) for 829.
+# GUI Overhaul Part 6 adds 3 unconditional cases (2 in test_results_view.cpp,
+# 1 in test_attenuation_cache.cpp) for 832.
+# GUI Stop immediate abort fix adds 1 case in test_run_controller.cpp for 833.
+set(NSE_CATCH_CASE_FLOOR 833)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying
@@ -1010,7 +1024,13 @@ set(NSE_CATCH_CASE_FLOOR 801)
 # the UI thread ever touches. The publisher, the observer window and the request
 # door are untouched. 41, unchanged and recounted with
 # `--list-tests "[threads]"`.
-set(NSE_THREADS_CASE_FLOOR 41)
+# GUI Overhaul Part 1 adds 7 [threads] cases (3 in test_reduction.cpp, 4 in
+# test_async_run.cpp) for 48.
+# GUI Overhaul Part 2 adds 8 [threads] cases (3 in test_data_loader.cpp, 1 in
+# test_results_export.cpp, 4 in test_run_controller.cpp) for 56.
+# GUI Stop immediate abort fix adds 1 [threads] case in test_run_controller.cpp
+# for 57.
+set(NSE_THREADS_CASE_FLOOR 57)
 
 get_property(nse_process_cases GLOBAL PROPERTY NSE_PROCESS_CASES)
 list(LENGTH nse_process_cases NSE_PROCESS_CASE_COUNT)

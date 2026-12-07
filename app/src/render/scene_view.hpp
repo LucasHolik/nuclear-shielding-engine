@@ -49,8 +49,10 @@ public:
   // how the cases assert that rather than argue it.
   bool set_track_segments(const TrackSegments &segments);
 
-  // The fade, as UNIFORMS. Changing it rebuilds and re-uploads nothing.
+  // The fade and visibility, as UNIFORMS/draw decisions. Changing either
+  // rebuilds and re-uploads nothing.
   void set_track_fade(const TrackFadeUniform &fade) { fade_ = fade; }
+  void set_track_visible(bool visible) { track_visible_ = visible; }
 
   // Replace the heatmap slice's TWO STREAMS (Phase 9 G6f-D1, F-D2). They are
   // two buffers rather than one interleaved array because they move for
@@ -144,6 +146,7 @@ private:
   std::size_t track_uploads_ = 0;
   std::size_t heatmap_position_uploads_ = 0;
   std::size_t heatmap_scalar_uploads_ = 0;
+  bool track_visible_ = true;
   bool heatmap_visible_ = true;
   float heatmap_opacity_ = 0.75f;
   TrackFadeUniform fade_;

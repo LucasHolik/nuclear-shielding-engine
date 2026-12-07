@@ -7,17 +7,44 @@
 
 namespace nse::app
 {
-bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits)
+bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits,
+                         bool *p_open, bool *preview, bool *show_tracks,
+                         bool *show_heatmap)
 {
   request_ = {};
   draw_list_ = nullptr;
-  const bool body = ImGui::Begin("Viewport");
+  if(p_open != nullptr && !*p_open)
+    return false;
+  const bool body = ImGui::Begin("Viewport", p_open);
   if(body)
   {
+    // Single-row compact top bar (kept <= 30 px total height so headless
+    // viewport click/focus checks remain inside the scene region).
     request_.input.reset = ImGui::Button("Reset view");
+    if(preview != nullptr)
+    {
+      ImGui::SameLine();
+      ImGui::Checkbox("Preview", preview);
+      ImGui::SetItemTooltip("Preview working geometry edits immediately (hides "
+                            "result overlays).");
+    }
+    if(show_tracks != nullptr)
+    {
+      ImGui::SameLine();
+      ImGui::Checkbox("Tracks", show_tracks);
+      ImGui::SetItemTooltip("Show or hide recorded particle tracks.");
+    }
+    if(show_heatmap != nullptr)
+    {
+      ImGui::SameLine();
+      ImGui::Checkbox("Heatmap", show_heatmap);
+      ImGui::SetItemTooltip("Show or hide the mesh tally slice overlay.");
+    }
     ImGui::SameLine();
-    ImGui::TextDisabled(
-        "Drag: orbit | Right / middle / Shift-drag: pan | Wheel: zoom");
+    ImGui::TextDisabled("(?)");
+    ImGui::SetItemTooltip("Left-drag: orbit | Right / middle / Shift-drag: pan "
+                          "| Wheel: zoom | Click: select mesh voxel");
+
     const auto avail = ImGui::GetContentRegionAvail();
     const auto &io = ImGui::GetIO();
     if(std::isfinite(avail.x) && std::isfinite(avail.y) && avail.x > 0 &&
@@ -41,10 +68,6 @@ bool ViewportPanel::draw(unsigned int texture, GraphicsLimits limits)
       in.shift = io.KeyShift;
       in.dx = io.MouseDelta.x;
       in.dy = io.MouseDelta.y;
-      // WHERE THE POINTER IS, not only how far it moved (Phase 9 G6f-D6). The
-      // same logical screen units `rect` is in, so `viewport_ray` can take the
-      // difference itself; ImGui's own types stop here, as they do for every
-      // other field of this struct.
       in.cursor_x = io.MousePos.x;
       in.cursor_y = io.MousePos.y;
       for(int i = 0; i < 3; ++i)

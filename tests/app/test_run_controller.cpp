@@ -189,8 +189,10 @@ TEST_CASE("controller: a run goes idle to finished and the numbers are the "
   controller.parameters().threads = threads;
   controller.parameters().chunk = 8;
   REQUIRE(controller.start(scenario));
+  CHECK(controller.state() == RunState::compiling);
+  REQUIRE(nse_test_app::wait_compiling(controller));
   CHECK(controller.state() == RunState::running);
-  // The compiled run exists the moment the run does, which is what the
+  // The compiled run exists once compilation finishes, which is what the
   // Geometry panel reads its counts off.
   REQUIRE(controller.setup() != nullptr);
   CHECK(controller.setup()->scenario().histories == 32);
@@ -478,6 +480,7 @@ TEST_CASE("controller: a second start while a run is in flight is refused",
   controller.parameters().threads = 2;
 
   REQUIRE(controller.start(scenario));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   // REFUSED, NOT OBEYED, and refused HERE rather than by AsyncRun's
   // std::logic_error: a second press must leave the live run alone.
   CHECK_FALSE(controller.start(scenario));
@@ -625,6 +628,7 @@ TEST_CASE("controller: the default mesh plane is the CLI's middle one",
   CHECK(controller.request().mesh_index == 0);
 
   REQUIRE(controller.start(scenario));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   REQUIRE(controller.setup() != nullptr);
   const nse::tally::MeshTally *mesh = controller.setup()->tallies().mesh();
   REQUIRE(mesh != nullptr);
@@ -641,6 +645,7 @@ TEST_CASE("controller: the default mesh plane is the CLI's middle one",
   // half of the decision: the default applies until the user picks a plane.
   controller.request_mesh_slice(nse::sim::MeshAxis::x, 1);
   REQUIRE(controller.start(scenario));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_index == 1);
   REQUIRE(drain(controller));
@@ -664,6 +669,7 @@ TEST_CASE("controller: choosing a slice axis is not choosing a plane",
   RunController controller(nse_test_app::repo_data_handle());
   controller.request_mesh_axis(nse::sim::MeshAxis::x);
   REQUIRE(controller.start(scenario));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
   // The middle plane OF THIS AXIS - not 0, and not the z default's 8.
   CHECK(controller.request().mesh_index == 2);
@@ -676,6 +682,7 @@ TEST_CASE("controller: choosing a slice axis is not choosing a plane",
   // on the new axis: 2 is a legal x plane and the middle of nothing in z.
   controller.request_mesh_axis(nse::sim::MeshAxis::z);
   REQUIRE(controller.start(scenario));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   CHECK(controller.request().mesh_index == 8);
   REQUIRE(drain(controller));
 
@@ -710,6 +717,7 @@ TEST_CASE("controller: choosing a slice axis is not choosing a plane",
   controller.request_mesh_axis(nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_index == 3);
   REQUIRE(controller.start(scenario));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   CHECK(controller.request().mesh_axis == nse::sim::MeshAxis::x);
   CHECK(controller.request().mesh_index == 3);
   REQUIRE(drain(controller));
@@ -1058,6 +1066,7 @@ TEST_CASE("controller: a cancelled run answers its controls too",
   controller.parameters().chunk = 4;
   Scenario scenario = oblong_mesh_cask(1'000'000);
   REQUIRE(controller.start(std::move(scenario)));
+  REQUIRE(nse_test_app::wait_compiling(controller));
   controller.request_stop();
   REQUIRE(drain(controller));
   REQUIRE(controller.state() == RunState::finished);
@@ -1172,4 +1181,292 @@ TEST_CASE("controller: a refresh races a run that is completing",
     CHECK(controller.frame()->mesh.selected.row == 1);
     CHECK(controller.frame()->mesh.selected.col == 2);
   }
+}
+
+TEST_CASE("controller: GUI defaults to zero threads and compatibility chunk",
+          "[app][controller]")
+{
+  const nse::app::RunParameters defaults;
+  CHECK(defaults.threads == 0);
+  CHECK(defaults.chunk == nse::sim::RunOptions{}.chunk);
+
+  const RunController controller(nse_test_app::repo_data_handle());
+  CHECK(controller.parameters().threads == 0);
+  CHECK(controller.parameters().chunk == nse::sim::RunOptions{}.chunk);
+}
+
+TEST_CASE("controller: set_data updates handle while idle and is ignored "
+          "while busy",
+          "[app][controller][threads][committed]")
+{
+  RunController controller(nullptr);
+  CHECK_FALSE(controller.start(nse_test_app::cask_scenario(8)));
+  CHECK(controller.state() == RunState::failed);
+  CHECK_FALSE(controller.message().empty());
+
+  controller.set_data(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 4;
+  controller.parameters().threads = 2;
+  REQUIRE(controller.start(nse_test_app::cask_scenario(1'000'000)));
+  REQUIRE(controller.busy());
+
+  // Ignored while busy() so the active compile/run cannot lose its data.
+  controller.set_data(nullptr);
+  REQUIRE(nse_test_app::wait_compiling(controller));
+  controller.request_stop();
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::finished);
+
+  // Applied once idle.
+  controller.set_data(nullptr);
+  CHECK_FALSE(controller.start(nse_test_app::cask_scenario(8)));
+  CHECK(controller.state() == RunState::failed);
+}
+
+TEST_CASE("controller: async compile handles background failure, stop, apply, "
+          "and discard",
+          "[app][controller][threads][committed]")
+{
+  SECTION("background compile failure surfaces via poll")
+  {
+    RunController controller(nse_test_app::repo_data_handle());
+    // Passes validate() (positive finite energy) and throws inside compile()
+    // because 200 MeV exceeds the bound photon library ceiling.
+    Scenario bad_compile = nse_test_app::cask_scenario(8);
+    bad_compile.source.species = nse::transport::ParticleType::photon;
+    bad_compile.source.spectrum = nse::sim::SpectrumKind::mono;
+    bad_compile.source.energy_MeV = 200.0;
+    bad_compile.physics.neutrons = false;
+
+    REQUIRE(controller.start(bad_compile));
+    CHECK(controller.state() == RunState::compiling);
+    REQUIRE(nse_test_app::wait_compiling(controller));
+    CHECK(controller.state() == RunState::failed);
+    CHECK_FALSE(controller.message().empty());
+    CHECK(controller.setup() == nullptr);
+    CHECK_FALSE(controller.results_stale(bad_compile));
+  }
+
+  SECTION("request_stop during compiling resets to idle")
+  {
+    RunController controller(nse_test_app::repo_data_handle());
+    REQUIRE(controller.start(nse_test_app::cask_scenario(1'000'000)));
+    CHECK(controller.state() == RunState::compiling);
+    controller.request_stop();
+    CHECK(controller.state() == RunState::cancelling);
+    REQUIRE(drain(controller));
+    CHECK(controller.state() == RunState::idle);
+    CHECK(controller.setup() == nullptr);
+    CHECK_FALSE(controller.result().has_value());
+  }
+
+  SECTION("request_apply during compiling starts replacement scenario")
+  {
+    RunController controller(nse_test_app::repo_data_handle());
+    controller.parameters().chunk = 4;
+    controller.parameters().threads = 2;
+    REQUIRE(controller.start(nse_test_app::cask_scenario(1'000'000)));
+    CHECK(controller.state() == RunState::compiling);
+
+    Scenario replacement = nse_test_app::cask_scenario(8);
+    replacement.name = "applied-during-compile";
+    controller.request_apply(replacement);
+    CHECK(controller.apply_pending());
+    CHECK(controller.state() == RunState::cancelling);
+
+    REQUIRE(drain(controller));
+    CHECK_FALSE(controller.apply_pending());
+    CHECK(controller.state() == RunState::finished);
+    REQUIRE(controller.setup() != nullptr);
+    CHECK(controller.setup()->scenario().name == "applied-during-compile");
+    REQUIRE(controller.result().has_value());
+    CHECK(controller.result()->histories == 8);
+  }
+
+  SECTION("discard_run during compiling resets cleanly to idle")
+  {
+    RunController controller(nse_test_app::repo_data_handle());
+    REQUIRE(controller.start(nse_test_app::cask_scenario(1'000'000)));
+    CHECK(controller.state() == RunState::compiling);
+
+    controller.discard_run();
+    CHECK(controller.discard_pending());
+    CHECK(controller.state() == RunState::cancelling);
+    REQUIRE(drain(controller));
+    CHECK_FALSE(controller.discard_pending());
+    CHECK(controller.state() == RunState::idle);
+    CHECK(controller.setup() == nullptr);
+    CHECK_FALSE(controller.result().has_value());
+  }
+}
+
+TEST_CASE("controller: live_view tracks ticking clock, simulated rates, "
+          "discard, and staleness",
+          "[app][controller][threads][committed]")
+{
+  const Scenario scenario = nse_test_app::cask_scenario(1'000'000);
+  Scenario edited = scenario;
+  edited.histories = 64;
+
+  RunController controller(nse_test_app::repo_data_handle());
+  CHECK_FALSE(controller.results_stale(scenario));
+  CHECK(controller.live_view(scenario).state == RunState::idle);
+  CHECK_FALSE(controller.live_view(scenario).stale);
+
+  // Large chunk ensures simulated counts advance well before chunk 0 merges.
+  controller.parameters().chunk = 512;
+  controller.parameters().threads = 2;
+  REQUIRE(controller.start(scenario));
+  CHECK(controller.state() == RunState::compiling);
+  CHECK_FALSE(controller.results_stale(scenario));
+  CHECK(controller.results_stale(edited));
+
+  const nse::app::LiveRunView compiling_view = controller.live_view(edited);
+  CHECK(compiling_view.state == RunState::compiling);
+  CHECK(compiling_view.stale);
+  CHECK(compiling_view.counts.histories_requested == scenario.histories);
+  CHECK(compiling_view.counts.chunks_total ==
+        nse::sim::chunk_count(scenario.histories, 512));
+
+  REQUIRE(nse_test_app::wait_compiling(controller));
+
+  nse::app::LiveRunView mid_chunk{};
+  bool saw_mid_chunk = false;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while(std::chrono::steady_clock::now() < deadline && controller.busy())
+  {
+    controller.poll();
+    mid_chunk = controller.live_view(scenario);
+    if(mid_chunk.counts.histories_simulated > 0 &&
+       mid_chunk.counts.histories_merged == 0 &&
+       mid_chunk.live_elapsed_seconds > 0.0)
+    {
+      saw_mid_chunk = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  REQUIRE(saw_mid_chunk);
+  CHECK(mid_chunk.state == RunState::running);
+  CHECK_FALSE(mid_chunk.stale);
+  CHECK(mid_chunk.live_elapsed_seconds > 0.0);
+  CHECK(mid_chunk.simulated_rates.rate_available);
+  CHECK(mid_chunk.simulated_rates.histories_per_second > 0.0);
+  CHECK(mid_chunk.simulated_rates.eta_available);
+  CHECK_FALSE(mid_chunk.merged_rates.rate_available);
+
+  // discard_run() fast-aborts the 512-history chunk rather than waiting it out.
+  controller.discard_run();
+  CHECK(controller.discard_pending());
+  CHECK(controller.state() == RunState::cancelling);
+  REQUIRE(drain(controller));
+  CHECK(controller.state() == RunState::idle);
+  CHECK_FALSE(controller.results_stale(scenario));
+
+  // Verify live_view() once a short run completes cleanly.
+  const Scenario short_run = nse_test_app::cask_scenario(8);
+  controller.parameters().chunk = 8;
+  REQUIRE(controller.start(short_run));
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+
+  const nse::app::LiveRunView finished_view = controller.live_view(edited);
+  CHECK(finished_view.state == RunState::finished);
+  CHECK(finished_view.stale);
+  CHECK_FALSE(controller.results_stale(short_run));
+  CHECK(finished_view.live_elapsed_seconds == controller.result()->seconds);
+  CHECK(finished_view.counts.histories_simulated == 8);
+  CHECK(finished_view.counts.histories_merged == 8);
+  CHECK(finished_view.counts.active_workers == 0);
+}
+
+TEST_CASE("controller: request_stop retains prefix-exact RunResult",
+          "[app][controller][threads][committed]")
+{
+  RunController cancelled_ctrl(nse_test_app::repo_data_handle());
+  cancelled_ctrl.parameters().chunk = 4;
+  cancelled_ctrl.parameters().threads = 2;
+  REQUIRE(cancelled_ctrl.start(nse_test_app::cask_scenario(1'000'000)));
+  REQUIRE(nse_test_app::wait_compiling(cancelled_ctrl));
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while(cancelled_ctrl.progress().chunks_done == 0 && cancelled_ctrl.busy() &&
+        std::chrono::steady_clock::now() < deadline)
+  {
+    cancelled_ctrl.poll();
+    std::this_thread::yield();
+  }
+  REQUIRE(cancelled_ctrl.progress().chunks_done >= 1);
+
+  cancelled_ctrl.request_stop();
+  REQUIRE(drain(cancelled_ctrl));
+  REQUIRE(cancelled_ctrl.state() == RunState::finished);
+  REQUIRE(cancelled_ctrl.result().has_value());
+  CHECK(cancelled_ctrl.result()->cancelled);
+  const std::uint64_t completed = cancelled_ctrl.result()->histories;
+  REQUIRE(completed > 0);
+  REQUIRE(completed < 1'000'000);
+  CHECK(completed % 4 == 0);
+
+  // Prefix identity (V-P9d): an uncancelled run of `completed` histories at the
+  // same chunk gives bit-identical moments.
+  RunController prefix_ctrl(nse_test_app::repo_data_handle());
+  prefix_ctrl.parameters().chunk = 4;
+  prefix_ctrl.parameters().threads = 2;
+  REQUIRE(prefix_ctrl.start(nse_test_app::cask_scenario(completed)));
+  REQUIRE(drain(prefix_ctrl));
+  REQUIRE(prefix_ctrl.result().has_value());
+  CHECK_FALSE(prefix_ctrl.result()->cancelled);
+  CHECK(cancelled_ctrl.result()->mean_deposited_energy ==
+        prefix_ctrl.result()->mean_deposited_energy);
+  REQUIRE(cancelled_ctrl.frame() != nullptr);
+  REQUIRE(prefix_ctrl.frame() != nullptr);
+  CHECK(cancelled_ctrl.frame()->neutron.flux ==
+        prefix_ctrl.frame()->neutron.flux);
+}
+
+TEST_CASE("controller: request_stop halts a run even when all chunks are "
+          "already claimed",
+          "[app][controller][threads][committed]")
+{
+  RunController controller(nse_test_app::repo_data_handle());
+  controller.parameters().chunk = 1024;
+  controller.parameters().threads = 2;
+  REQUIRE(controller.start(nse_test_app::cask_scenario(2000)));
+  REQUIRE(nse_test_app::wait_compiling(controller));
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while(controller.busy() && std::chrono::steady_clock::now() < deadline)
+  {
+    controller.poll();
+    const nse::app::LiveRunView live = controller.live_view();
+    if(live.counts.chunks_claimed == 2 && live.counts.histories_simulated > 0)
+      break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  REQUIRE(controller.busy());
+  REQUIRE(controller.live_view().counts.chunks_claimed == 2);
+  REQUIRE(controller.live_view().counts.histories_simulated > 0);
+
+  controller.request_stop();
+  CHECK(controller.state() == RunState::cancelling);
+  CHECK(controller.live_view().cancelled);
+
+  REQUIRE(drain(controller));
+  REQUIRE(controller.state() == RunState::finished);
+  REQUIRE(controller.result().has_value());
+  CHECK(controller.result()->cancelled);
+  CHECK(controller.result()->histories < 2000);
+  CHECK(controller.result()->histories % 1024 == 0);
+
+  const nse::app::LiveRunView finished = controller.live_view();
+  CHECK(finished.cancelled);
+  CHECK(finished.counts.histories_simulated == controller.result()->histories);
+  CHECK(finished.counts.histories_merged == controller.result()->histories);
 }
