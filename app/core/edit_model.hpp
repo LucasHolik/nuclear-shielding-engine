@@ -49,14 +49,17 @@
 
 #include "nse/data/data_set.hpp"
 #include "nse/sim/scenario.hpp"
+#include "nse/transport/particle.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nse::app
@@ -179,6 +182,8 @@ private:
   // question - the list changed shape - and the generation answers the wider
   // one.
   void clear() { boxes_.clear(); }
+  bool any_error() const;
+  void erase_prefix(std::string_view prefix);
 
   // Drop every box if `generation` is not the one they were last used at.
   // Called by `BoxScope`'s constructor and by nothing else.
@@ -209,6 +214,19 @@ void add_shell(sim::Scenario &scenario);
 // Remove shell `index`. Out of range is a no-op, not a crash: a panel's
 // buttons and the model can be a frame apart.
 void remove_shell(sim::Scenario &scenario, std::size_t index);
+
+// Radial and axial thickness of shell `index` in cm. Returns 0.0 when `index`
+// is out of range; for shell 0 returns its own dimension, and for i > 0 returns
+// the difference from shell i - 1.
+double shell_radial_thickness_cm(const sim::Scenario &scenario,
+                                 std::size_t index);
+double shell_axial_thickness_cm(const sim::Scenario &scenario,
+                                std::size_t index);
+
+// Insert a new shell immediately after `index` at the midpoint dimensions to
+// the next shell, copying `index`'s material and importance. Falls back to
+// `add_shell()` when empty or at the outermost shell.
+void insert_shell_after(sim::Scenario &scenario, std::size_t index);
 
 // Swap what shells `a` and `b` are MADE OF - their label and their material -
 // and leave the radii and the importance where they are.
@@ -252,6 +270,27 @@ void apply_recommended_electron_switches(sim::Scenario &scenario);
 // deliberately leaves alone, and the panel puts a box on each - so a user who
 // tuned one has not stopped having the recommended set.
 bool has_recommended_electron_switches(const sim::Scenario &scenario);
+
+// Set `scenario.tallies.mesh` bounds symmetrically around the geometry's
+// maximum shell radius and half height. Returns false without modifying the
+// mesh if `shells` is empty or any dimension is non-finite or non-positive.
+bool fit_mesh_to_geometry(sim::Scenario &scenario);
+
+// Generate `bins + 1` strictly ascending energy bin edges in MeV with exact
+// endpoints. Returns an empty vector on non-finite bounds, `low_MeV <= 0.0`,
+// `high_MeV <= low_MeV`, `bins == 0`, `bins > 4096`, or collapsed doubles.
+std::vector<double> generate_energy_edges(double low_MeV, double high_MeV,
+                                          std::size_t bins, bool log_spaced);
+
+// Energy coverage `[e_min, e_max]` in MeV for a named dose table, or
+// `std::nullopt` if unknown.
+std::optional<std::pair<double, double>>
+dose_table_energy_range(std::string_view table_name);
+
+// Whether `table_name` applies to `species` (an empty name means no folding
+// and matches any species).
+bool dose_table_matches_species(std::string_view table_name,
+                                transport::ParticleType species);
 
 // --- the split validate() already makes ------------------------------------
 
@@ -313,6 +352,10 @@ public:
   const std::vector<std::string> &problems() const { return problems_; }
   // Problems filtered to one authoring panel via problem_section().
   std::vector<std::string> section_problems(ScenarioSection section) const;
+  // Sub-panel problem filters under ScenarioSection::tallies.
+  std::vector<std::string> mesh_problems() const;
+  std::vector<std::string> tracks_problems() const;
+  std::vector<std::string> cell_tally_problems() const;
   // What this installation cannot serve. Reported as what it is; a run is
   // refused by compile() rather than here.
   const std::vector<std::string> &unavailable() const { return unavailable_; }
@@ -394,6 +437,11 @@ public:
   // because `remove_shell` and the edge editor change a list without replacing
   // the scenario.
   void clear() const { boxes_.clear(); }
+  bool any_error() const { return boxes_.any_error(); }
+  void erase_prefix(std::string_view prefix) const
+  {
+    boxes_.erase_prefix(prefix);
+  }
 
 private:
   NumberBoxes &boxes_;

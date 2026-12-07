@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 // The dock layout's version rule (Phase 9 G6f-D8, closing O7).
 //
 // WHAT WENT WRONG WITHOUT IT. `ui.cpp` builds its default dock layout only when
@@ -47,6 +49,11 @@ enum class LayoutPreset
 
 // Human-readable name for `preset`, used in the View -> Layout Preset menu.
 const char *layout_preset_name(LayoutPreset preset) noexcept;
+
+// Stable persistence key for `preset` (`"standard"`, `"split_analysis"`,
+// `"focus_3d"`) and its parser (falls back to `LayoutPreset::standard`).
+const char *layout_preset_key(LayoutPreset preset) noexcept;
+LayoutPreset parse_layout_preset(std::string_view text) noexcept;
 
 struct LayoutDecision
 {
