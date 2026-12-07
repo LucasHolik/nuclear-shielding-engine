@@ -879,5 +879,5 @@ Part 6: Individual panel overhaul, live in-flight states, inline validation, and
   - Full test suite, linters, thread-safety check, CI parity, and all 4
     `app-smoke` arms pass.
 - **Existing tests affected**: none.
-- **Status**: in progress
+- **Status**: done
 

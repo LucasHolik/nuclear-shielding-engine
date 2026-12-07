@@ -1,14 +1,17 @@
 #include "ui/physics_panel.hpp"
 
 #include "ui/edit_widgets.hpp"
+#include "ui/theme.hpp"
 
 #include "nse/transport/transport_loop.hpp"
 
 #include <imgui.h>
 
+#include <cfloat>
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace nse::app
 {
@@ -17,8 +20,8 @@ namespace
 {
 
 constexpr Choice<sim::CouplingMode> kCoupling[] = {
-    {sim::CouplingMode::kerma, "kerma (charged secondaries deposit locally)"},
-    {sim::CouplingMode::coupled, "coupled (electrons are transported)"},
+    {sim::CouplingMode::kerma, "Kerma (local charged-particle deposition)"},
+    {sim::CouplingMode::coupled, "Coupled (transport secondary electrons)"},
 };
 
 constexpr Choice<transport::MsModel> kMsModels[] = {
@@ -26,38 +29,31 @@ constexpr Choice<transport::MsModel> kMsModels[] = {
     {transport::MsModel::highland, "Highland"},
 };
 
-// A value that is either OFF (+inf) or a number, as a checkbox and a box.
-//
-// THE CHECKBOX IS THE HONEST CONTROL and the reason the reader refuses a typed
-// "inf" everywhere: `w_cut`, `k_cut` and `electron_s_max` are the only three
-// fields a scenario file may carry a non-finite in, and in all three +inf means
-// "no restriction" rather than a magnitude. So the mode is a switch and the
-// number is a number - and switching it off REMEMBERS nothing, which is the one
-// thing to know: turning it back on starts from the default below rather than
-// from what was there before, because a scenario file has nowhere to keep the
-// value of a switch that is off.
-void optional_cut(const BoxScope &boxes, const char *label, double &field,
-                  double when_switched_on)
+void optional_cut_row(const BoxScope &boxes, const char *label, double &field,
+                      double when_switched_on, ImFont *mono_font,
+                      const char *tooltip = nullptr)
 {
+  form_label(label, tooltip);
   bool restricted = std::isfinite(field);
-  if(ImGui::Checkbox(label, &restricted))
+  if(ImGui::Checkbox((std::string("##chk_") + label).c_str(), &restricted))
   {
     field =
         restricted ? when_switched_on : std::numeric_limits<double>::infinity();
   }
+  ImGui::SameLine();
   if(!restricted)
   {
-    ImGui::SameLine();
-    ImGui::TextDisabled("(off: no restriction)");
+    ImGui::TextDisabled("Unrestricted");
     return;
   }
-  ImGui::SameLine();
-  double_box(boxes, (std::string("##") + label).c_str(), field);
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  double_box(boxes, (std::string("##val_") + label).c_str(), field, mono_font,
+             label);
 }
 
 } // namespace
 
-bool PhysicsPanel::draw(EditModel &model, bool *p_open)
+bool PhysicsPanel::draw(EditModel &model, const UiFonts &fonts, bool *p_open)
 {
   if(p_open != nullptr && !*p_open)
     return false;
@@ -67,100 +63,125 @@ bool PhysicsPanel::draw(EditModel &model, bool *p_open)
     return false;
   }
 
-  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
-  // (G5e-D3). Building the scope is what drops a refused entry and its message
-  // when a Revert, a New or an Open has replaced every field at once; it is
-  // also the only way to reach a box, so this is a rule a panel cannot forget.
   const BoxScope boxes(boxes_, model);
+
+  const std::vector<std::string> problems =
+      model.section_problems(ScenarioSection::physics);
+  draw_validation_banner(problems);
 
   sim::PhysicsSpec &physics = model.edit().physics;
 
   ImGui::SeparatorText("Transport");
-  ImGui::Checkbox("photon cascade", &physics.photon_cascade);
-  ImGui::SetItemTooltip("Atomic relaxation after a photoelectric absorption. "
-                        "Needs relaxation.bin.");
-  enum_combo("coupling", kCoupling, physics.coupling);
-  ImGui::Checkbox("neutron transport", &physics.neutrons);
-  ImGui::SetItemTooltip("Off by default in the cask preset (N5-D8(b)). A "
-                        "neutron source with this off is a contradiction the "
-                        "Run panel lists rather than a run that quietly does "
-                        "nothing.");
-  double_box(boxes, "energy cutoff (MeV)", physics.energy_cutoff_MeV);
-  double_box(boxes, "production cutoff (MeV)", physics.production_cutoff_MeV);
+  if(begin_form_table("##physics_transport"))
+  {
+    form_label("Photon cascade",
+               "Model atomic relaxation (fluorescence and Auger electrons) "
+               "after photoelectric absorption.");
+    ImGui::Checkbox("##photon_cascade", &physics.photon_cascade);
 
-  // THE ELECTRON SET, UNDER ITS OWN HEADER because it is consumed only when the
-  // run actually transports charged particles - a coupled run, or an
-  // electron/positron source (docs/scenario_format.md 3.5). Shown always, since
-  // the file carries the keys always and a user setting them up before flipping
-  // the coupling is doing something reasonable.
-  if(ImGui::CollapsingHeader("Electron switches (advanced)"))
+    form_label("Coupling");
+    enum_combo("##coupling", kCoupling, physics.coupling);
+
+    form_label("Neutron transport",
+               "Enable neutron transport and secondary photon production. "
+               "Required when using a neutron source.");
+    ImGui::Checkbox("##neutrons", &physics.neutrons);
+
+    form_label("Energy cutoff (MeV)");
+    double_box(boxes, "##energy_cutoff", physics.energy_cutoff_MeV, fonts.mono,
+               "Energy cutoff");
+
+    form_label("Production cutoff (MeV)");
+    double_box(boxes, "##production_cutoff", physics.production_cutoff_MeV,
+               fonts.mono, "Production cutoff");
+
+    ImGui::EndTable();
+  }
+
+  if(ImGui::CollapsingHeader("Electron transport options (advanced)"))
   {
     sim::ElectronSwitches &e = physics.electrons;
 
-    // D13'S ONE CLICK. The action is a core function with a case that asserts
-    // it field by field; this is the button, and the label beside it is the
-    // model's own answer rather than a flag this panel keeps.
-    if(ImGui::Button("Recommended production set"))
+    if(ImGui::Button("Apply recommended settings"))
       apply_recommended_electron_switches(model.edit());
-    ImGui::SetItemTooltip("w_cut = k_cut = 0.01 MeV, Goudsmit-Saunderson with "
-                          "the mixed split at mu_cut = 0.9, exact boundaries, "
-                          "straggling and in-flight annihilation. The ENGINE "
-                          "defaults are deliberately not this, so every "
-                          "committed regression keeps its meaning.");
-    ImGui::SameLine();
-    if(has_recommended_electron_switches(model.scenario()))
-      ImGui::TextDisabled("(in force)");
-    else
-      ImGui::TextDisabled("(not in force)");
+    help_marker("Sets restricted cuts (0.01 MeV), Goudsmit-Saunderson multiple "
+                "scattering with mixed elastic split (mu_cut = 0.9), exact "
+                "boundary crossing, straggling, and in-flight annihilation. "
+                "Step-size limits (f_max, s_max) are preserved.");
+    text_wrapped_disabled(has_recommended_electron_switches(model.scenario())
+                              ? "Recommended switches: active"
+                              : "Recommended switches: custom");
 
-    optional_cut(boxes, "restrict w_cut", e.w_cut_MeV, 0.01);
-    optional_cut(boxes, "restrict k_cut", e.k_cut_MeV, 0.01);
-    double_box(boxes, "f_max", e.f_max);
-    ImGui::Checkbox("multiple scattering", &e.ms);
-    ImGui::BeginDisabled(!e.ms);
-    enum_combo("MS model", kMsModels, e.ms_model);
-    // THE THIRD FIELD THAT ADMITS +INF, and it gets the same control as the two
-    // above rather than a plain box: +inf here is "no step cap" and is the
-    // third key the file format spells as `inf` (scenario_validate.cpp, and
-    // this file's own header says so). `read_double` refuses a typed "inf"
-    // everywhere, so a plain box could show a scenario that arrived with no
-    // step cap and could never put one back once the number had been touched -
-    // a value the format carries that the app could read and not write. What it
-    // starts from when switched on is the ENGINE's default, read rather than
-    // transcribed.
-    //
-    // IN TRANSPORT MEAN FREE PATHS AND NOT IN cm, which is what the label said
-    // until the second review pass. `electron_s_max` is "the maximum path
-    // length per step in transport mean-free-path units" (transport_loop.hpp,
-    // and docs/scenario_format.md 3.5 says the same in its own row) -
-    // equivalently a cap on <1 - cos theta> per step. A length unit on it
-    // invites a user to type the thickness of their shield into a box that
-    // means something else entirely, and 0.3 is the engine's default because it
-    // is a THIRD of a transport mfp, not three millimetres.
-    optional_cut(boxes, "restrict s_max (transport mfp)", e.s_max,
-                 sim::ElectronSwitches{}.s_max);
-    double_box(boxes, "mu_cut", e.mu_cut);
-    ImGui::SetItemTooltip("-1 is the documented 'off'. Above it, the elastic "
-                          "channel splits into a condensed soft cone and hard "
-                          "single scatters - which needs Goudsmit-Saunderson "
-                          "and a coupled run; the Run panel says so if not.");
-    ImGui::Checkbox("exact boundaries", &e.exact_boundaries);
-    ImGui::EndDisabled();
-    ImGui::Checkbox("straggling", &e.straggling);
-    ImGui::Checkbox("in-flight annihilation", &e.in_flight_annihilation);
+    if(begin_form_table("##physics_electrons"))
+    {
+      optional_cut_row(boxes, "Restrict w_cut (MeV)", e.w_cut_MeV, 0.01,
+                       fonts.mono,
+                       "Restricted collision stopping-power cutoff.");
+      optional_cut_row(boxes, "Restrict k_cut (MeV)", e.k_cut_MeV, 0.01,
+                       fonts.mono,
+                       "Restricted radiative bremsstrahlung cutoff.");
+
+      form_label("f_max", "Maximum fractional energy loss per step.");
+      double_box(boxes, "##f_max", e.f_max, fonts.mono, "f_max");
+
+      form_label("Multiple scattering");
+      ImGui::Checkbox("##ms", &e.ms);
+
+      ImGui::BeginDisabled(!e.ms);
+      form_label("MS model");
+      enum_combo("##ms_model", kMsModels, e.ms_model);
+
+      optional_cut_row(
+          boxes, "Restrict s_max (mfp)", e.s_max, sim::ElectronSwitches{}.s_max,
+          fonts.mono, "Maximum step length in transport mean-free-path units.");
+
+      form_label("mu_cut",
+                 "-1 disables the mixed elastic split. Values in (-1, 1) "
+                 "split elastic scattering into condensed soft deflections and "
+                 "discrete hard events (requires Goudsmit-Saunderson in "
+                 "coupled mode).");
+      double_box(boxes, "##mu_cut", e.mu_cut, fonts.mono, "mu_cut");
+
+      form_label("Exact boundaries");
+      ImGui::Checkbox("##exact_boundaries", &e.exact_boundaries);
+      ImGui::EndDisabled();
+
+      form_label("Energy straggling");
+      ImGui::Checkbox("##straggling", &e.straggling);
+
+      form_label("In-flight annihilation");
+      ImGui::Checkbox("##annihilation", &e.in_flight_annihilation);
+
+      ImGui::EndTable();
+    }
   }
 
   ImGui::SeparatorText("Variance reduction");
   sim::VrSpec &vr = model.edit().vr;
-  ImGui::Checkbox("implicit capture", &vr.implicit_capture);
-  ImGui::Checkbox("roulette", &vr.roulette);
-  ImGui::BeginDisabled(!vr.roulette);
-  double_box(boxes, "roulette weight", vr.roulette_weight);
-  double_box(boxes, "roulette survival", vr.roulette_survival);
-  ImGui::EndDisabled();
-  double_box(boxes, "weight cutoff", vr.weight_cutoff);
-  ImGui::TextDisabled("Per-cell importances are edited in Geometry, where a "
-                      "user thinks about them.");
+  if(begin_form_table("##physics_vr"))
+  {
+    form_label("Implicit capture");
+    ImGui::Checkbox("##implicit_capture", &vr.implicit_capture);
+
+    form_label("Russian roulette");
+    ImGui::Checkbox("##roulette", &vr.roulette);
+
+    ImGui::BeginDisabled(!vr.roulette);
+    form_label("Roulette weight");
+    double_box(boxes, "##roulette_weight", vr.roulette_weight, fonts.mono,
+               "Roulette weight");
+    form_label("Roulette survival");
+    double_box(boxes, "##roulette_survival", vr.roulette_survival, fonts.mono,
+               "Roulette survival");
+    ImGui::EndDisabled();
+
+    form_label("Weight cutoff");
+    double_box(boxes, "##weight_cutoff", vr.weight_cutoff, fonts.mono,
+               "Weight cutoff");
+    ImGui::EndTable();
+  }
+  text_wrapped_disabled(
+      "Per-cell importances are edited in the Geometry panel.");
 
   ImGui::End();
   return true;

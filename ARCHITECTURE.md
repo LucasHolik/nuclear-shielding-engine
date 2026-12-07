@@ -297,11 +297,13 @@ or graphics dependencies.
 | `run_scene` | Copies spatial metadata and compiled-cell descriptions, validates preview graphics values, builds the per-run framing union and selects the active geometry. |
 | `camera` | Owns camera pose, finite framing and clipping, the shared render-coordinate mapping, projection and rays. |
 | `viewport_input` | Resolves scene identity, reset and gesture ownership, checks logical-to-physical target sizes and keys geometry uploads by values plus mapping. |
-| `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
+| `track_view` | Builds the flat track segment buffer under the active mapping, owns the species colour table and the intensity rule shared by legend and shader, decides which payload a frame may draw, carries `TrackDisplay::visible` as a draw-only toggle, keys track uploads by retained payload identity, and derives the Tracks panel's state and display cost. |
 | `mesh_plane` | Owns every statement about where a mesh voxel is: the plane-to-grid mapping and its in-plane extents, which world axis a row, a column and the slice normal run along, the plane's world rectangle and voxel spans, the cell grid a sampled picture is drawn as, and the ray that names an original voxel. |
 | `heatmap_view` | Owns the shared colour table and its scale rule, turning a voxel value into a normalised position or an explicit no-value or under-range marker; derives the Heatmap panel's state, legend ticks, sampled counts and exactly copied selected voxel with its named error diagnostic; and builds the drawn slice's two flat vertex streams with their separate upload keys, its display cost, the draw-time visibility fence, the picture a click was aimed at and the rule saying whether a click on it may be recorded as a selection at all. |
 | `layout` | Holds the dock layout's version (`kLayoutVersion = 3`), layout presets (`Standard`, `Split Analysis`, `3D Focus`), the rule deciding whether the default layout is rebuilt and the version an ini is written back with, so panel changes are reachable by users with a saved layout and a later build's layout survives an older one being run. |
-| `results_view` and `results_export` | Provide measured results as plain values and export the engine's CSV set after safe collection. |
+| `results_view` and `results_export` | Provide measured results, live in-flight zero-merged status and stale-scenario flags as plain values, and export the engine's CSV set after safe collection. |
+| `live_run_view` | Defines `RunRates` and `LiveRunView` shared between `RunController` and `results_view` without coupling render/view headers to controller lifetime. |
+| `attenuation_cache` | Defines `AttenuationCacheKey` (`material_index`, `energy_MeV`, `max_thickness_cm`, `show_coherent`, `data_ready`) so analytic attenuation curves recompute only when inputs or data readiness change. |
 | `settings` | Persists key/value application settings (`memory_budget_mib`, `recent_file_override`, `vsync`, `max_fps`, `idle_throttling`), applies environment-variable overrides and resolves frame-pacing decisions (`vsync`, event wait, or monitor-rate sleep). |
 | `run_state` | Holds the run-state enum and its name, so view models need no controller header. |
 | `frame_stats` | Accumulates frame-duration measurements supplied by the main loop. |
@@ -341,7 +343,8 @@ re-upload neither. Visibility and opacity are uniforms and a draw decision, and
 a suppressed picture builds an empty buffer rather than none, which is what
 clears a finished run's slice when the scenario is replaced.
 The controller assigns a local generation shared with result snapshots.
-Compiled geometry is selected by default. An explicit working preview uses
+Compiled geometry is selected by default, and `SceneView::set_track_visible`
+toggles recorded tracks as a draw-only decision without rebuilding GPU buffers. An explicit working preview uses
 independent shell values, needs no nuclear data and suppresses result overlays.
 Invalid graphics values clear the wireframe and carry a display message.
 

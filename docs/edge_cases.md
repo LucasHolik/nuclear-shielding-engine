@@ -5154,3 +5154,24 @@ WORKSTATION LAYOUT, DIALOG FALLBACK, AND CHROME (`app/core/layout`, `app/src/ui/
     compact `"Choose Path"` fallback modal for Open, Save As, and Export CSV.
   - Status: `handled` (covered by `tests/app/test_heatmap_buffer.cpp`,
     `tests/process/check_app_draws_result_rules.cmake`, and `app-smoke`).
+
+
+PANEL OVERHAUL, CURVE CACHING, AND TRACK VISIBILITY (`app/core/`, `app/src/`)
+-----------------------------------------------------------------------------
+
+* E-007: `AttenuationCacheKey` invalidation across async data readiness and
+  draw-only `TrackDisplay::visible` toggling (2026-12-07).
+  - Situation: `AttenuationPanel` caches `3 x 256` curve points to avoid
+    recomputing physics curves every frame when the tool window is open, while
+    `ViewportPanel` exposes quick `Tracks` and `Heatmap` visibility toggles.
+  - Expected behaviour: `AttenuationCacheKey` includes `data_ready` alongside
+    `(material_index, energy_MeV, max_thickness_cm, show_coherent)` so curves
+    recompute cleanly as soon as `AsyncDataLoader` finishes, and when `materials`
+    is `nullptr` or has no photon data the panel displays a loading/unavailable
+    message without caching stale curves. Toggling `TrackDisplay::visible`
+    (from `ViewportPanel` or `TracksPanel`) controls drawing via
+    `SceneView::set_track_visible` without rebuilding or re-uploading track
+    vertex buffers.
+  - Status: `handled` (covered by `tests/app/test_attenuation_cache.cpp`,
+    `tests/app/test_results_view.cpp`, `tests/app/viewport_panel_checks.cpp`,
+    and `app-smoke`).

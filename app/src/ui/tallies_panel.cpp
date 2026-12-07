@@ -3,16 +3,16 @@
 #include "budget.hpp"
 #include "run_controller.hpp"
 #include "ui/edit_widgets.hpp"
+#include "ui/theme.hpp"
 
-#include "nse/sim/report.hpp"
 #include "nse/sim/simulation.hpp"
 #include "nse/tally/dose_tables.hpp"
 #include "nse/tally/mesh_tally.hpp"
 
 #include <imgui.h>
 
+#include <cfloat>
 #include <cstddef>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,23 +24,17 @@ namespace
 {
 
 constexpr Choice<sim::MeshSpecies> kMeshSpecies[] = {
-    {sim::MeshSpecies::any, "any species"},
-    {sim::MeshSpecies::photon, "photon"},
-    {sim::MeshSpecies::neutron, "neutron"},
-    {sim::MeshSpecies::electron, "electron (and positron)"},
+    {sim::MeshSpecies::any, "Any species"},
+    {sim::MeshSpecies::photon, "Photon"},
+    {sim::MeshSpecies::neutron, "Neutron"},
+    {sim::MeshSpecies::electron, "Electron (and positron)"},
 };
 
 constexpr Choice<tally::MeshMode> kMeshModes[] = {
-    {tally::MeshMode::ResponseWeighted, "response weighted (one per voxel)"},
-    {tally::MeshMode::EnergyBinned, "energy binned (one per voxel per bin)"},
+    {tally::MeshMode::ResponseWeighted, "Response weighted (one per voxel)"},
+    {tally::MeshMode::EnergyBinned, "Energy binned (one per voxel per bin)"},
 };
 
-// The dose-table combo, over the engine's own catalogue plus the empty name.
-//
-// EMPTY IS A REAL CHOICE AND IS LABELLED AS ONE: for a flux tally it means "the
-// spectrum is reported but not folded", and for a mode-A mesh it means plain
-// track-length flux. Drawing it as a blank row would make the one selection a
-// user makes most often look like a widget that failed to load.
 void dose_table_combo(const char *label, std::string &field)
 {
   const char *const shown =
@@ -61,57 +55,62 @@ void dose_table_combo(const char *label, std::string &field)
   ImGui::EndCombo();
 }
 
-// The energy grid, as a list of boxes with add and remove.
-//
-// THE EDITS ARE DEFERRED PAST THE LOOP for the geometry table's reason: erasing
-// from the vector being drawn re-indexes every button after it, which is how a
-// press on one row comes to act on another. Ascending order and a length of at
-// least two are validate()'s rules (R28), reported in the Run panel's list -
-// this editor does not silently sort, because a sort would move a number the
-// user typed somewhere they did not put it.
 void edges_editor(const BoxScope &boxes, const char *id,
-                  std::vector<double> &edges)
+                  std::vector<double> &edges, ImFont *mono_font)
 {
   ImGui::PushID(id);
   std::size_t remove_index = edges.size();
-  for(std::size_t i = 0; i < edges.size(); ++i)
+  if(!edges.empty() &&
+     ImGui::BeginTable("##edges_table", 2, ImGuiTableFlags_SizingStretchProp))
   {
-    ImGui::PushID(static_cast<int>(i));
-    double_box(boxes, (std::string("##edge") + id + std::to_string(i)).c_str(),
-               edges[i]);
-    ImGui::SameLine();
-    if(ImGui::SmallButton("remove"))
-      remove_index = i;
-    ImGui::PopID();
+    ImGui::TableSetupColumn("Edge", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 0.0f);
+    for(std::size_t i = 0; i < edges.size(); ++i)
+    {
+      ImGui::PushID(static_cast<int>(i));
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      double_box(boxes,
+                 (std::string("##edge") + id + std::to_string(i)).c_str(),
+                 edges[i], mono_font, "Energy edge");
+      ImGui::TableNextColumn();
+      if(ImGui::SmallButton("Remove"))
+        remove_index = i;
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
   }
-  if(ImGui::SmallButton("add edge"))
-  {
-    // Above the last one, so the grid stays ascending without anything being
-    // reordered behind the user's back. An empty grid starts at 1 MeV.
+  if(ImGui::SmallButton("Add edge"))
     edges.push_back(edges.empty() ? 1.0 : edges.back() * 2.0);
-  }
   if(remove_index < edges.size())
   {
     edges.erase(edges.begin() + static_cast<std::ptrdiff_t>(remove_index));
-    // The boxes are keyed by row, so dropping one re-points every box after it
-    // (see BoxScope::clear).
     boxes.clear();
   }
   ImGui::PopID();
 }
 
 void flux_tally(const BoxScope &boxes, const char *name,
-                sim::FluxTallySpec &spec)
+                sim::FluxTallySpec &spec, ImFont *mono_font)
 {
+  const float scale = ui_scale();
   ImGui::PushID(name);
   ImGui::Checkbox(name, &spec.enabled);
   ImGui::BeginDisabled(!spec.enabled);
-  dose_table_combo("dose table", spec.dose_table);
-  if(ImGui::TreeNode("energy edges (MeV)"))
+  ImGui::Indent(14.0f * scale);
+  if(begin_form_table("##flux_row"))
   {
-    edges_editor(boxes, name, spec.edges_MeV);
+    form_label("Dose table");
+    dose_table_combo("##dose_table", spec.dose_table);
+    ImGui::EndTable();
+  }
+  if(ImGui::TreeNode("Energy edges (MeV)"))
+  {
+    edges_editor(boxes, name, spec.edges_MeV, mono_font);
     ImGui::TreePop();
   }
+  ImGui::Unindent(14.0f * scale);
   ImGui::EndDisabled();
   ImGui::PopID();
 }
@@ -119,7 +118,7 @@ void flux_tally(const BoxScope &boxes, const char *name,
 } // namespace
 
 bool TalliesPanel::draw(EditModel &model, RunController &controller,
-                        bool *p_open)
+                        const UiFonts &fonts, bool *p_open)
 {
   if(p_open != nullptr && !*p_open)
     return false;
@@ -129,117 +128,120 @@ bool TalliesPanel::draw(EditModel &model, RunController &controller,
     return false;
   }
 
-  // THE BOXES THIS PANEL IS DRAWING, TIED TO THE SCENARIO THEY BELONG TO
-  // (G5e-D3). Building the scope is what drops a refused entry and its message
-  // when a Revert, a New or an Open has replaced every field at once; it is
-  // also the only way to reach a box, so this is a rule a panel cannot forget.
   const BoxScope boxes(boxes_, model);
+  const ThemeColors &c = theme_colors();
+
+  const std::vector<std::string> problems =
+      model.section_problems(ScenarioSection::tallies);
+  draw_validation_banner(problems);
 
   sim::TallySpec &tallies = model.edit().tallies;
 
   ImGui::SeparatorText("Per-cell");
-  ImGui::Checkbox("energy deposition", &tallies.deposition);
-  flux_tally(boxes, "photon flux", tallies.photon);
-  flux_tally(boxes, "neutron flux", tallies.neutron);
-  flux_tally(boxes, "electron flux", tallies.electron);
+  ImGui::Checkbox("Energy deposition", &tallies.deposition);
+  flux_tally(boxes, "Photon flux", tallies.photon, fonts.mono);
+  flux_tally(boxes, "Neutron flux", tallies.neutron, fonts.mono);
+  flux_tally(boxes, "Electron flux", tallies.electron, fonts.mono);
 
   ImGui::SeparatorText("Mesh");
   sim::MeshTallySpec &mesh = tallies.mesh;
-  ImGui::Checkbox("mesh tally", &mesh.enabled);
+  ImGui::Checkbox("Enable mesh tally", &mesh.enabled);
   ImGui::BeginDisabled(!mesh.enabled);
-  enum_combo("mesh species", kMeshSpecies, mesh.species);
-  enum_combo("mesh mode", kMeshModes, mesh.mode);
-  ImGui::TextDisabled("low corner (cm)");
-  double_box(boxes, "x##lo", mesh.lo_cm.x);
-  double_box(boxes, "y##lo", mesh.lo_cm.y);
-  double_box(boxes, "z##lo", mesh.lo_cm.z);
-  ImGui::TextDisabled("high corner (cm)");
-  double_box(boxes, "x##hi", mesh.hi_cm.x);
-  double_box(boxes, "y##hi", mesh.hi_cm.y);
-  double_box(boxes, "z##hi", mesh.hi_cm.z);
-  size_box(boxes, "nx", mesh.nx);
-  size_box(boxes, "ny", mesh.ny);
-  size_box(boxes, "nz", mesh.nz);
-  size_box(boxes, "max accumulators", mesh.max_accumulators);
-  ImGui::SetItemTooltip("A COMPATIBILITY CONSTANT as well as a knob: committed "
-                        "scenarios carry the number rather than the word "
-                        "'default', so this is what a file says and not what "
-                        "this build thinks. The reduction holds one copy of "
-                        "the mesh per pool slot as well as the master.");
-  dose_table_combo("mesh dose table", mesh.dose_table);
-  if(ImGui::TreeNode("mesh energy edges (MeV)"))
+  if(begin_form_table("##tallies_mesh"))
   {
-    edges_editor(boxes, "mesh", mesh.edges_MeV);
+    form_label("Species");
+    enum_combo("##mesh_species", kMeshSpecies, mesh.species);
+
+    form_label("Mode");
+    enum_combo("##mesh_mode", kMeshModes, mesh.mode);
+
+    form_label("Low corner X (cm)");
+    double_box(boxes, "##lo_x", mesh.lo_cm.x, fonts.mono, "Mesh low X");
+    form_label("Low corner Y (cm)");
+    double_box(boxes, "##lo_y", mesh.lo_cm.y, fonts.mono, "Mesh low Y");
+    form_label("Low corner Z (cm)");
+    double_box(boxes, "##lo_z", mesh.lo_cm.z, fonts.mono, "Mesh low Z");
+
+    form_label("High corner X (cm)");
+    double_box(boxes, "##hi_x", mesh.hi_cm.x, fonts.mono, "Mesh high X");
+    form_label("High corner Y (cm)");
+    double_box(boxes, "##hi_y", mesh.hi_cm.y, fonts.mono, "Mesh high Y");
+    form_label("High corner Z (cm)");
+    double_box(boxes, "##hi_z", mesh.hi_cm.z, fonts.mono, "Mesh high Z");
+
+    form_label("Voxels nx");
+    size_box(boxes, "##nx", mesh.nx, fonts.mono, "nx");
+    form_label("Voxels ny");
+    size_box(boxes, "##ny", mesh.ny, fonts.mono, "ny");
+    form_label("Voxels nz");
+    size_box(boxes, "##nz", mesh.nz, fonts.mono, "nz");
+
+    form_label("Max accumulators",
+               "Upper limit on mesh accumulators per tally copy. One copy is "
+               "allocated per worker thread plus the master.");
+    size_box(boxes, "##max_acc", mesh.max_accumulators, fonts.mono,
+             "Max accumulators");
+
+    form_label("Dose table");
+    dose_table_combo("##mesh_dose_table", mesh.dose_table);
+    ImGui::EndTable();
+  }
+
+  if(ImGui::TreeNode("Mesh energy edges (MeV)"))
+  {
+    edges_editor(boxes, "mesh", mesh.edges_MeV, fonts.mono);
     ImGui::TreePop();
   }
 
-  // WHAT THIS MESH COSTS, from `sim::mesh_footprint` and `sim::run_footprint` -
-  // the same two functions R27 refuses on and the budget is computed from, so
-  // the number here and the number in the refusal are one arithmetic (G5d-D5).
-  // THE BYTES ARE NOT MULTIPLIED HERE: a panel may format and call, and may not
-  // derive (G5-D2), so the per-copy figure comes off the footprint rather than
-  // out of an accumulator count times a constant.
   const sim::MeshFootprint footprint = sim::mesh_footprint(mesh);
-  // OFF IS OFF, and the figure says so rather than reading zero: a disabled
-  // mesh still HAS a spec (the canonical form writes every key), so the
-  // accumulator count is meaningful and the run's byte figure is 0 - two
-  // numbers that would contradict each other on one line.
   const sim::RunFootprint run =
       sim::run_footprint(model.scenario(), controller.options());
   if(!mesh.enabled)
   {
-    ImGui::TextDisabled("mesh off - %zu accumulators when switched on",
-                        footprint.accumulators);
+    text_wrapped_disabled("Mesh off (%zu accumulators when enabled)",
+                          footprint.accumulators);
   }
   else if(!footprint.representable)
   {
-    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f),
-                       "more voxels than this machine can index");
+    text_wrapped_colored(c.error_red,
+                         "Mesh dimensions exceed addressable voxel count.");
   }
   else
   {
-    ImGui::Text("%zu voxels x %zu bin%s = %zu accumulators, %s per copy",
-                footprint.voxels, footprint.bins,
-                footprint.bins == 1 ? "" : "s", footprint.accumulators,
-                format_bytes(run.mesh_bytes_per_copy).c_str());
-    ImGui::SetItemTooltip("A response weighting is not a dimension: a "
-                          "response-weighted mesh holds ONE accumulator per "
-                          "voxel however many energy edges it carries. The "
-                          "WHOLE-RUN figure - this times the pool copies, plus "
-                          "the recorder - is on the Run panel, beside the "
-                          "thread count that multiplies it.");
+    ImGui::TextDisabled("Mesh footprint");
+    help_marker("Response-weighted meshes store one accumulator per voxel "
+                "regardless of energy edges. Total memory across worker copies "
+                "is shown in the Run panel.");
+    if(fonts.mono != nullptr)
+      ImGui::PushFont(fonts.mono);
+    ImGui::TextWrapped("%zu voxels x %zu bin%s = %zu accumulators (%s/copy)",
+                       footprint.voxels, footprint.bins,
+                       footprint.bins == 1 ? "" : "s", footprint.accumulators,
+                       format_bytes(run.mesh_bytes_per_copy).c_str());
+    if(fonts.mono != nullptr)
+      ImGui::PopFont();
   }
   ImGui::EndDisabled();
 
-  // THE "MESH SLICE" SECTION MOVED TO THE HEATMAP PANEL AT G6f (F-D7), and
-  // this note is here rather than a silent absence. This panel keeps the mesh
-  // SPEC - the thing a run is COMPILED from, which belongs beside the other
-  // tally specs and is edited before a run. Which PLANE of that mesh is on
-  // screen, how much of it is shown and which voxel is selected are properties
-  // of the PICTURE, and they are reported by the panel that draws it, from
-  // `HeatmapView`'s own fields. The two controller calls are unchanged and went
-  // with them: `request_mesh_axis` and `request_mesh_slice`, still two calls
-  // because they are still two statements.
-
   ImGui::SeparatorText("Track recorder");
   sim::TrackSpec &tracks = model.edit().tracks;
-  ImGui::Checkbox("record tracks", &tracks.enabled);
+  ImGui::Checkbox("Record particle tracks", &tracks.enabled);
   ImGui::BeginDisabled(!tracks.enabled);
-  // ONE BOX PER FIELD'S OWN TYPE, and the two vertex caps are `std::size_t`
-  // where `max_histories` is a `std::uint64_t` (track_recorder.hpp): a history
-  // index is a count the format carries, and a vertex cap is a length something
-  // is reserved to. The two spellings are the SAME TYPE on Linux and on Windows
-  // and are NOT on macOS, where `size_t` is `unsigned long` and `uint64_t` is
-  // `unsigned long long` - so a `size_t` field handed to `u64_box` is a
-  // compile error on the one platform this stage has never been built on.
-  u64_box(boxes, "max histories", tracks.caps.max_histories);
-  size_box(boxes, "max vertices per track", tracks.caps.max_vertices_per_track);
-  size_box(boxes, "max vertices", tracks.caps.max_vertices);
-  ImGui::SetItemTooltip("Both of the recorder's arrays are reserved from this, "
-                        "and the reduction holds one recorder per pool slot as "
-                        "well as the master - so this box is the one that can "
-                        "reserve tens of gigabytes. The Run panel refuses "
-                        "above the memory ceiling rather than warning.");
+  if(begin_form_table("##tallies_tracks"))
+  {
+    form_label("Max histories");
+    u64_box(boxes, "##max_hist", tracks.caps.max_histories, fonts.mono,
+            "Max histories");
+    form_label("Max vertices / track");
+    size_box(boxes, "##max_v_track", tracks.caps.max_vertices_per_track,
+             fonts.mono, "Max vertices per track");
+    form_label("Max total vertices",
+               "Preallocated per worker and master recorder. Total memory is "
+               "checked against the configured memory budget before running.");
+    size_box(boxes, "##max_v_total", tracks.caps.max_vertices, fonts.mono,
+             "Max total vertices");
+    ImGui::EndTable();
+  }
   ImGui::EndDisabled();
 
   ImGui::End();

@@ -159,37 +159,53 @@ ctest --test-dir build -C Release           :: run the unit tests
 build\app\Release\nse_app.exe               :: open the GUI
 ```
 
-With no arguments, the app opens the committed storage-cask scenario. Use
-Files or the File menu to open another scenario or create a new one, edit its
-geometry, source, physics and tallies, then press Run. Stop cancels the active
-run; Results shows accumulated values with uncertainties and exports CSVs once
-the run has stopped. Save and Save As verify that the scenario survives a
-round trip before writing it. Recent files can be reopened from the Files
-panel, and closing with unsaved edits prompts to save or discard them.
+With no arguments, the app opens immediately (loading and verifying nuclear data
+in the background) with the committed storage-cask scenario in a three-zone
+workstation layout: **Scenario Builder** on the left (`Geometry`, `Source`,
+`Physics & VR`, `Tallies`), **Workspace** in the centre (`Viewport`,
+`Results`), and **Run & Overlays** on the right (`Run`, `Heatmap`, `Tracks`),
+framed by a persistent top simulation toolbar and bottom status bar.
+
+Use the **File** menu (`New`, `Open...`, `Open Recent`, `Save`, `Save As...`,
+`Revert to Saved`, `Export Results CSV...`) with native OS file dialogs (or a
+text-path modal when no desktop portal is active) to manage scenarios and CSV
+exports. Save and Save As verify that the scenario survives a canonical round
+trip before writing it, and closing with unsaved edits prompts to save or
+discard them. Press **Run** (`F5` / `Ctrl+R` / `Cmd+R`) to compile and run
+across all hardware cores by default (`threads = 0` in the GUI), **Stop**
+(`Esc` / `Ctrl+.` / `Cmd+.`) to cancel at the next chunk boundary while keeping
+prefix-exact partial results, or **Apply** to fast-abort and restart with edited
+parameters. `Results` presents *Overview*, *Cell Tallies*, and *Spectra*
+sub-tabs, live awaiting-chunk status during a run, and a stale-results notice
+after scenario edits.
 
 In Viewport, left-drag to orbit; right-drag, middle-drag or Shift-left-drag to
 pan; use the wheel or trackpad scroll to zoom. A left click that does not drag
 or zoom selects the mesh voxel under the pointer, which the Heatmap panel then
-reports exactly — while a slice is actually drawn and the axis on screen is the
-one asked for, since a voxel is only an index into a particular plane. Reset
-view frames all selected
-shells. A drag must start on the image. New/Open/Apply and changing preview
-bounds reset the camera; progress and pending edits behind a run picture keep
-your view. The working preview is selectable in Geometry and hides result
-overlays.
+reports exactly (while a slice is actually drawn and the axis on screen is the
+one asked for, since a voxel is only an index into a particular plane). **Reset
+view** frames all selected shells, and the compact top bar provides quick toggles
+for **Preview** (editable working shells, hiding result overlays), **Tracks**,
+and **Heatmap**. Progress and pending edits behind a run picture keep your
+view; New, Open, Apply, and changing preview bounds reset the camera.
 
-Tracks shows the recorded particle paths and what the picture is a part of.
-Heatmap draws the mesh slice over the shells: it owns the slice axis and index,
-the linear/log scale and its range, the colour legend, the slice's visibility
-and opacity, and the selected voxel's own value, uncertainty and — for an
-energy-binned mesh — its spectrum. The picture is capped at 65,536 displayed
+`Tracks` shows the recorded particle paths and what the picture is a part of.
+`Heatmap` draws the mesh slice over the shells: it owns the slice axis and
+index, the linear/log scale and its range, the colour legend, the slice's
+visibility and opacity, and the selected voxel's value, uncertainty, and (for an
+energy-binned mesh) its spectrum. The picture is capped at 65,536 displayed
 voxels per plane; a reduced picture says so, every drawn cell is an actual
-voxel's value, and the CSV export stays full resolution. Tallies keeps the mesh
+voxel's value, and CSV export stays full resolution. `Tallies` keeps the mesh
 specification a run is compiled from.
 
-The default panel layout is rebuilt when this build has panels your saved
-layout predates, so a new panel is never invisible; **View → Reset layout** puts
-everything back at any time.
+Use **View -> Layout Preset** (`Standard`, `Split Analysis`, `3D Focus`) or
+**View -> Reset Layout** to arrange panels at any time; saved layouts older than
+the current panel set upgrade automatically once. **Tools -> Attenuation
+Calculator**, **View -> Performance Stats**, and **Tools -> Settings...** open
+on demand. Settings are persisted alongside `recent` in `settings.cfg` (memory
+budget ceiling, recent-file path override, VSync toggle defaulting to OFF for
+smooth interactive panning on Apple Silicon/OpenGL, maximum frame rate defaulting
+to the active monitor's refresh rate, and idle event-wait throttling).
 
 `nse_app --frames 200 --camera-smoke` runs a bounded shell fixture, a synthetic
 track payload and a synthetic mesh slice through the viewport camera and
@@ -197,29 +213,31 @@ renderer, checking orbit, pan, zoom, reset and resize, the drawn tracks and each
 heatmap cell's colour against projected pixel regions. It needs a window server
 and an OpenGL driver, but no nuclear data.
 
-The app reads these environment variables:
+The app reads these environment variables (overriding persisted `settings.cfg`
+values for the session without rewriting the file on disk):
 
 | Variable | Effect |
 | --- | --- |
 | `NSE_DATA_DIR` | Directory containing the runtime data, normally the repository's `data/`. `--data-dir` takes precedence. |
 | `NSE_SCENARIO` | Scenario to open at startup, normally `examples/cask.nse`. `--scenario` takes precedence. |
 | `NSE_MEMORY_BUDGET_MIB` | Positive whole-MiB ceiling for the estimated mesh and track allocation across the run's copies, normally 4096 MiB. Invalid values retain the default and show a message. |
-| `NSE_RECENT_FILE` | Override the recent-file list's location. Otherwise it uses `%APPDATA%/nse/recent` on Windows, `~/Library/Application Support/nse/recent` on macOS, or `$XDG_CONFIG_HOME/nse/recent` (falling back to `~/.config/nse/recent`) on Linux. Scripted `--frames` passes do not read or write this list. |
+| `NSE_RECENT_FILE` | Override the recent-file list's location. Otherwise it uses `%APPDATA%/nse/recent` on Windows, `~/Library/Application Support/nse/recent` on macOS, or `$XDG_CONFIG_HOME/nse/recent` (falling back to `~/.config/nse/recent`) on Linux. Scripted `--frames` passes do not read or write user settings or recent files. |
 
-`nse_app --frames N` renders exactly N frames and exits — the headless CI
-smoke hook, and a quick sanity check. `nse_app --autorun N` starts a run of N
-histories once the window is up, and at exit the app prints how many frames
-each panel drew plus the run's terminal state; `--frames` stays the hard bound
-and `--autorun` never extends it, so a run the budget cut short says so rather
-than hanging. A scripted pass also **asserts** that every panel drew at least
-once in the docked layout: one line on stderr per panel that did not, and exit
-1 (the first frame, on which ImGui draws every window before the layout has
-placed it, is not counted). A fresh layout needs at least 56 frames to reach
-the twelfth panel; a restored layout may reach it sooner. The exit report also
-prints the mean, maximum and last-100 mean frame time, including buffer swaps,
-and the most vertices the pass ever drew of each overlay — the tracks and the
-dose slice — which are both zero when no result arrived in time. Use 200 frames
-for the smoke pass. `nse_app --scenario FILE` selects a scenario; the default is
+`nse_app --frames N` renders exactly N frames and exits: the headless CI smoke
+hook, and a quick sanity check. `nse_app --autorun N` waits for startup nuclear
+data loading to finish before starting a run of N histories once the window is
+up, and at exit the app prints how many frames each panel drew plus the run's
+terminal state; `--frames` stays the hard bound and `--autorun` never extends
+it, so a run the budget cut short says so rather than hanging. A scripted pass
+also **asserts** that every docked primary panel drew at least once in the
+docked layout: one line on stderr per panel that did not, and exit 1 (the first
+frame, on which ImGui draws every window before the layout has placed it, is not
+counted). A fresh layout needs at least 41 frames to reach the ninth primary
+panel; a restored layout may reach it sooner. The exit report also prints the
+mean, maximum and last-100 mean frame time, including buffer swaps, and the most
+vertices the pass ever drew of each overlay (tracks and dose slice), which are
+both zero when no result arrived in time. Use 200 frames for the smoke pass.
+`nse_app --scenario FILE` selects a scenario; the default is
 `examples/cask.nse`.
 
 `nse_app --frames N --require-drawn` adds one assertion to that pass: exit 1,
