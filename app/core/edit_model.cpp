@@ -245,6 +245,13 @@ NumberBox &NumberBoxes::box(std::string_view key)
   return boxes_.emplace(std::string(key), NumberBox{}).first->second;
 }
 
+StringBox &NumberBoxes::string_box(std::string_view key)
+{
+  if(const auto it = strings_.find(key); it != strings_.end())
+    return it->second;
+  return strings_.emplace(std::string(key), StringBox{}).first->second;
+}
+
 void NumberBoxes::sync(std::uint64_t generation)
 {
   if(generation_ == generation)
@@ -255,6 +262,7 @@ void NumberBoxes::sync(std::uint64_t generation)
   // dropping it costs one lookup; a box that is REFUSING would otherwise keep
   // its characters and its message against a field it was never typed over.
   boxes_.clear();
+  strings_.clear();
 }
 
 bool NumberBoxes::any_error() const
@@ -267,6 +275,9 @@ bool NumberBoxes::any_error() const
 void NumberBoxes::erase_prefix(std::string_view prefix)
 {
   std::erase_if(boxes_, [prefix](const auto &entry) {
+    return entry.first.starts_with(prefix);
+  });
+  std::erase_if(strings_, [prefix](const auto &entry) {
     return entry.first.starts_with(prefix);
   });
 }

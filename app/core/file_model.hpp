@@ -221,6 +221,9 @@ public:
   // or preserves and writes the current session's list if it does not.
   void set_recent_file(std::filesystem::path recent_file);
 
+  // Clear all entries from the recent-files list and update the backing file.
+  void clear_recent();
+
   // --- the four commands ----------------------------------------------------
   //
   // New and Open both REPLACE the scenario, so both discard the run (G5e-D8):

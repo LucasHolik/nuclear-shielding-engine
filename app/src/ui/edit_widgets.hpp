@@ -22,21 +22,45 @@ namespace nse::app
 
 // Each draws a labelled text box over `field` and returns true when the model
 // was WRITTEN - that is, the text read, and the value it read differs from what
-// the field already held. A refused text writes nothing and leaves the message
-// under the box. When `mono_font` is non-null, the input field uses it.
+// the field already held. While focused, invalid intermediate keystrokes
+// highlight the border and show the error in a tooltip (avoiding layout-jumping
+// wrapped text); on blur or Enter the wrapped error text renders underneath,
+// and Esc reverts the active box cleanly to the model's value.
 bool u64_box(const BoxScope &boxes, const char *label, std::uint64_t &field,
              ImFont *mono_font = nullptr, const char *error_name = nullptr);
+bool u64_box(NumberBox &box, const char *label, std::uint64_t &field,
+             ImFont *mono_font = nullptr, const char *error_name = nullptr,
+             const char *tooltip = nullptr, bool inline_error_only = false,
+             float width = 0.0f, std::uint64_t min_value = 0);
 bool unsigned_box(const BoxScope &boxes, const char *label, unsigned &field,
                   ImFont *mono_font = nullptr,
                   const char *error_name = nullptr);
+bool unsigned_box(NumberBox &box, const char *label, unsigned &field,
+                  ImFont *mono_font = nullptr, const char *error_name = nullptr,
+                  const char *tooltip = nullptr, bool inline_error_only = false,
+                  float width = 0.0f);
 bool size_box(const BoxScope &boxes, const char *label, std::size_t &field,
               ImFont *mono_font = nullptr, const char *error_name = nullptr);
 bool double_box(const BoxScope &boxes, const char *label, double &field,
                 ImFont *mono_font = nullptr, const char *error_name = nullptr);
+bool double_box(NumberBox &box, const char *label, double &field,
+                ImFont *mono_font = nullptr, const char *error_name = nullptr,
+                const char *tooltip = nullptr, bool inline_error_only = false,
+                float width = 0.0f, bool require_positive = false);
 
-// A text field (scenario name, shell label) backed by NumberBox so edits are
-// staged cleanly and over-long file strings are shown safely without
-// truncation.
+// Compact single-line numeric inputs for toolbars (error shown via tooltip
+// only, never wrapped underneath).
+bool compact_u64_box(const BoxScope &boxes, const char *label, float width,
+                     std::uint64_t &field, ImFont *mono_font = nullptr,
+                     const char *error_name = nullptr,
+                     const char *tooltip = nullptr);
+bool compact_unsigned_box(const BoxScope &boxes, const char *label, float width,
+                          unsigned &field, ImFont *mono_font = nullptr,
+                          const char *error_name = nullptr,
+                          const char *tooltip = nullptr);
+
+// A dynamic-length text field (scenario name, shell label) backed by StringBox
+// so arbitrary lengths edit cleanly and trailing whitespace trims on commit.
 bool string_box(const BoxScope &boxes, const char *label, std::string &field);
 
 // Inline validation banner shown at the top of an authoring panel.

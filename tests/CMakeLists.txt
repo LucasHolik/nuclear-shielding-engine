@@ -899,7 +899,9 @@ endif()
 # GUI Stop immediate abort fix adds 1 case in test_run_controller.cpp for 833.
 # GUI UX Polish Part 1 adds 9 cases (5 in test_edit_model.cpp, 1 in
 # test_heatmap_buffer.cpp, 3 in test_viewport_guides.cpp) for 842.
-set(NSE_CATCH_CASE_FLOOR 842)
+# GUI UX Polish Part 3 adds 4 cases (2 in test_run_controller.cpp, 1 in
+# test_file_model.cpp, 1 in test_results_view.cpp) for 846.
+set(NSE_CATCH_CASE_FLOOR 846)
 
 # AND A FLOOR ON THE ONE TAG SOMETHING ELSE SELECTS ON. The sanitiser leg's
 # `tsan` job runs `ctest -L threads` and nothing else, so the cases carrying

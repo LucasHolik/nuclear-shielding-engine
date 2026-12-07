@@ -834,3 +834,16 @@ TEST_CASE("results: stale-results flag tracks working scenario edits",
   CHECK(stale_view.stale);
   CHECK_FALSE(stale_view.in_flight);
 }
+
+TEST_CASE("results: cell species worst_relative_error tracks contributing bins",
+          "[app][results][committed]")
+{
+  const FinishedRun run = finished_run(24);
+  REQUIRE_FALSE(run.view.cells.empty());
+  const CellRow &first = run.view.cells.front();
+  CHECK(first.photon.enabled);
+  CHECK(first.photon.worst_relative_error.measured);
+  CHECK(first.photon.worst_relative_error.value >= 0.0);
+  CHECK_FALSE(first.electron.enabled);
+  CHECK_FALSE(first.electron.worst_relative_error.measured);
+}

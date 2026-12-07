@@ -150,6 +150,13 @@ struct NumberBox
   std::string_view view() const;
 };
 
+// Dynamic string-edit buffer for arbitrary-length scenario names and labels.
+struct StringBox
+{
+  std::string text;
+  bool focused = false;
+};
+
 // The boxes one panel is showing, keyed by the label it drew them with. A box
 // appears on first use, so a panel adds a field by drawing it.
 //
@@ -166,6 +173,7 @@ private:
   friend class BoxScope;
 
   NumberBox &box(std::string_view key);
+  StringBox &string_box(std::string_view key);
 
   // Forget every box. Called when a LIST the boxes are keyed by index into has
   // changed shape - a shell removed, an energy edge dropped - because after
@@ -181,7 +189,11 @@ private:
   // cannot bump a counter on a model they never see. This answers the narrower
   // question - the list changed shape - and the generation answers the wider
   // one.
-  void clear() { boxes_.clear(); }
+  void clear()
+  {
+    boxes_.clear();
+    strings_.clear();
+  }
   bool any_error() const;
   void erase_prefix(std::string_view prefix);
 
@@ -190,6 +202,7 @@ private:
   void sync(std::uint64_t generation);
 
   std::map<std::string, NumberBox, std::less<>> boxes_;
+  std::map<std::string, StringBox, std::less<>> strings_;
   // The generation these boxes were last drawn at. 0 is "never drawn", which
   // is also `EditModel`'s first generation - a panel's boxes are empty then, so
   // the two agreeing costs nothing.
@@ -430,6 +443,10 @@ public:
   // The box `key` names, created empty on first use - so a panel adds a field
   // by drawing it.
   NumberBox &box(std::string_view key) const { return boxes_.box(key); }
+  StringBox &string_box(std::string_view key) const
+  {
+    return boxes_.string_box(key);
+  }
 
   // The NARROWER clear: a LIST the boxes are keyed by index into has changed
   // shape, so "##r_out2" is a different shell's box than it was. The generation
