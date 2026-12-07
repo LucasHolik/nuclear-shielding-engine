@@ -17,6 +17,7 @@
 #include "storage_cask.hpp"
 #include "track_view.hpp"
 #include "ui/ui.hpp"
+#include "viewport_guides.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -655,6 +656,15 @@ int main(int argc, char **argv)
         smoke.input(request);
       if(fb_width <= 0 || fb_height <= 0)
         request.visible = false;
+      if(const auto preset = ui.take_camera_preset())
+      {
+        const double aspect =
+            (request.rect.width > 0.0 && request.rect.height > 0.0)
+                ? request.rect.width / request.rect.height
+                : 1.0;
+        camera.apply_preset(*preset, selected.framing, aspect);
+        request.input.preset = *preset;
+      }
       // THE POSE THE CLICK WAS AIMED AT IS THE PREVIOUS FRAME'S (F-D6, E-R10).
       // The UI is drawn first and the camera resolved afterwards, so the value
       // `resolve` is about to overwrite is the one the image the user clicked
@@ -695,7 +705,11 @@ int main(int argc, char **argv)
           const nse::app::MeshPick pick =
               nse::app::pick_mesh_voxel(aimed_heatmap.plane, *ray);
           if(pick.hit)
+          {
             controller.select_mesh_voxel(pick.row, pick.col);
+            if(!camera_smoke)
+              ui.focus_heatmap();
+          }
         }
       }
       if(request.visible && request.target.valid)
@@ -734,6 +748,12 @@ int main(int argc, char **argv)
         // drift from the picture that was drawn.
         aimed_heatmap =
             nse::app::heatmap_aim(*heatmap, heatmap_display, heatmap_shown);
+        if(camera_smoke)
+          scene.set_guides(nse::app::ViewportGuides{});
+        else
+          scene.set_guides(nse::app::build_viewport_guides(
+              model.scenario(), controller.working_preview(),
+              controller.invariants(), controller.frame(), frame.mapping));
         scene.render(request.target, frame);
         // Observe the completed render: a refused draw reports zero even when
         // both buffers still contain vertices.

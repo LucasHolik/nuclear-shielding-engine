@@ -19,6 +19,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 struct GLFWwindow;
@@ -76,6 +77,8 @@ public:
     viewport_panel_.message(text);
   }
   void focus_viewport(); // bounded windowed camera exercise
+  void focus_heatmap();
+  std::optional<CameraPreset> take_camera_preset();
 
   TrackDisplay &track_display() { return tracks_panel_.display(); }
   const HeatmapView &heatmap_view() const { return heatmap_panel_.view(); }
@@ -225,6 +228,8 @@ private:
   bool reset_layout_requested_ = false;
   PersistedLayoutState persisted_layout_;
   bool pending_default_tabs_focus_ = false;
+  const char *pending_focus_panel_ = nullptr;
+  std::optional<CameraPreset> pending_camera_preset_;
 
   RunPanel run_panel_;
   ResultsPanel results_panel_;

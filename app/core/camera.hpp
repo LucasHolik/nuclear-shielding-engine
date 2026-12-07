@@ -49,10 +49,20 @@ struct CameraRay
 std::optional<CameraRay> camera_ray(const CameraFrame &frame, double u,
                                     double v);
 
+enum class CameraPreset
+{
+  iso,
+  xy,
+  xz,
+  yz
+};
+
 class Camera
 {
 public:
   bool reset(const SceneBounds &bounds, double aspect);
+  bool apply_preset(CameraPreset preset, const SceneBounds &bounds,
+                    double aspect);
   bool orbit(double dx, double dy); // logical pixels, 0.005 radians per pixel
   bool pan(double dx, double dy, double logical_height);
   bool zoom(double wheel); // fractional notches, exp(-0.15 * wheel)

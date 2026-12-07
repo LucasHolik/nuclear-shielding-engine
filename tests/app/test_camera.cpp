@@ -1,4 +1,5 @@
 #include "camera.hpp"
+#include "viewport_input.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -232,4 +233,104 @@ TEST_CASE("camera checked render mapping refuses overflow and underflow",
   CHECK_FALSE(render_position({}, {{}, -1}));
   CHECK_FALSE(
       render_position({}, {{}, std::numeric_limits<double>::infinity()}));
+}
+
+TEST_CASE("camera apply_preset frames all four views and rejects invalid input",
+          "[app][camera]")
+{
+  Camera iso_cam;
+  Camera reset_cam;
+  REQUIRE(iso_cam.apply_preset(CameraPreset::iso, box, 1.5));
+  REQUIRE(reset_cam.reset(box, 1.5));
+  CHECK(iso_cam.pose() == reset_cam.pose());
+  CHECK(iso_cam.frame(box, 1.5).mvp == reset_cam.frame(box, 1.5).mvp);
+
+  struct PresetExpectation
+  {
+    CameraPreset preset;
+    double yaw;
+    double pitch;
+    Vec3 right_axis;
+    Vec3 up_axis;
+  };
+  const double pi = std::numbers::pi;
+  const PresetExpectation cases[] = {
+      {CameraPreset::iso, -pi / 3.0, 0.45, {}, {}},
+      {CameraPreset::xy, -pi / 2.0, pi / 2.0 - 0.001, {1, 0, 0}, {0, 1, 0}},
+      {CameraPreset::xz, -pi / 2.0, 0.0, {1, 0, 0}, {0, 0, 1}},
+      {CameraPreset::yz, 0.0, 0.0, {0, 1, 0}, {0, 0, 1}},
+  };
+
+  for(const auto &c : cases)
+  {
+    Camera cam;
+    REQUIRE(cam.apply_preset(c.preset, box, 1.5));
+    CHECK_THAT(cam.pose().yaw, WithinAbs(c.yaw, 1e-12));
+    CHECK_THAT(cam.pose().pitch, WithinAbs(c.pitch, 1e-12));
+    CHECK(cam.pose().target == Vec3{0, 0, 0});
+    const auto f = cam.frame(box, 1.5);
+    contained(f, box);
+    if(c.preset != CameraPreset::iso)
+    {
+      const auto origin = project(f, {0, 0, 0});
+      const auto rx = project(f, c.right_axis);
+      const auto uy = project(f, c.up_axis);
+      REQUIRE(origin);
+      REQUIRE(rx);
+      REQUIRE(uy);
+      CHECK(rx->x > origin->x);
+      CHECK_THAT(rx->y - origin->y, WithinAbs(0.0, 1e-5));
+      CHECK(uy->y > origin->y);
+      CHECK_THAT(uy->x - origin->x, WithinAbs(0.0, 1e-5));
+    }
+  }
+
+  Camera cam;
+  REQUIRE(cam.apply_preset(CameraPreset::xz, box, 1.25));
+  const auto saved = cam.pose();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for(const auto invalid : {SceneBounds{true, {2, 0, 0}, {1, 1, 1}},
+                            SceneBounds{true, {nan, 0, 0}, {1, 1, 1}}})
+  {
+    CHECK_FALSE(cam.apply_preset(CameraPreset::yz, invalid, 1.25));
+    CHECK(cam.pose() == saved);
+  }
+  for(double aspect : {0.0, -1.0, nan, std::numeric_limits<double>::infinity()})
+  {
+    CHECK_FALSE(cam.apply_preset(CameraPreset::xy, box, aspect));
+    CHECK(cam.pose() == saved);
+  }
+}
+
+TEST_CASE("viewport state preserves camera preset until reset or scene change",
+          "[app][camera]")
+{
+  Camera camera;
+  ViewportState state;
+  ViewportRequest r;
+  r.visible = true;
+  r.rect = {0, 0, 800, 600};
+  r.target = viewport_target(r.rect, 1, 1, {4096, 4096});
+  r.input.hovered = r.input.owns_item = true;
+
+  REQUIRE(state.resolve(camera, presentation_id(0, 1), box, r).camera.valid);
+  const auto iso_pose = camera.pose();
+
+  r.input.preset = CameraPreset::xy;
+  REQUIRE(state.resolve(camera, presentation_id(0, 1), box, r).camera.valid);
+  const auto xy_pose = camera.pose();
+  CHECK(xy_pose != iso_pose);
+
+  // Subsequent frames and viewport resizes keep the chosen preset fitted.
+  r.input.preset.reset();
+  r.rect.width = 1000;
+  REQUIRE(state.resolve(camera, presentation_id(0, 1), box, r).camera.valid);
+  CHECK_THAT(camera.pose().yaw, WithinAbs(xy_pose.yaw, 1e-12));
+  CHECK_THAT(camera.pose().pitch, WithinAbs(xy_pose.pitch, 1e-12));
+
+  // Explicit reset restores iso.
+  r.input.reset = true;
+  REQUIRE(state.resolve(camera, presentation_id(0, 1), box, r).camera.valid);
+  CHECK_THAT(camera.pose().yaw, WithinAbs(iso_pose.yaw, 1e-12));
+  CHECK_THAT(camera.pose().pitch, WithinAbs(iso_pose.pitch, 1e-12));
 }
